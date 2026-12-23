@@ -258,7 +258,7 @@ export function absenceCutoffDay(
  * fragments intact: 7.52h is still 0.02h of overtime. Money is unchanged for
  * every day that was genuinely over the line.
  */
-function loggedHours(h: number): number {
+export function loggedHours(h: number): number {
   return Math.round((Number(h) || 0) * 100) / 100;
 }
 
@@ -270,7 +270,7 @@ function loggedHours(h: number): number {
  * Same rule, both paths. Sunday / public-holiday work is untouched: the whole
  * day is premium there, it is not a "surplus over the standard day".
  */
-function countableOtHours(surplus: number): number {
+export function countableOtHours(surplus: number): number {
   const h = loggedHours(surplus);
   return h * 60 >= OT_MIN_MINUTES ? h : 0;
 }
@@ -561,7 +561,7 @@ export type MonthlyLaborResult = {
     otPaySen: number;
     /** Weekday OT pay = weekday OT hours × otMultiplier × (÷26 ÷ day-span). */
     otWeekdayPaySen: number;
-    /** Sunday OT pay = all Sunday hours × 2 × (÷26 ÷ day-span). */
+    /** Sunday OT pay = all Sunday hours × the Sunday multiplier in force that day (2 before 2026-12-11, 1.5 from) × (÷26 ÷ day-span). */
     otSundayPaySen: number;
     /** Public-holiday OT pay = all holiday hours × 3 × (÷26 ÷ day-span). */
     otHolidayPaySen: number;
@@ -644,7 +644,7 @@ export function computeMonthlyLabor(
     const [yy, mm, dd] = date.split("-").map(Number);
     const dow = new Date(yy, (mm || 1) - 1, dd || 1).getDay();
     if (dow === 0) {
-      otSundayHours += h; // Sunday — whole day at 2× (wins over a holiday too)
+      otSundayHours += h; // Sunday — whole day at the Sunday multiplier (wins over a holiday too)
     } else if (holidaySet.has(date)) {
       otHolidayHours += h; // public holiday on a weekday — whole day at 3×
     } else if (workingHoursPerDay > 0) {

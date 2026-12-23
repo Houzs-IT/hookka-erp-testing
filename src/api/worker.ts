@@ -26,7 +26,7 @@
 //   5. Route handlers — imported from routes/* (Supabase-backed).
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
-import { customerScopeMiddleware } from "./lib/customer-scope";
+import { customerScopeMiddleware, customerScopeWriteGuard } from "./lib/customer-scope";
 import { isTransientDbError } from "./lib/supabase-compat";
 import { cors } from "hono/cors";
 
@@ -40,10 +40,10 @@ export type Env = {
     API_CORS_ORIGIN: string;
     APP_URL: string;              // e.g. "http://localhost:8788" or "https://hookka-erp-testing.pages.dev"
     RESEND_API_KEY?: string;      // Optional — set via wrangler secret for prod, .dev.vars for local
-    MAILSLURP_API_KEY?: string;   // Staging only — MailSlurp sender fallback (lib/email.ts sendMail)
-    MAILSLURP_INBOX_ID?: string;  // Staging only — the MailSlurp inbox mail is sent from
+    MAILSLURP_API_KEY?: string;   // Staging only: MailSlurp sender fallback (lib/email.ts sendMail)
+    MAILSLURP_INBOX_ID?: string;  // Staging only: the MailSlurp inbox mail is sent from
     RESEND_FROM_EMAIL: string;    // e.g. "Hookka Manufacturing ERP <onboarding@resend.dev>"
-    ANTHROPIC_API_KEY?: string;   // Claude API key — set via `wrangler secret put ANTHROPIC_API_KEY`. Used by routes/scan-po.ts.
+    ANTHROPIC_API_KEY?: string;   // Claude API key — Pages secret, see MISSING_ANTHROPIC_KEY_ERROR in lib/claude-fetch.ts. Used by routes/scan-po.ts.
     // Per-user daily cap on AI Assistant questions (routes/assistant.ts).
     // String so it can be set as a plain wrangler [var]; parsed to int with
     // a default of 10 in src/api/lib/assistant-daily-quota.ts. Applies to
@@ -157,6 +157,12 @@ export type Env = {
     // is HOOKKA_LOGIN_KEY on the houzs-connect Worker (`wrangler pages secret
     // put`). Unset: that endpoint answers 503.
     CONNECT_LOGIN_KEY?: string;
+    // Houzs HRMS clock-record push (lib/hrms-push.ts): HRMS_ATTENDANCE_KEY is
+    // HOOKKA_ATTENDANCE_KEY on the houzs-hrms-api Worker (`wrangler pages secret
+    // put`, 32+ characters). Unset: nothing is sent. HRMS_ATTENDANCE_URL
+    // overrides the built-in address.
+    HRMS_ATTENDANCE_KEY?: string;
+    HRMS_ATTENDANCE_URL?: string;
   };
   // Per-request variables.  DB is the Supabase-backed D1-compat adapter
   // installed by the middleware below; typed as D1Database so existing route
@@ -174,6 +180,26 @@ const app = new Hono<Env>();
 // CORS — allow the Pages origin + local Vite dev server. Override via
 // wrangler.toml [vars] API_CORS_ORIGIN for preview/prod.
 //
+
+// MCP connector (docs/plans/mcp-connector.md): AI apps call discovery, client
+// registration, token and /api/mcp from their own servers or browsers. These
+// endpoints use no cookies (Bearer / PKCE only), so an open CORS policy is
+// safe and needed by browser-based MCP clients. Registered BEFORE cors().
+const MCP_OPEN_CORS = /^\/(\.well-known\/oauth-[a-z-]+(\/.*)?|api\/mcp(\/oauth\/(token|register))?)$/;
+app.use("*", async (c, next) => {
+  if (!MCP_OPEN_CORS.test(c.req.path)) return next();
+  const h = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Protocol-Version, Mcp-Session-Id",
+    "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id",
+    "Access-Control-Max-Age": "600",
+  };
+  if (c.req.method === "OPTIONS") return new Response(null, { status: 204, headers: h });
+  await next();
+  for (const [k, v] of Object.entries(h)) c.res.headers.set(k, v);
+});
+
 // 2026-05-27 — Custom-domain transition (erp.hookka.com.my). The
 // allowlist now accepts a comma-separated list so we can serve BOTH
 // the new prod domain AND the old hookka-erp-testing.pages.dev URL
@@ -222,7 +248,8 @@ app.use("/api/*", timingMiddleware);
 // catch regressions.
 app.use("/api/*", async (c, next) => {
   await next();
-  // An ETag reply (the production-orders list) may be kept by this browser
+  // An ETag reply (the production-orders list, and the polled lists tagged by
+  // lib/poll-etag.ts) may be kept by this browser
   // only, and must be revalidated every time: the server answers 304 when it
   // is unchanged. Everything else stays no-store.
   c.res.headers.set(
@@ -341,7 +368,7 @@ function pickDbUrl(env: Env["Bindings"], requestUrl: string): string | undefined
 
 // Staging/preview gets its own slice of the shared SESSION_CACHE namespace
 // (see lib/kv-prefix.ts). Before auth, which caches sessions in KV. c.env is
-// replaced per request, never mutated — the bindings object is isolate-wide.
+// replaced per request, never mutated: the bindings object is isolate-wide.
 app.use("/api/*", async (c, next) => {
   if (c.env.SESSION_CACHE && isPreviewHostname(c.req.url)) {
     const { prefixedKv } = await import("./lib/kv-prefix");
@@ -389,6 +416,8 @@ app.get("/api/health", (c) =>
     env: c.env.ENVIRONMENT,
     isPreview: isPreviewHostname(c.req.url),
     host: new URL(c.req.url).hostname,
+    // The commit this deploy was built from (deploy.yml stamps it).
+    commit: BUILD_COMMIT,
     ts: Date.now(),
   }),
 );
@@ -435,6 +464,121 @@ app.get("/api/pg-ping", async (c) => {
 // a source table without bumping its updated_at column.
 //
 // Same CRON_SECRET pattern as /api/internal/refresh-mvs.
+// Floor Live daily snapshot (owner 2026-11-10: "每天存一份"). Saves each
+// closed day once into floor_live_snapshots; an existing day is never
+// overwritten. Body: {} = yesterday (Malaysia); {"date":"Y-M-D"}; or
+// {"from":"Y-M-D","to":"Y-M-D"} to back-fill (max 120 days, never today).
+// Nightly at 00:05 MYT via .github/workflows/floor-live-snapshot.yml.
+app.post("/api/internal/floor-live-snapshot", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[floor-live-snapshot] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  const t0 = Date.now();
+  const body = (await c.req.json().catch(() => ({}))) as { date?: string; from?: string; to?: string };
+  const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+  const yesterday = new Date(Date.parse(today + "T00:00:00Z") - 86400_000).toISOString().slice(0, 10);
+  const YMD = /^\d{4}-\d{2}-\d{2}$/;
+  let dates: string[] = [];
+  if (body.from || body.to) {
+    if (!YMD.test(body.from ?? "") || !YMD.test(body.to ?? "") || body.from! > body.to!) {
+      return c.json({ ok: false, error: "from/to must be YYYY-MM-DD, from <= to" }, 400);
+    }
+    for (let d = body.from!; d <= body.to! && d < today && dates.length < 120; ) {
+      dates.push(d);
+      d = new Date(Date.parse(d + "T00:00:00Z") + 86400_000).toISOString().slice(0, 10);
+    }
+  } else {
+    const d = body.date || yesterday;
+    if (!YMD.test(d) || d >= today) return c.json({ ok: false, error: "date must be a past day" }, 400);
+    dates = [d];
+  }
+  try {
+    const { saveFloorLiveSnapshots } = await import("./lib/floor-live-data");
+    const r = await saveFloorLiveSnapshots(c.var.DB, dates);
+    return c.json({ ok: true, days: dates.length, written: r.written, existing: r.existing, orgs: r.orgs, elapsedMs: Date.now() - t0 });
+  } catch (e) {
+    console.error("[floor-live-snapshot]", e);
+    return c.json({ ok: false, error: e instanceof Error ? e.message : "snapshot failed" }, 500);
+  }
+});
+
+// Board Report pre-build (owner 2026-11-10: the first open of a month was
+// slow). Daily at 00:30 MYT (.github/workflows/board-report-prebuild.yml):
+// builds and keeps the LAST CLOSED month's report if it is not kept yet, so
+// the first open after month end is instant. Body: {} or {"month":"YYYY-MM"}
+// (+ "force": true to rebuild). Runs as a system super-admin for the default
+// org — the report only reads.
+app.post("/api/internal/board-report-prebuild", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[board-report-prebuild] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  const t0 = Date.now();
+  const body = (await c.req.json().catch(() => ({}))) as { month?: string; force?: boolean; check?: boolean };
+  try {
+    const { resolveBoardMonth, shapeBoardReport } = await import("../lib/board-report");
+    const { loadBoardSources } = await import("./lib/board-report-sources");
+    const cache = await import("./lib/board-report-cache");
+    const { DEFAULT_ORG_ID } = await import("./lib/tenant");
+    const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+    const month = resolveBoardMonth(body.month, today);
+    const db = c.var.DB;
+    type Kept = { generatedAt?: string };
+    // {check:true}: when was the kept copy built, and is a build running? The
+    // workflow polls this after starting a build.
+    if (body.check) {
+      const kept = await cache.readBoardCache<Kept>(db, month);
+      return c.json({ ok: true, month, generatedAt: kept?.generatedAt ?? null, building: !!(await cache.buildStartedAt(db, month)), elapsedMs: Date.now() - t0 });
+    }
+    if (!body.force && (await cache.readBoardCache(db, month))) {
+      return c.json({ ok: true, month, built: false, note: "already kept", elapsedMs: Date.now() - t0 });
+    }
+    if (!(await cache.takeBuildLock(db, month))) {
+      return c.json({ ok: true, month, built: false, note: "a build is already running", elapsedMs: Date.now() - t0 });
+    }
+    const setVar = c.set as unknown as (k: string, v: unknown) => void;
+    setVar("orgId", DEFAULT_ORG_ID);
+    setVar("userRole", "SUPER_ADMIN");
+    setVar("userId", "system:board-report-prebuild");
+    // Build in the background exactly like Refresh on the page (GET
+    // /api/reports/board?rebuild=1): answer within BUILD_WAIT_MS and let
+    // waitUntil finish. Building inside the request instead died with
+    // "Worker exceeded resource limits" (503, 17 Nov 2026) — every scheduled
+    // run before that only ever answered "already kept", so it never built.
+    const build = (async () => {
+      try {
+        const sources = await loadBoardSources(c as never, month, today);
+        const report = shapeBoardReport(sources, month, today, new Date().toISOString());
+        await cache.writeBoardCache(db, month, report);
+        return report;
+      } finally {
+        await cache.releaseBuildLock(db, month).catch(() => {});
+      }
+    })();
+    try {
+      c.executionCtx.waitUntil(build.catch((e) => console.error("[board-report-prebuild] background build failed:", e)));
+    } catch {
+      void build.catch(() => {});
+    }
+    const done = await cache.within(build, cache.BUILD_WAIT_MS);
+    return c.json({ ok: true, month, built: !!done, building: !done, elapsedMs: Date.now() - t0 }, done ? 200 : 202);
+  } catch (e) {
+    console.error("[board-report-prebuild]", e);
+    return c.json({ ok: false, error: e instanceof Error ? e.message : "prebuild failed" }, 500);
+  }
+});
+
 app.post("/api/internal/rebuild-dashboard-snapshot", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {
@@ -470,11 +614,13 @@ app.post("/api/internal/rebuild-dashboard-snapshot", async (c) => {
   }
 });
 
-// Pre-warm overdue counts, the delivery-order value map and the Daily Report.
-// Same CRON_SECRET pattern as the internal endpoints above; a Cloudflare cron
-// calls it every 5 minutes and warm-lists.yml is the fallback. Do not warm
-// production order lists here: each build loads tens of thousands of job cards
-// and any edit deletes the saved copy.
+// Pre-warm the heavy list snapshots so the Delivery + Production pages never hit
+// the empty-snapshot cold recompute (~25s) after a deploy busts the caches. Same
+// CRON_SECRET pattern as the internal endpoints above; .github/workflows/
+// warm-lists.yml hits it every few minutes. Warming stores BYTE-IDENTICAL
+// payloads (same compute, same snapshot keys) — only the timing of the recompute
+// moves off the request path, no figure changes (owner red line: input/output
+// figures must stay exact).
 app.post("/api/internal/warm-lists", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {
@@ -485,15 +631,54 @@ app.post("/api/internal/warm-lists", async (c) => {
   if (!(await constantTimeEqual(given, expected))) {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
-  // The health report for the IT Hub rides this 5-minute tick (lib/hub-health.ts).
-  const { sendHealthReport } = await import("./lib/hub-health");
-  c.executionCtx.waitUntil(
-    sendHealthReport(c.var.DB, c.env).catch((err) => console.error("[hub-health] send failed:", err)),
-  );
   const t0 = Date.now();
   const { DEFAULT_ORG_ID } = await import("./lib/tenant");
   const out: Record<string, unknown> = {};
-  // 1. Overdue counts — every dept page requests this on open, and health
+  // 1. Delivery page's PO list — the 20MB / ~25s cold-recompute one.
+  try {
+    const { warmPoListDeliveryVariant } = await import(
+      "./routes/production-orders"
+    );
+    const r = await warmPoListDeliveryVariant(c, DEFAULT_ORG_ID);
+    out.poList = { ok: true, rows: r.rows };
+  } catch (e) {
+    console.error("[warm-lists] poList failed:", e);
+    out.poList = { ok: false };
+  }
+  // 1b. Planning page's PO list variant (excludeCompleted=true) — a DIFFERENT
+  // snapshot key, previously unwarmed → cold ~10MB/~8s block on first load.
+  try {
+    const { warmPoListPlanningVariant } = await import(
+      "./routes/production-orders"
+    );
+    const r = await warmPoListPlanningVariant(c, DEFAULT_ORG_ID);
+    out.poListPlanning = { ok: true, rows: r.rows };
+  } catch (e) {
+    console.error("[warm-lists] poListPlanning failed:", e);
+    out.poListPlanning = { ok: false };
+  }
+  // 1c. Per-DEPT sheet snapshots (Fab Cut / Fab Sew / … / Packing) — each is a
+  // DISTINCT snapshot key the two variants above don't cover, so the first
+  // operator to open a dept sheet post-deploy paid a ~5–8s cold recompute
+  // ("打开卡很久"). Pre-build each here (best-effort per dept). 2026-07-31.
+  try {
+    const { warmPoListDeptVariant } = await import("./routes/production-orders");
+    const { DEPT_ORDER } = await import("./lib/lead-times");
+    const deptRows: Record<string, number> = {};
+    for (const dept of DEPT_ORDER) {
+      try {
+        const r = await warmPoListDeptVariant(c, DEFAULT_ORG_ID, dept);
+        deptRows[dept] = r.rows;
+      } catch (e) {
+        console.error(`[warm-lists] poListDept ${dept} failed:`, e);
+      }
+    }
+    out.poListDept = { ok: true, depts: deptRows };
+  } catch (e) {
+    console.error("[warm-lists] poListDept failed:", e);
+    out.poListDept = { ok: false };
+  }
+  // 1c. Overdue counts — every dept page requests this on open, and health
   // 2026-08-01 measured p50 7,990ms / p95 30,010ms on it: half of all calls
   // paid an ~8s cold recompute and the slowest hit the client's 30s abort.
   // Same cold-snapshot class as the dept sheet (#167), just a different
@@ -550,6 +735,25 @@ app.post("/api/internal/process-email-outbox", async (c) => {
   if (!(await constantTimeEqual(given, expected))) {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
+  // P4: System Health red-alert email rides this 5-minute tick, BEFORE the
+  // drain so a queued alert goes out on this same tick. Best-effort; never
+  // fails the drain. Rules + recipients: lib/health-alert.ts.
+  let healthAlert: unknown = null;
+  try {
+    const { runHealthAlertCheck } = await import("./lib/health-alert");
+    const { measureHealthBanner } = await import("./routes/admin-health");
+    const { enqueueEmail } = await import("./lib/email-outbox");
+    healthAlert = await runHealthAlertCheck({
+      db: c.var.DB as unknown as Parameters<typeof runHealthAlertCheck>[0]["db"],
+      measure: () => measureHealthBanner(c.env),
+      send: async (to, mail) => {
+        await enqueueEmail(c, { to, subject: mail.subject, html: mail.html, text: mail.text });
+      },
+      pageUrl: `${new URL(c.req.url).origin}/admin/health`,
+    });
+  } catch (e) {
+    console.warn("[process-email-outbox] health alert check failed:", e);
+  }
   try {
     const { processOutbox } = await import("./lib/email-outbox");
     const result = await processOutbox(
@@ -572,7 +776,21 @@ app.post("/api/internal/process-email-outbox", async (c) => {
     } catch (e) {
       console.warn("[process-email-outbox] ack chase failed:", e);
     }
-    return c.json({ ok: true, ...result, ackChased });
+    // Mail Center parity row 20: Delivered / Bounced for recent replies and
+    // new emails rides the same tick (also run from traffic). Best-effort.
+    let delivery: unknown = null;
+    try {
+      const { refreshOutboundDelivery, DELIVERY_REFRESH_LIMIT } = await import("./lib/mail-delivery-refresh");
+      delivery = await refreshOutboundDelivery(
+        c.var.DB,
+        c.env as unknown as { RESEND_API_KEY?: string; BREVO_API_KEY?: string },
+        DELIVERY_REFRESH_LIMIT,
+        Date.now(),
+      );
+    } catch (e) {
+      console.warn("[process-email-outbox] delivery refresh failed:", e);
+    }
+    return c.json({ ok: true, ...result, ackChased, healthAlert, delivery });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.error("[process-email-outbox] error:", e);
@@ -694,6 +912,34 @@ app.post("/api/internal/nightly-counter-rebuild", async (c) => {
   } catch (e) {
     console.error("[nightly-counter-rebuild] error:", e);
     return c.json({ ok: false, error: "rebuild failed" }, 500);
+  }
+});
+
+// Weekly AI report (AI Connector PR F, owner 2026-12-17). Every Monday 09:00
+// Malaysia time .github/workflows/mcp-weekly-report.yml POSTs here with the exam
+// score it measured and the AI-connector fixes merged that week. CRON_SECRET-
+// gated like the endpoints around it. It stores the report only and sends
+// nothing anywhere (lib/mcp-weekly-report.ts). Idempotent per week.
+app.post("/api/internal/mcp-weekly-report", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[mcp-weekly-report] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  try {
+    const { runWeeklyReport } = await import("./lib/mcp-weekly-report");
+    const body = await c.req.json().catch(() => ({}));
+    const r = await runWeeklyReport(c.var.DB, body);
+    // No measured exam score, or a bad `week`: nothing stored, so a later run can still fill it.
+    if (!r.ok) return c.json({ ok: false, error: r.error }, 422);
+    return c.json({ ok: true, created: r.created, questions: r.questions, wrong: r.wrong });
+  } catch (e) {
+    console.error("[mcp-weekly-report] error:", e);
+    return c.json({ ok: false, error: "report failed" }, 500);
   }
 });
 
@@ -881,6 +1127,34 @@ app.post("/api/internal/auto-clockout", async (c) => {
   }
 });
 
+// Nightly payroll draft refresh (owner 2026-12-04). CRON_SECRET-gated, before
+// authMiddleware like the triggers above. Recomputes the open months' DRAFT
+// payslips (current + previous Malaysia month, skipped once approved) so the
+// admin Payroll screen and the worker's My Pay read the same stored numbers.
+// Workflow: .github/workflows/payroll-draft-refresh.yml
+app.post("/api/internal/payroll-draft-refresh", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[payroll-draft-refresh] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  try {
+    const { refreshDraftPayslips } = await import("./routes/payslips");
+    const body = (await c.req.json().catch(() => ({}))) as { which?: unknown };
+    const which = body.which === "previous" || body.which === "current" ? body.which : undefined;
+    const periods = await refreshDraftPayslips(c, new Date(), which);
+    const failed = periods.filter((p) => p.outcome === "failed").length;
+    return c.json({ ok: failed === 0, refreshed: periods.filter((p) => p.outcome === "refreshed").length, locked: periods.filter((p) => p.outcome === "locked").length, failed, periods: periods.map((p) => ({ period: p.period, outcome: p.outcome })) }, failed === 0 ? 200 : 500);
+  } catch (err) {
+    console.error("[payroll-draft-refresh] error:", err);
+    return c.json({ ok: false, error: "trigger failed" }, 500);
+  }
+});
+
 // Inbound email ingestion — the standalone Cloudflare Email Worker
 // (hookka-email-worker) parses each received message and POSTs it here.
 // Registered BEFORE authMiddleware (machine-to-machine, no user session) and
@@ -923,6 +1197,27 @@ app.post("/api/mail-center/inbound", async (c) => {
 // it lands in the reporter's top-bar bell. Machine-to-machine, so registered
 // BEFORE authMiddleware and gated on IT_HUB_WEBHOOK_SECRET (x-it-hub-secret),
 // same constant-time pattern as above. Idempotent on the hub's event id.
+// Meetings, guest side: a booking link opened by someone outside the company.
+// Before authMiddleware on purpose; routes/meetings.ts proxies it to the hub as
+// a guest, rate-limited per IP.
+app.route("/api/public/meetings", publicMeetings);
+
+// Meetings staff directory, pushed hourly by .github/workflows/meetings-directory.yml.
+// CRON_SECRET-gated like the other internal endpoints.
+app.post("/api/internal/meetings-directory", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[meetings-directory] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "not configured" }, 503);
+  }
+  if ((c.req.header("x-cron-secret") || "") !== expected) return c.json({ ok: false, error: "forbidden" }, 403);
+  try {
+    return c.json({ ok: true, ...(await pushMeetingsDirectory(c.env, c.var.DB as never)) });
+  } catch (e) {
+    return c.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 502);
+  }
+});
+
 app.post("/api/it-support/hub-events", async (c) => {
   const expected = c.env.IT_HUB_WEBHOOK_SECRET;
   if (!expected || expected.length < 16) {
@@ -951,6 +1246,21 @@ app.post("/api/it-support/hub-events", async (c) => {
 // dashboard session — is the credential. See src/api/routes/push.ts.
 app.route("/api/push", push);
 
+// MCP connector — its own auth (Bearer hkmcp_ / ERP session cookie + CSRF on
+// the Allow form). Before authMiddleware on purpose; see routes/mcp.ts.
+app.route("/api/mcp", mcp);
+app.route("/.well-known", mcpWellKnown);
+// Round 4d (morning brief + urgent alerts): the 30-minute tick (CRON_SECRET,
+// fired by the agent heartbeat) and the email's unsubscribe link (its random
+// token is the credential). Both do their own auth; see routes/mcp-proactive.ts.
+app.route("/api/internal/mcp-proactive", mcpProactiveInternal);
+app.route("/api/mcp-proactive", mcpProactivePublic);
+// PR D (proactive alerts to the person responsible): the once-a-day run,
+// fired by the agent heartbeat (CRON_SECRET). See routes/mcp-alerts.ts.
+app.route("/api/internal/mcp-alerts", mcpAlertsInternal);
+// The clock-record push to Houzs HRMS, fired by the agent heartbeat (CRON_SECRET).
+app.route("/api/internal/hrms", hrmsInternal);
+
 // Global auth gate for /api/* — skips PUBLIC_PATHS (login/logout/health) and
 // PUBLIC_PREFIXES (worker-auth, worker, fg-units) handled inside the middleware.
 // MUST be registered BEFORE any route that touches business data.
@@ -969,6 +1279,8 @@ app.use("/api/*", authMiddleware);
 // AFTER authMiddleware, because it needs userId and userRole on the context.
 // Roles outside SCOPED_ROLES pass through untouched.
 app.use("/api/*", customerScopeMiddleware);
+// The write half: a salesperson may not change another salesperson's SO / DO.
+app.use("/api/*", customerScopeWriteGuard);
 
 // Phase C #1 quick-win — resolves the authenticated user's orgId and stashes
 // it on the Hono context. Routes consume via getOrgId(c) / withOrgScope(c, ...)
@@ -992,6 +1304,13 @@ app.use("/api/*", tenantMiddleware);
 // allow the request (we never lock real users out on a KV blip).
 app.use("/api/*", apiRateLimit({ exempt: ["/api/health", "/api/pg-ping"] }));
 
+// ETag / 304 on the GET lists the screens poll (notifications bell, IT
+// Support, presence, scan queue, dashboard — list in lib/poll-etag.ts). An
+// unchanged poll costs headers, not the list; bodies are never changed.
+// AFTER auth + tenant (the tag includes userId / orgId), before every route.
+// Cross-system review P3 (Houzs#5484, itself ported from #888).
+app.use("/api/*", pollEtag);
+
 // ---------------------------------------------------------------------------
 // Auth-gated routes (registered AFTER authMiddleware)
 // ---------------------------------------------------------------------------
@@ -1009,6 +1328,7 @@ app.use("/api/*", apiRateLimit({ exempt: ["/api/health", "/api/pg-ping"] }));
 import customers from "./routes/customers";
 import bom from "./routes/bom";
 import products from "./routes/products";
+import productCosting from "./routes/product-costing";
 import globalSearch from "./routes/search";
 import productConfigs from "./routes/product-configs";
 import workers from "./routes/workers";
@@ -1062,6 +1382,7 @@ import publicKpiSurvey from "./routes/public-kpi-survey";
 import cncTemplates from "./routes/cnc-templates";
 import cncCutList from "./routes/cnc-cut-list";
 import invoices from "./routes/invoices";
+import docImport from "./routes/doc-import";
 import payments from "./routes/payments";
 import supplierPayments from "./routes/supplier-payments";
 // Phase 4 — production / inventory / supplier
@@ -1088,6 +1409,7 @@ import goodsInTransit from "./routes/goods-in-transit";
 import suppliers from "./routes/suppliers";
 import supplierMaterials from "./routes/supplier-materials";
 import supplierScorecards from "./routes/supplier-scorecards";
+import procurementReports from "./routes/procurement-reports";
 import priceHistory from "./routes/price-history";
 // Auth — login portal + admin user CRUD
 import auth from "./routes/auth";
@@ -1095,6 +1417,8 @@ import auth from "./routes/auth";
 import authOauth from "./routes/auth-oauth";
 // Phase C.6 — TOTP 2FA enrollment + verify.
 import authTotp from "./routes/auth-totp";
+// Hardening batch 2026-11-08 — "Signed-in devices" (list / revoke own sessions).
+import authSessions from "./routes/auth-sessions";
 import users from "./routes/users";
 import presence from "./routes/presence";
 import bomMasterTemplates from "./routes/bom-master-templates";
@@ -1114,9 +1438,11 @@ import jobCards from "./routes/job-cards";
 import auditEvents from "./routes/audit-events";
 import dashboardOverview from "./routes/dashboard-overview";
 import dashboardPrototype from "./routes/dashboard-prototype";
+import floorLive from "./routes/floor-live";
 import dashboardFinance from "./routes/dashboard-finance";
 import kpi from "./routes/kpi";
 import itSupport from "./routes/it-support";
+import meetings, { publicMeetings, pushMeetingsDirectory } from "./routes/meetings";
 import connectLogin from "./routes/connect-login";
 // Phase C #4 quick-win — MDM duplicate-detection review queue.
 import mdm from "./routes/mdm";
@@ -1129,6 +1455,7 @@ import files from "./routes/files";
 import push from "./routes/push";
 import { authMiddleware } from "./lib/auth-middleware";
 import { tenantMiddleware } from "./lib/tenant";
+import { pollEtag } from "./lib/poll-etag";
 import { timingMiddleware } from "./lib/observability";
 import { reportWorkerError } from "./lib/monitoring";
 import { apiRateLimit } from "./lib/api-rate-limit";
@@ -1138,6 +1465,7 @@ import { apiRateLimit } from "./lib/api-rate-limit";
 // (verified 2026-04-26). The import block name is kept for git-history
 // continuity; the routes themselves are fully durable.
 import accounting, { rebuildArCounterSen, rebuildApCounterSen } from "./routes/accounting";
+import fx from "./routes/fx";
 import attendance from "./routes/attendance";
 import workingHourEntries from "./routes/working-hour-entries";
 import payrollHourDeductions from "./routes/payroll-hour-deductions";
@@ -1151,6 +1479,8 @@ import consignmentNotes from "./routes/consignment-notes";
 import cnPackingLists from "./routes/cn-packing-lists";
 import consignmentOrders from "./routes/consignment-orders";
 import stockAdjustments from "./routes/stock-adjustments";
+// Warehouse › Stock Take — quantity-only count + usage (WORK-TRACKER 133).
+import stockCount from "./routes/stock-count";
 import drivers from "./routes/drivers";
 import threePlVehicles from "./routes/three-pl-vehicles";
 import threePlDrivers from "./routes/three-pl-drivers";
@@ -1169,6 +1499,7 @@ import payRules from "./routes/pay-rules";
 import payslips from "./routes/payslips";
 import productionLeadtimes from "./routes/production-leadtimes";
 import jobcardSync from "./routes/jobcard-sync";
+import productionOrderLines from "./routes/production-order-lines";
 import promiseDate from "./routes/promise-date";
 // Customer Service Agent (orchestrator): /api/cs-agent/promise = reasoned
 // promise date, materials → production → delivery (chain engine +
@@ -1184,6 +1515,7 @@ import planningSchedule from "./routes/planning-schedule";
 import scheduleProposals from "./routes/schedule-proposals";
 import deliveryAgent, { internal as deliveryAgentInternal } from "./routes/delivery-agent";
 import agentHeartbeat from "./routes/agent-heartbeat";
+import { hrmsInternal } from "./routes/hrms-sync";
 import scanPo from "./routes/scan-po";
 import scanSupplier from "./routes/scan-supplier";
 import partyAliases from "./routes/party-aliases";
@@ -1214,11 +1546,22 @@ import mailCenter from "./routes/mail-center";
 // across browsers/users via the backend; personal layout stays in localStorage.
 import datagridLayouts from "./routes/datagrid-layouts";
 import { announcementsAdmin, announcementsWorker } from "./routes/announcements";
+import { registerEntityAudit } from "./lib/entity-audit-routes";
+
+// Audit trail (owner 2026-12-13): who / when / what changed around the watched
+// writes. Must sit after auth + tenant and before the routes it watches.
+registerEntityAudit(app);
 
 app.route("/api/customers", customers);
 app.route("/api/mail-center", mailCenter);
+// STAGING ONLY (never PR'd into main): both 404 off staging.
+import stagingMail from "./routes/staging-mail";
+app.route("/api/staging-mail", stagingMail);
+import stagingSchema from "./routes/staging-schema";
+app.route("/api/staging-schema", stagingSchema);
 app.route("/api/datagrid-layouts", datagridLayouts);
 app.route("/api/bom", bom);
+app.route("/api/product-costing", productCosting);
 app.route("/api/products", products);
 // Unified cross-module search behind the Ctrl+K palette (see routes/search.ts).
 app.route("/api/search", globalSearch);
@@ -1284,6 +1627,8 @@ app.route("/api/public/survey", publicKpiSurvey);
 app.route("/api/cnc-templates", cncTemplates);
 app.route("/api/cnc-cut-list", cncCutList);
 app.route("/api/invoices", invoices);
+// HK-0002 — the shared document importer (dry run + all-or-nothing apply).
+app.route("/api/doc-import", docImport);
 app.route("/api/payments", payments);
 app.route("/api/supplier-payments", supplierPayments);
 // Phase 4
@@ -1326,6 +1671,8 @@ app.all("/api/supplier-material-bindings/*", (c) => {
   return c.redirect(`/api/supplier-materials${suffix}`, 308);
 });
 app.route("/api/supplier-scorecards", supplierScorecards);
+// Procurement › Reports (review pass 2, H2-5 / H2-6) — read-only.
+app.route("/api/procurement-reports", procurementReports);
 app.route("/api/price-history", priceHistory);
 // Auth
 // MUST mount /api/auth/oauth and /api/auth/totp BEFORE /api/auth so the
@@ -1334,6 +1681,7 @@ app.route("/api/price-history", priceHistory);
 // 404 the OAuth/TOTP paths.
 app.route("/api/auth/oauth", authOauth);
 app.route("/api/auth/totp", authTotp);
+app.route("/api/auth/sessions", authSessions);
 app.route("/api/auth", auth);
 app.route("/api/users", users);
 app.route("/api/presence", presence);
@@ -1361,6 +1709,7 @@ app.route("/api/audit-events", auditEvents);
 app.route("/api/dashboard/overview", dashboardOverview);
 // Read-only feed for the /dashboard-experimental page.
 app.route("/api/dashboard/prototype", dashboardPrototype);
+app.route("/api/dashboard/floor-live", floorLive);
 // Finance tab: ledger-derived, accounting-permission gated, never cached/shared.
 app.route("/api/dashboard/finance", dashboardFinance);
 // KPI module (owner 2026-08-06). /me is self-only; every other route is
@@ -1369,6 +1718,7 @@ app.route("/api/kpi", kpi);
 // IT Support: a proxy to the Houzs IT Hub. Self-scoped like /api/kpi/me (the
 // reporter is the session's user), so signed in is the only gate.
 app.route("/api/it-support", itSupport);
+app.route("/api/meetings", meetings);
 // Houzs Connect checking a Hookka account (routes/connect-login.ts).
 app.route("/api/connect", connectLogin);
 // Phase C #4 quick-win — MDM duplicate-detection review queue. Routes
@@ -1391,6 +1741,8 @@ app.route("/api/sheets-sync", sheetsSync);
 // 2026-04-26 — the original "writes are in-memory, reset on deploy"
 // claim was stale and actively misleading the next dev.
 app.route("/api/accounting", accounting);
+// Setup › Currency & FX (owner 2026-10-20): monthly rates + FX gain / loss accounts.
+app.route("/api/fx", fx);
 app.route("/api/attendance", attendance);
 app.route("/api/working-hour-entries", workingHourEntries);
 app.route("/api/payroll-hour-deductions", payrollHourDeductions);
@@ -1409,6 +1761,7 @@ app.route("/api/consignment-notes", consignmentNotes);
 app.route("/api/cn-packing-lists", cnPackingLists);
 app.route("/api/consignment-orders", consignmentOrders);
 app.route("/api/stock-adjustments", stockAdjustments);
+app.route("/api/stock-count", stockCount);
 app.route("/api/drivers", drivers);
 app.route("/api/three-pl-vehicles", threePlVehicles);
 app.route("/api/three-pl-drivers", threePlDrivers);
@@ -1436,6 +1789,7 @@ app.route("/api/production/leadtimes", productionLeadtimes);
 // Fixes the "BOM edited after POs existed" class of bug — see
 // migrations/0027, 0029 (sofa UPH/PKG backfill).
 app.route("/api/production/sync-jobcards-from-bom", jobcardSync);
+app.route("/api/production/order-lines", productionOrderLines);
 app.route("/api/promise-date", promiseDate);
 // CS Agent orchestrator — GET /promise (SO or product what-if) + GET
 // /procurement/readiness (Procurement Agent's data-prerequisite gate).
@@ -1518,15 +1872,17 @@ app.route("/api/assistant", assistant);
 // for every agent. Mounted AFTER reports so ./routes/agent-console.ts can
 // import dispatchReport from ./routes/reports without a cycle at runtime.
 import agentConsole from "./routes/agent-console";
+import { BUILD_COMMIT } from "./build-stamp";
+import mcp, { wellKnown as mcpWellKnown, setMcpApp } from "./routes/mcp";
+import mcpAdmin from "./routes/mcp-admin";
+import { internal as mcpProactiveInternal, publicRoutes as mcpProactivePublic, me as mcpProactiveMe } from "./routes/mcp-proactive";
+import { internal as mcpAlertsInternal, settings as mcpAlertsSettings } from "./routes/mcp-alerts";
 app.route("/api/agents", agentConsole);
 app.route("/api/org-chart", orgChart);
 app.route("/api/user-permissions", userPermissions);
-// STAGING ONLY (never PR'd into main): sent-mail viewer, 404s off staging.
-import stagingMail from "./routes/staging-mail";
-app.route("/api/staging-mail", stagingMail);
-// STAGING ONLY, never PR into main: read-only schema check, see routes/staging-schema.ts.
-import stagingSchema from "./routes/staging-schema";
-app.route("/api/staging-schema", stagingSchema);
+app.route("/api/mcp-admin/proactive", mcpProactiveMe);
+app.route("/api/mcp-admin/alerts", mcpAlertsSettings);
+app.route("/api/mcp-admin", mcpAdmin);
 
 // Catch-all error handler (Sprint 5). Hono's default behaviour is to surface
 // a 500 with the error message — fine for dev, but in prod we want every
@@ -1610,5 +1966,7 @@ app.all("/api/*", (c) => {
     404,
   );
 });
+
+setMcpApp(app as unknown as Parameters<typeof setMcpApp>[0]);
 
 export default app;

@@ -21,6 +21,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
+import { hubFileHeaders } from "../lib/hub-file-headers";
 import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
 
@@ -33,7 +34,9 @@ const TICKET_STATUSES = new Set([
 ]);
 // What the browser may set on a new ticket. Every reporter_* field, user_agent
 // and app_version are filled in here from the session and the request.
-const TICKET_FIELDS = ["title", "description", "type", "priority", "occurred_at", "page_url"] as const;
+// `module` is the sidebar group the request is about (lib/it-support-module.ts);
+// the hub's Reports group requests by it.
+const TICKET_FIELDS = ["title", "description", "type", "priority", "occurred_at", "page_url", "module"] as const;
 
 const ctxGet = (c: Context<Env>, k: string): string =>
   (c as unknown as { get: (k: string) => string | undefined }).get(k) ?? "";
@@ -87,7 +90,7 @@ async function relay(c: Context<Env>, call: Promise<Response>): Promise<Response
 
 type Reporter = { name: string; email: string; department: string };
 
-async function loadReporter(c: Context<Env>, userId: string): Promise<Reporter> {
+export async function loadReporter(c: Context<Env>, userId: string): Promise<Reporter> {
   type Row = { email?: string | null; displayName?: string | null; display_name?: string | null; department?: string | null };
   let row: Row | null = null;
   try {
@@ -214,11 +217,7 @@ app.get("/attachments/:id", async (c) => {
   if (!res.ok || !res.body) {
     return c.json({ success: false, error: "IT Support is temporarily unavailable. Please try again." }, 502);
   }
-  const headers = new Headers();
-  headers.set("Content-Type", res.headers.get("Content-Type") ?? "application/octet-stream");
-  const disposition = res.headers.get("Content-Disposition");
-  if (disposition) headers.set("Content-Disposition", disposition);
-  return new Response(res.body, { status: 200, headers });
+  return new Response(res.body, { status: 200, headers: hubFileHeaders(res) });
 });
 
 // ---- Hub -> Hookka: IT replied on, or moved, a ticket -----------------------
@@ -242,7 +241,7 @@ const STATUS_LABEL: Record<string, string> = {
 const NEEDS_REPORTER = new Set(["waiting_reporter", "resolved"]);
 
 let notificationsUserColumn: Promise<void> | null = null;
-const ensureNotificationsUserColumn = (db: Parameters<typeof runSelfApply>[0]) =>
+export const ensureNotificationsUserColumn = (db: Parameters<typeof runSelfApply>[0]) =>
   memoizeSelfApply(
     () => notificationsUserColumn,
     (p) => { notificationsUserColumn = p; },

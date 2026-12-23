@@ -29,7 +29,7 @@
 // ============================================================
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import {
   Camera,
   Search,
@@ -56,12 +56,25 @@ import { deriveBarcodeToken } from "@/lib/job-card-id";
 import { deriveWipName } from "@/lib/wip-name";
 import { todayYmdMY } from "@/lib/utils";
 import { z } from "zod";
+import { DeptDayCard, type DeptDay } from "./dept-day-card";
+import { DeptCompletedCard } from "./dept-completed-card";
 import {
   asSequenceLockRefusal,
   blockingDepartments,
+  UNLOCK_REASONS,
+  OTHER_PREFIX,
+  UNLOCK_REASON_MIN,
   type SequenceLockRefusal,
 } from "@/lib/sequence-unlock";
-import { DeptDayCard, type DeptDay } from "./dept-day-card";
+
+// The worker sees the reasons in their own language; the value sent to the
+// server stays the English label, so the report groups one vocabulary.
+const UNLOCK_REASON_KEYS = [
+  "scan.unlockReasonNotRecorded",
+  "scan.unlockReasonNotApplicable",
+  "scan.unlockReasonUrgent",
+  "scan.unlockReasonOther",
+] as const;
 
 // Loose passthrough envelopes — runtime validation at boundaries while
 // keeping the page's local Order/JobCard types as the typed view of `data`.
@@ -252,7 +265,8 @@ type Result =
   | {
       kind: "blocked";
       refusal: SequenceLockRefusal;
-      retry: () => void;
+      /** Re-posts the same scan with the worker's chosen reason attached. */
+      retry: (reason: string) => void;
     }
   // Department QR (owner 2026-06-11): "I am now working in <dept>" — the
   // day's hours re-route to this department (and, for per-line QRs, this
@@ -300,6 +314,8 @@ type TodaySnapshot = {
     workedMinutes: number;
     productionMinutes: number;
     efficiencyPct: number;
+    /** Helper / 杂工 (owner 2026-11-11): no personal efficiency, shown as "—". */
+    isHelper?: boolean;
   };
 };
 
@@ -375,10 +391,15 @@ async function probeCameraState(): Promise<CameraPermState> {
 
 export default function WorkerScanPage() {
   const t = useT();
-  const navigate = useNavigate();
   const [params] = useSearchParams();
   const [input, setInput] = useState("");
   const [result, setResult] = useState<Result>({ kind: "idle" });
+  // The reason picker on the blocked card — the same list the desktop offers
+  // (PRD T-013 R11), so the weekly review can tell a real skip from a
+  // recording gap whichever screen released the lock.
+  const [unlockReason, setUnlockReason] = useState<string>(UNLOCK_REASONS[0]);
+  const [unlockOther, setUnlockOther] = useState("");
+  const [unlockArmed, setUnlockArmed] = useState(false);
   const [loading, setLoading] = useState(false);
 
   // Live camera path — opens a fullscreen overlay with a <video> element
@@ -2259,10 +2280,10 @@ export default function WorkerScanPage() {
         setResult({
           kind: "blocked",
           refusal,
-          retry: () =>
+          retry: (reason: string) =>
             void handleConfirmScan({
               ...(opts ?? {}),
-              unlock: { reason: "Released on the shop floor" },
+              unlock: { reason },
             }),
         });
         return;
@@ -2319,11 +2340,6 @@ export default function WorkerScanPage() {
           setTimeout(() => {
             processNextInQueue(rest);
           }, 700);
-        } else if (data.data.pendingApproval) {
-          navigate("/worker/tasks", {
-            replace: true,
-            state: { sentForApproval: `${ctx.order.poNo} · ${wipNameFor(ctx.jobCard, ctx.order)}` },
-          });
         }
       } else {
         // C (BUG-2026-06-08): a PACKING "already done / full" response must
@@ -2378,12 +2394,16 @@ export default function WorkerScanPage() {
         } else {
           setResult({
             kind: "error",
+            // Server scan gate (owner 2026-11-17, src/api/lib/scan-gate.ts):
+            // punch in + scan the department QR before completing a card.
             message:
-              data.code === "NOT_ISSUED_TO_YOU"
-                ? t("scan.notIssuedToYou")
-                : data.code === "ISSUED_TO_OTHER"
-                  ? t("scan.issuedToOther")
-                  : data.error || t("common.error"),
+              data.code === "PUNCH_IN_FIRST"
+                ? t("scan.deptNeedPunchIn")
+                : data.code === "NOT_ISSUED_TO_YOU"
+                  ? t("scan.notIssuedToYou")
+                  : data.code === "ISSUED_TO_OTHER"
+                    ? t("scan.issuedToOther")
+                    : data.error || t("common.error"),
           });
         }
       }
@@ -2453,6 +2473,9 @@ export default function WorkerScanPage() {
   return (
     <div className="space-y-4 pt-2">
       <h1 className="text-xl font-bold">{t("scan.title")}</h1>
+
+      {/* Owner 2026-11-12: everyone sees the department's count each time they open Scan. */}
+      <DeptCompletedCard />
 
       {/* Batch-upload progress badge */}
       {batchActive && (
@@ -2941,26 +2964,60 @@ export default function WorkerScanPage() {
             </div>
           </div>
           {result.refusal.canSelfUnlock && (
-            <button
-              type="button"
-              // Two taps on purpose: the first opens the confirm, the second
-              // commits. A single big button next to a camera view is a
-              // mis-tap waiting to happen, and every release is audited.
-              onClick={() => {
-                if (
-                  window.confirm(t("scan.unlockConfirm"))
-                ) {
-                  result.retry();
+            <>
+              <label className="mt-4 block text-sm">{t("scan.unlockWhy")}</label>
+              <select
+                className="mt-1 h-12 w-full rounded-lg border border-[#E8D9A8] bg-white px-3 text-base text-[#1F1D1B]"
+                value={unlockReason}
+                onChange={(e) => setUnlockReason(e.target.value)}
+              >
+                {UNLOCK_REASONS.map((r, i) => (
+                  <option key={r} value={r}>
+                    {t(UNLOCK_REASON_KEYS[i] ?? "scan.unlockReasonOther")}
+                  </option>
+                ))}
+              </select>
+              {unlockReason === "Other" ? (
+                <input
+                  type="text"
+                  maxLength={200}
+                  placeholder={t("scan.unlockSayWhat")}
+                  className="mt-2 h-12 w-full rounded-lg border border-[#E8D9A8] bg-white px-3 text-base text-[#1F1D1B]"
+                  value={unlockOther}
+                  onChange={(e) => setUnlockOther(e.target.value)}
+                />
+              ) : null}
+              <button
+                type="button"
+                // Two taps on purpose: the first opens the confirm, the second
+                // commits. A single big button next to a camera view is a
+                // mis-tap waiting to happen, and every release is audited.
+                disabled={
+                  unlockReason === "Other" && unlockOther.trim().length < UNLOCK_REASON_MIN
                 }
-              }}
-              className="mt-4 w-full rounded-lg bg-[#7A5610] px-4 py-3 text-base font-semibold text-white active:bg-[#5E420C]"
-            >
-              {t("scan.unlockAndComplete")}
-            </button>
+                onClick={() => {
+                  // No native confirm on the floor: the first tap arms, the
+                  // second commits. Every release is audited.
+                  if (!unlockArmed) {
+                    setUnlockArmed(true);
+                    return;
+                  }
+                  setUnlockArmed(false);
+                  result.retry(
+                    unlockReason === "Other"
+                      ? `${OTHER_PREFIX}${unlockOther.trim()}`
+                      : unlockReason,
+                  );
+                }}
+                className="mt-3 w-full rounded-lg bg-[#7A5610] px-4 py-3 text-base font-semibold text-white active:bg-[#5E420C] disabled:opacity-50"
+              >
+                {unlockArmed ? t("scan.unlockConfirm") : t("scan.unlockAndComplete")}
+              </button>
+            </>
           )}
-          <p className="mt-2 text-center text-[11px] text-[#7A5610]/70">
-            {t("scan.unlockLaterSupervisor")}
-          </p>
+          {!result.refusal.canSelfUnlock && (
+            <p className="mt-3 text-sm">{t("scan.blockedAskSupervisor")}</p>
+          )}
         </div>
       )}
 
@@ -3208,9 +3265,11 @@ export default function WorkerScanPage() {
             />
             <Kpi
               label={t("team.colEfficiency")}
-              value={`${today.totals.efficiencyPct}%`}
+              value={today.totals.isHelper ? "—" : `${today.totals.efficiencyPct}%`}
               tone={
-                today.totals.efficiencyPct >= 80
+                today.totals.isHelper
+                  ? undefined
+                  : today.totals.efficiencyPct >= 80
                   ? "good"
                   : today.totals.efficiencyPct >= 60
                     ? "warn"

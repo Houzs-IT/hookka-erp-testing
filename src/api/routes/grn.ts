@@ -20,18 +20,17 @@
 // DRAFT/CONFIRMED/POSTED commitment lifecycle. Post-to-stock requires
 // arrival_state = 'ARRIVED'.
 // ---------------------------------------------------------------------------
-import { Hono, type Context } from "hono";
-import { runSelfApply } from "../lib/self-apply";
+import { Hono } from "hono";
+import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import { ensureUnitPricePrecision } from "../lib/unit-price-precision";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
-import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
+import { idempotent } from "../lib/idempotency";
 import { makeLedgerEntry } from "../../lib/costing";
 import { emitAudit } from "../lib/audit";
+import { ensurePurchaseReturnTables } from "../lib/purchase-return-create";
 import { learnSupplierBindings } from "../lib/supplier-binding-learn";
 import { availableQty as computeAvailableQty, clampDecrement } from "../../lib/convert-chain";
-import { loadGrnReturnedQty } from "../lib/purchase-return-create";
-import { alignCommittedLines, planGrnDraftLines, validateClaimedLinks, type PoItemRow, type PoRow } from "../lib/grn-line-edit";
 import {
   checkGrnLineQtyEdit,
   isGrnFullyLockedByDownstreamPi,
@@ -39,13 +38,10 @@ import {
   grnLineInvoicedQty,
 } from "../../lib/purchase-edit-rules";
 import { PO_ITEMS_ORDER, ensurePoItemLineNo } from "./purchase-orders";
+import { todayYmdMY } from "../../lib/utils";
+import { mytYymm } from "../../lib/doc-number";
 
 const app = new Hono<Env>();
-
-/** Set only by the purchase-invoice route's in-process call (its auto receipt); never from a request. */
-function isAutoReceipt(c: Context<Env>): boolean {
-  return (c as unknown as { get: (k: string) => unknown }).get("autoReceipt") === true;
-}
 
 // ---------------------------------------------------------------------------
 // Runtime schema self-apply — runs once per isolate boot.
@@ -53,9 +49,8 @@ function isAutoReceipt(c: Context<Env>): boolean {
 // ---------------------------------------------------------------------------
 let grnMigrationPromise: Promise<void> | null = null;
 
-function ensureGrnMigrations(db: D1Database): Promise<void> {
-  if (grnMigrationPromise) return grnMigrationPromise;
-  grnMigrationPromise = (async () => {
+export function ensureGrnMigrations(db: D1Database): Promise<void> {
+  return memoizeSelfApply(() => grnMigrationPromise, (p) => { grnMigrationPromise = p; }, async () => {
     // A unit price is a RATE with four decimals of sen. Shared with the PO and
     // PI routes so the three cannot drift apart again.
     await ensureUnitPricePrecision(db);
@@ -106,14 +101,7 @@ function ensureGrnMigrations(db: D1Database): Promise<void> {
         "WHERE status = 'POSTED' AND (arrival_state IS NULL OR arrival_state <> 'ARRIVED')",
     ];
     await runSelfApply(db, "grn", stmts);
-  })().catch((err) => {
-    // A FAILED round must not be remembered as done — otherwise one
-    // transient blip leaves the column unapplied for the life of this
-    // isolate. Dropping the memo lets the next request retry.
-    grnMigrationPromise = null;
-    throw err;
   });
-  return grnMigrationPromise;
 }
 
 // ---------------------------------------------------------------------------
@@ -282,12 +270,10 @@ type GRNItemRow = {
   // folds invoiced_qty → invoicedQty on read; dual-key for raw/mock rows.
   invoicedQty?: number | null;
   invoiced_qty?: number | null;
-  poItemId?: string | null;
-  po_item_id?: string | null;
+  // The PO this line receives (multi-PO receipts own the PO per line).
+  // toCamel folds po_id → poId; dual-key.
   poId?: string | null;
   po_id?: string | null;
-  // Not a column — attached by attachReturnedQty (BUG-2026-09-24-206).
-  returnedQty?: number;
 };
 
 type PurchaseOrderRow = {
@@ -337,20 +323,12 @@ function deriveArrivalState(row: GRNRow): ArrivalState {
 
 function rowToItem(r: GRNItemRow) {
   // Convert-chain: invoiced_qty may be absent on rows predating the column
-  // (defaults to 0). available = accepted − invoiced − returned-before-billing,
-  // floored at 0 (BUG-2026-09-24-206). Exposed so the PI picker can show
-  // remaining-to-invoice per GRN line. returnedQty is attached by
-  // attachReturnedQty below; absent means nothing returned.
+  // (defaults to 0). available = accepted − invoiced, floored at 0. Exposed
+  // so the PI picker can show remaining-to-invoice per GRN line.
   const invoicedQty = Number(r.invoicedQty ?? r.invoiced_qty ?? 0) || 0;
-  const returnedQty = Number(r.returnedQty ?? 0) || 0;
   return {
     id: r.id,
     poItemIndex: r.poItemIndex ?? 0,
-    // Which PO line this line draws down (multi-PO receipts). Returned so a
-    // client can show it and send the line's id back on edit; the server keeps
-    // the stored value, a client cannot change it here.
-    poId: ((r.poId ?? r.po_id) ?? "") || null,
-    poItemId: ((r.poItemId ?? r.po_item_id) ?? "") || null,
     materialCode: r.materialCode ?? "",
     materialName: r.materialName ?? "",
     // Supplier SKU is filled by fillGrnSupplierSku after the GRN is built (it
@@ -364,15 +342,53 @@ function rowToItem(r: GRNItemRow) {
     rejectionReason: r.rejectionReason,
     unitPrice: r.unitPrice,
     invoicedQty,
-    returnedQty,
-    availableQty: computeAvailableQty(Number(r.acceptedQty) || 0, invoicedQty + returnedQty),
+    availableQty: computeAvailableQty(Number(r.acceptedQty) || 0, invoicedQty),
+    // Review H1-5: the PO this line came from. Blank on legacy single-PO lines
+    // (the header PO owns them); poNumber is filled by fillGrnLinePoNumbers.
+    poId: String(r.poId ?? r.po_id ?? "").trim(),
+    poNumber: "",
   };
 }
 
-/** Stamp each GRN line with what was returned off it before billing. */
-async function attachReturnedQty(db: D1Database, items: GRNItemRow[]): Promise<void> {
-  const returned = await loadGrnReturnedQty(db, items.map((it) => it.id));
-  for (const it of items) it.returnedQty = returned.get(String(it.id)) ?? 0;
+type GrnPoLike = { poId: string; poNumber: string; items: Array<{ poId: string; poNumber: string }> };
+
+/**
+ * Review H1-5 — name the PO on every GRN line. A line with its own `po_id`
+ * gets that PO's number; a line without one belongs to the header PO.
+ * Read-only: one SELECT over the distinct line PO ids. Mutates the built GRNs.
+ */
+export async function fillGrnLinePoNumbers(db: D1Database, grns: GrnPoLike[]): Promise<void> {
+  const ids = new Set<string>();
+  for (const g of grns) {
+    for (const it of g.items) {
+      if (it.poId && it.poId !== g.poId) ids.add(it.poId);
+    }
+  }
+  const numbers = new Map<string, string>();
+  if (ids.size > 0) {
+    const list = [...ids];
+    try {
+      const res = await db
+        .prepare(`SELECT id, poNo FROM purchase_orders WHERE id IN (${list.map(() => "?").join(", ")})`)
+        .bind(...list)
+        .all<{ id: string; poNo?: string | null; po_no?: string | null }>();
+      for (const r of res.results ?? []) numbers.set(r.id, String(r.poNo ?? r.po_no ?? ""));
+    } catch (err) {
+      console.warn("[grn] line PO numbers:", err);
+    }
+  }
+  for (const g of grns) {
+    for (const it of g.items) {
+      if (!it.poId) {
+        it.poId = g.poId;
+        it.poNumber = g.poNumber;
+      } else if (it.poId === g.poId) {
+        it.poNumber = g.poNumber;
+      } else {
+        it.poNumber = numbers.get(it.poId) || it.poId;
+      }
+    }
+  }
 }
 
 type GrnLike = { supplierId: string; items: Array<{ supplierSKU: string; materialCode: string; unitPrice: number }> };
@@ -474,9 +490,8 @@ function genBatchId(grnId: string, lineIdx: number): string {
 // Generate next GRN number — scans existing numbers for the current YYMM
 // prefix and increments. Falls back to 001. Matches the in-memory
 // "GRN-YYMM-NNN" format.
-async function generateGrnNumber(db: D1Database): Promise<string> {
-  const now = new Date();
-  const yymm = `${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, "0")}`;
+export async function generateGrnNumber(db: D1Database): Promise<string> {
+  const yymm = mytYymm();
   const prefix = `GRN-${yymm}-`;
   const res = await db
     .prepare(
@@ -488,19 +503,6 @@ async function generateGrnNumber(db: D1Database): Promise<string> {
   return `${prefix}${String(seq).padStart(3, "0")}`;
 }
 
-// Two GRNs created in the same instant both read the same last number above
-// and the second INSERT hits ux_grns_grn_number. Same answer as the PO number
-// (purchase-orders.ts 5.3): the create route catches the collision, reads the
-// next number and retries.
-const GRN_NUMBER_RETRY_LIMIT = 5;
-const GRN_NUMBER_BUSY_ERROR =
-  "Another GRN was being saved at the same moment and took this GRN number. Please try again.";
-
-function isGrnNumberCollision(e: unknown): boolean {
-  const msg = e instanceof Error ? e.message : String(e);
-  return /grn_?number/i.test(msg) && /duplicate key|23505|UNIQUE constraint failed/i.test(msg);
-}
-
 async function fetchGRN(db: D1Database, id: string) {
   const [grn, itemsRes] = await Promise.all([
     db.prepare("SELECT * FROM grns WHERE id = ?").bind(id).first<GRNRow>(),
@@ -510,46 +512,20 @@ async function fetchGRN(db: D1Database, id: string) {
       .all<GRNItemRow>(),
   ]);
   if (!grn) return null;
-  const items = itemsRes.results ?? [];
-  await attachReturnedQty(db, items);
-  return rowToGRN(grn, items);
+  return rowToGRN(grn, itemsRes.results ?? []);
 }
 
 // ---------------------------------------------------------------------------
 // Resolve a GRN line to the underlying RawMaterial row. Tries, in order:
-//   0. The PO line the receipt draws down (grn_items.po_item_id) — its
-//      materialCode IS the item code that was ordered.
 //   1. Split materialName on " - " — newer POs encode "itemCode - desc".
 //   2. Map materialCode (= supplierSku) via supplier_material_bindings.
-//   3. Fall back to description match — ONLY when exactly one raw material
-//      carries that description.
-//
-// Why 0 and the "exactly one" rule: a PO-sourced GRN line stores a blank
-// material_code (BUG-2026-08-13-052), so it used to fall straight through to
-// `description = ? LIMIT 1`. Five raw materials are named "WHITE SPONGE";
-// receiving NLY-D12-6MM posted the stock onto D12-0.5 (measured on staging,
-// 2026-09-24). An ambiguous name now resolves to nothing and the line is
-// reported in unresolvedLines instead of guessed.
+//   3. Fall back to description match.
 // ---------------------------------------------------------------------------
-async function resolveRmForGRNItem(
+export async function resolveRmForGRNItem(
   db: D1Database,
   materialCode: string,
   materialName: string,
-  poItemId?: string | null,
 ): Promise<RawMaterialRow | null> {
-  if (poItemId) {
-    const hit = await db
-      .prepare(
-        `SELECT rm.id, rm.itemCode, rm.description, rm.balanceQty
-           FROM purchase_order_items poi
-           JOIN raw_materials rm ON rm.itemCode = poi.materialCode
-          WHERE poi.id = ? LIMIT 1`,
-      )
-      .bind(poItemId)
-      .first<RawMaterialRow>();
-    if (hit) return hit;
-  }
-
   const dashIdx = materialName.indexOf(" - ");
   if (dashIdx > 0) {
     const codeFragment = materialName.slice(0, dashIdx).trim();
@@ -584,50 +560,47 @@ async function resolveRmForGRNItem(
 
   const byDesc = await db
     .prepare(
-      "SELECT id, itemCode, description, balanceQty FROM raw_materials WHERE description = ? LIMIT 2",
+      "SELECT id, itemCode, description, balanceQty FROM raw_materials WHERE description = ? LIMIT 1",
     )
     .bind(materialName)
-    .all<RawMaterialRow>();
-  const matches = byDesc.results ?? [];
-  return matches.length === 1 ? matches[0] : null;
+    .first<RawMaterialRow>();
+  return byDesc ?? null;
 }
 
-// Post committed GRN lines to stock — writes rm_batches, cost_ledger,
-// bumps raw_materials.balanceQty. Idempotent on grn.id.
-// T-006 R3 — pure builder, no execution. Split out of postGRNToStock so the
-// GRN create path can fold these statements into the SAME db.batch() as the
-// header+lines insert and the PO-counter update, instead of three separate
-// batches where a failure between them left a posted GRN with no stock or no
-// PO draw-down and no way to retry. Takes grn/items already in memory (the
-// create path has them before anything is inserted) rather than re-querying
-// a row that may not exist in the DB yet.
-async function buildGRNStockStatements(
+// Build the statements that post committed GRN lines to stock — rm_batches,
+// cost_ledger, raw_materials.balanceQty. `items` must be in grn_items id order
+// (the batch id is the line's position in that order). Returned for the
+// caller's own batch, so the receipt and its stock land in one transaction
+// (T-006 R3). Idempotent on grn.id: nothing is built once a batch exists.
+export async function buildGRNStockStatements(
   db: D1Database,
-  args: {
-    grnId: string;
-    grnNumber: string;
-    receiveDate: string | null;
-    items: Array<{
-      acceptedQty: number | string;
-      materialCode: string | null;
-      materialName: string | null;
-      unitPrice: number | string;
-      // The PO line this receipt line draws down; resolves the raw material
-      // by the ordered item code. Dual-keyed for rows read back from the DB.
-      poItemId?: string | null;
-      po_item_id?: string | null;
-    }>;
-  },
+  grn: { id: string; grnNumber: string; receiveDate?: string | null },
+  items: Array<{
+    acceptedQty: number | null;
+    materialCode: string | null;
+    materialName: string | null;
+    unitPrice: number | null;
+  }>,
 ): Promise<{
   statements: D1PreparedStatement[];
   batchesCreated: number;
   ledgerEntries: number;
   unresolvedLines: { materialCode: string; materialName: string }[];
 }> {
-  const { grnId, grnNumber, receiveDate, items } = args;
+  const grnId = grn.id;
+  const already = await db
+    .prepare(
+      "SELECT id FROM rm_batches WHERE source = 'GRN' AND sourceRefId = ? LIMIT 1",
+    )
+    .bind(grnId)
+    .first<{ id: string }>();
+  if (already) {
+    return { statements: [], batchesCreated: 0, ledgerEntries: 0, unresolvedLines: [] };
+  }
+
   const nowIso = new Date().toISOString();
-  const receivedIso = receiveDate
-    ? new Date(receiveDate).toISOString()
+  const receivedIso = grn.receiveDate
+    ? new Date(grn.receiveDate).toISOString()
     : nowIso;
 
   const unresolved: { materialCode: string; materialName: string }[] = [];
@@ -644,7 +617,6 @@ async function buildGRNStockStatements(
       db,
       item.materialCode ?? "",
       item.materialName ?? "",
-      item.poItemId ?? item.po_item_id ?? null,
     );
     if (!rm) {
       unresolved.push({
@@ -667,7 +639,7 @@ async function buildGRNStockStatements(
       unitCostSen,
       refType: "GRN",
       refId: grnId,
-      notes: `Received via ${grnNumber}`,
+      notes: `Received via ${grn.grnNumber}`,
     });
 
     statements.push(
@@ -686,7 +658,7 @@ async function buildGRNStockStatements(
           qty,
           unitCostSen,
           nowIso,
-          `GRN ${grnNumber} line ${lineIdx + 1}`,
+          `GRN ${grn.grnNumber} line ${lineIdx + 1}`,
         ),
       db
         .prepare(
@@ -722,58 +694,6 @@ async function buildGRNStockStatements(
   return { statements, batchesCreated, ledgerEntries, unresolvedLines: unresolved };
 }
 
-// Thin wrapper preserving the original signature/behavior for callers that
-// post an ALREADY-EXISTING GRN (grn + grn_items already committed) — reads
-// them from the DB, builds, and executes in its own batch. The create path
-// uses buildGRNStockStatements directly instead, with in-memory data, so its
-// statements can join the header+lines batch.
-async function postGRNToStock(
-  db: D1Database,
-  grnId: string,
-): Promise<{
-  batchesCreated: number;
-  ledgerEntries: number;
-  unresolvedLines: { materialCode: string; materialName: string }[];
-}> {
-  const already = await db
-    .prepare(
-      "SELECT id FROM rm_batches WHERE source = 'GRN' AND sourceRefId = ? LIMIT 1",
-    )
-    .bind(grnId)
-    .first<{ id: string }>();
-  if (already) {
-    return { batchesCreated: 0, ledgerEntries: 0, unresolvedLines: [] };
-  }
-
-  const grn = await db
-    .prepare("SELECT * FROM grns WHERE id = ?")
-    .bind(grnId)
-    .first<GRNRow>();
-  if (!grn) {
-    return { batchesCreated: 0, ledgerEntries: 0, unresolvedLines: [] };
-  }
-  const itemsRes = await db
-    .prepare("SELECT * FROM grn_items WHERE grnId = ? ORDER BY id ASC")
-    .bind(grnId)
-    .all<GRNItemRow>();
-  const items = itemsRes.results ?? [];
-
-  const built = await buildGRNStockStatements(db, {
-    grnId,
-    grnNumber: grn.grnNumber,
-    receiveDate: grn.receiveDate,
-    items,
-  });
-  if (built.statements.length > 0) {
-    await db.batch(built.statements);
-  }
-  return {
-    batchesCreated: built.batchesCreated,
-    ledgerEntries: built.ledgerEntries,
-    unresolvedLines: built.unresolvedLines,
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Compensating stock movement for editing a POSTED GRN line's accepted qty.
 //
@@ -802,7 +722,6 @@ async function buildPostedGRNStockAdjustment(
     unitCostSen: number;
     materialCode: string;
     materialName: string;
-    poItemId?: string | null;
   }>,
 ): Promise<{ statements: D1PreparedStatement[]; unresolved: { materialCode: string; materialName: string }[] }> {
   const statements: D1PreparedStatement[] = [];
@@ -813,17 +732,7 @@ async function buildPostedGRNStockAdjustment(
     const delta = Number(ld.delta) || 0;
     if (delta === 0) continue;
 
-    // Adjust the raw material the line was ORIGINALLY posted to (its batch
-    // records it), so an edit can never move stock between two materials.
-    // Falls back to resolving for a line whose original batch is missing.
-    const posted = await db
-      .prepare("SELECT rmId FROM rm_batches WHERE id = ?")
-      .bind(genBatchId(grnId, ld.lineIdx))
-      .first<{ rmId?: string | null; rm_id?: string | null }>();
-    const postedRmId = posted?.rmId ?? posted?.rm_id ?? null;
-    const rm = postedRmId
-      ? { id: postedRmId }
-      : await resolveRmForGRNItem(db, ld.materialCode, ld.materialName, ld.poItemId);
+    const rm = await resolveRmForGRNItem(db, ld.materialCode, ld.materialName);
     if (!rm) {
       unresolved.push({ materialCode: ld.materialCode, materialName: ld.materialName });
       continue;
@@ -890,19 +799,20 @@ async function buildPostedGRNStockAdjustment(
       .bind(batchId)
       .first<{ id: string; originalQty?: number | null; remainingQty?: number | null }>();
     if (batch) {
-      // Clamp in JS, NOT SQL: Postgres has no 2-arg scalar MAX (that is
-      // GREATEST), and translateSql does not convert SQLite's `MAX(a, b)` — a
-      // negative delta hit "function max(integer, double precision) does not
-      // exist" on prod. The batch is already loaded above, so compute the
-      // clamped (≥ 0) values here and write literals (works on both dialects).
-      const newOriginal = Math.max(0, (Number(batch.originalQty) || 0) + delta);
-      const newRemaining = Math.max(0, (Number(batch.remainingQty) || 0) + delta);
+      // Add the delta in SQL against the row as it stands at commit time, so a
+      // consumption or edit committed after the SELECT above is not overwritten.
+      // Clamp with CASE, NOT a 2-arg MAX: Postgres has no scalar MAX (that is
+      // GREATEST) and translateSql does not convert it — a negative delta hit
+      // "function max(integer, double precision) does not exist" on prod.
       statements.push(
         db
           .prepare(
-            `UPDATE rm_batches SET originalQty = ?, remainingQty = ? WHERE id = ?`,
+            `UPDATE rm_batches
+                SET originalQty = CASE WHEN originalQty + ? > 0 THEN originalQty + ? ELSE 0 END,
+                    remainingQty = CASE WHEN remainingQty + ? > 0 THEN remainingQty + ? ELSE 0 END
+              WHERE id = ?`,
           )
-          .bind(newOriginal, newRemaining, batchId),
+          .bind(delta, delta, delta, delta, batchId),
       );
     } else if (delta > 0) {
       statements.push(
@@ -931,55 +841,25 @@ async function buildPostedGRNStockAdjustment(
 }
 
 // ---------------------------------------------------------------------------
-// Cascade GRN-POSTED side effects into the parent PO:
-//   1. Bump receivedQty on each matching purchase_order_items row
-//      (keyed by poItemIndex — the index of the PO line the GRN line
-//      was created against).
-//   2. After the bump, compute total received vs ordered for the PO and
-//      transition the PO status:
-//        - all items fully received → RECEIVED
-//        - some received            → PARTIAL_RECEIVED
-//        - none received            → no change (shouldn't happen here)
-// Called only on the DRAFT/CONFIRMED → POSTED boundary; postGRNToStock
-// already gates on rm_batches rows, but this extra guard keeps the
-// purchase_order_items bump idempotent across retries too.
-// Step 1 is built here and executed by the caller inside its own batch;
-// step 2 is recomputePoStatusFromReceipts, run after that batch commits.
+// T-006 R2 — the over-receipt ceiling lives INSIDE the counter UPDATE.
+//
+// findOverReceipt is a read-then-write pre-check: two receipts saved at the
+// same moment both read the old receivedQty and both pass. This statement
+// re-tests the ceiling against the row it is about to write (Postgres re-reads
+// a row another transaction just updated), and when it would cross 110% it
+// casts a marker string to a number. That raises, so the caller's whole batch
+// — receipt, stock, counter — rolls back, and isPoOverReceiptRace() maps the
+// error to a 409. A plain `WHERE ... <= quantity * 1.1` would match 0 rows
+// silently and commit the receipt anyway.
 // ---------------------------------------------------------------------------
-// T-006 R2 — the over-receipt ceiling lives INSIDE the statement that raises
-// the counter. The route's own check reads receivedQty before db.batch(), so
-// two receipts that interleave between that read and the write both used to
-// pass and both post. Here the row lock does the work: the second transaction
-// waits on the PO line, re-evaluates against the committed value, and the
-// CASE falls to the ELSE branch, where the cast of a non-numeric string
-// raises (Postgres 22P02). db.batch() is one transaction, so the raise rolls
-// back every statement in it. It must RAISE, not match zero rows: a 0-row
-// update would let the rest of the batch commit a receipt that never drew
-// the PO line down.
-//
-// The failing cast concatenates the row's id on purpose. A constant
-// expression is folded at plan time and would raise on every call.
-// It sits in SET, not WHERE, so it is only evaluated for the row that
-// matched `id = ?`.
-//
-// NOT a CHECK constraint: the ceiling is 110% of ordered, and over-receipt is
-// a path the business takes on purpose (docs/T-006-TRANSFER-CONVERT-FIX-PLAN.md).
 const PO_OVER_RECEIPT_MARKER = "po_line_over_receipt";
 const PO_OVER_RECEIPT_RACE_ERROR =
-  "This purchase order line was just received by another GRN, and this receipt would take it past 110% of the ordered quantity. Refresh and try again.";
+  "This purchase order line was just received by another GRN, and this receipt would take it past 110% of the ordered quantity. Nothing was saved — reload and check the quantities.";
 
-/**
- * Raise a PO line's receivedQty by `bumpQty`, refusing (by raising) when
- * receivedQty + `checkQty` is above 110% of the ordered quantity.
- * Two quantities because the create pre-check compares the line's RECEIVED
- * qty while the counter moves by its ACCEPTED qty. The guard repeats the
- * pre-check exactly; it does not settle which of the two is right.
- */
 function poCounterIncrement(
   db: D1Database,
   poItemId: string,
-  bumpQty: number,
-  checkQty: number,
+  qty: number,
 ): D1PreparedStatement {
   return db
     .prepare(
@@ -990,47 +870,178 @@ function poCounterIncrement(
               END
         WHERE id = ?`,
     )
-    .bind(checkQty, bumpQty, poItemId);
+    .bind(qty, qty, poItemId);
 }
 
-function isPoOverReceiptRace(e: unknown): boolean {
-  const msg = e instanceof Error ? e.message : String(e);
+// A reduction never needs the ceiling; clamp at 0 in SQL so it stays right
+// against whatever the row holds at commit time.
+function poCounterDecrement(
+  db: D1Database,
+  poItemId: string,
+  qty: number,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      "UPDATE purchase_order_items SET receivedQty = CASE WHEN receivedQty > ? THEN receivedQty - ? ELSE 0 END WHERE id = ?",
+    )
+    .bind(qty, qty, poItemId);
+}
+
+export function isPoOverReceiptRace(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
   return msg.includes(PO_OVER_RECEIPT_MARKER);
 }
 
-// T-006 R3 — pure builder, no execution, so BOTH the create path and the
-// DRAFT -> POSTED path fold these UPDATE statements into the SAME db.batch()
-// as the write that commits the receipt. `preloadedLines`/`headerPoId` let a
-// caller supply lines it already has in memory instead of re-querying
-// grn_items rows that have not been inserted yet.
-async function buildPOCounterStatements(
-  db: D1Database,
-  grnId: string,
-  headerPoId: string | null,
-  preloadedLines?: GrnLinePoRef[],
-): Promise<{ statements: D1PreparedStatement[]; affectedPoIds: string[] }> {
-  // Targets carry their OWN PO — a receipt may span several purchase orders,
-  // so the header PO is only a fallback for legacy positional lines.
-  const targets = await resolveGrnLineTargets(db, grnId, headerPoId, preloadedLines);
-  if (targets.length === 0) return { statements: [], affectedPoIds: [] };
+// Compare-and-set for a status flip, by the same marker trick: first in the
+// batch, it locks the GRN row and raises if another save changed the status
+// since this request read it. Without it two DRAFT → POSTED flips at once
+// both commit, and when no line resolves to a raw material (so no rm_batches
+// key clash) the PO counter is bumped twice.
+const GRN_STATUS_RACE_MARKER = "grn_status_race";
+const GRN_STATUS_RACE_ERROR =
+  "This GRN's status was just changed by another save. Nothing was saved — reload and check it.";
 
-  // ONE statement per PO line. The pre-check tests each receipt line on its
-  // own against the value it read, so two lines of one document drawing on
-  // the same PO line are not summed there. Separate guarded statements would
-  // see each other's increase inside the transaction and refuse a document
-  // the pre-check just accepted. Sum the increase, test the largest line.
-  const perLine = new Map<string, { bump: number; check: number }>();
-  for (const t of targets) {
-    const cur = perLine.get(t.poItemId) ?? { bump: 0, check: 0 };
-    cur.bump += t.qty;
-    cur.check = Math.max(cur.check, t.checkQty);
-    perLine.set(t.poItemId, cur);
-  }
-  const statements = [...perLine].map(([poItemId, q]) =>
-    poCounterIncrement(db, poItemId, q.bump, q.check),
-  );
-  return { statements, affectedPoIds: [...new Set(targets.map((t) => t.poId))] };
+function grnStatusGuard(db: D1Database, grnId: string, expected: string): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE grns
+          SET status = CASE
+                WHEN status = ? THEN status
+                ELSE CAST(CAST('${GRN_STATUS_RACE_MARKER}:' || id AS DOUBLE PRECISION) AS TEXT)
+              END
+        WHERE id = ?`,
+    )
+    .bind(expected, grnId);
 }
+
+// Same marker trick for a received GRN's qty correction: the stock / cost / PO
+// delta is computed from the acceptedQty this request read, so the line write
+// raises if another save changed it since. Without it two edits at once (10 →
+// 12 and 10 → 15) both commit, the line ends 15 but stock moves +7.
+const GRN_LINE_RACE_MARKER = "grn_line_race";
+const GRN_LINE_RACE_ERROR =
+  "This GRN line was just changed by another save. Nothing was saved — reload and try again.";
+const GRN_LINES_MISMATCH_ERROR =
+  "The lines sent don't match this GRN's lines. Reload the receipt and try again.";
+
+function grnLineQtyGuardedUpdate(
+  db: D1Database,
+  lineId: unknown,
+  expectedAccepted: number,
+  newAccepted: number,
+  newReceived: number,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE grn_items
+          SET acceptedQty = CASE
+                WHEN ABS(COALESCE(acceptedQty, 0) - ?) < 0.000001 THEN ?
+                ELSE CAST('${GRN_LINE_RACE_MARKER}:' || id AS DOUBLE PRECISION)
+              END,
+              receivedQty = ?
+        WHERE id = ?`,
+    )
+    .bind(expectedAccepted, newAccepted, newReceived, lineId);
+}
+
+// PO status from the counters as they stand when these statements run — so,
+// placed after the counter updates in the same batch, they see this receipt
+// and any receipt that committed before they started. Two receipts filling
+// DIFFERENT lines of one PO at the same moment can each miss the other's
+// line and leave it PARTIAL_RECEIVED (the old JS recompute had the same hole;
+// a per-PO lock would close it). `qtyMayHaveDropped` mirrors what a POSTED-line
+// edit always did: only move a PO already in a receiving status, and allow
+// stepping back to CONFIRMED when nothing is received any more; purchase
+// returns use it too (recomputePoStatusFromReceipts). The post path
+// (qtyMayHaveDropped false): RECEIVED (and clear
+// goods-in-transit) when every line is full, else PARTIAL_RECEIVED when any is.
+const PO_HAS_LINES = "EXISTS (SELECT 1 FROM purchase_order_items WHERE purchaseOrderId = ?)";
+const PO_HAS_SHORT_LINE =
+  "EXISTS (SELECT 1 FROM purchase_order_items WHERE purchaseOrderId = ? AND COALESCE(receivedQty, 0) < COALESCE(quantity, 0))";
+const PO_HAS_RECEIPT =
+  "EXISTS (SELECT 1 FROM purchase_order_items WHERE purchaseOrderId = ? AND receivedQty > 0)";
+
+/** PO states a receipt may still post against. */
+export const RECEIVING_PO_STATUSES = ["CONFIRMED", "PARTIAL_RECEIVED", "RECEIVED"] as const;
+
+export function poStatusStatements(
+  db: D1Database,
+  poId: string,
+  qtyMayHaveDropped = false,
+): D1PreparedStatement[] {
+  const nowIso = new Date().toISOString();
+  const today = nowIso.split("T")[0];
+  if (!qtyMayHaveDropped) {
+    // A cancelled / closed PO is never reopened by a receipt (a draft GRN posted after the cancel).
+    const notShut = "status NOT IN ('CANCELLED','CLOSED')";
+    return [
+      db
+        .prepare(
+          `UPDATE purchase_orders SET status = 'RECEIVED', receivedDate = ?, updated_at = ?
+            WHERE id = ? AND ${notShut} AND ${PO_HAS_LINES} AND NOT ${PO_HAS_SHORT_LINE}`,
+        )
+        .bind(today, nowIso, poId, poId, poId),
+      db
+        .prepare(
+          `UPDATE purchase_orders SET status = 'PARTIAL_RECEIVED', updated_at = ?
+            WHERE id = ? AND ${notShut} AND ${PO_HAS_SHORT_LINE} AND ${PO_HAS_RECEIPT}`,
+        )
+        .bind(nowIso, poId, poId, poId),
+      db
+        .prepare(
+          `DELETE FROM goods_in_transit WHERE poId = ? AND ${PO_HAS_LINES} AND NOT ${PO_HAS_SHORT_LINE}`,
+        )
+        .bind(poId, poId, poId),
+    ];
+  }
+  const receiving = `status IN (${RECEIVING_PO_STATUSES.map((s) => `'${s}'`).join(",")})`;
+  return [
+    db
+      .prepare(
+        `UPDATE purchase_orders SET status = 'RECEIVED', receivedDate = ?, updated_at = ?
+          WHERE id = ? AND ${receiving} AND ${PO_HAS_LINES} AND NOT ${PO_HAS_SHORT_LINE}`,
+      )
+      .bind(today, nowIso, poId, poId, poId),
+    db
+      .prepare(
+        `UPDATE purchase_orders SET status = 'PARTIAL_RECEIVED', receivedDate = NULL, updated_at = ?
+          WHERE id = ? AND ${receiving} AND ${PO_HAS_SHORT_LINE} AND ${PO_HAS_RECEIPT}`,
+      )
+      .bind(nowIso, poId, poId, poId),
+    db
+      .prepare(
+        `UPDATE purchase_orders SET status = 'CONFIRMED', receivedDate = NULL, updated_at = ?
+          WHERE id = ? AND status IN ('RECEIVED','PARTIAL_RECEIVED') AND ${PO_HAS_SHORT_LINE} AND NOT ${PO_HAS_RECEIPT}`,
+      )
+      .bind(nowIso, poId, poId, poId),
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// GRN-POSTED side effects on the parent PO(s), as statements for the caller's
+// batch (T-006 R3): bump each target PO line's receivedQty through the guarded
+// increment, then recompute the status of EVERY purchase order touched — a
+// receipt may span several, and refreshing only the header PO would leave the
+// second at CONFIRMED with its goods in the building.
+// ---------------------------------------------------------------------------
+export function buildPoReceiptStatements(
+  db: D1Database,
+  targets: Array<{ poId: string; poItemId: string; qty: number }>,
+): D1PreparedStatement[] {
+  const statements = targets.map((t) => poCounterIncrement(db, t.poItemId, t.qty));
+  for (const poId of [...new Set(targets.map((t) => t.poId))]) {
+    statements.push(...poStatusStatements(db, poId));
+  }
+  return statements;
+}
+// A GRN belongs to a PO when its header names the PO OR any of its lines
+// receives a line of that PO. A receipt spanning several POs carries no header
+// poId (owner 2026-08-04: one GR is often made from several POs), so a lookup
+// on the header alone never saw it: the PO showed no receipt, its supplier and
+// lines stayed editable over posted stock, and "mark received" was refused.
+// Binds the PO id twice. Run ensureGrnItemPoRef first.
+export const GRN_OF_PO_SQL = "(poId = ? OR id IN (SELECT grnId FROM grn_items WHERE po_id = ?))";
+
 // ---------------------------------------------------------------------------
 // Per-line PO ownership (owner 2026-08-04: "正常都是 GR 会 generate from 好几张
 // PO 的").
@@ -1052,7 +1063,7 @@ async function buildPOCounterStatements(
 // Legacy rows have no `po_item_id`, so the positional path stays as a fallback
 // rather than requiring a backfill to be correct.
 let grnItemPoRefEnsured = false;
-async function ensureGrnItemPoRef(db: D1Database): Promise<void> {
+export async function ensureGrnItemPoRef(db: D1Database): Promise<void> {
   if (grnItemPoRefEnsured) return;
   try {
     await db
@@ -1066,6 +1077,10 @@ async function ensureGrnItemPoRef(db: D1Database): Promise<void> {
         "CREATE INDEX IF NOT EXISTS idx_grn_items_po_item ON grn_items(po_item_id)",
       )
       .run();
+    // A PO finds a multi-PO receipt through its lines (GRN_OF_PO_SQL).
+    await db
+      .prepare("CREATE INDEX IF NOT EXISTS idx_grn_items_po_id ON grn_items(po_id)")
+      .run();
     grnItemPoRefEnsured = true;
   } catch (err) {
     // Never block a receipt — the positional fallback still resolves.
@@ -1076,8 +1091,6 @@ async function ensureGrnItemPoRef(db: D1Database): Promise<void> {
 interface GrnLinePoRef {
   poItemIndex: number | null;
   acceptedQty: number;
-  // What the over-receipt check tests (the counter moves by acceptedQty).
-  receivedQty?: number | null;
   poId?: string | null;
   poItemId?: string | null;
   po_id?: string | null;
@@ -1095,27 +1108,24 @@ async function resolveGrnLineTargets(
   db: D1Database,
   grnId: string,
   headerPoId: string | null,
-  // T-006 R3 — the create path passes its in-memory grn_items rows here
-  // instead of letting this query them, since they have not been inserted
-  // yet when its statements need to be built (all four batches now merge
-  // into one before anything is written).
-  preloadedLines?: GrnLinePoRef[],
-): Promise<Array<{ poId: string; poItemId: string; qty: number; checkQty: number }>> {
+  // Lines not yet in the DB (a pre-post ceiling check, HK-0096). Omitted →
+  // read this GRN's stored lines, exactly as before.
+  preloaded?: GrnLinePoRef[],
+): Promise<Array<{ poId: string; poItemId: string; qty: number }>> {
   await ensureGrnItemPoRef(db);
-  let lines: GrnLinePoRef[];
-  if (preloadedLines) {
-    lines = preloadedLines;
-  } else {
-    const res = await db
-      .prepare(
-        "SELECT poItemIndex, acceptedQty, receivedQty, po_id, po_item_id FROM grn_items WHERE grnId = ? ORDER BY id ASC",
-      )
-      .bind(grnId)
-      .all<GrnLinePoRef>();
-    lines = res.results ?? [];
-  }
+  const lines =
+    preloaded ??
+    (
+      await db
+        .prepare(
+          "SELECT poItemIndex, acceptedQty, po_id, po_item_id FROM grn_items WHERE grnId = ? ORDER BY id ASC",
+        )
+        .bind(grnId)
+        .all<GrnLinePoRef>()
+    ).results ??
+    [];
 
-  const out: Array<{ poId: string; poItemId: string; qty: number; checkQty: number }> = [];
+  const out: Array<{ poId: string; poItemId: string; qty: number }> = [];
   const needPositional = lines.some(
     (l) => !((l.poItemId ?? l.po_item_id) ?? "").trim(),
   );
@@ -1137,58 +1147,165 @@ async function resolveGrnLineTargets(
   for (const l of lines) {
     const qty = Number(l.acceptedQty) || 0;
     if (qty <= 0) continue;
-    // Same value the create pre-check adds: the line's RECEIVED qty.
-    const checkQty = l.receivedQty == null ? qty : Number(l.receivedQty) || 0;
     const explicitItem = ((l.poItemId ?? l.po_item_id) ?? "").trim();
     if (explicitItem) {
       const explicitPo = ((l.poId ?? l.po_id) ?? headerPoId ?? "").trim();
-      if (explicitPo) out.push({ poId: explicitPo, poItemId: explicitItem, qty, checkQty });
+      if (explicitPo) out.push({ poId: explicitPo, poItemId: explicitItem, qty });
       continue;
     }
     const idx = l.poItemIndex ?? -1;
     if (idx < 0 || idx >= poItemsOrdered.length || !headerPoId) continue;
-    out.push({ poId: headerPoId, poItemId: poItemsOrdered[idx].id, qty, checkQty });
+    out.push({ poId: headerPoId, poItemId: poItemsOrdered[idx].id, qty });
   }
   return out;
 }
 
 /**
- * Recompute status for ONE purchase order from its current receivedQty totals.
- * Split out because a multi-PO receipt has to refresh every PO it touched, not
- * just the GRN's header PO — otherwise the second PO stays CONFIRMED forever
- * while its goods are physically in the building.
+ * HK-0096 — the over-receipt ceiling, measured CUMULATIVELY.
+ *
+ * `purchase_order_items.receivedQty` already holds what every POSTED receipt
+ * drew down, so the ceiling is (already received + this receipt) <= 110% of
+ * ordered. Checking only this document let two 100-unit receipts each pass
+ * "100 <= 110" against one 100-unit line. Targets are summed per PO line
+ * first, so two lines of one receipt against the same PO line count together.
+ * Returns the error text, or null when every line fits.
  */
-async function recomputePoStatusFromReceipts(db: D1Database, poId: string): Promise<void> {
-  const afterRes = await db
-    .prepare(
-      "SELECT quantity, receivedQty FROM purchase_order_items WHERE purchaseOrderId = ?",
-    )
-    .bind(poId)
-    .all<{ quantity: number; receivedQty: number }>();
-  const after = afterRes.results ?? [];
-  if (after.length === 0) return;
-  const allFull = after.every(
-    (r) => (Number(r.receivedQty) || 0) >= (Number(r.quantity) || 0),
-  );
-  const anyPartial = after.some((r) => (Number(r.receivedQty) || 0) > 0);
-  const nowIso = new Date().toISOString();
-  if (allFull) {
-    await db
-      .prepare(
-        `UPDATE purchase_orders SET status = 'RECEIVED', receivedDate = ?,
-           updated_at = ? WHERE id = ?`,
-      )
-      .bind(nowIso.split("T")[0], nowIso, poId)
-      .run();
-    await db.prepare("DELETE FROM goods_in_transit WHERE poId = ?").bind(poId).run();
-  } else if (anyPartial) {
-    await db
-      .prepare(
-        "UPDATE purchase_orders SET status = 'PARTIAL_RECEIVED', updated_at = ? WHERE id = ?",
-      )
-      .bind(nowIso, poId)
-      .run();
+export async function findOverReceipt(
+  db: D1Database,
+  targets: Array<{ poItemId: string; qty: number }>,
+): Promise<string | null> {
+  const want = new Map<string, number>();
+  for (const t of targets) {
+    want.set(t.poItemId, (want.get(t.poItemId) ?? 0) + (Number(t.qty) || 0));
   }
+  if (want.size === 0) return null;
+  const ids = [...want.keys()];
+  const res = await db
+    .prepare(
+      `SELECT id, materialName, quantity, receivedQty FROM purchase_order_items WHERE id IN (${ids.map(() => "?").join(",")})`,
+    )
+    .bind(...ids)
+    .all<{ id: string; materialName: string | null; quantity: number; receivedQty: number | null }>();
+  for (const r of res.results ?? []) {
+    const ordered = Number(r.quantity) || 0;
+    const already = Number(r.receivedQty) || 0;
+    const incoming = want.get(String(r.id)) ?? 0;
+    if (already + incoming > ordered * 1.1) {
+      return `Over-receipt for ${r.materialName ?? "line"}: already received ${already} + this receipt ${incoming} exceeds 110% of ordered ${ordered}. Requires ADMIN approval.`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Recompute ONE purchase order's status from its current receivedQty totals.
+ * Purchase returns (T-006 R6) call it after lowering received qty, the same
+ * case as a POSTED-GRN edit that lowers qty, so it uses that rule: only a PO
+ * in a receiving status moves, and it steps back to CONFIRMED when nothing is
+ * received any more. A CLOSED, CANCELLED or DRAFT PO is never touched.
+ */
+export async function recomputePoStatusFromReceipts(db: D1Database, poId: string): Promise<void> {
+  await db.batch(poStatusStatements(db, poId, true));
+}
+
+/**
+ * T-006 R6 — a purchase return gives its quantity back to the PO line, so a
+ * GRN with a live return on its lines must not be cancelled, deleted or
+ * un-posted: restorePOReceivedQtyForGRN would take the GRN's FULL accepted
+ * qty off again, on top of what the return already took (PO 100, receive
+ * 100, return 20, cancel → 0 instead of 20, silently). Returns the blocking
+ * return's number, or null. grn_item_id is TEXT, grn_items.id BIGINT.
+ */
+export async function findLivePurchaseReturnOnGrn(db: D1Database, grnId: string): Promise<string | null> {
+  await ensurePurchaseReturnTables(db);
+  const row = await db
+    .prepare(
+      `SELECT pr.return_no AS "returnNo"
+         FROM purchase_return_items pri
+         JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
+         JOIN grn_items gi ON gi.id::text = pri.grn_item_id
+        WHERE gi.grnId = ? AND COALESCE(pr.status, '') <> 'CANCELLED'
+        LIMIT 1`,
+    )
+    .bind(grnId)
+    .first<{ returnNo: string }>();
+  return row ? row.returnNo || "a purchase return" : null;
+}
+
+function purchaseReturnBlocks(returnNo: string) {
+  return {
+    success: false,
+    error: `Cancel the purchase returns on this GRN first (${returnNo}).`,
+  };
+}
+
+/**
+ * Takes stock off the lots a receipt created: the on-hand balance falls by each
+ * lot's original qty and the lot row goes. Each balance step is guarded on the
+ * lot still existing, so a second batch built from the same snapshot does nothing.
+ */
+export function buildGrnLotReversal(
+  db: D1Database,
+  lots: ReadonlyArray<{ id: string; rmId: string | null; originalQty: number | null }>,
+): { statements: D1PreparedStatement[]; reversedStock: { rmId: string; qty: number }[] } {
+  const statements: D1PreparedStatement[] = [];
+  const reversedStock: { rmId: string; qty: number }[] = [];
+  for (const b of lots) {
+    const qty = Number(b.originalQty) || 0;
+    if (qty > 0 && b.rmId) {
+      // Signed bump, the same statement shape postGRNToStock writes.
+      statements.push(
+        db
+          .prepare("UPDATE raw_materials SET balanceQty = balanceQty + ? WHERE id = ? AND EXISTS (SELECT 1 FROM rm_batches WHERE id = ?)")
+          .bind(-qty, b.rmId, b.id),
+      );
+      reversedStock.push({ rmId: b.rmId, qty });
+    }
+    statements.push(db.prepare("DELETE FROM rm_batches WHERE id = ?").bind(b.id));
+  }
+  return { statements, reversedStock };
+}
+
+/**
+ * PO receivedQty goes back down by each target, clamped at what the PO line
+ * holds. `guardGrnId` gates each step on that receipt still existing, for a
+ * caller whose batch may run after a twin has already taken the receipt back.
+ */
+export async function buildPoReceivedDecrements(
+  db: D1Database,
+  targets: ReadonlyArray<{ poItemId: string; qty: number }>,
+  guardGrnId?: string,
+): Promise<{ statements: D1PreparedStatement[]; restored: { poItemId: string; qty: number }[] }> {
+  const statements: D1PreparedStatement[] = [];
+  const restored: { poItemId: string; qty: number }[] = [];
+  if (targets.length === 0) return { statements, restored };
+
+  // Current receivedQty per target line, so a re-delete / double-restore can
+  // never drive a line negative.
+  const ids = [...new Set(targets.map((t) => t.poItemId))];
+  const ph = ids.map(() => "?").join(",");
+  const curRes = await db
+    .prepare(`SELECT id, receivedQty FROM purchase_order_items WHERE id IN (${ph})`)
+    .bind(...ids)
+    .all<{ id: string; receivedQty: number }>();
+  const currentById = new Map((curRes.results ?? []).map((r) => [r.id, Number(r.receivedQty) || 0]));
+
+  for (const t of targets) {
+    const dec = clampDecrement(currentById.get(t.poItemId) ?? 0, t.qty);
+    if (dec <= 0) continue;
+    // The running figure, so two lines against the SAME PO line cannot each
+    // clamp against the original value and over-restore between them.
+    currentById.set(t.poItemId, (currentById.get(t.poItemId) ?? 0) - dec);
+    statements.push(
+      guardGrnId
+        ? db
+            .prepare("UPDATE purchase_order_items SET receivedQty = receivedQty - ? WHERE id = ? AND EXISTS (SELECT 1 FROM grns WHERE id = ?)")
+            .bind(dec, t.poItemId, guardGrnId)
+        : db.prepare("UPDATE purchase_order_items SET receivedQty = receivedQty - ? WHERE id = ?").bind(dec, t.poItemId),
+    );
+    restored.push({ poItemId: t.poItemId, qty: dec });
+  }
+  return { statements, restored };
 }
 
 async function restorePOReceivedQtyForGRN(
@@ -1203,35 +1320,7 @@ async function restorePOReceivedQtyForGRN(
   const targets = await resolveGrnLineTargets(db, grnId, grn?.poId ?? null);
   if (targets.length === 0) return { poId: grn?.poId ?? null, restored: [] };
 
-  // Current receivedQty per target line, so a re-delete / double-restore can
-  // never drive a line negative.
-  const ids = [...new Set(targets.map((t) => t.poItemId))];
-  const ph = ids.map(() => "?").join(",");
-  const curRes = await db
-    .prepare(`SELECT id, receivedQty FROM purchase_order_items WHERE id IN (${ph})`)
-    .bind(...ids)
-    .all<{ id: string; receivedQty: number }>();
-  const currentById = new Map(
-    (curRes.results ?? []).map((r) => [r.id, Number(r.receivedQty) || 0]),
-  );
-
-  const statements: D1PreparedStatement[] = [];
-  const restored: { poItemId: string; qty: number }[] = [];
-  for (const t of targets) {
-    const dec = clampDecrement(currentById.get(t.poItemId) ?? 0, t.qty);
-    if (dec <= 0) continue;
-    // Track the running figure so two lines against the SAME PO line cannot
-    // each clamp against the original value and over-restore between them.
-    currentById.set(t.poItemId, (currentById.get(t.poItemId) ?? 0) - dec);
-    statements.push(
-      db
-        .prepare(
-          "UPDATE purchase_order_items SET receivedQty = receivedQty - ? WHERE id = ?",
-        )
-        .bind(dec, t.poItemId),
-    );
-    restored.push({ poItemId: t.poItemId, qty: dec });
-  }
+  const { statements, restored } = await buildPoReceivedDecrements(db, targets);
   if (statements.length > 0) {
     await db.batch(statements);
   }
@@ -1274,122 +1363,6 @@ async function restorePOReceivedQtyForGRN(
     }
   }
   return { poId: grn?.poId ?? null, restored };
-}
-
-// ---------------------------------------------------------------------------
-// Apply a SIGNED accepted-qty delta to the parent PO's receivedQty when a
-// POSTED GRN line is edited. Moves each PO line by the (possibly negative)
-// delta instead of the full accepted qty. receivedQty is clamped at ≥ 0.
-// Keyed by poItemIndex → PO line (deterministic ORDER BY id, the same mapping
-// the post cascade relies on).
-//
-// T-006 R2 — a pure builder now, like buildPOCounterStatements: the statements
-// join the SAME batch as the grn_items rewrite and the stock adjustment, so a
-// refused increase rolls the whole edit back. It used to run in its own batch
-// afterwards. An increase goes through the guarded statement; `error` is the
-// friendly refusal for the normal case, the in-statement guard is the
-// backstop for a raced one. recomputePoStatusAfterQtyEdit runs after commit.
-// ---------------------------------------------------------------------------
-async function buildPOReceivedQtyDeltaStatements(
-  db: D1Database,
-  grnId: string,
-  deltas: { poItemIndex: number; delta: number }[],
-): Promise<{ statements: D1PreparedStatement[]; poId: string | null; error?: string }> {
-  const grn = await db
-    .prepare("SELECT poId FROM grns WHERE id = ?")
-    .bind(grnId)
-    .first<{ poId: string | null }>();
-  if (!grn?.poId) return { statements: [], poId: null };
-  const poId = grn.poId;
-
-  await ensurePoItemLineNo(db);
-  const poItemsRes = await db
-    .prepare(
-      `SELECT id, quantity, receivedQty FROM purchase_order_items WHERE purchaseOrderId = ? ${PO_ITEMS_ORDER}`,
-    )
-    .bind(poId)
-    .all<{ id: string; quantity: number; receivedQty: number }>();
-  const poItemsOrdered = poItemsRes.results ?? [];
-
-  const statements: D1PreparedStatement[] = [];
-  // The statements run in order inside one transaction, so each sees the
-  // ones before it. Track the running figure so this check agrees with them.
-  const running = new Map<string, number>();
-  for (const d of deltas) {
-    const idx = d.poItemIndex ?? -1;
-    if (idx < 0 || idx >= poItemsOrdered.length) continue;
-    const poItem = poItemsOrdered[idx];
-    const delta = Number(d.delta) || 0;
-    if (delta === 0) continue;
-    if (delta > 0) {
-      const already = running.get(poItem.id) ?? (Number(poItem.receivedQty) || 0);
-      const ordered = Number(poItem.quantity) || 0;
-      if (already + delta > ordered * 1.1) {
-        return {
-          statements: [],
-          poId,
-          error: `Over-receipt: the purchase order line has already received ${already} + this correction ${delta} = ${already + delta}, exceeds 110% of ordered ${ordered}. Requires ADMIN approval.`,
-        };
-      }
-      running.set(poItem.id, already + delta);
-      statements.push(poCounterIncrement(db, poItem.id, delta, delta));
-    } else {
-      // Reduction — clamp so receivedQty can't go negative.
-      const dec = clampDecrement(Number(poItem.receivedQty) || 0, -delta);
-      if (dec <= 0) continue;
-      running.set(
-        poItem.id,
-        (running.get(poItem.id) ?? (Number(poItem.receivedQty) || 0)) - dec,
-      );
-      statements.push(
-        db
-          .prepare("UPDATE purchase_order_items SET receivedQty = receivedQty - ? WHERE id = ?")
-          .bind(dec, poItem.id),
-      );
-    }
-  }
-  return { statements, poId };
-}
-
-// Recompute PO status from the post-edit receivedQty totals
-// (RECEIVED / PARTIAL_RECEIVED / CONFIRMED).
-async function recomputePoStatusAfterQtyEdit(db: D1Database, poId: string): Promise<void> {
-  const afterRes = await db
-    .prepare(
-      "SELECT quantity, receivedQty FROM purchase_order_items WHERE purchaseOrderId = ?",
-    )
-    .bind(poId)
-    .all<{ quantity: number; receivedQty: number }>();
-  const after = afterRes.results ?? [];
-  if (after.length === 0) return;
-  const allFull = after.every(
-    (r) => (Number(r.receivedQty) || 0) >= (Number(r.quantity) || 0),
-  );
-  const anyReceived = after.some((r) => (Number(r.receivedQty) || 0) > 0);
-
-  const nowIso = new Date().toISOString();
-  if (allFull) {
-    await db
-      .prepare(
-        "UPDATE purchase_orders SET status = 'RECEIVED', receivedDate = ?, updated_at = ? WHERE id = ? AND status IN ('CONFIRMED','PARTIAL_RECEIVED','RECEIVED')",
-      )
-      .bind(nowIso.split("T")[0], nowIso, poId)
-      .run();
-  } else if (anyReceived) {
-    await db
-      .prepare(
-        "UPDATE purchase_orders SET status = 'PARTIAL_RECEIVED', receivedDate = NULL, updated_at = ? WHERE id = ? AND status IN ('CONFIRMED','PARTIAL_RECEIVED','RECEIVED')",
-      )
-      .bind(nowIso, poId)
-      .run();
-  } else {
-    await db
-      .prepare(
-        "UPDATE purchase_orders SET status = 'CONFIRMED', receivedDate = NULL, updated_at = ? WHERE id = ? AND status IN ('RECEIVED','PARTIAL_RECEIVED')",
-      )
-      .bind(nowIso, poId)
-      .run();
-  }
 }
 
 // GET /api/grn — list all GRNs (optional ?poId=&supplierId= filters)
@@ -1435,8 +1408,8 @@ app.get("/", async (c) => {
   }
 
   const grnsSql = paginate
-    ? `SELECT * FROM grns ${where} ORDER BY grnNumber DESC LIMIT ? OFFSET ?`
-    : `SELECT * FROM grns ${where} ORDER BY grnNumber DESC`;
+    ? `SELECT * FROM grns ${where} ORDER BY grnNumber DESC, id DESC LIMIT ? OFFSET ?`
+    : `SELECT * FROM grns ${where} ORDER BY grnNumber DESC, id DESC`;
   const grnsRes = await c.var.DB
     .prepare(grnsSql)
     .bind(...(paginate ? [...binds, limit, (page - 1) * limit] : binds))
@@ -1463,7 +1436,6 @@ app.get("/", async (c) => {
   // 0.1 ms. Cheap today; fixed because this list has no LIMIT unless the caller
   // opts into ?page, so the cost is ~1.2·N² in GRN count and grows with
   // receiving forever — the same reason the items fetch above was narrowed.
-  await attachReturnedQty(c.var.DB, itemsRes.results ?? []);
   const itemsByGrnId = new Map<string, GRNItemRow[]>();
   for (const it of itemsRes.results ?? []) {
     const arr = itemsByGrnId.get(it.grnId);
@@ -1472,6 +1444,7 @@ app.get("/", async (c) => {
   }
   const data = grnRows.map((g) => rowToGRN(g, itemsByGrnId.get(g.id) ?? []));
   await fillGrnSupplierSku(c.var.DB, data);
+  await fillGrnLinePoNumbers(c.var.DB, data);
   return c.json(
     paginate
       ? { success: true, data, total, page, limit }
@@ -1525,20 +1498,14 @@ app.get("/stats", async (c) => {
 //     ARRIVED and posts (the existing arrival-gated flow). We never create a
 //     committed (CONFIRMED/POSTED) status before goods have ARRIVED — that
 //     would bypass the arrival gate the PUT enforces.
-app.post("/", async (c) => {
+app.post("/", idempotent(), async (c) => {
   // RBAC gate (P3.3-followup) — grn:create.
-  const denied = isAutoReceipt(c) ? null : await requirePermission(c, "grn", "create");
+  const denied = await requirePermission(c, "grn", "create");
   if (denied) return denied;
 
   // Ensure arrival-pipeline columns exist before any INSERT
   await ensureGrnMigrations(c.var.DB);
-  await ensureGrnItemPoRef(c.var.DB);
 
-  // T-006 R10 — a retried create (network blip on the round-trip) must not
-  // post the same receipt twice. No-op when the client sends no
-  // Idempotency-Key.
-  const idemKey = readIdempotencyKey(c);
-  return withIdempotency(c, "grn", idemKey, async () => {
   try {
     const body = await c.req.json();
     const {
@@ -1591,9 +1558,9 @@ app.post("/", async (c) => {
     }
 
     const grnId = genGrnId();
-    let grnNumber = await generateGrnNumber(c.var.DB);
+    const grnNumber = await generateGrnNumber(c.var.DB);
     const receiveDate =
-      body.receiveDate || new Date().toISOString().split("T")[0];
+      body.receiveDate || todayYmdMY();
     const finalQcStatus = (qcStatus as string) || "PENDING";
 
     // Arrival state: caller may override; otherwise apply the default rule.
@@ -1655,6 +1622,9 @@ app.post("/", async (c) => {
 
     if (poId) {
       // ── PO mode ─────────────────────────────────────────────────────────
+      // poItemIndex is a position: read it against the same PO_ITEMS_ORDER the
+      // PO GET uses (BUG-2026-11-30-681). line_no is self-applied.
+      await ensurePoItemLineNo(c.var.DB);
       const [po, poItemsRes] = await Promise.all([
         c.var.DB.prepare(
           "SELECT id, poNo, supplierId, supplierName, purchase_org_code FROM purchase_orders WHERE id = ?",
@@ -1662,7 +1632,7 @@ app.post("/", async (c) => {
           .bind(poId)
           .first<PurchaseOrderRow & { purchase_org_code?: string | null; purchaseOrgCode?: string | null }>(),
         c.var.DB.prepare(
-          "SELECT * FROM purchase_order_items WHERE purchaseOrderId = ?",
+          `SELECT * FROM purchase_order_items WHERE purchaseOrderId = ? ${PO_ITEMS_ORDER}`,
         )
           .bind(poId)
           .all<PurchaseOrderItemRow>(),
@@ -1687,6 +1657,22 @@ app.post("/", async (c) => {
             .filter((v) => v && v !== poId),
         ),
       ];
+      // A receipt must not reopen a PO that was never sent or has been ended:
+      // posting it would flip a CANCELLED / CLOSED PO back to RECEIVED.
+      // RECEIVED stays allowed (the 110% over-receipt tolerance).
+      const allPoIds = [poId, ...extraPoIds];
+      const shut = await c.var.DB.prepare(
+        `SELECT poNo, status FROM purchase_orders WHERE id IN (${allPoIds.map(() => "?").join(",")}) AND status IN ('DRAFT','CANCELLED','CLOSED')`,
+      )
+        .bind(...allPoIds)
+        .all<{ poNo: string; status: string }>();
+      if ((shut.results ?? []).length > 0) {
+        const list = (shut.results ?? []).map((r) => `${r.poNo} (${r.status})`).join(", ");
+        return c.json(
+          { success: false, error: `Goods cannot be received against ${list}. Only a submitted, confirmed or part-received PO can be received.` },
+          409,
+        );
+      }
       const itemsByPo = new Map<string, PurchaseOrderItemRow[]>([[poId, poItems]]);
       const poItemById = new Map<string, PurchaseOrderItemRow>();
       for (const r of poItems) poItemById.set(String(r.id), r);
@@ -1719,7 +1705,7 @@ app.post("/", async (c) => {
           );
         }
         const extraItems = await c.var.DB.prepare(
-          `SELECT * FROM purchase_order_items WHERE purchaseOrderId IN (${extraPoIds.map(() => "?").join(",")})`,
+          `SELECT * FROM purchase_order_items WHERE purchaseOrderId IN (${extraPoIds.map(() => "?").join(",")}) ${PO_ITEMS_ORDER}`,
         )
           .bind(...extraPoIds)
           .all<PurchaseOrderItemRow>();
@@ -1751,12 +1737,8 @@ app.post("/", async (c) => {
         return typeof idx === "number" && idx >= 0 ? list[idx] : undefined;
       };
 
-      // Over-receipt validation (110% tolerance) — T-006 R2: CUMULATIVE
-      // against the PO line's receivedQty (every GRN already posted), not
-      // just this document. Was per-document only: two separate 100-unit
-      // GRNs against a 100-unit PO line each individually read
-      // "100 ≤ 110" and both posted, because neither looked at what the
-      // OTHER receipt already consumed.
+      // Over-receipt validation (110% tolerance), cumulative (HK-0096)
+      const receiptTargets: Array<{ poItemId: string; qty: number }> = [];
       for (const item of items as Array<{
         poItemIndex: number;
         poId?: string | null;
@@ -1764,20 +1746,11 @@ app.post("/", async (c) => {
         receivedQty: number;
       }>) {
         const poItem = resolvePoItem(item);
-        if (poItem) {
-          const tolerance = poItem.quantity * 1.1;
-          const alreadyReceived = Number(poItem.receivedQty) || 0;
-          const cumulative = alreadyReceived + item.receivedQty;
-          if (cumulative > tolerance) {
-            return c.json(
-              {
-                success: false,
-                error: `Over-receipt for ${poItem.materialName}: already received ${alreadyReceived} + this receipt ${item.receivedQty} = ${cumulative}, exceeds 110% of ordered ${poItem.quantity}. Requires ADMIN approval.`,
-              },
-              400,
-            );
-          }
-        }
+        if (poItem) receiptTargets.push({ poItemId: String(poItem.id), qty: item.receivedQty });
+      }
+      const overReceipt = await findOverReceipt(c.var.DB, receiptTargets);
+      if (overReceipt) {
+        return c.json({ success: false, error: overReceipt }, 400);
       }
 
       grnPoId = po.id;
@@ -1811,7 +1784,9 @@ app.post("/", async (c) => {
           // Prefer what the caller named; fall back to the header PO line at
           // this index so an older client still writes a resolvable row.
           poId: (item.poId ?? "").trim() || grnPoId,
-          poItemId: (item.poItemId ?? "").trim() || poItem?.id || null,
+          // The line actually resolved wins: a stale client id that fell back to
+          // the index must not be saved beside another line's material.
+          poItemId: poItem?.id ?? ((item.poItemId ?? "").trim() || null),
           materialCode: poItem?.material_code || poItem?.supplierSKU || "",
           materialName: poItem?.materialName ?? "",
           orderedQty: poItem?.quantity ?? 0,
@@ -1877,149 +1852,107 @@ app.post("/", async (c) => {
     }
     if (!purchaseOrgCode) purchaseOrgCode = "HOOKKA";
 
+    const statements: D1PreparedStatement[] = [
+      c.var.DB.prepare(
+        `INSERT INTO grns (id, grnNumber, poId, poNumber, supplierId,
+           supplierName, receiveDate, receivedBy, totalAmount, qcStatus,
+           status, notes,
+           arrival_state, shipping_method, carrier_name, tracking_number,
+           container_number, expected_arrival, shipped_date, actual_arrival,
+           customs_status, customs_clearance_date,
+           shipping_cost_sen, customs_duty_sen, exchange_rate, currency,
+           landed_cost_sen, supplier_do_no, purchase_org_code)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        grnId,
+        grnNumber,
+        grnPoId,
+        grnPoNumber,
+        grnSupplierId,
+        grnSupplierName,
+        receiveDate,
+        receivedBy || "",
+        totalAmount,
+        finalQcStatus,
+        initialStatus,
+        notes || "",
+        // arrival pipeline
+        initialArrivalState,
+        body.shipping_method ?? null,
+        body.carrier_name ?? null,
+        body.tracking_number ?? null,
+        body.container_number ?? null,
+        body.expected_arrival ?? null,
+        body.shipped_date ?? null,
+        body.actual_arrival ?? null,
+        body.customs_status ?? null,
+        body.customs_clearance_date ?? null,
+        body.shipping_cost_sen ?? 0,
+        body.customs_duty_sen ?? 0,
+        body.exchange_rate ?? null,
+        body.currency ?? null,
+        body.landed_cost_sen ?? 0,
+        body.supplier_do_no ?? null,
+        purchaseOrgCode,
+      ),
+      ...grnItems.map((item) =>
+        c.var.DB.prepare(
+          `INSERT INTO grn_items (grnId, poItemIndex, po_id, po_item_id, materialCode, materialName,
+             orderedQty, receivedQty, acceptedQty, rejectedQty,
+             rejectionReason, unitPrice)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(
+          grnId,
+          item.poItemIndex,
+          item.poId ?? null,
+          item.poItemId ?? null,
+          item.materialCode,
+          item.materialName,
+          item.orderedQty,
+          item.receivedQty,
+          item.acceptedQty,
+          item.rejectedQty,
+          item.rejectionReason,
+          item.unitPrice,
+        ),
+      ),
+    ];
+
+    // ── Post to stock on a born-POSTED (arrived) GRN ─────────────────────────
+    // Local / arrived goods are committed in the SAME batch as the receipt
+    // itself (T-006 R3): rm_batches/cost_ledger/balanceQty, the guarded PO
+    // counter bump and the PO status. Run as three batches, a failure after the
+    // first left a POSTED receipt with no stock and an untouched PO, and the
+    // client's retry made a second GRN. Import-in-transit / OCR GRNs land as
+    // DRAFT and post later via the arrival-gated PUT. grnItems is in insertion
+    // = grn_items id order, which is the order the batch ids are keyed on.
     let postSummary:
       | { batchesCreated: number; ledgerEntries: number; unresolvedLines: unknown[] }
       | undefined;
-    let poIdsToRecompute: string[] = [];
-    for (let attempt = 1; ; attempt++) {
-      const statements: D1PreparedStatement[] = [
-        c.var.DB.prepare(
-          `INSERT INTO grns (id, grnNumber, poId, poNumber, supplierId,
-             supplierName, receiveDate, receivedBy, totalAmount, qcStatus,
-             status, notes,
-             arrival_state, shipping_method, carrier_name, tracking_number,
-             container_number, expected_arrival, shipped_date, actual_arrival,
-             customs_status, customs_clearance_date,
-             shipping_cost_sen, customs_duty_sen, exchange_rate, currency,
-             landed_cost_sen, supplier_do_no, purchase_org_code)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).bind(
-          grnId,
-          grnNumber,
-          grnPoId,
-          grnPoNumber,
-          grnSupplierId,
-          grnSupplierName,
-          receiveDate,
-          receivedBy || "",
-          totalAmount,
-          finalQcStatus,
-          initialStatus,
-          notes || "",
-          // arrival pipeline
-          initialArrivalState,
-          body.shipping_method ?? null,
-          body.carrier_name ?? null,
-          body.tracking_number ?? null,
-          body.container_number ?? null,
-          body.expected_arrival ?? null,
-          body.shipped_date ?? null,
-          body.actual_arrival ?? null,
-          body.customs_status ?? null,
-          body.customs_clearance_date ?? null,
-          body.shipping_cost_sen ?? 0,
-          body.customs_duty_sen ?? 0,
-          body.exchange_rate ?? null,
-          body.currency ?? null,
-          body.landed_cost_sen ?? 0,
-          body.supplier_do_no ?? null,
-          purchaseOrgCode,
-        ),
-        ...grnItems.map((item) =>
-          c.var.DB.prepare(
-            `INSERT INTO grn_items (grnId, poItemIndex, po_id, po_item_id, materialCode, materialName,
-               orderedQty, receivedQty, acceptedQty, rejectedQty,
-               rejectionReason, unitPrice)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).bind(
-            grnId,
-            item.poItemIndex,
-            item.poId ?? null,
-            item.poItemId ?? null,
-            item.materialCode,
-            item.materialName,
-            item.orderedQty,
-            item.receivedQty,
-            item.acceptedQty,
-            item.rejectedQty,
-            item.rejectionReason,
-            item.unitPrice,
-          ),
-        ),
-      ];
-
-      // T-006 R3 — a born-POSTED GRN's stock postings and PO-counter updates
-      // join the SAME batch as the header+lines insert, instead of three
-      // separate db.batch() calls where a failure between them left a posted
-      // GRN with no stock or no PO draw-down and no way to retry. Built from
-      // the in-memory grnItems (not yet inserted) rather than re-querying —
-      // see buildGRNStockStatements/buildPOCounterStatements.
-      if (initialStatus === "POSTED") {
-        const stockBuilt = await buildGRNStockStatements(c.var.DB, {
-          grnId,
-          grnNumber,
-          receiveDate,
-          items: grnItems.map((i) => ({
-            acceptedQty: i.acceptedQty,
-            materialCode: i.materialCode,
-            materialName: i.materialName,
-            unitPrice: i.unitPrice,
-            poItemId: i.poItemId,
-          })),
-        });
-        statements.push(...stockBuilt.statements);
-        postSummary = {
-          batchesCreated: stockBuilt.batchesCreated,
-          ledgerEntries: stockBuilt.ledgerEntries,
-          unresolvedLines: stockBuilt.unresolvedLines,
-        };
-
-        const counterBuilt = await buildPOCounterStatements(
-          c.var.DB,
-          grnId,
-          grnPoId,
-          grnItems.map((i) => ({
-            poItemIndex: i.poItemIndex,
-            acceptedQty: i.acceptedQty,
-            receivedQty: i.receivedQty,
-            poId: i.poId,
-            poItemId: i.poItemId,
-          })),
-        );
-        statements.push(...counterBuilt.statements);
-        poIdsToRecompute = counterBuilt.affectedPoIds;
-      }
-
-      try {
-        await c.var.DB.batch(statements);
-        break;
-      } catch (e) {
-        // T-006 R2 — the guarded counter statement raised: another receipt took
-        // the PO line between the over-receipt check above and this batch. The
-        // transaction rolled back, so nothing of this GRN was written.
-        if (isPoOverReceiptRace(e)) {
-          return c.json({ success: false, error: PO_OVER_RECEIPT_RACE_ERROR }, 409);
-        }
-        // Another GRN created in the same instant took this number (both read
-        // the same last number). The batch rolled back, so read the next
-        // number and rebuild: the number is in the header and the stock notes.
-        if (isGrnNumberCollision(e)) {
-          if (attempt < GRN_NUMBER_RETRY_LIMIT) {
-            grnNumber = await generateGrnNumber(c.var.DB);
-            continue;
-          }
-          return c.json({ success: false, error: GRN_NUMBER_BUSY_ERROR }, 409);
-        }
-        throw e;
-      }
+    if (initialStatus === "POSTED") {
+      const stock = await buildGRNStockStatements(
+        c.var.DB,
+        { id: grnId, grnNumber, receiveDate },
+        grnItems,
+      );
+      statements.push(...stock.statements);
+      postSummary = {
+        batchesCreated: stock.batchesCreated,
+        ledgerEntries: stock.ledgerEntries,
+        unresolvedLines: stock.unresolvedLines,
+      };
+      const targets = await resolveGrnLineTargets(c.var.DB, grnId, grnPoId, grnItems);
+      statements.push(...buildPoReceiptStatements(c.var.DB, targets));
     }
 
-    // Status recompute reads the receivedQty the batch above just committed —
-    // it must run AFTER, not folded into the same batch (it needs the write
-    // to have landed to read a consistent total across every PO line).
-    for (const poId of poIdsToRecompute) {
-      await recomputePoStatusFromReceipts(c.var.DB, poId);
+    try {
+      await c.var.DB.batch(statements);
+    } catch (e) {
+      if (isPoOverReceiptRace(e)) {
+        return c.json({ success: false, error: PO_OVER_RECEIPT_RACE_ERROR }, 409);
+      }
+      throw e;
     }
 
     // Remember what this receipt just proved: supplier wording ↔ internal code.
@@ -2051,14 +1984,11 @@ app.post("/", async (c) => {
       genGrnId,
     ).catch(() => undefined);
 
-    // Stock posting + PO-counter update for a born-POSTED (arrived) GRN
-    // already happened above, in the SAME batch as the header+lines insert
-    // (postSummary/poIdsToRecompute set there). Import-in-transit / OCR GRNs
-    // land as DRAFT and skip it — they post later via the arrival-gated PUT.
-
-    const created = await fetchGRN(c.var.DB, grnId);
+    // The receipt is committed from here on. A failed read-back must not turn
+    // into a 500, because a 500 invites a retry and a retry is a second GRN.
+    const created = await fetchGRN(c.var.DB, grnId).catch(() => null);
     if (!created) {
-      return c.json({ success: false, error: "Failed to create GRN" }, 500);
+      return c.json({ success: true, data: { id: grnId, grnNumber }, costing: postSummary }, 201);
     }
     // Audit emit (P3.4) — GRN create. Snapshot the after-state for the journal.
     await emitAudit(c, {
@@ -2076,7 +2006,6 @@ app.post("/", async (c) => {
     }
     return c.json({ success: false, error: msg || "Internal error creating GRN" }, 500);
   }
-  });
 });
 
 // GET /api/grn/:id — single GRN + items
@@ -2088,6 +2017,7 @@ app.get("/:id", async (c) => {
     return c.json({ success: false, error: "GRN not found" }, 404);
   }
   await fillGrnSupplierSku(c.var.DB, [grn]);
+  await fillGrnLinePoNumbers(c.var.DB, [grn]);
   return c.json({ success: true, data: grn });
 });
 
@@ -2105,8 +2035,6 @@ app.put("/:id", async (c) => {
 
   // Ensure arrival-pipeline columns exist before any UPDATE
   await ensureGrnMigrations(c.var.DB);
-  // The draft line edit reads / keeps grn_items.po_id + po_item_id.
-  await ensureGrnItemPoRef(c.var.DB);
 
   const id = c.req.param("id");
   try {
@@ -2178,6 +2106,11 @@ app.put("/:id", async (c) => {
         409,
       );
     }
+    // CONFIRMED is committed too: leaving it restores the PO's receivedQty.
+    if (COMMITTED_STATUSES.has(prevStatus) && !COMMITTED_STATUSES.has(newStatus)) {
+      const ret = await findLivePurchaseReturnOnGrn(c.var.DB, id);
+      if (ret) return c.json(purchaseReturnBlocks(ret), 409);
+    }
 
     // ── Arrival gate on post-to-stock ────────────────────────────────────
     // Crossing into a committed status requires goods to have physically
@@ -2204,11 +2137,13 @@ app.put("/:id", async (c) => {
     let editAdjustSummary:
       | { lineDeltas: { lineIdx: number; delta: number }[]; unresolved: { materialCode: string; materialName: string }[] }
       | undefined;
-    // PO whose status to recompute after a POSTED-GRN qty edit (set below).
-    let editedPoId: string | null = null;
-    // Lines of a DRAFT whose items this request replaces. They are not in
-    // grn_items yet when the PO counter statements are built.
-    let replacedDraftLines: GrnLinePoRef[] | undefined;
+    // The DRAFT lines this PUT rewrites, in insertion (= new id) order — what
+    // a DRAFT → POSTED flip in the same request posts to stock.
+    let replacedLines: Array<GrnLinePoRef & {
+      materialCode: string;
+      materialName: string;
+      unitPrice: number;
+    }> | undefined;
 
     // Replace items if provided; recompute totalAmount
     if (body.items) {
@@ -2217,8 +2152,9 @@ app.put("/:id", async (c) => {
         // A committed GRN already wrote rm_batches + cost_ledger +
         // raw_materials.balanceQty. The owner wants accepted-qty corrections
         // with stock + cost FOLLOWING the change, not a hard lock. We match the
-        // incoming lines to the existing grn_items BY POSITION (the same
-        // line-index key postGRNToStock uses for its batch ids), compute each
+        // incoming lines to the existing grn_items by line id (see HK-0108
+        // below; lineIdx stays the ORDER BY id index postGRNToStock uses for
+        // its batch ids), compute each
         // line's accepted-qty delta, BLOCK any line whose new qty drops below
         // what a PI already invoiced, then post the compensating movement for
         // the delta via the SAME helpers the post path uses. We do NOT touch
@@ -2229,7 +2165,7 @@ app.put("/:id", async (c) => {
         const existingItemsRes = await c.var.DB
           .prepare("SELECT * FROM grn_items WHERE grnId = ? ORDER BY id ASC")
           .bind(id)
-          .all<GRNItemRow>();
+          .all<GRNItemRow & GrnLinePoRef>();
         const existingItems = existingItemsRes.results ?? [];
         // The downstream-PI lock is PER LINE (owner: "这种转换不是整张单锁死的").
         // Billing one line of a ten-line receipt used to freeze the whole
@@ -2244,12 +2180,8 @@ app.put("/:id", async (c) => {
             409,
           );
         }
-        // Pair each stored line with its incoming line BY ID when the client
-        // sent ids (the desktop / mobile now do), so a re-ordered list can't
-        // move a quantity onto the wrong line; a client that sends none keeps
-        // the old positional pairing.
-        const aligned = alignCommittedLines(existingItems, body.items);
-        if (!aligned.ok) {
+        const rawItems: Array<Record<string, unknown>> = body.items;
+        if (rawItems.length !== existingItems.length) {
           return c.json(
             {
               success: false,
@@ -2259,7 +2191,28 @@ app.put("/:id", async (c) => {
             409,
           );
         }
-        const rawItems: Array<Record<string, unknown>> = aligned.items;
+
+        // HK-0108: pair each incoming line with its stored row by the line `id`
+        // the screen sends — never by position. The screen lists lines in GET
+        // order (poItemIndex), this loop walks id order, and on a multi-PO
+        // receipt the two differ: screen line 1 was saved onto stored line 2,
+        // moving stock, cost and the PO counter on the wrong line. A client
+        // that sends no ids is paired in GET order, as the DRAFT path does.
+        const getOrder = [...existingItems].sort(
+          (a, b) => (a.poItemIndex ?? 0) - (b.poItemIndex ?? 0),
+        );
+        const incomingByRow = new Map<GRNItemRow, Record<string, unknown>>();
+        for (let j = 0; j < rawItems.length; j++) {
+          const r = rawItems[j];
+          const row =
+            r.id != null && String(r.id).trim() !== ""
+              ? existingItems.find((ex) => String(ex.id) === String(r.id))
+              : getOrder[j];
+          if (!row || incomingByRow.has(row)) {
+            return c.json({ success: false, error: GRN_LINES_MISMATCH_ERROR }, 409);
+          }
+          incomingByRow.set(row, r);
+        }
 
         const lineDeltas: Array<{
           lineIdx: number;
@@ -2267,12 +2220,17 @@ app.put("/:id", async (c) => {
           unitCostSen: number;
           materialCode: string;
           materialName: string;
-          poItemId?: string | null;
         }> = [];
-        const poLineDeltas: { poItemIndex: number; delta: number }[] = [];
+        // The PO line each changed row draws down — its OWN po_item_id, so a
+        // multi-PO receipt moves the right order's counter (header PO +
+        // poItemIndex is only the legacy fallback, via resolveGrnLineTargets).
+        const poRaise: GrnLinePoRef[] = [];
+        const poLower: GrnLinePoRef[] = [];
+        // `i` is the row's position in id order — the batch key postGRNToStock
+        // used, so the compensating movement lands on this line's own batch.
         for (let i = 0; i < existingItems.length; i++) {
           const ex = existingItems[i];
-          const incoming = rawItems[i];
+          const incoming = incomingByRow.get(ex)!;
           const oldAccepted = Number(ex.acceptedQty) || 0;
           const newAccepted = Number(incoming.acceptedQty);
           // One formula for "how much of this line is already billed" — the
@@ -2296,13 +2254,7 @@ app.put("/:id", async (c) => {
           // Keep received coherent with the corrected accepted qty:
           // received = accepted + rejected (the rejected count is preserved).
           const newReceived = newAccepted + (Number(ex.rejectedQty) || 0);
-          statements.push(
-            c.var.DB
-              .prepare(
-                "UPDATE grn_items SET acceptedQty = ?, receivedQty = ? WHERE id = ?",
-              )
-              .bind(newAccepted, newReceived, ex.id),
-          );
+          statements.push(grnLineQtyGuardedUpdate(c.var.DB, ex.id, oldAccepted, newAccepted, newReceived));
           if (delta !== 0) {
             lineDeltas.push({
               lineIdx: i,
@@ -2310,17 +2262,19 @@ app.put("/:id", async (c) => {
               unitCostSen,
               materialCode: ex.materialCode ?? "",
               materialName: ex.materialName ?? "",
-              poItemId: ex.poItemId ?? ex.po_item_id ?? null,
             });
-            if (ex.poItemIndex != null && ex.poItemIndex >= 0) {
-              poLineDeltas.push({ poItemIndex: ex.poItemIndex, delta });
-            }
+            (delta > 0 ? poRaise : poLower).push({
+              poItemIndex: ex.poItemIndex,
+              poId: ex.poId ?? ex.po_id ?? null,
+              poItemId: ex.poItemId ?? ex.po_item_id ?? null,
+              acceptedQty: Math.abs(delta),
+            });
           }
         }
 
         // Recompute total from the new accepted qtys.
-        totalAmount = existingItems.reduce((sum, ex, i) => {
-          const newAccepted = Number((rawItems[i] as Record<string, unknown>).acceptedQty) || 0;
+        totalAmount = existingItems.reduce((sum, ex) => {
+          const newAccepted = Number(incomingByRow.get(ex)!.acceptedQty) || 0;
           return sum + newAccepted * (Number(ex.unitPrice) || 0);
         }, 0);
 
@@ -2337,112 +2291,115 @@ app.put("/:id", async (c) => {
           unresolved: adj.unresolved,
         };
 
-        // Cascade the accepted-qty delta to the parent PO's receivedQty so the
-        // PO's per-line consumed counter (and status) tracks the correction.
-        // The counter statements join THIS batch (T-006 R2: an increase is
-        // guarded, and a refusal must roll the stock adjustment back too);
-        // only the status recompute waits for the commit.
-        // Keyed by poItemIndex → PO line.
-        if (poLineDeltas.length > 0) {
-          const poDelta = await buildPOReceivedQtyDeltaStatements(c.var.DB, id, poLineDeltas);
-          if (poDelta.error) {
-            return c.json({ success: false, error: poDelta.error }, 400);
-          }
-          statements.push(...poDelta.statements);
-          editedPoId = poDelta.poId;
+        // HK-0096 — a qty increase draws the PO line down further, so it
+        // must fit the same cumulative ceiling a new receipt does. Every
+        // raised line is checked, each against its own PO line.
+        const raiseTargets = await resolveGrnLineTargets(
+          c.var.DB,
+          id,
+          existing.poId ?? null,
+          poRaise,
+        );
+        const lowerTargets = await resolveGrnLineTargets(
+          c.var.DB,
+          id,
+          existing.poId ?? null,
+          poLower,
+        );
+        const overOnEdit = await findOverReceipt(c.var.DB, raiseTargets);
+        if (overOnEdit) {
+          return c.json({ success: false, error: overOnEdit }, 400);
+        }
+        // The PO counter follows the correction in the SAME batch as the
+        // grn_items rewrite and the stock movement; a raise goes through the
+        // guarded increment (T-006 R2), then every touched PO's status.
+        statements.push(
+          ...raiseTargets.map((t) => poCounterIncrement(c.var.DB, t.poItemId, t.qty)),
+          ...lowerTargets.map((t) => poCounterDecrement(c.var.DB, t.poItemId, t.qty)),
+        );
+        for (const poId of new Set([...raiseTargets, ...lowerTargets].map((t) => t.poId))) {
+          statements.push(...poStatusStatements(c.var.DB, poId, true));
         }
       } else {
-        // ── Pre-commit (DRAFT) line edit ────────────────────────────────────
-        // A line is identified by its row id (see lib/grn-line-edit): a kept
-        // line is UPDATED in place, so its id, its PO link (po_id /
-        // po_item_id) and what a purchase invoice has billed against it all
-        // survive; a line the client no longer sends is deleted; a line with
-        // no id is new. This used to delete every line and re-insert the
-        // columns the form knew about — which erased each line's PO link.
+        // ── Pre-commit (DRAFT) replace-items — unchanged behaviour ──────────
         const rawItems: Array<Record<string, unknown>> = body.items;
-        const storedRes = await c.var.DB
-          .prepare("SELECT * FROM grn_items WHERE grnId = ? ORDER BY id ASC")
-          .bind(id)
-          .all<GRNItemRow & { poId?: string | null; po_id?: string | null }>();
-        const plan = planGrnDraftLines(storedRes.results ?? [], rawItems);
-        if (!plan.ok) {
-          return c.json({ success: false, error: plan.error }, plan.status);
+        // HK-0107: each line's own PO link must survive the DELETE+INSERT
+        // below. Body poId/poItemId win; else carry the old line's link,
+        // matched by line id, then by position (GET order: poItemIndex, id).
+        await ensureGrnItemPoRef(c.var.DB);
+        const oldLines = ((
+          await c.var.DB
+            .prepare("SELECT * FROM grn_items WHERE grnId = ? ORDER BY id ASC")
+            .bind(id)
+            .all<GRNItemRow & GrnLinePoRef>()
+        ).results ?? []).sort((a, b) => (a.poItemIndex ?? 0) - (b.poItemIndex ?? 0));
+        const hasId = (item: Record<string, unknown>) =>
+          item.id != null && String(item.id).trim() !== "";
+        // A sent id that is no longer stored means another save replaced the
+        // lines (DELETE+INSERT gives new ids) — the line's PO link is unknown,
+        // and posting would charge it to the header PO. Same 409 as the
+        // received path.
+        if (rawItems.some((item) => hasId(item) && !oldLines.some((l) => String(l.id) === String(item.id)))) {
+          return c.json({ success: false, error: GRN_LINES_MISMATCH_ERROR }, 409);
         }
-
-        // Links on NEW lines must name this supplier's purchase order and a
-        // line that belongs to it. Kept lines keep their stored links, so
-        // they need no lookup.
-        const claimedPoIds = [...new Set(plan.lines.filter((l) => l.claimed && l.poId).map((l) => l.poId as string))];
-        const claimedItemIds = [...new Set(plan.lines.filter((l) => l.claimed && l.poItemId).map((l) => l.poItemId as string))];
-        const poMap = new Map<string, PoRow>();
-        const poItemMap = new Map<string, PoItemRow>();
-        if (claimedItemIds.length > 0) {
-          const r = await c.var.DB
-            .prepare(`SELECT id, purchaseOrderId FROM purchase_order_items WHERE id IN (${claimedItemIds.map(() => "?").join(",")})`)
-            .bind(...claimedItemIds)
-            .all<PoItemRow>();
-          for (const row of r.results ?? []) {
-            poItemMap.set(String(row.id), { id: String(row.id), purchaseOrderId: String(row.purchaseOrderId) });
-            if (!claimedPoIds.includes(String(row.purchaseOrderId))) claimedPoIds.push(String(row.purchaseOrderId));
-          }
-        }
-        if (claimedPoIds.length > 0) {
-          const r = await c.var.DB
-            .prepare(`SELECT id, supplierId FROM purchase_orders WHERE id IN (${claimedPoIds.map(() => "?").join(",")})`)
-            .bind(...claimedPoIds)
-            .all<PoRow>();
-          for (const row of r.results ?? []) poMap.set(String(row.id), { id: String(row.id), supplierId: row.supplierId });
-        }
-        const resolved: Array<{ poId: string | null; poItemId: string | null }> = [];
-        for (const l of plan.lines) {
-          if (!l.claimed) { resolved.push({ poId: l.poId, poItemId: l.poItemId }); continue; }
-          const v = validateClaimedLinks(l, existing.supplierId ?? null, poMap, poItemMap);
-          if (!v.ok) return c.json({ success: false, error: v.error }, v.status);
-          resolved.push({ poId: v.poId, poItemId: v.poItemId });
-        }
-
-        const fieldsOf = (item: Record<string, unknown>) => ({
-          materialCode: (item.materialCode as string) ?? "",
-          materialName: (item.materialName as string) ?? "",
-          orderedQty: Number(item.orderedQty) || 0,
-          receivedQty: Number(item.receivedQty) || 0,
-          acceptedQty: Number(item.acceptedQty) || 0,
-          rejectedQty: Number(item.rejectedQty) || 0,
-          rejectionReason: (item.rejectionReason as string | null) ?? null,
-          unitPrice: Number(item.unitPrice) || 0,
+        const newItems = rawItems.map((item, i) => {
+          // Position match only while the line count is unchanged — after an
+          // add/remove, line i is not the old line i.
+          const old = hasId(item)
+            ? oldLines.find((l) => String(l.id) === String(item.id))
+            : rawItems.length === oldLines.length
+              ? oldLines[i]
+              : undefined;
+          const bodyItem = item.poItemId != null && String(item.poItemId).trim() !== "";
+          return {
+            poId: bodyItem
+              ? ((item.poId as string | null) ?? null)
+              : (old?.poId ?? old?.po_id ?? null),
+            poItemId: bodyItem
+              ? String(item.poItemId)
+              : (old?.poItemId ?? old?.po_item_id ?? null),
+            poItemIndex: Number(item.poItemIndex) || 0,
+            materialCode: (item.materialCode as string) ?? "",
+            materialName: (item.materialName as string) ?? "",
+            orderedQty: Number(item.orderedQty) || 0,
+            receivedQty: Number(item.receivedQty) || 0,
+            acceptedQty: Number(item.acceptedQty) || 0,
+            rejectedQty: Number(item.rejectedQty) || 0,
+            rejectionReason: (item.rejectionReason as string | null) ?? null,
+            unitPrice: Number(item.unitPrice) || 0,
+          };
         });
-        const storedById = new Map((storedRes.results ?? []).map((r) => [String(r.id), r]));
-        const finalLines: GrnLinePoRef[] = [];
-        totalAmount = 0;
-        for (const removedId of plan.removeIds) {
-          statements.push(c.var.DB.prepare("DELETE FROM grn_items WHERE id = ? AND grnId = ?").bind(removedId, id));
+        replacedLines = newItems;
+        totalAmount = newItems.reduce(
+          (sum, i) => sum + i.acceptedQty * i.unitPrice,
+          0,
+        );
+        statements.push(
+          c.var.DB.prepare("DELETE FROM grn_items WHERE grnId = ?").bind(id),
+        );
+        for (const item of newItems) {
+          statements.push(
+            c.var.DB.prepare(
+              `INSERT INTO grn_items (grnId, poItemIndex, po_id, po_item_id, materialCode, materialName,
+                 orderedQty, receivedQty, acceptedQty, rejectedQty,
+                 rejectionReason, unitPrice)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ).bind(
+              id,
+              item.poItemIndex,
+              item.poId,
+              item.poItemId,
+              item.materialCode,
+              item.materialName,
+              item.orderedQty,
+              item.receivedQty,
+              item.acceptedQty,
+              item.rejectedQty,
+              item.rejectionReason,
+              item.unitPrice,
+            ),
+          );
         }
-        plan.lines.forEach((l, i) => {
-          const f = fieldsOf(l.incoming);
-          totalAmount += f.acceptedQty * f.unitPrice;
-          if (l.id) {
-            const stored = storedById.get(l.id) as GRNItemRow;
-            statements.push(
-              c.var.DB.prepare(
-                `UPDATE grn_items SET materialCode = ?, materialName = ?, orderedQty = ?, receivedQty = ?,
-                   acceptedQty = ?, rejectedQty = ?, rejectionReason = ?, unitPrice = ?
-                 WHERE id = ? AND grnId = ?`,
-              ).bind(f.materialCode, f.materialName, f.orderedQty, f.receivedQty, f.acceptedQty, f.rejectedQty, f.rejectionReason, f.unitPrice, l.id, id),
-            );
-            finalLines.push({ poItemIndex: stored.poItemIndex ?? null, acceptedQty: f.acceptedQty, receivedQty: f.receivedQty, poId: resolved[i].poId, poItemId: resolved[i].poItemId });
-          } else {
-            const idx = Number(l.incoming.poItemIndex) || 0;
-            statements.push(
-              c.var.DB.prepare(
-                `INSERT INTO grn_items (grnId, poItemIndex, po_id, po_item_id, materialCode, materialName,
-                   orderedQty, receivedQty, acceptedQty, rejectedQty, rejectionReason, unitPrice)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              ).bind(id, idx, resolved[i].poId, resolved[i].poItemId, f.materialCode, f.materialName, f.orderedQty, f.receivedQty, f.acceptedQty, f.rejectedQty, f.rejectionReason, f.unitPrice),
-            );
-            finalLines.push({ poItemIndex: idx, acceptedQty: f.acceptedQty, receivedQty: f.receivedQty, poId: resolved[i].poId, poItemId: resolved[i].poItemId });
-          }
-        });
-        replacedDraftLines = finalLines;
       }
     }
 
@@ -2463,59 +2420,66 @@ app.put("/:id", async (c) => {
       ),
     );
 
-    // DRAFT → POSTED: raise the parent PO's receivedQty per line. Only on the
-    // non-committed → committed boundary, matching postGRNToStock.
-    // T-006 R2 — the guarded counter statements ride in the SAME batch as the
-    // status flip. They used to run in a batch of their own after the GRN was
-    // already POSTED and its stock was in, where a refusal would have left a
-    // posted receipt that never drew the PO line down.
-    const crossesIntoCommitted =
+    // ── Crossing into a committed status ─────────────────────────────────
+    // Stock (and, for POSTED, the PO counter + status) go into the SAME batch
+    // as the status flip (T-006 R3). Run afterwards, a failure left a POSTED
+    // receipt with no stock, and the PO counter was bumped outside any
+    // transaction. Posted from the lines this PUT is about to write.
+    let postSummary:
+      | { batchesCreated: number; ledgerEntries: number; unresolvedLines: unknown[] }
+      | undefined;
+    if (
       newStatus !== prevStatus &&
       COMMITTED_STATUSES.has(newStatus) &&
-      !COMMITTED_STATUSES.has(prevStatus);
-    let poIdsToRecompute: string[] = [];
-    if (crossesIntoCommitted && newStatus === "POSTED") {
-      const header = await c.var.DB
-        .prepare("SELECT poId FROM grns WHERE id = ?")
-        .bind(id)
-        .first<{ poId: string | null }>();
-      const counterBuilt = await buildPOCounterStatements(
-        c.var.DB,
-        id,
-        header?.poId ?? null,
-        replacedDraftLines,
-      );
-      statements.push(...counterBuilt.statements);
-      poIdsToRecompute = counterBuilt.affectedPoIds;
+      !COMMITTED_STATUSES.has(prevStatus)
+    ) {
+      const lines =
+        replacedLines ??
+        ((
+          await c.var.DB
+            .prepare("SELECT * FROM grn_items WHERE grnId = ? ORDER BY id ASC")
+            .bind(id)
+            .all<GRNItemRow & GrnLinePoRef>()
+        ).results ?? []);
+      statements.unshift(grnStatusGuard(c.var.DB, id, prevStatus));
+      const stock = await buildGRNStockStatements(c.var.DB, existing, lines);
+      statements.push(...stock.statements);
+      postSummary = {
+        batchesCreated: stock.batchesCreated,
+        ledgerEntries: stock.ledgerEntries,
+        unresolvedLines: stock.unresolvedLines,
+      };
+      if (newStatus === "POSTED") {
+        // HK-0096 — two DRAFT receipts can each hold the full PO qty; only
+        // the first to post may take it. findOverReceipt gives the friendly
+        // 400; the guarded increment inside the batch closes the race.
+        const targets = await resolveGrnLineTargets(
+          c.var.DB,
+          id,
+          existing.poId ?? null,
+          lines,
+        );
+        const overOnPost = await findOverReceipt(c.var.DB, targets);
+        if (overOnPost) {
+          return c.json({ success: false, error: overOnPost }, 400);
+        }
+        statements.push(...buildPoReceiptStatements(c.var.DB, targets));
+      }
     }
 
     try {
       await c.var.DB.batch(statements);
     } catch (e) {
-      // The guarded counter statement raised and the transaction rolled back:
-      // the GRN keeps its previous status and lines, no stock moved.
       if (isPoOverReceiptRace(e)) {
         return c.json({ success: false, error: PO_OVER_RECEIPT_RACE_ERROR }, 409);
       }
-      throw e;
-    }
-
-    // Recompute PO status for a POSTED-GRN qty edit (after the batch landed,
-    // so it reads the new receivedQty).
-    if (editedPoId) await recomputePoStatusAfterQtyEdit(c.var.DB, editedPoId);
-
-    // Post to stock when we crossed into a committed status
-    let postSummary:
-      | { batchesCreated: number; ledgerEntries: number; unresolvedLines: unknown[] }
-      | undefined;
-    if (crossesIntoCommitted) {
-      postSummary = await postGRNToStock(c.var.DB, id);
-      // Refresh EVERY purchase order this receipt touched. Recomputing only
-      // the header PO would leave a second PO sitting at CONFIRMED while its
-      // goods are already in the building.
-      for (const poId of poIdsToRecompute) {
-        await recomputePoStatusFromReceipts(c.var.DB, poId);
+      if (String(e instanceof Error ? e.message : e).includes(GRN_STATUS_RACE_MARKER)) {
+        return c.json({ success: false, error: GRN_STATUS_RACE_ERROR }, 409);
       }
+      if (String(e instanceof Error ? e.message : e).includes(GRN_LINE_RACE_MARKER)) {
+        return c.json({ success: false, error: GRN_LINE_RACE_ERROR }, 409);
+      }
+      throw e;
     }
 
     // Un-post / cancel: leaving a committed status (POSTED/CONFIRMED) back to
@@ -2532,7 +2496,9 @@ app.put("/:id", async (c) => {
       restoreSummary = await restorePOReceivedQtyForGRN(c.var.DB, id);
     }
 
-    const updated = await fetchGRN(c.var.DB, id);
+    // The batch has committed: a failed re-read must not answer 500 and
+    // invite a retry of a save that already happened.
+    const updated = await fetchGRN(c.var.DB, id).catch(() => null);
     // GRN create and delete were audited; the edit path — which owns the
     // DRAFT → POSTED flip that writes rm_batches and cost_ledger, the un-post
     // that restores the PO's receivedQty, and the compensating stock movements
@@ -2547,7 +2513,7 @@ app.put("/:id", async (c) => {
     });
     return c.json({
       success: true,
-      data: updated,
+      data: updated ?? { id },
       costing: postSummary,
       restore: restoreSummary,
       // Compensating-stock summary for a POSTED-GRN qty edit. unresolved lists
@@ -2730,7 +2696,7 @@ app.put("/:id/arrival", async (c) => {
 // ---------------------------------------------------------------------------
 app.post("/:id/cancel", async (c) => {
   // Cancelling destroys a receipt — gate it with delete, not update.
-  const denied = isAutoReceipt(c) ? null : await requirePermission(c, "grn", "delete");
+  const denied = await requirePermission(c, "grn", "delete");
   if (denied) return denied;
 
   await ensureGrnMigrations(c.var.DB);
@@ -2753,6 +2719,8 @@ app.post("/:id/cancel", async (c) => {
         409,
       );
     }
+    const liveReturn = await findLivePurchaseReturnOnGrn(c.var.DB, id);
+    if (liveReturn) return c.json(purchaseReturnBlocks(liveReturn), 409);
 
     const body = await c.req.json().catch(() => ({}) as Record<string, unknown>);
     const reason =
@@ -2840,28 +2808,8 @@ app.post("/:id/cancel", async (c) => {
     }
 
     // ── Reverse the perpetual stock ─────────────────────────────────────────
-    const reversedStock: { rmId: string; qty: number }[] = [];
-    const statements: D1PreparedStatement[] = [];
-    for (const b of batches) {
-      const qty = Number(b.originalQty) || 0;
-      if (qty > 0 && b.rmId) {
-        // Signed bump — the exact statement shape postGRNToStock and
-        // buildPostedGRNStockAdjustment use, so all three agree on how on-hand
-        // moves (and the SQL translator only has to know one form).
-        statements.push(
-          c.var.DB
-            .prepare("UPDATE raw_materials SET balanceQty = balanceQty + ? WHERE id = ?")
-            .bind(-qty, b.rmId),
-        );
-        reversedStock.push({ rmId: b.rmId, qty });
-      }
-      // The lot is provably untouched (guarded above), so nothing FIFO-consumed
-      // it and no RM_ISSUE references it — remove it rather than leaving a
-      // zero-qty ghost in the FIFO queue and the inventory drill-down.
-      statements.push(
-        c.var.DB.prepare("DELETE FROM rm_batches WHERE id = ?").bind(b.id),
-      );
-    }
+    // The lots are provably untouched (guarded above), so each row goes.
+    const { statements, reversedStock } = buildGrnLotReversal(c.var.DB, batches);
     if (statements.length > 0) {
       await c.var.DB.batch(statements);
     }
@@ -2969,6 +2917,9 @@ app.delete("/:id", async (c) => {
         409,
       );
     }
+
+    const liveReturn = await findLivePurchaseReturnOnGrn(c.var.DB, id);
+    if (liveReturn) return c.json(purchaseReturnBlocks(liveReturn), 409);
 
     const prevStatus = existing.status ?? "DRAFT";
     // Restore PO availability BEFORE the row is gone (the helper reads

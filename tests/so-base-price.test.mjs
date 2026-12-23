@@ -47,8 +47,14 @@ test("all-empty line is 0, never NaN", () => {
 // BUG-35 (Conts invoice) — the precedence above existed but only the POST used
 // it; the PUT still kept the edit screen's (master-seeded) price for non-sofa
 // lines, and the invoice copied it. Both write paths must route through it.
+// Since BUG-2026-11-30-640 both go through createLinePricer, which ends in
+// resolveTieredSoBasePriceSen → resolveSoBasePriceSen.
 test("SO POST and PUT both price lines through resolveSoBasePriceSen", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(resolve(process.cwd(), "src/api/routes/sales-orders.ts"), "utf8");
-  assert.ok((src.match(/resolveSoBasePriceSen\(\{/g) ?? []).length >= 2);
+  assert.ok((src.match(/linePricer\.price\(\{/g) ?? []).length >= 2);
+  const pricer = readFileSync(resolve(process.cwd(), "src/api/lib/line-pricer.ts"), "utf8");
+  assert.match(pricer, /resolveTieredSoBasePriceSen\(\{/);
+  const lib = readFileSync(resolve(process.cwd(), "src/lib/so-base-price.ts"), "utf8");
+  assert.match(lib, /return resolveSoBasePriceSen\(\{/);
 });

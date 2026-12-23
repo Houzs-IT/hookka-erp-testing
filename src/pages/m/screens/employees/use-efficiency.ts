@@ -5,9 +5,11 @@
 //   /api/job-cards/summary?from&to                     production-orders:read per worker: Earned time (job cards + approved extra
 //                                                      production time, added once by the server)
 //   /api/departments                                   (no gate)              which departments are production
+//   /api/department-performance?view=summary&from&to   workers:read          a helper's scan-day efficiency (desktop's own call; the Overview already uses it)
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
-import type { EffDept, EffEarned, EffHours, EffWorker } from "./efficiency-model";
+import type { EffDept, EffEarned, EffHours, EffWorker, HelperScanMap } from "./efficiency-model";
+import { helperScanOf } from "./helper-scan";
 import type { YmdRange } from "./employees-dates";
 
 /** Rows of a list response, or null when the body is not a list at all (a degraded `{success:false}` is "unavailable", not "empty"). */
@@ -27,6 +29,8 @@ export type EfficiencyData = {
   hours: SourceStatus<EffHours>;
   earned: SourceStatus<EffEarned>;
   depts: SourceStatus<EffDept>;
+  /** Helpers' scan-day figures; null while loading / failed / not loaded (helpers then read "—", as before). */
+  helperScan: HelperScanMap | null;
 };
 
 export function useEfficiency(range: YmdRange): EfficiencyData {
@@ -39,6 +43,7 @@ export function useEfficiency(range: YmdRange): EfficiencyData {
   const hoursRes = useCachedJson<unknown>(canWorkers ? `/api/working-hour-entries/summary?from=${from}&to=${to}` : null, 120);
   const earnedRes = useCachedJson<unknown>(canWorkers && canEarned ? `/api/job-cards/summary?from=${from}&to=${to}` : null, 120);
   const deptsRes = useCachedJson<unknown>(canWorkers ? "/api/departments" : null, 300);
+  const perfRes = useCachedJson<unknown>(canWorkers ? `/api/department-performance?view=summary&from=${from}&to=${to}` : null, 120);
 
   return {
     permLoading,
@@ -48,6 +53,7 @@ export function useEfficiency(range: YmdRange): EfficiencyData {
     hours: { rows: listOrNull<EffHours>(hoursRes.data), loading: hoursRes.loading, error: !!hoursRes.error },
     earned: { rows: listOrNull<EffEarned>(earnedRes.data), loading: earnedRes.loading, error: !!earnedRes.error },
     depts: { rows: listOrNull<EffDept>(deptsRes.data), loading: deptsRes.loading, error: !!deptsRes.error },
+    helperScan: helperScanOf(perfRes.data),
   };
 }
 

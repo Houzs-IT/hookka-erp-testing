@@ -16,38 +16,47 @@ const gate = (hidden) => (href) => !hidden.includes(href.split("?")[0]);
 test("the menu: four sections, nine screens, each with the desktop page's gate", () => {
   assert.deepEqual(FINANCE_MENU.map((s) => s.title), ["Finance", "Reports", "Debtors & Creditors", "Payments"]);
   const rows = FINANCE_MENU.flatMap((s) => s.rows);
-  assert.deepEqual(rows.map((r) => r.screen), ["dashboard", "cash", "overview", "pl", "cashflow", "bs", "debtors", "creditors", "vouchers"]);
+  assert.deepEqual(rows.map((r) => r.screen), ["dashboard", "cash", "materialtrend", "pl", "cashflow", "bs", "debtors", "creditors", "vouchers"]);
   assert.equal(rows.find((r) => r.screen === "dashboard").navGate, "/finance-dashboard");
   assert.equal(rows.find((r) => r.screen === "vouchers").navGate, "/accounting?tab=payments");
   assert.equal(rows.find((r) => r.screen === "debtors").navGate, "/accounting?tab=ar");
-  assert.equal(FINANCE_NAV_GATES.length, 9);
+  assert.equal(rows.find((r) => r.screen === "dashboard").alsoGate, "/accounting", "Phase 8 F8-H3: the endpoints behind the dashboard need accounting:read");
+  assert.equal(rows.find((r) => r.screen === "dashboard").orGate, "/accounting?tab=overview", "Dashboard and Overview are one row: either page opens it");
+  assert.equal(FINANCE_NAV_GATES.length, 10, "the same ten gates as before the merge: nothing added, nothing dropped");
 });
 
-test("no permission, no row: a role without accounting sees only the dashboard row", () => {
+test("no permission, no row: a role without accounting sees no finance row (the dashboard's reports all need accounting:read)", () => {
   const isAllowed = gate(["/accounting"]);
-  const menu = allowedFinanceMenu(isAllowed);
-  assert.deepEqual(menu.map((s) => s.title), ["Finance"], "empty sections are dropped");
-  assert.deepEqual(menu[0].rows.map((r) => r.screen), ["dashboard"]);
+  assert.deepEqual(allowedFinanceMenu(isAllowed), [], "no dead dashboard row for a forecasts-only role");
   assert.equal(financeRowFor("debtors", isAllowed), null, "a deep link is refused");
-  assert.equal(financeRowFor("dashboard", isAllowed).label, "Finance Dashboard");
+  assert.equal(financeRowFor("dashboard", isAllowed), null);
   assert.equal(financeRowFor("nonsense", () => true), null);
+});
+
+test("a role with accounting but not forecasts keeps every report row except the dashboard (nothing is widened)", () => {
+  const isAllowed = gate(["/finance-dashboard"]);
+  const rows = allowedFinanceMenu(isAllowed).flatMap((s) => s.rows.map((r) => r.screen));
+  assert.deepEqual(rows, ["dashboard", "cash", "materialtrend", "pl", "cashflow", "bs", "debtors", "creditors", "vouchers"].filter((k) => k !== "materialtrend"), "the merged row stays for a role that can open the Overview page; Material Trend rides the dashboard gate");
+  const both = allowedFinanceMenu(() => true).flatMap((s) => s.rows.map((r) => r.screen));
+  assert.ok(both.includes("dashboard"));
+  assert.ok(financeRowFor("dashboard", isAllowed), "the merged row opens for the Overview page alone (its Overview tab only)");
+  assert.equal(financeRowFor("materialtrend", isAllowed), null, "Material Trend needs the dashboard's gates, not the Overview's");
+  assert.equal(financeRowFor("overview", gate(["/accounting"])), null, "the old Overview link is refused without the Overview gate");
 });
 
 test("a role with no finance page at all gets no Finance row in More", () => {
   assert.equal(anyFinanceAllowed(gate(["/accounting", "/finance-dashboard"])), false);
   assert.equal(anyFinanceAllowed(gate(["/finance-dashboard"])), true);
+  assert.equal(anyFinanceAllowed(gate(["/accounting"])), false, "forecasts alone opens nothing on the phone");
 });
 
 test("More: the Finance row (any gate) and Receivables gated like Debtor Aging", () => {
   const nav = read("src/pages/m/nav.ts");
-  // Each half is checked on its own, deliberately. The regex that used to pin
-  // the whole expression matched one formatting of one line, and the gate
-  // survived a move to this file with the navGateAny half DROPPED while that
-  // regex went on matching nothing in particular.
-  assert.match(nav, /!i\.navGate \|\| isNavAllowed\(i\.navGate\)/,
-    "visibleModuleGroups must check navGate");
-  assert.match(nav, /!i\.navGateAny \|\| i\.navGateAny\.some\(isNavAllowed\)/,
-    "visibleModuleGroups must ALSO check navGateAny - Finance is gated only by it");
+  assert.match(nav, /\{ label: "Finance", icon: Landmark, path: "\/m\/finance", navGateAny: FINANCE_NAV_GATES \}/);
+  assert.match(nav, /\{ label: "Receivables", icon: Wallet, path: "\/m\/receivables", navGate: "\/accounting\?tab=ar" \}/);
+  // The gate filter lives in nav.ts's visibleModuleGroups; More and the phone drawer both call it.
+  assert.match(nav, /!i\.navGate \|\| isNavAllowed\(i\.navGate\)[\s\S]*?!i\.navGateAny \|\| i\.navGateAny\.some\(isNavAllowed\)/);
+  assert.match(read("src/pages/m/screens/More.tsx"), /visibleModuleGroups\(isNavAllowed\)/);
 });
 
 test("routes: /m/finance and /m/finance/:screen, code-split; a refused screen says No access", () => {
@@ -56,9 +65,19 @@ test("routes: /m/finance and /m/finance/:screen, code-split; a refused screen sa
   assert.match(layout, /<Route path="finance" element=\{<FinanceRouteShell \/>\} \/>/);
   assert.match(layout, /<Route path="finance\/:screen" element=\{<FinanceRouteShell \/>\} \/>/);
   const route = read("src/pages/m/screens/finance/FinanceRoute.tsx");
-  assert.match(route, /const row = financeRowFor\(screen, isNavAllowed\);\n\s*if \(!row\) return <FinanceNoAccess title="Finance" \/>;/);
+  assert.match(route, /const row = financeRowFor\(screen, isNavAllowed\);\n\s*if \(!row\) return <FinanceNoAccessScreen title="Finance" onBack=\{back\} \/>;/);
   assert.match(route, /allowedFinanceMenu\(isNavAllowed\)/);
-  assert.match(route, /<MobileHeader title="Finance" onBack=\{\(\) => navigate\("\/m\/more"\)\} \/>/);
-  const shell = read("src/pages/m/screens/finance/finance-shell.tsx");
-  assert.match(shell, /onBack=\{\(\) => navigate\("\/m\/finance"\)\}/, "every screen backs out to the Finance menu");
+  // Batch 3: the menu is the prototype's (drawer on a phone; a tablet backs out to More).
+  assert.match(route, /<FinScreen title="Finance" menu onBack=\{menuBack\}>/);
+  assert.match(route, /const toMenu = "\/m\/finance";/, "every screen backs out to the Finance menu");
+  assert.match(route, /t="No finance pages for your role"/);
+});
+
+test("Batch 3 menu rows: the prototype's subtitle, icon tile and colour; labels and gates unchanged", () => {
+  const rows = FINANCE_MENU.flatMap((s) => s.rows);
+  for (const r of rows) {
+    assert.ok(r.sub && r.c && r.bg && r.icon, r.screen);
+  }
+  assert.equal(rows.find((r) => r.screen === "cash").sub, "What's in the bank today");
+  assert.equal(rows.find((r) => r.screen === "vouchers").sub, "Prepare, check and approve");
 });

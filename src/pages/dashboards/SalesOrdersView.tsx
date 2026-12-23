@@ -19,13 +19,15 @@ import { formatCurrency } from "@/lib/utils";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
   GREEN, AMBER, TEAL, fmtN, fmtRMAxis, ymd,
-  CHART_AXIS, CARD_BORDER, CARD_BG, CHART_SERIES,
+  CHART_AXIS, CARD_BORDER, CARD_BG, CHART_SERIES, CHART_INK,
   inPeriod, inFocus, periodLabel, monthLabel, quarterOfPeriod, quarterKeyOf, type Period, CC_TICK, CC_AXIS_LINE } from "./dashboard-shared-lib";
 import { LiveBadge } from "./dashboard-shared";
 import { CommandCenterSections } from "./CommandCenterSections";
 import { buildSalesTrend, computeSalesKpis } from "./dashboard-sales-lib";
 import { CustomerOverdueSetsCard } from "./CustomerOverdueSetsCard";
-import type { OverdueSetsSummary } from "@/api/lib/customer-overdue-sets";
+import { UpcomingDueOrdersCard } from "./UpcomingDueOrdersCard";
+import type { CategoryFilter, ProductionFilter } from "@/api/lib/customer-overdue-sets";
+import type { OverdueSetsSummary, UpcomingDueSummary } from "@/api/lib/customer-overdue-sets";
 
 // Today, in the app's own local date. Used to cap the zero-fill: a future day
 // has no rows because it has not happened, which is not the same as a day that
@@ -47,6 +49,7 @@ type Feed = {
   };
   sales?: {
     overdueSets?: OverdueSetsSummary | null;
+    upcomingDue?: UpcomingDueSummary | null;
     byDay: { date: string; orders: number; revenueSen: number; cancelled: number }[];
     orders: {
       id: string;
@@ -83,7 +86,8 @@ export function SalesOrdersView({
   months: string[];
   onPeriodChange: (p: Period) => void;
 }) {
-  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype");
+  // HK-0212: ask again while the feed answers with its older copy (a DO just dispatched).
+  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
   const [stateFilter, setStateFilter] = useState<string | null>(null);
 
   // `?? []` allocates a fresh array each render, which would make every
@@ -246,6 +250,10 @@ export function SalesOrdersView({
     };
   }, [stateCatRows]);
 
+  // Owner 2026-12-03: one production chip drives both overdue and upcoming cards.
+  const [productionFilter, setProductionFilter] = useState<ProductionFilter>("all");
+  // Owner 2026-12-04: Bedframe / Sofa filter, shared by both cards the same way.
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
   // Layer 2: a state or a category opens the products sold there.
   const [saleDrill, setSaleDrill] = useState<{ kind: "state" | "category"; key: string } | null>(null);
   const saleDrillRows = useMemo(() => {
@@ -323,6 +331,18 @@ export function SalesOrdersView({
         summary={data?.sales?.overdueSets}
         isLoading={loading}
         unavailableReason={data?.availability?.overdueSets?.reason ?? error ?? undefined}
+        productionFilter={productionFilter}
+        onProductionFilterChange={setProductionFilter}
+        categoryFilter={categoryFilter}
+        onCategoryFilterChange={setCategoryFilter}
+      />
+
+      <UpcomingDueOrdersCard
+        summary={data?.sales?.upcomingDue}
+        isLoading={loading}
+        unavailableReason={data?.availability?.overdueSets?.reason ?? error ?? undefined}
+        productionFilter={productionFilter}
+        categoryFilter={categoryFilter}
       />
 
       {/* Revenue: the Command Center chart itself (owner 2026-10-17: "换成
@@ -401,7 +421,7 @@ export function SalesOrdersView({
                       {forecast.map((r) => (
                         <Cell
                           key={r.iso}
-                          fill={r.inProgress ? (r.hit ? GREEN : "#6B5C32") : r.projected ? "#E3DED5" : r.hit === null ? "#A39E93" : r.hit ? GREEN : AMBER}
+                          fill={r.inProgress ? (r.hit ? GREEN : CHART_INK) : r.projected ? "#E6E8EC" : r.hit === null ? CHART_AXIS : r.hit ? GREEN : AMBER}
                           // the bar's top corners are rounded only when no estimate sits on it
                           radius={(r.inProgress && r["Still needed"] ? [0, 0, 0, 0] : [4, 4, 0, 0]) as unknown as number}
                         />

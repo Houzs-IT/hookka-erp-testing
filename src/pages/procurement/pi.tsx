@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo } from "react";
+import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -8,11 +9,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DataGrid } from "@/components/ui/data-grid";
 import type { Column, ContextMenuItem } from "@/components/ui/data-grid";
+import { isCancelledStatusRow } from "@/lib/grid-layout";
+import { listLoadError } from "@/lib/list-load-error";
 import { BulkActionBar } from "@/components/ui/bulk-action-bar";
+import { useBatchConfirm } from "@/components/batch-confirm";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabTotals } from "@/lib/status-tab-strip";
-import { formatCurrency, cn } from "@/lib/utils";
+import { formatCurrency, cn, todayYmdMY } from "@/lib/utils";
+import { fetchFxRate } from "@/lib/fx-client";
+import { fmtFxRate } from "@/lib/fx";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { buildPiDetailRows } from "@/lib/invoice-detail-export";
+import { DocImportDialog } from "@/components/doc-import-dialog";
+import { loadPiForPrint as loadPiPrint } from "@/lib/pi-print-load";
 import { useUrlState } from "@/lib/use-url-state";
 import type { Supplier } from "@/types";
 import {
@@ -31,11 +40,14 @@ import {
   ScanLine,
   FolderInput,
   List,
+  Upload,
 } from "lucide-react";
 import {
   FromSourceModal,
   type SourceSelection,
 } from "@/components/from-source-modal";
+import { csvBlob } from "@/lib/csv-cell";
+import { figureOrDash } from "@/lib/loading-figure";
 
 // ============================================================
 // Types
@@ -141,7 +153,6 @@ export default function PurchaseInvoicesPage() {
   // shared links land on the same view.
   const [tab, setTab] = useUrlState<"DRAFT" | "CONFIRMED">("tab", "CONFIRMED");
   const [selectedRows, setSelectedRows] = useState<PurchaseInvoice[]>([]);
-  const [bulkConverting, setBulkConverting] = useState(false);
   // Bumped to clear the DataGrid's OWN selection (its checkboxes), which
   // emptying selectedRows alone does not touch.
   const [clearSelectionToken, setClearSelectionToken] = useState(0);
@@ -158,6 +169,7 @@ export default function PurchaseInvoicesPage() {
 
   // From PO / GRN picker
   const [fromSourceOpen, setFromSourceOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const handleFromSource = (sel: SourceSelection) => {
     const param =
       sel.type === "po" ? `poId=${sel.id}` : `grnId=${sel.id}`;
@@ -168,7 +180,7 @@ export default function PurchaseInvoicesPage() {
   // generateMockPIs + invoiceOverrides client-side state. Status changes
   // (Approve / Mark Paid) now PUT through the real backend so refreshes
   // and other tabs see the same data.
-  const { data: piResp, loading, refresh: fetchData } = useCachedJson<{
+  const { data: piResp, loading, error: piError, refresh: fetchData } = useCachedJson<{
     success?: boolean;
     data?: PurchaseInvoice[];
   }>("/api/purchase-invoices");
@@ -273,51 +285,24 @@ export default function PurchaseInvoicesPage() {
   const draftCount = draftTab.count;
   const tabConfirmedCount = confirmedTab.count;
 
-  // Bulk DRAFT → CONFIRMED — parallel PUTs, then cache invalidation. Per the
-  // BE lifecycle map only DRAFT rows are valid sources for this transition.
-  const bulkConvertDrafts = useCallback(async () => {
-    const drafts = selectedRows.filter(r => r.status === "DRAFT");
-    if (drafts.length === 0) return;
-    if (
-      !(await confirm({
-        title: "Convert drafts",
-        message: `Convert ${drafts.length} draft invoice(s) to CONFIRMED?`,
-        danger: false,
-      }))
-    )
-      return;
-    setBulkConverting(true);
-    const results = await Promise.all(
-      drafts.map(async (pi) => {
-        try {
-          const res = await fetch(`/api/purchase-invoices/${pi.id}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ status: "CONFIRMED" }),
-          });
-          const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-          if (!res.ok || !j?.success) {
-            return { ok: false, id: pi.piNo, err: j?.error || `HTTP ${res.status}` };
-          }
-          return { ok: true, id: pi.piNo };
-        } catch (e) {
-          return { ok: false, id: pi.piNo, err: (e as Error).message };
-        }
-      }),
-    );
-    setBulkConverting(false);
-    const failed = results.filter(r => !r.ok);
-    invalidateCachePrefix("/api/purchase-invoices");
-    fetchData();
-    setSelectedRows([]);
-    if (failed.length > 0) {
-      const sample = failed.slice(0, 3).map(f => f.id).join(", ");
-      toast.error(`Converted ${results.length - failed.length} · Failed ${failed.length} (${sample})`);
-    } else {
-      toast.success(`Converted ${results.length} invoice${results.length !== 1 ? "s" : ""} successfully.`);
-    }
-    if (results.length - failed.length > 0) setTab("CONFIRMED");
-  }, [selectedRows, confirm, toast, fetchData, setTab]);
+  // Review G11: bulk DRAFT → CONFIRMED, one invoice at a time through the
+  // detail page's own confirm PUT; refusals are listed at the end with the
+  // server's reason (src/components/batch-confirm.tsx).
+  const batchConfirm = useBatchConfirm<PurchaseInvoice>({
+    noun: "invoice",
+    effect: "Each moves from DRAFT to CONFIRMED, exactly as its own Confirm button does.",
+    canConfirm: (r) => r.status === "DRAFT",
+    label: (r) => r.piNo,
+    amountSen: (r) => r.amountSen,
+    url: (r) => `/api/purchase-invoices/${r.id}`,
+    onFinished: (res) => {
+      invalidateCachePrefix("/api/purchase-invoices");
+      fetchData();
+      setSelectedRows([]);
+      setClearSelectionToken((t) => t + 1);
+      if (res.succeeded.length > 0 && res.failed.length === 0) setTab("CONFIRMED");
+    },
+  });
 
   // ---- Export CSV ----
   const exportCSV = () => {
@@ -331,14 +316,11 @@ export default function PurchaseInvoicesPage() {
       (pi.amountSen / 100).toFixed(2),
       pi.status,
     ]);
-    const csvContent = [headers, ...rows]
-      .map(row => row.map(cell => `"${cell.replace(/"/g, '""')}"`).join(","))
-      .join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const blob = csvBlob([headers, ...rows]);
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `purchase-invoices-${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `purchase-invoices-${todayYmdMY()}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -346,6 +328,8 @@ export default function PurchaseInvoicesPage() {
   // ---- Summary stats — reflect the user's active filters so the cards
   // ---- always match the table below. Owner ruling 2026-06-30: if I filter
   // ---- to a date range, the totals must follow.
+  // "—" until the list has arrived, not "0" (review pass 2 C1-11).
+  const kpiLoading = loading && !piResp;
   const totalPIs = filteredByUserFilters.length;
   // "Pending payment" = anything not yet PAID and not cancelled. DRAFT +
   // CONFIRMED (incl. legacy PENDING_APPROVAL / APPROVED) all count.
@@ -353,7 +337,7 @@ export default function PurchaseInvoicesPage() {
     const s = normalizePiStatus(pi.status);
     return s !== "PAID" && s !== "CANCELLED";
   }).length;
-  const today = new Date().toISOString().split("T")[0];
+  const today = todayYmdMY();
   const overdue = filteredByUserFilters.filter(pi => normalizePiStatus(pi.status) !== "PAID" && pi.dueDate < today).length;
   const totalValueSen = filteredByUserFilters.reduce((sum, pi) => sum + pi.amountSen, 0);
 
@@ -390,7 +374,7 @@ export default function PurchaseInvoicesPage() {
 
   // ---- Columns ----
   const piGridColumns: Column<PurchaseInvoice>[] = useMemo(() => [
-    { key: "piNo", label: "PI No.", type: "docno", width: "130px", sortable: true },
+    { key: "piNo", label: "PI No.", type: "docno", width: "130px", sortable: true, cellClassName: (r) => cancelledDocNoClass(r.status) },
     { key: "poRef", label: "PO Ref", type: "docno", width: "130px", sortable: true },
     { key: "supplier", label: "Supplier", type: "text", sortable: true },
     // Supplier-side reference numbers (migration 0105). Operator-critical:
@@ -405,10 +389,6 @@ export default function PurchaseInvoicesPage() {
       type: "text",
       width: "120px",
       sortable: true,
-      exportValue: (row: PurchaseInvoice) => {
-        const code = row.purchaseOrgCode || "HOOKKA";
-        return orgNameByCode[code] || code;
-      },
       render: (_v: unknown, row: PurchaseInvoice) => {
         const code = row.purchaseOrgCode || "HOOKKA";
         const label = orgNameByCode[code] || code;
@@ -424,7 +404,7 @@ export default function PurchaseInvoicesPage() {
     },
     { key: "invoiceDate", label: "Invoice Date", type: "date", width: "120px", sortable: true },
     { key: "dueDate", label: "Due Date", type: "date", width: "120px", sortable: true },
-    { key: "amountSen", label: "Amount", type: "currency", width: "130px", sortable: true },
+    { key: "amountSen", label: "Amount", type: "currency", width: "130px", sortable: true, total: "sum" },
     {
       key: "status",
       label: "Status",
@@ -433,7 +413,6 @@ export default function PurchaseInvoicesPage() {
       sortable: true,
       // Lifecycle simplification (2026-06-29): legacy PENDING_APPROVAL / APPROVED
       // rows render as CONFIRMED so the operator only sees the new vocabulary.
-      exportValue: (row: PurchaseInvoice) => normalizePiStatus(row.status).replace(/_/g, " "),
       render: (_v: unknown, row: PurchaseInvoice) => {
         const shown = normalizePiStatus(row.status);
         return <Badge variant="status" status={shown}>{shown.replace(/_/g, " ")}</Badge>;
@@ -443,35 +422,12 @@ export default function PurchaseInvoicesPage() {
 
   // One printable PI. List rows are lean (rowToPI ships no items[]), so the
   // full invoice is fetched before printing. Shared by the row menu's
-  // "Print PI" and the bulk print below, so a single print and a bulk print
-  // can never render the document differently (letterhead, supplier block).
-  // Returns null on any failure; the caller decides how loudly to complain.
+  // "Print PI" and the bulk print below — and, through src/lib/pi-print-load.ts,
+  // by Finance › AP Invoices — so a PI can never print differently from one
+  // place to another (letterhead, supplier block). Returns null on any
+  // failure; the caller decides how loudly to complain.
   const loadPiForPrint = useCallback(
-    async (id: string) => {
-      const [{ letterheadForPurchaseOrg }] = await Promise.all([
-        import("@/lib/generate-purchase-order-pdf"),
-      ]);
-      const res = await fetch(`/api/purchase-invoices/${id}`);
-      const j = (await res.json().catch(() => null)) as
-        | { success?: boolean; data?: Record<string, unknown> }
-        | null;
-      if (!res.ok || !j?.success || !j.data) return null;
-      const supId = (j.data as { supplierId?: string }).supplierId;
-      const sup = suppliers.find((s) => s.id === supId);
-      return {
-        pi: {
-          ...(j.data as Record<string, unknown>),
-          supplierAddress: sup?.address,
-          supplierContact: sup?.contactPerson,
-          supplierPhone: sup?.phone,
-          supplierEmail: sup?.email,
-        },
-        letterhead: letterheadForPurchaseOrg(
-          sup?.purchaseOrgCode || "HOOKKA",
-          orgsResp?.organisations,
-        ),
-      };
-    },
+    (id: string) => loadPiPrint(id, suppliers, orgsResp?.organisations),
     [suppliers, orgsResp],
   );
 
@@ -518,15 +474,21 @@ export default function PurchaseInvoicesPage() {
         icon: <DollarSign className="h-3.5 w-3.5" />,
         action: () => {
           // Phase 3.6 — a foreign PI settles at the PAYMENT-DAY rate; the
-          // realised difference vs the booking rate posts to 530-0000.
+          // realised difference vs the booking rate posts to the FX accounts
+          // (Setup › Currency & FX). The box opens on this month's Setup rate
+          // (owner 2026-10-20: a default only), else the booking rate.
           const fx = row as unknown as { currency?: string; fxRate?: number | null };
           if (fx.currency && fx.currency !== "MYR") {
-            const r = parseFloat(window.prompt(
-              `${fx.currency} invoice — payment-day rate (MYR per 1 ${fx.currency}; booked at ${fx.fxRate ?? "?"}):`,
-              String(fx.fxRate ?? ""),
-            ) || "");
-            if (!Number.isFinite(r) || r <= 0) return;
-            updateStatus(row.id, "PAID", { payFxRate: r });
+            const ccy = fx.currency;
+            void (async () => {
+              const setup = await fetchFxRate(ccy, todayYmdMY());
+              const r = parseFloat(window.prompt(
+                `${ccy} invoice — payment-day rate (MYR per 1 ${ccy}; booked at ${fx.fxRate ?? "?"}${setup !== null ? `; this month in Setup: ${fmtFxRate(setup)}` : ""}):`,
+                setup !== null ? fmtFxRate(setup) : String(fx.fxRate ?? ""),
+              ) || "");
+              if (!Number.isFinite(r) || r <= 0) return;
+              updateStatus(row.id, "PAID", { payFxRate: r });
+            })();
           } else {
             updateStatus(row.id, "PAID");
           }
@@ -624,6 +586,10 @@ export default function PurchaseInvoicesPage() {
           >
             <FolderInput className="h-4 w-4" /> From PO / GRN
           </Button>
+          {/* The Detail Listing export IS the import template. */}
+          <Button variant="outline" onClick={() => setImportOpen(true)}>
+            <Upload className="h-4 w-4" /> Import
+          </Button>
           <Button variant="primary" onClick={() => navigate("/procurement/pi/create")}>
             <Plus className="h-4 w-4" /> Create Invoice
           </Button>
@@ -638,7 +604,7 @@ export default function PurchaseInvoicesPage() {
               <FileText className="h-5 w-5 text-[#6B5C32]" />
             </div>
             <div className="min-w-0">
-              <p className="text-2xl font-bold text-[#1F1D1B]">{totalPIs}</p>
+              <p className="text-2xl font-bold text-[#1F1D1B]">{figureOrDash(kpiLoading, totalPIs)}</p>
               <p className="text-xs text-[#6B7280]">Total PIs</p>
             </div>
           </CardContent>
@@ -649,7 +615,7 @@ export default function PurchaseInvoicesPage() {
               <Clock className="h-5 w-5 text-[#9C6F1E]" />
             </div>
             <div className="min-w-0">
-              <p className="text-2xl font-bold text-[#9C6F1E]">{pendingPayment}</p>
+              <p className="text-2xl font-bold text-[#9C6F1E]">{figureOrDash(kpiLoading, pendingPayment)}</p>
               <p className="text-xs text-[#6B7280]">Pending Payment</p>
             </div>
           </CardContent>
@@ -660,7 +626,7 @@ export default function PurchaseInvoicesPage() {
               <AlertTriangle className="h-5 w-5 text-[#9A3A2D]" />
             </div>
             <div className="min-w-0">
-              <p className="text-2xl font-bold text-[#9A3A2D]">{overdue}</p>
+              <p className="text-2xl font-bold text-[#9A3A2D]">{figureOrDash(kpiLoading, overdue)}</p>
               <p className="text-xs text-[#6B7280]">Overdue</p>
             </div>
           </CardContent>
@@ -671,7 +637,7 @@ export default function PurchaseInvoicesPage() {
               <DollarSign className="h-5 w-5 text-[#6B5C32]" />
             </div>
             <div className="min-w-0">
-              <p className="text-xl font-bold text-[#1F1D1B] truncate">{formatCurrency(totalValueSen)}</p>
+              <p className="text-xl font-bold text-[#1F1D1B] truncate">{figureOrDash(kpiLoading, totalValueSen, formatCurrency)}</p>
               <p className="text-xs text-[#6B7280]">Total Value</p>
             </div>
           </CardContent>
@@ -800,6 +766,7 @@ export default function PurchaseInvoicesPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   {/* Draft / Confirmed toggle — mirrors SO list shell. */}
                   <StatusTabStrip
+                    loading={loading && !piResp}
                     value={tab}
                     onChange={(k) => { setTab(k as "DRAFT" | "CONFIRMED"); setSelectedRows([]); }}
                     moneyLabel="Supplier-invoiced amount"
@@ -832,10 +799,18 @@ export default function PurchaseInvoicesPage() {
                 columns={piGridColumns}
                 data={filteredInvoices}
                 keyField="id"
+                rowClassName={(r) => cancelledRowClass(r.status)}
                 virtualize
                 // Stable id — the column picker / drag / resize state persists
                 // under it. Renaming it silently discards saved layouts.
                 gridId="purchase-invoices-list"
+                // Review G5: a cancelled document is faded, its number struck through.
+                cancelledRow={isCancelledStatusRow}
+                // Review G4: the Total row leaves cancelled rows out (still listed).
+                totalsSkipRow={isCancelledStatusRow}
+                // Review G7: a failed load says so, with Retry, instead of an empty list.
+                error={listLoadError(piResp, piError)}
+                onRetry={fetchData}
                 loading={loading}
                 stickyHeader={true}
                 selectable
@@ -844,13 +819,17 @@ export default function PurchaseInvoicesPage() {
                 contextMenuItems={piGridContextMenu}
                 maxHeight="calc(100vh - 300px)"
                 emptyMessage={tab === "DRAFT" ? "No draft invoices." : "No purchase invoices found."}
-                // WYSIWYG export of the current columns over the current rows.
-                // Listing only: GET /api/purchase-invoices maps rows through
-                // rowToPI, which carries no `items[]` — the same reason the
-                // row menu's "Print PI" re-fetches the invoice before printing.
-                // A per-line listing here needs that re-fetch per row.
+                // WYSIWYG export of the current columns over the current rows
+                // (this page already loads every PI — no fetchAllRows needed).
+                // The Detail Listing re-fetches each PI (rowToPI carries no
+                // `items[]`), paced like the sales-invoice one.
                 exportName="purchase-invoices"
                 exportSheetLabel="Purchase Invoices"
+                detailExport={{
+                  label: "Detail Listing",
+                  build: (rows) =>
+                    buildPiDetailRows(rows, { partyCodes: new Map(suppliers.map((x) => [x.id, x.code])) }),
+                }}
                 clearSelectionToken={clearSelectionToken}
               />
             </CardContent>
@@ -889,22 +868,36 @@ export default function PurchaseInvoicesPage() {
                 variant="ghost"
                 size="sm"
                 className="text-white hover:bg-white/10"
-                disabled={bulkConverting}
-                onClick={bulkConvertDrafts}
+                disabled={batchConfirm.busy}
+                onClick={() => batchConfirm.run(selectedRows)}
               >
                 <CheckCircle2 className="h-4 w-4" />
-                {bulkConverting ? "Converting…" : `Confirm ${selectedDraftCount} draft${selectedDraftCount === 1 ? "" : "s"}`}
+                {batchConfirm.progress ?? `Confirm selected (${selectedDraftCount})`}
               </Button>
             )}
           </>
         }
       />
 
+      {batchConfirm.resultDialog}
+
       {/* From PO / GRN picker — navigates to PI create with pre-fill param */}
       <FromSourceModal
         open={fromSourceOpen}
         onClose={() => setFromSourceOpen(false)}
         onSelect={handleFromSource}
+      />
+
+      <DocImportDialog
+        docType="pi"
+        title="Import purchase invoices from a Detail Listing"
+        hint="Edit: Doc Date, Supplier Invoice No. and the line cells (DRAFT / CONFIRMED, MYR). Create: blank Doc No. or NEW-1, Party Code = supplier code, Ref Doc No. = the PO (optional), one row per line with Description + Qty + Unit Price."
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onApplied={() => {
+          invalidateCachePrefix("/api/purchase-invoices");
+          fetchData();
+        }}
       />
     </div>
   );

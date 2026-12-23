@@ -10,28 +10,19 @@
 //
 // Mounted at /api/dashboard/overview. Auth-gated globally; tenant-scoped.
 // ---------------------------------------------------------------------------
+import { employedOnParams, employedOnSql } from "../../lib/employment";
+import { loadDeptCompletedByDay, loadUpholsterySofaSets, type DeptDayCount } from "../lib/dept-completed";
+import type { SetCount } from "../lib/dept-revenue";
+import { todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import { parseDashPeriod } from "../lib/dash-period";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
-import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { requireReadOrDashboardTab } from "../lib/rbac";
 import { jcMinutesTotal } from "../../lib/job-card-minutes";
 import { loadSoLinePriceIndex, priceForItem } from "../lib/do-value";
-import {
-  computeFabricNext30ByCategory,
-  computeFcFabricUsageMeters,
-  fetchBomWipComponentsByCode,
-} from "../lib/fabric-usage";
-import {
-  buildFabricPurchasingMonths,
-  monthsBack,
-  PURCHASE_GROUP_CAT,
-  type CutRow,
-  type GrnRow,
-  type InvoiceRow,
-  type PoRow,
-  type ReceiptRow,
-} from "../lib/fabric-purchasing-compare";
+import { computeFabricNext30ByCategory } from "../lib/fabric-usage";
+import { loadFabricFifo } from "../lib/fabric-fifo-data";
 import {
   readSnapshot,
   writeSnapshot,
@@ -46,12 +37,12 @@ import { withSnapshot } from "../lib/snapshot";
 import {
   writeStateSnapshot,
   readStateSnapshotForMonth,
-  readStateKpisForMonth,
-  readFrozenMonth,
-  freezeMonth,
   type DashboardStateMetrics,
 } from "../lib/dashboard-state-snapshot";
 import { workingDaysBack, workingDaysInRange } from "../lib/working-days";
+import { outsourceMinutesByDay, punchInHeadcountByDay, type CardCredit, type HeadcountWorker, type PunchRow } from "../../lib/capacity-headcount";
+import { ensureProductionOrderPriceColumns, FINISHED_PRODUCTION_ORDERS_CTE, PRODUCTION_ORDER_PRICE_JOINS_SQL, PRODUCTION_ORDER_UNIT_PRICE_SQL } from "../lib/production-revenue";
+import { deliveryBucket, sortBuckets } from "../../lib/delivery-bucket";
 import {
   allocateDocsByCategory,
   DEPT_REVENUE_ORDER,
@@ -73,6 +64,9 @@ const SHIPPED_DO_STATUSES = new Set([
   "INVOICED",
 ]);
 
+
+/** Capacity = average output over this many working days (owner 2026-11-12: two weeks). */
+const CAPACITY_WORKING_DAYS = 12;
 const app = new Hono<Env>();
 
 // Every table the overview compute reads, here and in the helpers it calls.
@@ -88,12 +82,18 @@ const OVERVIEW_SOURCE_TABLES = [
   "purchase_invoices",
   "grns",
   "kv_config",
+  "attendance_records",
 ] as const;
-
-const FABRIC_ITEM_GROUPS = ["B.M-FABR", "S.M-FABR", "S-FABRIC"];
 
 function fmtISO(d: Date): string {
   return d.toISOString().split("T")[0];
+}
+
+/** Today in Malaysia (UTC+8), YYYY-MM-DD. Workers run on UTC, so a bare
+ *  `new Date()` left 00:00–08:00 MYT's completions out of "today" while Floor
+ *  Live (Malaysia time) already showed them (owner 2026-11-20: one rule). */
+function myTodayISO(): string {
+  return todayYmdMY();
 }
 
 app.get("/", async (c) => {
@@ -122,16 +122,9 @@ app.get("/", async (c) => {
   // as "live (no history)". The current month and All-time view always serve
   // live — the current value IS truthful for "now". `period` for past months
   // is lexically < the current month prefix (ISO YYYY-MM sorts chronologically).
-  const todayISOTop = fmtISO(new Date());
+  const todayISOTop = myTodayISO();
   const currentMonthPrefix = todayISOTop.slice(0, 7);
   const isPastMonth = dp.kind !== "all" && dp.lastYm < currentMonthPrefix;
-  // Staging Dashboard Compare asks for a 7- or 14-day capacity window side by
-  // side. For a past month both windows END on that month's last day, so the
-  // two panels show the month-end state on each basis. An override skips
-  // every stored copy (snapshot, daily state, frozen month) both ways, so it
-  // is never served to, or saved for, the normal dashboard.
-  const cwRaw = c.req.query("capacityWindow");
-  const windowOverride = cwRaw === "7" ? 7 : cwRaw === "14" ? 14 : null;
 
   // Extract the live STATE metrics from a computed overview payload and
   // upsert today's daily snapshot (idempotent on (org_id, snap_date)).
@@ -188,14 +181,24 @@ app.get("/", async (c) => {
   // Snapshot is only used for the default `period=all` view. Specific
   // month filters skip the snapshot and run the compute (those reads
   // are rare — operator usually leaves it on "All").
-  if (period === "all" && !windowOverride) {
+  // Payload version: bump on every shape change. It keys the KV and feed
+  // copies, and the period=all snapshot is only reused when it carries the
+  // same version (it is not keyed by it, so a deploy that adds fields would
+  // otherwise keep serving the old shape until a source table changed —
+  // which is what hid #1538's month split on 2026-11-22).
+  const overviewV = "v31"; // v31 (2026-11-22): backlogByDept[].byMonth + activeJobsByMonth; v30: capacityDays outsource/inHouse; v29: punched-in headcount
+  if (period === "all") {
     const [snap, sig] = await Promise.all([
       readSnapshot(c.var.DB, orgId),
       // Signature = timestamp AND row count. A deleted order never moves
       // MAX(updated_at), so the tiles kept counting it.
       getDashboardSignature(c.var.DB),
     ]);
-    if (isSnapshotFresh(snap, sig.maxUpdatedAt, sig.rowCount) && snap) {
+    if (
+      isSnapshotFresh(snap, sig.maxUpdatedAt, sig.rowCount) &&
+      snap &&
+      (snap.data as { payloadVersion?: string } | null)?.payloadVersion === overviewV
+    ) {
       // Keep the daily state snapshot fresh even when the dashboard_snapshot
       // stays valid all day (so a quiet-data day still records its row).
       captureTodayState(snap.data);
@@ -203,41 +206,15 @@ app.get("/", async (c) => {
     }
   }
 
-  // A finished month is frozen: served exactly as first stored, never
-  // recomputed (owner 2026-10-08, see freezeMonth). Only the month list is
-  // read fresh, so the month picker still offers months added after the
-  // freeze.
-  if (isPastMonth && dp.kind === "month" && !windowOverride) {
-    const frozen = await readFrozenMonth(c.var.DB, orgId, period);
-    if (frozen) {
-      const monthRows = await c.var.DB
-        .prepare(
-          `SELECT DISTINCT substr(so.companySODate::text, 1, 7) AS "ym"
-             FROM sales_orders so
-             JOIN sales_order_items si ON si.salesOrderId = so.id
-            WHERE so.orgId = ? AND so.status NOT IN ('DRAFT','CANCELLED','ON_HOLD')
-              AND so.companySODate IS NOT NULL`,
-        )
-        .bind(orgId)
-        .all<{ ym: string }>();
-      const salesMonths = (monthRows.results ?? [])
-        .map((r) => r.ym)
-        .sort((a, b) => b.localeCompare(a));
-      return c.json({ success: true, ...frozen, salesMonths });
-    }
-  }
-
-  // v28 (2026-10-19): staging<-main merge, staging's `stateKpis` and main's v27 payload together.
   // v24 (2026-10-17): customer Total / concentration = whole SO value (accessories included).
   // v23 (2026-08-14, BUG-2026-08-13-142): payload gained `customerConcentration`.
   // A pre-fix body has no such key, and the card would render "—" until the 60s
   // TTL rolled; bumping the version makes that window zero.
-  const overviewV = "v28";
-  const kvKey = `dashboard:overview:${orgId}:${overviewV}:${period}${windowOverride ? `:cmp${windowOverride}` : ""}`;
+  const kvKey = `dashboard:overview:${orgId}:${overviewV}:${period}`;
   const computeOverview = async () => {
     const db = c.var.DB;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    // Malaysia's date at 00:00 (Workers' local clock is UTC) — owner 2026-11-20.
+    const today = new Date(`${myTodayISO()}T00:00:00`);
     // The two flow KPIs (Sales + Delivered) reflect the SELECTED period:
     //   - a specific month  → that month's total (reconstructible from the
     //     SO date / DO delivered date; all source rows load unfiltered),
@@ -274,7 +251,7 @@ app.get("/", async (c) => {
     // `period` is already validated as "YYYY-MM" or "all" (line ~56).
     //   - All-time            → bounds unused (each widget keeps its own
     //                           rolling window: last 12 weeks / 7 days /
-    //                           14 working days).
+    //                           7 working days).
     //   - Current month       → [1st .. TODAY]. Owner request 2026-06-10
     //                           ("今天明明已经是 10 号了,为什么还没有呈现 10 号
     //                           的数据") — the chart/list must include the
@@ -336,6 +313,7 @@ app.get("/", async (c) => {
     // Sunday / public holiday counts only when production happened on it
     // (owner 2026-10-15), and that needs the job cards. See lib/working-days.
 
+    await ensureProductionOrderPriceColumns(db);
     const [
       jcRes,
       activeJobsRes,
@@ -347,13 +325,9 @@ app.get("/", async (c) => {
       topSupRes,
       piSpendRes,
       topSupPiRes,
-      fabTotRes,
-      fabExclRes,
       soAggRes,
       catTopRes,
       sofaLineRes,
-      fabTopRes,
-      fabMonthRes,
       invMonthRes,
       prodRevRes,
       soPriceIdx,
@@ -362,10 +336,9 @@ app.get("/", async (c) => {
       compYestRes,
       compLast7Res,
       compRangeRes,
-      fabRecvRes,
-      fabPast30CatRes,
       backlogJcRes,
       headRes,
+      sofaSetRows,
     ] = await Promise.all([
       db
         .prepare(
@@ -384,7 +357,7 @@ app.get("/", async (c) => {
           pic2Id: string | null;
         }>(),
       // Active Jobs — still-in-production POs, split Bedframe (units =
-      // qty) vs Sofa (sets = distinct SOs), with the customer for the
+      // qty) vs Sofa (sets = distinct orders, consignment too), with the customer for the
       // click-through breakdown.
       //
       // "Still in production" cannot be read off the production order alone.
@@ -400,21 +373,27 @@ app.get("/", async (c) => {
       // dropping it would hide real work rather than finished work.
       db
         .prepare(
+          // Grouped by the order's customer delivery date too (owner
+          // 2026-11-22: split by delivery month). One order has one delivery
+          // date, so the DISTINCT order count never spans two groups.
           `SELECT po.itemCategory AS "cat",
                   po.customerName AS "customerName",
+                  substr(COALESCE(so.customerDeliveryDate::text, co.customerDeliveryDate::text, ''), 1, 10) AS "deliveryDate",
                   COALESCE(SUM(po.quantity),0) AS "units",
-                  COUNT(DISTINCT po.salesOrderId) AS "sos"
+                  COUNT(DISTINCT COALESCE(po.salesOrderId, po.consignmentOrderId, po.id)) AS "sos"
              FROM production_orders po
              LEFT JOIN sales_orders so ON so.id = po.salesOrderId
+             LEFT JOIN consignment_orders co ON co.id = po.consignmentOrderId
             WHERE po.orgId = ? AND po.status NOT IN ('COMPLETED','CANCELLED')
               AND (so.status IS NULL
                    OR so.status NOT IN ('INVOICED','SHIPPED','DELIVERED','CLOSED'))
-            GROUP BY po.itemCategory, po.customerName`,
+            GROUP BY po.itemCategory, po.customerName, 3`,
         )
         .bind(orgId)
         .all<{
           cat: string | null;
           customerName: string | null;
+          deliveryDate: string | null;
           units: number;
           sos: number;
         }>(),
@@ -514,28 +493,6 @@ app.get("/", async (c) => {
         )
         .bind(orgId)
         .all<{ name: string; spendSen: number; invoices: number }>(),
-      db
-        .prepare(
-          `SELECT COALESCE(SUM(cl.totalCostSen),0) AS sen, COALESCE(SUM(cl.qty),0) AS qty
-             FROM cost_ledger cl
-             JOIN raw_materials rm ON rm.id = cl.itemId
-            WHERE rm.orgId = ? AND cl.type = 'RM_ISSUE'
-              AND rm.itemGroup IN ('${FABRIC_ITEM_GROUPS.join("','")}')${kpiAllTime ? "" : ` AND substr(cl.date::text, 1, 7) IN (${dp.monthsSql})`}`,
-        )
-        .bind(orgId)
-        .first<{ sen: number; qty: number }>(),
-      db
-        .prepare(
-          `SELECT COALESCE(SUM(cl.totalCostSen),0) AS sen, COALESCE(SUM(cl.qty),0) AS qty
-             FROM cost_ledger cl
-             JOIN raw_materials rm ON rm.id = cl.itemId
-             JOIN production_orders po ON po.id = cl.refId
-            WHERE po.orgId = ? AND cl.type = 'RM_ISSUE' AND cl.refType = 'PRODUCTION_ORDER'
-              AND rm.itemGroup IN ('${FABRIC_ITEM_GROUPS.join("','")}')
-              AND po.itemCategory NOT IN ('BEDFRAME','SOFA')${kpiAllTime ? "" : ` AND substr(cl.date::text, 1, 7) IN (${dp.monthsSql})`}`,
-        )
-        .bind(orgId)
-        .first<{ sen: number; qty: number }>(),
       // Per-SO aggregate (confirmed orders only). Drives BOTH the AOV
       // table and the monthly Bedframe-units / Sofa-sets card:
       //   - bedframe is sold per piece → keep its line value & qty
@@ -615,78 +572,6 @@ app.get("/", async (c) => {
           soTotalSen: number;
           ym: string | null;
         }>(),
-      // Top fabrics by ACTUAL production consumption (RM_ISSUE meters),
-      // split Bedframe vs Sofa via the consuming PO's category (same
-      // join the fabric-cost-excl query uses). Carries the consumption
-      // month (cl.date) so the headline figures (per-category Avg cost/m
-      // + per-fabric "used") can be scoped to the selected period; the
-      // JS rollup sums across months for All-time / the selected month.
-      db
-        .prepare(
-          `SELECT po.itemCategory AS "cat", rm.itemCode AS "fabCode",
-                  substr(cl.date::text, 1, 7) AS "ym",
-                  MAX(rm.description) AS "fabName",
-                  COALESCE(SUM(cl.qty),0) AS "meters",
-                  COALESCE(SUM(cl.totalCostSen),0) AS "costSen"
-             FROM cost_ledger cl
-             JOIN raw_materials rm ON rm.id = cl.itemId
-             JOIN production_orders po ON po.id = cl.refId
-            WHERE po.orgId = ? AND cl.type = 'RM_ISSUE'
-              AND cl.refType = 'PRODUCTION_ORDER'
-              AND rm.itemGroup IN ('${FABRIC_ITEM_GROUPS.join("','")}')
-              AND po.itemCategory IN ('BEDFRAME','SOFA')
-            GROUP BY po.itemCategory, rm.itemCode, substr(cl.date::text, 1, 7)`,
-        )
-        .bind(orgId)
-        .all<{
-          cat: string;
-          fabCode: string;
-          ym: string | null;
-          fabName: string;
-          meters: number;
-          costSen: number;
-        }>(),
-      // Monthly fabric meters (RM_ISSUE), split Bedframe vs Sofa.
-      //
-      // These months are POSTING months, not consumption months — the ledger
-      // date is when the issue was recorded, which is not always when the
-      // fabric was cut. Owner 2026-08-05: "这个数据怎么可能是这样子的？"
-      // 2026-05 reads 6,403m against 300–800m either side, and 800 of its
-      // 1,394 issues (4,759m, 60%) belong to production orders raised in
-      // APRIL. That is April's cloth, booked late.
-      //
-      // The rows are real consumption and stay — dropping them would erase
-      // April's usage entirely.
-      //
-      // `lateMeters` reports the share whose production order predates the
-      // posting month. It is NOT a backfill detector, and an earlier version of
-      // this comment was wrong to imply it: measured across prod that share is
-      // 100% for August sofa, 83% for July, 48% for June. An order raised one
-      // month and cut the next is simply how the factory runs. It is exposed so
-      // the panel can say honestly that a bar is a POSTING month, not a
-      // production month; the May spike is a volume anomaly (1,394 issues
-      // against a ~120 baseline), which is a different question and one for the
-      // people who loaded it.
-      db
-        .prepare(
-          `SELECT po.itemCategory AS "cat",
-                  substr(cl.date::text, 1, 7) AS "ym",
-                  COALESCE(SUM(cl.qty),0) AS "meters",
-                  COALESCE(SUM(CASE
-                    WHEN substr(po.created_at::text, 1, 7) < substr(cl.date::text, 1, 7)
-                    THEN cl.qty ELSE 0 END), 0) AS "lateMeters",
-                  COALESCE(SUM(cl.totalCostSen),0) AS "costSen"
-             FROM cost_ledger cl
-             JOIN raw_materials rm ON rm.id = cl.itemId
-             JOIN production_orders po ON po.id = cl.refId
-            WHERE po.orgId = ? AND cl.type = 'RM_ISSUE'
-              AND cl.refType = 'PRODUCTION_ORDER'
-              AND rm.itemGroup IN ('${FABRIC_ITEM_GROUPS.join("','")}')
-              AND po.itemCategory IN ('BEDFRAME','SOFA')
-            GROUP BY po.itemCategory, substr(cl.date::text, 1, 7)`,
-        )
-        .bind(orgId)
-        .all<{ cat: string; ym: string | null; meters: number; lateMeters: number; costSen: number }>(),
       // Invoiced per month — by invoiceDate, every invoice except
       // CANCELLED (incl. DRAFT, per Wei Siang: all current invoices are
       // still DRAFT, so excluding them would leave the line empty).
@@ -705,49 +590,17 @@ app.get("/", async (c) => {
       // Production revenue per month — EXACT mirror of the Employee
       // page's /production-revenue gate: a PO's revenue is recognised
       // the month its LAST upholstery job card completes (all UPH JCs
-      // COMPLETED/TRANSFERRED), priced SO line → CO line → product
-      // master, × qty. Same SQL as working-hour-entries.ts so the two
+      // COMPLETED/TRANSFERRED), priced by PRODUCTION_ORDER_UNIT_PRICE_SQL,
+      // × qty. Same SQL as working-hour-entries.ts so the two
       // screens reconcile.
       db
         .prepare(
-          `WITH per_po AS (
-             SELECT productionOrderId,
-                    COUNT(*) AS total_uph,
-                    SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                                  AND completedDate IS NOT NULL
-                             THEN 1 ELSE 0 END) AS done_uph,
-                    MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                                  AND completedDate IS NOT NULL
-                             THEN completedDate END) AS unit_completed_at
-               FROM job_cards
-              WHERE departmentCode = 'UPHOLSTERY'
-              GROUP BY productionOrderId
-             HAVING COUNT(*) > 0
-                AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                                  AND completedDate IS NOT NULL
-                             THEN 1 ELSE 0 END) = COUNT(*)
-           )
+          `WITH ${FINISHED_PRODUCTION_ORDERS_CTE}
            SELECT substr(per_po.unit_completed_at::text, 1, 7) AS "ym",
-                  COALESCE(SUM(
-                    COALESCE(
-                      soi.unitPriceSen,
-                      coi.unitPriceSen,
-                      (SELECT COALESCE(p.basePriceSen, p.price1Sen)
-                         FROM products p
-                        WHERE p.code = po.productCode
-                        ORDER BY p.basePriceSen DESC NULLS LAST, p.id
-                        LIMIT 1),
-                      0
-                    ) * po.quantity
-                  ),0) AS "revenueSen"
+                  COALESCE(SUM(${PRODUCTION_ORDER_UNIT_PRICE_SQL} * po.quantity),0) AS "revenueSen"
              FROM per_po
              JOIN production_orders po ON po.id = per_po.productionOrderId
-             LEFT JOIN sales_order_items soi
-                    ON soi.salesOrderId = po.salesOrderId
-                   AND soi.lineNo = po.lineNo
-             LEFT JOIN consignment_order_items coi
-                    ON coi.consignmentOrderId = po.consignmentOrderId
-                   AND coi.lineNo = po.lineNo
+             ${PRODUCTION_ORDER_PRICE_JOINS_SQL}
             WHERE po.orgId = ?
               AND po.itemCategory IN ('SOFA','BEDFRAME','ACCESSORY')
               AND per_po.unit_completed_at IS NOT NULL
@@ -795,19 +648,7 @@ app.get("/", async (c) => {
       // click-through.
       db
         .prepare(
-          `WITH per_po AS (
-             SELECT productionOrderId,
-                    MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                                  AND completedDate IS NOT NULL
-                             THEN completedDate END) AS unit_completed_at
-               FROM job_cards
-              WHERE departmentCode = 'UPHOLSTERY'
-              GROUP BY productionOrderId
-             HAVING COUNT(*) > 0
-                AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                                  AND completedDate IS NOT NULL
-                             THEN 1 ELSE 0 END) = COUNT(*)
-           )
+          `WITH ${FINISHED_PRODUCTION_ORDERS_CTE}
            SELECT po.itemCategory AS "cat",
                   po.customerName AS "customerName",
                   COALESCE(SUM(po.quantity),0) AS "units",
@@ -830,19 +671,7 @@ app.get("/", async (c) => {
       // Same per_po gate.
       db
         .prepare(
-          `WITH per_po AS (
-             SELECT productionOrderId,
-                    MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                                  AND completedDate IS NOT NULL
-                             THEN completedDate END) AS unit_completed_at
-               FROM job_cards
-              WHERE departmentCode = 'UPHOLSTERY'
-              GROUP BY productionOrderId
-             HAVING COUNT(*) > 0
-                AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                                  AND completedDate IS NOT NULL
-                             THEN 1 ELSE 0 END) = COUNT(*)
-           )
+          `WITH ${FINISHED_PRODUCTION_ORDERS_CTE}
            SELECT substr(per_po.unit_completed_at::text, 1, 10) AS "d",
                   COALESCE(SUM(CASE WHEN po.itemCategory = 'BEDFRAME'
                                     THEN po.quantity ELSE 0 END),0) AS "bfUnits",
@@ -865,19 +694,7 @@ app.get("/", async (c) => {
       // until a month where it did not.
       db
         .prepare(
-          `WITH per_po AS (
-             SELECT productionOrderId,
-                    MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                                  AND completedDate IS NOT NULL
-                             THEN completedDate END) AS unit_completed_at
-               FROM job_cards
-              WHERE departmentCode = 'UPHOLSTERY'
-              GROUP BY productionOrderId
-             HAVING COUNT(*) > 0
-                AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                                  AND completedDate IS NOT NULL
-                             THEN 1 ELSE 0 END) = COUNT(*)
-           )
+          `WITH ${FINISHED_PRODUCTION_ORDERS_CTE}
            SELECT
                   COALESCE(SUM(CASE WHEN po.itemCategory = 'BEDFRAME'
                                     THEN po.quantity ELSE 0 END),0) AS "bfUnits",
@@ -892,48 +709,6 @@ app.get("/", async (c) => {
         )
         .bind(orgId, completedRangeStart, completedRangeEnd)
         .first<{ bfUnits: number; sofaSets: number }>(),
-      // Fabric PURCHASE price per SKU — from RM_RECEIPT ledger rows.
-      // weighted avg = Σ cost ÷ Σ qty; plus min/max per-meter unit cost.
-      db
-        .prepare(
-          `SELECT rm.itemCode AS "fabCode",
-                  COALESCE(SUM(cl.totalCostSen),0) AS "totCostSen",
-                  COALESCE(SUM(cl.qty),0) AS "totQty",
-                  MIN(NULLIF(cl.unitCostSen,0)) AS "minUnitSen",
-                  MAX(cl.unitCostSen) AS "maxUnitSen"
-             FROM cost_ledger cl
-             JOIN raw_materials rm ON rm.id = cl.itemId
-            WHERE rm.orgId = ? AND cl.type = 'RM_RECEIPT'
-              AND rm.itemGroup IN ('${FABRIC_ITEM_GROUPS.join("','")}')
-            GROUP BY rm.itemCode`,
-        )
-        .bind(orgId)
-        .all<{
-          fabCode: string;
-          totCostSen: number;
-          totQty: number;
-          minUnitSen: number | null;
-          maxUnitSen: number | null;
-        }>(),
-      // Category-specific Past-30-days actual fabric issued (RM_ISSUE
-      // in the last 30 days), so Bedframe/Sofa Past-30 is correct
-      // instead of the SKU total.
-      db
-        .prepare(
-          `SELECT po.itemCategory AS "cat", rm.itemCode AS "fabCode",
-                  COALESCE(SUM(cl.qty),0) AS "meters"
-             FROM cost_ledger cl
-             JOIN raw_materials rm ON rm.id = cl.itemId
-             JOIN production_orders po ON po.id = cl.refId
-            WHERE po.orgId = ? AND cl.type = 'RM_ISSUE'
-              AND cl.refType = 'PRODUCTION_ORDER'
-              AND rm.itemGroup IN ('${FABRIC_ITEM_GROUPS.join("','")}')
-              AND po.itemCategory IN ('BEDFRAME','SOFA')
-              AND substr(cl.date::text, 1, 10) >= ?
-            GROUP BY po.itemCategory, rm.itemCode`,
-        )
-        .bind(orgId, last30StartISO)
-        .all<{ cat: string; fabCode: string; meters: number }>(),
       // Per-JC rows for the Backlog-by-department drill-down — exact
       // mirror of the Planning page's capacityData: needs the JC's dept
       // + its production order's category & status.
@@ -943,10 +718,12 @@ app.get("/", async (c) => {
                   jc.estMinutes AS "estMinutes", jc.actualMinutes AS "actualMinutes",
                   jc.wipQty AS "wipQty", jc.completedDate AS "completedDate",
                   po.itemCategory AS "cat", po.status AS "poStatus",
-                  so.status AS "soStatus"
+                  so.status AS "soStatus",
+                  COALESCE(so.customerDeliveryDate::text, co.customerDeliveryDate::text) AS "deliveryDate"
              FROM job_cards jc
              JOIN production_orders po ON po.id = jc.productionOrderId
              LEFT JOIN sales_orders so ON so.id = po.salesOrderId
+             LEFT JOIN consignment_orders co ON co.id = po.consignmentOrderId
             WHERE jc.orgId = ?`,
         )
         .bind(orgId)
@@ -960,16 +737,27 @@ app.get("/", async (c) => {
           cat: string | null;
           poStatus: string;
           soStatus: string | null;
+          deliveryDate: string | null;
         }>(),
       // NOTE: `workers` is NOT org-scoped (no org_id column — the workers
       // route never filters by org). Do not add `WHERE orgId = ?` here.
       db
         .prepare(
-          // TEST accounts excluded (owner 2026-07-11): they are not real
-          // headcount — same rule the Payroll queries use.
-          "SELECT departmentCode AS dept, COUNT(*) AS n FROM workers WHERE status = 'ACTIVE' AND empNo NOT LIKE 'TEST%' GROUP BY departmentCode",
+          // Employed today by the one rule (owner 2026-11-21): TEST out, a
+          // joiner from their join date, a leaver through their last day.
+          `SELECT departmentCode AS dept, COUNT(*) AS n FROM workers WHERE ${employedOnSql("")} GROUP BY departmentCode`,
         )
+        .bind(...employedOnParams(myTodayISO()))
         .all<{ dept: string; n: number }>(),
+      // Sofa SETS completed, Floor Live's rule (an order = one set, on the day
+      // its last sofa production order finishes Upholstery), over the headline
+      // day and the drill window (owner 2026-11-20).
+      loadUpholsterySofaSets(
+        db,
+        orgId,
+        completedHeadlineDate < completedRangeStart ? completedHeadlineDate : completedRangeStart,
+        completedHeadlineDate > completedRangeEnd ? completedHeadlineDate : completedRangeEnd,
+      ),
     ]);
 
     // ---- Working-day windows (owner 2026-10-15) ----
@@ -985,38 +773,48 @@ app.get("/", async (c) => {
       }
     }
     const yesterdayISOForWindows = fmtISO(new Date(new Date(today).getTime() - 24 * 60 * 60 * 1000));
-    // Rolling 14 most-recent COMPLETE working days, ending YESTERDAY — same
-    // window the Planning page uses (ROLLING_WINDOW_DAYS there). Owner
-    // 2026-10-08 moved it from 7 to 14 days. Drives Daily Capacity for
-    // All-time and the current month, and every department's own capacity in
-    // the backlog table. Compare view on a past month counts back from the
-    // month's last day and never reaches into the month before (owner
-    // 2026-10-09), so it can hold fewer days.
-    const rollingEnd =
-      windowOverride && isPastMonth && monthScope ? monthScope.lastDay : yesterdayISOForWindows;
-    let rollingDays = workingDaysBack(rollingEnd, windowOverride ?? 14, holidaySet, workedDays);
-    if (windowOverride && monthScope) rollingDays = rollingDays.filter((d) => d >= monthScope.start);
-    const rollingSet = new Set(rollingDays);
+    // Rolling 7 most-recent COMPLETE working days, ending YESTERDAY — same
+    // window the Planning page uses. This ALWAYS drives the Backlog "days of
+    // queue" figure (`backlogDays`), a point-in-time state metric, so it is
+    // NOT re-scoped by the selected month.
+    // Owner 2026-11-12: capacity averages over the last 12 working days (two
+    // weeks, Mon–Sat) instead of 7 — steadier; a busy or quiet day moves it less.
+    // (The variable keeps its old name; the window is CAPACITY_WORKING_DAYS.)
+    const rolling7Days = workingDaysBack(yesterdayISOForWindows, CAPACITY_WORKING_DAYS, holidaySet, workedDays);
+    const rolling7Set = new Set(rolling7Days);
     // Daily-Capacity widget window. The widget's average divisor is
     // `windowDays.length`.
-    //   - All-time / current month → the rolling 14 above.
-    //   - A PAST month → every working day in that month; the divisor is that
-    //     month's working-day COUNT.
-    const windowDays =
-      monthScope && isPastMonth && !windowOverride
-        ? workingDaysInRange(monthScope.start, monthScope.end, holidaySet, workedDays)
-        : rollingDays;
+    //   - All-time → identical to the rolling 7 above.
+    //   - A selected month → every working day in [monthScope.start ..
+    //     monthScope.end]; the divisor is that month's working-day COUNT.
+    //     Capacity averaging counts COMPLETE days only: the in-progress today
+    //     is excluded (it deflated the month average all day long — owner
+    //     audit 2026-07-11). monthScope.end itself stays "today" because the
+    //     Completed widgets DO want today's completions.
+    let windowDays: string[];
+    if (monthScope) {
+      const capEnd =
+        monthScope.end === fmtISO(new Date(today)) && !isPastMonth
+          ? yesterdayISOForWindows
+          : monthScope.end;
+      windowDays = workingDaysInRange(monthScope.start, capEnd, holidaySet, workedDays);
+    } else {
+      windowDays = rolling7Days;
+    }
     const windowSet = new Set(windowDays);
 
     // ---- Production ----
     let capacityMin = 0; // capacity over the Daily-Capacity widget window
-    let capacityMinRolling = 0; // capacity over the rolling 14 working days
+    let capacityMin7 = 0; // capacity over the rolling 7 working days (Backlog)
     const capByDay = new Map<string, number>();
     // Distinct workers (PIC1/PIC2 ids) credited on the job cards COMPLETED
     // each day — the denominator for the per-worker capacity figure in the
     // Daily Capacity drill-down. Same job-card set that feeds capByDay, so
     // capacity ÷ workers is internally consistent.
     const workersByDay = new Map<string, Set<string>>();
+    // Each window card's minutes + PICs, to take outsource minutes out of the
+    // per-worker figure (owner 2026-11-18).
+    const capCards: CardCredit[] = [];
     for (const jc of jcRes.results ?? []) {
       // jcMinutesTotal applies ×wipQty for normal depts and skips it for
       // FAB_CUT (estMinutes/actualMinutes is already the per-SET total there),
@@ -1024,9 +822,9 @@ app.get("/", async (c) => {
       const done = jc.status === "COMPLETED" || jc.status === "TRANSFERRED";
       if (done && jc.completedDate) {
         const mins = jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc);
-        // Rolling capacity — the backlog-days fallback below when the
-        // selected window has no output yet.
-        if (rollingSet.has(jc.completedDate)) capacityMinRolling += mins;
+        // Backlog "days of queue" always uses the rolling 7-working-day
+        // capacity — it is a point-in-time state metric, never re-scoped.
+        if (rolling7Set.has(jc.completedDate)) capacityMin7 += mins;
         if (windowSet.has(jc.completedDate)) {
           capacityMin += mins;
           capByDay.set(
@@ -1040,30 +838,81 @@ app.get("/", async (c) => {
           }
           if (jc.pic1Id) wset.add(jc.pic1Id);
           if (jc.pic2Id) wset.add(jc.pic2Id);
+          capCards.push({ date: jc.completedDate, minutes: mins, pic1Id: jc.pic1Id, pic2Id: jc.pic2Id });
         }
       }
       // (The old all-JC backlogMin accumulation was removed 2026-07-11: the
       // headline backlog now derives from backlogGrandMin — the per-dept,
       // PO-filtered SOFA+BEDFRAME total — so gauge == drill-down == Planning.)
     }
-    // Widget divisor = the window's working-day count (14 for all-time /
-    // current month; the month's working days for a past month). Guarded so
-    // an empty window never divides by zero.
+    // Widget divisor = the window's working-day count (7 for all-time /
+    // current; the month's working days for a selected month). Guard the
+    // empty-window case (e.g. the 1st of the current month, no complete day
+    // yet) so we never divide by zero.
     const capacityDivisor = windowDays.length || 1;
     const dailyCapacityMin = Math.round(capacityMin / capacityDivisor);
-    // The headline DAYS figure is derived BELOW from backlogGrandMin (the
-    // per-dept, PO-filtered SOFA+BEDFRAME total) so gauge == drill-down ==
-    // Planning — the old all-JC numerator made the gauge read higher than
-    // both (9.4d vs 9.1d, owner tally audit 2026-07-11).
+    // Backlog days uses the rolling-7 capacity (state metric — unchanged by
+    // the month selector). Divisor stays a fixed 7. The headline DAYS figure
+    // itself is derived BELOW from backlogGrandMin (the per-dept, PO-filtered
+    // SOFA+BEDFRAME total) so gauge == drill-down == Planning — the old
+    // all-JC numerator made the gauge read higher than both (9.4d vs 9.1d,
+    // owner tally audit 2026-07-11).
     // Daily Capacity drill-down: the widget window's working days, oldest
-    // first (rolling 14 for all-time / current; the month for a past month).
+    // first (rolling 7 for all-time / current; the month for a selection).
+    // Workers = everyone who PUNCHED IN that day, helpers included, outsource
+    // excluded (owner 2026-11-17) — capacityDays[].workers. The job-card PIC
+    // count is kept as `picWorkers` for reference. A failed read falls back to
+    // the PIC count rather than breaking the feed.
+    let punchByDay: Map<string, number> | null = null;
+    let outsourceByDay: Map<string, number> | null = null;
+    if (windowDays.length) {
+      try {
+        const marks = windowDays.map(() => "?").join(",");
+        const [punchRes, wRes] = await Promise.all([
+          db
+            .prepare(
+              `SELECT employee_id AS "employeeId", date::text AS date, clock_in::text AS "clockIn"
+                 FROM attendance_records
+                WHERE org_id = ? AND clock_in IS NOT NULL AND date::text IN (${marks})`,
+            )
+            .bind(orgId, ...windowDays)
+            .all<PunchRow>(),
+          db.prepare("SELECT id, empNo, name, isOutsource FROM workers").all<Record<string, unknown>>(),
+        ]);
+        const workers: HeadcountWorker[] = (wRes.results ?? []).map((r) => ({
+          id: String(r.id),
+          empNo: (r.empNo ?? r.emp_no) as string | null,
+          name: r.name as string | null,
+          isOutsource: r.isOutsource ?? r.is_outsource,
+        }));
+        const punches: PunchRow[] = (punchRes.results ?? []).map((r) => {
+          const x = r as unknown as Record<string, unknown>;
+          return { employeeId: (x.employeeId ?? x.employee_id) as string, date: x.date as string, clockIn: x.clockIn ?? x.clock_in };
+        });
+        punchByDay = punchInHeadcountByDay(punches, workers);
+        // Outsource are not in the headcount, so their minutes leave the
+        // per-worker numerator too: inHouseMinutes = minutes − outsourceMinutes.
+        outsourceByDay = outsourceMinutesByDay(capCards, workers);
+      } catch (e) {
+        console.warn("[dashboard-overview] punch-in headcount failed, using job-card PICs:", e);
+      }
+    }
     const capacityDays = [...windowDays]
       .sort((a, b) => a.localeCompare(b))
-      .map((date) => ({
-        date,
-        minutes: capByDay.get(date) ?? 0,
-        workers: workersByDay.get(date)?.size ?? 0,
-      }));
+      .map((date) => {
+        const picWorkers = workersByDay.get(date)?.size ?? 0;
+        const minutes = capByDay.get(date) ?? 0;
+        const outsourceMinutes = Math.min(minutes, outsourceByDay?.get(date) ?? 0);
+        return {
+          date,
+          minutes,
+          outsourceMinutes,
+          inHouseMinutes: minutes - outsourceMinutes,
+          workers: punchByDay ? (punchByDay.get(date) ?? 0) : picWorkers,
+          picWorkers,
+        };
+      });
+    const capacityWorkersSource: "punch-in" | "job-card-pic" = punchByDay ? "punch-in" : "job-card-pic";
 
     // ---- Backlog per department (mirror of Planning capacityData) ----
     // Same list + flow order as the progressive-revenue table (dept-revenue.ts),
@@ -1072,8 +921,15 @@ app.get("/", async (c) => {
     const backlogRows = backlogJcRes.results ?? [];
     const backlogByDept = DEPARTMENTS.map(({ code, name }) => {
       let windowTotal = 0;
+      // Per-category throughput (owner 2026-11-12: "应该除以部门 sofa 的产能"):
+      // Sofa queue ÷ the dept's recent SOFA output, Bedframe ÷ its BEDFRAME output.
+      let windowSofa = 0;
+      let windowBed = 0;
       let sofaMin = 0;
       let bedframeMin = 0;
+      // Open minutes per customer-delivery bucket (lib/delivery-bucket), so
+      // the dashboard can toggle months like it toggles Sofa / Bedframe.
+      const monthMin = new Map<string, { sofaMin: number; bedframeMin: number }>();
       for (const r of backlogRows) {
         if (r.dept !== code) continue;
         // r.dept is the JC's departmentCode; jcMinutesTotal skips the ×wipQty
@@ -1083,9 +939,13 @@ app.get("/", async (c) => {
         if (
           (r.jcStatus === "COMPLETED" || r.jcStatus === "TRANSFERRED") &&
           r.completedDate &&
-          rollingSet.has(r.completedDate)
+          rolling7Set.has(r.completedDate)
         ) {
-          windowTotal += jcMinutesTotal(r.actualMinutes ?? r.estMinutes ?? 0, jc);
+          const done = jcMinutesTotal(r.actualMinutes ?? r.estMinutes ?? 0, jc);
+          windowTotal += done;
+          const doneCat = (r.cat ?? "").toUpperCase();
+          if (doneCat === "SOFA") windowSofa += done;
+          else if (doneCat === "BEDFRAME") windowBed += done;
         }
         // Same exclusion as Active Jobs above: a job card left open on a
         // production order whose sales order already shipped is paperwork, not
@@ -1111,12 +971,17 @@ app.get("/", async (c) => {
           r.jcStatus !== "TRANSFERRED"
         ) {
           const m = jcMinutesTotal(r.estMinutes ?? 0, jc);
-          if ((r.cat ?? "").toUpperCase() === "SOFA") sofaMin += m;
-          else if ((r.cat ?? "").toUpperCase() === "BEDFRAME")
-            bedframeMin += m;
+          const cat = (r.cat ?? "").toUpperCase();
+          if (cat === "SOFA" || cat === "BEDFRAME") {
+            const key = deliveryBucket(r.deliveryDate, todayISOTop);
+            const e = monthMin.get(key) ?? { sofaMin: 0, bedframeMin: 0 };
+            if (cat === "SOFA") { sofaMin += m; e.sofaMin += m; }
+            else { bedframeMin += m; e.bedframeMin += m; }
+            monthMin.set(key, e);
+          }
         }
       }
-      // Per-dept capacity keeps its own rolling-14 basis: it is that dept's
+      // Per-dept capacity keeps its own rolling-7 basis: it is that dept's
       // OWN recent throughput, which is the only sensible denominator for a
       // per-dept queue, and no plant-wide capacity figure is printed beside
       // this table to contradict it. The HEADLINE gauge is different — it sits
@@ -1124,13 +989,24 @@ app.get("/", async (c) => {
       // it now does. Flagged rather than unified: making both use the month
       // would divide a bottleneck dept by three days of its own output and
       // swing the bottleneck ranking on the 1st of every month.
-      const dailyCapMin = Math.round(windowTotal / (rollingDays.length || 1));
+      const dailyCapMin = Math.round(windowTotal / CAPACITY_WORKING_DAYS);
+      const sofaCapMin = Math.round(windowSofa / CAPACITY_WORKING_DAYS);
+      const bedframeCapMin = Math.round(windowBed / CAPACITY_WORKING_DAYS);
       const totalMin = sofaMin + bedframeMin;
+      // Each category on its own capacity; null = that category has queued work
+      // but no recent output to measure against ("stalled"), 0 = nothing queued.
+      const catDays = (queued: number, cap: number): number | null =>
+        queued <= 0 ? 0 : cap > 0 ? Math.round((queued / cap) * 10) / 10 : null;
+      const sofaDays = catDays(sofaMin, sofaCapMin);
+      const bedframeDays = catDays(bedframeMin, bedframeCapMin);
       // Div-zero guard (owner audit 2026-07-11): a dept with backlog but ZERO
       // completions in the rolling window used to divide by 1 MINUTE, showing
       // thousands of "days" and topping the bottleneck sort. backlogDays = null
       // now means "stalled — no recent throughput to measure against"; the FE
       // renders it as such instead of a fake number.
+      // Both categories together = total queued / total capacity (owner
+      // 2026-11-12: 「两个都显示时候就拿total 除total」). sofaDays /
+      // bedframeDays are for when only one category is shown.
       const backlogDays =
         dailyCapMin > 0 ? Math.round((totalMin / dailyCapMin) * 10) / 10 : null;
       return {
@@ -1139,7 +1015,14 @@ app.get("/", async (c) => {
         bedframeMin,
         totalMin,
         dailyCapMin,
+        sofaCapMin,
+        bedframeCapMin,
+        sofaDays,
+        bedframeDays,
         backlogDays,
+        // Optional in the type: a reconstructed past month has no split.
+        byMonth: sortBuckets(monthMin.keys()).map((month) => ({ month, ...monthMin.get(month)! })) as
+          { month: string; sofaMin: number; bedframeMin: number }[] | undefined,
       };
     })
       .filter((d) => d.totalMin > 0 || d.dailyCapMin > 0)
@@ -1159,13 +1042,11 @@ app.get("/", async (c) => {
     // 1,433 ÷ 190 is 7.5, not 9.1. Both halves were individually right and the
     // pair was nonsense, with the gap moving whenever the month selector did.
     //
-    // Falls back to the rolling 14 when the selected window has no capacity
-    // (a past month with no output), so it still shows a number instead of
-    // dividing by zero.
+    // Falls back to rolling-7 when the selected window has no capacity yet (a
+    // month one working day old), so an early-month view still shows a number
+    // instead of dividing by zero.
     const backlogDailyCapacityMin =
-      dailyCapacityMin > 0
-        ? dailyCapacityMin
-        : Math.round(capacityMinRolling / (rollingDays.length || 1));
+      dailyCapacityMin > 0 ? dailyCapacityMin : Math.round(capacityMin7 / CAPACITY_WORKING_DAYS);
     const backlogDays =
       backlogDailyCapacityMin > 0
         ? Math.round((backlogGrandMin / backlogDailyCapacityMin) * 10) / 10
@@ -1214,17 +1095,43 @@ app.get("/", async (c) => {
       return { bedframeUnits, sofaSets, byCustomer };
     };
     const activeJobs = rollUp(activeJobsRes.results ?? []);
-    const completedYesterday = rollUp(compYestRes.results ?? []);
+    // Same rows per customer AND delivery bucket, for the month toggles.
+    const ajMonth = new Map<string, { customer: string; month: string; bedframeUnits: number; sofaSets: number }>();
+    for (const r of activeJobsRes.results ?? []) {
+      const cat = (r.cat ?? "").toUpperCase();
+      if (cat !== "BEDFRAME" && cat !== "SOFA") continue;
+      const customer = r.customerName || "—";
+      const month = deliveryBucket(r.deliveryDate, todayISOTop);
+      const k = `${customer}|${month}`;
+      const e = ajMonth.get(k) ?? { customer, month, bedframeUnits: 0, sofaSets: 0 };
+      if (cat === "BEDFRAME") e.bedframeUnits += Number(r.units) || 0;
+      else e.sofaSets += Number(r.sos) || 0;
+      ajMonth.set(k, e);
+    }
+    const activeJobsByMonth = [...ajMonth.values()].filter((v) => v.bedframeUnits > 0 || v.sofaSets > 0);
+    // Sofa sets from the one set rule (sofaSetRows); the per-PO query keeps
+    // the bedframe units.
+    const yestSets = new Map<string, number>();
+    for (const s of sofaSetRows) if (s.day === completedHeadlineDate) yestSets.set(s.customerName, (yestSets.get(s.customerName) ?? 0) + 1);
+    const completedYesterday = rollUp([
+      ...(compYestRes.results ?? []).filter((r) => (r.cat ?? "").toUpperCase() !== "SOFA"),
+      ...[...yestSets].map(([customerName, sos]) => ({ cat: "SOFA", customerName, units: 0, sos })),
+    ]);
     // Completed per day (no customer split). Fill every day so the list is
     // continuous (0 on idle days). Window = last 7 days for all-time /
     // current; the whole selected month otherwise.
     const compByDay = new Map<string, { bf: number; sofa: number }>();
     for (const r of compLast7Res.results ?? []) {
       if (!r.d) continue;
-      compByDay.set(r.d, {
-        bf: Number(r.bfUnits) || 0,
-        sofa: Number(r.sofaSets) || 0,
-      });
+      compByDay.set(r.d, { bf: Number(r.bfUnits) || 0, sofa: 0 });
+    }
+    let rangeSofaSets = 0;
+    for (const s of sofaSetRows) {
+      if (s.day < completedRangeStart || s.day > completedRangeEnd) continue;
+      rangeSofaSets += 1;
+      const v = compByDay.get(s.day) ?? { bf: 0, sofa: 0 };
+      v.sofa += 1;
+      compByDay.set(s.day, v);
     }
     // Range totals, counted ONCE over the whole window.
     //
@@ -1326,9 +1233,6 @@ app.get("/", async (c) => {
       }
     }
 
-    // ---- Fabric cost per meter (consumption basis) ----
-    const avgPerMeter = (r: { sen: number; qty: number } | null): number =>
-      r && Number(r.qty) > 0 ? Math.round(Number(r.sen) / Number(r.qty)) : 0;
 
     // ---- AOV by customer + monthly Bedframe units / Sofa sets ----
     // Bedframe is sold per piece: AOV = Σ bedframe line value ÷ Σ qty.
@@ -1619,6 +1523,7 @@ app.get("/", async (c) => {
       dailyBuckets
         ? `to_char(${col}::date, 'YYYY-MM-DD')`
         : `to_char(date_trunc('week', ${col}::date), 'YYYY-MM-DD')`;
+    await ensureProductionOrderPriceColumns(db);
     const [soWeekRes, invWeekRes, prodWeekRes] = await Promise.all([
       db
         .prepare(
@@ -1645,38 +1550,14 @@ app.get("/", async (c) => {
         .all<{ yw: string | null; revenueSen: number }>(),
       db
         .prepare(
-          `WITH per_po AS (
-             SELECT productionOrderId,
-                    MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                                  AND completedDate IS NOT NULL
-                             THEN completedDate END) AS unit_completed_at
-               FROM job_cards
-              WHERE departmentCode = 'UPHOLSTERY'
-              GROUP BY productionOrderId
-             HAVING COUNT(*) > 0
-                AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                                  AND completedDate IS NOT NULL
-                             THEN 1 ELSE 0 END) = COUNT(*)
-           )
+          `WITH ${FINISHED_PRODUCTION_ORDERS_CTE}
            SELECT ${bucketExpr("per_po.unit_completed_at")} AS "yw",
                   COALESCE(SUM(
-                    COALESCE(
-                      soi.unitPriceSen,
-                      coi.unitPriceSen,
-                      (SELECT COALESCE(p.basePriceSen, p.price1Sen)
-                         FROM products p
-                        WHERE p.code = po.productCode
-                        ORDER BY p.basePriceSen DESC NULLS LAST, p.id
-                        LIMIT 1),
-                      0
-                    ) * po.quantity
+                    ${PRODUCTION_ORDER_UNIT_PRICE_SQL} * po.quantity
                   ),0) AS "revenueSen"
              FROM per_po
              JOIN production_orders po ON po.id = per_po.productionOrderId
-             LEFT JOIN sales_order_items soi
-                    ON soi.salesOrderId = po.salesOrderId AND soi.lineNo = po.lineNo
-             LEFT JOIN consignment_order_items coi
-                    ON coi.consignmentOrderId = po.consignmentOrderId AND coi.lineNo = po.lineNo
+             ${PRODUCTION_ORDER_PRICE_JOINS_SQL}
             WHERE po.orgId = ?
               AND po.itemCategory IN ('SOFA','BEDFRAME','ACCESSORY')
               AND per_po.unit_completed_at IS NOT NULL
@@ -1920,69 +1801,42 @@ app.get("/", async (c) => {
     // bucketed by the JC's PO category — so a bedframe fabric never
     // shows its demand under Sofa. Same engine as the Fab Cut page.
     const fabNext30Cat = await computeFabricNext30ByCategory(db);
-    // Category-correct Past-30 actual issued (RM_ISSUE last 30 days).
-    const fabPast30Cat = new Map<string, Map<string, number>>();
-    for (const r of fabPast30CatRes.results ?? []) {
-      const cat = (r.cat ?? "").toUpperCase();
-      if (cat !== "BEDFRAME" && cat !== "SOFA") continue;
-      let m = fabPast30Cat.get(cat);
-      if (!m) {
-        m = new Map();
-        fabPast30Cat.set(cat, m);
-      }
-      m.set(r.fabCode ?? "", Number(r.meters) || 0);
-    }
-    // Purchase price per fabric SKU (from RM_RECEIPT ledger).
-    const fabPrice = new Map<
-      string,
-      { avgSen: number; minSen: number; maxSen: number }
-    >();
-    for (const r of fabRecvRes.results ?? []) {
-      const q = Number(r.totQty) || 0;
-      fabPrice.set(r.fabCode ?? "", {
-        avgSen: q > 0 ? Math.round((Number(r.totCostSen) || 0) / q) : 0,
-        minSen: Math.round(Number(r.minUnitSen) || 0),
-        maxSen: Math.round(Number(r.maxUnitSen) || 0),
-      });
-    }
-    // Used (categorised) per fabric, keyed by category. Scoped to the
-    // selected period: All-time sums every month; a specific YYYY-MM keeps
-    // only that month's RM_ISSUE rows. Rows now arrive split by month, so
-    // accumulate (do NOT overwrite) — a fabric used across several months
-    // would otherwise keep only its last month. The per-category Avg cost/m
-    // headline and the per-fabric "Used" column both read this map.
-    const fabUsedByCat = new Map<
-      string,
-      Map<string, { fabName: string; meters: number; costSen: number }>
-    >();
-    for (const r of fabTopRes.results ?? []) {
-      const cat = (r.cat ?? "").toUpperCase();
-      if (cat !== "BEDFRAME" && cat !== "SOFA") continue;
-      // Honour the selected month for the headline; All-time keeps every row.
+    // Used, cost and Past 30d all come from the Fabric Usage on the cut orders,
+    // costed first-in-first-out against the latest stock take (owner 2026-11-06).
+    // The RM_ISSUE ledger is not used: it only holds what a batch could supply.
+    // A failure here leaves the fabric cards empty rather than the dashboard down.
+    const fabFifo = await loadFabricFifo(db, orgId, last30StartISO).catch((err) => {
+      console.error("[dashboard-overview] fabric FIFO failed", err);
+      return { rows: [], past30: new Map<string, Map<string, number>>() };
+    });
+    const fabPast30Cat = fabFifo.past30;
+    type FabUsed = { meters: number; pricedMeters: number; costSen: number };
+    const fabUsedByCat = new Map<string, Map<string, FabUsed>>();
+    const fabPeriodAll = { meters: 0, pricedMeters: 0, costSen: 0 };
+    const fabPeriodOther = { meters: 0, pricedMeters: 0, costSen: 0 };
+    const addFab = (to: FabUsed, r: FabUsed) => {
+      to.meters += r.meters;
+      to.pricedMeters += r.pricedMeters;
+      to.costSen += r.costSen;
+    };
+    for (const r of fabFifo.rows) {
       if (!dp.inYm(r.ym)) continue;
-      let m = fabUsedByCat.get(cat);
-      if (!m) {
-        m = new Map();
-        fabUsedByCat.set(cat, m);
+      addFab(fabPeriodAll, r);
+      if (r.cat !== "BEDFRAME" && r.cat !== "SOFA") {
+        addFab(fabPeriodOther, r);
+        continue;
       }
-      const prev = m.get(r.fabCode ?? "");
-      m.set(r.fabCode ?? "", {
-        fabName: r.fabName ?? prev?.fabName ?? "",
-        meters: (prev?.meters ?? 0) + (Number(r.meters) || 0),
-        costSen: (prev?.costSen ?? 0) + (Number(r.costSen) || 0),
-      });
+      const m = fabUsedByCat.get(r.cat) ?? new Map<string, FabUsed>();
+      const cur = m.get(r.fabCode) ?? { meters: 0, pricedMeters: 0, costSen: 0 };
+      addFab(cur, r);
+      m.set(r.fabCode, cur);
+      fabUsedByCat.set(r.cat, m);
     }
-    // Per-category weighted avg fabric cost / meter (all issued to
-    // that category): Σ cost ÷ Σ meters. A shared fabric contributes
-    // only the portion actually issued to that category.
+    const perMeter = (v: FabUsed): number => (v.pricedMeters > 0 ? Math.round(v.costSen / v.pricedMeters) : 0);
     const catAvgCostSen = (cat: string) => {
-      let cost = 0;
-      let mtr = 0;
-      for (const v of (fabUsedByCat.get(cat) ?? new Map()).values()) {
-        cost += v.costSen;
-        mtr += v.meters;
-      }
-      return mtr > 0 ? Math.round(cost / mtr) : 0;
+      const tot = { meters: 0, pricedMeters: 0, costSen: 0 };
+      for (const v of (fabUsedByCat.get(cat) ?? new Map<string, FabUsed>()).values()) addFab(tot, v);
+      return perMeter(tot);
     };
     const bedframeAvgCostSen = catAvgCostSen("BEDFRAME");
     const sofaAvgCostSen = catAvgCostSen("SOFA");
@@ -1990,27 +1844,20 @@ app.get("/", async (c) => {
     // demand IN THAT CATEGORY. Past-30 / Next-30 are category-specific
     // (not SKU totals). Client toggles the ranking.
     const fabListByCat = (cat: string) => {
-      const used: Map<
-        string,
-        { fabName: string; meters: number; costSen: number }
-      > = fabUsedByCat.get(cat) ?? new Map();
+      const used = fabUsedByCat.get(cat) ?? new Map<string, FabUsed>();
       const next30 = fabNext30Cat.get(cat) ?? new Map<string, number>();
       const past30 = fabPast30Cat.get(cat) ?? new Map<string, number>();
       const codes = new Set<string>([...used.keys(), ...next30.keys()]);
       return [...codes]
         .map((code) => {
           const u = used.get(code);
-          const fp = fabPrice.get(code);
           return {
             fabCode: code || "—",
-            fabName: u?.fabName ?? "",
             meters: u?.meters ?? 0,
             costSen: u?.costSen ?? 0,
+            fifoPerMeterSen: u ? perMeter(u) : 0,
             past30Meters: Math.round(past30.get(code) ?? 0),
             next30Meters: Math.round(next30.get(code) ?? 0),
-            buyAvgSen: fp?.avgSen ?? 0,
-            buyMinSen: fp?.minSen ?? 0,
-            buyMaxSen: fp?.maxSen ?? 0,
           };
         })
         .filter((f) => f.meters > 0 || f.next30Meters > 0)
@@ -2020,19 +1867,20 @@ app.get("/", async (c) => {
         )
         .slice(0, 25);
     };
-    const fabMonthByCat = (cat: string) =>
-      (fabMonthRes.results ?? [])
-        .filter((r) => r.ym && (r.cat ?? "").toUpperCase() === cat)
-        .map((r) => ({
-          month: r.ym as string,
-          meters: Number(r.meters) || 0,
-          /** Of those meters, how many belong to an EARLIER month's orders. */
-          lateMeters: Number(r.lateMeters) || 0,
-          /** Issue cost that month ÷ meters = the month's average cost / m (owner 2026-10-17). */
-          costSen: Number(r.costSen) || 0,
-        }))
+    // Metres cut per month, whatever period is selected: this is the trend.
+    const fabMonthByCat = (cat: string) => {
+      const m = new Map<string, { meters: number; pricedMeters: number; costSen: number }>();
+      for (const r of fabFifo.rows) {
+        if (r.cat !== cat) continue;
+        const cur = m.get(r.ym) ?? { meters: 0, pricedMeters: 0, costSen: 0 };
+        addFab(cur, r);
+        m.set(r.ym, cur);
+      }
+      return [...m.entries()]
+        .map(([month, v]) => ({ month, ...v }))
         .sort((a, b) => a.month.localeCompare(b.month))
         .slice(-12);
+    };
     const fabric = {
       BEDFRAME: {
         list: fabListByCat("BEDFRAME"),
@@ -2071,14 +1919,20 @@ app.get("/", async (c) => {
       backlogMin: backlogGrandMin,
       backlogDays,
       activeJobs,
+      // Active Jobs per customer AND customer-delivery bucket (owner
+      // 2026-11-22). Live only: a stored past-month snapshot replaces
+      // activeJobs and has no month split, so the UI then hides the months.
+      activeJobsByMonth: activeJobsByMonth as typeof activeJobsByMonth | undefined,
       completedYesterday,
       completedLast7,
       // Headline totals for the selected window, deduped once (see the query).
       completedRange: {
         bedframeUnits: Number(compRangeRes?.bfUnits) || 0,
-        sofaSets: Number(compRangeRes?.sofaSets) || 0,
+        // Each set has one day, so the window's count is simply its rows.
+        sofaSets: rangeSofaSets,
       },
       capacityDays,
+      capacityWorkersSource,
       backlogByDept,
       backlogGrandMin,
     };
@@ -2091,11 +1945,6 @@ app.get("/", async (c) => {
       isHistorical: boolean;
       asOf: string | null;
     } = { source: "live", isHistorical: false, asOf: null };
-    // A finished month's Pending Delivery and Outstanding tiles: the last
-    // saved day of that month (saved daily since 2026-10-09). null = nothing
-    // saved for that month; the tiles say so instead of showing today's
-    // live figure. All-time and the current month stay live.
-    const stateKpis = isPastMonth ? await readStateKpisForMonth(db, orgId, dp.lastYm) : null;
     if (isPastMonth) {
       const snapRow = await readStateSnapshotForMonth(db, orgId, dp.lastYm);
       if (snapRow) {
@@ -2111,6 +1960,7 @@ app.get("/", async (c) => {
             ? (m.backlogByDept as typeof backlogByDept)
             : backlogByDept,
           backlogGrandMin: Number(m.backlogGrandMin) || 0,
+          activeJobsByMonth: undefined,
           activeJobs: {
             bedframeUnits: Number(m.activeJobs?.bedframeUnits) || 0,
             sofaSets: Number(m.activeJobs?.sofaSets) || 0,
@@ -2159,7 +2009,7 @@ app.get("/", async (c) => {
           // the live backlogByDept shape (sofa/bedframe split per department).
           // We also pull cards COMPLETED *within the month* to rebuild each
           // department's daily capacity for that month (mirrors the live
-          // per-dept `windowTotal / ROLLING_DAYS`, but scoped to the month's own throughput
+          // per-dept `windowTotal/7`, but scoped to the month's own throughput
           // ÷ the month's working-day count).
           const reconRows =
             (
@@ -2199,6 +2049,8 @@ app.get("/", async (c) => {
             let sofaMin = 0;
             let bedframeMin = 0;
             let monthCompletedMin = 0;
+            let monthSofaMin = 0;
+            let monthBedMin = 0;
             for (const r of reconRows) {
               if (r.dept !== code) continue;
               // r.dept is the JC's departmentCode; jcMinutesTotal skips the
@@ -2211,7 +2063,11 @@ app.get("/", async (c) => {
                 r.completedDate &&
                 windowSet.has(r.completedDate)
               ) {
-                monthCompletedMin += jcMinutesTotal(r.actualMinutes ?? r.estMinutes ?? 0, jc);
+                const done = jcMinutesTotal(r.actualMinutes ?? r.estMinutes ?? 0, jc);
+                monthCompletedMin += done;
+                const c = (r.cat ?? "").toUpperCase();
+                if (c === "SOFA") monthSofaMin += done;
+                else if (c === "BEDFRAME") monthBedMin += done;
               }
               // Pending as of M: existed by M (PO born on/before M, or unknown
               // birth), not completed by M, neither card nor PO cancelled.
@@ -2236,16 +2092,26 @@ app.get("/", async (c) => {
             const totalMin = sofaMin + bedframeMin;
             // Same div-zero guard as the live path: null = stalled, never a
             // 1-minute fallback (owner audit 2026-07-11).
+            // Each category against its own capacity when shown alone (owner
+            // 2026-11-12); both together stay total / total — same as live.
+            const sofaCapMin = Math.round(monthSofaMin / reconMonthWorkingDays);
+            const bedframeCapMin = Math.round(monthBedMin / reconMonthWorkingDays);
+            const catDays = (queued: number, cap: number): number | null =>
+              queued <= 0 ? 0 : cap > 0 ? Math.round((queued / cap) * 10) / 10 : null;
+            const sofaDays = catDays(sofaMin, sofaCapMin);
+            const bedframeDays = catDays(bedframeMin, bedframeCapMin);
             const backlogDays =
-              dailyCapMin > 0
-                ? Math.round((totalMin / dailyCapMin) * 10) / 10
-                : null;
+              dailyCapMin > 0 ? Math.round((totalMin / dailyCapMin) * 10) / 10 : null;
             return {
               dept: name,
               sofaMin,
               bedframeMin,
               totalMin,
               dailyCapMin,
+              sofaCapMin,
+              bedframeCapMin,
+              sofaDays,
+              bedframeDays,
               backlogDays,
             };
           })
@@ -2279,13 +2145,14 @@ app.get("/", async (c) => {
             (
               await db
                 .prepare(
+                  // The one employment rule (owner 2026-11-21): INACTIVE with
+                  // no last day and test accounts no longer count forever.
                   `SELECT departmentCode AS "dept", COUNT(*) AS "n"
                      FROM workers
-                    WHERE (joinDate IS NULL OR joinDate <= ?)
-                      AND (resignedAt IS NULL OR resignedAt >= ?)
+                    WHERE ${employedOnSql("")}
                     GROUP BY departmentCode`,
                 )
-                .bind(M, M)
+                .bind(...employedOnParams(M))
                 .all<{ dept: string | null; n: number }>()
             ).results ?? [];
           const reconHeadByDept = reconHeadRows.map((r) => ({
@@ -2306,7 +2173,7 @@ app.get("/", async (c) => {
             ...stateProduction,
             backlogMin: reconBacklogGrandMin,
             backlogDays: reconBacklogDays,
-            backlogByDept: reconBacklogByDept,
+            backlogByDept: reconBacklogByDept.map((d) => ({ ...d, byMonth: undefined })),
             backlogGrandMin: reconBacklogGrandMin,
           };
           stateEmployee = {
@@ -2325,26 +2192,6 @@ app.get("/", async (c) => {
           stateSnapshot = { source: "live", isHistorical: true, asOf: null };
         }
       }
-      // Compare view: the month-end backlog was saved (or rebuilt) against
-      // another capacity basis, so divide it again by this window's figures.
-      if (windowOverride) {
-        const capByDept = new Map(backlogByDept.map((d) => [d.dept, d.dailyCapMin]));
-        stateProduction = {
-          ...stateProduction,
-          backlogDays:
-            dailyCapacityMin > 0
-              ? Math.round((stateProduction.backlogGrandMin / dailyCapacityMin) * 10) / 10
-              : 0,
-          backlogByDept: stateProduction.backlogByDept.map((d) => {
-            const cap = capByDept.get(d.dept) ?? 0;
-            return {
-              ...d,
-              dailyCapMin: cap,
-              backlogDays: cap > 0 ? Math.round((d.totalMin / cap) * 10) / 10 : null,
-            };
-          }),
-        };
-      }
     }
 
     return {
@@ -2354,7 +2201,6 @@ app.get("/", async (c) => {
       deliveredOfMonthOrdersSen,
       production: stateProduction,
       stateSnapshot,
-      stateKpis,
       purchasing: {
         openPOCount: Number(poOpenRes?.n) || 0,
         spendThisMonthSen: Number(poSpendRes?.v) || 0,
@@ -2379,8 +2225,8 @@ app.get("/", async (c) => {
         })),
       },
       fabricCostPerMeterSen: {
-        total: avgPerMeter(fabTotRes),
-        exclBedframeSofa: avgPerMeter(fabExclRes),
+        total: perMeter(fabPeriodAll),
+        exclBedframeSofa: perMeter(fabPeriodOther),
         bedframe: bedframeAvgCostSen,
         sofa: sofaAvgCostSen,
       },
@@ -2398,16 +2244,16 @@ app.get("/", async (c) => {
       period,
       salesMonths,
       employee: stateEmployee,
+      payloadVersion: overviewV,
     };
   };
 
   // A month / quarter / year (the new dashboard never asks for "all") gets a
   // saved copy in the database behind the KV copy, reused until a source table
   // changes: a cold one cost ~2.3s (measured on staging 2026-10-22). "all" has
-  // its own snapshot above; a past month is frozen after its first view; the
-  // compare view stores nothing. Keyed by day because the payload has "today"
+  // its own snapshot above. Keyed by day because the payload has "today"
   // figures.
-  const useFeedSnapshot = dp.kind !== "all" && !windowOverride && !(isPastMonth && dp.kind === "month");
+  const useFeedSnapshot = dp.kind !== "all";
   const data = await cached(c, kvKey, 60, async () => {
     if (!useFeedSnapshot) return computeOverview();
     await ensureFeedSnapshotTable(c.var.DB);
@@ -2430,7 +2276,7 @@ app.get("/", async (c) => {
   // skip the snapshot entirely. Errors are swallowed: the cache write
   // is a perf optimisation, not load-bearing. The user already has the
   // computed payload in `data` and gets it back via the c.json below.
-  if (period === "all" && !windowOverride) {
+  if (period === "all") {
     try {
       const sig = await getDashboardSignature(c.var.DB);
       // maxUpdatedAt may be null on a brand-new install (every tracked
@@ -2454,272 +2300,10 @@ app.get("/", async (c) => {
   // reflects LIVE state — i.e. NOT a past month (a past-month payload may
   // carry state widgets overridden from an older snapshot, which must never
   // be recorded as today). All-time and the current month both qualify.
-  if (windowOverride) {
-    // Compare view: nothing stored.
-  } else if (!isPastMonth) {
+  if (!isPastMonth) {
     captureTodayState(data as Record<string, unknown>);
-  } else if (dp.kind === "month") {
-    try {
-      await freezeMonth(c.var.DB, orgId, period, data as Record<string, unknown>);
-    } catch (e) {
-      // Not frozen this time; the next view of the month tries again.
-      console.warn("[dashboard-month-frozen] freeze failed:", e);
-    }
   }
 
-  return c.json({ success: true, ...data });
-});
-
-// Staging Dashboard Compare, "Fabric & purchasing" tab (owner 2026-10-09).
-// The last 12 calendar months, every figure bucketed by month (none rolling or
-// "as of today"). Per month and category:
-//   - fabric cut: the dashboard's Avg cost /m (RM_ISSUE cost) next to the same
-//     metres at real purchase prices. The opening stock of 2026-02-21 carries a
-//     flat RM 25 / RM 35 per metre, above every real buy price, so only slices
-//     cut from an OPENING batch are repriced, at the fabric's average receipt price;
-//   - purchasing: fabric invoiced (purchase invoice lines) vs received into stock
-//     (RM_RECEIPT) vs GRNs, by the fabric's item group;
-//   - orders finished: each order's own BOM fabric metres (the plan) vs the metres
-//     it recorded, and how many fabrics were used vs recorded;
-//   - price trend: invoice price per metre for the top fabrics by invoiced metres.
-// Invoices are the only current price source: receipts into stock stop in 2026-03.
-app.get("/fabric-cost-compare", async (c) => {
-  const denied = await requirePermission(c, "dashboard", "read");
-  if (denied) return denied;
-  const orgId = getOrgId(c);
-  const { cached } = await import("../lib/kv-cache");
-  const data = await cached(c, `dashboard:fabric-compare:${orgId}:v2`, 60, async () => {
-    const db = c.var.DB;
-    // Business months are Malaysian (UTC+8).
-    const curYm = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 7);
-    const months = monthsBack(curYm, 12);
-    const fromYm = months[months.length - 1];
-    const groupsSql = `'${Object.keys(PURCHASE_GROUP_CAT).join("','")}'`;
-    const fabricSql = `'${FABRIC_ITEM_GROUPS.join("','")}'`;
-    // One row per item code: a handful of codes exist twice and would double a line.
-    const codeGroup = `(SELECT item_code, MIN(item_group) AS grp FROM raw_materials
-                         WHERE org_id = ? AND item_group IN (${groupsSql}) GROUP BY item_code)`;
-    const [cutRes, invRes, recvRes, grnRes, poRes, bomMap] = await Promise.all([
-      db
-        .prepare(
-          `WITH buy AS (
-             SELECT itemId, SUM(totalCostSen) / NULLIF(SUM(qty), 0) AS "avgSen"
-               FROM cost_ledger WHERE type = 'RM_RECEIPT' GROUP BY itemId
-           )
-           SELECT po.itemCategory AS "cat", substr(cl.date::text, 1, 7) AS "ym",
-                  COALESCE(SUM(cl.qty), 0) AS "meters",
-                  COALESCE(SUM(cl.totalCostSen), 0) AS "shownSen",
-                  COALESCE(SUM(CASE WHEN b.source = 'OPENING' AND buy."avgSen" IS NOT NULL
-                                    THEN cl.qty * buy."avgSen" ELSE cl.totalCostSen END), 0) AS "realSen",
-                  COALESCE(SUM(CASE WHEN b.source = 'OPENING' THEN cl.qty ELSE 0 END), 0) AS "openingMeters"
-             FROM cost_ledger cl
-             JOIN raw_materials rm ON rm.id = cl.itemId
-             JOIN production_orders po ON po.id = cl.refId
-             LEFT JOIN rm_batches b ON b.id = cl.batchId
-             LEFT JOIN buy ON buy.itemId = cl.itemId
-            WHERE po.orgId = ? AND cl.type = 'RM_ISSUE'
-              AND cl.refType = 'PRODUCTION_ORDER'
-              AND rm.itemGroup IN (${fabricSql})
-              AND po.itemCategory IN ('BEDFRAME','SOFA')
-              AND substr(cl.date::text, 1, 7) >= ?
-            GROUP BY po.itemCategory, substr(cl.date::text, 1, 7)`,
-        )
-        .bind(orgId, fromYm)
-        .all<CutRow>(),
-      db
-        .prepare(
-          `SELECT substr(pi.invoice_date, 1, 7) AS "ym", g.grp AS "grp", pii.material_code AS "code",
-                  COUNT(*) AS "lines", COALESCE(SUM(pii.qty), 0) AS "meters",
-                  COALESCE(SUM(pii.line_total_sen), 0) AS "sen"
-             FROM purchase_invoice_items pii
-             JOIN purchase_invoices pi ON pi.id = pii.pi_id
-             JOIN ${codeGroup} g ON g.item_code = pii.material_code
-            WHERE pi.org_id = ? AND pi.status <> 'CANCELLED' AND COALESCE(pi.is_opening, 0) = 0
-              AND pi.invoice_date IS NOT NULL AND substr(pi.invoice_date, 1, 7) >= ?
-            GROUP BY 1, 2, 3`,
-        )
-        .bind(orgId, orgId, fromYm)
-        .all<InvoiceRow>(),
-      db
-        .prepare(
-          `SELECT substr(cl.date::text, 1, 7) AS "ym", rm.item_group AS "grp",
-                  COALESCE(SUM(cl.qty), 0) AS "meters"
-             FROM cost_ledger cl
-             JOIN raw_materials rm ON rm.id = cl.item_id
-            WHERE rm.org_id = ? AND cl.type = 'RM_RECEIPT' AND rm.item_group IN (${groupsSql})
-              AND substr(cl.date::text, 1, 7) >= ?
-            GROUP BY 1, 2`,
-        )
-        .bind(orgId, fromYm)
-        .all<ReceiptRow>(),
-      db
-        .prepare(
-          `SELECT substr(g.receive_date, 1, 7) AS "ym", cg.grp AS "grp",
-                  COUNT(DISTINCT g.id) AS "grns", COALESCE(SUM(gi.received_qty), 0) AS "meters"
-             FROM grns g
-             JOIN grn_items gi ON gi.grn_id = g.id
-             JOIN ${codeGroup} cg ON cg.item_code = gi.material_code
-            WHERE g.org_id = ? AND g.status <> 'CANCELLED'
-              AND g.receive_date IS NOT NULL AND substr(g.receive_date, 1, 7) >= ?
-            GROUP BY 1, 2`,
-        )
-        .bind(orgId, orgId, fromYm)
-        .all<GrnRow>(),
-      db
-        .prepare(
-          `SELECT po.item_category AS "cat", substr(po.completed_date, 1, 7) AS "ym",
-                  po.fabric_code AS "fabricCode", po.product_code AS "productCode",
-                  po.quantity AS "quantity", po.gap_inches AS "gapInches",
-                  po.divan_height_inches AS "divanHeightInches", po.leg_height_inches AS "legHeightInches",
-                  po.size_code AS "sizeCode", po.size_label AS "sizeLabel",
-                  COALESCE(iss.m, 0) AS "recordedMeters", COALESCE(iss.sen, 0) AS "recordedSen"
-             FROM production_orders po
-             LEFT JOIN (SELECT cl.ref_id, SUM(cl.qty) AS m, SUM(cl.total_cost_sen) AS sen
-                          FROM cost_ledger cl
-                          JOIN raw_materials rm ON rm.id = cl.item_id
-                         WHERE cl.type = 'RM_ISSUE' AND cl.ref_type = 'PRODUCTION_ORDER'
-                           AND rm.item_group IN (${fabricSql})
-                         GROUP BY cl.ref_id) iss ON iss.ref_id = po.id
-            WHERE po.org_id = ? AND po.item_category IN ('BEDFRAME','SOFA')
-              AND po.status <> 'CANCELLED' AND po.completed_date IS NOT NULL
-              AND substr(po.completed_date, 1, 7) >= ?`,
-        )
-        .bind(orgId, fromYm)
-        .all<{
-          cat: string; ym: string; fabricCode: string | null; productCode: string | null;
-          quantity: number; gapInches: number | null; divanHeightInches: number | null;
-          legHeightInches: number | null; sizeCode: string | null; sizeLabel: string | null;
-          recordedMeters: number; recordedSen: number;
-        }>(),
-      fetchBomWipComponentsByCode(db),
-    ]);
-    const num = (v: unknown) => Number(v) || 0;
-    // The plan for each order is its own BOM's fabric (every fabric-cutting node),
-    // the same engine the Fab Cut page uses. Siblings are left out on purpose:
-    // both sides are per order, so nothing is counted twice.
-    const orders: PoRow[] = (poRes.results ?? []).map((r) => ({
-      cat: r.cat,
-      ym: r.ym,
-      fabricCode: r.fabricCode,
-      plannedMeters: r.productCode
-        ? computeFcFabricUsageMeters(
-            { ...r, itemCategory: r.cat, quantity: num(r.quantity) },
-            { departmentCode: "FAB_CUT", wipType: null },
-            bomMap.get(r.productCode),
-          )
-        : 0,
-      recordedMeters: num(r.recordedMeters),
-      recordedSen: num(r.recordedSen),
-    }));
-    return buildFabricPurchasingMonths({
-      months,
-      cut: (cutRes.results ?? []).map((r) => ({
-        cat: r.cat, ym: r.ym, meters: num(r.meters), shownSen: num(r.shownSen),
-        realSen: num(r.realSen), openingMeters: num(r.openingMeters),
-      })),
-      invoices: (invRes.results ?? []).map((r) => ({
-        ym: r.ym, grp: r.grp, code: r.code, lines: num(r.lines), meters: num(r.meters), sen: num(r.sen),
-      })),
-      receipts: (recvRes.results ?? []).map((r) => ({ ym: r.ym, grp: r.grp, meters: num(r.meters) })),
-      grns: (grnRes.results ?? []).map((r) => ({ ym: r.ym, grp: r.grp, grns: num(r.grns), meters: num(r.meters) })),
-      orders,
-    });
-  });
-  return c.json({ success: true, ...data });
-});
-
-// Staging Dashboard Compare, "Purchasing" tab (owner 2026-10-09). Next to the
-// dashboard's Purchasing card (which the page draws from the overview payload):
-//   - invoiced spend per calendar month, last 12 months, same rule as the card
-//     (amount_sen by invoice date, cancelled left out);
-//   - every open PO (not RECEIVED / CLOSED / CANCELLED, the card's Open POs
-//     filter) with what has been received of it, by value;
-//   - every supplier invoice not cancelled and not fully paid.
-// The two lists are today's state by nature; the tab says so. Read-only.
-// Raw rows: text and numeric columns come back as strings or null.
-type PurchasingCompareRow = Record<string, string | null>;
-app.get("/purchasing-compare", async (c) => {
-  const denied = await requirePermission(c, "dashboard", "read");
-  if (denied) return denied;
-  const orgId = getOrgId(c);
-  const { cached } = await import("../lib/kv-cache");
-  const data = await cached(c, `dashboard:purchasing-compare:${orgId}:v1`, 60, async () => {
-    const db = c.var.DB;
-    // Business days are Malaysian (UTC+8).
-    const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-    const months = monthsBack(today.slice(0, 7), 12);
-    const [monthRes, poRes, piRes] = await Promise.all([
-      db
-        .prepare(
-          `SELECT substr(invoice_date, 1, 7) AS "ym", COUNT(*) AS "invoices",
-                  COALESCE(SUM(amount_sen), 0) AS "spendSen",
-                  COUNT(DISTINCT supplier_name) AS "suppliers"
-             FROM purchase_invoices
-            WHERE org_id = ? AND status <> 'CANCELLED'
-              AND invoice_date IS NOT NULL AND substr(invoice_date, 1, 7) >= ?
-            GROUP BY substr(invoice_date, 1, 7)`,
-        )
-        .bind(orgId, months[months.length - 1])
-        .all<{ ym: string; invoices: number; spendSen: number; suppliers: number }>(),
-      db
-        .prepare(
-          `SELECT p.po_no AS "poNo", p.supplier_name AS "supplier",
-                  p.order_date::text AS "orderDate", p.expected_date::text AS "expectedDate",
-                  p.status AS "status", COALESCE(p.total_sen, 0) AS "totalSen",
-                  COALESCE(SUM(LEAST(poi.received_qty, poi.quantity) * poi.unit_price_sen), 0) AS "receivedSen",
-                  COUNT(poi.id) AS "lines"
-             FROM purchase_orders p
-             LEFT JOIN purchase_order_items poi ON poi.purchase_order_id = p.id
-            WHERE p.org_id = ? AND p.status NOT IN ('RECEIVED','CLOSED','CANCELLED')
-            GROUP BY p.id, p.po_no, p.supplier_name, p.order_date, p.expected_date, p.status, p.total_sen
-            ORDER BY p.order_date, p.po_no`,
-        )
-        .bind(orgId)
-        .all<PurchasingCompareRow>(),
-      db
-        .prepare(
-          `SELECT pi_no AS "piNo", supplier_invoice_no AS "supplierInvoiceNo",
-                  supplier_name AS "supplier", invoice_date::text AS "invoiceDate",
-                  due_date::text AS "dueDate", status AS "status",
-                  amount_sen AS "amountSen", COALESCE(paid_amount_sen, 0) AS "paidSen"
-             FROM purchase_invoices
-            WHERE org_id = ? AND status NOT IN ('CANCELLED','PAID')
-              AND amount_sen - COALESCE(paid_amount_sen, 0) > 0
-            ORDER BY due_date NULLS LAST, pi_no`,
-        )
-        .bind(orgId)
-        .all<PurchasingCompareRow>(),
-    ]);
-    const num = (v: unknown) => Number(v) || 0;
-    const byYm = new Map((monthRes.results ?? []).map((r) => [r.ym, r]));
-    return {
-      today,
-      months: months.map((ym) => {
-        const r = byYm.get(ym);
-        return { ym, invoices: num(r?.invoices), spendSen: num(r?.spendSen), suppliers: num(r?.suppliers) };
-      }),
-      openPos: (poRes.results ?? []).map((r) => ({
-        poNo: r.poNo ?? "",
-        supplier: r.supplier ?? "",
-        orderDate: r.orderDate,
-        expectedDate: r.expectedDate,
-        status: r.status ?? "",
-        totalSen: num(r.totalSen),
-        receivedSen: Math.round(num(r.receivedSen)),
-        lines: num(r.lines),
-      })),
-      unpaid: (piRes.results ?? []).map((r) => ({
-        piNo: r.piNo ?? "",
-        supplierInvoiceNo: r.supplierInvoiceNo,
-        supplier: r.supplier ?? "",
-        invoiceDate: r.invoiceDate,
-        dueDate: r.dueDate,
-        status: r.status ?? "",
-        amountSen: num(r.amountSen),
-        paidSen: num(r.paidSen),
-      })),
-    };
-  });
   return c.json({ success: true, ...data });
 });
 
@@ -2734,22 +2318,55 @@ app.get("/purchasing-compare", async (c) => {
 // from every month already frozen. Same mount, so the same access rule as the
 // Revenue chart.
 // ---------------------------------------------------------------------------
+/** Replace Department Revenue's set counts with Floor Live's (one rule). Each
+ *  sofa set has a single completion day per department, so per-day counts add
+ *  up correctly over a week or a month. */
+function withFloorLiveSets<T extends { code: string; sets: SetCount; setsByBucket: SetCount[] }>(
+  depts: T[],
+  days: DeptDayCount[],
+  from: string,
+  to: string,
+  buckets: string[],
+  bucketOf: (day: string) => string,
+): T[] {
+  const idx = new Map(buckets.map((b, i) => [b, i]));
+  const blank = (): SetCount => ({ bedframe: 0, sofa: 0, total: 0, hbOnly: 0, divanOnly: 0, unknown: 0 });
+  return depts.map((d) => {
+    const sets = blank();
+    const byB = buckets.map(blank);
+    for (const x of days) {
+      if (x.dept !== d.code || x.date < from || x.date > to) continue;
+      sets.bedframe += x.bedframeUnits;
+      sets.sofa += x.sofaSets;
+      const i = idx.get(bucketOf(x.date));
+      if (i !== undefined) { byB[i].bedframe += x.bedframeUnits; byB[i].sofa += x.sofaSets; }
+    }
+    sets.total = sets.bedframe + sets.sofa;
+    for (const s of byB) s.total = s.bedframe + s.sofa;
+    return { ...d, sets, setsByBucket: byB };
+  });
+}
+
 app.get("/revenue-split", async (c) => {
   const denied = await requireReadOrDashboardTab(c, "dashboard", "operations");
   if (denied) return denied;
   const orgId = getOrgId(c);
   const { cached } = await import("../lib/kv-cache");
   const period = parseDashPeriod(c.req.query("period") ?? "all").key;
-  const data = await cached(c, `dashboard:revenue-split:${orgId}:v2:${period}`, 60, async () => {
+  const data = await cached(c, `dashboard:revenue-split:${orgId}:v4:${period}`, 60, async () => {
     const db = c.var.DB;
-    // Same "today" as the main overview (server clock, UTC on Workers).
-    const todayISO = fmtISO(new Date());
+    // Same "today" as the main overview: Malaysia time (owner 2026-11-20).
+    const todayISO = myTodayISO();
     const { from, to, buckets, bucketOf } = revenueBuckets(period, todayISO);
     const [deptRows, soLines, invLines] = await Promise.all([
       loadDeptRevenue(db, orgId, from, to),
       loadSoLines(db, orgId, from, to),
       loadInvoiceLines(db, orgId, from, to),
     ]);
+    // Sets = Floor Live's count (owner 2026-11-20 「active 和 completed set 全套系统
+    // 都一样」 + 「床架就是1个sku算一个」): bedframe = every bedframe SKU × qty, sofa
+    // = 1 set on the day the order's LAST sofa piece is done in that department.
+    const setDays = await cached(c, `dept-completed:byday:${orgId}`, 120, () => loadDeptCompletedByDay(db, orgId));
     const so = allocateDocsByCategory(soLines, buckets, bucketOf);
     const inv = allocateDocsByCategory(invLines, buckets, bucketOf);
     const prod = productionByCategory(deptRows, buckets, bucketOf);
@@ -2764,10 +2381,61 @@ app.get("/revenue-split", async (c) => {
         invoice: inv[i],
         production: prod[i],
       })),
-      departments: summarizeDeptRevenue(deptRows, buckets, bucketOf),
+      departments: withFloorLiveSets(summarizeDeptRevenue(deptRows, buckets, bucketOf), setDays, from, to, buckets, bucketOf),
     };
   });
   return c.json({ success: true, ...data });
+});
+
+// GET /missed-target — the last working day, if it ended under the Daily
+// production revenue card's average line and this user has not closed its
+// alert yet (lib/production-target-alert.ts). Same gate as /revenue-split, so
+// only people who see the card get the alert.
+app.get("/missed-target", async (c) => {
+  const denied = await requireReadOrDashboardTab(c, "dashboard", "operations");
+  if (denied) return denied;
+  const db = c.var.DB;
+  const orgId = getOrgId(c);
+  const userId = String((c as unknown as { get: (k: string) => unknown }).get("userId") ?? "");
+  const { cached } = await import("../lib/kv-cache");
+  const { loadDeptRevenue } = await import("../lib/dept-revenue");
+  const { ensureTargetAlertSeenTable, missedTargetDay, missedTargetFrom } = await import("../lib/production-target-alert");
+  const today = myTodayISO();
+  const missed = await cached(c, `dashboard:missed-target:${orgId}:${today}`, 300, async () => {
+    const yesterday = new Date(`${today}T00:00:00Z`);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const rows = await loadDeptRevenue(db, orgId, missedTargetFrom(today), yesterday.toISOString().slice(0, 10));
+    return missedTargetDay(rows, today);
+  });
+  if (!missed || !userId) return c.json({ success: true, alert: null });
+  await ensureTargetAlertSeenTable(db);
+  const seen = await db
+    .prepare("SELECT 1 AS x FROM production_target_alert_seen WHERE org_id = ? AND user_id = ? AND day = ?")
+    .bind(orgId, userId, missed.day)
+    .first();
+  return c.json({ success: true, alert: seen ? null : missed });
+});
+
+// POST /missed-target/seen { day } — the user closed the alert for that day.
+app.post("/missed-target/seen", async (c) => {
+  const denied = await requireReadOrDashboardTab(c, "dashboard", "operations");
+  if (denied) return denied;
+  const body = await c.req.json<{ day?: unknown }>().catch(() => ({}) as { day?: unknown });
+  const day = String(body.day ?? "");
+  // Only a real past day can be marked seen (no junk or future rows).
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day)) || day >= myTodayISO()) {
+    return c.json({ success: false, error: "day must be a past YYYY-MM-DD" }, 400);
+  }
+  const userId = String((c as unknown as { get: (k: string) => unknown }).get("userId") ?? "");
+  if (!userId) return c.json({ success: false, error: "No user" }, 401);
+  const db = c.var.DB;
+  const { ensureTargetAlertSeenTable } = await import("../lib/production-target-alert");
+  await ensureTargetAlertSeenTable(db);
+  await db
+    .prepare("INSERT INTO production_target_alert_seen (org_id, user_id, day) VALUES (?, ?, ?) ON CONFLICT DO NOTHING")
+    .bind(getOrgId(c), userId, day)
+    .run();
+  return c.json({ success: true });
 });
 
 export default app;

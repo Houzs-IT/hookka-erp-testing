@@ -131,7 +131,7 @@ test("screen: the P&L picks financial years and their quarters; Settings shows t
   assert.doesNotMatch(ui, /`\$\{y\}-Q\$\{q\}`/, "no calendar quarters on the P&L");
   assert.match(ui, /<FinancialYearsCard \/>/);
   // The export names the period in words and keeps ":" out of the file name.
-  assert.match(ui, /const fileBase = `PL-\$\{line\}-\$\{period\.replace\(\/\[\^0-9A-Za-z-\]\+\/g, "_"\)\}`;/);
+  assert.match(ui, /const fileBase = `PL-\$\{line\}-\$\{period\.replace\(\/\[\^0-9A-Za-z-\]\+\/g, "_"\)\}\$\{basis === "received" \? "-received" : ""\}`;/);
   assert.doesNotMatch(ui, /function FyeCard\(/, "the one-box editor that re-based every year is gone");
   assert.match(card, /\{data\?\.canChangeYearEnd && !form && changeable\.length > 0 && \(/);
   assert.match(card, /const changeable = \(data\?\.years \?\? \[\]\)\.filter\(\(y\) => y\.status === "current" \|\| y\.status === "future"\);/);

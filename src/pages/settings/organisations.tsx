@@ -13,6 +13,9 @@ import {
   X,
 } from "lucide-react";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { useToast } from "@/components/ui/toast";
+import { responseErrorMessage } from "@/lib/response-error";
+import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 
 // Letterhead override registry. The Inter-Company Configuration card below
 // is HOOKKA-OHANA-specific (transfer pricing %), but the top grid of cards
@@ -113,6 +116,7 @@ export default function OrganisationsPage() {
     refreshOrgHook();
   }, [refreshOrgHook]);
 
+  const { toast } = useToast();
   const flash = (msg: string) => {
     setSaveMsg(msg);
     // eslint-disable-next-line no-restricted-syntax -- one-shot banner timer
@@ -232,7 +236,11 @@ export default function OrganisationsPage() {
     }
     setSaving(true);
     try {
-      await fetch(`/api/organisations/${org.id}`, { method: "DELETE" });
+      const res = await fetch(`/api/organisations/${org.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        toast.error(await responseErrorMessage(res, "Could not deactivate the organisation"));
+        return;
+      }
       await fetchData();
       flash("Organisation deactivated");
     } finally {
@@ -242,14 +250,23 @@ export default function OrganisationsPage() {
 
   const saveConfig = async () => {
     setSaving(true);
-    await fetch("/api/organisations", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ interCompanyConfig: config }),
-    });
-    await fetchData();
-    setSaving(false);
-    flash("Inter-company config saved");
+    try {
+      const res = await fetch("/api/organisations", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ interCompanyConfig: config }),
+      });
+      if (!res.ok) {
+        toast.error(await responseErrorMessage(res, "Could not save the inter-company config"));
+        return;
+      }
+      await fetchData();
+      flash("Inter-company config saved");
+    } catch {
+      toast.error("Network error — the inter-company config was not saved");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const exampleOhanaPrice = 1000;
@@ -604,13 +621,9 @@ function OrganisationFormModal({
   onSave: () => void;
   onClose: () => void;
 }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // Esc or a backdrop click asks "Discard your changes?" once a field was
+  // changed; nothing happens mid-save (review pass 2 C2-1 follow-up).
+  const guard = useFormDiscardGuard(form, { onClose, busy: saving });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -624,9 +637,7 @@ function OrganisationFormModal({
   return (
     <div
       className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onMouseDown={guard.onBackdrop}
     >
       <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between p-6 border-b border-[#E2DDD8]">

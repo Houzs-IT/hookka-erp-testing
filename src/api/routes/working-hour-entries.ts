@@ -9,7 +9,8 @@
 //   POST   /api/working-hour-entries                — create one entry
 //   POST   /api/working-hour-entries/bulk            — replace all entries for an attendance
 //   PUT    /api/working-hour-entries/:id             — update hours / category / notes
-//   DELETE /api/working-hour-entries/:id
+//   DELETE /api/working-hour-entries/:id             — last entry of a day also drops its punch + AUTO dock
+//   DELETE /api/working-hour-entries/punch?workerId=&date= — drop a punch that has no entry
 //
 // One row per (attendance × department × category). Hours are decimal
 // (e.g. 7.5). PRODUCTION_SHORTFALL / WAREHOUSING / REPAIR / MAINTENANCE are
@@ -19,11 +20,18 @@
 // the existing per-attendance rows and inserts the new ones in one shot, so
 // the UI doesn't have to track which rows changed.
 // ---------------------------------------------------------------------------
+import { loadDeptRevenue } from "../lib/dept-revenue";
+import { getOrgId } from "../lib/tenant";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { ensureDeptScanEvents, liveTimedSegments } from "../lib/punch-autofill";
+import { ensureDeductionSourceColumn } from "../lib/attendance-deduct";
+import { isPayrollLocked, PAYROLL_LOCKED_ERROR, punchCleanupStatements } from "../lib/remove-worker-day";
+import { mytWallClock } from "../../lib/utils";
 import { ensureNonprodRequests } from "./worker";
 import { loadProductionRevenue } from "../lib/production-revenue";
+import { ensureProductionOrderSourceLine, PRODUCTION_ORDER_LINE_SQL } from "../lib/production-order-line";
 
 const app = new Hono<Env>();
 
@@ -219,7 +227,7 @@ app.get("/production-revenue", async (c) => {
     return c.json({ success: false, error: "Provide from + to (YYYY-MM-DD)" }, 400);
   }
 
-  const recognized = await loadProductionRevenue(c.var.DB, from, to);
+  const recognized = await loadProductionRevenue(c.var.DB, from, to, getOrgId(c));
 
   const totals: Record<"SOFA" | "BEDFRAME" | "ACCESSORY", number> = {
     SOFA: 0,
@@ -292,99 +300,16 @@ app.get("/production-revenue", async (c) => {
   //     for the specific JC that just completed.
   // Multiple JCs for the same dept on one PO each contribute independently;
   // their slices sum to that dept's full share once they all complete.
+  // ONE RULE (owner 2026-11-20 「全部部门都跟upholstery 一样 … employee那边 全部都要
+  // 一样」): byDeptCategory is now DEPARTMENT REVENUE — a department books an
+  // order's full value on the day its last card for that order closes
+  // (dept-revenue.ts loadDeptRevenue), the figure Dashboard, Floor Live and the
+  // Employees dashboard show. It replaced the minute-weighted slice that split
+  // one order across departments.
   const byDeptCategory: Record<string, number> = {};
-
-  // Pull every dept JC that completed in the window. Joined to the PO so
-  // we can carry itemCategory + price-coalesce candidates in a single
-  // round-trip and reuse the same products fallback as the Total Revenue
-  // query above (productCode-based to handle sofa variant ids).
-  const jcRes = await c.var.DB
-    .prepare(
-      // Double-quoted aliases so Postgres preserves camelCase. Unquoted
-      // aliases fold to all-lowercase ("poId" → "poid") and the d1-compat
-      // snake→camel transform can't resurrect them, so r.poId would land
-      // undefined and the loop below would skip every row — Category
-      // Revenue read as 0 in the breakdown table.
-      `SELECT jc.productionOrderId AS "poId",
-              jc.departmentCode    AS "deptCode",
-              po.itemCategory      AS "category",
-              po.quantity          AS "qty",
-              COALESCE(jc.productionTimeMinutes, jc.estMinutes, 0) AS "jcMinutes",
-              COALESCE(
-                soi.unitPriceSen,
-                coi.unitPriceSen,
-                (SELECT COALESCE(p.basePriceSen, p.price1Sen)
-                   FROM products p
-                  WHERE p.code = po.productCode
-                  ORDER BY p.basePriceSen DESC NULLS LAST, p.id
-                  LIMIT 1),
-                0
-              ) AS "unitPriceSen"
-         FROM job_cards jc
-         JOIN production_orders po ON po.id = jc.productionOrderId
-         LEFT JOIN sales_order_items soi
-                ON soi.salesOrderId = po.salesOrderId
-               AND soi.lineNo = po.lineNo
-         LEFT JOIN consignment_order_items coi
-                ON coi.consignmentOrderId = po.consignmentOrderId
-               AND coi.lineNo = po.lineNo
-        WHERE jc.status IN ('COMPLETED','TRANSFERRED')
-          AND jc.completedDate IS NOT NULL
-          AND jc.completedDate >= ?
-          AND jc.completedDate <= ?
-          AND po.itemCategory IN ('SOFA','BEDFRAME','ACCESSORY')`,
-    )
-    .bind(from, to)
-    .all<{
-      poId: string;
-      deptCode: string;
-      category: "SOFA" | "BEDFRAME" | "ACCESSORY";
-      qty: number | string | null;
-      jcMinutes: number | string | null;
-      unitPriceSen: number | string | null;
-    }>();
-
-  // PO total minutes = sum of every JC's minutes for the PO (regardless
-  // of completion state). Cached so we can attribute every JC slice
-  // against the same stable denominator, even as more JCs complete in
-  // future periods.
-  const touchedPoIds = Array.from(
-    new Set((jcRes.results ?? []).map((r) => r.poId)),
-  );
-  const totalMinutesByPo = new Map<string, number>();
-  if (touchedPoIds.length > 0) {
-    const placeholders = touchedPoIds.map(() => "?").join(",");
-    const totalsRes = await c.var.DB
-      .prepare(
-        // Same camelCase-preserving alias rule as the JC query above.
-        `SELECT productionOrderId AS "productionOrderId",
-                SUM(COALESCE(productionTimeMinutes, estMinutes, 0)) AS "totalMinutes"
-           FROM job_cards
-          WHERE productionOrderId IN (${placeholders})
-          GROUP BY productionOrderId`,
-      )
-      .bind(...touchedPoIds)
-      .all<{ productionOrderId: string; totalMinutes: number | string }>();
-    for (const r of totalsRes.results ?? []) {
-      totalMinutesByPo.set(r.productionOrderId, Number(r.totalMinutes) || 0);
-    }
-  }
-
-  for (const r of jcRes.results ?? []) {
-    if (r.category !== "SOFA" && r.category !== "BEDFRAME" && r.category !== "ACCESSORY") continue;
-    if (!r.deptCode) continue;
-    const totalMin = totalMinutesByPo.get(r.poId) ?? 0;
-    if (totalMin <= 0) continue;
-    const jcMin = Number(r.jcMinutes) || 0;
-    if (jcMin <= 0) continue;
-    const unitPriceSen = Math.round(
-      typeof r.unitPriceSen === "number" ? r.unitPriceSen : Number(r.unitPriceSen) || 0,
-    );
-    const qty = Math.max(1, Math.round(typeof r.qty === "number" ? r.qty : Number(r.qty) || 1));
-    const poTotalPriceSen = unitPriceSen * qty;
-    const share = Math.round((poTotalPriceSen * jcMin) / totalMin);
+  for (const r of await loadDeptRevenue(c.var.DB, getOrgId(c), from, to)) {
     const key = `${r.deptCode}|${r.category}`;
-    byDeptCategory[key] = (byDeptCategory[key] ?? 0) + share;
+    byDeptCategory[key] = (byDeptCategory[key] ?? 0) + r.totalSen;
   }
   // Silence the unused-variable warning — recognizedPOs is still kept
   // populated above for the legacy `rows` audit + Total Revenue totals.
@@ -724,6 +649,7 @@ app.get("/daily-breakdown", async (c) => {
   //    With ?category set, narrow to products of that category.
   //    Bug fix 2026-04-28: requires ALL upholstery JCs done (not just one)
   //    - same fix as /production-revenue. See that endpoint for rationale.
+  await ensureProductionOrderSourceLine(c.var.DB);
   const prodValueRes = await c.var.DB
     .prepare(
       `WITH per_po AS (
@@ -752,10 +678,10 @@ app.get("/daily-breakdown", async (c) => {
          JOIN production_orders po ON po.id = per_po.productionOrderId
          LEFT JOIN sales_order_items soi
                 ON soi.salesOrderId = po.salesOrderId
-               AND soi.lineNo = po.lineNo
+               AND soi.lineNo = ${PRODUCTION_ORDER_LINE_SQL}
          LEFT JOIN consignment_order_items coi
                 ON coi.consignmentOrderId = po.consignmentOrderId
-               AND coi.lineNo = po.lineNo
+               AND coi.lineNo = ${PRODUCTION_ORDER_LINE_SQL}
          LEFT JOIN products p ON p.id = po.productId
         WHERE p.category IN ('SOFA','BEDFRAME','ACCESSORY')
           ${category ? "AND p.category = ?" : ""}
@@ -813,6 +739,122 @@ app.get("/daily-breakdown", async (c) => {
 // ---------------------------------------------------------------------------
 // GET — three query modes (attendanceId | date | workerId+from+to)
 // ---------------------------------------------------------------------------
+// GET /api/working-hour-entries/dept-scans?from=&to= — the department QR scans
+// of each worker-day (owner 2026-11-14: 「中途也可以看 然后就可以tally跟
+// floorlive了」). The office saw only the home department until punch-out split
+// the day; this lets them check mid-day, the same scans Floor Live reads.
+// Read-only.
+app.get("/dept-scans", async (c) => {
+  const denied = await requirePermission(c, "attendance", "read");
+  if (denied) return denied;
+  const from = c.req.query("from") ?? "";
+  const to = c.req.query("to") ?? from;
+  const ymd = /^\d{4}-\d{2}-\d{2}$/;
+  if (!ymd.test(from) || !ymd.test(to) || from > to) {
+    return c.json({ success: false, error: "from and to must be YYYY-MM-DD, from <= to" }, 400);
+  }
+  await ensureDeptScanEvents(c.var.DB);
+  const [scans, depts] = await Promise.all([
+    c.var.DB.prepare(
+      "SELECT workerid, date, departmentcode, atmin FROM dept_scan_events WHERE date >= ? AND date <= ? ORDER BY date, workerid, atmin, createdat",
+    ).bind(from, to).all<Record<string, unknown>>(),
+    c.var.DB.prepare("SELECT code, name, short_name, is_production FROM departments").all<Record<string, unknown>>(),
+  ]);
+  const meta = new Map(
+    (depts.results ?? []).map((d) => [
+      String(d.code ?? "").toUpperCase(),
+      {
+        name: String(d.short_name ?? d.shortName ?? "") || String(d.name ?? "") || String(d.code ?? ""),
+        isProduction: d.is_production === true || d.is_production === 1 || d.isProduction === true || d.isProduction === 1,
+      },
+    ]),
+  );
+  const data = (scans.results ?? []).map((r) => {
+    const code = String(r.departmentcode ?? r.departmentCode ?? "").toUpperCase();
+    const m = Number(r.atmin ?? r.atMin) || 0;
+    return {
+      workerId: String(r.workerid ?? r.workerId ?? ""),
+      date: String(r.date ?? "").slice(0, 10),
+      departmentCode: code,
+      departmentName: meta.get(code)?.name ?? code,
+      isProduction: meta.get(code)?.isProduction ?? true,
+      at: `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`,
+    };
+  });
+  return c.json({ success: true, data });
+});
+
+// GET /api/working-hour-entries/live-segments?date= — today's open punches as
+// timed department segments (owner 2026-11-14: 「结束了那个department就可以
+// show出来了啊」 / the running stint waits for punch-out). A finished stint is
+// final; the last one is still running. Rows are written at punch-out as before
+// — this only shows them early. Read-only; only today has open punches.
+app.get("/live-segments", async (c) => {
+  const denied = await requirePermission(c, "attendance", "read");
+  if (denied) return denied;
+  const now = mytWallClock();
+  const today = now.toISOString().slice(0, 10);
+  const date = c.req.query("date") ?? today;
+  if (date !== today) return c.json({ success: true, data: [] });
+  const db = c.var.DB;
+  const [att, workers, depts, whe] = await Promise.all([
+    db.prepare("SELECT employee_id, clock_in, clock_out FROM attendance_records WHERE SUBSTR(CAST(date AS TEXT), 1, 10) = ?").bind(date).all<Record<string, unknown>>(),
+    db.prepare("SELECT id, department_code FROM workers").all<Record<string, unknown>>(),
+    db.prepare("SELECT code, name, short_name, is_production FROM departments").all<Record<string, unknown>>(),
+    db.prepare("SELECT worker_id, hours, notes FROM working_hour_entries WHERE SUBSTR(CAST(date AS TEXT), 1, 10) = ?").bind(date).all<Record<string, unknown>>(),
+  ]);
+  const home = new Map((workers.results ?? []).map((w) => [String(w.id ?? ""), String(w.department_code ?? w.departmentCode ?? "")]));
+  const keyed = new Set<string>();
+  const nonProd = new Map<string, number>();
+  for (const r of whe.results ?? []) {
+    const id = String(r.worker_id ?? r.workerId ?? "");
+    if (String(r.notes ?? "").startsWith("Non-production (approved)")) nonProd.set(id, (nonProd.get(id) ?? 0) + (Number(r.hours) || 0));
+    else keyed.add(id);
+  }
+  const punches = (att.results ?? [])
+    .map((a) => ({ workerId: String(a.employee_id ?? a.employeeId ?? ""), clockIn: String(a.clock_in ?? a.clockIn ?? ""), clockOut: a.clock_out ?? a.clockOut ?? null }))
+    .filter((a) => a.workerId && a.clockIn && !a.clockOut && !keyed.has(a.workerId))
+    .map((a) => ({ workerId: a.workerId, clockIn: a.clockIn, homeDeptCode: home.get(a.workerId) ?? null }));
+  const meta = new Map(
+    (depts.results ?? []).map((d) => [
+      String(d.code ?? "").toUpperCase(),
+      {
+        name: String(d.short_name ?? d.shortName ?? "") || String(d.name ?? "") || String(d.code ?? ""),
+        isProduction: d.is_production === true || d.is_production === 1 || d.isProduction === true || d.isProduction === 1,
+      },
+    ]),
+  );
+  const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const live = await liveTimedSegments(db, { date, nowMin: now.getUTCHours() * 60 + now.getUTCMinutes(), punches, nonProdHoursByWorker: nonProd });
+  c.header("Cache-Control", "no-store");
+  return c.json({
+    success: true,
+    data: live.map((w) => ({
+      workerId: w.workerId,
+      date,
+      // Consecutive stints in the SAME department (a category scan inside it,
+      // or a re-scan) show as one line — "Fab Sew 07:39–07:42 | Fab Sew 07:42–"
+      // read like a mistake (owner check 2026-11-14).
+      segments: w.segments.reduce<typeof w.segments>((acc, s) => {
+        const last = acc[acc.length - 1];
+        if (last && last.departmentCode === s.departmentCode) {
+          acc[acc.length - 1] = { ...last, toMin: s.toMin, hours: Math.round((last.hours + s.hours) * 100) / 100, open: s.open, category: last.category === s.category ? last.category : null };
+        } else acc.push(s);
+        return acc;
+      }, []).map((s) => ({
+        departmentCode: s.departmentCode,
+        departmentName: meta.get(s.departmentCode)?.name ?? s.departmentCode,
+        isProduction: meta.get(s.departmentCode)?.isProduction ?? true,
+        category: s.category,
+        from: hm(s.fromMin),
+        to: s.open ? null : hm(s.toMin),
+        hours: s.hours,
+        open: s.open,
+      })),
+    })),
+  });
+});
+
 app.get("/", async (c) => {
   const attendanceId = c.req.query("attendanceId");
   const date = c.req.query("date");
@@ -1030,15 +1072,48 @@ app.put("/:id", async (c) => {
 // ---------------------------------------------------------------------------
 // DELETE /:id
 // ---------------------------------------------------------------------------
+// DELETE /punch?workerId=&date= — remove a punch that has NO entry (the grid's
+// draft row, HK-0178). Registered before /:id so "punch" is not read as an id.
+app.delete("/punch", async (c) => {
+  const denied = await requirePermission(c, "attendance", "delete");
+  if (denied) return denied;
+  const workerId = c.req.query("workerId") ?? "";
+  const date = c.req.query("date") ?? "";
+  if (!workerId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return c.json({ success: false, error: "workerId and date (YYYY-MM-DD) are required" }, 400);
+  }
+  if (await isPayrollLocked(c.var.DB, date)) {
+    return c.json({ success: false, error: PAYROLL_LOCKED_ERROR }, 409);
+  }
+  await ensureDeductionSourceColumn(c.var.DB);
+  await c.var.DB.batch(punchCleanupStatements(c.var.DB, getOrgId(c), workerId, date));
+  return c.json({ success: true, data: { workerId, date } });
+});
+
 app.delete("/:id", async (c) => {
   const denied = await requirePermission(c, "attendance", "delete");
   if (denied) return denied;
   const id = c.req.param("id");
-  const existing = await c.var.DB.prepare("SELECT id FROM working_hour_entries WHERE id = ?")
+  const existing = await c.var.DB.prepare(
+    "SELECT id, workerId, date FROM working_hour_entries WHERE id = ?",
+  )
     .bind(id)
-    .first<{ id: string }>();
+    .first<{ id: string; workerId: string; date: string }>();
   if (!existing) return c.json({ success: false, error: "Entry not found" }, 404);
-  await c.var.DB.prepare("DELETE FROM working_hour_entries WHERE id = ?").bind(id).run();
+  // Last entry of the day → its punch goes too (HK-0178), so check the payroll lock first.
+  const others = await c.var.DB.prepare(
+    "SELECT COUNT(*) AS c FROM working_hour_entries WHERE workerId = ? AND date = ? AND id != ?",
+  )
+    .bind(existing.workerId, existing.date, id)
+    .first<{ c: number | string }>();
+  if (Number(others?.c ?? 0) === 0 && (await isPayrollLocked(c.var.DB, existing.date))) {
+    return c.json({ success: false, error: PAYROLL_LOCKED_ERROR }, 409);
+  }
+  await ensureDeductionSourceColumn(c.var.DB);
+  await c.var.DB.batch([
+    c.var.DB.prepare("DELETE FROM working_hour_entries WHERE id = ?").bind(id),
+    ...punchCleanupStatements(c.var.DB, getOrgId(c), existing.workerId, existing.date),
+  ]);
   return c.json({ success: true, data: { id } });
 });
 
@@ -1577,6 +1652,16 @@ app.post("/nonprod-requests/:id/remove", async (c) => {
     .run();
 
   return c.json({ success: true, data: { id, status: "REMOVED" } });
+});
+
+// GET /:id — one record as it is stored now: the AI connector shows it as "before" and checks it again
+// just before the change runs (owner 2026-12-22: every change shows its before value).
+app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "attendance", "read");
+  if (denied) return denied;
+  const row = await c.var.DB.prepare("SELECT * FROM working_hour_entries WHERE id = ?").bind(c.req.param("id")).first<EntryRow>();
+  if (!row) return c.json({ success: false, error: "Entry not found" }, 404);
+  return c.json({ success: true, data: rowToEntry(row) });
 });
 
 export default app;

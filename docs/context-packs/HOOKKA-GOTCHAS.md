@@ -1,8 +1,5 @@
 # Hookka — Hard-Won Gotchas
 
-> **Last verified: 2026-10-16** (branch `fix/self-apply-skip-existing-column`, to `main`, copied to `staging`): the runtime self-apply gotcha gained the table-lock warning, read from `src/api/lib/supabase-compat.ts`. Nothing else re-checked.
-> **Last verified: 2026-09-30** (branch `chore/sync-staging-from-main-0930`, staging<-main merge): the "Staging vs prod share bindings" gotcha only, its two project refs replaced by their `.env` names (`SUPABASE_*_REF`). Nothing else re-checked.
-
 > **Last verified: 2026-08-13** against every file it cites — all 17 exist and carry the
 > named symbols: `roundUpToRinggitSen` (`src/lib/utils.ts:270`), `distributeComboUnitPrices`
 > (`src/api/lib/sofa-combo.ts`), `bedframeSizeDefault` (`src/api/routes/fg-units.ts:235`),
@@ -152,13 +149,6 @@ costing model. See `docs/BUG-CLASSES.md`.
   and the first write 500s on a missing column (BUG-2026-06-20-002 — caught in
   verify-live, one step from a broken prod). Still write the migration file too
   (record + SQLite test mirror), but the runtime self-apply is what's load-bearing.
-  **It locks the whole table, even when the column already exists** (Postgres takes
-  ACCESS EXCLUSIVE before it checks), and every later query on that table, reads too,
-  queues behind it. After a deploy many fresh isolates run their self-applies at once.
-  The adapter now looks the column up in `information_schema` first and skips a no-op
-  ALTER (`parseAddColumnIfNotExists` in `src/api/lib/supabase-compat.ts`,
-  BUG-2026-10-16-304). It only recognises one column per ALTER, so keep it that way:
-  an `ADD COLUMN a, ADD COLUMN b` statement is passed through and still takes the lock.
 
 - **Two rename-map entries can point at ONE column, and only the LAST one wins on
   read.** `columnFrom` (`src/api/lib/db-pg.ts:57`) resolves a `SELECT *` column
@@ -250,16 +240,6 @@ costing model. See `docs/BUG-CLASSES.md`.
   ≠ feature works (stale chunks, silent schema-apply failures, cache bite).
 - Rapid back-to-back deploys make open tabs throw "Something went wrong" (stale
   dynamic-import chunk) — not a code bug; a hard refresh fixes it.
-- **Staging vs prod share bindings; only the hostname splits them** (measured 2026-09-21).
-  `*.hookka-erp-testing.pages.dev` → `HYPERDRIVE_STAGING` = Hyperdrive `hookka-erp-staging`
-  → the staging project (`SUPABASE_STAGING_REF`); anything else → `HYPERDRIVE` = `hookka-erp-supabase` →
-  the production project (`SUPABASE_PROJECT_REF`). `SESSION_CACHE` KV is ONE namespace for both: preview hosts
-  get every key prefixed `stg:` (`src/api/lib/kv-prefix.ts`). Before that, staging and prod
-  read/wrote each other's cached dashboard/permissions. Preview has NO Supabase Storage
-  secrets (uploads 503). `.dev.vars` `*_STAGING` vars point at a stale project (`zaxy…`) —
-  local wrangler takes Hyperdrive strings from `.env`; check the ref, not the variable name.
-- **Local dev with real data:** `npm run build` once, then `npm run dev:worker` (API, :8787)
-  + `npm run dev` (UI with hot reload, :3000 — proxies `/api` to :8787).
 
 ## Data shapes
 
@@ -315,8 +295,8 @@ costing model. See `docs/BUG-CLASSES.md`.
 - **Money / inventory / payroll / cascade changes:** investigate → propose with
   options → confirm before coding; when fixing one case, sweep the whole dataset
   for the same pattern. Schema/cascade rewrites go on a dedicated branch.
-- **`docs/BUG-HISTORY.md` is the living bug log** — append every diagnosed+fixed
-  bug (newest first). It is the source of truth, not GitHub issues.
+- **`docs/bugs/` is the living bug log** (one file per bug since 2026-10-21; `docs/BUG-HISTORY.md` is the archive) — log every diagnosed+fixed
+  bug. It is the source of truth, not GitHub issues.
 - **Shared UI primitives** (don't hand-roll): `ObjectPageHeader`/`PageHeader`,
   `useConfirm`, `DataGrid`, `MoneyInput`, `DiscountInput`, `SearchableSelect`;
   one shared PDF letterhead via `drawLetterhead`. See `docs/UI-CONVENTIONS.md`.
@@ -387,3 +367,16 @@ This caught every real regression risk in that session, and its absence produced
 every false one. State plainly which numbers are MEASURED and which are
 PROJECTED; if you could not verify something, say so rather than rounding it up
 to a fact.
+
+## RM leaves stock PER WIP, not per PO (since 2026-11-23)
+
+Each job-card completion (PATCH **and** the worker-scan paths) deducts only the
+BOM lines owned by that card's top-level WIP (`wipKey`) in that card's dept —
+`consumeRawMaterialsForJobCard`. Idempotency is per `(po_id, wip_key, dept_code)`
+in `rm_consume_marks` (runtime-created), claimed before any FIFO write. A PO with
+`RM_ISSUE` rows but no marks was deducted under the OLD whole-PO-at-first-FAB_CUT
+rule and is never touched again. `consumeRawMaterialsForPO` is now "deduct every
+slice not yet deducted" (PO-completion safety net / import tool). Quantities come
+from `computeRequiredLines`, which the MRP also uses — change the calc there,
+never in a copy. Before 2026-11-23 the scan paths deducted nothing at all; stock
+only moved at the PO-completion safety net.

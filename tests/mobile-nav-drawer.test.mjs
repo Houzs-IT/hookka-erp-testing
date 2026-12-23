@@ -21,6 +21,21 @@ const layout = read("MobileLayout.tsx");
 const more = read("screens/More.tsx");
 const home = read("screens/Home.tsx");
 
+test("custom Finance, Supplier and Outsource headers reserve the device inset above the row", () => {
+  const css = read("theme-vars.css");
+  assert.match(css, /\.m-safe-area-header\s*\{[^}]*box-sizing: content-box;[^}]*padding-top: var\(--m-safe-top, env\(safe-area-inset-top, 0px\)\);/);
+  for (const [file, height] of [
+    ["finance/fin-kit.tsx", 52],
+    ["suppliers/sup-kit.tsx", 56],
+    ["outsource/os-kit.tsx", 56],
+  ]) {
+    const tag = read(`screens/${file}`).match(/<header className="m-safe-area-header"[^>]*>/)?.[0];
+    assert.ok(tag, file);
+    assert.ok(tag.includes(`height: ${height}`), file);
+    assert.doesNotMatch(tag, /padding(?:Top)?:|boxSizing:/, file);
+  }
+});
+
 test("bottom nav is exactly 5 flat tabs: Home | Sales | Products | Delivery | Procurement", () => {
   assert.deepEqual(TABS.map((t) => t.label), ["Home", "Sales", "Products", "Delivery", "Procurement"]);
   assert.deepEqual(TABS.map((t) => t.path), ["/m", "/m/sales", "/m/products", "/m/delivery", "/m/procurement"]);
@@ -97,7 +112,7 @@ test("drawer: 318px, slides from left, pinned profile + search + footer, accessi
   assert.match(drawer, /<DrawerThemeToggle \/>/);
   assert.match(drawer, /<DrawerModuleList groups=\{groups\}/);
   assert.doesNotMatch(drawer, /InstallAppCard/, "install card lives on Home, not in the drawer");
-  assert.match(drawer, /onClick=\{handleSignOut\}/, "footer sign-out reuses the shared flow");
+  assert.match(drawer, /onClick=\{signOut\.request\}/, "footer sign-out opens the shared confirm sheet (Phase 12 B12-7)");
   assert.match(drawer, /href="\/dashboard"\s*onClick=\{\(\) => setPreferDesktop\(true\)\}/);
   assert.match(drawer, /aria-current=\{current \? "page" : undefined\}/);
   // /m/more keeps its own (unchanged) building blocks.
@@ -117,7 +132,7 @@ test("drawer: 318px, slides from left, pinned profile + search + footer, accessi
 });
 
 test("hamburger is flat, labelled and phone-only", () => {
-  assert.match(menuButton, /aria-label="Open menu"/);
+  assert.match(menuButton, /"Open menu"/);
   assert.match(menuButton, /background: "none"/);
   assert.match(menuButton, /border: "none"/);
   assert.match(menuButton, /mode !== "phone" \|\| !drawer\) return null/);
@@ -153,14 +168,15 @@ test("phone header geometry is shared: one 44px leading slot, fixed 52px row, of
   assert.match(subTabs, /useStickyBelowHeader\(\)/);
   assert.doesNotMatch(subTabs, /top: 52/);
   assert.match(dashboard, /useStickyBelowHeader\(\)/);
-  assert.match(dashboard, /position: "sticky", top,/);
+  // Home Sales v12: the bar is sticky on Operations / Employees only (Sales joins its card); phones draw the top bar in the page, so it pins at the inset.
+  assert.match(dashboard, /position: sticky \? "sticky" : "relative"/);
   // Home on phones: no second safe-area pad on top of the header's.
   assert.match(home, /paddingTop: mode === "phone" \? 0 : "env\(safe-area-inset-top\)"/);
   // Custom detail screens use the shared header (back arrow) on phones.
   for (const f of ["SalesDetailScreen", "MailCenterScreen"]) {
     const src = read(`screens/${f}.tsx`);
-    assert.match(src, /phone \? \(?\s*<MobileHeader[\s\S]*?onBack=\{\(\) => navigate\(-1\)\}/, f);
+    assert.match(src, /phone \? \(?\s*<MobileHeader[\s\S]*?onBack=\{\(\) => goBack\(\)\}/, f);
   }
   // Production Orders v3 renders the shared header (PO number + back) at every width.
-  assert.match(read("screens/ProductionDetailScreen.tsx"), /<MobileHeader title=\{poNo\} onBack=\{\(\) => navigate\(-1\)\} \/>/);
+  assert.match(read("screens/ProductionDetailScreen.tsx"), /<MobileHeader title=\{poNo\} onBack=\{\(\) => goBack\(\)\} \/>/);
 });

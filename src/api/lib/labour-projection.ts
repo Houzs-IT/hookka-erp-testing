@@ -28,6 +28,10 @@ import {
   monthBounds,
 } from "./efficiency-allowance";
 import { resolveLeadershipAllowanceSen } from "./leadership-allowance";
+import { prorateKpiPayoutSen } from "./kpi-allowance";
+import { workerKpiPayoutsForPayroll } from "../routes/kpi";
+import { DEFAULT_ORG_ID } from "./tenant";
+import type { Context } from "hono";
 import { resolvePayRulesAsOf } from "../../lib/pay-rules";
 import { loadPayRuleVersions } from "./pay-rules-store";
 import { calcStatutory } from "../routes/payslips";
@@ -114,7 +118,7 @@ export async function projectedPayslipsForMonth(
 
   const wres = await db
     .prepare(
-      "SELECT id, departmentCode, status, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier, epfEnabled, socsoEnabled, eisEnabled, resignedAt, joinDate, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen, payMode, dailyRateSen FROM workers WHERE (status = 'ACTIVE' OR (status = 'RESIGNED' AND resignedAt LIKE ?)) AND empNo NOT LIKE 'TEST%'",
+      "SELECT id, departmentCode, status, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier, epfEnabled, socsoEnabled, eisEnabled, resignedAt, joinDate, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen, payMode, dailyRateSen FROM workers WHERE (status = 'ACTIVE' OR (status IN ('RESIGNED','INACTIVE') AND resignedAt LIKE ?)) AND empNo NOT LIKE 'TEST%'",
     )
     .bind(`${period}-%`)
     .all<ProjWorkerRow>();
@@ -191,6 +195,17 @@ export async function projectedPayslipsForMonth(
 
   const effBounds = monthBounds(period);
   const effByWorker = await computeMonthlyEfficiencyByWorker(db, effBounds.start, effBounds.end);
+  // Settled KPI payout (worker KPIs, 2026-12-01) — the same figure the payslip
+  // adds; 0 for a month not yet settled, which a running month never is.
+  // Worker KPI payout, as payslips.ts adds it. The projection has no request,
+  // so the KPI code gets a minimal context on the default org (workers have
+  // no org_id) — it reads only c.var.DB and the org.
+  const kpiCtx = {
+    var: { DB: db },
+    get: (k: string) => (k === "orgId" ? DEFAULT_ORG_ID : undefined),
+    set: () => undefined,
+  } as unknown as Context<Env>;
+  const kpiPayoutByWorker = await workerKpiPayoutsForPayroll(kpiCtx, period, workers);
 
   const periodLastIso = periodEndYmd;
   const out: ProjectedPayslip[] = [];
@@ -205,7 +220,7 @@ export async function projectedPayslipsForMonth(
         ? Number(worker.joinDate.slice(8, 10))
         : undefined;
     const resignedDay =
-      worker.status === "RESIGNED" &&
+      (worker.status === "RESIGNED" || worker.status === "INACTIVE") &&
       typeof worker.resignedAt === "string" &&
       worker.resignedAt.startsWith(`${period}-`)
         ? Number(worker.resignedAt.slice(8, 10))
@@ -254,7 +269,8 @@ export async function projectedPayslipsForMonth(
         worker.efficiencyThresholdPct,
         attendanceForAllowances,
       ) +
-      resolveLeadershipAllowanceSen(worker.leadershipAllowanceSen, attendanceForAllowances);
+      resolveLeadershipAllowanceSen(worker.leadershipAllowanceSen, attendanceForAllowances) +
+      prorateKpiPayoutSen(kpiPayoutByWorker.get(worker.id) ?? 0, attendanceForAllowances);
 
     // Employer statutory only — pcbEnabled:false keeps the PCB engine (and
     // its YTD context) entirely out of a cost projection.

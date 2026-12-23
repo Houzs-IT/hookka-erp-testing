@@ -32,12 +32,27 @@ import { CC, SH_CARD, SH_CTRL, SH_PRIMARY } from "./case-style";
 import { PhotoViewer } from "./case-overlay";
 import { useCasePerms, useCaseToast } from "./case-hooks";
 import { RelationshipMap } from "./RelationshipMap";
+import { useNow } from "./use-now";
+import { useStageTargets } from "./use-stage-targets";
+import { isStageOverdue, overdueLabel } from "@/lib/service-case-sla";
+import { componentName, pickQtyText, repairComponentsUrl } from "./repair-components";
 import { CausesSheet, IssueSheet, LogSheet, PhotosSheet, ProductsSheet, type EditKind } from "./CaseEditSheets";
 import { FilesSheet, IssuePartSheet, LegacyOrderSheet } from "./CaseOpsSheets";
 import { casePoRefs, downloadCasePdf, type CasePoRow, type CustomerRecord } from "./case-pdf";
 
 type TabKey = "overview" | "issue" | "orders" | "cause" | "action" | "parts";
 type ConfirmKind = "close" | "cancel" | "undo" | null;
+/** Damaged-part chips. Desktop view mode lists `label ×<BOM count>` from /repair-components; mobile prints the
+ *  picked qty (always, even 1) and "of <BOM count>" once that read lands. */
+function DamagedPartTags({ productCode, components }: { productCode: string; components?: Array<{ key: string; label: string; qty: number }> }) {
+  const has = !!components?.length;
+  const url = has && productCode ? repairComponentsUrl({ productCode }) : null;
+  const opts = useCachedJson<{ data?: Array<{ key: string; qty: number }> }>(url);
+  if (!components?.length) return <Tag label="Whole product" tone={{ bg: CC.sep, fg: "#5A5550" }} weight={600} />;
+  const max = new Map((opts.data?.data ?? []).map((o) => [o.key, o.qty]));
+  return <>{components.map((x) => <Tag key={x.key} label={`${componentName(x)} ${pickQtyText(x.qty, max.get(x.key))}`} tone={{ bg: CC.errBg, fg: CC.dangerDark }} weight={600} />)}</>;
+}
+
 type AdjRow = { id: string; adjNo: string; type: string; itemCode: string; itemName: string; qtyDelta: number; adjustedAt: string; adjustedByName: string; notes: string };
 
 const ORDER_TONE: Record<string, { bg: string; fg: string }> = {
@@ -91,7 +106,8 @@ function CaseDetailInner({ id }: { id: string }) {
     });
   }, [c, doR, poR, svIds]);
 
-  const [now] = useState(() => Date.now());
+  const now = useNow();
+  const stageTargets = useStageTargets();
   const [tab, setTab] = useState<TabKey>("overview");
   const [edit, setEdit] = useState<EditKind | null>(null);
   const [confirm, setConfirm] = useState<ConfirmKind>(null);
@@ -310,8 +326,9 @@ function CaseDetailInner({ id }: { id: string }) {
               {!pipe.cancelled ? (() => {
                 const cues: [typeof Clock, string, string][] = [];
                 if (!causes.length) cues.push([SearchCheck, "No root cause recorded yet", "Add one in Root cause when known."]);
-                if (active && daysOpen >= 7) cues.push([Clock, `Open for ${daysOpen} days`, "Days open counts from when the case was opened."]);
-                if (active && stageDays >= 7) cues.push([Hourglass, `${stageDays} days at “${pipe.label}”`, "Time since the case reached its current stage."]);
+                const slaRow = { status: c.status, stageLabel: pipe.label, stageDays };
+                if (stageTargets.status === "ready" && isStageOverdue(slaRow, stageTargets.targets)) cues.push([Hourglass, `Overdue: ${overdueLabel(slaRow, stageTargets.targets)}`, "Past the stage target set for Service Cases."]);
+                if (active && stageTargets.status === "unavailable") cues.push([Info, "Overdue status unavailable", "The stage targets couldn’t be loaded, so overdue isn’t shown."]);
                 if (!c.orders.length) cues.push([Info, "No service order linked", "Fine if the case is resolved without one."]);
                 if (!cues.length) return null;
                 return (
@@ -367,9 +384,7 @@ function CaseDetailInner({ id }: { id: string }) {
                         </div>
                         <div style={{ fontSize: 12, fontWeight: 600, color: CC.brown, marginTop: 2, fontVariantNumeric: "tabular-nums" }}>{p.code}</div>
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 9 }}>
-                          {p.components?.length
-                            ? p.components.map((x) => <Tag key={x.key} label={`${x.label}${x.qty > 1 ? ` ×${x.qty}` : ""}`} tone={{ bg: CC.errBg, fg: CC.dangerDark }} weight={600} />)
-                            : <Tag label="Whole product" tone={{ bg: CC.sep, fg: "#5A5550" }} weight={600} />}
+                          <DamagedPartTags productCode={p.code} components={p.components} />
                         </div>
                       </div>
                     ))}
@@ -429,7 +444,7 @@ function CaseDetailInner({ id }: { id: string }) {
                 {active && c.sourceType !== "EXTERNAL" && perms.createSalesOrder ? (
                   <div style={{ background: M.card, borderRadius: 16, boxShadow: SH_CARD, padding: "13px 15px", marginTop: 10 }}>
                     <PrimaryButton icon={<Plus size={16} strokeWidth={2.2} />} onClick={() => navigate(`${SV_NEW_PATH}?fromCase=${encodeURIComponent(c.id)}`)}>New SV service order</PrimaryButton>
-                    <div style={{ fontSize: 12, lineHeight: 1.45, color: M.ink, marginTop: 8 }}>Phone and tablet creation isn’t available yet. Tap to see how to create it for now.</div>
+                    <div style={{ fontSize: 12, lineHeight: 1.45, color: M.ink, marginTop: 8 }}>Opens the service order form with this case’s source order, affected quantities and damaged components prefilled. Nothing is saved until you save the order.</div>
                   </div>
                 ) : null}
                 {!active ? <Caption>New service orders can’t be added to a closed or cancelled case.</Caption> : (c.sourceType === "EXTERNAL" ? !perms.createServiceOrder : !perms.createSalesOrder) ? <Caption>Your role can view service orders but not create them.</Caption> : null}

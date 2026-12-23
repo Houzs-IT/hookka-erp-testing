@@ -1,12 +1,13 @@
 ﻿import { useState, useMemo, useCallback } from "react";
 import { useToast } from "@/components/ui/toast";
+import { responseErrorMessage } from "@/lib/response-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { useNavigate, useParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
+import { formatCurrency, formatDate, formatDateTime, todayYmdMY } from "@/lib/utils";
 import {
   Trash2, Download, Edit, Copy,
   CheckCircle2, Truck, FileText, XCircle, PauseCircle, PlayCircle, X,
@@ -28,6 +29,7 @@ import { RecordLoadError } from "@/components/ui/record-load-error";
 import { getCurrentUser } from "@/lib/auth";
 import type { Customer } from "@/types";
 import type { ConsignmentOrder as SalesOrder, COStatus as SOStatus } from "@/types";
+import { useDiscardGuard } from "@/lib/use-discard-guard";
 
 type LinkedPO = {
   id: string;
@@ -363,6 +365,20 @@ export default function SalesOrderDetailPage() {
     submitting: boolean;
     error: string | null;
   }>({ open: false, reason: "", submitting: false, error: null });
+  // Esc or a backdrop click on the Put On Hold / Override Lock reason asks
+  // "Discard your changes?" once a reason is typed (review pass 2 C2-1
+  // follow-up); ✕ / Cancel still close at once.
+  const holdGuard = useDiscardGuard({
+    open: holdModal.open,
+    dirty: holdModal.reason.trim() !== "",
+    onClose: () => setHoldModal({ open: false, reason: "", error: "" }),
+  });
+  const overrideGuard = useDiscardGuard({
+    open: overrideModal.open,
+    dirty: overrideModal.reason.trim() !== "",
+    busy: overrideModal.submitting,
+    onClose: () => setOverrideModal({ open: false, reason: "", submitting: false, error: null }),
+  });
 
   // Hub-edit modal state. Same rule as SO: hub stays editable until the
   // first CN moves past ACTIVE (i.e. PARTIALLY_SOLD or FULLY_SOLD), or any
@@ -612,7 +628,12 @@ export default function SalesOrderDetailPage() {
 
   const deleteOrder = async () => {
     if (!(await confirm({ title: "Delete order", message: "Delete this order?", danger: true }))) return;
-    await fetch(`/api/consignment-orders/${id}`, { method: "DELETE" });
+    const res = await fetch(`/api/consignment-orders/${id}`, { method: "DELETE" });
+    // A refused delete used to navigate away as if it had worked.
+    if (!res.ok) {
+      toast.error(await responseErrorMessage(res, "Couldn't delete the order"));
+      return;
+    }
     // Deleting an SO also cascades to its linked POs on the server. Invalidate
     // the SO list (one row gone) and the PO list (linked POs gone), plus the
     // per-id SO entry so any stale detail fetch doesn't resurrect a 404.
@@ -678,7 +699,7 @@ export default function SalesOrderDetailPage() {
       customerId: order.customerId,
       customerCOId: "",
       reference: `Clone of ${order.companyCOId}`,
-      companyCODate: new Date().toISOString().split("T")[0],
+      companyCODate: todayYmdMY(),
       customerDeliveryDate: order.customerDeliveryDate ? order.customerDeliveryDate.split("T")[0] : "",
       hookkaExpectedDD: order.hookkaExpectedDD ? order.hookkaExpectedDD.split("T")[0] : "",
       notes: order.notes || "",
@@ -761,7 +782,7 @@ export default function SalesOrderDetailPage() {
           on the backend. The reason flows to the production grid. */}
       {holdModal.open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="fixed inset-0 bg-black/40" onClick={() => setHoldModal({ open: false, reason: "", error: "" })} />
+          <div className="fixed inset-0 bg-black/40" onMouseDown={holdGuard.onBackdrop} />
           <div className="relative bg-white rounded-lg shadow-xl border border-[#E2DDD8] w-full max-w-md mx-4 p-6 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -891,6 +912,12 @@ export default function SalesOrderDetailPage() {
             <Button variant="outline" size="sm" onClick={async () => {
               if (!order) return;
               const { generateCOPdf } = await import("@/lib/generate-co-pdf");
+              // In-app preview: Print / Download / Open in new tab (review D1).
+              await generateCOPdf(order, customer, "view");
+            }}><FileText className="h-4 w-4" /> Preview</Button>
+            <Button variant="outline" size="sm" onClick={async () => {
+              if (!order) return;
+              const { generateCOPdf } = await import("@/lib/generate-co-pdf");
               await generateCOPdf(order, customer);
             }}><Download className="h-4 w-4" /> PDF</Button>
             <Button variant="outline" size="sm" onClick={handleClone}><Copy className="h-4 w-4" /> Clone</Button>
@@ -966,11 +993,7 @@ export default function SalesOrderDetailPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <div
             className="fixed inset-0 bg-black/40"
-            onClick={() => {
-              if (!overrideModal.submitting) {
-                setOverrideModal({ open: false, reason: "", submitting: false, error: null });
-              }
-            }}
+            onMouseDown={overrideGuard.onBackdrop}
           />
           <div className="relative bg-white rounded-lg shadow-xl border border-[#E2DDD8] w-full max-w-lg mx-4 p-6 space-y-4">
             <div className="flex items-center justify-between">
@@ -1342,7 +1365,6 @@ export default function SalesOrderDetailPage() {
               </thead>
               <tbody>
                 {order.items.map((item) => {
-                  const hasOverride = overrideHistory.some(o => o.lineIndex === item.lineNo - 1);
                   return (
                     <tr key={item.id} className="border-b border-[#E2DDD8] hover:bg-[#FAF9F7]">
                       <td className="px-3 py-3 text-[#9CA3AF]">{item.lineNo}</td>
@@ -1385,7 +1407,6 @@ export default function SalesOrderDetailPage() {
                       </td>
                       <td className="px-3 py-3 text-right amount">
                         <div className="flex items-center justify-end gap-1">
-                          {hasOverride && <AlertTriangle className="h-3 w-3 text-[#9C6F1E]" />}
                           {formatCurrency(item.unitPriceSen)}
                         </div>
                       </td>

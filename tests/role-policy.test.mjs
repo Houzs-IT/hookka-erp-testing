@@ -171,8 +171,10 @@ test("R&D keeps fabrics even though they sit under Warehouse", () => {
 });
 
 test("R&D is shut out of Finance, Procurement, Sales, HR and System", () => {
+  // The one finance-side resource R&D keeps: product costing (owner 2026-11-26).
+  assert.ok(can("R_AND_D", "product-costing", "read"), "R&D keeps the costing page");
   for (const res of [
-    ...FINANCE_RESOURCES, ...FORECAST_RESOURCES,
+    ...FINANCE_RESOURCES.filter((r) => r !== "product-costing"), ...FORECAST_RESOURCES,
     "purchase-orders", "suppliers", "sales-orders", "customers",
     "payroll", "workers", "users", "organisations",
   ]) {
@@ -267,6 +269,25 @@ test("QA sees Quality, Procurement and Production — and not the rest", async (
   // "Production 是还好" — kept, along with Quality and Procurement.
   for (const href of ["/production", "/procurement", "/quality", "/service-cases", "/settings"]) {
     assert.ok(!hidden.has(href), `QA should still see ${href}`);
+  }
+});
+
+test("a QA account given Inventory sees Stock Take; other QA accounts still do not", async () => {
+  // Owner 2026-12-10: Stock Take for one QA login. The role hide list used to
+  // carry "/inventory", which hid the page even after Inventory was ticked for
+  // that account. The role's own lack of `inventory` still hides it for the rest.
+  const { hiddenNavPrefixes, hiddenNavForRole } = await import("../src/api/lib/nav-permissions.ts");
+  const isHidden = (hidden, href) => [...hidden].some((p) => href === p || href.startsWith(`${p}/`));
+  const plain = new Set([...hiddenNavPrefixes(permissionsForRole("QA")), ...hiddenNavForRole("QA")]);
+  assert.ok(isHidden(plain, "/inventory/stock-take"), "plain QA must not see Stock Take");
+  assert.ok(isHidden(plain, "/inventory"));
+  const own = new Set([...permissionsForRole("QA"), "inventory:read", "inventory:create"]);
+  const granted = new Set([...hiddenNavPrefixes(own), ...hiddenNavForRole("QA")]);
+  assert.ok(!isHidden(granted, "/inventory/stock-take"), "QA with Inventory should see Stock Take");
+  assert.ok(!isHidden(granted, "/inventory"));
+  // The rest of the owner's QA hide list is unchanged.
+  for (const href of ["/warehouse", "/products", "/sales", "/dashboard", "/inventory/fabrics", "/inventory/adjustments"]) {
+    assert.ok(isHidden(granted, href), `QA with Inventory still should not see ${href}`);
   }
 });
 

@@ -36,8 +36,27 @@ test("widths are kept per page/tab and header; a report by its description colum
   assert.equal(rt.colWidthKey("accounting:plmonthly", "", ["Item", "Accumulated", "Sep 2026"], true), "accounting:plmonthly||first|Item", "new months do not lose the width");
 });
 
+test("a report lays out again when its columns come or go, keeping the dragged description width (BUG-2026-11-10-462)", () => {
+  // Prod 2026-11-10, owner's screenshot: Cash Flow with a dragged Item width, Forecast pressed —
+  // 5 columns became 35, the colgroup stayed pinned to 5 and the other 30 shrank to nothing.
+  const actualHeads = ["Item", "Accumulated", "Nov'26", "Oct'26", "Sep'26"];
+  const forecastHeads = ["Item", "Accumulated", "Nov'27", "Oct'27", "Nov'26", "Oct'26", "Sep'26"];
+  const key = rt.colWidthKey("accounting:cashflow", "", actualHeads, true);
+  assert.equal(rt.colWidthKey("accounting:cashflow", "", forecastHeads, true), key, "the dragged Item width is still found");
+  assert.notEqual(
+    rt.colLayoutSig(key, forecastHeads, [1, 1, 2, 2, 3, 3, 3]),
+    rt.colLayoutSig(key, actualHeads, [1, 1, 1, 1, 1]),
+    "Forecast on: the columns changed, so the table is laid out again",
+  );
+  assert.notEqual(rt.colLayoutSig(key, ["Item", "Nov'26"], [1, 2]), rt.colLayoutSig(key, ["Item", "Nov'26"], [1, 3]), "a month gaining a column is a new layout");
+  assert.equal(rt.colLayoutSig(key, ["Item", "Nov'26"], [1, 2]), rt.colLayoutSig(key, ["Item", "Nov'26"], [1, 2]), "the same header keeps its layout");
+  // The enhancer compares the layout, never the width key alone.
+  assert.match(lib, /const sig = colLayoutSig\(key, cells\.map\(cellText\), spans\);\n  if \(t\.dataset\.colSig !== sig\) \{/);
+  assert.doesNotMatch(lib, /t\.dataset\.colSig = key;/, "the width key is not the layout");
+});
+
 test("the enhancer: one column changes, the table is the sum of its columns, a colgroup pins them", () => {
-  assert.match(lib, /t\.style\.tableLayout = "fixed";\n  t\.style\.width = `\$\{sumWidths\(widths\)\}px`;\n  t\.style\.minWidth = "0";/);
+  assert.match(lib, /t\.style\.tableLayout = "fixed";\n  t\.style\.width = `\$\{sumWidths\(widths\)\}px`;\n  t\.style\.minWidth = t\.hasAttribute\("data-fin-report"\) \? "0" : "100%";/, "a list never ends short of its box (owner 2026-10-21); a report keeps to its columns");
   assert.match(lib, /widths\[col\] = Math\.max\(MIN_W, startW \+ ev\.clientX - startX\);/);
   assert.match(lib, /style\.width = `\$\{Math\.ceil\(w\)\}px`/, "pinned widths round up");
   assert.doesNotMatch(lib, /requestAnimationFrame\(/, "a background tab still gets its handles");
@@ -66,11 +85,12 @@ test("Monthly P&L: a row's ledger lines under it, in their month's column; the l
   assert.match(ep, /openingMonth,\n\s+lines,/, "months before the opening are from the old books");
   const tab = slice(ui, "function MonthlyPlTab(", "\nfunction ");
   assert.match(tab, /const drillCode = r\.kind === "line" \? \(r\.drillCode \?\? r\.accountCode\) : undefined;/);
-  assert.match(tab, /<PlMonthlyDrillRows account=\{drillCode\} cols=\{cols\} line=\{line\} rowValues=\{r\.values\} depth=\{r\.depth\} \/>/);
+  // Since 2026-11-10 the drill gets the columns on screen and their values (Hide past months).
+  assert.match(tab, /<PlMonthlyDrillRows account=\{drillCode\} cols=\{visCols\} line=\{line\} rowValues=\{vis\.map\(\(\[, j\]\) => r\.values\[j\] \?\? 0\)\} depth=\{r\.depth\} \/>/);
   const rows = slice(ui, "function PlMonthlyDrillRows(", "\nfunction ");
   assert.match(rows, /fetch\(`\/api\/accounting\/pl-drill\?account=\$\{encodeURIComponent\(account\)\}&from=\$\{from\}&to=\$\{to\}`\)/);
   assert.match(rows, /\$\{l\.description \|\| "—"\}\$\{l\.ref2 \? ` · \$\{l\.ref2\}` : ""\} — \$\{l\.ref1\}/, "date · description · who — document no.");
-  assert.match(rows, /const on = c\.accum \|\| c\.key === e\.ym;/, "the amount in its month and in Accumulated");
+  assert.match(rows, /const on = !c\.forecast && \(c\.accum \|\| c\.key === e\.ym\);/, "the amount in its month and in Accumulated, never in a forecast column (2026-11-09)");
   assert.match(rows, /const tied = line !== "all" \|\| cols\.every\(/, "each month's lines make the row");
   // Finance v2: "Open In GL →", only where the row is one account (a material
   // group's PURCHASE line has no single ledger).
@@ -78,8 +98,10 @@ test("Monthly P&L: a row's ledger lines under it, in their month's column; the l
   assert.match(rows, /const glOk = \/\^\\d\{3\}-\/\.test\(account\);/);
   // Computed lines that are one account's figure open too (as on the statement).
   const mx = read("src/lib/pnl-matrix.ts");
-  assert.match(mx, /line\("PURCHASE", 3, \(w\) => find\(w\)\?\.purchasesSen \?\? 0, undefined, rg\.group\);/);
-  assert.match(mx, /line\("CARRIAGE INWARDS", 1, \(w\) => w\.carriageSen, undefined, "700-1015"\);/);
+  // One level deeper under a material type when the forecast is on (2026-11-09).
+  assert.match(mx, /line\("PURCHASE", depth \+ 1, \(w\) => find\(w\)\?\.purchasesSen \?\? 0, undefined, rg\.group\);/);
+  // The trailing "700-1015" (2026-11-10) is the line's forecast key (fcKey), for the Edit forecast.
+  assert.match(mx, /line\("CARRIAGE INWARDS", 1, \(w\) => w\.carriageSen, undefined, "700-1015", "700-1015"\);/);
 });
 
 test("the General Ledger opens from a drill's link with the account and dates picked", () => {
@@ -91,4 +113,10 @@ test("the General Ledger opens from a drill's link with the account and dates pi
   assert.match(ui, /const glHref = \(account: string, fromYm: string, toYm: string\) =>\n  glLink\(\{ account, fromYm, toDate: monthEnd\(toYm\) \}\);/);
   const lib = read("src/lib/finance-reports.ts");
   assert.match(lib, /return `\/accounting\?tab=gl&account=\$\{encodeURIComponent\(o\.account\)\}&from=\$\{o\.fromYm\}-01&to=\$\{o\.toDate\}`;/);
+});
+
+test("a report narrower than its card closes on the right; a list fills its box (owner 2026-10-21)", () => {
+  const css = read("src/styles/finance-v2.css");
+  assert.match(css, /table\[data-fin-report\]\[data-fin-fit\] > thead > tr > th:last-child,\n\[data-fin-ui\] table\[data-fin-report\]\[data-colw\] > thead > tr > th:last-child \{\n  border-right: 1px solid #CBD5E1;/);
+  assert.match(css, /table\[data-fin-report\]\[data-colw\] > tfoot > tr > td:last-child \{\n  border-right: 1px solid #E7E1D8;/);
 });

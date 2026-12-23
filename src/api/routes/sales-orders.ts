@@ -10,14 +10,16 @@
 // while the TS types expose `createdAt`/`updatedAt` (camelCase). The row->API
 // mapper handles the rename. `so_status_changes.autoActions` is a JSON blob.
 // ---------------------------------------------------------------------------
+import { selfApplyForRead } from "../lib/self-apply";
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
-import { customerScopeSql, isCustomerScoped } from "../lib/customer-scope";
-import { saveStateKpisLater } from "../lib/dashboard-state-snapshot";
+import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
+import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
 import { assertCustomerBillable } from "../lib/customer-stage";
 import { emitAudit, buildAuditStatement } from "../lib/audit";
+import { actorName } from "../lib/actor-name";
 import { calculateUnitPrice, calculateLineTotal } from "../../lib/pricing";
 import {
   hasMixedSofaBedframe,
@@ -34,9 +36,9 @@ import {
   loadLeadTimeSettings,
 } from "../lib/lead-times";
 import { loadAndValidatePOAlignment } from "../lib/po-alignment-validator";
-import { resolveCustomerPriceAsOf } from "./customer-products";
-import { resolveSoBasePriceSen } from "../../lib/so-base-price";
 import { runSofaComboPass } from "../lib/sofa-combo-pass";
+import { createLinePricer } from "../lib/line-pricer";
+import { carriesFabric, fabricWorkStarted, swapFabricToken, wipKeyCollision, type FabricSwapJobCard } from "../lib/so-fabric-swap";
 import {
   snapItemToCatalog,
   loadProductCatalog,
@@ -53,6 +55,8 @@ import {
   readCompanyCode,
   classifyBatchReassign,
 } from "../../lib/company-dimension";
+import { repriceSoItems, soPriceEditBlock } from "../lib/so-price-edit";
+import { soHasLiveInvoice, soRepriceStatements } from "../lib/so-price-writeback";
 import {
   invalidateHubChangeSnapshots,
   invalidateOrderCascadeSnapshots,
@@ -60,7 +64,7 @@ import {
 import { bumpPoListCacheVersion } from "../lib/po-list-cache";
 import { loadDeliveredItemsValueSen } from "../lib/do-value";
 import {
-  createProductionOrdersForOrder,
+  buildProductionRebuild,
   type CreatedProductionOrder,
 } from "./_shared/production-builder";
 import { checkSalesOrderLocked, lockedResponse } from "../lib/lock-helpers";
@@ -89,6 +93,7 @@ import { loadSpecialsConfig, loadHeightsConfig } from "../lib/specials-config";
 import { validateRepairScopeInput } from "../../lib/repair-scope";
 import { buildOrderFootprint } from "../lib/order-footprint";
 import { toIsoDate, normaliseBodyDates } from "../lib/iso-date";
+import { soLinesLocked, soProductionHeaderChanged, soProductionLinesChanged } from "../lib/so-production-fields";
 
 import {
   parseCustomSpecials,
@@ -118,7 +123,6 @@ import {
   canonicalizeRepairScopesAgainstBom,
   ensurePendingMigrations,
   pushNewlyCreatedJobCardsToSheet,
-  buildPoDeliveryMap,
 } from "./sales-orders/_helpers";
 import type {
   SalesOrderRow,
@@ -129,6 +133,8 @@ import type {
   SOListDueLike,
   SOCascadeResult,
 } from "./sales-orders/_helpers";
+import { todayYmdMY, mytWallClock } from "../../lib/utils";
+import { editConflictMessage } from "../lib/edit-conflict";
 
 // Re-export the helpers that external modules / tests import from this route
 // module, so importers of ".../sales-orders" keep working with no changes.
@@ -173,11 +179,13 @@ const app = new Hono<Env>();
 // so this filter is a no-op in single-tenant mode but enforces isolation
 // the moment a second tenant is seeded.
 app.get("/", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "read");
+  if (denied) return denied;
   const db = c.var.DB;
   // This list filters on is_stock, which a fresh DB may not have yet — no SO
   // write need ever have run here. Memoized per isolate, so only the first
   // request pays for it.
-  await ensurePendingMigrations(db);
+  await selfApplyForRead("sales-orders", () => ensurePendingMigrations(db)); // a READ: never 500 on it (BUG-2026-11-21)
   const pageParam = c.req.query("page");
   const limitParam = c.req.query("limit");
   const paginate = pageParam !== undefined || limitParam !== undefined;
@@ -974,6 +982,8 @@ app.post("/backfill-hub-by-state", async (c) => {
 // (defined BEFORE /:id so the route matches first)
 // ---------------------------------------------------------------------------
 app.get("/status-changes", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "read");
+  if (denied) return denied;
   const res = await c.var.DB.prepare(
     "SELECT * FROM so_status_changes ORDER BY timestamp DESC",
   ).all<SOStatusChangeRow>();
@@ -1006,9 +1016,12 @@ app.get("/status-changes", async (c) => {
 // ---------------------------------------------------------------------------
 
 app.get("/stats", async (c) => {
+  // The Sales dashboard tab shows these figures to a tab-limited role.
+  const denied = await requireReadOrDashboardTab(c, "sales-orders", "sales");
+  if (denied) return denied;
   const orgId = getOrgId(c);
   // Reads is_stock — ensure it exists on this DB first, same as GET / above.
-  await ensurePendingMigrations(c.var.DB);
+  await selfApplyForRead("sales-orders", () => ensurePendingMigrations(c.var.DB)); // a READ (BUG-2026-11-21)
   // 0134 — Service Order vs Sales Order scope. Same semantics as the GET
   // list above so /service-order's tab badges + dashboard cards read off
   // a SV-only aggregate instead of the combined ~570-row total.
@@ -1127,11 +1140,6 @@ app.get("/stats", async (c) => {
     "",
     c,
   );
-  // Daily save for a finished month's Outstanding tile: the whole-company,
-  // default-filter figure only (scoped and Service Order calls returned above).
-  if (c.req.query("isStock") !== "all") {
-    saveStateKpisLater(c, orgId, { outstandingItemsSen: Number(data.outstandingItemsSen) || 0 });
-  }
   return c.json({ success: true, ...data });
 });
 
@@ -1442,6 +1450,8 @@ app.get("/repair-components", async (c) => {
 // Registered BEFORE /:id so Hono's trie picks the right handler.
 // ---------------------------------------------------------------------------
 app.get("/:id/edit-eligibility", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "read");
+  if (denied) return denied;
   const id = c.req.param("id");
   const so = await c.var.DB
     .prepare("SELECT id, status FROM sales_orders WHERE id = ?")
@@ -1461,8 +1471,10 @@ app.get("/:id/edit-eligibility", async (c) => {
     });
   }
 
-  // DRAFT/CONFIRMED short-circuit — no production to inspect.
-  if (so.status === "DRAFT" || so.status === "CONFIRMED") {
+  // DRAFT short-circuit — no production to inspect. CONFIRMED (legacy, or
+  // resumed from hold) can carry started job cards, so it falls through to
+  // the same check the PUT runs for it.
+  if (so.status === "DRAFT") {
     return c.json({
       success: true,
       editable: true,
@@ -1689,7 +1701,7 @@ app.post("/:id/override-edit-lock", async (c) => {
   const earliestDue = earliestDueRes?.dueDate?.slice(0, 10) ?? "";
   let productionWindowActive = false;
   if (earliestDue.length === 10) {
-    const cutoff = new Date();
+    const cutoff = mytWallClock(); // Malaysia day + 2 (P2)
     cutoff.setUTCDate(cutoff.getUTCDate() + 2);
     const cutoffStr = cutoff.toISOString().slice(0, 10);
     if (earliestDue <= cutoffStr) productionWindowActive = true;
@@ -1783,6 +1795,9 @@ app.post("/", async (c) => {
   return withIdempotency(c, "sales-orders", idemKey, async () => {
   try {
     const body = await c.req.json();
+    // Free-text length caps (hardening batch 2026-11-08) — see lib/text-caps.ts.
+    const tooLong = textCapError(body, SO_HEADER_CAPS, SO_ITEM_CAPS);
+    if (tooLong) return c.json({ success: false, error: tooLong }, 400);
     // HK-0080: a date we cannot read is a 400, never silently blanked.
     const dateErr = normaliseBodyDates(body, ["customerDeliveryDate", "hookkaExpectedDD"]);
     if (dateErr) return c.json({ success: false, error: dateErr }, 400);
@@ -1796,6 +1811,9 @@ app.post("/", async (c) => {
     if (!customer) {
       return c.json({ success: false, error: "Customer not found" }, 400);
     }
+    // A salesperson may not raise an order for another salesperson's customer.
+    const foreign = await denyForeignCustomerWrite(c, customer.id);
+    if (foreign) return foreign;
 
     // A POTENTIAL customer (created from the Sales Pipeline, not yet through the
     // Confirm gate) has no creditor code / terms / credit limit and must never
@@ -2013,7 +2031,7 @@ app.post("/", async (c) => {
     const priceAsOf =
       typeof body.companySODate === "string" && body.companySODate
         ? body.companySODate.slice(0, 10)
-        : new Date().toISOString().slice(0, 10);
+        : todayYmdMY();
 
     // Service orders price at EXACTLY what the operator typed — 0 means 0
     // (free / goodwill repair). The price-resolution chain below treats 0 as
@@ -2054,12 +2072,15 @@ app.post("/", async (c) => {
     // (BUG-2026-07-17-002). Only consulted for items that omit
     // specialOrderPriceSen — i.e. the scan-a-customer-PO paths. null degrades
     // to the static catalog in src/lib/pricing-options.ts.
-    const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB);
-    const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials");
+    // Customer's own Maintenance prices merged over master (BUG-2026-11-30-643).
+    const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "specials", customer.id);
+    const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials", customer.id);
     // Owner-editable divan / leg height price lists (2026-07-22). Same
     // one-read-per-order pattern, consulted only for items that omit the price
     // — i.e. the scan-a-customer-PO paths.
-    const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB);
+    const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB, customer.id);
+    // One memoised, tier-aware pricer for every line of this order.
+    const linePricer = createLinePricer(c.var.DB, customer.id, priceAsOf);
 
     // Build items — resolve product basePrice fallback
     const items = await Promise.all(
@@ -2104,55 +2125,19 @@ app.post("/", async (c) => {
         // product default. Only when NO customer price exists do we honour the
         // incoming price (a manual entry) and then the product default.
         // Service orders keep their own pricing (variant pricing suppressed).
-        let cpSeatHeightPrices: Array<{ height: string; priceSen: number }> | null = null;
-        let cpBasePrice: number | null = null;
-        const productIdForLookup = (item.productId as string) || resolvedProduct?.id || "";
-        if (!isServiceOrder && productIdForLookup && customer.id) {
-          try {
-            const cp = await resolveCustomerPriceAsOf(
-              c.var.DB,
-              productIdForLookup,
-              customer.id,
-              priceAsOf,
-            );
-            if (cp) {
-              cpBasePrice = cp.basePriceSen;
-              cpSeatHeightPrices = cp.seatHeightPrices ?? null;
-            }
-          } catch {
-            // Non-fatal: fall back to incoming / product-level pricing below.
-          }
-        }
-
+        // Tier-aware since BUG-2026-11-30-640: the fabric's price tier (read
+        // from fabric_trackings by the server, never asserted by the client)
+        // selects the (height, tier) seat cell and the bedframe Price 1/2/3,
+        // so the authoritative customer price no longer overwrites the tier
+        // price the create page computed. BUG-2026-11-30-647: when the customer
+        // has NO own price, a typed (non-zero) price beats the master price.
         if (!isServiceOrder && resolvedProduct) {
-          const seatHeight = String(item.seatHeight ?? "");
-          const matchSeat = (
-            list: Array<{ height: string; priceSen: number }> | null | undefined,
-          ): number | null =>
-            list && seatHeight
-              ? list.find((p) => p.height === seatHeight || p.height === `${seatHeight}"`)
-                  ?.priceSen ?? null
-              : null;
-          // Product-default seat-height price (parsed from the product's JSON).
-          let productSeatSen: number | null = null;
-          if (resolvedProduct.seatHeightPrices && seatHeight) {
-            try {
-              productSeatSen = matchSeat(
-                JSON.parse(resolvedProduct.seatHeightPrices) as Array<{
-                  height: string;
-                  priceSen: number;
-                }>,
-              );
-            } catch {
-              productSeatSen = null;
-            }
-          }
-          basePriceSen = resolveSoBasePriceSen({
+          basePriceSen = await linePricer.price({
+            productId: resolvedProduct.id || (item.productId as string) || "",
+            category: resolvedProduct.category || incomingItemCategory,
+            fabricCode: String(item.fabricCode ?? ""),
+            seatHeight: String(item.seatHeight ?? ""),
             incomingSen: incomingBasePrice,
-            customerSeatSen: matchSeat(cpSeatHeightPrices),
-            customerBaseSen: cpBasePrice,
-            productSeatSen,
-            productBaseSen: resolvedProduct.basePriceSen ?? 0,
           });
         }
 
@@ -2174,7 +2159,10 @@ app.post("/", async (c) => {
         const legPriceSen = resolveHeightPriceSen(
           item.legPriceSen as number | string | null | undefined,
           item.legHeightInches as number | string | null | undefined,
-          cfgHeightsForPricing.legHeights,
+          // SOFA legs price from the sofa list (BUG-2026-11-30-643).
+          String(item.itemCategory ?? "") === "SOFA"
+            ? (cfgHeightsForPricing.sofaLegHeights ?? cfgHeightsForPricing.legHeights)
+            : cfgHeightsForPricing.legHeights,
           isServiceOrder,
         );
         // 2026-07-17 BUG FIX (BUG-2026-07-17-002 — under-billing, RM 8,060 over
@@ -2316,7 +2304,7 @@ app.post("/", async (c) => {
     // Combo discounts are SALES pricing — service-order lines keep the
     // operator-typed price untouched.
     if (!isServiceOrder) {
-      await runSofaComboPass(c.var.DB, customer.id, items, rawItems);
+      await runSofaComboPass(c.var.DB, customer.id, items, rawItems, priceAsOf);
     }
 
     // NOTE (owner 2026-06-11): NO RM0 gate here by explicit request — a line
@@ -2680,6 +2668,9 @@ app.post("/:id/confirm", async (c) => {
   }
 
   const body = await c.req.json().catch(() => ({}) as Record<string, unknown>);
+  // BUG-2026-12-01-656 (mobile QA polish 7): the status history names the signed-in user. Screens
+  // sent changedBy "Admin" (desktop bulk confirm) or nothing, so the timeline said "by Admin".
+  body.changedBy = await actorName(c, body.changedBy);
   const now = new Date().toISOString();
   const fromStatus = existing.status;
 
@@ -2754,6 +2745,12 @@ app.post("/:id/confirm", async (c) => {
     await ensureStockOrderSchema(c.var.DB);
     await ensureStockAllocationSchema(c.var.DB);
     const userId = (c as unknown as { get: (k: string) => unknown }).get("userId");
+    // Owner 2026-11-30: stock is taken only when a person checked it usable in
+    // the confirm modal (`stockPicks`: so item id -> stock PO ids), and only
+    // when its spec matches the line exactly. No picks = nothing taken.
+    const picks = (body as { stockPicks?: unknown }).stockPicks;
+    const pickMap =
+      picks && typeof picks === "object" ? (picks as Record<string, unknown>) : {};
     const plan = await planAutoAllocation(
       c.var.DB,
       getOrgId(c),
@@ -2763,6 +2760,10 @@ app.post("/:id/confirm", async (c) => {
         soItemId: it.id ?? null,
         soLineNo: it.lineNo ?? null,
         quantity: Number(it.quantity) || 0,
+        spec: it,
+        pickedPoIds: Array.isArray(pickMap[it.id])
+          ? (pickMap[it.id] as unknown[]).map(String)
+          : [],
       })),
       typeof userId === "string" && userId
         ? { type: "USER", id: userId, name: null }
@@ -2993,6 +2994,8 @@ app.get("/:ref/footprint", async (c) => {
 });
 
 app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "read");
+  if (denied) return denied;
   let id = c.req.param("id");
   // Doc-chain callers (the DO / Invoice relationship graph, incl. consolidated
   // DOs that carry no salesOrderId) may anchor on the SO NUMBER rather than its
@@ -3006,7 +3009,7 @@ app.get("/:id", async (c) => {
       .first<{ id: string }>();
     if (byNo?.id) id = byNo.id;
   }
-  const [so, itemsRes, statusRes, overridesRes, posRes, completedByRes, jobCardsRes] = await Promise.all([
+  const [so, itemsRes, statusRes, overridesRes, posRes, completedByRes, stagesRes] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM sales_orders WHERE id = ?")
       .bind(id)
       .first<SalesOrderRow>(),
@@ -3029,7 +3032,7 @@ app.get("/:id", async (c) => {
     // (BF/ACC) or the parent companySOId without the -NN suffix (SOFA).
     c.var.DB.prepare(
       `SELECT id, poNo, productName, productCode, itemCategory, quantity,
-              status, progress, currentDepartment, completedDate,
+              status, progress, currentDepartment, completedDate, startDate,
               salesOrderId, companySOId, fabricCode, targetEndDate
          FROM production_orders
         WHERE salesOrderId = ?
@@ -3047,6 +3050,7 @@ app.get("/:id", async (c) => {
         progress: number | null;
         currentDepartment: string | null;
         completedDate: string | null;
+        startDate: string | null;
         salesOrderId: string | null;
         companySOId: string | null;
         fabricCode: string | null;
@@ -3069,21 +3073,20 @@ app.get("/:id", async (c) => {
     )
       .bind(id)
       .all<{ productionOrderId: string; names1: string | null; names2: string | null }>(),
-    // HK-0125: per-department job-card state for the inline production
-    // summary on the mobile SO detail. READ-ONLY and scoped to THIS SO by the
-    // same `po.salesOrderId = ?` predicate as the PO list above, so it adds
-    // nothing a caller of this route could not already reach: the global
-    // customerScopeMiddleware 404s the whole response for another
-    // salesperson's customer. Only the four fields `cellFor` reads. A merged
-    // SOFA FAB_CUT card lives on the group's anchor PO, which belongs to the
-    // same SO (aggregateFcSlots keys the group on companySOId), so the SO's
-    // own orders are sufficient for the sibling lookup.
+    // Per-department job-card state for each linked PO, so the phone SO detail
+    // can say which departments are still open and when each is due (HK-0125).
+    // The same rows also feed linkedPOs[].jobCards (raw per-card state for the
+    // phone Stage progress timeline), so `stages` and `jobCards` can never
+    // disagree. Scoped to THIS SO by `po.salesOrderId = ?`, so it stays under the
+    // existing SO customer scope. CANCELLED cards are excluded (main's rule): a
+    // department whose only cards are cancelled therefore has no stage and reads
+    // N/A, unlike Production Detail, which counts a cancelled card as pending.
     c.var.DB.prepare(
-      `SELECT jc.productionOrderId, jc.departmentCode, jc.status,
-              jc.dueDate, jc.completedDate
+      `SELECT jc.productionOrderId, jc.departmentCode, jc.status, jc.dueDate, jc.completedDate
          FROM job_cards jc
          JOIN production_orders po ON po.id = jc.productionOrderId
-        WHERE po.salesOrderId = ?`,
+        WHERE po.salesOrderId = ?
+          AND jc.status <> 'CANCELLED'`,
     )
       .bind(id)
       .all<{
@@ -3102,6 +3105,8 @@ app.get("/:id", async (c) => {
   // COMPLETED — cancel that PO to unlock"). Same query the PUT guard
   // runs; cheap (single index lookup on production_orders).
   const lockReason = await checkSalesOrderLocked(c.var.DB, id);
+  const datesLockReason = await soDatesLockReason(c.var.DB, id, so.status);
+  const pricesLockReason = soPriceEditBlock(so.status, await soHasLiveInvoice(c.var.DB, so)) ?? "";
 
   // ---- Document-chain linkage (real records, not fabricated) -------------
   // The Document Relationship diagram needs the ACTUAL downstream documents
@@ -3146,8 +3151,7 @@ app.get("/:id", async (c) => {
   // status. Lets the Linked Production Orders table show a real per-line
   // delivery state (DO no. + Delivered/Dispatched/…) instead of the operator
   // cross-checking the Delivery page. Reuses the DOs already fetched above.
-  // A live DO beats a cancelled one (BUG-2026-09-30-225).
-  let poDeliveryMap = new Map<string, { doNo: string; status: string }>();
+  const poDeliveryMap = new Map<string, { doNo: string; status: string }>();
   if (doIds.length > 0) {
     const diRes = await c.var.DB.prepare(
       `SELECT productionOrderId, deliveryOrderId
@@ -3157,7 +3161,19 @@ app.get("/:id", async (c) => {
     )
       .bind(...doIds)
       .all<{ productionOrderId: string; deliveryOrderId: string }>();
-    poDeliveryMap = buildPoDeliveryMap(diRes.results ?? [], linkedDOs);
+    const doById = new Map(linkedDOs.map((d) => [d.id, d]));
+    // A cancelled DO keeps its item rows, so a line re-issued on a new DO sits on both.
+    const isLive = (x: { status: string }) => x.status !== "CANCELLED";
+    // numeric: DO-2612-1000 is newer than DO-2612-999.
+    const newer = (a: { doNo: string }, b: { doNo: string }) =>
+      a.doNo.localeCompare(b.doNo, "en", { numeric: true }) > 0;
+    for (const di of diRes.results ?? []) {
+      const d = doById.get(di.deliveryOrderId);
+      const kept = poDeliveryMap.get(di.productionOrderId);
+      if (d && (!kept || (isLive(d) !== isLive(kept) ? isLive(d) : newer(d, kept)))) {
+        poDeliveryMap.set(di.productionOrderId, { doNo: d.doNo, status: d.status });
+      }
+    }
   }
 
   // Invoices: by SO link OR by any of this SO's DOs. A consolidated invoice
@@ -3238,25 +3254,48 @@ app.get("/:id", async (c) => {
     if (parts.length) completedByMap.set(cb.productionOrderId, parts.join(", "));
   }
 
+  // poId → the raw job cards of that PO (HK-0125 timeline), same rows as `stages`.
   const jobCardsByPo = new Map<
     string,
     Array<{ departmentCode: string; status: string; dueDate: string; completedDate: string | null }>
   >();
-  for (const jc of jobCardsRes.results ?? []) {
-    const list = jobCardsByPo.get(jc.productionOrderId) ?? [];
-    list.push({
+  // poId → one entry per department. A department can carry several job cards
+  // (one per WIP); it is done only when every one of them is.
+  type Stage = { departmentCode: string; done: boolean; dueDate: string | null; completedDate: string | null };
+  const stagesByPo = new Map<string, Map<string, Stage>>();
+  for (const jc of stagesRes.results ?? []) {
+    // HK-0125: raw per-card state for the timeline, from the SAME rows as `stages`.
+    const cards = jobCardsByPo.get(jc.productionOrderId) ?? [];
+    cards.push({
       departmentCode: jc.departmentCode ?? "",
       status: jc.status ?? "",
       dueDate: jc.dueDate ?? "",
       completedDate: jc.completedDate ?? null,
     });
-    jobCardsByPo.set(jc.productionOrderId, list);
+    jobCardsByPo.set(jc.productionOrderId, cards);
+    const dept = jc.departmentCode ?? "";
+    if (!dept) continue;
+    const done = jc.status === "COMPLETED" || jc.status === "TRANSFERRED";
+    let byDept = stagesByPo.get(jc.productionOrderId);
+    if (!byDept) stagesByPo.set(jc.productionOrderId, (byDept = new Map()));
+    const s = byDept.get(dept);
+    const due = jc.dueDate || null;
+    const fin = jc.completedDate || null;
+    if (!s) {
+      byDept.set(dept, { departmentCode: dept, done, dueDate: due, completedDate: done ? fin : null });
+      continue;
+    }
+    if (!done) s.done = false;
+    if (due && (!s.dueDate || due > s.dueDate)) s.dueDate = due;
+    if (done && fin && (!s.completedDate || fin > s.completedDate)) s.completedDate = fin;
   }
 
   return c.json({
     success: true,
     data: rowToSO(so, itemsRes.results ?? []),
     lockReason,
+    datesLockReason,
+    pricesLockReason,
     linkedPOs: (posRes.results ?? []).map((p) => ({
       // HK-0125 additions (read-only): grouping fields for `cellFor`'s SOFA
       // Fabric Cut sibling lookup, the scheduled production target, and the
@@ -3276,9 +3315,13 @@ app.get("/:id", async (c) => {
       progress: p.progress ?? 0,
       currentDepartment: p.currentDepartment ?? "",
       completedDate: p.completedDate ?? null,
+      // Owner 2026-11-19: the overdue list shows how long a line has sat in
+      // its current department — a first department counts from the start.
+      startDate: p.startDate ?? null,
       completedBy: completedByMap.get(p.id) ?? null,
       deliveryDoNo: poDeliveryMap.get(p.id)?.doNo ?? "",
       deliveryStatus: poDeliveryMap.get(p.id)?.status ?? "",
+      stages: [...(stagesByPo.get(p.id)?.values() ?? [])],
     })),
     statusHistory: (statusRes.results ?? []).map(rowToStatusChange),
     priceOverrides: (overridesRes.results ?? []).map(rowToPriceOverride),
@@ -3315,6 +3358,15 @@ app.put("/:id", async (c) => {
     // handled below this guard, BEFORE the items/header re-write block.
     const lockMsg = await checkSalesOrderLocked(c.var.DB, id);
     const body = await c.req.json();
+    // BUG-2026-12-01-656 (mobile QA polish 7): the status history names the signed-in user. Screens
+    // sent changedBy "Admin" (desktop bulk confirm) or nothing, so the timeline said "by Admin".
+    if (body && typeof body === "object") body.changedBy = await actorName(c, body.changedBy);
+    // Two people saving the same order: the form sends the updatedAt it loaded.
+    const staleMsg = editConflictMessage(existing as { updated_at?: unknown; updatedAt?: unknown }, body?.expectedUpdatedAt, "sales order");
+    if (staleMsg) return c.json({ success: false, error: staleMsg, conflict: true }, 409);
+    // Free-text length caps (hardening batch 2026-11-08) — see lib/text-caps.ts.
+    const tooLong = textCapError(body, SO_HEADER_CAPS, SO_ITEM_CAPS);
+    if (tooLong) return c.json({ success: false, error: tooLong }, 400);
     // Only a CHANGED date is validated: an edit that echoes back a legacy
     // stored value must not be blocked by it.
     const dateErr = normaliseBodyDates(
@@ -3457,12 +3509,17 @@ app.put("/:id", async (c) => {
       // another order. Returns 409 Conflict (distinct from 4xx validation
       // errors) so the frontend can render a specific blocked-cancel modal.
       if (newStatus === "CANCELLED") {
+        await ensureStockOrderSchema(c.var.DB);
         const blockingRes = await c.var.DB
           .prepare(
+            // A stock piece this order took is not blocking: the cancel hands
+            // it back to stock (cascadeSOStatusToPOs) instead of cancelling it.
             `SELECT jc.id, jc.completedDate, jc.departmentCode, jc.departmentName, po.poNo
                FROM job_cards jc
                JOIN production_orders po ON po.id = jc.productionOrderId
               WHERE po.salesOrderId = ?
+                AND NOT (po.is_stock = TRUE AND po.stock_origin_so_id IS NOT NULL
+                         AND po.stock_origin_so_id <> po.salesOrderId)
                 AND jc.completedDate IS NOT NULL
                 AND jc.completedDate <> ''
                 AND jc.status NOT IN ('CANCELLED')
@@ -3610,6 +3667,7 @@ app.put("/:id", async (c) => {
     // --- Replace items (if provided) ---
     let subtotalSen = existing.subtotalSen;
     let totalSen = existing.totalSen;
+    let productionLinesChanged = false;
 
     if (body.items) {
       const rawItems: Array<Record<string, unknown>> = body.items;
@@ -3712,62 +3770,29 @@ app.put("/:id", async (c) => {
       const priceAsOf =
         typeof merged.companySODate === "string" && merged.companySODate
           ? merged.companySODate.slice(0, 10)
-          : new Date().toISOString().slice(0, 10);
+          : todayYmdMY();
       // OCR back-door closure (BUG-001 fix): catalog wins on every PUT just
       // like POST. Loaded once here, reused for every line via snapItemToCatalog.
       const productByCodeForPut = await loadProductCatalog(c.var.DB);
-      // Pre-resolve the two per-line price lookups ONCE per distinct product
-      // instead of per line (was a 3N query storm on a multi-line SO edit).
-      // Safe-by-construction: customerId + priceAsOf are constant for this
-      // request, so resolveCustomerPriceAsOf(productId) is memoizable, and the
-      // products read is the same rows via one WHERE id IN (...). Values are
-      // byte-identical to the per-line path — only the query count changes.
-      const uniqProductIds = [
-        ...new Set(
-          rawItems.map((it) => (it.productId as string) || "").filter(Boolean),
-        ),
-      ];
-      const productMap = new Map<
-        string,
-        { basePriceSen: number | null; seatHeightPrices: unknown }
-      >();
-      if (uniqProductIds.length) {
-        const ph = uniqProductIds.map(() => "?").join(", ");
-        const prodRows = await c.var.DB.prepare(
-          `SELECT * FROM products WHERE id IN (${ph})`,
-        )
-          .bind(...uniqProductIds)
-          .all<{ id: string; basePriceSen: number | null; seatHeightPrices: unknown }>();
-        for (const r of prodRows.results ?? []) productMap.set(r.id, r);
-      }
-      const customerPriceMap = new Map<
-        string,
-        Awaited<ReturnType<typeof resolveCustomerPriceAsOf>>
-      >();
-      if (customerId && !mergedIsServiceOrder && uniqProductIds.length) {
-        await Promise.all(
-          uniqProductIds.map(async (pid) => {
-            try {
-              customerPriceMap.set(
-                pid,
-                await resolveCustomerPriceAsOf(c.var.DB, pid, customerId, priceAsOf),
-              );
-            } catch {
-              customerPriceMap.set(pid, null);
-            }
-          }),
-        );
-      }
+      // One memoised, tier-aware pricer for the whole edit: customerId +
+      // priceAsOf are constant for this request, so each distinct product /
+      // fabric is read once (was a 3N query storm before memoisation).
+      const linePricer = createLinePricer(
+        c.var.DB,
+        mergedIsServiceOrder ? null : customerId,
+        priceAsOf,
+      );
 
       // Same owner-editable specials list the POST path uses, read once per
       // request (BUG-2026-07-17-002). Needed on PUT too — without it, editing a
       // scanned SO would re-store the surcharge as 0.
-      const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB);
-      const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials");
+      // Customer's own Maintenance prices merged over master (BUG-2026-11-30-643).
+      const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "specials", customerId);
+      const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials", customerId);
       // Ditto for the divan / leg height price lists (2026-07-22). Same
       // reasoning: an edit that omits the price must not zero a height that the
       // owner's list prices.
-      const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB);
+      const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB, customerId);
       const isServiceOrder = existing.isServiceOrder === true;
       const newItems = await Promise.all(rawItems.map(async (item, idx) => {
         const incomingBase = Number(item.basePriceSen) || 0;
@@ -3801,34 +3826,15 @@ app.put("/:id", async (c) => {
         // seeds from the master product) kept the MASTER price, and the invoice
         // copied it (BUG-35, Conts invoice). SOFA lines pass incoming=0 so they
         // still always re-derive (owner 2026-06-11, combo pass below).
+        // Tier-aware (BUG-2026-11-30-640) through the same pricer as POST.
         const productIdForLookup = (item.productId as string) || "";
         if (!mergedIsServiceOrder && productIdForLookup) {
-          const cp = customerPriceMap.get(productIdForLookup) ?? null;
-          const prod = productMap.get(productIdForLookup) ?? null;
-          let prodSeats: Array<{ height: string; priceSen: number }> = [];
-          if (Array.isArray(prod?.seatHeightPrices)) {
-            prodSeats = prod.seatHeightPrices as typeof prodSeats;
-          } else if (typeof prod?.seatHeightPrices === "string") {
-            try {
-              prodSeats = JSON.parse(prod.seatHeightPrices || "[]");
-            } catch {
-              prodSeats = [];
-            }
-          }
-          const matchSeat = (
-            list: Array<{ height: string; priceSen: number }> | null | undefined,
-          ): number | null =>
-            list && seatHeightForPrice
-              ? list.find(
-                  (p) => p.height === seatHeightForPrice || p.height === `${seatHeightForPrice}"`,
-                )?.priceSen ?? null
-              : null;
-          basePriceSen = resolveSoBasePriceSen({
+          basePriceSen = await linePricer.price({
+            productId: productIdForLookup,
+            category: String(item.itemCategory ?? ""),
+            fabricCode: String(item.fabricCode ?? ""),
+            seatHeight: seatHeightForPrice,
             incomingSen: isSofaLine ? 0 : incomingBase,
-            customerSeatSen: matchSeat(cp?.seatHeightPrices),
-            customerBaseSen: cp?.basePriceSen ?? null,
-            productSeatSen: matchSeat(prodSeats),
-            productBaseSen: Number(prod?.basePriceSen) || 0,
           });
         }
         // 2026-07-22 BUG FIX (under-billing, RM 12,455 across divan + leg):
@@ -3849,7 +3855,10 @@ app.put("/:id", async (c) => {
         const legPriceSen = resolveHeightPriceSen(
           item.legPriceSen as number | string | null | undefined,
           item.legHeightInches as number | string | null | undefined,
-          cfgHeightsForPricing.legHeights,
+          // SOFA legs price from the sofa list (BUG-2026-11-30-643).
+          String(item.itemCategory ?? "") === "SOFA"
+            ? (cfgHeightsForPricing.sofaLegHeights ?? cfgHeightsForPricing.legHeights)
+            : cfgHeightsForPricing.legHeights,
           isServiceOrder,
         );
         // 2026-07-17 BUG FIX (BUG-2026-07-17-002 — under-billing, RM 8,060 over
@@ -3994,10 +4003,18 @@ app.put("/:id", async (c) => {
       // Combo discounts are SALES pricing — service-order lines keep the
       // operator-typed price untouched.
       if (!mergedIsServiceOrder) {
-        await runSofaComboPass(c.var.DB, customerId, newItems, rawItems);
+        await runSofaComboPass(c.var.DB, customerId, newItems, rawItems, priceAsOf);
       }
 
       // NOTE (owner 2026-06-11): NO RM0 gate on edit either — by explicit request.
+
+      productionLinesChanged = soProductionLinesChanged(oldItems, newItems);
+      // Stored status and service-order flag, never the body's: a save that also
+      // sets status can't skip the lock, and a client can't send isServiceOrder.
+      const storedRow = existing as unknown as Record<string, unknown>;
+      if (productionLinesChanged && soLinesLocked(existing.status, storedRow.isServiceOrder ?? storedRow.is_service_order)) {
+        return c.json({ success: false, error: `This order is ${existing.status}, so its items can't be added, removed or changed.`, reason: "items_locked" }, 409);
+      }
 
       subtotalSen = newItems.reduce((sum, i) => sum + i.lineTotalSen, 0);
       totalSen = subtotalSen;
@@ -4070,6 +4087,44 @@ app.put("/:id", async (c) => {
             ),
           );
         }
+      }
+    }
+
+    // HK-0118 — a PO that already produced finished goods holds fg_batches
+    // rows, which the rebuild below cannot delete (FK, and they are cost
+    // lots). An edit that leaves production untouched keeps the POs as they
+    // are; one that changes what was built is refused here, before anything
+    // is written, instead of failing half-saved on the rebuild.
+    let keepProduction = false;
+    if (body.items && !isStatusOnly && existing.status !== "DRAFT" && existing.status !== "PENDING") {
+      const fgBatch = await c.var.DB
+        .prepare(
+          `SELECT b.id FROM fg_batches b
+             JOIN production_orders po ON po.id = b.productionOrderId
+            WHERE po.salesOrderId = ?
+            LIMIT 1`,
+        )
+        .bind(id)
+        .first<{ id: string }>();
+      if (fgBatch) {
+        const headerChanged = soProductionHeaderChanged(existing, {
+          customerId,
+          customerState,
+          reference: merged.reference,
+          customerPOId: merged.customerPOId,
+          companySODate: merged.companySODate,
+        });
+        if (productionLinesChanged || headerChanged) {
+          return c.json(
+            {
+              success: false,
+              error:
+                "This order already has finished goods from an earlier production run, so its products, quantities, sizes, fabrics, specials, notes and customer can't be changed. Price and discount changes still save.",
+            },
+            409,
+          );
+        }
+        keepProduction = true;
       }
     }
 
@@ -4409,6 +4464,7 @@ app.put("/:id", async (c) => {
     const itemsChanged = !!body.items;
     const shouldRebuild =
       itemsChanged &&
+      !keepProduction &&
       !isStatusOnly &&
       !isDraftToConfirmed &&
       existing.status !== "DRAFT" &&
@@ -4432,12 +4488,9 @@ app.put("/:id", async (c) => {
       const freshItems = freshItemsRes.results ?? [];
 
       if (freshSO && freshItems.length > 0) {
-        // Build the rebuild statements FIRST (read-only), then run DELETE
-        // + INSERTs in one batch. forceRebuild=true so the builder doesn't
-        // bail on the about-to-be-deleted POs (deterministic poId
-        // pord-{soId}-NN collides with the existing rows, but the DELETE
-        // in the same batch frees them first).
-        const built = await createProductionOrdersForOrder(
+        // Shared with the CO PUT (HK-0208): archive printed PACKING tokens,
+        // then DELETE fg_units → job_cards → POs and re-fan-out, one batch.
+        const built = await buildProductionRebuild(
           c.var.DB,
           {
             id: freshSO.id,
@@ -4470,61 +4523,8 @@ app.put("/:id", async (c) => {
             // folded-lowercase key (runtime-added column).
             repairScope: it.repairScope ?? it.repairscope ?? null,
           })),
-          { forceRebuild: true },
         );
-
-        const deleteFgUnitsStmt = c.var.DB
-          .prepare(
-            `DELETE FROM fg_units WHERE po_id IN (
-               SELECT id FROM production_orders WHERE salesOrderId = ?)`,
-          )
-          .bind(id);
-        const deleteJcsStmt = c.var.DB
-          .prepare(
-            `DELETE FROM job_cards WHERE productionOrderId IN (
-               SELECT id FROM production_orders WHERE salesOrderId = ?)`,
-          )
-          .bind(id);
-        const deletePosStmt = c.var.DB
-          .prepare("DELETE FROM production_orders WHERE salesOrderId = ?")
-          .bind(id);
-
-        // FIX 5 — preserve packing-sticker tokens across the re-explosion. The
-        // rebuild DELETEs every job_card for this SO's POs and recreates them
-        // with brand-new ids, orphaning the qr_token on any already-printed
-        // PACKING sticker → its /p/<token> page would 404. Copy the about-to-be-
-        // deleted PACKING cards (that have a minted token) into job_cards_archive
-        // FIRST, so the archive-aware resolver (FIX 1) keeps those old stickers
-        // working. Archive the FULL rows (SELECT jc.*) exactly like the admin
-        // archive run, so the column list always matches. Best-effort + awaited
-        // before the batch: a failure here must NEVER block the rebuild.
-        try {
-          const archivedAt = new Date().toISOString();
-          await c.var.DB.prepare(
-            `INSERT INTO job_cards_archive
-               SELECT jc.*, ? AS "archivedAt"
-                 FROM job_cards jc
-                WHERE jc.productionOrderId IN (
-                        SELECT id FROM production_orders WHERE salesOrderId = ?)
-                  AND jc.departmentCode = 'PACKING'
-                  AND jc.qr_token IS NOT NULL
-                  AND jc.qr_token <> ''`,
-          )
-            .bind(archivedAt, id)
-            .run();
-        } catch (e) {
-          console.warn(
-            "[sales-orders PUT] preserve packing qr_token to archive skipped",
-            e,
-          );
-        }
-
-        await c.var.DB.batch([
-          deleteFgUnitsStmt,
-          deleteJcsStmt,
-          deletePosStmt,
-          ...built.statements,
-        ]);
+        await c.var.DB.batch(built.statements);
         createdProductionOrders = built.created;
       }
     }
@@ -4565,110 +4565,14 @@ app.put("/:id", async (c) => {
       existing.status !== "CANCELLED";
 
     if (recascadeApplicable) {
-      try {
-        type PoLite = {
-          id: string;
-          itemCategory: string;
-        };
-        type JcLite = {
-          id: string;
-          productionOrderId: string;
-          departmentCode: string | null;
-          completedDate: string | null;
-        };
-        const [posRes, jcsRes, leadTimes, hookkaDDBuffer, leadTimeSettings] =
-          await Promise.all([
-            c.var.DB
-              .prepare(
-                `SELECT id, itemCategory FROM production_orders WHERE salesOrderId = ?`,
-              )
-              .bind(id)
-              .all<PoLite>(),
-            c.var.DB
-              .prepare(
-                `SELECT jc.id, jc.productionOrderId, jc.departmentCode, jc.completedDate
-                   FROM job_cards jc
-                   JOIN production_orders po ON po.id = jc.productionOrderId
-                  WHERE po.salesOrderId = ?`,
-              )
-              .bind(id)
-              .all<JcLite>(),
-            loadLeadTimes(c.var.DB),
-            loadHookkaDDBuffer(c.var.DB),
-            loadLeadTimeSettings(c.var.DB),
-          ]);
-        // Auto-schedule OFF => header-date change still moves PO targetEndDate
-        // (the delivery anchor) but must NOT overwrite job_card dueDates, so
-        // any dates staff entered manually are preserved.
-        const autoSchedule = leadTimeSettings.autoScheduleEnabled;
-        const pos = posRes.results ?? [];
-        const jcs = jcsRes.results ?? [];
-        const anchorByPoId = new Map<string, string>();
-        const updateStmts: D1PreparedStatement[] = [];
-
-        for (const po of pos) {
-          const category = po.itemCategory || "BEDFRAME";
-          const buf = hookkaDDBufferFor(hookkaDDBuffer, category);
-          // Same anchor formula as production-builder.ts:488-494.
-          // explicit hookkaExpectedDD wins; else customerDD minus buffer.
-          const anchor = hookkaDDAfter
-            ? hookkaDDAfter
-            : customerDDAfter
-              ? addDays(customerDDAfter, -buf)
-              : "";
-          if (!anchor) continue;
-          anchorByPoId.set(po.id, anchor);
-          updateStmts.push(
-            c.var.DB
-              .prepare(
-                `UPDATE production_orders SET targetEndDate = ?, updated_at = ? WHERE id = ?`,
-              )
-              .bind(anchor, now, po.id),
-          );
-        }
-
-        const poCategoryById = new Map<string, string>();
-        for (const po of pos) poCategoryById.set(po.id, po.itemCategory || "BEDFRAME");
-
-        // Auto-schedule OFF => leave every JC dueDate untouched (manual entry).
-        for (const jc of autoSchedule ? jcs : []) {
-          // Skip work that's already done — re-dating completed JCs is wrong.
-          if (jc.completedDate && jc.completedDate !== "") continue;
-          const anchor = anchorByPoId.get(jc.productionOrderId);
-          if (!anchor) continue;
-          const category = poCategoryById.get(jc.productionOrderId) || "BEDFRAME";
-          const deptCode = jc.departmentCode || "";
-          if (!deptCode) continue;
-          const leadDays = leadDaysFor(leadTimes, category, deptCode);
-          const newDueDate = addDays(anchor, -leadDays);
-          updateStmts.push(
-            c.var.DB
-              .prepare(
-                // SENT-LOCK (owner 2026-08-03): re-deriving due dates from a
-                // changed SO date must not touch cards already sent to the
-                // floor — those dates are committed to the departments.
-                `UPDATE job_cards SET dueDate = ?, updated_at = ?
-                  WHERE id = ? AND (distributedAt IS NULL OR distributedAt = '')`,
-              )
-              .bind(newDueDate, now, jc.id),
-          );
-        }
-
-        if (updateStmts.length > 0) {
-          await c.var.DB.batch(updateStmts);
-          console.log(
-            `[so-PUT ${id}] header-date re-cascade: ${pos.length} PO targetEndDate + ${updateStmts.length - pos.length} JC dueDate updated (new customerDD=${customerDDAfter} hookkaExpectedDD=${hookkaDDAfter})`,
-          );
-        }
-      } catch (err) {
-        // Best-effort — header save already committed, the cascade is a
-        // follow-up convenience. Surface in logs so we can chase any
-        // patterns of failure, but don't fail the PUT.
-        console.warn(
-          `[so-PUT ${id}] header-date re-cascade failed:`,
-          err instanceof Error ? err.message : err,
-        );
-      }
+      await redateProductionFromSODates(
+        c.var.DB,
+        id,
+        customerDDAfter,
+        hookkaDDAfter,
+        now,
+        "so-PUT",
+      );
     }
 
     const updated = await fetchSOWithItems(c.var.DB, id);
@@ -5822,6 +5726,516 @@ app.patch("/:id/customer", async (c) => {
   }
 });
 
+// In-place re-date of an SO's production orders + job cards after its header
+// dates change (BUG-2026-05-09-004). Shared by PUT /:id and PATCH /:id/dates.
+// Best-effort: the caller has already committed the SO row.
+async function redateProductionFromSODates(
+  db: D1Database,
+  soId: string,
+  customerDDAfter: string,
+  hookkaDDAfter: string,
+  now: string,
+  tag: string,
+): Promise<{ productionOrders: number; jobCards: number } | null> {
+  try {
+    type PoLite = {
+      id: string;
+      itemCategory: string;
+    };
+    type JcLite = {
+      id: string;
+      productionOrderId: string;
+      departmentCode: string | null;
+      completedDate: string | null;
+    };
+    const [posRes, jcsRes, leadTimes, hookkaDDBuffer, leadTimeSettings] =
+      await Promise.all([
+        db
+          .prepare(
+            `SELECT id, itemCategory FROM production_orders WHERE salesOrderId = ?`,
+          )
+          .bind(soId)
+          .all<PoLite>(),
+        db
+          .prepare(
+            `SELECT jc.id, jc.productionOrderId, jc.departmentCode, jc.completedDate
+               FROM job_cards jc
+               JOIN production_orders po ON po.id = jc.productionOrderId
+              WHERE po.salesOrderId = ?`,
+          )
+          .bind(soId)
+          .all<JcLite>(),
+        loadLeadTimes(db),
+        loadHookkaDDBuffer(db),
+        loadLeadTimeSettings(db),
+      ]);
+    // Auto-schedule OFF => header-date change still moves PO targetEndDate
+    // (the delivery anchor) but must NOT overwrite job_card dueDates, so
+    // any dates staff entered manually are preserved.
+    const autoSchedule = leadTimeSettings.autoScheduleEnabled;
+    const pos = posRes.results ?? [];
+    const jcs = jcsRes.results ?? [];
+    const anchorByPoId = new Map<string, string>();
+    const updateStmts: D1PreparedStatement[] = [];
+
+    for (const po of pos) {
+      const category = po.itemCategory || "BEDFRAME";
+      const buf = hookkaDDBufferFor(hookkaDDBuffer, category);
+      // Same anchor formula as production-builder.ts:488-494.
+      // explicit hookkaExpectedDD wins; else customerDD minus buffer.
+      const anchor = hookkaDDAfter
+        ? hookkaDDAfter
+        : customerDDAfter
+          ? addDays(customerDDAfter, -buf)
+          : "";
+      if (!anchor) continue;
+      anchorByPoId.set(po.id, anchor);
+      updateStmts.push(
+        db
+          .prepare(
+            `UPDATE production_orders SET targetEndDate = ?, updated_at = ? WHERE id = ?`,
+          )
+          .bind(anchor, now, po.id),
+      );
+    }
+
+    const poCategoryById = new Map<string, string>();
+    for (const po of pos) poCategoryById.set(po.id, po.itemCategory || "BEDFRAME");
+
+    // Auto-schedule OFF => leave every JC dueDate untouched (manual entry).
+    for (const jc of autoSchedule ? jcs : []) {
+      // Skip work that's already done — re-dating completed JCs is wrong.
+      if (jc.completedDate && jc.completedDate !== "") continue;
+      const anchor = anchorByPoId.get(jc.productionOrderId);
+      if (!anchor) continue;
+      const category = poCategoryById.get(jc.productionOrderId) || "BEDFRAME";
+      const deptCode = jc.departmentCode || "";
+      if (!deptCode) continue;
+      const leadDays = leadDaysFor(leadTimes, category, deptCode);
+      const newDueDate = addDays(anchor, -leadDays);
+      updateStmts.push(
+        db
+          .prepare(
+            // SENT-LOCK (owner 2026-08-03): re-deriving due dates from a
+            // changed SO date must not touch cards already sent to the
+            // floor — those dates are committed to the departments.
+            `UPDATE job_cards SET dueDate = ?, updated_at = ?
+              WHERE id = ? AND (distributedAt IS NULL OR distributedAt = '')`,
+          )
+          .bind(newDueDate, now, jc.id),
+      );
+    }
+
+    if (updateStmts.length > 0) {
+      await db.batch(updateStmts);
+      console.log(
+        `[${tag} ${soId}] header-date re-cascade: ${pos.length} PO targetEndDate + ${updateStmts.length - pos.length} JC dueDate updated (new customerDD=${customerDDAfter} hookkaExpectedDD=${hookkaDDAfter})`,
+      );
+    }
+    return {
+      productionOrders: anchorByPoId.size,
+      jobCards: updateStmts.length - anchorByPoId.size,
+    };
+  } catch (err) {
+    console.warn(
+      `[${tag} ${soId}] header-date re-cascade failed:`,
+      err instanceof Error ? err.message : err,
+    );
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// PATCH /api/sales-orders/:id/dates — change Customer DD / Hookka Expected DD
+// without the full edit (HK-0121). PUT refuses header edits once a PO is
+// COMPLETED or a job card has started, but a customer moving the delivery
+// date is routine at any stage. Frozen from DELIVERED on: customerDeliveryDate
+// is what on-time delivery is scored against (on-time-delivery.ts).
+//
+// Body: { customerDeliveryDate?: string, hookkaExpectedDD?: string }
+// ---------------------------------------------------------------------------
+// HK-0215: one part delivery rolls the whole SO to DELIVERED / INVOICED, so
+// those two freeze only once no production order is still owed (not cancelled
+// and on no live DO). On-time delivery scores an SO on its last leg, so the
+// date of a part-delivered order is not scored yet. "" = editable.
+async function soDatesLockReason(db: D1Database, soId: string, status: string): Promise<string> {
+  const frozen = `This order is ${status} — delivery dates can no longer be changed.`;
+  if (status === "CLOSED" || status === "CANCELLED") return frozen;
+  if (status !== "DELIVERED" && status !== "INVOICED") return "";
+  const owed = await db
+    .prepare(
+      `SELECT po.id FROM production_orders po
+        WHERE po.salesOrderId = ? AND po.status <> 'CANCELLED'
+          AND NOT EXISTS (SELECT 1 FROM delivery_order_items di
+                            JOIN delivery_orders d ON d.id = di.deliveryOrderId
+                           WHERE di.productionOrderId = po.id AND d.status <> 'CANCELLED')
+        LIMIT 1`,
+    )
+    .bind(soId)
+    .first<{ id: string }>();
+  return owed ? "" : frozen;
+}
+
+app.patch("/:id/dates", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "update");
+  if (denied) return denied;
+  if (isCustomerScoped(c)) {
+    return c.json({ success: false, error: "Forbidden" }, 403);
+  }
+  const id = c.req.param("id");
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const fields = (["customerDeliveryDate", "hookkaExpectedDD"] as const).filter(
+      (f) => f in body,
+    );
+    if (fields.length === 0) {
+      return c.json({ success: false, error: "No date to change" }, 400);
+    }
+    for (const f of fields) {
+      if (body[f] === null) body[f] = "";
+      if (typeof body[f] !== "string") {
+        return c.json({ success: false, error: `${f} must be a date string` }, 400);
+      }
+    }
+    const dateErr = normaliseBodyDates(body, [...fields]);
+    if (dateErr) return c.json({ success: false, error: dateErr }, 400);
+    if (fields.includes("customerDeliveryDate") && !String(body.customerDeliveryDate).trim()) {
+      return c.json({ success: false, error: "Customer DD cannot be blank" }, 400);
+    }
+
+    const so = await c.var.DB
+      .prepare("SELECT * FROM sales_orders WHERE id = ?")
+      .bind(id)
+      .first<SalesOrderRow>();
+    if (!so) {
+      return c.json({ success: false, error: "Sales order not found" }, 404);
+    }
+    const datesLocked = await soDatesLockReason(c.var.DB, so.id, so.status);
+    if (datesLocked) {
+      return c.json({ success: false, error: datesLocked }, 409);
+    }
+
+    const customerDDBefore = (so.customerDeliveryDate ?? "").slice(0, 10);
+    const hookkaDDBefore = (so.hookkaExpectedDD ?? "").slice(0, 10);
+    const customerDDAfter = fields.includes("customerDeliveryDate")
+      ? String(body.customerDeliveryDate).trim()
+      : customerDDBefore;
+    const hookkaDDAfter = fields.includes("hookkaExpectedDD")
+      ? String(body.hookkaExpectedDD).trim()
+      : hookkaDDBefore;
+    if (customerDDAfter === customerDDBefore && hookkaDDAfter === hookkaDDBefore) {
+      return c.json({ success: true, data: rowToSO(so, []), cascade: null });
+    }
+
+    const now = new Date().toISOString();
+    await c.var.DB
+      .prepare(
+        `UPDATE sales_orders
+            SET customerDeliveryDate = ?, hookkaExpectedDD = ?, updated_at = ?
+          WHERE id = ?`,
+      )
+      .bind(customerDDAfter, hookkaDDAfter, now, so.id)
+      .run();
+
+    // HK-0215 (YH 2026-12-09): a part-delivered order's open lines are already
+    // in production, so its new date does not move their production dates.
+    const cascade =
+      so.status === "DRAFT" || so.status === "PENDING" || so.status === "DELIVERED" || so.status === "INVOICED"
+        ? null
+        : await redateProductionFromSODates(
+            c.var.DB,
+            so.id,
+            customerDDAfter,
+            hookkaDDAfter,
+            now,
+            "so-PATCH-dates",
+          );
+
+    try {
+      const orgId = getOrgId(c);
+      await invalidateHubChangeSnapshots(c.var.DB, orgId, "sales");
+      await bumpPoListCacheVersion(c, orgId);
+    } catch (err) {
+      console.warn(
+        "[PATCH /api/sales-orders/:id/dates] cache invalidation failed:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+
+    await emitAudit(c, {
+      resource: "sales-orders",
+      resourceId: so.id,
+      action: "dates-change",
+      before: { customerDeliveryDate: customerDDBefore, hookkaExpectedDD: hookkaDDBefore },
+      after: { customerDeliveryDate: customerDDAfter, hookkaExpectedDD: hookkaDDAfter },
+    });
+
+    const updated = await c.var.DB
+      .prepare("SELECT * FROM sales_orders WHERE id = ?")
+      .bind(so.id)
+      .first<SalesOrderRow>();
+    return c.json({
+      success: true,
+      data: updated ? rowToSO(updated, []) : null,
+      cascade,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[PATCH /api/sales-orders/:id/dates] failed:", msg, err);
+    return c.json(
+      { success: false, error: msg || "Internal error updating dates" },
+      500,
+    );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// PATCH /api/sales-orders/:id/fabric — HK-0211. Swap one fabric for another on
+// every line of a confirmed SO that carries it, after the full Edit has locked
+// because some non-fabric department (e.g. Foam) started. Allowed only while
+// every job card carrying the fabric is still WAITING, and only to a fabric of
+// the same price tier (so the price is unchanged). Done in place: SO lines,
+// their production orders and the fabric text on their job cards. No rebuild.
+//
+// Body: { fromFabricCode: string, toFabricCode: string }
+// ---------------------------------------------------------------------------
+app.patch("/:id/fabric", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "update");
+  if (denied) return denied;
+  if (isCustomerScoped(c)) {
+    return c.json({ success: false, error: "Forbidden" }, 403);
+  }
+  const id = c.req.param("id");
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const from = String(body.fromFabricCode ?? "").trim();
+    const to = String(body.toFabricCode ?? "").trim();
+    if (!from || !to) return c.json({ success: false, error: "Pick the current and the new fabric" }, 400);
+    if (from === to) return c.json({ success: false, error: "The new fabric is the same as the current one" }, 400);
+
+    const fabCheck = await validateFabricCodes(c.var.DB, [to]);
+    if (!fabCheck.valid) return c.json(unknownFabricCodeError(fabCheck.unknown), 400);
+
+    const db = c.var.DB;
+    const so = await db.prepare("SELECT * FROM sales_orders WHERE id = ?").bind(id).first<SalesOrderRow>();
+    if (!so) return c.json({ success: false, error: "Sales order not found" }, 404);
+    if (so.status !== "CONFIRMED" && so.status !== "IN_PRODUCTION") {
+      return c.json(
+        { success: false, error: `This order is ${so.status} — use Edit while it is a draft; the fabric can't change once it ships.` },
+        409,
+      );
+    }
+
+    const items = (
+      await db.prepare("SELECT * FROM sales_order_items WHERE salesOrderId = ?").bind(id).all<Record<string, unknown>>()
+    ).results ?? [];
+    const fabricOf = (r: Record<string, unknown>) => String(r.fabricCode ?? r.fabric_code ?? "");
+    const lines = items.filter((r) => fabricOf(r) === from);
+    if (lines.length === 0) return c.json({ success: false, error: `No line on this order uses ${from}` }, 400);
+
+    // Same tier → same price. A different tier needs a re-price, which is the Edit page's job.
+    const pricer = createLinePricer(db, so.customerId, String(so.companySODate ?? "").slice(0, 10));
+    for (const l of lines) {
+      const cat = String(l.itemCategory ?? l.item_category ?? "");
+      if ((await pricer.tierOf(from, cat)) !== (await pricer.tierOf(to, cat))) {
+        return c.json(
+          { success: false, error: `${to} is in a different price tier from ${from}, so the price would change. Only a fabric of the same tier can be swapped here.` },
+          409,
+        );
+      }
+    }
+
+    const pos = (
+      await db
+        .prepare("SELECT * FROM production_orders WHERE salesOrderId = ? AND status <> 'CANCELLED'")
+        .bind(id)
+        .all<Record<string, unknown>>()
+    ).results ?? [];
+    const poIds = pos.filter((p) => fabricOf(p) === from).map((p) => String(p.id));
+    const jcs = (
+      await db
+        .prepare(
+          `SELECT jc.* FROM job_cards jc
+             JOIN production_orders po ON po.id = jc.productionOrderId
+            WHERE po.salesOrderId = ? AND po.status <> 'CANCELLED'`,
+        )
+        .bind(id)
+        .all<Record<string, unknown>>()
+    ).results ?? [];
+    const cards: FabricSwapJobCard[] = jcs.map((j) => ({
+      id: String(j.id),
+      status: (j.status as string) ?? null,
+      departmentName: (j.departmentName ?? j.department_name) as string | null,
+      departmentCode: (j.departmentCode ?? j.department_code) as string | null,
+      wipKey: (j.wipKey ?? j.wip_key) as string | null,
+      wipCode: (j.wipCode ?? j.wip_code) as string | null,
+      wipLabel: (j.wipLabel ?? j.wip_label) as string | null,
+    }));
+    const poIdSet = new Set(poIds);
+    const affected = cards.filter(
+      (jc, i) => poIdSet.has(String(jcs[i].productionOrderId ?? jcs[i].production_order_id)) && carriesFabric(jc, from),
+    );
+
+    const started = fabricWorkStarted(affected, from);
+    if (started) {
+      const dept = started.departmentName || started.departmentCode || "A department";
+      return c.json(
+        { success: false, error: `${dept} has already started on ${from} (job card ${started.status}), so the fabric can't change.`, reason: "fabric_started" },
+        409,
+      );
+    }
+
+    // A sofa's FAB_CUT card is shared per (SO, model, fabric); if the new key is
+    // already taken by another card, the two would need merging — not done here.
+    if (wipKeyCollision(affected, cards.filter((jc) => !affected.includes(jc)), from, to)) {
+      return c.json(
+        { success: false, error: `Another line of this order already uses ${to} for the same model, so the cutting cards would need merging. Please contact the system admin.` },
+        409,
+      );
+    }
+
+    if (poIds.length > 0) {
+      const onDo = await db
+        .prepare(
+          `SELECT do2.doNo FROM delivery_order_items doi
+             JOIN delivery_orders do2 ON do2.id = doi.deliveryOrderId
+            WHERE doi.productionOrderId IN (${poIds.map(() => "?").join(",")})
+              AND do2.status <> 'CANCELLED'
+            LIMIT 1`,
+        )
+        .bind(...poIds)
+        .first<{ doNo: string }>();
+      if (onDo) {
+        return c.json({ success: false, error: `These items are already on delivery order ${onDo.doNo}, so the fabric can't change.` }, 409);
+      }
+    }
+
+    const now = new Date().toISOString();
+    const stmts: D1PreparedStatement[] = [
+      db.prepare("UPDATE sales_order_items SET fabricCode = ? WHERE salesOrderId = ? AND fabricCode = ?").bind(to, id, from),
+      ...poIds.map((poId) =>
+        db.prepare("UPDATE production_orders SET fabricCode = ?, updated_at = ? WHERE id = ?").bind(to, now, poId),
+      ),
+      ...affected.map((jc) =>
+        db
+          .prepare("UPDATE job_cards SET wipKey = ?, wipCode = ?, wipLabel = ?, updated_at = ? WHERE id = ?")
+          .bind(
+            jc.wipKey == null ? null : swapFabricToken(jc.wipKey, from, to),
+            jc.wipCode == null ? null : swapFabricToken(jc.wipCode, from, to),
+            jc.wipLabel == null ? null : swapFabricToken(jc.wipLabel, from, to),
+            now,
+            jc.id,
+          ),
+      ),
+      db.prepare("UPDATE sales_orders SET updated_at = ? WHERE id = ?").bind(now, id),
+    ];
+    await db.batch(stmts);
+
+    try {
+      const orgId = getOrgId(c);
+      await invalidateHubChangeSnapshots(db, orgId, "sales");
+      await bumpPoListCacheVersion(c, orgId);
+    } catch (err) {
+      console.warn("[PATCH /api/sales-orders/:id/fabric] cache invalidation failed:", err instanceof Error ? err.message : String(err));
+    }
+
+    await emitAudit(c, {
+      resource: "sales-orders",
+      resourceId: id,
+      action: "fabric-change",
+      before: { fabricCode: from },
+      after: { fabricCode: to, lines: lines.length, productionOrders: poIds.length, jobCards: affected.length },
+    });
+
+    return c.json({ success: true, data: { lines: lines.length, productionOrders: poIds.length, jobCards: affected.length } });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[PATCH /api/sales-orders/:id/fabric] failed:", msg, err);
+    return c.json({ success: false, error: msg || "Internal error changing fabric" }, 500);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// PATCH /api/sales-orders/:id/prices — HK-0156. Change line base prices only,
+// after the full Edit page has locked (production started or past
+// IN_PRODUCTION). No item / qty / spec change, so production is untouched.
+// Open until the order is invoiced; after that, edit the invoice price
+// (HK-0221: PUT /api/invoices/:id writes it back here on days 1-15 MYT).
+//
+// Body: { items: [{ id, basePriceSen }], reason?: string }
+// ---------------------------------------------------------------------------
+app.patch("/:id/prices", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "update");
+  if (denied) return denied;
+  if (isCustomerScoped(c)) {
+    return c.json({ success: false, error: "Forbidden" }, 403);
+  }
+  const id = c.req.param("id");
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const so = await c.var.DB
+      .prepare("SELECT * FROM sales_orders WHERE id = ?")
+      .bind(id)
+      .first<SalesOrderRow>();
+    if (!so) {
+      return c.json({ success: false, error: "Sales order not found" }, 404);
+    }
+    const blocked = soPriceEditBlock(so.status, await soHasLiveInvoice(c.var.DB, so));
+    if (blocked) return c.json({ success: false, error: blocked }, 409);
+
+    const itemsRes = await c.var.DB
+      .prepare("SELECT * FROM sales_order_items WHERE salesOrderId = ? ORDER BY lineNo ASC")
+      .bind(so.id)
+      .all<SalesOrderItemRow>();
+    const stored = itemsRes.results ?? [];
+    const priced = repriceSoItems(stored, body.items);
+    if (!priced.ok) return c.json({ success: false, error: priced.error }, 400);
+    if (priced.changed.length === 0) {
+      return c.json({ success: true, data: rowToSO(so, stored), changed: 0 });
+    }
+
+    const now = new Date().toISOString();
+    const reason =
+      (typeof body.reason === "string" && body.reason.trim().slice(0, 500)) ||
+      "Price edit after production start";
+    const userId = c.get("userId" as never) as string | undefined;
+    const actorRow = userId
+      ? await c.var.DB.prepare("SELECT displayName FROM users WHERE id = ? LIMIT 1")
+          .bind(userId)
+          .first<{ displayName: string | null }>()
+      : null;
+    const actor = actorRow?.displayName || userId || "Admin";
+    const statements = soRepriceStatements(c.var.DB, so, priced.changed, priced.subtotalSen, reason, actor, now);
+    await c.var.DB.batch(statements);
+
+    try {
+      await invalidateHubChangeSnapshots(c.var.DB, getOrgId(c), "sales");
+    } catch (err) {
+      console.warn(
+        "[PATCH /api/sales-orders/:id/prices] cache invalidation failed:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+
+    await emitAudit(c, {
+      resource: "sales-orders",
+      resourceId: so.id,
+      action: "price-change",
+      before: { totalSen: so.totalSen, lines: priced.changed.map((ch) => ({ id: ch.id, unitPriceSen: ch.oldUnitPriceSen })) },
+      after: { totalSen: priced.subtotalSen, lines: priced.changed.map((ch) => ({ id: ch.id, unitPriceSen: ch.unitPriceSen })) },
+    });
+
+    return c.json({ success: true, changed: priced.changed.length, totalSen: priced.subtotalSen });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[PATCH /api/sales-orders/:id/prices] failed:", msg, err);
+    return c.json(
+      { success: false, error: msg || "Internal error updating prices" },
+      500,
+    );
+  }
+});
+
 // ---------------------------------------------------------------------------
 // DELETE /api/sales-orders/:id — cascades to items via FK
 // ---------------------------------------------------------------------------
@@ -6189,7 +6603,7 @@ app.post("/copy-for-service-order", async (c) => {
       );
     }
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayYmdMY();
 
     // EX-prefix the operator-facing reference fields so the destination
     // Service Order is visibly tagged as a copy. The original SO/CO id
@@ -6322,6 +6736,9 @@ app.post("/batch-company", async (c) => {
 
   try {
     const body = await c.req.json();
+    // BUG-2026-12-01-656 (mobile QA polish 7): the status history names the signed-in user. Screens
+    // sent changedBy "Admin" (desktop bulk confirm) or nothing, so the timeline said "by Admin".
+    if (body && typeof body === "object") body.changedBy = await actorName(c, body.changedBy);
     const rawIds = Array.isArray(body.ids) ? body.ids : [];
     const ids = Array.from(
       new Set(

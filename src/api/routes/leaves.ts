@@ -6,6 +6,8 @@
 // D1 `workers` table on POST. PUT accepts either a path-less body (legacy
 // shape: `{ id, status, approvedBy }`) or `/:id` + body.
 // ---------------------------------------------------------------------------
+import { todayYmdMY } from "../../lib/utils";
+import { employedOnParams, employedOnSql } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
@@ -127,9 +129,12 @@ app.get("/balances", async (c) => {
   const [wres, lres, publicHolidays] = await Promise.all([
     c.var.DB.prepare(
       `SELECT id, name, annual_leave_entitlement_days, medical_leave_entitlement_days
-         FROM workers WHERE orgId = ? AND status = 'ACTIVE'`,
+         FROM workers WHERE ${employedOnSql("")}`,
     )
-      .bind(orgId)
+      // Employed today by the one rule (owner 2026-11-21). No orgId filter:
+      // the workers table has no org_id column (0087 left workers single-org),
+      // so "orgId = ?" made this whole endpoint 500 (BUG-2026-11-21-002).
+      .bind(...employedOnParams(todayYmdMY()))
       .all<{ id: string; name: string } & WorkerEntitlementFields>(),
     c.var.DB.prepare(
       `SELECT workerId, type, status, startDate, endDate, days
@@ -359,6 +364,16 @@ app.delete("/:id", async (c) => {
   }
   await c.var.DB.prepare("DELETE FROM leaves WHERE id = ?").bind(id).run();
   return c.json({ success: true, data: rowToLeave(existing) });
+});
+
+// GET /:id — one record as it is stored now: the AI connector shows it as "before" and checks it again
+// just before the change runs (owner 2026-12-22: every change shows its before value).
+app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "leaves", "read");
+  if (denied) return denied;
+  const row = await c.var.DB.prepare("SELECT * FROM leaves WHERE id = ? AND orgId = ?").bind(c.req.param("id"), getOrgId(c)).first<LeaveRow>();
+  if (!row) return c.json({ success: false, error: "Leave not found" }, 404);
+  return c.json({ success: true, data: rowToLeave(row) });
 });
 
 export default app;

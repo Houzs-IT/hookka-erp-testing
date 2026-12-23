@@ -1,5 +1,6 @@
 ﻿import { useState, useMemo, useEffect } from "react";
 import { useToast } from "@/components/ui/toast";
+import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useUrlState, useUrlStateNumber, useUrlBatch } from "@/lib/use-url-state";
@@ -9,9 +10,11 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
+import { isCancelledStatusRow } from "@/lib/grid-layout";
+import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabValueSen } from "@/lib/status-tab-strip";
-import { formatCurrency, cn } from "@/lib/utils";
+import { formatCurrency, cn, todayYmdMY } from "@/lib/utils";
 import { getPrimarySoCategory } from "@/lib/so-category";
 import { buildCoDetailListingAoa } from "@/lib/doc-detail-listings";
 import { Plus, ShoppingCart, Download, Filter, X, Eye, Pencil, Printer, Truck, FileText, ClipboardList, RefreshCw, CheckCircle, ScanLine } from "lucide-react";
@@ -33,6 +36,8 @@ import { mutationWithData } from "@/lib/schemas/common";
 import { DeliveryOrderSchema } from "@/lib/schemas/delivery-order";
 import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { z } from "zod";
+import { csvBlob } from "@/lib/csv-cell";
+import { figureOrDash } from "@/lib/loading-figure";
 
 const DOListSchema = z
   .object({
@@ -103,12 +108,18 @@ export default function SalesPage() {
   const [filterDDFrom, setFilterDDFrom] = useUrlState<string>("ddFrom", "");
   const [filterDDTo, setFilterDDTo] = useUrlState<string>("ddTo", "");
 
+  // Review G3 (2026-11-10): the grid's search box, header sort, funnels and
+  // Group By judge the grid's rows — one 200-row page in the browse view — so
+  // while any of them is on, the fetch widens to every CO, as the filters
+  // above already do (the Sales pattern; Houzs#4753).
+  const [gridSearch, setGridSearch] = useState("");
+  const [gridColumnView, setGridColumnView] = useState(false);
   const _filtersActive = !!(
     filterStatus || filterCustomer || filterDateFrom || filterDateTo ||
-    filterCategory || filterDDFrom || filterDDTo
+    filterCategory || filterDDFrom || filterDDTo || gridSearch.trim() || gridColumnView
   );
 
-  const { data: ordersResp, loading, refresh: refreshOrders } = useCachedJson<{
+  const { data: ordersResp, loading, error: ordersError, refresh: refreshOrders } = useCachedJson<{
     success?: boolean;
     data?: ConsignmentOrder[];
     page?: number;
@@ -346,6 +357,9 @@ export default function SalesPage() {
   ]);
 
   const statsTotal = kpiSource.total;
+  // Neither the stats nor the list has arrived yet: the KPI tiles show "—",
+  // not "0" (review pass 2 C1-11). A real zero after loading is unchanged.
+  const kpiLoading = !statsResp && !ordersResp;
   const draftCount = kpiSource.byStatus.DRAFT ?? 0;
   const confirmedCount = Math.max(0, statsTotal - draftCount);
   // Tab money — consignment order value (each CO's own totalSen, the grid's
@@ -385,21 +399,17 @@ export default function SalesPage() {
       ];
     });
 
-    const csvContent = [headers, ...rows]
-      .map(row => row.map(cell => `"${cell.replace(/"/g, '""')}"`).join(","))
-      .join("\n");
-
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const blob = csvBlob([headers, ...rows]);
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `sales-orders-${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `sales-orders-${todayYmdMY()}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
 
   const columns: Column<ConsignmentOrder>[] = [
-    { key: "companyCOId", label: "Company SO", type: "docno", width: "130px", sortable: true },
+    { key: "companyCOId", label: "Company SO", type: "docno", width: "130px", sortable: true, cellClassName: (r) => cancelledDocNoClass(r.status) },
     { key: "customerCOId", label: "Customer SO", type: "docno", width: "120px", sortable: true },
     // No "Customer PO" column: consignment_orders has no customer-PO column and
     // rowToCOList never emits one, so it could only ever render blank. The
@@ -416,7 +426,6 @@ export default function SalesPage() {
       type: "number",
       width: "50px",
       sortable: true,
-      exportValue: (row: ConsignmentOrder) => row.items.length,
       render: (_value, row) => <span>{row.items.length}</span>,
     },
     {
@@ -426,7 +435,6 @@ export default function SalesPage() {
       width: "55px",
       align: "right" as const,
       sortable: true,
-      exportValue: (row: ConsignmentOrder) => row.items.reduce((s, i) => s + i.quantity, 0),
       render: (_value: unknown, row: ConsignmentOrder) => {
         const totalQty = row.items.reduce((s, i) => s + i.quantity, 0);
         return <span>{totalQty}</span>;
@@ -438,17 +446,6 @@ export default function SalesPage() {
       type: "text",
       width: "100px",
       sortable: true,
-      // Same branches as render below, as plain text.
-      exportValue: (row: ConsignmentOrder) => {
-        if (["DELIVERED", "INVOICED", "CLOSED", "CANCELLED", "DRAFT"].includes(row.status)) return "";
-        const linkedPOs = linkedPOMap[row.id] || [];
-        if (linkedPOs.length === 0) return `${row.items.reduce((s, i) => s + i.quantity, 0)} pcs`;
-        const outstandingPOs = linkedPOs.length - linkedPOs.filter(p => p.status === "COMPLETED").length;
-        if (outstandingPOs > 0) return `${outstandingPOs}/${linkedPOs.length}`;
-        if (row.status === "READY_TO_SHIP") return "Ship";
-        if (row.status === "SHIPPED") return "Deliver";
-        return "Done";
-      },
       render: (_value: unknown, row: ConsignmentOrder) => {
         // Completed statuses - no outstanding
         if (["DELIVERED", "INVOICED", "CLOSED", "CANCELLED", "DRAFT"].includes(row.status)) {
@@ -483,7 +480,7 @@ export default function SalesPage() {
         return <span className="text-[#4F7C3A]">Done</span>;
       },
     },
-    { key: "totalSen", label: "Total", type: "currency", width: "100px", sortable: true },
+    { key: "totalSen", label: "Total", type: "currency", width: "100px", sortable: true, total: "sum" },
     { key: "status", label: "Status", type: "status", width: "100px", sortable: true },
   ];
 
@@ -635,7 +632,7 @@ export default function SalesPage() {
       </div>
 
       <div className="grid gap-4 grid-cols-1 sm:grid-cols-5">
-        <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Total Orders</p><p className="text-2xl font-bold">{statsTotal}</p></CardContent></Card>
+        <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Total Orders</p><p className="text-2xl font-bold">{figureOrDash(kpiLoading, statsTotal)}</p></CardContent></Card>
         <Card>
           <CardContent className="p-2.5">
             <p className="text-xs text-[#6B7280]">
@@ -645,13 +642,13 @@ export default function SalesPage() {
               "text-xl font-bold truncate",
               hasActiveFilters && "text-[#6B5C32]"
             )}>
-              {formatCurrency(hasActiveFilters ? filteredRevenue : totalRevenue)}
+              {figureOrDash(kpiLoading, hasActiveFilters ? filteredRevenue : totalRevenue, formatCurrency)}
             </p>
           </CardContent>
         </Card>
-        <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Outstanding</p><p className="text-xl font-bold text-[#9C6F1E]">{outstandingCount}</p></CardContent></Card>
-        <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Pending Delivery</p><p className="text-xl font-bold text-[#3E6570]">{pendingDeliveryCount}</p></CardContent></Card>
-        <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Completed</p><p className="text-xl font-bold text-[#4F7C3A]">{completedCount}</p></CardContent></Card>
+        <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Outstanding</p><p className="text-xl font-bold text-[#9C6F1E]">{figureOrDash(kpiLoading, outstandingCount)}</p></CardContent></Card>
+        <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Pending Delivery</p><p className="text-xl font-bold text-[#3E6570]">{figureOrDash(kpiLoading, pendingDeliveryCount)}</p></CardContent></Card>
+        <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Completed</p><p className="text-xl font-bold text-[#4F7C3A]">{figureOrDash(kpiLoading, completedCount)}</p></CardContent></Card>
       </div>
 
       {/* Filters */}
@@ -788,6 +785,7 @@ export default function SalesPage() {
           <div className="flex items-center justify-between">
             <CardTitle className="flex items-center gap-2"><ShoppingCart className="h-5 w-5 text-[#6B5C32]" /> Consignment Orders</CardTitle>
             <StatusTabStrip
+              loading={loading && !ordersResp}
               value={tab}
               onChange={(k) => { setTab(k as "DRAFT" | "CONFIRMED"); setSelectedRows([]); }}
               moneyLabel="Order value"
@@ -909,16 +907,25 @@ export default function SalesPage() {
             // Stable id — the column picker / drag / resize state persists
             // under it. Renaming it silently discards saved layouts.
             gridId="consignment-orders-list"
+            // Review G5: a cancelled document is faded, its number struck through.
+            cancelledRow={isCancelledStatusRow}
+            // Review G4: the Total row leaves cancelled rows out (still listed).
+            totalsSkipRow={isCancelledStatusRow}
+            // Review G7: a failed load says so, with Retry, instead of an empty list.
+            error={listLoadError(ordersResp, ordersError)}
+            onRetry={refreshOrders}
             maxHeight="calc(100vh - 320px)"
             emptyMessage={tab === "DRAFT" ? "No draft orders." : "No confirmed orders."}
             onDoubleClick={(row) => navigate(`/consignment/${row.id}`)}
             contextMenuItems={getContextMenuItems}
             selectable
             onSelectionChange={setSelectedRows}
+            onSearchChange={setGridSearch}
+            onColumnViewChange={setGridColumnView}
             rowClassName={(row) =>
               row.status === "DRAFT"
                 ? "!bg-[#FAEFCB]/60 border-l-2 border-l-amber-400"
-                : ""
+                : cancelledRowClass(row.status)
             }
             exportName="consignment-orders"
             exportSheetLabel="Consignment Orders"

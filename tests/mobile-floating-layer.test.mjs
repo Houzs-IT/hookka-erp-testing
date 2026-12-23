@@ -31,11 +31,12 @@ function dock(shell, props = {}, pane) {
 
 // ---- the dock ---------------------------------------------------------------
 
-test("phone: left/right 0 and the phone gap plus the safe-area inset", () => {
+test("phone: left/right 0 and the gap re-based onto the floating tab bar", () => {
   const html = dock(390, { phoneBottom: 104, zIndex: 80 });
   assert.match(html, /left:0/);
   assert.match(html, /right:0/);
-  assert.ok(html.includes(`bottom:calc(104px + ${SAFE})`), html);
+  // 2026-11-27 floating glass bar: phoneBottom is measured against the old 56px flush bar, so 104 = 54px above the pill top.
+  assert.ok(html.includes("bottom:calc(var(--m-tabbar-top) + 54px)"), html);
   assert.match(html, /z-index:80/);
   assert.match(html, /pointer-events:none/);
 });
@@ -43,7 +44,7 @@ test("phone: left/right 0 and the phone gap plus the safe-area inset", () => {
 test("defaults are unchanged for every existing caller", () => {
   // phoneBottom 56, tablet flush at the bottom, content scope.
   const phone = dock(390);
-  assert.ok(phone.includes(`bottom:calc(56px + ${SAFE})`));
+  assert.ok(phone.includes("bottom:calc(var(--m-tabbar-top) + 6px)"), "phoneBottom 56 rests 6px above the floating pill");
   const tablet = dock(820);
   assert.match(tablet, /bottom:0/);
   assert.doesNotMatch(tablet, /safe-area/);
@@ -141,8 +142,19 @@ test("screens keep no more fixed-position layers than the known full-screen ones
   // the dark full-screen punch-photo viewer (PunchPhotoViewer.tsx) the "View all" Daily working hours page (HoursPage.tsx), the "View all" Employee Performance Daily Breakdown page (BreakdownPage.tsx) and the Department Performance day page (DeptPerfDayPage.tsx) and the Labor Cost "View all N units" Revenue Raw Data page (RevenueUnitsPage.tsx) and the Payroll payslip detail page (PayslipPage.tsx);
   // none is a toast, bar or banner.
   // A new toast, bar or banner must use ResponsiveActionDock, not a fixed offset.
+  // Floor Live adds one: FloorLiveCompleted.tsx, the full-screen monthly "Completed" detail (Claude Design handoff).
+  // Home Operations v3 adds one: OpsWorklistPage.tsx, the full-page "View all" worklist of Overdue production orders / Due within 3 days (a portal into body, like FloorLiveCompleted).
+  // Home Sales v12 adds one: HomeDashboard.tsx, the viewport-sized page glow behind the Home (a background, pointer-events none; not a toast, bar or banner).
+  // Finance / Receivable (Batch 3) add one: finance/fin-overlay.tsx, the prototype's full-page form (Edit voucher, Scan to create) and its centred confirm dialog (portals into body); its toast and action dock use ResponsiveActionDock.
   assert.deepEqual(found, [
     "cases/case-overlay.tsx",
+    // Batch 2 comms adds one: comms-overlay.tsx, the centred confirm dialog and the dark media viewer (portals; not a toast, bar or banner).
+    "comms/comms-overlay.tsx",
+    // Batch 2 Meetings adds one: meetings-overlay.tsx, the stacked three-button repeat-scope alert ("This meeting / This and following / Back"); a dialog, not a toast, bar or banner.
+    "comms/meetings/meetings-overlay.tsx",
+    "dashboard/FloorLiveCompleted.tsx",
+    "dashboard/HomeDashboard.tsx",
+    "dashboard/OpsWorklistPage.tsx",
     "employees/AdjustmentRequests.tsx",
     "employees/BreakdownPage.tsx",
     "employees/DeptPerfDayPage.tsx",
@@ -150,7 +162,16 @@ test("screens keep no more fixed-position layers than the known full-screen ones
     "employees/PayslipPage.tsx",
     "employees/PunchPhotoViewer.tsx",
     "employees/RevenueUnitsPage.tsx",
+    "finance/fin-overlay.tsx",
+    // Batch 4 Outsource Work adds one: os-scanner.tsx, the full-screen camera overlay around the real QrCameraScanner (a dialog, not a toast, bar or banner).
+    "outsource/os-scanner.tsx",
     "procurement/parts.tsx",
+    // Final Batch 5 R&D Projects adds one: rd-kit.tsx, the milestone bottom sheet and the full-screen photo viewer (portals, inset 0); its toast uses ResponsiveActionDock.
+    "rd/rd-kit.tsx",
+    // Batch 4 Suppliers adds one: sup-kit.tsx, the bottom-sheet scrim, the full-page Add / Edit supplier form and the centred discard dialog (portals, inset 0); its toast uses ResponsiveActionDock.
+    "suppliers/sup-kit.tsx",
+    // Batch 4 3PL Providers adds one: tpl-kit.tsx, the full-page provider / rate card / vehicle / driver forms, the bottom-sheet scrim and the centred confirm dialog (portals, inset 0); its toast uses ResponsiveActionDock.
+    "threepl/tpl-kit.tsx",
   ]);
 });
 

@@ -16,7 +16,7 @@
 //   • /customer-rules CRUD for per-customer prompt rules
 //
 // Cost: ~$0.01-0.05 per PO page using claude-sonnet-4-6.
-// Setup: `npx wrangler secret put ANTHROPIC_API_KEY`.
+// Setup: a Pages secret, see MISSING_ANTHROPIC_KEY_ERROR in lib/claude-fetch.ts.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
@@ -27,6 +27,7 @@ import { distillCustomerRules } from "../lib/ocr-distill";
 import { learnFromConfirm } from "../lib/scan-corrections";
 import { matchByCompanyName } from "../../lib/company-name-match";
 import { cleanCustomerHint } from "../../lib/customer-hint";
+import { matchHubByName } from "../../lib/scan-party-resolve";
 import {
   runExtract,
   loadCatalog,
@@ -381,11 +382,7 @@ function validateAndEnrichPO(po: ExtractedPO, catalog: Catalog): Warning[] {
   if (po.deliveryHub) po.deliveryHub = po.deliveryHub.toUpperCase();
 
   if (po.deliveryHub && matchedCustomer) {
-    const ph = po.deliveryHub.toUpperCase();
-    const candidate = matchedCustomer.hubs.find((h) => {
-      const u = h.shortName.toUpperCase();
-      return u === ph || u.endsWith(` ${ph}`) || u.endsWith(`-${ph}`);
-    });
+    const candidate = matchHubByName(matchedCustomer.hubs, po.deliveryHub);
     if (candidate) {
       po.deliveryHub = candidate.shortName;
       po.deliveryHubId = candidate.id;
@@ -458,6 +455,16 @@ function validateAndEnrichPO(po: ExtractedPO, catalog: Catalog): Warning[] {
       }
     }
     if (item.transferredSO) item.transferredSO = item.transferredSO.toUpperCase();
+    // No leg on the PO (and no "No Leg" either) → the product's default leg
+    // (owner 2026-11-11), as the typed Sales Order form does on picking the
+    // product. The review screen shows it and it can still be changed.
+    const saysNoLeg = /\bno\s*legs?\b|\bnolegs?\b/i.test(
+      [item.rawSpec, item.description, item.specialOrder, item.specialNotes].filter(Boolean).join(" "),
+    );
+    if (item.productCode && item.legHeightInches == null && !item.noLeg && !saysNoLeg) {
+      const prod = [...catalog.bedframes, ...catalog.sofas, ...catalog.accessories].find((p) => p.code === item.productCode);
+      if (prod?.defaultLegInches) item.legHeightInches = prod.defaultLegInches;
+    }
   }
 
   if (po.deliveryHub) {
@@ -624,8 +631,8 @@ app.post("/extract", async (c) => {
     try {
       await (c.var.DB as unknown as DBLike)
         .prepare(
-          `INSERT INTO po_scan_samples (id, customerHint, poIdentifier, rawExtracted, correctedJson, createdBy)
-           VALUES (?, ?, ?, ?, NULL, ?)`,
+          `INSERT INTO po_scan_samples (id, customerHint, poIdentifier, rawExtracted, correctedJson, createdBy, orgId)
+           VALUES (?, ?, ?, ?, NULL, ?, ?)`,
         )
         .bind(
           sampleId,
@@ -633,6 +640,7 @@ app.post("/extract", async (c) => {
           null,
           JSON.stringify({ error: engineResult.error }),
           createdBy,
+          orgId,
         )
         .run();
     } catch (e) {
@@ -694,8 +702,8 @@ app.post("/extract", async (c) => {
     try {
       await (c.var.DB as unknown as DBLike)
         .prepare(
-          `INSERT INTO po_scan_samples (id, customerHint, poIdentifier, rawExtracted, correctedJson, createdBy)
-           VALUES (?, ?, ?, ?, NULL, ?)`,
+          `INSERT INTO po_scan_samples (id, customerHint, poIdentifier, rawExtracted, correctedJson, createdBy, orgId)
+           VALUES (?, ?, ?, ?, NULL, ?, ?)`,
         )
         .bind(
           sampleId,
@@ -703,6 +711,7 @@ app.post("/extract", async (c) => {
           po.customerPO ?? null,
           rawExtracted,
           createdBy,
+          orgId,
         )
         .run();
     } catch (e) {
@@ -794,13 +803,13 @@ app.post("/samples/:id/confirm", async (c) => {
   const result = pickedHint
     ? await (c.var.DB as unknown as DBLike)
         .prepare(
-          "UPDATE po_scan_samples SET correctedJson = ?, isGold = ?, customerHint = ? WHERE id = ?",
+          "UPDATE po_scan_samples SET correctedJson = ?, isGold = ?, customerHint = ? WHERE id = ? AND orgId = ?",
         )
-        .bind(payload, goldFlag, pickedHint, id)
+        .bind(payload, goldFlag, pickedHint, id, getOrgId(c))
         .run()
     : await (c.var.DB as unknown as DBLike)
-        .prepare("UPDATE po_scan_samples SET correctedJson = ?, isGold = ? WHERE id = ?")
-        .bind(payload, goldFlag, id)
+        .prepare("UPDATE po_scan_samples SET correctedJson = ?, isGold = ? WHERE id = ? AND orgId = ?")
+        .bind(payload, goldFlag, id, getOrgId(c))
         .run();
 
   if (!result.success || result.meta.changes === 0) {
@@ -812,8 +821,8 @@ app.post("/samples/:id/confirm", async (c) => {
 
   // HK-0005: keep the mistake, not only the corrected answer.
   const rawRow = await (c.var.DB as unknown as DBLike)
-    .prepare("SELECT rawExtracted FROM po_scan_samples WHERE id = ?")
-    .bind(id)
+    .prepare("SELECT rawExtracted FROM po_scan_samples WHERE id = ? AND orgId = ?")
+    .bind(id, getOrgId(c))
     .first<{ rawExtracted: string | null }>()
     .catch(() => null);
   await learnFromConfirm(c.var.DB as never, {
@@ -822,6 +831,7 @@ app.post("/samples/:id/confirm", async (c) => {
     scopeId: pickedCustomerId,
     raw: rawRow?.rawExtracted,
     corrected,
+    sampleId: id,
   });
 
   let distillQueued = false;

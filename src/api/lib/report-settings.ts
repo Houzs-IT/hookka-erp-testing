@@ -36,12 +36,14 @@ export interface ReportSetting {
 }
 export type ReportSettings = Partial<Record<ReportKind, ReportSetting>>;
 
-// When each report went out before it had a schedule of its own.
+// When each report went out before it had a schedule of its own (the fixed
+// crons this replaces). Unchanged on purpose: nothing moves until someone saves
+// the Settings page.
 export const DEFAULT_TIMES: Record<ReportKind, string> = {
   brief: "07:00",
   schedule: "08:00",
-  overdue: "08:00",
-  efficiency: "18:30",
+  overdue: "17:00",
+  efficiency: "12:00",
 };
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;

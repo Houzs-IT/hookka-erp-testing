@@ -33,6 +33,7 @@ export function CaseFilterSheet({
   onChange,
   departments,
   matchCount,
+  targetsReady,
 }: {
   open: boolean;
   onClose: () => void;
@@ -41,6 +42,8 @@ export function CaseFilterSheet({
   /** Distinct department names actually present on loaded cases. */
   departments: string[];
   matchCount: number;
+  /** Official stage targets loaded — overdue can only be filtered then. */
+  targetsReady: boolean;
 }) {
   const set = (patch: Partial<CaseFilters>) => onChange({ ...value, ...patch });
   return (
@@ -63,8 +66,8 @@ export function CaseFilterSheet({
         <Group title="Created" role="radiogroup">
           {([["all", "Any time"], ["month", "This month"], ["30", "Last 30 days"]] as [CreatedRange, string][]).map(([k, l]) => chip(l, value.created === k, () => set({ created: k }), "radio"))}
         </Group>
-        <Group title="Age" hint="Active cases only">
-          {chip("Open 7+ days", value.aged, () => set({ aged: !value.aged }), "checkbox")}
+        <Group title="Overdue" hint={targetsReady ? "Past the stage target" : "Stage targets unavailable"}>
+          {targetsReady ? chip("Overdue only", value.overdue, () => set({ overdue: !value.overdue }), "checkbox") : <span style={{ fontSize: 12.5, color: CC.hint }}>Overdue can’t be shown because the stage targets didn’t load.</span>}
         </Group>
         <Group title="Sort by" role="radiogroup">
           {(Object.keys(SORT_LABEL) as SortKey[]).map((k) => chip(SORT_LABEL[k], value.sort === k, () => set({ sort: k }), "radio"))}

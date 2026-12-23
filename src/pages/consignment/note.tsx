@@ -32,7 +32,9 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { isCancelledStatusRow } from "@/lib/grid-layout";
+import { listLoadError } from "@/lib/list-load-error";
+import { formatCurrency, formatDate, todayYmdMY } from "@/lib/utils";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { MALAYSIA_STATES, resolveStateCode } from "@/lib/malaysia-states";
@@ -63,6 +65,10 @@ import type { ConsignmentNote, Customer } from "@/types";
 // Type-only — erased at compile time, so the jsPDF module still loads
 // lazily (its own chunk) via the await import() in the print handlers.
 import type { CNPdfData, CNPdfItem } from "@/lib/generate-cn-pdf";
+import { csvBlob } from "@/lib/csv-cell";
+import { responseErrorMessage } from "@/lib/response-error";
+import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { useNavGuard } from "@/lib/use-nav-guard";
 
 // Per-line rich detail from GET /api/consignment-notes/:id/print-extras —
 // the CN twin of DO's print-extras. Keyed by consignment_items.id, merged
@@ -638,6 +644,38 @@ export default function ConsignmentNotePage() {
   // editDialogVehicles.
   const [createCNVehicles, setCreateCNVehicles] = useState<ThreePLVehicleShape[]>([]);
   const [createCNDrivers, setCreateCNDrivers] = useState<ThreePLDriverShape[]>([]);
+  // Esc or a backdrop click on a half-filled Packing List, Mark Dispatched or
+  // Create CN asks "Discard your changes?" first; nothing happens mid-save
+  // (review pass 2 C2-1 follow-up). Dispatch leaves the driver out of its
+  // snapshot: an edited row's driver is matched by name after the dialog
+  // opens, which is not the operator's change.
+  const createPLGuard = useFormDiscardGuard({ plRemarks }, {
+    open: !!createPLDialog,
+    busy: plCreating,
+    onClose: () => setCreatePLDialog(null),
+  });
+  const dispatchGuard = useFormDiscardGuard(
+    { providerId: dispatchForm.providerId, vehicleId: dispatchForm.vehicleId },
+    {
+      open: !!dispatchDialog,
+      busy: dispatchSaving,
+      onClose: () => {
+        setDispatchDialog(null);
+        pendingDispatchDriverNameRef.current = "";
+      },
+    },
+  );
+  const createCNGuard = useFormDiscardGuard(createCNForm, {
+    open: !!createCNDialog,
+    busy: creatingCNFromPO,
+    onClose: () => setCreateCNDialog(null),
+  });
+  // Menu, link, Back or phone swipe ask "Leave without saving?" while one of
+  // them is half-filled (review pass 2 H3-1 follow-up).
+  useNavGuard(
+    createPLGuard.dirty || dispatchGuard.dirty || createCNGuard.dirty,
+    "You have an unsaved consignment note form. Leave without saving?",
+  );
 
   // ----- Customers cache (for hub picker on the Create CN dialog) -----
   // Mirrors DO's customersData state. Pulled lazily — only the Create CN
@@ -655,13 +693,20 @@ export default function ConsignmentNotePage() {
   // instead of just the active tab, so a CN is findable regardless of
   // which stage/tab it sits on, and feeds the auto-jump index below.
   const [cnGridSearch, setCnGridSearch] = useState("");
+  // Review G3 follow-up (BUG-2026-11-10-443): the grid's header sort, funnels
+  // and Group By judge the grid's rows — one 200-CN page, filtered to the tab.
+  // While any of them is on, the browse fetch widens to every CN (the route's
+  // no-paging form), the Sales Orders pattern, so a sort or a funnel covers
+  // the whole tab. Off again, it drops back to the page.
+  const [cnColumnView, setCnColumnView] = useState(false);
 
   // ---------- Fetch ----------
   // Pull CN list from /api/consignment-notes (legacy CN dispatch table).
-  const { data: cnRaw, loading: cnLoading, refresh: refreshCNs } = useCachedJson<{
+  const { data: cnRaw, loading: cnLoading, error: cnError, refresh: refreshCNs } = useCachedJson<{
     success?: boolean;
     data?: ConsignmentNote[];
-  }>(`/api/consignment-notes?page=${page}&limit=${PAGE_SIZE}`);
+    total?: number;
+  }>(cnColumnView ? "/api/consignment-notes" : `/api/consignment-notes?page=${page}&limit=${PAGE_SIZE}`);
 
   // Search load — SEPARATE from the browse load above so it never disturbs the
   // derivations (readyPOs / counts) the browse page feeds. When the operator is
@@ -1288,7 +1333,7 @@ export default function ConsignmentNotePage() {
           branchName: first.customerState || "Branch",
           // FE deliveryDate → BE sentDate. Empty string falls back to
           // server-side default (today) inside the POST handler.
-          sentDate: createCNForm.deliveryDate || new Date().toISOString().split("T")[0],
+          sentDate: createCNForm.deliveryDate || todayYmdMY(),
           consignmentOrderId: first.consignmentOrderId || null,
           // FE remarks → BE notes
           notes: createCNForm.remarks || `Created from CO ${first.consignmentOrderNo}`,
@@ -1411,6 +1456,7 @@ export default function ConsignmentNotePage() {
         driverPhone: row.driverPhone,
         vehicleNo: row.vehicleNo,
         vehicleType: row.vehicleType,
+        status: row.rawStatus, // CANCELLED → red stamp on the PDF
         items: row.items.map((it) => {
           const ex = extras[it.id];
           return {
@@ -2781,7 +2827,7 @@ export default function ConsignmentNotePage() {
               body: JSON.stringify({ id: row.id, status: "IN_TRANSIT" }),
             });
             if (!res.ok) {
-              toast.error("Failed to mark in transit");
+              toast.error(await responseErrorMessage(res, "Failed to mark in transit"));
             } else {
               toast.success(`${row.cnNo} marked in transit`);
               fetchData();
@@ -2803,7 +2849,7 @@ export default function ConsignmentNotePage() {
               body: JSON.stringify({ id: row.id, status: "FULLY_SOLD" }),
             });
             if (!res.ok) {
-              toast.error("Failed to mark delivered");
+              toast.error(await responseErrorMessage(res, "Failed to mark delivered"));
             } else {
               fetchData();
             }
@@ -2824,7 +2870,7 @@ export default function ConsignmentNotePage() {
               body: JSON.stringify({ id: row.id, status: "CLOSED" }),
             });
             if (!res.ok) {
-              toast.error("Failed to mark acknowledged");
+              toast.error(await responseErrorMessage(res, "Failed to mark acknowledged"));
             } else {
               fetchData();
             }
@@ -2872,6 +2918,8 @@ export default function ConsignmentNotePage() {
       {
         label: "Transfer to Sales Invoice",
         icon: <FileText className="h-3.5 w-3.5" />,
+        // Backend refuses these (409); RETURNED shows as Delivered, so use raw.
+        disabled: row.rawStatus === "RETURNED" || row.rawStatus === "CLOSED",
         action: () => setTransferSIRow(row),
       },
       {
@@ -2919,8 +2967,13 @@ export default function ConsignmentNotePage() {
   };
 
   // ---------- Pagination derivations ----------
-  const totalCNs = cnList.length;
-  const totalPages = Math.max(1, Math.ceil(totalCNs / PAGE_SIZE));
+  // The server's count of every CN, not the loaded page: this was
+  // cnList.length (<= 200), so the pager always read "Page 1 / 1" and Next
+  // never enabled — CNs older than the newest 200 could only be reached by
+  // searching (BUG-2026-11-10-444). While the column view has widened the
+  // fetch to every CN there is a single page.
+  const totalCNs = cnRaw?.total ?? cnList.length;
+  const totalPages = cnColumnView ? 1 : Math.max(1, Math.ceil(totalCNs / PAGE_SIZE));
 
   // ---------- Transfer Handlers ----------
   // Returns hit the new POST /api/consignment-notes/:id/return endpoint
@@ -3045,12 +3098,11 @@ export default function ConsignmentNotePage() {
       (r.totalM3 ?? 0).toFixed(2),
       STATUS_LABEL[r.status],
     ]);
-    const csv = [headers, ...csvRows].map((row) => row.join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
+    const blob = csvBlob([headers, ...csvRows]);
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `consignment-notes-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `consignment-notes-${todayYmdMY()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -3193,6 +3245,7 @@ export default function ConsignmentNotePage() {
               columns={planningColumns}
               data={planningPOs}
               keyField="id"
+              gridId="consignment-note-planning-cos"
               loading={loading}
               stickyHeader
               maxHeight="calc(100vh - 280px)"
@@ -3238,6 +3291,7 @@ export default function ConsignmentNotePage() {
               columns={pendingCNColumns}
               data={readyPOs}
               keyField="id"
+              gridId="consignment-note-pending-cos"
               loading={loading}
               stickyHeader
               maxHeight="calc(100vh - 280px)"
@@ -3311,6 +3365,12 @@ export default function ConsignmentNotePage() {
               columns={cnColumns}
               data={filteredCNs}
               keyField="id"
+              gridId="consignment-notes-list"
+              // Review G5: a cancelled document is faded, its number struck through.
+              cancelledRow={isCancelledStatusRow}
+              // Review G7: a failed load says so, with Retry, instead of an empty list.
+              error={listLoadError(cnRaw, cnError)}
+              onRetry={refreshCNs}
               loading={loading}
               stickyHeader
               maxHeight="calc(100vh - 280px)"
@@ -3318,6 +3378,7 @@ export default function ConsignmentNotePage() {
               onDoubleClick={(row) => setDetailCN(row)}
               initialSearch={cnGridSearch}
               onSearchChange={setCnGridSearch}
+              onColumnViewChange={setCnColumnView}
               contextMenuItems={getContextMenuItems}
               selectable
               onSelectionChange={(rows) =>
@@ -3340,7 +3401,7 @@ export default function ConsignmentNotePage() {
                   ← Prev
                 </Button>
                 <span className="tabular-nums text-[#1F1D1B]">
-                  Page {page} / {totalPages}
+                  Page {cnColumnView ? 1 : page} / {totalPages}
                 </span>
                 <Button
                   variant="outline"
@@ -3515,9 +3576,7 @@ export default function ConsignmentNotePage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <div
             className="absolute inset-0 bg-black/40"
-            onClick={() => {
-              if (!plCreating) setCreatePLDialog(null);
-            }}
+            onMouseDown={createPLGuard.onBackdrop}
           />
           <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-lg mx-4 border border-[#E2DDD8]">
             <div className="px-6 py-4 border-b border-[#E2DDD8]">
@@ -4458,7 +4517,7 @@ export default function ConsignmentNotePage() {
                             body: JSON.stringify({ id: detailCN.id, status: "IN_TRANSIT" }),
                           });
                           if (!res.ok) {
-                            toast.error("Failed to mark in transit");
+                            toast.error(await responseErrorMessage(res, "Failed to mark in transit"));
                           } else {
                             toast.success(`${detailCN.cnNo} marked in transit`);
                             setDetailCN(null);
@@ -4490,7 +4549,7 @@ export default function ConsignmentNotePage() {
                             body: JSON.stringify({ id: detailCN.id, status: "FULLY_SOLD" }),
                           });
                           if (!res.ok) {
-                            toast.error("Failed to mark delivered");
+                            toast.error(await responseErrorMessage(res, "Failed to mark delivered"));
                           } else {
                             toast.success(`${detailCN.cnNo} marked delivered`);
                             setDetailCN(null);
@@ -4518,7 +4577,7 @@ export default function ConsignmentNotePage() {
                               body: JSON.stringify({ id: detailCN.id, status: "CLOSED" }),
                             });
                             if (!res.ok) {
-                              toast.error("Failed to mark acknowledged");
+                              toast.error(await responseErrorMessage(res, "Failed to mark acknowledged"));
                             } else {
                               toast.success(`${detailCN.cnNo} acknowledged`);
                               setDetailCN(null);
@@ -4569,7 +4628,7 @@ export default function ConsignmentNotePage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <div
             className="absolute inset-0 bg-black/40"
-            onClick={() => !creatingCNFromPO && setCreateCNDialog(null)}
+            onMouseDown={createCNGuard.onBackdrop}
           />
           <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto border border-[#E2DDD8]">
             <div className="px-6 py-4 border-b border-[#E2DDD8]">
@@ -4825,11 +4884,7 @@ export default function ConsignmentNotePage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <div
             className="absolute inset-0 bg-black/40"
-            onClick={() => {
-              if (dispatchSaving) return;
-              setDispatchDialog(null);
-              pendingDispatchDriverNameRef.current = "";
-            }}
+            onMouseDown={dispatchGuard.onBackdrop}
           />
           <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-md mx-4 border border-[#E2DDD8]">
             <div className="px-6 py-4 border-b border-[#E2DDD8] flex items-center justify-between">

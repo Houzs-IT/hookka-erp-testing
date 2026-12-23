@@ -29,7 +29,10 @@ import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/ca
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { getCurrentUser } from "@/lib/auth";
 import { useNavGuard } from "@/lib/use-nav-guard";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, todayYmdMY } from "@/lib/utils";
+import { fetchFxRate } from "@/lib/fx-client";
+import { fmtFxRate } from "@/lib/fx";
+import { markPaidBody } from "@/pages/m/lib/procurement-mobile";
 import { MaterialPicker, type MaterialOption } from "@/components/material-picker";
 import { MoneyInput } from "@/components/ui/money-input";
 import { DiscountInput } from "@/components/ui/discount-input";
@@ -38,12 +41,19 @@ import type { RawMaterial } from "@/types";
 // One money parser. NOTE: `l.qty` on this page is a QUANTITY and deliberately
 // keeps `parseFloat` - it is not money and is not in this fix's scope.
 import { moneyFieldToRinggit } from "@/lib/money-field";
+import { PiLineUomCell } from "@/components/pi-line-uom-cell";
+import { BLOCKED_TAB_MESSAGE, openUrlInNewTab } from "@/lib/pdf-preview";
 import {
   roundUnitPriceSen,
   lineTotalSen,
   allocateDiscountSen,
   formatUnitPriceInput,
 } from "@/lib/unit-price";
+import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
+// Review C1-5: line files (own + carried down from the GRN and PO lines) and
+// the invoice's own attachments.
+import { FlowFilesCard, LineFilesButton } from "@/components/flow-files";
+import { useFlowLineFiles } from "@/lib/use-flow-line-files";
 
 const VALID_LINE_TYPES: LineType[] = ["STOCKED", "FEE", "TAX", "REBATE", "DISCOUNT", "OTHER"];
 
@@ -64,10 +74,27 @@ type DraftLine = {
   // restores the old consumption then re-increments off this id). Dropping it
   // would silently free the GRN line's invoiced qty on every edit.
   grnItemId: string | null;
-  // The stored line this draft line IS, and the PO it is billed against. Sent back on save so the server keeps
-  // the line's id and its PO / GRN link (a line without them was re-created on the header PO). Null on a new line.
-  id?: string | null;
+  // The PO this line bills (HK-0107) — sent back so a multi-PO invoice keeps
+  // each line's own PO on save instead of collapsing onto the header PO.
   poId?: string | null;
+  // ...and the PO LINE (T-006 R8): dropping it on save would let an edit
+  // re-line a blank-code PO line past the PO ceiling.
+  poItemId?: string | null;
+  /** HK-0149: the unit billed in, and the PO line's own. */
+  uom?: string | null;
+  poUnit?: string | null;
+  /** HK-0149: with another unit, how much of the PO line it covers. */
+  poQty?: number | null;
+  /** Received by this invoice's own stock-in, so its unit may change. */
+  autoReceived: boolean;
+};
+
+// The stock-in a save ran (the PUT response's `stockIn`).
+type StockInResult = {
+  grnNumber?: string | null;
+  received?: unknown[];
+  skipped?: { materialCode: string | null; reason: string }[];
+  note?: string;
 };
 
 // Status lifecycle (post-simplification, owner 2026-06-29):
@@ -110,6 +137,14 @@ type PurchaseInvoiceItem = {
   notes: string | null;
   grnItemId?: string | number | null;
   poId?: string | null;
+  poItemId?: string | null;
+  /** Ordered unit price on the PO line (detail view only). */
+  poUnitPriceSen?: number | null;
+  /** HK-0149: billed unit when it differs from the PO line's; the PO line's unit. */
+  uom?: string | null;
+  poUnit?: string | null;
+  poQty?: number | null;
+  autoReceived?: boolean;
 };
 
 // Linked documents, returned by GET /api/purchase-invoices/:id alongside the
@@ -128,6 +163,8 @@ type LinkedSupplierPayment = {
   amountSen: number;
   method: string;
   reference: string;
+  /** ACTIVE | VOID — a voided payment stays listed but is not paid. */
+  lifecycleState?: string;
 };
 
 type PurchaseInvoiceDetail = {
@@ -146,6 +183,7 @@ type PurchaseInvoiceDetail = {
   // Supplier reference numbers (dual-keyed on read by the backend).
   supplierInvoiceNo?: string | null;
   supplierDoNo?: string | null;
+  receivedDate?: string | null;
   // Source supplier document — file_assets row id (set only when the PI
   // was created from a scan-queue auto-split chunk). Owner 2026-06-30.
   sourceDocumentFileId?: string | null;
@@ -157,6 +195,9 @@ type PurchaseInvoiceDetail = {
   subtotalSen?: number;
   taxSen?: number;
   items?: PurchaseInvoiceItem[];
+  // Multi-currency (rowToPI): a foreign PI settles at the payment-day rate.
+  currency?: string | null;
+  fxRate?: number | null;
 };
 
 // Background colour for the small line-type badge on non-stocked rows.
@@ -197,8 +238,6 @@ export default function PurchaseInvoiceDetailPage() {
   // Purchase Company letterhead — print the PI under the supplier's buying
   // company (HOOKKA / OHANA / any sister co in the registry) while the
   // accounting entity stays HOOKKA ("borrow the letterhead"). Lightweight JSON.
-  // Files attached to this invoice through the generic file API (the phone's "Add document" and the scan follow-up use it).
-  const { data: attachedResp } = useCachedJson<{ success?: boolean; data?: Array<{ id: string; filename?: string }> }>(id ? `/api/files?resourceType=PI&resourceId=${encodeURIComponent(id)}` : null);
   const { data: supResp } = useCachedJson<{ data?: Array<{ id: string; purchaseOrgCode?: string; address?: string; contactPerson?: string; phone?: string; email?: string }> }>("/api/suppliers");
   const { data: orgsResp } = useCachedJson<{ organisations?: Array<{ code?: string; name?: string; regNo?: string; tin?: string; address?: string; phone?: string; email?: string }> }>("/api/organisations");
 
@@ -230,6 +269,8 @@ export default function PurchaseInvoiceDetailPage() {
     ?? (resp && resp.success === false ? resp.error || "Purchase invoice not found" : null);
 
   const items = pi?.items ?? [];
+  // Review C1-5: every line's files in one request (rights: the component).
+  const lineFiles = useFlowLineFiles("PI", pi?.id);
   const totalQty = items.reduce((s, it) => s + (Number(it.qty) || 0), 0);
   // SST breakdown (owner 2026-06-30): header subtotal/tax come from the
   // backend; for legacy rows the backend already synthesizes them from the
@@ -259,18 +300,41 @@ export default function PurchaseInvoiceDetailPage() {
     () => resp?.linkedPayments ?? [],
     [resp],
   );
-  const paidToDateSen = relatedPayments.reduce((s, p) => s + (p.amountSen || 0), 0);
+  // BUG-2026-12-02-695: a voided payment is listed but paid nothing.
+  const isVoidPayment = (p: LinkedSupplierPayment) => (p.lifecycleState ?? "ACTIVE") !== "ACTIVE";
+  const paidToDateSen = relatedPayments.reduce((s, p) => s + (isVoidPayment(p) ? 0 : p.amountSen || 0), 0);
 
   // Status transition (PUT {status}) — surfaces failures incl. the backend's
   // GL-posting errors on APPROVED/PAID (do NOT optimistically flip the badge).
+  //
+  // BUG-2026-11-28-612: Mark Paid on a foreign-currency PI asks for the
+  // payment-day rate first, the same prompt and body (markPaidBody) as the
+  // list's right-click and the phone. Without it the server refused with
+  // "provide payFxRate", a field this page never asked for.
   async function changeStatus(next: string, label: string) {
     if (!pi) return;
+    let body: Record<string, unknown> = { status: next };
+    if (next === "PAID" && pi.currency && pi.currency !== "MYR") {
+      const ccy = pi.currency;
+      const setup = await fetchFxRate(ccy, todayYmdMY());
+      const input = window.prompt(
+        `${ccy} invoice — payment-day rate (MYR per 1 ${ccy}; booked at ${pi.fxRate ?? "?"}${setup !== null ? `; this month in Setup: ${fmtFxRate(setup)}` : ""}):`,
+        setup !== null ? fmtFxRate(setup) : String(pi.fxRate ?? ""),
+      );
+      if (input === null) return;
+      const built = markPaidBody(pi as unknown as Record<string, unknown>, input);
+      if (!built.ok) {
+        toast.error(built.error);
+        return;
+      }
+      body = built.body;
+    }
     setBusy(true);
     try {
       const res = await fetch(`/api/purchase-invoices/${pi.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: next }),
+        body: JSON.stringify(body),
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
@@ -311,6 +375,7 @@ export default function PurchaseInvoiceDetailPage() {
           supplierEmail: sup?.email,
         },
         lh,
+        { mode: "view" }, // in-app preview: Print / Download (review D1)
       );
     } catch {
       toast.error("Could not generate the PDF.");
@@ -434,8 +499,12 @@ export default function PurchaseInvoiceDetailPage() {
         taxRm: (Number(it.taxSen || 0) / 100).toFixed(2),
         lineType: it.lineType,
         grnItemId: it.grnItemId == null ? null : String(it.grnItemId),
-        id: it.id == null ? null : String(it.id),
-        poId: it.poId || null,
+        poId: it.poId ?? null,
+        poItemId: it.poItemId ?? null,
+        uom: it.uom ?? it.poUnit ?? null,
+        poUnit: it.poUnit ?? null,
+        poQty: it.poQty ?? null,
+        autoReceived: !!it.autoReceived,
       })),
     );
     setDirty(false);
@@ -452,7 +521,7 @@ export default function PurchaseInvoiceDetailPage() {
   function addLine() {
     setDLines((p) => [
       ...p,
-      { materialCode: "", materialName: "", supplierSku: "", qty: "1", unitPriceRm: "0.00", taxRm: "0.00", lineType: "STOCKED", grnItemId: null },
+      { materialCode: "", materialName: "", supplierSku: "", qty: "1", unitPriceRm: "0.00", taxRm: "0.00", lineType: "STOCKED", grnItemId: null, autoReceived: false },
     ]);
     setDirty(true);
   }
@@ -547,9 +616,11 @@ export default function PurchaseInvoiceDetailPage() {
         lineType: l.lineType,
         // Preserve the GRN-source link so the backend keeps invoiced_qty in sync.
         grnItemId: l.grnItemId,
-        // The line's own id and PO: the server pairs lines by id and keeps their links (a new line has neither).
-        ...(l.id ? { id: l.id } : {}),
-        ...(l.poId ? { poId: l.poId } : {}),
+        poId: l.poId ?? null,
+        poItemId: l.poItemId ?? null,
+        // HK-0149: the server keeps it only when it differs from the PO line's.
+        uom: l.uom ?? null,
+        poQty: l.poQty ?? null,
       }));
       const res = await fetch(`/api/purchase-invoices/${pi.id}`, {
         method: "PUT",
@@ -563,12 +634,20 @@ export default function PurchaseInvoiceDetailPage() {
           items,
         }),
       });
-      const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+      const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; stockIn?: StockInResult } | null;
       if (!res.ok || !j?.success) {
         toast.error(j?.error || `Save failed (${res.status})`);
         return;
       }
       toast.success("Invoice saved");
+      const si = j.stockIn;
+      // Services and lines already on a GRN are skipped on every save: not news.
+      const notPosted = (si?.skipped ?? []).filter((s) => s.reason !== "NOT_STOCKED" && s.reason !== "FROM_GRN");
+      if (notPosted.length > 0) {
+        toast.error(`Stock-in skipped: ${notPosted.map((s) => `${s.materialCode ?? "line"} (${s.reason})`).join(", ")}.`);
+      } else if (si?.grnNumber) {
+        toast.success(`Stock-in ${si.grnNumber} posted (${si.received?.length ?? 0} lines).`);
+      }
       setEditing(false);
       setDirty(false);
       invalidateCachePrefix("/api/purchase-invoices");
@@ -647,7 +726,9 @@ export default function PurchaseInvoiceDetailPage() {
                   const url = `/api/files/${encodeURIComponent(
                     pi.sourceDocumentFileId as string,
                   )}/download?inline=1`;
-                  window.open(url, "_blank", "noopener,noreferrer");
+                  // "noopener" made window.open return null even on success, so a
+                  // blocked tab was silent. The helper says so instead (review P7).
+                  if (!openUrlInNewTab(url)) toast.error(BLOCKED_TAB_MESSAGE);
                 }}
                 disabled={busy}
               >
@@ -795,26 +876,20 @@ export default function PurchaseInvoiceDetailPage() {
 
               <span className="text-[#6B7280]">Supplier DO No.</span>
               <span className="text-[#4B5563]">{pi.supplierDoNo || "—"}</span>
+
+              <span className="text-[#6B7280]">Goods received</span>
+              <ReceivedDateField
+                piId={pi.id}
+                invoiceDate={String(pi.invoiceDate ?? "").slice(0, 10)}
+                value={pi.receivedDate ?? null}
+                onSaved={refresh}
+              />
             </div>
 
             {pi.remarks && (
               <div className="pt-3 border-t border-[#E2DDD8]">
                 <p className="text-xs font-medium text-[#6B7280] mb-1">Remarks</p>
                 <p className="text-sm text-[#4B5563] whitespace-pre-wrap">{pi.remarks}</p>
-              </div>
-            )}
-
-            {(pi.sourceDocumentFileId || (attachedResp?.data ?? []).length > 0) && (
-              <div className="pt-3 border-t border-[#E2DDD8] space-y-1" data-testid="pi-documents">
-                <p className="text-xs font-medium text-[#6B7280] mb-1">Documents</p>
-                {[
-                  ...(pi.sourceDocumentFileId ? [{ id: pi.sourceDocumentFileId as string, label: "Source document" }] : []),
-                  ...(attachedResp?.data ?? []).filter((f) => f.id !== pi.sourceDocumentFileId).map((f) => ({ id: f.id, label: f.filename || "Attached document" })),
-                ].map((d) => (
-                  <a key={d.id} href={`/api/files/${encodeURIComponent(d.id)}/download?inline=1`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 text-sm text-[#6B5C32] hover:underline">
-                    <FileText className="h-3.5 w-3.5" /> {d.label}
-                  </a>
-                ))}
               </div>
             )}
 
@@ -872,6 +947,7 @@ export default function PurchaseInvoiceDetailPage() {
                       <th className="h-10 px-3 text-left font-medium text-[#374151]">Internal Code</th>
                       <th className="h-10 px-3 text-left font-medium text-[#374151]">Supplier SKU</th>
                       <th className="h-10 px-3 text-right font-medium text-[#374151]">Qty</th>
+                      <th className="h-10 px-3 text-left font-medium text-[#374151]">Unit</th>
                       <th className="h-10 px-3 text-right font-medium text-[#374151]">Unit Price</th>
                       <th className="h-10 px-3 text-right font-medium text-[#374151]">SST</th>
                       <th className="h-10 px-3 text-right font-medium text-[#374151]">Line Total</th>
@@ -908,7 +984,27 @@ export default function PurchaseInvoiceDetailPage() {
                           </td>
                           <td className="h-12 px-3 text-[#4B5563]">{it.supplierSku || "-"}</td>
                           <td className="h-12 px-3 text-right text-[#4B5563]">{it.qty}</td>
-                          <td className="h-12 px-3 text-right text-[#4B5563]">{formatCurrency(it.unitPriceSen)}</td>
+                          <td className="h-12 px-3 text-[#4B5563]">
+                            {it.uom || it.poUnit || "-"}
+                            {it.uom && it.poUnit && (
+                              <div className="text-[11px] leading-tight text-[#B8860B]" title="Billed in another unit than the PO line: this quantity goes into stock; the PO line counts what it covers">
+                                for {it.poQty ?? 0} {it.poUnit}
+                              </div>
+                            )}
+                          </td>
+                          <td className="h-12 px-3 text-right text-[#4B5563]">
+                            {formatCurrency(it.unitPriceSen)}
+                            {/* Ordered price from the PO line, shown only when it differs. */}
+                            {it.poUnitPriceSen != null && it.poUnitPriceSen !== it.unitPriceSen && (
+                              <div
+                                className={`text-[11px] leading-tight ${it.unitPriceSen > it.poUnitPriceSen ? "text-[#9A3A2D]" : "text-[#3E7A4F]"}`}
+                                title="Unit price on the purchase order line"
+                              >
+                                PO {formatCurrency(it.poUnitPriceSen)} ({it.unitPriceSen > it.poUnitPriceSen ? "+" : "−"}
+                                {formatCurrency(Math.abs(it.unitPriceSen - it.poUnitPriceSen))})
+                              </div>
+                            )}
+                          </td>
                           <td className="h-12 px-3 text-right text-[#4B5563]">{formatCurrency(Number(it.taxSen) || 0)}</td>
                           {/* Gross line amount, as the supplier prints it — the
                               invoice discount is shown once, in the footer. */}
@@ -919,6 +1015,15 @@ export default function PurchaseInvoiceDetailPage() {
                             >
                               {it.lineType}
                             </span>
+                            {/* Review C1-5: this line's files + the GRN / PO line's. */}
+                            <div className="mt-0.5">
+                              <LineFilesButton
+                                lineType="PI_LINE"
+                                lineId={it.id}
+                                files={lineFiles}
+                                lineLabel={`Line ${idx + 1} — ${resolvedCode || resolvedDescription}`}
+                              />
+                            </div>
                           </td>
                         </tr>
                       );
@@ -934,30 +1039,31 @@ export default function PurchaseInvoiceDetailPage() {
                       <td className="h-9 px-3 text-right text-sm text-[#6B7280]">{totalQty}</td>
                       <td className="h-9 px-3"></td>
                       <td className="h-9 px-3"></td>
+                      <td className="h-9 px-3"></td>
                       <td className="h-9 px-3 text-right text-sm text-[#1F1D1B]">{formatCurrency(grossDisplay)}</td>
                       <td className="h-9 px-3"></td>
                     </tr>
                     {docDiscountSen > 0 && (
                       <>
                         <tr className="bg-[#FAF9F7]">
-                          <td colSpan={7} className="h-9 px-3 text-right text-xs font-medium text-[#6B7280]">Less: Discount</td>
+                          <td colSpan={8} className="h-9 px-3 text-right text-xs font-medium text-[#6B7280]">Less: Discount</td>
                           <td className="h-9 px-3 text-right text-sm text-[#1F1D1B]">({formatCurrency(docDiscountSen)})</td>
                           <td className="h-9 px-3"></td>
                         </tr>
                         <tr className="bg-[#FAF9F7]">
-                          <td colSpan={7} className="h-9 px-3 text-right text-xs font-medium text-[#6B7280]">Subtotal</td>
+                          <td colSpan={8} className="h-9 px-3 text-right text-xs font-medium text-[#6B7280]">Subtotal</td>
                           <td className="h-9 px-3 text-right text-sm text-[#1F1D1B]">{formatCurrency(subtotalDisplay)}</td>
                           <td className="h-9 px-3"></td>
                         </tr>
                       </>
                     )}
                     <tr className="bg-[#FAF9F7]">
-                      <td colSpan={7} className="h-9 px-3 text-right text-xs font-medium text-[#6B7280]">SST</td>
+                      <td colSpan={8} className="h-9 px-3 text-right text-xs font-medium text-[#6B7280]">SST</td>
                       <td className="h-9 px-3 text-right text-sm text-[#1F1D1B]">{formatCurrency(taxDisplay)}</td>
                       <td className="h-9 px-3"></td>
                     </tr>
                     <tr className="bg-[#F0ECE9] border-t border-[#E2DDD8]">
-                      <td colSpan={7} className="h-10 px-3 text-right font-semibold text-[#374151]">Total</td>
+                      <td colSpan={8} className="h-10 px-3 text-right font-semibold text-[#374151]">Total</td>
                       <td className="h-10 px-3 text-right font-bold text-[#6B5C32]">{formatCurrency(totalAmount)}</td>
                       <td className="h-10 px-3"></td>
                     </tr>
@@ -983,6 +1089,7 @@ export default function PurchaseInvoiceDetailPage() {
             {(pi.status === "CONFIRMED" || pi.status === "APPROVED") && (
               <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
                 Editing a confirmed PI will reverse the old GL entry and post a new one.
+                A line its stock-in received can change unit; that stock-in is then posted again.
               </div>
             )}
             {/* Header fields */}
@@ -1007,6 +1114,7 @@ export default function PurchaseInvoiceDetailPage() {
                 <label className="block text-xs text-[#9CA3AF] mb-1">Remarks</label>
                 <Input
                   value={dRemarks}
+                  maxLength={5000}
                   onChange={(e) => { setDRemarks(e.target.value); setDirty(true); }}
                   placeholder="Optional notes"
                 />
@@ -1031,7 +1139,7 @@ export default function PurchaseInvoiceDetailPage() {
 
             {/* Line items editor */}
             <div className="rounded-md border border-[#E2DDD8] overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full text-sm" {...LINE_GRID_PROPS}>
                 <thead>
                   <tr className="border-b border-[#E2DDD8] bg-[#F0ECE9]">
                     <th className="h-10 px-2 text-left font-medium text-[#374151]">#</th>
@@ -1039,6 +1147,7 @@ export default function PurchaseInvoiceDetailPage() {
                     <th className="h-10 px-2 text-left font-medium text-[#374151]">Internal Code</th>
                     <th className="h-10 px-2 text-left font-medium text-[#374151]">Supplier SKU</th>
                     <th className="h-10 px-2 text-right font-medium text-[#374151] w-20">Qty</th>
+                    <th className="h-10 px-2 text-left font-medium text-[#374151] w-24">Unit</th>
                     <th className="h-10 px-2 text-right font-medium text-[#374151] w-28">Unit Price (RM)</th>                    <th className="h-10 px-2 text-right font-medium text-[#374151] w-24" title="Per-line SST in RM">SST (RM)</th>
                     <th className="h-10 px-2 text-left font-medium text-[#374151] w-32">Type</th>
                     <th className="h-10 px-2 text-center font-medium text-[#374151] w-12"></th>
@@ -1047,7 +1156,7 @@ export default function PurchaseInvoiceDetailPage() {
                 <tbody>
                   {dLines.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="h-16 px-3 text-center text-sm text-[#9CA3AF]">
+                      <td colSpan={10} className="h-16 px-3 text-center text-sm text-[#9CA3AF]">
                         No lines. Use “Add Line” to start.
                       </td>
                     </tr>
@@ -1089,12 +1198,24 @@ export default function PurchaseInvoiceDetailPage() {
                         </td>
                         <td className="px-2 py-1.5">
                           <Input
-                            type="number"
+                            type="number" inputMode="decimal"
                             min="0"
                             step="any"
                             className="text-right"
                             value={l.qty}
                             onChange={(e) => patchLine(i, { qty: e.target.value })}
+                          />
+                        </td>
+                        {/* Unit (HK-0149) — saved on this invoice line only */}
+                        <td className="px-2 py-1.5">
+                          <PiLineUomCell
+                            uom={l.uom}
+                            poUnit={l.poUnit}
+                            editable={!!l.poItemId && (!l.grnItemId || !!l.autoReceived)}
+                            onChange={(u) => patchLine(i, { uom: u })}
+                            poQty={l.poQty}
+                            defaultPoQty={Number(l.qty) || 0}
+                            onPoQtyChange={(q) => patchLine(i, { poQty: q })}
                           />
                         </td>
                         <td className="px-2 py-1.5">
@@ -1160,7 +1281,7 @@ export default function PurchaseInvoiceDetailPage() {
                   {/* SST breakdown (owner 2026-06-30) — Subtotal / SST / Total
                       live-updates as the operator edits per-line tax. */}
                   <tr className="bg-[#FAF9F7]">
-                    <td colSpan={6} className="h-8 px-2 text-right text-xs font-medium text-[#6B7280]">
+                    <td colSpan={7} className="h-8 px-2 text-right text-xs font-medium text-[#6B7280]">
                       Gross
                     </td>
                     <td colSpan={3} className="h-8 px-2 text-right text-sm text-[#1F1D1B]">
@@ -1170,7 +1291,7 @@ export default function PurchaseInvoiceDetailPage() {
                   {/* Invoice-level discount (DEV-14) — the supplier's footer
                       "Less: Discount"; RM, or "10%" of the gross. */}
                   <tr className="bg-[#FAF9F7]">
-                    <td colSpan={6} className="h-8 px-2 text-right text-xs font-medium text-[#6B7280]">
+                    <td colSpan={7} className="h-8 px-2 text-right text-xs font-medium text-[#6B7280]">
                       Less: Discount
                     </td>
                     <td colSpan={3} className="h-8 px-2">
@@ -1183,7 +1304,7 @@ export default function PurchaseInvoiceDetailPage() {
                     </td>
                   </tr>
                   <tr className="bg-[#FAF9F7]">
-                    <td colSpan={6} className="h-8 px-2 text-right text-xs font-medium text-[#6B7280]">
+                    <td colSpan={7} className="h-8 px-2 text-right text-xs font-medium text-[#6B7280]">
                       Subtotal
                     </td>
                     <td colSpan={3} className="h-8 px-2 text-right text-sm text-[#1F1D1B]">
@@ -1191,7 +1312,7 @@ export default function PurchaseInvoiceDetailPage() {
                     </td>
                   </tr>
                   <tr className="bg-[#FAF9F7]">
-                    <td colSpan={6} className="h-8 px-2 text-right text-xs font-medium text-[#6B7280]">
+                    <td colSpan={7} className="h-8 px-2 text-right text-xs font-medium text-[#6B7280]">
                       SST
                     </td>
                     <td colSpan={3} className="h-8 px-2 text-right text-sm text-[#1F1D1B]">
@@ -1199,7 +1320,7 @@ export default function PurchaseInvoiceDetailPage() {
                     </td>
                   </tr>
                   <tr className="bg-[#F0ECE9] border-t border-[#E2DDD8]">
-                    <td colSpan={5} className="h-10 px-2">
+                    <td colSpan={6} className="h-10 px-2">
                       <Button type="button" variant="outline" size="sm" onClick={addLine}>
                         <Plus className="h-3.5 w-3.5" /> Add Line
                       </Button>
@@ -1297,8 +1418,11 @@ export default function PurchaseInvoiceDetailPage() {
                     {p.reference && (
                       <span className="text-xs text-[#9CA3AF] truncate">Ref: {p.reference}</span>
                     )}
+                    {isVoidPayment(p) && (
+                      <Badge className="bg-[#FEF2F2] text-[#9A3412]">VOID</Badge>
+                    )}
                   </div>
-                  <span className="text-sm font-medium tabular-nums">
+                  <span className={`text-sm font-medium tabular-nums${isVoidPayment(p) ? " line-through text-[#9CA3AF]" : ""}`}>
                     {formatCurrency(p.amountSen)}
                   </span>
                 </div>
@@ -1313,7 +1437,57 @@ export default function PurchaseInvoiceDetailPage() {
       </Card>
 
       {/* Audit trail for this PI */}
+      {/* Review C1-5: photos, videos and PDFs on this invoice (resourceType "PI",
+          the phone app's type). */}
+      <FlowFilesCard resourceType="PI" resourceId={pi.id} />
+
       <AuditHistoryPanel resource="purchase-invoices" resourceId={pi.id} />
     </div>
+  );
+}
+
+
+// When the goods on this invoice arrived, set only when it is not the invoice
+// date (owner 2026-12-02: delivered and counted 31 Oct, invoiced 2 Nov). Read
+// only by the P&L's "By goods received" view; the ledger keeps the invoice date.
+function ReceivedDateField({ piId, invoiceDate, value, onSaved }: { piId: string; invoiceDate: string; value: string | null; onSaved: () => void }) {
+  const { toast } = useToast();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value ?? invoiceDate);
+  const [busy, setBusy] = useState(false);
+  const save = async (next: string | null) => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/purchase-invoices/${encodeURIComponent(piId)}/received-date`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ receivedDate: next }),
+      });
+      const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+      if (!res.ok || !j.success) { toast.error(j.error || "Could not save the received date"); return; }
+      toast.success(next && next !== invoiceDate ? "Received date saved" : "Received date cleared");
+      setEditing(false);
+      onSaved();
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!editing) {
+    return (
+      <span data-pi-received-date className="text-[#4B5563]">
+        {value ? value : <span className="text-[#9CA3AF]">Same as invoice date</span>}
+        <button type="button" onClick={() => { setDraft(value ?? invoiceDate); setEditing(true); }} className="ml-2 text-xs font-medium text-[#6B5C32] hover:underline">
+          {value ? "Change" : "Set"}
+        </button>
+      </span>
+    );
+  }
+  return (
+    <span data-pi-received-date className="inline-flex flex-wrap items-center gap-2">
+      <input type="date" value={draft} onChange={(e) => setDraft(e.target.value)} className="h-7 rounded border border-[#E2DDD8] px-1.5 text-sm" disabled={busy} />
+      <button type="button" disabled={busy || !draft} onClick={() => void save(draft)} className="text-xs font-semibold text-[#6B5C32] hover:underline disabled:opacity-50">Save</button>
+      {value && <button type="button" disabled={busy} onClick={() => void save(null)} className="text-xs text-[#9A3A2D] hover:underline disabled:opacity-50">Clear</button>}
+      <button type="button" disabled={busy} onClick={() => setEditing(false)} className="text-xs text-[#6B7280] hover:underline">Cancel</button>
+    </span>
   );
 }

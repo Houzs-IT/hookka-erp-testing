@@ -1,0 +1,343 @@
+// ---------------------------------------------------------------------------
+// entity-audit-routes.ts — which writes the generic recorder (entity-audit.ts)
+// watches, and what it reads around each one (owner 2026-12-13 audit trail).
+//
+// Sales orders, purchase orders and GRNs already journal inside their routes
+// (emitAudit), so they are not watched again here. Each hook names the exact
+// path + method; a path it does not list is not watched.
+//
+//   resource            resourceId    what is followed
+//   production-orders   PO id         the PO row, its job cards, each piece slot
+//   delivery-orders     DO id         the DO row, its lines, POD photo count
+//   attendance          worker id     punch row, working-hour lines, hour deductions (by date)
+//   payslips            worker id     the worker's payslip for the period
+//   workers             worker id     effective-dated salary rows
+//   payroll             "pay-rules"   pay rule versions
+//   service-cases       case id       the case row (fields and status)
+//   customer-products   cp id         the customer's price rows for that product
+// ---------------------------------------------------------------------------
+import type { Context, Hono } from "hono";
+import type { Env } from "../worker";
+import { todayYmdMY } from "../../lib/utils";
+import { resolveWorkerToken } from "../routes/worker-auth";
+import { watchWrites, type Tracked, type Watch, type WatchPlan } from "./entity-audit";
+
+type Obj = Record<string, unknown>;
+type DB = D1Database;
+
+const db = (c: Context<Env>): DB => c.var.DB;
+const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+const pick = (r: Obj, ...keys: string[]) => {
+  for (const k of keys) if (r[k] !== undefined && r[k] !== null) return r[k];
+  return undefined;
+};
+
+async function rows(d: DB, sql: string, ...binds: unknown[]): Promise<Obj[]> {
+  const res = await d.prepare(sql).bind(...binds).all<Obj>();
+  return (res.results ?? []) as Obj[];
+}
+
+async function body(c: Context<Env>): Promise<Obj> {
+  try {
+    const b = await c.req.json();
+    return b && typeof b === "object" && !Array.isArray(b) ? (b as Obj) : {};
+  } catch {
+    return {};
+  }
+}
+
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+const PERIOD = /^\d{4}-\d{2}$/;
+
+// ── production orders + job cards + piece slots ─────────────────────────────
+
+/** "FAB_CUT", "UPHOLSTERY Headboard"; a repeat gets its card id so two cards never share a label. */
+export function jobCardLabels(cards: Obj[]): Map<string, string> {
+  const base = (r: Obj) => [str(pick(r, "departmentCode", "department_code")) || "JOB CARD", str(pick(r, "wipLabel", "wip_label"))].filter(Boolean).join(" ");
+  const count = new Map<string, number>();
+  for (const r of cards) count.set(base(r), (count.get(base(r)) ?? 0) + 1);
+  const out = new Map<string, string>();
+  for (const r of cards) {
+    const id = str(r.id);
+    const b = base(r);
+    out.set(id, (count.get(b) ?? 0) > 1 ? `${b} [${id.slice(-6)}]` : b);
+  }
+  return out;
+}
+
+export function productionOrderWatch(d: DB, poId: string, includeOrderRow = true): Watch {
+  return {
+    resource: "production-orders",
+    load: async () => {
+      const [po, cards, pieces] = await Promise.all([
+        includeOrderRow ? rows(d, "SELECT * FROM production_orders WHERE id = ?", poId) : Promise.resolve([]),
+        rows(d, "SELECT * FROM job_cards WHERE productionOrderId = ?", poId),
+        rows(d, "SELECT * FROM piece_pics WHERE jobCardId IN (SELECT id FROM job_cards WHERE productionOrderId = ?)", poId),
+      ]);
+      const labels = jobCardLabels(cards);
+      const out: Tracked[] = po.map((r) => ({ key: "po", group: poId, label: null, fields: r }));
+      for (const r of cards) out.push({ key: `jc:${str(r.id)}`, group: poId, label: labels.get(str(r.id)) ?? str(r.id), fields: r });
+      for (const r of pieces) {
+        const jc = str(pick(r, "jobCardId", "job_card_id"));
+        const no = str(pick(r, "pieceNo", "piece_no"));
+        out.push({
+          key: `piece:${jc}:${no}`,
+          group: poId,
+          label: `${labels.get(jc) ?? jc} piece ${no}`,
+          fields: r,
+          createFields: ["pic1Name", "pic2Name", "completedAt"],
+        });
+      }
+      return out;
+    },
+  };
+}
+
+// ── delivery orders ──────────────────────────────────────────────────────────
+
+export function deliveryOrderWatch(d: DB, doId: string): Watch {
+  return {
+    resource: "delivery-orders",
+    load: async () => {
+      const [order, lines, pod] = await Promise.all([
+        rows(d, "SELECT * FROM delivery_orders WHERE id = ?", doId),
+        rows(d, "SELECT * FROM delivery_order_items WHERE deliveryOrderId = ?", doId),
+        rows(d, "SELECT COUNT(*) AS n FROM delivery_pod_photos WHERE do_id = ?", doId).catch(() => [] as Obj[]),
+      ]);
+      if (!order.length) return [];
+      const out: Tracked[] = [{ key: "do", group: doId, label: null, fields: order[0] }];
+      for (const r of lines) {
+        const label = `Line ${str(pick(r, "poNo", "po_no")) || str(pick(r, "productCode", "product_code")) || str(r.id)}`;
+        out.push({ key: `line:${str(r.id)}`, group: doId, label, fields: r, createFields: ["productCode", "quantity"] });
+      }
+      if (pod.length) out.push({ key: "pod", group: doId, label: null, fields: { podPhotoCount: Number(pod[0].n ?? 0) } });
+      return out;
+    },
+  };
+}
+
+// ── service cases, customer selling prices (AI Connector round 5: these routes wrote no audit) ──
+
+export function serviceCaseWatch(d: DB, caseId: string): Watch {
+  return {
+    resource: "service-cases",
+    load: async () => (await rows(d, "SELECT * FROM service_cases WHERE id = ?", caseId)).map((r) => ({ key: "case", group: caseId, label: null, fields: r })),
+  };
+}
+
+export function customerPriceWatch(d: DB, cpId: string): Watch {
+  return {
+    resource: "customer-products",
+    load: async () =>
+      (await rows(d, "SELECT * FROM customer_product_prices WHERE customerProductId = ?", cpId)).map((r) => ({
+        key: `price:${str(r.id)}`,
+        group: cpId,
+        label: `Price from ${str(pick(r, "effectiveFrom", "effective_from"))}`,
+        fields: r,
+        createFields: ["effectiveFrom", "basePriceSen", "price1Sen", "notes"],
+      })),
+  };
+}
+
+// ── attendance (by worker + date) and payroll ────────────────────────────────
+
+export function attendanceWatch(d: DB, workerId: string, dates: string[]): Watch {
+  const days = [...new Set(dates.filter((x) => YMD.test(x)))];
+  return {
+    resource: "attendance",
+    load: async () => {
+      if (!workerId || !days.length) return [];
+      const ph = days.map(() => "?").join(",");
+      const [punches, hours, deductions] = await Promise.all([
+        rows(d, `SELECT * FROM attendance_records WHERE employeeId = ? AND date IN (${ph})`, workerId, ...days),
+        rows(d, `SELECT * FROM working_hour_entries WHERE workerId = ? AND date IN (${ph})`, workerId, ...days),
+        rows(d, `SELECT * FROM payroll_hour_deductions WHERE workerId = ? AND date IN (${ph})`, workerId, ...days).catch(() => [] as Obj[]),
+      ]);
+      const out: Tracked[] = [];
+      for (const r of punches) {
+        out.push({ key: `att:${str(r.date)}`, group: workerId, label: str(r.date), fields: r, createFields: ["clockIn", "clockOut", "status"] });
+      }
+      for (const r of hours) {
+        const dept = [str(pick(r, "departmentCode", "department_code")), str(r.category)].filter(Boolean).join("/");
+        out.push({ key: `whe:${str(r.id)}`, group: workerId, label: `${str(r.date)} hours ${dept || str(r.id)}`, fields: r, createFields: ["hours"] });
+      }
+      for (const r of deductions) {
+        out.push({ key: `ded:${str(r.id)}`, group: workerId, label: `${str(r.date)} hours deducted`, fields: r, createFields: ["hours", "note"] });
+      }
+      return out;
+    },
+  };
+}
+
+export function payslipWatch(d: DB, period: string): Watch {
+  return {
+    resource: "payslips",
+    load: async () => {
+      if (!PERIOD.test(period)) return [];
+      const list = await rows(d, "SELECT * FROM payslips WHERE period = ?", period);
+      return list.map((r) => ({
+        key: `ps:${str(pick(r, "employeeId", "employee_id"))}`,
+        group: str(pick(r, "employeeId", "employee_id")),
+        label: `${period} payslip`,
+        fields: r,
+        createFields: ["grossPaySen", "totalDeductionsSen", "netPaySen", "status"],
+      }));
+    },
+  };
+}
+
+export function salaryHistoryWatch(d: DB, workerId: string): Watch {
+  return {
+    resource: "workers",
+    load: async () => {
+      const list = await rows(d, "SELECT * FROM worker_salary_history WHERE workerId = ?", workerId);
+      return list.map((r) => {
+        const from = str(pick(r, "effectiveFrom", "effective_from"));
+        return { key: `sal:${from}`, group: workerId, label: `Salary from ${from}`, fields: r, createFields: ["basicSalarySen", "note"] };
+      });
+    },
+  };
+}
+
+export function payRulesWatch(d: DB): Watch {
+  return {
+    resource: "payroll",
+    load: async () => {
+      const list = await rows(d, "SELECT * FROM pay_rule_versions");
+      return list.map((r) => ({
+        key: `rule:${str(r.id)}`,
+        group: "pay-rules",
+        label: `Pay rules from ${str(pick(r, "effectiveFrom", "effectivefrom", "effective_from"))}`,
+        fields: r,
+        createFields: ["rulesjson", "rulesJson", "note"],
+      }));
+    },
+  };
+}
+
+// ── the hooks ────────────────────────────────────────────────────────────────
+
+const yesterdayYmd = (today: string) => new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+
+/** Mounts every watcher. Call after the auth / tenant middleware and before the routes. */
+export function registerEntityAudit(app: Hono<Env>): void {
+  const plan = (fn: (c: Context<Env>) => Promise<WatchPlan | null> | WatchPlan | null) => async (c: Context<Env>) => fn(c);
+
+  // Production orders: office edits (PO fields, job-card status / PIC / dates / rack / sent) …
+  app.use("/api/production-orders/:id", watchWrites(["PUT", "PATCH"], plan((c) => ({ watches: [productionOrderWatch(db(c), c.req.param("id") ?? "")] }))));
+  // … worker and office scans (stage completions, per piece) …
+  for (const p of ["scan-complete", "scan-complete-dept", "scan-complete-shared"]) {
+    app.use(`/api/production-orders/:id/${p}`, watchWrites(["POST"], plan((c) => ({ watches: [productionOrderWatch(db(c), c.req.param("id") ?? "")], action: "scan", source: "scan" }))));
+  }
+  // … hold / resume / cancel / uncancel journal the PO status themselves; follow the job cards they move.
+  for (const p of ["hold", "resume", "cancel", "uncancel"]) {
+    app.use(`/api/production-orders/:id/${p}`, watchWrites(["POST"], plan((c) => ({ watches: [productionOrderWatch(db(c), c.req.param("id") ?? "", false)], action: p }))));
+  }
+  // Rack from the worker app: the card's PO.
+  app.use("/api/worker/packing-rack", watchWrites(["POST"], async (c) => {
+    const jcId = str((await body(c)).jobCardId);
+    if (!jcId) return null;
+    const jc = await db(c).prepare("SELECT productionOrderId FROM job_cards WHERE id = ?").bind(jcId).first<Obj>();
+    const poId = str(jc && pick(jc, "productionOrderId", "production_order_id"));
+    return poId ? { watches: [productionOrderWatch(db(c), poId)], action: "rack", source: "scan" } : null;
+  }));
+
+  // Delivery orders: every PUT (status, driver, lorry, dates, lines, POD), POD photos, customer notices.
+  app.use("/api/delivery-orders/:id", watchWrites(["PUT"], plan((c) => ({ watches: [deliveryOrderWatch(db(c), c.req.param("id") ?? "")] }))));
+  app.use("/api/delivery-orders/:id/pod-photos", watchWrites(["POST"], plan((c) => ({ watches: [deliveryOrderWatch(db(c), c.req.param("id") ?? "")], action: "pod-photo" }))));
+  app.use("/api/delivery-orders/:id/pod-photos/:photoId", watchWrites(["DELETE"], plan((c) => ({ watches: [deliveryOrderWatch(db(c), c.req.param("id") ?? "")], action: "pod-photo" }))));
+  for (const p of ["notify-customer", "resend-notice"]) {
+    app.use(`/api/delivery-orders/:id/${p}`, watchWrites(["POST"], plan((c) => ({ watches: [deliveryOrderWatch(db(c), c.req.param("id") ?? "")], action: p }))));
+  }
+  // The driver's QR link (no login): one DO, or every DO of a packing list.
+  app.use("/api/public/do-qr/:token/advance", watchWrites(["POST"], async (c) => {
+    const token = str(c.req.param("token")).trim();
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(token)) return null;
+    const d = db(c);
+    let ids: string[] = [];
+    const one = await d.prepare("SELECT id FROM delivery_orders WHERE qrtoken = ?").bind(token).first<Obj>().catch(() => null);
+    if (one?.id) ids = [str(one.id)];
+    else {
+      const pl = await d.prepare("SELECT do_ids FROM packing_lists WHERE qrtoken = ?").bind(token).first<Obj>().catch(() => null);
+      try {
+        const v = JSON.parse(str(pl && pick(pl, "doIds", "do_ids")) || "[]");
+        ids = Array.isArray(v) ? v.map(str).filter(Boolean) : [];
+      } catch {
+        ids = [];
+      }
+    }
+    if (!ids.length) return null;
+    return {
+      watches: ids.slice(0, 50).map((id) => deliveryOrderWatch(d, id)),
+      action: "driver-scan",
+      source: "scan",
+      publicActor: `Driver QR link, no login (token ...${token.slice(-6)})`,
+    };
+  }));
+
+  // Attendance: office punch, worker self punch, punch removal, working hours, hour deductions.
+  app.use("/api/attendance", watchWrites(["POST"], async (c) => {
+    const b = await body(c);
+    const workerId = str(b.employeeId);
+    const date = str(b.date) || todayYmdMY();
+    return workerId ? { watches: [attendanceWatch(db(c), workerId, [date])], action: str(b.action).toLowerCase() || "punch" } : null;
+  }));
+  app.use("/api/attendance/:id", watchWrites(["DELETE"], async (c) => {
+    const r = await db(c).prepare("SELECT employeeId, date FROM attendance_records WHERE id = ?").bind(c.req.param("id") ?? "").first<Obj>();
+    return r ? { watches: [attendanceWatch(db(c), str(pick(r, "employeeId", "employee_id")), [str(r.date)])] } : null;
+  }));
+  app.use("/api/worker/clock", watchWrites(["POST"], async (c) => {
+    const token = c.req.header("x-worker-token");
+    if (!token) return null;
+    const workerId = await resolveWorkerToken(db(c), token);
+    if (!workerId) return null;
+    const today = todayYmdMY();
+    const b = await body(c);
+    return { watches: [attendanceWatch(db(c), workerId, [today, yesterdayYmd(today)])], action: str(b.action).toLowerCase() || "punch", source: "scan" };
+  }));
+  const byWorkerDate = async (c: Context<Env>): Promise<WatchPlan | null> => {
+    const b = await body(c);
+    let workerId = str(b.workerId);
+    let date = str(b.date);
+    if (!workerId && b.attendanceId) {
+      const r = await db(c).prepare("SELECT employeeId, date FROM attendance_records WHERE id = ?").bind(str(b.attendanceId)).first<Obj>();
+      workerId = str(r && pick(r, "employeeId", "employee_id"));
+      date = str(r?.date);
+    }
+    return workerId && YMD.test(date) ? { watches: [attendanceWatch(db(c), workerId, [date])] } : null;
+  };
+  app.use("/api/working-hour-entries", watchWrites(["POST"], byWorkerDate));
+  app.use("/api/working-hour-entries/bulk", watchWrites(["POST"], byWorkerDate));
+  app.use("/api/working-hour-entries/punch", watchWrites(["DELETE"], async (c) => {
+    const workerId = str(c.req.query("workerId"));
+    const date = str(c.req.query("date"));
+    return workerId && YMD.test(date) ? { watches: [attendanceWatch(db(c), workerId, [date])], action: "remove-punch" } : null;
+  }));
+  app.use("/api/working-hour-entries/:id", watchWrites(["PUT", "DELETE"], async (c) => {
+    const id = c.req.param("id") ?? "";
+    if (id === "punch" || id === "bulk") return null;
+    const r = await db(c).prepare("SELECT workerId, date FROM working_hour_entries WHERE id = ?").bind(id).first<Obj>();
+    return r ? { watches: [attendanceWatch(db(c), str(pick(r, "workerId", "worker_id")), [str(r.date)])] } : null;
+  }));
+  app.use("/api/payroll-hour-deductions", watchWrites(["POST"], byWorkerDate));
+  app.use("/api/payroll-hour-deductions/:id", watchWrites(["DELETE"], async (c) => {
+    const r = await db(c).prepare("SELECT workerId, date FROM payroll_hour_deductions WHERE id = ?").bind(c.req.param("id") ?? "").first<Obj>();
+    return r ? { watches: [attendanceWatch(db(c), str(pick(r, "workerId", "worker_id")), [str(r.date)])] } : null;
+  }));
+
+  // Service case fields + status, customer selling price history.
+  app.use("/api/service-cases/:id", watchWrites(["PUT"], plan((c) => ({ watches: [serviceCaseWatch(db(c), c.req.param("id") ?? "")] }))));
+  app.use("/api/service-cases/:id/status", watchWrites(["PUT"], plan((c) => ({ watches: [serviceCaseWatch(db(c), c.req.param("id") ?? "")], action: "status" }))));
+  app.use("/api/customer-products/:cpId/prices", watchWrites(["POST"], plan((c) => ({ watches: [customerPriceWatch(db(c), c.req.param("cpId") ?? "")], action: "price" }))));
+
+  // Payroll: generate / regenerate and status flips, per worker's payslip.
+  app.use("/api/payslips", watchWrites(["POST", "PUT"], async (c) => {
+    const period = str((await body(c)).period);
+    return PERIOD.test(period) ? { watches: [payslipWatch(db(c), period)], action: c.req.method === "POST" ? "generate" : "status" } : null;
+  }));
+  // Salary and pay-rule changes.
+  app.use("/api/workers/:id/salary-history", watchWrites(["POST"], plan((c) => ({ watches: [salaryHistoryWatch(db(c), c.req.param("id") ?? "")], action: "salary" }))));
+  app.use("/api/workers/:id/salary-history/:rowId", watchWrites(["DELETE"], plan((c) => ({ watches: [salaryHistoryWatch(db(c), c.req.param("id") ?? "")], action: "salary" }))));
+  app.use("/api/pay-rules", watchWrites(["POST"], plan((c) => ({ watches: [payRulesWatch(db(c))], action: "pay-rules" }))));
+  app.use("/api/pay-rules/:id", watchWrites(["DELETE"], plan((c) => ({ watches: [payRulesWatch(db(c))], action: "pay-rules" }))));
+}

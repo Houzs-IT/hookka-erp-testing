@@ -7,27 +7,31 @@
 // src/api/lib/dept-revenue.ts). So a RM 2,000 sofa through 9 departments
 // shows RM 2,000 on each row; balanced output = equal rows.
 // ===========================================================================
+import { CS_COLOURS } from "@/lib/finance-chart-look";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { formatCurrency } from "@/lib/utils";
-import { dayBucketIndex, pickCat, type CatSplit, type RevCat, type RevenueSplitResp } from "./revenue-split";
+import { dayBucketIndex, looseSetPieces, pickCat, pickSets, type CatSplit, type RevCat, type RevenueSplitResp } from "./revenue-split";
 import { dayLabel } from "@/pages/dashboards/dashboard-shared-lib";
 import { dropIdleSundays } from "@/lib/idle-sundays";
 
 const DeptRevenueChart = lazy(() =>
   import("./charts").then((m) => ({ default: m.DeptRevenueChart })),
 );
+const DeptDailyBarChart = lazy(() =>
+  import("./charts").then((m) => ({ default: m.DeptDailyBarChart })),
+);
 
-export function CatToggle({ value, onChange }: { value: RevCat; onChange: (v: RevCat) => void }) {
+export function CatToggle({ value, onChange, withAccessory = false }: { value: RevCat; onChange: (v: RevCat) => void; withAccessory?: boolean }) {
+  const opts: [RevCat, string][] = [
+    ["all", "All"],
+    ["bedframe", "Bedframe"],
+    ["sofa", "Sofa"],
+    ...(withAccessory ? ([["accessory", "Accessory"]] as [RevCat, string][]) : []),
+  ];
   return (
     <div className="flex items-center gap-1">
-      {(
-        [
-          ["all", "All"],
-          ["bedframe", "Bedframe"],
-          ["sofa", "Sofa"],
-        ] as const
-      ).map(([v, label]) => (
+      {opts.map(([v, label]) => (
         <button
           key={v}
           type="button"
@@ -44,19 +48,9 @@ export function CatToggle({ value, onChange }: { value: RevCat; onChange: (v: Re
   );
 }
 
-// Ten distinguishable, muted colours in the dashboard's palette family.
-const DEPT_COLORS = [
-  "#6B5C32",
-  "#C9A24B",
-  "#8C6D4F",
-  "#4B7A52",
-  "#3E6570",
-  "#9A3A2D",
-  "#6B4A6D",
-  "#B8601A",
-  "#1F1D1B",
-  "#A8A29A",
-];
+// Department colours — the house standard: six house colours, then grey steps
+// (owner 2026-11-19; never a generated hue).
+const DEPT_COLORS = [...CS_COLOURS];
 
 const rm = (sen: number) => formatCurrency(sen);
 const NONE: CatSplit = { bedframe: 0, sofa: 0, accessory: 0, unclassified: 0, total: 0 };
@@ -77,13 +71,35 @@ export function DeptRevenueCard({
   onPickDay?: (day: string | undefined) => void;
 }) {
   const [cat, setCat] = useState<RevCat>("all");
-  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  // Clicking a department row focuses it: the right side becomes that
+  // department's bar chart for each day (owner 2026-10-23). Click it again,
+  // or "All departments", to go back to the small charts.
+  const [focus, setFocus] = useState<string | null>(null);
   const depts = useMemo(() => data?.departments ?? [], [data]);
   const buckets = useMemo(() => (data?.revenue ?? []).map((r) => r.bucket), [data]);
   const colorOf = useMemo(() => new Map(depts.map((d, i) => [d.code, DEPT_COLORS[i % DEPT_COLORS.length]])), [depts]);
   const di = dayBucketIndex(data, day);
   const valueOf = (d: (typeof depts)[number]): CatSplit => (di >= 0 ? d.byBucket[di] ?? NONE : d.period);
   const showAccessory = depts.some((d) => d.period.accessory > 0);
+  // Today | Average per working day | Total (owner 2026-10-20: the category
+  // split comes from the toggle above, not from columns). Working days = days
+  // anything was produced (idle days out) on a daily view; on a weekly view
+  // (quarter / year) the Mon–Sat days elapsed.
+  const [todayYmd] = useState(() => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10));
+  const ti = data?.granularity === "day" ? buckets.indexOf(todayYmd) : -1;
+  const workDays = useMemo(() => {
+    if (!buckets.length) return 0;
+    if (data?.granularity === "day") {
+      return buckets.filter((_, i) => buckets[i] <= todayYmd && depts.some((d) => (d.byBucket[i]?.total ?? 0) > 0)).length;
+    }
+    const start = new Date(`${buckets[0]}T00:00:00Z`);
+    const lastEnd = new Date(`${buckets[buckets.length - 1]}T00:00:00Z`);
+    lastEnd.setUTCDate(lastEnd.getUTCDate() + 6);
+    const end = new Date(`${todayYmd}T00:00:00Z`) < lastEnd ? new Date(`${todayYmd}T00:00:00Z`) : lastEnd;
+    let n = 0;
+    for (const d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) if (d.getUTCDay() !== 0) n++;
+    return n;
+  }, [buckets, depts, data?.granularity, todayYmd]);
   const maxSel = Math.max(1, ...depts.map((d) => pickCat(valueOf(d), cat)));
   const clickable = !!onPickDay && data?.granularity === "day";
 
@@ -102,17 +118,10 @@ export function DeptRevenueCard({
       }),
     [buckets, depts, cat],
   );
+  const focusDept = focus ? depts.find((d) => d.code === focus) ?? null : null;
   const series = depts
-    .filter((d) => !hidden.has(d.code))
     .map((d) => ({ key: d.label, color: colorOf.get(d.code) ?? "#A8A29A" }));
 
-  const toggle = (code: string) =>
-    setHidden((prev) => {
-      const n = new Set(prev);
-      if (n.has(code)) n.delete(code);
-      else n.add(code);
-      return n;
-    });
 
   return (
     <Card className="bg-white rounded-xl shadow-[0_1px_3px_rgba(0,0,0,0.08)]">
@@ -122,15 +131,11 @@ export function DeptRevenueCard({
             <h3 className="text-sm font-bold text-[#1F1D1B] tracking-[-0.2px]">Department Revenue — {di >= 0 && day ? dayLabel(day) : periodLabel}</h3>
             <p className="text-xs text-[#9CA3AF] mt-0.5">
               Each department books an order's full value when its last card for that order completes (same rule as
-              Production) · equal rows = balanced output · click a department to hide its chart{clickable ? " · click a day on the chart to see that day" : ""}
+              Production) · equal rows = balanced output · click a department to see its output for each day{clickable ? " · click a day on the chart to see that day" : ""}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {/* Hide / show every line at once (owner 2026-10-17: clicking one
-                department at a time could not clear them all). */}
-            <button type="button" onClick={() => setHidden(new Set())} className="rounded-md px-2.5 py-1 text-xs font-medium bg-[#F5F2ED] text-[#5A5550] hover:bg-[#EAE5DC]">Show all</button>
-            <button type="button" onClick={() => setHidden(new Set(depts.map((d) => d.code)))} className="rounded-md px-2.5 py-1 text-xs font-medium bg-[#F5F2ED] text-[#5A5550] hover:bg-[#EAE5DC]">Hide all</button>
-            <CatToggle value={cat} onChange={setCat} />
+            <CatToggle value={cat} onChange={setCat} withAccessory={showAccessory} />
           </div>
         </div>
 
@@ -145,24 +150,23 @@ export function DeptRevenueCard({
                 <thead>
                   <tr className="text-[#9CA3AF] border-b border-[#F0ECE6]">
                     <th className="text-left font-medium py-1.5 pr-2">Department</th>
-                    <th className="text-right font-medium py-1.5 px-2">Bedframe</th>
-                    <th className="text-right font-medium py-1.5 px-2">Sofa</th>
-                    {showAccessory && <th className="text-right font-medium py-1.5 px-2">Accessory</th>}
-                    <th className="text-right font-medium py-1.5 pl-2">Total</th>
+                    <th className="text-right font-medium py-1.5 px-2">{di >= 0 && day ? dayLabel(day) : "Today"}</th>
+                    <th className="text-right font-medium py-1.5 px-2" title={`Total ÷ ${workDays} working day${workDays === 1 ? "" : "s"}`}>Avg / day</th>
+                    <th className="text-right font-medium py-1.5 px-2">Total</th>
+                    <th className="text-right font-medium py-1.5 pl-2" title="Sets in the period — same count as Floor Live: bedframe = every bedframe SKU × quantity · sofa = 1 set per order, on the day its last piece is done in this department">Sets</th>
                   </tr>
                 </thead>
                 <tbody>
                   {depts.map((d) => {
-                    const off = hidden.has(d.code);
                     const v = valueOf(d);
                     const sel = pickCat(v, cat);
                     return (
                       <tr
                         key={d.code}
-                        onClick={() => toggle(d.code)}
-                        className="border-b border-[#F7F4EF] cursor-pointer hover:bg-[#FAF8F4]"
-                        style={{ opacity: off ? 0.45 : 1 }}
-                        title={off ? "Show this department's chart" : "Hide this department's chart"}
+                        onClick={() => setFocus((f) => (f === d.code ? null : d.code))}
+                        className={`border-b border-[#F7F4EF] cursor-pointer hover:bg-[#FAF8F4] ${focus === d.code ? "bg-[#F7F4EF]" : ""}`}
+                        
+                        title={focus === d.code ? "Back to all departments" : "Show this department's output for each day"}
                       >
                         <td className="py-1.5 pr-2">
                           <div className="flex items-center gap-1.5 whitespace-nowrap">
@@ -176,17 +180,17 @@ export function DeptRevenueCard({
                             />
                           </div>
                         </td>
-                        <td className={`text-right tabular-nums py-1.5 px-2 ${cat === "bedframe" ? "font-semibold text-[#1F1D1B]" : "text-[#5A5550]"}`}>
-                          {rm(v.bedframe)}
+                        <td className="text-right tabular-nums py-1.5 px-2 text-[#5A5550]">
+                          {di >= 0 ? rm(sel) : ti >= 0 ? rm(pickCat(d.byBucket[ti], cat)) : "—"}
                         </td>
-                        <td className={`text-right tabular-nums py-1.5 px-2 ${cat === "sofa" ? "font-semibold text-[#1F1D1B]" : "text-[#5A5550]"}`}>
-                          {rm(v.sofa)}
+                        <td className="text-right tabular-nums py-1.5 px-2 text-[#5A5550]">
+                          {workDays > 0 ? rm(Math.round(pickCat(d.period, cat) / workDays)) : "—"}
                         </td>
-                        {showAccessory && (
-                          <td className="text-right tabular-nums py-1.5 px-2 text-[#5A5550]">{rm(v.accessory)}</td>
-                        )}
-                        <td className={`text-right tabular-nums py-1.5 pl-2 ${cat === "all" ? "font-semibold text-[#1F1D1B]" : "text-[#5A5550]"}`}>
-                          {rm(v.total)}
+                        <td className="text-right tabular-nums py-1.5 px-2 font-semibold text-[#1F1D1B]">
+                          {rm(pickCat(d.period, cat))}
+                        </td>
+                        <td className="text-right tabular-nums py-1.5 pl-2 text-[#1F1D1B]" title={cat === "sofa" ? undefined : looseSetPieces(d.sets)}>
+                          {pickSets(d.sets, cat) ?? "—"}
                         </td>
                       </tr>
                     );
@@ -200,12 +204,26 @@ export function DeptRevenueCard({
                   <div className="flex items-center justify-center h-40 text-xs text-[#9CA3AF]">Loading chart…</div>
                 }
               >
-                <DeptRevenueChart
-                  data={chartRows}
-                  series={series}
-                  markDay={di >= 0 ? day?.slice(5) : undefined}
-                  onPickDay={clickable ? (d) => onPickDay?.(d === day ? undefined : d) : undefined}
-                />
+                {focusDept ? (
+                  <>
+                    <button type="button" onClick={() => setFocus(null)} className="mb-2 rounded-md px-2.5 py-1 text-xs font-medium bg-[#F5F2ED] text-[#5A5550] hover:bg-[#EAE5DC]">‹ All departments</button>
+                    <DeptDailyBarChart
+                      data={chartRows.map((r) => ({ m: String(r.m), d: String(r.d), v: Number(r[focusDept.label]) || 0 }))}
+                      label={focusDept.label}
+                      color={colorOf.get(focusDept.code) ?? "#6B5C32"}
+                      avgSen={workDays > 0 ? pickCat(focusDept.period, cat) / workDays : 0}
+                      markDay={di >= 0 ? day?.slice(5) : undefined}
+                      onPickDay={clickable ? (d) => onPickDay?.(d === day ? undefined : d) : undefined}
+                    />
+                  </>
+                ) : (
+                  <DeptRevenueChart
+                    data={chartRows}
+                    series={series}
+                    markDay={di >= 0 ? day?.slice(5) : undefined}
+                    onPickDay={clickable ? (d) => onPickDay?.(d === day ? undefined : d) : undefined}
+                  />
+                )}
               </Suspense>
             </div>
           </div>

@@ -1,142 +1,946 @@
 # Hookka ERP — Work Tracker
-> **Last verified: 2026-11-20**: pillow-only narrowing entry added (BUG-2026-11-20-500, branch `fix/ready-before-packing-pillow-only`, to `staging`); nothing else re-checked.
-> **Last verified: 2026-11-20**: pillow-ready-before-Packing entry added (BUG-2026-11-20-499, branch `fix/ready-before-packing`, to `staging`); nothing else re-checked.
-> **Last verified: 2026-11-20**: HK-0164 item 15 added (worker scan returns to My task, split task counts; PR #1485, to `staging`); nothing else re-checked.
-> **Last verified: 2026-11-20**: HK-0164 item 14 added (Pending approval count read 0; branch `fix/outsource-pending-count`, to `staging`); nothing else re-checked.
-> **Last verified: 2026-11-20**: HK-0164 item 13 added (Issue button and Scan QR back on the PC Issue Work panel; branch `feat/outsource-issue-pc-buttons`, to `staging`); nothing else re-checked.
-> **Last verified: 2026-11-20**: HK-0164 item 12 added (worker My task days-held spacing; branch `fix/worker-task-days-held-space`, to `staging`); nothing else re-checked.
-> **Last verified: 2026-11-20**: HK-0164 item 11 added (Outsource Work scan field, sticker hint, tab counts; branch `feat/outsource-issue-scan-ux`, to `staging`); nothing else re-checked.
-> **Last verified: 2026-11-19**: HK-0164 item 5 added (issue time on phone tracking and My task, branch `feat/hk0164-issue-time`, to `staging`); nothing else re-checked.
-> **Last verified: 2026-11-19**: HK-0164 outsource fabric issuance entry added (branch `feat/hk0164-outsource-fabric-issue-staging`, to `staging`); nothing else re-checked.
-> **Last verified: 2026-11-11**: revert of the Production Revenue line fix added (branch `fix/revert-1337-revenue-line-replay`, to `staging`); nothing else re-checked.
-> **Last verified: 2026-11-11**: Production Revenue line fix entry added (branch `fix/production-revenue-line-replay`, to `staging`, committed locally, not pushed); nothing else re-checked.
-> **Last verified: 2026-11-10**: mobile Service Orders entry added (branch `mobile/design-service-order`, frontend only, uncommitted); nothing else re-checked.
-> **Last verified: 2026-11-09**: mobile Service Cases entry added and updated for the visual-fidelity pass and the New SV action change (branch `feat/mobile-service-cases-v4`, frontend only, uncommitted); nothing else re-checked.
-> **Last verified: 2026-11-06**: mobile Home Operations entry added (branch `design/mobile-home-operationv3`, frontend only); nothing else re-checked.
-> **Last verified: 2026-11-05**: customer overdue sets entry, item 5 added (branch `feat/overdue-sets-order-progress`, to `staging`); nothing else re-checked.
-> **Last verified: 2026-11-05**: customer overdue sets entry added (branch `feat/customer-overdue-sets`, to `staging`); nothing else re-checked.
-> **Last verified: 2026-11-04**: Phase 2 (Sales Order actions + edit on phone) entry added (branch `design/mobile-dashboard-homeV10`, frontend only); nothing else re-checked.
-> **Last verified: 2026-11-04**: mobile Scan to Create (SO, PI, GRN, PV) and the remaining SO actions (items 13-26); GRN / PV / PI backend fixes; everything verified locally only (typecheck, lint, build, tests over in-memory stand-ins, browser against a local fake API) — no real database, KV, accounting API or OCR; nothing else re-checked.
-> **Last verified: 2026-11-04**: branch `fix/hk0130-rate-save-staging`, to `staging` (HK-0130 rate save and order breakdown) added under the HK-0130 entry; nothing else re-checked.
-> **Last verified: 2026-11-04**: HK-0130 outsource piece-rate entry added (branch `feat/hk0130-outsource-piece-rate`, to `staging`); nothing else re-checked.
-> **Last verified: 2026-11-02**: mobile Home v10 dashboard entry added (branch `design/mobile-dashboard-homeV10`, frontend only); nothing else re-checked.
-> **Last verified: 2026-10-30**: mobile Planning v2 entry added (branch `design/mobile-planning`, frontend only, merged with staging 9dc3d6fa7); nothing else re-checked.
+> **Last verified: 2026-12-15**: owner ask logged — production sequence lock (revive closed PR #498 / T-013) for 3 cleaned departments only (Fabric Cutting, Fabric Sewing, Wood Cutting are the enforced prerequisites); only supervisors + office may unlock (with reason); desktop + phone UI preview to owner BEFORE build (branch `feat/sequence-lock-3dept`, nothing built yet); nothing else re-checked.
+> **Last verified: 2026-12-13**: audit trail (who / when / what changed, old -> new, for production orders + job cards + worker scans, delivery orders incl. driver QR, attendance, payslips, salary history and pay rules; History on the DO page; AI Connector `change_history`; owner 2026-12-13, same as Houzs PR 6515) added (branch `feat/audit-trail`, PR to `main`, not merged, not deployed); nothing else re-checked.
+> **Last verified: 2026-12-13**: AI Connector files, never links (get_pdf, get_document, get_file, get_sticker_pdf, export_excel, show_me: the file itself in the reply, 10 MB parts, PDF by pages, 100 MB refusal; owner 2026-12-13, same as Houzs PR 6513) added (branch `feat/mcp-files-no-links`, PR to `main`, not merged, not deployed); nothing else re-checked.
+> **Last verified: 2026-12-11**: mobile final polish (Meetings / Finance / header / sheet touch targets, notifications in the drawer, tablet rail and hamburger, Finance Back) added (branch `feat/mobile-final-polish`, to `main`, not pushed); nothing else re-checked.
+> **Last verified: 2026-12-08**: mobile follow-up batch (M6 notification links, M7 meeting upload retry, M8 Employees Back-to-close, M9 Service Order loading, M11 supplier address, M13 hit areas, M16 comments, M17 Delivery Return / Copy hidden) added (branch `fix/mobile-followup-batch`, from `upstream/main` c35f9c99e, uncommitted, owner reviews first); nothing else re-checked.
+> **Last verified: 2026-12-07**: mobile Phase 11 Products / Inventory / Warehouse (clean product titles + size chips, RM inactive/merged badge (counts follow desktop), WIP source order cards open the production order, WIP KPIs, BOM wording, rack paging, Stock In/Out lazy read, Used-in unavailable state) added (branch `feat/mobile-phase11-products-inventory-warehouse`, to `main`, not committed); nothing else re-checked.
+> **Last verified: 2026-12-04**: mobile Phase 10 Production / Planning / Outsource (Lead Times longest-lead headline and wording, Tracker Hookka DD source, Proposals 1,000-cap warning and paging, Production detail rows and job-card lines, sofa tile sets + pieces, Malaysia clock) added (branch `feat/mobile-phase10-production-planning-outsource`, to `main`, not committed); nothing else re-checked.
+> **Last verified: 2026-12-04**: mobile Phase 9 Service Cases / Service Orders (damaged-part names and quantities, department labels, live day counters, Malaysia time, official stage-target overdue, Change customer gate, sofa model, SV list filters) added (branch `fix/mobile-phase9-service-cases-orders`, to `main`, not committed); nothing else re-checked.
+> **Last verified: 2026-12-04**: mobile Phase 8 Finance (Daily Cash toggles / planned / tick warnings, P&L purchase basis + L4, "updated at" line, AP bills settled, read-only Older payments, Overview additions, dashboard row gate) added (branch `feat/mobile-phase8-finance`, to `main`, not committed); nothing else re-checked.
+> **Last verified: 2026-12-03**: mobile Phase 6 Home / Dashboard / Comms (D6-H1, D6-H2, D6-H3, D6-H4, D6-M2, D6-M4, D6-M6, D6-M11, D6-M12, E6-2, O-1, Floor Live filter and worker links) added (branch `feat/mobile-phase6-home-dashboard`, to `main`, not committed); nothing else re-checked.
+> **Last verified: 2026-12-03**: mobile Phase 5 Employees (E-M2, E-M3, E-M5, E-M6, E-M7, Public Holidays, Dept Labor toggle, E-P1) added (branch `feat/mobile-employees-phase5`, to `main`, not pushed); nothing else re-checked.
+> **Last verified: 2026-12-01**: mobile QA Batches 1–4 (broken buttons, production tracking, edit conflict / revenue / kept search, late tag / production summary / Open chip) added (branch `fix/mobile-batch1-broken-buttons`, PR to `main`, not merged, not deployed); nothing else re-checked.
+> **Last verified: 2026-12-01**: mobile fluid layout added (branch `fix/mobile-fluid-layout`, PR #1674 to `main`, not merged, not deployed); nothing else re-checked.
+> **Last verified: 2026-12-01**: mobile SO number shows `companySOId` like desktop added (branch `fix/mobile-so-number-display`, PR #1673 to `main`, not merged, not deployed); nothing else re-checked.
+> **Last verified: 2026-11-27**: AI Connector process help (how_to guides, flows, module_overview, glossary, explain_error, onboarding, gap log) added (branch `feat/mcp-howto`, PR open, not merged, not deployed); follow-ups screen map (`feat/mcp-screen-guide`) and annotated screenshots (`feat/mcp-screen-shots`) tracked below; nothing else re-checked.
+> **Last verified: 2026-11-27**: Final Batch 5 Planning + Inventory + R&D Projects + User Management phone redesign added (branch `redesign/mobile-final-modules-v3`, PR to `main`); nothing else re-checked.
+> **Last verified: 2026-11-27**: AI Connector round 4d (D1 morning brief email, D2 urgent alerts, D4 `data_gaps`; D3 is in IT Hub) added (branch `feat/mcp-4d`, PR open, not merged, not deployed, no email sent); nothing else re-checked.
+> **Last verified: 2026-11-27**: Batch 4 3PL Providers + Suppliers + Outsource Work phone redesign added (branch `redesign/mobile-external-operations-v3`, rebased onto upstream/main `70fdb867e`, PR to `main`); nothing else re-checked.
+> **Last verified: 2026-11-27**: AI Connector round 4b (write actions: Mail Center reply, notes on PO / service case, PO approval, each behind its own default-off switch) + 4c (role-aware tools/list, role prompts, structured output, 60 s cache, links + RM) added (branch `feat/mcp-4bc`, PR open, not merged); nothing else re-checked.
+> **Last verified: 2026-11-26**: AI Connector round 4 (Hookka K1–K12 + company_report) added (branch `feat/mcp-round4`, PR open, not merged); nothing else re-checked.
+> **Last verified: 2026-11-26**: Batch 3 Finance + Receivable phone redesign added (branch `redesign/mobile-finance-receivable-v3`, rebased onto upstream/main `b1ee4d7e0`, committed locally, not pushed; owner approved); nothing else re-checked.
+> **Last verified: 2026-11-26**: AI Connector round 3 (quick answers, daily brief, Excel export, rate limit, speed) added (branch `feat/mcp-round3`, PR open, not merged); nothing else re-checked.
+> **Last verified: 2026-11-26**: Home Operations v3 phone redesign, Phases A (Overview) and B/C (Output & Cost, Floor Live) added (branch `redesign/mobile-dashboard-operations-v3`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-26**: AI Connector actions (meeting / email with confirmation), document flow, SO PDF added (branch `feat/mcp-actions-flow-pdf`, PR open, not merged); nothing else re-checked.
+> **Last verified: 2026-11-25**: AI Connector leak check added (branch `feat/mcp-leak-check-main`); AI Connector (MCP) v1 added (branch `feat/mcp-server`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-25**: Stock column per own department added (branch `fix/stock-column-own-dept`); Fab Cut Stock column fix added (branch `fix/fabcut-stock-column`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-24**: Financial Dashboard Cash Flow / Balance Sheet forecasts (branch `feat/dashboard-cf-bs-forecast`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-23**: Cash Flow trade finance from real bills + supplier tick (branch `feat/tf-supplier-flag-actual-bills`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-23**: Forecast Balance Sheet trade finance (branch `fix/forecast-bs-trade-finance`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-23**: MRP port entry added (branch `feat/mrp-port`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-20**: Home Sales v12 phone redesign added (branch `redesign/mobile-dashboard-sales`, not pushed); nothing else re-checked.
+> **Last verified: 2026-11-20**: HK-0164 item 9 added (My task split counts on `main`; branch `feat/hk0164-task-counts-main`); nothing else re-checked.
+> **Last verified: 2026-11-20**: HK-0164 items 7 and 8 added (approval flow and newer Outsource Work page to `main`; branch `feat/hk0164-approval-main`); nothing else re-checked.
+> **Last verified: 2026-11-20**: HK-0164 item 6 added (worker My task days-held spacing; branch `fix/worker-task-days-held-space-main`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-19**: HK-0165 supplier on Add Raw Material entry added (branch `fix/outsource-issue-labels`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-19**: HK-0164 item 5 added (issue time on phone tracking and My task, branch `feat/hk0164-outsource-work-main`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-19**: HK-0164 Outsource Work entry added (branch `feat/hk0164-outsource-work-main`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-17**: credit note date picker (branch `feat/cn-date-picker`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-17**: HK-0124 in-house efficiency (branch `fix/in-house-efficiency`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-17**: HK-0124 live check, Labour cost card follows the period (branch `fix/labour-card-follows-period`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-17**: HK-0124 shared-card halves kept, not rounded per card (branch `fix/credit-half-minutes`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-17**: HK-0124 job card finish date in Malaysia time, one-decimal efficiency, one credit rule (branch `fix/jc-finish-date-myt-eff-decimal`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-17**: board report owner review of October 2026, 13 items (branch `feat/board-report-owner-review-1115`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-14**: dept scans in the same minute ordered by createdat (branch `fix/dept-scan-same-minute-order`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-14**: Working Hours live department rows (branch `feat/working-hours-live-rows`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-14**: Working Hours shows the day's department scans (branch `feat/working-hours-dept-scans`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-13**: Floor Live accuracy — shared pieces split, efficiency report on the shared rule (branch `fix/floor-live-accuracy`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-13**: Board report labour — non-production split out of direct labour (branch `fix/board-labour-split-nonprod`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-13**: Board report — Refresh showed the old copy (branch `fix/board-report-refresh-shows-new`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-13**: Floor Live completed entry — a sofa set counts when the order's last module finishes in that department (branch `fix/dept-sofa-set-whole-order`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-12**: Floor Live completed entry — Sundays out of the 12-day average; worker card hides non-production departments (branch `fix/usual-skip-sunday`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-12**: Floor Live completed entry — production value beside the counts, outsourced work counted (branch `feat/floor-live-dept-value`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-12**: Floor Live completed entry — compare with the 12-working-day average (branch `feat/floor-live-12day-avg`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-12**: Floor Live completed entry — best-day window + 3-min refresh (branch `feat/floor-live-best-window`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-12**: Floor Live completed entry — worker portal half (branch `feat/worker-dept-completed`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-12**: Floor Live completed entry updated (branch `feat/floor-live-dept-completed`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-12**: capacity entry (phone half) + Floor Live completed-sets entry added (branch `feat/m-backlog-per-category`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-12**: overdue-sets stage entry added (branch `feat/overdue-sets-stage`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-12**: capacity entry added (branch `feat/capacity-12-working-days`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-11**: item 139 added (branch `fix/efficiency-one-rule`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-11**: item 131 added (branch `fix/bom-minutes-fill-zero-cards`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-11**: mobile Service Orders entry added to the same PR (branch `feat/mobile-modules-to-main`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-11**: mobile modules entry added (branch `feat/mobile-modules-to-main`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-10**: item 115 added (branch `feat/board-report-in-erp`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-10**: item 112 added (branch `feat/backfill-auto-grn-links`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-10**: item 111 added (branch `feat/catalog-new-models-export`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-09**: item 110 added (branch `fix/unchecked-saves-batch-b`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-06**: customer overdue sets entry, item 9 added (branch `fix/overdue-sets-clear-on-dispatch`); nothing else re-checked.
+> **Last verified: 2026-11-06**: customer overdue sets entry, item 8 added (branch `feat/overdue-sets-production-filter`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-05**: customer overdue sets entry, item 7 added (branch `feat/overdue-sets-customer-po`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-05**: bedframe Price 3 entry added (branch `feat/bedframe-price3-main`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-05**: customer overdue sets entry added (branch `feat/customer-overdue-sets-main`, to `main`); nothing else re-checked.
+> **Last verified: 2026-11-04**: branch `fix/hk0130-rate-save`, to `main` (HK-0130 rate save and order breakdown) added under the HK-0130 entry; nothing else re-checked.
+> **Last verified: 2026-11-04**: branch `feat/hk0130-outsource-to-main`, to `main` (HK-0130 outsource piece-rate wages) added below; nothing else re-checked.
+> **Last verified: 2026-11-03**: branch `feat/hk0125-mobile-polish`, to `main` (HK-0125, phone SO / DO / PO / GRN / Employees) added below (its entry is the newest).
+> **Last verified: 2026-10-27**: branch `feat/pi-auto-grn`, to `main` (purchase invoice confirm stocks in its matched PO lines) added below (its entry is the newest).
+> **Last verified: 2026-10-27**: branch `fix/hk0116-sandback-sticker`, to `main` (HK-0116, Sandback Fab Sew sticker badge) added below (its entry is the newest).
+> **Last verified: 2026-10-26**: branch `feat/hk0113-po-mail-center-to-main`, to `main` (HK-0113, PO email via Mail Center) added below (its entry is the newest).
+> **Last verified: 2026-10-26**: branch `fix/m-dashboard-ops-day`, to `main` (phone dashboard Operations gets the Day view) added below (its entry is the newest).
+> **Last verified: 2026-10-26**: branch `fix/hk0114-overdue-invoiced`, to `main` (HK-0114, Overdue POs counted billed POs) added below (its entry is the newest).
+> **Last verified: 2026-10-22**: branch `feat/hk0111-reverse-to-dispatched-to-main`, to `main` (HK-0111, Reverse to Dispatched) added below (its entry is the newest).
+> **Last verified: 2026-10-21**: the owner's next replies logged (the estimate mark in the Chart of Accounts, the Trade Finance block folded into the aging list) and two new asks with their causes measured (a dragged table that stops short of its card, the report's missing right-hand line).
+> **Last verified: 2026-10-21**: the owner's replies to the six questions logged (AR Invoices, the one-door Creditor List and the Trade finance card agreed; director remuneration's estimate and the Trade Finance block answered back).
+> **Last verified: 2026-10-21**: the owner's six questions (P&L estimates, AR invoices, the Trade Finance block, Creditor List vs Other Creditors, the trade-finance limit card, Other Debtor Bills) logged with the answers and proposals given; nothing built until he picks.
+> **Last verified: 2026-10-20**: the owner's answer on the last unsettled design item logged (the Financial Dashboard's tables and Contra's tick list stay as they are — 「不需要，先这样」); the design list is closed.
+> **Last verified: 2026-10-20**: Currency & FX step 4 (#1062) and BUG-2026-10-20-350 checked on prod read-only — all four steps done.
+> **Last verified: 2026-10-20**: Currency & FX step 3 checked on prod read-only (#1061); step 4 (Confirm bank amount) and BUG-2026-10-20-350 on branch `feat/fx-confirm-bank`.
+> **Last verified: 2026-10-20**: Currency & FX steps 1–2 checked on prod read-only (#1057, #1060); step 3 (AP Payment pays foreign-currency bills) on branch `feat/fx-ap-payment`.
+> **Last verified: 2026-10-20**: Currency & FX step 1 shipped (#1057); step 2 (the Setup page, the FX accounts in the posting, the month's rate as the default) on branch `feat/fx-setup-page`.
+> **Last verified: 2026-10-20**: Currency & FX — the owner's four rulings logged with the plan (`docs/superpowers/plans/2026-10-20-currency-fx.md`); step 1 (the yuan as CNY) on branch `feat/fx-cny`.
+> **Last verified: 2026-10-20**: the owner's answers on the four open questions and his two own actions logged (Currency & FX 「要」; KPI cards, the phone's periods and the agings' picker not wanted; the trade-finance limit keyed — measured on prod; swipe back works).
+> **Last verified: 2026-10-20**: items 1–3 of the owner's answers on what is still not built closed — their follow-ups #1051, #1052 and #1053 checked on prod read-only.
+> **Last verified: 2026-10-20**: Group By This Column (#1050) checked on prod read-only; its follow-up — the Payment Vouchers status groups by its kind, not each open advance's amount (branch `fix/group-status-category`).
+> **Last verified: 2026-10-20**: the phone Overview's point labels (#1048) checked on prod read-only; their 12-month follow-up (every other label under its point) on branch `fix/m-overview-labels-12m`.
+> **Last verified: 2026-10-20**: Duplicate (#1049) checked on prod read-only; its follow-up — an AP payment's copy leaves the description blank (branch `fix/ap-copy-no-description`).
+> **Last verified: 2026-10-20**: Group By This Column built on branch `feat/grid-group-by-column` (item 2 of the owner's answers on what is still not built).
+> **Last verified: 2026-10-20**: Duplicate on Payment Vouchers, AP Payments and Receipts built on branch `feat/duplicate-pv-ap-receipt` (with BUG-2026-10-20-346); the trade-finance line's figure taken out of item 1 below (the repo is public — figures stay in the checkpoint).
+> **Last verified: 2026-10-20**: the phone Overview's percentage points now carry their figure (branch `fix/m-overview-point-labels`).
+> **Last verified: 2026-10-20**: the owner's answers on what is still not built from the design logged (Duplicate and Group By This Column 「可以」) with his phone Overview ask (the points carry no percentage).
+> **Last verified: 2026-10-20**: the owner's picks from the design list closed out — item 9 done (owner: 「可以，编辑表保持现在这样」), items 2, 11 and the #1046 follow-up checked on prod read-only. Left with the owner: the trade-finance limit to key (item 1), the swipe back to try on the iPhone home-screen app (item 15).
+> **Last verified: 2026-10-20**: a follow-up from the prod check of #1043 on branch `fix/coa-special-labels` (every special type named; the Edit form keeps an unlisted one; a double-click selects no text); item 9 batch 1 shipped in #1045.
+> **Last verified: 2026-10-20**: item 9 started — the e-Invoice lists in the Payment Vouchers table standard (branch `feat/einvoice-pv-tables`); items 13 / 14 checked on prod read-only; item 11 shipped in #1044.
+> **Last verified: 2026-10-20**: item 11 (open / switch motion) built on branch `feat/finance-motion`; items 13 / 14 shipped in #1043; item 8 checked on prod read-only.
+> **Last verified: 2026-10-20**: items 13 (the Chart of Accounts list, drag tree kept) and 14 (Trial Balance row menu) built on branch `feat/coa-list-tb-menu`; item 1 checked on prod read-only; item 8 shipped in #1042.
+> **Last verified: 2026-10-20**: item 8 (Supplier Discount — restore a cancelled note) built on branch `feat/supplier-discount-restore`; item 3 checked on prod read-only; item 1 shipped in #1041.
+> **Last verified: 2026-10-20**: item 1 (Settings › Trade Finance Lines — tenor + limit, used / available, the over-limit warning) built on branch `feat/trade-finance-lines`; item 6 checked on prod read-only; item 3 shipped in #1040.
+> **Last verified: 2026-10-20**: item 3 (Fixed Assets undo / restore / the month's list) built on branch `feat/fixed-assets-undo-restore-export`; items 7, 12, 16 checked on prod read-only; item 6 shipped in #1039.
+> **Last verified: 2026-10-20**: item 6 (AP Invoices tick-box print / export, row menu Print / Edit / Copy / Void) built on branch `feat/ap-invoices-bulk-menu`; item 16 shipped in #1038.
+> **Last verified: 2026-10-20**: item 16 (Creditor Aging's lower half — Repay out, Contra to Monthly, the statements to AP Invoices / Other Debtor Bills) built on branch `feat/creditor-aging-lower-half`; items 7 and 12 shipped in #1037.
+> **Last verified: 2026-10-20**: items 7 (Creditor List right-click Edit) and 12 (the Daily Cash Position name) built on branch `feat/daily-cash-position-name`; item 2 (credit / debit notes) shipped in #1036.
+> **Last verified: 2026-10-20**: the dashboard follow-up (#1035) checked on prod read-only — item 10 done; item 2 (credit / debit note Edit, Duplicate, Delete) on branch `feat/notes-edit-duplicate-delete`.
+> **Last verified: 2026-10-20**: the Financial Dashboard's desktop (#1033) and phone (#1034) halves checked on prod read-only; the follow-up from that check on branch `fix/dashboard-design-labels-tabs`.
+> **Last verified: 2026-10-20**: the Financial Dashboard's desktop half shipped (#1033); the phone half and the swipe back on branch `feat/m-finance-dashboard-design`.
+> **Last verified: 2026-10-20**: the owner's picks from the design list logged (13 to build, 2 not wanted, 3 questions back to him), then his answers to the three and his order — the Financial Dashboard first; its desktop half on branch `feat/finance-dashboard-design-look`.
+> **Last verified: 2026-10-20**: Document Numbering (#1031) prod-verified read-only; the answer to the owner's ask about the Claude Design handoff logged (what is not built, by page).
+> **Last verified: 2026-10-20**: the owner's answers on items 2 and 3 logged (no SST; numbering as proposed, built on branch `feat/doc-numbering-settings`; no landed cost; pre-opening invoices not now) and his next ask (what of the Claude Design handoff is not built).
+> **Last verified: 2026-10-20**: item 1 shipped (#1029) and prod-checked read-only; the Generate list now leaves out only the keyed opening balances (branch `fix/einvoice-candidates-opening`).
+> **Last verified: 2026-10-20**: item 1 of the owner's answers (e-Invoice tracking) built on branch `feat/einvoice-myinvois-tracking`, with BUG-2026-10-20-345.
+> **Last verified: 2026-10-19**: the owner's answers on what is left logged (e-Invoice tracking and the Settings trio to build; pre-opening invoices to report first; five items not doing).
+> **Last verified: 2026-10-19**: the owner's next asks logged (Reference fields, loading speed, the phone dashboard's missing sections).
+> **Last verified: 2026-10-18**: item 9 done — part B prod-verified read-only (#984); the ranked list is finished except item 8 (paused by the owner).
+> **Last verified: 2026-10-18**: item 9 part A prod-verified (#983); part B (Close Year / Reopen, the lock) on branch `feat/fiscal-year-close-lock`.
+> **Last verified: 2026-10-18**: item 10 done (#982 prod-read); item 9 part A on branch `feat/fiscal-year-pickers`.
+> **Last verified: 2026-10-18**: item 10 part 1 merged (#981, prod-read: the running month's log reads every trail with no warning); part 2 on branch `feat/finance-change-log-2` (BUG-2026-10-18-326 found in the prod read).
+> **Last verified: 2026-10-18**: item 10 part 1 (All changes) on branch `feat/finance-change-log`.
+> **Last verified: 2026-10-18**: item 12 prod-verified (#978), its first-month display fix on branch `fix/wip-card-no-ratio` (BUG-2026-10-18-325).
+> **Last verified: 2026-10-18**: item 17 part 2 prod-verified (#976), item 17 done; item 12 on branch `feat/wip-by-production-order`.
+> **Last verified: 2026-10-17**: item 4 batch B merged (#966); batch C (other-party names list, Audit Log) on branch `feat/finance-grids-c`.
+> **Last verified: 2026-10-17**: item 5 prod-verified after #964; item 4 batch A merged (#965), batch B (other-party bills / payments) on branch `feat/finance-grids-b`.
+> **Last verified: 2026-10-17**: item 7 prod-verified (#963); item 4 batch A (Fund Transfer, AP Invoices) on branch `feat/finance-grids-a`.
+> **Last verified: 2026-10-17**: item 5's prod tie-out found three as-at gaps (a supplier credit note dated by its knock-off, an interest line moved between draws, pre-opening bills paid after the date) — fixed on branch `fix/aging-as-at-tie`; item 7 merged (#963).
+> **Last verified: 2026-10-17**: item 6 prod-verified (#961); item 5 merged (#962); item 7 in progress on branch `feat/finance-party-lists`.
+> **Last verified: 2026-10-17**: items 13 (#960) and 19 (#956, #959) prod-verified; item 6 merged (#961); item 5 in progress on branch `feat/aging-as-at`.
+> **Last verified: 2026-10-17**: item 13 merged (#960); item 19 prod-checked (#956); item 6 in progress on branch `feat/aging-code-column`.
+> **Last verified: 2026-10-17**: item 19 follow-up merged (#959); item 13 in progress on branch `feat/cash-position-tf-due`.
+> **Last verified: 2026-10-17**: item 3 merged (#958); item 19 follow-up on branch `fix/delivery-return-cn-blocked`.
+> **Last verified: 2026-10-17**: item 2 prod-checked read-side (#955); item 19 merged (#956); item 3 in progress on branch `feat/ocb-scan-every-bill`.
+> **Last verified: 2026-10-17**: item 19 in progress on branch `fix/delivery-return-cn-status`.
+> **Last verified: 2026-10-17**: item 1 prod-verified (#954); item 2 in progress on branch `feat/finance-notes-post`; the owner's answers on items 17 and 18 logged.
+> **Last verified: 2026-10-17**: the owner's answers on the remaining finance v2 list logged as a new entry; item 1 in progress on branch `fix/finance-report-gap-rows`.
+> **Last verified: 2026-10-17**: items 6 (#951) and 7 (#952) prod-verified; the owner's-answers entry closed.
+> **Last verified: 2026-10-17**: item 7 (credit note from a delivery return) in progress on branch `feat/finance-v2-cn-from-return`.
+> **Last verified: 2026-10-17**: items 4 (#949) and 5 (#950) prod-verified; item 6 in progress on branch `feat/finance-v2-creditor-aging`.
+> **Last verified: 2026-10-17**: item 5 (other debtors in Debtor Aging) in progress on branch `feat/finance-v2-aging-other-parties`.
+> **Last verified: 2026-10-17**: the print layout (#948) prod-verified; the party fields (item 4) in progress on branch `feat/finance-v2-party-fields`.
+> **Last verified: 2026-10-17**: the owner's answers on the finance v2 open questions logged as a new entry (branch `docs/finance-v2-asks-1017`).
+> **Last verified: 2026-10-17**: BUG-2026-10-17-308 (#945) prod-verified; plan 8 closed.
+> **Last verified: 2026-10-17**: plan 8 part C (#944) prod-checked — Daily Cash Position verified, the Finance Dashboard's month bug (BUG-2026-10-17-308) found and fixed on branch `fix/m-dashboard-anchor-month`.
+> **Last verified: 2026-10-17**: plan 8 parts A (#942) and B (#943) prod-verified; part C (Finance Dashboard, Daily Cash Position) added to its entry, branch `feat/finance-v2-mobile-c`.
+> **Last verified: 2026-10-17**: BUG-2026-10-17-307 (#941) prod-verified; plan 8 part B (the four reports on the phone) added to its entry.
+> **Last verified: 2026-10-17**: plan 7 (#940) prod-verified and closed; branch `feat/finance-v2-mobile` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-17**: BUG-2026-10-17-307 (the phone's Receivables at RM 0.00) added as a new entry, branch `fix/m-receivables-aging-total`.
+> **Last verified: 2026-10-17**: plan 6 parts A (#938) and B (#939) prod-verified, plan 6 closed; plan 7 part B (Forecast P&L) added to its entry.
+> **Last verified: 2026-10-17**: branch `feat/finance-v2-forecasting` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-17**: plan 6 part B (Setup) built on branch `feat/finance-v2-setup`.
+> **Last verified: 2026-10-17**: BUG-2026-10-17-306 (#937) prod-verified; plan 5 closed.
+> **Last verified: 2026-10-17**: finance v2 plan 5 part B (#936) prod-verified (entry items 2–4).
+> **Last verified: 2026-10-17**: branch `feat/finance-v2-einvoice` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-17**: BUG-2026-10-17-306 (found in the plan 5 part B prod check) added to the plan 5 entry, branch `fix/ap-invoices-cancelled-outstanding`.
+> **Last verified: 2026-10-17**: finance v2 plan 5 part A (#935) prod-verified; part B (Tasks 2–3) added to its entry, branch `feat/finance-v2-debtors-creditors-b`.
+> **Last verified: 2026-10-17**: the owner's three answers (#934) prod-verified; plan 4 closed; branch `feat/finance-v2-debtors-creditors` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-17**: finance v2 plan 4 part C (#933) prod-verified; the owner's three answers added as a new entry.
+> **Last verified: 2026-10-17**: finance v2 plan 4 part B (#932) prod-verified; part C (Stock Take, Cash Book) added to its entry.
+> **Last verified: 2026-10-17**: finance v2 plan 4 part A (#931) prod-verified; part B (Labour, Fixed Assets) added to its entry.
+> **Last verified: 2026-10-16**: branch `feat/finance-v2-monthly` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-16**: finance v2 plan 3 part 6 (#929) prod-verified; part 7 (Overview) added to its entry.
+> **Last verified: 2026-10-16**: finance v2 plan 3 part 5 (#928) prod-verified; part 6 (Stock Summary, Balance Sheet look) added to its entry.
+> **Last verified: 2026-10-16**: finance v2 plan 3 part 4 (#927) prod-verified incl. BUG-2026-10-16-305; part 5 (Cash Flow) added to its entry.
+> **Last verified: 2026-10-16**: finance v2 plan 3 part 3 (#926) prod-verified; part 4 (Monthly P&L / Cost Structure, BUG-2026-10-16-305) added to its entry.
+> **Last verified: 2026-10-16**: finance v2 plan 3 part 2 (#925) prod-verified; part 3 (P&L) added to its entry.
+> **Last verified: 2026-10-16**: finance v2 plan 3 part 1 (#924) prod-verified; part 2 (General Ledger) added to its entry.
+> **Last verified: 2026-10-16**: branch `feat/finance-v2-reports` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-16**: finance v2 plan 2b (#923) prod-verified.
+> **Last verified: 2026-10-16**: branch `feat/finance-v2-daily-b` (to `main`) added below (its entry is the newest); plan 2a (#922) prod-verified.
+> **Last verified: 2026-10-16**: branch `feat/finance-v2-daily` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-16**: finance v2 plan 1 (#918) prod-verified.
+> **Last verified: 2026-10-16**: branch `feat/finance-v2-foundation` (to `main`) added below (its entry is the newest).
 
-## HK-0164 Outsource fabric issuance and completion (feat/hk0164-outsource-fabric-issue-staging, 2026-11-19)
+> **Last verified: 2026-10-16**: branch `fix/po-list-cache-main`, to `main` (ports staging #888, #889, #890; BUG-2026-10-16-295 to -299) added below (its entries are the newest).
+> **Last verified: 2026-10-15**: branch `fix/hk0002-import-blank-keeps` (to `main`, BUG-2026-10-19-375) added below.
+> **Last verified: 2026-10-15**: branch `feat/hk0005-scan-originals-learning` (to `staging`, ticket HK-0005) added below (its entry is the newest).
+> **Last verified: 2026-10-15**: branch `feat/hk-0025-production-notify` (to `staging`, ticket HK-0025) added below (its entry is the newest).
+> **Last verified: 2026-10-15**: branch `docs/hk0055-dept-efficiency-triage` (to `staging`, HK-0055 triage, docs only) added below (its entry is the newest).
+> **Last verified: 2026-10-15**: branch `feat/dept-revenue` (to `staging`, department revenue + Bedframe/Sofa split on /dashboard) added below (its entry is the newest).
+> **Last verified: 2026-10-14**: BUG-87 re-test entry below closed (#852 verified on staging; branch `docs/bug286-287-staging-verified`).
+> **Last verified: 2026-10-14**: branch `fix/pi-revoid-and-finance-auto-receipt` (to `staging`, BUG-87 follow-up, BUG-2026-10-14-286/287) added below (its entry is the newest).
+> **Last verified: 2026-10-14**: branch `design/mobile-ui-foundation` (Phase 0 mobile UI foundation, local only) added below.
+> **Last verified: 2026-10-13**: branch `design/mobile-home-dashboard` (to `staging`, mobile Updates Phase 1) added below (its entry is the newest).
+> **Last verified: 2026-10-13**: branch `design/mobile-home-dashboard` (to `staging`, phone Home two views) added below.
+> **Last verified: 2026-10-13**: branch `feat/kpi-urgent-points-editable` (to `staging`) added item 6 to the urgent orders KPI entry below.
+> **Last verified: 2026-10-13**: branch `feat/kpi-delivery-score-breakdown` (to `staging`) added item 5 to the urgent orders KPI entry below.
+> **Last verified: 2026-10-13**: branch `chore/sync-staging-from-main-1013` (to `staging`, staging<-main sync) added below (its entry is the newest).
+> **Last verified: 2026-10-13**: branch `fix/it-support-sort-cycle` (to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-13**: branch `fix/it-support-header-filters` (to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-13**: branch `feat/it-support-mobile-cards` (to `staging`, bell events) added below (its entry is the newest).
+> **Last verified: 2026-10-13**: branch `feat/it-support-mobile-cards` (to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-13**: branch `fix/claude-calls-via-sg-forwarder` (to `staging`, BUG-2026-10-13-284) added below (its entry is the newest).
+> **Last verified: 2026-10-12**: branch `feat/it-support-table-style` (to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-12**: branch `design/safe-area-fix` (/m safe-area fix) added below (its entry is the newest); `upstream/staging` merged in.
+> **Last verified: 2026-10-12**: branch `feat/it-support-empty-card` (to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-12**: branch `feat/it-support-list-layout` (to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-12**: branch `feat/it-support-form-tweaks` (to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-12**: branch `fix/credit-no-dispatch-check` (to `staging`, BUG-2026-10-12-282) added below (its entry is the newest).
+> **Last verified: 2026-10-12**: branch `feat/it-support` (to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-12**: branch `fix/export-all-pages` (to `staging`) closed item 3 of the list Export entry below.
+> **Last verified: 2026-10-12**: branch `fix/export-all-pages` (to `staging`, BUG-2026-10-12-281) added below (its entry is the newest).
+> **Last verified: 2026-10-12**: BUG-87 entry got item 5 (staging check of #803 found a snake_case read; fix on `fix/bug87-auto-grn-read`).
+> **Last verified: 2026-10-12**: branch `fix/bug87-po-overdue-stock-check` (to `staging`, BUG-87, BUG-2026-10-12-279) added below (its entry is the newest).
+> **Last verified: 2026-10-12**: branch `fix/grid-export-computed-columns` (to `staging`, BUG-2026-10-12-278) added below (its entry is the newest).
+> **Last verified: 2026-10-09**: branch `feat/po-picker-show-supplier` (BUG-98 follow-up to `staging`) added item 5 to the BUG-98 entry below.
+> **Last verified: 2026-10-09**: branch `fix/po-line-material-supplier-only` (BUG-98 follow-up to `staging`) added item 4 to the BUG-98 entry below.
+> **Last verified: 2026-10-09**: branch `feat/po-supplier-combobox-material-modal` (BUG-98 to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-09**: branch `feat/dashboard-compare-plant-card-drills` (to `staging`) added item 11 to the Plant Load entry below.
+> **Last verified: 2026-10-09**: branch `feat/batch-exports-from-houzs` (to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-09**: branch `feat/dev64-price-list-default-column` (DEV-64 to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-09**: branch `fix/worker-i18n-popups-and-date` (to `staging`, then `main`) added below (in progress, its entry is the newest).
+> **Last verified: 2026-10-09**: branch `feat/dashboard-month-static-kpis` (to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-08**: branch `feat/plant-load-14d` (to `staging`, BUG-2026-10-08-285, logged as 269) added below (its entry is the newest).
+> **Last verified: 2026-10-08**: branch `fix/bom-module-guide-anchors` (to `staging`) added item 5b to the editable WIP types entry below.
+> **Last verified: 2026-10-08**: branch `feat/bom-variant-fields-list` (to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-08**: branch `fix/kpi-delivered-last-leg-myt` (to `staging`, BUG-2026-10-08-267) added below (its entry is the newest).
+> **Last verified: 2026-10-07**: branch `feat/kpi-dept-efficiency-daily-chart` (DEV-36 follow-up to `staging`) added below (its entry is the newest).
+> **Last verified: 2026-10-07**: branch `chore/sync-staging-from-main-1007` (staging<-main merge): both trackers merged, main-only entries added, entry below.
+> **Last verified: 2026-10-13**: Stock Summary blank-month FG / WIP (#830) prod-verified.
+> **Last verified: 2026-10-13**: branch `feat/stock-summary-blank-month-fg-wip` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-13**: blank-month FG / WIP from the production orders (#829) prod-verified.
+> **Last verified: 2026-10-13**: branch `feat/pnl-live-fg-wip` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-13**: branch `feat/it-support-to-main` (IT Support staging to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-13**: branch `fix/claude-calls-via-sg-forwarder-main` (to `main`, BUG-2026-10-13-284) added below (its entry is the newest).
+> **Last verified: 2026-10-12**: running-month labour to date (#818) prod-verified.
+> **Last verified: 2026-10-12**: branch `feat/pnl-running-month-labour-to-date` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-12**: Labor Cost incl. EPF & Allowances card (#814) prod-verified.
+> **Last verified: 2026-10-12**: branch `feat/labor-cost-incl-payroll-card` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-12**: finance dashboard Production Revenue (#811) prod-verified.
+> **Last verified: 2026-10-12**: branch `feat/cost-structure-production-revenue` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-12**: branch `fix/po-picker-duplicate-supplier-rows` (BUG-2026-10-12-276, to `main`) added item 7 to the BUG-98 to-main entry below.
+> **Last verified: 2026-10-09**: Journal Entries undone fold (#798) prod-verified.
+> **Last verified: 2026-10-09**: branch `feat/system-journal-undone-fold` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-09**: branch `feat/po-picker-row-per-supplier` (BUG-98 follow-up, to `main`) added item 6 to the BUG-98 to-main entry below.
+> **Last verified: 2026-10-09**: branch `feat/po-picker-show-supplier-main` (BUG-98 follow-up, staging #790 to `main`) added item 5 to the BUG-98 to-main entry below.
+> **Last verified: 2026-10-09**: branch `feat/bug98-po-supplier-picker-main` (BUG-98 staging to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-09**: branch `feat/dev64-price-list-default-column-to-main` (DEV-64 staging to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-09**: branch `fix/worker-i18n-popups-and-date` (to `staging`, then `main`) added below (in progress, its entry is the newest).
+> **Last verified: 2026-10-09**: stock-take priced count (#775), price-list hint fix (#776) and price-list prefill (#778) all prod-verified.
+> **Last verified: 2026-10-09**: branch `fix/co-scan-po-creates-co` (to `main`, BUG-2026-10-09-271) added below (its entry is the newest).
+> **Last verified: 2026-10-09**: branch `docs/outsourced-ot-box-next-time` (to `main`) added item 7 (outsourced staff OT box, next time) to the hourly-rate entry below.
+> **Last verified: 2026-10-08**: branch `feat/bom-variant-fields-list-main` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-08**: branch `fix/ot-hourly-rate-display` (to `main`, second commit of #759) closed item 5 of the hourly-rate entry below (the ÷9 rule is seeded from 2026-10-01).
+> **Last verified: 2026-10-08**: branch `fix/ot-hourly-rate-display` (to `main`, BUG-2026-10-08-269) added below (its entry is the newest).
+> **Last verified: 2026-10-08**: branch `feat/kpi-dept-efficiency-daily-chart-main` (to `main`, DEV-36) added below (its entry is the newest).
+> **Last verified: 2026-10-08**: branch `feat/editable-wip-types-main-v2` (staging #752 to `main`, second try after #753 was reverted by #754) updated the entry below.
+> **Last verified: 2026-10-08**: branch `feat/editable-wip-types-main` (staging #752 to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-08**: branch `fix/kpi-delivery-rules-main` (to `main`) (BUG-2026-10-08-267) added below (its entry is the newest).
+> **Last verified: 2026-10-07**: branch `feat/dev08-pillow-follows-sofa-to-main` (DEV-08 staging to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-07**: branch `fix/empty-auto-invoice-guard` (to `main`, BUG-2026-10-07-266) added below (its entry is the newest).
+> **Last verified: 2026-10-07**: branch `perf/production-dept-tab-cache-main` (#734 to `main`, BUG-2026-10-07-265) added below (its entry is the newest).
+> **Last verified: 2026-10-07**: branch `feat/dev39-kpi-view-calculation-to-main` (DEV-39 staging to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-07**: branch `feat/dev36-kpi-department-to-main` (DEV-36 staging to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-07**: branch `fix/bug06-do-duplicate-guard-main` (BUG-06 to `main`, BUG-2026-09-30-223) added below (its entry is the newest).
+> **Last verified: 2026-10-07**: branch `feat/dev37-kpi-self-view-to-main` (DEV-37 staging to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-07**: branch `fix/rm-uom-bottle-main` (DEV-20 follow-up to `main`, BUG-2026-10-07-262) added below (its entry is the newest).
+> **Last verified: 2026-10-06**: branch `feat/pay-card-main` (to `main`, BUG-2026-10-06-259) added below (its entry is the newest).
+> **Last verified: 2026-10-05**: fill job cards stuck at 0 minutes (#696, BUG-2026-10-05-256) closed ✅ with its prod run.
+> **Last verified: 2026-10-05**: branch `fix/worker-pay-late-daily-rate` (to `main`, BUG-2026-10-05-258) added below (its entry is the newest).
+> **Last verified: 2026-10-05**: branch `fix/worker-pay-advance-line-main` (to `main`, BUG-2026-10-05-257) added below (its entry is the newest).
+> **Last verified: 2026-10-05**: branch `fix/backfill-zero-minutes-open-cards` (to `main`, BUG-2026-10-05-256) added below (its entry is the newest).
+> **Last verified: 2026-10-05**: branch `fix/bom-master-template-accessory` (to `main`, BUG-2026-10-05-255) added below (its entry is the newest).
+> **Last verified: 2026-10-05**: branch `fix/bom-minutes-leading-zero-main` (to `main`, BUG-2026-10-05-254) added below (its entry is the newest).
+> **Last verified: 2026-10-05**: branch `feat/bom-manual-minutes-main` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-05**: branch `feat/kpi-assign-unassign-to-main` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-05**: branch `feat/permissions-tab-main` (Permissions tab, staging to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-02**: finance right-click row menus + Esc + fund transfer description edit (#680) closed ✅ with its prod check.
+> **Last verified: 2026-10-02**: branch `feat/m-install-and-desktop-switch` (to `main`, BUG-2026-10-02-250) added below (its entry is the newest).
+> **Last verified: 2026-10-02**: branch `feat/dev31-worker-dept-hours-main` (DEV-31 to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-02**: branch `feat/schedule-summary-email-to-main` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-02**: one Scan on Payment Vouchers (#673) closed ✅ with its prod check.
+> **Last verified: 2026-10-01**: one Scan on Payment Vouchers in progress (branch `feat/pv-scan-one-button`).
+> **Last verified: 2026-10-02**: branch `feat/email-reports-to-main` (to `main`) added below (its entry is the newest).
+> **Last verified: 2026-10-01**: branch `fix/bom-editor-layered` (BUG-2026-10-01-247, Edit BOM tree back to layered colour cards) added below (its entry is the newest).
+> **Last verified: 2026-10-01**: OCB attachments + New AP Payment popup (#668) closed ✅ with its prod check.
+> **Last verified: 2026-10-01**: OCB attachments + New AP Payment popup in progress (branch `feat/ocb-attachments-ap-popup`).
+> **Last verified: 2026-10-01**: accessories entry (BUG-2026-10-01-244) got item 7, the (FC) follow-up on branch `claude/main-accessories-duplicate-cards-fdxaik`.
+> **Last verified: 2026-10-01**: finance plan batch 4 (#665) closed ✅ with its prod check — the plan is done.
+> **Last verified: 2026-10-01**: finance plan batch 3 (#664) closed ✅ with its prod check; batch 4 in progress (branch `feat/finance-tables-drills`).
+> **Last verified: 2026-10-01**: finance plan batch 2 (#663) closed ✅ with its prod check; batch 3 in progress (branch `feat/finance-scan-learn`).
+> **Last verified: 2026-10-01**: finance plan batch 2 in progress (branch `feat/pv-popup-form-transfer`).
+> **Last verified: 2026-10-01**: finance plan batch 1 (#662) closed ✅ with its prod check.
+> **Last verified: 2026-10-01**: owner said start — batch 1 of the finance plan in progress (branch `feat/finance-sidebar-accordion-selfcheck-wording`).
+> **Last verified: 2026-10-01**: branch `fix/worker-history-snapshot-stale` (BUG-2026-10-01-245) added below (its entry is the newest).
+> **Last verified: 2026-10-01**: branch `fix/accessory-l1-only-job-cards-main` (BUG-2026-10-01-244, staging #656) added below (its entry is the newest).
+> **Last verified: 2026-10-01**: finance improvement plan logged below as ⚪ queued (owner confirmed every point; start on his word).
+> **Last verified: 2026-10-01**: branch `fix/dev08-accessory-so-ready` (DEV-08) added below (its entry is the newest).
+> **Last verified: 2026-09-30**: branch `feat/dev22-worker-penalty` (to `staging`) added below (in progress, its entry is the newest).
+> **Last verified: 2026-10-01**: branch `feat/cn-pdf-size-column` (DEV-30) added below (its entry is the newest).
+> **Last verified: 2026-09-30**: #617 entry item 4 — owner re-posted the opening; creditor Self-check card green (measured).
+> **Last verified: 2026-09-30**: #617 (BUG-2026-09-30-229/-230, Self-check reconciliations + cancelled opening seeds) closed ✅ below with its prod check.
+> **Last verified: 2026-09-30**: branch `fix/pillow-fab-sew-sticker` (DEV-26) added below (its entry is the newest).
+> **Last verified: 2026-09-30**: branch `fix/selfcheck-recon-and-opening-seeds` added below (its entry is the newest).
+> **Last verified: 2026-09-30**: #616 (BUG-2026-09-30-228, receipt drill text) closed ✅ below with its prod check.
+> **Last verified: 2026-09-30**: branch `fix/drill-receipt-description` added below (its entry is the newest); the #614 entry corrected (its receipt premise was wrong).
+> **Last verified: 2026-09-30**: branch `feat/org-chart-to-main` (org-chart photos + Add Department, staging → main) added below (its entry is the newest).
+> **Last verified: 2026-09-30**: #614 (drill labels / empty descriptions) closed ✅ below with its prod check.
+> **Last verified: 2026-09-30**: branch `fix/drill-variant-noise` added below (its entry is the newest); #612 closed ✅ with its prod check.
+> **Last verified: 2026-09-30**: branch `fix/drill-names-tf-and-pi-edits` added below (its entry is the newest).
+> **Last verified: 2026-09-30**: #607 (Balance Sheet inline drill) and #609 (its counterparty names) closed ✅ below with their prod checks.
+> **Last verified: 2026-09-30**: branch `fix/drill-names-on-bs-documents` added below (its entry is the newest).
+> **Last verified: 2026-09-30**: branch `feat/bs-inline-drill` added below (its entry is the newest).
+> **Last verified: 2026-09-30**: #606 (P&L drill like the Cash Flow drill) closed ✅ below with its prod check.
+> **Last verified: 2026-09-30**: branch `feat/pl-drill-like-cashflow` added below (its entry is the newest).
+> **Last verified: 2026-09-30**: #605 (Cash Flow drill Ref. 2 = counterparty) closed ✅ below with its prod check.
+> **Last verified: 2026-09-30**: branch `feat/cashflow-drill-party-ref` added below (its entry is the newest).
+> **Last verified: 2026-09-30**: branch `feat/production-overview-cards-narrow-main` added below as item 5 of the Production Overview Cards to `main` entry (#597 merged).
+> **Last verified: 2026-09-30**: branch `feat/production-overview-cards-main` added below (its entry is the newest).
+> **Last verified: 2026-09-30**: #598 (Cash Flow stock accounts → Raw Materials) closed ✅ below with its prod check.
+> **Last verified: 2026-09-30**: branch `feat/cashflow-stock-accounts-rm` added below (its entry is the newest).
+> **Last verified: 2026-09-30**: #594 (General Ledger source links) closed ✅ below.
+> **Last verified: 2026-09-30**: branch `fix/gl-source-link-opens-pi` added below (its entry is the newest).
+> **Last verified: 2026-09-29**: #588 (Cash Flow drill tidy + payroll month) closed ✅ below with its prod check; #589 corrected its fallback note.
+> **Last verified: 2026-09-29**: branch `feat/cashflow-drill-tidy` added below (its entry is the newest).
+> **Last verified: 2026-09-29**: #587 (Cash Flow inline drill) closed ✅ below with its prod check.
+> **Last verified: 2026-09-29**: branch `feat/cashflow-inline-drill` added below (its entry is the newest).
+> **Last verified: 2026-09-29**: #586 (P&L inline drill) closed ✅ below with its prod check.
+> **Last verified: 2026-09-29**: branch `feat/pl-inline-drill` added below (its entry is the newest).
+> **Last verified: 2026-09-29**: #581 (Cash Flow staff-contribution accruals → General Expense) closed ✅ below with its prod check.
+> **Last verified: 2026-09-29**: branch `fix/cashflow-staff-contribution-accruals` added below (its entry is the newest).
+> **Last verified: 2026-09-29**: Cash Flow "Unallocated · STOCK - FABRIC M" entry added below — no code; branch `feat/cashflow-stock-accounts-raw-materials` dropped.
+> **Last verified: 2026-09-29**: #575 (AP Invoices popups) and #578 (Cash Flow cash view) closed ✅ below with their prod measurements.
+> **Last verified: 2026-09-29**: branch `feat/ap-invoices-popup` added below (its entry is the newest); the 410-0000 entry (#573) closed ✅ with its prod measurements.
+> **Last verified: 2026-09-29**: branch `fix/staging-no-nightly-wipe` added below (PR #570 open, its entry is the newest).
+> **Last verified: 2026-09-29**: branch `feat/production-multi-select-filters` added below (open, its entry is the newest).
+> **Last verified: 2026-09-25**: branch `feat/dashboard-efficiency-employee-drill` (stacked on `fix/dashboard-tighter-padding`, PR #533) added below (committed, not pushed, its entry is the newest).
+> **Last verified: 2026-09-25**: branch `fix/dashboard-tighter-padding` added below (not committed, its entry is the newest).
+> **Last verified: 2026-09-25**: branch `feat/dashboard-kpi-no-icons` (PR #524 to `main`, open) is the newest entry below, items 1 to 17 checked against the branch. The Attendance log, time audit dates and Department Status branches are folded into it (#525, #526, #527 closed).
+> **Last verified: 2026-09-25** — branch `feat/ocr-dashboard-tab` entry below updated: PR #522 open, BUG-2026-09-25-192 fixed, historical model fallback added.
+> **Last verified: 2026-09-24** — branch `feat/dashboard-exp-ops-layout` added below (not committed, its entry is the newest).
+> **Last verified: 2026-09-24** — DEV-14 entry below updated: #510 MERGED; the per-line column was the wrong shape — branch `fix/pi-document-discount` (→ `main`) moves it to ONE invoice-level discount (BUG-2026-09-24-188).
+> **Last verified: 2026-09-24** — branch `feat/dashboard-experimental-parity` entry updated below (PR #505 open; its entry is the newest).
+> **Last verified: 2026-09-23** — branch `fix/production-auto-load` added below (open, its entry is the newest).
+> **Last verified: 2026-09-23** — branch `fix/so-duplicate-ref-saves-draft` added below (open, its entry is the newest).
+> **Last verified: 2026-09-22** — branch `fix/scan-queue-client-driven` added below (open, its entry is the newest).
+> **Last verified: 2026-09-22** — branch `fix/datagrid-selection-loop` added below (open, its entry is the newest). Previously: branch `fix/delivery-tab-switch-pagination` (MERGED as #467). Previously: branch `feat/po-search-line-items` added below (open, pushed, its entry is the newest). Previously: branch `feat/po-supplier-searchable-select` (MERGED as #459). The committed merge-conflict markers that sat inside the Houzs entry on `main` were resolved here (kept the full text, which is a superset).
+> **Last verified: 2026-09-22** — branch `fix/delivery-loading-gate-po-paging` added below (open, its entry is the newest). Previously: branch `fix/delivery-tab-switch-pagination` (MERGED as #467). Previously: branch `feat/po-search-line-items` added below (open, pushed, its entry is the newest). Previously: branch `feat/po-supplier-searchable-select` (MERGED as #459). The committed merge-conflict markers that sat inside the Houzs entry on `main` were resolved here (kept the full text, which is a superset).
+> **Last verified: 2026-09-22** — branch `feat/po-supplier-searchable-select` added below (open, pushed, no PR). NOTE: the 2026-09-22 Houzs entry below still carries committed merge-conflict markers (`> **Last verified: 2026-09-22** — branch `feat/service-dashboard-root-cause-graph` added below (stacked on the staging sync PR).
+> **Last verified: 2026-09-22** — branch `fix/service-dashboard-other-catch-all` added below (open, pushed, no PR).
+> **Last verified: 2026-09-22** — branch `feat/po-search-line-items` added below (open, pushed, its entry is the newest). Previously: branch `feat/po-supplier-searchable-select` (MERGED as #459). The committed merge-conflict markers that sat inside the Houzs entry on `main` were resolved here (kept the full text, which is a superset).
+> **Last verified: 2026-08-14** — branch `fix/on-time-delivery-and-decisions` added below (open, not merged, its entry is the newest; its bug ids were renumbered 130-133 → 140-143 because `feat/leave-entitlement` claimed 130-133 and merged to `main` first). Previously: branch `feat/leave-entitlement` (MERGED as #326). Previously: branch `feat/job-card-completed-at` added below (open, not merged). Previously: branch `fix/security-posture` added below (open, not merged). Previously: PRs #304/#310/#312/#313/#314/#315/#316/#317 all MERGED and
+> **Last verified: 2026-08-14** — branch `feat/pcb-calculation` added below (open, not merged, its entry is the newest). Previously: branch `feat/job-card-completed-at` added below (open, not merged). Previously: branch `fix/security-posture` added below (open, not merged). Previously: PRs #304/#310/#312/#313/#314/#315/#316/#317 all MERGED and
+> **Last verified: 2026-08-14** — restamped on branch `fix/money-input-parsing` (its entry is the newest below, not yet deployed). PRs #304/#310/#312/#313/#314/#315/#316/#317 all MERGED and
+> deployed; zero PRs open, one worktree. Previously verified against the merged PRs on `main` (#266-#300) plus the open PRs #304 (branch `fix/stock-grn-org-filter`) and the accounting-audit branch `fix/accounting-audit`, whose entry is the newest below. This file is a live queue — restamp it whenever you add or close an item.
+
+Durable, cross-session list of assigned / in-progress / shipped work so nothing is
+forgotten. **Newest first. Update on every state change** (assigned → in progress →
+shipped/parked). Re-read this + `MEMORY.md` at the start of each session and before
+reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
+
+Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
+
+## 🔵 Every department locked by the BOM on every product; nothing waits for Fibre (owner 2026-12-23, fix/lock-looks-through-fibre, BUG-2026-12-23-849)
+
+## 🔵 Sequence lock covers the bedframe line (owner 2026-12-23 「bedframe 也lock」, feat/bedframe-sequence-lock)
+- Bedframe Upholstery waits for Webbing and (headboard) Foam Bonding; Foam Bonding waits for Foam Cutting where the BOM has it. Webbing already waited for Framing. Accessory unchanged. PR open, not deployed.
+
+## ✅ Sequence lock covers the sofa line (owner 2026-12-23, #1846; padlocks seen live on Webbing, Foam Bonding, Upholstery)
+- SOFA orders only: Webbing waits for Framing; Foam Bonding waits for Webbing and Foam Cutting; the step after Foam Bonding waits for it. Foam Cutting waits for nothing. Bedframe and accessory unchanged. PR open, not merged, not deployed.
+
+## 🔵 Packing list numbers its lines 1..n across DOs (owner 2026-12-23 「这些顺着123456789 item 不用新的DO 重新跳」, fix/container-list-numbering)
+
+## 🔵 WIP inventory tallies with the physical count (owner 2026-12-23 「做」, fix/foam-cutting-parallel)
+- Cancelled orders hold no WIP (BUG-2026-12-23-848, fix/wip-skip-cancelled); run the reset again once live.
+- Foam Cutting is cut first: it no longer waits for Webbing or uses up its stock; Foam Bonding takes both (BUG-2026-12-23-846).
+- `POST /api/inventory/wip/reset` (SUPER_ADMIN, dry run unless `{"confirm": true}`) sets every WIP balance to what the job cards say; old figures stay in `wip_stock_resets`. Not run yet.
+- 38 STOOL / CSL sofa BOMs got a 20-minute Foam Cutting step (production data, done 2026-12-23).
+- Next: the owner's count per department -> adjust completions (he approves the list first) -> run the reset -> compare again -> lock the sofa line -> he reprints the schedules.
+
+## 🔵 Labor Cost: per-day Sunday and OT; no mark on changed prices (owner 2026-12-23 「Labor Cost 报表的星期天也改成1.5倍」 + 「更改过的价格不需要感叹号」, #1842)
+
+## ✅ Order notices show the customer PO; Current Status line dropped (owner 2026-12-15 「可以把顾客的PO 也放进去」 + 「current status 不需要了吧？done就remove了」, feat/order-notice-customer-po)
+- Each order block in a Send Notification notice: Order No. / Customer PO / Model / Required Date. Customer PO = sales order customerPOId, "-" when none (consignment). Current Status removed: a finished order already leaves the worker notice (#1766). Block stays 4 lines so the worker-side pruning keeps working for old and new notices. Only NEW notices change.
+- Status: PR open.
+
+## ✅ Worker announcements: date always shown; finished orders leave order notices (owner 2026-12-15, #1766)
+- Merged + deployed 2026-12-15; owner checked the worker home on TEST-001 (Packing): dates shown, OVERDUE 9 orders pruned to 1.
+
+## 🔵 Worker announcements: date always shown; finished orders leave order notices (owner 2026-12-15 「没有annoucement的date 小小个？这些如果complete了不能remove掉？」 + 「是的」 to per-department removal, feat/worker-ann-date-autoclear)
+- Date: worker home shows each announcement's date in the badge row, visible even when folded (was only at the bottom of an opened notice, 10px).
+- Order notices (URGENT / OVERDUE …): on the worker GET, an order drops out of a worker's notice once that worker's department has finished all its cards on it (COMPLETED / TRANSFERRED / CANCELLED); fallback when the worker's departments have no card on the order = whole production order COMPLETED / CANCELLED. All orders done for that worker → notice hidden for them. Title count follows ("9 orders" → "8 orders"). Office Announcements list + archive keep the notice as sent.
+- Status: PR open.
+
+## 🔵 Audit trail: who, when, what changed (owner 2026-12-13 「every action shows who, when, and what changed (before / after)」, feat/audit-trail)
+- Ask: who created / who changed, when, changed fields old -> new for SO, production orders, DO, PO, GRN, job cards (incl. worker scans / stage completions), attendance, payroll (payslips, salary / rate changes). Capture at the server; one generic table; record the real operator for login-as / shared accounts; History in the UI where cheap; MCP `change_history` by document number with the reader's own permission.
+- Built: one generic before/after watcher (`src/api/lib/entity-audit.ts`, hooks in `entity-audit-routes.ts`) writing the existing `audit_events` table (no migration). Route-level `emitAudit` updates now keep changed fields only.
+- Login-as: Hookka has none (no impersonation route exists). Shared accounts: not verified (no production read access from this session).
+- Status: PR open, not merged, not deployed.
+
+## ✅ Department efficiency + Lim's KPI use Overall (owner 2026-12-09 「department 用overall的 然后lim的KPI 也是用overall的」, fix/dept-efficiency-overall)
+- Department Performance (desktop card + day rows, mobile cards) now headlines Overall (helpers / 杂工 included); the production-only figure moves to the small line underneath.
+- KPI `department_efficiency` (Chee, Laphii) = the tab's Overall figure. KPI `production_efficiency` (Lim, Laphii) = Overall too (helpers stay in the pool). Each worker's own efficiency allowance is untouched.
+- Follow-up same day 「全场都show overall helper 也要有output的」: EVERY efficiency figure is now Overall — Department Performance route + leader Team app + Floor Live + Dashboard Experimental (Employees / Departments / daily chart / insights) + Reports + A4 daily report + mobile. The separate "Overall … (incl. helpers)" line is gone (it would repeat the main number). Helpers show their own efficiency (earned ÷ every clocked hour) and are ranked / flagged like everyone.
+- Not changed (money): the per-worker efficiency allowance (payslip) keeps the helper scan-day rule; the worker's own phone (My Pay / history / scan) still shows "—" for a helper's allowance figure.
+- Shipped #1727; live check found the Department Performance snapshot cache still served the old helpers-out figure (102.4% vs 101.4%) — cache key bumped v2→v3 (fix/dept-perf-cache-v3).
+
+## 🔵 Fab Cut schedule shows every module's special (owner 2026-12-08 「SO-2611-442 有rubber wood 在sticker为什么production schedulelistingprint出来没有？确保我们全部special是有在各自情况」, fix/fabcut-merged-specials)
+- Cause: a sofa set's fabric is cut on ONE merged Fab Cut job card that lives on the first module's PO (SO-2611-442-01, "Nylon Fabric"). The schedule row / print / Fab Cut sticker read only that PO's special, so the console line's "Rubber Wood Top" (-02, no Fab Cut card of its own) never showed. The Fab Cut page also only loads POs that have a Fab Cut card, so the client can't see the sibling.
+- Fix: the production-orders read attaches `groupSpecialOrder` (every module's special in the same SO/CO + model + fabric, de-duplicated, tagged with the module when not shared by all) and the Fab Cut row + overview Fab Cut sticker use it.
+- Sweep: every other dept row / sticker is one PO = one special (already correct). SO "custom specials" already reach production as "OTHER: …" (checked SO-2612-033, SO-2611-423 live).
+
+## 🔵 Mobile follow-up batch (owner 2026-12-08 「Approved. Proceed with all seven items in one consolidated mobile follow-up PR」, fix/mobile-followup-batch)
+
+Ask: one mobile-only PR from `upstream/main` for M6, M8, M9, M13, M16, M17 and the safe subsets of M7 / M11. Desktop, shared backend, business rules, permissions and every earlier deferral unchanged; production read-only. Plan: `docs/audits/mobile-qa/FOLLOWUP-BATCH-PLAN.md` (local).
+1. ✅ M16 stale ComingSoon comments fixed; `Home.tsx` / `HomePhone.tsx` marked NOT MOUNTED but KEPT (8 tests read their source; deleting them is a separate owner call). BUG-2026-12-08-813..819 hold the rest.
+2. ✅ M17 linked Delivery Return read-only; Convert to Delivery Return and Copy SO hidden on the phone (BUG-817).
+3. ✅ M6 customers / employees / delivery-returns notices open the existing screen (BUG-813).
+4. ✅ M8 Employees sheets close on Back via the existing `backToClose` (BUG-814). Shell-wide bell deferred to the UI design review.
+5. ✅ M9 Edit held while eligibility loads; SalesDetailGate skeleton (BUG-815). Case link beyond 500 rows NOT done (needs a shared endpoint).
+6. ✅ M13 `m-hit` on lone small controls (BUG-816). Adjacent-gap controls need a spacing design.
+7. ✅ M7 retry only the failed upload (BUG-818); M11 address sent only when edited (BUG-819).
+Not touched: everything in the consolidated review sections 5 and 6.
+
+## 🔵 Mobile Phase 11 Products / Inventory / Warehouse (owner 2026-12-07 「Approved, one mobile-only Phase 11 PR」, feat/mobile-phase11-products-inventory-warehouse)
+
+Ask: one mobile-only PR from `upstream/main` for B11-1..8 plus the product-name presentation; desktop is the reference; shared APIs, permissions, product data and stock calculations unchanged; production read-only; owner reviews the UI before commit / push. Audit notes stay local in `docs/audits/mobile-qa/`.
+1. ✅ B11-1 Stock In/Out reads the ~7,000-row production-order list only for Stock In by a role that may stock in.
+2. ✅ B11-2 Comments no longer cite the non-existent `docs/WAREHOUSE-STOCK-LIMITATIONS.md`.
+3. ✅ B11-3 RM inactive / `~MERGED~` rows get a badge and stay in the list. Summary follows the DESKTOP rule (owner 2026-12-08): every row counts in Total / Low / Zero (snapshot 648 / 46 / 330); the badges only identify.
+3b. ✅ FG list: cleaned titles (sizes kept in the sub line), "In stock" chip, redundant Active badge dropped when every row is active. Rack sheet and stock-out picker use the same title with a SKU + size identity line; the small rack tile keeps the full name.
+4. ✅ B11-4 RM "Used in products" shows "Product usage is currently unavailable." and no longer calls the endpoint (server joins a column `bom_components` lacks; backend fix needed, flip `USED_IN_AVAILABLE` in `RmDetail.tsx`).
+5. ✅ B11-5 (mobile part) WIP KPIs show pieces in stock and negative rows instead of the net quantity; WIP detail has a neutral loading note. 🟡 The 8.1 MB cold-link read stays open for a backend per-id / paged endpoint.
+6. ✅ B11-6 Rack sheet contents page 50 at a time.
+7. ✅ B11-7 Titles drop trailing size groups that are shown as chips; size-only names fall back to "<model> <Category>" and sort last; family title is the model; full-name search unchanged; description hidden only when it repeats the name.
+8. ✅ B11-8 BOM labels drop `{TOKEN}` placeholders and show the component count (`× 2`).
+8b. ✅ WIP detail: each Source Production Order card is tappable (chevron) and opens `/m/production/:id`. The WIP payload has the PO number + job-card id but no PO id, and the production board holds only ~1,000 open orders (2,016 of 48,076 sources), so the id is resolved on tap with the existing `GET /api/production-orders/scan-lookup?code=` (production-orders:read; 4–20 KB, ~170 ms; finds completed orders too). Back returns to the same WIP detail with no `/api/inventory/wip` read. Checked read-only on prod data (5 of 5 sampled sources resolved).
+8c. ✅ Bundle check (`scripts/check-bundle-size.mjs`, baseline `.bundle-baseline.json` NOT changed). `inv-toast` was +7.0% with the tappable card; moving the source-order lookup hook from `inv-data.ts` into `WipDetail.tsx` (lazy detail chunk) brings it to 29.13 KB (+4.8%, under 5%). PRE-EXISTING failures, measured 2026-12-08 on a clean `upstream/main` build: it FAILS there too (`detail` 379.89 -> 443.50 KB, +16.7%, plus 14 stems in the baseline but absent from the build). On this branch the only remaining failure is `login` 21.22 -> 36.97 KB: two chunks, `login-*.js` 21.7 KB + 16.1 KB, that the stem naming merges; both exist at identical sizes on clean main, and this PR does not touch login. Cause: hash-derived stem collisions in the check, not growth. Fixing the check or regenerating the baseline is a separate decision.
+9. 🟡 Held: WIP per-id / paged endpoint, `used-in` fix, read gates (S-11-1), movement caps, product data cleanup, stock breakdown string totals, "Daily production target" dialog (Phase 12).
+
+## 🔵 Mobile Phase 12 Remaining modules + shell (owner 2026-12-08 「Approved, one PR, all nine items」, feat/mobile-phase12-shell-navigation)
+
+Ask: one PR from `upstream/main`; desktop behaviour unchanged; production read-only (writes tested in a local mock). Audit notes stay local in `docs/audits/mobile-qa/`.
+1. ✅ Shared Back (`useBack`, `nav-trail.ts`, `back-target.ts`): history only when the previous entry is a `/m` page, else the module/parent fallback (cold start, notification, desktop redirect). BUG-2026-12-08-802.
+2. ✅ Mobile Not Found + Planning detail return action; `ComingSoon` removed. 803.
+3. ✅ R&D zero budget shows 'No budget set' / '—'. 807.
+4. ✅ User Management card text de-duplicated (role + permission kept). 807.
+5. ✅ Sign-out confirm sheet; failure keeps the session with Try again / device-only (explained). 804.
+6. ✅ Login `next` / `state.from` validated (`safe-next.ts`), desktop regression tests. 805. **Shared auth change** (desktop + phone login page).
+7. ✅ Daily target dialog on mobile Home only; acknowledgement scoped to user + day. 806.
+8. ✅ `/finance` notifications open `/m/finance`. 807.
+9. ✅ 44 px hit areas (`touch-targets.css`), no layout / overlap / scroll change. 807.
+10. ✅ Checks: tsc 0 errors; full suite 10,225 tests (0 fail), 8 pins updated for intended changes; build ok; bundle gate FAILS identically on clean `upstream/main` (`detail` 379.89 -> 443.50 KB, pre-existing); this branch adds +7.4 KB over clean main in total, `detail` unchanged; baseline NOT changed.
+11. 🟡 Deferred: 3PL provider-level rates, R&D payload size, shared backend/security items, permission policy, non-admin testing; Meetings 'Book at' 28 px slot rows, tablet-only 34-36 px header buttons (Back, Mark all read, Scan PO), sheet chip grids, (planning Previous/Next week overlap fixed in this PR: margins -3/-3, boxes now touch, 0 overlap measured). `/m/payslips` (list route, `payslipsConfig`, not in the menu or nav) is only a stub: the real entry is Employees > Payroll, and `/m/payslips/:id` is the payslip detail linked from employee and payroll rows; the bare list now redirects (replace) to `/m/employees?section=payroll` (owner 2026-12-08); the target keeps Employees' own RouteGuard rule, and `/m/payslips/:id` is unchanged.
+
+
+## 🔵 CN knock-off like a supplier payment; details optional (owner 2026-12-07 「照这样改」, feat/cn-knockoff-table)
+- CN form: a table of the customer's unsettled invoices (Amount / Paid / Balance / CN Amount / Full), total = what is knocked off. Details lines optional: blank = one line per invoice ("Return — INV-…", qty 1, its amount); filled = must add up to the knock-off. Edit shows auto lines as blank details again.
+- Tests: tests/cn-multi-invoice.test.mjs.
+
+## 🔵 One credit note can knock off several invoices (owner 2026-12-07 「一张cn 可能knock off多张」, feat/cn-multi-invoice)
+- CN form: pick the customer, tick one or more unsettled invoices; with more than one, type the amount off each (must add up to the note total, each ≤ the invoice's uncollected balance, one customer). One note number.
+- Stored in `credit_note_allocations` (self-applied); a single-invoice note is stored exactly as before. Issue / unpost cascade each invoice. Per-invoice readers (invoice lock, linked notes, print extras, aging, aging-as-at, statement / debtor-ledger note sums, sales-line has_notes) read `CN_PER_INVOICE_SQL`; statement / ledger lines still show the note once.
+- Tests: tests/cn-multi-invoice.test.mjs.
+
+## 🔵 Finance can change a sales invoice's date; a re-issue keeps the first date (owner 2026-12-07 「照建议做」, fix/invoice-date-edit)
+- Invoice detail: "Change" on Invoice Date for an unpaid, un-noted, not e-invoiced, not cancelled invoice (`PUT /api/invoices/:id/invoice-date`, invoices:update, both dates in an open year, due date = end of next month, audited `set-invoice-date`). Reports move with it (they date invoice legs by invoice_date).
+- Re-issue after cancel (DO auto-invoice and manual DO invoice) takes the earliest cancelled invoice's date for that DO instead of the re-dispatch day / today. Bug: docs/bugs/BUG-2026-12-07-794.md.
+- Not opened (owner agreed): customer, lines / quantities on a sent invoice, paid invoices (credit note).
+- Then: re-date INV-2611-100 → 2026-11-24 and INV-2611-092 → 2026-11-21 with the new control.
+
+## ✅ Upcoming due orders — week band totals (owner 2026-12-05 「in 2-3weeks titles 可以show summary就可以知道total 多少套sofa bedframe」, feat/upcoming-group-summary)
+- Each week band header (This week / Next week / In 2–3 weeks) on the Sales dashboard's Upcoming due orders card now shows the band's total orders · Sofa N · Bedframe M · sets.
+- Same counting rule as the date rows (sofa = 1 order = 1 set, bedframe = pieces); follows the production chip; the sofa / bedframe split only in All products.
+
+## 🔵 Overdue lock (owner 2026-12-04 「如果是两个月账期 过了两个月 就是10月的货 2个月就是12月要给钱，如果1月7号都没给就lock」, feat/overdue-lock)
+- Rule: invoice month M + credit term N months (NET60 = 2, NET30 = 1, CASH = 0) is due end of M+N; grace to the 7th of M+N+1; from the 8th any balance left locks the customer.
+- Owner answers 2026-12-04: lock blocks new DOs only (not SO); no manual release — paid in full unlocks; a part payment still locks; by invoice month. Credit limit and credit terms are independent — either one over blocks (「两个都over都会lock」).
+- Code: `src/lib/overdue-lock.ts` (rule), `src/api/lib/overdue-lock.ts` (loader + 409 `PAYMENT_OVERDUE` body the phone sheet already renders); single DO create + packing-list-first. Test `tests/overdue-lock.test.mjs`.
+- Live impact on 2026-12-04: RX HOMICE, SL HOME DESIGN, SOON locked now; 2990 HOME joins on 2026-12-08.
+
+## ✅ DO credit check uses the same net outstanding (owner 2026-12-04 「DO 的信用额度检查也改成一样的算法」, fix/do-credit-net)
+- Single DO create and packing-list-first both check the credit limit against outstanding minus unapplied receipt advances (the Customers page / Aging figure). Consignment notes unchanged.
+- Test: `tests/do-credit-check-net-of-advance.test.mjs`.
+
+## ✅ Customers Outstanding / Available use the Debtor Aging rule (owner 2026-12-04 「两个算法应该都要跟by debtor的算法」, fix/customer-outstanding-net)
+- Ask: Customers list showed Carress RM 194,310.18 vs Aging "By debtor" RM 144,310.18 — make the Customers Outstanding and Available use the By-debtor rule.
+- Cause: one un-allocated RM 50,000 Carress receipt. Aging nets unapplied advances off; Customers read the raw invoice counter.
+- Fix: `GET /api/customers` (list, not the ?search palette) and `GET /api/customers/:id` subtract `loadUnappliedCustomerAdvancesUntimed` (moved to `src/api/lib/customer-advances.ts`, shared with the Aging). Display only: the stored counter and the DO / consignment credit checks are unchanged (asked the owner separately).
+- Test: `tests/customer-outstanding-matches-aging.test.mjs`.
+
+## ✅ KPI "Department efficiency" scores the department (owner 2026-12-04 「KPI 也要根据department perfomance啊 不是看人的 是看部门」, fix/kpi-dept-efficiency)
+- [x] `departmentEfficiency` (src/api/lib/kpi-metrics.ts) now calls `computeDepartmentPerformance` — the exact code behind /employees > Department Performance — per assigned department (or dept:category), earned / clocked summed across several. No more "home-department workers across every department".
+- [x] KPI page Why / What is counted / steps text says department; drill link → /employees?tab=department-performance&month={period} (new deep link, src/lib/employees-deep-link.ts).
+- [x] Regression test `tests/kpi-dept-efficiency-is-department.test.mjs` (KPI == tab figure; visitor's hours count for the host department; multi-dept sums).
+- [x] Live 2026-12-04 after #1705: Department Performance UPHOLSTERY Nov = 87.3%; KPI Chee [UPHOLSTERY] = 87.3%; Laphii [UPHOLSTERY,PACKING] = 94.1% (= summed UPH + PACKING). Subtitle text fixed in a follow-up PR.
+- Note: November payslips are APPROVED (locked), so this changes the KPI from December's draft onward; Nov KPI cards display the new figure.
+
+## 🔵 Mobile Phase 10 Production / Planning / Outsource (owner 2026-12-04 「approved, with decisions 1-7」, feat/mobile-phase10-production-planning-outsource)
+
+Ask: all approved mobile-only Phase 10 fixes in ONE branch / PR to `main`, branched from `upstream/main`; desktop is the business-logic reference; 12-working-day capacity unchanged; Production read-only; existing mobile components only; owner reviews before commit / push / PR. Owner decisions: (1) job-card info goes INTO the Stage Timeline, no duplicate block; (2) remove the `/api/scheduling` fallback once `hookkaExpectedDD` is confirmed in the existing payload; (3) keep the Paused chip while PAUSED is a valid status; (4) hide Reference only when it equals Customer SO; (5) capped proposals say '1,000 loaded' with an incomplete-data warning, paging never implies completeness; (6) the Auto-schedule line follows the real setting; (7) capacity stays 12 working days. Audit notes stay local in `docs/audits/mobile-qa/`.
+
+1. ✅ Lead Times: 'Longest lead N calendar days' instead of a sum of working days; Auto-schedule line from the real setting (BUG-2026-12-04-763). 2. ✅ Hookka Expected DD wording / row label, no raw HOOKKA_DD, no duplicate history rows (BUG-2026-12-04-764).
+3. ✅ Tracker Hookka DD = the order's own `hookkaExpectedDD`; `useHookkaDd` and the `/api/scheduling` request removed (BUG-2026-12-04-765). Confirmed in code: `rowToMinimalPO` + `attachCustomerSO` put it on every list row, and the overdue rule reads the same column. Desktop's blank column is untouched (D10-9).
+4. ✅ Proposals: '1,000 loaded' (header and chip) + incomplete warning + 100-card paging (BUG-2026-12-04-766); 'unscheduled' + decided line (BUG-2026-12-04-767). Follow-up (owner review): Capacity 'N pending' banner and the More row say 'loaded / may be incomplete' at the 1,000 limit, and 'Generated' uses Malaysia time (BUG-2026-12-04-772).
+5. ✅ Production detail: PIC / QC Status removed, Reference only when it differs, floor details added, job-card line inside the Stage Timeline (BUG-2026-12-04-768, 769).
+6. ✅ Sofa overdue tile shows sets AND pieces with a one-line explanation, calculation unchanged (BUG-2026-12-04-770). 7. ✅ Outsource 'Updated hh:mm' uses the Malaysia clock (BUG-2026-12-04-771).
+8. ✅ Paused chip KEPT: PAUSED is in the shared production-order status type and design tokens and in server live-status queries (`cs-agent`, `promise-date`); no code path that sets it on an order was found and 0 orders had it on 2026-12-04 (MEASURED by the audit). UNMEASURED today.
+9. 🟡 HELD, backend support or owner: department chip counts (S-10-4 / D10-1), server-side proposal limit / total / ordering (S-10-3), overdue accessory pieces missing from tiles and lists (S-10-12 / D10-10), Folders (D10-7), board freshness 'as of' (S-10-1), QC line (D10-8), estimated vs actual minutes (D10-3), capacity window 12 vs 7 (D10-2), Tracker filters / completed orders (D10-6), any write on the phone (D10-5).
+10. 🟡 SHARED BACKEND / SECURITY, own PR + approval, not touched: S-10-1 .. S-10-16 in `docs/audits/mobile-qa/phase-10-shared-backend-security.md` (no read gate on Planning / Lead Times reads, empty `/api/scheduling`, `currentDepartment` disagreeing with open cards, `qc_inspections` cap).
+
+## 🔵 Mobile Phase 9 Service Cases / Service Orders (owner 2026-12-04 「approved, all 10 items + the case-list fetch error fix, one mobile PR」, fix/mobile-phase9-service-cases-orders)
+
+Ask: all approved mobile-only Phase 9 fixes in ONE branch / PR to `main`; desktop rules are the reference; overdue reuses the desktop SLA logic and shows UNAVAILABLE (never a guessed 7 days) when the stage targets do not load; existing mobile chips / filter sheet / cards only; Change customer must not widen permissions; production read-only (mocked data for write paths); owner reviews before commit / push / PR. Audit notes stay local in `docs/audits/mobile-qa/` until all phases are done.
+
+1. ✅ Damaged-part name never shows the raw BOM key (BUG-2026-12-04-752); quantity shown as `×picked of BOM count` (BUG-2026-12-04-753, root cause confirmed in code; stored value UNMEASURED).
+2. ✅ SV cards print `Fab Cut`, not `FAB_CUT` (BUG-2026-12-04-754).
+3. ✅ Overdue = desktop `isStageOverdue` over the real stage targets; chip, filter, CSV column, detail cue; UNAVAILABLE state when targets fail (BUG-2026-12-04-755).
+4. ✅ Live day counters (BUG-2026-12-04-756). 5. ✅ Malaysia time for the case month filter and the SV order-date default (BUG-2026-12-04-757). 6. ✅ Case list says so when a stage read failed (BUG-2026-12-04-758).
+7. ✅ Change customer not offered to SALES (server 403) (BUG-2026-12-04-759). 8. ✅ Sofa line needs a model; catalogue fills it for saved / copied lines (BUG-2026-12-04-760).
+9. ✅ Case-to-SV hand-off caption fixed, prefill verified with mocked data (BUG-2026-12-04-761). 10. ✅ SV list Date / Category / Customer DD filters + In production chip (BUG-2026-12-04-762).
+11. ✅ Bundle gate: the two remaining flags are NOT from this branch. Measured on a clean `upstream/main` build (6a9175ee8): the same `service-cases` (0.16 → 31.49 KB) and `create` (163.97 → 196.84 KB) failures, identical numbers (chunk-hash collisions in the gate's stem names, two different chunks merged under one stem). The one real growth was `export-csv` +0.75 KB: rolldown folded the shared `src/lib/service-case-sla.ts` rule into that tiny chunk because desktop and mobile share the same importers. Fixed in `vite.config.ts` with two `codeSplitting` groups (`case-pipeline` kept as its own chunk, `service-case-sla` as its own chunk). `export-csv` back to 0.48 KB, `case-pipeline` 2.04 KB, new stem `service-case-sla` 0.33 KB. The SLA rule is still ONE file, nothing duplicated. Baseline NOT regenerated, gate not weakened.
+12. 🟡 HELD, owner / separate review: stock matching before confirm (O3), Edit Prices, line discounts (O1), per-production-order pause / resume / cancel, Stock Swap and Scrap, issue-part finished-goods source + Idempotency-Key, case approvals UI (D9-4), Company filter.
+13. 🟡 SHARED BACKEND / SECURITY, own PR + approval, not touched: S-9-1 .. S-9-11 in `docs/audits/mobile-qa/phase-9-shared-backend-security.md` (no read gate on service reads, SALES write scoping, closed-case edits via API, issue-part permission, legacy list LIMIT, case list LIMIT 500, whole-array writes). Desktop anomalies S-9-8..10 untouched.
+
+## 🔵 Mobile Phase 8 Finance (owner 2026-12-04 「approve items 1–11, one mobile PR」, feat/mobile-phase8-finance)
+
+Ask: mobile-only Phase 8 Finance fixes in ONE branch / PR; desktop calculations, rules and permissions are the reference; production read-only (mocked data for write-path checks); owner reviews before commit / push / PR. Owner adjustment to D5: show the older supplier / other-creditor payments and fund transfers READ-ONLY if practical, no new Void / Delete / allocation / write action. Audit notes (phase-8-*.md) are local under `docs/audits/mobile-qa/`, not in the repo.
+
+1. ✅ Daily Cash: three scope toggles, planned payments deducted on a future day, reconciliation (tick) warnings (BUG-2026-12-04-745).
+2. ✅ P&L: purchase-basis switch (statement + monthly, receipt-shifts card), L4 default (BUG-2026-12-04-746).
+3. ✅ "Updated hh:mm" / "Updating…" / stale-copy / refresh-failed line on P&L, Balance Sheet, Cash Flow, Overview, Dashboard, Daily Cash, using the snapshot's own timestamp where the server sends one (BUG-2026-12-04-747).
+4. ✅ AP payment voucher shows "Bills settled"; list gets an "Advance open" chip and says its count and total are payment vouchers only (BUG-2026-12-04-748).
+5. ✅ "Older payments" tab (read-only): supplier payments, other-creditor payments, fund transfers, de-duplicated against voucher numbers (BUG-2026-12-04-749). Bundle gate: new helpers kept out of the shared `m-finance-lib.ts` / `pv-data.ts` (Aging and Scan chunks unchanged), the Older payments screens and the Payment Voucher screens load on demand; baseline NOT regenerated.
+6. ✅ Overview: ordered-vs-invoiced marker, Top 5 month picker, tappable aging buckets, AP card says suppliers only (BUG-2026-12-04-750).
+7. ✅ Finance Dashboard menu row needs both `forecasts` and `accounting` access (no widening) (BUG-2026-12-04-751).
+8. 🟡 OWNER / FINANCE, not changed: D1 creditor control RM 11,326.89 below purchase invoices, D7 November moved between two reads, D9 six ticked-but-not-on-statement items (RM 34,593.70) and six older items (-RM 1,564.00), balance-sheet equity / GST presentation.
+9. 🟡 SHARED BACKEND / POLICY, own PR + approval: D6 stale-serve snapshot (wait for rebuild / key by day / warm nightly), PV server rules (payee, duplicate bill, opening floor, "post now", segregation of duties, delete gate, closed-year draft), restate / settle idempotency, UTC vs Malaysia month boundary, per-screen gate on the phone (D3), report cache key without user / org, Delete on an approved voucher (D8), voucher list cap of 501.
+10. ⚪ NEEDS A DESIGN: Balance Sheet monthly side-by-side and by-company profit, multi-month Cash Flow, Dashboard span / From-To / Material Trend, aging export and statements, voucher print / batch approve, AP payment with allocation, fund transfer create (money-moving).
+
+## 🔵 Mobile Phase 7 Invoices / Customers / Receivables, PR 1 (owner 2026-12-04 「approve PR 1」, feat/mobile-phase7-invoices-receivables)
+
+Ask: all approved mobile-only Phase 7 fixes in ONE branch / PR; desktop and server rules are the reference; production read-only (mocked / sandbox data for writes); owner reviews before commit / push / PR. Owner decisions: D4 keep Record Payment on OVERDUE; D5 keep the existing Record Payment workflow (no receipt / allocation / ledger change); D6 include invoice filters, sort and Credit / Debit Note search; D7 Receipts permissions follow the server. Audit notes (phase-7-*.md) are local under `docs/audits/mobile-qa/`, not in the repo.
+
+1. ✅ B1 / I7-H2 invoice create sends an Idempotency-Key (BUG-2026-12-04-739).
+2. ✅ B2 / I7-M2 Record Payment: latest invoice read first, saved result verified, cached data refreshed (BUG-2026-12-04-740). **Concurrent-update risk remains** (read + PUT are two requests; server has no version check).
+3. ✅ B4 "+" needs `invoices:create`; B5 Edit follows the server DRAFT + lock rules and shows the lock reason (BUG-2026-12-04-741).
+4. ✅ D7 / B9 Receipts read each kind only with the permission its server route checks (BUG-2026-12-04-742).
+5. ✅ D6 Invoices sort & filter (round ⇅ button on the count line + Sales-style sheet; owner 2026-12-04), invoice Line item page restyled to the Invoices design, Credit / Debit Note search + status chips (BUG-2026-12-04-743).
+6. ✅ B6 invoice detail: Customer statement, Created / Last updated, adjustment rows link to the notes (BUG-2026-12-04-744). Desktop's From / Bill To / Last Payment cards deliberately not copied (placeholder text / already shown).
+7. 🟡 OWNER / FINANCE, not changed: D1 the RM 355,254.69 outstanding gap (opening-date floor), D2 one "overdue" definition (B7 label), accounting definitions and opening balances, ledger treatment.
+8. 🟡 SHARED BACKEND, own PR + approval: S-7-3 server-side payment increment / version check and customer-create idempotency, S-7-2 customers read gate, S-7-5 OVERDUE never set, S-7-6 Collected (MTD) formula, S-7-7 whether invoice-PUT payments reach the ledger, S-7-8 no overpayment cap. Also to check with finance: a second payment on a PARTIAL_PAID invoice looks refused by the edit lock (code reading only, not live-tested).
+9. ⚪ NEW FINANCIAL WRITE WORKFLOWS (need a mobile design + approval): receipt with allocation, credit / debit note create / post, e-invoice actions, Send / Delete invoice, customer delete.
+
+## 🔵 Mobile Phase 6 Home / Dashboard / Comms (owner 2026-12-03 「approve, one mobile batch」, feat/mobile-phase6-home-dashboard)
+
+Ask: fix the Phase 6 findings in ONE mobile batch; desktop is the reference; production read-only; owner reviews before commit / push / PR. Audit notes (phase-6-*.md) are kept locally under `docs/audits/`, not in the repo; the bug files below carry the findings.
+
+1. ✅ D6-H1 live Pending delivery + Outstanding on finished months, tagged live (BUG-2026-12-03-730).
+2. ✅ E6-2 ranking 32 -> 36 (BUG-2026-12-03-731). E6-1 and E6-3 did not reproduce on current main (same file).
+3. ✅ D6-H3 / D6-H4 record links and phone deep links (BUG-2026-12-03-732).
+4. ✅ O-1 Daily Report top four like desktop (BUG-2026-12-03-733).
+5. ✅ D6-M12, D6-M6, D6-M4, Floor Live department filter + worker links (BUG-2026-12-03-734).
+6. ✅ Upcoming due orders card, layout approved by owner 2026-12-03 (BUG-2026-12-03-735).
+7. ✅ Dashboard sheets Back-to-close, dashboard only (BUG-2026-12-03-736).
+8. ✅ Mail waiting + IT Support unread menu badges, desktop hooks reused (BUG-2026-12-03-737).
+9. ✅ Menu / tab / direct-URL route gating like desktop `navHidden` (BUG-2026-12-03-738).
+10. 🟡 OWNER REVIEW, not changed: salary gate, dept output gate, dashboard front-door gate (see BUG-738), 3PL / legacy Service Orders gates.
+11. ⚪ Deferred: D6-M3 open-by-id (needs `id` in the shared feed), D6-M1 Service tile + dashboard (owner 2026-11-20 dropped the tile; needs a design), shell-wide bell, performance HAR, D6-M7 desktop-only modules (to their module audits), dead-code deletion.
+12. 🔴 Security tickets, documented only, owner review: S-1 mail outbox, S-2 IT Support, S-3 Meetings, S-4 mail PATCH (`phase-6-shared-backend-security.md`).
+
+## 🔵 Mobile Phase 5 Employees parity (owner 2026-12-03 「approve single PR」, feat/mobile-employees-phase5)
+
+Ask: bring the phone Employees screens to desktop's business logic, in ONE PR, mobile only: E-M2, E-M3, E-M6, E-M7, Public Holidays, Dept Labor toggle, E-P1, and E-M5 if the desktop calculation and endpoints can be reused safely. Notes: `docs/audits/mobile-qa/phase-5-*.md`.
+State: local branch from `upstream/main`, NOT committed or pushed (the owner reviews first). Production read-only throughout.
+1. 🔵 E-M3 Labor Cost payroll request gated on `payroll:read` like desktop (BUG-2026-12-03-723).
+2. 🔵 E-M2 Remove on approved adjustments, `attendance:update`, confirm sheet with desktop's text (BUG-2026-12-03-724).
+3. 🔵 E-M6 advance / penalty drift banners (BUG-2026-12-03-725). 4. 🔵 E-M7 Print payslip on the payslip page (stored: re-read with YTD; estimate: row in hand).
+5. 🔵 Public Holidays read-only card in Working Hours. 6. 🔵 Dept Labor "Show all departments" toggle, compact default kept. 7. 🔵 E-P1 "+N job-card only" worked out, desktop label untouched (BUG-2026-12-03-727).
+8. 🔵 E-M5 helper efficiency from desktop's endpoint, unranked (BUG-2026-12-03-726).
+9. 🟡 PENDING OWNER, not in this PR: E-M1 hours editing; OSC roster; the 200-row cap + desktop claim hours (BUG-2026-12-03-729); E-M4 KPI strip and reconciliation (desktop's own 389.94 / 432.51 / 6,606.31 / 6,667.39 disagree, investigate first).
+10. 🔴 SEPARATE, HIGH, backend: E-H1 salary in `GET /api/workers` (BUG-2026-12-03-728), owner decides who may see salary.
+
+## 🔵 Mobile QA Batches 1–4 + the rest — Sales Orders and Delivery Orders fixes (owner 2026-12-01, fix/mobile-batch1-broken-buttons)
+
+Ask: fix the mobile QA audit Batches 1–4 (Phase 1 H1, H2, H3, M1, M2, M3, M5; Phase 2 D-H1, D-H2, D-H3, D-M1). The owner finishes every page first, then commits and opens the PR(s) himself.
+State: uncommitted on the branch, nothing pushed, not deployed.
+1. 🔵 H1: an SO opened by its number (a DO's "Sales Order" row) showed Edit on a locked order and its actions 404'd. The detail page now switches to the real id once loaded (BUG-2026-12-01-641).
+2. 🔵 D-H1: DO "Convert to Invoice" did a bare status flip the server refuses. It now opens New Invoice with the DO picked, as desktop does (BUG-2026-12-01-642).
+3. 🔵 D-H2: "Mark Delivered" no longer forces a POD photo (owner 11 Nov: POD optional). "Add POD" stays (BUG-2026-12-01-642).
+4. 🔵 D-H3: the credit-override reason sheet opens only when the server allows an override; today it never does, so the error shows once (BUG-2026-12-01-643).
+5. 🔵 Batch 2 — H2 step 1: the SO detail shows a production order's current department and % whenever it has progress, even while its status is still PENDING, as desktop does (BUG-2026-12-01-644). H2 step 2 (summary line) waits for the owner's OK on wording.
+6. 🔵 Batch 3 — H3: both mobile SO edit paths send `expectedUpdatedAt`, so a save over someone else's change is refused like on desktop (BUG-2026-12-01-645). M5: the Sales list "All" total is Confirmed Sales, no Draft / On Hold (BUG-2026-12-01-646). M1 + D-M1: Sales and Delivery keep their search (Sales also chip / filters / sort) after Back (BUG-2026-12-01-647).
+7. 🔵 Batch 4 (owner's choices 2026-12-01) — M2: a passed Hookka Expected DD reads "N days late" in red on the card and detail (BUG-2026-12-01-648). H2 step 2: "Order progress" opens with a production summary — now at / done / left / target, red when late (BUG-2026-12-01-649). M3: the Sales list opens on a new "Open" chip (Confirmed → Ready to ship), empty dates last (BUG-2026-12-01-650). DO extras (invoice link D-M3, POD server time D-M2, more than one POD D-M4): owner undecided, not done.
+8. 🔵 Tests: `tests/mobile-so-open-by-number.test.mjs`, `mobile-po-progress`, `mobile-so-edit-conflict`, `mobile-so-revenue`, `mobile-list-keeps-search`, `mobile-production-headline`, `mobile-sales-open-chip`; `m-do-mobile`, `m-so-edit`, `mobile-sales-list`, `mobile-sales-filter` and the Sales golden list fingerprints updated.
+9. ⚪ After merge and deploy: from a DO tap its Sales Order (edit-eligibility 200, no Edit on a locked order); Convert to Invoice on a delivered DO opens New Invoice. Not seen on screen yet (no writes on prod; sandbox needed).
+10. 🔵 The rest (owner 2026-12-01 "finish the rest"): D-M3 invoice link (BUG-651); D-M2 server-stamped POD photos + server-stamped "captured by" (BUG-652); D-M4 earlier POD attempts shown (BUG-653); D-M6 stale-status guard on the phone (BUG-654); M4 Add item in SO edit (BUG-655); polish 7 status history names the real user (BUG-656); SO polish 1/2/4/5/6 (BUG-657); DO polish 1/2/4 (BUG-658).
+11. 🔵 Owner 2026-12-01: nothing floats over a detail page — SO and DO status actions are rows in the header ⋯ sheet.
+12. ⚪ Not done, owner's call: feature gaps (Clone, Edit Prices, Export, Reverse status, Cancel DO…); server PO status stuck at PENDING; DO default tab; desktop Packing List count; a server-side DO version check.
+
+## 🔵 KPIs for factory employees, by department (owner 2026-12-01 / 2026-12-02, feat/worker-kpi, PR #1675)
+
+Ask: 「类似 chee 的 KPI 我要 set 给员工也是啊 根据部门」, then 2026-12-02 「那些 worker portal 的人我选不到啊」 and 「我做给 chee 的 我也要做给 ann」: pick factory workers (e.g. ANN, Fabric Sewing) in the KPI Library "Who carries them" list, give them Department efficiency (scoped to a department) and Set bonus & bands exactly like Chee. Payout pays AUTOMATICALLY on the payslip like the efficiency allowance (「不要 settle，跟效率 allowance 一样自动」), pro-rated by days worked, inside the Allowance line. The worker portal gets no KPI card. #1681 (Employees dept-allowance fields) stays open but parked.
+State: rebased on `main`, reworking (no settle step). PR #1675, owner approval needed before merge. Not deployed. Details: `docs/features/worker-kpi.md`.
+1. 🔵 Library "Who carries them": factory workers grouped by department under the office accounts, plus a one-click whole-department row; Department efficiency assignable to workers with a department scope.
+2. 🔵 Payslip: KPI payout (worker's or inherited department bonus × band for the month's score) × days worked ÷ working days, non-statutory, after `calcStatutory`; worker card shows "Earns this month" and "After attendance … paid in Allowance"; My Pay shows a "KPI allowance" row. Settle / Reopen removed.
+3. 🔵 Named test: ANN, Fabric Sewing, Department efficiency ≥ 100%, RM 300, 24 of 26 days → RM 276.92.
+4. ⚪ Screenshots (ANN / Fabric Sewing demo data), docs, gates.
+
+## 🔵 Mobile layout fits every screen width (owner 2026-12-01, fix/mobile-fluid-layout)
+
+Ask: the phone layout looked wrong when the screen was wider or narrower: the background looked cut, the bottom bar did not line up with the content, on tablets the left menu was a blank strip, and a very narrow window cut the content off. Plan a layout that fits every device (iPhone, Android, tablet, iPad, dual-screen, Z Fold) and start with Phase 1 (the shell).
+State: PR Houzs-IT/hookka-erp-testing#1674 to `main`, open, the owner merges it himself. Not deployed.
+1. 🔵 Cause (BUG-2026-12-01-640): the phone column was a fixed 414px, the bottom bar capped at 560px, Home's opaque full-screen glow (zIndex 0) painted over the tablet rail, and Home's two-column tiles and period picker did not fit at ~280px.
+2. 🔵 Phase 1 fix: one paper background on the isolated outer shell box; Home glow at zIndex -1; `M_MAX_WIDTH` 414 → 600 with the bottom bar following it; Home tiles and sales cards `auto-fit` (1 column on very narrow phones); period row wraps; 280px floor (narrower scrolls).
+3. 🔵 Test: `tests/mobile-fluid-layout.test.mjs`; the Sales phone golden fingerprints re-recorded (header maxWidth only, proven by re-running with 414). Full suite 9723 pass, 0 fail; `tsc -p tsconfig.app.json` clean. Checked on the dev server at 280–1180px.
+4. ⚪ Phase 2: standard size classes (<360, 360–599, 600–839, 840–1199, 1200+) instead of the single 719/720px switch, so an opened Z Fold does not sit on the line.
+5. ⚪ Phase 3: screen-by-screen pass, starting with screens that use `M_MAX_WIDTH` (sheets, QR modal, Delivery), which now open up to 600px on phones. Only Home was checked in the browser.
+6. ⚪ Phase 4 (optional): dual-screen / hinge support. Phase 5: screenshot tests at 320–1366px.
+7. ⚪ After merge and deploy: open `/m` on a wide phone and an iPad; content fills the screen, no cut background, the iPad shows the left rail.
+
+## 🔵 Mobile SO number shows the real number like desktop (owner 2026-12-01, fix/mobile-so-number-display)
+
+Ask: the phone Sales Orders list showed "Sales Order 322" where desktop's Company SO column shows SO-2612-026. Fix it and keep phone and desktop in sync.
+State: PR Houzs-IT/hookka-erp-testing#1673 to `main`, open, the owner merges it himself. Not deployed.
+1. 🔵 Cause: mobile read the `companySO` label before the `companySOId` number in 26 places (BUG-2026-12-01-639). Display only, no data wrong.
+2. 🔵 Fix: one helper, `src/pages/m/lib/so-number.ts` `soNumber()`, number first and label only as a fallback, used by every mobile SO-number display (Sales list and detail, Home, customer Recent Orders, SO action sheets, Delivery, Production).
+3. 🔵 Test: `tests/mobile-so-number.test.mjs` (scans `src/pages/m` for label-first reads). Pre-commit full suite 9717 pass, 0 fail; `tsc -p tsconfig.app.json` clean.
+4. ⚪ After merge and deploy: check `/m/sales` on a phone; card numbers match desktop's Company SO column. Not seen on screen yet (the local preview needs a production sign-in).
+
+## 🔵 Audit fixes K1–K4 (owner 2026-11-28 「全部修」, fix/audit-2026-11-28)
+
+Asks logged from the coordinator's brief, in order. One PR, not merged, not deployed. Houzs H1–H4 are a separate PR in that repo.
+State: all four fixed on the branch (BUG-2026-11-28-611 to -614).
+1. 🔵 PO "Mark Partially Received" with no receipt: server gives PARTIAL_RECEIVED the RECEIVED posted-GRN gate; desktop + phone offer it only once a GRN is posted. Read-only count of PARTIAL_RECEIVED POs with nothing received; NO data change (query in BUG-2026-11-28-611 for the owner).
+2. 🔵 PI detail "Mark Paid" on a foreign-currency PI: ask the payment-day rate, same as the list and the phone (`markPaidBody`).
+3. 🔵 Bare "PAID" invoice status with no payment: refused server-side unless payments cover the total (PARTIAL_PAID needs a payment); dead phone bulk entry removed.
+4. 🔵 Cover-photo route without a permission check: the upload gate (flow doc `update` / `files:create`).
+Each: a regression test, a `docs/bugs/` entry, the CODEBASE-MAP entry refreshed.
+
+## 🔵 AI Connector process help — "how do I…" (owner 2026-11-27, feat/mcp-howto → feat/mcp-screen-guide → feat/mcp-screen-shots)
+
+Asks logged from the coordinator's multi-part brief, in order:
+1. 🔵 Task guides (SOP standard: purpose, prerequisites, who, permission, fields, steps with `?highlight=`, checkBefore, result, warnings, undo, approvals, deadlines, common mistakes, worked example, related, next step, contact) — 33 guides in `src/api/lib/howto/` (PR 1).
+2. 🔵 Business rules the system enforces, cited to code lines in comments (no written approval limits exist) (PR 1).
+3. 🔵 Company / customer-type variants; every guide tagged — one tenant org, no company-specific flow in code, so `ALL` + variants (PR 1).
+4. 🔵 End-to-end flows: order to cash, procure to pay, product setup, after-sales, payroll inputs (PR 1).
+5. 🔵 `module_overview`, `glossary`, `explain_error`, `onboarding`, prompts, gap log + admin "Questions with no guide yet" (PR 1).
+6. 🔵 Screen map (157 router pages) + `explain_screen` + `where_is` + `?highlight=` frontend helper + server instruction for screenshots (PR 2, `feat/mcp-screen-guide`, stacked on PR 1). Live check: `/worker/login?highlight=Forgot%20PIN%3F` on the local dev server at desktop and 375 px — outline + "Here" shown, param removed, overlay gone after 6 s.
+7. 🔵 Annotated screenshots + `show_me` + freshness test (PR 3, `feat/mcp-screen-shots`, stacked on PR 2). Shots live in the repo (`public/help/shots/`), not R2 (needs credentials).
+Not merged, not deployed (coordinator: do NOT merge / deploy).
+Found while reading the code for the guides (NOT fixed, owner to decide): the invoice page's "New Invoice" dialog lists LOADED delivery orders, but the server only accepts DELIVERED ones; the leave screens are switched off "until rollout" (`src/pages/worker/me.tsx`, `src/pages/employees.tsx`), so `apply-leave` tells staff to ask HR; `/invoices/payments` and `/production/fg-scan` are not in the sidebar; the maintenance "Log" date box starts on a fixed old date (2026-04-14). Screen-map pass also found: PO list right-click "Edit" only enables for DRAFT POs but manual POs are saved CONFIRMED; bulk "Convert N to GRN" posts stock in one click with no arrival step; the Purchase Returns subtitle still says stock / Debit Note come "in the next slices" (both built); the /settings "System Information" card shows hard-coded sample numbers; DO detail "Convert to Invoice" only sets status INVOICED (creates no invoice).
+
+
+## 🔵 Six bugs found while writing the how-to guides (owner 2026-11-27 「5个都修」, fix/guide-bugs)
+
+Asks logged from the coordinator's brief, in order. One PR, not merged, not deployed.
+State: all six fixed on the branch (BUG-2026-11-27-591 to -596). Gates: tsc app 0 errors, `npm test` green, eslint 0 errors on touched files. Local UI check with every /api call mocked (nothing reached prod): desktop 1280 and phone 375 — New Invoice lists only the DELIVERED demo DO; `?createFromDo=` pre-picks it, a LOADED one shows the refusal and Create stays disabled; the DO page button lands on that dialog; the bulk GRN confirmation lists POs / lines / quantities and Cancel posts nothing; PO list Edit enabled on CONFIRMED-nothing-received, disabled with a posted GRN; System Information shows users / build / environment from the mocked endpoints. Not seen live: the `/m` "→ GRN" sheet (code + test only). Production count of INVOICED DOs with no live invoice: not run (SQL in the PR).
+1. 🔵 New Invoice dialog lists LOADED DOs but the server only invoices DELIVERED: make the list match the server rule (or the server accept LOADED if that is the business rule — say which and why).
+2. 🔵 Bulk "Convert N to GRN" posts stock in one click: add a confirmation dialog listing each PO, its lines and the quantities that will be received and posted (Cancel / Confirm). Posting flow unchanged.
+3. 🔵 PO list right-click "Edit" almost always disabled (manual POs save CONFIRMED): same rule as the PO detail page, one shared helper.
+4. 🔵 /settings "System Information" shows hard-coded sample numbers: real values from an existing endpoint, or drop them. No invented figures.
+5. 🔵 DO detail "Convert to Invoice" only flips the status: open the real invoice-creation path pre-filled for that DO. Count production DOs that say INVOICED with no live invoice (read-only; no data change).
+6. 🔵 `show_me` returns an SVG image item, which Claude does not accept: return the plain WebP as the image (base64, `image/webp`), the red-box coordinates in the text, keep the 15-minute annotated link (SVG behind the link). Update tests.
+Each: a regression test, a `docs/bugs/` entry, the CODEBASE-MAP entry refreshed.
+
+## 🔵 Financial Dashboard: Cash Flow and Balance Sheet forecasts (feat/dashboard-cf-bs-forecast, 2026-11-23)
+
+Ask (owner, 23 Nov): 「dashboard那边的balance sheet 和 cash flow 可以显示forecast的相对应数据」, then 「不可以都显示吗？」 (both Cash Flow forecasts, and the months ahead) → 「Build it」.
+1. 🔵 Cash Flow card: two dashed lines (forecast net, P&L and documents) beside Net change; rows Forecast (P&L), Forecast (documents) and vs each for the tab picked; the periods ahead (forecast only, faded bars, "(F)"). Read off the Cash Flow forecast's statement with the card's own split (`cashFlowCardMonth`).
+2. 🔵 Balance Sheet card: the periods ahead from the Forecast Balance Sheet (on last month-end's sheet, `forecastBsView`), totalled as the card totals the actual sheet. MEASURED on prod 2026-11-23: Oct'26's `/pl` sheet totals equal the dashboard's (assets RM 708,813.64, liabilities RM 672,917.39).
+3. Income Statement card unchanged. `src/lib/dashboard-forecast.ts`, tests `tests/dashboard-forecast.test.mjs`. ✅ On prod 2026-11-23 (#1568): both cash forecast lines and rows, the forecast sheet Dec'26–Jun'27, faded bars and the (F) note show. Follow-up (fix/dashboard-forecast-labels): a period ahead was headed "2026-12 (F)" beside "Nov 2026"; now "Dec 2026 (F)".
+4. 🔵 Owner 2026-11-23, screenshots of both cards: 「forecast 的是哪里一个？」 — the forecast bars were meant faded but the shared bar shape (`liftBar`) dropped the Cell's fillOpacity; now passed through. 「这个detail可以整理一下吗？然后detail看没有forecast？还是你这样的table？」 → 「Actual + Forecast」 (feat/dashboard-cf-detail-forecast): Cash Flow Detail is its own table, sections in the statement's order (`SECTION_ORDER`), each period Actual | Forecast, the forecast from the Forecast P&L or the open documents (switch), lines from the statement's own LINE rows (`dashCashForecastLines`, `cashDetailSections`).
+
+5. 🔵 Owner 2026-11-23, screenshot with no forecast months: 「看没有forecast了？」 → 「Do it」 (perf/forecast-snapshot). MEASURED on prod that day, read only: GET /cashflow-forecast 105 s, GET /bs-forecast 55 s, an aging as at 31 Oct 13–16 s, the chart of accounts 0.4 s; the page gives up at 30 s, so neither the dashboard nor the Cash Flow page showed a forecast. Cause of the slowness UNMEASURED (no database console here). Both routes now answer from the reports' stored copy (`reportSnapshot`, `FORECAST_SNAPSHOT_SOURCES`), the two paths have no 30 s cut-off (`NO_TIMEOUT_PATH`), and the dashboard and the Cash Flow page ask again after an older copy (`planStaleRetry`). Tests: `tests/forecast-snapshot-cache.test.mjs`. ⚪ After deploy: time both routes twice on prod.
+6. 🔵 Owner 2026-11-23, screenshot of the Raw Materials lines: 「这里很杂乱，可以整理一下吗？」 (feat/dashboard-cf-detail-groups). The actuals name their lines by item group (B.M-FABR), the P&L forecast by material type (FABRIC), the Docs forecast per supplier (Opening creditors — …), so flat lines never lined up. The Detail now opens a section to the Cash Flow statement's own groups (Raw Materials → PURCHASE - FABRIC / WOODEN / FILLER / OTHERS / PACKING MATERIALS; `dashCashLineGroups`), whose Actual and Forecast compare, and each group to its lines (actuals' lines first, then the forecast's, then the per-party catch-alls); row names left-aligned (`tdName`).
+7. 🔵 Owner 2026-11-23 「Balance Sheet 这个月先做 real 和 forecast 对比」 (feat/dashboard-bs-month-vs-forecast): the Balance Sheet card's month that has happened AND is covered by the Forecast Balance Sheet (this month) gets Forecast total assets / liabilities / debt to assets and vs Forecast rows; months only (a quarter's forecast is its last month-end). A month to date (*) is noted: its forecast is the month-end. Past months: none to compare (no forecast was kept); owner to decide later between a back-calculation and keeping a month-end copy from now on.
+8. 🔵 Owner 2026-11-24 「要补」 (feat/dashboard-bs-past-vs-forecast): past months on the Balance Sheet card get a forecast too, worked out as it would have been then — GET /bs-forecast?start=YYYY-MM runs that one month from the month-end before it (documents open at its 1st, terms from the three months before, that month's Forecast P&L); the dashboard asks for each shown past month one at a time (stored copies on the server) and fills the Forecast / vs rows. Months only.
+9. 🔵 Owner 2026-11-24 「那就改成「-」吧」 (fix/dashboard-bs-past-no-pnl): a past month with no Forecast P&L figures (July 2026) gets no back-calculated forecast — only its bills moved the sheet, never its sales, so it read RM 327k low. /bs-forecast?start= returns no month for it; the dashboard shows "-".
+10. 🔵 Owner 2026-11-24 「financial ratio 也可以放 forecast的进去」 → 「Build it」 (feat/dashboard-ratios-forecast, on top of #1586 which gave the (F) periods their forecast ratios): a month that has happened shows its forecast ratio beside it — Forecast + vs Forecast rows and a dashed line, months only — from that month's Forecast P&L and its Forecast Balance Sheet (this month's, or the past month's worked out from the month-end before it). A month with no Forecast P&L reads "-".
+## 🔵 Cash Flow trade finance: real bills, suppliers that can use it (feat/tf-supplier-flag-actual-bills, 2026-11-23)
+
+Ask (owner, 23 Nov): 「例如10月真实买了这么多货，那么根据term他12月就可以claim trade finance，那么他会replace forecast P&L 的trade finance 数据」; settled: 「月份结束才换成真实单据，之前都用 Forecast P&L」, 「只算还没付的」, a "Can use trade finance" tick in Supplier maintenance, 「打勾的供应商…自动帮你勾好每个月份，你只需要把不要的月份取消」, then 「Merge and build」.
+1. 🔵 Supplier maintenance: ☑ Can use trade finance (`suppliers.tf_eligible`, self-applied; form, detail and maintenance pages).
+2. 🔵 Dues per supplier (`tfSupplierDues`): the unpaid bills of the months that have ended (AP aging, by the supplier's term; past due → this month; `tfActualDueBySupplier`), plus the Forecast P&L from this month's purchases on (`firstPurchaseYm`). The Cash Flow forecast and the popup read the same.
+3. 🔵 With any ticked supplier, the trade finance block lists those suppliers only and ticks every month they have an amount (`tfAutoTicks`); a month unticked by hand is kept (`off` in the plan). Without any, the old Fill / ticks work as before.
+4. ✅ Done on prod 2026-11-23 (owner: Ocean Sky and Meditex always, NHL from Jan'27, NLY to Dec'26): four suppliers ticked, NHL unticked Nov–Dec, NLY unticked Jan–Dec'27; each month's Drawdown checked against its ticked cells; the Forecast Balance Sheet matches the Cash Flow forecast month by month. Was: After deploy: tick NLY, Ocean Sky and Meditex (the facility's suppliers so far) on prod, then check the popup and the forecast.
+5. 🔵 Owner 2026-11-23 「用真实的background颜色可以不一样吗？」 / 「drawndown的total对吗？」 (feat/tf-real-bill-colour): cells from real unpaid bills shaded blue (`actualBy` per supplier, `tfActualDuesFromAp`), the Forecast P&L's beige; a legend row; this month's Drawdown marked "*" with the amount already drawn (the total was right: Nov = ticked RM 107,239.81 + drawn RM 34,757.16).
+
+## 🔵 Forecast Balance Sheet: trade finance (fix/forecast-bs-trade-finance, 2026-11-23)
+
+Ask (owner, 23 Nov): 「帮我检查…forecast trade finance 那一part」, then 「Fix it」. MEASURED on prod 2026-11-23, read only: the Cash Flow forecast's trade finance ties to the five open draws on 310-0020 (repayments by due month, plan interest ≈1.21 % per 90 days, peak owed ≈RM 557,292.63 in Mar'27, under the RM 600,000 limit). The Forecast Balance Sheet built its legs with `tfPlans: []` and only repaid the draws open at the start, so it left out the 20 Nov draw and every planned drawdown: the facility read nil by Jan'27 and the sheet's cash was short by the same amount (≈RM 557k by Mar'27).
+1. 🔵 GET /bs-forecast passes the Cash Flow page's plans from this month on; `forecastBsDeltas` settles a facility's legs (drawdown, interest owed, repayment) on the facility (`tfAccounts`), the planned interest's cost on the profit. The Forecast P&L's own trade-finance interest is no longer booked as depreciation: with a plan the plan's interest stands for it, without one it is owed to the facility. Tests: `tests/forecast-bs.test.mjs` (three new). ⚪ After deploy: the sheet's 310-0020 and cash month by month against the Cash Flow forecast on prod.
+2. ➜ Built after the owner settled it: see the next entry.
+
+## 🟢 Clock-in: location required + 150 m fence (owner 2026-11-23)
+- Owner: 「能不能让他们强制access location 需要看地点才能打卡」→「先强制一定要有地点 然后缩小到150米」「没问题 我们再缩小」「打卡不到 记得要有弹窗 并且是跟着语言的」.
+- Done on branch fix/clockin-geofence-lock: POST /api/worker/clock refuses a punch with no coordinates (400 LOCATION_REQUIRED); worker app stops the punch and shows a popup in the worker's language (en/ms/zh/my) with Try again; fence 200 → 150 m (server default + both Attendance views; prod has no kv override). Off-site is still only flagged, not blocked. Owner plans to shrink further later.
+## 🟡 Clock-in location lock? (owner 2026-11-23 「我们打卡的地点lock了吗？」)
+- Checked: NOT locked. `src/api/lib/geofence.ts` is a SOFT geofence — records the punch location and flags punches > 200 m from the factory (3.187681, 101.570928; override kv `factory_geofence`) red for the operator; never blocks; a phone that denies location punches with "no location", unflagged. Asked owner whether to make it a hard lock (block outside radius and/or require location). Pending answer.
+
+## 🔵 Forecast P&L: L1/L2 levels + Accumulated question (owner 2026-11-24)
+- 「forecast 的pNL 没有L1，L2那些？」→ branch feat/forecast-pl-levels: DetailLevels L1..Ln on the Edit-forecast sheet, same rule as the Monthly P&L (fold groups at depth >= L-1; a folded group shows its figures on its heading; its ▸ detail rows hide).
+- 「你的forecast ammulated 也是不对啊」→ MEASURED prod 2026-11-24 (/api/accounting/pl-monthly anchor 2026-11): Accumulated Actual = Sep+Oct+Nov actual exactly (NET PROFIT 196,466.40); Accumulated Forecast = Sep+Oct+Nov forecast exactly (160,180.00) — internally consistent. Asked the owner what they expect (full-year forecast incl. Dec–Jun = 624,095.00? / Nov is "so far" vs a full-month forecast?). Pending answer — nothing changed yet.
+
+## 🟡 Finance dashboard — actual vs forecast (owner 2026-11-24)
+- **Cash Flow bars upward (owner 「bar 不要倒反 我要两个都一起向上 好对比」):** money out is drawn as a positive bar beside money in (chart key `outflowUp`); the table keeps the signed figure.
+- **Board Report (owner 「你那么大改？就跟着我们原本的改就行了」):** the 13-page redesign prototype (artifact TQpPfUhe4HCo1Xi6PzuQdt) is DROPPED. Kept the original report; only added what the new data allows: Balance sheet page — Forecast column + forecast on each ratio tile (Forecast Balance Sheet); Outlook — forecast total assets / liabilities / current / quick / debt-to-assets per month (branch feat/board-report-bs-forecast).
+- **Forecast on every card (owner 「全部有资料的都补齐 把forecast的数据放进去」):** Production / Non-Production Salary and Cost Structure stacks draw each dept / material forecast (faded) for (F) periods; Material Trend actual "-" + plan bar; Cash Flow money in / out from the forecast statement lines; "vs last period" compares the forecast ahead and the first column of a range (period before From fetched, not drawn). Next: Board Report re-organise (owner: data now fuller).
+- **Owner picks 2026-11-24 (AskUserQuestion):** supplier list = keep as is; 1003(A)-(K) past wrong deductions = leave; quarter view = actual + forecast combined (A+F) → built on feat/finance-dash-quarter-af (Income Statement bar + "Actual + Forecast" row, Ratios); next = 「顺着做完」: GRN ROLL→metres check, BOM gap list, MRP add-ons; a real Proceed PO only with the owner present.
+- Ask: 6m / 12m = actual live only; picking future months shows FORECAST on every card; every metric incl. current ratio / quick / ROE / ROA has forecast values. Design approved 「是的」 (artifact Ybi2z1hkHL43SKrNwso3H9). Built on branch feat/finance-dash-actual-forecast: dashPeriods shows a picked future range; rolling view no longer appends forecast-only periods; ahead periods labelled (F) with faded bars on every card; ratios for (F) periods from Forecast P&L + Forecast Balance Sheet (bsTotals now splits current assets / current liabilities / 330-x inventory / equity, same as the route). NOT done: quarter mixing actual-to-date + remaining forecast months as "(A+F)" (server buckets give the running quarter actual-to-date "*"; follow-up if owner wants it). L-levels: owner 「跟着报表就是了」 — each report keeps its own depth.
+
+## 🟡 MRP — port from Houzs / Conts ERP, incl. frontend (owner 2026-11-23, design first)
+- **Full Houzs-parity design APPROVED 2026-11-23 (「可以了 去做吧」)** — design canvas board ① (interactive) + ③. Proceed PO popup = Houzs style: supplier chosen per line in the table; popup only confirms count/units/mode + optional Expected Delivery; "Pick a supplier first" info; "created" dialog with Stay here / Open Purchase Orders; stale-plan dialog. Production Tracking keeps ALL existing columns, only ADDS a Stock column (owner asked). Building on branch feat/mrp-full.
+- **2026-11-24 MRP: Order-by column removed + PO supplier shown (owner 「不需要这个column」/「已经下了的PO 要show 我们下去给了什么supplier」):** main table, order lines, export and the date-type option drop Order-by; a line covered by an open PO shows that PO's supplier (chip + Supplier cell), from `plan.poSupplier`.
+- **2026-11-24 Proceed PO server-side (owner AskUserQuestion 「开 PO 改成服务器一次开完」, after the Houzs comparison):** `POST /api/mrp/proceed-po` (idempotent) re-checks a stale plan (409 MRP_PLAN_STALE), recomputes the plan and orders each line's CURRENT shortage (409 MRP_LINE_COVERED if no longer short — no double ordering), binds new suppliers, and creates every PO + binding in ONE db.batch via `createPurchaseOrdersAtomic` (purchase-orders.ts). Browser sends only the selection. Not yet done: SUBMITTED/DRAFT status, lead-time-based PO date (owner did not pick them). First real PO still to be raised with the owner present.
+- **2026-11-24 MRP spot check (owner 「你挑5个抽查」):** CH141-1 / NICCA-06 / HG1313-01 correct; PC151-01 has a stale-looking PO-2607-008 (1,000 ROLL since July, none received, no ETA → counted 55,000 m; ask purchasing); AM275-1 wrong → BUG-2026-11-24-552 (demo BOM productId collision) fixed: code guard + demo bom_versions OBSOLETE (owner 「1、2」). Owner rule: 「最主要是跟着BOM 就对了 … BOM complete了MRP会自动出来」 — MRP follows the BOM; owner will complete BOMs (most only carry fabric today).
+- **2026-11-24 MRP speed + layout (#1587, BUG-2026-11-24-551):** EXPAND was 474 dropdowns / 20,301 supplier options → lines now show bound suppliers + "Other supplier…"; "+N ROLL" inline; Warehouse filter removed (owner: one warehouse). #1583 (55 m/roll) merged. Owner question 「那么多supplier可以supply嘛」: pending — proposal to narrow "Other supplier…" to suppliers of the same material group.
+- **2026-11-24 ROLL → MTR default (branch feat/mrp-roll-55m):** owner 「default 1roll=55meter 先，东西到了才confirm是多少meter」 — MRP nets an open ROLL line on a MTR fabric at 55 MTR/roll (shown as an estimate); the GRN confirms real metres (GRN side to be checked separately). Re-land #1582 verified live 2026-11-24: plan 1.6 s, stock-status 2.2 s cold / 66 ms cached, Stock column + all old columns on dept sheets, "— Set —" one line (19 px), pg-ping 0.1–0.2 s after.
+- **Finance dashboard (owner 2026-11-24, logged before work):** 6m / 12m = actual live data; picking future months shows FORECAST data; every metric incl. current ratio must have future forecast values. Owner screenshot: Nov–Dec 2026 range stuck on "Loading...".
+- **2026-11-24 re-land (branch feat/mrp-full-reland):** #1574 was reverted (#1576) during the 05:40–10:51 prod outage, which turned out to be the Hyperdrive host change (BUG-2026-11-24-549, fixed by #1577), NOT MRP load. Re-landed with a load guard: `/api/mrp/stock-status` (called on every Production Tracking load) is cached 10 min (per isolate + KV `mrp:stock-status:v1`) and single-flight, so open tabs never stack full MRP builds. Also: Due/Completion "— Set —" placeholder no longer wraps (non-breaking spaces + min width; owner screenshot 2026-11-24). Owner ask 2026-11-24 「突然search爆database的也要看下」: after deploy, measure `/api/mrp/plan` + stock-status timing and DB connections; review other heavy search paths.
+- **Full MRP built (branch feat/mrp-full):** page per board ① (all toolbar/table/popup features), engine adds customer due / SO date / bound suppliers (price, lead time, MOQ) / lead-time defaults; routes lead-times GET/PUT, plan-check, stock-status; Production Tracking Stock column (existing columns untouched). Prod verification plan: open MRP + Production Tracking read-only; do NOT create a PO without the owner (Proceed PO tested up to the confirm popup).
+- **Owner feedback after phase-1 went live (2026-11-23 evening) — page is NOT at Houzs parity:** missing (a) Combined / Per-SO PO modes, (b) Expand all / Collapse all, (c) Lead Times + order-by date (contradicts earlier "no lead time" — asked), (d) Warehouse filter (Hookka RM has no warehouse field — asked), (e) supplier choice per line, (f) date-type selector (delivery / order-by / processing / SO date) + From/To range + Show no-date, (g) per-column filter, sort, Columns picker, Wrap, Export all / Export current tab — use the shared DataGrid (Views/Columns like Production Tracking), (h) multi-select + Proceed PO, (i) dates must use the system standard dd/mm/yyyy (src/lib/utils.ts formatDate) — page used "27 Nov", (j) Production Tracking Stock column still missing (phase 3). Also found live: fabric POs in ROLL counted as MTR → fix in branch fix/mrp-po-unit (BUG-548) + /api/mrp/consume-log audit endpoint.
+- **Owner decisions 2026-11-23 (AskUserQuestion):** (1) Hookka staging not reachable (Supabase MCP shows only Conts projects) → owner chose "直接上线，你盯着核对": merge phase 1, verify the MRP page on prod and audit the first real job-card completions. (2) Create PO supplier = option 2: every line has a supplier dropdown (default main ★, list = bound suppliers) AND an unbound material may pick ANY supplier, auto-binding it on PO create. (3) Production Tracking Stock column = YES (phase 3).
+- **Phase 1 built 2026-11-23 (branch `feat/mrp-port`):** per-WIP RM deduction (PATCH + all scan paths; BUG-2026-11-23-546), shared `computeRequiredLines`, GET `/api/mrp/plan` (live, nothing stored), new MRP page (merged material tabs, expandable orders, Excel export, Fabric Planning removed). Full suite green. NOT testable on staging from this machine (no staging creds, preview needs login) → verify on prod after deploy: read path via the page, write path by watching the first real job-card completions (`rm_consume_marks` rows + RM_ISSUE). Next: phase 2 Create PO (real POs) — owner 2026-11-23 「然后没得选不一样的supplier？」: EVERY line gets a supplier dropdown (default = main supplier; list = suppliers with a price binding for that material, plus "other supplier"), not only lines without a main supplier; phase 3 Stock column on Production Tracking.
+- **MRP tabs = merged material groups, NOT the 20 raw RM categories (owner 2026-11-23):** no sofa/bedframe split. Fabric = B.M-FABR+S.M-FABR+S-FABRIC; Filler = B.FILLER+S.FILLER; Wood = PLYWOOD+WD STRIP; Mechanism = B.MECHAN+S.MECH; Others = B.OTHERS+S.OTHERS+OTHERS. Same B/S rule — owner CONFIRMED "ok" 2026-11-23: Webbing = B.WEBB+S.WEBB, Accessories = B.ACCE+S.ACC; PACKING/MAINTENA/EQUIPMEN/R&D stay own tabs. Any unmapped (new) category gets its own tab automatically. Display-only grouping — the RM itemGroup (AutoCount stock group / GL) is untouched.
+- **Need-by date = the department job-card dueDate when set, else the production order targetEndDate (owner 2026-11-23):** 「production duedate才是更高级的 顾客要求15号 可是我在这个部门duedate放10号生产就是10号要用」. Use the dueDate of the JC whose department consumes that material.
+- **Owner 2026-11-23 restated deduction rule: 「完成了就扣 每个wip完成的就扣」.** Code today (production-orders/_helpers.ts ~L4990) deducts the WHOLE PO BOM at the first FAB_CUT JC completion. Per-WIP / per-department deduction is an inventory-logic change → owner APPROVED 2026-11-23: 「是的 改，因为我setup好了BOM就可以直接用啊 不需要再来弄一次」. Build: each JC completion deducts only the materials of its own WIP node(s); MRP demand = materials of not-yet-completed WIPs.
+Owner 2026-11-23: 「你查看MRP 我要从Houzs 和Theconts ERP 的MRP migrate过来including frontend」「category就是我的RM 的category」「然后给我设计稿」. Today's Planning > MRP shows 426 production orders but 0 materials checked / 0 shortages. Steps: (1) map Houzs + Conts MRP (backend + pages) and Hookka's data (production orders → BOM → RM, stock, open PO/GRN, supplier lead times); (2) design canvas for owner approval (category = RM category); (3) build only after the owner approves the design.
+Owner rules 2026-11-23: 「根据库存 这个都是看rawmaterial的」「不会有出货的 出货就是production complete，以BOM 为主」 → MRP is RAW MATERIALS only, against RM stock; there is no shipping/delivery demand in the calc — material is consumed when production completes; demand = production orders × BOM. Drop Houzs's retail SO / delivery / container parts.
+More owner rules 2026-11-23: PO delivery date is whatever the owner types (usually same day) — no lead-time engine, no "order by" column. Stock consumption = WHEN A WIP COMPLETES its own BOM materials leave stock; GRN received = stock up. NOTE (code today): `consumeRawMaterialsForPO` (po-cost-cascade.ts) takes the WHOLE order's BOM at the first FAB_CUT job-card completion (safety net at PO COMPLETED), gated by kv `rm_consumption_mode` LIVE/PREVIEW — per-WIP consumption is a change to confirm. So MRP demand = materials of WIPs not yet completed. Later goal (owner): every department page shows a per-WIP stock status (Ready / Waiting PO / Short) from MRP allocation — designed as board ④, not built yet.
+Owner decisions 2026-11-23 (answers): (a) consumption logic NOT to be changed ("BOM 那边已经有了") — MRP follows how stock is actually deducted today (whole order at first FAB_CUT, else at PO COMPLETED), so an order whose stock was already taken needs nothing; (b) Create PO = real POs straight away, like Houzs (not drafts); (c) drop the old Fabric Planning tab; (d) department pages: Stock column on the EXISTING Production Tracking sheet, not a new page (canvas board ④). Category clean-up: owner asked Claude to move the mis-filed RM categories back (list in RM-Categories-2026-11-23.xlsx). itemGroup = AutoCount stock group → GL accounts (stock-group-accounts.ts), so the exact move list goes to the owner before any write.
+DONE 2026-11-23 (owner: 「表格的照改，OPN 放 B.FILLER，螺丝放 B.OTHERS」): 20 itemGroup moves via PUT /api/raw-materials/:id as the owner (audited): 7 sponges → S.FILLER, PHEONIX LITE-06 → S.M-FABR, BN 664 → B.OTHERS, OPEN MICROFIBERFILL → S.FILLER, OPN / OPN W / OPN K → B.FILLER, 7 screws → B.OTHERS. Re-read: all 20 in the new group, balances unchanged. Not touched (owner did not answer): SOFA 5531 / SOFA 5535 / SQUARE PILLOW (finished goods with negative stock in RM).
+
+## 🔵 Products costing — BUILD (owner "ok 去吧", 2026-11-22)
+Round 2 (owner looked at prod 11-22, approved design canvas v2 with "ok 全部做 做好就merge上线"): (a) set fabric tier prices on the costing page (floating prices, one setting for all products); (b) editor: merge buttons, three Copy choices visible up front, processes / materials as two tidy tables, reorder WIPs like the BOM page; (c) change customer prices on the Customers tab (same price history as the customer page); (d) list dropdown: tiles on total cost, Export PDF from the list, CNC folded; (e) PDF v3 with connected levels and separate process / material tables; also: page full width + "No materials yet" ignoring the fabric line (#1549), labour rate 4 dp (#1548). Owner rule for all: whatever is changed here must reach every other screen (one data source + cache refresh).
+Progress 11-22: (1) #1542 shipped + live — BOM saves now write audit_events with the user's name (seen live: 2 events "Lim Wei Siang"), one-ACTIVE rule live (prod had 0 multi-ACTIVE); supplier-price write path UNTESTED live (no price edited). (2) L1 materials round-trip tested live on draft BOM dcdf3aa1 (1051-(Q)): saved, re-read present, reverted to [] — 0 BOMs carry L1 after. (3) #1543 engine + read API merged; phase 2 page + standard cost in the next PR. Owner 11-22: prices must be effective-dated like customer prices → D15 (costing uses the price in effect today).
+Order agreed: (1) price/BOM audit + one ACTIVE BOM per product (plan D14) → (2) L1-materials save/reload test on one non-production BOM, then revert (owner: Claude tests) → (3) costing phases 1–7 per docs/plans/product-costing.md; the 24 non-ROLL RM 0 PO lines are investigated inside phase 1 (no-price = red, never 0). D13: double-click a product row opens the product page (Overview / BOM / Costing / Customers, Manage Variants + Assign customer inside); the expand dropdown stays exactly as today.
+
+## 🟡 Products costing page (design, awaiting owner, 2026-11-21/22)
+Owner: in Products, per product: each WIP's department + minutes -> labour, plus raw-material usage priced from supplier prices -> total cost, margin, price at a target margin; list gets Raw mat. / Total cost / Margin columns; Costing page editable (set WIP, process, minutes, material usage) with "Copy from model" + a popup asking whether to copy WIP time; 3 PDF reports (full / no-money / labour only) + an R&D fill-in form PDF, typed back in first and scanned later. Design canvas: https://claude.ai/artifact/1SHe8xCavQNBcaEwERdKam (private).
+Decided: labour = RM 2,200 / 26 d / 9 h (as today); material price = main supplier latest, else latest of any supplier marked "not main"; materials live in the BOM template (WIPComponent.materials, same data as BOM Builder). Open: standard cost + today-price comparison (recommended) vs always live; design approval; proposed phases: costing page + list columns -> edit/copy -> PDFs -> R&D form manual import -> scan. Facts: 598 active RMs, 101 with no supplier price, 184 priced but no main supplier. BOM Builder Copy From / Load Default copy minutes unconditionally today.
+
+## 🟡 PO lines saved at RM 0 although a supplier price exists (investigating, 2026-11-22)
+Last 60 POs: 14 POs / 50 lines at RM 0 (13 POs by Siti, 1 by Violet, PO-2611-039 onward); 48 of the 50 had a price for that same supplier dated before the PO. Desktop New PO fills RM 15.00 for HG1313-12 / HUGYP (tested, not saved). 26 of the 50 lines are ordered in ROLL while most are priced per MTR; there is deliberately no ROLL->MTR factor (Violet 2026-11-12, pi-line-uom.ts). Some ROLL-priced lines were also RM 0 - cause not found. Owner to choose: (A) a per-ROLL price in the supplier price list, picked by the PO line unit (recommended) or (B) ask metres per roll. Back-filling the 14 POs needs owner approval.
+
+## 🔵 Plant Load / Department Backlog by customer delivery month (owner approved v3 design, building on feat/backlog-by-delivery-month, 2026-11-22)
+Owner: 17.4d backlog mixes Nov / Dec / Jan orders; wants the split by customer delivery date. Design: https://claude.ai/artifact/JYDoet89boJYK77HzFVWYx (private; numbers are the owner's example, not real). Backend: dashboard-overview.ts backlog job-card query joins sales_orders already - add so.customerDeliveryDate and bucket open minutes by overdue / this month / next / later / none. Note: a client fetch of /api/production-orders?fields=minimal&include=jobCards answered 503 on prod 2026-11-22 (too heavy) - do not use it for this.
+
+## ✅ Worker app locks the day AFTER the last working day (#1535, 2026-11-21)
+Owner 2026-11-21: "等到最后上班日之后才锁". A RESIGNED / INACTIVE worker keeps the worker app up to and including `resignedAt`; from the next day every worker-token request is refused. Was: locked + tokens purged the moment the status changed. Live 2026-11-21 after deploy: a leaver whose last day has passed (EMP-012, last day 2026-04-30) is refused at sign-in (403 "Employee account inactive"); an ACTIVE worker still reaches the PIN check; worker routes with an unknown token answer 401 (the new joined token query runs, no 500). UNTESTED live: a real phone token after the change (no worker traffic on Saturday evening) — check Monday.
+
+## 🔵 Final Batch 5: Planning + Inventory + R&D Projects + User Management phone redesign (redesign/mobile-final-modules-v3, upstream/main, 2026-11-27)
+The final mobile redesign batch; it replaces the planned Batch 6. The owner approved:
+- the combined plan;
+- decisions S-1/S-2, P-1, I-1–I-5, R-1–R-5 and U-1–U-4 (invite-only User Management; 12-working-day mobile capacity with desktop and dashboard unchanged; no money in Inventory; R&D reads stay open; the backend token fix kept separate);
+- the three Claude Design prototypes (Inventory, R&D Projects, User Management standalone), with Planning reused from staging;
+- the final UI on 2026-11-27.
+
+No API, database, permission-policy, calculation or desktop change.
+- [x] 1. Planning: staging Planning v2 (`7e9ed1743`) ported selectively. Changes: 12-working-day capacity constant pinned to the dashboard's `CAPACITY_WORKING_DAYS`; Malaysia time; 44 px targets; tablet grid; "No access" states. Menu `navGate` `/planning`.
+- [x] 2. Inventory:
+  - Five tabs plus FG / WIP / RM detail, fabric and adjustment sheets.
+  - Reduce Stock: in-flight lock, one key per intent, re-read when the outcome is uncertain.
+  - No money. Corrected sources, and RM suppliers by code. The old generic Reduce Stock form is removed.
+- [x] 3. R&D Projects: list (6 tabs) and full workspace. Desktop lifecycle with Advance re-read and `verifiedSave`; create, prototypes, hours, milestone photos and files. No Edit, issuance, labour delete or margin.
+- [x] 4. User Management:
+  - Super Admin only (`superAdminOnly` + `withRoleGates`); invite-only; Disable / Enable.
+  - Invite tokens never in a URL, storage, log or Global Search.
+  - `usePermissions()` returns `role` (additive).
+- [x] 5. Shared: MobileLayout routes; nav gates. Old config / form specs removed (usermgmt detail + invite form, `rdDetail` + `newRdProjectSpec`, `stockAdjustmentSpec`). Guard tests: floating-layer `rd/rd-kit.tsx`, record-load-failure-class for both new detail pages, `pass2-reliability` C1-7 now checks the new Reduce Stock sheet.
+- Verified 2026-11-27, local only, in-page mock API (no production read or write by the app):
+  - app typecheck exit 0; eslint clean on changed files; `npm run build` OK;
+  - `npm test`: 9599 tests, 1 guard failure (C1-7) fixed and re-run;
+  - full / staff / view-only / no-access scenarios; phone and tablet, light and dark;
+  - no real `/api` address reached; no invite-token leak.
+
+  Not yet: the foldable width for every screen, real file / photo upload, and a real-data run.
+- **Follow-ups (not in this PR):**
+  - **URGENT:** `docs/bugs/BUG-2026-11-27-563.md`. The invite list returns tokens to `users:read` holders.
+  - `docs/bugs/BUG-2026-11-27-564.md`: stock-adjustment idempotency gaps and adjuster attribution.
+  - Desktop Planning capacity is still 7 days (owner decision).
+  - Inventory / R&D read endpoints are login-only, and `GET /api/inventory` has no organisation filter (RBAC remediation).
+  - The four dead `planningConfig` sources can be retired (`dept-perf-summary-projection` count 3 → 1).
+
+## 🔵 Batch 4: 3PL Providers + Suppliers + Outsource Work phone redesign (redesign/mobile-external-operations-v3, rebased onto upstream/main 70fdb867e, 2026-11-27)
+Owner approved the three Claude Design prototypes ("3PL Providers", "Suppliers", "Outsource Work" standalone), the functional corrections from validation and decisions D1–D5 (D1 3PL detail page, D2 Edit supplier in More, D3 keep provider attachments; D4 no vehicle / driver delete, D5 no supplier bank / tax fields or SKU price editing); owner approved the implementation 2026-11-27. No API, database, permission, calculation or desktop change.
+- [x] 1. 3PL Providers: list (also Delivery's 3PL tab), new provider detail `/m/logistics/:id`, provider / rate card / vehicle / driver forms; corrections (phone required, driver status, ON_LEAVE, 16-state rate save, plate as typed + 409, dimension limits, pricing text, per-action gates).
+- [x] 2. Suppliers: list, four-tab detail, Add / Edit (More sheet); corrections (PO statuses, price-change status, MYR / CNY, `status` not `isActive`, organisations list, email rules, server errors, per-surface read gates).
+- [x] 3. Outsource Work: Issue / Tracking / record detail / approve + send back; real scanner via optional `renderChrome` (additive), hook feedback `code` (additive); corrections (no upper-casing, no preselected worker, four permissions, approve result read back).
+- [x] 4. Guard tests: floating-layer allowlist (`os-scanner`, `sup-kit`, `tpl-kit`), record-load-failure-class (both detail pages show "not found" only on a real 404).
+- Verified 2026-11-27 (local only, in-page mock API, no production read or write by the app): app typecheck exit 0, eslint 0 on changed files, `npm run build` OK, `npm test` 9487 tests 0 failed (pre-commit); scanner through the real jsQR decoder on a mocked camera (issue, held code not re-sent, consecutive codes, invalid, duplicate, network error, camera denied / missing, close stops the camera, reopen); full / staff / view-only permission scenarios; phone, foldable, tablet, dark. Not yet: a physical camera / torch / focus, and a real-data run.
+- Follow-ups (not in this PR): the backend supplier, supplier-materials and price-history GETs have no permission check (RBAC remediation); the unrouted `logisticsConfig` / `threePlDetail` / `supplierDetail` / supplier form specs in `src/pages/m/config/` can be removed.
+
+## 🔵 Batch 3: Finance + Receivable phone redesign (redesign/mobile-finance-receivable-v3, rebased onto upstream/main b1ee4d7e0, 2026-11-26)
+Owner approved the two Claude Design prototypes ("Finance (standalone)", "Receivable (standalone)"), the nine functional corrections and the shared kit, built together in one session; owner approved the implementation 2026-11-26 (committed locally, not pushed). No API, calculation, permission or desktop change; no new financial write.
+- [x] 1. Shared kit `src/pages/m/screens/finance/fin-kit.tsx` + `fin-overlay.tsx` (full-page form, dialog; in the floating-layer allowlist).
+- [x] 2. Finance menu (prototype rows), Debtor / Creditor Aging shared with Receivable (as-at month-end, company, control checks, TF draw lines, invoice link only on an unambiguous number).
+- [x] 3. Finance Dashboard, Daily Cash Position, Overview.
+- [x] 4. P&L (Statement / Monthly / Cost structure), Cash Flow, Balance Sheet.
+- [x] 5. Payment Vouchers list / detail / edit / scan (corrections 1-6; ladder, permissions and confirmations as before).
+- [x] 6. Receivable hub `/m/receivables` + Debtor List, AR Invoices, Customer Statement, Receipts, Credit & Debit Notes (read-only; corrections 7-8).
+- [x] 7. Tests, typecheck, build, side-by-side check against both prototypes at phone / foldable / tablet.
+- Verified 2026-11-26 (local only, fake data from a scratchpad mock API, no production read or write by the app): app typecheck exit 0, lint 0 errors, `npm run build` OK, mobile tests pass; side-by-side at 390 / 673 / 768 px against the prototype; restricted role hides the Dashboard row, Scan, the voucher dock and Add document. Kit fixes found in QA: a new screen opens at its top; long text values wrap; a document number is never cut by its status pill. Not yet: a real-data run (the localhost proxy points at production and needs the owner's sign-in).
+- Owner review 2026-11-26: a voucher with no next step keeps its actions behind the header "…" (no floating button); the action bar is a solid bar on the tab bar; the short confirmation toast stays as it is.
+- Incident 2026-11-26 (QA set-up, not the app): while building the local mock API, one empty `POST /api/accounting/payment-vouchers` (body `{}`, no session cookie) reached another local dev server on port 3010 that proxies to production. Production answered `{"success":false,"error":"Unauthorized"}`, so nothing should have been written; production was NOT checked (UNMEASURED). The mock now refuses to start on a busy port and marks every reply `X-Mock-Api: hookka-fixtures`.
+- Separate issue, not fixed here: the Finance Dashboard menu gate is `forecasts` while its data needs `accounting:read`.
+
+## 🔵 Home Operations v3 phone redesign (redesign/mobile-dashboard-operations-v3, from upstream/main, 2026-11-23)
+Owner approved the Home Operations v3 design (README + standalone HTML) to be built in THREE reviewed steps: **A. Overview** (committed locally `7554c32bb`, not pushed) · **B. Output & Cost** and **C. Floor Live** (built together 2026-11-26, in the owner's localhost review, uncommitted). PR target is Houzs-IT/main; owner merges. No API, permission or desktop change.
+- **A (this step):** glass cards on the Sales v12 system (`ops-glass.tsx`); Overview in the design's order (Daily Report, Plant Load, Department Backlog, Department Revenue, Daily production revenue, Overdue, Due within 3 days; two columns on a tablet); Daily Report = the four fixed categories (Production overdue, DO pending dispatch, PO not received, Process skips) shown even at zero, a check that did not run shows a dash, the headline keeps the `N+` floor, and the link to the desktop Daily Report says how many more issue RECORDS and how many other CHECKS; Department Backlog + Plant Load follow the desktop Sofa / Bedframe and delivery-month toggles (`backlog-toggle-store`); new Daily production revenue card (same rules as the desktop card, reads that month's `revenue-split`); Department Revenue gets Avg / day (desktop working-day rule) and Accessory (only when some department has it); Overdue / Due soon = three preview cards + full-page "View all" worklists (`OpsWorklistPage.tsx`, portal, one history entry for the phone Back).
+- **Kept for B (done 2026-11-26, see B + C below):** the mobile Fabric per-metre cost divided by all metres, the desktop by priced metres (FIFO). Material shortage stays last in Output & Cost (README put it in Overview; desktop and the HTML do not). **Kept for C:** Floor Live `today` is the device's local date, not Malaysia time - fix in C; clarify the per-category completed chips before C.
+- **B + C (2026-11-26, uncommitted, owner reviewing on localhost):** every card AND every opened detail of Output & Cost (Costing + Day-by-day + Materials used, Plan vs actual, Purchasing + its four details, Fabric Usage, Material shortage) and Floor Live (glass cards, KPI tiles, department cards, Floor summary, the full-screen Completed detail) rebuilt to the approved HTML (`HomeOpsB/C.tsx`, `ops-oc-kit.tsx`, `ops-oc-style.ts`, `FloorLivePhone.tsx`, `FloorLiveCompleted.tsx`). Tablet: Costing, Plan and Shortage span both columns, Purchasing + Fabric sit side by side. **Owner-approved exceptions to the HTML:** no 62% threshold on the day pills; the forecast ("Next") is metres only, its FIFO columns and the FIFO box show a dash; the quarterly heading counts the quarters really shown (the feed carries 12 months, so at most 5); Material shortage LIVE tag only when the feed answered; no "Illustrative sample data" wording; Day-by-day belongs to the real month cards only (not the selected-day card, not the 3-month average); Costing shows Direct labour / Non-production (month ratio, desktop rule) when payroll access is held, else "Cost · materials only". **Fixed in B:** fabric cost per metre now divides the FIFO cost by the PRICED metres (`pricedMeters`); the per-row FIFO /M and FIFO cost come from the feed's `fifoPerMeterSen` / `costSen`. No API, permission or desktop change.
+- **Deviations from the HTML, on purpose (desktop rules win):** no 7 / 3 day colour bands on department days; Plant Load gauge colour = the desktop's (red over 12 d, gold over 7 d); Daily Report header says Today (the report is not period-driven); Accessory chip only when accessory value exists.
+- **Verified:** unit tests + lint + app typecheck; mock-data browser run at 375 px (light + dark). **Not yet:** a real-data run - the localhost API proxy points at production and needs the owner's own sign-in.
+## 🔵 Home Sales v12 phone redesign (redesign/mobile-dashboard-sales, 2026-11-20)
+Owner approved the Home Sales v12 design (visual only) and these additions: Customer overdue sets + both sheets, Today's problems back as a 2x2, Scan to Create (SO / PI / GR / PV) as the four-up row, department colours from Settings > Department Configuration, KPI sheets with sticky TOTAL / sort / status filter / top 4 + Show all / Open links.
+- [x] 1. Glass header, greeting, Scan to Create, Today's problems, picker, period bar + calendar (`HomeDashboard.tsx`, `ScanToCreate.tsx`).
+- [x] 2. Sales cards and sheets restyled (`sales-glass.tsx`, `HomeSalesA/B.tsx`, `SalesView.tsx`, `home-sheets.tsx`); Forecast blue In-progress pill on that card only.
+- [x] 3. Customer overdue sets (`HomeSalesOverdue.tsx`, `dept-colors.ts`), desktop API and rules reused.
+- [x] 4. Guard tests updated: Today's problems is back (`m-home-dashboard`, `m-home-employees`), seller sheet wording.
+- [ ] 5. Owner design review (desktop + mobile), then staging / commit / PR. Real-data check needs an API environment: none is configured in this folder (no `.env` / `.dev.vars`); browser checks so far use a mock API.
+
+## 🔵 One production-revenue rule + one completed-sets rule across the system (2026-11-20)
+Owner 「为什么这三遍的revenue都不一样？算法不一样？帮我统一全套系统的 这类型算法 查看全系统哪里有 然后再辐射过去全部部门 还有我的completed set是对的吧」 (screenshots: Floor Live, Department Revenue, Revenue chart). Findings: one shared rule (a department books an order's full value when its last card closes); Floor Live dropped accessory (FAB_CUT 19 Nov 30,276.25 vs 30,976.25 = RM 700 accessory); the chart's Production line is the Upholstery row; Finance / Board / Labour Cost / Lim daily / chart "All" use the older Upholstery-only CTE (no combined cards, qty floored to 1, no orgId); Labour Cost "Category Revenue" is a minutes split (accessory folded into sofa); dashboard "today" was UTC. Owner decisions (2026-11-20):
+- [x] 1. Floor Live counts accessory value; dashboard "today" = Malaysia time (#1489, live-verified: FAB_CUT 19 Nov 30,976.25).
+- [x] 2. Finance dashboard, Board Report, Labour Cost, Lim daily, chart "All" → the shared rule (#1490; live: Nov chart All = Upholstery row = 358,013.09).
+- [x] 3. Owner then 「employee那边 全部都要一样」: Labour Cost per-department revenue AND the Employees dashboard (desktop + phone) output now = Department Revenue (full value per department; accessory its own column; totals = the Upholstery row). "Category Revenue" renamed "Department Revenue". The minutes split is retired.
+- [ ] 4. Completed sets: bedframe = 1 SKU counts 1 (× qty; owner 2026-11-20 「床架就是1个sku算一个 … jager queen，jager king」 — no HB+divan pairing); sofa = 1 set when the order's LAST sofa piece is done (owner 11-12) — Floor Live already does this; Department Revenue "Sets" follows.
+
+## ✅ Sep/Oct invoices: zero-amount + uncharged special-order lines (2026-11-20)
+Owner 「帮我查看 这两个月 9/10月份的invoice 有那个item是amount 0的 或者special order没有charge到钱的 全部拉给我」. Read-only pull, 1,984 lines → 138 flagged in 5 groups (A amount 0: 53; B SO special priced 0: 3 ≈ RM 150; C invoice below SO on a special line: 48 ≈ RM 6,670; D OTHER special no surcharge: 14; E special not matched to an SO: 20). File sent to the owner: `Invoice-Zero-and-Uncharged-Special-2026-09-10.xlsx` (main-repo root, not committed). No data changed.
+
+## ✅ Overdue sets: days stuck in the current department (#1482, 2026-11-19)
+Owner 「这个overdue的 还需要看到 在这个部门stuck着多少天了」 (screenshot of the Customer overdue sets drill). Each line shows "N d here" beside "At <department>": days since the last completed job card of another department; a first department counts from the PO start date (`src/pages/dashboards/days-at-dept.ts`, linkedPOs gains `startDate`). Amber ≥3 d, red ≥7 d. Live-checked on prod (SO-2610-194: ARMREST 01 at Fabric Sewing 16 d, SOFA 8211 at Packing 1 d). Same day: #1478 / #1479 reverted (#1481) and #1480 closed — owner had not assigned them.
+
+## 🔵 HK-0165 Supplier on Add Raw Material (fix/outsource-issue-labels, 2026-11-19)
+Ask (Violet, ticket HK-0165): "when create raw material code, add on assign to which supplier". Owner: supplier only, no price at creation.
+1. DONE (branch, tests only): optional Supplier field on Inventory > Raw Materials > Add Raw Material (Single mode). On save it writes a `supplier_material_bindings` row (supplier code = item code, price 0, main supplier) through `POST /api/supplier-materials`, so the supplier's Pricing & SKUs tab shows it. Test: `tests/rm-create-supplier-link.test.mjs`.
+2. OPEN: verify in a browser at 360px, 390px and desktop.
+
+## 🔵 HK-0164 Outsource fabric issuance and completion (feat/hk0164-outsource-work-main, 2026-11-19)
 Ask (Violet, ticket HK-0164): the office scans each fabric item to issue it to an outsourced worker (Incomplete); it shows in the worker's portal; the worker's scan of the finished item checks it is theirs, marks it Completed and records the time. Owner: Fabric Sewing only; the worker's scan also completes Fabric Sewing; no re-issue; access granted per account.
-1. DONE (branch, tests only): `outsource_issues` table (self-applied), admin page desktop `/production/outsource-issue` and phone `/m/outsource-issue`, worker "My task" `/worker/tasks` + home tile, check and close inside the three FAB_SEW scan-complete handlers, permission `outsource-issues`. Plan: `docs/pipeline/2026-11-18/hk0164-outsource-fabric-issue-plan.md` (local). Tests: `tests/outsource-issue-flow.test.mjs`, `tests/sewing-scope.test.mjs`.
+1. DONE (branch, tests only): `outsource_issues` table (self-applied), admin page desktop `/production/outsource-issue` and phone `/m/outsource-issue`, worker "My task" `/worker/tasks` + home tile, check and close inside the three scan-complete handlers, permission `outsource-issues`. Ported from the `staging` line onto `main`. Plan: `docs/pipeline/2026-11-18/hk0164-outsource-fabric-issue-plan.md` (local). Tests: `tests/outsource-issue-flow.test.mjs`, `tests/sewing-scope.test.mjs`.
 2. OPEN: verify on staging at 360px, 390px and desktop; SQL never run on real Postgres (fake DB in tests).
 3. OPEN, go-live (prod): deploy with kv `outsource_issue.enforce` off → the office issues every bundle already out → grant `outsource-issues` → a Super Admin turns enforce on.
 4. Measured on prod 2026-11-18 (read-only): 4 outsourced workers, 3 active, all FAB_SEW, all flagged `isOutsource`; 449 FAB_SEW cards with them as PIC since 2026-10-01.
-5. DONE (branch `feat/hk0164-issue-time`, PR #1467): the phone Tracking card and the worker's My task card show the issue date AND time (Malaysia time), as the desktop table already did. Test: `tests/outsource-issue-format.test.mjs`.
-6. DONE (branch `feat/hk0164-approve-received`, tests only; staging and phone widths not checked), owner 2026-11-19: "when they scan done, pending for us for approve. when we received, we can click approve or received then only recorded in our erp fab sewing department as completed and record in payroll for the outsourced work tab". The worker's scan of an issued item no longer completes the job card; the issue waits as Pending approval. The office's Approve (or the office scanning it for that worker) completes the department step and writes the piece-rate record to Employees > Outsource.
-7. DONE (branch `feat/hk0164-outsource-layout`, PR #1486, tests only; not seen on staging), owner 2026-11-19: Outsource Work desktop layout. Approve / Send back column pinned right (new opt-in `stickyEnd` on `DataGrid`), default columns fit 1080p with the rest behind Columns, one search (the grid's, server-backed) with status tabs, worker, date range and refresh in the grid toolbar, Issue Work panel with step badges, enforce toggle as a switch.
-8. OPEN: staging Approve returns 500 (ref `11b7f07a`), the same completion-scan failure staging showed before #1483. Needs the Cloudflare log for `hookka-erp-testing` (local wrangler is on another account).
-9. DONE (branch `fix/hk0164-outsource-layout-fit`, tests only), owner 2026-11-19: Outsource Work follow-up. Measured on staging at 1366px: table area 902px, table needed 1,326px, so Actions sat past the card. Default columns now sum to 898px (Department behind Columns), Status and Actions never wrap, toolbar "X of Y records" hidden (new `hideToolbarCount` on `DataGrid`), grid search keeps `min-w-[180px]`. Issue Work is scanner-only: no Camera, no Issue button; Enter from the scanner issues and clears.
-10. DONE (branch `fix/hk0164-outsource-surfaces`, tests only), owner 2026-11-19: Outsource Work surfaces. The cream page showed through because #1486 dropped the white card around the grid (the grid assumes one, `data-grid.tsx` "no own border"). Table back on a white card (`border-slate-200`), slate-50 header, solid white rows with slate-50 hover (page-scoped, `DataGrid` untouched), Approve emerald-700 (owner asked emerald-600; white on 600 is ~3.8:1, below AA), status tabs `bg-slate-100 p-1` with a white active tab and a focus-visible ring instead of the browser outline.
-11. DONE (branch `feat/outsource-issue-scan-ux`, staging and phone widths not checked), owner 2026-11-20: three asks. (a) Phone Issue tab: drop the "Type code / Hide code field" toggle; the type-or-paste field and Issue button always sit under Scan. (b) The scan field says which sticker to scan (the QR on the item's production sticker or its job card), on desktop and phone. (c) Status tabs show a count each (Pending approval, Incomplete, Completed, All), on desktop and phone; the list response carries `counts` for the same worker, date and search filters, ignoring the status filter.
-12. DONE (branch `fix/worker-task-days-held-space`, to `staging`), 2026-11-20: worker My task card read "Issued 19 Nov 2026 11:21 ·1 day held" (no space after the dot, seen on staging at 360px). Now "Issued ... · 1 day held", and no trailing dot when the days are unknown.
-13. DONE (branch `feat/outsource-issue-pc-buttons`, to `staging`, tests only; not seen on staging), owner 2026-11-20: keep the Issue button and Scan QR on the PC Issue Work panel (as on `main`). Reverses the scanner-only part of item 9: a scanner Enter, the Issue button and Scan QR (camera) all issue, and the field clears. The sticker hint from item 11 stays.
-14. DONE (branch `fix/outsource-pending-count`, to `staging`), 2026-11-20: the Pending approval tab count always read 0 (staging showed Pending 0 · Incomplete 1 · Completed 0 · All 2 with one pending row). Cause: the count query named its column `pending_approval`, and the Postgres adapter (`db-pg.ts`) returns it as `pendingApproval`, so the code read undefined. The column is now `pending`. The test fake camelCases aliases like the adapter, so the old name fails the test.
-15. DONE (branch `feat/hk0164-outsource-home`, PR #1485, to `staging`, tests only; not seen on staging), owner 2026-11-19: "whenever they scan they go back to the outsourced worker if it match". A worker scan the server answers with pendingApproval (from home SCAN JOB CARD or the bottom Scan tab) returns to My task with "Sent to the office: <PO> · <item>". The My task box and header split the count: "1 to finish · 1 waiting for office · Oldest: ..." (oldest = items still to sew). Test: `tests/outsource-worker-tasks.test.mjs`.
+5. DONE (branch; on `staging` via `feat/hk0164-issue-time`, PR #1467): the phone Tracking card and the worker's My task card show the issue date AND time (Malaysia time), as the desktop table already did. Test: `tests/outsource-issue-format.test.mjs`.
+6. DONE (branch `fix/worker-task-days-held-space-main`, to `main`; on `staging` via PR #1496), 2026-11-20: worker My task card read "Issued 19 Nov 2026 11:21 ·1 day held" (no space after the dot). Now "Issued ... · 1 day held", and no trailing dot when the days are unknown.
+7. DONE (branch `feat/hk0164-approval-main`, to `main`, tests only; owner chose to port without a staging Approve test), 2026-11-20: approval flow and the newer Outsource Work page, from staging #1483, #1486, #1487, #1488, #1494, #1498 and #1499. A worker's scan of an issued item waits as Pending approval; the office Approves (completes the Fabric Sewing step) or Sends back. Tabs Pending approval / Incomplete / Completed / All with counts, code field under Scan QR, sticker hint, PC Issue button and Scan QR, Approve / Send back pinned right (`stickyEnd` and `hideToolbarCount` added to main's `DataGrid`).
+   Differs from staging on purpose: Approve does NOT write the piece-wage record (staging's `outsource-issue-pay.ts` is left out). On `main` the completed FAB_SEW cards are paid by `syncScannedPieceRecords` (HK-0163), which staging does not have; two writers would compete for the one record per order. Owner confirmed 2026-11-20: keep main's sync.
+8. OPEN: staging tracker item 8 says Approve returned 500 on staging (ref `11b7f07a`); never re-tested. Prod: who holds `production-orders:create` (Approve) and `outsource-issues:update` (Send back) is UNMEASURED; with no approver, worker scans of issued items wait forever.
+9. DONE (branch `feat/hk0164-task-counts-main`, to `main`, tests only), owner 2026-11-20: part 2 of staging PR #1485 only. The worker's My task box and header split the count: "1 to finish · 1 waiting for office · Oldest: ..." (oldest = items still to sew). Part 1 (a matched scan jumps back to My task with "Sent to the office") is left on staging. Test: `tests/outsource-worker-tasks.test.mjs`.
 
-## Delivery does not wait for Packing, pillows only (BUG-2026-11-20-500, fix/ready-before-packing-pillow-only, 2026-11-20)
-Ask: handle it for pillows only.
-1. DONE (branch, tests only): `isPillow` (product code or name contains PILLOW) gates the before-PACKING rule; other no-UPHOLSTERY products back to waiting for PACKING. Dashboard and DO QR pass the product fields.
-2. OPEN: not checked on the staging site; prod impact UNMEASURED.
+## CONNECT-0003: Hookka accounts sign in to Houzs Connect (feat/connect-login-main, to main, 2026-11-19)
+From CONNECT-0003 (Lim Wei Siang, Houzs Connect). Same change as the staging PR (feat/connect-login, PR 1153), cut from `main`; `docs/API.md` is left to the post-merge bot.
+1. DONE: `POST /api/connect/verify-login` (`src/api/routes/connect-login.ts`, mounted at `/api/connect`, public path in `auth-middleware.ts`, allowlisted in `tests/security-public-endpoints.test.mjs`). Server to server only: Connect sends `Authorization: Bearer <CONNECT_LOGIN_KEY>`; unset key answers 503, a wrong one 401. TOTP users get a challenge carrying the pending-2FA token. No Hookka session is issued.
+2. DONE on staging: the route answered "Not allowed" (401) without the key once `CONNECT_LOGIN_KEY` was set on Preview; Connect staging signed in `zaim@hookka.com` through it.
+3. DONE: production secret `CONNECT_LOGIN_KEY` set on the Pages project (same value as `HOOKKA_LOGIN_KEY` on the houzs-connect Worker).
 
-## Delivery does not wait for Packing (BUG-2026-11-20-499, fix/ready-before-packing, 2026-11-20)
-Ask: when Fibre scans a pillow complete it should appear for a Delivery Order without waiting for Packing; one rule for every product: every card before Packing done means ready.
-1. DONE (branch, tests only): shared before-PACKING rule for Planning / Pending Delivery / CN lists and the SO / CO READY_TO_SHIP cascade. Sofas and bedframes unchanged (Upholstery gate, sofa-set check). Owner: pillows do not wait for the sofa set.
-2. OPEN: finished-goods units are still made at PACKING; a DO dispatched before PACKING marks no units LOADED (sofas already do this). Logged, not fixed.
-3. UNMEASURED: how many pillow POs move into Pending Delivery on deploy. Not checked on the staging site.
+## ✅ Board report to investment-bank standard + ONE house chart standard (2026-11-19)
+Owner asks (2026-11-18/19): 「有点丑 … 美国大型公司 financial reporting 怎么弄到那么漂亮」, 「整个 board report 的颜色方面呢？」, 「字体 字体大小等等」, 「你也知道不好 跟大公司和投行有差距 那就去弄」, 「全部数据有了？」, 「各大种类的 reporting 有尽量 standardise？」 → standard = the new Board Report look ("用我刚做的 Board Report 新版").
+- [x] Batch 1 (#1457, feat/board-report-chart-polish): IBM Plex Sans type scale; validated CAT palette; green/red = status only; forecast = hatched bars / dashed ink; selective labels; axis dropped when every value is printed. House tokens in `src/lib/chart-standard.ts`.
+- [x] Batch 2 (#1459, live-verified; owner OK on real-data preview 2026-11-19): action titles (the chart's conclusion as its title), cash-flow waterfall, actual-vs-forecast variance strip.
+- [x] Batch 3 (feat/board-report-batch3; owner OK 2026-11-19): executive-summary box on the cover (performance, cash, watch items: materials >5% over forecast, a customer >40%); materials page = monthly chart + category variance bars side by side.
+- [x] Page-4 table total now uses the P&L pair (owner 2026-11-19 「22.6% 统一成 9.5% 的算法」), with a "Forecast not split by category" row so the forecast column adds up. Owner: no preparer/reviewer block, no cause-analysis text for now.
+- [x] Finance dashboard → house standard (#1458, live-verified 2026-11-19: forecast red → dashed grey, tables' forecast text grey, red/green only for vs-forecast).
+- [x] Other dashboards → house standard (feat/dashboards-house-standard; owner OK 2026-11-19): /dashboard Sales / Operations / Employees / Service tabs (dashboard-shared-lib tokens, dashboard-b palette, DeptRevenueCard), phone Home (home-style DATA, HomePhone). Page chrome (buttons, icons, borders) deliberately unchanged — only chart colours were decided.
+- [x] Admin health + KPI charts → house standard (feat/admin-kpi-house-standard; owner 「一起统一」 2026-11-19). 5xx = STATUS.bad, 4xx stays amber (warning).
+- Housekeeping 2026-11-19 (owner 「89 你直接做」): 39 clean worktrees removed (branches kept; manifest `../hookka-erp-testing-worktrees/removed-worktrees-2026-11-19.tsv`, sha<TAB>branch<TAB>path), 7 local branches of merged PRs deleted; 18 worktrees left (dirty, detached, or in use). KPI daily line not eyeballed on prod (needs a person drilled open) — code + tests only.
+- Data check (live Oct report, 2026-11-19): no section unavailable; dashes are genuine (future months, categories with no forecast keyed, a customer with no bedframe/sofa split). Flag: cash-flow forecast "Docs" vs "P&L" columns diverge by up to RM 406k (May 27) — Docs only counts known documents.
 
-## Revert the staging Production Revenue line fix (#1337, fix/revert-1337-revenue-line-replay, 2026-11-11)
-Ask: back #1337 out of staging; keep main's #1318 (BUG-2026-11-11-498) as the one fix.
-1. DONE (branch): merge commit reverted; cache versions back to `overviewV` v28 and `DASH_PAYLOAD_V` v19; BUG-2026-11-11-426 marked reverted.
-2. OPEN: staging shows the old revenue figures until the next staging<-main sync brings #1318; prod backfill for #1318 not run (UNMEASURED).
+## ✅ Board report charts print their amounts (feat/board-report-chart-labels, 2026-11-18)
+Owner 「bar chart 等等 数字都没有给 … 看起来好看点」; prototype PNG approved 「ok 可以 上线吧」.
+- `ComboChart` (`src/pages/board-report/charts.tsx`): amounts ON by default — single bar inside its top (else above), stack segments inside + total above, line points above the dot (below it when it would sit on a bar's amount; skipped when equal to the bar, e.g. forecast months). Rounded bar tops, dashed light grid, legend spaced by text width.
+- Tests: `tests/board-report-chart-labels.test.mjs` (render-based).
 
-## Production Revenue priced from the wrong order line (BUG-2026-11-11-426, fix/production-revenue-line-replay, 2026-11-11)
-Ask: fix Production Revenue taking a piece's price from the wrong sales-order line; owner picked "replay piece order".
-1. DONE (local, tests only): all eight revenue queries price each piece from its own line via `src/api/lib/po-source-line.ts`; cache versions bumped. Tests: `tests/production-revenue-source-line.test.mjs`.
-2. OPEN, owner: past months restate on recompute, but main-dashboard months already frozen keep their stored figures; SV service orders are repriced from their own lines (some to RM 0); PR base not confirmed.
-3. UNMEASURED: effect on prod per month, and query time of the added joins on prod data.
+## ✅ Helper who scanned = a worker that day (fix/helper-efficiency, 2026-11-18)
 
-## Mobile Service Orders (Claude Design "Service Orders", mobile/design-service-order, 2026-11-10)
-Ask: mobile SV list / detail / create-edit and legacy repair orders from the approved prototype; desktop code / APIs / permissions are the source of truth; no backend, pricing or permission change. Uncommitted, never pushed.
-1. DONE (mocked + local only): SV list, detail, create / edit, legacy list / detail / flows; defects D1-D4, C1-C3, G1-G2, stale New SV messaging, operational copy / back navigation, invented "Set repairable" removed.
-2. DONE (2026-11-10, desktop parity): Clone follows desktop `handleClone` (PO / SO ids, hub, company, discount, custom specials, scope not carried; reference "Clone of <no>"); Company select from `/api/organisations`, default from the customer's `defaultCompanyCode`, create only; sofa seat size picker from variants-config `sofaSizes`, required, `sizeLabel` / `sizeCode` / `seatHeight` as desktop `selectSeatHeight`. Tests: `tests/sv-desktop-parity.test.mjs`.
-3. LIMITATION (documented, no new backend contract): the case link on an SV order comes only from `GET /api/service-cases`, which returns the 500 newest cases with no truncation flag. With 500+ cases the Standalone filter cannot be proven and orders of older cases may be missing from Linked; the list says so.
-4. UNVERIFIED: sofa size accepted by the live backend (`validateSofaSizeLabels` checks the live `sofaSizes` list, UNMEASURED); a sofa product with no `defaultVariants.seatHeight` makes the person choose a size; live permissions, real product / customer data, PDF output, and any real backend workflow.
-5. KEPT DISABLED: Stock Swap and Scrap. Contradictory findings (desktop picker sends catalogue ids; Scrap needs a real `fg_batches.id`; the mode handler picks FIFO batches itself) are in `order-model.ts`; nothing enabled.
-6. KNOWN VISUAL DIFFERENCES: shared Overlay (X not back arrow), shared Sheet at 820 (centred dialog), shared HoldSheet copy, pickers are full-screen with a line step, locked order is a full-screen card, legacy 409 sheet has no Open-approvals button, legacy list says "N loaded". Not compared: loading / error states, most 820 states. The SV detail / list gap-comparison agent never reported.
+Ask (owner, 18 Nov, Floor Live Packing: THET NAING WIN tagged HELPER, 13 done, efficiency "—"): 「helper也有scan的话 为什么不show 效率？」. Offered three options; owner rejected "treat as an ordinary worker" in favour of 「一样remain可是当他们scan了 就代表那天不是helper了 … 有效率show 没有的话show -」.
+1. 🔵 Rule: the Helper tick stays; a helper is a helper only on a day he earned nothing (no completed card / approved extra time). A day he scanned, he is a worker: personal efficiency shown, counted in production efficiency, ranking and the efficiency allowance. Applied in `buildPerfDays` (Floor Live, closed days, Employees dashboard, KPI), `summarizeFloorLive` (period: efficiency from his scan days only), `efficiency-report.ts` (daily report), Department Performance + leader daily (`worker.ts`), the leader team cells (helper hours out only on days without a scan), `computeMonthlyEfficiencyByWorker` (allowance: a helper's denominator = production hours on his scan days; Production Hours keep every hour), assistant tool, `EmployeesDashboard` / `EmployeesInsights` (ranking / per-day). Test: `tests/helper-scan-day.test.mjs`. Shipped #1454; live 18 Nov 19:55: THET NAING WIN 57% (was "—"), TUN NAING OO 59%, THAN HTAY no scan → "—".
+2. KNOWN LEFTOVER: the old Employees page table (`src/pages/employees.tsx`, efficiency column / avg KPI) still shows "—" for every flagged helper; it has no per-day data to apply the rule. Change only if the owner uses that page.
+3. Same message: 「查看今天是不是有人调整production hours，总体效率掉下来了」 / 「我记得之前效率是120%的」 — checked prod 18 Nov 19:23: no working-hour entry edited today (8 rows, none updated; no non-production requests; audit log has no hours change — only two outsource accounts' pay settings). Today's drop is live data: FOAM 25% (THAR TIN and FOAM_CUTTING's MIN KO KO clocked 615 min with no completed card; ZAW LIN 15%), FRAMING 75%. Earlier days in November ran ~100–110%, 7 Nov ~120%.
+- [x] Leftover closed 2026-11-19 (owner checklist item 8 「89 你直接做」): the old Employees page + the department-performance summary it reads now follow the per-day rule — a flagged helper shows efficiency over the days they scanned, "—" only with no scan day (fix/employees-page-helper-scan-day).
 
-## Mobile Service Cases (Claude Design "Service Cases Phase 4", feat/mobile-service-cases-v4, 2026-11-09)
-Ask: rebuild /m Service Cases list, detail, Quick Report, edit and operations from the approved Phase 4 prototype; desktop code / API / `case-pipeline.ts` are the business-logic source; no backend, permission, schema or desktop change.
-1. DONE: list (chips with counts taken before search, search, sort + filter sheet, stage + ages from `case-pipeline.ts`, Export CSV = the desktop's 11 columns over the rows shown), detail (six pages, 5-step relationship map with production orders + department tiles, status actions incl. Cancel / Undo cancel), Quick Report (camera / library, SO / CO / External, products + BOM damaged parts, 9 categories), section editors (issue / root cause + prevention / action log save as a draft; photos / products save at once), legacy Service Order for External cases, replacement parts (RM / WIP), Download PDF, Files.
-2. VISUAL PASS (2026-11-09): list, detail, map, Quick Report and the filter / actions / confirm sheets restyled to the rendered prototype; Quick Report, the section editors, the legacy order, issue part and Files are full-screen overlays (`cases/case-overlay.tsx`, the one new `position: fixed` file; `tests/mobile-floating-layer.test.mjs` allows it). Compared against the rendered prototype at 390px (screens and measured styles) and checked for overflow at 360 / 390 / 430 / 820px. Not pixel-diffed. Known small differences: the filter sheet has an added "Sort by" group; the Files overlay has no per-row download button or uploader name; replacement-part quantities show no unit (the rows carry none); issue-part quantities are whole units (desktop allows decimals).
-3. NEW SV SERVICE ORDER (2026-11-09): the button stays visible (gated by `sales-orders:create`) but opens an explanation sheet instead of navigating. The desktop route `/service-order/create?fromCase=` cannot be used from a phone or tablet: the desktop shell (`DashboardLayout`) redirects mobile-class devices to `/m`. Desktop mode is not forced. Native mobile SV creation is NOT built; until it is, SV orders are created from the desktop app (Spawn Service Order).
-4. NOT BUILT (reported): FG replacement parts (the FG tab is shown, disabled, with an explanation: desktop posts a product id where `POST /api/stock-adjustments` expects an `fg_batches` id, so it 404s); exchange-approval state before submitting (the case payload does not carry it, the server answers 409 and files the request; no mobile approvals route, so no link); "Decide later" legacy mode (desktop removed it).
-5. NOT APPROVED, NOT BUILT: D-01 (photo or description required on create), D-02 (no stock issue on Closed / Cancelled cases). Both behave as on desktop.
-6. NOT VERIFIED: any run against the real API or a real database. Checked by unit tests (`tests/m-service-cases.test.mjs`), the mobile regression suite, and browser passes against a local FAKE API shaped like `rowToApi`. Which roles hold which grants is unmeasured. The browser back button leaves a case without a discard prompt (unsaved editor text is lost).
-7. KNOWN (unchanged server gaps): case list / detail reads have only row scope for the SALES role; writes have no ownership check; `PUT /api/service-cases/:id` does not check case status. Files are stored under resourceType SERVICE_CASE (desktop has no Files panel); their authorisation was not audited. The old generic mobile case detail code (`DocumentDetailScreen` servicecases branch, `modules.ts` `serviceCaseDetail`, `forms.ts` `addAffectedProductSpec`) is now unused and left in place.
+## ✅ Forecast P&L: actual labour per department (feat/forecast-labour-dept-actuals, 2026-11-18)
 
-## Mobile Home: Operations view (design/mobile-home-operationv3, 2026-11-06)
-Ask: build the Operations view of the mobile Home from the Home Operations v2 prototype, desktop Operations as the functional source of truth, no API / desktop / RBAC change.
-1. DONE: shell (Day / Month / Quarter / Year in the URL, Overview | Output & Cost sub-tabs), all 11 sections, loading / error / partial / permission-denied states.
-2. DECIDED (owner): Daily Report keeps item sheets from verified `groups.*` fields only, no `+N more` link; Plan vs actual drops the revenue rows; Department Revenue keeps desktop order, All / Bedframe / Sofa only, no avg/day, quarter = the API's weekly buckets; Overdue rows read-only; no 7 / 3 day colour bands; Costing quarter focus month = `min(quarter end, current month)`; Purchasing spend gated on `invoices:read`.
-3. KNOWN: PRODUCTION cannot read the Daily Report (`sales-orders:read`), the P&L (`accounting:read`) or supplier invoices, so those parts show a permission state; Costing then shows revenue only.
-4. NOT VERIFIED: any authenticated run on real data. Checked by unit tests and a browser pass against a local fake API (phone widths 360 / 390 / 430, tablet width renders as one column).
-5. OPEN: the daily cost-% sparkline is a small read-only line from the loaded data; no tablet two-column layout; the tile `Production orders overdue` scrolls to the list on Operations only.
+Ask (owner, 18 Nov, Forecast P&L with PRODUCTION - SALARIES opened): 「我的这个labor也要像rawmaterial这样show出来exact的」 — the department rows (FAB_CUT, FAB_SEW, …) showed only Forecast boxes; their Actual columns were blank.
+1. 🔵 New `GET /api/accounting/forecast/dept-actuals?from&to` (accounting read): each month's GROSS pay per home department from the same source the P&L injects (`labourDeptAggFor`, split out of `labourInjectionLines`: labour to date for the running month, else payslips, else the payroll dry run). Gross only, because employer EPF / SOCSO / EIS post to their own accounts (`labourDebitLines`). Edit forecast shows each department's Actual + % of sales under its salary account, and adds "Other (no department payroll)" = account row − departments so the rows add up exactly (same as suppliers / customers). Test: `tests/forecast-dept-actuals.test.mjs`. Live 18 Nov: departments = PRODUCTION - SALARIES for Sep 70,145.17 / Oct 72,904.55 / Nov to date 50,510.11.
+2. 🔵 Owner follow-up 「non production 没有看到？」: R_AND_D / REPAIR / MAINTENANCE showed "-" because a payslip files the whole month under the worker's home (production) department. Now each worker's gross moves out of his home department by the share of hours he clocked in a non-production department (`reallocateNonProdGross`, `src/lib/salary-dept.ts`; same hours-share idea as the dashboard's non-production card). Moved, not added — unlike the Board report's non-production tiles, which show it as an overlap — so the rows still add up to the account.
+3. 🔵 Live check of #1450 found WAREHOUSING posts to 900-S002 (STAFFS' SALARIES), so pay moved there left RM 7,345.19 unexplained under PRODUCTION - SALARIES and the same amount inside an office-salary account. Fix: pay moves only between departments on the same salary account (labour map); warehouse hours stay in the home department.
+4. 🔵 Owner 「warehouse没有？」 → chose "under PRODUCTION - SALARIES" (AskUserQuestion). Hours production workers clock in a department filed on another salary account move to `<DEPT>@<home account>`; the page lists them under the home account as "WAREHOUSING (production workers)", so both accounts still add up.
 
-## Customer overdue sets on the Dashboard (feat/customer-overdue-sets, 2026-11-05)
-Ask: a Dashboard section showing, per customer, how many sets are past the customer's delivery date and not yet delivered, to follow up pending deliveries.
-1. DONE: per-order remaining sets = ordered (sales order lines) minus delivered (delivered, non-cancelled DOs through production orders), floored at 0; only orders past the Malaysia-date customer delivery date; summed per customer.
-2. DONE: "Customer sets overdue" tile in Today's problems (desktop and /m) and a per-customer list on the Sales tab; /m opens a customer sheet.
-3. DECIDED with the owner: count by quantity even when the order status says Invoiced / Delivered / Closed. Defaults accepted: every product line counts as sets, delivered means arrived, sales orders only (no consignment), cancelled / draft and service orders excluded.
-4. KNOWN GAP: returns do not reopen sets (on staging returns end in a credit note or restock). Production numbers UNMEASURED (read access blocked in this session).
-5. DONE: opening an order in the overdue list shows where each item is now: department, progress, status and DO (or "Not on a DO"), from the same data as the sales order page.
+## 🔵 HK-0160..0163 Worker portal: order no. on completed products, outsource piece pay (fix/hk0160-completed-so-no, 2026-11-18)
 
-## HK-0130: Outsource piece-rate wages (feat/hk0130-outsource-piece-rate, 2026-11-04)
-From HK-0130 (Violet, "Outsource Worker Piece-Rate Payroll Module"). Built to `staging`; Violet has not confirmed the open items below.
-1. DONE: Employees > Outsource tab (`src/components/outsource-piece-tab.tsx`): per-worker rates (Excel paste, one rate covers LHF and RHF), Import from Production, Wages & Report with CSV.
-2. DONE: `/api/outsource-piece` (`src/api/routes/outsource-piece.ts`), gated on `payroll`. Tables `outsource_piece_rates` / `outsource_piece_records` plus `payslips.piece_wages_sen`, self-applied by `ensureOutsourcePieceTables`.
-3. DONE: wages reach gross through `allowances_sen`, after `calcStatutory`. `PUT /api/payslips` refuses approval while slips disagree with the imported wages.
-4. VERIFIED: routes and payslip generate / regenerate / approve on a throwaway local Postgres built from `migrations-postgres/`. The tab was driven in a browser alone, against that database.
-5. NOT VERIFIED: the tab inside the full Employees page, the Payroll tab, the payslip PDF line, the CSV download, and anything on staging or prod data.
-6. OPEN (Violet): is `PO-2610-001` the customer PO (it is not `production_orders.poNo`; UNMEASURED)? Her `5531 L + 2A = 57.64` row uses 5530 rates.
-8. DONE (branch `feat/hk0130-price-list`): Violet's sewing price list uploads per worker (first column item, last number price). It prices per Fab Sew WIP, so a bedframe order is paid `<product>-HB` plus `Divan-<size>`, read from its FAB_SEW job card labels; a sofa stays one rate per module. Order quantity multiplies the rate, never `wipQty`: her 5FT / 6FT divan price already covers both pieces. Her real file: 240 rows read, 0 errors.
-7. OPEN (owner): do piece wages count for EPF / SOCSO / EIS / PCB (now no; a worker with SOCSO / EIS on and RM0 basic is still charged)? Day rate plus piece wages both pay, with a warning. One order can go to one worker only.
-9. DONE (`fix/hk0130-rate-save-staging`): `PUT /rates` was one upsert per row, so Violet's 240-line list hit the 30 s browser timeout on prod at row 198 and left 22 rows unsaved (fe-api RUM: status 0, 30004 ms). It is now one statement. The Import panel shows the HB and divan parts of a rate, names the unpriced items above the table, and shows the department finish date. Violet 11-04: HB and divan are sewn as a set, so one person is paid for both.
+Violet (management), four tickets on the worker portal, 18 Nov.
 
-## Mobile Home v10 dashboard (design/mobile-dashboard-homeV10, 2026-11-02)
-Design: `Home v10.dc.html` + CHANGES.md (owner handoff). Frontend only: no backend, DB, desktop dashboard or permission change. Owner approved the plan incl. D1-D4 on 2026-11-02.
-1. `/m` renders the v10 dashboard (replaces the Home.tsx presentation). Six views in the selector (Sales, Operations, Employees, Service, Finance, OCR); only Sales is built, the other five show one standard Coming Soon state (no desktop embeds, no redesigns).
-2. Sales: four KPI tiles + drill sheets, revenue chart (All/Bedframe/Sofa, legend, point readout), Order Pipeline, Sales Forecast (+key sheet), Sales by Customer & Month (donut, company AOV, monthly AOV sheet), Sales by State & Category (donut, Products Sold sheets), Top Sellers (+customers sheet), Today's Problems, period (Month/Quarter/Year), refresh/loading/error/permission states. Data = the desktop endpoints and helpers; no prototype sample values.
-3. D1: Invoices KPI/series/drill locked in the UI without `invoices:read` (UI only; the server gap stays a separate backend task). D2: search icon + compact quick actions (New SO / Delivery / PO) kept. D3: problem tiles go to a real authorized list/route or say there is none. D4: blocked views say "Not available for your role", never "Under maintenance".
-4. Routes: `/m/dashboard[/:tab]` redirect to `/m?view=` keeping the period params. "Dashboard Prototype" removed from the mobile drawer / More and the tablet LeftRail.
-5. Known desktop defects NOT inherited as misleading labels: `stateKpiTile` string compare (current year / past quarter) -> accurate unavailable state.
-6. OPEN: backend RBAC gaps (ungated `/api/dashboard/overview`, `/overview/revenue-split`, `/api/sales-orders` list + `/stats`) stay a separate remediation task. Live data / role behaviour is UNMEASURED until checked against an authenticated session.
-7. DONE (nothing committed): items 1-5 built under `src/pages/m/screens/dashboard/` (`HomeDashboard`, `SalesView`, `HomeSalesA/B`, `home-sheets`, `home-lib`, `home-data`). Old Home no longer routed (`Home.tsx` / `HomePhone.tsx` kept, unused). Quick actions (New SO / Delivery / New PO), search, bell kept; Daily Report chips, Orders due, Stock alerts, Plant load, Purchasing etc. are NOT on the new Home (reachable via `/m/sales`, `/m/procurement`, `/m/inventory`, `/m/production`, `/m/employees`). `lib/preload.ts` now warms only the dashboard feeds and only for a cached-permission match. `tests/m-home-dashboard.test.mjs` (33 tests) + updated `tests/mobile-nav-drawer.test.mjs`.
-8. Seen in a browser at 390 / 820 / 1180 px, light + dark, against a LOCAL FAKE API (invented figures, roles admin / office / prod / none; nothing reached staging or production; no authenticated data was used).
-10. First-pass fixes (2026-11-03, nothing committed): no "undefined" period label and no `overview` / `revenue-split` request with an empty period before the month list loads (`periodResolved`, `HomeDashboard.tsx`); KPI sparkline bars removed (not in the HTML); Revenue shows a single valid bucket as a labelled point and keeps the empty state for none / all-zero. Donut grouping, calculations and filtering untouched. Top Sellers label = product code (bedframe) / model (sofa), identical to the desktop; the API's `productName` is not used by either surface (no change made, recommendation pending).
-11. Phase 3 fixes (2026-11-03, nothing committed): re-tap on a state row toggles its highlight and the highlight is dropped when the period changes (a stale pick can no longer dim every slice); a failed `overview` no longer hides the live Pending / Outstanding tiles (inline Retry row instead); the Pending / Outstanding tag says UNAVAILABLE, not LIVE, when the value is unavailable; all-series-hidden shows a hint instead of five "0" ticks; a lone revenue point's readout is centred clear of the y-axis. OPEN (separate decision): Products Sold by category shows only the first state per SKU (same as the desktop `saleDrillRows`).
-12. Phase 4 visual fixes (2026-11-03, nothing committed): dashboard body `line-height: normal` (scoped, shared header untouched); detail-sheet header pinned (sticky); donut labels wrap to two lines / use card side padding instead of clipping (full name in the tooltip and the rows below); forecast month labels shortened to 3 letters; unselected chip text colour matches the HTML; customer % column 48px; view-selector row descriptions removed; Top Seller sheet wording as the HTML. Mock-API verified at 320 / 375 / 390 only; real-data parity UNVERIFIED.
-13. Scan to Create (2026-11-03, nothing committed; owner approved Sales Order ONLY): Home quick-action chips replaced by four tiles (Home v11 handoff). **Sales Order** = real flow on the existing scan queue → editable review (customer, delivery hub, full line details) → DRAFT SO → open the saved order; original attached, duplicate warning shown, Idempotency-Key reused on a retry of the same body, OCR-accuracy sample confirmed, queue row consumed. Fixes the OCR→SO mapping the old mobile prefill got wrong (`category`→`itemCategory`, `unitPrice` RM→sen). **Purchase Invoice / Goods Receipt / Payment Voucher: Coming soon, no flow.** Verified locally against a fake API only; real OCR end to end is UNVERIFIED until a staging scan test.
-14. Scan-to-create follow-ups (2026-11-03, nothing committed): (a) Confirm Order on both mobile SO detail screens is offered only with `sales-orders:confirm` (Edit Draft stays); (b) a scan closed half-way is recovered from `/api/scan-queue/pending` — a finished read is reviewed with NO new OCR, a still-pending / failed one needs an explicit tap and only when it is alone in its batch; (c) if the SO is created but attach-original / accuracy-report / queue-consume fails, the saved SO id is kept (survives closing the sheet) and "Retry the failed steps" runs only those — it cannot create a second order. PI / GRN / Payment Voucher still not started. Local fake-API verified only; real OCR / attachment / confirm UNVERIFIED until the staging preview test.
-15. Phase 2 — Sales Order completion on mobile (2026-11-04, nothing committed; approved by owner, per Mr Lim: desktop functionality must be on mobile): the SO detail now offers Edit Draft / Edit, Confirm, Put On Hold, Resume, Cancel, Undo Cancel, Issue DO on PHONE as well as tablet, by the desktop status rules and the user's permissions (so-actions.ts, use-so-actions.ts, SalesOrderActionBar, so/so-action-sheets, SalesOrderDetail); a new phone edit sheet (so/SoEditSheet + so/so-ui) and lib/so-edit.ts fix the DATA LOSS where saving an edited order dropped divan / leg / gap / special orders / custom specials / notes / discounts (server replaces all lines on PUT); editSalesOrderSpec uses the same round trip; scan review shares the line editor, blocks sofa+bedframe mixing and sofa qty > 1 (with a Split button). Tests: m-so-edit (new), m-so-actions + m-sales-detail-responsive rewritten for the desktop matrix, phone golden detail fingerprints re-captured on purpose. Mock-tested only (fake API / SSR): real confirm / cancel cascades UNVERIFIED — test only in the sandbox. GAPS: Generate Invoice, Open Service Case, Delete draft, hub / customer pencil edits. Next: PI, then GRN, then Payment Voucher.
-16. PI phase — Scan to Create → Purchase Invoice on mobile (2026-11-04, nothing committed; approved by owner): `procurement/ScanPiSheet.tsx` + `scan/useScanQueue.ts` + `lib/scan-pi.ts` (a pure port of the desktop CreatePIWizard rules: supplier + alias match, material bindings, PO links with per-line price/qty from the owning PO, per-line tax, discount, blockers) + `lib/scan-doc-recovery.ts` (recovery generic over PI / GRN / PV). Flow: scan (queue kind=supplier) → editable review (supplier, company, numbers, date, linked POs, every line incl. a searchable internal-code picker) → original uploaded FIRST (`sourceDocumentFileId` is create-only) → POST `/api/purchase-invoices` as DRAFT with an Idempotency-Key reused on a retry of the same body → success only for a real id + piNo → follow-ups (attach original if not linked, accuracy report, consume) each retryable without re-creating. Failed original upload = explicit "Create without the scanned document" choice (then attached after as a follow-up). 409 duplicate shown verbatim. PI detail now shows a "Source document" link (`/api/files/:id/download?inline=1`); `piEditBody` no longer drops line `notes` on save. Tests: `m-scan-pi` 25 pass; full suite 7020+ pass. MOCK-TESTED ONLY in the browser against a local fake API (happy path, dropped-response retry = 2 POSTs / same key / 1 invoice / 1 upload, failed upload choice + later retry, two-invoice file, permission-gated tile, 320 px no overflow). NOT real-OCR-tested, NOT tested against any real backend. OPEN: PI GET omits per-line `poId`, so editing a saved multi-PO invoice re-homes lines to the header PO (backend decision); `sourceDocumentFileId` cannot be set after create (backend decision). Still on the master checklist: GRN, Payment Voucher, SO gaps (Generate Invoice, Service Case, Delete draft, hub/customer edits), a real-OCR test per flow, preview/staging deploy decision, sandbox-only confirm/approve test.
-17. GRN phase — Scan to Create → Goods Receipt on mobile (2026-11-04, nothing committed; approved by owner): `procurement/ScanGrnSheet.tsx` (reuses `scan/useScanQueue.ts`, `scan/loadSupplierContext.ts`, `lib/scan-pi.ts` matching, `lib/scan-doc-recovery.ts`) + `lib/scan-grn.ts` (received / accepted / rejected per line; each line draws down its OWN PO line — poId + poItemId + poItemIndex; body = POST `/api/grn` with `ocrUsed:true` → server saves a DRAFT; never posts). Original: the existing `/api/files` approach IS sufficient (VERIFIED in `files.ts` / `grn.ts`): upload with resourceType `GRN`, resourceId = the new GRN id, list with `GET /api/files?resourceType=GRN&resourceId=`, view with `/api/files/:id/download?inline=1`. Limitation (not a blocker, no backend change made): the GRN has no source-document column and POST /api/grn takes no file, so the original is attached AFTER create as a tracked follow-up (idempotent — it first looks for the same filename already on the receipt) instead of before create like the PI. Needs `files:create`. Dedupe: Idempotency-Key reused for a retry of the same body + the server's supplier-DO-number duplicate guard (409, shown verbatim). GRN detail now has: Mark In Transit / At Customs / Arrived (`lib/grn-mobile.ts`, PUT `/api/grn/:id/arrival`, one step at a time, `grn:update`; becomes the primary button while Post is blocked), Edit Quantities (shared `purchase-edit-rules`: billed lines frozen, blank rejected, stock-delta confirm on POSTED), a "Source document" link, and Post to Stock now reports unresolved lines. Create Invoice / Cancel Receipt were already on the mobile detail. Approve stays excluded (BUG-2026-10-21-344). Tests: `m-scan-grn` 17 pass. MOCK-TESTED ONLY in the browser against a local fake API (dropped response = 2 POSTs / same key / 1 GRN; original attached to the GRN; consumed; arrival x3; Edit Quantities on POSTED with the stock-delta confirm; duplicate DO refused). NOT real-OCR-tested, NOT tested against any real backend. NEW BACKEND GAP (measured in `grn.ts` PUT /:id, DRAFT "pre-commit replace-items" branch ~L2340): it DELETEs and re-INSERTs every line WITHOUT po_id / po_item_id (and the GET omits them), so editing the quantities of a DRAFT that draws down a PO erases which order line each line belongs to (the desktop Edit Quantities has the same flaw). Mobile therefore WITHHOLDS Edit Quantities on a PO-linked DRAFT and says why; POSTED / CONFIRMED (edited by position) and no-PO drafts are allowed. Proposed fix (needs approval, not made): in that branch carry po_id / po_item_id from the body or from the existing row at the same position, and return them from GET. OPEN since the PI phase: PI GET omits per-line `poId` (editing a saved multi-PO invoice re-homes lines to the header PO); `sourceDocumentFileId` cannot be set after create. Still on the master checklist: Payment Voucher (everything; PV queue backend decision), SO gaps (Generate Invoice, Service Case, Delete draft, hub/customer edits), a real-OCR test per flow, preview/staging deploy decision, sandbox-only confirm/approve test.
-18. GRN draft-edit backend fix + GRN checks (2026-11-04, nothing committed; approved by owner): `PUT /api/grn/:id` (src/api/routes/grn.ts) edited a DRAFT's lines by DELETE-all + re-INSERT without `po_id` / `po_item_id`, so any quantity edit erased which PO line each line draws down (desktop Edit Quantities included), the GET never returned the links, and lines were paired with stored rows BY POSITION (GET sorts by poItemIndex, PUT read by id). FIXED in `src/api/lib/grn-line-edit.ts` (pure) + the route: a line is identified by its row id; a kept line is UPDATED in place (id, PO links and `invoiced_qty` survive), a line no longer sent is DELETED, a line with no id is INSERTED; a supplied link that differs from the stored one is refused 409; links on a NEW line are validated (PO exists, same supplier as the GRN, PO line belongs to that PO; 400/404, nothing written); a client that sends no ids is matched on (material code, poItemIndex) when unique, never by position; the received (POSTED/CONFIRMED) branch pairs by id when every line has one, positionally only for legacy clients; PUT now self-applies the PO columns (`ensureGrnItemPoRef`) before reading them; GET `/api/grn/:id` now returns `poId` / `poItemId` per line. Desktop `grn-detail.tsx` and mobile `grnQtyBody` now send each line's `id`. Mobile Edit Quantities is enabled on PO-linked drafts. Tests: `tests/grn-draft-line-edit.test.mjs` (15) — pure rules + the REAL route handler over an in-memory stand-in for the database: multi-PO draft edited REORDERED → saved → reopened keeps ids / links / header PO; removed line; new linked line; wrong-supplier / wrong-order / unknown links refused with nothing written; changed link refused; stale no-id client; billed qty survives. NOT verified: that Postgres accepts the new UPDATE/DELETE/INSERT SQL (no real database touched; the stand-in only proves the handler logic and bound parameters) — UNMEASURED; run once on the isolated sandbox before deploy. Line order after a draft edit is by row id (the GET sorts by poItemIndex), a reorder in the request does not persist an order. Mock-tested in the browser (fake API only): scan with two POs (lines allocate to PO-2611-001 / -002) → create → original upload FAILED → retry kept 1 GRN / 1 POST / 1 file, scan consumed after the attach; Edit Quantities on the PO-linked DRAFT kept both links; arrival x3 → Post to Stock; Create Invoice from the GRN (DRAFT PI body with the edited accepted qty 8 and grnItemId / poId per line; nothing posted); Cancel Receipt (server refusal shown, then success); 320 px + dark mode (real `hkm_theme`) — found and fixed a misaligned "RECEIVED (pcs)" label at 320. NOT exercised: an upload whose response is lost after the file was stored (the attach looks for the same filename first — only source-pinned), Create Invoice / Cancel against a real backend, any real OCR. OPEN: PI GET omits per-line `poId`; `sourceDocumentFileId` cannot be set after create; SO gaps (Generate Invoice, Service Case, Delete draft, hub/customer edits); Payment Voucher (all, incl. PV queue backend decision); a real-OCR test per flow; preview/staging decision; sandbox-only confirm/approve test.
-19. PV phase — Payment Voucher on mobile (2026-11-04, approved by owner; BUILT, mock-tested, nothing committed). VERIFIED before building (read in `src/api/routes/scan-finance.ts` + `accounting.ts`): the finance extraction is SYNCHRONOUS `POST /api/scan-finance/extract` (one file → `docs[]` shaped `{partyName, docType, docNo, docDate, lines[{description, amountSen}], subtotalSen, taxSen, totalSen}`), gate `accounting:create`, NOT on the scan queue (`/api/scan-queue/upload` takes only kind `po|supplier`), no sample rows. A scanned result is therefore NOT recoverable after the sheet closes (re-scan = one more OCR call) — a documented difference from SO / PI / GRN. Voucher API: `POST /api/accounting/payment-vouchers` with `saveAs:"draft"` creates a DRAFT (no number burned, no ledger legs, `accounting:create`); `PUT /:id` edits a DRAFT / PREPARED one (`accounting:update`); ladder `POST /:id/approval` prepare / withdraw (`update`), reject / check (`check`), approve (`approve`, posts the GL); `POST /:id/lifecycle` void / delete / unvoid (`update`); `POST /:id/settle` (accrued, posted); `POST /:id/restate` edits a posted voucher; attachments `GET|POST|DELETE /:id/attachments` (resourceType `payment_voucher`, upload `accounting:update`, delete only while DRAFT / PREPARED). A scan NEVER prepares, checks, approves, posts or settles: it only saves a DRAFT; every ladder step is an explicit tap by a user holding that permission. BACKEND GAP (fixed afterwards, see item 20): `POST /payment-vouchers` has no `Idempotency-Key` handling (GRN / PI create do, via `withIdempotency`) and no duplicate-bill guard, so a retry after a lost response can create a second DRAFT. Proposed: wrap the create in `withIdempotency(c, "payment-voucher", key, …)` and refuse (409) a live voucher with the same payee + bill number. Until approved the phone checks the voucher list for the same DRAFT before re-sending after an unknown outcome. RELEASE CHECKS CARRIED (must be done before any deploy, not by this session): (1) GRN draft-line edit SQL (`PUT /api/grn/:id`, item 18) has NEVER run on real Postgres — verify on the isolated sandbox; mock / in-memory tests cannot prove the database accepts it. BUILT: `screens/finance/ScanPvSheet.tsx` (sync scan → editable review → DRAFT → original attached once), `VoucherScreens.tsx` (`/m/finance/vouchers` list + `/:id` detail: Edit, Prepare / Withdraw / Check / Reject (reason) / Approve & post, Edit posted (restate), Void / Delete / Restore, Settle, documents view / add / delete), `pv-ui.tsx` + `pv-data.ts`, `lib/scan-pv.ts` (reuses `scan-account-learn`: learned account per line, SST line, already-on-the-books warning, default bank) and `lib/pv-mobile.ts` (desktop status + permission rules); Finance menu row "Payment Vouchers" (gate `/accounting?tab=payments`) and Home tile (gate `accounting:create`). Never auto-prepares / checks / approves / posts / settles. AP payments and fund transfers are listed and ride the ladder; their forms, and batch ladder, Print and the print bundle, stay desktop-only. Tests: `m-scan-pv` 19 pass. MOCK-TESTED ONLY in the browser against a local fake API (invented finance data, canned OCR): learned / suggested accounts, SST line, dropped create response → the next tap adopted the draft (1 POST, 1 voucher, 1 file), failed attach → retry (1 file), edit, prepare → reject (reason required) → prepare → check → approve (one tap each), restate, role without `check` / `approve` sees no Check / Approve / Reject, two bills in one file, failed read, 320 px + dark. NOT real-OCR-tested, NOT tested against the real accounting API (the real ladder, numbering, GL posting and restate were NOT exercised). Still open: PI GET omits per-line `poId`, `sourceDocumentFileId` not settable after create; SO gaps (Generate Invoice, Service Case, Delete draft, hub/customer edits); a real-OCR test per flow; preview/staging decision; sandbox-only confirm/approve test.
-20. PV create idempotency + duplicate-bill guard (2026-11-04, approved by owner; nothing committed): `POST /api/accounting/payment-vouchers` (src/api/routes/accounting.ts) is now wrapped in `withIdempotency(c, "payment-vouchers", key, …)` (opt-in: no `Idempotency-Key` header = unchanged; a retry carrying the same key replays the first answer, same wrapper GRN / PI use), and the expense path refuses (409, `duplicateOf` = the voucher id) a second LIVE voucher with the same payee + supplier bill number (`findPvDuplicateBill`: case / spacing / punctuation-insensitive, sees a bill merged with others on one voucher, a cancelled voucher does not count, no bill number = no check, AP payments and transfers untouched). BEHAVIOUR CHANGE to know: an unexpected failure in the create now answers 500 instead of 400, because `withIdempotency` caches a 4xx for 24 h and a transient database error must not be replayed to a retry; callers read `success` / `error`, not the status. The phone scan sends a key (reused for a retry of the same body) and keeps its look-for-the-draft step as a second line. Tests: `tests/pv-create-idempotency.test.mjs` (8) runs the REAL handler over an in-memory stand-in for the database and for the KV cache — replay, different key, 409 duplicate with nothing written, normalisation + merged bills, cancelled / other payee / no bill number allowed, 500 not cached, a refused duplicate replayed as the same refusal. UNMEASURED: that Postgres accepts the new duplicate SELECT (one plain statement) and that the real KV namespace behaves as the stand-in — verify on the isolated sandbox with the GRN draft-edit SQL (item 18) before deploy. The check loads every live voucher that has a bill number (the list endpoint already reads 500); if that table grows large, move the match into SQL. `docs/API.md` regenerated (147 mounts / 1054 handlers).
-21. PI gaps — line PO links and documents after create (2026-11-04; the analysis and the client side — the backend proposals A1 / A2 / B1 / B2 were then APPROVED and IMPLEMENTED, see item 23). MEASURED in `src/api/routes/purchase-invoices.ts`: (a) the GET maps items with `rowToItem`, which has NO `poId`, so a client cannot know a line's PO; the PUT already stores a line's own body `poId` (`normalizeItems`, INSERT `po_id`) and otherwise falls back to the HEADER PO (`r.poId ?? existing.purchaseOrderId`), so editing a saved multi-PO invoice from any client that cannot echo the field moves every line onto the header PO; (b) a PUT with `items` is DELETE-all + INSERT with a freshly minted `pii-<random>` id per line on EVERY save, so line ids are not stable; (c) a line's `poId` is not validated at PUT (only `checkPoRemaining`), not against the invoice's supplier; (d) `sourceDocumentFileId` is written only by POST (INSERT), the desktop PI detail shows only that field, and the phone / scan follow-up can attach a plain `/api/files` file (resourceType `PI`) that the desktop never lists. DONE (existing APIs, no server change): the phone now keeps `poId` on each edit line and sends it back only when the GET provided it (never an invented null); the PI detail lists the source file AND files attached later (`GET /api/files?resourceType=PI&resourceId=`), deduplicated, viewed inline; "Add document" there needs `files:create` AND `purchase-invoices:update`, is hidden on a cancelled invoice, and attaches at most once (the record's files are listed first; the PI and GRN scan follow-ups share the same `attach-once` helper). Tests: `m-pi-links-and-documents` (6). TODAY'S LIMITS, said plainly: the per-line PO link still cannot survive an edit until the GET returns it; a document attached after create is visible on the PHONE only (desktop does not list generic PI files). PROPOSED BACKEND CHANGES (explained for approval, NOT implemented): A1 (minimal, additive) — `loadItemsForPI` / `rowToItem` return `poId` (from `po_id`, null when none): with the phone already echoing it, multi-PO invoices then survive GET → edit → save → reopen. A2 (recommended, stable ids + validation) — in `PUT /:id` pair incoming lines with stored ones BY `id` (as the GRN draft edit now does, `src/api/lib/grn-line-edit.ts`): a kept line reuses its id and inherits its stored `po_id` / `grn_item_id` when the body omits them, a body link that DIFFERS from the stored one is refused (409), a new line's `poId` must be a real PO of the invoice's supplier and its `grnItemId` a line of the invoice's GRN (400 / 404, nothing written), a client with no ids falls back to a unique (material code, grn_item_id) match, never position; the GRN `invoiced_qty` restore / re-increment stays as is. B1 — let a PI take `sourceDocumentFileId` AFTER create when it is empty (a PUT field or a small `POST /:id/source-document`): validated (file exists in the org, belongs to this PI, resourceType `purchase-invoice-source` or `PI`), gated `purchase-invoices:update`, allowed on any non-cancelled status (evidence, not a money edit), idempotent for the same id, refuse replacing a different one without an explicit flag; the phone then uploads and links in two retry-safe steps and the desktop "View source document" button shows it too. B2 (desktop only, no backend) — list `GET /api/files?resourceType=PI&resourceId=` on the desktop PI detail. Each backend change would ship with real-handler tests over the in-memory stand-in (same method as items 18 and 20), and carries the same UNMEASURED-on-real-Postgres release check.
-23. PI fixes COMPLETED — A1, A2, B1, B2 approved and implemented (2026-11-04; nothing committed). A1: `GET /api/purchase-invoices/:id` returns `poId` on every line (`rowToItem`). A2 (`src/api/lib/pi-line-edit.ts`, used by `PUT /:id` BEFORE the GRN / PO ceiling checks): an edited line is paired with its stored line BY ID — a kept line keeps its id, its `po_id`, its `grn_item_id` and its `created_at` (so line order is stable across saves; a reorder in the request does not persist an order), inheriting the stored links when the request omits them; a request naming a DIFFERENT PO or GRN line for a kept line is refused 409; a line the request drops is removed; a NEW line's links are validated (its PO must exist and belong to the invoice's supplier — 404 / 400; its `grnItemId` must be a line of the invoice's OWN goods receipt — 404 / 400; nothing is written on refusal); a client sending no ids is matched, only when unique on both sides, first by its goods-receipt line (a GRN-billed line is that GRN line's line even if renamed) and then by (material code, material name) — an AMBIGUOUS id-less request is REFUSED 409 ("reload and save again so each line is saved with its id"), never guessed. B1: `POST /api/purchase-invoices/:id/source-document {fileId, replace?}` — `purchase-invoices:update`; any status except CANCELLED (409); the file must exist IN THE CALLER'S ORGANISATION (`file_assets.orgId`) and be a `PI` attachment of THIS invoice (400 otherwise); linking the file that is already the source is a no-op (retry-safe); replacing a DIFFERENT source needs `replace: true` (else 409); audited. B2: the desktop PI detail lists the source document and the files attached through the generic file API (`resourceType PI`) under "Documents". Clients: desktop `PurchaseInvoiceDetail` and mobile `piEditBody` send each line's `id` (and `poId`); mobile PI detail: Add document attaches once then links it as the source when there is none, and "Use … as the source" replaces an existing source only after a confirmation sheet; the PI scan follow-up attaches once then links (a 409 = already linked = done). Tests: `pi-line-edit` (15: pure rules + the REAL PUT / GET / source-document handlers over an in-memory stand-in — multi-PO edit → save → reopen with REORDERED lines keeps ids / POs / order; removed + new linked line; invalid links refused with nothing written; stale client without poId; legacy id-less unique match accepted and ambiguous refused; link, retry, org / invoice / type checks, replace flag, cancelled), `m-pi-links-and-documents` (9). NOT MEASURED: that Postgres accepts the new statements (the line SELECT / DELETE / INSERT with kept ids and created_at, the PO / grn_items lookups, the `file_assets` lookup, the `purchase_invoices` source-document UPDATE) and the real GRN `invoiced_qty` bookkeeping when a GRN-linked invoice is re-lined with kept ids — release check R6 below. Behaviour to know: a PUT from a stale client on an invoice with two lookalike lines now answers 409 instead of silently re-homing them; a line whose stored `po_id` is empty stays on the header PO.
-22. MASTER CHECKLIST — Scan to Create / desktop-parity on mobile (as of 2026-11-04, branch `design/mobile-dashboard-homeV10`, everything uncommitted). BUILT, MOCK-TESTED ONLY (never against a real backend or real OCR): SO scan + Phase 2 actions (Edit Draft / Confirm / Hold / Resume / Cancel / Undo Cancel / Issue DO); PI scan + edit; GRN scan + arrival + Edit Quantities (+ server draft-line fix); PV scan + list / detail / ladder / restate / lifecycle / settle (+ server idempotency and duplicate-bill rule). SALES ORDER WORK: (1)-(4) Generate Invoice, Open Service Case, Delete Draft, Change customer / hub are DONE (item 25); REMAINING: (5) a sandbox-only run of Confirm / Approve cascades (BOM, production orders) — never on shared staging or production. PI WORK: DONE (item 23); only its real-Postgres check R6 remains. REMAINING PV WORK: owner CONFIRMATION of the duplicate-bill rule (item 20: refuse a second live voucher with the same payee + bill number — is that the rule he wants, or should a deliberate repeat be allowed with an explicit override? merged-bill vouchers and a bill that legitimately repeats across months are the cases to ask about); PV is expense-kind only on the phone (AP payment / transfer forms, batch ladder, Print, print bundle stay desktop). CROSS-CUTTING RELEASE CHECKS (must be done by a session with sandbox access BEFORE any deploy; this session had none — an attempt on 2026-11-04 found no sandbox credential, KV runtime or OCR key reachable, see item 24: ALL FOUR FLOWS BLOCKED): (R1) the GRN draft-line edit SQL (item 18) on real Postgres; (R2) the PV duplicate SELECT + `withIdempotency` against the real KV namespace (item 20); (R3) the real PV ladder / numbering / GL posting / restate / settle on the isolated sandbox; (R4) one real-OCR run per flow (SO, PI, GRN, PV) — a separate paid-call decision; (R5) the preview / staging deploy decision (a preview URL still shares the staging DB); (R6) the PI line-edit / source-document SQL (item 23) on real Postgres, including a GRN-linked invoice re-lined with kept ids (`invoiced_qty` bookkeeping). Backend decisions pending: PV duplicate rule (above) only; PI A1 / A2 / B1 / B2 and PV create idempotency are DONE (items 23, 20).
-25. SO MOBILE — remaining desktop actions DONE (2026-11-04; nothing committed). Same requests, bodies, permissions and wording as desktop `sales/detail.tsx`; no new features or business rules; no cancel-and-recreate anywhere. (1) DELETE DRAFT — `DELETE /api/sales-orders/:id` after a confirmation ("Delete order?"; the server refuses anything but a DRAFT, its message is shown); gated `sales-orders:delete`; success drops the SO / production-order caches and leaves the page. (2) GENERATE INVOICE — DELIVERED only; desktop's button just opens the Invoices page, so the phone opens the Invoices module (`/m/invoices`) — there is no request; gated `invoices:create`. (3) OPEN SERVICE CASE — SHIPPED / DELIVERED / INVOICED / CLOSED; a sheet with the desktop fields (issue description, optional root-cause category from the desktop's nine, affected products picked from the order's lines one per product, optional photos compressed with the shared `compressImage`) → `POST /api/service-cases` with `sourceType:"SO"`, the order id and the same body as the desktop modal; gated `service-cases:create`; on success opens `/m/servicecases/:id` (the real route slug). (4) CHANGE CUSTOMER / CHANGE DELIVERY HUB — `PATCH /api/sales-orders/:id/customer` (customer picker without prospects and without the current customer; the new customer's hub is required when it has hubs; optional reason) and `PATCH …/hub` (hub of the order's own customer; optional reason), the desktop cascade summaries as the toast; gated `sales-orders:update`; locked exactly as desktop does (`soEditLocks`: a linked DO that is LOADED / IN_TRANSIT / DELIVERED / INVOICED closes both, an issued invoice — anything but DRAFT / CANCELLED — also closes the customer; the lock reason is shown and the buttons disabled; the server re-checks both). NO backend limitation blocked any of the four, so none is reported. Code: `lib/so-actions.ts` (3 new kinds, `soEditLocks`), `lib/use-so-actions.ts` (delete / invoice handlers, sheet state), `screens/so/so-change-sheets.tsx` (service case, customer, hub), `SalesOrderActionBar.tsx`, `SalesOrderDetail.tsx`. Tests: `m-so-actions` (29: status matrix, permissions, locks, the real delete handler with a stubbed fetch — confirm, DELETE, decline, refusal — and the sheet bodies pinned), updated `m-sales-detail-responsive`. LOCALLY VERIFIED in the browser against the local fake API (invented data): delete → confirm → DELETE → back to the list; customer change (prospect hidden, hub required, PATCH body, cascade toast); hub change (same hub disabled, PATCH body); DELIVERED → Generate Invoice opens `/m/invoices`; Open Service Case → POST body identical to desktop's → opens `/m/servicecases/sc-77`; locks (LOADED DO + issued invoice disable both pencils and say why); a role with only `sales-orders:read` sees no action and no pencil. NOT verified against any real backend (same blockers as item 24).
-26. CONSOLIDATED CHECKLIST — as of 2026-11-04, branch `design/mobile-dashboard-homeV10`, ALL UNCOMMITTED (replaces the status lines of items 22 / 24 where they differ). IMPLEMENTED AND LOCALLY VERIFIED (typecheck, lint, production build, unit / handler tests over in-memory stand-ins, browser runs against a local fake API at 320 / 375 px and in dark mode) — nothing here has touched a real database, KV, accounting API or OCR: Home Scan to Create tiles (SO, PI, GRN, PV, each permission-gated); SO scan + Phase 2 actions (Edit Draft / Confirm / Hold / Resume / Cancel / Undo Cancel / Issue DO) + the remaining actions of item 25 (Delete Draft, Generate Invoice, Open Service Case, Change customer / hub); PI scan + id-based edit + source-document linking (items 13, 21, 23); GRN scan + arrival + Edit Quantities + draft-line fix (items 17, 18); PV scan + list / detail / ladder / restate / lifecycle / settle + create idempotency and duplicate-bill rule (items 19, 20); backend changes made: `PUT /api/grn/:id` draft lines by id, `POST /api/accounting/payment-vouchers` Idempotency-Key + duplicate-bill 409 (+ 500 instead of 400 on unexpected failure), `PUT /api/purchase-invoices/:id` lines by id, `GET` returns line `poId`, new `POST /api/purchase-invoices/:id/source-document`. PENDING REAL-BACKEND / OCR VERIFICATION (deferred, does NOT block local completion or a PR to `staging`; blocks merge / deploy): R1 GRN draft-line edit SQL on real Postgres; R2 PV duplicate query + `withIdempotency` on the real KV; R3 real PV ladder / numbering / GL posting / restate / settle on the isolated sandbox; R4 one real-OCR run per flow (8 scans proposed, awaiting approval — item 24); R5 preview / staging deploy decision; R6 PI line-edit + source-document SQL incl. GRN `invoiced_qty` bookkeeping; R7 SO Confirm / Approve cascade run on the sandbox; R8 the new SO actions (delete, customer / hub PATCH, service-case create) against the real API. OPEN DECISIONS: PV duplicate-bill rule confirmation (item 20). KNOWN DESKTOP-ONLY: PV AP-payment / transfer forms, batch ladder, Print and print bundle; Approve on GRN (BUG-2026-10-21-344). BEFORE A PR: delete `PHASE2-CHECKPOINT.md` (a temporary work-state file, says so itself).
-24. REAL-SYSTEM VERIFICATION ATTEMPT — four dashboard OCR flows (2026-11-04; BLOCKED, nothing run against any database or OCR; nothing committed). WHAT WAS CHECKED (names only — no secret value was read or printed): this checkout has NO `.env`, NO `.dev.vars` (only `.dev.vars.example`), so there is no database URL, no `SUPABASE_SANDBOX_REF`, no `ANTHROPIC_API_KEY` and no Cloudflare credential anywhere this session can reach; the process environment carries only this session's own `ANTHROPIC_BASE_URL` (the assistant's, NOT the app's OCR key — must not be reused); `wrangler`, `psql`, `docker` and a Postgres server are NOT installed (so `npm run dev:worker` cannot run and there is no local KV); `postgres` (the npm CLIENT driver) is the only Postgres-related package; the Supabase CLI 2.116.0 is installed but NOT logged in (`~/.supabase` holds only telemetry / traces, no access token) and the repo has no linked `supabase/` project. Nothing in the session identifies an isolated sandbox, so none was touched, and shared staging / production were not contacted. VERDICT PER FLOW: SO — BLOCKED; PI — BLOCKED; GRN — BLOCKED; PV — BLOCKED. Each is BLOCKED on the same three items: (1) no sandbox database credential (so the real-Postgres checks R1 / R2 / R3 / R6 cannot run), (2) no Cloudflare KV / worker runtime (so the real `withIdempotency` KV check cannot run), (3) no OCR key and no approval yet for paid calls. Mock-level evidence stays as recorded in items 13-23 (handlers run over in-memory stand-ins, browser runs against a local fake API with canned OCR) and is NOT a pass for this verification. OCR FACTS FOR THE APPROVAL (measured in `src/api/lib/scan-engine.ts`): SO / customer-PO scans call `claude-sonnet-4-6` (max_tokens 8192); PI, GRN and PV (supplier / finance) scans call `claude-haiku-4-5` (max_tokens 8192); a multi-page PDF may add one boundary-splitting call on `claude-haiku-4-5-20251001` (max_tokens 4096). No price or per-scan cost is recorded anywhere in the repo, so a dollar figure is UNMEASURED. PROPOSED OCR BUDGET (awaiting approval, nothing spent): 8 scans — SO 2 (one single-PO file, one two-PO file), PI 2 (one linked to a PO, one two-invoice file), GRN 2 (one PO-linked, one manual), PV 2 (one single bill, one two-bill file) — run one flow at a time, read the real token usage from the first call before the next, stop at an agreed cap. Retry / duplicate / failed-upload checks need NO extra OCR (SO / PI / GRN rereads of the same bytes are served from the scan queue's cache; PV is synchronous and uncached, so any PV re-scan is a paid call and should be avoided by reviewing before closing the sheet). Sample documents must be supplied by the owner (non-sensitive or already test data). RUNBOOK for a session that HAS the sandbox (all against the isolated sandbox only; confirm the target ref equals `SUPABASE_SANDBOX_REF` and differs from the staging and production refs BEFORE any statement, and say the environment before each command): (a) apply migrations to the sandbox (`npm run db:migrate:supabase:dry` first); (b) run the worker locally against the sandbox with a KV binding (`wrangler pages dev`, needs wrangler + credentials) and point the phone UI at it; (c) per flow, scan → review / edit → create DRAFT → reopen → edit / save → open the original — SO: duplicate customer PO warning, Idempotency-Key retry, attach original, accuracy sample, consume; PI: original linked at create, id-based edit of a multi-PO invoice (items 21-23), Add document + link, Replace needs confirm; GRN: arrival x3, Edit Quantities on a PO-linked DRAFT keeps links (item 18), Create Invoice, Cancel; PV: ladder prepare → check → approve on the sandbox ledger, restate, duplicate bill 409, Idempotency-Key replay on the REAL KV; (d) tick R1-R6 in item 22 with the evidence. Not on shared staging, not on production. NOT DONE: none of the above.
-9. NOT BUILT BY DESIGN: Operations, Employees, Service, Finance, OCR views (Coming Soon); pending/outstanding progress bars of the HTML (an invented ratio); forecast / pipeline bar drills (none on desktop); a "full customer table" beyond the 12 customers the server sends.
+1. 🔵 HK-0160 "Completed products need to have SO ID number": each Home › Completed Products row now shows its production order number (`SO-2610-400-01`, the sticker heading). `/history` already sent it as `orderPoNo`; the row never rendered it. Test `tests/worker-completed-order-no.test.mjs`.
+2. 🟡 HK-0161 "Did not show amount?": an outsource account's My Pay reads RM 0.00. Cause: the live estimate in `GET /api/worker/payslips` is basic + OT + allowances only; it never reads `outsource_piece_records` (HK-0130), and an outsource account has no basic. Needs the HK-0163 decisions below.
+3. 🟡 HK-0162 "Need to put in piece rate in worker portal": no piece rate or piece wage is shown anywhere on the phone today. Needs the HK-0163 decisions below.
+4. 🟡 HK-0163 "After outsource scan completion will auto calculate their piece rate and insert in their payroll. Instead of now manual key in": today the office imports finished orders by hand (Employees › Outsource). Answers HK-0130 open item 7 (yes, outsource work is scanned). Nothing built until the open questions are answered.
+5. MEASURED on prod 2026-11-18, read-only through the ERP API: 3 active outsource accounts (OSC-002/003/004), all FAB_SEW, `payMode` DAILY with day rate 0 and basic 0; 240 / 262 / 240 rates. November already holds 101 hand-imported piece records and draft payslips carry them (drift on 2 workers: imports made after generate), so My Pay's live estimate ignores money that is on the draft payslip. Outsource accounts are PIC on the FAB_SEW job cards they sew: 38 of 39 imported orders (FAB_SEW done 1–18 Nov) were scanned by the worker they were paid to, 1 shared with an in-house worker. 15 more orders scanned by outsource accounts in that window were not imported. The import list stops at 300 rows, so these counts are a floor.
+6. DECIDED 2026-11-18: paid once the worker's FAB_SEW scan completes, in that month; an in-house co-PIC does not cut the outsource worker's wage: full rate (Violet, WhatsApp 11:10: "Full", "The piece price is already divided" — her price list was set as each person's portion, so the listed rate is paid as is; matches what the office paid on SO-2609-324-01: Base PIC1 OUTSOURCE - CHAU, PIC2 MA SAN PAY OO, RM 26.60); two outsource workers on one order are not auto-paid, the office imports it (KNOWN GAP, left on purpose: import pays one worker only, so the second cannot be paid; if her rate is each person's half, each should get it in full; 0 such orders in Nov; build only when a ticket comes in); an item with no rate shows "Rate not set" and is paid once the rate is saved; My Pay shows total piece wages plus one line per order. Manual Import stays for orders nobody scanned. The 15 unimported November orders: the office imports them before November payroll is approved.
+
+## ✅ Board report renews on the first open after the 1st / 7th / 10th / 15th (fix/board-report-refresh-on-open, 2026-11-17)
+
+The scheduled pre-build still could not finish a build after #1435 (2 forced runs, kept copy unchanged after 6 min), BUG-2026-11-17-531. The owner's "no clicking" renewal now happens on the first open of the last closed month after 00:00 MYT on those days (same path as Refresh, which works). Customer actual sales under Forecast P&L Sales (#1436) checked live 17 Nov: customers add up to the P&L Sales for Sep (RM 371,430), Oct (RM 463,324) and Nov to date (RM 268,839).
+
+## ✅ Forecast P&L: actual sales per customer (feat/forecast-customer-actuals, 2026-11-17)
+
+Ask (owner, 17 Nov, Forecasting › Forecast P&L with SALES opened): 「sales的actual customer的sales没有show by customer？」 — each customer row showed only its Forecast boxes; the Actual columns were blank.
+1. 🔵 New `GET /api/accounting/forecast/customer-actuals?from&to` (accounting read): the P&L's own Sales source — ledger legs on REVENUE-bucket accounts, credit − debit, by document date — narrowed to sales invoices / credit notes / debit notes (voids and restates included) and given each document's customer (`customerActualsFromLegs`, `src/lib/forecast-pnl.ts`). Edit forecast shows each customer's Actual + % of sales, lists customers that sold but have no forecast (`customerActualIds`), keeps them under Hide unused, and adds "Other sales (no customer invoice / note)" = Sales row − customers, so the rows add up exactly (same as the supplier remainder). Test: `tests/forecast-customer-actuals.test.mjs`. Not yet checked against prod numbers.
+
+## ✅ Credit note: pick its date (feat/cn-date-picker, 2026-11-17)
+
+Ask (owner, 17 Nov, after the Debtor Aging opening-balance check): The Conts' end-of-May invoices left open after its opening receipt HOR-2606-010 is knocked off (INV-2606-030 RM 1,230.00 and INV-2606-041 RM 1,525.00) are to be cleared by CN, 「开cn 日期放5月31」. The CN create route always dated a note today and Edit never changed it, so a 31 May CN could not be raised.
+1. 🔵 The Credit Note form has a Date (today unless picked). The server takes `date` on create and on Edit of a draft (`resolveNoteDate`, `src/api/lib/note-edit.ts`): blank = today, never after today, never before its invoice's date. The ledger already posts a note on its own date (`note-ledger.ts` `docDate`), so a 31 May CN lands in May. Debit notes unchanged. Tests: `tests/cn-date-picker.test.mjs`; the edit pins in `notes-edit-duplicate-delete` follow.
+2. ✅ Done on prod 2026-11-17 (owner's go-ahead in chat, through the ERP's own endpoints): HOR-2606-010 knocked off INV-2606-016, 027 and 030 (RM 1,515.00 of it). ⚪ After this deploys: the two CNs dated 2026-05-31 — INV-2606-030 RM 1,230.00, INV-2606-041 RM 1,525.00.
+3. ✅ Houzs Century, done on prod 2026-11-17 (owner: the 「INVOICE MAY 2026」 transfers paid HKMFG's invoices; 「方法A」, then 「你自己帮我补opening吧」):
+    - HLBB June bank reco reopened (reason recorded), HOR-2606-004…009 unmatched; HOR-2606-005…009 voided; HOR-2606-004 cut to RM 5,005.55 (INV-2606-048 part, 051, INV-2605-066 RM 518.55); HOR-2606-003 knocked off the other 14 end-of-May invoices + INV-2606-048 part.
+    - Official receipts HOR-2606-011…016 (HLBB, Cr 406-0000 HKMFG; dates and amounts of the replaced receipts; 011 = RM 29,994.45), statement lines re-matched (06-08 split 004 + 011), June re-finalised. MEASURED before/after: June report identical (GL −RM 2,102.83, balanced, 11 uncleared −RM 6,389.00, 0 unbooked).
+    - Opening: Houzs' 14 pre-opening invoices (INV-2605-003…066, RM 25,518.55) flagged opening; opening re-posted with 300-0000 +RM 25,518.55, 500-0020 +RM 22,875.55, 500-0000 +RM 2,643.00 (split by product lines); the other 31 lines unchanged. This cleared the AR control drift (−RM 25,000, from HOR-2607-001 paying those invoices with no opening behind them).
+    - PI-2611-055 (HUGYP MADE, RM 640, dated 2025-11-12, entered Nov 2026) set aside from the opening (ap-exclude) so the re-post kept the creditor opening as posted. 🟡 Owner to decide later 「hugyp made先不理」: un-exclude + re-post with a purchase account, or leave out.
+    - MEASURED after: AR control drift 0, unapplied advances 0; Houzs Debtor Aging only Current; The Conts 3+ mth = the two CN amounts.
+## ✅ Board report page 12: GP and NP bars, no revenue to date (feat/outlook-chart-gp-np, 2026-11-17)
+
+Ask (17 Nov, screenshot of page 12): 「没有NP？GP？不需要revenue to date」. The outlook chart now draws revenue, gross profit and net profit forecasts as three bars per month with each amount written above (`ComboChart labels`); the "Revenue to date" bar and table row are gone. Customer forecast: owner 「先不用」 (17 Nov).
+## ✅ Board report pre-build actually builds (fix/board-prebuild-background, 2026-11-17)
+
+Testing the owner's auto-rebuild schedule (#1434) on prod: the forced run failed (503, Worker exceeded resource limits) and every earlier daily run had only ever answered "already kept", BUG-2026-11-17-531. The pre-build now builds in the background like Refresh and the workflow polls until the kept copy is newer than the run.
+
+## ✅ Board report auto-rebuild schedule; New models = the report month (fix/report-fill-screen, 2026-11-17)
+
+Asks (17 Nov): (1) 「每个月最后一天的12点重新generate 然后7号 10号 15号 也是重新generate…generate了就snapshot起来 打开可以直接download」 — `board-report-prebuild.yml` now force-rebuilds the last closed month on the 1st (the night the month closes), 7th, 10th and 15th (Malaysia date); other days only build a month not kept yet. GitHub starts scheduled runs hours late (17 Nov: 00:24 UTC for a 16:30 UTC cron), so it lands early morning; (2) 「newmodel看那个月份而已 不需要看三个月」 — page 10 lists models added in the report month only. A "fill the screen in normal view" change was built and dropped before merge — owner 17 Nov 「这个不需要 原本的 进去fullscreen exit fullscreen就ok」.
+
+## ✅ Board report: same six months and a forecast on every chart; access locked (feat/board-report-six-months + fix/kv-config-finance-keys-gated, 2026-11-17)
+
+Asks (17 Nov): (1) 「全部员工都可以看到的」 → owner chose *restrict*: the page and API were already `accounting:read` (10 of 20 active accounts: 8 Super Admins, Lim, Finance), but the kept copy leaked through `/api/kv-config` to any login, BUG-2026-11-17-530, fixed in #1430; (2) 「forecast 上个月 这个月 前三个月-6个月 看那个chart的大小…labor Rawmaterial 等等全部都是…有些有forecast有些没有 怪怪的」 → owner chose 6 months: every month chart (cover, income, labour, materials, trend, balance sheet, cash flow, production value) now shows the last six closed months from Jun 26 (`CHART_MONTHS`), plus the forecast months where the page had them; the income chart gains its revenue forecast line and the labour chart its All-labour forecast line (department names in its legend, not codes). No forecast exists in the data for the balance sheet, production value by department or customers, so those pages still show actual vs last month only — told the owner.
+
+## ✅ Reports: full screen (feat/forecast-pl-full-screen, 2026-11-17)
+
+Asks (17 Nov, screenshots of Accounting › Forecast and Cash Flow): 「这个我要能scroll fullpages的 / 空间太小了」 then 「cashflow 和PNL 也是」. Every framed finance report (Forecast P&L, Cash Flow, P&L, Balance Sheet and the rest) gets a Full screen button at the end of its toolbar: the toolbar and the table cover the whole window, the table's scroll box fills the height left (header and Item column still stick), Esc or Exit full screen returns. Built once in `report-shell.tsx` (ReportToolbar) + `finance-v2.css`, so no page edit. A true page scroll was not used: the table also scrolls sideways, and a box that scrolls sideways cannot keep its header stuck to the page.
+
+## ✅ Board report labour tiles: production and non-production side by side (feat/board-labour-tiles-split, 2026-11-17)
+
+Ask (17 Nov, screenshot of page 3): 「这个上面你放prod和non prod 分别的数字…现在一个prod而已 另外要给non prod…两个都tally calculation一样 两个都可以看到」. Page 3's tiles are now Direct labour (production), Non-production and All labour (payroll), each with the same three figures: actual, forecast (vs forecast %) and last month (change %). Direct labour + Non-production = All labour on every figure, matching the table's rows below. The old "Forecast (incl. non-production)" tile is folded into those three; % of production revenue and Payroll per head stay.
+
+
 ## HK-0125 Employees phone redesign, "..." menus (mobile/hk0125-employees-menus, 2026-11-17)
 Frontend only, from the staging tip fbef526b8 (PR #1415 merged). Two writes exist (Copy Save, Settle month); everything else is read-only. No API, schema or permission change.
 1. DONE (local, sample data only, UNCOMMITTED): the menus follow `Employees 3.dc.html` (order and wording per section) and were checked against the desktop Employees page. Overview: no menu (owner). Attendance: none (desktop has no print there). Working Hours: Copy yesterday, Copy from another date, Print. Labor Cost: Settle month, Print report. Efficiency Overview: Print report. Department Labor: Print report, Department QR poster. Employee Performance: Print Report (the selected employee). Department Performance: Print Report (the current filters), Daily Efficiency (A4) (all departments, the selected To date). Payroll: Export CSV, Print Report, Calculation Guide. No Print on the payslip detail.
@@ -248,619 +1052,415 @@ Roadmap (owner-approved order): 1 shell and period controls, 2 Working Hours + A
 8. OPEN, decisions for later phases: Employee Performance efficiency source (summary vs per-card + ADD_PROD claims capped at 200 rows, partial approvals use `hours` not `approved_hours`), rank tie-break, Overview card labels, Department Performance in the shared period, Payroll estimate note.
 NOTE for the localhost review: `vite.config.ts` proxies `/api` to PRODUCTION (erp.hookka.com), so a local session shows real data and a write is a real write; Phase 1 adds no write path.
 
-## HK-0125 Phase 2: Purchase Orders on the redesigned phone list (mobile/hk0125-phase2-po-staging, 2026-11-12)
-From HK-0125 (Lim Wei Siang, "Mobile UI polishing"). Frontend only: the existing `GET /api/purchase-orders` (full list, no `?page`, so every count is complete) plus `GET /api/purchase-orders/stats`; no API, schema or PO-detail change. His "when to issue" is read as "when it arrives", which the Expected date already answers.
-1. DONE: PO summary above search: Total POs, Pending Delivery (SUBMITTED + CONFIRMED, desktop rule), Overdue POs and Outstanding lines, following the selected supplier only. Overdue is the desktop `isOverdue` rule (past expected date, not billed in full without a GRN via `/stats` `deliveredInFull`, not RECEIVED / CLOSED / CANCELLED; a past-due DRAFT counts), graded 1-7 / 8-30 / 31+ days late; tapping it filters the list and shows a removable Overdue pill. The red Expected date on each card uses the same rule. If `/stats` fails the tile reads "Overdue unavailable" and is disabled, the card flag falls back to the earlier open-status rule, and the list and every other filter keep working.
-2. DONE: Outstanding chip (PO count: SUBMITTED / CONFIRMED / PARTIAL_RECEIVED with a line still owed, the existing remaining-quantity rule) and the card's OUTSTANDING value: the balance with its unit when the remaining lines share one known unit ("25 TIN"), else "2 of 3 lines". Outstanding lines counts item lines owed on exactly the POs the chip counts. A PO billed without a GRN keeps its receipt-based Outstanding (it is not overdue).
-3. DONE: Filter button (round, up/down arrow, badge) at the right end of the count row opens the Filter sheet: Supplier (searchable picker, names only, "All suppliers", PO counts), Status, Order date / Expected date (default Expected date / Any time; Next 7 days, Last 7 days, This month, Last / Next month, Custom From / To), Reset and Show N POs. The list, chip counts and Show N POs share one predicate (`poMatchesFilters`); changes apply only on Show N POs and are discarded on close. Active filters show as removable pills with Clear all; state lives in the URL (`supplier`, `status`, `od`, `df`, `dr`, `from`, `to`). The PO total no longer shows in the PO count row.
-4. DONE (fixture data only, no backend): strict `tsc`, eslint, the related test files (45 tests in `tests/m-po-filters.test.mjs`: overdue rule, date boundaries incl. month ends and year rollover, `/stats` failure, Show N equals the list, Reset); phone 375 / 390, tablet 768 and split view 1180 (four tiles on tablet, 2x2 in the list pane); prototype comparison screenshots reviewed.
-5. OPEN: staging with real POs: compare the four tiles with the desktop PO widget for the same supplier (Overdue should match); a `/stats` outage; the overdue tile in dark mode (fixed tints, no generated dark rule until the next build regenerates `dark-theme.generated.css`); load time of the full list + `/stats` on a phone.
-6. OPEN, waiting on Mr Lim: "when to issue", a To Issue tab and issued dates (no issued date is stored; Draft to SUBMITTED stamps none).
+## ✅ HK-0124: job card finish date in Malaysia time, one-decimal Avg Efficiency (fix/jc-finish-date-myt-eff-decimal, 2026-11-17)
 
-**GR / PI "to check when receive" (branch `mobile/hk0125-pi-grn-receive-date`, 2026-11-12).** Read-only audit of the active Receipts and Purchase Invoices screens on main and staging, then one frontend fix.
-7. DONE (audit): a GRN shows its actual receive date on the Receipts list card (RECEIVED) and in GRN detail ("Receive date", plus "Actual arrival" for import receipts); that is `receiveDate`, filled with today's Malaysia date when the GRN is created (the mobile Receive form has no date field). Covered, left as is.
-8. DONE: PI detail, Document lineage: the linked Goods Receipt row now reads "Posted · 9 Nov 2026" (status, then `receiveDate`; the status alone when there is no date), the same text PO detail shows, and stays tappable (`grnLineageSub` in `procurement-mobile.ts`). The date was already in `GET /api/purchase-invoices/:id` `linkedGRNs[].receiveDate`; no API change.
-9. OPEN, separate review, needs backend: (a) one PI with several receipts: the PI stores one `grn_id`, so `linkedGRNs` holds at most one GRN; showing every receipt means resolving the GRNs behind each line's `grn_item_id` in the API (the PI's Purchase Order row already lists every GRN with its date); (b) the date the office received the supplier invoice is not stored (`purchase_invoices` has `invoiceDate`, `dueDate` and the system `created_at` only), so it needs a new column and a decision from Mr Lim.
+Asks (17 Nov): (1) what "actual minutes" means on Reports: answered, a copy of the standard minutes, no change; (2) save the finish time in Malaysia time: BUG-2026-11-17-517, job card and import finish dates now `todayYmdMY()` at 6 sites, old rows not backfilled; (3) worker phone days not adding up to the total: BUG-2026-11-17-521, every screen now credits a shared card the payslip's way (PIC slots, half each) and History days carry extra time; prod October check 37 workers, 0 differ. Shipped in #1417; live check 17 Nov matched the split but rounding per card left up to +208 min (YE LI SOE), fixed by BUG-2026-11-17-522 (halves kept). Live check 17 Nov of the 11 fixed items: 7 pass, 2 partly, 2 not checkable yet (MYT date overnight, worker phone needs a PIN login). Found: the Labour cost card on a one-day view showed the whole month, BUG-2026-11-17-524; the Employees header Avg Efficiency (124.1%) and the printed Efficiency Overview (114.0%) differ for November: traced to outsource, today's unlogged work and no-PIC cards on top of in-house hours; owner chose in-house only with outsource reported separately, BUG-2026-11-17-525 (both 107.6% on live data). Open for the owner: 183 Fabric Cutting cards where the office added THI THI AYE to PIC 2 after the card was done (142 on 2 Nov); (4) a better Avg Efficiency: BUG-2026-11-17-518, one decimal from Department Performance, print card total ÷ total.
 
-> **Last verified: 2026-10-26**: HK-0113 PO email via Mail Center entry added (branch `feat/hk0113-po-mail-center`, to `staging`); nothing else re-checked.
+## ✅ Board report: owner's marked-up review of October 2026 (feat/board-report-owner-review-1115, 2026-11-15)
 
-## CONNECT-0003: Hookka accounts sign in to Houzs Connect (feat/connect-login, 2026-11-03)
-From CONNECT-0003 (Lim Wei Siang, Houzs Connect): staff of every system sign in to Connect with their own account.
-1. DONE: `POST /api/connect/verify-login` (`src/api/routes/connect-login.ts`, mounted at `/api/connect`, public path in `auth-middleware.ts`). Server to server only: Connect sends `Authorization: Bearer <CONNECT_LOGIN_KEY>`; unset key answers 503, a wrong one 401. `{ email, password }` gives `{ ok, user }` or, for a TOTP-enrolled user, `{ twoStep, challenge }` (`<userId>~<pendingToken>`, the same pending-2FA token as `/api/auth/totp/login-verify`); `{ challenge, code }` takes a TOTP or recovery code. Same login throttle, disabled-account check and audit rows (`connect-login` resource). No Hookka session is issued.
-2. DONE: `npx tsc -p tsconfig.app.json --noEmit` exit 0; docs checks + check-secrets OK. Exercised only through a local stand-in that answers the same contract (Connect side); this route itself has NOT run against a database yet.
-3. OPEN: set secret `CONNECT_LOGIN_KEY` on the Hookka Pages project (staging first) and the same value as `HOOKKA_LOGIN_KEY` on the houzs-connect Worker, then sign in to Connect staging with a Hookka staging account, with and without TOTP.
+Owner marked up the printed October report (13 items). On the branch: (1) cover chart from Jun 2026 (`BOARD_DATA_FROM`), running month drawn from its Forecast P&L; (2) page 2 donut = revenue split into COGS / operating expenses / net profit, GP and NP with margins beside it (owner confirmed); (3) labour forecast tile includes the non-production forecast, compared with the whole payroll; (4) materials: tile vs table gap = carriage inwards 700-1015 + SST 706-0000 (the P&L materials line = categories + carriage + SST) — own row, total now equals the tile; (5) trend page: running month = forecast, labelled "(forecast)"; (6) balance-sheet chart drops all-zero months — NO balance-sheet forecast exists in the data, none invented; (7) cash flow page from Jun 2026 + up to 3 forecast months (operating / investing / financing of the Cash Flow forecast's P&L column, else Docs, via `cashFlowCardMonth`); (8) cash flow forecast page: operating / investing / financing per month for Actual, Docs and P&L; (9) customers: bedframe vs sofa bar chart; (10) efficiency ranks name every worker (all workers, not only active; blank name → emp no; TEST never ranks) and headcount = workers with a payslip in a production department that month (hours before payslips) — new `headcount` source; (11) outlook: GP % row, Difference columns on the quarter table, gross profit line; (12) page 13 no longer rendered at all (owner update; notes API/data untouched); (13) appendix P&L and cash flow drop detail lines deeper than L2 (OPENING STOCK / PURCHASE / CLOSING STOCK under each purchase group). Tests `tests/board-report-review-1115.test.mjs`. Not yet checked on prod.
 
-## HK-0113: PO "Email to Supplier" sends through Mail Center (feat/hk0113-po-mail-center, 2026-10-26)
-From HK-0113 (Lim Wei Siang, "Mail Center system go live"; example: send PO to supplier). Plan approved by Samuel 2026-10-26.
-1. DONE: PO detail "Email to Supplier" opens Mail Center compose, prefilled: To = supplier email, Subject, body, `<poNo>.pdf` (same letterhead as Download PDF). From = the user's own mailbox. Stays on the PO page after send. `ComposeDialog` gains `prefill` + `stayOnSent`; helper `src/lib/po-email-draft.ts` + `tests/po-email-draft.test.mjs`.
-2. DONE: `POST /api/purchase-orders/:id/mark-emailed` stamps `lastEmailedAt` after a successful compose send; old `POST /:id/email` (noreply notice, no PDF) removed.
-3. DONE: DRAFT -> SUBMITTED no longer auto-emails a noreply notice (the supplier would get two mails).
-4. Verified locally against a mock API (the dev proxy points at PROD): compose opened with From `kiansin@hookka.com` (not the first listed `support@`), To / Subject / body filled, 38 KB PDF chip; Send posted a valid `%PDF-1.3 ... %%EOF` attachment, page stayed on the PO, "Last sent" + "Resend Email" appeared. typecheck:app clean; `npm test` 6827/6828 before the procurement.md anchor fix, the anchor test green after it.
-5. OPEN: which purchasing users hold a mailbox + `mail-center:create` on prod is UNMEASURED (the read-only query was not run). A user with no mailbox gets compose's "no mailbox" state and cannot send.
-6. OPEN: supplier replies reach the sender only if their address has a Cloudflare Email Routing rule (T-012 open item 2).
-7. Staging preview (claude-hk0113, 2026-10-26): PO-2610-056 composer pre-filled correctly (masked supplier address, HOUZS CENTURY letterhead from the supplier's Purchase Company, 5 KB PDF). Send with To changed to a Gmail returned 502: the MailSlurp free sandbox refuses ANY attachment (`W_400_SEND_EVALUATION_OPTIONS_UNSUPPORTED`). Clean failure: no Sent thread, `lastEmailedAt` stayed null. The attachment path can only be proven where Brevo sends (prod canary of the `-to-main` PR).
-> **Last verified: 2026-10-26**: IT Support zip attachments entry added (branch `feat/it-support-zip`, to `staging`); nothing else re-checked.
+## ✅ Working Hours: the day's department scans under each worker (feat/working-hours-dept-scans, 2026-11-14)
 
-## Mobile Planning v2 (design/mobile-planning, 2026-10-30)
-Design: `Planning v2.dc.html` + CHANGES.md §1-7 (owner handoff). Frontend only: no backend, DB, scheduler, desktop or permission change. Owner approved decisions D1-D8 on 2026-10-30.
-1. Schedule tab: dept chips, week card, Mon-Sat tiles, Unscheduled, lane/order cards from `GET /api/planning/schedule/:dept` (scheduler-assigned day, never lead times). Foam Cutting + Fibre reuse the desktop's static empty snapshots (D1).
-2. Safe PO navigation (D2): Fab Cut / Fab Sew by exact `companySOId-NN` label; other depts only when SO + lane + dept (+ wipLabel) leaves ONE order; otherwise the card is not tappable and dept due / PO no. show "-".
-3. No On Hold pill on Schedule (D3: the API excludes ON_HOLD orders by design).
-4. Capacity + Loading sheet: the desktop maths ported to `src/pages/m/lib/planning-capacity.ts` with parity tests (D5). Same three requests as desktop; no `/api/workers`.
-5. Tracker (D6), Lead Times + Proposals (view only, D4), both reports via `window.open` (D7), More sheet, all loading / empty / error / no-permission states.
-6. Shared edits kept to two lines each: `MobileLayout.tsx` (CUSTOM_L1 `planning`) and `nav.ts` (`navGate: "/planning"`). Existing `planningConfig` left in `modules.ts`.
-7. DONE (owner approved D1-D8; nothing committed): all of items 1-6 are built. `npx tsc -p tsconfig.app.json --noEmit` exit 0, eslint clean on the new + edited files, `tests/m-planning.test.mjs` (23 tests: desktop-parity capacity / loading / tracker, schedule parsing, safe order matching, lead times) + every `tests/m-*` / `tests/mobile-*` test green. Seen in a browser at 390 / 820 / 1180 px, light + dark, against FAKE in-page API data (no login possible; nothing reached staging or production): switch, dept chips, week + day tiles, Unscheduled, cards, tap-to-order, Capacity scopes + help + dept cards, Loading sheet (category, past / future bars, job tap), Tracker (search, chips, Late), Lead Times, Proposals, More menu, report URLs, no-permission, error + retry, empty and loading states.
-8. Deviations from the HTML (all owner-approved): repo bottom bar (not the prototype's 5 tabs); no On Hold pill (API excludes held orders); Lead Times shows no actor and derives "from → to"; Total lead time = sum of department days (the lead-times library's definition), buffer shown separately; SO-level schedule cards show the SO id and "-" for PO no. / dept due when not uniquely matched; Completed orders absent from the Tracker (desktop request excludes them); capacity period is client-side; the schedule card has a Cut / SO ref chip.
-9. OPEN: live-data behaviour is UNMEASURED (how often SO-level schedule rows map to more than one order; whether any ON_HOLD orders exist; PWA `window.open` of the reports keeps the session). Salespeople get customer-scoped production orders, so Capacity / Tracker show partial numbers for them exactly like desktop.
+Owner (14 Nov, Floor Live showed MA SAN PAY OO in R&D since 07:48 but Working Hours had only her home-department row): 「attendance 的打卡记录也没有？是bugs？」 — not a bug: scans live in dept_scan_events and the day is split into department rows only at punch-out (checked: she clocked in 07:46, scanned R&D 07:48, back to Fabric Sewing 13:59 = 371 non-production minutes; most likely a wrong QR). Owner: 「可以帮我调整FE嘛？ 中途也可以看 然后就可以tally跟floorlive了」 → each worker-day on Working Hours lists its scans (`07:48 R&D → 13:59 Fab Sew`, non-production in red) from new read-only `GET /api/working-hour-entries/dept-scans`. Then (owner 「department那边不是会一直breakdown下来什么部门的？ … 结束了那个department就可以show出来了啊」): the Department cell shows today's finished stints at once (`Fab Sew 07:46–07:48 · 0.03h`, `R&D 07:48–13:59 · 6.17h`) with a 'Now in X since 13:59 — closes at punch-out' line for the running one (#1399 shipped the Scans line; this is `GET /live-segments`, `timedSegments`). #1400 live. Prod check found: MA SAN PAY OO scanned R_AND_D and FAB_SEW both at 07:48 — every reader ordered scans by minute only, so Floor Live (R&D) and Working Hours (Fab Sew) picked different 'last' scans → all reads now ORDER BY atmin, createdat; same-department stints merge for display.
 
-## IT Support: accept .zip attachments (feat/it-support-zip, 2026-10-26)
-From CONTS-0007 (Loo Wen Wei, Conts); Samuel asked for the same on every system.
-1. DONE: `src/pages/it-support/index.tsx` picker offers `.zip`; drop / paste take a file whose name ends in `.zip` (browsers label it `application/zip`, `application/x-zip-compressed` or nothing). Hint and "Not added" wording say ZIP. The API route only forwards files, so no server change here.
-2. DEPENDS ON: hub PR Houzs-IT/houzs-hub#42 deployed, else the hub refuses the zip with a 400.
+## ✅ Board report: Refresh kept showing the old figures (fix/board-report-refresh-shows-new, 2026-11-13)
 
-> **Last verified: 2026-10-26**: mobile Warehouse v3 entry added (branch `design/mobile-warehouse`, UI-only PR to `staging`); nothing else re-checked.
+Owner: 「为什么我的board report的数据跟实际数据不一样？我按了refresh 都没用」 / 「你自己去对比啊 … fix掉 PNL 的profit就是个问题」.
+Compared live (read-only) for October 2026: the board's cached copy (built 2026-11-12 15:49 UTC) said Gross RM 157,891 / Net **RM 136,673** (29.5%); live Monthly P&L / accounting dashboard say Gross RM 158,148 / Net **RM 93,618** (expenses RM 64,530 — the copy predated part of the month's expense posting). Ledger P&L (`/pl`) says Net RM 78,322 — a different build (the board already flags that difference for Finance).
+Cause of "Refresh does nothing": Refresh starts a rebuild in the background; the page then polls without `rebuild`, and the server answered the first poll with the PREVIOUS cached copy, so the page showed stale figures. A manual rebuild (2026-11-13 00:16 MYT) produced Net RM 93,618 — matching live.
+Fix: polls send `&poll=1`; while a build's lock is fresh the server answers "building" instead of the old copy.
 
-> **Last verified: 2026-10-27**: mobile Sales Orders v3 listing entry added (branch `design/mobile-salesorderv3`, UI only, nothing committed); nothing else re-checked.
+## ✅ Floor Live: live completed sets per department + worker portal (shipped #1384 / #1385, 2026-11-12)
 
-## Mobile Sales Orders v3 listing (design/mobile-salesorderv3, 2026-10-27)
-1. DONE (typecheck + full suite green; NOT seen in a browser, login wall): white summary card (no "By status"), search + Scan PO (Invoices-style ScanLine), status chips with dots, sort/filter bar with the Sort section on phone, v3 card (icon tile, dot pill, ref chips, Expected DD tag).
-2. Countdown (owner 2026-10-27, display only): "Due today" / "In 1 day" / "In N days" for Expected DD 0-7 days away, only for Confirmed, In Production, Ready to Ship; amber tag + text. Past or >7 days: nothing, no red, no "late". Real lateness stays the customer delivery date (kpi-metrics / on-time-delivery), never `hookkaExpectedDD`.
-3. NOT BUILT BY DESIGN: progress bar (no real source), overdue banner (count not verifiable), sort default stays Expected DD asc.
-4. v4 card (owner 2026-10-27, DONE, not seen in a browser): the SO card is the Invoices card via the shared `components/ListCardShell.tsx` (Invoices render verified byte-identical before/after on 10 fixture cases). Stage bar = lifecycle position from `soStage` (Draft, In Production, Ready, Shipped, Delivered, Invoiced, Closed); hidden for Confirmed, On Hold, Cancelled, unknown. NOT production progress. Icon tile, divider/date-tag row and Qty removed from the card only.
-5. Filter sheet (owner 2026-10-27, DONE, not seen in a browser): restyled to the Sales Orders v3/v4 HTML (11/700 small-caps taupe headings, 12.5 chips, title stays "Filter orders"). Sort is a collapsed "Sort by" row (subtitle = current choice) with the design's 7 radio rows and an "All columns" picker (every column, Ascending/Descending, None) so no supported sort is lost; applies with "Show N orders". The design HTML renders no Sort UI at all (only its data), so the row pattern comes from that data.
-6. SO Detail v4 (owner 2026-10-27, DONE, not seen in a browser; visual only): status pill / customer / state on the page, plain white overview (gold ORDER TOTAL dash, RM 30px, Customer DD / Hookka Expected DD / Delivery Hub grid), banners moved below it, plain 16px icons (progress tiles removed, "Order progress" title). Expected DD countdown = list rule (0-7 days; Confirmed / In Production / Ready; no late; never on Customer DD). Header "More actions" menu (Invoices HeaderMore/MenuRow, unchanged) holds Download PDF = desktop `generateSOPdf` via `lib/so-pdf.ts`; Bill To comes from the existing GET /api/customers/:id and a missing address asks before downloading. NO 7-stage bar on the detail. Phone PDF download is UNVERIFIED on a real device; whether every role can read /api/customers/:id is UNMEASURED.
-7. SO Detail v4 FULL-screen pass (owner 2026-10-27, DONE, not seen in a browser): the whole detail now follows the v4 HTML, not only CHANGES.md. Order progress = 7-stage stepper (position via `soStage`) + production tiles + delivery rows (real linkedPOs / linkedDOs, DO links kept); Order items = count/qty summary, category tile + pill, v4 card, Base price + surcharge rows, full-width View all; Related documents = Customer PO → SO → DO → Invoice chain + legend + grouped details; Notes and the original Customer PO moved into Additional information; History tabs + timeline aligned; skeleton / error card and the "Sales order PDF" sheet restyled. Deviations: "SO line" kept (not the design's "PO line"); DO sub-line says "Expected" (the field is the DO's Hookka expected DD, not a schedule); the design's lock notice is a prototype prop with no real source and is not shown.
-8. OPEN: 390px / tablet / dark-mode visual check; Scan PO camera + OCR on a device; which SOs have `companySO` but no `companySOId` (detail title falls back to "Sales Order") is UNMEASURED. `SalesOrderDetail.tsx:763` was deliberately not touched.
+Owner asks (2026-11-12, with screenshots of the Completed drill and Department Revenue):
+- 「这个completed的是根据upholstery 的对吧？… 当初也是拿production revenue 直接split去给全部部门」 — answer: the Completed card counts an order on the day its last job card closes (its numbers equal Upholstery's own, e.g. 27 bedframe / 4 sofa on 12 Nov); Department Revenue already books each department when ITS last card for an order closes, with sets (HK-0148 rule).
+- 「全部部门都能看到live complete 多少sets sofa和bedframe 然后放在floor live 那边」 + 「你设计FE 给我电脑版本的线」 — design: https://claude.ai/artifact/VGJkETK2UuzsMjcYqMZshE (real Nov data from `/api/dashboard/overview/revenue-split`).
+- 「worker portal 也要有 就根据他们的部门看到目前部门complete了多少sets」 / 「multi department的时候worker 手机会看到什么」 — proposed: chips per department (workers.department_codes), opening on the department last scanned into, plus an all-my-departments list.
 
-## Mobile Warehouse v3 (design/mobile-warehouse, 2026-10-26)
-1. DONE (typecheck + lint clean; not yet seen in a browser — login wall): Racks tab, v3 tiles, rack sheet, ⋯ menu, History filters, Stock In/Out **UI**.
-2. NOT DONE BY DESIGN (owner 2026-10-26): Stock In/Out **writes**. The release is UI-only; the confirm button is disabled. Backend limitations (empty productCode on per-piece Stock Out, rack id vs name, non-atomic chains, WAREHOUSE role lacks production-orders:update) are in `docs/WAREHOUSE-STOCK-LIMITATIONS.md` for the backend team. No workarounds.
-3. OPEN: 390px / dark-mode visual check; which roles hold warehouse:create without production-orders:update is UNMEASURED.
+Owner rulings on the design (2026-11-12): bedframe = units, sofa = sets (「跟着active job和completed 的算法」); compare with the department's **best day on record** (「我要用最高记录」); outsourced work not counted, in the day or the best (「不算」); a cancelled order's finished work stays counted (「做了的就不能取消了」); no "Completed today" words on the dashboard; red = behind the time-based pace toward the best day (best × hours since 08:00 / 9 — 「5小时过了 还没有10套就显示红色」).
+Desktop: **approved** (「电脑版本 ok 很好」) → branch `feat/floor-live-dept-completed` (`GET /api/dashboard/floor-live/completed`, `src/api/lib/dept-completed.ts`, `DeptCompletedStrip.tsx`).
+Worker portal: owner approved (「是的 没问题了」, 「可以开始merge desktop 和worer portal了」) → branch `feat/worker-dept-completed` (`GET /api/worker/dept-completed`, `src/pages/worker/dept-completed-card.tsx` on the Scan screen). Design notes kept below — — owner: show on the Scan screen (everyone, helpers too), smaller, no hint text; no Sofa/Bedframe split by the worker's category, by department only; tap = history; multi-department = chips. Manager phone (/m): uses the same FloorLiveView — shipped with #1384. Desktop #1384 and worker #1385 live 2026-11-12 (prod API checked; worker screen not opened — no worker login). Follow-up (owner: 「A」 + 「近一个月就可以了」, 「那就3分钟」): best day = last 30 days, a day above 3× the department's median left out (Packing's 256 on 2026-05-05 was a bulk back-entry); per-day history cached 2 min (was ~7 s per call); Floor Live refreshes every 3 min; the drill pages month by month. Then, after seeing it live: 「我觉得你还是用12天工作天平均把 … 那个数据看起来太夸张了」 → the comparison is now each department's average over the last 12 plant working days (best day dropped). Production value next to each count (design 「NEW 2」, owner 「ok merge」; visible to whoever opens Floor Live — 「能开floorlive的」): each category's value under its count, drill shows units + RM by category per day; value = Department Revenue's rule. Outsourced work now counted in counts AND value (owner: 「outsource 也要算department revenue的」, 「sofa set也要include outsource」, picked 'Bedframe 和 Sofa 都算外包'). Then: 「礼拜天剔除」 — a Sunday never counts in the 12-day average even if a card was closed on it; worker portal 「nonprod 部门不需要show」 — non-production departments never listed (leader view included). 2026-11-13: owner checked 「9/7 是9套还是9块」 — it was counting an order on every day one module finished (Upholstery 11 Nov: 16 modules, 8–9 orders, SO-2610-042 with 1 of its modules). Owner: 「肯定是这样啊 … complete 和active sets 也是这样」 + 「包过部门完成的 average」 → a set counts once, on the day the order's last sofa module finishes in that department; the 12-day average follows. Value unchanged (each module's value on its day, Department Revenue). Floor Live accuracy audit done 2026-11-13 (BUG-2026-11-13-509): shared pieces now half to each PIC (owner 「2也是解决」), the daily efficiency report uses the shared rule (「1要一样」), In column kept as last scan (「3remain 现在的旧可以了」). Board report fixed (BUG-2026-11-13-508).
 
-> **Last verified: 2026-10-23**: 2FA entry gains item 4, the profile-menu set-up link (branch `feat/2fa-setup-button`, to `staging`); items 1-3 are merged to staging (PR #1102).
-> **Last verified: 2026-10-23**: branch `feat/2fa-login-code-step` (to `staging`, then `main`) added below (built, waiting on the staging PR; its entry is the newest).
-> **Last verified: 2026-10-23**: mobile Sales Orders responsive migration entry added (branch `feat/m-sales-responsive`, local commits only); nothing else re-checked.
-> **Last verified: 2026-10-22**: branch `fix/charts-tick-type` — build:strict is green on
-> staging again; it had TWO pre-existing errors, the second hidden behind the first. Three
-> unrelated test failures remain red and are named in the entry.
- fix/mobile-tablet-routing
-> **Last verified: 2026-10-22**: mobile/tablet routing entry added (branch `fix/mobile-tablet-routing`, PR #1098); nothing else re-checked.
+## ✅ Customer overdue sets: current stage on every order (feat/overdue-sets-stage, 2026-11-12)
 
-> **Last verified: 2026-10-22**: branch `fix/staging-red-tests` — staging's three red tests
-> are green. One was a permission hole, not a stale test: a menu row gated only by
-> `navGateAny` was never filtered, so Finance showed to everyone on the phone surface.
- staging
-> **Last verified: 2026-10-22**: mobile Invoices v2 round 6 (AR Aging live for verified SUPER_ADMIN / ADMIN) added; nothing else re-checked.
-> **Last verified: 2026-10-22**: mobile Invoices v2 round 5 (AR Aging access rule, Overdue findings) added to the Invoices v2 entry; nothing else re-checked.
-> **Last verified: 2026-10-22**: mobile Invoices v2 round 4 (two-tab, AR Aging gated) result added to the Invoices v2 entry; nothing else re-checked.
-> **Last verified: 2026-10-21**: mobile Invoices v2 + Invoice PDF card entry added (branch `design/mobile-invoicesv2`); nothing else re-checked.
+Owner (2026-11-12, screenshot of the card): 「这个地方每个order 都show current stage 再哪里」.
+Each order row now shows where its not-yet-dispatched sets are, in floor order, e.g. `Fabric Cutting 3 · Packing 2 · Production done 1` (sets per stage; same "dispatched" rule as the card). One extra grouped query in `collectOverdueSetsRows`; the per-item detail on expand is unchanged.
 
-> **Last verified: 2026-10-22**: branch `fix/dev05-filled-from-stock-wording` — WIP
-> allocation measured live on staging (4 finished + 2 unfinished, no new POs). It proved
-> the confirm route's "nothing to produce" line wrong; the planner now returns the number.
-> **Last verified: 2026-10-22**: branch `docs/dev05-close` — DEV-05 closed. A9's design
-> gap is answered by the owner (orders are not held for deposits, so the two rules agree);
-> R1–R17 re-checked against source. A1–A4/A8 close as UNVERIFIABLE: their text was never
-> recorded in this repo and the PRD holding it is unreachable.
-> **Last verified: 2026-10-21**: mobile Procurement core entry added (branch `design/mobile-procurement`); nothing else re-checked.
-> **Last verified: 2026-10-21**: mobile switch / chip standardisation entry added (branch `design/mobile-filter-chips-standardization`); nothing else re-checked.
-> **Last verified: 2026-10-19**: staging<-main sync (branch `chore/sync-staging-from-main-1019`): main entries staging lacked are added above staging's newest; nothing else re-checked.
-> **Last verified: 2026-09-22** — branch `feat/po-supplier-searchable-select` added below (open, pushed, no PR). NOTE: the 2026-09-22 Houzs entry below still carries committed merge-conflict markers (`<<<<<<< HEAD` … `>>>>>>> 85e58b40`) on `main`; left for its owner to resolve.
-> **Last verified: 2026-10-18**: item 9 done — part B prod-verified read-only (#984); the ranked list is finished except item 8 (paused by the owner).
-> **Last verified: 2026-10-18**: item 9 part A prod-verified (#983); part B (Close Year / Reopen, the lock) on branch `feat/fiscal-year-close-lock`.
-> **Last verified: 2026-10-18**: item 10 done (#982 prod-read); item 9 part A on branch `feat/fiscal-year-pickers`.
-> **Last verified: 2026-10-18**: item 10 part 1 merged (#981, prod-read: the running month's log reads every trail with no warning); part 2 on branch `feat/finance-change-log-2` (BUG-2026-10-18-326 found in the prod read).
-> **Last verified: 2026-10-18**: item 10 part 1 (All changes) on branch `feat/finance-change-log`.
-> **Last verified: 2026-10-18**: item 12 prod-verified (#978), its first-month display fix on branch `fix/wip-card-no-ratio` (BUG-2026-10-18-325).
-> **Last verified: 2026-10-18**: item 17 part 2 prod-verified (#976), item 17 done; item 12 on branch `feat/wip-by-production-order`.
-> **Last verified: 2026-10-17**: item 4 batch B merged (#966); batch C (other-party names list, Audit Log) on branch `feat/finance-grids-c`.
-> **Last verified: 2026-10-17**: item 5 prod-verified after #964; item 4 batch A merged (#965), batch B (other-party bills / payments) on branch `feat/finance-grids-b`.
-> **Last verified: 2026-10-17**: item 7 prod-verified (#963); item 4 batch A (Fund Transfer, AP Invoices) on branch `feat/finance-grids-a`.
-> **Last verified: 2026-10-17**: item 5's prod tie-out found three as-at gaps (a supplier credit note dated by its knock-off, an interest line moved between draws, pre-opening bills paid after the date) — fixed on branch `fix/aging-as-at-tie`; item 7 merged (#963).
-> **Last verified: 2026-10-17**: item 6 prod-verified (#961); item 5 merged (#962); item 7 in progress on branch `feat/finance-party-lists`.
-> **Last verified: 2026-10-17**: items 13 (#960) and 19 (#956, #959) prod-verified; item 6 merged (#961); item 5 in progress on branch `feat/aging-as-at`.
-> **Last verified: 2026-10-17**: item 13 merged (#960); item 19 prod-checked (#956); item 6 in progress on branch `feat/aging-code-column`.
-> **Last verified: 2026-10-17**: item 19 follow-up merged (#959); item 13 in progress on branch `feat/cash-position-tf-due`.
-> **Last verified: 2026-10-17**: item 3 merged (#958); item 19 follow-up on branch `fix/delivery-return-cn-blocked`.
-> **Last verified: 2026-10-17**: item 2 prod-checked read-side (#955); item 19 merged (#956); item 3 in progress on branch `feat/ocb-scan-every-bill`.
-> **Last verified: 2026-10-17**: item 19 in progress on branch `fix/delivery-return-cn-status`.
-> **Last verified: 2026-10-17**: item 1 prod-verified (#954); item 2 in progress on branch `feat/finance-notes-post`; the owner's answers on items 17 and 18 logged.
-> **Last verified: 2026-10-17**: the owner's answers on the remaining finance v2 list logged as a new entry; item 1 in progress on branch `fix/finance-report-gap-rows`.
-> **Last verified: 2026-10-17**: items 6 (#951) and 7 (#952) prod-verified; the owner's-answers entry closed.
-> **Last verified: 2026-10-17**: item 7 (credit note from a delivery return) in progress on branch `feat/finance-v2-cn-from-return`.
-> **Last verified: 2026-10-17**: items 4 (#949) and 5 (#950) prod-verified; item 6 in progress on branch `feat/finance-v2-creditor-aging`.
-> **Last verified: 2026-10-17**: item 5 (other debtors in Debtor Aging) in progress on branch `feat/finance-v2-aging-other-parties`.
-> **Last verified: 2026-10-17**: the print layout (#948) prod-verified; the party fields (item 4) in progress on branch `feat/finance-v2-party-fields`.
-> **Last verified: 2026-10-17**: the owner's answers on the finance v2 open questions logged as a new entry (branch `docs/finance-v2-asks-1017`).
-> **Last verified: 2026-10-17**: BUG-2026-10-17-308 (#945) prod-verified; plan 8 closed.
-> **Last verified: 2026-10-17**: plan 8 part C (#944) prod-checked — Daily Cash Position verified, the Finance Dashboard's month bug (BUG-2026-10-17-308) found and fixed on branch `fix/m-dashboard-anchor-month`.
-> **Last verified: 2026-10-17**: plan 8 parts A (#942) and B (#943) prod-verified; part C (Finance Dashboard, Daily Cash Position) added to its entry, branch `feat/finance-v2-mobile-c`.
-> **Last verified: 2026-10-17**: BUG-2026-10-17-307 (#941) prod-verified; plan 8 part B (the four reports on the phone) added to its entry.
-> **Last verified: 2026-10-17**: plan 7 (#940) prod-verified and closed; branch `feat/finance-v2-mobile` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-17**: BUG-2026-10-17-307 (the phone's Receivables at RM 0.00) added as a new entry, branch `fix/m-receivables-aging-total`.
-> **Last verified: 2026-10-17**: plan 6 parts A (#938) and B (#939) prod-verified, plan 6 closed; plan 7 part B (Forecast P&L) added to its entry.
-> **Last verified: 2026-10-17**: branch `feat/finance-v2-forecasting` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-17**: plan 6 part B (Setup) built on branch `feat/finance-v2-setup`.
-> **Last verified: 2026-10-17**: BUG-2026-10-17-306 (#937) prod-verified; plan 5 closed.
-> **Last verified: 2026-10-17**: finance v2 plan 5 part B (#936) prod-verified (entry items 2–4).
-> **Last verified: 2026-10-17**: branch `feat/finance-v2-einvoice` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-17**: BUG-2026-10-17-306 (found in the plan 5 part B prod check) added to the plan 5 entry, branch `fix/ap-invoices-cancelled-outstanding`.
-> **Last verified: 2026-10-17**: finance v2 plan 5 part A (#935) prod-verified; part B (Tasks 2–3) added to its entry, branch `feat/finance-v2-debtors-creditors-b`.
-> **Last verified: 2026-10-17**: the owner's three answers (#934) prod-verified; plan 4 closed; branch `feat/finance-v2-debtors-creditors` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-17**: finance v2 plan 4 part C (#933) prod-verified; the owner's three answers added as a new entry.
-> **Last verified: 2026-10-17**: finance v2 plan 4 part B (#932) prod-verified; part C (Stock Take, Cash Book) added to its entry.
-> **Last verified: 2026-10-17**: finance v2 plan 4 part A (#931) prod-verified; part B (Labour, Fixed Assets) added to its entry.
-> **Last verified: 2026-10-16**: branch `feat/finance-v2-monthly` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-16**: finance v2 plan 3 part 6 (#929) prod-verified; part 7 (Overview) added to its entry.
-> **Last verified: 2026-10-16**: finance v2 plan 3 part 5 (#928) prod-verified; part 6 (Stock Summary, Balance Sheet look) added to its entry.
-> **Last verified: 2026-10-16**: finance v2 plan 3 part 4 (#927) prod-verified incl. BUG-2026-10-16-305; part 5 (Cash Flow) added to its entry.
-> **Last verified: 2026-10-16**: finance v2 plan 3 part 3 (#926) prod-verified; part 4 (Monthly P&L / Cost Structure, BUG-2026-10-16-305) added to its entry.
-> **Last verified: 2026-10-16**: finance v2 plan 3 part 2 (#925) prod-verified; part 3 (P&L) added to its entry.
-> **Last verified: 2026-10-16**: finance v2 plan 3 part 1 (#924) prod-verified; part 2 (General Ledger) added to its entry.
-> **Last verified: 2026-10-16**: branch `feat/finance-v2-reports` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-16**: finance v2 plan 2b (#923) prod-verified.
-> **Last verified: 2026-10-16**: branch `feat/finance-v2-daily-b` (to `main`) added below (its entry is the newest); plan 2a (#922) prod-verified.
-> **Last verified: 2026-10-16**: branch `feat/finance-v2-daily` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-16**: finance v2 plan 1 (#918) prod-verified.
-> **Last verified: 2026-10-16**: branch `feat/finance-v2-foundation` (to `main`) added below (its entry is the newest).
+Status: built; PR / prod check pending.
 
- deisgn/mobile-so-detail-card
+## ✅ Capacity: 12 working days + per-category backlog (feat/capacity-12-working-days, 2026-11-12)
 
-> **Last verified: 2026-10-19**: branch `fix/wip-save-popup-wording`, to `staging`: the WIP save entry below got its staging result and a wording fix (its entry is the newest).
-> **Last verified: 2026-10-19**: branch `feat/wip-save-current-month`, to `staging` (WIP time save also moves cards finished this month) added below (its entry is the newest).
-> **Last verified: 2026-10-16**: branch `feat/wip-save-confirm-cards`, to `staging` (confirm pop-up listing affected job cards before a WIP time save) added below (its entry is the newest).
-> **Last verified: 2026-10-16**: branch `chore/sync-staging-from-main-1016` (staging<-main sync) added below (its entry is the newest).
-> **Last verified: 2026-10-16**: branch `fix/wip-save-one-transaction`, to `staging`: the WIP time auto-sync entry below got its one-transaction hardening (its entry is the newest).
- staging
-> **Last verified: 2026-10-16**: branch `fix/self-apply-skip-existing-column`, to `main` (BUG-2026-10-16-304) added below (its entry is the newest).
-> **Last verified: 2026-10-16**: branch `feat/dev05-allocate-wip` — work in progress is
-> now allocatable (finished pieces always first). Entry below; the stage threshold is a
-> null constant because the owner has not been asked which stage counts.
-> **Last verified: 2026-10-16**: branch `docs/bug302-staging-verified`, to `staging`: the WIP time auto-sync entry below got its staging result (its entry is the newest).
-> **Last verified: 2026-10-16**: branch `feat/wip-times-auto-sync-jobcards`, to `staging` (WIP time save updates open job cards, button removed) added below (its entry is the newest).
-> **Last verified: 2026-10-16**: branch `design/mobile-sidebar` (phone nav drawer reskin, local only) added below (its entry is the newest).
+Owner asks (2026-11-12, verbatim):
+- 「为什么是除部门的全部产能呢？… 应该除以部门sofa 的产能而已不是吗？」 — Department Backlog: Sofa queued ÷ that dept's Sofa capacity, Bedframe ÷ Bedframe capacity; both shown → the slower (max) one.
+- 「Plant Load … 现在的ok」 — Plant Load unchanged (total ÷ total).
+- 「平均天数可以拉14天了 … 全部拉14天」 → 「或者工作天的12天就是两个星期」 — every capacity average = last 12 working days (dashboard 7→12, planning adaptive capacity 15→12, agent learning rolling window 7→12).
+- 「两个都显示时候就拿total 除total」 / 「total的话就跟之前没有问题 是如果选bedframe or 选sofa 而已的话」 — both shown = total ÷ total as before; per-category capacity only when ONE category is picked (replaces the first "max" version).
+- 「不需要dashboard B 直接更改而已」 / 「改了我去看 ok了再去电话改」 — change the live /dashboard (file `src/pages/dashboard-b`) only; phone keeps its old backlog logic until the owner approves the desktop. Phone only gets the label "12-day avg" (the numbers behind it are 12-day now).
 
-> **Last verified: 2026-10-16**: branch `feat/wip-times-sync-open-jobcards`, to `staging` (WIP Production Times sync button) added below (its entry is the newest).
-> **Last verified: 2026-10-16**: branch `docs/dev05-a9-live-verified` — DEV-05's full
-> acceptance run added below (all six criteria measured on staging, ending in invoice
-> INV-2610-005 at the customer's price), with the four traps it found. Its entry is the newest.
-> **Last verified: 2026-10-16**: branch `fix/production-poll-skip-inflight`, to `staging` (BUG-2026-10-16-297) added below (its entry is the newest).
-> **Last verified: 2026-10-16**: branch `fix/po-list-cache-staging`, to `staging` (BUG-2026-10-16-296) added below (its entry is the newest).
-> **Last verified: 2026-10-16**: branch `fix/po-list-cache-staging`, to `staging` (BUG-2026-10-16-294/295) added below (its entry is the newest).
-> **Last verified: 2026-10-16**: branch `fix/dev-05-allocation-loser-note` (→ `staging`)
-> re-synced with staging (290 commits; docs headers only). DEV-05 A9 is
-> BUG-2026-10-16-291 (renumbered from -273, then -223). A7's resolver pins plus its
-> staging measurement are in the entry below, dated 2026-09-29. upstream/staging
-> **Last verified: 2026-10-15**: branch `design/mobile-home-dashboard` (phone Products hub, local only) added below (its entry is the newest).
-> **Last verified: 2026-10-16**: branch `fix/po-list-cache-main`, to `main` (ports staging #888, #889, #890; BUG-2026-10-16-295 to -299) added below (its entries are the newest).
-> **Last verified: 2026-10-15**: branch `feat/hk0005-scan-originals-learning` (to `staging`, ticket HK-0005) added below (its entry is the newest).
-> **Last verified: 2026-10-15**: branch `feat/hk-0025-production-notify` (to `staging`, ticket HK-0025) added below (its entry is the newest).
-> **Last verified: 2026-10-15**: branch `docs/hk0055-dept-efficiency-triage` (to `staging`, HK-0055 triage, docs only) added below (its entry is the newest).
-> **Last verified: 2026-10-15**: branch `feat/dept-revenue` (to `staging`, department revenue + Bedframe/Sofa split on /dashboard) added below (its entry is the newest).
-> **Last verified: 2026-10-14**: BUG-87 re-test entry below closed (#852 verified on staging; branch `docs/bug286-287-staging-verified`).
-> **Last verified: 2026-10-14**: branch `fix/pi-revoid-and-finance-auto-receipt` (to `staging`, BUG-87 follow-up, BUG-2026-10-14-286/287) added below (its entry is the newest).
-> **Last verified: 2026-10-14**: branch `design/mobile-ui-foundation` (Phase 0 mobile UI foundation, local only) added below.
-> **Last verified: 2026-10-13**: branch `design/mobile-home-dashboard` (to `staging`, mobile Updates Phase 1) added below (its entry is the newest).
-> **Last verified: 2026-10-13**: branch `design/mobile-home-dashboard` (to `staging`, phone Home two views) added below.
-> **Last verified: 2026-10-13**: branch `feat/kpi-urgent-points-editable` (to `staging`) added item 6 to the urgent orders KPI entry below.
-> **Last verified: 2026-10-13**: branch `feat/kpi-delivery-score-breakdown` (to `staging`) added item 5 to the urgent orders KPI entry below.
-> **Last verified: 2026-10-13**: branch `chore/sync-staging-from-main-1013` (to `staging`, staging<-main sync) added below (its entry is the newest).
-> **Last verified: 2026-10-13**: branch `fix/it-support-sort-cycle` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-13**: branch `fix/it-support-header-filters` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-13**: branch `feat/it-support-mobile-cards` (to `staging`, bell events) added below (its entry is the newest).
-> **Last verified: 2026-10-13**: branch `feat/it-support-mobile-cards` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-13**: branch `fix/claude-calls-via-sg-forwarder` (to `staging`, BUG-2026-10-13-284) added below (its entry is the newest).
-> **Last verified: 2026-10-12**: branch `feat/it-support-table-style` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-12**: branch `design/safe-area-fix` (/m safe-area fix) added below (its entry is the newest); `upstream/staging` merged in.
-> **Last verified: 2026-10-12**: branch `feat/it-support-empty-card` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-12**: branch `feat/it-support-list-layout` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-12**: branch `feat/it-support-form-tweaks` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-12**: branch `fix/credit-no-dispatch-check` (to `staging`, BUG-2026-10-12-282) added below (its entry is the newest).
-> **Last verified: 2026-10-12**: branch `feat/it-support` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-12**: branch `fix/export-all-pages` (to `staging`) closed item 3 of the list Export entry below.
-> **Last verified: 2026-10-12**: branch `fix/export-all-pages` (to `staging`, BUG-2026-10-12-281) added below (its entry is the newest).
-> **Last verified: 2026-10-12**: BUG-87 entry got item 5 (staging check of #803 found a snake_case read; fix on `fix/bug87-auto-grn-read`).
-> **Last verified: 2026-10-12**: branch `fix/bug87-po-overdue-stock-check` (to `staging`, BUG-87, BUG-2026-10-12-279) added below (its entry is the newest).
-> **Last verified: 2026-10-12**: branch `fix/grid-export-computed-columns` (to `staging`, BUG-2026-10-12-278) added below (its entry is the newest).
-> **Last verified: 2026-10-09**: branch `feat/po-picker-show-supplier` (BUG-98 follow-up to `staging`) added item 5 to the BUG-98 entry below.
-> **Last verified: 2026-10-09**: branch `fix/po-line-material-supplier-only` (BUG-98 follow-up to `staging`) added item 4 to the BUG-98 entry below.
-> **Last verified: 2026-10-09**: branch `feat/po-supplier-combobox-material-modal` (BUG-98 to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-09**: branch `feat/dashboard-compare-plant-card-drills` (to `staging`) added item 11 to the Plant Load entry below.
-> **Last verified: 2026-10-09**: branch `feat/batch-exports-from-houzs` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-09**: branch `feat/dev64-price-list-default-column` (DEV-64 to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-09**: branch `fix/worker-i18n-popups-and-date` (to `staging`, then `main`) added below (in progress, its entry is the newest).
-> **Last verified: 2026-10-09**: branch `feat/dashboard-month-static-kpis` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-08**: branch `feat/plant-load-14d` (to `staging`, BUG-2026-10-08-285, logged as 269) added below (its entry is the newest).
-> **Last verified: 2026-10-08**: branch `fix/bom-module-guide-anchors` (to `staging`) added item 5b to the editable WIP types entry below.
-> **Last verified: 2026-10-08**: branch `feat/bom-variant-fields-list` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-08**: branch `fix/kpi-delivered-last-leg-myt` (to `staging`, BUG-2026-10-08-267) added below (its entry is the newest).
-> **Last verified: 2026-10-07**: branch `feat/kpi-dept-efficiency-daily-chart` (DEV-36 follow-up to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-07**: branch `chore/sync-staging-from-main-1007` (staging<-main merge): both trackers merged, main-only entries added, entry below.
-> **Last verified: 2026-10-13**: Stock Summary blank-month FG / WIP (#830) prod-verified.
-> **Last verified: 2026-10-13**: branch `feat/stock-summary-blank-month-fg-wip` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-13**: blank-month FG / WIP from the production orders (#829) prod-verified.
-> **Last verified: 2026-10-13**: branch `feat/pnl-live-fg-wip` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-13**: branch `feat/it-support-to-main` (IT Support staging to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-13**: branch `fix/claude-calls-via-sg-forwarder-main` (to `main`, BUG-2026-10-13-284) added below (its entry is the newest).
-> **Last verified: 2026-10-12**: running-month labour to date (#818) prod-verified.
-> **Last verified: 2026-10-12**: branch `feat/pnl-running-month-labour-to-date` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-12**: Labor Cost incl. EPF & Allowances card (#814) prod-verified.
-> **Last verified: 2026-10-12**: branch `feat/labor-cost-incl-payroll-card` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-12**: finance dashboard Production Revenue (#811) prod-verified.
-> **Last verified: 2026-10-12**: branch `feat/cost-structure-production-revenue` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-12**: branch `fix/po-picker-duplicate-supplier-rows` (BUG-2026-10-12-276, to `main`) added item 7 to the BUG-98 to-main entry below.
-> **Last verified: 2026-10-09**: Journal Entries undone fold (#798) prod-verified.
-> **Last verified: 2026-10-09**: branch `feat/system-journal-undone-fold` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-09**: branch `feat/po-picker-row-per-supplier` (BUG-98 follow-up, to `main`) added item 6 to the BUG-98 to-main entry below.
-> **Last verified: 2026-10-09**: branch `feat/po-picker-show-supplier-main` (BUG-98 follow-up, staging #790 to `main`) added item 5 to the BUG-98 to-main entry below.
-> **Last verified: 2026-10-09**: branch `feat/bug98-po-supplier-picker-main` (BUG-98 staging to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-09**: branch `feat/dev64-price-list-default-column-to-main` (DEV-64 staging to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-09**: stock-take priced count (#775), price-list hint fix (#776) and price-list prefill (#778) all prod-verified.
-> **Last verified: 2026-10-09**: branch `fix/co-scan-po-creates-co` (to `main`, BUG-2026-10-09-271) added below (its entry is the newest).
-> **Last verified: 2026-10-09**: branch `docs/outsourced-ot-box-next-time` (to `main`) added item 7 (outsourced staff OT box, next time) to the hourly-rate entry below.
-> **Last verified: 2026-10-08**: branch `feat/bom-variant-fields-list-main` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-08**: branch `fix/ot-hourly-rate-display` (to `main`, second commit of #759) closed item 5 of the hourly-rate entry below (the ÷9 rule is seeded from 2026-10-01).
-> **Last verified: 2026-10-08**: branch `fix/ot-hourly-rate-display` (to `main`, BUG-2026-10-08-269) added below (its entry is the newest).
-> **Last verified: 2026-10-08**: branch `feat/kpi-dept-efficiency-daily-chart-main` (to `main`, DEV-36) added below (its entry is the newest).
-> **Last verified: 2026-10-08**: branch `feat/editable-wip-types-main-v2` (staging #752 to `main`, second try after #753 was reverted by #754) updated the entry below.
-> **Last verified: 2026-10-08**: branch `feat/editable-wip-types-main` (staging #752 to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-08**: branch `fix/kpi-delivery-rules-main` (to `main`) (BUG-2026-10-08-267) added below (its entry is the newest).
-> **Last verified: 2026-10-07**: branch `feat/dev08-pillow-follows-sofa-to-main` (DEV-08 staging to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-07**: branch `fix/empty-auto-invoice-guard` (to `main`, BUG-2026-10-07-266) added below (its entry is the newest).
-> **Last verified: 2026-10-07**: branch `perf/production-dept-tab-cache-main` (#734 to `main`, BUG-2026-10-07-265) added below (its entry is the newest).
-> **Last verified: 2026-10-07**: branch `feat/dev39-kpi-view-calculation-to-main` (DEV-39 staging to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-07**: branch `feat/dev36-kpi-department-to-main` (DEV-36 staging to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-07**: branch `fix/bug06-do-duplicate-guard-main` (BUG-06 to `main`, BUG-2026-09-30-223) added below (its entry is the newest).
-> **Last verified: 2026-10-07**: branch `feat/dev37-kpi-self-view-to-main` (DEV-37 staging to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-07**: branch `fix/rm-uom-bottle-main` (DEV-20 follow-up to `main`, BUG-2026-10-07-262) added below (its entry is the newest).
-> **Last verified: 2026-10-07**: branch `fix/sales-transfer-credit-block` (to `staging`, BUG-2026-10-07-263) added below (its entry is the newest).
-> **Last verified: 2026-10-06**: branch `feat/dev37-kpi-checklist-admin-only` (DEV-37 to `staging`) added item 6 of the DEV-37 entry below.
-> **Last verified: 2026-10-06**: branch `feat/dev37-kpi-office-self-view` (DEV-37 to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-06**: branch `chore/sync-staging-from-main-1006` (staging<-main merge): both trackers merged, main-only entries added, entries on both sides kept once in staging's wording. Sync entry added below.
-> **Last verified: 2026-10-06**: branch `feat/kpi-department-efficiency` (DEV-36 part 3 to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-06**: branch `fix/kpi-remove-floor-workers` (to `staging`) updated the DEV-36 part 2 entry below: floor workers removed again.
-> **Last verified: 2026-10-06**: branch `feat/kpi-efficiency-multi-dept` (DEV-36 part 2 to `staging`) added below (its entry is the newest), and closed item 5 of the DEV-36 entry (staging check).
-> **Last verified: 2026-10-06**: branch `feat/kpi-efficiency-department` (DEV-36 to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-06**: branch `feat/pay-card-all-workers` (to `staging`) added item 5 (monthly workers) of the per-day card entry below.
-> **Last verified: 2026-10-06**: branch `feat/daily-pay-card-past-months` (to `staging`) closed item 3 of the per-day card entry below.
-> **Last verified: 2026-10-06**: branch `feat/daily-pay-card` (to `staging`, BUG-2026-10-06-259) added below (its entry is the newest).
-> **Last verified: 2026-10-05**: branch `feat/topbar-profile` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-05**: branch `fix/worker-pay-advance-line` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-05**: branch `feat/bom-manual-minutes` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-05**: branch `feat/kpi-assign-unassign` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-02**: branch `fix/dashboard-exp-kpi-scale` (to `staging`, BUG-2026-10-02-252) added below (its entry is the newest).
-> **Last verified: 2026-10-02**: branch `feat/dashboard-plan-vs-actual-jobcards` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-02**: branch `chore/sync-staging-from-main-1002` (staging<-main merge): both trackers merged, main-only entries added, main's duplicate BUG-34 entry (mislabelled BUG-2026-09-28-210) dropped for staging's (-233), and staging's accessories entry now carries main's number BUG-2026-10-01-244.
-> **Last verified: 2026-10-02**: branch `feat/dashboard-exp-mobile` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-02**: branch `feat/schedule-dept-share-table` (to `staging`) entry got item 4 (summary-only email, full list filter).
-> **Last verified: 2026-10-02**: branch `feat/schedule-dept-share-table` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-02**: branch `fix/schedule-email-full-list-row` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-02**: branch `fix/efficiency-email-dept-table` (to `staging`, BUG-2026-10-02-248) added below (its entry is the newest).
-> **Last verified: 2026-10-06**: branch `feat/pay-card-main` (to `main`, BUG-2026-10-06-259) added below (its entry is the newest).
-> **Last verified: 2026-10-05**: fill job cards stuck at 0 minutes (#696, BUG-2026-10-05-256) closed ✅ with its prod run.
-> **Last verified: 2026-10-05**: branch `fix/worker-pay-late-daily-rate` (to `main`, BUG-2026-10-05-258) added below (its entry is the newest).
-> **Last verified: 2026-10-05**: branch `fix/worker-pay-advance-line-main` (to `main`, BUG-2026-10-05-257) added below (its entry is the newest).
-> **Last verified: 2026-10-05**: branch `fix/backfill-zero-minutes-open-cards` (to `main`, BUG-2026-10-05-256) added below (its entry is the newest).
-> **Last verified: 2026-10-05**: branch `fix/bom-master-template-accessory` (to `main`, BUG-2026-10-05-255) added below (its entry is the newest).
-> **Last verified: 2026-10-05**: branch `fix/bom-minutes-leading-zero-main` (to `main`, BUG-2026-10-05-254) added below (its entry is the newest).
-> **Last verified: 2026-10-05**: branch `feat/bom-manual-minutes-main` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-05**: branch `feat/kpi-assign-unassign-to-main` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-05**: branch `feat/permissions-tab-main` (Permissions tab, staging to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-02**: finance right-click row menus + Esc + fund transfer description edit (#680) closed ✅ with its prod check.
-> **Last verified: 2026-10-02**: branch `feat/m-install-and-desktop-switch` (to `main`, BUG-2026-10-02-250) added below (its entry is the newest).
-> **Last verified: 2026-10-02**: branch `feat/dev31-worker-dept-hours-main` (DEV-31 to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-02**: branch `feat/schedule-summary-email-to-main` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-02**: one Scan on Payment Vouchers (#673) closed ✅ with its prod check.
-> **Last verified: 2026-10-02**: branch `feat/email-reports-to-main` (to `main`) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: DEV-31 entry updated with the staging test run (#651 merged, measured on staging).
-> **Last verified: 2026-10-01**: branch `feat/dev08-pillow-follows-sofa` (DEV-08 rule B) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `fix/accessory-l1-only-job-cards` (to `staging`, BUG-2026-10-01-244, was 241 on staging) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `fix/schedule-email-size` (to `staging`) added item 10 under BUG-36 (2026-09-29 entry).
-> **Last verified: 2026-10-01**: branch `feat/dev31-worker-dept-hours` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `feat/email-report-multi-times` (to `staging`) added items 7, 8 and 9 under BUG-36 (2026-09-29 entry).
-> **Last verified: 2026-10-01**: branch `fix/staging-topbar-patch-notes-hidden` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `feat/staging-view-as-user` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `feat/staging-role-switcher` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `fix/staging-mail-bare-raw` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `fix/staging-mail-source-diagnostics` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `fix/staging-mail-raw-body` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `fix/staging-mail-show-source` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `fix/staging-sticky-topbar` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `feat/dev22-worker-penalty` (to `staging`) added below (in progress, its entry is the newest).
-> **Last verified: 2026-10-01**: branch `feat/staging-api-log-in-topbar` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `fix/staging-mail-empty-body` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `fix/grn-number-collision` added below.
-> **Last verified: 2026-10-01**: corrected two staging-tool claims below: the today-override cache rows are not wiped nightly, and the delivery-skip notices go to sanitised `@staging.invalid` addresses in code (live UNMEASURED).
-> **Last verified: 2026-10-01**: branch `feat/staging-today-override` (staging-only today override) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `feat/staging-mail-outbox` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `feat/staging-schema-check` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `feat/staging-api-log` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `feat/staging-delivery-skip` (to `staging`, STAGING ONLY) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: one Scan on Payment Vouchers in progress (branch `feat/pv-scan-one-button`).
-> **Last verified: 2026-10-01**: branch `fix/bom-editor-layered` (BUG-2026-10-01-247, Edit BOM tree back to layered colour cards) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: OCB attachments + New AP Payment popup (#668) closed ✅ with its prod check.
-> **Last verified: 2026-10-01**: OCB attachments + New AP Payment popup in progress (branch `feat/ocb-attachments-ap-popup`).
-> **Last verified: 2026-10-01**: accessories entry (BUG-2026-10-01-244) got item 7, the (FC) follow-up on branch `claude/main-accessories-duplicate-cards-fdxaik`.
-> **Last verified: 2026-10-01**: finance plan batch 4 (#665) closed ✅ with its prod check — the plan is done.
-> **Last verified: 2026-10-01**: finance plan batch 3 (#664) closed ✅ with its prod check; batch 4 in progress (branch `feat/finance-tables-drills`).
-> **Last verified: 2026-10-01**: finance plan batch 2 (#663) closed ✅ with its prod check; batch 3 in progress (branch `feat/finance-scan-learn`).
-> **Last verified: 2026-10-01**: finance plan batch 2 in progress (branch `feat/pv-popup-form-transfer`).
-> **Last verified: 2026-10-01**: finance plan batch 1 (#662) closed ✅ with its prod check.
-> **Last verified: 2026-10-01**: owner said start — batch 1 of the finance plan in progress (branch `feat/finance-sidebar-accordion-selfcheck-wording`).
-> **Last verified: 2026-10-01**: branch `fix/worker-history-snapshot-stale` (BUG-2026-10-01-245) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `fix/accessory-l1-only-job-cards-main` (BUG-2026-10-01-244, staging #656) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: finance improvement plan logged below as ⚪ queued (owner confirmed every point; start on his word).
-> **Last verified: 2026-10-01**: branch `fix/dev08-accessory-so-ready` (DEV-08) added below (its entry is the newest).
-> **Last verified: 2026-10-01**: branch `feat/cn-pdf-size-column` (DEV-30) added below (its entry is the newest).
-> **Last verified: 2026-09-30**: branch `chore/sync-staging-from-main-0930`, staging<-main merge added below (its entry is the newest).
-> **Last verified: 2026-09-30**: branch `feat/dev22-worker-penalty` (to `staging`) added below (in progress, its entry is the newest).
-> **Last verified: 2026-09-30**: #617 entry item 4 — owner re-posted the opening; creditor Self-check card green (measured).
-> **Last verified: 2026-09-30**: #617 (BUG-2026-09-30-229/-230, Self-check reconciliations + cancelled opening seeds) closed ✅ below with its prod check.
-> **Last verified: 2026-09-30**: branch `fix/pillow-fab-sew-sticker` (DEV-26) added below (its entry is the newest).
-> **Last verified: 2026-09-30**: branch `fix/selfcheck-recon-and-opening-seeds` added below (its entry is the newest).
-> **Last verified: 2026-09-30**: #616 (BUG-2026-09-30-228, receipt drill text) closed ✅ below with its prod check.
-> **Last verified: 2026-09-30**: branch `fix/drill-receipt-description` added below (its entry is the newest); the #614 entry corrected (its receipt premise was wrong).
-> **Last verified: 2026-09-30**: branch `feat/org-chart-to-main` (org-chart photos + Add Department, staging → main) added below (its entry is the newest).
-> **Last verified: 2026-09-30**: #614 (drill labels / empty descriptions) closed ✅ below with its prod check.
-> **Last verified: 2026-09-30**: branch `fix/drill-variant-noise` added below (its entry is the newest); #612 closed ✅ with its prod check.
-> **Last verified: 2026-09-30**: branch `fix/drill-names-tf-and-pi-edits` added below (its entry is the newest).
-> **Last verified: 2026-09-30**: #607 (Balance Sheet inline drill) and #609 (its counterparty names) closed ✅ below with their prod checks.
-> **Last verified: 2026-09-30**: branch `fix/drill-names-on-bs-documents` added below (its entry is the newest).
-> **Last verified: 2026-09-30**: branch `feat/bs-inline-drill` added below (its entry is the newest).
-> **Last verified: 2026-09-30**: #606 (P&L drill like the Cash Flow drill) closed ✅ below with its prod check.
-> **Last verified: 2026-09-30**: branch `feat/pl-drill-like-cashflow` added below (its entry is the newest).
-> **Last verified: 2026-09-30**: #605 (Cash Flow drill Ref. 2 = counterparty) closed ✅ below with its prod check.
-> **Last verified: 2026-09-30**: branch `feat/cashflow-drill-party-ref` added below (its entry is the newest).
-> **Last verified: 2026-09-30**: branch `feat/production-overview-cards-narrow-main` added below as item 5 of the Production Overview Cards to `main` entry (#597 merged).
-> **Last verified: 2026-09-30**: branch `feat/production-overview-cards-main` added below (its entry is the newest).
-> **Last verified: 2026-09-30**: #598 (Cash Flow stock accounts → Raw Materials) closed ✅ below with its prod check.
-> **Last verified: 2026-09-30**: branch `feat/cashflow-stock-accounts-rm` added below (its entry is the newest).
-> **Last verified: 2026-09-30**: #594 (General Ledger source links) closed ✅ below.
-> **Last verified: 2026-09-30**: branch `fix/gl-source-link-opens-pi` added below (its entry is the newest).
-> **Last verified: 2026-09-29**: #588 (Cash Flow drill tidy + payroll month) closed ✅ below with its prod check; #589 corrected its fallback note.
-> **Last verified: 2026-09-29**: branch `feat/cashflow-drill-tidy` added below (its entry is the newest).
-> **Last verified: 2026-09-29**: #587 (Cash Flow inline drill) closed ✅ below with its prod check.
-> **Last verified: 2026-09-29**: branch `feat/cashflow-inline-drill` added below (its entry is the newest).
-> **Last verified: 2026-09-29**: #586 (P&L inline drill) closed ✅ below with its prod check.
-> **Last verified: 2026-09-29**: branch `feat/pl-inline-drill` added below (its entry is the newest).
-> **Last verified: 2026-09-29**: #581 (Cash Flow staff-contribution accruals → General Expense) closed ✅ below with its prod check.
-> **Last verified: 2026-09-29**: branch `fix/cashflow-staff-contribution-accruals` added below (its entry is the newest).
-> **Last verified: 2026-09-29**: Cash Flow "Unallocated · STOCK - FABRIC M" entry added below — no code; branch `feat/cashflow-stock-accounts-raw-materials` dropped.
-> **Last verified: 2026-09-29**: #575 (AP Invoices popups) and #578 (Cash Flow cash view) closed ✅ below with their prod measurements.
-> **Last verified: 2026-09-29**: branch `feat/ap-invoices-popup` added below (its entry is the newest); the 410-0000 entry (#573) closed ✅ with its prod measurements.
-> **Last verified: 2026-09-30**: branch `feat/account-permissions-tab` (to `staging`) added below (in progress, its entry is the newest).
-> **Last verified: 2026-09-30**: branch `fix/t006-r2-grn-receipt-race` (to `staging`) added below (committed locally, not pushed, its entry is the newest).
-> **Last verified: 2026-09-30**: branch `fix/t006-r7-return-qty` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-09-30**: branch `feat/production-overview-cards-narrow` added below as item 8 of the Production Overview Cards entry.
-> **Last verified: 2026-09-30**: branch `feat/production-overview-card-filters` added below as item 7 of the Production Overview Cards entry (stacked on #595).
-> **Last verified: 2026-09-30**: branch `feat/production-overview-card-pills` added below as item 6 of the Production Overview Cards entry (stacked on #592).
-> **Last verified: 2026-09-30**: branch `feat/production-overview-cards` added below (open, its entry is the newest).
-> **Last verified: 2026-09-30**: branch `test/bug06-do-guard-behavioural` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-09-30**: branch `feat/m-warehouse-movement-time` (to `staging`) added below (its entry is the newest).
-> **Last verified: 2026-09-29**: branch `fix/report-emails-mobile` (to `staging`) added below as BUG-36 item 6; item 5 marked merged (#582).
-> **Last verified: 2026-09-29**: branch `fix/overdue-email-mobile` (to `staging`) added below as BUG-36 item 5; the duplicated item 4 line removed.
-> **Last verified: 2026-09-29**: branch `chore/sync-main-into-staging` (staging<-main sync): DEV-20 conflicts take main's superset (`loadUomConfig` + `wholeUoms`), staging's R17 "On draft DO" label kept; staging's BUG-2026-09-28-210 (credit control) renumbered to -218.
+Status: desktop ✅ (#1380, prod-checked 2026-11-12: Bedframe-only Upholstery 327h · 19h/d = 17.2d). Phone: owner OK'd the desktop 「ok 可以proceed mobile version了」 → branch `feat/m-backlog-per-category`.
 
-> **Last verified: 2026-09-29**: branch `fix/staging-no-nightly-wipe` added below (PR #570 open, its entry is the newest).
-> **Last verified: 2026-09-29**: branch `feat/production-multi-select-filters` added below (open, its entry is the newest).
-> **Last verified: 2026-09-29**: branch `feat/email-report-schedule` (to `staging`) added below as BUG-36 item 4.
-> **Last verified: 2026-09-29** — branch `feat/email-report-schedule` (→ `staging`) added below (BUG-36 item 4, its entry is under BUG-36).
-> **Last verified: 2026-09-29** — branch `feat/org-chart-photo-ux` (→ `staging`) added below (open, its entry is the newest).
-> **Last verified: 2026-09-25**: branch `chore/sync-staging-from-main-0925b` (second staging<-main sync today): Service > Top issues takes main's version (staging's 09-22 redesign `ecc78625` dropped); staging's rack-scan BUG-2026-09-25-195 renumbered to -208 (ID collided with main's).
-> **Last verified: 2026-09-25**: branch `feat/dashboard-efficiency-employee-drill` (stacked on `fix/dashboard-tighter-padding`, PR #533) added below (committed, not pushed, its entry is the newest).
-> **Last verified: 2026-09-25**: branch `fix/dashboard-tighter-padding` added below (not committed, its entry is the newest).
-> **Last verified: 2026-09-25** — branch `chore/sync-staging-from-main-0925` (staging←main sync) added below (its entry is the newest).
-> **Last verified: 2026-09-25** — branch `feat/m-warehouse-locate` (DEV-09) added below (open, its entry is the newest).
-> **Last verified: 2026-09-22** — branch `fix/delivery-loading-gate-po-paging` added below (open, its entry is the newest). Previously: branch `fix/delivery-tab-switch-pagination` (MERGED as #467). Previously: branch `feat/po-search-line-items` added below (open, pushed, its entry is the newest). Previously: branch `feat/po-supplier-searchable-select` (MERGED as #459). The committed merge-conflict markers that sat inside the Houzs entry on `main` were resolved here (kept the full text, which is a superset).
-> **Last verified: 2026-09-22** — branch `fix/delivery-tab-switch-pagination` added below (open, its entry is the newest). Previously: branch `feat/po-search-line-items` added below (open, pushed, its entry is the newest). Previously: branch `feat/po-supplier-searchable-select` (MERGED as #459). The committed merge-conflict markers that sat inside the Houzs entry on `main` were resolved here (kept the full text, which is a superset).
-> **Last verified: 2026-09-22** — branch `claude/nice-sanderson-27be32` (dashboard Service > Top issues redesign) added below (open, its entry is the newest). Previously: branch `feat/po-search-line-items` added below (open, pushed, its entry is the newest). Previously: branch `feat/po-supplier-searchable-select` (MERGED as #459). The committed merge-conflict markers that sat inside the Houzs entry on `main` were resolved here (kept the full text, which is a superset).
-> **Last verified: 2026-09-22** — branch `feat/po-supplier-searchable-select` added below (open, pushed, no PR). NOTE: the 2026-09-22 Houzs entry below still carries committed merge-conflict markers (` HEAD` … `85e58b40`) on `main`; left for its owner to resolve.
-> **Last verified: 2026-09-25**: branch `feat/dashboard-kpi-no-icons` (PR #524 to `main`, open) is the newest entry below, items 1 to 17 checked against the branch. The Attendance log, time audit dates and Department Status branches are folded into it (#525, #526, #527 closed).
-> **Last verified: 2026-09-25** — branch `feat/ocr-dashboard-tab` entry below updated: PR #522 open, BUG-2026-09-25-192 fixed, historical model fallback added.
-> **Last verified: 2026-09-24** — branch `feat/dashboard-exp-ops-layout` added below (not committed, its entry is the newest).
-> **Last verified: 2026-09-24** — DEV-14 entry below updated: #510 MERGED; the per-line column was the wrong shape — branch `fix/pi-document-discount` (→ `main`) moves it to ONE invoice-level discount (BUG-2026-09-24-188).
-> **Last verified: 2026-09-24** — branch `feat/dashboard-experimental-parity` entry updated below (PR #505 open; its entry is the newest).
-> **Last verified: 2026-09-23** — branch `fix/production-auto-load` added below (open, its entry is the newest).
-> **Last verified: 2026-09-23** — branch `fix/so-duplicate-ref-saves-draft` added below (open, its entry is the newest).
-> **Last verified: 2026-09-22** — branch `fix/scan-queue-client-driven` added below (open, its entry is the newest).
-> **Last verified: 2026-09-22** — branch `fix/datagrid-selection-loop` added below (open, its entry is the newest). Previously: branch `fix/delivery-tab-switch-pagination` (MERGED as #467). Previously: branch `feat/po-search-line-items` added below (open, pushed, its entry is the newest). Previously: branch `feat/po-supplier-searchable-select` (MERGED as #459). The committed merge-conflict markers that sat inside the Houzs entry on `main` were resolved here (kept the full text, which is a superset).
-> **Last verified: 2026-09-22** — branch `feat/service-dashboard-root-cause-graph` added below (stacked on the staging sync PR).
-> **Last verified: 2026-09-22** — branch `fix/service-dashboard-other-catch-all` added below (open, pushed, no PR).
-> **Last verified: 2026-09-22** — branch `feat/po-search-line-items` added below (open, pushed, its entry is the newest). Previously: branch `feat/po-supplier-searchable-select` (MERGED as #459). The committed merge-conflict markers that sat inside the Houzs entry on `main` were resolved here (kept the full text, which is a superset).
-> **Last verified: 2026-08-14** — branch `fix/on-time-delivery-and-decisions` added below (open, not merged, its entry is the newest; its bug ids were renumbered 130-133 → 140-143 because `feat/leave-entitlement` claimed 130-133 and merged to `main` first). Previously: branch `feat/leave-entitlement` (MERGED as #326). Previously: branch `feat/job-card-completed-at` added below (open, not merged). Previously: branch `fix/security-posture` added below (open, not merged). Previously: PRs #304/#310/#312/#313/#314/#315/#316/#317 all MERGED and
-> **Last verified: 2026-08-14** — branch `feat/pcb-calculation` added below (open, not merged, its entry is the newest). Previously: branch `feat/job-card-completed-at` added below (open, not merged). Previously: branch `fix/security-posture` added below (open, not merged). Previously: PRs #304/#310/#312/#313/#314/#315/#316/#317 all MERGED and
-> **Last verified: 2026-08-14** — restamped on branch `fix/money-input-parsing` (its entry is the newest below, not yet deployed). PRs #304/#310/#312/#313/#314/#315/#316/#317 all MERGED and
-> deployed; zero PRs open, one worktree. Previously verified against the merged PRs on `main` (#266-#300) plus the open PRs #304 (branch `fix/stock-grn-org-filter`) and the accounting-audit branch `fix/accounting-audit`, whose entry is the newest below. This file is a live queue — restamp it whenever you add or close an item.
+## ✅ Debtor Aging: opening-period receipts out of the columns (#1317, 2026-11-11)
+Ask (owner, with a screenshot of Debtor Aging's 3+ months column, one customer's figure negative): 「可以帮我把houzs 和 conts 的还之前的的invoice的数额不要显示吗？」. Proposal, then 「可以」, plus 「顺便帮我检查 RM49487 和 RM7045 是什么？我叫他们去核对」.
+1. ✅ The rule the Cash Flow forecast already uses (#1210, `openingCreditCutoffYm`): a customer receipt still on account and dated up to the month after the opening month pays invoices from before the opening. MEASURED on prod 2026-11-11, read only: exactly 8 such receipts, at two customers.
+    - GET /aging leaves them out of the AR rows, so each one's bucket goes back up by it. The split (`splitArOpeningCredits`, `src/lib/aging-opening-credits.ts`) runs on the cached result, so the snapshot and its key are unchanged. `data.arOpeningCredits` carries the receipts and their total.
+    - Every screen reading GET /aging follows: Debtor Aging, Finance Overview, the debtor list, the dashboard widget and the phone.
+    - Debtor Aging names them under the total, with a hover listing each, and its Excel / PDF export carries the same line. Its as-at ledger check adds them back, since the ledger counts them.
+    - Daily Cash Position's TO RECEIVE leaves the same receipts out (`isOpeningCredit`) and names the total under the panel, so it still ties to Debtor Aging.
+    - Untouched: the receipts themselves, the ledger, `/ar-control`, customer statements, and the Cash Flow forecast (it already did this).
+    - Tests: `tests/aging-opening-receipts.test.mjs`; pins in `finance-v2-aging` and `customer-advance` follow. Also fixed: `tests/dark-mode` and `tests/pdf-cjk-font` failed on any Windows (CRLF) checkout and blocked its commits; they now normalise line endings.
+    - MEASURED on prod 2026-11-11 after #1317 deployed, read only, against a snapshot taken before:
+      - AP, trade finance, every other customer's aging and the other four columns are identical (same fingerprints).
+      - The 3+ months total rose by exactly the receipts left out. The two customers' rows lost their receipt lines and now show only their open end-of-May invoices. `arOpeningCredits` lists the 8.
+      - TO RECEIVE rose by the same amount. The June group lost the two customers and kept its one invoice. Its other months and the rest of the cash position are identical.
+      - The Debtor Aging page shows the line under the total, with the 8 receipts on hover. The Daily Cash Position shows the line under TO RECEIVE. No failed ERP request.
+2. ✅ Answered the second ask in chat, with a CSV for the owner's staff: the open invoices dated at the end of the opening month behind those two customers' remaining 3+ months figures, and the 8 receipts. No data changed.
 
-Durable, cross-session list of assigned / in-progress / shipped work so nothing is
-forgotten. **Newest first. Update on every state change** (assigned → in progress →
-shipped/parked). Re-read this + `MEMORY.md` at the start of each session and before
-reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
+## 🔵 Cash Flow forecast (feat/cashflow-forecast, 2026-11-08)
+Ask (owner, 2026-11-06 → 08): 「我要知道我未来几个月会收到多少钱，用多少钱」, settled item by item, then 「做」. Design: `docs/superpowers/specs/2026-11-08-cash-flow-forecast-design.md`; plan: `docs/superpowers/plans/2026-11-08-cash-flow-forecast.md`.
+1. ✅ Batch 1, engine and endpoint (#1203): shared Forecast P&L figures (`src/lib/forecast-pnl.ts`); pure schedule (`src/lib/cashflow-forecast.ts`); forecast columns in `buildStatement`; `GET /cashflow-forecast`; `POST /cash-position/planned/:id/paid`. MEASURED on prod 2026-11-08: 11 reused-route fingerprints identical before and after; every document-based forecast total and the salary reverse calculation match an independent recomputation; c/f = b/f + total in every forecast column; about 3 s per call.
+2. ✅ Batch 2, the page (#1204): a Forecast toggle on the Cash Flow tab (Actual and Forecast columns per month, future months, red forecast cells, drill), Mark paid on Daily Cash Position. MEASURED on prod 2026-11-08: toggle off = the same table text fingerprint as before the deploy, also after toggling on and off; toggle on = a month heading over Actual and Forecast, future months Forecast only, forecast cells `#C0392B`; the Trade Debtors drill lists its receipts and its forecast rows, each in its own column; Mark paid on an unknown id answers 404.
+5. ✅ Polish (`fix/cashflow-forecast-polish`, #1205), seen on prod: the Forecast headings printed grey with a solid rule (the two-row header rules come later in `finance-v2.css`); "Overdue (past term)" sorted first in Revenue Collection. Now red with the dashed rule, and last in its section. Verified on prod 2026-11-08.
+3. ✅ Owner data: entered on prod 2026-11-09 on the owner's order (「帮我改」) — 12 suppliers' payment terms and 2 customers on 2-month terms, through the Supplier and Customer pages; only the term field changed (names and figures in the handover file).
+6. ✅ Opening-period customer receipts (#1210), owner 2026-11-09 「把这些初期的排除掉」, narrowed to the customers' receipts: a receipt not knocked off and dated up to the end of the month after the opening month is no longer netted against current invoices; the invoices still count; a footnote says how many were left out. MEASURED on prod 2026-11-09: the footnote's count and the forecast receipts match an independent recomputation; supplier payments and the actual columns unchanged.
+7. ✅ Capex & financing inputs on the Cash Flow page (#1211), keyed like Forecast P&L (owner 2026-11-09 「做」): forecast-only amounts per CAPEX / Loan account and month, no documents, no ledger (spec 6.4). MEASURED on prod 2026-11-09, read side only: the inputs endpoint answers with nothing keyed and the CAPEX / Loan accounts; forecast fingerprints identical before and after. The save is UNVERIFIED on prod until the owner's first Save (no prod writes from development).
+8. ✅ Every account a row (#1213), owner 2026-11-09 「这个表格输入时就显示全部，我不想一个一个选」: the Capex & financing table lists every CAPEX and Loan account as soon as it opens (CAPEX, then Loan, a total under each), no picker; the heading stays while the rows scroll. MEASURED on prod 2026-11-09, read only: 6 CAPEX and 7 Loan rows, 12 months each, a total under each group, no picker, the heading sticks; Cancel left the stored map empty. ✅ Follow-up #1214 (BUG-2026-11-09-431): at 1236×661 the popup body also scrolled 5 px; the body now makes room (`DocDetailModal fill`) instead of a guessed table height. MEASURED on prod 2026-11-09: no body overflow at 661 and 480 px high, the table scrolls inside, the heading sticks.
+9. ✅ Pressed Forecast / Edit Layout toggles read white on white (BUG-2026-11-09-430, #1213), owner 2026-11-09 screenshot 「顺便修这个显示问题」: each toggle now carries one colour set at a time. MEASURED on prod 2026-11-09: pressed Forecast red with a white label, "Done" ink with a white label, both unchanged at rest.
+4. Not done here: the Finance Dashboard keeps its own copy of the Forecast P&L amount rule.
+10. 🟡 Three forecast parts plus a P&L forecast (`feat/forecast-three-columns`), owner 2026-11-09 「cash flow … 每个月要有三个 column」「PNL 也想要把 forecast 和 live 的对比」「根据 customer 去 key-in 他的预计 sales」「手动输入或调整」, settled item by item, ending 「可以」. Design: `docs/superpowers/specs/2026-11-09-forecast-three-columns-design.md`. Owner 「对，开始做」 2026-11-09. Batches: (a) ✅ Forecast P&L sales by customer (#1222; MEASURED on prod 2026-11-09, read only: the eleven months' Sales, Total COGS, Gross profit, Total expenses and Net profit identical before and after; the customer rows and Other listed; a customer figure typed on screen made Sales their sum and clearing it restored the sheet; nothing stored changed; the Save path is UNVERIFIED until the owner's first Save); (b) ✅ Cash Flow P&L forecast column (#1223; MEASURED on prod 2026-11-09, read only: every row and Actual / Docs column of the November and October forecasts identical before and after, new rows carry P&L figures only; the toggle-off statement fingerprints unchanged; each Forecast P&L month's sales arrive in full in the P&L column and, for the months the statement shows, its costs equal the page's Total COGS + Total expenses to the sen; shared amounts equal the Docs column's; the bank chain holds per kind); (c) ✅ trade-finance planned drawdowns (#1227; MEASURED on prod 2026-11-09, read only: with nothing keyed the November and October forecasts identical to before; the popup's facility block shows the facility's limit, owed, tenor and default rate, the existing draws by due month and the bills due from its suppliers; Fill from bills filled to the limit on screen and Cancel stored nothing; the save is UNVERIFIED until the owner's first Save); (d) ✅ Monthly P&L Forecast toggle (#1232; MEASURED on prod 2026-11-09, read only: with the toggle off, October Overall and November Sofa identical to before (November Overall moved only by new invoices and production in the hour); with it on, each of ten months' Net profit equals the Forecast P&L page and Gross profit differs by exactly the one department booked to staff salaries; Accumulated forecast = the same months added up).
+11. ✅ Forecast colours, never red (#1236), owner 2026-11-09 「forecast 的 background 可以不要红色吗？红色对我来说是 negative」「docs forecast 和 P&L forecast background colour 要不一样」「cash surplus 红色字体让人很容易误会是 negative」: Docs forecast on blue, P&L forecast (and Monthly P&L's) on lavender, figures in the normal colours, the pressed Forecast toggle blue. MEASURED on prod 2026-11-09, read only: no forecast cell or heading red on either page; Docs cells blue and P&L cells lavender on every line, section and bank row; a forecast figure black, a negative in the report's negative colour, a zero pale, as in the Actual columns; headings blue / purple over a dashed rule; the pressed toggle blue with a white label; the Cash Flow table text identical to before the deploy, and on Monthly P&L only the November actual moved (production in the hour). ✅ Follow-up (#1237), seen in that check: on subtotal and result rows (Cash Surplus / (Deficit), Gross profit, Net profit) the row's beige won and the two forecasts looked alike; they now keep their colour a shade deeper. MEASURED on prod 2026-11-09, read only: on both pages the forecast cells of subtotal and result rows carry the deeper blue / lavender, the Actual cells keep the row's beige, every other row unchanged, no red; the Cash Flow table text still identical to before #1236.
+12. ✅ A Forecast P&L save drops the Cash Flow forecast the browser keeps (#1238), owner 2026-11-09 「好，改」 after 「现在不会重新算过吗？」: the forecast is worked out afresh on every open, but the copy kept in the browser was painted for the ~6 s the new one takes, with no sign it was old. Now a successful Save drops it (as the Capex & financing save already did), so Cash Flow shows "Loading forecast…" and then the new figures. MEASURED on prod 2026-11-09, read only: the deployed Forecast P&L chunk drops the copy on the success path only; the page loads with no console errors. The Save itself is UNVERIFIED until the owner's first Save.
+13. ✅ Cash Flow with Forecast on showed only its first five columns (BUG-2026-11-10-462, #1254), owner 2026-11-10 screenshot 「这个怎么了？」: a dragged Item width pinned the 5-column statement, and pressing Forecast (35 columns) kept that pin, so 30 columns shrank to nothing. The table now lays out again whenever its columns change, the dragged width put back. Reproduced on prod read only before the fix. MEASURED on prod 2026-11-10 after the deploy, read only, with a dragged Item width set in the browser's storage:
+    - Forecast on: 35 columns and 35 `<col>`s, none 0 px wide, Item kept at the dragged width, the table scrolls sideways.
+    - Forecast off again: 5 columns, no blank space.
+    - Without a dragged width: nothing pinned, all 35 columns show.
+    - No console errors.
+    - Monthly P&L's Forecast toggle was never affected: it redraws its table while loading (measured before the fix).
+14. ✅ Materials by supplier on the Forecast P&L, and Hide past months on Cash Flow (#1266). Proposed 2026-11-10; the owner first said 「这个我确定先」, then 「supplier 先根据 ratio 吧」「hide past month 也一起做」「supplier 那边还是你可以 set 根据 ratio 也可以，一个个也可以」. Design: `docs/superpowers/specs/2026-11-10-forecast-suppliers-design.md`.
+    - (a) Raw materials either way, month by month: by ratio (the % rows, as before) or one by one (a By supplier block inside Raw Materials: active suppliers bought from since the 1st of the month three months back, plus any keyed, plus Other). A month with a supplier figure takes their sum as its materials, spread over the material rows by each supplier's recent purchases (ledger legs on the material purchase accounts); the rows show it greyed. The same spread reaches the Cash Flow P&L forecast (each supplier after its own term, Other after a month), Monthly P&L forecast and the Finance Dashboard. New `GET /forecast/suppliers`; kv `forecast_pnl.months[ym].purchasesBySupplier`.
+    - (b) Hide past months beside Forecast on Cash Flow: the months before the statement's own went whole in this first build (since the follow-up below, only their two forecast columns go); Accumulated, this month and the months ahead stay; Excel / Print follow; any press of Forecast shows them again.
+    - MEASURED on prod 2026-11-10 after the deploy, read only, nothing saved:
+      - Forecast P&L: the table identical to before the deploy (same fingerprint), plus one "By supplier" row under Raw Materials, empty in every month.
+      - `GET /forecast/suppliers`: window from 1 August, 19 suppliers and 35 supplier × material pairs, the same as the measurement given to the owner that morning; its 11 material types are the page's 11 material rows.
+      - Show empty lines lists the 19 suppliers by name, then Other, a box per month.
+      - A figure typed for one supplier in one month (not saved) made that month's material rows grey and spread over that supplier's types, adding up to the figure to the sen. Carriage and SST stayed as keyed, and Total COGS, Gross profit and Net profit moved by exactly the difference. Clearing it gave back the same fingerprint, the unsaved banner went, and the stored forecast had no supplier figure.
+      - Cash Flow forecast (`GET /cashflow-forecast?period=2026-11`): identical to before the deploy, all 157 rows.
+      - Hide past months shows only with the forecast on. Pressed, the two past months go (35 cells a row → 29), every remaining cell is the same as before pressing, and the note says "past months hidden". Forecast off and on brings everything back with the toggle released.
+      - With a dragged Item width set in the browser's storage: 35 → 29 → 35 columns, none 0 px, Item kept.
+      - Monthly P&L forecast: each month's Net profit equals the Forecast P&L page's.
+    - The save of supplier figures is UNVERIFIED on prod until the owner's first Save.
+    - ✅ Follow-up (#1272), owner 2026-11-10 「我的 hide past month 是把 docs forecast 和 P&L forecast hide 起来，actual 要 remain」: the first build hid the past months whole. Now only their Docs and P&L forecast columns go, and their Actual stays. MEASURED on prod 2026-11-10 after the deploy, read only:
+      - Pressed: 35 cells a row → 31. Oct'26 and Sep'26 each keep one column, Actual. Every remaining cell equals the full table's.
+      - The note reads "past months' forecasts hidden".
+      - With a dragged Item width: 5 → 35 → 31 columns, none 0 px, Item kept.
+15. ✅ Suppliers under each material on the Forecast P&L (#1274). The owner, after #1266: 「现在填supplier amount 后是填total 后by ratio 还是 我自己选不同raw material 去填supplier」, then 「可以不可以这样，就是让他在每个categories 出现相关的supplier, 我从那边填」 (proposal given), then 「做」. Design: `docs/superpowers/specs/2026-11-10-forecast-suppliers-design.md` sections 2–6.
+    - Each material row opens with ▸ to list the suppliers that sold us that material since the 1st of the month three months back, plus any keyed under it, plus Other. A supplier with a figure shows while closed.
+    - Each material decides each month: no supplier figure means its % as before; any supplier figure means the material is their sum, greyed. Nothing is spread by ratio any more; #1266's flat By supplier block is gone.
+    - The same figures reach the Cash Flow P&L forecast (each supplier after its own term on that material's line, Other after a month), Monthly P&L forecast and the Finance Dashboard.
+    - Stored as kv `forecast_pnl.months[ym].purchasesByType`. #1266's `purchasesBySupplier` is no longer read.
+    - MEASURED on prod 2026-11-10, read only, nothing saved:
+      - Before the merge: none of the 11 stored months carried supplier figures in either shape, so nothing was left behind.
+      - After the deploy, the Forecast P&L table is identical to before (same fingerprint), minus #1266's empty By supplier row.
+      - FABRIC opened lists its 10 suppliers plus Other; FILLER its 6 plus Other (as measured that morning).
+      - Two supplier figures typed under FABRIC for one month (not saved) made FABRIC that month their sum, greyed. FABRIC's other months and FILLER that month kept their %. Raw Materials, Total COGS, Gross profit and Net profit moved by exactly the difference. Clearing them gave back the same fingerprint with nothing stored.
+      - Cash Flow forecast: all 90 month × material amounts from Sep'26 to Jun'27 land in full in the P&L forecast column.
+      - The statement's overall fingerprint differs from the morning's. The morning snapshot was lost when the browser restarted, so the difference is UNMEASURED; it is probably the day's postings.
+      - Monthly P&L forecast: each month's Net profit still equals the Forecast P&L page's.
+    - The save, observed on prod 2026-11-10 after the owner's first Save (one supplier figure under one material in one past month). Read only:
+      - Stored under `purchasesByType` as whole sen, under a supplier that material lists. No month's Sales changed.
+      - The page shows that material greyed at the figure; Raw Materials moved by the figure minus the material's old %.
+      - The Cash Flow P&L forecast pays it once, to that supplier, after its own term, in place of the material's old spread.
+      - The Finance Dashboard's forecast for that month carries it in Cost Structure, materials, COGS and net profit, each equal to the page's.
+    - The owner then cleared it (a test figure). Observed on prod 2026-11-10, read only: the stored forecast is byte-identical to before the save, and the page, the Cash Flow P&L forecast and the Finance Dashboard are back to their earlier figures.
+16. ✅ The Financial Dashboard swaps in the new figures by itself (#1280). Found while checking the owner's clear above: the first Dashboard read after it still carried the old forecast; the next read had the new one. The owner: 「要，改」.
+    - Why: `/api/accounting/dashboard` is a serve-stale-while-revalidate snapshot. After any change to its source tables (kv_config, so a Forecast save, but also job cards, invoices, postings), the next read gets the copy built before the change at once while the server rebuilds behind (~5–9 s). The page could not tell, and kept the old copy until reloaded.
+    - Now `withSnapshot` reports a stale copy it serves (`onServedStale`). The route says so beside `data`: `stale: { builtFrom, sourceMax }`, outside the stored payload, so no `DASH_PAYLOAD_V` bump.
+    - The desktop page and the phone screen keep the old figures up with "Updating…" and ask again after 10 s, 10 s and 15 s, until the copy covers everything up to the first answer. Normally that is one retry, even while job-card scans keep the snapshot "stale" all day.
+    - The schedule lives in `src/lib/stale-refresh.ts`. The phone uses it through `useCachedJson`'s opt-in `retryStale`; no other screen changes.
+    - Tests: `tests/dashboard-stale-refresh.test.mjs`.
+    - MEASURED on prod 2026-11-10 after the deploy, read only. Nothing was saved; each simulated "stale" answer existed only in my browser tab.
+      - The API: three stored Dashboard copies (two monthly windows and the quarterly one), read 4 s after a source change, all carried `stale`. Read again 12 s later, all three were fresh.
+      - Desktop, a simulated stale answer: "Updating…" showed at 0.5 s and the page asked again at 10.6 s. The label went at 10.8 s, with no third request.
+      - Desktop, a second answer still marked stale but covering the first: the page stopped there. The label went at 10.7 s, with no further request through 29 s.
+      - Desktop, a plain reload that met a real stale copy: "Updating…" showed, the page asked again 10.1 s after its first request, the fresh copy came in, and there was no third request.
+      - Phone at 375 px: the same, with the retry at 10.5 s and the label gone after it. There was no sideways scroll, and the phone's stored copy ended without the flag.
+      - No console errors on either screen.
+17. ✅ Each supplier under a material keyed as RM or % of sales (#1282). The owner, with a screenshot of FABRIC's supplier rows: 「这个我可以填percentage 算会上去吗？就是每个supplier 填percentage 或amount」. The answer was no, RM only, with a proposal; then 「做」. Design: `docs/superpowers/specs/2026-11-10-forecast-suppliers-design.md` section 9.
+    - Each supplier cell has the material row's RM and % boxes. Typing one clears the other, and the empty box shows the other side greyed. The % is of that month's sales (the customer rows' sum when keyed), and the material is their sum either way.
+    - Stored per supplier as whole sen (as before) or `{ bp }`. Every reader works a % out the same way (`forecastTypeSupplierCells`): the page, the Cash Flow P&L forecast (each supplier paid after its own term), the Monthly P&L forecast and the Finance Dashboard.
+    - A % supplier in a month without sales is 0. The material still counts as supplier-keyed, so it is 0, and the dashboard overlay now decides "keyed" the same way as the page.
+    - Tests: `tests/forecast-supplier-pct.test.mjs`; the snapshot test in `tests/forecast-suppliers.test.mjs` and the box counts in `tests/finance-v2-forecast.test.mjs` updated.
+    - MEASURED on prod 2026-11-10 after the deploy, read only. Values were typed on the page but never saved:
+      - The Forecast P&L table with every material closed is identical to before (same fingerprint).
+      - The first material opened lists its suppliers plus Other, each with an RM box and a % box in every month.
+      - The owner's example in one month: one supplier at 5% and another at a fixed RM amount. The material showed their sum and share, greyed. The % supplier's RM box and the RM supplier's % box showed the other side. Raw Materials, Total COGS and Net profit moved by exactly the difference. The material's next month kept its own %.
+      - RM typed on the % supplier cleared its % and showed the new share.
+      - Clearing both gave back the material's own boxes and the same fingerprint, with no unsaved banner. The stored forecast is byte-identical to before. No console errors.
+      - The save of a % supplier figure stays unverified until the owner's first save (HANDOFF, still to verify).
+18. ✅ Trade finance: fill the planned drawdowns from the Forecast P&L supplier figures (#1284). The owner: 「这个trade finance part 其实我是不是可以从forecast P&L 那边capture supplier 买的…然后我自己决定要不要使用？这点可以确定」. A proposal followed. The owner then refined it: 「我想要一键按直接填可以吗？额度不够你提醒」. Asked about a NET60 purchase in November going in January: 「可以」. Then 「做」. Design: `docs/superpowers/specs/2026-11-09-forecast-three-columns-design.md` section 5.
+    - A "Fill from Forecast P&L" button beside "Fill from bills", one click, no reference row or ticks (dropped from the first proposal).
+    - It takes the Forecast P&L figures (RM or %) of the suppliers the facility has paid before. Each lands in the month it falls due by the supplier's own term (`tfForecastDue`); a due month before this one is left out.
+    - Capped by the limit as Fill from bills is; both now go through `planTfFill`. A repayment gives the room back the month it is paid (the owner: 「如果我repay 就会加回limit」, which is how the schedule already worked).
+    - The months the limit cannot cover are named under the buttons with the amount short, and the bank pays that part. The note is amber, not red, and any change by hand clears it. With nothing to take, the note says so and the row is left as it is. Nothing counts until Save.
+    - Only figures keyed per supplier can be taken; a material keyed by its % alone names no supplier.
+    - Tests: `tests/tf-fill-from-forecast.test.mjs`; the dialog pin in `tests/cashflow-forecast-ui.test.mjs` updated.
+    - MEASURED on prod 2026-11-10 after the deploy, read only. Nothing was saved; the popup was closed with Cancel.
+      - Before the deploy: the owner had already saved a trade-finance plan of 10 months, the first observed save of #1227's plan.
+      - `forecastDue` is served per facility. It is empty today because no supplier figures are stored. Every other input matches the pre-deploy fingerprint.
+      - Fill from Forecast P&L: the amber "Nothing to fill" note, and the Drawdown row kept the owner's plan.
+      - Fill from bills: the same three months as measured 2026-11-09, and the new note naming the one month the limit cannot cover and the amount short (that month's bills minus what fits).
+      - Room left matches 2026-11-09. After Cancel the stored plan is unchanged (same fingerprint). No console errors.
+19. ✅ Key the forecast in the Monthly P&L (#1285). The owner: 「我可以不可以把forecastP&L 自己做去现有的monthly P&L？因为我想要refer 数据」. Told that the Monthly P&L Forecast view already shows it read-only, and offered A (key it in the Monthly P&L) or B (actual figures beside the Forecast P&L's cells). The owner chose A: 「我想要A, 因为我的forecast cash flow 也是在cash flow 变动」. Then 「是不是我可以理解forecast的可以在monthly pnl 点开填资料保存？」 (yes), and 「做」. Design: `docs/superpowers/specs/2026-11-10-monthly-pl-forecast-edit-design.md`.
+    - Forecast on, then "Edit forecast" (`MonthlyPlForecastEditor`, `src/pages/accounting/monthly-pl-forecast-editor.tsx`): each month's Forecast takes RM or %, with Add month, Save and Done. An unsaved banner and leave guard as on the Forecast P&L page.
+    - The detail lines open with ▸: Sales to its customers, each material to its suppliers, each salary account to the departments whose wages post to it. In a month with any department figure, those accounts show greyed (the Forecast P&L's supersede rule).
+    - Stock lines (WIP / FG) and lines the forecast does not list stay unkeyed. Every line the forecast keys has a row, figures or not (`forecastLinesWindow`).
+    - One sheet model for both pages: `src/lib/forecast-sheet.ts`, moved from the Forecast P&L page unchanged. One column layout for the route and the editor: `plForecastMatrix`. `buildPnlMatrix` tags each row's forecast key (`fcKey`), and `src/lib/pl-forecast-edit.ts` says what a row keys.
+    - The same stored forecast (PUT /forecast), so the Forecast P&L page, Cash Flow and the Dashboard follow. The Forecast P&L page stays.
+    - A stored report copy served while it rebuilds now says `stale` beside data (`reportSnapshot`), and the Monthly P&L asks again with "Updating…", as the Financial Dashboard does (#1280).
+    - Tests: `tests/monthly-pl-forecast-edit.test.mjs`; the pins that followed the moved code are repointed.
+    - MEASURED on prod 2026-11-10 after the deploy, read only. A figure was typed in the editor but never saved, and Done discarded it.
+      - `/pl-monthly` with the forecast: the first read served the stored copy and said `stale`, and one retry 12 s later was fresh. Its forecast columns are identical to before the deploy (same fingerprint, same columns and rows). Rows now carry their forecast keys, and `edit=1` returns the actual windows, the months and the months ahead.
+      - The Forecast P&L page after the sheet move: the same table fingerprint, with no false unsaved banner.
+      - Edit forecast opened with its boxes in every forecast month. Its own net profit per month equals the route's for every forecast column, and a material's % showed with its RM worked out as the hint.
+      - One material's % raised by one point in one month moved that material, its total line and that month's net profit by exactly 1% of that month's sales. The Accumulated forecast, which covers only the year's months, stayed the same. The unsaved banner appeared.
+      - ▸ opened Sales' customers (RM per month), the material's suppliers (RM and %), and the departments under the two salary accounts their wages post to.
+      - Done asked "Discard changes?"; Confirm went back to the read-only view. The stored forecast is byte-identical to before. No console errors.
+      - A save from the editor stays unverified until the owner's first one (HANDOFF, still to verify).
+    - The owner's first save from the editor (「我test save 了，你检查看看」), observed on prod 2026-11-10, read only:
+      - It changed one month only: a customer figure, which made that month's Sales the customer's total, and one material's % cleared.
+      - Every other month is identical, by the Monthly P&L forecast fingerprint taken before the deploy.
+      - The Forecast P&L page, the Monthly P&L forecast, the Finance Dashboard and the Cash Flow P&L forecast all read the same month. The Dashboard's first read was stale and its retry was fresh (#1280 at work).
+      - At the owner's request (「你直接帮我做」), that month was restored on the Forecast P&L page: customer cleared, Sales and the material's % typed back. The stored forecast is byte-identical to before the test, once the re-added key's position is put back, and the Monthly P&L forecast fingerprint is the pre-test one.
+20. ✅ Edit forecast, round two (#1287). The owner, after the first save:
+    - 「我这里无法直接填total?」 (a customer box left at 0 kept Sales locked): fixed, so only a customer figure above 0 makes Sales the customers' total (`customersKeyed`, `src/lib/forecast-sheet.ts`). This applies on the Forecast P&L page and in the editor.
+    - 「有没有按钮可以点开全部和收起没用到的？」 → 「可以」: **Open all / Close all** opens every ▸, and **Hide unused** hides every line, group and opened detail row with no figure in any month (`plRowUnused`; `detailUsed` in the editor).
+    - 「我也要一个按钮和cash flow 一样，hide 已经过了的month」 → 「对」: **Hide past months** with Forecast on, in the Monthly P&L view and in the editor. A past month's Forecast columns go and its Actual stays, as on Cash Flow (`plPastForecastCol`, `src/lib/pl-forecast-edit.ts`). Excel, Print and the ledger drill follow the screen. Switching Forecast shows every month again, and the editor opens as the view was.
+    - Tests: `tests/monthly-pl-edit-tools.test.mjs`; three pins follow the change (pl-monthly-forecast, finance-tables-drills).
+    - MEASURED on prod 2026-11-10 after the deploy, read only. Figures were typed in the editor, never saved, and discarded.
+      - Monthly P&L with Forecast: Hide past months appears. Pressed, the two past months keep one column pair each (their Actual) and lose their Forecast. Every other column, and every net profit figure left on screen, is identical. The note says so.
+      - Edit forecast opened with Hide past months already on.
+      - Open all opened all fourteen ▸, with none left closed, and the button turned to Close all.
+      - Hide unused cut the opened sheet by about a third. Under Sales only the customers with figures stayed, and an unused customer in the list was hidden.
+      - With every customer box in the current month set to 0, that month's Sales box opened again, holding its total.
+      - Done → Confirm discarded it all. The stored forecast is unchanged since the restore. No console errors.
+21. ✅ Trade finance: tick the suppliers that Fill from Forecast P&L takes (#1290; BUG-2026-11-10-491 fixed in #1292). The owner asked 「现在trade finance bill for forecast PNL 我也可以选其他的supplier？」 and was told no: the fill takes only the suppliers the facility has paid before. Then 「我要能选，别太复杂，就是tick 可以吗？可以确定一下，如何tick, 下个月会不会reflect」, and whether one supplier keyed in several places adds up to one total. After the proposal came two screenshots of a picker from another system (a box that opens a small table with a header, row lines and a scrollbar): 「我想要做成类似这样，supplier 名字和total amount，然后tick可以吗？这个amounts是forecast PNL 的 amount」, then 「做」.
+    - Each facility's Trade finance block gets a box, "Suppliers: … ▾". It opens a small table over the popup: a tick, the supplier, and its Forecast P&L amount (RM), biggest first, with the ticked total last. Esc or a click outside closes only the table.
+    - The amount is what the fill would take from that supplier: its Forecast P&L figures (every material, % worked out) falling due in the twelve months shown, each by the supplier's own term.
+    - Listed: every supplier with such a figure, plus the ticked ones (shown "-" when they have none), plus the facility's own suppliers and the ticks the popup opened with, even when unticked. Other (new suppliers) is not listed.
+    - Ticked by default: the suppliers the facility has paid before, which is what the fill took until now. A tick changes nothing until Fill from Forecast P&L is pressed again. The popup's Save keeps the ticks (`supplierIds` in kv `cashflow_forecast_tf`), so they are the same next month. Until the owner changes a tick, the default keeps following the facility's real payments.
+    - The ticks steer Fill from Forecast P&L only. Fill from bills keeps the suppliers the facility has paid before, because the table's amounts are the Forecast P&L's (told to the owner).
+    - Confirmed to the owner, already true: one supplier keyed under several materials and months adds up, with every other ticked supplier, into one Drawdown figure per due month.
+    - Tests: `tests/tf-supplier-ticks.test.mjs`; the pins in `tf-fill-from-forecast` and `cashflow-forecast-route` follow.
+    - MEASURED on prod 2026-11-10 after #1290 deployed, read only. Nothing was saved; the popup was closed with Cancel each time.
+      - The inputs endpoint: the stored keyed months, the accounts, the stored trade-finance plan and the facility inputs are identical to before the deploy (same fingerprints). It now serves the facility's three paid-before suppliers with their names, and no dues, because no supplier figures are stored.
+      - The popup: the box names those three, ticked. At 1236×661 the table opens above the box, since there is less room below, and stays fully on screen. It lists the three with "-", and the ticked total is "-".
+      - Esc closes only the table. Fill from Forecast P&L shows the new "Nothing to fill" note and leaves the owner's saved ten-month plan as it was.
+      - A tick shows "Ticks changed: press Fill from Forecast P&L…" and the box follows it. A click outside closes only the table.
+      - Found: unticking a supplier with no figure dropped its row, with no way back (BUG-2026-11-10-491). Fixed in #1292. MEASURED on prod after it deployed, read only: unticking that supplier keeps its row, unticked with "-", and the box drops its name. Ticking it again brings both back. After Cancel the stored plan is unchanged (same fingerprint).
+      - With made-up dues injected into the popup's read in the browser tab only, and its save path blocked (no save was tried), the table showed the amounts, biggest first, and the right ticked total. The fill matched the shared lib's figures to the sen, including the over-limit month and amount. Ticking one more supplier added its month and moved the shortfall by its amount.
+      - Afterwards the stored plan is unchanged (same fingerprint).
+    - Replaced the same evening by per-month ticks (item 22). No owner Save had used these ticks.
+22. ✅ Trade finance: a tick per supplier per month, shown after Fill from Forecast P&L (#1297). The owner, with a screenshot of item 21's table (all unticked, every amount "-"): 「有点乱，我如何选这个月哪里有个supplier 要用trade finance?」. Told the ticks covered the whole year and the amounts were empty because the Forecast P&L's materials are keyed as %, not per supplier. Proposed a tick per month, with a clickable mockup in chat. The owner's answers:
+    - Amounts: 「到时我会按supplier 来填」, so a % material is not split across suppliers.
+    - 「可以我按了fill from forecast pnl 才可以勾选吗？不然直接显示会让人误会」 and 「也会和原本的手动输入对冲」.
+    - 「如果存了，我untick 不就可以了吗？」, then 「做」.
+    - The build:
+      - Until Fill from Forecast P&L is pressed, the block is as before: the Drawdown row typed by hand, no supplier shown.
+      - The button shows one row per supplier with a Forecast P&L figure falling due in the twelve months. Each month has a tick and that month's amount, by the supplier's term. The facility's own suppliers start ticked. A tick on the name ticks or clears the whole row.
+      - From then on the whole Drawdown row follows the ticks, greyed: each month's ticked amounts, as far as the limit lets, with the amber reminder of what does not fit. Typed amounts and ticks never mix in one plan.
+      - Clear ticks goes back to typing. The amounts typed before this Fill come back; if the plan was already ticked when the popup opened, the boxes are empty. Cancel still discards everything unsaved.
+      - Save keeps the ticks (`ticks` per month in kv `cashflow_forecast_tf`). Reopened, the rows and ticks show, and unticking is how to change them.
+      - The Cash Flow forecast works a ticked plan out afresh from today's Forecast P&L figures, so changed figures move it without another Save.
+      - Item 21's Suppliers box and table are removed.
+    - Tests: `tests/tf-forecast-ticks.test.mjs` (replaces `tf-supplier-ticks`); the pins in `tf-fill-from-forecast`, `cashflow-forecast-route` and `cashflow-forecast-ui` follow.
+    - MEASURED on prod 2026-11-10 after #1297 deployed, read only. Nothing was saved: each popup was closed with Cancel, and a blocked save path counted no attempt.
+      - The Cash Flow forecast for this month (34 columns, 158 rows) is identical to before the deploy (same fingerprint, same load time). So are the stored plan, the keyed months and the facility inputs. No supplier figures are stored, so the popup gets no supplier dues.
+      - The real popup: before Fill there are no supplier rows, no Suppliers box and no Clear ticks. Fill says "Nothing to fill", and the owner's typed ten months stay.
+      - Made-up dues for four suppliers were injected into the popup's read, in the browser tab only:
+        - Fill showed the four rows, biggest first. The facility's three own suppliers were ticked and the fourth was not.
+        - The Drawdown row turned greyed and matched the shared lib to the sen, including the over-limit month and amount.
+        - Ticking the fourth supplier's month, clearing a row by its name and ticking it back each matched the lib. The cleared row stayed listed.
+        - Clear ticks brought back the owner's typed ten months.
+      - A saved ticked plan, simulated in the read, reopened straight into ticks with its Drawdown worked out from them. Clear ticks then gave empty boxes.
+      - Afterwards the stored plan is unchanged (same fingerprint).
 
-Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
+## ✅ Finance Dashboard Cash Flow card (fix/dashboard-cf-investing-financing, 2026-11-08)
+Shipped and verified on production 2026-11-08 (#1201, then #1202 for the snapshot key).
+Ask (owner): check the Finance Dashboard Cash Flow card against the report, then fix what is wrong; three replies on how it should count.
+1. MEASURED read-only on production: Net change = the statement's Cash Surplus = bank c/f − b/f in every month; Operating = Net operation surplus; Money in − Money out = Net change.
+2. FIXED (BUG-2026-11-08-419): the Investing and Financing tabs were 0 in every month. They read `subtotal` rows the statement only emits for Revenue Collection; now summed from the statement's lines by section (`src/lib/cashflow-card.ts`).
+3. DECIDED with the owner: Free cash flow = operating − capex (was operating alone).
+4. DECIDED with the owner: Trade Finance counts as Financing.
+5. DECIDED with the owner: a move between our own bank and cash accounts (a petty-cash top-up) is not money in or out; money in / out net each entry's bank legs first. Net change unchanged.
+6. OPEN, owner's entry: petty-cash reimbursements are recorded as fund transfers into Cash in Hand and almost no spending from it is recorded, so those expenses are not in the statement by purpose.
+7. Not discussed: Unallocated stays outside the three tabs.
 design/mobile-home-dashboard
-## 2026-10-23 — 🟡 Two-factor sign-in: the missing code step (branch `feat/2fa-login-code-step` → `staging`, then `main`)
+## Bedframe Price 3 (feat/bedframe-price3-main, 2026-11-05)
+Ask (client): a Price 3 column beside Price 1 and Price 2 for every bedframe, Price 3 = Price 2 x 1.10 rounded to 2 decimals, for existing and new bedframes, and in the customer price list.
+1. DECIDED with the owner: Price 3 is a formula, not a stored price. It is worked out on screen from Price 2 (the customer's own Price 2 in a customer price list), so every existing and new bedframe has it with no database change or backfill, and it cannot be typed over.
+2. DECIDED with the owner: display only. Sales and consignment order lines keep charging Price 1 or Price 2 as before.
+3. Surfaces on main: desktop product list, customer price list, customer quotation PDF. Staging (`feat/bedframe-price3`) also has the phone screens, which main does not carry.
 
-Ask (owner): "is the 2fa on the staging?" → it was off on staging AND main (`TOTP_LOGIN_ENFORCEMENT_ENABLED = false` since 2026-08-04, BUG-2026-08-04-006: the login page had no screen to type the code, so an enrolled Super Admin was locked out). Owner: "yes build it, staging first".
-1. 🟡 Login page: after a correct password for an account with 2FA on, ask for the 6-digit code (or a backup code) and finish sign-in through `/api/auth/totp/login-verify`. Both layouts (phone and desktop).
-2. 🟡 Turn the login check back on; keep the "please set up 2FA" prompt OFF until the owner decides who must use it.
-3. 🟡 Lost phone: Super Admin can reset another account's 2FA (the setup page issues no backup codes, so without this a lost phone is a permanent lock-out).
-4. 🟡 "Set up two-step sign-in" in the profile menu (owner: "where is the setup button?" — /setup-2fa had no link once the prompt was off). Shows "Two-step sign-in on" instead once set up. Branch `feat/2fa-setup-button` → `staging`.
+## Customer overdue sets on the Dashboard (feat/customer-overdue-sets-main, 2026-11-05)
+Ask: a Dashboard section showing, per customer, how many sets are past the customer's delivery date and not yet delivered, to follow up pending deliveries. Built on staging (#1166, #1168), cherry-picked to main.
+1. DONE: per-order remaining sets = ordered (sales order lines) minus delivered (delivered, non-cancelled DOs through production orders), floored at 0; only orders past the Malaysia-date customer delivery date; summed per customer.
+2. DONE: "Customer sets overdue" tile in Today's problems and a per-customer list on the Sales tab; opening an order shows where each item is now (department, progress, status, DO).
+3. DECIDED with the owner: count by quantity even when the order status says Invoiced / Delivered / Closed. Every product line counts as sets, delivered means arrived, sales orders only, cancelled / draft and service orders excluded.
+5. DONE: cancelled production orders are not owed (taken off the ordered sets; on staging a cancelled production order always meant the item was removed, never replaced), and the order panel hides cancelled and delivered items.
+6. KNOWN GAP: returns do not reopen sets. On main the /m tile opens the Sales tab, which has no per-customer list. Production numbers UNMEASURED.
+7. DONE (`feat/overdue-sets-customer-po`): each overdue order row shows the customer PO (`customer_po_id`, else `customer_po`) and the customer state (`customer_state`) next to the SO number; each hidden when blank. Feed cache version bumped to `v7` in `dashboard-prototype.ts`: the `v6` copy shared with production has no such keys, so canary showed neither.
+8. DONE (`feat/overdue-sets-production-filter`): filter chips All / In production / Production complete on the overdue sets list, each with its set count. An order is production complete when it has production orders and every non-cancelled one is COMPLETED or TRANSFERRED; an order with no production orders yet counts as in production. Feed cache version bumped to `v8`.
+9. DONE (`fix/overdue-sets-clear-on-dispatch`): a set stops being overdue once it is dispatched, not only once delivered (reporter Violet, 2026-11-06). Dispatched = on a DO that is LOADED, IN_TRANSIT, DELIVERED or INVOICED; a Pending Dispatch (DRAFT) DO still counts as overdue, unlike the reverted #1177. A DO reversed to Pending Dispatch puts its sets back. The order panel hides dispatched items, and the wording says "to dispatch". Replaces "delivered means arrived" from item 3. Production numbers UNMEASURED.
 
-Built on the branch, not yet on staging: BUG-2026-10-23-382, `tests/2fa-login-code-step.test.mjs` (8 tests, red on the old code). Who must set 2FA up is still the owner decision.
+## HK-0130: Outsource piece-rate wages (feat/hk0130-outsource-to-main, 2026-11-04)
+From HK-0130 (Violet, "Outsource Worker Piece-Rate Payroll Module"). Cherry-picked from staging PRs #1156 and #1158. Violet confirmed piece rate is commission for work taken home, on a separate account per person, so it does not stack on normal pay.
+1. DONE: Employees > Outsource tab (`src/components/outsource-piece-tab.tsx`): per-worker rates (Excel upload or paste), Import from Production, Wages & Report with CSV.
+2. DONE: `/api/outsource-piece` (`src/api/routes/outsource-piece.ts`), gated on `payroll`. Tables `outsource_piece_rates` / `outsource_piece_records` plus `payslips.piece_wages_sen`, self-applied by `ensureOutsourcePieceTables`.
+3. DONE: wages reach gross through `allowances_sen`, after `calcStatutory`. `PUT /api/payslips` refuses approval while slips disagree with the imported wages.
+4. DONE: a sofa is one rate per module; a bedframe is `<product>-HB` plus `Divan-<size>`, read from its FAB_SEW job card labels. Order quantity multiplies the rate, never `wipQty`.
+5. VERIFIED: routes and payslip generate / regenerate / approve on a throwaway local Postgres. On staging: the tab in the full Employees page, import, duplicate block, CSV with BOM, payroll estimate, remove. Violet's real file through the parser: 240 rows, 0 errors.
+6. NOT VERIFIED: the Upload Excel button with a real file in a browser, and the payslip PDF line.
+7. OPEN (Violet): 5531 L + 2A is 58.90 by her list, 57.64 in her sheet. PO-2610-100 has two 1NA in the system. Violet 11-04: HB and divan are sewn as a set, so one person is paid for both. Is the Fab Sew job card scanned for work done at home?
+8. OPEN (owner): do piece wages count for EPF / SOCSO / EIS / PCB (now no)?
+9. DONE (`fix/hk0130-rate-save`): `PUT /rates` was one upsert per row, so Violet's 240-line list hit the 30 s browser timeout on prod at row 198 and left 22 rows unsaved (fe-api RUM: status 0, 30004 ms). It is now one statement. The Import panel shows the HB and divan parts of a rate, names the unpriced items above the table, and shows the department finish date.
 
-## 2026-10-23 — 🔵 Phase 2 step 1: Sales Orders list + detail, one adaptive UI for phone, foldable and tablet (branch `feat/m-sales-responsive` from `upstream/staging` `c36fa4ddc`; frontend only) — local commits, not pushed, awaiting the owner's visual check
+## 2026-11-03 — 🔵 HK-0128 DO-2610-119 cannot be marked delivered (branch `fix/hk0128-big-do-deliver` → `main`)
 
-Owner decisions (2026-10-23): (1) Option A: one adaptive Sales Orders UI; (2) the approved 390px phone design and its read-only behaviour are unchanged; (3) the phone design language is the foundation for tablet, the legacy tablet appearance is not kept; (4) all existing Sales Order functionality stays, including the tablet actions and Paid / Balance / Payments; (5) the iPad sidebar is unchanged (no hamburger, no More flyout); (6) Products is NOT added to the tablet rail; (7) nothing from Invoices v2 is touched; (8) no API, backend, RBAC or unrelated-module change.
+Siti (office, HK-0128): only this DO cannot be marked delivered.
 
-Built: a markup fingerprint of the phone list + detail (fixture data) taken BEFORE any change and enforced by `tests/m-sales-phone-golden.test.mjs`; the tablet actions and Paid / Balance maths extracted unchanged (`lib/so-actions.ts`, `lib/use-so-actions.ts`, `lib/so-financials.ts`); `SalesDetailPhone` renamed `SalesOrderDetail` and made adaptive (Payments block, Customer PO Date row, status actions in `SalesOrderActionBar`, two columns at a >= 760px container); the Sales list uses the phone design at every width (`ResponsiveGrid` columns, one column in a phone and in the split list pane) with the Sort kept inside `SalesFilterSheet` on wider screens. `SalesDetailTablet` stays, unused, until parity is verified in a non-production environment.
+1. 🔵 BUG-2026-11-03-421: 100 lines, one statement per line in the DELIVERED cascade (511 in the batch); past the browser's 30 s API timeout the request is aborted and rolls back (13 tries in FE RUM). Now multi-row / set-based: 32 reads + 16 statements, prod replay rolled back.
+2. 🔵 Same-product lines all consumed the same oldest `fg_batches` row; FIFO now walks the batches. 608 prod batches already negative, not repaired here.
+3. ⏳ Siti marks DO-2610-119 delivered after deploy.
 
-Known differences to review: the old tablet list card showed Order date (now only in the detail); the tablet Sort moved into the filter sheet; action buttons now use the Delivery detail's bar and buttons; toasts use the shared mobile toast (3.2 s / 5.2 s) instead of the old 2.4 s one; cancel / undo still use `window.confirm`.
+## 2026-11-03 — 🔵 HK-0125 Phone UI: SO production progress, DO dates + PDF, PO outstanding / to order, GRN dates, Employees overview (branch `feat/hk0125-mobile-polish` → `main`)
 
-UNVERIFIED: how any of it looks at 768 / 1024 / 1180 (no browser run: screenshots needed); the tablet actions against a non-production environment (no mutation was run against production); whether `POST /api/delivery-orders` (Issue Delivery Order) is permission-gated as expected.
+Lim Wei Siang (management, HK-0125) wants the phone to answer five things.
 
+1. 🔵 SO: a Production Progress card per production order (departments done / not done with each one's due date, now-at, est. complete = latest open job-card due date, red when a due date has passed). `GET /api/sales-orders/:id` `linkedPOs[].stages` (one row per department, done when every job card is COMPLETED / TRANSFERRED).
+2. 🔵 DO: Pick up by (planned `deliveryDate`, with days left / late) / Picked up / Delivered / Signed by / Lorry on the card and detail; Print opens the desktop DO PDF (`generateDOPdf` + print-extras + QR) instead of the "use the desktop" note.
+3. 🔵 Procurement: Outstanding / To Issue / All POs tabs (real PO statuses; the list said AWAITING / PARTIAL / MATCHED, which PO rows never carry), no MRP-based To Order tab: prod's latest MRP run is 2026-08-28 with 0 requirements, so it would always be empty; search finds a PO by item code / name / supplier SKU; filters say Supplier / ETA; PO detail shows received / ordered per line, its supplier invoices (invoice date + supplier DO no., how prod books arrivals: 240 of 683 PIs carry a PO, only 37 GRNs exist, all June imports) and its GRNs. Prod PO statuses are CONFIRMED / CLOSED / CANCELLED (CLOSED added to the list).
+4. 🔵 GRN list read `grnNo` / `receivedDate` but rows carry `grnNumber` / `receiveDate`, so the number and received date were blank; fixed, labels Received. PI statuses are DRAFT / CONFIRMED / PARTIAL_PAID / PAID / CANCELLED.
+5. 🔵 Employees: Overview tab = the dashboard's Employees view (same component, same figures); Efficiency ranked #1..n; Dept Labor one row per department; Payroll read `netPaySen` / this month (always RM0 / empty) — now the latest payroll run with gross / net / cost-to-company by department.
+6. 🔵 A closed / received PO no longer shows "Outstanding n of n" or "to come" per line: prod closes POs off the supplier invoice without booking `receivedQty` (PO-2609-038: CLOSED, PI-2609-102 paid, every line 0 received).
+7. ⏳ Wei Siang checks on his phone.
 
-## 2026-10-22 — 🟡 iPads and Android tablets enter `/m` by default (branch `fix/mobile-tablet-routing` → `staging`; routing only, PR #1098) — local commit `efec1cecf`, awaiting the owner's review
+**Phase 2: Purchase Orders on the redesigned phone list** (`/m/procurement`, release branch `release/hk0125-po-pi-main` to `main`; already on `staging` via #1368). Frontend only: the existing `GET /api/purchase-orders` (full list, no `?page`, so every count is complete) plus `GET /api/purchase-orders/stats`; no API, schema or PO-detail change. Mr Lim's "when to issue" is read as "when it arrives", which Expected date already answers.
 
-Status 2026-10-22: committed locally with `--no-verify` (owner-approved) because the pre-commit `npm test` fails on three tests that also fail on a clean `upstream/staging` (`tests/m-finance-menu`, `tests/mobile-nav-drawer`, `tests/export-all-pages`); `tsc` also has two pre-existing errors outside `/m` (`dashboard-b/charts.tsx:312`, `dashboards/EmployeesView.tsx:189`). Not caused by this change. Responsive-layout work is a separate branch (`feat/mobile-responsive-foundation`) and is not part of this one.
+8. 🔵 PO summary above search: Total POs, Pending Delivery (SUBMITTED + CONFIRMED, desktop rule), Overdue POs and Outstanding lines, following the selected supplier only. Overdue is the desktop `isOverdue` rule (past expected date, not billed in full without a GRN via `/stats` `deliveredInFull`, not RECEIVED / CLOSED / CANCELLED; a past-due DRAFT counts), graded 1-7 / 8-30 / 31+ days late; tapping it filters the list and shows a removable Overdue pill. The red Expected date on each card uses the same rule. If `/stats` fails the tile reads "Overdue unavailable" and is disabled, the card flag falls back to the earlier open-status rule, and the list and every other filter keep working. "Today" is `todayIso`, Malaysia time on main.
+9. 🔵 Outstanding chip (PO count: SUBMITTED / CONFIRMED / PARTIAL_RECEIVED with a line still owed, the existing remaining-quantity rule) and the card's OUTSTANDING value: the balance with its unit when the remaining lines share one known unit ("25 TIN"), else "2 of 3 lines". Outstanding lines counts item lines owed on exactly the POs the chip counts. A PO billed without a GRN keeps its receipt-based Outstanding (it is not overdue).
+10. 🔵 Filter button (round, up/down arrow, badge) at the right end of the count row opens the Filter sheet: Supplier (searchable picker, names only, "All suppliers", PO counts), Status, Order date / Expected date (default Expected date / Any time; Next 7 days, Last 7 days, This month, Last / Next month, Custom From / To), Reset and Show N POs. The list, chip counts and Show N POs share one predicate (`poMatchesFilters`); changes apply only on Show N POs and are discarded on close. Active filters show as removable pills with Clear all; state lives in the URL (`supplier`, `status`, `od`, `df`, `dr`, `from`, `to`). The PO total no longer shows in the PO count row.
+11. 🔵 Verified on fixture data only (no backend): strict `tsc`, eslint, the related test files (45 tests in `tests/m-po-filters.test.mjs`: overdue rule, date boundaries incl. month ends and year rollover, `/stats` failure, Show N equals the list, Reset); phone 375 / 390, tablet 768 and split view 1180.
+12. ⏳ Real POs: compare the four tiles with the desktop PO widget for the same supplier (Overdue should match); a `/stats` outage; the overdue tile in dark mode (fixed tints, no generated dark rule until the next build regenerates `dark-theme.generated.css`); load time of the full list + `/stats` on a phone.
+13. ⏳ Waiting on Mr Lim: "when to issue", a To Issue tab and issued dates (no issued date is stored; Draft to SUBMITTED stamps none).
 
-Owner decisions (2026-10-22):
+**GR / PI "to check when receive"** (read-only audit of the active Receipts and Purchase Invoices screens on main and staging, then one frontend fix; already on `staging` via #1370).
+14. 🔵 Audit: a GRN shows its actual receive date on the Receipts list card (RECEIVED) and in GRN detail ("Receive date", plus "Actual arrival" for import receipts); that is `receiveDate`, filled with today's Malaysia date when the GRN is created (the mobile Receive form has no date field). Covered, left as is.
+15. 🔵 PI detail, Document lineage: the linked Goods Receipt row now reads "Posted · 9 Nov 2026" (status, then `receiveDate`; the status alone when there is no date), the same text PO detail shows, and stays tappable (`grnLineageSub` in `procurement-mobile.ts`). The date was already in `GET /api/purchase-invoices/:id` `linkedGRNs[].receiveDate`; no API change.
+16. ⏳ Separate review, needs backend: (a) one PI with several receipts: the PI stores one `grn_id`, so `linkedGRNs` holds at most one GRN; showing every receipt means resolving the GRNs behind each line's `grn_item_id` in the API (the PI's Purchase Order row already lists every GRN with its date); (b) the date the office received the supplier invoice is not stored (`purchase_invoices` has `invoiceDate`, `dueDate` and the system `created_at` only), so it needs a new column and a decision from Mr Lim.
 
-1. 🔵 Phones, foldables, iPads and Android tablets use `/m` by default; desktop and laptop stay on the desktop ERP.
-2. 🔵 iPadOS 13+ is detected as a `Macintosh` UA plus `navigator.maxTouchPoints > 1`; ambiguous devices stay on desktop.
-3. 🔵 The `sessionStorage` desktop preference is kept as is.
-4. 🟡 Desktop-to-`/m` deep-link mapping is deferred (a redirect lands on bare `/m`).
-5. 🟡 No hinge-specific logic; foldables use the existing width modes.
-6. 🔵 Tablets get an "Open desktop app" link (new `DesktopAppRow` in `LeftRail.tsx`) and a way back (the "Back to mobile app" bar now shows for every mobile-class device).
-7. 🔵 No backend, API, auth or RBAC change; no redirect loop (the redirect is one-way and the flag is set before the full-page navigation).
+## 2026-11-03 — 🔵 HK-0127 Daily Report "SO Without Invoice" 611, really 0 (branch `fix/hk0127-so-no-invoice-consolidated-do` → `main`)
 
-Files: `src/lib/prefer-desktop.ts` (`isMobileClassDevice`, `shouldRedirectToMobile(ua, preferDesktop, maxTouchPoints?)`), `src/layouts/DashboardLayout.tsx`, `src/pages/m/components/LeftRail.tsx`, `tests/prefer-desktop.test.mjs` (UA matrix, 9 tests). Described in `docs/CODEBASE-MAP.md` (Install-as-an-app / phone-desktop switch row).
+Violet (management, HK-0127): why are so many SOs without invoice? The tile has read 611 since 2026-10-29 (613 from 10-19, 142 before).
 
-Still unverified: real iPad, Android tablet and foldable hardware (detection is unit-tested with sample user agents only); the sign-in -> `/m` and "Open desktop app" -> "Back to mobile app" round trip on a device.
-## 2026-10-21 — 🔵 Mobile Invoices v2 list + Invoice PDF card (/m/invoices, phone + tablet) from Claude Design `Invoices v2.dc.html` (branch `design/mobile-invoicesv2` → `staging`; frontend only) — in progress, uncommitted
+1. 🔵 BUG-2026-11-03-419: `checkSoNoInvoice` mapped each DO to one SO, so a consolidated DO's invoice cleared only the last SO written. Now DO → set of SOs, and an SO number reaches every SO row holding it (SO-2512-368 / SO-2603-157 are two rows each). Prod replay (read-only): old logic 611, fixed 0. 206 prod DOs carry more than one SO.
+2. ⏳ Violet confirms the tile on prod after deploy.
 
-Status 2026-10-21: branch = `upstream/staging` `8027136f`, clean. Read-only audits (list, then PDF card) reported to the owner; decisions below are the owner's.
+## 2026-11-03 — 🔵 HK-0126 Re-billing a reversed DO keeps its invoice number (branch `fix/hk0126-reuse-invoice-no` → `main`)
 
-Result 2026-10-21: asks 1–9 built, uncommitted. New `screens/invoices/InvoicesScreen.tsx` + `parts.tsx`, `lib/invoices-mobile.ts`, `lib/invoice-pdf.ts`, `components/DocPdfCard.tsx`, `tests/m-invoices-v2.test.mjs`; edited `MobileLayout.tsx` (CUSTOM_L1 `invoices`), `config/types.ts` (`DetailConfig.pdf`), `config/modules.ts` (invoiceDetail `pdf` + `getStatusColor` pill only), `DocumentDetailScreen.tsx` (one render line), `theme-vars.css` (`--m-inv-*`, light + dark). Kept from the generic list: search, Scan QR, Filter & sort, "+" New Invoice, Show more. NOT carried over (owner to decide): the multi-select bar's bulk "Mark Paid" (plain status PUT to PAID, no payment record) and its placeholder "Export". Past-due wording reads "N days past due" (not "overdue") to keep it apart from the Overdue status. Checks: `tsc -p tsconfig.app.json` = the two pre-existing errors only; eslint on touched files = 0; `m-invoices-v2` 12/12; `npm test` = 6655 tests, the same 4 pre-existing failures, none new; `vite build` OK (InvoicesScreen lazy chunk); `check-codebase-map` OK. NOT done: browser check at 390px / tablet / split / dark and any real View / Download / pop-up-blocked run (no browser in session); iPhone Safari + home-screen PWA (no device) — owner to verify on sandbox.
+Siti (office, HK-0126): DO-2610-124 was billed INV-2610-084, reversed to dispatched (voids the invoice), edited and delivered again; the re-bill came out INV-2611-013. She wants the same invoice number when the DO number stays the same.
 
-Also noted: the detail's existing "Print" sheet still says PDFs are desktop-only, now contradicted by the PDF card (left unchanged — out of scope).
+1. 🔵 `reclaimVoidedInvoiceNo` (delivery-orders/_helpers.ts): when a DO has no live invoice and its newest invoice is CANCELLED, for the same customer, with no e-invoice row, the re-bill takes that number and the voided row moves to `<no>-V<n>` in the same batch (the unique index is on every row). Used by the auto-invoice on DELIVERED and the manual POST /api/invoices.
+2. ⏳ Siti re-bills a reversed DO on the canary.
 
-Owner asks (logged before work):
-1. 🔵 Dedicated `InvoicesScreen` via `CUSTOM_L1` (URL `/m/invoices` unchanged); the six tabs (Invoices · Payments · Supplier Pay · Credit Notes · Debit Notes · e-Invoice) kept, the other five functionally unchanged.
-2. 🔵 Status colours = desktop `getStatusColor` (Overdue `#B8601A`, Cancelled grey, Partial Paid amber).
-3. 🔵 Summary: invoiced total + Outstanding + "Past Due Outstanding" = Σ(total − paid) for unpaid invoices past their due date (MY date), computed from the list; tapping it applies a separate removable Past Due filter (NOT the Overdue status chip). Overdue = backend status; Past Due = calculated. Never mixed.
-4. 🔵 Paid card shows "PAID IN FULL" with no date (list rows carry no payment dates).
-5. 🔵 Past-due wording from the due date for SENT / PARTIAL_PAID / OVERDUE; backend status never changed.
-6. 🔵 Layout per the HTML (summary card, card, due chips, status chips, count line); 390px, tablet split, dark mode; loading / empty / error / missing-data states; totals only shown when the list is complete.
-7. 🔵 Invoice Detail: "Invoice PDF" card (View / Download via `@/lib/unified-doc-download`, desktop `printInvoicePdf` parity) below the field list, before the QR card; hidden without `invoices:read`; window pre-opened on tap, closed on any failure; busy state; toast on error. No status / payment change.
-8. 🔵 Invoice Detail status colours = desktop semantics, invoice-only (no global map change). Nothing else in Invoice Detail changes (lifecycle, Record Payment, fields, labels).
-9. 🔵 Log existing detail issues separately (below). No backend / DB / route / permission change. Regression tests + docs. No commit / push without approval.
+## 2026-10-30 — 🔵 HK-0123 CO edit locked by another CO's CN; "Other (custom)" on CO lines (branch `fix/hk0123-co-cn-lock-custom` → `main`)
 
-Owner asks — round 2 (2026-10-21, supersedes "detail unchanged"; logged before work):
-10. 🔵 Full Claude Design coverage: all six tabs on the HTML card (rail, pill where designed, title / sub, divider, two-column meta, shadow; light + dark); real mappings (audit §C).
-11. 🔵 D1 header + tabs = the HTML's translucent, blurred, borderless block (optional `MobileHeader` variant; default unchanged).
-12. 🔵 D2 Record Payment only for SENT / PARTIAL_PAID / OVERDUE AND `invoices:update`, checked in the handler too; payment form + API unchanged.
-13. 🔵 D3 bulk Mark Paid stays removed. D4 tablet line-detail route unchanged. D5 fix Payments (`receiptNumber`, `amount` sen) and e-Invoice (`totalIncludingTax` ringgit → sen; PENDING / SUBMITTED / VALID / CANCELLED; VALID styled) mappings, incl. global search. D6 log the backend payment-status + second-payment-lock findings in BUG-HISTORY (code inspection only, no backend edit).
-14. 🔵 List: Scan QR + Filter & sort inside the search pill; round New Invoice kept; chevron `#8B7A4E`; due chip bottom-aligned; everything already approved kept.
-15. 🔵 Dedicated `InvoiceDetailScreen` (CUSTOM_L2) from the HTML: header + banners (+ edit-lock notice), overview, PDF card, lifecycle (real statuses; Overdue / Cancelled off-flow), line items (2 + View all, expandable, link to line details & files), payment history (no fake rows), related documents (SO → DO / consignment note → Invoice), adjustments (real notes; issued-total only by the desktop rule), additional information, audit history (real events). Keeps Record Payment, Edit (`invoices:update`), QR, Files, PDF. Generic `DocumentDetailScreen` back to unchanged; invoice PDF plumbing removed from it.
-16. 🔵 Repo typography; 390px / tablet split / dark; long names / numbers / amounts; empty / loading / error. Tests, eslint, tsc, npm test, build, map. No commit / push / prod writes.
+Siti (office, HK-0123): CO-2610-022 (Houzs Century, CONFIRMED) refused edit with "Consignment Note CGN-2610-001 already exists". That CN belongs to CO-2610-002; CO-2610-022 has none. Also asked for SO's "Add custom" on CO lines.
 
-Result 2026-10-22 (round 2, asks 10–16): built, uncommitted. New `screens/invoices/InvoiceDetailScreen.tsx` + `detail-parts.tsx` (CUSTOM_L2); list: `SearchPill`, `RecordCardView` for the five other tabs, glass header (`MobileHeader` opt-in `glass`) + glass tabs, chevron / due-chip fixes; `invoices-mobile.ts` gained the tab-card and detail rules; D5 mapping fixes in `modules.ts` (also global search); the invoice config's generic `primaryCta` limited to SENT / PARTIAL_PAID / OVERDUE (tablet line-route pane). Generic `DocumentDetailScreen.tsx` and `config/types.ts` are back to unchanged; `components/DocPdfCard.tsx` removed (moved into `detail-parts.tsx`). BUG-2026-10-22-347 / -348 logged (code inspection only). Checks: `tsc -p tsconfig.app.json` = the two pre-existing errors only; eslint on touched files = 0; `m-invoices-v2` 25/25 + `record-load-failure-class` green (new consumer registered); `npm test` = 6669 tests, the same 4 pre-existing failures, none new; `vite build` OK (InvoicesScreen + InvoiceDetailScreen lazy chunks); `check-codebase-map` OK. NOT done: any browser / device check (390px, tablet split, dark, View / Download, pop-up blocked, iPhone) — owner to verify on sandbox. Known limit: the tablet line-route left pane is still the generic invoice detail (D4), whose Record Payment has no client-side `invoices:update` check (API enforces it).
+1. 🔵 CN lock keys on `consignment_notes.consignmentOrderId` (mig 0066, every prod CN has it: 30/30) instead of the customer. Same for the PO-side check.
+2. 🔵 `consignment_order_items.custom_specials` (self-applied in `ensureDiscountColumn`, record 0249); CO create + edit get the SO "Other (custom)" block.
+3. 🔵 Canary: lock banner gone, but Save hit "first production step is due 2026-10-31 ... ADMIN override is required". The CO PUT still had the 2-day due-date lock SO dropped on 2026-05-06, and applied it to CONFIRMED orders the eligibility GET calls editable, so no Override button ever showed. CO PUT + edit-eligibility now use SO's Option D: editable while every job card is WAITING / CANCELLED, `production_started` once one moves (CO-2610-022: 63/63 WAITING).
+4. ⏳ Siti saves CO-2610-022 on the canary.
 
-Owner asks — round 3 (2026-10-22, after the read-only QA; logged before work):
-17. 🔵 Tablet line route (`/m/invoices/:id/item/:itemId`): left pane = the new InvoiceDetailRoute (invoices only); right pane unchanged; Record Payment dock `scope="list"` when `itemId` is present; status + `invoices:update` checks kept.
-18. 🔵 Q1–Q3: summary tiles, detail overview / date tiles and the payment-bar row never clip or ellipsize money — responsive grids + wrapping. Q4: lifecycle pending-ring token (light + dark).
-19. 🔵 Q5: each tab gated on its API read permission (Invoices + Supplier Pay `invoices`, Payments `payments`, Credit Notes `credit-notes`, Debit Notes `debit-notes`, e-Invoice `e-invoices`); never denied while permissions load; hidden when not granted (Procurement pattern); a 403 says "no access", not a connection error; selected tab kept when allowed, else the first allowed.
-20. 🟡 Module structure unchanged this release (six tabs, no AR Aging, nothing moved) — future mobile Finance / Invoices navigation is a separate owner decision.
+## 2026-10-28 — 🔵 HK-0121 SO detail: pencil on Customer DD + Hookka Expected DD (branch `fix/hk0121-so-dd-pencil` → `main`)
 
-Result 2026-10-22 (round 3, asks 17–19): built, uncommitted. `MobileLayout.tsx` line route: `cfg.slug === "invoices"` left pane = InvoiceDetailRoute (every other module unchanged); `InvoiceDetailScreen` dock `scope="list"` with an `itemId`. Summary / overview / date tiles on `repeat(auto-fit, minmax(…))`, labels and money wrap, no ellipsis on money; payment-bar row wraps; `--m-inv-dot-ring` (light `#D9D2C6`, dark). Tabs gated via `TAB_READ_RESOURCE` / `allowedTabs` / `pickTab` (invoices-mobile.ts) + `usePermissions`; loading waits, an empty permission set reads "couldn't confirm", a 403 reads "no access". Checks: tsc = the two pre-existing errors only; eslint on touched files = 0; `m-invoices-v2` 29/29; `npm test` = 6673 tests, the same 4 pre-existing failures, none new; `vite build` OK; `check-codebase-map` OK; no diff in DocumentDetailScreen / types / helpers / ModuleListScreen / Procurement / Delivery / Sales / Products. NOT done: browser / device checks (no browser in this session). The earlier "Known limit" (generic pane without `invoices:update`) is closed: no screen renders the generic invoice action bar now.
+Siti (office, HK-0121): wants a pencil like Customer's to change both dates anytime. Today they only change through the full PUT, which refuses once a PO is COMPLETED or a job card has started.
 
-Owner asks — round 4 (2026-10-22, two-tab handoff `Invoices v2.dc.html` + README; logged before work):
-21. 🔵 Replace the six tabs with the two-option segmented switch Invoices · AR Aging (shared control-styles segment); the five removed tabs leave the Invoices UI only — all six `invoicesConfig.sources`, the record-card mappers and `RecordCardView` stay; old `?tab=` values fall back to Invoices.
-22. 🔵 AR Aging: `GET /api/invoices/aging` (sen; server buckets, not recomputed), summary card + customer cards + customer sheet on the shared `Sheet`; exact labels / colours; dark bucket tokens; loading / empty / error / retry / 403; customer-name search; tab switch resets search + chip; no sample data; Receivables and `/api/accounting/aging` untouched.
-23. 🟡 SECURITY: do not expose AR Aging to every `invoices:read` user unless a reliable server-backed signal separates customer-scoped from unrestricted access; otherwise build it but keep the tab and live fetch off; log the backend scoping finding (code reading only).
-24. 🔵 Invoices tab unchanged (search, Scan QR, Filter & sort, chips, summary); AR Aging hides chips, Filter & sort and Scan QR.
-25. 🔵 Save the handoff files verbatim under `docs/design/invoices-v2/` (two-tab HTML + README current, six-tab HTML archived, runtime files). Tests, tsc, eslint, npm test, build, map. No commit.
+1. 🔵 `PATCH /api/sales-orders/:id/dates` + `DatesEditModal`. Frozen from DELIVERED / INVOICED / CLOSED / CANCELLED (Customer DD is the on-time delivery base). PO targetEndDate / JC dueDate re-dated by the PUT's own logic, now shared as `redateProductionFromSODates`. Audit action `dates-change`.
+2. ⏳ Siti tries Save on the canary.
 
-Result 2026-10-22 (round 4, asks 21–25): built, uncommitted. `ModuleSwitch` (Invoices · AR Aging) replaces the six tabs; sources / mappers / `RecordCardView` kept; old tab keys fall back to Invoices. AR Aging UI + data mapping built (`aging-parts.tsx`, aging helpers in `invoices-mobile.ts`, `--m-age-*` tokens) but **gated off** (`AR_AGING_LIVE = false`: tab hidden, no `/api/invoices/aging` fetch) — ask 23: the only frontend role signal (`/api/auth/me/permissions` `role`) does not reliably mirror the middleware's `userRole`, so no reliable signal exists; owner decision needed, BUG-2026-10-22-349 logged (code reading only, UNMEASURED). Handoff files saved under `docs/design/invoices-v2/` (transcribed from the attachments; owner to diff for byte identity). Checks: see the owner report.
+## 2026-10-28 — 🔵 HK-0120 Invoice prices each piece from its own SO line when lines share a key (branch `fix/hk0120-dup-line-invoice-price` → `main`)
 
-Owner asks — round 5 (2026-10-22; logged before work):
-26. 🔵 Replace `AR_AGING_LIVE` with one shared, permission-aware rule; AR Aging for `"*"` users the backend serves the full book; hidden + no fetch for everyone else until the backend fix is approved, built and verified; if `"*"` cannot be trusted (roleId drift) do not enable on it alone — report the smallest reliable alternative first.
-27. 🟡 Backend customer-id scoping for `/aging`: proposal only (SQL, `customerScopeSql` reuse, tests, `customerId` grouping, compatibility, risks) — no backend code.
-28. 🟡 Overdue tile: investigate (persisted status? automatic? desktop count? does Past Due catch what OVERDUE misses? safest design match) — no behaviour change; the Past Due filter stays.
-29. 🔵 Replace `docs/design/invoices-v2/support.js` with an exact copy of the original. Tests, tsc, eslint, build, map. No commit.
+Siti (office, HK-0120): SV-2610-035 is RM 1,950 but INV-2610-103 is RM 2,160. Measured on prod 2026-10-28 (read-only): six SERVICE CHARGE lines share product / size / fabric, and `priceForItem`'s first-one-wins map billed all 8 pieces at line 1's RM 270. 10 orders have the shape, 9 invoiced. BUG-2026-10-28-398.
 
-Result 2026-10-22 (round 5): `canUseArAging` (invoices-mobile.ts) = `invoices:read` AND (`AGING_SERVER_SCOPED` OR `"*"` AND `users.role` ∈ SUPER_ADMIN / ADMIN). `"*"` alone is NOT trusted (BUG-2026-10-22-350, roleId drift) and the `users.role` read (`GET /api/auth/me`) awaits approval, so AR Aging is still hidden for every account. Overdue findings logged as BUG-2026-10-22-351 (no code change). All five handoff files byte-identical to the originals (`cmp`). Backend proposal reported to the owner, not built.
+1. 🔵 `do-value.ts` tier 0 `byPiece`: replay the builder's per-piece PO counter, only where the full key is contested and the replayed line carries the same key.
+2. ⏳ Siti corrects INV-2610-103 with Edit prices (unpaid). INV-2610-066 (SO-2610-133, unpaid) and the 7 paid invoices left for Finance.
 
-Owner asks — round 6 (2026-10-22; logged before work):
-30. 🔵 Decision 1 only: confirm users.role via the existing `GET /api/auth/me` (fresh, never cached / browser-stored); AR Aging visible + fetched only for SUPER_ADMIN / ADMIN with invoices:read once auth + permissions have loaded; hidden + no `/aging` request for every other role, on loading and on any failure. Reuse `canUseArAging` + the built UI. Tests for each role, missing permission, loading / failed confirmation, no request when denied. Decisions 2 (backend scope) and 3 (Overdue) NOT approved. No commit.
+## 2026-10-28 — 🔵 HK-0119 Close a PO short; legacy code-less lines match their PI by name (branch `fix/hk0119-po-short-close` → `main`)
 
-Result 2026-10-22 (round 6): `meRole()` (invoices-mobile.ts) parses the /me body; `useVerifiedAccountRole()` in InvoicesScreen fetches it with `cache: "no-store"` on mount (null while loading / on 401, 5xx, network, bad body); `canUseArAging` gets `canRead` / `wildcard` only after permissions load. Tests: `m-invoices-v2` + scope / wildcard suites 117/117; tsc = the two pre-existing errors; eslint 0; `npm test` 6683, the same 4 pre-existing failures; build OK. NOT done: browser check on localhost (no browser in session).
+Siti (office, HK-0119, screenshot of the Purchase Orders cards: 27 Overdue POs): some are already paid, can they come off? Measured on prod 2026-10-28 (read-only): 10 of the 27 carry a PAID PI but are billed short, under another code, or are legacy code-less lines. A CONFIRMED PO had no close path without a GRN. Samuel chose 2026-10-28: short-close + name match. BUG-2026-10-28-396.
 
-Round 7 (2026-10-22, owner): summary tile UI only — "PAST DUE OUTSTANDING" → "PAST DUE"; the visible "· N" count under the amount removed (count kept in the aria-label and the Past Due filter); summary card tightened (margin 10/18/2, padding 12/14, tiles 8/10, gaps 10 / 2). Past Due filter label, Overdue status chip, calculations, API calls, filtering and permissions unchanged. Checked at 390px by rendering the real `SummaryCard` (light + dark, real-size, filter-on, RM 999,999,999.99, loading) in headless Edge — component render, not the full app. Tests `m-invoices-v2` + record-load 77/77; tsc = the two pre-existing errors; eslint 0; `npm test` 6684, 4 failing (same count as baseline); build OK.
+1. 🔵 PO detail **Close PO** on CONFIRMED / PARTIAL_RECEIVED, reason required, `[CLOSED YYYY-MM-DD: …]` note; backend allows the transition.
+2. 🔵 Overdue rule: code-less PO line buckets by material name; a code-less PI line falls back to it (`src/api/lib/po-delivered.ts`).
+3. ⏳ Canary check (prod data, read-only): card should drop 27 → 24. The office closes the short-billed ones itself.
 
-Round 8 (2026-10-22, owner): Invoices search bar keeps Scan QR, Filter & sort removed (button, `FilterSheet`, filter / sort state; `SearchPill` lost `onFilter` / `filterCount`). The list stays newest invoice date first (`INVOICE_DEFAULT_SORT`); with no filter sheet `applyFilters` was a pass-through, so chips / summary / Past Due figures are unchanged. 390px render of the search bar (empty, typed, AR Aging) checked in headless Edge. Tests 78/78; tsc = the two pre-existing errors; eslint 0; `npm test` 6685, the same 4 pre-existing failures; build OK.
+## 2026-10-28 — 🔵 HK-0118 follow-up: price edit on SV-2610-036 failed half-saved (branch `fix/hk0118-so-edit-fg-batches` → `main`)
 
-Logged for later (not fixed here): detail lifecycle steps use non-existent `UNPAID`/`PARTIAL`; detail labels "Order Date" / "Expected DD"; desktop `printInvoicePdf` leaves a blank tab if the PDF module import fails and surfaces no error toast; `viewUnifiedInvoicePdf` never revokes its object URL; nothing in `src/api` advances an invoice to OVERDUE although `src/pages/invoices/index.tsx` says the backend does.
+Siti (office): put the price on SV-2610-036, Save Changes said "Something went wrong". Measured on prod 2026-10-28 (read-only): the item write committed (RM 400.00), then the PO rebuild hit the `fg_batches` FK left by the 10-27 completion. BUG-2026-10-28-397.
 
-## 2026-10-21 — 🔵 Mobile Products Hub v2 visual refresh (/m/products list, phone + tablet) from Claude Design `Products Hub v2.dc.html` (branch `design/mobile-products-v2` → `staging`; frontend, visual only) — list + Product Detail committed `31afa056` on `design/mobile-products-v2`, awaiting the owner's QA and review
+1. 🔵 PUT /api/sales-orders/:id: when the order's POs have fg_batches, a price / discount / delivery-date edit keeps production (no rebuild); a production edit gets a plain 409 before any write.
+2. ⏳ Siti to re-open SV-2610-036 and confirm the price shows RM 400.00 (no data fix needed).
 
-Result 2026-10-21: asks 1–5 built. Touched: `ProductsScreen.tsx`, `lib/products-hub.ts` (`categoryTone`, `leadTimeDays` read, `fmtLeadDays` — no pricing change), `theme.ts` (`M_CAT`), `theme-vars.css` (`--m-cat-*`, spec chip, price box; light + dark), `tests/m-products-hub.test.mjs` (+3 tests), and the stale tablet comment in `MobileLayout.tsx` (comment only). Checks: `tsc -p tsconfig.app.json` = the two pre-existing errors only; eslint on touched files = 0; `m-products-hub` 12/12; `npm test` = 6627 tests, the same 4 pre-existing failures, none new; `check-codebase-map` OK. NOT done: browser visual check at 390px / tablet / split pane / dark (no browser in session) — owner to verify on sandbox.
+## 2026-10-27 — 🔵 Confirmed purchase invoice stocks in its matched PO lines (branch `feat/pi-auto-grn` → `main`)
 
-Result 2026-10-21 (Product Detail, asks 8–9): new `ProductDetailScreen.tsx` (CUSTOM_L2 `products`), `lib/products-ui.ts` (shared hooks / URLs moved out of the screen for the react-refresh rule), `products-hub.ts` detail helpers (`familyKeyOf`, `familyOfProduct`, `materialTone`, `deptLabel`, `deptRows`), `M_MAT` + `--m-mat-hardware-fg`; Lead chip + `leadTimeDays` / `fmtLeadDays` removed. BUG-2026-10-21-346 logged (C16 row 12). Load failures follow class C15 (only a 404 prints "Product not found."; listed in `tests/record-load-failure-class.test.mjs`). Tests: `m-products-hub` 14/14, new `m-product-detail` 5/5.
+Found on HK-0114 (2026-10-26, prod read-only): the office bills PI → From PO and never posts a GRN, so raw-material stock-in stopped after March (cost_ledger: 1 RM_RECEIPT since April) while production kept issuing (3,420 RM_ISSUE, RM 248,416). Samuel 2026-10-27: "po pi 如果scan了 match 了 就自动 stock in"; chose system GRN, match = PO line + material code + raw material, backfill as a dry run for the owner first.
 
-Result 2026-10-21 (design gaps, ask 10): A1–A13 worked through (see the owner report for the checklist). BOM / Production now read the ACTIVE template (mapping checked against `fetchProductWithChildren`: exact productCode, ACTIVE, newest effectiveFrom, nulls last); the list endpoint returns no `l1Materials`, so only WIP-component materials can show. Family + price sheets redesigned to the HTML; count bar, filter chips (shared `chip()`), segment tracks, search tints, SKU card line / a11y, BOM labels, Size fallback fixed; a pre-existing dark-mode contrast issue on the gold filter chips / Exact badge fixed via `--m-gold-tint`. Tests: `m-products-hub` 19, `m-product-detail` 8.
+1. 🔵 PI create-as-CONFIRMED and PUT DRAFT → CONFIRMED call `autoReceivePiStock` (`src/api/lib/pi-auto-grn.ts`): one GRN `grn-pi-<piId>`, POSTED / ARRIVED, through the GRN's own `buildGRNStockStatements` + `buildPoReceiptStatements` (rm_batches, RM_RECEIPT, balanceQty, PO receivedQty → RECEIVED). Only the PO line's open qty is received. Skipped lines (no PO, PO not CONFIRMED / PARTIAL_RECEIVED, no code, code not on the PO, already received, not a raw material, non-stock, GRN-sourced) return in `stockIn.skipped`. A failure is logged and never fails the invoice save.
+2. 🔵 `GET /api/purchase-invoices/auto-grn-preview?from=YYYY-MM-DD`, read-only: what a backfill would receive, per material and per invoice, open qty shared across invoices oldest first.
+3. Not done: PI void does not undo the receipt (cancel the GRN; it refuses once stock is used); editing a CONFIRMED PI's qty does not re-sync the receipt; the April-October backfill runs only after the owner reads the preview.
+4. Tests: `tests/pi-auto-grn.test.mjs` (13).
+5. Canary-1123 preview, PROD data, read-only, 2026-10-28 (`from=2026-04-01`, 2.1 s): 617 live PIs scanned, 179 would stock in, 569 lines, 134 materials, RM 337,661 (Jun 38k, Jul 71k, Aug 48k, Sep 88k, Oct 92k; Apr-May none tied to a PO). Skipped lines: 808 no PO, 36 on a CLOSED PO, 23 code not on the PO, 12 already received, 6 no code, 4 non-stock. Top: 9MM 4' X 8' 1,718 (RM 47,889), NLY-D35-3" 308 (RM 29,555), 6MM MDF/B 1,016 (RM 25,300). The first canary read showed every line NO_CODE: unaliased snake_case columns come back under camelCase keys from the Postgres shim; fixed in a54d85140.
+6. Staging preview `claude-piautogrn` (staging DB), 2026-10-28: PI-2610-001 (NLY SDN BHD, PO-2609-048, 2 lines) DRAFT -> CONFIRMED. PUT 200 returned `stockIn` with GRN-2610-022 (`grn-pi-pi-8679e237`), 0 skipped. Read back: GRN POSTED / ARRIVED / PASSED, receive date 2026-10-08 (the invoice date), 2 rm_batches + 2 RM_RECEIPT at the invoice prices (78.10, 93.72), NLY-D35-2.5" 98 -> 106, NLY-D35-3" 242 -> 249, PO-2609-048 CONFIRMED -> RECEIVED (8/8, 7/7). The preview first returned 500 on staging because the route skipped `ensurePiMigrations`; fixed.
 
-Status 2026-10-21: separated from Procurement (committed alone as `613bde07` on `design/mobile-procurement`); this branch is based on `upstream/staging` `f290c2b6` and carries no Procurement change. The stash-apply conflicts in this file and `CODEBASE-MAP.md` were resolved to staging + the Products lines only.
+## 2026-10-27 — 🔵 HK-0116 Fab Sew sticker prints SANDBACK for a Sandback piece (branch `fix/hk0116-sandback-sticker` → `main`)
 
-Owner asks (logged before work):
-1. 🔵 Visual refresh of the /m/products list only: category tones (exact handoff hex, via theme vars with light + dark values), chip dots, new SKU card, Catalog featured card + 4:3.4 photo grid, tinted no-photo placeholders.
-2. 🔵 Pricing unchanged (option a): Sofa "View prices", Bedframe Price 1 + Price 2, Accessory price. No FROM prices, no minimum-price logic, no new bedframe price sheet.
-3. 🔵 Tablet: replace the generic ModuleListScreen with the same hub (responsive grid; split pane = one column). Keep Lead time (`leadTimeDays`) on tablet as a small chip.
-4. 🔵 Keep repo typography (owner preference); featured card 16:11 on phone, ~21:9 capped ~360px on tablet, object-fit cover.
-5. 🔵 Out of scope: SKU detail, family sheet, price sheet, filter sheet, search, navigation, pricing logic, APIs, permissions, other modules. No commit / push / deploy without approval.
-6. 🔵 (owner 2026-10-21, later) Product Detail: audit against the Claude Design HTML first (read-only), implement only after the owner approves the scope.
-8. 🔵 (owner 2026-10-21) Product Detail APPROVED: dedicated `ProductDetailScreen` (CUSTOM_L2; shared `DocumentDetailScreen` untouched), Claude Design layout, phone + tablet + split pane. Pricing card = existing rules (Sofa SEAT PRICES + View prices → existing seat sheet, Bedframe Price 1 + Price 2, Accessory price), hidden without `product-pricing:read`, never RM 0.00. Hero "Prod. time" = `productionTimeMinutes`; Production section total = sum of the shown rows, labelled "Department Time Total". No BOM "Active" pill. Keep family navigation, BOM, description, audit history, file upload. Log the RM 0.00 detail bug in BUG-HISTORY.
-9. 🔵 (owner 2026-10-21) Remove the dead tablet Lead chip + helper (products carry no lead time; the old tablet "Lead" always read "—").
-10. 🔵 (owner 2026-10-21) Design-gap corrections A1–A13 APPROVED (frontend only): BOM / Production from the ACTIVE BOM template (`GET /api/bom/templates`, mapping verified first; legacy tables as fallback; loading / error / 403 handled; Active · version badge only from real data); Family sheet redesigned to the HTML (two stats Variants / SKUs, no FROM; SKU-row prices: Sofa none, Bedframe P1 + P2, Accessory price, all hidden without pricing permission) via an optional prop on the shared `Sheet` (other callers unchanged); keep all SKU search hits; keep repo typography (pill weight 600); fix price-sheet header, count bar, filter sheet, SKU card label + a11y, search / empty-state colours, segment tracks, BOM labels, Size fallback. No commit until approved.
-7. 🟡 Staging sofa photos missing on iPhone: postponed by the owner. Read-only finding so far: photos are per-environment data (`file_assets` modular rows + `hookka-files` objects); most likely staging lacks the rows or objects — UNMEASURED.
+Violet (management, HK-0116, sticker of SO-2610-252-05): the SB02 Sandback sticker shows WIP `A01` and ARMREST bottom right. Measured on prod 2026-10-27 (read-only): the BOM is right today (`SANDBACK`); the five SB02 POs opened 12-14 Oct were exploded from an earlier armrest-typed BOM (`A01 {FABRIC}`), and POs from 19 Oct print no badge at all. Violet confirmed 2026-10-27 the badge should read SANDBACK. BUG-2026-10-27-394.
 
-Baseline before edits: `tsc -p tsconfig.app.json` = the two pre-existing errors (`dashboard-b/charts.tsx`, `dashboards/EmployeesView.tsx`); `tests/m-products-hub.test.mjs` 9/9 pass.
+1. 🔵 Sticker badge prints an extra WIP type's own name (Sandback), print and on-screen tile alike.
+2. ⏳ The five stale POs (SO-2610-194-08/09/10, SO-2610-252-04/05, all job cards WAITING): `scripts/fix-hk0116-sb02-armrest-jobcards.mjs` rewrites their 40 job cards in place to today's BOM (type / code / label / key / branch; ids, dates, status kept). Dry run, then `--execute`, by the owner.
 
-## 2026-10-21 — 🟡 Mobile Procurement core (/m/procurement: Orders · Receipts · Invoices) from Claude Design `Procurement.dc.html` (branch `design/mobile-procurement` → `staging`; frontend only) — built locally, uncommitted, awaiting the owner's review
+## 2026-10-26 — 🔵 HK-0113 PO "Email to Supplier" sends through Mail Center (branch `feat/hk0113-po-mail-center-to-main` → `main`; staging copy #1118)
 
-Result 2026-10-21: Steps 0–6 done. New `src/pages/m/screens/procurement/*` + `src/pages/m/lib/procurement-mobile.ts`, wired as CUSTOM_L1 / CUSTOM_L2 in `MobileLayout.tsx`; `procurementConfig` (modules.ts) got real statuses / supplier labels and lost the Maintenance source. Independent code review found 8 issues (PO unit price rounded to whole sen, decimal qty, capped pickers, import reseed, MOQ default, line keys, detail not keyed by id, PI supplier resolve) — all fixed, regression tests added. Checks: `tsc -p tsconfig.app.json` = the two pre-existing errors only; eslint on the touched files = 0; `npm test` = 6624 tests, the same 4 pre-existing failures, none new; `vite build` OK (lazy chunks). NOT done: 390px / tablet / dark visual check in a browser (no browser in session) and any live write (none allowed) — owner to verify on sandbox. BUG-2026-10-21-344 / -345 logged for backend review.
+Lim (HK-0113, "Mail Center system go live"): departments should send through Mail Center, e.g. PO to supplier. The button used to queue a `noreply@hookka.com` notice with no PO attached; the mail never showed in Mail Center and a supplier reply went nowhere. Plan approved by Samuel 2026-10-26.
 
-Status 2026-10-21: branch fast-forwarded to `upstream/staging` (`f290c2b6`, #1072). Baseline before any edit: `tsc -p tsconfig.app.json` = the two pre-existing errors (`dashboard-b/charts.tsx`, `dashboards/EmployeesView.tsx`); `npm test` = 6588 tests, 4 pre-existing failures (More Finance row, column text filters, module guides anchors, module search). Phase 1 audit (read-only) done and reported; corrected spec in `docs/mobile/PROCUREMENT-MOBILE.md`.
+1. 🔵 PO detail "Email to Supplier" builds the PO PDF (same letterhead as Download PDF) and opens `ComposeDialog` pre-filled (To supplier, Subject, body, `<poNo>.pdf`), From = the operator’s own mailbox; stays on the PO after the send. `ComposeDialog` gains `prefill` + `stayOnSent`; helper `src/lib/po-email-draft.ts` + `tests/po-email-draft.test.mjs`.
+2. 🔵 `POST /api/purchase-orders/:id/mark-emailed` stamps `lastEmailedAt` after the send; old `POST /:id/email` removed. DRAFT -> SUBMITTED no longer emails the supplier.
+3. Verified: local mock (valid PDF posted, page stayed, Last sent shown); staging preview pre-fill correct, but the MailSlurp free sandbox refuses every attachment (502), so the PDF send is checked on this PR’s canary.
+4. Canary-1119 (2026-10-26, PROD data): PO-000099 composer pre-filled correctly (From kiansin@hookka.com, real supplier To replaced by an internal Gmail, 6 KB PDF). Send returned 502 "No email provider configured": Pages Preview deployments carry no BREVO/RESEND key, so a canary cannot send mail at all. Clean failure: no Sent thread, `lastEmailedAt` stayed null. The PDF send can only be proven on erp.hookka.com after merge.
+5. OPEN: which purchasing users hold a mailbox + `mail-center:create` on prod is UNMEASURED; supplier replies need a Cloudflare Email Routing rule per address.
 
-Owner asks (2026-10-21):
+## 2026-10-26 — 🔵 Phone dashboard: Day view on Operations, as on the desktop (branch `fix/m-dashboard-ops-day` → `main`)
 
-1. 🔵 Claude Design is the visual / UX reference — the result must not look significantly different from the prototype; business rules come from the code (prototype assumptions corrected first).
-2. 🔵 Scope = Procurement core only (PO · GRN · PI). Out: Purchase Returns, Suppliers / Price Comparison, MRP, "Create Purchase Return", Maintenance, side menu / bottom nav changes, GRN Edit Quantities.
-3. 🔵 Preserve statuses, validations, permissions, API contracts; no backend / DB / desktop / unrelated-module change; real API data only.
-4. 🔵 GRN create: keep the existing mobile receive workflow (arrival ARRIVED → born POSTED); no Mark Arrived; show the arrival state and resulting status correctly. Received By required (desktop parity) after verifying the API field.
-5. 🔵 No GRN Approve on mobile (PO received-qty issue, documented for backend review, not fixed).
-6. 🔵 Native PI create with the existing import-from-GRN (and PO) workflow; report anything the existing APIs can't support.
-7. 🔵 Foreign-currency PI Mark Paid asks for the payment-day rate (desktop parity).
-8. 🔵 Low-stock PO stays Draft; manual PO create stays Confirmed; flows kept separate.
-9. 🔵 Closed PO chip — verify client-side filtering is not limited by pagination.
-10. 🔵 Shipment / landed cost read-only on mobile.
-11. 🔵 Supplier terminology fixed; header / switch / search / chips / cards / forms / badges / spacing consistent with Home, Products, Sales, Delivery.
-12. 🔵 Document the GRN received-qty issue and the PI read-permission gap for backend review.
-13. 🔵 Checks after every step, new failures reported apart from the baseline; final review against the handoff.
-14. 🟡 No commit / push / merge / deploy without the owner's approval.
+Samuel (2026-10-26, phone photo of `/m` Dashboard › Operations, Period sheet showing only Month / Quarter / Year): the web dashboard has a date picker there, the phone does not. Cause: the desktop Day view on Operations (2026-10-19, #1015) left `/m` on the old rule — `dayTab = tab === "people"` in `DashboardScreen.tsx` (twice) and `Home.tsx`, so the chip hid Day and a picked day was dropped to its month. The phone Operations tab already renders the desktop `OperationsView` with `onPeriodChange`, so only the rule changes: Day shows on Operations, a picked day is kept (Department Revenue shows that day, a chart click picks one), and a non-quarter range still reads as its month outside Employees. Test: `tests/dashboard-ops-day-view.test.mjs`.
 
-## 2026-10-21 — 🟡 Mobile segmented switch + filter chips standardised (Home, Products, Sales Orders, Delivery) from the Claude Design handoff (branch `design/mobile-filter-chips-standardization` → `staging`; frontend, visual only) — PR open, awaiting the owner's review
+## 2026-10-26 — 🔵 HK-0114 Overdue POs: a PO billed in full is no longer overdue (branch `fix/hk0114-overdue-invoiced` → `main`)
 
-Status 2026-10-21: branch fast-forwarded to `upstream/staging` (`fd201c3f`, Delivery redesign #1070) with the uncommitted work preserved (backed up, checksums matched); code committed as `2620ffdf`. One style source `src/pages/m/lib/control-styles.ts` + tokens in `theme-vars.css` (`--m-segment-track`, `--m-chip-text`, `--m-shadow-segment-on`, `--m-shadow-chip`, `--m-shadow-chip-on`; light + dark). New `tests/m-control-styles.test.mjs`; three pin tests updated (`mobile-home-views`, `m-do-mobile`). Full suite: the same 4 failures as clean HEAD, none new. `tsc -p tsconfig.app.json`: only the two pre-existing errors (`dashboard-b/charts.tsx`, `dashboards/EmployeesView.tsx`). Docs-freshness failed on the PR (8 src, 0 docs) → `docs/MOBILE-UI-FOUNDATION.md` + `docs/CODEBASE-MAP.md` updated. 390px light/dark visual check NOT done in-session (no browser) — owner to check.
+Siti (office, HK-0114, screenshot of the Purchase Orders cards: 108 Overdue POs, 11 orange · 97 red): why so many, and is this the list of purchase invoices that don't match the POs? Answer: no — the card is POs past Expected Date not received by GRN, and the office bills straight from the PO without a GRN. Measured on prod 2026-10-26 (read-only): 0 live GRNs ever; all 108 CONFIRMED; 101 carry a PI. Owner (Samuel) 2026-10-26: count PI-billed qty as delivered, bug fix to `main`. BUG-2026-10-26-392.
 
-Owner asks (2026-10-21):
+1. 🔵 `GET /api/purchase-orders/stats` adds `deliveredInFull` per PO: every line's max(received, invoiced) ≥ ordered (`src/api/lib/po-delivered.ts`, buckets as the PI double-bill guard).
+2. 🔵 PO list `isOverdue` skips those POs, so the card and its click-filter agree.
+3. 🔵 Canary-1113 (prod data, read-only): card 108 → 29 (5 orange · 24 red), click-filter lists the same 29. Left: 7 no PI, 11 billed short, 7 billed under a different material code, 4 legacy POs with blank-code lines. Prod check after merge still to do.
 
-1. 🔵 Segmented switch to the handoff spec (46px #F0ECE9 track, 13px, active white / 700, inactive #4D4630 / 600): Home (`SegmentedSwitch variant="prominent"`, opt-in; default variant for Updates / Sales detail unchanged), Products `ViewSwitch` (restyled in place, no refactor), Delivery `SectionSwitch`.
-2. 🔵 Filter chips to the handoff spec (34px pill, no border, 12.5px, active taupe / white / 700, inactive white / #3A352C / 600, count at .8): Products `CategoryChips`, Sales phone + tablet chips (tablet keeps its 10px top spacing), Delivery stage `Chips` (12px / 600 → 12.5px / 700).
-3. 🔵 No new status dots on Sales; labels, counts, order and tap behaviour unchanged; no logic, data, route or API change.
-4. 🔵 Shared tokens where they fit; no global change to unrelated component defaults (`ChipTabs`, `SubTabs`, other screens untouched).
-5. 🔵 Bring in the latest Delivery from `upstream/staging` safely (fast-forward only, nothing discarded).
-6. 🟡 No commit / push / deploy without the owner's approval.
+## 2026-10-22 — 🔵 HK-0111 Reverse a delivered DO to Dispatched, same DO number (branch `feat/hk0111-reverse-to-dispatched-to-main` → `main`; staging copy #1091)
 
-## 2026-10-20 — 🟡 Mobile Delivery redesign (/m/delivery) from Claude Design `Delivery.dc.html` (branch `design/mobile-delivery-redesign` → `staging`; frontend only) — built locally, uncommitted, awaiting the owner's review
+Siti (office, HK-0111): a DO is sometimes marked delivered while some items never reached the customer; she wants to take it back to Dispatch, remove the items not sent and issue the corrected DO under the same number. The customer has usually not paid by then (her answer 2026-10-22). Until now: void the invoice (API only) + cancel the DO + raise a new DO number. Owner (Samuel) 2026-10-22: straight to `main`.
 
-Status 2026-10-20 (fidelity pass, owner-approved): every Section B visual mismatch fixed to `Delivery.dc.html` (chips, Truck / Users switch, card metas, fixed bottom bars, confirm-line icons, pill colours, search, chain connectors, sheet styling); Sales typography kept (selected chip 600); Pending Delivery select → fixed Packing List / Create DO bar; tablet now runs the same Delivery screens (grid + split panes) instead of the broken generic path; Delivery POD sheet in the design layout, shared PodSheet back to its original look with the corrected rules. Rendered in headless Edge against fixture data (real /m shell) side by side with the prototype at 320 / 390 / 414 / 820 / 1180 + dark — no live API / DB touched.
-Earlier status 2026-10-20: phases 1–2 built (rules module + tests, phone list + detail + sheets, tablet config fixes, POD sheet to desktop rules, customer-notice helpers shared). `tsc -p tsconfig.app.json` clean except two pre-existing errors (`dashboard-b/charts.tsx`, `dashboards/EmployeesView.tsx`); full suite 6572 pass / 4 fail — the same 4 fail on clean `upstream/staging`. NOT yet seen in a browser (no browser tool in the session) — owner to click through on the sandbox before commit.
+1. 🔵 `POST /api/delivery-orders/:id/reverse-to-dispatched` — DELIVERED / INVOICED → LOADED. Voids every live invoice of the DO in the same batch (the invoice page's own void, now `buildInvoiceVoidStatements`), then undoes the delivery: fg_units DELIVERED → LOADED, FIFO COGS back (`DELIVERY_ORDER_UNDELIVER`), SO → SHIPPED, delivery stamps cleared.
+2. 🔵 Refuses, writing nothing: a payment on the invoice, an issued credit / debit note, an e-invoice SUBMITTED / VALID, a Delivery Return on the DO.
+3. 🔵 COGS ledger read net of reversals everywhere it is replayed (re-delivery consumes again; a later cancel / return does not credit twice). HK-0110's `undoFGForDeliveryReturn` replays the return's own rows, unaffected.
+4. 🔵 Row menu "Reverse to Dispatched" on Delivered-tab rows (also in the DO drawer's action bar). Not on the phone DO detail yet.
+5. 🟡 Prod check after merge: read-only on prod by Claude; the first real reversal is done by the office on a DO that actually needs it.
 
-Owner asks (2026-10-20), after the read-only audit of the prototype + `design_handoff_delivery_mobile/README.md` against the desktop + mobile code:
-
-1. 🔵 Convert to Invoice: keep it only where the existing workflow offers it (DELIVERED, not incomplete); the confirm text must say it updates the DO status and does not create an invoice (DELIVERED → INVOICED is a bare flip, `_helpers.ts` ~4388; the invoice is created on delivery).
-2. 🔵 Customer emails: follow the desktop list-page flow (`notify-customer` after a transition); never say an email was sent unless that call actually queued it.
-3. 🔵 Overdue: the desktop rule (`deliveryDate`, `calculateOverdueDays` in `delivery/detail.tsx`), not the prototype's expected-DD rule.
-4. 🔵 Include Bulk Mark Delivered, Create DO and Create Packing List — same validations, API calls and permission gates as desktop; no new business logic.
-5. 🔵 Branch `design/mobile-delivery-redesign` from the latest `upstream/staging`; never touch or merge `main`.
-6. 🔵 Existing /m typography, `M.*` tokens and shared mobile components; `Delivery.dc.html` is the layout reference; apply the audit's adjustments (POD rule = name + signature-or-photo, one customer + one hub per DO, `/ready-planning` POs for Pending Delivery, per-tab server paging, `driverName` = 3PL provider, no invoice link from the DO payload).
-7. 🔵 Desktop behaviour unchanged; no backend / DB / API changes.
-8. 🔵 Phased, with relevant tests run per phase.
-9. 🟡 No commit / push / PR / deploy without the owner's approval.
-
-## 2026-10-19 — 🔵 Dashboard Operations: a Day view, and click a day on the month chart (branch `feat/dashboard-ops-day-view` → `staging`)
+## 2026-10-19 — 🔵 Dashboard Operations: a Day view, and click a day on the month chart (branch `feat/dashboard-ops-day-view` → `staging` #1003; to `main` in #1015)
 
 Owner asks (2026-10-19): days should show each day's performance, and on the month view a click on the chart should open that day (as the pre-sync staging dashboard did).
 
@@ -870,6 +1470,97 @@ Owner asks (2026-10-19): days should show each day's performance, and on the mon
 4. 🔵 Output & Cost's "Click a bar to focus that day" works again (the day used to be dropped on Operations).
 5. ⚪ Not changed: the phone dashboard (/m) keeps Day on Employees only. Daily Report, Department Status and Plant Load are live state, not per day.
 6. 🟡 Verify on the staging site after #1001 and this PR merge (user signs in).
+
+
+
+## 2026-10-24 — ✅ The Financial Dashboard's UI written up for another ERP, and three display faults it turned up (owner 「帮我把dashboard 的ui 写给我可以吗？我想要给别的erp 学习」, then 「可以，修」)
+
+1. ✅ The UI spec of `/finance-dashboard` as a Claude Docs document (the owner's private doc; not in the repo): the page, the header controls, the eight cards one by one, the visual spec, the data the page reads, the phone version, a build-and-check list — with screenshots of the real page on made-up figures (a local page; no company figures).
+2. ✅ Branch `fix/dashboard-axes-tabs` (BUG-2026-10-24-391): Financial Ratios' axis read 0 at every tick (the money format), a seven-digit axis label lost its first digit, and Balance Sheet drew an empty tab track. Fixed: a ratio axis reads 40% / 1.5; every left value axis is as wide as its widest label (six-digit axes unchanged); no tab track without tabs. Checked locally on made-up figures. Shipped in #1109; on prod (read-only): the ratio axis reads percentages, Balance Sheet has no tab track, and in the quarterly view the Income Statement axis shows its seven-digit labels whole.
+
+## 2026-10-21 — ✅ Payment Vouchers: Print + files for several vouchers at once (owner, with a screenshot of two ticked vouchers: 「我发现当我多选print时 payment voucher 的 print + files 没有按钮，只能一张一张right click print + files」)
+
+1. ✅ Branch `feat/pv-batch-print-files`: the bar over the ticked rows gains **Print + files** beside Print / PDF — shown when at least one ticked row is a voucher with attachments. It makes ONE print job: every ticked row as Print prints it, and each voucher that has attachments is followed by them (Attachment 1 of n …). As for one voucher, an attachment that cannot be rendered stops the whole job; the message names the voucher and the file. The button reads Preparing… while the files are turned into pages. Checked locally (not shown for a voucher without files; one job with the voucher, its file and the next voucher in list order; a missing file refuses the job and names the voucher). Shipped in #1087; on prod (read-only, nothing printed): a voucher without files ticked alone shows only Print / PDF; ticking one with an attachment adds Print + files.
+
+## 2026-10-21 — ✅ Two more from the owner (screenshots: an opened trade-finance row on Creditor Aging; the Balance Sheet's current assets and liabilities)
+
+1. ✅ The opened drawdown looks untidy (「这个点开可以优化一下，不好看」) — branch `feat/tf-draw-detail-look`: the row opens to a white card — Drawdown on the left (paid to; drawn, with the voucher; the due date day-first — the browser's own date box showed 12/03/2026 for 3 December beside the row's 03/12/2026 — with the calendar on click) and Amount (RM) on the right worked as a sum, one figure under another: principal + interest + bank charges − repaid, a rule, outstanding. Interest and bank charges are plain text boxes (no spinner arrows; 1,250.00 reads right). The repaid drawdowns behind the "show" line are rows like the open ones (code, lender, voucher · supplier · drawn date, a Repaid tag, the due date), each opening to the same card. Saves unchanged. Checked locally (the card, the repaid rows, as at a past month read-only, each save's request, nothing sent when nothing changed). Shipped in #1081; on prod (read-only) a drawdown opens to the card — the due date day-first, the sum down to Outstanding, the interest in its box — and the six repaid drawdowns list as rows with their Repaid tag.
+2. ✅ The Balance Sheet lists every account on its own (「这个balance sheet 没有分父子account？」) — answered: yes, today it lists each account under its section in code order; only the Cash Flow nests accounts under their Chart of Accounts parent (2026-09-04). Proposed the same here → 「可以，做」 — branch `feat/bs-parent-accounts`: within each section the accounts sharing a Chart of Accounts parent sit under it, the parent a row of its own carrying their subtotal and folding like a section (measured on prod: CASH AT BANK, STOCK, DEPOSIT & PREPAYMENT, ACCRUALS and LOAN FROM RELATED PARTIES are the balance-sheet parents; no account on the sheet in May–October is itself a parent). The Cash Flow's rule: one level; a parent with one account in the section adds no row (the trade-finance account under CASH AT BANK sits in liabilities on its own). Levels: L1 totals, L2 sections, L3 parents folded, L4 every account (the default), L5 with the ledger lines. Edit Layout lists every account on its own; the Excel / PDF download carries the parent rows. Display only — every account and total unchanged. Checked locally (the three groups, L2–L5, one parent opened at L3, Edit Layout flat and back). Shipped in #1082; on prod (read-only): every balance-sheet account comes with its parent; May–September every account and amount is the same as before the change (October differs only in the running month's WIP / finished-goods estimate from the production orders, which moves with the day's production, and the earnings line that carries it); October shows CASH AT BANK (two bank accounts), STOCK (WIP, finished goods) and ACCRUALS (seven) as parent rows with their subtotals, the trade-finance account alone in liabilities, Balanced ✓, L1–L5 (L3 folds the parents, L4 opens them).
+
+## 2026-10-21 — 🔵 Six questions from the owner (「有几个要确定 … 可以先确定」, with two screenshots: Creditor Aging's Trade Finance block, Other Debtor Bills) — answered with proposals; nothing built until he picks
+
+1. ❓ P&L estimates when a recorded amount turns out wrong (「如果我放了amount但是发现放错了，那么他不会重新放回estimate amount？」) — answered: every estimate is worked out each time a report opens; nothing is stored. (a) The running month's recurring costs (the yellow "est." rows, `src/lib/expense-estimates.ts`): an account that nets to nothing so far this month shows last month's amount; anything recorded replaces it; voiding or deleting the wrong entry (or moving it to another month or account) brings the estimate back by itself; editing it to the right amount shows the right amount. (b) Month-end FG / WIP with the Stock Take left blank: the production-order valuation; a typed figure wins; clearing it (or 0) and saving removes it and the estimate is back — so a true zero cannot be typed. (c) This month's labour before it is posted: the figure to date; Unpost brings it back. Caveat offered: a recurring cost that really does not happen this month keeps showing its estimate until the month ends.
+2. ❓ No AR invoices under Debtors (「我没发现ar invoice 在我的debtor part」) — proposed together with item 6.
+3. ❓ What Creditor Aging's Trade Finance block is still for, now that drawdowns and repayments are both AP Payments — answered: the AP Payment moves the money; the block is the line's own statement — each drawdown's due date (aged by due date), its interest and bank charges (corrected here, e.g. when the bank's figure differs), repaid and outstanding, the check that the drawdowns add up to the line's account balance, and the line's setup. Open drawdowns also appear in the aging list's Trade finance section since 2026-10-17. Proposed: keep it, listing only the drawdowns still owed by default ("Show repaid (n)").
+4. ❓ Creditor List's other creditors vs the Other Creditors page (「是不是一样？」) — answered: the same records (`other_parties`); Creditor List is the read-only overview of suppliers and other creditors, and its Edit / + New Other Creditor open the Other Creditors page. Proposed: Creditor List as the one door — Other Creditors leaves the sidebar and the other creditor's form opens as a popup from the list (Debtor List the same).
+5. ❓ The trade-finance limit / used / available (keyed in Settings) has nowhere to be seen — wanted as a card on Creditor Aging. Today: a grey line in the block's title and the AP Payment form's drawdown box. Proposed: a Trade finance card in Creditor Aging's KPI row — available, with the limit, used and % used under it; red when over the limit.
+6. ❓ Other Debtor Bills to hold only the bills, with the sales invoices of item 2, like AP Invoices — proposed: the page becomes AR Invoices (Debtors): one grid of sales invoices and other debtor bills (kind and status chips with counts, a customer picker, tick-box print / export); New Bill / Scan Bill on the title row; double-click opens (an invoice its own page, a bill its popup); right-click Open / Print / Receive (and Edit / Copy / Void for a bill); the customer statement stays at the foot (as the supplier statement on AP Invoices). Leaving the page: the aging card (Debtor Aging lists other debtors since #950), the names & contacts fold (Debtor List), the receipts fold (Daily › Receipts).
+
+**His replies (2026-10-21, with a P&L screenshot and Creditor Aging's Trade finance rows; 「先确定」)**: B (item 2 + 6, AR Invoices) 「可以」; D (item 4, Creditor List as the one door, popup form) 「可以」; E (item 5, the Trade finance card) 「要做」. Two asked back, answered: **A** 「为什么 director remuneration 没有呢？」 — measured on prod: 900-0025 Director Remuneration has nothing in July, an amount in August (with a one-off bill dated in August) and September, nothing yet in October; the rule wants each of the last three months, so July keeps it out — it qualifies from November once October is recorded. Offered: (a) two months instead of three for every account, or (b) a Settings list of accounts always estimated at last month's amount (recommended). **3** 「还欠的提款creditor aging 上面不是显示了吗？」 — yes, the open drawdowns are rows of the aging list (Next Due) since 2026-10-17, so the block repeats them. Proposed: retire the block — a drawdown's due date / interest / bank charges from a right-click popup on its aging row; the drawdowns = account balance check and an "All drawdowns" popup (repaid ones too) on the Trade finance card; the line setup to Settings › Trade Finance Lines. Building B, D and E with A and 3 once he answers.
+
+**His next replies (2026-10-21, three screenshots — Creditor Aging's list twice, Monthly P&L; 「先确定」)**: (A-b) the always-estimate mark 「别在setting，在COA 可以吗？」 — proposed: a tick on an expense account's Edit form in the Chart of Accounts, a tag on the list. (3) 「不明白 … 就把那些信息显示在这边不行？」 — proposed again: the Trade Finance block goes; each drawdown row of the aging list opens (›) to its principal, interest, bank charges, repaid, outstanding and due date, the three editable there; the repaid ones behind a "show" line in the section; the limit card carries the limit and the drawdowns = account balance check; the line setup to Settings. New asks: (7) 「为什么这个没有做满？」 — measured on prod: the Creditor Aging list is pinned at its columns' saved widths (1,499 of 1,838 px) — a column was dragged once on that browser, and the 2026-10-01 rule keeps a dragged table exactly as wide as its columns; proposed: a list table never ends short of its card (dragged widths act as minimums); a double-click on a column edge resets it today. (8) 「p&L 这些的sep2026 旁边没有线条？」 — the month reports keep to their content width (2026-10-01) and their columns draw only a left line, so the last column has no line on its right; proposed: a closing line on the right of every report table. **Owner: 「可以，全部做」** — building in five parts: (7)+(8), then the Trade finance card with the block folded into the aging list, the estimate mark in the Chart of Accounts, the one-door Creditor / Debtor List, AR Invoices. (7)+(8) on branch `feat/finance-1021-batch`: a dragged list table is at least as wide as its card (its dragged widths act as minimums); a month report narrower than its card gets a closing line on the right (checked locally: a list pinned at 380 px filled its 966 px card; the report's last header and body cells carry the line) — shipped in #1076. Part 2 on branch `feat/creditor-aging-tf-in-list`: the Trade Finance block under Creditor Aging's list is gone. Each line has a card in the KPI row — what is still available under its limit (big), the limit, what is used and its share, and the drawdowns = account balance check (red when over the limit or when it does not tie; no limit set → what is used). Each drawdown row opens (›) to its paid supplier, principal, interest, bank charges, repaid, outstanding and due date — interest, bank charges and due date typed in place (read-only as at a past date); the row's second line no longer carries the interest (it ran under the Trade Finance tag). The repaid drawdowns sit behind "Show n repaid drawdowns" at the end of the section, with the same figures. Setting up a line moved to Settings › Trade Finance Lines ("+ Set up another line"; with no line yet, the set-up card itself). Checked locally on made-up drawdowns (the card, a row opened, an interest keyed — dated on the drawdown day — the repaid ones shown, the Settings card with and without a line) — shipped in #1077. Part 3 on branch `feat/coa-estimate-monthly`: an expense or cost account's Edit form in the Chart of Accounts has Estimate · Off / Every month; ticked, the running month's P&L shows it at last month's amount (an amber est. row) while nothing is recorded, without the three months of history the automatic rule needs — the same rule otherwise (only the running month; anything recorded replaces it; nothing last month = nothing shown). The list tags it "est. monthly"; a code change keeps the tick; the P&L footnotes name it. (Record 0245, self-applied.) Checked locally: the Edit form sends the tick, the list shows the tag — shipped in #1078. Part 4 on branch `feat/party-list-one-door`: the Debtor / Creditor List is the one door for other debtors / creditors — double-click or Edit opens the party's form in a popup right there (the register page's fields: name, contact, phone, email, SSM no., address, TIN, SST, currency, bank, notes), + New Other Creditor / Debtor opens a blank one, and an other party's row menu adds Set Inactive / Active and Delete (only without bills or payments). Customers and suppliers still open where they are kept. Other Creditors left the sidebar (its page still answers ?tab=ocreditor). Checked locally (the popup filled from the list, a change saved, a new one opened, Set Inactive sent) — shipped in #1079. Part 5 on branch `feat/ar-invoices`: Debtors › AR Invoices replaces Other Debtor Bills (its address lands on it too) — sales invoices (INV) and other debtor bills (OD) in one list like AP Invoices: chips by kind and status with counts, a customer picker, KPIs (open · all / sales invoices / other debtor bills), tick rows to print (bills as vouchers, invoices as their PDF) or take them to Excel; double-click opens an invoice's own page or a bill's popup; right-click Open / Print / Receive, and Edit / Copy / Void for a bill. Scan Bill / New Bill open the bill form in a popup (Scan Bill with its scan box open); New Receipt goes to Receipts. Receive opens Receipts with the invoice (at what is still owed) or the bill (in full) ticked. An invoice dated before the books opened reads Before opening and owes nothing here — its balance is in the opening balance, so the open figures match Debtor Aging (measured on prod: 170 such invoices, 77 of them unpaid on their own). The customer statement stays at the foot; the aging card, the names list and the receipts fold left the page. Checked locally (the list and chips, a Before opening row, Receive for an invoice and for a bill, Scan Bill).
+
+## 2026-10-20 — 🔵 What is still not built from the design — the owner's answers (with a phone screenshot)
+
+Asked 「还有什么是设计稿没做的？」 after the picks below were done; answered with six. His replies:
+
+1. ✅ Duplicate on Payment Vouchers, AP Payments (without the knock-offs) and Receipts — 「duplicate 可以做」. (Journals already have it.) On branch `feat/duplicate-pv-ap-receipt`: Duplicate on each row's right-click menu and in its popup opens the NEW form filled from it, dated today — nothing is recorded until it is saved. A voucher copies its payee, lines, paid-from, accrual and description; a transfer its accounts and amount; an AP payment its creditor and paid-from, never its knock-offs (the bills are ticked again) — nor its description, which on these books names the bills that payment paid (follow-up from the prod check, #1051 — checked on prod read-only: the same voucher's copy now has its creditor and bank and a blank description). A Supplier / Other Creditor Payment row from another page duplicates as a new AP payment to the same creditor from the same bank; an old Fund Transfer as a new transfer. A customer receipt copies the customer, method and amount (no knock-offs); an other-debtor receipt the party and bank; an official receipt who it is from, the description, the bank and the lines. Never copied: the reference, the bill no. / date, the notes, the attachments. The form's title says what it was copied from; Esc closes an untouched copy at once. With it, BUG-2026-10-20-346: after a post, the other-debtor receipt form (and the old Other Creditor Payments page) stayed on "Loading bills…" until the party changed. Shipped in #1049 and checked on prod read-only (each copy opened and closed with Esc / Cancel, nothing saved): a payment voucher's copy came up titled "copy of" its number, dated today, with its payee, paid-from, description and line, the reference and bill no. blank, and Esc closed it at once; an AP payment's copy had its creditor and bank, no bills ticked, Save greyed; a Supplier Payment row's "Duplicate as an AP payment" opened a new AP payment to that supplier from the same bank; a customer receipt's copy had its customer, bank, method and amount (all on account), no invoice ticked, the reference blank. The AP payment's description came across — it named the bill that payment paid — hence the follow-up.
+2. ✅ "Group By This Column" in the table header's right-click menu — 「可以」. On branch `feat/grid-group-by-column`: every finance table with the header menu gets Group By This Column (ticked when on) and Clear Grouping. The rows group by what that column shows — a date by its day (groups in date order, DD/MM/YYYY), money by its amount, text A → Z with the blank group last — and keep the chosen sort inside each group. Each group has a header with its count (a click folds it) and, on a table with a total row, a subtotal row that stays when the group is folded. A list of more than 500 rows opens with its groups folded. The toolbar shows "Grouped by <column> ✕"; Reset Layout clears it too. Export to Excel / PDF / Print carry each group's subtotal row. Checked locally on a made-up table (subtotals and the grand total add up; folding, the blank group, date order, the sort inside a group, Clear). Shipped in #1050 and checked on prod read-only (grouping is a view; nothing saved): the Payment Vouchers header menu lists Group By This Column, grouping by Status gave group headers, subtotal rows and the "Grouped by Status ✕" chip — but each open advance became its own group, because the status text carries the amount ("Approved · advance open RM …"). Follow-up #1053: a column can name its own group (`groupAccessor`); that status groups as "Approved · advance open". Checked on prod read-only: grouping by Status gives three groups — Approved · advance open, Approved · paid, VOID — whose counts equal the list's chips and whose subtotals add up to the total row; ✕ restores the list.
+3. ✅ Phone Overview: the month points on the percentage charts (Raw Material · % of sales, Direct Labour · % of sales) carry no percentage — 「手机版的overview 每个月份的点没有percentage」 (screenshot). Shipped in #1048: each point carries its figure above it (the line's colour; a month without sales has no point and no label), with room left above the highest point and at both ends. Checked on prod read-only (the phone page at 390 px): 3 and 6 months read cleanly, the latest month's label equal to the card's own figure; at 12 months the labels printed over each other. Follow-up #1052: past six months every other label sits under its point, a size smaller — checked locally on made-up months and on prod read-only at 12 months: every label readable on both charts.
+4. The four open questions — the owner's answers (2026-10-20, reply by reply):
+   - ✅ The Currency & FX page (monthly rates, FX gain / loss account, Confirm bank amount — today each document keeps its own rate, the owner's 2026-06 rule) — 「要」. Mapped first: every rate is keyed per document, nothing stores rates by month, FX differences post to 530-0000 (hard-coded), AP Payment refuses foreign bills. Measured on prod 2026-10-20: no foreign-currency document, party or price-list row at all. His rulings on four questions: (1) a monthly rate is only a default — each document keeps its own rate, changing the table never changes a posted document; (2) FX gain and loss both to 530-0000 for now; (3) the yuan is **CNY**, replacing RMB everywhere; (4) all three steps. Plan: `docs/superpowers/plans/2026-10-20-currency-fx.md`.
+     - ✅ Step 1 — the yuan as CNY, shipped in #1057 (checked on prod read-only: a supplier's Edit form offers MYR, CNY, USD, SGD, EUR — closed without saving): the party currency list (MYR, CNY, USD, SGD, EUR), the supplier price list, its price history and goods in transit store CNY, the GRN landed-cost currency offers CNY; RMB typed or stored reads as CNY. The three tables whose CHECK only knew MYR / RMB are widened before the first CNY write (only then).
+     - ✅ Step 2 — Setup › Currency & FX page, shipped in #1060 (checked on prod read-only: Setup lists Currency & FX after Chart of Accounts; the page shows both accounts on 530-0000, Save greyed, no currency yet; `GET /api/fx` answers the defaults and the six months to October — nothing keyed): Setup gains Currency & FX (after Chart of Accounts). Card 1, FX Gain / Loss Accounts: where a realised difference posts (a gain credits the first, a loss debits the second; both 530-0000 until he changes them; each must be an active account that takes postings). Card 2, Monthly Rates (1 unit = RM): one row per currency, the six months to this one, each cell keyed in place (Enter or leaving saves, empty clears, an unreadable one turns red and is not saved), + Add currency, × removes one (its rates go; documents keep theirs). A banner names the currencies with no rate this month. Every change audited (the Audit Log lists it as Currency & FX). The supplier payment, its edit and PI Mark Paid post the FX difference to those accounts; the Supplier Payment list's bank lookup skips every FX account. The month's rate is now the default on the Supplier Payment rate box ("from Setup" / "edited", or "No … rate in Setup"), the GRN → purchase invoice booking rate and Mark Paid; the Supplier Payment invoice list shows its RM amounts as RM (they printed under the foreign code) with the foreign total and rate beside them. Checked locally on a made-up page.
+     - ✅ Step 3 — AP Payment pays foreign-currency bills, shipped in #1061 (checked on prod read-only: every voucher row carries the new currency / rate fields — the columns self-applied — and none is foreign; an RM supplier's New AP Payment form lists its bills in RM with no rate box, as before — closed without saving; the page's (i) names Setup › Currency & FX): the Supplier Payment page is no longer the only door. A foreign bill on the New AP Payment form shows its currency and booking rate ("USD @4.45") and what is still payable in that currency; it is ticked and typed in its own currency. One currency per payment; no advance and no trade-finance drawdown on a foreign payment. The rate box opens on the payment month's rate from Setup; the form shows "USD x × rate = RM y" and the FX gain or loss against the invoice rate. AP is cleared at the booked RM, the bank pays foreign × rate, posting goes through the supplier payment's own builder (FX on the Setup accounts). The popup and the print show the currency, the rate and each bill in its currency.
+     - ✅ Step 4 — Confirm bank amount, shipped in #1062 (checked on prod read-only: every voucher row carries the confirmed-at field — the columns self-applied — none is foreign, so no row reads "bank amount pending" and Daily Cash Position shows no BANK AMOUNT PENDING card (`fxBankPending` answers empty); a posted AP Payment's popup now shows its ledger entry — creditors DR, HLBB CR — and its bank state instead of "Nothing posted yet"; no console errors on either page. The confirm itself waits for the first foreign-currency payment): a foreign-currency AP payment posts at approval at the payment's rate and reads "Approved · bank amount pending" (amber) until Finance keys the RM the bank debited — right-click → Confirm bank amount, or the button in its popup. The box shows the USD paid, the invoices' booked RM and the RM posted (the estimate); typing the bank's RM shows the actual rate and the FX gain / loss against the invoices, and warns when the figure is more than 10% from the estimate. Confirming re-posts the settlement under the same number with the Supplier Payment page's own edit: each bill still clears its booked RM, the bank leg becomes exactly the bank's RM (shared over the bills by what each paid in USD, to the sen), the difference goes to the Setup FX accounts; the voucher keeps the actual rate and RM and who confirmed it ("Bank amount: name · date" in the popup; keyed again = corrected the same way). The RM the estimate already had re-posts nothing. A payment already matched in Cash Book refuses — unmatch it first. Daily Cash Position lists the pending ones (BANK AMOUNT PENDING) with a link to Payment Vouchers. The print shows each bill's RM as the bank paid it. With it, BUG-2026-10-20-350: a posted AP Payment's popup showed "Nothing posted yet" under Ledger entry (it read the voucher's own entry; the money is on its settlement under the same number — measured on prod: 0 legs read, 2 there) — it now shows the settlement's entry and bank state. Record 0244 (self-applied). Checked locally on a made-up USD payment (the list, the menu, the box with a mistyped figure, the popup after confirming, the Cash Position card).
+   - ⚪ KPI cards on Stock Take / Opening Stock / Supplier Discount — 「不需要」. Not doing.
+   - ⚪ The phone's Month / Quarter / Financial Year on P&L, Cash Flow, Balance Sheet and aging as at a past month-end — 「不需要先」. Not now.
+   - ✅ The agings' own company picker — 「不需要」. Nothing to change: the picker already renders nothing (the company list holds only the group, so `CompanySelect` hides itself — `useCompanyOptions` in `src/pages/accounting/shared.ts`); the design's company switch lives in the top bar.
+   - ✅ His own two: the trade-finance limit — 「填了」, measured on prod 2026-10-20: `GET /api/accounting/trade-finance` gives line 310-0020 a limit, used = the line's balance, available = limit − used; the swipe back in the iPhone home-screen app — 「可以」 (works).
+5. ✅ Asked again 「还有什么设计稿没做的？」 once Currency & FX was done: everything he picked is built; what is not built he declined, postponed or kept as it is. One thing had not been settled — the Financial Dashboard's seven tables (Income Statement, the two salary tables, Cost Structure, Cash Flow, Balance Sheet, Financial Ratios) have the design's colours but not the table header menu (export, columns, drag), and Contra's tick list is a form's picker — owner 2026-10-20: **「不需要，先这样」**. Left as they are; the design list is closed.
+
+## 2026-10-20 — 🔵 The owner's picks from the design list (his answers item by item, with a screenshot of Creditor Aging's lower half)
+
+1. ✅ Trade Finance limit — 「这个确定一下，应该是trade finance的银行把」: per trade-finance line (the lender). Shipped in #1041, checked on prod read-only (Settings lists the line: tenor, no limit yet, used = its balance; the owner keys the limit there): Settings › Trade Finance Lines lists each line with its default tenor and a limit the owner keys (blank = no limit), Used (drawn and not repaid = the line's balance) and Available (limit − used, red below zero); saving posts nothing. Creditor Aging's trade-finance block shows "limit · available"; the AP Payment form's drawdown box shows limit / drawn / available and warns — never blocks — when the drawdown (payment + interest) goes over (not on an edit, where the line already counts the draw). The owner keys the limit himself. Measured on prod 2026-10-20: one line, 310-0020, one lender, tenor 90 days. Owner gave a temporary limit (the figure is in the checkpoint) — build Settings › Trade Finance Lines (tenor + limit, used / available, a warning when a payment goes over); he keys the limit himself.
+2. ✅ Credit / Debit Notes — Edit, Duplicate, Delete (delete hides and keeps the record); **no Approve step** (「approve 不需要」). Shipped in #1036 and checked on prod read-only — both lists, the return picker and an invoice's detail read through the deleted-note filter on Postgres; the debit note's price box kept "127"; there are no notes on prod yet, so the menu and popup show with the first one: the row menu Print / Edit (draft) / Duplicate / Post or Back to Draft / Delete (draft, confirmed), double-click opens the note with the same actions; Edit and Delete only on a draft (a posted note goes Back to Draft first); a delete hides the note and keeps it, frees its delivery return, and every list, the invoice's note list and the return picker leave it out. The debit note's price box keeps what is typed (the credit note's 2026-06-12 fix), and a failed save now says why.
+3. ✅ Fixed Assets — undo a month's depreciation, restore a disposed asset, export the month's depreciation list (「这个要做」). Measured on prod 2026-10-20: no assets and no depreciation yet. Shipped in #1040, checked on prod read-only (the page and its reads; Undo / Restore appear once there are assets): Undo on the latest posted month only (months go back latest first) — each of its runs is reversed leg by leg (Journal Entries shows the pair as one REVERSED · UNDONE row, the reports net the month to nothing), the month's register rows go so it can be posted again, and the trail stays in the ledger and the audit log; Restore on a disposed asset puts it back in use (a dispose posts nothing, so neither does its undo); the month's list downloads as Excel (posted and not-yet-posted rows, with a status column).
+4. ✖ Edit Layout "Reset to default" — not needed.
+5. ✖ Clean-Up Check — not now (「可以不需要先」).
+6. ✅ AP Invoices — tick-box bulk print / export; row menu Print / Edit / Copy / Void (「这个需要」). Shipped in #1039, checked on prod read-only (a box per row; one ticked → the Print / PDF · Excel bar; a PI's menu Open / Print / Pay; a bill's Open / Print / Edit / Copy / Void / Pay — nothing pressed): tick rows (the box only — a click on the row still does nothing) → Print / PDF or Excel; an AP bill prints as its voucher, a purchase invoice as its own PDF (several → one combined PDF) through the loader Procurement's list uses (`src/lib/pi-print-load.ts`, now shared), and anything that could not be loaded is named, not dropped. Right-click: Open, Print; an AP bill's Edit (unless void) / Copy / Void or Unvoid, as its popup; Pay while open. A purchase invoice has no Copy anywhere and is edited or cancelled on its own page — Open goes there.
+7. ✅ Creditor List — a row menu with Edit only (「可以加右键edit 就好」). Shipped in #1037, checked on prod read-only (right-click shows the one Edit): right-click a row → Edit, the same place a double-click goes (a supplier's page, an other creditor's form); the Debtor List is the same component and gets the same one item.
+8. ✅ Supplier Discount — restore a cancelled note (「要」). Shipped in #1042, checked on prod read-only (the two cancelled notes show Restore; not pressed): a CANCELLED row gets Restore — it is posted again as it stood (the supplier is owed that much less again; DR 400-0000 / CR the mapped purchase account under a stamped restate source, dated on the note; the cancelled set stays hidden). Its earlier knock-offs against bills are not put back (the cancel re-opened them; they may have been paid since). Cancelling it again reverses the restored legs — the cancel now mirrors whatever is live, with a stamped reversal when the note was cancelled before.
+9. ✅ The Payment Vouchers table standard on the remaining finance tables (「这个可以」). The lists: the e-Invoice pair in #1045 (checked on prod read-only — 600 candidates in the grid, its row menu Generate XML, not chosen); Corrections was already the grid; Self-check stays the design's list whose items open under the row (like the agings' arrows). The editor tables — Supplier Discount (edited in its row, the owner's 2026-09 ask), trade-finance draws, Stock Mapping, Opening Stock, Opening Balance, Stock Take, Labour, Cash Book — already have the v2 look and keep editing in place: owner 2026-10-20 「可以，编辑表保持现在这样」. Batch 1: both e-Invoice lists are the grid (header menu — export, columns — draggable headers, its own search and windowing); a submission's steps (Mark as Submitted / Record Result / Cancel, by its next step) and View XML on right-click or ⋮, double-click for its XML; a candidate's Generate XML on right-click; no action buttons in the rows. **Debtor / Creditor Aging keep their expand arrows** (「这个箭头展开可以保留」).
+10. ✅ Financial Dashboard — **first, desktop and phone**. Done: #1033 (desktop), #1034 (phone), #1035 (from the prod check), each checked on prod read-only. Both halves checked on prod read-only after #1033 / #1034 (desktop: every bar in the design's colours, hollow dots, the pointed period lifting while the rest fade, the tooltip card, 6 months chosen; phone: a tap on September moved every card to September and each figure equals the desktop's — revenue, its gap to plan, production and non-production salary, RM per head). The check found four things the design draws otherwise, fixed in #1035 and checked on prod read-only (desktop: the months and the pill tabs; phone: money out as an amount, the nine cash sections in the statement's order, their sum equal to the net change but for rounding): months read "Jul 2026" (not "2026-07"); the dashboard's tabs are the design's white pills on a grey track; the phone's money out reads as an amount; the phone's cash sections in the statement's order and in words (owner: 「先把dashboard 那边做好，就是我设计稿那边的动画，颜色，曲线等等，电脑版和手机版的」). Desktop built on branch `feat/finance-dashboard-design-look`: the design's palette (teal actual, red dashed forecast, its 12 band colours, cash in / out / net, assets / liabilities), its chart (warm-grey axes with ticks, faint grid, bars rounded 3 easing over 0.5 s, the pointed period lifting with a shadow while the others fade, hollow dots on smooth lines), its tooltip card, chips and switches, table colours, rows that fade in, only the periods that have happened, 6 months from July by default or 12. Shipped in #1033. Phone on branch `feat/m-finance-dashboard-design`, against the owner's phone design ("Hookka Finance Mobile"): the last four months that happened, one month chosen for every card by a tap (a bar or a month row), the Income Statement's Show picker (the desktop's lines less Stock Movement), the month's figure in whole ringgit with its pill against the forecast, the mini chart (teal bars, the chosen one full; the forecast a smooth red dashed line with hollow dots), Production / Non-Production Salary and Cost Structure with a share bar, a month-total list and (production) the tiles, Cash Flow with its sections behind one tap, Balance Sheet and Financial Ratios (the owner's 10-19 「要」) as tiles. 6 months by default as the design (6 / 12 switch); **the colours do not follow the design**, and **the phone version differs from the owner's design** (「颜色那些都没有更新。手机版的和我之前设计的也有不一样」) — compare with the design files and fix.
+11. ✅ Animations (open / switch ≈150–200 ms) and smooth forecast lines on the phone (「要」). The phone's smooth forecast lines shipped with the phone dashboard (#1034). Shipped in #1044, checked on prod read-only (a tab's content runs fin-fade 0.16 s; a voucher's popup fin-pop 0.18 s over a fin-fade 0.15 s backdrop): a finance page's content fades in as it opens or its tab switches (0.16 s), a document popup rises in over a fading backdrop (0.18 s / 0.15 s); anyone whose system asks for less motion gets none; no fill mode, so nothing keeps a transform once it has arrived.
+12. ✅ "Cash Position" → "Daily Cash Position" in the sidebar and the tab list (「要」). Shipped in #1037, checked on prod read-only: the sidebar, the tab list, and everywhere the name is printed — the print page and its heading, the Get-image picture, the phone's share title, Self-check's "Open Daily Cash Position", a checked voucher's "pending in Daily Cash Position". The page title already read so. Cash Flow's "Current Cash Position" figure is a different thing and stays.
+13. ✅ Chart of Accounts — the design's list (status, row menu Edit / View Ledger / Add Sub-account / Active-Inactive) **and keep the drag tree** (「运用设计稿那样，单拖动的树状图也需要」). Shipped in #1043, checked on prod read-only (207 accounts, 2 inactive; the list by section; a group's menu Edit / View Ledger / Add Sub-account / Set Inactive; double-click opened a bank account's Edit form, closed unsaved). The check found the chart also carries SRE / SFA / SAD / SBS (read "SFA · SFA", and the Edit form's picker showed "(None)" for them) and a double-click selected the word under it — fixed in #1046 and checked on prod read-only: a List / Tree switch on the title row (List first; the choice is remembered on the browser; the tree is unchanged, drag and all); KPIs Accounts (n inactive) and Control accounts; the list by section in tree order with an indent — Code, Account Name, Cash Flow, Special Type, P&L Category, Balance (Dr / Cr; a group shows what sits under it), Status — inactive accounts listed faded; double-click opens Edit (name, parent among the section's groups, cash flow, P&L category, special type, status; the code via "change", history follows); the row menu Edit / View Ledger / Add Sub-account (groups only — a posting account is never turned into one) / Set Inactive (refused while it has a balance) or Set Active.
+14. ✅ Trial Balance — row menu View Ledger / Edit Account (「要」). Shipped in #1043, checked on prod read-only (right-click shows both; not chosen): right-click an account → View Ledger (as the double-click) or Edit Account (opens that account's Edit form on the Chart of Accounts).
+15. ✅ Phone swipe-back (owner 2026-10-20, tried in the iPhone home-screen app: 「可以」) — owner: 「这个应该有了不是？」, then 「做」 (for the app on the iPhone home screen). On branch `feat/m-finance-dashboard-design`: every phone Finance screen, a drag from within 28px of the left edge past 30% of the width slides back to the Finance menu — only in the iPhone home-screen app (`navigator.standalone`), where nothing else does it. In a phone browser the edge swipe is the browser's own back (each finance screen is its own address); the app installed on the home screen (manifest `display: standalone`) has none on an iPhone. Asked which way he uses it.
+16. ✅ Creditor Aging's lower half — shipped in #1038, checked on prod read-only (no Repay, no Contra, no statement on Creditor Aging; Contra under Monthly; the statements at the foot of AP Invoices / Other Debtor Bills): the trade-finance block's Repay is gone (Creditor Aging's note now says to repay with an AP Payment on Payment Vouchers); Contra is its own page under Monthly (sidebar after Fixed Assets, tab `contra`); the supplier statement sits at the foot of AP Invoices and the customer statement at the foot of Other Debtor Bills (neither page's own list changes); the block still sets each draw's due date, interest and bank charges. Asked earlier — 「我attach的tf part, contra, statement这些还有需要吗？ supplier statement 可以做在ap invoice 那边」. Measured on prod 2026-10-20: Contra has never been used (no 490-0000 entry, 2025–2026); the trade-finance block is where each draw's due date and interest are set (the draws carry due dates other than the 90-day default), its Repay duplicates AP Payment's repay and its Settings would move to Settings › Trade Finance Lines; the supplier statement can move to AP Invoices (owner's suggestion). Waiting for the owner on Contra / the block. Owner: the block's **Repay is removed** (「拿掉」 — repay through AP Payment); **Contra moves to the sidebar's Monthly** (「这个放去side bar 那边的monthly」); the **supplier statement moves to AP Invoices**, the **customer statement to Other Debtor Bills** — and later Other Debtor Bills becomes **AR Invoices**, taking in every sales invoice to customers (「到时other debtor bill 要改成ar invoice, 把全部开给customer的sales invoice 接进来」, not yet).
+
+## 2026-10-20 — 🔵 The owner's next ask (「还有什么是claude design 给你了还没有做的？」)
+
+1. ✅ List what of the Claude Design handoff (Finance & Forecasting v2: the prototype, its README and the spec `docs/superpowers/specs/2026-10-16-finance-v2-design.md`) is not built, leaving out what the owner already declined — answered in chat 2026-10-20 (a page-by-page read of the prototype against the code); nothing to build until he picks. Not built:
+   - Functions: (1) Trade Finance line limits (Limit / Used / Available; the payment form warns over the limit) — only the tenor exists; (2) Duplicate on Payment Vouchers, AP Payments (without the knock-offs) and Receipts (journals have it); (3) Credit / Debit Notes: Approve step, Edit, Duplicate, Delete, double-click detail; (4) Fixed Assets: undo a month's depreciation, restore a disposed asset, export the month's depreciation; (5) Edit Layout "Reset to default" on P&L / Cash Flow / Balance Sheet; (6) Settings' Clean-Up Check (accounts with no postings and no children, drafts older than 30 days, PI lines with no stock group, customers missing a TIN, duplicate supplier names — each a count and a button; today's cleanup card has three checks and no buttons); (7) AP Invoices: tick-box bulk print / export, row menu Print / Edit / Copy / Void; (8) Creditor List row menu (Edit / New AP Bill / Supplier Discount / Show Aging); (9) Supplier Discount: restore a cancelled note.
+   - Foreign currency (kept by default in 2026-06, never asked): (10) the Currency & FX page — monthly rates, an FX gain / loss account picker, "Confirm bank amount".
+   - Tables: (11) the Payment Vouchers table standard is not yet on — the e-Invoice lists, Debtor / Creditor Aging (expand arrows where the design opens a popup on double-click), trade-finance draws, Contra, Supplier Discount, Stock Mapping, Opening Stock, Opening Balance, the Financial Dashboard's seven tables, Stock Take / Labour / Self-check / Cash Book; (12) "Group by this column" in the header menu.
+   - Look: (13) the Dashboard's 6 months by default with a 6 / 12 switch (today 12 + forecast months); (14) open / switch animation, smooth forecast lines on the phone; (15) "Cash Position" still the sidebar / tab name (the page title is "Daily Cash Position"); (16) KPI cards on Stock Take, Opening Stock, Supplier Discount, Chart of Accounts; (17) Chart of Accounts as a list with a status column and row menu (today a drag tree); (18) a Trial Balance row menu.
+   - Phone: (19) swipe back from the left edge; (20) Month / Quarter / Financial Year on P&L, Cash Flow, Balance Sheet, and aging as at a past month-end.
+
+## 2026-10-19 — 🔵 The owner's answers on what is left (「1 做，2 做，3这个确定一下之前的呢？ / 4 不理先， 5不做 6不做，7 不做 / 8 不做 9 不做」)
+
+1. ✅ e-Invoice submission tracking (MyInvois) — **做**. Shipped in #1029 and checked on prod read-only (the page, its three views and both reads; nothing generated — the owner presses Generate). Follow-up: the Generate list leaves out only the balances keyed on the Opening Balance page, so a real invoice counted into the opening is listed like the other pre-opening invoices; amounts plain under "Total (RM)". Built: Generate (a list of issued invoices without one, each with its buyer TIN; Generate XML per row, Generate All Ready for buyers with a TIN), Mark as Submitted / Record Result / Cancel as dialogs, REJECTED added to the status check (runtime, read from the catalogue), the design's four cards and columns, Copy XML / Download; the XML escaped, with the invoice's own SST; no general-public TIN borrowed for a missing one; keyed opening balances not listed. Found BUG-2026-10-20-345 on the way (Generate could not save a total with cents). The banner says "Send each invoice through MyInvois" — the design's "Upload each XML" is not how the MyInvois portal takes documents (its batch upload is an Excel template). The design: not connected to LHDN; the page builds the UBL XML and keeps the record — Mark as Submitted (the Submission ID MyInvois gave), Record Result (Valid with the LHDN UUID / Rejected with the reason), Cancel within 72 h of validation; an "Uploaded To MyInvois" column, statuses Pending / Submitted / Valid / Invalid / Rejected / Cancelled, four cards.
+2. ✅ SST tax codes, per-document numbering, the new landed-cost method (the design's Setup › Settings) — **做**; then, shown today's state (sales tax rate 0%, no SST on any sales invoice; payment / receipt prefixes per bank; the landed-cost card spreads onto GRN batches, which nothing has used since purchases stopped going through GRN), the owner answered 2026-10-20: **(a) SST — 「不收」**: no tax codes (every one would be 0); the rate card stays. **(b) Numbering — 「可以」**: keep the per-bank payment / receipt prefixes; Settings › Document Numbering becomes the design's table (Document · Prefix · Middle · Restart · Next Number Looks Like) with every document's next number; the self-numbering documents (journal, credit / debit note, purchase invoice, supplier credit note, other creditor / debtor bill) take an editable prefix (kv `doc_type_prefixes`); the sales invoice is shown, not changed; a prefix applies from the next document; the next number itself is not editable (lowering it would repeat numbers); no two kinds of document share a prefix — shipped in #1031 and verified on prod read-only (every row's next number = the latest number on file + 1 — payment / receipt per bank from this month's counters, journal by count, the others highest + 1; the sales invoice shown fixed; nothing saved). Seen there: one bank has no prefix set, so its payments and receipts number with the PV / OR defaults. **(c) Landed cost — 「不需要，暂时还没有」**: not built.
+3. ⏸ Adding pre-opening invoices one at a time — owner: confirm the earlier ones first (「确定一下之前的」). Reported 2026-10-19/20: the pre-opening customer invoices not in the opening are one customer's invoices already found to be off the books in July (hidden; voiding them is the owner's call) and two customers whose openings were never done (the owner said in July he would provide them; the playbook is the Carress one — their statements, invoice by invoice, then ar-include and a re-post). Owner 2026-10-20: 「这个不做先」 — not now. Also: every customer's KYC lacks a TIN, so no e-Invoice can be generated yet — the owner will fill them in (「这个到时我去补」).
+4. ⏸ DR-2608-001 (its invoice is fully paid, so no credit note) — 「不理先」.
+5. ✖ FY 2025/26 Close Year — not doing. 6. ✖ The stock system (stopped since March) — not doing. 7. ✖ Per-company Balance Sheet — not doing. 8. ✖ CIMB statement reading — not doing. 9. ✖ Trying Cash Book pick-matching on October's HLBB statement — not doing.
+
+## 2026-10-19 — 🔵 The owner's next asks (「先做 Reference 栏，然后优化加载速度，手机和网页版，尤其是overview 和dashboard」; 「为什么我的手机版dashboard 只有两个dashboard?」)
+
+1. ✅ Reference fields — PR #1016, verified on prod 2026-10-19 (read-only: the Reference column on the Payment Vouchers and Journals lists, the field on the Payment / Transfer, AP Payment and journal forms; GET /payment-vouchers and /journals return `reference`; the first saved reference is UNMEASURED until the owner keys one). Tests `tests/finance-reference-fields.test.mjs`: a Reference (TT / cheque no.) on payment vouchers — Payment, Transfer and AP Payment — and a Reference on journal entries, each its own field (not the description), shown on the lists, the popups and the prints (the design's pvF.reference / jvF.ref; the other-party bills already have theirs).
+2. ✅ Faster loading on the phone and the web, especially the Overview and the dashboards — measure first, then fix the slowest. Measured on prod 2026-10-19 (read-only): /overview-trend 5.6–7.8 s on every call (84–107 queries; phone Overview ≈ 8.7 s to its charts; desktop ≈ 13.8 s in one measured load, because every accounting tab first waited for all journals 1.2 s + the aging 0.9 s); /dashboard 0.35–0.7 s (already a warm snapshot, phone and desktop). Batch 1 ✅ PR #1018, verified on prod 2026-10-19: /overview-trend cold 25.2 s once (builds the snapshot; the DB was slow that hour), then 0.98 s and 1.06 s (3 queries), the same figures each time; desktop Overview — overview-trend, coa and aging start together (no journals), charts ≈ 4 s after navigation; phone Overview charts ≈ 2.7 s; Journals tab loads coa + journals only; Balance Sheet starts its own fetch at once — but /pl itself took 26.5 s. Batch 2a ✅ PR #1019: step timing in Server-Timing. Measured with it on prod (2026-10-19, read-only): /cash-position 13.4 s (bank-reco-state 6.9 s over 3 accounts, of which doc-dates 4.2 s — loaded once per account), /pl 13.5 s (gl-window 3.9 s ×2, material-replay 3.9 s, blank-month-stock 3.6 s, doc-dates 2.8 s ×2), /pl-statement 7.7 s (gl-window 6.8 s ×8 — a full ledger load per window — labour-to-date 2.65 s ×2), /cashflow-statement 3.0 s. Batch 2b (branch `perf/finance-reports-speed`): a per-request memo for reads (document dates, account aliases, labour to date, the ledger's live legs + chart), document-date families loaded together, Cash Position's accounts at once and its trade-finance names in one query. Batch 2b ✅ PR #1020, verified on prod: 9 report responses (Oct + Sep: Cash Position, /pl, P&L statement all / sofa, Cash Flow) fingerprint-identical before and after; /cash-position 13.4 → 6.0 s (108 → 75 queries), /pl 13.5 → 7.3 s; /pl-statement unchanged at 7.7 s (its eight windows still each walked every leg in JS). Batch 2c ✅ PR #1021 (/pl shares the ledger legs; liveInventory loads once; more step marks) and 2d ✅ PR #1022 (the ledger dated and resolved once per read request, each window a sum of its months — src/lib/ledger-window.ts, the old loop kept as the test reference): after each deploy the same 9 report responses stayed fingerprint-identical to the pre-change set. One run after 2d (2026-10-19 ~12:26 UTC, a fast-DB hour — /cashflow-statement, whose code did not change, ran 1.0 s against 3.0 s at the baseline hour): /pl-statement 3.3 s, /pl 2.9 s, /cash-position 0.76 s; within each request the document dates, the ledger and labour-to-date now load once. Left for the owner: keeping P&L / Balance Sheet in a snapshot like the Overview (≈1 s, but the first open after a change shows the previous copy) — not proposed for Daily Cash Position, which is ticked daily.
+3. ✅ PR #1025, verified on prod 2026-10-19 (the phone's Production / Non-Production Salary totals, Cost Structure TOTAL, Balance Sheet assets / liabilities and the six ratios for the month all equal the figures worked out from the same API payload; the seven sections in the desktop order). It surfaced BUG-2026-10-19-344 — the dashboard's equity left out the un-closed earnings (0 every month, ROE "-"); fixed in #1026 and verified on prod (equity = the Balance Sheet tab's equity side month by month; ROE now shows where equity is positive). (tests `tests/m-dashboard-sections.test.mjs`) The phone's Finance Dashboard shows 2 of the desktop's 7 sections (Income Statement — one line at a time — and Cash Flow; the design's phone mock drew only those two). Missing on the phone: Production Salary, Non-Production Salary, Cost Structure, Balance Sheet, Financial Ratios. **Owner 2026-10-19: 「要」 — bring the five over** (the same /api/accounting/dashboard payload the phone already reads).
+4. ✅ PR #1024, verified on prod 2026-10-19 (each of 7 views fetched twice after the deploy: the first computed 14–22 s in a slow-DB hour, the second from the snapshot 0.9–2.1 s; both fingerprint-identical to the pre-change set — P&L statement Oct all / Sep sofa, Balance Sheet Oct / Sep, Monthly P&L, Cost Structure this FY / FY2025) (tests `tests/finance-report-snapshot.test.mjs`) **Owner 2026-10-19: 「要」 — P&L and Balance Sheet kept in a snapshot like the Overview** (≈1 s; the first open after a change can show the previous copy, refreshed in the background). Daily Cash Position stays live (ticked daily). Scope: the P&L hub's views (P&L statement, Monthly P&L, Cost Structure) and the Balance Sheet, phone and desktop; Edit Layout stays live and a layout change clears the snapshots.
 
 ## 2026-10-17 — 🔵 Finance & Forecasting v2: the rest of the design, as the owner ranked it (his answers on "还有什么没做", item by item)(shipped in parts, each to `main`)
 
@@ -1007,7 +1698,6 @@ Ported to `main` on branch `fix/po-list-cache-main`.
 3. 🟡 Other timed refreshes listed: none go through `useCachedJson().refresh`. `joinInflight` settle deleted by URL: fixed, item 5.
 4. 🟡 Test `tests/production-poll-skip-inflight.test.mjs`.
 5. 🟡 BUG-2026-10-16-298 (branch `fix/cached-fetch-inflight-298`, after the branch above merged): identity check in the `joinInflight` `.finally` (C15 row 8 closed), test `tests/cached-fetch-inflight-identity.test.mjs` (10 started, 5 aborted, 3 finished unwatched before). Open: `releaseInflight` also finds its entry by URL (two components sharing a URL).
-
 ## 2026-10-16 — 🟡 Production order list: keep a salesperson's narrowed list out of the shared KV cache (branch `fix/po-list-cache-staging` → `staging`)
 
 Ported to `main` on branch `fix/po-list-cache-main`.
@@ -1015,7 +1705,6 @@ Ported to `main` on branch `fix/po-list-cache-main`.
 1. 🟡 Confirm with evidence: code read, prod measured read-only (3 active SALES users; page use UNMEASURED). See BUG-2026-10-16-296.
 2. 🟡 Skip the KV read and write for scoped users, MISS write and stale refresh both (`production-orders.ts` GET /).
 3. 🟡 Regression test `tests/po-list-kv-scoped-user.test.mjs`; C22 row 4 flipped.
-
 ## 2026-10-16 — 🔵 /production poll: 304 when the order list is unchanged (branch `fix/po-list-cache-staging` → `staging`, BUG-2026-10-16-299 and -295)
 
 Ported to `main` on branch `fix/po-list-cache-main`.
@@ -1027,6 +1716,13 @@ From the 2026-10-15 perf audit (prod, read-only): each 8 s poll was 906 KB on th
 4. ⚪ Bundle split (React out of the `charts` chunk, lazy `WorkerLayout`): not in this branch.
 5. 🔵 Check on staging: a second poll with unchanged data returns 304, and a scan still shows within about 8 s. After deploy, prod bytes per idle poll are UNMEASURED.
 
+## 2026-10-15 — 🔵 Import / export: a blank cell must never clear a value (IT Hub HK-0002, Lim Wei Siang)(branch `fix/hk0002-import-blank-keeps` → `main`, BUG-2026-10-19-375)
+
+1. Raw-material batch import UPDATE keeps stored values for blank cells — done, test `tests/rm-bulk-import-blank-keeps.test.mjs`.
+2. Exports write an unpriced SKU as a blank cell, not 0 — done (products + inventory FG).
+3. Review fixes — done: org-scoped import, `[CLEAR]` token, whitespace notes / bad stockControl keep, cost export blank, behavioural two-org test.
+4. Open: the ticket's PRD attachment was not readable by this session (only the description text); preview / audit row / "any export imports back" for the other modules is UNVERIFIED against it. Owner to confirm what remains.
+
 ## 2026-10-15 — 🟡 HK-0005 Document scanning: keep originals, learn corrections, leaner prompts (branch `feat/hk0005-scan-originals-learning` → `staging`)
 
 Ticket HK-0005 (Lim Wei Siang, 2026-09-07; Development; size L). Asks:
@@ -1036,7 +1732,6 @@ Ticket HK-0005 (Lim Wei Siang, 2026-09-07; Development; size L). Asks:
 4. 🟡 Keep every original (consume no longer evicts), inline view (`GET /api/scan-queue/:id/original`) and an access trail (`scan_original_access`).
 5. 🔵 Acceptance "scan time down by a third": UNMEASURED, needs a before/after timing on staging.
 Owner questions: see the PR body and the ticket's internal note.
-
 ## 2026-10-15 — 🔵 HK-0025: Send Notification (order priority) from the Production Overview (branch `feat/hk-0025-production-notify` → `staging`)
 
 Ticket HK-0025 (Violet, 2026-09-23, support.houzscentury.com), asks 1 to 7.
@@ -1050,7 +1745,6 @@ Ticket HK-0025 (Violet, 2026-09-23, support.houzscentury.com), asks 1 to 7.
 7. Columns `priority`, `order_no`, `order_id` on `announcements`, runtime self-apply (nullable, no backfill).
 
 Tests: `tests/order-notification.test.mjs`. Prod state: UNMEASURED (not deployed; staging check pending).
-
 ## 2026-10-15 — ⬜ HK-0055: Department Efficiency access per employee: triage, no code (branch `docs/hk0055-dept-efficiency-triage` → `staging`)
 
 Ticket HK-0055 (High, type Development, reporter Violet, created 2026-10-05): assign department efficiency to an employee (specific / multiple / Overall), the employee's dashboard shows only those, admin can assign / change / remove, the system records who has what. [Violet, Houzs Hub HK-0055, 2026-10-05]
@@ -1060,18 +1754,18 @@ Ticket HK-0055 (High, type Development, reporter Violet, created 2026-10-05): as
 3. ⬜ Owner questions (unanswered): (a) is HK-0055 satisfied by DEV-36 / DEV-37, so it can close? (b) if not, which "Employee Dashboard": the KPI Card, Dashboard Experimental > Employees, or the worker app? (c) must floor workers (no ERP login) see it, which reverses #715? (d) is last-writer `assigned_by` enough for "record which departments are assigned", or is a change history wanted (who / when / old scope)? (e) the card names departments by code (`FAB_CUT + FAB_SEW`); wanted as names?
 4. Prod state UNMEASURED: no prod access from this branch; whether assignments exist for these staff was not queried.
 
+## 2026-10-15 — 🔵 Dashboard: revenue per department + Bedframe / Sofa split (branch `feat/dept-revenue` → `staging`)
+
 ## 2026-10-15 — 🔵 HK-0080 PO overdue: scanned delivery dates not forced to ISO (Violet「can cross check why there are many PO overdue? is OCR using convert?」)(branch `fix/hk0080-po-scan-date-iso` -> `main`, BUG-2026-10-15-288)
 
 1. DONE on branch: `toIsoDate` in scan route + SO create; regression `tests/scan-delivery-date-iso.test.mjs`.
 1b. Review fixes DONE: SO create / PUT 400 on an unreadable date (was silent blank); day-first assumption documented.
 2. OPEN, owner: does "PO" mean Production Order (Overview chips) or Purchase Order? Prod volume of non-ISO date rows UNMEASURED; run the query in BUG-2026-10-15-288.
 3. OPEN, owner: template-fallback scan path sets Our Expected DD = customer DD with no buffer.
-
 ## 2026-10-15 — 🔵 RM unit follows the material (HK-0037, branch `fix/hk0037-rm-uom-propagation` → `main`, PR #863)
 
 1. 🔵 RM create rejects an unlisted unit; PO line unit from the RM base unit; Adjustments and GRN show the real unit.
 2. ⬜ Owner questions: per-category unit lists, ROLL/MTR conversion, BOM unit display; other PO writers (`procurement-backfills.ts`, `convert-from-po-modal.tsx`).
-
 ## 2026-10-15 — ⬜ IT Hub HK-0052: department option on Production Time Efficiency is already shipped as DEV-36; one ask left for the owner (branch `docs/hk0052-already-delivered-dev36` → `main`, docs only)
 
 Ticket HK-0052 (Violet, 2026-10-05, type Development, reopened by Laphii from TESTING 2026-10-14) asks for a Department field on the Production Time Efficiency KPI, the existing Overall kept, and assignment to the workers of that department. Read from the code on `main`, no change made:
@@ -1088,7 +1782,6 @@ Ticket HK-0052 (Violet, 2026-10-05, type Development, reopened by Laphii from TE
 2. ⬜ Owner decision: should the agent be allowed to create packing lists? (v1 red line today.)
 
 ## 2026-10-15 — 🔵 SO detail: change the customer like the hub (IT Hub HK-0094, Siti「Can you add a button to select the customer, similar to the delivery hub button?」→ Samuel「开始做按钮，直接做在 main」)(branch `feat/hk0094-so-customer-edit` → `main`)
-
 ## 2026-10-15 — 🔵 Dashboard: idle Sundays out of every per-day chart and average (branch `feat/hide-idle-sundays` → `main`)
 
 Owner asks (2026-10-15): 「礼拜天 remove 掉，因为没开工，除非礼拜天开工才拉进来 … 全部的 chart 和数据都是，不要被这个影响了我们的数据」.
@@ -1117,12 +1810,24 @@ Owner asks (2026-10-15): 「礼拜天 remove 掉，因为没开工，除非礼�
 5. ✅ Siti saw BEFORE/AFTER from canary-864 (modal only, no save)「okey nice . can put it live already」.
 6. ✅ Prod, read-only after deploy: SO-2609-392 pencil enabled; SO-2610-182 pencil disabled ("Customer locked: DO
    DO-2610-048 already INVOICED."); the route answers an empty body with 400 "customerId is required".
+## 2026-10-15 — 🔵 Dashboard: revenue per department + Bedframe / Sofa split (branch `feat/dept-revenue-main` → `main`; staging #860)
+
+Owner asks (2026-10-15, decisions confirmed in chat; owner asked to put it on prod before the staging check):
+1. 🔵 Department revenue, same rule as Production (UPHOLSTERY) revenue: department X books a production order's full value (SO line → CO line → product price × qty) on the day ALL of that order's department-X job cards are COMPLETED/TRANSFERRED. Every department books the full value (a RM 2,000 sofa through 9 departments = RM 18,000 across departments), so equal output = balanced supply. An order with no card in a department books nothing there. All 10 production departments, Packing included.
+2. 🔵 New /dashboard card "Department Revenue": one row per department, Bedframe / Sofa / Total for the selected period, plus a per-day (month) / per-week (all-time) line chart per department; All / Bedframe / Sofa toggle.
+3. 🔵 Existing Revenue chart (Sales Orders · Invoices · Production) gets an All / Bedframe / Sofa toggle; Accessory counts in All only.
+4. 🔵 The existing Labor Cost "category revenue" (minutes-weighted slices that sum to the order value) is a different measure and stays unchanged.
+5. 🔵 Phone dashboard (/m Home): the same Bedframe / Sofa toggle on its Revenue chart and a Department Revenue section, laid out for a phone.
+6. 🔵 Not yet checked against real data (staging or prod) — needs a sign-in; to do after deploy.
 
 ## 2026-10-14 — 🔵 Second void of a purchase invoice answers 500 (branch `fix/pi-revoid-legno-main` → `main`, BUG-2026-10-14-286)
 
 1. ✅ Fixed and verified on staging first (#852): void, unvoid and void again all pass there.
 2. 🔵 Same `buildPiDeltaLegs` fix to `main`, without staging's PO-direct auto receipt.
 3. ⬜ After deploy: void, unvoid, void a test invoice on prod and check it answers 200 each time.
+
+
+
 
 ## 2026-10-14 — 🔵 CN print: CO No. and fabric missing on a CN printed right after it was created (IT Hub HK-0093, Siti「COLOUR MISSING AND ALSO PLS CHECK SUPPOSELY HAVE NUMBER CO BUT DIDNT SHOW IT AT STICKER AND CO NOTE」→ Samuel「开始」)(branch `fix/hk0093-cn-print-co-fabric` → `main`, BUG-2026-10-14-285)
 
@@ -1198,227 +1903,6 @@ Owner asks (2026-10-15): 「礼拜天 remove 掉，因为没开工，除非礼�
    The drill on a stock line shows last month-end → this month-end per group (the opening month starts from zero). The
    dashboard's inventory and assets match the sheet. The Stock Summary no longer shows the post button.
 
-## 2026-10-17 — merged dashboard, owner review round (localhost only)
-Asks, in order:
-1. Why do 823 SOs sit at READY_TO_SHIP? — answered: production-completion cascade
-   pulls shipped/invoiced SOs back (no forward guard); ~720 have no DO/invoice at all.
-   Fix + data cleanup await owner approval.
-2. Sales forecast looked wrong — current (partial) month now kept out of target /
-   projection, drawn as so-far + run-rate estimate. UI restyled to Command Center.
-3. Department Backlog leaves empty space beside Plant Load — even the heights.
-4. ~~Combine overdue + due-within-3-days~~ — owner: keep them as they are.
-5. "Open orders · stages done" is unclear — explain or replace.
-6. Purchasing: show purchase cost % of revenue; labour cost % this month (live) vs
-   last month vs 3 months; tidy the Output & Cost section and its chart.
-7. Is "not in" really 5 people? How are joiners / leavers prorated in avg labour per
-   person? Are non-production departments in Employees?
-8. Merge Top 10 / Bottom 10 / every-worker into one ranked list split in halves.
-9. Attendance log: keep it, but absent first, late second, on time third; show
-   today and yesterday absentees.
-10. Service "Average case closing" only plots the 4 closing days — show every day.
-11. Layout rule for every tab: summary / chart cards on top, long detail tables
-    (case list, worker lists, order lists) at the bottom.
-12. Plan vs actual chart + By department table: put on one row (too much space).
-13. Remove "On-time completion · by order".
-14. Layer 1 / layer 2 rule: layer 1 as simple as possible; detail opens in a popup.
-    Remove "Completed per day" + "Completed" cards from Output & Cost — put the chart
-    inside the Plant Load "Completed · view days" popup instead.
-15. Costing: this month vs last month, with % of revenue beside each number.
-16. Employees: avg labour cost / person with its % beside it.
-17. Every chart: click a legend item to show / hide that series.
-18. Day view shows month data (e.g. Employees) — make Day / Month / Quarter / Year all correct on every tab (add Quarter).
-19. Department efficiency table: show the Sofa / Bedframe split.
-20. Production Cost trend: cost % of production revenue per day / month (material +
-    labour ÷ production revenue), drawn nicely.
-21. Plan vs actual: explain Units vs Orders on the card.
-
-### 2026-10-17 owner decisions on the data findings
-- READY_TO_SHIP: owner says these orders have normally already shipped — correct each
-  SO's status from its own documents (Delivered / Invoiced …) AND fix the cascade bug.
-- "OUTSOURCE - CHAU" / "OUTSOURCE - OHN MAR SHEIN": opened on purpose — leave them.
-- WANNA HLAING October hours after the 2026-09-30 resignation: resolve it.
-- Quarter / Year periods: build it (backend change).
-- WANNA HLAING: resignation date 2026-09-30 is deliberate (October unpaid). Data left alone; Labor Cost rule now prices days after resignedAt at 0 (effective salary still returned the full month).
-
-### 2026-10-17 owner review, round 3
-22. Day option only on Employees (Sales / Operations / Service / Finance: no Day).
-23. Completed popup: no chart, no best day; average per day for Bedframe and Sofa separately. (done)
-24. Materials used: Sept / Oct don't match the P&L — derive cost the way the P&L gets GP and cost.
-25. Purchasing card: optimise, add supporting data.
-26. Plan vs actual is hard to read; cost trend chart — optimise.
-27. Working vs production hours chart — clearer / prettier.
-28. Department efficiency revenue: use the department PROGRESSIVE revenue (costing share),
-    not the full order value; department revenue stays the supply / demand balance view.
-29. Outsourced workers are not counted as working people.
-30. Attendance log: how to view a whole month.
-31. Service: average case closing — check the calculation and the presentation; pull the
-    "Issues by category" summary up.
-32. Mobile /m: owner said adjust it too — align with the merged desktop (in progress).
-33. Sales forecast: October estimate looks wrong (run-rate 660k); forecast and Order Pipeline
-    "by status" must follow Month / Quarter / Year.
-34. Top Sellers: move to the bottom of Sales, show 10, add % of sales.
-35. Purchasing: "Waiting to arrive" → Outstanding POs.
-36. Purchasing spend vs a forecast built from production revenue (so a low / high month reads fairly).
-37. Fabric cards: show each month's average cost per metre.
-38. Today's problems: only overdue orders, people not in, efficiency, service overdue. (done locally)
-39. Service defect rate = cases ÷ units shipped, by category.
-40. Question: is Hookka Report open to everyone?
-41. Owner: merge the dashboard to prod — menu label "Dashboard" with the Dashboard icon (one entry).
-42. Employees: non-production hours per day and per department (owner worries about people gaming it).
-43. Every number on the dashboard clickable → layer-2 detail popup.
-- /m: phone tabs now render the desktop merged views (tabs/MergedTabs.tsx); Overview removed; Today's problems strip; Quarter/Year picker, Day only on Employees. Verified no horizontal overflow at 375px.
-- Service defect rate card (cases ÷ units delivered, by category) — needs the feed update (prototype cache v4).
-
-### 2026-10-18 owner review, round 4
-44. READY_TO_SHIP repair done by Claude, not by pasting a DB URL → server-side admin endpoint (PR #988).
-45. Sales forecast vs production revenue vs P&L revenue differ — explained (orders / output / invoices); owner to pick the forecast basis.
-46. Why so many SOs at READY_TO_SHIP — the backslide bug (#947) + repair (#988).
-47. By Status (live): add an average-per-day figure, to see the supply/demand balance.
-48. Department Backlog: include the newly added departments; fill the empty space.
-49. Plant Load: gauge off-centre, numbers overflow their boxes — fix fonts.
-50. Department tabs truncated (Due within 3 days worklist) — sweep every dashboard page in Chrome for clipped text.
-51. Purchasing: "We owe suppliers" → raw-material stock balance.
-52. Costing vs production revenue table: labels clipped — rework the layout.
-53. Defect rate: accessory should not be counted (bedframe per unit, sofa per set).
-54. Average case closing: add % to the bands; fill the empty space.
-55. Polish Finance and OCR tabs.
-56. Sales forecast: target from the Forecast P&L module, actual = invoiced (owner 2026-10-18).
-57. READY_TO_SHIP repair executed on prod (owner "执行", 2026-10-18): 836 moved, 46 stay.
-
-## 2026-10-15 (latest) — 🔵 Phone Products Hub: SKU Master + Catalog from `Products Hub.dc.html` (branch `design/mobile-home-dashboard` → `staging`, local only, not committed)
-
-Owner asks, logged before work; audit done, implementation approved 2026-10-15 with: phone only; Sofa = View prices (seat × tier grid), Bedframe = P1 / P2, Accessory = base, no unverified "From" prices; product detail and `modules.ts` unchanged; no ⋮ menu; repo typography + Sales Orders phone styling. No commit / push / deploy.
-1. 🔵 Audit (read-only): desktop SKU Master / Catalog, `/api/products` (server strips selling prices without `product-pricing:read`), seat × tier pricing, modular family photos, BOM on the existing detail, /m dispatch.
-2. 🔵 `src/pages/m/screens/ProductsScreen.tsx` (phone hub; tablet renders the unchanged `ModuleListScreen`) + `src/pages/m/lib/products-hub.ts` (pure) + one `CUSTOM_L1` line in `MobileLayout.tsx`.
-3. 🔵 Real SKUs only, no SKU images; families via `familyOf`; family cover from `/api/files?resourceType=modular`, "No photo" fallback.
-4. 🔵 Prices per category; missing = "No price" / "—", never RM 0.00; prices hidden without `product-pricing:read`.
-5. 🔵 Search (SKU + family, exact code first), category chips, sort, size filter, family sheet → SKU detail, SKU card → detail; view / category / q in URL.
-6. 🔵 BOM stays on the existing detail; setup completeness and ⋮ menu not on the page.
-7. 🔵 `tests/m-products-hub.test.mjs` (9); tsc strict 0; eslint clean on touched files (`MobileLayout.tsx` set-state-in-effect error pre-exists on HEAD); full `npm test` 5890 pass / 0 fail; `npm run build` ok.
-8. 🔵 390px harness (local Vite + Edge, fixture /api, no DB): 29/29 checks incl. no overflow, no RM 0.00, P1/P2 sheet, broken photo fallback, no-pricing role, tablet unchanged, dark mode.
-9. 🟡 UNMEASURED on real data: family photo coverage, real `tier` values on sofa rows, real size labels / SKU count. Needs a staging look after merge.
-10. 🟡 Not changed (owner): existing tablet list + product detail still print RM 0.00 for an unpriced SKU (`money(sen || 0)` in `config/helpers.ts`).
-
-## 2026-10-15 (later) — 🔵 Phone Sales Orders list: follow the live `Sales Orders.dc.html` (branch `design/mobile-home-dashboard` → `staging`, local only, not committed)
-
-Owner asks (approved 2026-10-15 after a read-only audit). Source: the live `Sales Orders.dc.html` in the Claude Design project (newer than the handoff README behind the 2026-10-14 entry). PHONE only; tablet, desktop and shared components unchanged. Real data / API / calculations / permissions / routes unchanged; no prototype mock data. **Typography follows the repo**; text on the gradient summary turns white (unavoidable).
-1. 🔵 Header: round gradient "+" (New Sales Order) back in the phone header `trailing`; the Sort + New SO row is removed.
-2. 🔵 Summary moves to the top as a gradient card (fixed taupe hex in both themes for contrast), icon tiles, "By status" toggle, title follows the chip; breakdown restyled; Cancelled revenue still excluded.
-3. 🔵 Search row: search + Scan PO only; Filter moves to (4).
-4. 🔵 New "N ORDERS" row with a round Filter & Sort button (same `FilterSheet`) + count badge.
-5. 🔵 Removable active-filter chips + "Clear all" (each removes its key from the existing `filters` state).
-6. 🔵 Empty state: icon tile + pill reset. Card gap 11.
-7. 🟡 OVERDUE indicator: audited, business rule awaiting owner approval. Not implemented.
-8. 🔵 Test updated; `tsc -p tsconfig.app.json` run.
-9. 🔵 (approved later 2026-10-15) Summary card spacing: KPI columns 1.4fr | 1px | .9fr, KPI value line-height 1.1, fixed right-aligned count column in the breakdown; money never ellipsised (KPIs stack when the revenue cannot fit; breakdown status names wrap).
-10. 🔵 Phone-only `SalesFilterSheet` (prototype "Filter orders"): Sort | Filter switch keeping every existing sort; Status, Expected DD presets (week = Mon–Sun), Amount presets (< RM 10k · RM 10k–50k · > RM 50k, non-overlapping), RM inputs → sen; every existing filter under More filters; sticky Reset + live "Show N orders". Main status chip and sheet Status never disagree. Shared `FilterSheet` untouched (tablet + other modules).
-11. 🔵 Log the shared `FilterSheet` Amount-in-sen bug in `BUG-HISTORY.md` (not fixed here).
-12. 🔵 Checks: tsc, Sales tests, 320 / 375 / 390 px incl. long revenue, light + dark.
-13. 🔵 (owner, later 2026-10-15) Sort | Filter switch removed: the phone sheet is "Filter orders" only, as the prototype. No new sort UI; the list keeps its sort state, default (Expected DD, soonest first) and applySort. Phone users can no longer change the sort order; tablet still can (shared FilterSheet).
-
-## 2026-10-15 — 🔵 Phone Home: follow the Claude Design prototype (branch `design/mobile-home-dashboard` → `staging`, local only, not committed)
-
-Owner asks (approved 2026-10-15 after a read-only audit). Source: Claude Design `Home.dc.html` + `design_handoff_home_mobile/README.md`. Branch fast-forwarded to `upstream/staging` (80ad740f) first, so the Mobile UI Foundation is present. PHONE only; tablet and desktop unchanged. Real data / API / calculations / permissions / routes unchanged; no prototype mock data. Prototype shadows kept (owner). **Typography follows the repo** (decision 8).
-1. 🔵 Phone order: Operations | Performance switch → KPI hero → Quick Actions → the rest (decision 2). Hero keeps the past-month "as of" note, "…" loading, "—" no record; money never ellipsed.
-2. 🔵 Orders due: horizontal snap carousel with a visible "N of M" position and total, last card reachable, overdue shown by icon + text, not colour alone (decision 3).
-3. 🔵 Shared components untouched: MobileHeader, BottomTabBar, SegmentedSwitch, InstallAppCard, GlobalSearchSheet (decision 4). No frosted header / tab bar, no switch icons.
-4. 🔵 "Production" and "Purchasing" section headings (decision 5).
-5. 🔵 Neutral colour for zero / loading / non-warning: Daily Report total, Plant Load ring and Queue Load tile (decision 6).
-6. 🔵 Copy that matches the data (decision 7): Receive → New PO; Completed = yesterday (or the month's last day); "This Month" only on the current month; Orders due title; Sales by Customer denominators; "N low" = the real total; efficiency bands vs the Daily Report's 60%; no "LIVE" (the pipeline is cached and all-months).
-7. 🔵 Loading / empty / error states where the data has them; dark mode via `M.*` and the Foundation status text colours.
-8. 🔵 `tests/mobile-home-views.test.mjs` updated only where the phone presentation changed; tsc + tests run.
-
-## 2026-10-15 — 🔵 Dashboard: revenue per department + Bedframe / Sofa split (branch `feat/dept-revenue` → `staging`)
-
-Owner asks (2026-10-15, decisions confirmed in chat):
-1. 🔵 Department revenue, same rule as Production (UPHOLSTERY) revenue: department X books a production order's full value (SO line → CO line → product price × qty) on the day ALL of that order's department-X job cards are COMPLETED/TRANSFERRED. Every department books the full value (a RM 2,000 sofa through 9 departments = RM 18,000 across departments), so equal output = balanced supply. An order with no card in a department books nothing there. All 10 production departments, Packing included.
-2. 🔵 New /dashboard card "Department Revenue": one row per department, Bedframe / Sofa / Total for the selected period, plus a per-day (month) / per-week (all-time) line chart per department; All / Bedframe / Sofa toggle.
-3. 🔵 Existing Revenue chart (Sales Orders · Invoices · Production) gets an All / Bedframe / Sofa toggle; Accessory counts in All only.
-4. 🔵 The existing Labor Cost "category revenue" (minutes-weighted slices that sum to the order value) is a different measure and stays unchanged.
-
-## 2026-10-14 (later) — 🔵 Phone Sales Orders list: follow the Claude Design prototype (branch `design/mobile-home-dashboard` → `staging`, local only, not committed)
-
-Owner asks (approved 2026-10-14). Source: `Sales Orders.dc.html` + handoff README (premium card refresh). **Overrides the entry below where they differ.** PHONE only; tablet and desktop unchanged. Real data / API / logic / permissions / navigation unchanged; no prototype mock data. **Typography (family, sizes, weights, text colours, hierarchy) follows the repo**; every other visual follows the prototype.
-1. 🔵 Header: the "+" moves out of the header (phone) into a gradient "New SO" pill on a new Sort + New SO row; Sort opens the existing FilterSheet.
-2. 🔵 Search: borderless shadowed field (radius 14), clear button, Scan PO as a gold 34px tile inside it; Filter button borderless + shadow, taupe when active.
-3. 🔵 Chips: borderless, shadow, `aria-pressed`.
-4. 🔵 Summary: card with Revenue + Total Orders and an expandable per-status breakdown (same revenue rule: Cancelled excluded).
-5. 🔵 Card: borderless + deeper shadow, 3px rail, borderless tile pill, customer name wraps, PO and Cust SO both shown, inset meta panel with icons, Cancelled dimmed (.55), press scale.
-6. 🔵 Test updated to the new decisions; `tsc -p tsconfig.app.json` run.
-
-## 2026-10-14 — 🔵 Phone Sales Orders list: search row + card refinement (branch `design/mobile-home-dashboard` → `staging`, local only)
-
-Owner asks (planned and approved 2026-10-14). Frontend only, `src/pages/m/screens/SalesScreen.tsx`; PHONE only (<720px), tablet and desktop unchanged. No API, DB, permission, detail or create-flow change.
-1. 🔵 Search row: the separate Scan button removed; the same `ScanPOSheet` opens from a trailing icon inside the search field, labelled "Scan PO to create Sales Order". Filter button stays separate on the right.
-2. 🔵 Card: Company SO + status pill; customer name up to 2 lines; Customer PO (`customerPOId ?? customerPO`, as desktop) with Customer SO only as fallback; Expected DD · Total Qty (sum of item quantities, "—" when items are absent, never the line count) · Amount (`totalSen`).
-3. 🔵 Order Date removed from the card (still in the detail and the Filter sheet). Operational progress omitted until accurate data is wired in.
-4. 🔵 3px left rail + pill from the existing `SO_STATUS_COLOR` map; Notifications card shadow; Cancelled no longer dimmed.
-5. 🔵 Shared `MobileCard` untouched. Targeted tests + `tsc -p tsconfig.app.json` run.
-## 2026-10-14 — 🟢 BUG-87 re-test: second void fails, Finance can't void a PO-direct invoice (branch `fix/pi-revoid-and-finance-auto-receipt` → `staging`, #852, verified on staging)
-
-Staging re-test of #803/#805 on 2026-10-14 (DARK PINK SPONGE). Confirm puts stock in, void takes it out, unvoid puts it back, qty frozen / price free, a partly received PO only receives the rest, Office can create + confirm. Two bugs:
-
-1. ✅ BUG-2026-10-14-286: void → unvoid → void of any purchase invoice answers 500. Staging log: `duplicate key value violates unique constraint "idx_lje_idempotent"`. `buildPiDeltaLegs` numbers legs from 1 every time, and the first void already owns those leg numbers. Owner: fix on `staging`.
-2. ✅ BUG-2026-10-14-287: Finance may void, but the void cancels the auto receipt through the GRN route, which checks the caller's own `grn:delete`. Staging Finance holds 53 grants, none for `grn`, so the void is refused (409 "Forbidden"). Owner: ignore that permission for the auto receipt.
-3. ✅ After deploy (2026-10-14): PI-2610-023 and PI-2610-024 voided, PO-2610-022 / PO-2610-023 cancelled, stock back to 196. Void → unvoid → void and Finance void/unvoid all pass, also on fresh PI-2610-027 / PI-2610-028. All test POs (022 to 027) cancelled, all test PIs (023 to 028) voided.
-4. 🔵 BUG-2026-10-14-286 to `main` (branch `fix/pi-revoid-legno-main`): the same `buildPiDeltaLegs` fix, without the staging-only auto receipt.
-5. ⬜ Not checked: other ledger posters that number legs from 1 with a reused sourceId (e.g. `invoices.ts` `invoice_void`).
-
-## 2026-10-14 — 🟡 Mobile UI Foundation, Phase 0 (branch `design/mobile-ui-foundation`, local only; ready for owner review)
-
-Owner asks (approved Phase 0 specification). Foundation only: no screen migration or visual change.
-1. 🔵 Add mobile-scoped semantic typography and accessible light/dark text-colour tokens.
-2. 🔵 Add mobile spacing, gutter, radius, control, icon, elevation, focus, interaction and responsive tokens.
-3. 🔵 Use the existing Announcements/Notifications soft card shadow for `--m-shadow-card`.
-4. 🔵 Document mobile theme/type, flexible card variants, shadows, spacing/responsiveness, controls/chips, themes, accessibility and future adoption.
-5. 🔵 Keep Hookka's existing brand palette and font; do not change screens, shared components, desktop tokens, backend or business logic.
-6. ⚪ Phase 1: adopt the foundation in existing mobile components/screens only through separately approved migration tasks.
-
-Implemented locally and stopped for review. Verification: CSS parses with PostCSS; all 14 normal/status text pairs pass 4.5:1 on their lowest-contrast mobile surface (minimum 4.59:1); the exact card-shadow source and all 10 typography roles are present; docs freshness and codebase-map checks pass; 45 targeted mobile shell/Home/Updates tests pass; `git diff --check` passes; no mobile screen, shared component, desktop token, API or data file changed. staging
-
-## 2026-10-13 — 🔵 Mobile Updates: Notifications | Announcements, Phase 1 (branch `design/mobile-home-dashboard` → `staging`, local only)
-
-Owner asks (planned, revised and Phase 1 approved 2026-10-13). Frontend only: no backend, DB, migration, API route or permission change.
-1. 🔵 One `/m/updates` page with a Notifications | Announcements switch (the existing `SegmentedSwitch`). Notifications by default; the view is kept in `?view=` so Back from an announcement returns to it.
-2. 🔵 Numeric unread badge on the Notifications tab only, from the real `/api/notifications` rows. No Announcements badge (no per-user tracking exists yet).
-3. 🔵 Opening a notification marks only that one read; switching tabs marks nothing. Explicit "Mark all read" stays.
-4. 🔵 Announcements view = the existing list (search, All/Pinned, + create, detail with read-receipts), unchanged. `/m/announcements` routes unchanged.
-5. 🔵 Home bell: the hardcoded red dot replaced by a real unread-notifications dot; the bell opens `/m/updates`.
-6. 🔵 Loading, error and empty states; an error is not shown as "no notifications".
-7. 🔵 Notification links are desktop paths: only same-origin paths with a known mobile screen navigate; anything else expands the card instead.
-8. 🔵 Tablet and desktop behaviour preserved. Checks and tests run.
-9. ⚪ Phase 2 (NOT approved): per-user office announcement views. Owner notes: versioned migration (not runtime CREATE TABLE), pre-launch announcements count as viewed, confirm which announcements count as unread, worker acknowledgements untouched.
-10. ⚪ Separate fix (to `main`, not in this branch): the desktop bell's optimistic mark-read never self-corrects on a failed PUT (the change broadcast only fires on success).
-11. 🟡 Needs prod access: count of broadcast notifications (`user_id IS NULL`) still unread. UNMEASURED.
-12. 🔵 (approved 2026-10-13, card + search/filter) Notification card follows the desktop: severity dot beside the title + 3px severity left bar (brand colours, dark-mode tokens), subtle plain-text "Critical / Warning / Info" label, no severity pills, no unread dot; unread title 600, read 500; category pill + date + icon + chevron only when it opens.
-13. 🔵 Search (title, message, link reference; every word must match) + one filter sheet: Category (All types + 7) · Read status (All / Unread / Read) · Severity (All + 3), single-select each, AND together. Reset, Show N results, active-filter count on the button, removable active-filter row, no-results state. State kept in the URL (`q`, `cat`, `read`, `sev`, replace) so Back restores it.
-14. 🔵 All / Unread chips removed; desktop summary cards NOT copied.
-16. 🔵 (approved 2026-10-13, card polish) Severity word uses the same colour as its dot + bar (all widths); light `--m-sev-warning` #9C6F1E → #976B1C (4.73:1 as text). PHONE only (<720px): title 15px / -0.2px / up to 2 lines (600 unread, 500 read), description + date in M.body, chevron M.muted, padding 13/15/13/18, 11px between cards, 4px title→description, 10px above the meta row. Tablet card unchanged.
-17. 🔵 (2026-10-13, whole-view consistency pass) Page chrome follows existing /m conventions: search + filter row = the Sales row (filter button outlined 44×44, taupe with the count when active), active chips = the selected-chip look (30px, 12/600, gold), result count = the Sales summary strip (11.5px), date headings = the /m section heading (11/700/1px), Mark all read = the 34×34 header-action shape (outlined), filter sheet = FilterSheet conventions (no double padding, 12/700 labels, 12px chips in 44px targets, equal 14/700 buttons). Search input stays 16px (iOS zoom).
-15. 🔵 Mark all read still marks ALL unread. No confirm when nothing is filtered (as today and as desktop); with a search/filter active it asks first with the /m `window.confirm` pattern, because the list on screen is not "all".
-
-## 2026-10-13 — 🔵 Phone Home: Operations | Performance views (branch `design/mobile-home-dashboard` → `staging`, local only)
-
-Owner asks (planned and approved 2026-10-13). Phone only (below 720px); tablet and desktop unchanged.
-1. 🔵 One Home page, a 44px full-width Operations | Performance switch under the Install App card. Operations by default. Text only, M.* tokens, soft active shadow.
-2. 🔵 Operations: Quick Actions, Pending Delivery + Outstanding, Daily Report, Orders due, Order Pipeline, Plant Load, Department Backlog, Stock alerts, Purchasing.
-3. 🔵 Performance: This Month Sales + This Month Invoices, Revenue, Worker Efficiency, Sales by Customer, Top Sellers, Fabric Usage.
-4. 🔵 The 2x2 KPI grid splits into two rows of two on the phone only; tablet keeps the one four-card grid.
-5. 🔵 Month chip stays in the greeting row; the month is kept when switching; no new fetches, no API or calculation change.
-6. 🔵 Phone Order Pipeline wording: "Order Pipeline · Live", "shipped vs still to ship · all months", note without the month (`/api/sales-orders/stats` has no date filter). Pending Delivery / Outstanding snapshot labels unchanged.
-7. 🔵 Tablet must render the same HTML as before (before/after render comparison).
-8. ⚪ Follow-up, not in this branch: the TABLET Order Pipeline still says "Order Pipeline · <month>" and ends its note with the month, but `/api/sales-orders/stats` is not filtered by month.
-
-## 2026-10-13 — 🔵 Sync `staging` from `main` (branch `chore/sync-staging-from-main-1013` → `staging`)
-
-190 `main` commits merged into `staging` (471 staging-only kept). Conflicts: 12 code/test files, 10 docs.
-1. 🔵 KPI on-time delivery (`kpi-catalog.ts`, `kpi-metrics.ts`, `kpi.ts`, `kpi/index.tsx`, three tests): staging's side, the newer 2026-10-13 rule (urgent orders scored apart) replaces main's 2026-10-08 `urgentLatePct` share.
-2. 🔵 New PO (`procurement/create.tsx`), worker home tiles (`worker/index.tsx`), worker translations (`worker-i18n.ts`): main's files, which already hold everything staging had. Git had silently merged `worker-i18n.ts` wrong (dropped Working Hours).
-3. 🔵 `production-revenue.ts` (added on both sides): both kept, main's monthly loader and staging's per-day query in one file. `worker.ts` takes main's v4 cache key. `/m` IT Support keeps staging's menu header; the row sits under System only (main's #832), not twice.
-4. 🔵 Two fixes the merge needed: main's double-click invoice guard (BUG-2026-10-07-266) was unreachable behind staging's nothing-left-to-bill gate, so it now runs first; the staging-only sequence-unlock refetch now invalidates the production-orders cache first, as main's cache test asks.
-5. 🔵 Docs: logs and stamps unioned, one copy of each entry. Staging's Plant Load bug BUG-2026-10-08-269 renumbered to 285 (main used 269). `API.md` regenerated (147 / 1034); production, employees and map anchors re-measured.
-
-`npm test` 5781 tests: 5778 pass, 0 fail, 3 skipped (after also merging the newest `staging`, #834). Map, API.md and docs-freshness checks pass. tsc not run locally.
 ## 2026-10-13 — 🔵 On-time delivery KPI: urgent orders scored apart, full score tables on the card (branch `feat/kpi-urgent-orders-scored-apart` → `staging`)
 
 Owner ask, with the points table Violet sent on 2026-10-05. Owner answers 2026-10-13: the urgent % is the share of urgent orders delivered on time or early; urgent orders are taken out of the late % and early % and get their own points, added to the score (capped at 100).
@@ -1431,40 +1915,10 @@ Owner ask, with the points table Violet sent on 2026-10-05. Owner answers 2026-1
 3b. 🔵 The card's order list: Late / Early / On time count only the non-urgent orders (so they match the card), and a new Urgent filter lists the urgent ones. The result line shows late + early + urgent points.
 4. ⬜ Staging check after deploy.
 
-## 2026-10-13 — 🔵 Grid sort: third click clears it; IT Support Issue not sortable (branch `fix/it-support-sort-cycle` → `staging`)
 
-1. ✅ Shared DataGrid: clicking a header goes A to Z, Z to A, then off (back to the page's own order). Before, it flipped between the two forever. Applies to every list.
-2. ✅ The ▲▼ arrows only show on sortable columns (`sortable: false` columns used to show dead arrows).
-3. ✅ IT Support: Issue is `sortable: false`.
-4. ⬜ NOT yet seen in a browser. Check on the staging site after deploy.
 
-## 2026-10-13 — 🔵 IT Support: no header filter on Ticket, Issue, Last update (branch `fix/it-support-header-filters` → `staging`)
 
-1. ✅ New opt-in `Column.noFilter` on the shared DataGrid hides a column's header ▼ value filter. No other grid sets it, so every other list is unchanged.
-2. ✅ IT Support sets it on Ticket, Issue and Last update (every row differs, so the tick-box list was just every ticket again). Status, Urgency and Handled by keep theirs. Search still finds a ticket by code or title.
-3. ⬜ NOT yet seen in a browser. Check on the staging site after deploy.
 
-## 2026-10-13 — 🔵 IT Support: ticket updates in the top-bar bell (branch `feat/it-support-mobile-cards` → `staging`, PR #823)
-
-1. ✅ `POST /api/it-support/hub-events` (before the login gate, secret `IT_HUB_WEBHOOK_SECRET` in header `x-it-hub-secret`): each IT reply or status change becomes one bell row for the reporter only, linking to `/it-support?ticket=<code>`. A retried event is stored once. Tests in `tests/it-support.test.mjs`; full suite 5693 pass, 0 fail. tsc and lint skipped.
-2. ⬜ Hub repo (not here): after saving a developer reply or status change on a ticket filed from Hookka, POST JSON `{ event_id, kind: "comment" | "status", author_kind: "developer", ticket_code, ticket_title, reporter_id, body?, to_status? }` with header `x-it-hub-secret`. `reporter_id` is the `X-Reporter-Id` Hookka sent. Treat 2xx as done, retry on 5xx or network failure, do not retry 4xx.
-3. ⬜ Set `IT_HUB_WEBHOOK_SECRET` on Pages Preview (staging) and in the hub, then check end to end on the staging site.
-
-## 2026-10-13 — 🔵 IT Support: ticket cards on phones, tidier report form, /m screen (branch `feat/it-support-mobile-cards` → `staging`, local only)
-
-1. ✅ Below 768px the ticket grid is hidden (with it the Columns button and the Record 1 of X pager) and each ticket is a tappable card: code and last update on top, title (2 lines max), then status, urgency and who handles it.
-2. ✅ Phone toolbar: All / Active / Resolved tabs on one horizontally scrollable row and a full-width search box (code, title, handler, status, urgency).
-3. ✅ Desktop (768px and up) unchanged: same grid, same toolbar.
-4. ✅ Report form: card capped at ~768px and centred (header too), padding p-6 / p-8, dropzone py-6 (previews stay below it), Send / Cancel larger (px-5 py-2.5, rounded-lg) in a gap-3 row.
-5. ✅ Phone app: IT Support in the /m side menu (Service & Support) opens /m/it-support, which runs the same page (list, report, ticket, reply, confirm). It stays light when /m is in dark mode.
-6. ⬜ NOT yet seen in a browser. Check on the staging site after deploy at 320px, 375px and desktop, and /m/it-support on a phone (light and dark).
-
-## 2026-10-13 — 🔵 Claude calls from Singapore so scans work on any network (branch `fix/claude-calls-via-sg-forwarder` → `staging`, BUG-2026-10-13-284)
-
-1. ✅ New Worker `claude-forwarder-worker/` pinned to Singapore (`[placement] region = "aws:ap-southeast-1"`), no public URL.
-2. ✅ All five Claude call sites (scan, rule distilling, agent brain, AI assistant, announcement translation) go through `claudeFetch` (`src/api/lib/claude-fetch.ts`), which uses the `CLAUDE_FORWARDER` service binding when present.
-3. ⬜ Owner: deploy the forwarder BEFORE this merges (`cd claude-forwarder-worker && npx wrangler deploy`).
-4. ⬜ After the staging deploy: run a scan on the staging site while `npx wrangler tail` runs in `claude-forwarder-worker/`, and confirm the log shows a Singapore placement and status 200.
 
 ## 2026-10-13 — ✅ Stock Summary carries the same blank-month FG / WIP as the P&L (owner「Stock Summary 也一起改」)(#830 287a678b, prod-verified)
 
@@ -1511,97 +1965,6 @@ Owner ask, with the points table Violet sent on 2026-10-05. Owner answers 2026-1
 3. ⬜ Owner: deploy the forwarder BEFORE this merges (`cd claude-forwarder-worker && npx wrangler deploy`).
 4. ⬜ After the prod deploy: run a scan on erp.hookka.com while `npx wrangler tail` runs in `claude-forwarder-worker/`, and confirm the log shows a Singapore placement and status 200.
 
-## 2026-10-12 — 🔵 IT Support: high-contrast ticket table (branch `feat/it-support-table-style` → `staging`, local only)
-
-1. ✅ Table in a white rounded card with a slate border and shadow; slate-50 uppercase header; white rows with a slate hover. Scoped to this page, the shared grid is unchanged.
-2. ✅ Status chips with a coloured dot: Open blue, In progress amber, Done please confirm green, Waiting for you orange, Testing violet, On hold / Closed slate, Rejected rose.
-3. ✅ Urgency chips: High rose, Medium amber, Low slate (older Urgent tickets a stronger rose).
-4. ✅ Handled by: initials avatar and name, or muted italic "Not picked up yet". Ticket code semi-bold slate; Issue keeps the free width.
-5. ⬜ NOT yet seen in a browser. Check on the staging site after deploy, desktop and 320px.
-
-## 2026-10-12 — 🔵 /m phone shell safe-area fix (viewport-fit + 4-side insets) (branch `design/safe-area-fix`)
-
-- Files: `index.html`, `src/pages/m/MobileLayout.tsx`, `src/pages/m/components/BottomTabBar.tsx`, `src/pages/m/components/LeftRail.tsx`
-- Fix: Dynamic Island clipping (top), home indicator (bottom), landscape notch (left/right)
-- Status: in progress. `NavDrawer` left inset is not on this branch; do it on the merged branch.
-
-## 2026-10-12 — 🔵 IT Support: empty state as its own card (branch `feat/it-support-empty-card` → `staging`, local only)
-
-1. ✅ No tickets at all: a standalone rounded card (illustration, "No tickets yet", Report an issue). No grid, so no headers, search, Views, Columns or record count.
-2. ✅ One ticket or more: the grid with tabs, search, views, columns and paging, as before. Split into `EmptyState` and `TicketTable` in the page file.
-3. ✅ DataGrid `emptyMessage` back to `string` (the ReactNode use is gone).
-4. ⬜ NOT yet seen in a browser. Check on the staging site after deploy with an account that has no tickets, then one that has some.
-
-## 2026-10-12 — 🔵 IT Support: list layout with status tabs and an empty state (branch `feat/it-support-list-layout` → `staging`, local only)
-
-1. ✅ All / Active / Resolved tabs with counts, in the grid toolbar left of Search / Views / Columns (new optional DataGrid prop `toolbarStart`).
-2. ✅ Empty list: illustration, "No tickets yet", a short line and a Report an issue button. An empty tab or search shows one plain line.
-3. ✅ Resolved tab holds Done-please-confirm, Closed and Rejected; Active holds the rest.
-4. ⬜ NOT yet seen in a browser. Check on the staging site after deploy, desktop and a 320px phone width.
-
-## 2026-10-12 — 🔵 IT Support: report form tweaks and a new attachment picker (branch `feat/it-support-form-tweaks` → `staging`, local only)
-
-1. ✅ Type options read Bug / Development (stored values unchanged).
-2. ✅ How urgent? offers High / Medium / Low. `urgent` is still labelled so an older ticket reads.
-3. ✅ "When did it happen?" removed; `occurred_at` is the moment Send is pressed.
-4. ✅ The form button reads Send (Cancel kept, the reply box keeps Send reply).
-5. ✅ Attachments (form and reply box): browse, drag-and-drop, Ctrl+V / Cmd+V paste; type and 10 MB checked on add, max 5; image thumbnails with a full-size preview, PDF / video show an icon and the extension; preview URLs freed on remove.
-6. ⬜ NOT yet seen in a browser. Check on the staging site after deploy: paste, drop, remove, preview, then send a ticket and confirm it reaches the hub with its files.
-
-## 2026-10-12 — 🔵 Credit block: drivers cannot dispatch for a customer with overdue bills (branch `fix/credit-no-dispatch-check` → `staging`, BUG-2026-10-12-282)
-
-1. ✅ Explained why the phone dispatch was blocked (overdue bills, not the credit limit) and how the NET30 due date is counted (answered in chat).
-2. ✅ Owner chose no credit check at dispatch: an existing DO can always leave, office button and phone scan alike. The check stays at DO create and packing-list-first. Production had the block from #808, reverted in #809.
-3. ⬜ Check on the staging site after deploy: dispatch a DO for a customer with overdue bills from the phone scan page.
-
-## 2026-10-12 — 🔵 IT Support: report an issue to the Houzs IT Hub from inside Hookka (branch `feat/it-support` → `staging`, local only)
-
-Source: Houzs IT Hub ticket DEV-35 ("To Create Centralise IT system"). Tickets live in the hub (support.houzscentury.com); Hookka is its first reporting system.
-1. ✅ `src/api/routes/it-support.ts`: 7 handlers proxying to the hub server to server. Reporter = the session's user, reporter name / email / department from `users`. 503 when `IT_HUB_URL` / `IT_HUB_API_KEY` are unset, 502 when the hub is down or refuses the key.
-2. ✅ `/it-support` page (`src/pages/it-support/index.tsx`): my tickets, Report an issue form with screenshots, ticket conversation, reply, confirm the fix. Sidebar link for every login with an unread badge.
-3. ✅ `tests/it-support.test.mjs` (14 cases), `docs/API.md` regenerated, tsc strict shows only the 2 errors already on `staging` (`dashboard-overview.ts:2536`, `sales/index.tsx:1748`).
-4. ⬜ NOT yet seen in a browser. This checkout has no `.dev.vars`, so the page has only been type-checked and linted. Run it locally against the sandbox before pushing.
-5. ⬜ Owner: issue Hookka's hub key (`node scripts/issue-api-key.mjs HK` in the hub repo) and set `IT_HUB_URL` + `IT_HUB_API_KEY` on Pages Preview (staging), later Production.
-6. ⬜ End to end on staging: report in Hookka → pick up in the hub → reply → reporter sees it → Done → Confirm.
-7. ⬜ Optional, from the hub notes: a "Report issue" button in the top bar that opens `/it-support?new=1&from=<current page>` (the page already reads `from`).
-
-## 2026-10-12 — 🔵 /m phone navigation shell: 4 flat tabs + hamburger + left drawer (branch `design/mobile-iPad`, local only, awaiting owner review)
-
-Phone mode only (`layout.mode === "phone"`, < 720). iPad rail / breakpoints / permissions / API untouched.
-1. Bottom nav: 4 flat tabs Home · Sales · Delivery · Procurement; raised More removed; active state matches by path segment and no tab lights up on non-tab routes.
-2. Hamburger: flat icon, no box. Home (replaces the brand tile on phone only) + L1 list headers (`MobileHeader menu`) + bespoke headers.
-3. Left drawer: 324px, slides from left, profile + search pinned, grouped modules, theme toggle, install, desktop link, sign out.
-4. More content extracted to a shared component; `/m/more` route kept and renders the same content.
-5. Permissions: the existing `navGate` / `isNavAllowed` filter only.
-6. A11y: Escape / backdrop / close button, focus trap + restore, body scroll lock, safe areas, labels.
-7. Validation: tsc strict, tests, regression test `tests/mobile-nav-drawer.test.mjs`.
-
-## 2026-10-12 — 🔵 List Export compared with Houzs: all pages, Excel formats, line layout (branch `fix/export-all-pages` → `staging`, BUG-2026-10-12-281)
-
-1. ✅ Compared Hookka's list Export with the Houzs ERP one (answered in chat).
-2. ✅ Export of an unfiltered paged list (Sales, Purchase, GRN, Invoices, Delivery) now walks every page; Invoices search and filter no longer stop at 500.
-3. ✅ Excel: real date cells (dd/mm/yyyy) and `#,##0.00` money, plus status with spaces as on screen (branch `fix/export-all-pages`).
-4. ✅ Showed the one-row-per-line Detail Listing against Houzs's default layout (answered in chat).
-5. ⬜ Check on the staging site after deploy: download Delivery Orders and Sales Orders with more than one page and count rows.
-
-## 2026-10-12 — 🔵 BUG-87: PO overdue, check stock in / stock out on both convert routes, then clear the old ones (branch `fix/bug87-po-overdue-stock-check` → `staging`)
-
-Ticket BUG-87 (Laphii): overdue purchase orders pile up. Two routes are in use: PO → GRN → PI, and PO → PI direct.
-
-1. ✅ Checked on staging 2026-10-12 with one material (start balance 196). PO → GRN put 2 in (198) and moved the PO to RECEIVED; the PI on that GRN changed nothing. PO → PI direct put nothing in and left the PO CONFIRMED (so it goes overdue). A GRN added after a direct PI still put stock in (+4) and moved the PO to RECEIVED. Cancelling each GRN took its stock back out; ended at 196. Marking a direct-PI PO received answers 412 "Create + post a GRN first"; cancelling it works and leaves the PI alone. Test documents: PIs deleted, PO-2610-019/020/021 and GRN-2610-006/007 left CANCELLED on staging. Local test: `BUG-87` in `tests/purchasing-convert-flow.test.mjs`.
-2. ✅ Staging count 2026-10-12 (MYT date): 109 overdue POs, all CONFIRMED, expected dates 2026-06 to 2026-10. 91 have a PI and no GRN, 17 have neither (mostly Aug to Oct, likely real late deliveries), 1 has both (PO-2606-006: a PI plus a DRAFT, not-arrived receipt that was never posted). Staging has 573 PIs against 42 GRNs, so PO → PI direct is the normal route. Matched on the PI header PO only. Prod UNMEASURED.
-3. 🟡 Clear the old ones. Owner 2026-10-12: leave them for now, decide after checking whether their stock was already adjusted by hand. Nothing changed on prod.
-4. 🔵 Owner 2026-10-12: "stock should be able to change if PO -> PI". Built (BUG-2026-10-12-279): when an invoice billed straight off a PO is confirmed (owner: Confirm, not create; a draft holds no stock), it posts an automatic goods receipt for the part no receipt covers yet, so stock goes in and the PO moves to received. Void cancels the receipt (refused if the stock was already used); unvoid receives again; quantity and material on those lines are frozen while the receipt holds the stock. Merged as #803.
-5. 🔵 Staging check of #803: Draft held no stock (196), Confirm put 3 in (199), PO RECEIVED, GRN-2610-008 "Auto (PI-2610-023)". But a qty edit saved and void left the stock in: the receipt id was read snake_case only and the adapter returns camelCase. Fix on `fix/bug87-auto-grn-read`; recheck after deploy, then clean up PO-2610-022 / PI-2610-023 / GRN-2610-008.
-
-## 2026-10-12 — 🔵 List Export: Items showed "[object Object]" and Qty was blank (branch `fix/grid-export-computed-columns` → `staging`, BUG-2026-10-12-278)
-
-1. ✅ Listed every export button on staging (answered in chat).
-2. ✅ Sales Orders Listing export: Items and Qty now match the screen.
-3. ✅ Swept the other 11 export grids; six pages had the same gap (ids, sen, blanks, `[object Object]`), all fixed with `exportValue`.
-4. ⬜ Check the downloaded file on the staging site after deploy.
-5. ⬜ `main` has the same Sales Orders bug; a separate PR to `main` waits on the owner.
-
 ## 2026-10-12 — ✅ P&L + finance dashboard: the running month's labour is labour TO DATE (owner「然后我任何的 payroll 还没 confirm 都拿这个新卡显示的数据可以吗？就算我的 pnl, dash board 这些」→「做」)(#818 2108559e, prod-verified)
 
 1. ✅ The month still running carries the Labor Cost page's "Labor Cost incl. EPF & Allowances" figure on the P&L
@@ -1646,60 +2009,6 @@ Ticket BUG-87 (Laphii): overdue purchase orders pile up. Two routes are in use: 
    before the deploy; the dashboard's Production Revenue equals it month by month, category split included, and is
    blank for months ahead. Cost Structure and both salary cards show the two revenue rows, `% / %` and TOTAL; a figure
    re-divided by hand matches.
-## 2026-10-09 — 🔵 BUG-98: New Purchase Order supplier search box and material picker popup (branch `feat/po-supplier-combobox-material-modal` → `staging`)
-
-Ticket BUG-98 (reporter siti): the supplier picker on New Purchase Order shows every supplier. Owner then asked for two changes to the page:
-
-1. 🔵 Order Details Supplier becomes a type-to-search box with an inline clear (✕). Typing or clicking opens the list; Esc or a click outside closes it; emptying the box clears the supplier. Picking a different supplier while items are in the table asks first, then clears the items.
-2. 🔵 The inline category + search list above Order Items moves into a Select Materials popup opened by `+ Add Materials from Supplier`. Each row shows code, description, unit, price and Add / Added; the footer counts the items added.
-3. ⚪ Check on the staging site after merge.
-4. 🔵 Owner follow-up: once a supplier is picked, only that supplier's materials can be chosen. The popup already did this; the RM code box on each line now does too (its suggestions and what it accepts), and a swapped line takes the picked supplier's price. Changing supplier keeps the ask-then-clear prompt (owner choice).
-5. 🔵 Owner follow-up: with no supplier picked, each row in the Select Materials popup shows the supplier Add will fill the line with (main supplier first, "+N more" when others sell it), or "No supplier linked".
-
-## 2026-10-09 — 🔵 Batch exports brought over from the Houzs ERP comparison (branch `feat/batch-exports-from-houzs` → `staging`)
-
-Owner asks: compare batch import/export with the Houzs ERP repo (finance tabs and modules only one system has are out of scope), then build the exports first and leave imports for later. Owner picked: the MRP workbook covers both tabs; list exports use only the ticked rows when any are ticked.
-
-1. 🔵 Shared grid Export uses only the ticked rows when any are ticked (`data-grid.tsx`).
-2. 🔵 Export switched on for Suppliers, Fabrics, Delivery Returns and a supplier's SKU price list.
-3. 🔵 MRP page: one Excel workbook with a Material Requirements sheet and a Fabric Planning sheet, matching the screen.
-4. ⚪ Per-line Excel (Detail Listing) for Delivery Return, Purchase Invoice and Purchase Return. Separate PR.
-5. 🟡 One merged PDF of ticked Delivery Orders, Delivery Returns and Purchase Returns. Needs owner: Purchase Returns has no PDF layout yet, and ticked DOs already print as one PDF behind a packing-list cover.
-6. ⚪ Imports (fabrics, supplier prices, PO line updates) parked by the owner until exports are done.
-
-## 2026-10-09 — 🔵 DEV-63: Bank charges column on the Trade Finance aging block (branch `feat/dev63-creditor-aging-trade-finance` → `staging`)
-
-Ticket DEV-63 (reporter Ain): "in creditor aging for supplier that we pay through trade finance, they have column for interest. so can help me include another column of bank charges".
-
-1. 🔵 `PUT /api/accounting/trade-finance/draw-bank-charge {drawSourceId, bankChargeSen, date?}` — the twin of draw-interest: delta-posts `tf_bank_charge` legs under `tfbc-<date>-<draw>` (DR 900-B001 BANK CHARGES / CR the TF account), so the charge joins the draw's outstanding and the identity line. `ensureTfBankChargeAccount` creates 900-B001 only if missing and refuses the post if the code is some other account (same guard as BUG-2026-09-29-196).
-2. 🔵 `deriveDraws` returns `bankChargeSen`; `tfChargeKind` classifies both charge families; `tfInterestDrawId` strips `tfint-` and `tfbc-`. Principal = amount − interest − bank charges. doc-date: `tf_bank_charge` self-dates from its sourceId.
-3. 🔵 GL drill / Cash Flow ("Bank charges by <lender>") / cash-flow drill treat `tf_bank_charge` like `tf_interest`; voiding a draw with bank charges refuses (TF_DRAW_HAS_INTEREST, copy now says "interest or bank charges").
-4. 🔵 UI: `TradeFinanceBlock.tsx` Bank charges input column beside Interest, with a total.
-5. ✅ Reporter ruling (Ain, 2026-10-09 WhatsApp): the bank charges are part of what we owe Houzs Century, and keying them by hand is fine — so they join the draw's outstanding, as built.
-6. ⬜ Staging check after deploy.
-
-## 2026-10-09 — 🔵 DEV-64: customer price list shows every Maintenance sofa size, DEFAULT included (branch `feat/dev64-price-list-default-column` → `staging`)
-
-Reporter ask (Siti, DEV-64 "price list"): "can add column default for the customer price".
-
-1. 🔵 Customer → Products → Sofa price grid (`CustomerProductsPanel` in `src/pages/customers.tsx`) hard-coded the seat columns `24 / 28 / 30 / 32 / 35`, so a named size like DEFAULT (and 26) from Maintenance → Sofa → Sizes had no customer-price column, though the SKU Master, quotation PDF and history dialog already showed it. The grid now reads `useSofaSeatHeights()`, header via `sofaSeatLabel`. No backend change: prices are stored by size string, so `DEFAULT` saves like `28`.
-2. ⬜ Staging check after deploy: Customers → a customer → Products → Sofa shows a DEFAULT column; edit + Save a DEFAULT price for one tier and reload.
-
-## 2026-10-09 — 🔵 Worker pages: scan pop-ups translated + local-date default (branch `fix/worker-i18n-popups-and-date` → `staging`, then `main`)
-
-Ask (owner, preparing the worker app for the Play Store): "start on 1 and 2" from the worker-page scan.
-1. ✅ (BUG-2026-10-09-272) ~45 hardcoded English strings on the worker pages now go through `worker-i18n.ts` (en / ms / zh / my); Burmese drafted, not reviewed. Not driven in a browser.
-2. ✅ (BUG-2026-10-09-272) non-production request date uses `todayYmdMY()` instead of the UTC date.
-
-## 2026-10-09 — 🔵 Pending Delivery and Outstanding fixed per month (branch `feat/dashboard-month-static-kpis` → `staging`)
-
-Owner ask: a picked month must show that month's Pending Delivery and Outstanding, not today's live total. Owner chose saving daily over saving once at month end.
-
-1. 🔵 Daily save: the three endpoints the tiles read save their part of today's whole-company figure into today's `dashboard_state_snapshots` row, merged by key (`saveStateKpisLater` in `dashboard-state-snapshot.ts`). A scoped (salesperson) call never saves. The state capture now merges too, so neither writer wipes the other.
-2. 🔵 Read: a finished month's overview payload carries `stateKpis` (each part from the month's latest saved day). `stateKpiTile` in `dashboard-widgets-lib.ts` decides the tile on /dashboard, the experimental dashboard and the mobile home: saved figure "as of <date>", or "no record"; never live. This month and All-time stay live.
-3. 🟡 Part 2, not started: estimate Outstanding for September and older (confirmed by month end minus delivered by month end), tagged estimated. Pending Delivery for those months stays "no record": rebuilding "ready for delivery" at a past date would re-express `poReadyForDelivery`, which the code warns against. Months frozen before part 2 ships will need a refreeze.
-4. ⬜ Staging check after deploy (staging data stops at the 30 Sep clone; the save itself can still be seen).
-
 ## 2026-10-09 — ✅ Journal Entries: an undone system posting is one REVERSED · UNDONE row (owner「我post 了，然后发现unposted 有显示posted,很让人混乱」→「做」)(#798 47d52f03, prod-verified)
 
 1. ✅ An undo (Unpost on the Labour tab, a closing-stock or opening-balance reversal) used to be listed as its own
@@ -1764,6 +2073,12 @@ Reporter ask (Siti, DEV-64 "price list"): "can add column default for the custom
 3. ✅ canary-782 (prod data, view-only, 2026-10-09): same header on 2990 HOME SDN BHD; its existing DEFAULT prices (8210-4FT RM 720.00, 6FT RM 1,080.00, 7FT RM 1,260.00) were invisible before and now show.
 4. ⬜ Reporter OK, then merge.
 
+## 2026-10-09 — 🔵 Worker pages: scan pop-ups translated + local-date default (branch `fix/worker-i18n-popups-and-date` → `staging`, then `main`)
+
+Ask (owner, preparing the worker app for the Play Store): "start on 1 and 2" from the worker-page scan.
+1. ✅ (BUG-2026-10-09-272) ~45 hardcoded English strings on the worker pages now go through `worker-i18n.ts` (en / ms / zh / my); Burmese drafted, not reviewed. Not driven in a browser.
+2. ✅ (BUG-2026-10-09-272) non-production request date uses `todayYmdMY()` instead of the UTC date.
+
 ## 2026-10-09 — 🔵 DEV-63: Bank charges column on the Trade Finance aging block, to main (branch `feat/dev63-bank-charges-to-main` → `main`)
 
 Same change as staging #779 (merged 2026-10-09), cherry-picked onto `main`. Ticket DEV-63 (reporter Ain): add a bank charges column beside interest in the creditor aging's trade-finance section. Ain's ruling (2026-10-09 WhatsApp): the bank charges are owed to Houzs Century and are keyed by hand, so they join the draw's outstanding.
@@ -1809,51 +2124,6 @@ Reported as BUG-95 (Siti): a consignment order scanned and saved landed as a dra
 6. 🟡 Known limit: the scan queue is shared, so a batch uploaded on the Sales page and resumed on the Consignment page creates Consignment Orders. The create button names the document type.
 7. 🟡 Known limit: no duplicate warning on the CO side (the CO save has no duplicate-PO check), so scanning the same PO twice on the Consignment page creates two COs.
 
-## 2026-10-08 — 🔵 Plant Load: 14-day capacity, Foam Cutting, past months frozen (branch `feat/plant-load-14d` → `staging`)
-
-Owner asks (one message, plus answers to three follow-up questions):
-
-1. 🔵 Daily Capacity averages the last 14 working days instead of 7. Applies to the This month and All time views; a past month keeps its own month average. Planning page moves to 14 days too, so the two pages agree.
-2. ✅ Accuracy check, "production hours = from card": measured on prod (read-only, 2026-10-08), all 6,068 job cards completed in the last 14 working days have no actual minutes recorded, so capacity is 100% the card's estimated minutes × quantity.
-3. ✅ Backlog check: the per-department backlog adds to exactly 4,440h, the figure on the card. 7 vs 14 days moves the headline only 18.5d to 18.4d today. Per-department days range 12.0d (Fabric Cutting) to 22.9d (Foam Bonding) on 14 days.
-4. 🔵 Foam Cutting was missing from the dashboard's department list: 23h of sofa backlog (132 cards) left out of the total and its "stalled" flag (no completions in 14 days) never shown. Added. BUG-2026-10-08-285 (logged as 269, renumbered in the 2026-10-13 sync).
-5. 🔵 Past months are frozen: the first time a finished month is opened its whole dashboard is stored and served as-is afterwards, never recalculated. Known limit: it freezes on that first view; nothing refreezes it later.
-6. 🟡 Not fixed (owner did not pick it): capacity counts Accessory work (about 6h/day) but the backlog does not, so backlog days read slightly low (about 18.4d vs 18.9d).
-7. ⬜ Staging check after deploy.
-8. 🔵 Follow-up ask (2026-10-09): a staging-only Dashboard Compare page under Dashboard in the side menu (`/dashboard/compare`, `src/pages/dashboard-compare.tsx`): the 7-day and 14-day Plant Load side by side, charts on one scale, plus a per-department difference table. The overview route takes `capacityWindow=7`, which reads and writes no stored copy.
-9. 🔵 Follow-up (2026-10-09, branch `feat/dashboard-compare-month`): month picker on Dashboard Compare. "Up to yesterday" or the end of a finished month; for a month both windows end on its last day and the saved month-end backlog is divided again by each. `capacityWindow` now takes 7 or 14, with its own cache key.
-10. 🔵 Follow-up (2026-10-09, branch `feat/dashboard-compare-plant-card`): each column of Dashboard Compare shows the Plant Load card (`PlantLoadCard` takes an optional `capacityWindow`) and Department Backlog bars (sofa / bedframe, shared scale) above the daily chart. A picked month keeps both windows inside that month (no days from the month before; divisor = days counted); the current month is in the picker too. Staging data stops at the 30 Sep clone, so October windows on staging hold empty days.
-11. 🔵 Follow-up (2026-10-09, branch `feat/dashboard-compare-plant-card-drills`): the compare page's Plant Load card is now a copy of the /dashboard card, so its four rows (Daily Capacity, Total Backlog, Active Jobs, Completed) open the same drill-throughs; the Fabric tab shows a copy of the /dashboard Fabric Usage section for the picked month above the shown-vs-real tables; the month picker stays at the top right on every tab. Copies (`src/pages/dashboard-compare-cards.tsx`), not shared code, because `dashboard-b/index.tsx` is frozen. The optional `capacityWindow` on the experimental `PlantLoadCard` is removed again.
-
-## 2026-10-08 — 🔵 BOM Variant Fields and WIP Types as lists with product-type ticks (branch `feat/bom-variant-fields-list` → `staging`)
-
-1. 🔵 Products > Maintenance > BOM > Variant Fields: one row per field (like the Leg Heights list), each with Bedframe / Sofa / Accessory ticks. Same saved data as before.
-2. 🔵 Products > Maintenance > BOM > WIP Types: shows all types, the six built-ins (fixed) then the added ones, each with Bedframe / Sofa / Accessory ticks (`variants-config.wipTypeProducts`, all ticked until changed). The BOM editor type dropdowns only offer types ticked for the product type, keeping a row's current type. Test: `tests/wip-types.test.mjs`.
-
-## 2026-10-08 — 🔵 Editable BOM WIP types, Sandback first (branch `feat/editable-wip-types` → `staging`)
-
-Owner ask: the WIP component type dropdown in the BOM editor (Master BOM Templates included) was a fixed list of six, so an Accessory template like SANDBACK had no type of its own. Owner picked "make the list editable" and "no fixed department route" for extra types.
-
-1. 🔵 `src/lib/wip-types.ts`: the six built-ins stay fixed (their codes carry factory rules); extra names saved in `variants-config.wipTypes` are added after them. Name to code: "Sandback" becomes SANDBACK. Until Maintenance is saved with its own list, the extras default to Sandback; a saved empty list means none.
-2. 🔵 BOM page: the type list is refilled from saved settings on page load, so every type dropdown and label shows the extras. The read-only product BOM page (`products/bom.tsx`) uses the same list for its labels. Inventory WIP pages still show an extra type by its code (SANDBACK); they fall back to the raw code, nothing is dropped.
-3. 🔵 Products > Maintenance > BOM > WIP Types: the existing string-list editor, saved with the rest of the maintenance config.
-4. 🔵 Test: `tests/wip-types.test.mjs`.
-5. 🔵 Follow-up ask, same branch: the code-builder variant fields per product type (three copies in bom.tsx) are now ticked in Products > Maintenance > BOM > Variant Fields (`src/lib/bom-variant-fields.ts`, `variants-config.bomVariantFields`). Owner wants Model on Accessory: it is ticked by default. Only the ten known fields can be ticked, because each is filled in from the sales order. Test: `tests/bom-variant-fields.test.mjs`.
-5b. 🔵 #752 broke `tests/docs-module-guide-anchors.test.mjs`: line anchors in `docs/modules/production.md` and `docs/modules/products.md` stopped naming their symbol after the line shifts (the same failure got the `main` copy #753 reverted). Re-derived on branch `fix/bom-module-guide-anchors`.
-6. ⬜ Staging check after deploy: add Sandback in Maintenance, pick it in a Master BOM Template, save, reload; the Accessory code builder offers Model.
-
-## 2026-10-08 — 🟡 On-time delivery KPI judged on the delivered date, last delivery, Malaysia date (branch `fix/kpi-delivered-last-leg-myt` → `staging`, stacked on #748, BUG-2026-10-08-267)
-
-Owner ask: the KPI must follow the 2026-08-14 rule the Hookka Report already uses (delivered date vs the customer date, once per sales order, judged on its last delivery), and both must take the Malaysia date of the timestamp, not the UTC one. Owner answers 2026-10-08: an overdue order not fully delivered stays out (as in the report); keep the early bonus and the urgent rule by extending the shared code; build on top of #748.
-
-1. 🔵 One shared Malaysia-date SQL helper in `src/api/lib/on-time-delivery.ts`, used for the report and the KPI. Formats measured read-only on staging and prod first.
-2. 🔵 The KPI and its drill-down list read the shared on-time code (late %, early %, urgent late), so the card, the list and the Hookka Report agree.
-3. 🔵 The order list shows the last delivered date; the KPI page reads the new field.
-4. 🔵 Catalog wording (detail, definition, measurement) rewritten for the delivered-date, last-delivery rule.
-5. 🔵 Tests: last leg late, 07:00 MYT the day after, delivered on the day, part-delivered, and the card and list agree.
-6. 🔵 BUG-HISTORY entry, CODEBASE-MAP kpi-metrics row, API.md, stamps.
-7. ⬜ Staging check after deploy.
-
 ## 2026-10-08 — 🔵 BOM Variant Fields and WIP Types as lists with product-type ticks, to main (branch `feat/bom-variant-fields-list-main` → `main`)
 
 Same change as staging #762.
@@ -1898,30 +2168,6 @@ Owner ask: PR to main. Staging #748 (late points floor at 0 before the early bon
 1. 🔵 Four commits cherry-picked; code conflicts none, doc conflicts taken from `main` and the entries rewritten here.
 2. 🔵 KPI, on-time, drill-down, dashboard and report tests pass on the `main` tree.
 3. ⬜ Production check after deploy: the delivery KPI card for 2026-08 shows 49 late of 267 delivered (measured read-only 2026-10-08), "Show orders" says delivered, and the Sales late-to-customer list loads.
-
-## 2026-10-07 — ⬜ DEV-36 follow-up: daily efficiency chart on the Department efficiency KPI card (branch `feat/kpi-dept-efficiency-daily-chart` → `staging`)
-
-Owner ask: the department leads holding Department efficiency cannot open Dashboard Experimental, so the card's "See the list" link leads nowhere for them. Show the graph on their own card instead, for the departments ticked when the KPI was assigned. Owner picked the Daily efficiency line, on Department efficiency only. The department pick is a scoring scope, not an access limit: nothing else on the site is narrowed by it.
-
-1. 🔵 `dailyEfficiencyPct` in `src/api/lib/workforce-perf.ts`: `poolEfficiencyPct` one day at a time, the same points the page's Daily efficiency chart draws. `departmentEfficiency` returns them as `daily`; `buildCard` passes them on the `/me` line. A settled month serves its snapshot, which has no daily points, so no chart there.
-2. 🔵 My KPI card: a small line chart (day of month, %, dashed target line) under the Department efficiency line; its "See the list" link is hidden.
-3. 🔵 Test: `tests/workforce-perf.test.mjs` requires the card's points to equal the page's daily line for one department, another, and the whole floor.
-4. ⬜ Staging check after deploy: a holder login sees the chart for their departments, figures match Dashboard Experimental's Daily efficiency with the same department picked.
-
-## 2026-10-07 — 🔵 Sync `staging` from `main` (branch `chore/sync-staging-from-main-1007` → `staging`)
-
-13 `main` commits merged into `staging` (331 staging-only kept). Conflicts: 2 code/test files, 1 add/add test, 6 docs.
-1. 🔵 BOM editor (`bom.tsx`, `tests/bom-editor-reorder.test.mjs`): #729's version, which is main's #722 tree helpers (delete one level, ↑/↓ swap levels in a chain) plus the Master BOM two-pane layout staging already had from #728. Nothing staging-only was in the diff.
-2. 🔵 `tests/kpi-self-service.test.mjs`: staging's stricter `/api/departments` check (the DEV-36 picker is on staging).
-3. 🔵 Docs: logs and stamps unioned, one copy of each entry, no bug id collisions. `API.md` regenerated; bom, production and inventory anchors re-measured on the merged files.
-
-`npm test` 5555 pass / 1 fail / 3 skipped. The failure is `customer-scope-sql` ("the Planning and Pending-Delivery tabs narrow too"), which fails the same way on `origin/staging` before this merge. tsc not run locally.
-
-## 2026-10-07 — 🔵 Customer credit control (BUG-34): staging test run + Sales transfer box fix (branch `fix/sales-transfer-credit-block` → `staging`, BUG-2026-10-07-263)
-
-1. ✅ Ran the 36 credit control test cases on the staging site (TEST COMPANY plus test orders for SL HOME DESIGN, RX HOMICE, SOON, The Conts; all test DOs, invoices, SOs, packing list and consignment notes cancelled or returned afterwards, customer terms and limits restored). 33 pass, 1 fail (CC-31), 2 skipped (CC-10 cannot occur: every payment path sets PAID at full payment; CC-36 needs prod).
-2. 🔵 CC-31 fix: the Sales "Transfer to Delivery Order" box now shows the credit dialog with the override, and asks `ready-planning?fresh=1` so a just-finished order is not shown as "Nothing ready". Staging check after deploy pending.
-3. 🟡 Owner decisions found by the run: OFFICE and SALES roles can override today (`delivery-orders:*` includes `credit-override`), not only admins; term "CASH" counts as one month, not COD; the phone New DO form and the DO detail "Load & Generate DO" have no override; invoice due dates disagree (stored "+30 days" on older and consignment invoices vs the block's calendar-month rule; PDFs print "NET 30" for every customer). Prod count of customers that would be blocked is UNMEASURED.
 
 ## 2026-10-07 — 🔵 DEV-08: pillows cut, sewn and packed with their sofa (Violet, High) (branch `feat/dev08-pillow-follows-sofa-to-main` → `main`)
 
@@ -1976,76 +2222,6 @@ Ask: BUG-06 was finished and tested on staging (2026-09-30, #593); bring it to p
 4. 🔵 Tests: the two BUG-06 files pass on main. Not brought over: the T-006 R2 to R10 work and the client Idempotency-Key (staging only).
 5. ⬜ After deploy: check on prod that a second transfer of the same SO is refused.
 
-## 2026-10-06 — ⬜ DEV-37: every staff login can open their own KPI card (branch `feat/dev37-kpi-office-self-view` → `staging`)
-
-Reporter ask (Violet, DEV-37): office staff log in and see their own assigned KPIs, never anyone else's. Confirmed on WhatsApp 2026-10-06: office staff (ERP logins, not the worker portal), every staff will have their own account, only Super Admin assigns, "just open the module for them to view, but only their own KPI".
-
-1. 🔵 `/kpi` becomes a self-service page for every ERP login: no `kpi:read` gate on the route or the menu. The cross-user API was already Super Admin only and `/api/kpi/me` never takes a user id, so the gate only hid the menu.
-2. 🔵 The `kpi` resource goes from `ALL_RESOURCES` / Office's exclusion / `NAV_RESOURCE`, so the per-user permission editor no longer shows a box that does nothing.
-3. 🔵 Guard test `tests/kpi-self-service.test.mjs`: menu + route stay open for every role (code roles and an empty permission set), every KPI route except `/me`, `/checklist` and `/survey` GET still calls `requireSuperAdmin`, those take the user from the session, and the page fetches the people lists only for a Super Admin.
-4. ⬜ Browser check with a non-admin login: not done locally, the only `.dev.vars` on this machine points at production.
-5. ⬜ Check on the staging site after merge with a non-admin login. Super Admin side checked on staging 2026-10-06 (#719 deployed: `kpi` gone from the permission catalogue, 79 resources; KPI menu and all three tabs still there). The non-admin side waits for Violet.
-6. 🔵 Checklist ticks are Super Admin only (Violet 2026-10-06: "super admin only can tick. staff can view only"). `PUT /api/kpi/checklist/:kpiKey` calls `requireSuperAdmin`; a non-admin's card shows the boxes read-only with "Items are ticked by Super Admin." (branch `feat/dev37-kpi-checklist-admin-only`).
-
-## 2026-10-06 — 🔵 Sync `staging` from `main` (branch `chore/sync-staging-from-main-1006` → `staging`)
-
-50 `main` commits merged into `staging` (320 staging-only kept). Conflicts: 6 code/test files, 9 docs.
-1. 🔵 BOM minutes box (`bom.tsx`, `tests/bom-manual-minutes.test.mjs`): main's text box fix (BUG-2026-10-05-254).
-2. 🔵 My Pay (`worker/pay.tsx`): main's file; the merge had doubled `isFinalised` / `SavePayslipButton`. Daily Attendance moves to main's History tab.
-3. 🔵 KPI page and Create SO keep staging's (department scope, R14 stock line); git had also doubled the `emptyWip` prop on Create SO, so that file is staging's as is. `worker.ts` keeps the staging-only routes.
-4. 🔵 Docs: logs and stamps unioned, one copy of each entry, no bug id collisions. `API.md` regenerated (146 / 1021), sales and production anchors re-measured.
-`npm test` 5538 pass / 0 fail / 3 skipped. tsc not run locally.
-
-## 2026-10-06 — 🔵 DEV-36 part 3: Department efficiency KPI (branch `feat/kpi-department-efficiency` → `staging`)
-
-Owner ask: an office lead (for example R&D or Upholstery) is scored on their own department's efficiency as Dashboard Experimental > People > Efficiency shows it, as a separate KPI card; Production time efficiency stays as it is. Owner chose: same grouping as the dashboard (each worker's home department), called Department efficiency, several departments combined.
-
-1. 🔵 New KPI `department_efficiency`: the Efficiency tab's figure for the month, for the workers whose home department is one of the assigned departments; none = whole floor. Same scoring bands as Production time efficiency.
-2. 🔵 The dashboard's per-day maths moved unchanged from `dashboard-prototype.ts` into `src/api/lib/workforce-perf.ts`; the route and the KPI both call it (500 random data sets compared old against new before the move was kept).
-3. 🔵 Library: picking Department efficiency shows one chip per department, any number ticked.
-4. ⬜ Check on the staging site after merge, against the Efficiency tab for the same department and month.
-
-## 2026-10-06 — 🔵 DEV-36 part 2: several departments, and floor workers as KPI holders (branch `feat/kpi-efficiency-multi-dept` → `staging`)
-
-Owner ask: tick several departments for one Production time efficiency assignment, and assign it to floor workers in those departments (the ticket's "assign to individual workers within that department"). Owner chose one combined score across the ticked departments, and worker records (not login accounts) as holders.
-
-1. 🔵 Several departments per assignment, stored as a comma list in `kpi_assignments.scope`; minutes and hours are pooled across them. Nothing ticked = Overall.
-2. 🔵 Floor workers can hold production_efficiency (only that KPI). The Library lists workers in the ticked departments.
-3. 🔵 Library chips, People tab and the card show workers as holders.
-4. 🔵 Worker phone app: the worker's own KPI on the Me page, in all four languages.
-5. 🔵 One figure per department set per page load, so the People tab does not slow down with many workers.
-6. ⬜ Check on the staging site after merge.
-7. 🔵 Owner, same day after #714 merged: floor workers are not KPI holders after all; the ask is for office staff (e.g. R&D, Upholstery leads) to see their own department's efficiency. Items 2, 3, 4 and 5 removed again (branch `fix/kpi-remove-floor-workers` → `staging`): no worker holders, no Floor workers list, no My KPI on the worker app, People tab back to login accounts. Item 1 (several departments, pooled) stays. A separate department-efficiency KPI card based on the Dashboard Experimental figure is the next step, not started.
-
-## 2026-10-06 — 🔵 DEV-36: Production time efficiency KPI by department (branch `feat/kpi-efficiency-department` → `staging`)
-
-Owner ask (DEV-36, marked Done but never built): pick a department when assigning the Production time efficiency KPI, keep Overall, and score only that department's production when one is picked. Owner chose a team score: everyone assigned to a department gets that department's figure.
-
-1. 🔵 Department choice on the assignment: Overall, a production department (all types), or a department and type (Sofa / Bedframe / Accessory).
-2. 🔵 The efficiency figure is filtered to that department (and type) through the same per-worker function the payslip uses. Overall stays as it is.
-3. 🔵 The Library chips show which department each person is scored on.
-4. Not done, by design: the people list is not filtered by department (KPIs go to login accounts, which have no link to worker records), and there is no month settling yet, so nothing past can change.
-5. 🔵 Checked on the staging site 2026-10-06 after #712 merged: 10 of 10 cases passed (picker, chip, scoped card, Overall unchanged, refusals, phone width, clean-up). Data finding: September Fabric Cutting hours were mostly keyed as Bedframe or with no type, so a Sofa-only score reads far above 100%; a department-only score is not affected.
-
-## 2026-10-06 — 🔵 Worker My Pay: a card for per-day workers (branch `feat/daily-pay-card` → `staging`, BUG-2026-10-06-259)
-
-Owner ask: a per-day worker (RM 85 / day) sees "Basic: RM 0.00" with no reason, deductions above the gross, and the sum backwards. Redesign the card and put it on staging.
-
-1. 🔵 `GET /api/worker/payslips` prices the current month with the worker's pay mode and day rate, and returns `payMode`, `dailyRateSen`, `advanceSen`.
-2. 🔵 New `DailyPayCard` on My Pay for a per-day worker's current month: Net pay, Earnings, Deductions, Summary. Labels in all four worker languages.
-3. 🔵 Finished months use the same card, rebuilt from the stored payslip (branch `feat/daily-pay-card-past-months` → `staging`, which also brings main's BUG-2026-10-05-258 late-rate fix over).
-4. ⬜ Check on the staging site as OSC-001 after merge (needs October hours keyed for them on staging).
-5. 🔵 (branch `feat/pay-card-all-workers` → `staging`) Monthly workers get the same card: absent and late inside Earnings so Gross matches the payslip, one card for every worker and month (`src/pages/worker/pay-card.tsx`).
-
-## 2026-10-05 — 🔵 Top-right Profile menu works, profile picture synced (branch `feat/topbar-profile` → `staging`)
-
-Owner ask: make the top-right Profile item actually work and sync the profile picture.
-
-1. 🔵 Header avatar shows the signed-in person's photo (the same `users.photo_file_id` the Org Chart uses), initial as fallback. `GET /api/auth/me` now returns `photoFileId`.
-2. 🔵 Profile opens a panel: photo, name, email, role, department, position.
-3. 🔵 Anyone can change or remove their OWN photo there (owner decision 2026-10-05). `PUT /api/org-chart/photo` skips the `users:update` check only when the person key is the caller's own user.
-4. 🔵 A photo change from the Org Chart or User Management updates the header without a reload.
-5. ⬜ Check on the staging site after merge.
 ## 2026-10-07 — ⬜ DEV-37: every staff login sees their own KPI card, view only (branch `feat/dev37-kpi-self-view-to-main` → `main`)
 
 Reporter ask (Violet, DEV-37, confirmed on WhatsApp 2026-10-06): office staff log in to the ERP and see their own assigned KPIs, never anyone else's; only Super Admin assigns; "super admin only can tick. staff can view only". Same two changes as #719 and #721 on `staging`, cherry-picked onto `main` (DEV-36's department scope stays on staging).
@@ -2078,13 +2254,13 @@ Owner ask: is the same worker late, and why does the phone not show it. Measured
 1. 🔵 Both late-charge sites in `src/api/routes/worker.ts` use the pay-mode aware day rate.
 2. ⬜ Check on staging, then live, after merge.
 
-## 2026-10-05 — 🔵 Worker My Pay shows the salary advance (branch `fix/worker-pay-advance-line` → `staging`, BUG-2026-10-05-257)
+## 2026-10-05 — 🔵 Worker My Pay shows the salary advance (branch `fix/worker-pay-advance-line-main` → `main`, same fix as #700 to `staging`, BUG-2026-10-05-257)
 
 Owner ask: a worker's Net was RM 100 below Gross with no reason on the phone. Measured on prod: a RM 100 salary advance (21 Sep, no note), not a penalty.
 
 1. 🔵 `GET /api/worker/payslips` returns each slip's stored advance and the advance dates and notes.
 2. 🔵 The finished-month card shows "Salary advance" after Tax, tap for the dates. New label in all four worker languages.
-3. ⬜ Check on the staging site after merge.
+3. ⬜ Check on the staging site after #700 merges, then live after this merges.
 
 ## 2026-10-05 — ✅ Fill job cards stuck at 0 production minutes (branch `fix/backfill-zero-minutes-open-cards` → `main`, BUG-2026-10-05-256, #696 7d507a59, prod-run)
 
@@ -2099,14 +2275,14 @@ Owner ask: a worker's Net was RM 100 below Gross with no reason on the phone. Me
 
 1. 🔵 Owner screenshot (Edit BOM, A02): typing 52 showed "052". The minutes box is now a text box that always shows the stored number (digits only, 0 to 1440). Checks: `tsc -p tsconfig.app.json` exit 0, `tests/bom-manual-minutes.test.mjs` extended. Prod check pending until deployed.
 
-## 2026-10-05 — 🔵 BOM process minutes typed in by hand, CAT 1-14 removed (branch `feat/bom-manual-minutes` → `staging`)
+## 2026-10-05 — 🔵 BOM process minutes typed in by hand, CAT 1-14 removed (branch `feat/bom-manual-minutes-main` → `main`, same change as #688 to staging)
 
 1. 🔵 Owner asked to remove the CAT dropdown from BOM process rows completely, so minutes are only typed in. (First asked as a "Manual" option next to the CATs; changed to full removal before anything shipped.) Done in `src/pages/bom.tsx`: all 7 CAT dropdowns removed (New BOM, Edit BOM, Master Templates), the read-only minutes box is now `MinutesInput` (whole minutes, 0-1440), a department change keeps the typed minutes, CAT no longer shows on routing pills or the printed BOM, and new rows save no CAT.
 2. 🔵 `src/lib/production-order-builder.ts`: a process with no CAT no longer becomes `"CAT 1"` on its job card, so the dept+category job-card resync cannot overwrite typed minutes.
 3. Existing BOM minutes and stored CAT labels, existing job cards, the Production Times record in `kv_config` and the WIP Times page are left as they are.
-4. Checks: `tsc -p tsconfig.app.json` exit 0; new `tests/bom-manual-minutes.test.mjs`. Staging-site check pending until merged.
+4. Checks: `tsc -p tsconfig.app.json` exit 0; new `tests/bom-manual-minutes.test.mjs`. Owner tested it on staging (#688) before this went to main.
 
-## 2026-10-05 — 🔵 KPI Library: easier to pick, and people can be taken off a KPI (branch `feat/kpi-assign-unassign` → `staging`)
+## 2026-10-05 — 🔵 KPI Library: easier to pick, and people can be taken off a KPI (branch `feat/kpi-assign-unassign-to-main` → `main`, same change as #686 to staging)
 
 Owner ask: picking KPIs means hitting the small tick on the left, and once someone is assigned there is no way to take them off.
 
@@ -2114,33 +2290,6 @@ Owner ask: picking KPIs means hitting the small tick on the left, and once someo
 2. 🔵 Each name chip on a KPI row has a remove button: confirm, then the existing `PUT /api/kpi/kpi/:kpiKey/assignees` with `isActive: false`. No new endpoint.
 3. 🔵 A removed KPI stays on the person's already-settled months (`buildCard` now checks the locked snapshot before the inactive skip), so removing someone never changes a settled score.
 4. ⬜ Verify on the PR preview / staging.
-
-## 2026-10-02 — 🔵 Dashboard Experimental scales at every width, round 2 (branch `fix/dashboard-exp-kpi-scale` → `staging`, BUG-2026-10-02-252)
-
-Owner, after #681: numbers out of the box, padding bad and not centred, cramped, not scaling. #681 had been checked at one phone width only.
-
-1. 🔵 Tiles flush at the top on phones (0px top padding, measured): fixed once in `card.tsx`.
-2. 🔵 Cramped 5-across rows and "UPHOLSTER / Y" at 1024px: rows fill their real width (`KPI_ROW`), values scale with the tile and never split.
-3. 🔵 Page sideways on Sales at 390 (91px) and on every tab at 768 (5px): grid boxes may shrink, top bar wraps below lg.
-4. 🔵 Sticky bars stacked: the dashboard header now docks under the app top block (`--app-sticky-h`), which stays pinned as the owner asked on 2026-10-01.
-5. ⬜ Verify on the PR preview at 390 / 768 / 1024 / 1280 / 1440 / 1920, then on staging after merge.
-
-## 2026-10-02 — 🔵 Experimental dashboard, Operations > Plan vs Actual on the Schedule email's measures (branch `feat/dashboard-plan-vs-actual-jobcards` → `staging`)
-
-Owner ask: Plan vs Actual should follow the Schedule report: job cards, units and planned time.
-
-1. 🔵 `buildDailySlice` (`dashboard-daily-slice.ts`): per day per department now carries job cards, units (the card's order quantity) and planned time (`jcMinutesTotal`, estimate first on both sides, so actual = planned time of the work that finished). Cards of cancelled orders excluded. The order-based tallies (`orders`) are removed; nothing else read them. `jcAllSec` in `dashboard-prototype.ts` selects `est_minutes, actual_minutes, wip_qty`.
-2. 🔵 `ProductionDailyPanels.tsx`: three KPIs (Job cards / Units / Planned time, actual / plan and variance), chart toggle Job cards / Units / Planned time, department table with all three plan / actual / variance. The Overview tile "Plan vs Actual" (stage completion of open orders) is a different measure and is unchanged.
-3. Test: `tests/dashboard-daily-slice.test.mjs`. Staging check: UNMEASURED until deployed.
-
-## 2026-10-02 — 🔵 Sync `staging` from `main` (branch `chore/sync-staging-from-main-1002` → `staging`)
-
-93 `main` commits merged into `staging` (273 staging-only kept). Conflicts: 13 code/test files, 8 docs.
-1. 🔵 Accessory job cards (`bom-wip-breakdown.ts`, `production-builder.ts`, `jobcard-sync.ts`, `tests/bom-explosion.test.mjs`): main's version, which is newer (BUG-2026-10-01-244 plus the (FC) Fab Cut follow-up).
-2. 🔵 Email reports (`report-settings.ts`, `reports.ts`, `EmailReports.tsx`, `daily-reports.yml`): staging keeps its send times (overdue 08:00, efficiency 18:30 with revenue) and gains main's first-run `seedLastSent`; its test now uses staging's times.
-3. 🔵 `worker.ts` `/history`: main's snapshot `db`. `scan.tsx` keeps staging's sequence-unlock import, `route-titles.ts` keeps both titles, `tests/worker-penalties.test.mjs` keeps staging's catalog check (the Permissions tab is staging only).
-4. 🔵 Docs: logs and stamps unioned, one copy of each entry. Bug numbers follow `main`: staging's accessories BUG-2026-10-01-241 is main's 244. `API.md` regenerated, module anchors re-measured.
-tsc strict 0; `npm test` 5464 pass / 0 fail.
 
 ## 2026-10-05 — 🔵 Permissions tab to `main` (branch `feat/permissions-tab-main`)
 
@@ -2220,155 +2369,6 @@ Ask: on Fabric Cutting every accessory line shows twice, though the quantity is 
 Prod measured 2026-10-01 with read-only queries (counts above). Staging gave the same picture.
 
 
-## 2026-10-02 — 🔵 Dashboard Experimental works at phone width (branch `feat/dashboard-exp-mobile` → `staging`)
-
-Ask (owner): make the Experimental dashboard mobile friendly and scalable, on the desktop page itself, not in the /m app.
-
-1. Measured on staging at 390px: the page was 655px wide on every tab. Cause: the staging tool row in the top bar did not wrap. Fixed: on phones the header wraps and the tools take their own row.
-2. Measured: several tiles cut numbers off ("UPHOLST...", "RM 6,456,942.11" in a 76px tile). Fixed: `Kpi` and the widget `Stat` tiles wrap instead of truncating; the three-across Purchasing and Ratios rows stack below `sm`; the Due-soon lanes go 2x2 below `sm`.
-3. Not changed: phones are still sent to /m. The "Open the full desktop app" switch (PR #679) is on `main` and reaches staging with the next main sync. Wide tables keep scrolling inside their own box.
-
-## 2026-10-02 — ✅ Schedule email: department summary with share of the day (branch `feat/schedule-dept-share-table` → `staging`)
-
-Owner ask: the Production Schedule should read as overall totals, then a department table (job cards, planned time, % of planned time, % of job cards), with the full list still below and a "Show full list" link.
-
-1. ✅ `renderScheduleHtml`: a `Departments` table under the four top boxes, heaviest planned time first, shares to one decimal, and a "Show full list" link under it in the email only (the in-app page already is the full list). The department sections and their last-row link are unchanged.
-2. ✅ Display only: every figure is a department total `collectScheduleData` already returns; no existing number changes. `tests/schedule-department-share.test.mjs`; the row-count test in `schedule-email-size.test.mjs` now counts job rows only. Looked at at 375px with the real 2 October department totals (no sideways scroll).
-3. 🔵 Not done, not asked: the top two departments call-out, the unassigned-PIC count, and anything else from the earlier suggestions list. The requester decides.
-4. ✅ Owner follow-up: the email stops at the department table and one "Show full list" link (no job rows; the row cap and its "N more not shown" rows are gone, about 8 KB on any day). The in-app full list page repeats the summary, then a department filter (`?dept=<code>`, plain links) and every job row. Preview published as an artifact for the owner; tests updated (`schedule-email-size`, `report-emails-mobile`).
-
-## 2026-10-02 — ✅ Schedule email: "Show full list" in the last row of each capped department (branch `fix/schedule-email-full-list-row` → `staging`)
-
-Owner ask: where the Production Orders email cuts off a department's jobs, add a last row with "Show full list" in the last column. Nothing else in the email changes (owner: keep the format, ask the requester about any other additions first).
-
-1. ✅ `renderScheduleHtml`: a capped department ends with a `more-row` row, the count in the first cell and a "Show full list" link in the last (PIC) column; the sentence under the table is gone. The one-line total under the summary stays. Without a link base it reads "Full list in Reports".
-2. ✅ `tests/schedule-email-size.test.mjs` asserts the row and its last-column link. Looked at at 375px (a card, no sideways scroll) and on a wide screen.
-
-## 2026-10-02 — ✅ Check all four report emails on a phone (branch `fix/efficiency-email-dept-table` → `staging`, BUG-2026-10-02-248)
-
-Ask: the Overdue, Today's Production Orders, Efficiency & Revenue and Morning Brief emails stay as `main` has them (Brief not removed); double-check all four read on a phone before anything goes to `main`.
-
-1. ✅ Rendered all four from `staging` at 375px: Overdue, Schedule and Brief fit; Efficiency scrolled sideways and clipped its Efficiency column (BUG-2026-10-02-248).
-2. ✅ Fixed in `efficiency-report.ts`, regression test added, re-measured at 375px (no sideways scroll).
-3. 🔵 Owner ask: send all four emails to one test address from staging for one round, then decide what goes to `main`. Needs this fix on `staging` and a signed-in staging session; arrival in the inbox is for the owner to confirm (staging sends through MailSlurp).
-4. 🔵 Not done: `main` has none of the phone layout (no viewport tag in any of the four renderers); what goes to `main` is the owner's call. Not checked in a real mail app.
-
-## 2026-10-01 — 🔵 DEV-08 Pillows scheduled with their sofa, rule B (Violet, High) (branch `feat/dev08-pillow-follows-sofa` → `staging`)
-
-Violet chose rule B (WhatsApp 2026-10-01): a pillow is guaranteed finished before its sofa is packed, so the full set is packed and shipped together. The SO-status half of DEV-08 is on `fix/dev08-accessory-so-ready` → `main` (BUG-2026-10-01-241).
-
-1. 🔵 Sewing (`runSewing`, `src/api/lib/planning-chain.ts`): a pillow group whose SO has a sofa group is due no later than the sofa group's last sew day, so it never pushes the SO's Wood Cut floor (= whole-SO sew end + 2). Pillow-only SOs unchanged. Main item already past sewing or done → pillow due now; `soIdsWithMainItem` (new query in `loadChainInputs`, falls back to WAITING cards on error) tells "sofa done" from "no sofa"; a held (ON_HOLD) main item does not pull its pillows forward.
-2. 🔵 Packing (`runFraming` packing block): ACCESSORY PACKING cards ride their SO's sofa / bedframe pack day and show in the same SO group on the Packing schedule. Today they are dropped (`lane !== BEDFRAME && !== SOFA → continue`). Held as `PackUnit.acc` so they add minutes and rows but never pin or re-key the sofa unit. Side effect: the Phase-2 collector now emits PACKING assignments for those pillow cards, so Proposals can suggest their due date (= the sofa's pack day). Pillow-only SOs still not on Packing.
-3. ✅ `tests/planning-pillow-follows-sofa.test.mjs` (7 cases; 5 fail on the old engine, the 2 "unchanged" cases pass on both). tsc strict exit 0; `npm test` 5355 / 0 fail; doc gates OK; `docs/modules/planning.md` anchors re-derived + gotcha added.
-4. ⚪ Before/after on staging data: list SOs whose sew / pack day moves, and run the new `soIdsWithMainItem` SQL for real (UNMEASURED: only exercised by the engine tests, never against a DB). MEASURED on staging (hookka-erp-staging-sg) 2026-10-01, one READ ONLY transaction, old vs new engine over the same data: 5069 assignments identical, 178 new = PACKING/ACCESSORY rows, 24 SOs, every one on its sofa's pack day. Sewing change moved NOTHING: ACCESSORY sew capacity is never the limit, the cut floor is. 5 of 21 SOs still sew pillows on/after the sofa's pack day (e.g. SO-2609-021: sofa packs 10-10, pillow cut 10-22..24, sewn 10-28 = its customer DD). Cause: cutting is JIT, accessory floor = DD - chunkLeadDays (3) vs sofa modelLeadDays (6), and the sofa then runs ahead on free capacity. Rule B needs a cutting change; decision pending. `soIdsWithMainItem` SQL ran fine (31 SOs, key `mainSoId`). Packing page not yet checked in a browser (Pack Calendar rows checked via computeDeptSchedule).
-6. 🔵 Cutting, Violet chose A (WhatsApp 2026-10-01 15:35, "we always missed out the pillow, after delivery only found out this order got pillows"): a pillow on an SO with a sofa/bedframe is cut with it. Main item still waiting to be cut → pillow uses the main item's lead (`modelLeadDays`) instead of `chunkLeadDays`; main item already cut → pillow cut as soon as possible. Pillow-only SOs unchanged. Same rule on the standalone Fabric Cutting sheet. Done (`CutCard.mainItem`, `tagPillowCuts`). MEASURED on staging (read-only, old vs new engine incl. cutting): pillow cuts 87 earlier / 20 later (pillow-only orders displaced in the ACCESSORY pool, at most +7d), pillow sewing 62 cards earlier (up to 18d), 0 later; SO-2609-021 pillow sew 10-28 → 10-10 (= sofa pack day), SO-2609-198 10-23 → 10-10. Side effect: sofa wood→pack reshuffles within slack (17 SOs pack later, up to +11d; 13 earlier) because SOs no longer held by their pillows join Wood Cut sooner; SOs packed after customer DD: 117 before, 117 after, 0 newly late. Still after the sofa's pack day: SO-2609-093 / -198 / -223, all cut on day 1 and waiting on ACCESSORY sew capacity (175 pillow sew cards, near days full) — a capacity/OT call, not code.
-5. Not changed: Wood Cut waits for the whole SO's sewing (owner-confirmed Python port, Wei Siang 2026-06).
-
-## 2026-10-01 — 🔵 Accessories doubled on Fab Cut (Violet) (branch `fix/accessory-l1-only-job-cards` → `staging`, BUG-2026-10-01-244, was 241 on staging)
-
-Ask: on Fabric Cutting every accessory line shows twice, though the quantity is 1. Owner confirmed accessory BOMs are meant to be L1-only.
-
-1. 🔵 Cause: an accessory BOM has an empty WIP tree and its steps on the L1 tab. The builder answered the empty tree with the FG_MAIN fallback (all 9 depts) and then added the L1 cards too. BC05-MF qty 1 had 12 cards. Fixed in the builder and jobcard-sync through one helper, `breakBomIntoJobCardWips`. Tests in `tests/bom-explosion.test.mjs`.
-2. ⚪ Deploy blocker for the owner: Foam is only on these orders because of the fallback (prod: 16 fallback Foam cards worked by a real person, on A01, A02, BC05-MF, SB02, square pillows). Add Foam to the L1 tab of every accessory that goes through Foam before this ships, or new orders lose their Foam card.
-3. ⚪ A01's active BOM on prod is fully empty (no tree, no L1). It keeps the fallback chain until someone fills it in.
-4. ⚪ Not in this change: the 463 cards already created on prod (53 pending orders; 81 of the cards already COMPLETED). Cleanup needs a reviewed script and an owner decision on the completed ones.
-5. ⚪ Not in this change: FG-level Fab Cut / Fab Sew cards add to a `wip_items` row named after the product and Packing never takes it off (prod: `BC05-MF` 8, `SB02` 9, `A02` 2). Older than this bug.
-
-Prod measured 2026-10-01 with read-only queries (counts above). Staging gave the same picture.
-
-## 2026-10-01: ✅ DEV-31 worker sees their department and hours there today (branch `feat/dev31-worker-dept-hours` to `staging`)
-
-- Asked (ticket DEV-31, High, VIOLET): after scanning a department QR the worker should see which department they are in and how many hours they work there that day. Photo 1 is the office Working Hours grid with a punch-out split (Fabric Sewing · Bedframe 4.34h + R&D 3.19h), so "hours" = hours worked per department, not a planned target.
-- Already built before this: dept QR → `POST /api/worker/dept-scan` → `dept_scan_events`; punch-out splits the day into `working_hour_entries`. Missing: the worker never saw the split.
-- Done: `GET /today` and `POST /dept-scan` return `deptDay` (live = the punch-out maths with now as the end; punched out = the saved rows). Card on the home clock card and the scan result. My Pay > Daily Attendance lists each day's department rows (`/history` `daily[].deptHours`, snapshot key `v2:`). Strings in en / ms / zh / my.
-- Owner 2026-10-01: no "of 9h" target or progress bar on the card, it reads as pressure to hit 9h. The card shows hours worked only.
-- The punch-out autofill now calls the same `splitDayHours` helper (same result, checked by a test that compares it to the old inline path).
-- Tests: 7 new cases in `tests/dept-scan-split.test.mjs`; `npm test` and `tsc -p tsconfig.app.json` clean.
-- #651 merged into `staging` 2026-10-01; worktree removed (junction unlinked first).
-- ✅ Tested on staging 2026-10-01 with TEST-002 (home Fab Cut), punch 16:17 to 16:37, dept QRs opened as scan URLs: card on home dept since clock-in; Fab Sew · Sofa scan; Packing scan; back to Fab Sew (minutes summed, a stretch under 0.1h folds into the largest as at punch-out). Saved after punch-out: Fab Sew · Sofa 0.21h + Packing 0.12h, the same rows on the office Working Hours. Scan before punch-in shows "punch in first". TEST-001 (same-minute in/out) shows the broken-punch 9h Packing row.
-- ❌ My Pay rows for the punch-out day did not show: `/api/worker/history` kept serving the snapshot taken before clock-out (clockOut null, 0 min) on both test workers. Pre-existing snapshot freshness issue, not DEV-31; split out as its own task.
-- Test rows left on staging for TEST-001 and TEST-002 (2026-10-01).
-
-## 2026-10-01: 🔵 Staging top bar: Patch notes pill hidden under the search box (branch `fix/staging-topbar-patch-notes-hidden` to `staging`, STAGING ONLY, never PR into main)
-
-- Asked: after #641 the Patch notes pill was gone, covered by the search box.
-- Cause: the staging tool row had `min-w-0`, so it shrank below its own pills and the last one (Patch notes) spilled under the search box. The View as select was also as wide as the longest account name (271px showing "Me").
-- Fix: the row no longer shrinks (no `min-w-0`); the search box gets `min-w-0` and is the one that narrows. View as shows the picked name in a span sized to it, with the native select invisible over the whole pill. Patch notes label shows from xl.
-- Measured on staging in the browser pane with the sidebar open, classes applied in place: at 1360px Patch notes ended at 865px with the search starting at 765px (overlap); after the fix 773 vs 785, and at 1280px still 773 vs 785 with the search at 124px wide. View as 271px to 111px.
-
-## 2026-10-01: 🔵 Staging: "View as" picks a user, not a role; topbar tidied (branch `feat/staging-view-as-user` to `staging`, STAGING ONLY, never PR into main)
-
-- Asked: switch by user instead of by role, so what you see follows that account in User Management > Permissions; and fix the cramped top bar when the sidebar is open (labels wrapping onto two lines), make it scale and easy to click.
-- View as: the picker lists active accounts from `/api/users`. The pick's id goes out as `X-Staging-View-As`; `auth-middleware.ts` swaps in that user's id, role and org when `stagingViewAsUser` agrees (staging request, real SUPER_ADMIN, active user). So the gate and `/me/permissions` use the account's own Permissions-tab list with no special case, and customer scope and "my own" screens show that account's data. Non-GET calls under `/api/auth/` (password, 2FA, logout) are never impersonated. Writes are saved as the viewed account; the audit journal records the real account (`stagingRealUserId` / `stagingRealRole`). Replaces the role switcher from #640 (its rbac.ts and auth.ts hunks are reverted, no longer needed).
-- Top bar: all staging tools (API, View as, fake date, patch notes) sit in one row on the left as same-height (h-9) pills that never wrap; labels drop to icons below xl / 2xl. The search box narrows to w-56 below 2xl, and the user name / role block hides below xl (avatar stays).
-- Sign-out (`clearAuth`) clears the pick. Limits: the client keeps your user id (only the role follows the pick), so a screen comparing "my id" to an owner id can disagree while viewing; a failed user lookup silently falls back to you; `/api/users` is not org-filtered, so picking an account in another org swaps the tenant too.
-- Test: `tests/staging-view-as.test.mjs` (parse, per-tab read, server gate incl. ADMIN refused, inactive user, /api/auth writes, DB error, sign-out clears). UNMEASURED: not tried in a browser; check on staging after deploy.
-
-## 2026-10-01: 🔵 Staging: "View as" role switcher next to the API button (branch `feat/staging-role-switcher` to `staging`, STAGING ONLY, never PR into main)
-
-- Asked: a staging tool beside the API button, top left, to swap between roles and use the app as that role.
-- `src/components/staging-role-switch.tsx`: a "View as" picker in the topbar after `StagingApiLog`, listing `ROLE_OPTIONS`. Per tab (sessionStorage), off by default, shown only to a real SUPER_ADMIN on a `staging.` host. Picking wipes the `hookka-cache:` API cache and reloads; the pill turns red while a role is active.
-- The pick is sent as `X-Staging-Role` from the `api-client.ts` fetch patch. `auth-middleware.ts` stamps it as `userRole` only when `stagingRoleFromRequest` (`src/api/lib/staging-role.ts`) agrees: staging request (`isStagingRequest`), real role SUPER_ADMIN, known role. ADMIN is refused so it cannot pick SUPER_ADMIN. So the API gate, `/api/auth/me/permissions` (menu, nav hiding, home page) and the client role checks (`getCurrentUser()` in `auth.ts`) all act as the picked role.
-- While viewing as a role the account's own permission list is skipped (rbac.ts and /me/permissions), and the audit journal records the real role (`stagingRealRole`).
-- Limits: it is a role view, not a user view. `userId` stays yours, so "my own" data (attendance, payslip, KPI card) is still yours. Staging admin pages (Mail Outbox, Schema Check) 403 under a non-admin role, as they should.
-- Test: `tests/staging-role.test.mjs` (parse, per-tab read, server gate incl. ADMIN refused, prod and canary refused). UNMEASURED: not tried in a browser; check on staging after deploy.
-
-## 2026-10-01: 🔵 Mail Outbox shows the whole email, measured cause (branch `fix/staging-mail-bare-raw` to `staging`, STAGING ONLY)
-
-- The #636 sources line: `record 121 · html 121 · raw 31,976 -> 0 decoded · raw/json 31,976 -> 0 decoded`. "Show raw" was the full brief as bare HTML, no MIME headers.
-- `htmlFromRawMime` now returns text that already starts with a tag as the HTML. Read-side fix, so old emails show too. BUG-2026-10-01-234.
-- Test: `tests/staging-mail.test.mjs` (13 pass; the bare-HTML case fails before). UNMEASURED until opened on staging: the brief should show about 31,976 characters and render.
-
-## 2026-10-01: 🟡 Mail Outbox: measure every body source (branch `fix/staging-mail-source-diagnostics` to `staging`, STAGING ONLY)
-
-- #635 did not work: the brief still shows 121 characters. Its fallbacks swallowed failures, so the page could not say why.
-- Each opened email now shows "Sources: record N · html N · raw N -> N decoded · raw/json N" (or the HTTP status / error), and a "Show raw" view. `/raw/json` added as a fourth source; longest still wins.
-- Not a fix. Next: read the sources line and the raw message's `Content-Type` / `Content-Transfer-Encoding`, then fix the call, the decoder, or (only if raw is also short) the sender. BUG-2026-10-01-234 stays open.
-- Test: `tests/staging-mail.test.mjs` (12 pass).
-
-## 2026-10-01: 🔵 Mail Outbox shows the whole email (branch `fix/staging-mail-raw-body` to `staging`, STAGING ONLY)
-
-- "Show source" (#633) showed the brief's body as 121 characters: its first line only. The owner opened the delivered copy in the MailSlurp dashboard and it is complete. So MailSlurp's stored sent record is short; delivery is fine. BUG-2026-10-01-234 corrected (the #629 "empty body" guess was wrong).
-- `getSentMail` now also reads `GET /sent/{id}/html` and the raw SMTP message (`GET /sent/{id}/raw`, decoded by `htmlFromRawMime`) and shows the longest.
-- Test: `tests/staging-mail.test.mjs` (11 pass; 2 fail on the old reader). UNMEASURED: which of `/html` or `/raw` is whole on MailSlurp's side; check on `/staging-mail` after deploy (length should be in the thousands).
-
-## 2026-10-01 — 🔵 Production QR show / print load time (branch `perf/production-qr-speed-staging` → `staging`, BUG-2026-10-01-235)
-
-Ask: Production pages load slowly, worst on Show QR and Print; make it faster, or cache it so a click or refresh does not pay again.
-
-1. 🔵 QR generation: SVG instead of 600 px PNG (Chromium, 200 codes: 0.5-0.8 s vs 4.7 s), memoised per session. Covers on-screen tiles and every sticker print on the Production page.
-2. 🔵 FG / Foam packing print waited a fixed 1.5 s for QRs, which is too short for a large batch (blank QRs) and wasted time on a small one. Pre-build the QRs, then print.
-3. ⚪ FG sticker load fans out 2 requests per PO plus one full SO read per SO. A single batch endpoint is the real cold-load fix; needs a prod / staging Network waterfall first to confirm the request fan-out dominates. Prod split UNMEASURED.
-
-
-## 2026-10-01: 🟡 Mail Outbox: opened email still showed an empty white box (branch `fix/staging-mail-show-source` to `staging`, STAGING ONLY)
-
-- Reported after #629: clicking an email shows an empty white frame, not the "no body" message, so the server does return a body and it renders blank. Follow-up to BUG-2026-10-01-234.
-- Cause UNMEASURED: no enforced CSP on the page (checked the response headers and `index.html`), and our email HTML hides nothing. Could not read the live response: Claude in Chrome was not connected.
-- Added a "Show source" toggle and the body's type and length on each opened email. The source is printed as escaped text, so the content is readable whatever it is, and the length tells "empty" from "renders blank".
-- Next: open an email, click "Show source", and read what MailSlurp returns; fix the renderer from that.
-
-## 2026-10-01: 🔵 Staging: the topbar stays on screen when scrolling (branch `fix/staging-sticky-topbar` to `staging`, STAGING ONLY)
-
-- Asked: keep the top part fixed so the API log button is reachable without scrolling back up.
-- Cause: `topbar.tsx` has `sticky top-0`, but `DashboardLayout.tsx` wraps Topbar + Breadcrumbs in a div only as tall as they are, and a sticky child cannot leave its parent, so the whole block scrolled away. The wrapper is now `sticky top-0 z-30`.
-- `main` has the same wrapper, so prod's header scrolls away too. Not changed there: this branch is staging only.
-- Test: `tests/staging-api-log.test.mjs` pins the sticky wrapper. UNMEASURED: not looked at in a browser; check on staging after deploy.
-
-## 2026-10-01: 🔵 Staging: API log button moves into the topbar, tab strip hidden (branch `feat/staging-api-log-in-topbar` to `staging`, STAGING ONLY, never PR into main)
-
-- Asked: remove the workspace tab strip at the top on staging and put the API log button there. The floating bottom-left button sat over the sidebar.
-- `topbar.tsx` renders `StagingApiLog` instead of `WorkspaceTabs` when the host starts with `staging.`; every other host keeps the tabs. The drawer drops down from the button. The floating mount in `DashboardLayout.tsx` is removed.
-- Side effect: the strip is what records visited pages as tabs, so on staging no tabs build up at all.
-- Test: `tests/staging-api-log.test.mjs` pins the placement; `tests/workspace-tabs.test.mjs` still passes. UNMEASURED: not looked at in a browser; check on staging after deploy.
-
-## 2026-10-01: 🔵 Mail Outbox opened an email to an empty frame (branch `fix/staging-mail-empty-body` to `staging`, STAGING ONLY, never PR into main)
-
-- Asked: the Mail Outbox list loaded but clicking an email showed nothing. BUG-2026-10-01-234.
-- `getSentMail` now falls back to MailSlurp `GET /sent/{id}/html` when the sent record's `body` is empty; the page shows "MailSlurp returned no body for this email." if it is still empty.
-- Setup done the same day: `MAILSLURP_API_KEY` and `MAILSLURP_INBOX_ID` added as secrets on the Pages Preview environment (names checked, values not seen); a stray copy on Production removed by the owner; staging redeployed.
-- Test: `tests/staging-mail.test.mjs` (8 pass). UNMEASURED: the real MailSlurp response; check by opening an email on `/staging-mail` after deploy.
-
 ## 2026-09-30 — 🔵 DEV-22 Worker Penalty + payroll deduction (branch `feat/dev22-worker-penalty` → `staging`)
 
 Ask (ticket DEV-22, High): a Worker Penalty module for confirmed order / production mistakes, with approval, a payroll deduction, and the worker seeing it in the app. Owner's answers: approval gated on a new `worker-penalties:approve` right and the creator may not approve their own penalty; the deduction lands in the payroll month of the APPROVAL date, rolling to the next month when that month's payroll is already approved; net pay is not clamped (same rule as advances).
@@ -2382,6 +2382,7 @@ Ask (ticket DEV-22, High): a Worker Penalty module for confirmed order / product
 8. 🟡 Items 5 and 6 are typecheck / lint / unit clean but NOT yet driven in a browser. The local `.dev.vars` points at PRODUCTION (checked 2026-10-01 by project ref only), so no local run; owner chose to verify on staging after the PR merges.
 9. ✅ #628 merged and deployed to staging. Driven on staging 2026-10-01: tab renders, order lookup CO-2608-006-01 pulls product / qty / customer and per-department PICs, two suggested workers added (RM 50.00 + RM 25.50), WP-2610-001 submitted, self-approval refused, Payroll tab shows the Penalty column.
 10. 🔵 Owner 2026-10-01 (no second approver account): a SUPER_ADMIN may approve a penalty they raised; every other role still needs a second person (`selfApprovalBlocked`, branch `feat/dev22-superadmin-self-approve`). Then finish on staging: approve, payroll estimate, generate + approve Oct payroll, POSTED, drift banner.
+
 
 ## 2026-10-01 — 🔵 DEV-30 Size column on the Consignment Note PDF (Siti, High) (branch `feat/cn-pdf-size-column` → `main`)
 
@@ -2423,141 +2424,6 @@ Ask: the Edit BOM WIP tab used to look layered like the BOM Structure view; sinc
 2. 🔵 #669 merged (edc4c0cf), deployed; owner saw the new cards on prod.
 3. 🔵 Follow-up (branch `fix/bom-editor-scroll`): neither pane scrolled — dialog had no definite height on the WIP tab. Fixed; scroll measured in a static repro at desktop and phone width. Owner to confirm on prod.
 
-## 2026-10-01 — 🔵 GRN number collision returns a retry, not a 500 (branch `fix/grn-number-collision` → `staging`)
-
-- Asked: fix #5 from the T-006 test findings. Two GRNs created in the same instant: the second failed with `500 duplicate key ... ux_grns_grn_number` (measured on staging 2026-09-30).
-- `POST /api/grn` now retries with the next number on a collision (up to 5), then answers 409 with a plain message. BUG-2026-10-01-232, C27 row 5.
-- Not yet verified on staging. After deploy: 5 rounds, each a fresh 10-unit PO with two GRN creates of 4 fired at once (both fit, so only the number can collide). Pass = every response 201 with two different consecutive GRN numbers, no 500 and no "took this GRN number" 409.
-
-## 2026-10-01: 🔵 Staging test tool, today override (branch `feat/staging-today-override` to `staging`, STAGING ONLY, never PR to main)
-
-- Asked: a staging-only fake "today" so month-end, overdue, aging, leave and payroll-month screens can be tested without waiting for the calendar. Scoped to named date helpers only.
-- Done: topbar control next to the patch-notes badge (staging hosts only). Sets a fake date per tab in sessionStorage, off by default; a red "Fake date: yyyy-mm-dd" pill shows while it is on, and set/clear reloads the page. `api-client.ts` sends it as `X-Staging-Today` on `/api/*` calls only while set. The server reads it only when `isStagingRequest(c)` is true (`src/api/lib/staging-gate.ts`) and the value is a real yyyy-mm-dd date; anywhere else it is ignored.
-- Persisted dates: the override affects READS only. `todayYmdMY()` is unchanged, because almost all of its callers write a date into a document (completed date, effective-from, R&D created/issued/work dates, service-case dates, stage-skip). Reads use a new wrapper, `todayYmdMYForReads()`. One write side effect: the production overdue snapshot cache is keyed by date, so a fake-date request writes a cache row under the fake date on the staging DB. Real-date requests never read it. Nothing clears it: the nightly staging wipe was removed on 2026-09-29 (`fix/staging-no-nightly-wipe`), so these rows stay until someone deletes them. They are harmless, because only a request carrying the same fake date reads them.
-- Honours the override:
-
-  | Helper | Caller | Screen |
-  |---|---|---|
-  | `todayYmdMYForReads()` (client) | `src/pages/accounting/index.tsx` overview | P&L month default |
-  | `todayYmdMYForReads()` (client) | `src/pages/production/index.tsx` baserows `today` | production grid overdue marks |
-  | `overdueTodayUtc(c)` (server) | `computeOverdueCounts` in `production-orders.ts` | production overdue counts |
-
-- Does NOT honour it (known date reads, real date still used):
-
-  | Where | What |
-  |---|---|
-  | `todayYmdMY()` callers (production completedDate, employees effectiveFrom, rd/detail, service-cases, stage-skip) | document dates written, on purpose |
-  | `src/pages/employees.tsx` future effective-from badge | read, left out of scope |
-  | `src/pages/worker/scan.tsx` today history | read, left out: the worker portal mounts `WorkerLayout` (`src/router.tsx`), not the topbar, so it would show no banner |
-  | `src/pages/production/utils.ts` `todayISO` | production page cold-start date filter (from = to = real today) |
-  | `src/lib/delivery-list-filters.ts` `startOfMonthMYT` | delivery list default month |
-  | `accounting.ts` inline `new Date()` (AP/AR aging, trial-balance `asOf` default and about ten more) | aging and period defaults |
-  | `invoices.ts`, `dashboard-prototype.ts` inline `new Date()` | overdue on invoices and dashboard |
-  | `customer-credit.ts` `decideCredit(..., todayYmdMY())` | credit block on DO create (a write gate, no request context) |
-  | `leave-entitlement.ts` `currentLeaveYear()`, `payslips.ts` inline `new Date()` | leave year, payroll month |
-  | `reports.ts` cron date helpers, `agent-learning.ts` `ymdInSgt` (planning), `fabric-usage.ts` `FABRIC_METRICS_TODAY` | crons and planners, no request context |
-
-- Server gap: the aging, leave and payroll reads are inline `new Date()` in route handlers, not helpers, so they were left alone rather than threading the override through dozens of sites.
-- Tests: `tests/staging-today.test.mjs` (5: parsing, off by default, prod host and invalid values ignored, gate refuses prod/canary/custom domain/unbound DB, `overdueTodayUtc` unchanged off staging) and `tests/warm-overdue-counts.test.mjs` (6) pass. `tsc -p tsconfig.app.json` exit 0; eslint 0 errors on touched files.
-- UNMEASURED: not checked on staging. After merge, set a fake date on staging and confirm the red pill, the `X-Staging-Today` header on `/api/*` calls, and that production overdue counts move; on the prod host the control must not appear.
-
-## 2026-10-01: 🔵 Staging test tool, test order factory (branch `feat/staging-test-order-factory` to `staging`, STAGING ONLY, never PR to main)
-
-- Asked: on the Sales Orders list, staging only, a one-click "New test SO" (customer + number of lines, products random or chosen) that creates the SO through the normal create API and opens it, plus a "Void my test docs from today" cleanup.
-- `src/components/staging-test-order-factory.tsx` on `sales/index.tsx`, rendered only when the host starts with `staging.` (sales mode only). Logic in `src/lib/staging-test-order-factory.ts`. No new endpoint, no schema change.
-- Create: `POST /api/sales-orders` as DRAFT. Each line is seeded the way `sales/create.tsx` seeds it after product, seat and fabric are picked (customer price row first, sofa seat x fabric tier, bedframe PRICE_1 uses price1); divan / leg / total-height / special surcharges are left out so the server derives them. The server then applies `resolveSoBasePriceSen` and the sofa combo pass as usual. Never mixes sofa and bedframe; sofa qty 1; every line gets a fabric. Sofa legs are not sent, because an omitted leg price is derived from the bedframe leg list.
-- Tag: `reference` = `[TEST yyyy-mm-dd by <userId>]` (the paginated list search covers `reference`). `sales_orders` has no creator column, so "created by me" is the user id in that tag, self-asserted.
-- Cleanup: list search on the tag, then only rows whose `reference` holds the exact tag AND whose `createdAt` is today (MY time). Each one's detail is read and any SO with a live DO or invoice is skipped and logged. The confirm dialog lists what will be cancelled and what is left alone. Cancel is `PUT /api/sales-orders/:id {status: CANCELLED}`; never DELETE.
-- Email: SO create sends none. Confirm (not done by this tool) enqueues a PO emission whose inline fallback only logs.
-- Test: `tests/staging-test-order-factory.test.mjs` (12 pass, stubbed fetch). tsc strict exit 0.
-- UNMEASURED: not tried in a browser (local dev proxies to prod, and the host check hides the tool there). Check on staging after merge.
-
-## 2026-10-01: 🔵 Staging test tool, mail outbox page (branch `feat/staging-mail-outbox` to `staging`, STAGING ONLY, never PR to main)
-
-- Asked: a staging page listing the mail staging has sent (time, to, subject, status/error, body, attachments), so report and PO emails can be checked without opening MailSlurp.
-- Source: staging sends every email through one MailSlurp inbox, and MailSlurp keeps each sent message with its body and attachments. `outbox_emails` only holds the `enqueueEmail` path; the report emails (`reports.ts` `sendMail`) never touch it. So sent mail is read from the MailSlurp API (`GET /sent`, `GET /sent/{id}`, attachment metadata and bytes), proxied by the worker. No new storage.
-- `/staging-mail` (sidebar group PATCH NOTES): sent mail newest first, 50 a page; a click opens the body in a sandboxed iframe (scripts off) and lists attachments as download links. A "Queued, not sent" card shows `outbox_emails` rows that are not SENT, with status, tries and last error.
-- `/api/staging-mail`: read-only, 404 unless `isStagingRequest`, then SUPER_ADMIN / ADMIN only. The MailSlurp key never leaves the worker. Detail and download refuse a sent email from another inbox, and a download only serves an attachment of that email.
-- Gaps: a send MailSlurp refused is not stored there, and direct `sendMail` failures (reports, mail center, CRM, auth, users) are only logged, so neither shows. The page only fills while MailSlurp is the active provider (`sendMail` prefers Brevo, then Resend).
-- Test: `tests/staging-mail.test.mjs` (7, stubbed fetch, no network).
-- UNMEASURED: nothing was run against MailSlurp or staging. After merge, open `/staging-mail` on staging as an admin and open a report email; check a non-admin gets 403.
-
-## 2026-10-01: 🔵 Staging test tool, schema check page (branch `feat/staging-schema-check` to `staging`, STAGING ONLY, never PR to main)
-
-- Asked: a staging-only page that lists missing tables, missing columns and type mismatches between what the code expects and what the staging DB has, since migrations do not auto-apply.
-- Expected = `tests/db-schema.json` (with `tests/db-boolean-columns.json` for types). It is the only complete column-level source: a prod `information_schema` snapshot that `tests/sql-columns-exist.test.mjs` holds route SQL to, and that self-apply PRs extend by hand. `check-schema-applied.mjs` knows tables only; migrations are inert here; self-apply statements are scattered and partial.
-- `/staging-schema` page plus `GET /api/staging-schema`: 404 unless `isStagingRequest`, then `requireSuperAdmin`; one SELECT on `information_schema.columns`, no DDL. Diff in `src/api/lib/staging-schema-diff.ts`.
-- Blind spots, shown on the page: names only (types checked for real booleans only); a prod snapshot, so a self-applied column missing on staging may just mean its write path has not run there yet; only as fresh as its last refresh.
-- Test: `tests/staging-schema-diff.test.mjs` (5, fixtures only).
-- UNMEASURED: never run against a live DB. Open the page on staging after merge.
-
-## 2026-10-01: 🔵 Staging test tool: API log drawer (branch `feat/staging-api-log` to `staging`, STAGING ONLY, never PR to main)
-
-- Asked: a way to see recent API calls and their errors on staging, and copy one into a bug report.
-- Every dashboard page gains a small "API" button bottom-left, rendered only when the host starts with `staging.`. It opens a drawer with the last 50 `/api` calls: method, path (no query string), status, ms, and for failures the response body cut to 500 characters. "Copy as bug report" copies page URL, time, user agent and the picked call (or the last failed one).
-- Recording rides the existing `window.fetch` patch in `src/lib/api-client.ts` (two host-gated lines, CSRF untouched). The log is in memory only. Request bodies are never kept; failure bodies are read from a clone, and never for auth / PIN / password / session / token / invite paths. No new endpoint, no server change.
-- Test: `tests/staging-api-log.test.mjs`. UNMEASURED: not checked in a browser (local dev proxies to prod and the host check hides it there). Check on staging after merge.
-
-## 2026-10-01: 🔵 Staging test tool, delivery and billing skip (branch `feat/staging-delivery-skip` to `staging`, STAGING ONLY, never PR to main)
-
-- Asked: carry the stage-skip tool past production. For an SO whose production is done, one click creates the DO, delivers it, raises the invoice and records a full payment, each step optional through a "go up to" selector (DO / Delivered / Invoiced / Paid), with a step log.
-- SO detail page gains `StagingDeliverySkipCard` (`src/components/staging-delivery-skip.tsx`, planner and runner `src/lib/staging-delivery-skip.ts`), rendered only when the host starts with `staging.`. Writes go through the operator endpoints only: `POST /api/delivery-orders` (finished POs no live DO holds), `PUT /api/delivery-orders/:id` to LOADED then DELIVERED with a proof of delivery, `POST /api/invoices` when a DO is still DELIVERED, `POST /api/payments` for each live invoice's balance. The runner re-reads `GET /api/sales-orders/:id` between writes, stops at the first refused write, and stops if a write did not move the order. No new endpoint, no schema change.
-- Email: there is no opt-out. `applyDeliveryOrderUpdate` queues the dispatch notice on the move to LOADED and the invoice notice on the move to DELIVERED (`fireCustomerNoticeBestEffort`), and `POST /api/invoices` queues the invoice notice too. The only skips are "already sent" and no hub/customer email on file. MailSlurp sends to the address on file. Corrected 2026-10-01: the notice reads `customers.email` and `delivery_hubs.email`, and `scripts/sanitize-staging.mjs` (step 4, contact details) rewrites both to `<table>-<id>@staging.invalid`, an unroutable domain, and the sync workflow runs it after every merge. So in code these notices cannot reach a real customer. Live staging is UNMEASURED: nobody has queried whether every row is sanitised. The card says so in its confirm text; the "DO" target sends nothing. Open question for the owner: a recipient redirect in the MailSlurp branch of `src/api/lib/email.ts`.
-- "Finished" means PO status COMPLETED (the job-card rollup); `createDeliveryOrderForPOs` does not check readiness itself.
-- Test: `tests/staging-delivery-skip.test.mjs` (planner, runner against a stubbed fetch, source pins). UNMEASURED: not run on staging yet; check after merge, including that the staging user has the delivery-orders, invoices and payments permissions.
-
-## 2026-09-30 — 🔵 Sync `staging` from `main` (branch `chore/sync-staging-from-main-0930` → `staging`)
-
-96 `main` commits merged into `staging` (171 staging-only). Conflicts: 8 docs, no code.
-1. 🔵 Docs: stamps and logs unioned; `modules/production.md` and `CODEBASE-MAP.md` production anchors re-derived on the merged file; `API.md` regenerated.
-2. 🔵 Bug-id collisions, followed `main`: staging's report-emails BUG-2026-09-29-222 → -232 and customer-credit BUG-2026-09-28-218 → -233, with their references (`tests/report-emails-mobile.test.mjs`, this file, `CODEBASE-MAP.md`).
-3. 🔵 `BUG-HISTORY.md` had the BUG-2026-09-29-214 entry twice after the merge; main's copy is the one kept.
-4. 🔵 `HOOKKA-GOTCHAS.md`: a staging-only gotcha named two project refs, which main's new ref test (`tests/sync-staging-no-nightly-wipe.test.mjs`) refuses; replaced by their `.env` names.
-
-## 2026-09-30 — 🔵 Per-account permissions tab (branch `feat/account-permissions-tab` → `staging`)
-
-Ask (owner): "a new tab beside org chart … the admin can see all of the user permission and role and the admin can edit every acc access weather it was edit, view, delete etc". Owner's answers: **per account only**; the 5 code roles (Sales/Office/QA/R&D/HR) may become editable (replaces the 2026-08-04 code-only rule for any account that is edited); **Super Admin only** may edit.
-1. ✅ Backend: per-account override consulted by BOTH the gate (`rbac.ts`) and the menu (`/me/permissions`); an account never edited keeps its role's set, so day one changes nothing. `tests/user-permissions.test.mjs` (14; 4 fail on the old code).
-2. ✅ API: `/api/user-permissions` — catalog, list, get, save, reset-to-role; Super Admin only; audited.
-3. 🔵 UI: "Permissions" tab beside Org Chart — built, typecheck/lint clean. NOT driven in a browser locally (local dev needs the owner's sandbox DB string); owner chose to verify on staging.
-
-## 2026-09-30 — 🔵 T-006 R2: GRN over-receipt race (branch `fix/t006-r2-grn-receipt-race` to `staging`, STAGING ONLY, never PR to main)
-
-- Asked: close the window where two simultaneous receipts both pass the 110% check, inside the database statement, failing loudly (no 0-row update), mapped to 409. Keep the pre-batch 400. Guard every place a GRN raises the PO counter. Tests, docs, commit locally, no push, no PR.
-- Done: `poCounterIncrement` in `grn.ts` carries the ceiling in the counter UPDATE and raises when it is used up. Guarded at all three sites: create (born POSTED), DRAFT to POSTED, and a qty edit that increases. The last two now run the counter in their main batch. BUG-2026-09-30-226, BUG-CLASSES C27.
-- Tests: `purchasing-convert-flow` (3 new), `purchase-edit-cascade` (2 new), source pins in `t006-r2-grn-cumulative-overreceipt` and `grn-multi-po`. The five behavioural ones fail on the old code.
-- NOT verified: real Postgres row locking (no database access from this branch). After deploy to staging, fire two receipts at one PO line at once; exactly one must post.
-- Needs an owner look: a POSTED line can no longer be edited up past 110% of its PO line, and a second DRAFT that would pass 110% can no longer be posted. No override exists.
-- Left alone: the check tests received qty while the counter moves by accepted qty; two lines of one document on the same PO line are not summed.
-
-## 2026-09-30 — 🔵 T-006 R7: delivery return quantity must be positive (branch `fix/t006-r7-return-qty` to `staging`)
-
-- Asked: close the two request shapes that got past the R7 return cap on staging (`quantity: -1`, and `quantity` omitted after a full return).
-- `createDeliveryReturnRecord` reads each line's quantity once and refuses anything not greater than 0 with a 400; the cap and the insert use the same value. A line with no production order is refused when the DO has production-order lines. BUG-2026-09-30-224.
-- Test: `tests/t006-r7-delivery-return.test.mjs` runs the real create function on a fake DB; the new cases fail on the old code.
-- Not done: the driver flow ignores a refused create (`public-do-qr.ts`), and other capped create paths are unswept for the same shape (BUG-CLASSES C26 row 3).
-
-## 2026-09-30 — 🔵 Staging test tool: skip production stages (branch `feat/staging-stage-skip` to `staging`, STAGING ONLY, never PR to main)
-
-- Asked: a way to skip production stages easily on staging, so a test case can start from a chosen stage (e.g. ready for DO).
-- SO detail page gains a card, rendered only when the host starts with `staging.`: "Complete up to <stage>" and "Reset stages" for the order's production orders not yet on a DO. Writes go through the existing `POST /api/production-orders/bulk-patch`, one wave per job-card `sequence` (bulk-patch runs a batch in parallel and the upstream sequence lock would refuse a later stage in the same wave). No new endpoint, no schema change.
-- Test: `tests/staging-stage-skip.test.mjs`. Not usable on local dev: local proxies to prod, and the host check hides the card there.
-- #599 merged and deployed. Used live on staging 2026-09-30: test order SO-2609-397 pushed to Packing, 14 job cards in 8 waves, 0 failed; reset put all 14 back to WAITING.
-- Fix (branch `fix/staging-stage-skip-cancelled-do`): after a DO was cancelled the card said "0 of 1 can be moved", because the SO reports a cancelled DO as the PO's delivery. The card now ignores a CANCELLED delivery, and before writing asks `GET /api/delivery-orders/linked-po-ids` which POs a live DO holds, since the SO's per-PO delivery field is first-DO-wins and can name a cancelled DO while a live one exists.
-- Fix (branch `fix/staging-stage-skip-retry`): on a 20-order SO the tool reported "160 job card(s) updated, 1 failed. Something went wrong on our side" and stopped. That text is the API's generic 500, not a timeout. Cause of the 500 is UNMEASURED: bulk-patch drops the error `ref`, so the Worker log line could not be matched. `sendWave` (`src/lib/staging-stage-skip.ts`) now sends a card that failed in the parallel wave again on its own through `PATCH /api/production-orders/:id`, and a card that fails twice is shown with its `ref`. Not yet tried on staging.
-
-## 2026-09-30 — 🔵 BUG-06: finish the Transfer / Convert duplicate guard on staging (branch `test/bug06-do-guard-behavioural` → `staging`)
-
-- Asked: go back to BUG-06 ("Transfer / convert: one entry point bypasses the duplicate guard"), test case it, finish it; work goes to staging, PR #448 to main closed.
-- Sales page path (T-006 R1): already fixed on staging. Proved by a new behavioural test that runs the real `createDeliveryOrderForPOs`.
-- Second gap found by the same test: `items` naming an already-delivered PO went past the guard. Fixed, BUG-2026-09-30-223.
-- tsc strict 0; `npm test` 5168 pass / 0 fail / 3 skip.
-- Measured on staging 2026-09-30 (all 10 BUG-06 cases pass): 3, 6, 7, 8, 9 read-only or refused; 1, 2, 4, 5, 10 on test order SO-2609-397 (RX HOMICE, the only customer with no overdue invoices). DO-2609-090 created, the stale second tab refused with 409, repeat transfer shows "Nothing ready", cancel frees the PO, same Idempotency-Key twice gives DO-2609-091 once. Cleanup: both DOs, the SO and its PO cancelled, job cards reset.
-- Found on the way, not fixed: (a) the Sales "Transfer to Delivery Order" dialog has no credit override, so on staging it fails for every customer with overdue invoices (6 of 7 with open orders), while the Delivery page offers the override; (b) the ready list is a cached snapshot, so for about a minute after a DO is created the dialog still offers the PO (the server guard refuses it); (c) the SO detail's per-PO delivery field is first-DO-wins and can show a cancelled DO. Prod state of (a) UNMEASURED.
-
-## 2026-09-30 — 🔵 /m Warehouse: movements show the time, not just the date (branch `feat/m-warehouse-movement-time` → `staging`)
-- DEV-09 asks for "Date / Time" on movements. `WarehouseScreen.tsx` `MovementRow` and `MovementCard` now format `createdAt` with `dateTimeShort` ("28 Sep, 14:05") instead of `dateShort`. Display only, no API or schema change.
-
 ## 2026-09-30 — 🔵 DEV-26 Pillow sticker for Fab Sew (Siti, High) (branch `fix/pillow-fab-sew-sticker` → `main`, BUG-2026-09-30-231)
 
 Ask (DEV-26): a pillow sticker for the sewing department to scan. Fab Cut already has a pillow QR, Fab Sew does not.
@@ -2580,18 +2446,10 @@ Verified: `tsc -p tsconfig.app.json` clean; `npm test` full suite green (5098 pa
 ## 2026-09-29 — 🔵 BUG-36 Daily email reports: per-report PIC module (Lim, High) (branch `feat/report-pics` → `staging`)
 - Ask: 3 daily emails (overdue AM, today's production orders AM, today's efficiency + revenue after 6pm), set up "as a full module, insert PIC (multiple), then it triggers and sends".
 - Found: all report kinds already exist and send on schedule (GitHub `daily-reports.yml`, measured 2026-09-29: last 4 runs `sent 3 · failed 0`). Missing: any UI for recipients (one shared list, DB/env only).
-- 1. ✅ #545 merged to staging (+ breadcrumb fix #548, BUG-2026-09-29-213). PIC module: Settings → Email Reports page, per-report on/off + multiple PICs + send-test. Stored in `kv_config['daily_report_settings']`; unconfigured reports keep today's recipients.
-- 2. ✅ (branch `feat/report-evening-revenue` → `staging`) Overdue moved to 08:00 with the schedule; efficiency email now covers TODAY at 18:30 and carries production revenue. Revenue = the dashboard's Daily (Lim) figure (PO booked when its last upholstery JC completes, SO/CO line price × qty); owner confirmed on the dashboard 28 Sep 2026 = RM 12,002.50 (24 orders, 1 unpriced). One shared query `src/api/lib/production-revenue.ts`. Email only, not the HR-readable in-app page. The schedule change only takes effect once it reaches `main` (GitHub cron runs from the default branch).
-- 4. ✅ (branch `feat/email-report-schedule` → `staging`) Per-report schedule on Settings → Email Reports: daily / weekly (Mon to Sat) / monthly (day 1 to 28) at an SGT time. `daily-reports.yml` now fires every 15 min at `POST /api/internal/reports/due-trigger`, which sends whatever `isDue` says is due and records the day in `kv_config['daily_report_last_sent']` (marked before sending, so never twice; a failed send is not retried). Unconfigured reports keep their old times. Report CONTENT is unchanged: a weekly/monthly email still covers the day it is sent. Like item 2, the cron change only runs once it reaches `main`. Verified: `tests/report-settings.test.mjs`, tsc strict, page rendered standalone with stubbed API (controls + PUT body); not driven against a live DB.
-- 5. ✅ #582 merged to staging (branch `fix/overdue-email-mobile`, BUG-2026-09-29-221) Overdue email reads on a phone: below 900px each SO becomes a card (labelled Items / Units / Customer DD / Our target / Overdue), summary boxes two per row; `screen`-only so the A4 print is unchanged. Status shows `IN PRODUCTION` (was clipped as `IN_PRODUCTION`). Email copy has no Print button (the in-app page keeps it). Verified: `tests/overdue-email-mobile.test.mjs`, tsc strict, sample render at 375px / 720px / 1200px in the browser; not sent through a real mail client.
-- 6. 🔵 (branch `fix/report-emails-mobile` to `staging`, BUG-2026-09-29-232) Same for the other emails: Schedule reuses the Overdue phone CSS (cards below 900px, status with spaces); Efficiency gets summary boxes two per row and employee cards below 640px; the Morning Brief gets a viewport tag, tighter padding, and its one Chinese line (schedule proposals notice) in English. Schedule + Efficiency emails drop the Print button. Verified: `tests/report-emails-mobile.test.mjs`, tsc strict, sample renders at 375px and 1200px in the browser; not sent through a real mail client.
-- 10. ✅ (branch `fix/schedule-email-size` to `staging`, BUG-2026-10-01-240) Owner screenshot: Today's Production Orders "Send test now" failed on staging. Measured: the email was 199 KB and MailSlurp refuses over 100,000 bytes. Owner chose "summary + capped list": department totals always, rows capped at 80 KB split across departments, then "N more" and a link to the full in-app list. Verified: `tests/schedule-email-size.test.mjs`, tsc strict; not re-sent on staging until deployed.
-- 3. ❓ Open for Lim: overdue scope (production-late only vs any order late to the customer); carry slipped job cards into today's production list.
-- 7. ✅ (branch `feat/email-report-multi-times` to `staging`) Ask: "send only allowed 1 time frame, add a option allowed us to add / remove multiple timeframe". Each report now has a list of send times (`times[]`, 1 to 8, sorted) instead of one `time`; the card shows them as chips with an Add time picker and a remove x (the last one cannot be removed). `isDue` became `dueSlot`, which returns the latest passed slot of the day ("YYYY-MM-DD HH:MM"); the due-trigger stores that slot in `kv_config['daily_report_last_sent']`, so each time sends once and two missed slots send once. Old rows still load: a saved `time` is read as `[time]`, and an old day-only last-sent stamp counts as the whole day sent. Verified: `tests/report-settings.test.mjs`, tsc strict, full `npm test` green. UI not rendered in a browser; not driven against a live DB. A brief with two times runs its AI paragraph twice (inside the existing monthly budget); config proposals already de-duplicate.
-- 9. ✅ (same branch) Ask: redesign the Email Reports card for clarity and accessibility. Each card now has two panels, Schedule (frequency, day, send-time chips shown as 12-hour "08:00 AM", "+ Add time" picker, Enter adds) and Recipients ("Add recipient" replaces "Add PIC", chips truncate long addresses with the full one on hover, Enter or Add button). Keyboard focus rings on every control and remove button; Save / Send test sit under both panels. Stored times stay 24-hour "HH:MM", so the API is unchanged. Verified: tsc strict; page mounted in a stubbed-fetch harness (no network) at desktop and 375px: add time, remove time, add recipient by Enter, Save sends `times: ["08:00","12:15"]` and the lowercased new recipient; no horizontal scroll, no console errors.
-- 8. ✅ (resolved by item 10) Ask: "create another check for today production orders because its not working". Owner: no email arrives. Measured 2026-10-01 from the `daily-reports.yml` run logs: on PRODUCTION the schedule email went out at 08:07 MYT on 29 Sep, 30 Sep and 1 Oct, each `{"ok":true,"sent":3,"failed":0}` (to the legacy recipient chain, since prod has no Email Reports page). The Settings > Email Reports page exists only on staging, and nothing fires scheduled sends there (the cron runs from `main` and targets erp.hookka.com), so PICs and times saved on staging never trigger a send; only "Send test now" does. Not yet measured: who the 3 prod recipients are, and whether the date match (`jc.dueDate = ?`, where other queries use `substr(jc.dueDate::text,1,10)`) drops rows. Owner 2026-10-01: Email Reports stays on staging (no `main` PR), so on staging the page only sends through "Send test now" and production keeps its fixed-time cron and legacy recipients.
+- 1. ✅ (not pushed; tsc/lint/tests green, UI NOT driven live: only local DB is staging, read-only) PIC module: Settings → Email Reports page, per-report on/off + multiple PICs + send-test. Stored in `kv_config['daily_report_settings']`; unconfigured reports keep today's recipients.
+- 2. ⏸ Overdue to the morning, efficiency to today @ ~18:30 + revenue: waiting on Lim's revenue definition.
 
-## 2026-09-28 — 🔵 BUG-34 Customer credit control: quota + overdue-term DO block, admin override (branch `feat/customer-credit-control` → `staging`, BUG-2026-09-28-233)
+## 2026-09-28 — 🔵 BUG-34 Customer credit control: quota + overdue-term DO block, admin override (branch `feat/customer-credit-control` → `staging`, BUG-2026-09-28-210)
 
 1. 🔵 Term-aware due date: `termMonths` / `dueDateForTerms` in `src/lib/terms.ts` (COD/NET30/NET60/NET90 = 0/1/2/3 months, due = last day of invoice month + N). Used by the DO auto-invoice and the manual invoice POST (was +30 days / fixed 1 month).
 2. 🔵 One shared gate `src/api/lib/customer-credit.ts`: PAYMENT_OVERDUE (issued unpaid invoice past its term due date, derived from invoiceDate + the customer's current term) and CREDIT_LIMIT_EXCEEDED (outstanding + undelivered DRAFT/LOADED/IN_TRANSIT DOs + this DO). Limit 0 = no quota check.
@@ -2698,28 +2556,6 @@ Four batches, each shipped and prod-verified before the next:
    a purchase group, carriage with none); "open in GL" lands on the account with the FY dates picked. Cash Flow drill
    rows tie to the line; a split payment shows its share with the whole payment / bank / settled bills on hover.
 Not wanted: opening-out-of-date reminder, % toggle, on-account receipts reminder.
-
-## 2026-09-30 — 🔵 Production Overview: Cards view, one card per work order (branch `feat/production-overview-cards` → `staging`)
-- 1. 🔵 Cards / Grid toggle on the Overview; opens on Cards every time, choice not saved. Grid is the old matrix, unchanged (resize, saved widths).
-- 2. 🔵 Card = one-line header bar (checkbox, SO ID + hold pill, Customer PO, product + specs, hold reason, customer | Special, Qty, Cust DD, Our DD) over a stage pipeline (existing `CellBox`, same colours). No sideways scroll at 1280px+.
-- 3. 🔵 Stages from `overviewStages()` (`production/utils.ts`): today's 9 in today's order and labels, plus any other `isProduction` dept from `/api/departments` appended by sequence. Overview only; dept tabs / print keep `DEPARTMENTS`.
-- 4. 🔵 Sort / filter / select-all move into a sticky 2-line header inside the cards' scroll box (same popovers, same saved `hookka-production-overview-table-state`). Click bar = select, double-click = open SO/CO, click stage = date picker.
-- 5. 🔵 Perf: each card is one virtual row (fixed height, `OverviewVirtualRows`); `WorkOrderCard` / `StageCell` are `React.memo` with stable handlers.
-- 6. 🔵 (branch `feat/production-overview-card-pills` → `staging`, stacked on #592) Cards restyled: white rounded card with shadow; header badges (Qty / Cust DD / Our DD, customer with a building icon); each stage = label, status pill (Completed #2D5A54, In progress #2563EB = some JCs done, Pending #B0892A, Overdue #991B1B + alert icon, N/A dashed) and the date under it (overdue bold red "! date"); off-plan dates get a cyan dot. Card row 128px. Legend follows the view. Grid unchanged.
-- 7. 🔵 (branch `feat/production-overview-card-filters` → `staging`, stacked on #595) Cards view drops the column headers. Its filters move to a second line of the page filter bar: a pill per stage (status + date popover, count badge when active), "More filters" (the 8 order-level column filters), Sort select + direction, Select all (N), Clear. Cards / Grid toggle moved to the right end of the filter bar. Grid unchanged.
-- 8. 🔵 (branch `feat/production-overview-cards-narrow` → `staging`) Cards scale on a narrow list (< 56rem, e.g. a tablet or a half-width window): two-line header (product / customer drop to line 2) and the stages in two rows, so stage names and pills stop squeezing; pills shrink to their tile; the legend wraps. Row 210px there, 128px unchanged on wide screens.
-- Guard: `tests/production-overview-cards.test.mjs`.
-
-## 2026-09-28 — 🔵 DEV-20 Raw Material UOM options per category (branch `feat/rm-uom-options` → `staging`)
-
-Ask (DEV-20, requester VIOLET): the RM UOM should be selectable from options that fit the material (Fabric: MTR / ROLL; other groups their own), and used for purchasing, stock, production and inventory.
-
-1. 🔵 "Categories" button on Inventory → Raw Materials renamed **RM Settings**; new "Allowed UOMs" section per item group, stored in `kv_config['variants-config'].uomOptions`.
-2. 🔵 Add RM (single + bulk), Edit, Batch Edit UOM dropdowns read the group's allowed list (falls back to the full list when the group has none set). One shared list replaces four hardcoded ones.
-3. 🔵 Server: POST / PUT / bulk-import reject a UOM not allowed for the group; PUT refuses a UOM change while the material has stock, open batches or open PO lines.
-4. 🟡 Owner questions, NOT built: (a) buy in ROLL / use in MTR conversion; (b) creating brand-new categories. Prod item-group / UOM spread is UNMEASURED (no prod access this session).
-
----
 
 ## 2026-09-30 — ✅ Self-check reds: the reconciliations copy the control cards; cancelled opening seeds out (owner「先查 8 和 9」→「确定没有问题才做」)(BUG-2026-09-30-229/-230)(#617 ffcc915c MERGED, deployed, prod-verified)
 
@@ -3201,7 +3037,6 @@ INFAB). One numbering book, three lists.
    so both the Supplier Payment page and the hub print the identical voucher
    (react-refresh forbids a plain-function export from a component module —
    the #471 lesson).
-
 ## 2026-09-28 — 🔵 DEV-20 Raw Material UOM options per category (branch `feat/rm-uom-options` → `staging`, #536 merged; follow-up `feat/rm-whole-uoms`; both brought to `main` on `feat/rm-uom-options-main`)
 
 Ask (DEV-20, requester VIOLET): the RM UOM should be selectable from options that fit the material (Fabric: MTR / ROLL; other groups their own), and used for purchasing, stock, production and inventory.
@@ -3243,7 +3078,9 @@ handlers). CODEBASE-MAP restamped.
   owner set the opposite deliberately.
 - R13 → `mail-sync/` + `.github/workflows/mail-sync.yml` deleted (the Hostinger IMAP poller;
   MX is on Cloudflare since 2026-08-19). The scheduled run keeps firing from `main` until this
-  merges.
+  merges. **Wrong, and undone by HK-0150 (2026-11-13):** hookka.com MX is on Hostinger
+  (nslookup 2026-11-13), Cloudflare Email Routing is off and no inbound worker is deployed, so
+  removing the poller (merged 2026-10-16) stopped all inbound mail. `mail-sync/` is restored.
 - Acknowledgement is asked of STAFF recipients only (an `email_addresses` row); the send is
   refused when none is on the mail. Chase = a reminder through the outbox, once per 24 h.
 - Brevo rewrites `Message-ID`; the inbound resolver matches ours OR the provider's id.
@@ -3322,66 +3159,6 @@ Verified: `tsc -p tsconfig.app.json` exit 0, `npm test` 4881 pass / 0 fail. Visu
 Verified: `tsc -p tsconfig.app.json` exit 0. Visual check NOT done (local preview needs a login + worker).
 
 ---
-
-## 2026-09-25 — 🔵 Experimental dashboard: icon-free KPI cards (uncommitted, on `feat/m-warehouse-locate` working tree — move to its own branch → `staging`)
-
-1. 🔵 Sales first-row KPI cards lose their icons; stacked layout (label → value → sub; a ±% delta sub is a green/red pill, any other sub stays plain wrapping text).
-3. 🔵 Same sweep across every tab: `Kpi` (`dashboard-shared.tsx`) no longer takes an icon at all — Finance / Operations (incl. its 2 custom cards) / Production / Service / Employees tiles, All-Overview Hero + DomainCard label icons, Service approvals header icon removed. Kept only icons that carry meaning or affordance: ↑/↓ delta arrows, → on CTA buttons, search-field magnifier, ↗ on case links.
-2. 🔵 Pending Delivery shows its value (`pendingDeliverySen` in `computeSalesKpis`, same confirmed-order sum as Outstanding); mirrored on `/m` Sales tab.
-
-## 2026-09-25 — 🔵 DEV-09 Mobile Warehouse: scan rack / locate / move / history (branch `feat/m-warehouse-locate` → `staging`)
-
-Ticket asks 1-6 (scan rack, scan item into rack, search location, move rack, movement history). Asks 1/2/4 already exist as the rack-QR `/r/<rackId>` page (rack QR encodes that URL); the build is the gaps:
-1. 🔵 B3 — scan stock-in movements stored the rack ID as `rackLabel` (history showed ids, not "Rack 3").
-2. 🔵 B1 — `performedBy` = the logged-in user's name (soft session on the public path; WAREHOUSE role logs in), else "Public scan".
-3. 🔵 B2 — a cross-rack move now writes a `TRANSFER` movement ("Moved from <rack>") instead of a silent delete.
-4. 🔵 B4 — `GET /api/warehouse/locate?q=` per-piece search (PO / customer PO / SO / item code / model / customer), `warehouse:read` gated.
-5. 🔵 F1-F3 — `/m/warehouse`: Scan Rack button → `/r/<id>`; Find tab (locate + Move → scan new rack); Movement tab Move chip + from→to + by.
-6. 🔵 `/m` `ScanSheet` rework (shared by every /m scan button): square aiming box + dimmed surround, a real error screen with Retry when the camera fails (was a black screen forever), torch when supported, vibrate + tone + green box on a hit, native BarcodeDetector else jsQR on a ≤960px frame at ~9/s (was full-res on every frame). **Scan only — no typed rack code, by owner rule.** Verified in the pane: the blocked-camera screen + Retry; the live decode could NOT be exercised (pane hidden → no paint, 0 rAF/s) — test on a real phone.
-Out of scope v1 (owner default): office Packing dropdown / worker rack-assign (`applyPackingRack`) still write no movement row.
-State: all five built on the branch, NOT committed / pushed. tsc strict 0; `npm test` 4926 pass / 0 fail; `tests/warehouse-scan-history.test.mjs` (11, real route SQL on node:sqlite; 2 fail on pre-fix code). Browser (`npm run dev` → prod proxy, read-only): Scan Rack opens the scanner (camera blocked in the pane, so no decode tested), Find renders and shows "Search failed" against prod (no `/locate` there yet), Move chip renders. Prod measured: 21 racks, only `Floor` has id ≠ label; 333/333 recent scan stock-ins read "Public scan". BUG-2026-09-25-208.
-
-## 2026-09-24 — 🔵 Staging: the three pre-existing convert-chain bugs the T-006 live check found (branch `fix/staging-legacy-convert-bugs` → `staging`)
-
-Ask: continue fixing on staging after #506. All three were on `main` before T-006.
-
-- [x] GRN stock posted to the wrong raw material when several share a name (BUG-2026-09-24-202).
-- [x] Fully-returned DO still invoiced the whole SO (-203).
-- [x] CN void/delete left items SOLD / units DELIVERED (-204).
-- [x] tsc exit 0; full suite green; live re-run on staging DB (rolled back): procurement 25/25, sales/delivery/consignment 18/18.
-- [x] PR → `staging` (#508, merged); deployed `e19db151` re-verified: 25/25 + 18/18.
-- [x] Carried to `main` via #448 (`13d5287e`).
-- [x] Staging-only lifecycle run (edit / confirm / void / cancel / delete / stock-out) + UI
-  click-through (Consignment menu, Sales → Transfer to DO created DO-2609-071, duplicate refused
-  409). Found BUG-2026-09-24-205 (return stock-out moved nothing for PO-sourced lines) — fixed on
-  `fix/staging-return-stockout`, lifecycle 23/23.
-- [x] Side quest G (owner chose option A): goods returned off a GRN before billing no longer
-  billable — BUG-2026-09-24-206, branch `fix/staging-grn-return-billable`, live 16/16 (5/15 on
-  deployed `81c77972`). PR → `staging` needs a human merge; then carry to #448.
-- [x] Side quest H: voiding/deleting a CN's invoice now reopens the consignment order the
-  conversion completed — BUG-2026-09-24-207, branch `fix/staging-co-reopen-on-void` (on top of
-  #516), live 8/8 (6/8 on deployed `81c77972`). PR → `staging` needs a human merge after #516.
-- Note: `/ready-planning` is serve-stale cached, so for ~2-3 min after a DO is created the Sales
-  "Transfer to DO" dialog still offers its production orders; the server refuses the duplicate.
-- 🟡 Open: BOM consumption resolves by shared description (C21 row 17); convert's CO completion cascade is not reopened on void; prod exposure of -186 UNMEASURED.
-
----
-
-## 2026-09-24 — 🔵 T-006 live check on staging: fix what the real DB broke (branch `fix/t006-live-findings` → `fix/t006-transfer-convert-guards` + `staging`)
-
-A live run of the T-006 routes against the staging DB (real route code, one rolled-back
-transaction) failed where the mocked tests passed. Asks: fix, push to `staging`, re-test.
-
-- [x] PI create 500s for every PO/GRN-linked invoice — R8 join `bigint = text` (BUG-2026-09-24-198).
-- [x] Purchase return always refused — R6 reads `accepted_qty` / `po_item_id` single-keyed (-183).
-- [x] R4 void restores `PARTIALLY_SOLD`, not the saved status — single-keyed read (-183).
-- [x] R6 re-opens billing of returned goods — `invoiced_qty` write-back removed (-200, **PRD sign-off needed**).
-- [x] Deleting an OPEN purchase return keeps the PO counter it lowered (-200).
-- [x] Deleting a CN-sourced invoice leaves the CN stuck `FULLY_SOLD` (-201).
-- [x] CN → invoice convert 400s on staging: writes `customers.updated_at`, which does not exist (-201, pre-existing).
-- [x] `tsc -p tsconfig.app.json` exit 0; full suite 4779 pass / 0 fail / 3 skips; live re-run on the fixed code: procurement 24/25, sales 16/18 (misses are the pre-existing items below).
-- [x] Push; PR → `staging` (#506, merged); live check re-run against the deployed commit `f434916e`: 24/25 + 16/18, misses were the three pre-existing bugs (entry above).
-- 🟡 Needs a decision: GRN-sourced return of unbilled goods leaves them billable (needs a returned-qty counter); CN items stay `SOLD` after void; GRN stock resolves by description when `material_code` is blank (wrong raw material); single-line DO fully returned still invoices in full.
 
 ## 2026-09-25 — 🔵 Experimental dashboard: icon-free KPI cards, Sales values, sticky tables, Attendance log, time-audit dates, Department Status (branch `feat/dashboard-kpi-no-icons` → `main`)
 
@@ -3577,29 +3354,6 @@ for here instead of loading 335 or 481 stuff every time I press".
 - [x] tests + `tsc -p tsconfig.app.json` (exit 0); docs restamped (CODEBASE-MAP delivery index, modules/delivery.md, BUG-HISTORY).
 - [ ] Bug fix → `main`. Live tab-switch timing on prod is UNMEASURED (dev server needs login).
 
-
----
-
-## 2026-09-22 — 🔵 Dashboard Service > Top issues: charts that fit the question (branch `claude/nice-sanderson-27be32`, feature → `staging`)
-
-Owner (screenshot of the sub-panel): "see what graph you can produce better than the current one … maybe don't use all bar chart".
-
-**What was wrong.** Four identical bar tables (cause / unit / prevention / products) answered four different questions with one
-picture; the bar only repeated the Cases column. Customer (5 open) and Production (0 open) drew the same bar. The "Top 3 causes by day"
-line smoothed counts of 0/1/3 into curves between days that never happened. Products charted bars for counts of 1. The most actionable
-fact ("7 of 18 have no root cause") was a sentence.
-
-**Done.** `src/pages/dashboards/ServiceIssuesPanel.tsx` rewritten (no recharts): **Analysis progress** meters (root cause recorded → unit
-set → prevention recorded → prevention done; amber = the missing share), **Cases by cause** bar split closed|open (rows still click to
-filter the Report list), **Days to close** one dot per closed case + an avg tick (inline SVG), **cause × day heatmap** on the period's fixed
-day/month grid (empty days visible), **products** as a table with the top recorded cause. Pure helpers in `src/api/lib/service-issue-stats.ts`:
-`analysisProgress`, `closeDaysByCause`, `causeGrid`, `dayBuckets`, `monthBuckets`, `topCauseByProduct` (+5 tests, suite 18/18).
-`TallyList` and `causeOnly` kept for the Performance panel. `/m` twin: unit + prevention lists became one Analysis-progress list.
-`tsc -p tsconfig.app.json --noEmit`: exit 0. Docs: CODEBASE-MAP Service row + `modules/service-repair.md` gotcha restamped.
-
-**Not verified in a browser.** The dev server proxies `/api` to prod behind a login the agent cannot enter; the panel was server-rendered
-with 18 sample cases across monthly / ytd / range periods and the empty + `causeOnly` states (all markers present). **Look at it on
-staging before merging** — label collisions in the heatmap at 31 day columns on a narrow window are the thing to check.
 ---
 
 ## 2026-09-22 晚 — ✅ 所有单据清单双击弹明细（owner「其他的类似 payment voucher, receipt 这些都要双击点开」；#486 已上线已验）
@@ -3661,7 +3415,7 @@ owner 两问「side bar 很多功能重复是吗？」「能像 2990 那样 expo
   AP Invoices 每行 `pay` 深链 `?pay=<PI|AP>:<id>:<partyId>` 直开表单并勾满该单。
 - 守卫 `tests/pv-ap-payment.test.mjs` 9 断言（两个 builder 各恰好 2 个调用点、AP 不走 pvPostingStatements、reservation 只算未过账、
   lifecycle 顺序、restate 拒、schema fixture）；money-input 守卫登记 `if (apMoneyError)` 闸 + `apSen` 预算；全套 4706 绿。
-- 顺手：docs/WORK-TRACKER.md 顶部残留的 ` HEAD` 冲突标记（上一轮 rebase 遗留，已在 main）清掉。
+- 顺手：docs/WORK-TRACKER.md 顶部残留的 `<<<<<<< HEAD` 冲突标记（上一轮 rebase 遗留，已在 main）清掉。
 
 **prod 已验（#465 merge cba0fcdb，deploy ✓，1 sen 两条路各走完整梯子后立即作废）**：①other creditor 路（Houzs Century OCB-2606-002）：draft 带勾单、open-bills 立刻显示 reserved 1 sen（available 119,999）、0 分录 0 结算行；prepare→check 铸 HPV-2609-046 仍 0 分录、bill 未动；approve → Other Creditor Payments 出现 HPV-2609-046（ACTIVE，1 sen，310-0010）、bill paid 1/outstanding 119,999、GL DR 405-0000 1 / CR 310-0010 1（sourceType other_party_payment）；从 PV 页 void → 结算单 lifecycle VOID、bill paid 归 0、PV 读 VOID。②supplier 路（OCEAN SKY PI-2608-091）：check 铸 HPV-2609-047 → approve → Supplier Payment 页出现同号（ACTIVE，1 行）、PI paid 1 / PARTIAL_PAID、GL DR 400-0000 1 / CR 310-0010 1；void → PI paid 0 / CONFIRMED、supplier payment VOID、PV VOID。UI：深链 ?pay=AP:opb-ced66add-2:op-1bcbd71b 直开 New AP Payment、债主已选、OCB-2606-002 勾满 1,200.00；芯片 ALL/DRAFT/PREPARED/CHECKED/APPROVED 91/ADVANCE OPEN/CANCELLED 7；两张测试凭证带 AP 标签灰显。
 
@@ -3825,72 +3579,6 @@ module (sidebar entry), desktop + `/m`. Done in code: `ServiceCaseLink.tsx` / `u
 button; gated by the sidebar permission; no API change. build:strict exit 0, 33/33 dashboard tests.
 NOT browser-verified, NOT deployed.
 
-## 2026-09-21 — 🟡 PRD T-012 · Mail Center: staff mailboxes, copy fields, acknowledgement, org picker (all 16 built; PR #655 open to `staging`, awaiting review + deploy)
-
-Requested by Mr Lim, PRD dated 2026-09-07, priority **Low (to be raised later)**. Full PRD:
-`T-012-Hookka-mail-center - wei siang.pdf` (not in repo — user's local Downloads). Sheet row
-DEV-04 (Samuel). Branch `feat/t012-mail-center` (worktree `hookka-erp-testing-t012`, off
-`origin/main` @ 6ef4f385).
-
-Asks (all 16 requirements, in dependency order):
-- R1 `sendMail` takes several recipients + cc / bcc / reply-to / custom headers (Brevo AND Resend)
-- R2 compose + reply gain cc / bcc + reply-all rebuilt from the latest inbound message
-- R3 a reply goes to the most recent correspondent, not the thread's first
-- R4 outgoing mail carries Message-ID; replies carry In-Reply-To + References
-- R5 registration / invite / accept-invite provision `first.last@hookka.com` in `email_addresses`
-- R6 Mail Center shows "My mailbox" first (inbox / sent by me / drafts)
-- R7 per-person read state (`mail_thread_reads`) replaces the shared `unread` flag; "read by 3 of 5"
-- R8 acknowledgement: sender flags a message, recipients confirm, thread shows who has / has not, overdue chased
-- R9 recipient picker (Department / My team / My managers) on a directory endpoint over the org chart
-- R10 "what may I see" panel
-- R11 thread list: server-side paging + sent / label / mailbox filters
-- R12 one rule for SUPER_ADMIN mailbox visibility (PRD: match the other system → scope table decides)
-- R13 retire the duplicate inbound channel (`mail-sync/` IMAP poller; routing worker stays)
-- R14 outbound attachments stored as files, not base64 text in `outbox_emails`
-- R15 audit rows for send / reply / forward / assign / archive / delete
-- R16 mobile Mail Center gains compose / reply / forward
-
-**Done (all 16), eight commits on `feat/t012-mail-center`:** R1-R4 `8a6e5f9d`, R5/R6/R11
-`210caab7`, R7/R8/R15 `7b17e7aa`, R9/R10 `b0357db5`, R12/R13 `eb40d744`, R14 `457b48b5`,
-R16 `4095bef8`. New files: `src/api/lib/mail-threading.ts` (pure recipients + RFC headers),
-`mail-provision.ts`, `mail-acks.ts`, `src/pages/mail-center/recipients-input.tsx`,
-`recipient-picker.tsx`, `ack-request-row.tsx`, `visibility-panel.tsx`,
-`migrations-postgres/0233_mail_reads_acks.sql` (mirrors the runtime DDL). 62 new tests across
-`tests/mail-threading`, `mail-send-path`, `mail-provision`, `mail-reads-acks`,
-`email-outbox-attachments`, `mobile-mail-center`, plus additions to `mail-center-rbac` and
-`org-people`. `npm test` 4672 → all pass except `tests/pcb-not-fabricated.test.mjs` (13), which
-fails on ANY checkout whose path has a space (`Internal%20Project` — it builds paths from
-`import.meta.url` without `fileURLToPath`; passes on a space-free worktree of `origin/main`) —
-pre-existing, not touched. `build:strict` clean. `docs/API.md` regenerated (140 mounts, 962
-handlers). CODEBASE-MAP restamped.
-
-**Decisions taken from the PRD text (owner to confirm at review):**
-- R12 → super admins follow `mail_user_scope` like everyone. **On deploy the seven prod super
-  admins drop to `personal` until set to `company` in the Mailbox tab** (UNMEASURED which of
-  them rely on company-wide reading). No migration seeds them — the PRD said the other system's
-  owner set the opposite deliberately.
-- R13 → `mail-sync/` + `.github/workflows/mail-sync.yml` deleted (the Hostinger IMAP poller;
-  MX is on Cloudflare since 2026-08-19). The scheduled run keeps firing from `main` until this
-  merges.
-- Acknowledgement is asked of STAFF recipients only (an `email_addresses` row); the send is
-  refused when none is on the mail. Chase = a reminder through the outbox, once per 24 h.
-- Brevo rewrites `Message-ID`; the inbound resolver matches ours OR the provider's id.
-
-**Not verified live:** no local Supabase / Brevo, so the send path, the ack chase and the
-Storage upload were not exercised end-to-end — verify on staging: compose with Cc + Bcc to a
-colleague, reply-all from the colleague's box, "Read by", request + confirm an acknowledgement,
-Auto-sent attachment download for a post-deploy notice.
-
-**State 2026-10-16:** pushed; **PR [#655](https://github.com/hookkadev/hookka-erp-testing/pull/655)
-to `staging`** (opened 2026-10-01, no review yet). `staging` had moved 1,259 commits since this
-branch left `origin/main` @ 6ef4f385, so `staging` was merged IN on 2026-10-16 and six conflicts
-resolved: `src/api/lib/email-outbox.ts` (keep both - `bf8daf5a`'s `MailEnv` AND this branch's
-`OutboxStorageEnv` on `processOutbox`), `src/pages/m/screens/MailCenterScreen.tsx` (keep both -
-the phone `withHeader` guard states AND this branch's `forwardBody` / action bar), `docs/API.md`
-(regenerated), and three doc stamp stacks. **Still never run live anywhere** - the end-to-end
-checklist above is unchanged and must happen on staging before the owner demo.
-
----
 ## 2026-09-10 — 🔵 PRD T-004 · Import / Export across the whole system (P0/R3-R5 done, rest open)
 
 Requested by Mr Lim, PRD dated 2026-09-07, priority **Low (to be raised later)**. Full PRD:
@@ -3919,81 +3607,6 @@ the `??`-blank-overwrite bug at the PUT merge block — NOT fixed, only the new 
 it), R9 export fields (`price1`, sofa tier prices, `skuCode`, pricing-permission banner), R11-R13
 (grid "export all" / invoice 200 cap / mobile placeholder), R1/R2 (shared `src/lib/import-export/`
 client lib), R15 doc updates beyond products.md.
-
-## 2026-09-14 — 🔵 PRD T-006 · Transfer/Convert foundation (R1-R10 all implemented, pending merge)
-
-## 2026-09-21 — 🔵 T-006 follow-through: the four gaps in the R1-R10 work (branch `fix/t006-transfer-convert-guards`)
-
-Review of the merged T-006 work (on `staging`, NOT on `main`) turned up four gaps, plus a bigger
-one found while checking them. All fixed on this branch except where stated.
-
-**The big one: R10 was inert in the product.** `withIdempotency` no-ops without an
-`Idempotency-Key` header, and not one of the six wrapped routes had a caller sending one — the
-requirement passed its test (which greps the route files) and protected nothing. Added
-`src/lib/idempotency-key.ts` (`useIdempotencyKey` / `useIdempotencyKeys`) and wired all eight
-call sites. The rule it encodes: hold ONE key across an unanswered attempt (fetchJson reports a
-timeout or drop as status 0, and such a request may well have committed), rotate it the moment
-any response arrives — including 4xx, which the server caches deliberately, so a held key would
-replay an old rejection onto a corrected form forever. Per-row keys in the scan modal, where each
-card is its own document. `tests/t006-r10-client-key.test.mjs` fails if a call site loses its key
-or mints one inline at the fetch.
-
-**R8 regression, found by writing the test first:** R8's switch from `material_code` to
-`po_item_id` silently dropped the old code's aggregation, so a PO listing the same material on
-two lines measured a PO-direct invoice against ONE line — billing the full ordered quantity
-409'd. The ceiling is now bucketed (material code when the PO line has one, line id when it
-doesn't), restoring the old aggregation without losing R8. The block message also stopped
-printing a raw PO-line UUID.
-
-**A2 and A3 had no behavioural coverage** — both were regexes over `grn.ts`. A2 now drives two
-receipts through the real route and asserts the second is refused, the PO counter is untouched
-and no GRN row is left behind; A3 asserts a born-POSTED create issues exactly ONE `db.batch()`
-carrying header + line + stock + PO counter. The mock D1 grew a `raw_materials` lookup, without
-which every line resolved as unresolved and A3 would have passed vacuously.
-
-**Consignment page's dead "Transfer to Delivery Order" button** (flagged in the plan, not fixed
-then): since R1's server-side refusal it 400'd on every click. Replaced with "Create Consignment
-Note" pointing at `/consignment/note`; the unreachable dialog and its four state hooks are gone.
-
-**NOT fixed, deliberately — see the foot of [T-006-TRANSFER-CONVERT-FIX-PLAN.md](T-006-TRANSFER-CONVERT-FIX-PLAN.md):**
-R2's concurrency window (a CHECK constraint would refuse the legitimate ADMIN-approved
-over-receipt path; closing it needs a conditional UPDATE or a row lock, and a live DB to test
-against), and R7's cancel-after-restock dead end (the refusal is correct, but an erroneous
-restocked return can never be cancelled and its quantity never re-invoiced — writing the inverse
-of a FIFO cost reversal blind is the bigger risk; **owner decision needed**). The R5 `NOT VALID`
-constraint and R8's newly-enforced ceilings both rest on **UNMEASURED** prod data — no DB access
-from this session.
-
-Verified: `tsc -p tsconfig.app.json --noEmit` clean, `npm test` 4635 pass / 0 fail / 3
-pre-existing skips, eslint clean on every touched file (pre-existing hook-dep warnings only).
-Prod impact **UNMEASURED**.
-
----
-
-## 2026-09-10 — ⚪ PRD T-006 · Transfer/Convert foundation (fix plan written — SUPERSEDED, see 2026-09-21 above: R1-R10 all shipped)
-
-Requested by Mr Lim, PRD dated 2026-09-07, priority **Low (to be raised later)**. Full PRD:
-`T-006-Hookka-transfer-convert - wei siang.pdf` (user's local Downloads). Branch
-`fix/transfer-convert-duplicate-guard`, off `origin/main`. Plan:
-[T-006-TRANSFER-CONVERT-FIX-PLAN.md](T-006-TRANSFER-CONVERT-FIX-PLAN.md).
-
-**All 10 requirements (R1-R10) implemented and independently re-verified against the actual diff**
-(not just commit messages) — R1 SO→DO server-side refusal when `productionOrderIds` is empty, R2 GRN
-over-receipt now cumulative against `receivedQty`, R3 GRN create folded into one atomic `db.batch()`,
-R4 CN-invoice void now releases via a new `status_before_conversion` column, R5 DB `CHECK` constraint
-on `grn_items.invoiced_qty` (`NOT VALID`, self-applied, race translated to 409), R6 purchase-return
-writeback + cap, R7 delivery-return qty cap + cancel-after-restock refusal, R8 PO ceiling matched by
-`po_item_id` instead of the PRD's literal (and previously-rejected, BUG-2026-08-13-052)
-`material_code` fill, R9 line-level-only PO id ceiling gap closed, R10 idempotency wrapped on all 6
-create/convert routes. Verified 2026-09-14: `npx tsc --noEmit` clean, 49/49 new `tests/t006-*.test.mjs`
-pass, full `npm test` 4621/4624 pass (3 pre-existing skips, 0 fail).
-
-**Known open follow-up, not fixed here (flagged in the plan itself):** Consignment page's own
-"Transfer to Delivery Order" button (`consignment/index.tsx` ~line 1094) has the identical
-hand-built-items bug: R1's new server-side refusal means this button now fails on every click
-instead of silently succeeding wrong (it could never have legitimately succeeded — CO-linked POs are
-already blocked from DOs elsewhere). Needs a follow-up: redirect to `/consignment/note`, disable with
-a message, or remove if provably dead.
 
 ---
 
@@ -4239,7 +3852,6 @@ OVERHEAD SALARIES / NON-PRODUCTION SALARIES — BY DEPARTMENT），supersede 扩
 上一批（8/11 的 Interest + v8 部门表格）已确认随 8/21 部署上线。
 
 ---
-
 ## 2026-08-28 — 🔵 Fund Transfer 每行加 print 链接（branch `feat/fund-transfer-print-link`，PR 待批）
 
 Owner（贴 Fund Transfer 截图）：「这个 fund transfer 没有办法 print out voucher」。
@@ -4248,7 +3860,6 @@ Owner（贴 Fund Transfer 截图）：「这个 fund transfer 没有办法 print
 （同 JV 表的行内打印，走同一个 `printVoucher`/`print-voucher.ts` 渲染器），一行改动。
 本地已验：4 行都出链接，点击生成完整 FUND TRANSFER VOUCHER（抬头/单号/户口/金额/大写/签名栏）。
 2026-08-29：**已合并（#379）、prod 已验**（4 行 print 全通，凭证单号/金额正确）。
-
 ## 2026-08-27 — 🔵 JV 行菜单全灭（Post 打 /journals/undefined）· BUG-2026-08-27-001 · PR 待合
 
 Owner:「每次 JV 都会 merge 不上」（JE-2608-0001 七月薪水 35,370.50 过不了账，
@@ -4285,7 +3896,6 @@ before each run). NOT deployed — no prod verification has been done.
 came from `operations-report.ts:873-876`; (b) the compliance report has **15** checks, not 13.
 
 ---
-
 ## 2026-08-14 — 🔵 Leave entitlement into data + year reset + public holidays (branch `feat/leave-entitlement`, **NOT deployed, NOT merged**)
 
 The owner's ask: leave must respect the public holidays he configures — 「应该根据我在
@@ -4310,7 +3920,6 @@ been shown 14.
 (+27) · `check-docs-freshness` OK · `check-codebase-map` OK · `check-secrets` OK ·
 `gen-api-docs --check` up to date. All **21** mutations proved RED with bytes-on-disk asserted
 changed first; that run caught **4 blind guards** which have been fixed and re-proved.
-
 ## 2026-08-14 — 🔵 PCB is finally calculated (branch `feat/pcb-calculation`, **NOT deployed, NOT merged**)
 
 Owner-confirmed, real money on real payslips: PCB (Potongan Cukai Berjadual) has never been
@@ -4423,7 +4032,6 @@ other routers, out of scope, still open and still inert on a single-tenant prod.
 must send `pendingToken` back to `/login-verify`; `LoginResponse` in `src/pages/login.tsx`
 carries the field and a pointer, but the screen itself still does not exist
 (BUG-2026-08-04-006).
-
 ## 2026-08-14 — 🔵 Apply the strict money parser everywhere it is a money field (branch `fix/money-input-parsing`, **NOT deployed**)
 
 `src/lib/parse-money.ts` landed in `3c52fd56` and was used by nothing. This branch
@@ -7347,7 +6955,6 @@ PRESERVE ALL behaviour: reply/forward/star/unread/archive/trash, labels, Assign 
 - [x] ① Supplier phone/email standardization — supplier-form-dialog: PhoneInput (+60/intl) + isValidEmail gate (mirrors customer/lead forms) — PR #141
 - [x] ② Purchase Return convert-from-GRN (not just PI) — loadGrnItemsForReturn, GET /source/grn/:id, POST branches PI|GRN, GRN-detail "Create Purchase Return" btn, dialog grnMode; DN step gated OFF for GRN returns (not invoiced → no AP) — PR #141
 - [x] FILLER sponge sheet default = **96 × 48 INCHES**; every cut/sheet/category-default input labelled inches (owner confirmed "48×96 inches, 全部 usage 用 inches") — PR #140
-
 ## 2026-07-31 (session: mechanism→screw reusable sub-BOM, owner 乙)
 - [x] ③ Mechanism→screw binding — owner chose **乙 (reusable sub-BOM / multi-level BOM)** over 甲 (lightweight per-BOM binding). "更正统 ERP,但重".
   - `component_bom_lines` table (parent SKU → child SKU + qty_per + waste_pct), runtime self-applied (component-bom.ts).
@@ -7357,7 +6964,6 @@ PRESERVE ALL behaviour: reply/forward/star/unread/archive/trash, labels, Assign 
   - BOM editor shows a read-only `+ kit` hint on any material line whose SKU has a kit (module-level KIT_PARENT_CODES, loaded from /api/component-boms).
   - Tests: `component-kit-subbom.test.mjs` — functional (saveKit self-guard, explodeKits qty math / parent-kept / no-op) + structural wiring. Full suite 1691 pass; build:strict clean.
   - branch `feat/mechanism-subbom` off staging.
-
 ## 2026-07-29 owner rulings — do NOT re-raise
 - [x] Forecast P&L 全套上线（%/RM 双填、按类型归并、父子折叠+段合计、空行自动藏、千位逗号、% 两位小数、表头 Aug 2026 + AMOUNT/% SALES 图例、SALES 行 100%）
 - [x] BUG-2026-07-29-001 partial payment 约束名破案并修复
@@ -7469,7 +7075,6 @@ PRESERVE ALL behaviour: reply/forward/star/unread/archive/trash, labels, Assign 
   dashboard fans out to many AE SQL calls and may need caching.
 - [ ] Then sweep module-by-module (devtools) for slow fetches / console errors, now that there
   is real telemetry to cross-check against.
-
 ## 2026-08-01 (session: OCR re-upload hint + OCR observability asks)
 
 Owner asks logged verbatim before work (multi-part message, CLAUDE.md rule):
@@ -8269,550 +7874,358 @@ unapplied advances 0.00.
 checkpoint); the 18 Carress ghosts await a void ruling; the 10 CN/DN invoices;
 SUNMAT K26050470; May labour unposted.
 
-## 2026-09-17 — DEV-05 / PRD T-014: build for stock, then hand the goods to the order that arrives
-
-Ticket: DEV-05 (tracker row "Samuel · On Going · Low"), PRD `T-014-Hookka-make-to-stock-allocation`.
-Branch `feature/dev-05-make-to-stock-allocation` off `origin/staging` @ `ac9c3a6b`. Not pushed.
-
-**The ask, in one line:** the factory can build for stock, but nothing could
-hand those goods to a sales order when one arrived, and an unallocated stock
-order could ride a customer's delivery note at price zero.
-
-**Verified against source before building** (every PRD file:line citation
-re-read; only drift was `production/index.tsx:7148` → the button is at ~7045):
-the placeholder SO, the `""` customer into an FK column, `isStock` declared in
-`src/types` but in no migration and never written or read, the one-customer
-check blind to a blank id, the June 2026 WYSIWYG removal (`production-orders.ts:2011`).
-
-**Owner decisions applied** (tracker, 2026-09-07 + 2026-09-17): never used
-(1,617 SO / 3,354 PO / 0 stock — free to redesign); automatic on confirm with
-the four rails; earliest order wins; one internal customer; reversible until
-the delivery note; sofa sets go out whole. PRD §9 Q3/Q6/Q8 were already
-answered by R13/A5/A7; Q9 by the zero count.
-
-**Built** (7 commits, 4700 tests / 0 fail, all on fake DBs):
-- R4/R5 `is_stock` + `stock_origin_so_id` + `cust-factory-stock`; `POST /stock`
-  no longer writes an FK violation (BUG-182).
-- R2/R3 stock gated out of Pending Delivery until allocated; real customer id
-  makes the DO one-customer check see it (BUG-183).
-- R6 SO list + `/stats` exclude stock by default; both list reads now await the
-  self-apply (fresh-DB column race, BUG-2026-06-20-002 class).
-- R8–R13 `stock_allocations` append-only ledger, availability RECOMPUTED from
-  production_orders, allocate/release endpoints, auto-allocation in the confirm
-  batch, whole-order ownership transfer (never bare). `POST /stock` now builds
-  one order per piece like `production-builder.ts:518` — the only place that
-  had created a single order carrying the whole quantity.
-- R7 button gated on `production-orders:create`; R14 create screen shows
-  available/being-made per line; R15 detail-page allocate/release card; R16
-  STOCK chip on the production grid; R17 "Reserved" → "On draft DO" on all
-  three surfaces (BUG-181).
-- Q5: release refused once the piece is on a live delivery order.
-
-**NOT done / UNMEASURED:** nothing has touched a real Postgres — every
-`ALTER`/`CREATE` and every new SQL statement is unexecuted. No UI has been
-opened in a browser. A2–A8 unverified; verification is on the preview deploy
-(`pickDbUrl` routes preview hosts to `HYPERDRIVE_STAGING`). Flagged for infra,
-out of scope: the local `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING*` values
-for prod and staging carry the SAME Supabase project ref.
-
-**Docs:** `API.md` regenerated (141 mounts / 962 handlers); `CODEBASE-MAP.md`
-Sales row + gotcha; `modules/sales.md` + `modules/inventory.md` restamped with
-re-derived anchors; BUG-181/182/183 logged.
-
-## 2026-09-29 — DEV-05 A9: the order that lost the race is now told
-
-Branch `fix/dev-05-allocation-loser-note` (→ `staging`). Closing the second half
-of acceptance criterion A9, found while verifying A7/A9 on staging.
-
-**The ask** (one, from the acceptance run): A9 says *"two orders want the same
-piece; one gets it, **the other is told**."* Contention itself was already
-right and measured on staging — X took the four finished pieces and queued none,
-Y queued four fresh ones, nothing oversold. But Y's confirm said **nothing**,
-and from the customer's side "somebody beat you to it" and "we have never
-stocked this" looked identical.
-
-**Built** (`src/api/lib/stock-allocations.ts:510`, `:534`): `loadAvailability`
-is read once beside the pool and consulted **only** when a line takes nothing.
-Stock on hand with zero available → *"all N on hand are already committed to
-other orders"*. Only-stock-is-an-oversized-set → its own sentence. No stock at
-all → still silent, because a note on every unstocked product is noise. The
-availability read is for the notes and nothing else; the pool stays the single
-authority on what moves, so a stale aggregate can only produce a wrong sentence,
-never a wrong allocation. Logged BUG-2026-10-16-291.
-
-**Why it hid**: an emptied pool is byte-for-byte identical to a product nobody
-stocks — `loadAllocatablePOs` stops returning pieces the moment another order
-owns them. The old tests asserted `notes.length === 0` on the zero-allocation
-paths, i.e. they pinned the silence as correct. The suite now separates the two:
-a contention case that must speak, a no-stock case that must not.
-
-**Verified**: `tests/stock-allocations.test.mjs` 29/29; full suite 5,161 pass /
-0 fail / 3 skipped; `tsc -p tsconfig.app.json` exit 0; docs-freshness,
-gen-api-docs `--check`, check-codebase-map and check-secrets all OK.
-**UNMEASURED**: not yet re-run against staging with two live orders — the
-behaviour change is in note text only, no allocation decision moved.
-
-**Still open on DEV-05**: A7 (invoice for an allocated piece must show the
-customer's order and the customer's price, not the placeholder at zero) is not
-verified. And A9's design gap stands: the owner's rule is *earliest sales order
-date wins*; the implementation is *first to confirm wins*. Not yet raised.
-
----
-
-## 2026-10-16 — Phone nav drawer reskin to the Claude Design Home (branch `design/mobile-sidebar`, local only)
-
-Source: claude.ai/design project d53d5dfb, `Home.dc.html` (drawer, lines 358–406).
-
-1. [ ] Restyle the phone `NavDrawer` to the design: rounded 28px right edge, shadowed white cards (no borders), round close chip, round 32px icon tiles, gold bar + tinted row for the current page, pinned footer with Sign out.
-2. [ ] Typography stays the repo standard (owner): sizes / weights / text colours from the existing `/m` screens, not the design's.
-3. [ ] Remove the Install card from the drawer (owner: Home already shows it).
-4. [ ] Keep "Open the desktop app" (owner choice 1), moved into the footer in the design's footer-label style: it is the only phone route back to desktop and carries the `setPreferDesktop` fix (BUG-2026-10-02-250).
-5. [ ] `/m/more` unchanged: the shared `ModuleMenu` pieces are not restyled.
-
-**Built**: `src/pages/m/components/NavDrawer.tsx` (drawer-local `DrawerProfile` / `DrawerThemeToggle` / `DrawerModuleList`, footer); `ModuleMenu.tsx` only exports `initialsOf` / `prettyRole` now. `/m/more` untouched.
-**Verified**: `tsc -p tsconfig.app.json` exit 0; `tests/mobile-*.test.mjs` 110/111 — the one failure ("phone view switch is local", Updates) fails identically with this change stashed, so it is pre-existing. `tests/mobile-nav-drawer.test.mjs` drawer test rewritten for the new layout + owner decisions.
-**Not yet done**: visual check in a browser at 390px, light + dark (no browser tool in this session).
-
-## 2026-10-16 — DEV-05 acceptance run: all six criteria measured on staging
-
-Branch `docs/dev05-a9-live-verified`. No source change — this is the record of a
-verification pass, not new work.
-
-**Why it was needed:** the feature had been built, merged to `staging` and
-declared done, but several criteria rested on the test suite alone. A note
-nobody has watched appear is a claim about code, not about the system.
-
-**What was run, in one sitting, against staging (NOT production — DEV-05 does
-not exist on `main`):**
-
-| Criterion | Measured |
-|---|---|
-| A9, the loser is told | `No stock allocated for 1013-(Q) — all 4 on hand are already committed to other orders.` The `4` is counted live |
-| Positive path | Order ten → `Allocated 4 x 1013-(Q) from stock (6 to be produced)`, six fresh POs, not ten |
-| A6, release | Run twice; ownership home, availability back to 4 |
-| A7, the invoice | `INV-2610-005` — **SO-2609-395**, Houzs Century, 4 × RM 305.00, **RM 1,220.00**. The `SOH-` placeholder and its RM 0 appear nowhere |
-
-A7 is the one that needed a decision: the delivery order is refused by customer
-credit control (Houzs Century, 17 overdue, RM 52,201), so it took a credit
-override, authorised by the owner on the day and recorded in the audit trail.
-The gate is not a DEV-05 problem — it treats an allocated stock piece exactly
-like any other goods, which is the right behaviour and worth saying out loud.
-
-**Four things the run found that are not bugs but will bite the next person:**
-
-1. **The credit check fires when the DO is CREATED, not when it is dispatched.**
-   Override at creation and nothing asks again. Expect a prompt at Mark
-   Dispatched and you will wrongly think the gate was skipped.
-2. **`notify-customer` 500s and the screen does nothing.** The transition
-   succeeded; only the e-mail failed, because staging's addresses are scrubbed
-   to `@staging.invalid` (RFC 2606, cannot resolve). Refresh rather than
-   re-click — a second click risks a second transition.
-3. **Availability lags a minute or two after a confirm.** It read 4 available /
-   0 allocated while the pieces had already moved. Hyperdrive's query cache, not
-   a stale write; it settles alone. On a demo screen it reads as failure.
-4. **An order holding finished stock cannot be cancelled** ("completed work
-   blocks cancellation"). Release first, then cancel.
-
-**State afterwards:** the two test orders (SO-2610-186, SO-2610-187) were
-cancelled and the stock they touched restored. The four original pieces,
-however, are now delivered and invoiced, and a piece on a delivery note cannot
-be released — so a showcase needs fresh stock built first.
-
-**Still open:** nothing on `main` — the whole feature is staging-only, and
-promoting it is a decision nobody has been asked for. **A9's design gap was
-closed on 2026-10-22** — see the entry below; it needed a fact about the
-factory, not code.
-
-
-## 2026-10-16 — WIP Production Times: push a changed time onto open job cards
-
-Asked (owner, 2026-10-16): when a time is changed on the WIP Production Times
-page, the job cards that are not finished yet should follow it, through a
-button with a detailed preview.
-
-1. [x] A "Sync open job cards" button on the WIP Production Times page. It works
-   on the ticked rows, or on every row in the current filter when nothing is ticked.
-2. [x] A preview listing every card that will change: SO, PO, product,
-   department, WIP, status, due date, worker, old and new minutes. Tick boxes,
-   filters, Excel export. Skipped cards are listed with the reason.
-3. [x] Only unfinished cards (WAITING / IN_PROGRESS / PAUSED / BLOCKED). Finished
-   cards keep their minutes, so past pay and costs do not move.
-4. [x] Every change written to the audit trail (old and new minutes).
-
-Today a card copies its minutes from the BOM once, when the order is confirmed,
-and nothing refreshes them. Do NOT reuse `POST /api/bom/resync-job-card-times`
-for this: it writes the old department x category constants, not the BOM.
-
-Built on branch `feat/wip-times-sync-open-jobcards` (to `staging`): `POST /api/production/sync-jobcards-from-bom/refresh-open-minutes`
-and `src/pages/production/sync-open-jobcards-dialog.tsx`. Tests: `tests/refresh-open-minutes.test.mjs`. The dialog was
-checked locally with stubbed data at desktop and 320px. **Not yet verified on staging.**
-
-Known gap: a sofa Fab Cut card is shared by several lines of the order, so it is listed as
-skipped rather than recalculated.
-upstream/staging
-
-## 2026-10-16 — DEV-05 follow-on: work in progress counts as stock
-
-Branch `feat/dev05-allocate-wip`, to `staging`. Owner, during the showcase:
-*"WIP 也可以当成是库存"* — asked twice, confirmed twice.
-
-**What changed.** `loadAllocatablePOs` offered only COMPLETED stock pieces. It
-now offers in-progress ones too, BEHIND every finished one. Both halves of the
-feature read that one function, so auto-allocation on confirm and the manual
-"Allocate N" button moved together and cannot disagree.
-
-**Finished-first is enforced TWICE, and the second time is not redundant.** The
-SQL sorts, and the mapped rows are sorted again in code. "A piece that exists
-beats a piece that is promised" is a safety rule, and a safety rule living only
-in an ORDER BY is one edit from silently not holding. The in-code sort makes it
-provable without a database; `sort` is stable, so the query's oldest-first
-tie-break survives inside each half.
-
-**What was deliberately NOT invented.** No stage threshold. The owner said work
-in progress counts; he was not asked whether a piece cut this morning counts
-the same as one waiting to be packed. `ALLOCATABLE_FROM_DEPT` is a named
-constant, null today, with the comparison already written against
-`REPAIR_DEPT_CODES` — one line moves when he answers. An unknown department
-withholds the piece rather than promising it.
-
-**The sentences.** A line filled entirely off the shelf reads EXACTLY as before
-— pinned by its own test, because the wording people already know should not
-move for a case that did not change. When the floor is involved it says so:
-`Allocated 3 x A100 (2 from stock, 1 from pieces still in production)`. The A9
-loser note now names whichever supply exists; previously it said "0 on hand"
-and stopped, which told a salesperson the wrong thing when three were being
-built and all three were spoken for.
-
-**Why this needed no WIP-ledger fix.** The `wip_items` balance is a running
-tally that drifts (BUG-CLASSES C11; measured on staging the same day: 530 codes
-disagree, 183 rows negative, 1,152 units wrong gross). None of it is read here.
-`inProductionQty` is derived from `production_orders` status, the same source
-the finished figure uses — computed fresh every read, so it cannot drift. The
-two were conflated earlier in the session and they are not the same thing.
-
-**Safety that was already there.** The delivery path requires COMPLETED or
-TRANSFERRED (`delivery-orders.ts:3518`), so an allocated-but-unfinished piece
-is reserved and still cannot ship. Nothing needed adding for that.
-
-**Tests.** 39 in `tests/stock-allocations.test.mjs` (32 before, none of whose
-assertions changed). The stub now carries `status`/`current_department`,
-because real rows always do and a row without a status reads as unfinished.
-
-**Still open, and the owner has not been asked:** what happens when a piece
-promised to a customer is scrapped or re-specced. Finished stock cannot vanish;
-work in progress can. Today nothing tells the order. That is the one gap this
-branch knowingly leaves.
-
-## 2026-10-16 — WIP Production Times: saving a time updates open job cards (no button)
-
-Asked (owner, 2026-10-16, after #903 was tested on staging): drop the "Sync open job cards"
-button and its preview. Saving a WIP time should update the unfinished job cards by itself,
-and the screen should say so.
-
-1. [x] Single edit, multi-row "Set BOM Time" and Excel import all update the job cards of
-   the products whose BOM they changed, in that department. Unfinished means WAITING /
-   IN_PROGRESS / PAUSED / BLOCKED (owner's choice: all unfinished, not only waiting).
-2. [x] Remove the button, the preview dialog and the preview endpoint.
-3. [x] The edit windows say unfinished cards will follow; after saving, the page says how
-   many cards were updated.
-4. [x] Same rules as #903: finished cards and due dates untouched, a blank BOM step never
-   zeroes a card, every change audited.
-
-Built on branch `feat/wip-times-auto-sync-jobcards` (to `staging`): `syncOpenCardsToBom` in
-`jobcard-sync.ts`, called from `PUT /api/wip-times` and `POST /api/wip-times/bulk-import`. The
-button, `sync-open-jobcards-dialog.tsx` and `/refresh-open-minutes` are gone. Tests:
-`tests/refresh-open-minutes.test.mjs`. **Not yet verified on staging.**
-
-**Changed the same day (owner):** only cards still at the time the BOM had before the save
-move. Cards that were already out of date (1,095 on staging) stay as they are; the banner
-counts them.
-
-**Verified on staging 2026-10-16 (#905 + #907).** 5543-LONG PILLOW / Fab Sew, BOM 8, three
-unfinished cards: one at 8, two already at 10. Saving 9 moved only the card at 8 (1.4 s, audit
-row 08:32:34), saving 8 through the page moved it back (audit row 08:34:05, banner "1 updated,
-2 left as they were"); the two cards at 10 were never touched. Staging ends as it started. A
-stall of the job-card write past the app's 30 s timeout was seen twice in an earlier window and
-is UNMEASURED (BUG-2026-10-16-302).
-
-**Hardened the same day (owner: "yes both"):** saving a WIP time now writes the BOM and the
-job cards in one transaction with a 5 s lock limit (branch `fix/wip-save-one-transaction`, to
-`staging`). Busy job cards give "nothing was saved, try again" instead of a 30 s hang, and the
-retry works because nothing half-saved. The lock queue itself is fixed for every table by
-BUG-2026-10-16-304 (#911 to `main`, #913 to `staging`). **Not yet verified on staging.**
-
-## 2026-10-16 — Self-apply ALTERs no longer lock a table when the column exists (BUG-2026-10-16-304)
-
-Asked (owner, 2026-10-16): fix the job card save stalls seen on staging after deploys.
-
-1. [x] Skip a no-op `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` in the database adapter by
-   checking `information_schema` first (branch `fix/self-apply-skip-existing-column`, to `main`).
-2. [ ] Verify on staging after deploy: the slow-SQL log should stop showing those ALTERs.
-
-## 2026-10-16 — WIP time save: confirm the affected job cards first
-
-Asked (owner, 2026-10-16): after pressing Save on a WIP time, show a pop-up with the job cards
-that will change, in detail, before anything is saved.
-
-1. [x] Single edit and multi-row Set BOM Time: Save asks the server what would change (saves
-   nothing), shows the cards (SO, PO, product, department, WIP, status, due date, worker, old and
-   new minutes) plus the ones that keep their time and why. Confirm saves; Cancel changes nothing.
-2. [x] No card would change: save straight away, no pop-up.
-3. [x] Excel import: the same card list inside its existing confirm step.
-
-Built on branch `feat/wip-save-confirm-cards` (to `staging`): `dryRun` preview in `saveBomAndSyncCards`,
-`src/pages/production/job-card-changes.tsx`. Checked locally on the real page with stubbed
-responses (confirm, cancel, no-change, 320px). **Not yet verified on staging.**
-
-## 2026-10-19 — WIP time save: cards finished this month follow too
-
-Asked (owner, 2026-10-19): a WIP time save should work by the current month so past data is not
-affected, judged by when the employee finished scanning the card.
-
-1. [x] Unfinished cards (waiting, in progress, paused, blocked) still follow the new time, as before.
-2. [x] Cards finished (COMPLETED) this month, by their completed date in Malaysia time, now follow
-   it too. Cards finished in an earlier month are not touched and not listed in the pop-up.
-3. [x] Pop-up and edit window wording updated.
-
-Built on branch `feat/wip-save-current-month` (to `staging`, #991). Verified on staging 2026-10-19: a
-real save on `5539 -Left Arm (Frame)` / Framing moved the card finished on 7 Oct and left the one
-finished on 25 Sep, then was put back. The pop-up lists the finished card as "Finished this month".
-4. [x] The pop-up headline and the after-save banner said "unfinished job cards", which is wrong once a
-   finished card is in the list. Now just "job cards" (branch `fix/wip-save-popup-wording`, to `staging`).
-
-## 2026-10-22 — DEV-05 CLOSED: A9's design gap answered, and what is still only inferred
-
-Branch `docs/dev05-close`. No source change — this closes the ticket and says
-plainly which parts rest on measurement and which rest on inference.
-
-### A9's design gap is closed, and it took a fact rather than a decision
-
-It stood for three weeks as *"the owner's rule is earliest order wins, the
-implementation is first to confirm wins"*, and the plan was to ask him to pick
-a holding period for unconfirmed orders. He was asked, and answered something
-better: **"通常不会等付定金，都是收到 order 就直接做"** — orders are not held
-waiting for a deposit, production starts when the order arrives.
-
-That collapses the gap instead of deciding it. If an order is confirmed as it
-arrives, *earliest order* and *first to confirm* return the same piece to the
-same customer. The divergence needs an order that sits unconfirmed while a
-later one is confirmed, and that is not how the floor runs.
-
-**No change was made, and that is the finding.** The implementation is closer
-to the business than the written rule was: *first to confirm wins* means the
-stock goes to the customer the factory has already started work for, not to
-whoever telephoned first. The residual case — an order genuinely held, which he
-says is rare, not impossible — is not silent: A9's other half tells the loser
-why it got nothing.
-
-**UNMEASURED, deliberately:** the real order-date→confirm-date interval on
-staging was not pulled. It would make the claim a number instead of a
-statement, but this is the owner describing how his own factory runs, and the
-cost of being wrong is one rare order told the truth late rather than early.
-
-### Where the ticket stands
-
-| | State |
-|---|---|
-| R1–R17 | **Re-checked against source 2026-10-22, all seventeen present** — see below |
-| A5 take-from-stock, A6 release, A7 invoice, A9 loser-told | **Measured live on staging 2026-10-16** (invoice `INV-2610-005`, SO-2609-395, 4 × RM 305.00) |
-| A9 design gap | **Closed by the owner, 2026-10-22, above** |
-| WIP counts as stock | Owner asked mid-showcase; built and merged (#906) |
-| A1–A4, A8 | **UNVERIFIABLE from this repo — their text was never recorded here. See below.** |
-
-**R1–R17 re-check** (2026-10-22, read off `origin/staging`, not trusted from
-the build note): R2/R3 the gate is `delivery-pipeline.ts:108` and asks whether
-the piece still belongs to the stock order rather than whether it was born for
-stock — so once allocated it flows through delivery, the one-customer check and
-the invoice with no special case anywhere; R4/R5 `stock-orders.ts:32`
-(`cust-factory-stock`) plus both self-apply helpers; R6 both read sites in
-`sales-orders.ts` (`:234`, `:1031`); R7 `production-orders.ts:1946`; R8–R13 the
-ledger carries **zero** `UPDATE`/`DELETE` statements, so a release writes a
-reversal and the promise stays on the record; R14 `create.tsx:3412`; R15
-`detail.tsx:286`; R16 `production/index.tsx:8544`; R17 all three surfaces, no
-"Reserved" left; Q5 `stock-allocations.ts:269`.
-
-**The open item: A1–A4 and A8 CANNOT BE VERIFIED FROM THIS REPOSITORY, and
-this is where that search stops.**
-
-Their text was never written down here. The whole history was searched on
-2026-10-22 — all thirty DEV-05 commits, their full messages, and every file
-ever added or deleted — and only four criteria are ever quoted anywhere:
-
-| | as quoted in this repo |
-|---|---|
-| A5 | *"allocate four pieces from stock and PRODUCE THE REMAINING SIX"* |
-| A6 | release — ownership home, availability back |
-| A7 | *"the invoice for an allocated piece show the customer's order"* and its price |
-| A9 | *"two orders want the same piece; one gets it, the other is told"* |
-
-A1, A2, A3, A4 and A8 appear only as numbers in the sentence *"A2–A8
-unverified"*. The PRD holding them is in Notion
-(`T-014-Hookka-make-to-stock-allocation`), which nobody involved in closing
-this could open. **A criterion whose text cannot be read cannot be verified**,
-and the earlier plan here — ask Samuel, who ran the 2026-09-29 acceptance —
-went nowhere: he does not remember which of the five he checked. Writing
-"ask Samuel" into a closing note would have left a question permanently
-addressed to someone who has already answered that he cannot settle it.
-
-What IS true, and is the reason this closes anyway: the chain runs end to end
-on staging — build for stock, allocate, release, deliver, invoice at the
-customer's price — and a broken foundational criterion would not let it.
-Seventeen of seventeen R-requirements are present. And of the 39 tests in
-`tests/stock-allocations.test.mjs`, **22 pin things that carry no A-number**
-and are exactly what a foundational criterion tends to ask: a stock order never
-allocates to itself; availability is recomputed from production orders rather
-than read off the ledger; a human's manual allocation is left alone; two lines
-of one product cannot claim the same pieces; `is_stock` survives the ownership
-move; the ledger has no UPDATE or DELETE path; the migration and the runtime
-self-apply declare the same table; and three separate cases pin the dual-key
-read CLAUDE.md names as a silent-failure class.
-
-That is **not** a claim that A1–A4 and A8 passed. It is the honest shape of
-what is known: the behaviour those criteria would plausibly protect is pinned,
-the criteria themselves are unreadable from here, and the five are closed as
-UNVERIFIABLE rather than left as a task nobody can action.
-
-### Not part of this ticket
-
-Promotion to `main`. CLAUDE.md: *bug fixes merge straight to main; features go
-to staging*. A feature landing on `staging` is its finish line; shipping it is
-a separate, scheduled decision about the whole branch (638 commits ahead of
-`main`, which is itself 245 ahead the other way), not about DEV-05.
-
-## 2026-10-22 — WIP allocation measured on staging, and the sentence it proved wrong
-
-Branch `fix/dev05-filled-from-stock-wording`, to `staging`. #906 shipped WIP
-allocation on 39 unit tests and no live run. This is the live run, and it found
-something the suite could not.
-
-**MEASURED on staging 2026-10-22.** Set up 4 finished pieces (`SOH-2610-001`,
-COMPLETED) plus 4 unfinished ones (`SOH-2610-002`, PENDING), then confirmed a
-SIX-piece customer order — chosen so the shelf alone could not cover it. The
-confirm printed:
-
-```
-Allocated 6 x 1013-(Q) (4 from stock, 2 from pieces still in production)
-Filled entirely from stock — nothing to produce.
-```
-
-Line one is right, and it is the whole feature working: **all four finished
-pieces went first**, two unfinished ones topped the line up, and **zero new
-production orders were raised**. Ownership moved on exactly those six.
-
-**Line two is wrong, twice.** Nothing was "entirely from stock" — two pieces
-were on the floor — and there was plenty "to produce", namely those two. It is
-written in the confirm route off `itemsToProduce.length === 0`
-(`sales-orders.ts:2806`), which before #906 meant "every piece is a finished
-good" and silently stopped meaning that the moment work in progress became
-allocatable.
-
-**Why 39 tests missed it.** They all test `planAutoAllocation`, and the
-sentence is assembled in the route. The planner's own note was correct — the
-suite was reading the right function and the wrong one was never exercised.
-The fix is not a reworded string: the planner now RETURNS `unfinishedTaken`, so
-the route states a number it was given instead of inferring one from a PO
-count. Four tests added (43 total), one of them structural over the route.
-
-**Cleanup**: the test customer order and the WIP stock order were cancelled and
-every piece released. Availability re-read as it started — 4 available, 0 in
-production, the original four COMPLETED pieces home at Factory Stock. The
-cancelled WIP pieces correctly dropped out of supply.
-
-**Confirmed again, third time today**: availability lags a confirm by up to a
-minute (the query cache). Creating the WIP stock order showed
-`inProductionQty: 0` for ~30 s before settling at 4.
-
-**Pre-existing on `origin/staging`, measured here, NOT caused by this branch** —
-each verified by re-running on a clean worktree of `origin/staging`:
-- `npx tsc -p tsconfig.app.json --noEmit` FAILS on
-  `src/pages/dashboard-b/charts.tsx:312` (a Recharts tick-prop type). CLAUDE.md
-  requires build:strict clean before every push; it is currently red on the
-  base branch.
-- three test failures: `export-all-pages`, `m-finance-menu`,
-  `mobile-nav-drawer`.
-- `docs/modules/dashboard.md:66` pointed at `dashboard-overview.ts:2355` for
-  `GET /revenue-split`, which is at `:2681` — a 326-line drift this branch
-  cannot have caused. Corrected here because it was holding the anchor gate
-  red; named so it is not mistaken for part of this change.
-
-## 2026-10-22 — build:strict is green on staging again (two errors, both pre-existing)
-
-Branch `fix/charts-tick-type`, to `staging`. Found while checking what a
-release would need: `npx tsc -p tsconfig.app.json --noEmit` was FAILING on the
-base branch, which CLAUDE.md names as a non-negotiable before every push. Two
-errors, neither from the branch that found them.
-
-**1. `dashboard-b/charts.tsx:312` — a hand-written tick prop type.** The inline
-`<XAxis tick={...}>` renderer declared `{ x: number; y: number; payload: {
-value: string } }`. Recharts types a tick's `x`/`y` as `number | string`, so
-the function was not assignable to `TickProp<XAxisTickContentProps>`. Fixed by
-taking the library's own exported `XAxisTickContentProps` and narrowing at the
-point of use (`String(payload.value)`), rather than re-declaring a shape
-Recharts never promised — the same mistake would come back the next time the
-library's types move. Swept the repo first: this was the only hand-written
-inline tick.
-
-**2. `dashboards/EmployeesView.tsx:189` — a missing import.** `KPI_ROW` is
-exported from `dashboard-shared-lib.ts` and used in two views;
-`AllOverviewView` imports it, `EmployeesView` uses it without importing. This
-one only became visible after #1 was fixed, because tsc stops reporting past
-a point — so "one error" on the base branch was really two.
-
-**MEASURED, not assumed**: both reproduce on a clean worktree of
-`origin/staging`; neither file is touched by any DEV-05 work. After the fix
-`tsc` exits 0 with zero errors.
-
-**Still red on staging, NOT addressed here** (each also reproduced on a clean
-`origin/staging` worktree): three test failures — `export-all-pages`
-("column text filters keep their modes"), `m-finance-menu` ("the Finance row"),
-`mobile-nav-drawer` ("module search filters by label"). They are unrelated to
-the type system and belong to their own owners; naming them so the next person
-reading "staging is green" knows exactly what that does and does not cover.
-## 2026-10-22 — staging's three red tests, and the permission hole one of them was reporting
-
-Branch `fix/staging-red-tests`, to `staging`. Three tests had been failing on
-the base branch; they were taken one at a time rather than as a batch to
-silence, which is how the second turned out not to be a test problem at all.
-
-**1. `export-all-pages` — a test harness missing an import.** The test lifts
-two slices of `data-grid.tsx` text into a temp module and imports it. The
-slices call `decodeRange` / `inRange`, which the real file imports from
-`@/lib/grid-layout`; the slices do not carry that import, so the module threw
-`ReferenceError: decodeRange is not defined` the moment a column filter ran.
-Fixed by loading the REAL `grid-layout.ts` into the temp module by path —
-it has no imports of its own, so nothing had to be stubbed. A stub would have
-let the two drift while the test kept passing.
-
-**2. `m-finance-menu` — NOT a stale test. A permission hole.**
-`visibleModuleGroups` (`src/pages/m/nav.ts`) filtered on `navGate` alone:
-
-```ts
-g.items.filter((i) => !i.navGate || isNavAllowed(i.navGate))
-```
-
-A row carrying only `navGateAny` satisfies `!i.navGate`, so it was **never
-filtered** — it showed to everyone. **Finance is exactly such a row**
-(`navGateAny: FINANCE_NAV_GATES`, `nav.ts:162`). `LeftRail.tsx:202` has always
-checked both gates, so the same entry was correctly hidden on the tablet rail
-and visible in the phone drawer. The filter used to live inline in
-`screens/More.tsx` and lost the `navGateAny` half when it moved here; the test
-was still asserting against `More.tsx`, so it reported the loss as a missing
-string rather than as the hole it is.
-
-Fixed in `nav.ts` to check both, mirroring `LeftRail`. **Whether the /m/finance
-route itself is authorised server-side is UNMEASURED here** — this change
-restores the menu gate, nothing more, and a hidden menu entry is not an access
-control.
-
-**3. `mobile-nav-drawer` — a genuinely stale expectation, plus the reason #2
-survived.** The search case still listed the "People & Finance" group as
-`["Employees", "Receivables"]`; Finance joined that group later. Updated. More
-usefully, the gate loop in the same file read
-`.filter((i) => i.navGate)` — so the one row gated purely by `navGateAny` was
-never gate-tested, which is precisely how #2 lived. It now filters
-`i.navGate || i.navGateAny`, and with every gate denied Finance must disappear.
-
-**Verified**: full suite 6644/6647, **0 failures** (was 3). `build:strict`
-still reports `dashboard-b/charts.tsx:312` on this branch — that is the
-pre-existing error fixed separately on `fix/charts-tick-type`, which this
-branch is not based on.
+## 2026-10-17 — merged dashboard, owner review round (localhost only)
+Asks, in order:
+1. Why do 823 SOs sit at READY_TO_SHIP? — answered: production-completion cascade
+   pulls shipped/invoiced SOs back (no forward guard); ~720 have no DO/invoice at all.
+   Fix + data cleanup await owner approval.
+2. Sales forecast looked wrong — current (partial) month now kept out of target /
+   projection, drawn as so-far + run-rate estimate. UI restyled to Command Center.
+3. Department Backlog leaves empty space beside Plant Load — even the heights.
+4. ~~Combine overdue + due-within-3-days~~ — owner: keep them as they are.
+5. "Open orders · stages done" is unclear — explain or replace.
+6. Purchasing: show purchase cost % of revenue; labour cost % this month (live) vs
+   last month vs 3 months; tidy the Output & Cost section and its chart.
+7. Is "not in" really 5 people? How are joiners / leavers prorated in avg labour per
+   person? Are non-production departments in Employees?
+8. Merge Top 10 / Bottom 10 / every-worker into one ranked list split in halves.
+9. Attendance log: keep it, but absent first, late second, on time third; show
+   today and yesterday absentees.
+10. Service "Average case closing" only plots the 4 closing days — show every day.
+11. Layout rule for every tab: summary / chart cards on top, long detail tables
+    (case list, worker lists, order lists) at the bottom.
+12. Plan vs actual chart + By department table: put on one row (too much space).
+13. Remove "On-time completion · by order".
+14. Layer 1 / layer 2 rule: layer 1 as simple as possible; detail opens in a popup.
+    Remove "Completed per day" + "Completed" cards from Output & Cost — put the chart
+    inside the Plant Load "Completed · view days" popup instead.
+15. Costing: this month vs last month, with % of revenue beside each number.
+16. Employees: avg labour cost / person with its % beside it.
+17. Every chart: click a legend item to show / hide that series.
+18. Day view shows month data (e.g. Employees) — make Day / Month / Quarter / Year all correct on every tab (add Quarter).
+19. Department efficiency table: show the Sofa / Bedframe split.
+20. Production Cost trend: cost % of production revenue per day / month (material +
+    labour ÷ production revenue), drawn nicely.
+21. Plan vs actual: explain Units vs Orders on the card.
+
+### 2026-10-17 owner decisions on the data findings
+- READY_TO_SHIP: owner says these orders have normally already shipped — correct each
+  SO's status from its own documents (Delivered / Invoiced …) AND fix the cascade bug.
+- "OUTSOURCE - CHAU" / "OUTSOURCE - OHN MAR SHEIN": opened on purpose — leave them.
+- WANNA HLAING October hours after the 2026-09-30 resignation: resolve it.
+- Quarter / Year periods: build it (backend change).
+- WANNA HLAING: resignation date 2026-09-30 is deliberate (October unpaid). Data left alone; Labor Cost rule now prices days after resignedAt at 0 (effective salary still returned the full month).
+
+### 2026-10-17 owner review, round 3
+22. Day option only on Employees (Sales / Operations / Service / Finance: no Day).
+23. Completed popup: no chart, no best day; average per day for Bedframe and Sofa separately. (done)
+24. Materials used: Sept / Oct don't match the P&L — derive cost the way the P&L gets GP and cost.
+25. Purchasing card: optimise, add supporting data.
+26. Plan vs actual is hard to read; cost trend chart — optimise.
+27. Working vs production hours chart — clearer / prettier.
+28. Department efficiency revenue: use the department PROGRESSIVE revenue (costing share),
+    not the full order value; department revenue stays the supply / demand balance view.
+29. Outsourced workers are not counted as working people.
+30. Attendance log: how to view a whole month.
+31. Service: average case closing — check the calculation and the presentation; pull the
+    "Issues by category" summary up.
+32. Mobile /m: owner said adjust it too — align with the merged desktop (in progress).
+33. Sales forecast: October estimate looks wrong (run-rate 660k); forecast and Order Pipeline
+    "by status" must follow Month / Quarter / Year.
+34. Top Sellers: move to the bottom of Sales, show 10, add % of sales.
+35. Purchasing: "Waiting to arrive" → Outstanding POs.
+36. Purchasing spend vs a forecast built from production revenue (so a low / high month reads fairly).
+37. Fabric cards: show each month's average cost per metre.
+38. Today's problems: only overdue orders, people not in, efficiency, service overdue. (done locally)
+39. Service defect rate = cases ÷ units shipped, by category.
+40. Question: is Hookka Report open to everyone?
+41. Owner: merge the dashboard to prod — menu label "Dashboard" with the Dashboard icon (one entry).
+42. Employees: non-production hours per day and per department (owner worries about people gaming it).
+43. Every number on the dashboard clickable → layer-2 detail popup.
+- /m: phone tabs now render the desktop merged views (tabs/MergedTabs.tsx); Overview removed; Today's problems strip; Quarter/Year picker, Day only on Employees. Verified no horizontal overflow at 375px.
+- Service defect rate card (cases ÷ units delivered, by category) — needs the feed update (prototype cache v4).
+
+### 2026-10-18 owner review, round 4
+44. READY_TO_SHIP repair done by Claude, not by pasting a DB URL → server-side admin endpoint (PR #988).
+45. Sales forecast vs production revenue vs P&L revenue differ — explained (orders / output / invoices); owner to pick the forecast basis.
+46. Why so many SOs at READY_TO_SHIP — the backslide bug (#947) + repair (#988).
+47. By Status (live): add an average-per-day figure, to see the supply/demand balance.
+48. Department Backlog: include the newly added departments; fill the empty space.
+49. Plant Load: gauge off-centre, numbers overflow their boxes — fix fonts.
+50. Department tabs truncated (Due within 3 days worklist) — sweep every dashboard page in Chrome for clipped text.
+51. Purchasing: "We owe suppliers" → raw-material stock balance.
+52. Costing vs production revenue table: labels clipped — rework the layout.
+53. Defect rate: accessory should not be counted (bedframe per unit, sofa per set).
+54. Average case closing: add % to the bands; fill the empty space.
+55. Polish Finance and OCR tabs.
+56. Sales forecast: target from the Forecast P&L module, actual = invoiced (owner 2026-10-18).
+57. READY_TO_SHIP repair executed on prod (owner "执行", 2026-10-18): 836 moved, 46 stay.
+58. Efficiency 4,000% mid-day — working hours live for open punches (clock-in to now), refresh every 30 min (owner 2026-10-19).
+59. Operations: daily production revenue bar chart (owner 2026-10-20).
+60. Department Revenue table: Today / Avg per day / Total; category split via the toggle (Accessory added) (owner 2026-10-20).
+61. Attendance log: Department column (today / yesterday / this month) (owner 2026-10-23).
+62. Phone dashboard: section strip like the desktop tabs (was a dropdown), OCR tab, KPI figures / tiles / rows fit 375px (owner 2026-10-23).
+63. Department Revenue: click a department → its bar chart for each day of the month (owner 2026-10-23).
+64. Phone menu: "Dashboard Prototype" → "Dashboard"; the /m start page entry → "Home" (owner 2026-10-24).
+65. Department Revenue: Show all / Hide all removed (owner 2026-10-24).
+66. Phone Home: carry all the dashboards; drop Delivery / Receive / Staff quick actions; re-layout (owner 2026-10-24).
+67. Phone Home top tidied (period chip in header, compact New SO); Today's problems 2x2; Sales by Customer fits a phone (owner 2026-10-24).
+68. Command Center KPI figures scale with window width (tablet widths clipped them) (owner 2026-10-24).
+
+## 2026-10-27 — 🔵 Delivery Agent: stale pending proposals cleared on read (HK-0033 finding 2, branch `fix/hk0033-expire-stale-delivery-proposals` → `main`)
+
+1. 🔵 Proposals older than 1 day are marked EXPIRED when the Delivery tab list or the brief count is read, not only when the agent next regenerates.
+
+## 2026-10-28 — 🟡 Deleted DRAFT DO clears the SO's DO number; no-UPHOLSTERY order rolls back from READY_TO_SHIP (HK-0118, branch `fix/hk0118-draft-do-delete-so-stamp` → `main`)
+
+1. 🟡 `DELETE /api/delivery-orders/:id` hands `hookkaDeliveryOrder` back to the SO's newest remaining live DO, or blanks it (BUG-2026-10-28-395).
+2. 🟡 `cascadeUpholsteryToSO` / `ToCO` drop an order with no UPHOLSTERY card back to IN_PRODUCTION when its POs are un-completed (C28 row 5).
+3. 🟡 `scripts/fix-hk0118-sv-2610-036.mjs` repairs SV-2610-036 (DO number blanked, back to IN_PRODUCTION).
+69. Service: Issues by category + Prevention one card, click a category to list its cases (owner 2026-11-04).
+70. Root cause category "Process / SOP gap" renamed "Make wrong item" (label only, key PROCESS unchanged) (owner 2026-11-04).
+71. Service case photos open in-page; the new-tab link did nothing for base64 images (owner 2026-11-04).
+72. Defect rate: "Our defects" (no Transport / Customer) default, "All cases" toggle (owner 2026-11-04).
+73. Service: Overdue cases by stage board, SLA view (owner 2026-11-04).
+74. Service stage targets set from history (p75 of closed cases), owner delegated the numbers (2026-11-04).
+75. QA role (Zamri) sees the dashboard Service tab only; SLA board served from the backend so it needs no delivery-orders access (owner 2026-11-04).
+76. Issues by category: only categories the period has; a pick from another month no longer leaves an empty list (owner 2026-11-04).
+
+### 2026-11-06 owner review: labour cost
+77. Why October labour read 48k: 27 of 39 payslips saved on 11-04, stale P&L snapshot (explained).
+78. One labour source: every costing figure from payroll (finished month) or labour to date (running month). October 68k vs 72k vs 73k resolved.
+79. Total labour = Direct labour (incl. outsource) + Non-production labour, each with RM and %. Shown on Employees, Costing, phone and desktop.
+80. Payroll split by department and by person; outsource amount visible.
+81. Consistent terms across the system (Labor Cost page cards renamed).
+82. Who generated / approved payroll must be on record: audit events on payslip generate and approve.
+83. Outsource always direct, shown under its department; non-production listed by department; people add up to the lines to the sen (owner 2026-11-06).
+84. Money rounding the same across the system: half up (roundSen). FG unit cost and sofa price adjustments no longer floor (owner 2026-11-06).
+85. Labour tile shows the total only; the split stays in the card, with avg per person and % of production revenue on each side; "Outsource · Fabric Sewing" (owner 2026-11-06).
+86. Fabric usage card: Used, Past 30d and Monthly meters from Fabric Usage on cut orders; cost and /m by FIFO, not lifetime purchase prices (owner 2026-11-06).
+87. Pending: Oct stock take stored RM 14,877 of fabric but its lines add to RM 97,660; owner to say which is right.
+88. Deduct raw material for orders already cut, per Fabric Usage / BOM, as far as stock allows; stock adjustment corrects the rest later (owner 2026-11-06).
+89. Finance tab removed from the Dashboard, desktop and phone (owner 2026-11-07).
+90. Backfill of raw material issues cancelled: dashboard only, WIP must not change; Finance adjusts stock from the list (owner 2026-11-07).
+91. PO line defaults to the cheapest supplier for the Internal Code, not the Main one (owner 2026-11-07).
+92. Merge duplicate raw material codes onto the commonly used code (owner 2026-11-07).
+93. A supplier with no PI or PO for a code in 4 months counts as no longer supplying it; bindings stay but do not auto-select (owner 2026-11-07).
+94. One supplier can carry two supplier SKUs on one Internal Code: the PO lets the buyer pick which, with its price (owner 2026-11-07).
+95. From the Houzs / Conts review (owner 2026-11-08): do the approved list. Hookka allows over-receipt (no guard); PO price 0 is fine, stock cost follows the PI price. First: paged lists end their sort on the id.
+96. PO, GRN and PI create screens send an Idempotency-Key; PO create honours it (from the Houzs review, owner 2026-11-08).
+97. CSV exports: cells that start with = + - @ can no longer run as Excel formulas; every export carries the UTF-8 BOM (from the Conts / Houzs review, owner 2026-11-08).
+98. Capped lists (PV, OR, delivery returns, QC, stock adjustments, stock movements, penalties, service orders/cases, outsource piece) now flag when the newest-N cap cut rows off, and the page shows a one-time warning instead of looking complete (from the Houzs review, owner 2026-11-08).
+99. Invoices: search + filters paged server-side (were capped at 500 with a dead Prev/Next) — BUG-2026-11-09-432 (Houzs review list, owner 2026-11-08).
+100. Every "today" in src now uses Malaysia time (todayYmdMY): 189 UTC usages in 96 files returned yesterday before 08:00 MYT (Houzs review list, owner 2026-11-08).
+101. PI auto stock-in now links its GRN back to the invoice (GRN lines marked billed, PI lines point at their GRN line) so the goods cannot be billed twice — BUG-2026-11-09-433 (Houzs review list, owner 2026-11-08).
+103. A PI line drawn off a GRN line must bill the same material (create + edit; unchanged old rows exempt); the PI form shows GRN-drawn lines without the material picker (Houzs review list, owner 2026-11-08).
+104. POs now see goods receipts that span several POs (detail list, posted-receipt edit lock, mark-received, three-way match) — BUG-2026-11-09-434 (Houzs review list, owner 2026-11-08).
+105. Renaming a raw material code now carries its supplier bindings, BOM child lines and price history (documents keep their code); an ambiguous rename is not carried and the page says so (Houzs review list, owner 2026-11-08).
+106. Monthly Stock Value: a failed load shows an error with Retry instead of RM 0.00 totals (Houzs review list, owner 2026-11-08).
+102. PI detail shows the PO line unit price under the billed price when they differ (display only; stock stays at PI price) (Houzs review list, owner 2026-11-08).
+108. SO edit page and PO edit form: a save is refused (409) if someone else saved the order after it was opened — no more silent overwrite (Houzs review list, owner 2026-11-08).
+107. Duplicate supplier invoice / DO number: compared without case or spaces, and an edit that changes the number is checked too (Houzs review list, owner 2026-11-08).
+109. Platform batch: /api/health reports the deployed commit; Smart Placement on; announcements admin list capped (flags the cut); a new lead with a phone already on file is flagged (+60/0/spacing ignored) and a refused lead save now shows its error (Houzs review list, owner 2026-11-08).
+110. Batch B of the saves that ignored a refused response (BUG-2026-11-09-435 follow-up, approved in the 2026-11-09 handoff): cash flow match / add transaction, add employee, pay-rule save / delete, deduction undo and settle-from-punches payslip regenerate, leave add / approve, PO mark-emailed, organisation deactivate / inter-company config, assistant pin / delete now show the server's reason and stop instead of acting saved; the BOM master migration no longer deletes the local copy when the upload is refused.
+111. New models export for the monthly board report: `GET /api/products/new-models?from=&to=` — models whose first SKU was created in the range (products.created_at, owner's choice), one per family, Catalog cover photo inside, bedframe Q/K/SK and sofa combo prices; no button in the Catalog, the report is refreshed from it (owner 2026-11-10).
+112. Backfill the PI auto-GRN link (#1218) for system GRNs made before it: preview, then apply on the owner's go (owner approved 2026-11-10).
+113. Documents and PDFs from the cross-system review (2a, display only): one in-app PDF preview (Print / Download / Share / Open in new tab) and every saved PDF named after its document, e.g. "PO-2611-012 Supplier Name.pdf"; a red CANCELLED stamp on cancelled SO / PO / PI / DO / GRN / invoice PDFs and the number struck through on the lists; the DO PDF prints its POD photos and a "POD photos PDF" to send on WhatsApp (review D1–D4, P7, G5; 2026-11-10).
+114. Common list / grid features from the cross-system review §2b: header right-click menu + header drag + URL-kept filters/sort on every gridId list (G1, G2); header sort / funnels on paged SO, PO, GRN, CO cover every record and Invoices says it holds one page with Load all (G3, BUG-2026-11-10-443); footer totals without cancelled rows on SO, PO, GRN, PI, Invoices, CO (G4); cancelled rows faded + number struck through (G5); "Couldn't load this list" + Retry (G7); date presets on the Malaysian day (G10). Open: Leads / Products have no DataGrid; DO and CN paging for G3; G6, G8, G9, G11 not done (review 2026-11-10).
+115. Board Report inside the ERP (owner 2026-11-10: "every figure from live ERP data; nobody should have to ask Claude each month"): Forecasting › Board Report, `/board-report?month=YYYY-MM` (default the last closed month), accounting:read for the menu and `GET /api/reports/board`; 13 A4 pages + appendices (Monthly P&L, Balance sheet, Cash flow), Download PDF = browser print; page 13 = automatic flags + Finance notes (kv_config `board_report_notes:<YYYY-MM>`, `PUT /api/reports/board/notes`, accounting:update).
+116. Ported-and-improved batch from the cross-system review (owner 2026-11-10, `docs/plans/2026-11-10-cross-system-review.md`): O7 the WIP reset workflow keeps its snapshot in the database, no public artifact (Houzs#5516); P2 a server-clock date gate that follows a variable across lines, with the DR/PR/SDN numbers and display dates fixed and money/payroll sites allowlisted for the owner (Houzs#5517); P3 ETag / 304 on every polled list (Houzs#5484); P4 System Health red-alert and recovery email to management (Conts#420/#424); P6 supplier Email 2 / Email 3 Cc'd on the PO email (Houzs#5435).
+117. Owner-approved 2026-11-10 (review G11 + O1): GRN and Purchase Invoice lists — tick drafts, "Confirm selected", one dialog with the count and total, then each is confirmed one at a time through its own confirm (Draft → Confirmed; no stock is posted by the GRN confirm) with "Confirming 3 of 12", and every refusal listed at the end with the server's reason. Delivery returns — every status change names the status the page showed and is refused (409, "it is now X, it was Y when you started") if the return moved meanwhile, so a late click cannot re-open a cancelled return. Owner rejected P5, O2, O3 the same day.
+119. Other improvements from the cross-system review (O4–O6, 2026-11-10): O4 a supplier is bound to an item once — a second binding (create, or an edit that moves one onto an item the supplier already has) is refused with 409 and a plain message; the unique index is self-applied only when no old duplicates exist (otherwise skipped and logged, no row touched) and `GET /api/supplier-materials/duplicates` lists the pairs to clean up (Houzs#5486/#5509). O5 an upload clears the read cache so the new file shows at once (Houzs#5478). O6 one shared CSV/Excel import parser with header aliases for the simple importers, with round-trip tests (export → import) (Houzs#4618/#4527/#4605/#4614).
+118. Documents / grid leftovers from the cross-system review (2026-11-10, display only): item codes stay on one line on the PO / GRN / PI PDFs (D5); the DO PDF prints Ship From and the GRN PDF Received At (D6; Hookka records no warehouse on either, so the one site prints); the consignment note PDF carries the red CANCELLED stamp; share a named column layout with the team — "Team layouts" in the Columns panel with a Shared tag, author or admin may update / delete (G6); grouped lists keep virtual scrolling and unchanged rows are not re-drawn (G8, G9); header sort / funnels on the DO list ("Load all") and the CN list (whole-list fetch) cover every record, and the CN pager counts the server total (G3 follow-up, BUG-2026-11-10-444).
+121. Phone (/m) document lists: a failed load says "Couldn't load this list" with the server's reason and Retry instead of an empty list; SO, PO, GRN, PI and Invoices get a total line above the cards that leaves out cancelled rows and says when it covers only loaded rows (CO has no phone list). Importers onto the shared table-import parser (O6 follow-up): bank-statement CSV paste and the bought lead list converted with parity tests; document importer / invoice price import, stock-take raw layout, outsource piece-rate paste and CNC import left on their own parser with reasons. BUG-2026-11-10-461: a lead list with a phone typed as a number refused the whole import (handoff 2026-11-10, Next batches 2-3).
+120. Leads and Products (SKU Master) on the shared data grid (handoff next batch 1, 2026-11-10): header right-click menu, header drag, column chooser + saved / team layouts, URL-kept filters / sort / search, footer total where there is an amount, "Couldn't load — Retry", Malaysian-day date presets. Hard rule: behaviour parity (every column, action, inline edit, row click, filter and sort kept); sofa price columns stay dynamic from Maintenance sizes; price columns stay hidden without product-pricing permission. Catalog and Maintenance views unchanged.
+122. Board Report polish (handoff "Next batches" 4, 2026-11-10): page 13 flags a stock-take group whose stored value differs from the sum of its counted lines by more than RM 100 and 1% (new read-only `GET /api/accounting/stock-take/check?ym=`, accounting:read; e.g. "Fabric stock take: RM 14,877 stored, RM 97,660 from its lines"); page 11 counts workers below 90%, 90–150% and above 150% using the Employees insights per-person figure and the same thresholds, now one shared constant (`src/lib/efficiency-bands.ts`); top / bottom workers kept; workers:read as before.
+126. Cross-system review pass 2, batch A4 — reliability & security (2026-11-10; race guards and double-submit protection only REFUSE a conflicting write, no figure computed differently): H3 B6 cron workflows print only counts of a reply into the public Actions log (`scripts/ci/log-safe-body.jq`, BUG-2026-11-10-490); H3 B1 DO update / CN PUT / CN return are compare-and-set, a late Delivered tap after a cancel gets 409 (BUG-2026-11-10-486); H3 B2 delivery returns, purchase returns and stock adjustments cannot share a number (advisory lock + "still free" check + retry, BUG-2026-11-10-487); H3 B3 PV ladder rungs compare-and-set on approval_state, H3 B4 PO save re-checks updated_at under a row lock (BUG-2026-11-10-488); H3 B5 scan-queue jsonb stored as arrays / objects (BUG-2026-11-10-489); H3 B8 EMAXCONNSESSION retried; C1-7 Idempotency-Key on credit note / debit note / stock adjustment / salary advance create; C2-11 System Health probes each outside key (refused = red → alert email, no answer = amber); H3-7 "Remind approver" on a checked PV (in-app, once an hour per voucher); H1-7 service-case target days per stage, Overdue flag + chip counts.
+110. Dashboard › Operations › Floor Live: who is in which department now (last QR scan), pieces done + live efficiency, non-production scan-in time red after 1 hour, 5-min refresh (owner 2026-11-10).
+125. Cross-system review pass 2, batch A3 — forms, navigation, search (2026-11-10, display / navigation only; no money, stock or payroll figure changes): leaving a half-filled SO, consignment, PO, GRN, PI, receipt or supplier payment form by menu, link, Back or phone swipe asks "Leave without saving?" (not after a save, not when nothing changed; H3-1 / C2-2); Esc or a backdrop click on a half-filled Create DO / credit note / debit note popup asks "Discard your changes?", Cancel still closes at once, dropdown picks count (C2-1); arrow keys / Enter move between line fields on the SO, consignment, PO, GRN and PI editors (H1-4; Hookka's DO has no keyed line fields); Back from a record returns the list to that row, scrolled into view and marked (C1-8); list status tabs and the dashboard Pending Delivery tile show "—" while loading instead of 0 (C1-11); global search finds a phone or document number with or without spaces / dashes / +60 and also searches delivery returns, credit / debit notes, purchase returns, stock adjustments, payment receipts, official receipts and payment vouchers, each behind its own read permission (H3-11 / C2-9 / C2-10; no stock-transfer document exists); IT Support accepts .zip (H2-10 / C1-9, hub side Houzs-IT/houzs-hub#42).
+127. Cross-system review pass 2, batch R1 — Procurement › Reports (2026-11-10; read-only, no figure computed or written differently): H2-5 supplier delay score per supplier on the last 90 days (0–100: on time 40 · how late 20 · overdue share 30 · quality cases 10, missing parts re-weighted; overdue now RM, overdue RM × days; worst first; a click opens its late lines) and H2-6 every outstanding PO line in one shared grid, layered Over 30 / 15–30 / 8–14 / 4–7 / 1–3 days late / not yet due by the PO expected date, by supplier or category, Excel export. `/procurement/reports`, `GET /api/procurement-reports/*`, purchase-orders:read. Tests `tests/procurement-reports.test.mjs`.
+124. Cross-system review pass 2, batch A2 procurement (2026-11-10, `docs/plans/2026-11-10-cross-system-review-pass2.md`): H1-5 a GRN covering several POs names each line's PO (detail page + list PO column; Hookka's GRN list has no side panel); H2-3 / C2-7 PO list GRN No. + GRN Date columns; C2-8 a deactivated material can't be newly added to a PO (server 400); H2 B1 saving a MAIN supplier binding demotes the item's other main on every bind path, plus read-only `GET /api/supplier-materials/multiple-main` (existing rows NOT repaired — owner approval); H2-2 / C2-5 "Copy as new" on a PO; H2-9 / C2-6 Back to the page a document was opened from + "Back to PO/GRN" after saving a GRN / PI raised from one; H2-8 supplier delivery Date 1 + revised 2/3/4, never overwritten; C2-4 receipt photos on a GRN printed on the GRN PDF. No money / stock / payroll figure changes.
+123. Cross-system review pass 2, batch A1 — documents / PDF / proof of delivery (branch `feat/pass2-documents`, 2026-11-10): H3-9 every jsPDF document compressed; H3-10 DO + CN packing lists number pages per document (STOP 1, 2, 3 kept); B7 the in-app PDF preview closes on browser / phone Back and on route change; H1-6 a printed invoice lists payments received (receipt no., date, amount) and the balance due — display only, rows sum to the stored paidAmount; C2-3 every POD photo stamped with the DO number + the server's date/time, and the POD's delivered time is the server's (the DO `deliveredAt` column, which dates COGS, NOT changed — needs owner); H3-4 phone POD photos upload when taken (table `delivery_pod_photos`, self-applied), Retry / Remove, camera or library, survive a reload; H3-8 Undo delivered keeps the first POD as "Earlier delivery attempt"; H1-1 PARTIAL — accented Latin keeps its letter on the pdf-lib DO / invoice / SO / CO (KŌRI → KORI); embedding a Noto font is blocked (needs `@pdf-lib/fontkit` + a font file; no npm install / download in this batch).
+128. Cross-system review pass 2 follow-ups — form safety sweep (2026-11-10, display / navigation only; no money, stock or payroll figure computed or written differently): C2-1 "Discard your changes?" on Esc / backdrop for every hand-built form overlay that closed on them (new `useFormDiscardGuard`; viewers, confirms and instant pickers left as they are); H3-1 "Leave without saving?" on Delivery dialogs, consignment notes, delivery / purchase returns, credit / debit notes, stock adjustments, customer forms, supplier / SKU dialogs and the employee drawer (no quotations page exists); C1-11 "—" instead of 0 / RM 0 on the SO, CO, PI, supplier, customer, delivery-return, department-performance and Leads KPI figures while loading. BUG-2026-11-10-496: Leads Open pipeline / Confirmed / catalogue price shown 100 times too small.
+129. Chinese characters on the DO / invoice / SO / CO PDFs (review H1-1 completion, owner approved the font install; 2026-11-10, display only — no money, stock or payroll figure changes): the pdf-lib renderer embeds a subset of Noto Sans SC (@pdf-lib/fontkit) only when a document has Chinese text, in the browser download and the server e-mail alike; all-Latin PDFs unchanged (Helvetica, same size); fixed @pdf-lib/fontkit dropping glyphs after the first odd-length one; jsPDF documents (PO / GRN / PI etc.) still print "?" — listed in CODEBASE-MAP.
+129. Dark mode for the whole office ERP (owner 2026-11-11, "帮我处理整套系统darkmode"): user menu › Theme Light / Dark / System, remembered per browser (default Light, so nobody's screen changes until they pick). Dark is a generated override layer — `scripts/gen-dark-theme.mjs` (runs before every `vite build`) maps every hard-coded `bg/text/border-[#hex]` class in `src/**` to a dark counterpart by role, flips Tailwind's palette under `:root.dark`, writes `src/styles/dark-theme.generated.css`; hand-written `src/styles/dark-base.css` covers body, inputs, scrollbars. Screen only — print, PDFs and the Board Report (`data-theme="light"`) stay light. Worker phone app untouched. Tests `tests/dark-mode.test.mjs`. Follow-up polish: inline-style hex colours, charts, finance-v2.css.
+130. Cross-system review pass 2 C1-5 (Conts#278) — attachments on every flow document and line (2026-11-10, display only; no money, stock or payroll figure changes): photos, videos and PDFs on PO, GRN, purchase invoice, DO, delivery return and invoice detail (an Attachments card) and on each of their lines (a paperclip with a count); a line also shows, read-only, the files of the line it was made from (PO line → GRN line → PI line; SO line → DO line → invoice / delivery-return line). Shared /api/files store with the phone app's type names (PO, GRN_LINE, …); photos are downscaled before upload, PDFs open in the in-app preview. These files now follow the document's permission: view = its read, upload = its update, delete = its update plus files:delete (still admin-only).
+131. Owner screenshot 2026-11-11 (Fab Sew BC05 = 0 min, Upholstery 5567 = 0 min, while WIP Times has minutes): fill them, and fix it too ("yes fix it too, but just commit to branch dont pr"). Branch `fix/bom-minutes-fill-zero-cards` → `main`, BUG-2026-11-11-497. Done on the branch: every BOM / WIP Times minutes save updates that product's live cards and cards completed this month: cards at 0 get the minutes, and cards whose step was changed follow the new minutes (owner follow-ups 2026-11-11: "finished card but applied on current month"; "if update wip times that already exist then change unfinished and finish current month"). Prod backfill run 2026-11-11 (owner: unfinished + completed from 2026-11-01): 65 updated, measured after (second dry run 0 to fill; SO-2610-283 Upholstery and BC05-MF Fab Sew read their BOM minutes). Open: push and deploy this branch (owner: commit only, no PR yet). Owner follow-up 2026-11-11 (option 2): WIP Times and Edit BOM ask "Update job card times?" with how many cards change (unfinished / completed this month) before saving.
+
+## Mobile modules, staging to main — PR 1 (feat/mobile-modules-to-main, 2026-11-11)
+Ask (nhzulaikha26): bring the mobile modules built on staging to `main`, only their part; staging stays the test bed.
+1. DONE: the redesigned screens in `src/pages/m` (Home dashboards, Sales Orders, Delivery, Procurement, Invoices, Products, Customers, Warehouse, Production Orders, Service Cases, Updates, shell and responsive layout). See "Mobile redesign" in `docs/CODEBASE-MAP.md`. Built by 3-way merging the final state of `src/pages/m` (base, main, staging) onto main, then rebased onto main on 2026-11-11.
+2. DECIDED by nhzulaikha26 (2026-11-11): Home is the new multi-dashboard Home, replacing the shared-`DashboardBody` Home from #1106. The two guard tests that pinned the old Home (`pending-delivery-value`, `dashboard-ops-day-view`) were rewritten for it.
+3. NOT in this PR (separate changes): scan-to-create for PI / GRN / Payment Voucher with its backend (`grn-line-edit`, `pi-line-edit`, routes grn / purchase-invoices / accounting); Planning v2 (mirrors an unmerged staging change: rolling window 14 vs main's 7, FIBRE); tablet routing to `/m`; the credit-override feature; the Warehouse piece search (`GET /api/warehouse/locate`, DEV-09: the route is not on main yet, so the Warehouse search finds racks by name only until it lands).
+4. KNOWN GAPS: Home has no Day view on Operations (`/m/dashboard` keeps it); Delivery POD photos are not server-stamped like `components/PodSheet.tsx`; a finished month's Pending Delivery / Outstanding read "no record" until the server field `overview.stateKpis` reaches main; the capacity label says 7-day and must flip to 14 if the staging planning change lands.
+5. VERIFIED locally on the branch: `tsc -p tsconfig.app.json --noEmit` has one error, the `@pdf-lib/fontkit` import in `src/api/lib/unified-do-invoice-pdf.ts` (the local `node_modules` predates that dependency; the file is identical to main). Full suite: 8059 tests, 8052 pass, 3 fail (`pdf-cjk-font` and two dark-theme tests; the same 3 fail on a clean `main` checkout on this Windows machine). eslint on the changed files: 0 errors, 7 `useTimeout` warnings. Production behaviour is UNMEASURED: read AND write paths must be checked live after deploy.
+
+## Mobile Service Orders (Claude Design "Service Orders", brought to main in feat/mobile-modules-to-main, 2026-11-11)
+Ask (nhzulaikha26, 2026-11-10): mobile SV list / detail / create-edit and legacy repair orders from the approved prototype; desktop code / APIs / permissions are the source of truth; no backend, pricing or permission change.
+1. DONE (mocked + local only): SV list, detail, create / edit, legacy list / detail / flows; desktop-parity Clone (`handleClone` payload), Company select from `/api/organisations`, sofa seat size from variants-config `sofaSizes`. Tests: `tests/sv-*.test.mjs`, `tests/legacy-*.test.mjs`, `tests/m-sv-actions.test.mjs`.
+2. LIMITATION (documented, no new backend contract): the case link on an SV order comes only from `GET /api/service-cases` (500 newest, no truncation flag). With 500+ cases the Standalone filter cannot be proven and orders of older cases may be missing from Linked; the list says so.
+3. UNVERIFIED (author's own list): the sofa size accepted by the live backend (`validateSofaSizeLabels` checks the live `sofaSizes` list, UNMEASURED); live permissions, real product / customer data, PDF output and any real backend workflow. Check these on staging before relying on them.
+4. KEPT DISABLED: Stock Swap and Scrap (contradictory findings are written in `order-model.ts`).
+5. KNOWN VISUAL DIFFERENCES from the prototype: shared Overlay (X not back arrow), shared Sheet at 820 (centred dialog), pickers are full-screen with a line step, the legacy 409 sheet has no Open-approvals button, the legacy list says "N loaded"; loading / error states and most 820 states were not compared.
+131. Mark Delivered without the Proof of Delivery form (owner 2026-11-11, "这个是什么关掉 … delivered了"): the DO row menu / drawer "Mark Delivered" and the DO page Mark Delivered go straight to DELIVERED (same server path as the bulk button, so the SO cascade + auto-invoice are unchanged); POD stays an optional "Capture POD" on the DO page.
+132. 杂工 / Helper flag (owner 2026-11-11, approved "跟着你的建议去做"): helpers clock in to production departments but scan no completions (a shared scan keeps the normal half-split). Hours still count as Production Hours; no personal efficiency ("—" + Helper tag, still listed in rankings); no efficiency allowance from the next payslip run (stored payslips untouched); production efficiency + KPI leave them out; department/factory figures get a small "Overall xx% (incl. helpers X h)" line where a department has helpers. Batch 1 SHIPPED #1331 (verified on prod: deploy green): `workers.is_helper` (runtime self-apply), workers API, Employee Master drawer tick box + name tag, allowance engine (pct null for helpers → payslips / worker Pay / labour projection / board report / AI digest follow), KPI production efficiency, worker phone shows "—". Batch 2a SHIPPED #1348 (deploy green; rebased onto Laphii #1343 one-rule, their behaviour untouched): perf engine + dashboard feed (desktop Employees / Departments / People / problem tile, phone Employees home), Department efficiency KPI, Floor Live (live, snapshots, summary), Board Report bands. Batch 2b SHIPPED #1352: Department Performance route + Employees page (Dept Perf tab, Efficiency Overview, Employee Detail, month + header Avg Efficiency cards), Reports, daily efficiency email / daily report / production brief low-efficiency lists (Laphii already fixed the all-dept denominator — not touched), leader Team app (team-stats + department-performance), worker history daily %, AI get_employee_efficiency. helperWorkerIds now also checks the flag on each row. Owner 2026-11-11: SO edit lock — BLOCKED keeps counting as started (unchanged). Remaining after 2b: every efficiency screen — shared perf (workforce-perf) + dashboards, Floor Live, Department Performance, Reports, daily efficiency email (also fix its all-dept denominator), leader Team app, Board Report bands. VERIFIED on prod 2026-11-11 with the first helper (THAN HTAY, FAB_SEW): Floor Live "—" + tag; Dept Performance Nov 1–11 = 128% production, Overall 127% (incl. helpers 11 h). Found: the dashboard feed snapshot cannot see a worker edit (workers has no updated_at) → up to 30 min stale; fix: the workers PUT drops dashboard_feed_snapshot when the Helper flag changes (branch `fix/helper-refresh-dashboard`).
+133. SHIPPED #1324 + #1326 + #1328 (all verified on prod read only 2026-11-11) — Warehouse › Stock Take: count sheet + usage (owner 2026-11-11, 「先把我要做的 quantities usage 和 export for stock count 功能做好先」; earlier 「放去 warehouse side bar」「分14类，然后在更详细」「他们是点 quantity 的」): a quantity-only page in the WAREHOUSE sidebar. (1) Download count sheet: Excel, one sheet per stock-take type (the 14 groups the P&L counts), items grouped by item-code series, blank Counted Qty, no system quantity. (2) Import the filled sheet: saves the month's counted quantities only (no money, no posting). (3) Usage: opening count + purchased quantity (purchase invoices) − closing count, type → series → item, Excel export. Pricing the count (FIFO proposal) is NOT in this item; Finance's Stock Take stays as it is. Round 2 (owner 「做成好看一点的表格，有线条的」, 「然后 UOM 如果他导出来换呢」): the count sheet and the usage export print with lines (borders, filled header, shaded family rows and write-in columns, header repeated on each page, A4 portrait one page wide); a UOM changed on the sheet is listed before saving and marked in the usage, never mixed silently, and the item master is not changed.
+134. SHIPPED #1333 (verified on prod read only 2026-11-11) — Customer consent form (sample: the CTOS / CCRIS consent letter) (owner 2026-11-11, 「customer 那边我要可以多一个功能加新的customer 时可以下载consent form 给顾客填，填了后upload 会上去，我会给你sample of consent form」): download a blank consent form when adding a customer; upload the signed copy so it is kept on the customer. Done in this session after item 133.
+135. DONE 2026-11-11 (#1330; applied on prod, balances unchanged) — PC151-01 / PC151-02 / PC151-17 unit → MTR (owner 2026-11-11 「用mtr」, answering whether to change the item master from ROLL): their stock was always metres, the ROLL label came from an RM merge that retired the MTR rows. The unit lock refuses a change on items with stock, so a Super Admin relabel (`uomRelabel: true`) changes only the label, quantities kept; applied on prod after deploy. **Same day, owner 「改成 MTR」:** PC151-06 and PC151-12 too (ROLL in the master, nearly every purchase line per metre) — relabelled on prod the same way, quantities kept, audit `relabel: true`.
+136. SHIPPED #1332 (verified on prod read only 2026-11-11) — FIFO pricing for the stock-take count (owner 2026-11-11 「要用fifo 定价」): value the counted quantity from the purchase invoices, newest first, instead of the last purchase price for everything. Proposal given in chat (lines far from the latest price skipped as mis-coded, units through the item's unit factor, beyond purchase history at the oldest price, price list when never bought).
+137. SHIPPED #1336 (verified on prod read only 2026-11-11) — Consent-form download buttons easier to see (owner 2026-11-11 「下载pdf, word 按钮明显一点可以吗？」, screenshot of the small bordered PDF / Word links): solid brand buttons "Download PDF" / "Download Word" in one shared component, `src/components/customer/ConsentFormDownloads.tsx`, used by the New Customer card and the customer's Onboarding / KYC panel.
+138. SHIPPED #1339 (verified on prod read only 2026-11-11; no customer created on prod) (owner 「做」 2026-11-11: SSM No., company address, salesperson, TIN, SST Reg. No., e-Invoice ID added to the card — `src/lib/customer-new-form.ts`) — New Customer card asks for little (owner 2026-11-11 「而且我create customer 填的资料这么少罢了嘛？」, screenshot of the card): it asks 7 things (creditor code, name, PIC, phone, email, credit terms, credit limit). SSM No., company address, currency, bank account, default company, salesperson and OEM marking are set with Edit after creating; delivery hubs (addresses) and TIN / SST Reg. No. / e-Invoice ID live in the opened customer. Proposed adding SSM No., company address, salesperson and TIN / SST Reg. No. / e-Invoice ID to the New Customer card; build only on the owner's go-ahead.
+139. SHIPPED #1343, with #1344 (daily revenue line) and #1345 (short-range labour); not yet verified on prod (owner 2026-11-11, "Fix efficiency first" after the same-term cross-check; branch `fix/efficiency-one-rule` to `main`) — one efficiency rule on every screen: (a) approved extra production time counts on the dashboard Employees tab, the Department efficiency KPI, the board report and the Daily Efficiency email, as it already does on payslips and Department Performance; (b) the dashboard Employees tab skips days with earned minutes but no keyed production hours, as the KPI does; (c) the Daily Efficiency email divides by production-department hours only; (d) labels "Hours worked" (keyed production-department hours) and "Earned time" (standard minutes earned) on both the dashboard and the Employees page. Not in scope: the payslip credit split (PIC vs piece), the AI efficiency tools, the worker phone, rounding.
+140. SHIPPED #1347 (verified on prod read only 2026-11-11: the live download, intercepted, has 14 sheets, no fill, black only) — Stock count sheet in black & white (owner 2026-11-11 「stock take 这个直接black & white」, screenshot of the S.FILLER count sheet): no fills, black text and lines, for printing.
+141. SHIPPED #1349, verified on prod read only 2026-11-11 (Edit forecast: 106 rows folded / 207 with Show detail; FABRIC Oct 2026 = its three stock groups' purchases to the sen) (owner confirmed 2026-11-11 「我按edit forecast 时，我要看到actual 的categories 的actual 那个月的purchase total罢了，主要是让我有一个refer to fill forecast P&L 的数额，这个可以确定」: a material type's row shows the month's actual purchases, stock detail folded until Show detail) — Forecast P&L Edit forecast hard to read against the actual (owner 2026-11-11 「Forecast P&L 按edit forecast 是我会refer actual P&L，但我看了会很乱，你可以显示total，确定后才做」): show totals; build only after the owner confirms the proposal.
+142. SHIPPED #1346 (verified on prod read only 2026-11-11: Update on that supplier, request intercepted, shows the reason beside the buttons and sends nothing; a comma list is accepted) — Supplier payment terms would not save (owner 2026-11-11 「Supplier term 我edit 了为什么save 不到」): BUG-2026-11-11-504 — Edit Supplier refused in silence when the main Email held two addresses joined by " / ".
+143. SHIPPED #1349 + follow-up (Aug 2026 is in the previous financial year — its actuals need their own request) — Forecast P&L page like the Edit forecast (owner 2026-11-11 「同时原有的forecast P&L 输入界面也要做成一样，然后就是原有的forecast P&L 顺序时最新的month 在最左手边，然后我还有多一行column」 → 「然后我还要多一行accumulated」): an "Actual purchases" line under each material, newest month on the left, an Accumulated column.
+144. SHIPPED #1353 (verified on prod read only 2026-11-11: under FABRIC each month the supplier rows plus Other purchases add up to the material to the sen) — Edit forecast: who the actual purchases were from (owner 2026-11-11 「我看不到actual 的fabric … 是从谁买」, screenshot of FABRIC opened with empty Actual cells on its supplier rows): each supplier row's Actual cells show that supplier's purchases of the material that month (and the year's sum in Accumulated); "Other purchases (no supplier invoice)" holds the rest so the rows add up to the material.
+145. SHIPPED #1356 + #1358 (verified on prod read only 2026-11-11: Sep / Oct / Nov 2026 columns equal the single sheet to the sen; the page met a copy being rebuilt live, showed Updating… and refreshed) — Monthly Balance Sheet (owner 2026-11-11 「balance sheet 我也想要看monthly 的可以吗？」): the financial year's month-ends side by side, newest first, each column the Balance Sheet of that month.
+146. SHIPPED #1357 (verified on prod read only 2026-11-11: every forecast month balances; each month's forecast profit equals the Forecast P&L's net profit; it starts from the last month-end's actual sheet) — Forecast Balance Sheet (owner 2026-11-11 「既然我有forecast Cash Flow 和 Forecast P&L？是不是可以做forecast balance sheet?」 → proposal given; start point 「可以」 = last month-end's actual sheet): future month-ends rolled forward from the Forecast P&L and the documents' payment terms, shown as forecast columns on the Monthly Balance Sheet.
+147. SHIPPED #1359 (verified on prod read only 2026-11-11: eight forecast columns Nov 2026 – Jun 2027, each balanced; the cash line equals an independent recomputation from the route; the forecast profit equals the Forecast P&L's; FY 2027/28 says it has no forecast months) — Forecast Balance Sheet, after seeing it (owner 2026-11-11): (a) 「可以」 — the forecast stops at the last month the Forecast P&L has figures for (the months after would only collect and pay); (b) 「就是这个…我不想要显示」 — the trade debtors went below zero in the late months because the customers' documents hold more than the books (receipts not knocked off yet): customers' open invoices are now collected only up to the trade debtors on the start's sheet, the earliest money left out first; (c) 「根据fye 显示forecast 的数据可以吗？」 — the forecast columns follow the financial year picked, to its year end; a year ahead can tick Forecast too.
+148. SHIPPED #1360 (verified on prod read only 2026-11-11: no separate forecast lines left; Trade Debtors, the Cash at Bank total and Current Year Earnings change month by month; each bank account, stock line and fixed asset shows —; every column balances) — Forecast Balance Sheet on the real lines (owner 2026-11-11 「为什么都是一样数额啊？不能根据forecast P&L 算？」, screenshot of forecast columns repeating the start's figures → proposal → 「做出来先吧，不然看没有」): the forecast moves Trade Debtors, the Cash at Bank total and Current Year Earnings on their own lines; each bank account, stock line and fixed asset shows — in a forecast column (the forecast does not split them; stock stays, the Forecast P&L has no stock); the four separate forecast lines are gone.
+149. IN PR — Forecast P&L page = the Monthly P&L's Edit forecast (owner 2026-11-11, screenshot of the Forecast P&L page: 「这个actual purchase 会confuse」「这个forecast P&L 就align with montly report 那个的功能就好不就行了？就是两边都应该是一样的view等等」): the page shows the same editor — each month's Actual beside its Forecast in the P&L's layout, the financial year stepped as on the Monthly P&L; the separate "Actual purchases" lines are gone. The editor took over what only the old page did: removing a month (asks first, goes on Save), arrow keys between the boxes; a year step with unsaved changes asks first.
+148. IN PR — Forecast Balance Sheet on the real lines (owner 2026-11-11 「为什么都是一样数额啊？不能根据forecast P&L 算？」, screenshot of forecast columns repeating the start's figures → proposal → 「做出来先吧，不然看没有」): the forecast moves Trade Debtors, the Cash at Bank total and Current Year Earnings on their own lines; each bank account, stock line and fixed asset shows — in a forecast column (the forecast does not split them; stock stays, the Forecast P&L has no stock); the four separate forecast lines are gone.
+147. IN PR — Forecast Balance Sheet, after seeing it (owner 2026-11-11): (a) 「可以」 — the forecast stops at the last month the Forecast P&L has figures for (the months after would only collect and pay); (b) 「就是这个…我不想要显示」 — the trade debtors went below zero in the late months because the customers' documents hold more than the books (receipts not knocked off yet): customers' open invoices are now collected only up to the trade debtors on the start's sheet, the earliest money left out first; (c) 「根据fye 显示forecast 的数据可以吗？」 — the forecast columns follow the financial year picked, to its year end; a year ahead can tick Forecast too.
+150. Default leg for OCR-scanned orders (owner 2026-11-11, FG sticker "Leg —" on a scanned 5540 order): owner gave the series → leg table (5530/5531/5539/5540/5543/5563/5565/5567/5568/5569/6112/6113 6"; 5535/5536/5545/5547/5562/5566 1"; 8210/8211 2"). DONE on prod via the app API: Default Leg Height set on all 251 SOFA products of those series (accessories skipped). Owner added 2" (RM 0) to Sofa Leg Heights himself and removed a curly-quote 2“ duplicate from Bedframe (verified via kv-config: no curly quotes left). Code SHIPPED #1361: the scan catalog carries each product's default leg; a scanned line with no leg and no "no leg" text gets it (desktop + phone). Backfill: POST /api/import/backfill-default-leg-heights (dry-run default; open SOs only; skips "no leg" lines; SO lines + their production orders) — DONE 2026-11-11 after the owner approved the dry-run list ("可以"): 43 open SOs, 97 SO lines + 97 production orders (6" 44, 1" 38, 2" 15), 0 "no leg" skips, price unchanged (all RM 0); re-run dry-run = 0 left; SO-2611-198 5540 lines now leg 6. Stickers read production_orders.legHeightInches, so they show the leg; 4"/5"/6" sofa legs are "pack separately", so those orders gain a leg piece on the packing stickers.
+151. REVERTED the refined-look series (#1364 opt-in preview, #1365, #1366, #1376 direction C) — owner 2026-11-12: "我们这边push的FE 退回来 我没有approve". Lesson: no FE change reaches main (not even opt-in) before the owner approves it on the prototype (https://claude.ai/artifact/WqgvbbKHrSLq7KHaL5Qdjq). Also: testing with ?look=refined in the owner's own Chrome switched HIS browser — never test opt-in UI in the owner's browser.
+152. IN PR #1350 (owner 2026-11-11, after the cross-check: "fix SQL one structure") — production revenue SQL written once: the "all upholstery cards done" rule (9 copies) and the price lookup (6 copies) now come from three fragments in `src/api/lib/production-revenue.ts`. No figure should change (adapter-rendered SQL proven identical apart from two unused columns and a HAVING-to-WHERE move of the same value). Still open: the quantity rule (the shared loader counts 0 as 1) and the shared loader's missing company filter.
+153. ON BRANCH (owner rule 2026-11-06, items 79 and 83; BUG-2026-11-17-526): Labor Cost page Payroll Reconciliation counts outsourced cost as Production Labor wherever the hours were keyed, the same as the dashboard labour card. Measured on prod before the change: Aug 2026 +RM 140.15, Sep 2026 +RM 55.44, Oct 2026 RM 0 (OSC-001 hours keyed under R&D), moved out of Overhead; totals unchanged. Branch `fix/labor-cost-outsource-direct` (from `main`).
+130. Daily Capacity "Workers" = everyone who punched in that day, helpers included, outsource excluded (owner 2026-11-17; was the PICs on cards completed that day) — `src/lib/capacity-headcount.ts`, `GET /api/dashboard/overview` `capacityDays[].workers` (`picWorkers` keeps the old count). Department Revenue, one rule for every department: a combined card (label with '+' or qty above its PO's) covers its sibling modules — mainly the sofa fabric-cutting card, which names every module (BUG-2026-11-17-532).
+154. IN PR — Edit forecast: copy some boxes like Excel (owner 2026-11-17 "i only want to copy certain cell like excel"): in the Monthly P&L / Forecast P&L Edit forecast sheet, Shift+click, Shift+arrow or a mouse drag selects a block of boxes (highlighted); Ctrl/Cmd+C copies it as tab-separated rows (plain numbers, % without the sign); Ctrl/Cmd+V into a box spreads a block (from the sheet, Excel or Google Sheets — RM, commas, % and spaces stripped) down the keyed rows and across the columns, blanks clear, headings and rows without boxes are skipped; a single value pastes as before; Esc clears the selection. Pasted figures go into the sheet as typing would (saved only on Save; the leave-without-saving guard sees them). Logic `src/lib/forecast-sheet-clipboard.ts`, test `tests/forecast-sheet-clipboard.test.mjs`. Not tried in a browser yet.
+131. Worker phone: a job card completes by scan only after the worker punched in AND scanned the department QR today, for that department; outsource exempt; office scanner not gated (owner 2026-11-17, `src/api/lib/scan-gate.ts`). Before: the server checked nothing and the phone fell back to the punch / home department and failed open.
+132. Daily Capacity "Per Worker" leaves out outsource minutes (owner 2026-11-18 "要，排除外包工时"): outsource are not in the punched-in headcount, so their share of each card (minutes split evenly over the PICs) comes off the numerator. New "Outsource" column; `capacityDays[].outsourceMinutes` / `inHouseMinutes`; `perWorkerMin` (desktop + /m) uses in-house minutes. Production time and the daily average stay whole-plant.
+
+## Mobile scan-to-create for PI / GRN / Payment Voucher (feat/mobile-scan-create-pi-gr-pv-main, 2026-11-18)
+Ask (nhzulaikha26): bring the PI / GRN / PV scan-to-create flows, held back from the first mobile PR, to `main`. They already run on staging (`b4af03836`, PR #1165). The OCR repair by YH (HK-0005 scan originals and learning, HK-0080 PO scan date) is already on `main`.
+1. DONE: the phone scan flows (`ScanPiSheet`, `ScanGrnSheet`, `ScanPvSheet`), the Payment Voucher list / detail screens, and the Home "Scan to Create" tiles for Purchase Invoice, Goods Receipt and Payment Voucher next to Sales Order.
+2. BACKEND TAKEN (two pieces): (a) `POST /api/purchase-invoices/:id/source-document` in `src/api/routes/purchase-invoices.ts`, copied from staging. The phone's PI scan follow-up and its "Add document" / "Use as the source" buttons call it; without it they get a 404 on `main`. (b) Payment Voucher create in `src/api/routes/accounting.ts`: an opt-in `Idempotency-Key` (a retry of the same body replays the first answer), and a transient database failure inside the idempotent path answers 500 instead of 400. Tests: `tests/pi-source-document.test.mjs`, `tests/pv-create-idempotency.test.mjs`.
+3. HELD BACK, needs Mr. Lim's confirmation: refusing a second live voucher with the same payee and bill number (409, `duplicateOf`). It is written (staging `3d21c2f73` / the old PR 2) but NOT in this change, because it would also apply to desktop creates (the desktop "Scan vouchers" button sends `billNo`). Open points for him: (i) is "same payee + same bill number" the right test, or should a deliberate repeat be allowed with an override; (ii) bill numbers reused across years or monthly statements; (iii) a new voucher that merges several bills does not catch a bill already used (the merged string is compared as one number). The phone scan card already WARNS ("already on our books") from the known-documents list; that advice stays. Until then a PV create with the same payee and bill number succeeds, as it does on `main` today.
+4. BACKEND NOT TAKEN: the staging `grn-line-edit` / `pi-line-edit` libs and the grn / purchase-invoices PUT changes. `main` already carries HK-0107, T-006 R8 and HK-0149: its PI PUT gives a line the request leaves out its OLD line's `poId`, `poItemId`, `uom` and `poQty` (matched by the line `id`, then by its goods-receipt line), and its GRN PUT matches a draft line by `id` and keeps its PO link. The phone sends every stored line's `id`, `poId` and `grnItemId` back, so a phone edit keeps the links (pinned by `tests/pi-source-document.test.mjs`, which also shows the same edit WITHOUT line ids loses the PO line and unit). Consequence: PI and draft-GRN line ids change on every save; the phone reloads after each save (`refreshProcurementCaches(); refresh();`), and a stale id is refused with 409.
+5. UNVERIFIED: the scan flows against the live OCR service and real documents on `main`'s server; the create and save paths against real Postgres (the tests use an in-memory stand-in); a draft GRN edited twice in a row from the phone; a PI edit on a multi-PO invoice from the phone; the PO-ceiling and price look-ups in the PI PUT (the stand-in cannot answer them). Production behaviour is UNMEASURED: check read AND write paths after deploy.
+6. PO LINE LINK on a phone-created PI (found 2026-11-18): `scan-pi.ts` dropped the `poItemId` its own allocation had worked out, so a scanned PI stored `po_id` but no `po_item_id` (the desktop scan wizard sends both). The server does not resolve it for a PO-direct line (`purchase-invoices.ts` POST stores `body.poItemId ?? its GRN line's ?? NULL`). Effects of a NULL: the PO ceiling falls back to matching by material code (that bucket is tried first anyway, so no balance changes); the PO's invoiced quantity reads group by material code; the PI's auto stock-in (`pi-auto-grn.ts`) picks the PO line by material code (wrong draw-down only when one PO lists the same code twice) and refuses a unit-of-measure line; and the PI page shows no inherited PO-line files (`flow-line-files.ts`). FIXED for the scan: lines now carry `poItemId` and `piDraftBody` sends it (frontend only, `tests/m-scan-pi.test.mjs`). NOT changed: the older phone "Create from PO" / "from GRN" import in `PiForm.tsx` (on `main` since the first mobile release) also sends no `poItemId` for PO-picked lines; the same one-line carry would fix it (`importLines` has the PO line id).
+7. VERIFIED on a local sample API (invented data, in-memory, 2026-11-18): PI scan create (+ original uploaded first, + attach-then-link follow-up), GR scan create + two draft quantity edits and reopen, PV scan create + attachment; a failed upload, a failed link, a failed attachment and a dropped create response (record written, answer lost) each left ONE record and the retry finished the missing step. The sample API re-implements the rules; the real handlers are covered by `tests/pi-source-document.test.mjs`, `tests/m-grn-edit-phone-body.test.mjs` and `tests/pv-create-idempotency.test.mjs`.
+
+## Mobile Floor Live redesign + Completed detail (Claude Design "Hookka Floor Live" and "(2)", design/mobile-floor-live-main, PR #1468, 2026-11-19)
+Ask (nhzulaikha26): put the two Claude Design handoffs on the phone Floor Live (`/m` Home > Operations > Floor Live) in `main`. Design only: the same endpoints, `floor-live-lib` rules and desktop calculations; no backend change.
+1. DONE, Floor Live phone view (commit `8382f978c`): `FloorLivePhone.tsx` replaces the desktop `FloorLiveView` on `/m` only (one mount line in `HomeDashboard.tsx`). LIVE / END OF DAY tag, name search, Issues-only button with a badge, five KPI tiles, legend, department cards (6 rows then "+N more"), Month / Quarter / Year summary, loading / error / empty states. The Issues badge counts the issue rows that match the search, before the 6-row limit (owner ruling 2026-11-19). The data hooks, `floorLiveLayout` / `summaryLayout` / `periodRange`, the 3-minute refresh and the red rules (efficiency below 80%, non-production over 1 hour) are the desktop's own, imported not copied. Colours come from the `/m` theme tokens (dark mode).
+2. DONE, Category breakdown + Completed detail (commit `6e815a6eb`): `FloorLiveCompleted.tsx` (the Bedframe / Sofa strip in each department card, and the full-screen monthly detail: 2x2 cards, value legend, daily table with a sticky header, Total row) and `completed-detail-state.ts` (open / close with one history entry). Same numbers as the desktop `DeptCompletedStrip`: `departments[]` and `days[]` of `GET /api/dashboard/floor-live/completed`, `deptCompletedFor` / `deptCompletedDays` / `behindPace`. The desktop strip is untouched.
+3. OWNER RULINGS (2026-11-19, D1 to D5 and after): a Sunday with completions is shown; the detail opens on the month of the Floor Live date being viewed; the future-month limit and "Today" use the Malaysia date (`todayYmdMY()`, UTC+8), not the device's; "this month" is written only for the current month, an older month says "Latest 12-day avg" (the desktop baseline, calculation unchanged) and "<Mon> avg"; Back button, Escape and the phone / browser Back all close it and return to the same date, mode, search and Issues filter; colours and rules in the detail stay the desktop's (no red); RM on every monetary value (desktop format `RM 9,698`, whole ringgit), quantity bold on the first line, RM on the second; the explanatory footnote under the table was removed on request.
+4. RM MEANING: Department Revenue's production value (`dept-revenue.ts`): an order's FULL value, booked on the day this department's last job card for it closes. It is not the department's added value, so the values overlap between departments; only one department's own total is meaningful.
+5. FILES in PR #1468 (8): `src/pages/m/screens/dashboard/FloorLivePhone.tsx`, `FloorLiveCompleted.tsx`, `completed-detail-state.ts`, `HomeDashboard.tsx` (mount); `tests/floor-live-phone.test.mjs` (new), `tests/m-home-operations.test.mjs` (mount pin), `tests/mobile-floating-layer.test.mjs` (allowlist entry for the new full-screen layer); `docs/modules/dashboard.md`. This entry and the `docs/CODEBASE-MAP.md` Home row are added after.
+6. CHECKS PASSED (by the agent, before the PR): `npx tsc -p tsconfig.app.json --noEmit` clean; ESLint on the changed files clean; `npm test` 8916 tests, 8916 pass, 0 fail (the pre-commit hook); `node scripts/check-docs-freshness.mjs --base upstream/main` OK (the default base is `origin/main`, a stale fork copy, and reports a false failure).
+7. CHECKED WITH MOCK DATA ONLY (the agent, 390px, invented figures from the design sample, `/floor-live-preview.html`, a local harness not committed): the day view, dark mode (day view only), the Month summary, the strip, the detail screen, previous-month captions, the sticky header over a 29-row month, no clipped cell, the Escape / Back button / history Back closing, and the search and Issues filter surviving a close. The agent's browser was not signed in and no password was entered, so none of this used production data.
+8. OWNER REVIEW: the owner reviewed the screens on localhost:3000 (its `/api` proxies to PRODUCTION, read only) before approving the commit, and approved the commit and the PR. The agent did not see that session; what the owner saw and checked is the owner's to record.
+9. REMAINING / UNVERIFIED: (a) the screens against production figures by anyone other than the owner on localhost, and on staging; (b) the Completed detail in dark mode, and the 820px / tablet layout (only the phone width was checked); (c) a real phone: the safe-area insets, the phone's Back gesture, the long scroll; (d) the five-digit and six-digit RM columns were fitted against the mock (up to RM 438,900 in the Total column); a department with a seven-digit month could clip; (e) the GitHub checks `deploy` and `docs-freshness` were still running when this entry was written.
+10. KNOWN DIFFERENCES from the design: the tile tags (TODAY / LIVE / SO FAR) are fixed words as in the design, so a saved past day still says LIVE on "Still in" and "Non-prod 1h+"; the strip and detail are the desktop's numbers, so the detail's "12-day avg" is the latest baseline whatever month is open; the design's generated daily rows and hard-coded date were not used.
+
+## 2026-11-20 — Labour on the payroll basis everywhere; revenue to the sen (owner: 「要跟dashboard的才对」, 「revenue rounding 的方式也应该一样 全套系统都是」)
+1. DONE (this PR): Employees › Labor Cost (desktop + phone) prints the dashboard's payroll-basis labour per department / category (`use-labour-cost` → `labour-to-payroll`): each person's month as paid, spread over their logged hours. The logged-hours value stays as a reference card; the finished-month payroll reconciliation is unchanged (it still bridges from logged).
+2. DONE: revenue shows to the sen on the dashboard Employees tab, Floor Live (desktop + phone), the phone Employees tab and the phone sales tooltip. Before, some showed whole ringgit, so one screen said 27,642 and another 27,641.
+3. VERIFIED on prod before this PR: production revenue is the same on every screen: Department Revenue Upholstery row, revenue chart, Labour Cost endpoint, Finance dashboard and the Daily tab, day by day. Sep, Oct and Nov checked. Dashboard labour equals payroll for a finished month: Sep RM 70,519.72, Oct RM 73,279.10, gross + employer EPF/SOCSO/EIS.
+4. OPEN, needs the owner: direct vs non-production split. The dashboard card, Board Report and P&L use the payroll-reconciliation rule (statutory / allowances / gaps go to the home department). The per-department tables spread each person's pay over their hours. The totals agree; the split differs (Nov to date RM 437.58).
+5. DONE (follow-up PR): Employees › Labor Cost category lines now add up to the department figure on the dashboard, to the sen. Before, 4 departments were 1 sen off (`roundWithinGroups`, largest remainder).
+6. DATA PULL (2026-11-20, not committed): `Sent-But-Production-Open-2026-11-20.xlsx` lists 64 items on a sent DO whose production is not closed. 43 have part cards not scanned, 11 only Packing, 10 have every card done but the PO not closed. No item has an open Upholstery card. Pillows not delivered where the sofa was delivered: SO-2610-319 and SO-2610-270 only.
+
+## 2026-11-21 — Onboarding / offboarding: one employment rule across the system (owner approved 7 points)
+1. IN PROGRESS: plan + batches in `docs/plans/employee-lifecycle-one-rule.md`. Batch 1 (this PR): shared rule `src/lib/employment.ts`; payroll sync on create / join change / last day / reactivate / deactivate (`src/api/lib/worker-payroll-sync.ts`); INACTIVE needs a last working day; join date from the form is kept; INACTIVE paid its last month; test accounts out of the hour docks.
+2. NEXT: batch 2 (counts / dashboards / reports / emails), batch 3 (pickers), batch 4 (data fixes: SOE SHWE Nov/Dec payslips, EMP-039 last day — owner sees the change list first).
+
+## 2026-11-23 — Meetings: shared meeting rooms booked from Hookka ERP (owner approved the plan and prototype)
+1. DONE in this PR: `/meetings` page (Calendar, My meetings, Rooms, Guest links, Email and WhatsApp, Change log) + `/m/meetings`, guest page `/book/:code`, proxy `src/api/routes/meetings.ts` to the Houzs IT Hub (same hub key as IT Support), new resource `meeting-rooms` (only admins / per-user ticks may add or change rooms), hourly staff list `.github/workflows/meetings-directory.yml`. Tests: `tests/meetings.test.mjs`, `tests/meetings-lib.test.mjs`.
+2. WAITING (owner / Google admin): Gmail sending, Meet/Zoom auto links and WhatsApp reminders. Until then reminders are ERP notifications only. Rooms are added by the owner on the Rooms tab.
+
+## 2026-11-25 — Fab Cut Stock column all "—" (owner 「stocks全部是-？」)
+1. DONE (#1607): Fab Cut rows read the order's FAB_CUT material status (`poId|@FAB_CUT`); see `docs/bugs/BUG-2026-11-25-556.md`.
+2. DONE (this PR): other departments show only the materials they issue (owner chose 「只看自己部门的料」); "—" until their BOM materials exist.
+
+## 2026-11-25 — AI Connector (MCP): staff ask Claude / ChatGPT about the ERP (owner 「我的全套系统都要有mcp」)
+1. DONE (design): owner approved the prototype (admin page, how-to, Allow page, staff page; approvals by Super Admin only).
+2. IN PROGRESS (this PR, `feat/mcp-server`): v1 — read-only connector over every module, own permissions, module gate + field redaction, approvals / disconnect / question log, DO + invoice PDFs as 15-minute links. Plan: `docs/plans/mcp-connector.md`.
+3. LIVE 2026-11-25 (#1610). Leak check tool added (this PR, `feat/mcp-leak-check-main`): Settings › AI Connector › Leak check runs the AI's read path as an approved staff account over every list endpoint, field names only. BEFORE STAFF USE: leak audit with a low-permission test account over every module (report to owner), and an end-to-end connect from real Claude and ChatGPT on prod.
+4. NEXT (owner asked): SO / PO PDFs from their existing templates server-side; the same connector for the owner's other ERPs (Houzs ERP confirmed by name? — ask; Conts / Laphii's systems only if the owner says so).
+5. DONE 2026-11-26 (#1619 merged + deployed; admin switch verified Off on prod): owner 「等等一些普通功能」 + 「先确认再做」. (a) `propose_meeting` / `propose_email` → summary + confirmationId; `confirm_action` books / sends through the ERP's own routes as the person; `cancel_action`. Admin switch "Allow AI actions (meetings, email)" default OFF; 30 confirmed actions / person / day. (b) `document_flow` SO → production orders → job cards → DO → invoice → payment from any of them. (c) `get_pdf` sales orders now server-side (same pdf-lib generator as the SO page); purchase orders stay a page link (browser jsPDF — not a clean port). BEFORE TURNING THE SWITCH ON: a live propose → confirm on prod with a test meeting and an email to an internal address (never tested against the real hub / Brevo).
+6. DONE 2026-11-26 (#1624 merged + deployed a293238; prod admin overview shows limits 30/600 + latency): owner-approved round 3 spec + FAQ + speed ask. (a) quick answers `inventory_summary`, `purchasing_summary {view}`, `payables_summary`, `so_overdue`, `deliveries_due`, `production_late`, `attendance_today`; `receivables_summary` adds shipped-not-invoiced; `document_flow` handles purchase orders. (b) `daily_brief` + prompt `daily-brief`. (c) `export_excel` (≤ 5,000 rows, RM, 15-minute link). (d) rate limit 30/min, 600/day per person on tools/call. (e) speed: permission lookups once per request, parallel reads, 30 s per-person answer cache, admin "Answer speed" card (24 h vs the 7 days before). FAQ table in `docs/plans/mcp-connector.md` §3c. UNTESTED live: every new tool on prod, the xlsx link, the limit. Mail Center `/waiting-count` (other PR) can replace the brief's thread scan later.
+
+## 2026-11-26 — Home → Employees v3 (phone + tablet redesign, approved plan D1–D6 with conditions)
+1. DONE (owner reviewed on localhost and approved 2026-11-26; PR to Houzs-IT/main from branch `redesign/mobile-dashboard-employees-v3`, from main a1cff6da5 with Operations #1621): Workforce card (Present + 4 KPI tiles), Labour cost card + "By department and person" sheet (desktop `LabourSplitCard` maths over the period's payroll months), v3 chart, department / ranking / non-production tables, attendance card, every sheet restyled; Present sheet (punches, location chips, selfie viewer, punch detail — Employees → Attendance's own request and rules, attendance:read only).
+2. KEPT (owner condition): department filter; attendance log with Today / Yesterday / This month and row details; problem tiles unchanged (shell).
+3. CHECKED with MOCK data only (local harness, git-excluded): phone, tablet portrait / landscape, dark mode, no payroll, no attendance:read. Production figures: NOT checked by the agent (owner reviews on localhost).
+4. WAITING: the owner merges the PR. After deploy: verify Home → Employees on prod (read path; the view has no write path), incl. the Present sheet with an attendance:read account and the Labour cost card with payroll access.
+
+## 2026-11-26 — Mail Center works like Houzs ERP's (owner: every system's Mail Center the same, Houzs is the standard)
+1. DONE (#1623 merged + deployed 082f6e3; prod `/api/mail-center/waiting-count` = 13, menu badge "Mail Center 13"): reliable sending — a reply / new email whose first send fails on a passing error is queued in the outbox and retried (3 tries, 5-minute lease), the thread shows "Queued, retrying" / "Not delivered".
+2. DONE (#1623): reply guard — "X is writing a reply", 409 when a colleague replied since you opened (Send mine too / Discard mine), the replier becomes the assignee of an unassigned thread, waiting count on the Mail Center menu item.
+3. DONE (#1623, live Brevo/Resend polling UNTESTED): Delivered / Bounced from Brevo (events API by messageId) or Resend (GET /emails/:id), polled on traffic + the 5-minute tick, bell notice to the sender on a bounce.
+4. DONE (#1623, live disable/reopen UNTESTED): disabling a member closes their mailbox and removes their grants; re-enabling reopens their own mailbox.
+5. NOT IN SCOPE: phone screen reply guard / delivery chip; access-model parity (rows 4, 5, 7, 17); ack parity (row 23). Guide: `docs/context-packs/mail-center.md`.
+
+## 2026-11-26 — AI Connector across every system + Mail Center parity (owner asks, coordinated from this repo)
+Owner: "除了carres 剩下的都要做MCP… 根据每个系统的重要性去处理查询的速度 / 然后再做那些mailcenter的功能", "照你建议的先做 1 2 3 8", FAQ list, Connect mood scan (supervisors + admins only), "HRIS 也是做掉MCP", "PDF也做成直接下载".
+1. DONE Hookka: round 3 #1624, Mail Center parity #1623, consent "Cross-site request" fix #1625 (BUG-2026-11-26-561, verified live with a real form post).
+2. DONE Houzs ERP: round 3 Houzs-ERP#6081 (prod admin page shows the 30/600 limits). 2990s POS writes into Houzs (company 2) since 2026-07-21, so it is covered by the Houzs connector.
+3. IN PROGRESS Houzs ERP: SO / PO PDFs generated server-side for `get_pdf` (Houzs-ERP#6082) — re-merging after #6050; other document types still page links (Houzs tasks/TODO.md).
+4. DONE The Conts: round 3 Conts-ERP#1310 (prod overview shows limits + new tools); Mail Center re-sync to Houzs Conts-ERP#1311 — migrations 0381–0391 applied to prod via "Apply migrations to production" (run 45766608350) before merge; 0182/0328/0348/0364 were already pending and left untouched.
+5. DONE IT Hub houzs-hub#96 (live: tickets_today, daily_brief, export_excel link downloaded + opened) and Houzs Connect houzs-connect#225 (reply_speed, customer_mood_scan gated to SUPER_ADMIN/OWNER/ADMIN/MANAGER) + consent "Forbidden" fix houzs-connect#226 (verified live).
+6. BLOCKED HRIS hello-houzs/Houzs-HRIS#112 (green): needs `db/migrations/0048_mcp_connector.sql` run in HRIS's Supabase (owner, SQL editor — the session's Supabase connector only sees the Conts org), then merge + manual `wrangler deploy`.
+7. NOT DONE: Carres (owner: on hold). R2 lifecycle rule for `mcp-exports/` (Houzs, Conts, Hub, Connect) not set — objects outlive their 15-minute link.
+
+## 2026-11-26 — Mobile Batch 2 (communication): Announcements, IT Support, Meetings, Mail Center v3 (owner: approved Claude Design prototypes)
+1. DONE (this PR; branch `redesign/mobile-communication-v3`, worktree `hookka-erp-testing-batch2`, rebased on main after Batch 3 #1627; PR open, not merged): shared Batch 2 kit in `src/pages/m/screens/comms/` (own light + dark colour variables, no shared component or generated CSS change).
+2. DONE (this PR): Announcements phone + tablet — list (search, All / Live, category filter), detail (attachments, info rows, read receipts with Remind unread / Remind all that says receipts reset, Hide / Show, Delete), composer (title, message, attachments with upload retry, category, All / Departments / People, auto-hide), posted screen. Separate create / update / delete permissions; real API data only.
+3. DONE (this PR): IT Support phone + tablet — list (All / Active / Resolved, search, status + urgency filter), report form (desktop "Which part of the system" options, attachment checks incl. duplicates), ticket detail (desktop status colours, real timeline wording, reload after reply, confirm fixed, every busy / error state). No Area line in the ticket header; no API change.
+4. CHECKED with MOCK data only (local harness, git-excluded). Production: NOT touched (the dev server's /api is production; no write was made).
+5. DONE (owner reviewed on localhost): Announcements and IT Support approved as built.
+6. DONE (this PR; checked with MOCK data, owner approved): Meetings v3 (`src/pages/m/screens/comms/meetings/`) and Mail Centre v3 (`src/pages/m/screens/comms/mail/`) from the owner's REVISED prototypes; where a prototype disagrees with the ERP (e.g. Mail Undo / quick-filter chips, read-only mailboxes; Meetings room options, email-status wording), the ERP's behaviour is kept.
+7. DONE: owner reviewed and approved all four (2026-11-26); committed and PR opened to Houzs-IT/main (NOT merged). AFTER MERGE: verify the four screens on prod (read path; write paths with a test account only).
+
+## 2026-11-26 — MCP round 4 (owner 2026-11-26): complete every connector per system; checklist in PR
+Branch `feat/mcp-round4` (worktree `hookka-erp-testing-worktrees/mcp-round4`). Spec: owner's round-4 list + "Owner additions" (permissions first; `company_report`). Hookka part only.
+1. DONE (PR, not merged): K1 `po_overdue`, K2 `supplier_lateness`, K3 `uninvoiced_deliveries`, K4 `stock_check`, K5 `product_cost`, K6 `production_output`, K8 `raw_material_summary`, K9 `gross_profit`, K10 `production_lead_time`, K11 `worker_efficiency`, K12 `deliveries_due` extended (next_week + overdue DOs), `company_report`. Every period tool takes `period` and compares with the period before.
+2. SKIPPED: K7 PO server PDF — the PO prints through a browser-only jsPDF template, not a clean Worker port (same decision as round 3). K8 consumption this month — no bounded endpoint (only the all-time cost ledger). K6/K4 per-warehouse split — Hookka has no warehouse dimension for RM or FG stock.
+3. DONE: permissions — module-gate table + low-privilege redaction tests (`tests/mcp-round4.test.mjs`); the admin leak check now also runs every round-4 tool as the chosen account (`tool:<name>` rows).
+4. NOT DONE (main session): merge, deploy, live check of every tool through the owner's connector, and a leak-check run as a low-privilege account.
+
+## 2026-12-01 — Warehouse › Stock Take usage: filter the rows the warehouse must verify (owner 「这个可以加filter 功能吗？…这个月purchase 但closing stock 零的，或negative的，我要他们verify一下」)
+1. DONE (branch `feat/stock-usage-verify-filter`, PR not merged): new usage flag `boughtNone` — bought this month (purchase-invoice qty > 0) but the month's count has none (counted 0 or left out); only when the month has a count on file. Note "Bought this month but none in the count", shown red with negative usage.
+2. DONE: "Only rows to check" checkbox replaced by a Show filter (`USAGE_FILTERS` / `usageRowMatches` / `filterUsage` in `src/lib/stock-count.ts`): All, To verify (negative or bought-none), Negative, Bought none counted, Unit?, Not counted, Any note. Tiles Items / Negative / Bought none / Unit? are clickable shortcuts; a "Bought, none counted" tile is added. Export usage downloads only the filtered rows (file name gets the filter). A filtered family shows no series total. Not-in-master rows follow the filter.
+3. NOT DONE: live check on prod after merge + deploy (Nov 2026 usage: expect the negative and bought-none rows).
+
+## 2026-12-01 — Warehouse › Stock Take: upload the verified Usage file to update only its items (owner 「他们会改closing quantities上传过可以吗？…原本点货的那份可以upload」, 「我上传其中几个就replace那几个」)
+1. DONE (branch `feat/stock-count-merge-upload`, PR not merged): `parseCountWorkbook` also reads the Usage export — "Closing (<month>)" is the counted quantity, its system "Note" is not taken as a remark (a "Remark" column is), and it reports `layout: "usage"` + `usageMonth`. The count sheet reads exactly as before (`layout: "count"`).
+2. DONE: Import shows "Update only these items — keep the other N saved items" / "Replace the whole count" (`mergeCountLines`). A Usage file defaults to update-only, a count sheet to replace. Blank rows leave the saved quantity; 0 means none. A Usage file for another month is refused until the page is on that month.
+3. CHECKED: the owner's `stock-usage-2026-11-verify.xlsx` parses as a Nov 2026 usage file — 13 items with a closing, 72 blank. NOT DONE: live check after merge.
+
+## 2026-12-01 — Stock Take import: "keep the other N" counted the updated items too (owner 「修那个小字」)
+1. DONE (branch `fix/stock-count-merge-label`): the update-only option now says how many saved items the file leaves untouched (saved − updated), e.g. 117 of 119 when 2 are updated. Wording only; saving was already right.
+
+## 2026-12-02 — P&L purchases by goods received (owner 「可以帮我生成多一份P&L吗？…加多一份switch的按钮」)
+1. DONE (branch `feat/pl-purchase-by-received`): `purchase_invoices.received_date` (snake_case, self-applied, NULL = same as invoice date) and `PUT /api/purchase-invoices/:id/received-date` (permission-gated, org-scoped, audited). The PI detail page shows "Goods received" with Set / Change / Clear.
+2. DONE: `GET /api/accounting/pl-statement?basis=received` dates each invoice's STOCKED purchase by its received date. Only the PURCHASE lines move; the stock take, ledger and AP are unchanged. The response lists the moved invoices (`receiptShifts`).
+3. DONE: the P&L statement has a "Purchases: By invoice date / By goods received" switch, plus a note listing the moved invoices.
+4. NOT DONE: no received date is set on prod. SMI2611/005 (PI-2611-071) waits for the warehouse to confirm the delivery date and for the owner's OK.
+
+## 2026-12-02 — Monthly P&L gets the same purchase basis switch (owner 「by month 也是能switch 哦？」)
+1. DONE (branch `feat/monthly-pl-purchase-basis`): `GET /api/accounting/pl-monthly?basis=received` swaps only the purchase map, as `pl-statement`, and returns `purchaseBasis` + `receiptShifts` for the FY window. The Monthly P&L toolbar has the same "By invoice date / By goods received" switch and moved-invoice note; the export says which basis.
+
+## 2026-12-02 — P&L "By goods received" did not move the purchase (bug in #1689/#1690)
+1. DONE (branch `fix/pl-received-moves-gl-purchase`): measured on prod after setting PI-2611-071 received 2026-10-31 — the moved-invoice list showed it, but Oct/Nov net profit did not change. Cause: the statement's PURCHASE lines come from the ledger (computePnlWindow step 2), not the material map #1689 re-dated. Fix: on the received view the request's document-date context puts a supplier invoice's ledger legs (edit / unvoid legs too) on its received date (`receivedDocDate`), with its own GL memo and ledger memo tag. New test walks the real `prepareLedger` / `windowNet`.
+
+## 2026-12-07 — P&L: a month not counted yet shows no raw-material opening / closing (owner 「如果当月还没有close 就不要显示」, accumulated 「用第一种」)
+1. DONE (branch `fix/pl-unclosed-month-rm-stock`): under stock_take_only, a window's RM opening / closing come from the last counted month at or before each end (`src/lib/rm-closed-month.ts`). A window with no counted month shows neither, so its raw materials are its purchases; the FY accumulated closes on the last count. WIP / FG unchanged (owner: 「FG 和wip 不需要」).
+2. MEASURED before (prod, Monthly P&L anchor 2026-12): Dec TOTAL RAW MATERIALS RM 108,932.31 = all of November's count expensed in December, Dec NP −16,137.31.
+
+## 🔵 Mobile final polish (owner 2026-12-11 「Proceed with the final mobile polish batch」, feat/mobile-final-polish)
+
+Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), implement the confirmed issues, add notification access to the drawer and tablet rail, no overlapping targets, no desktop / backend / business-logic change, full suite, one PR, no commit until reviewed.
+1. ✅ Meetings controls under 44 px get `m-hit` (Close search, Remove reminder / file, stepper, colour swatches, month arrows, comms Close). BUG-2026-12-11-825.
+2. ✅ Tablet header Back and shared Sheet Close are 44 px, glyph and title unmoved. 825.
+3. ✅ Notifications: dot on the hamburger, row in the drawer, entry (with count) in the tablet rail; one shared read. 825.
+4. ✅ Finance: period arrows 44 px hit area; Back through `useBack`; voucher loading Back works. 825.
+5. ⏸ Not changed (reasons in the bug file): Book-at half-hour rows, Week-view block height, expanded rail row height, Finance / Home chips, Meetings In person / Online toggle (36 px), tablet Scan customer PO (36 px wide).
+
+## Owner 2026-12-23 (night): divan Upholstery and dead stock
+
+1. 🟡 Divan Upholstery is not held by the divan frame (Wood Cut / Framing / Webbing); Fab Sew still holds it. Branch fix/divan-upholstery-not-locked-by-webbing.
+2. 🟡 Spare WIP: Stock Adjustments takes WIP picked from the BOM (many lines, every category and variant); a new order uses it automatically. Branch feat/spare-wip.
+3. ⬜ Tie WIP and finished goods into Stock Take and Stock Adjustments (count, difference, adjustment).
+4. 🟡 Due date can be changed by hand after Sent is ticked (replaces the 2026-08-03 refusal); automatic re-dating still skips Sent cards. Same branch as 1.
+5. 🟡 Production sheets: a column and colour for cards filled from dead stock. Branch feat/spare-wip.

@@ -1,9 +1,9 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
-import { formatCurrency, formatDateDMY, formatRM } from "@/lib/utils";
+import { formatCurrency, formatDateDMY, formatRM, todayYmdMY } from "@/lib/utils";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { defaultBankCode } from "@/lib/default-bank";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -13,6 +13,7 @@ import { LifecycleBadge } from "@/components/accounting/lifecycle-actions";
 import { CreditCard } from "lucide-react";
 import type { PaymentRecord, Invoice } from "@/types";
 import { fetchJson } from "@/lib/fetch-json";
+import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { mutationWithData } from "@/lib/schemas/common";
 import { PaymentSchema } from "@/lib/schemas/invoice";
 import { printVouchers } from "@/lib/print-voucher";
@@ -22,6 +23,7 @@ import { moneyFieldToSen, isUnreadableMoney } from "@/lib/money-field";
 import { parseMoneyInput } from "@/lib/parse-money";
 import { useResizableTables } from "@/lib/use-resizable-tables";
 import { useEscapeClose } from "@/lib/escape-stack";
+import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
 
 const PaymentMutationSchema = mutationWithData(PaymentSchema);
 
@@ -40,10 +42,17 @@ type CustomerOption = {
 // same form + its own list. `editing` = re-state that receipt in place (same
 // number); remount with a key to switch receipts (state seeds once).
 // ---------------------------------------------------------------------------
-export function CustomerReceiptForm({ editing, onSaved, onCancelEdit }: {
+export function CustomerReceiptForm({ editing, onSaved, onCancelEdit, copyFrom = null, receiveFor = null }: {
   editing: PaymentRecord | null;
   onSaved: () => void;
   onCancelEdit: () => void;
+  /** Duplicate (owner 2026-10-20 「duplicate 可以做」): a NEW receipt seeded
+   *  from this one — customer, method and amount; never its knock-offs, its
+   *  reference or its date. Saving it closes the form. */
+  copyFrom?: PaymentRecord | null;
+  /** Receive (owner 2026-10-21, AR Invoices): a NEW receipt for this customer
+   *  with this invoice ticked at what is still owed on it. */
+  receiveFor?: { customerId: string; invoiceId: string } | null;
 }) {
   const { data: custResp } = useCachedJson<{ success?: boolean; data?: { id: string; name: string }[] }>("/api/customers");
   const { data: invResp, refresh: refreshInvoices } = useCachedJson<{ success?: boolean; data?: Invoice[] }>("/api/invoices");
@@ -57,12 +66,12 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit }: {
   );
 
   // Create form state — seeded from the receipt being edited, if any.
-  const [selectedCustomerId, setSelectedCustomerId] = useState(editing?.customerId ?? "");
-  const [method, setMethod] = useState<PaymentRecord["method"]>(editing?.method ?? "BANK_TRANSFER");
+  const [selectedCustomerId, setSelectedCustomerId] = useState(editing?.customerId ?? copyFrom?.customerId ?? receiveFor?.customerId ?? "");
+  const [method, setMethod] = useState<PaymentRecord["method"]>(editing?.method ?? copyFrom?.method ?? "BANK_TRANSFER");
   const [reference, setReference] = useState(editing?.reference ?? "");
   // Document date (owner 2026-07-07): receipts are often keyed in days after
   // the money landed — the operator picks the real date; defaults to today.
-  const [payDate, setPayDate] = useState<string>(() => (editing?.date || "").slice(0, 10) || new Date().toISOString().slice(0, 10));
+  const [payDate, setPayDate] = useState<string>(() => (editing?.date || "").slice(0, 10) || todayYmdMY());
   // Owner: the receipt deposits into a SPECIFIC bank/cash account, not a
   // method-derived default. Options = SBK/SCH accounts from the COA.
   const [bankAccount, setBankAccount] = useState("");
@@ -71,6 +80,7 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit }: {
     () => (editing?.allocations ?? []).map((a) => ({ invoiceId: a.invoiceId, amount: a.amount })),
   );
   const [creating, setCreating] = useState(false);
+  const receiptIdem = useIdempotencyKey();
   const { toast } = useToast();
   // Edit mode: when set, the inline form is editing an existing receipt in place
   // (same number). editBaseline = that receipt's original per-invoice amounts,
@@ -131,6 +141,17 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit }: {
       editBaseline[inv.id] === undefined
   ).length;
 
+  // Receive: tick the invoice at what is still owed once the list is here.
+  const pendingReceive = useRef(editing ? null : receiveFor?.invoiceId ?? null);
+  useEffect(() => {
+    const invId = pendingReceive.current;
+    if (!invId || invoices.length === 0) return;
+    pendingReceive.current = null;
+    const inv = invoices.find((x) => x.id === invId);
+    const owed = inv ? Math.round(Number(inv.totalSen) || 0) - Math.round(Number(inv.paidAmount) || 0) : 0;
+    if (owed > 0) setAllocations([{ invoiceId: invId, amount: owed }]);
+  }, [invoices]);
+
   const handleCustomerChange = (custId: string) => {
     setSelectedCustomerId(custId);
     setAllocations([]);
@@ -156,11 +177,20 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit }: {
   // That keeps the old behaviour exactly for anyone who just ticks invoices.
   // Editing seeds the receipt's OWN amount, not the allocation sum — editing
   // an advance must not silently shrink it to whatever is knocked off so far.
-  const [amountStr, setAmountStr] = useState(editing ? ((Number(editing.amount) || 0) / 100).toFixed(2) : "");
-  const [amountTouched, setAmountTouched] = useState(!!editing);
+  const amountSeed = editing ?? copyFrom;
+  const [amountStr, setAmountStr] = useState(amountSeed ? ((Number(amountSeed.amount) || 0) / 100).toFixed(2) : "");
+  const [amountTouched, setAmountTouched] = useState(!!amountSeed);
   // BUG-2026-08-13-095 - the Received box is `type="text"`, so a receipt typed
   // "12,000" was recorded as RM 12.00 against the customer. `canSubmit` below
   // now refuses while the box is unreadable, so this 0 is never posted.
+  // Leave guard (review pass 2 H3-1 / C2-2): compared with the receipt as it
+  // opened (blank, the copy, the receipt being edited, or the Receive seed once
+  // it lands). Saving resets the form or remounts it, so it never asks then.
+  const [receiptChanged] = useFormDirty(
+    { selectedCustomerId, method, reference, payDate, allocations, amountStr },
+    !receiveFor || !!editing || allocations.length > 0,
+  );
+  useNavGuard(!creating && receiptChanged, "This receipt is not saved. Leave without saving?");
   const receivedUnreadable = amountTouched && isUnreadableMoney(amountStr);
   const receivedSen = amountTouched
     ? Math.max(0, moneyFieldToSen(amountStr) ?? 0)
@@ -189,9 +219,9 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit }: {
     try {
       // Sprint 3 #4 — idempotency. Payment is the highest-risk POST
       // in the app; a retry under network blip would double-collect.
-      const data = await fetchJson("/api/payments", PaymentMutationSchema, {
+      const data = await receiptIdem.withKey((key) => fetchJson("/api/payments", PaymentMutationSchema, {
         method: "POST",
-        headers: { "Idempotency-Key": crypto.randomUUID() },
+        headers: { "Idempotency-Key": key },
         body: {
           customerId: selectedCustomerId,
           amount: receivedSen,
@@ -201,16 +231,17 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit }: {
           date: payDate,
           allocations,
         },
-      });
+      }));
       if (data.success) {
         setSelectedCustomerId("");
         setMethod("BANK_TRANSFER");
         setReference("");
-        setPayDate(new Date().toISOString().slice(0, 10));
+        setPayDate(todayYmdMY());
         setAllocations([]);
         setAmountTouched(false);
         setAmountStr("");
         afterWrite();
+        if (copyFrom) onCancelEdit();
       }
     } catch {
       // ignore
@@ -250,9 +281,9 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit }: {
     <Card>
       <CardHeader>
         <div className="flex items-center justify-between">
-          <CardTitle>{editingId ? `Edit Receipt ${editing?.receiptNumber ?? ""}` : "Record Payment"}</CardTitle>
+          <CardTitle>{editingId ? `Edit Receipt ${editing?.receiptNumber ?? ""}` : copyFrom ? `Record Payment · copy of ${copyFrom.receiptNumber ?? ""}` : "Record Payment"}</CardTitle>
           <div className="flex items-center gap-2">
-            {editingId && (
+            {(editingId || copyFrom) && (
               <Button variant="outline" size="sm" onClick={cancelEdit}>Cancel</Button>
             )}
             <Button onClick={handleSave} disabled={creating || !canSubmit} size="sm">

@@ -41,7 +41,7 @@ const round = (disabled: boolean): CSSProperties => ({
 
 export function MonthSheet({ open, month, today, onPick, onClose }: { open: boolean; month: string; today: string; onPick: (ym: string) => void; onClose: () => void }) {
   return (
-    <Sheet open={open} onClose={onClose} title="Payroll month">
+    <Sheet backToClose open={open} onClose={onClose} title="Payroll month">
       <MonthBody month={month} today={today} onPick={onPick} onClose={onClose} />
     </Sheet>
   );
@@ -104,7 +104,7 @@ export function FilterSheet({
   onClose: () => void;
 }) {
   return (
-    <Sheet open={open} onClose={onClose} title="Filter">
+    <Sheet backToClose open={open} onClose={onClose} title="Filter">
       <FilterBody value={value} depts={depts} count={count} onApply={onApply} onClose={onClose} />
     </Sheet>
   );
@@ -164,7 +164,7 @@ function FilterBody({ value, depts, count, onApply, onClose }: Omit<Parameters<t
 
 export function CardSheetView({ open, sheet, onClose }: { open: boolean; sheet: CardSheet | null; onClose: () => void }) {
   return (
-    <Sheet open={open && !!sheet} onClose={onClose} title={sheet?.title ?? ""}>
+    <Sheet backToClose open={open && !!sheet} onClose={onClose} title={sheet?.title ?? ""}>
       {sheet ? (
         <div>
           <div style={{ fontSize: 12, color: M.ink, margin: "-4px 2px 10px" }}>{sheet.sub}</div>

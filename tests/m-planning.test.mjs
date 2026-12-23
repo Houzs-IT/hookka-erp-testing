@@ -3,16 +3,19 @@
 // desktop code (src/pages/planning/index.tsx), so each block asserts the phone
 // answer on a hand-computed fixture AND that the desktop source still says the
 // same thing. The schedule blocks pin the safe production-order matching.
+// Batch 5 (main): the rolling capacity window is 12 working days (= the
+// dashboard's CAPACITY_WORKING_DAYS, owner 2026-11-12; desktop Planning still
+// uses 7) and every default "now" is the Malaysia wall clock (nowMY).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   recentWorkingDays, upcomingWorkingDays, countWorkingDays, scopeRange, buildCapacity, buildLoading,
-  dailyCapacityOf, pressureBand, loadingLevel, hoursLabel, ROLLING_WINDOW_DAYS, LOADING_PAST_DAYS, LOADING_FUTURE_DAYS,
+  dailyCapacityOf, pressureBand, loadingLevel, hoursLabel, ROLLING_WINDOW_DAYS, LOADING_PAST_DAYS, LOADING_FUTURE_DAYS, nowMY,
 } from "../src/pages/m/lib/planning-capacity.ts";
 import {
   parseSchedule, SCHEDULE_DEPT_BY_CODE, SCHEDULE_DEPTS, jobsOnDay, groupByLane, summarize, buildOrderIndex, resolveJob,
-  lineLabelOf, soOfLabel, scopeTokens, mondayOf, addDays, weekDays, isCustomerDdOverdue, commonValue, shortDate,
+  lineLabelOf, soOfLabel, scopeTokens, mondayOf, addDays, weekDays, isCustomerDdOverdue, commonValue, shortDate, todayLocal,
 } from "../src/pages/m/lib/planning-schedule.ts";
 import { targetState, isLate, segments, progressOf, filterTracker, matchesSearch, deptLabel } from "../src/pages/m/lib/planning-tracker.ts";
 import { buildLeadView } from "../src/pages/m/lib/planning-leadtimes.ts";
@@ -27,16 +30,15 @@ const none = new Set();
 
 // ── Desktop still says what the port says ───────────────────────────────────
 test("desktop constants and filters the port copies are unchanged", () => {
-  assert.match(DESKTOP, /const ROLLING_WINDOW_DAYS = 14;/);
+  // The rolling window deliberately differs from desktop (see the capacity-window test below).
   assert.match(DESKTOP, /const LOADING_CHART_PAST_DAYS = 14;/);
   assert.match(DESKTOP, /const LOADING_CHART_FUTURE_DAYS = 21;/);
-  assert.equal(ROLLING_WINDOW_DAYS, 14);
   assert.equal(LOADING_PAST_DAYS, 14);
   assert.equal(LOADING_FUTURE_DAYS, 21);
   // Working day = not Sunday, not a public holiday; recent window starts YESTERDAY.
   assert.match(DESKTOP, /cursor\.setDate\(cursor\.getDate\(\) - 1\); \/\/ exclude today/);
   assert.match(DESKTOP, /cursor\.getDay\(\) !== 0 && !holidays\.has\(iso\)/);
-  // Rolling capacity = completed/transferred minutes in the window / 14.
+  // Rolling capacity = completed/transferred minutes in the window / N.
   assert.match(DESKTOP, /Math\.round\(windowTotalMinutes \/ ROLLING_WINDOW_DAYS\)/);
   assert.match(DESKTOP, /jc\.status !== "COMPLETED" && jc\.status !== "TRANSFERRED"\) continue;\s+if \(!jc\.completedDate\) continue;/);
   // Scope load = active job cards due on/before the scope end, IN_PROGRESS / PENDING orders only.
@@ -48,6 +50,79 @@ test("desktop constants and filters the port copies are unchanged", () => {
   assert.match(DESKTOP, /if \(utilization > 100\) level = "critical";\s+else if \(utilization > 90\) level = "high";\s+else if \(utilization > 70\) level = "medium";/);
   // Late = not completed and Target End before today (local midnight diff).
   assert.match(DESKTOP, /if \(diffDays < 0\) \{\s+return \{ label: `\$\{Math\.abs\(diffDays\)\}d overdue`/);
+});
+
+// ── Capacity window: one constant, equal to the dashboard's ─────────────────
+test("capacity window: mobile ROLLING_WINDOW_DAYS = dashboard CAPACITY_WORKING_DAYS = 12", () => {
+  const dash = read("src/api/routes/dashboard-overview.ts").match(/const CAPACITY_WORKING_DAYS = (\d+);/);
+  assert.ok(dash, "dashboard-overview.ts still declares CAPACITY_WORKING_DAYS");
+  assert.equal(ROLLING_WINDOW_DAYS, Number(dash[1]));
+  assert.equal(ROLLING_WINDOW_DAYS, 12);
+  const LIB = read("src/pages/m/lib/planning-capacity.ts");
+  assert.match(LIB, /export const ROLLING_WINDOW_DAYS = 12;/);
+  assert.match(LIB, /recentWorkingDays\(ROLLING_WINDOW_DAYS, holidays, now\)/);
+  assert.match(LIB, /Math\.round\(total \/ ROLLING_WINDOW_DAYS\)/);
+  // Labels derive from the constant; no hard-coded window copy left.
+  for (const f of ["CapacityTab.tsx", "LoadingSheet.tsx"]) {
+    const src = read(`src/pages/m/screens/planning/${f}`);
+    assert.ok(!/14-day|14 working|12-day avg"|12 working days"/.test(src), `${f} has a hard-coded window label`);
+    assert.match(src, /ROLLING_WINDOW_DAYS/, `${f} derives the label from ROLLING_WINDOW_DAYS`);
+  }
+  assert.match(read("src/pages/m/screens/planning/CapacityTab.tsx"), /sub: `\$\{ROLLING_WINDOW_DAYS\}-day avg`/);
+  // Same "12-day avg" wording as phone Home.
+  assert.match(read("src/pages/m/screens/Home.tsx"), /"12-day avg"/);
+});
+
+test("Malaysia time: every default 'now' is nowMY()", () => {
+  const LIBS = ["planning-capacity.ts", "planning-schedule.ts", "planning-tracker.ts"].map((f) => read(`src/pages/m/lib/${f}`));
+  for (const src of LIBS) {
+    assert.ok(!/now: Date = new Date\(\)/.test(src), "no device-clock default");
+    assert.ok(!/toISOString\(\)\.slice\(0, ?10\)/.test(src), "no UTC today");
+  }
+  assert.match(read("src/pages/m/screens/planning/ScheduleTab.tsx"), /function initialDay\(now: Date = nowMY\(\)\)/);
+  // nowMY reads the MY wall clock: 2026-11-30 19:00 UTC is 1 Dec 03:00 in Malaysia.
+  const realNow = Date.now;
+  try {
+    Date.now = () => Date.UTC(2026, 10, 30, 19, 0, 0);
+    const n = nowMY();
+    assert.deepEqual([n.getFullYear(), n.getMonth(), n.getDate(), n.getHours()], [2026, 11, 1, 3]);
+    assert.equal(todayLocal(), "2026-12-01");
+    assert.equal(isCustomerDdOverdue("2026-11-30"), true, "the UTC date would still say 30 Nov");
+    assert.deepEqual(targetState({ status: "IN_PROGRESS", targetEndDate: "2026-11-30" }), { kind: "late", days: 1 });
+    assert.deepEqual(targetState({ status: "IN_PROGRESS", targetEndDate: "2026-12-01T00:00:00.000Z" }), { kind: "left", days: 0 });
+    // Window: yesterday (MY) = Mon 30 Nov is the last capacity day.
+    assert.equal(recentWorkingDays(1, none).at(-1), "2026-11-30");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("touch targets >= 44px and tablet grids", () => {
+  const SCHED = read("src/pages/m/screens/planning/ScheduleTab.tsx");
+  assert.match(SCHED, /style=\{\{ height: 44, padding: 0, border: "none", background: "none"[^}]*\}\}\s*>\s*<span[^>]*>Today<\/span>/);
+  assert.match(SCHED, /aria-label=\{label\}\s+style=\{\{ width: 44, height: 44, flex: "none"/, "week chevrons");
+  assert.match(SCHED, /flex: "none", height: 44, display: "inline-flex"/, "Unscheduled button");
+  assert.match(read("src/pages/m/screens/planning/TrackerTab.tsx"), /aria-label="Clear search" style=\{\{ width: 44, height: 44/);
+  assert.match(read("src/pages/m/screens/planning/CapacityTab.tsx"), /width: 44, height: 44, marginTop: -4/);
+  for (const f of ["ScheduleTab.tsx", "CapacityTab.tsx", "TrackerTab.tsx"]) {
+    assert.match(read(`src/pages/m/screens/planning/${f}`), /<ResponsiveGrid maxColumns=\{gridMaxColumns\}/, f);
+  }
+});
+
+test("restricted states: navGate /planning and production-orders:read", () => {
+  const SCREEN = read("src/pages/m/screens/planning/PlanningScreen.tsx");
+  assert.match(SCREEN, /isNavAllowed\("\/planning"\)/);
+  assert.match(SCREEN, /if \(!navAllowed\) \{/);
+  assert.match(read("src/pages/m/screens/planning/CapacityTab.tsx"), /if \(!canReadProposals\) \{\s+return \(\s+<div[^>]*>\s+<NoAccessState/);
+  assert.match(read("src/pages/m/screens/planning/TrackerTab.tsx"), /if \(!canRead\) \{\s+return \(\s+<div[^>]*>\s+<NoAccessState/);
+});
+
+test("Planning still couples to the Delivery kit names it imports", () => {
+  const TOK = read("src/pages/m/screens/delivery/ui-tokens.ts");
+  for (const name of ["DL", "sem", "SHADOW_MENU", "SHADOW_SECTION", "SHADOW_FIELD", "INPUT"]) {
+    assert.match(TOK, new RegExp(`export (const|function) ${name}\\b`), name);
+  }
+  assert.match(read("src/pages/m/screens/delivery/ui-hooks.tsx"), /export function useMobileToast\b/);
 });
 
 // ── Working days & scopes ───────────────────────────────────────────────────
@@ -82,14 +157,14 @@ test("scopeRange: today / Mon-Sat week / calendar month, holidays removed from t
 });
 
 // ── Capacity fixture ────────────────────────────────────────────────────────
-// FRAMING: 14 working days ending 2026-10-27. Completed minutes in the window:
-//   2026-10-27: 840 (est 840, qty 1)  +  2026-10-20: 560 (actual 280 x qty 2)  => 1400 / 14 = 100 / day.
+// FRAMING: 12 working days ending 2026-10-27 (10-14 .. 10-27). Completed minutes in the window:
+//   2026-10-27: 639 (est 639, qty 1)  +  2026-10-20: 560 (actual 280 x qty 2)  +  1 transferred  => 1200 / 12 = 100 / day.
 // Active: SOFA 2 cards (est 100 x qty 3 = 300 due 10-26 OVERDUE; est 200 due 10-28),
 //         BEDFRAME 1 card (est 150 due 11-05). Order on hold is ignored.
 const jc = (departmentCode, status, extra = {}) => ({ departmentCode, status, ...extra });
 const ORDERS = [
   { id: "p1", poNo: "SO-1-01", itemCategory: "SOFA", status: "IN_PROGRESS", jobCards: [
-    jc("FRAMING", "COMPLETED", { completedDate: "2026-10-27", estMinutes: 840, wipQty: 1 }),
+    jc("FRAMING", "COMPLETED", { completedDate: "2026-10-27", estMinutes: 639, wipQty: 1 }),
     jc("FRAMING", "COMPLETED", { completedDate: "2026-10-20", estMinutes: 999, actualMinutes: 280, wipQty: 2 }),
     jc("FRAMING", "WAITING", { dueDate: "2026-10-26", estMinutes: 100, wipQty: 3 }),
     jc("FRAMING", "WAITING", { dueDate: "2026-10-28", estMinutes: 200, wipQty: 1 }),
@@ -110,8 +185,8 @@ const ORDERS = [
   ] },
 ];
 
-test("dailyCapacityOf = completed + transferred minutes in the window / 14 (actual wins, x wipQty)", () => {
-  // 840 + 280*2 + 1 = 1401 -> /14 = 100.07 -> 100
+test("dailyCapacityOf = completed + transferred minutes in the window / 12 (actual wins, x wipQty)", () => {
+  // 639 + 280*2 + 1 = 1200 -> /12 = 100
   assert.equal(dailyCapacityOf(ORDERS, "FRAMING", none, NOW), 100);
   assert.equal(dailyCapacityOf(ORDERS, "PACKING", none, NOW), 0);
 });
@@ -173,17 +248,17 @@ test("buildLoading: 14 past + 21 future working days, category share, job drilld
   assert.equal(all.past[all.past.length - 1].date, "2026-10-27");
   assert.equal(all.dailyCapacityMinutes, 100);
   const last = all.past[all.past.length - 1];
-  assert.equal(last.minutes, 841); // 840 completed + 1 transferred on 10-27
-  assert.equal(last.utilization, 841);
+  assert.equal(last.minutes, 640); // 639 completed + 1 transferred on 10-27
+  assert.equal(last.utilization, 640);
   assert.equal(all.future[0].minutes, 200);
   assert.equal(all.future[0].jobs.length, 1);
   assert.equal(all.future[0].jobs[0].orderId, "p1");
   // The 10-26 overdue card is before today: not on a plan bar. 11-05 is inside the 21-day window.
   const nov5 = all.future.find((d) => d.date === "2026-11-05");
   assert.equal(nov5.minutes, 150);
-  // Category share: past mix is sofa 840 + 560 = 1400, bedframe 1 => bedframe share 1/1401.
+  // Category share: past mix (14-day chart window) is sofa 639 + 560 = 1199, bedframe 1 => bedframe share 1/1200.
   const bf = buildLoading(ORDERS, "FRAMING", "BEDFRAME", none, NOW);
-  assert.ok(Math.abs(bf.dailyCapacityMinutes - 100 * (1 / 1401)) < 1e-9);
+  assert.ok(Math.abs(bf.dailyCapacityMinutes - 100 * (1 / 1200)) < 1e-9);
   assert.equal(bf.future.find((d) => d.date === "2026-11-05").jobs.length, 1);
   assert.equal(bf.future[0].minutes, 0); // the sofa card is filtered out
   // No capacity -> no percentages (desktop guard), not a division blow-up.
@@ -381,15 +456,16 @@ test("commonValue / scopeTokens / dates / customer DD overdue", () => {
   assert.equal(addDays("2026-10-31", 2), "2026-11-02");
   assert.equal(shortDate("2026-10-29"), "29 Oct");
   assert.equal(shortDate(""), "—");
-  // Desktop isOverdueDate compares with the UTC date; mobile keeps that rule.
-  assert.match(read("src/pages/planning/dept/_DepartmentSchedulePage.tsx"), /const todayISO = new Date\(\)\.toISOString\(\)\.slice\(0, 10\);/);
-  assert.equal(isCustomerDdOverdue("2026-10-01", new Date("2026-10-28T10:00:00Z")), true);
-  assert.equal(isCustomerDdOverdue("2026-10-28", new Date("2026-10-28T10:00:00Z")), false);
-  assert.equal(isCustomerDdOverdue("", new Date()), false);
+  // Desktop isOverdueDate compares with the Malaysia date; mobile uses the same day (nowMY).
+  assert.match(read("src/pages/planning/dept/_DepartmentSchedulePage.tsx"), /const todayISO = todayYmdMY\(\);/);
+  assert.equal(isCustomerDdOverdue("2026-10-01", NOW), true);
+  assert.equal(isCustomerDdOverdue("2026-10-28", NOW), false);
+  assert.equal(isCustomerDdOverdue("2026-10-27", NOW), true);
+  assert.equal(isCustomerDdOverdue("", NOW), false);
 });
 
 // ── Lead times view ─────────────────────────────────────────────────────────
-test("lead times: rows, total, buffer, pending and derived 'from -> to' (no actor in the API)", () => {
+test("lead times: rows, longest lead, buffer, pending and derived 'from -> to' (no actor in the API)", () => {
   const lead = { BEDFRAME: { FAB_CUT: 1, WOOD_CUT: 2, UPHOLSTERY: 2 }, SOFA: { FAB_SEW: 2 }, hookkaDDBuffer: { BEDFRAME: 2, SOFA: 1 }, autoScheduleEnabled: false };
   const hist = {
     leadTimes: [
@@ -402,7 +478,7 @@ test("lead times: rows, total, buffer, pending and derived 'from -> to' (no acto
   const v = buildLeadView(lead, hist, "BEDFRAME");
   assert.equal(v.rows.length, 10);
   assert.equal(v.rows[0].dept, "Fabric Cutting");
-  assert.equal(v.total, 5);
+  assert.equal(v.longest, 2); // parallel offsets: the LONGEST department, never the sum (1 + 2 + 2 = 5)
   assert.equal(v.buffer, 2);
   assert.equal(v.autoSchedule, false);
   assert.equal(v.pending.length, 1);
@@ -411,7 +487,7 @@ test("lead times: rows, total, buffer, pending and derived 'from -> to' (no acto
   assert.deepEqual(v.history.map((h) => h.id), ["4", "2", "1"]);
   assert.equal(v.history.find((h) => h.id === "2").change, "1 day → 2 days");
   assert.equal(v.history.find((h) => h.id === "1").change, "1 day");
-  assert.equal(v.history.find((h) => h.id === "4").title, "Hookka DD buffer · Bedframe");
+  assert.equal(v.history.find((h) => h.id === "4").title, "Hookka Expected DD · Bedframe");
   assert.equal(buildLeadView(null, null, "SOFA").rows[0].days, 0);
   // A pending row with NO earlier history changes from the live value in the lead-time map.
   const onlyPending = { leadTimes: [{ id: "9", kind: "leadTime", category: "SOFA", deptCode: "FAB_SEW", days: 1, effectiveFrom: "2026-12-01", status: "Pending" }], hookkaBuffer: [] };
@@ -432,4 +508,94 @@ test("unmatched jobs stay in the list: matching only decides tappability, never 
   const idx = buildOrderIndex([]);
   assert.ok(day.every((j) => resolveJob(j, idx).order === null));
   assert.equal(jobsOnDay(jobs, "2026-11-02").length, 3);
+});
+
+// ── Phase 10: Lead Times semantics, Hookka DD source, proposals cap ──────────
+test("lead times: headline is the longest department (parallel), not the sum; calendar days", () => {
+  const lead = { BEDFRAME: { FAB_CUT: 7, FAB_SEW: 5, WOOD_CUT: 4, FRAMING: 3, UPHOLSTERY: 2, PACKING: 2, FOAM: 3, WEBBING: 3 }, hookkaDDBuffer: { BEDFRAME: 2 }, autoScheduleEnabled: true };
+  const v = buildLeadView(lead, null, "BEDFRAME");
+  assert.equal(v.longest, 7);
+  assert.equal(v.autoSchedule, true);
+  const SERVER = read("src/api/routes/production-leadtimes.ts");
+  assert.match(SERVER, /Parallel-dept schedule/); // the server rule the headline relies on
+  const SCREEN = read("src/pages/m/screens/planning/LeadTimesScreen.tsx");
+  assert.doesNotMatch(SCREEN, /TOTAL LEAD TIME|working days/);
+  assert.match(SCREEN, /calendar day/);
+  // The Auto-schedule line follows the real setting, in both directions.
+  assert.match(SCREEN, /view\.autoSchedule\s*\?\s*"Auto-schedule is on/);
+  assert.match(SCREEN, /: "Auto-schedule is off/);
+});
+
+test("lead times: buffer rows read 'Hookka Expected DD' and are listed once", () => {
+  const lead = { BEDFRAME: {}, hookkaDDBuffer: { BEDFRAME: 2 } };
+  const hist = {
+    leadTimes: [{ id: "a", kind: "leadTime", category: "BEDFRAME", deptCode: "HOOKKA_DD", days: 2, effectiveFrom: "2026-10-01", status: "Active", notes: "Migrated" }],
+    hookkaBuffer: [{ id: "b", kind: "hookkaBuffer", category: "BEDFRAME", days: 2, effectiveFrom: "2026-10-01", status: "Active", notes: "Migrated" }],
+  };
+  const v = buildLeadView(lead, hist, "BEDFRAME");
+  assert.equal(v.history.length, 1);
+  assert.equal(v.history[0].title, "Hookka Expected DD · Bedframe");
+  assert.doesNotMatch(JSON.stringify(v), /HOOKKA_DD/);
+  // Desktop wording, and the desktop's 11th row is HOOKKA_DD.
+  assert.match(DESKTOP, /code: "HOOKKA_DD",\s+label: "Hookka Expected DD"/);
+  assert.match(DESKTOP, /Hookka Expected DD is the\s+offset from customer DD/);
+});
+
+test("Tracker Hookka DD is the order's own hookkaExpectedDD; /api/scheduling is gone from the phone", () => {
+  const TAB = read("src/pages/m/screens/planning/TrackerTab.tsx");
+  const DATA = read("src/pages/m/lib/planning-data.ts");
+  assert.match(TAB, /o\.hookkaExpectedDD/);
+  assert.doesNotMatch(TAB + DATA, /useHookkaDd|\/api\/scheduling/);
+  // The list payload the Tracker reads carries it (joined onto every minimal row), and the overdue rule uses the same column.
+  assert.match(read("src/api/routes/production-orders/_helpers.ts"), /p\.hookkaExpectedDD = dates\?\.hookkaExpectedDD/);
+  assert.match(read("src/api/routes/production-orders.ts"), /so\.hookkaExpectedDD FROM sales_orders so/);
+});
+
+test("proposals: a list at the server cap is shown as loaded, never as complete", async () => {
+  const P = await import("../src/pages/m/lib/planning-proposals.ts");
+  const mk = (status, n) => Array.from({ length: n }, () => ({ status }));
+  assert.equal(P.PROPOSAL_SERVER_CAP, 1000);
+  assert.equal(P.PROPOSAL_PAGE, 100);
+  assert.equal(P.loadedLabel(1000), "1,000 loaded");
+  assert.equal(P.loadedLabel(999), "999");
+  assert.equal(P.chipCount(1000, true), "1,000 loaded");
+  assert.equal(P.chipCount(1003, true), "1,003 loaded");
+  assert.equal(P.chipCount(5, false), "5");
+  const rows = [...mk("APPROVED", 1000), ...mk("PENDING", 3)];
+  assert.deepEqual(P.capState(rows, "APPROVED"), { cappedStatuses: ["APPROVED"], showWarning: true });
+  assert.equal(P.capState(rows, "ALL").showWarning, true);
+  assert.equal(P.capState(rows, "PENDING").showWarning, false);
+  assert.equal(P.capState(mk("PENDING", 999), "ALL").showWarning, false);
+  assert.match(P.CAP_WARNING, /may be missing/);
+  assert.match(P.CAP_WARNING, /only reveals more of the 1,000 already loaded/);
+  const fmt = (s) => s.slice(0, 10);
+  assert.equal(P.decidedLine({ status: "APPROVED", decidedAt: "2026-10-01", decidedBy: "AGENT_AUTO" }, fmt), "Decided 2026-10-01 · Auto");
+  assert.equal(P.decidedLine({ status: "PENDING", decidedAt: "2026-10-01" }, fmt), "");
+  // The server cap this mirrors.
+  assert.match(read("src/api/routes/schedule-proposals.ts"), /ORDER BY so_ref, dept, jc_id\s+LIMIT 1000/);
+  const SCREEN = read("src/pages/m/screens/planning/ProposalsScreen.tsx");
+  assert.match(SCREEN, /unscheduled/);
+  assert.doesNotMatch(SCREEN, /"Not set"/);
+});
+
+test("pending count at the server cap says it is incomplete (Capacity banner and More sheet)", async () => {
+  const P = await import("../src/pages/m/lib/planning-proposals.ts");
+  assert.deepEqual(P.pendingBanner(5), { bold: "5 schedule proposals", rest: "pending · review on desktop" });
+  assert.equal(P.pendingBanner(1).bold, "1 schedule proposal");
+  const capped = P.pendingBanner(1000);
+  assert.equal(capped.bold, "1,000 schedule proposals loaded");
+  assert.match(capped.rest, /server limit may hide more/);
+  assert.doesNotMatch(capped.rest + P.pendingSub(1000), /desktop/); // desktop cannot fetch the full list either
+  assert.equal(P.pendingSub(0), "No pending proposals");
+  assert.equal(P.pendingSub(3), "3 pending · approve on desktop");
+  assert.match(P.pendingSub(1000), /1,000 loaded, may be incomplete/);
+  assert.match(read("src/pages/m/screens/planning/CapacityTab.tsx"), /pendingBanner\(pendingCount\)/);
+  assert.match(read("src/pages/m/screens/planning/MoreSheet.tsx"), /pendingSub\(pendingCount\)/);
+});
+
+test("'Generated' proposal timestamp is Malaysia time", () => {
+  assert.match(read("src/pages/m/lib/planning-data.ts"), /timeZone: "Asia\/Kuala_Lumpur"[^}]*hour12: false/);
+  // 2026-10-01T00:32Z is 08:32 in Malaysia whatever the machine's own zone is.
+  const out = new Date("2026-10-01T00:32:00Z").toLocaleString("en-GB", { timeZone: "Asia/Kuala_Lumpur", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  assert.match(out, /1 Oct.*08:32/);
 });

@@ -46,6 +46,7 @@ const EXPECTED_PATHS = [
   // CONNECT_LOGIN_KEY Bearer (unset 503, wrong 401) before reading a user, and
   // keeps the login throttle. See routes/connect-login.ts.
   "/api/connect/verify-login",
+  "/api/connect/users",
   "/api/health",
   // Front-End RUM telemetry sink (2026-05-28). Beacons fire even when the
   // session is expired/unresolved, so gating produced 401 floods and dropped
@@ -192,11 +193,22 @@ test("invite preflight prefix is still public", () => {
 const EXPECTED_PRE_AUTH_ROUTES = [
   "GET /api/health",
   "GET /api/pg-ping",
+  // Floor Live daily snapshot (added 2026-11-10). CRON_SECRET-gated; saves
+  // each closed day once into floor_live_snapshots (never overwrites).
+  "POST /api/internal/floor-live-snapshot",
+  // Board Report pre-build (added 2026-11-10). CRON_SECRET-gated; keeps the
+  // last closed month's report so the first open of a month is instant.
+  "POST /api/internal/board-report-prebuild",
   "POST /api/internal/rebuild-dashboard-snapshot",
   "POST /api/internal/process-email-outbox",
   "POST /api/internal/replay-audit-dlq",
+  // Weekly AI report (AI Connector PR F, 2026-12-17). CRON_SECRET-gated; stores
+  // last week's report once, sends nothing outside the company.
+  "POST /api/internal/mcp-weekly-report",
   "POST /api/internal/distill-ocr-rules",
   "POST /api/internal/auto-clockout",
+  // Nightly payroll draft refresh (owner 2026-12-04), CRON_SECRET-gated.
+  "POST /api/internal/payroll-draft-refresh",
   // Background scan-queue sweep (added 2026-06-29). CRON_SECRET-gated like the
   // rest of /api/internal/*; re-queues 'processing' rows older than 5min.
   "POST /api/internal/scan-queue-sweep",
@@ -222,6 +234,9 @@ const EXPECTED_PRE_AUTH_ROUTES = [
   // IT Hub ticket events (added 2026-10-13): the hub pushes IT replies and status
   // changes into the reporter's bell. Gated by IT_HUB_WEBHOOK_SECRET (x-it-hub-secret).
   "POST /api/it-support/hub-events",
+  // Meetings staff list (added 2026-11-23): the hourly workflow sends Hookka's
+  // active staff to the IT Hub. CRON_SECRET-gated (x-cron-secret).
+  "POST /api/internal/meetings-directory",
 ];
 
 test("pre-auth routes (mounted before authMiddleware) are locked in", () => {

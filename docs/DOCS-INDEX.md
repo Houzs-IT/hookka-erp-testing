@@ -1,7 +1,5 @@
 # Documentation Index
 
-> **Last verified: 2026-10-26** — added `WAREHOUSE-STOCK-LIMITATIONS.md`; no other entries re-checked.
-> **Last verified: 2026-10-14** — added the Phase 0 Mobile UI Foundation document; no other entries re-checked.
 > **Last verified: 2026-08-13** — every link below was checked; entries for docs that were
 > archived or corrected in the 2026-08-13 doc-vs-code reconciliation are updated.
 > Corrected 2026-08-13: `PROGRAM-90D-EXECUTION` and `UPGRADE-CONTROL-BOARD` were labelled
@@ -28,7 +26,6 @@ This file organizes key documentation so implementation and operations are easy 
 - `docs/CODEBASE-MAP.md` — **find code fast (no searching)**: every module → pages / API routes / tables / tests + a line-range section index for the big files. Look here BEFORE grepping.
 - `docs/PLAYBOOKS.md` — **fixed steps for recurring tasks** (add a field, fix a camelCase read bug, ship+verify, money field, fix-then-sweep, new grid/PDF, touching a monster file). Follow the playbook instead of re-deriving.
 - `docs/DEV-OPERATING-FRAMEWORK.md` — **the operating manual (read first)**: when to review-all vs not (快·准·省 + risk tiers), the high-risk areas that always need deep review, and the durable task-tracking cadence.
-- `docs/WAREHOUSE-STOCK-LIMITATIONS.md` — existing backend/desktop limits on Warehouse Stock In/Out (empty productCode, rack id vs name, non-atomic chains, role grants), written for the backend team; why the mobile Stock In/Out confirm is disabled.
 - `docs/BUG-CLASSES.md` — **the recurring bug CLASSES and every known instance**. `BUG-HISTORY` is by date, so "the same class" lived only in memory — and three classes were each "fixed" three times, repairing one instance at a time. Read this before fixing any bug; fix every open row in the class, not just yours.
 - `docs/context-packs/HOOKKA-GOTCHAS.md` — hard-won Hookka-specific traps (migration self-apply, snake_case rename-map, build:strict). Read before any schema/money/SQL/ship work — these are the real time-savers.
 - `docs/WORK-TRACKER.md` — living list of assigned / in-progress / shipped work so nothing is forgotten across a long session.
@@ -53,11 +50,10 @@ This file organizes key documentation so implementation and operations are easy 
 - `docs/ERP-FEATURE-GAP.md` — **assessment (2026-08-13)**. What this ERP has vs a mature manufacturing ERP, cited `file:line`: what exists and how deep, **what is scaffolding masquerading as a feature** (the section to read first — a shell that looks present gets trusted), and the ranked gaps with business rationale. Covers manufacturing / supply chain / sales-CRM / cross-cutting ops; defers accounting conformance to MFRS-GAP-ANALYSIS and quality to ISO-9001-GAP-ANALYSIS. No code changed.
 
 ## Product / Domain
-- `docs/modules/*.md` — **the 15 per-module deep guides. Open the one for your module FIRST.**
+- `docs/modules/*.md` — **the 15 per-module deep guides. Open the one for your module FIRST.** Mail Center: `docs/context-packs/mail-center.md` (Houzs parity: sending, Delivered / Bounced, reply guard, disable).
 - `docs/archive/MODULES.md` — **(archived 2026-08-13)**. The old module reference; it documented a `/portal` module and `PortalLayout` that were never built, and declared auth unwired. Use `docs/modules/*.md` + `docs/CODEBASE-MAP.md`.
 - `docs/API.md` — **GENERATED** endpoint reference: the full mount table, every registered path, and the exact public/auth surface. Rebuild with `node scripts/gen-api-docs.mjs`; never hand-edit.
 - `docs/DESIGN-SYSTEM.md` — UI tokens and shared component conventions.
-- `docs/MOBILE-UI-FOUNDATION.md` — mobile-only `/m/*` theme, typography, card, spacing, interaction, responsive and accessibility standards; Phase 0 tokens are additive and screen adoption is deferred.
 - `docs/UI-DATA-DOCUMENT-STANDARDS.md` — standards for DataGrid columns, filters, sorting, numeric inputs, and business document layouts.
 
 ## Cloudflare / Deployment / Migration

@@ -1,6 +1,8 @@
 import type { Env } from "../worker";
 import { addDays, deriveDraws } from "../../lib/trade-finance";
 import type { TfAlloc, TfDraw, TfDrawMeta, TfLegRow } from "../../lib/trade-finance";
+import { timedFn } from "./step-timing";
+import { todayYmdMY } from "../../lib/utils";
 
 // ---------------------------------------------------------------------------
 // Trade-finance storage (owner 2026-08-11) — the DB half of the feature whose
@@ -24,7 +26,16 @@ export type TfSource = {
   lenderSupplierId: string;
   lenderName: string;
   tenorDays: number;
+  /** The line's limit in sen, keyed by the owner (2026-10-20); null = none set. */
+  limitSen: number | null;
 };
+
+/** A limit as stored: a whole, non-negative number of sen, or null. */
+export function parseTfLimitSen(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
 
 export async function ensureTfTables(db: DB): Promise<void> {
   await db
@@ -70,6 +81,7 @@ export async function getTfSources(db: DB): Promise<TfSource[]> {
           lenderSupplierId: String(o.lenderSupplierId ?? "").trim(),
           lenderName: String(o.lenderName ?? "").trim(),
           tenorDays: Math.max(1, Math.round(Number(o.tenorDays) || 90)),
+          limitSen: parseTfLimitSen(o.limitSen),
         };
       })
       .filter((s) => s.accountCode && s.lenderSupplierId);
@@ -175,7 +187,7 @@ export async function loadTfDrawsAt(
   return deriveDraws(legs, metas, allocs, repayNos);
 }
 
-export async function loadTfDraws(
+async function loadTfDrawsUntimed(
   db: DB,
   source: TfSource,
 ): Promise<{ draws: TfDraw[]; accountNetSen: number; unallocatedSen: number }> {
@@ -233,7 +245,7 @@ export async function loadTfDraws(
     } catch {
       /* not a supplier payment — fall through to today */
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(drawDate)) drawDate = new Date().toISOString().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(drawDate)) drawDate = todayYmdMY();
     const dueDate = addDays(drawDate, source.tenorDays);
     await db
       .prepare(
@@ -251,3 +263,4 @@ export async function loadTfDraws(
   );
   return derived;
 }
+export const loadTfDraws = timedFn("tf-draws", loadTfDrawsUntimed);

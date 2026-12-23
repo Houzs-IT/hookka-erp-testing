@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, todayYmdMY } from "@/lib/utils";
 import {
   Lightbulb,
   Users,
@@ -40,6 +40,8 @@ import {
   PROJECT_BUDGET_CHIP,
   type ProjectHealth,
 } from "./health";
+import { csvBlob } from "@/lib/csv-cell";
+import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 
 const RDMutationSchema = mutationWithData(RdProjectSchema);
 
@@ -808,12 +810,11 @@ function ReportsView({ projects }: { projects: RDProject[] }) {
       String(p.assignedTeam.length),
       String(p.prototypes.length),
     ]);
-    const csv = [headers.join(","), ...rows.map((r) => r.map((c) => `"${c}"`).join(","))].join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
+    const blob = csvBlob([headers, ...rows]);
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `rd-projects-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `rd-projects-report-${todayYmdMY()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -1008,6 +1009,10 @@ function CreateProjectDialog({
     sourceNotes: "",
   });
 
+  // Esc or a backdrop click asks "Discard your changes?" while there are
+  // unsaved edits; nothing happens mid-save (review pass 2 C2-1 follow-up).
+  const guard = useFormDiscardGuard(form, { onClose, busy: submitting });
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) {
@@ -1078,7 +1083,7 @@ function CreateProjectDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onMouseDown={guard.onBackdrop}>
       <div
         className="bg-white rounded-xl shadow-xl w-full max-w-lg mx-4 max-h-[90vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}

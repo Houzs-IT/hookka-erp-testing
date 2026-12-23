@@ -28,7 +28,6 @@ import { permissionsForRole, dashboardTabsForRole, dashboardReadsForRole } from 
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { getUserOverride } from "./user-permissions";
-import { EXPLICIT_ONLY_RIGHTS } from "../../lib/explicit-rights";
 
 const PERM_CACHE_TTL_S = 300;
 // In-isolate memo for role→permission sets (perf audit 2026-07-31). 5s TTL,
@@ -193,7 +192,6 @@ async function getEffectivePermissions(c: Context<Env>, role: string): Promise<P
 
 /** Wildcard match — allow `*:*`, `*:action`, `resource:*` and the exact match. */
 function permitted(set: PermSet, resource: string, action: string): boolean {
-  if (EXPLICIT_ONLY_RIGHTS.has(`${resource}:${action}`)) return set.has(`${resource}:${action}`);
   return (
     set.has(`${resource}:${action}`) ||
     set.has(`${resource}:*`) ||
@@ -351,6 +349,32 @@ export function requireFinance(c: Context<Env>): Response | null {
   if (role !== "FINANCE" && role !== "SUPER_ADMIN" && role !== "ADMIN") {
     return c.json(
       { success: false, error: "Only Finance or a Super Admin can void a posted document.", role },
+      403,
+    );
+  }
+  return null;
+}
+
+/**
+ * Gate an action to an administrator (PRD T-013 R4, 2026-09-17).
+ *
+ * The data-repair endpoints under import-completion/* write job-card
+ * completion in bulk with no sequence check — they are the way OUT when the
+ * lock refuses history that really happened. That is fine for an admin
+ * repairing data and not fine as a side door for anyone who can tick the
+ * schedule grid, which is exactly who held `production-orders:update`.
+ * ADMIN rides along with SUPER_ADMIN as everywhere else in this file.
+ */
+export function requireAdmin(c: Context<Env>): Response | null {
+  const role = (
+    c as unknown as { get: (k: string) => string | undefined }
+  ).get("userRole")?.toUpperCase();
+  if (!role) {
+    return c.json({ success: false, error: "Unauthorized" }, 401);
+  }
+  if (role !== "SUPER_ADMIN" && role !== "ADMIN") {
+    return c.json(
+      { success: false, error: "Only an Admin can run a data-repair endpoint.", role },
       403,
     );
   }

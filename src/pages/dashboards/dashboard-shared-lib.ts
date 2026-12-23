@@ -3,19 +3,16 @@
 // constant/function exports breaks Vite Fast Refresh (react-refresh/only-
 // export-components).
 import { formatCurrency } from "../../lib/utils";
+import { employedDuring, employedOn } from "../../lib/employment";
+import { CAT, NEUTRAL, STATUS } from "../../lib/chart-standard";
 
-// A row of number tiles: fills the width the row actually has (not the screen
-// width, which ignores the sidebar). No tile is narrower than 10rem; a short
-// last row stretches to fill, so there is never a cramped or empty slot.
-export const KPI_ROW = "flex flex-wrap gap-3 [&>*]:min-w-0 [&>*]:flex-[1_1_10rem]";
-
-export const TAUPE = "#6B5C32";
-export const TEAL = "#3E6570";
+export const TAUPE = CAT[0];   // chart series — house standard (was #6B5C32)
+export const TEAL = CAT[2];   // house standard (was #3E6570)
 export const MUTED = "#6B7280";
 export const BORDER = "#E2DDD8";
-export const GREEN = "#4F7C3A";
+export const GREEN = STATUS.good; // good / hit only
 export const AMBER = "#9C6F1E";
-export const RED = "#9A3A2D";
+export const RED = STATUS.bad;     // bad / missed only
 
 // Mirrors the route's own predicate (dashboard-prototype.ts) and the house
 // Command Center's `status NOT IN ('DRAFT','CANCELLED','ON_HOLD')`. A DRAFT is
@@ -136,23 +133,17 @@ export function widgetPeriodLabel(p: Period): string {
 // bars and the white card background, and a sand tone (#D9C79A) disappeared
 // completely against the white wherever it rose above the bars. Brass is the
 // lightest tone that stays legible on both grounds.
-export const CHART_INK = "#6B5C32";   // Revenue bars — deep taupe
-export const CHART_GOLD = "#C5A85C";  // Orders line — brass (legible on white AND on the bars)
-export const CHART_AXIS = "#A39E93";  // grid lines + tick labels — warm gray
-export const CARD_BORDER = "#E5E0D8"; // card / grid border
+// Owner 2026-11-19: every dashboard takes the house chart standard
+// (src/lib/chart-standard.ts — the Board Report look), replacing the warm
+// taupe / brass / teal set. Bars in house blue, the overlay line in house gold.
+export const CHART_INK = CAT[0];     // bars / solid series
+export const CHART_GOLD = CAT[1];    // overlay line / accent
+export const CHART_AXIS = NEUTRAL;   // grid lines + tick labels
+export const CARD_BORDER = "#E5E0D8"; // card / grid border (page chrome, not chart)
 export const CARD_BG = "#FFFFFF";
 
-// Donut + category series, warm-industrial ordered light-to-dark so adjacent
-// segments stay distinguishable without relying on hue alone.
-export const CHART_SERIES = [
-  "#1F4654",
-  "#2E7186",
-  "#3E9AAE",
-  "#8A6A3B",
-  "#C5A85C",
-  "#8A7F6B",
-  "#C4BCAE",
-];
+// Donut + category series: the six house colours in fixed order, then neutral grey.
+export const CHART_SERIES = [...CAT, NEUTRAL];
 
 // ---------------------------------------------------------------------------
 // Period — the dashboard's global Monthly/YTD selector. "YTD" is the toggle's
@@ -262,10 +253,13 @@ export function dayList(dates: string[], max = 3): string {
  */
 export function resolvePeriod(period: Period, months: string[], today: string, openOnToday = true): Period {
   const thisMonth = today.slice(0, 7);
-  if (period.mode === "monthly" && !period.month && !period.day && months.includes(thisMonth)) {
+  // No months = the feed has not loaded (or failed). The month must not be ""
+  // then: the Command Center cards read "" as all-time and chart 12 weeks.
+  const known = (m: string) => months.length === 0 || months.includes(m);
+  if (period.mode === "monthly" && !period.month && !period.day && known(thisMonth)) {
     return openOnToday ? { mode: "monthly", month: thisMonth, day: today } : { mode: "monthly", month: thisMonth };
   }
-  const month = period.month && months.includes(period.month) ? period.month : (months[months.length - 1] ?? "");
+  const month = period.month && known(period.month) ? period.month : (months[months.length - 1] ?? thisMonth);
   return { ...period, month };
 }
 
@@ -455,18 +449,71 @@ export function inFocus(p: Period, date: string | null | undefined): boolean {
  * them by. Counting them pushed the month's figure up (MEASURED 2026-09-25:
  * 95.0% with today's 105.8h of earned time vs 92.9% without).
  */
+export function hasKeyedHours(day: { workingMinutes: number }): boolean {
+  return day.workingMinutes > 0;
+}
+
 export function overallEfficiencyPct(
-  byDay: readonly { date: string; workingMinutes: number; productionMinutes: number }[],
+  byDay: readonly HelperAwareDay[],
   p: Period,
 ): number | null {
-  let w = 0;
-  let prod = 0;
-  for (const d of byDay) {
-    if (!inFocus(p, d.date) || d.workingMinutes <= 0) continue;
+  return efficiencyPair(byDay.filter((d) => inFocus(p, d.date))).pct;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers / 杂工 (owner 2026-11-11). Production Hours keep helpers; production
+// efficiency leaves them out; "Overall" is everyone. The feed carries the
+// helper part of each day (helperWorkingMinutes / helperProductionMinutes) and
+// flags helper rows (isHelper) — see src/api/lib/workforce-perf.ts.
+// ---------------------------------------------------------------------------
+export type HelperAwareDay = {
+  date: string;
+  workingMinutes: number;
+  productionMinutes: number;
+  helperWorkingMinutes?: number;
+  helperProductionMinutes?: number;
+};
+
+/** Production efficiency of one day (helpers left out); null with no producer time. */
+export function prodEffOfDay(d: Omit<HelperAwareDay, "date">): number | null {
+  // Overall (owner 2026-12-09) — helpers in.
+  const w = d.workingMinutes;
+  return w > 0 ? (d.productionMinutes / w) * 100 : null;
+}
+
+/**
+ * Production efficiency + Overall over some days. Days with no clocked time
+ * are skipped (hours land after the day; see overallEfficiencyPct).
+ */
+export function efficiencyPair(days: readonly Omit<HelperAwareDay, "date">[]): {
+  pct: number | null;
+  overallPct: number | null;
+  helperMinutes: number;
+} {
+  let w = 0, p = 0, hw = 0;
+  for (const d of days) {
+    if (!hasKeyedHours(d)) continue;
     w += d.workingMinutes;
-    prod += d.productionMinutes;
+    p += d.productionMinutes;
+    hw += d.helperWorkingMinutes ?? 0;
   }
-  return w > 0 ? (prod / w) * 100 : null;
+  return {
+    // Overall (owner 2026-12-09) — helpers in.
+    pct: w > 0 ? (p / w) * 100 : null,
+    overallPct: w > 0 ? (p / w) * 100 : null,
+    helperMinutes: hw,
+  };
+}
+
+/** Per-worker rows of a day → the same pair, with each row's isHelper flag. */
+export function workerRowsPair(rows: readonly { workingMinutes: number; productionMinutes: number; isHelper?: boolean }[]) {
+  let w = 0, p = 0, hw = 0, hp = 0;
+  for (const x of rows) {
+    w += x.workingMinutes;
+    p += x.productionMinutes;
+    if (x.isHelper) { hw += x.workingMinutes; hp += x.productionMinutes; }
+  }
+  return efficiencyPair([{ workingMinutes: w, productionMinutes: p, helperWorkingMinutes: hw, helperProductionMinutes: hp }]);
 }
 
 /**
@@ -523,6 +570,7 @@ export const PEOPLE_SUBS = [
 export const OPS_SUBS = [
   { key: "overview", label: "Overview" },
   { key: "production", label: "Output & Cost" }, // completed, plan vs actual, cost, materials (owner 2026-10-17)
+  { key: "floor", label: "Floor Live" }, // who is where right now, from dept QR scans (owner 2026-11-10)
 ] as const;
 export type PeopleSub = (typeof PEOPLE_SUBS)[number]["key"];
 export type OpsSub = (typeof OPS_SUBS)[number]["key"];
@@ -558,6 +606,44 @@ export function auditTier(effPct: number, low = 90): AuditTier | null {
  * in the totals; they are not counted as people (headcount, present / not in,
  * per-person averages, the ranking).
  */
-export function isOutsourced(w: { empNo?: string | null; name?: string | null } | null | undefined): boolean {
-  return !!w && (/^OSC/i.test(w.empNo ?? "") || /^OUTSOURCE/i.test((w.name ?? "").trim()));
+export function isOutsourced(
+  w: { empNo?: string | null; name?: string | null; isOutsource?: boolean | number | null } | null | undefined,
+): boolean {
+  if (!w) return false;
+  // The worker's isOutsource flag decides (owner 2026-11-21: one rule); the
+  // name pattern is only a fallback for an older feed without the flag.
+  if (w.isOutsource !== undefined && w.isOutsource !== null) return w.isOutsource === true || w.isOutsource === 1;
+  return /^OSC/i.test(w.empNo ?? "") || /^OUTSOURCE/i.test((w.name ?? "").trim());
+}
+
+// A feed worker counted on a DAY / in a PERIOD by the one employment rule
+// (src/lib/employment.ts, owner 2026-11-21): a joiner counts from their join
+// date, a leaver through their last day — not by today's status. An older feed
+// without the dates falls back to its countsToHeadcount flag.
+type HeadcountWorker = {
+  empNo?: string | null;
+  status?: string | null;
+  joinDate?: string | null;
+  resignedAt?: string | null;
+  countsToHeadcount: boolean;
+};
+export function countsOn(w: HeadcountWorker, day: string): boolean {
+  if (w.joinDate === undefined && w.resignedAt === undefined) return w.countsToHeadcount;
+  return employedOn(w, day);
+}
+export function countsDuring(w: HeadcountWorker, from: string, to: string): boolean {
+  if (w.joinDate === undefined && w.resignedAt === undefined) return w.countsToHeadcount;
+  return employedDuring(w, from, to);
+}
+
+/** The working days a person was EXPECTED in: only days they were employed
+ *  (joined, not yet past their last day). A day before joining or after the
+ *  last working day is never "not in" (owner 2026-11-21: SAN WIN worked her
+ *  one day and showed "10 days not in"). With no join date on record, days
+ *  before the first clock-in are skipped as before. */
+export function expectedWorkDays(w: HeadcountWorker, workDays: readonly string[], firstIn: string | null | undefined): string[] {
+  const hasDates = !(w.joinDate === undefined && w.resignedAt === undefined);
+  const join = String(w.joinDate ?? "").slice(0, 10);
+  const from = join || firstIn || workDays[0] || "";
+  return workDays.filter((d) => d >= from && (!hasDates || employedOn(w, d)));
 }

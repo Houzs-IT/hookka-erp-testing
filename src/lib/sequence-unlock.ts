@@ -76,21 +76,38 @@ export function asSequenceLockRefusal(body: unknown): SequenceLockRefusal | null
 }
 
 /** The distinct departments to finish, in order. Display helper. */
+/** The department as people say it ("Fabric Cutting", not "FAB_CUT"). */
+const DEPARTMENT_NAMES: Record<string, string> = {
+  FAB_CUT: "Fabric Cutting",
+  FAB_SEW: "Fabric Sewing",
+  WOOD_CUT: "Wood Cutting",
+  FOAM: "Foam Bonding",
+  FOAM_CUT: "Foam Cutting",
+  FIBRE: "Fibre",
+  FRAMING: "Framing",
+  WEBBING: "Webbing",
+  UPHOLSTERY: "Upholstery",
+  PACKING: "Packing",
+};
+export function departmentName(code: string): string {
+  const c = (code || "").toUpperCase();
+  return DEPARTMENT_NAMES[c] ?? c.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (m) => m.toUpperCase());
+}
+
 export function blockingDepartments(refusal: SequenceLockRefusal): string[] {
-  return [...new Set(refusal.blockedBy.map((b) => b.departmentCode))];
+  return [...new Set(refusal.blockedBy.map((b) => departmentName(b.departmentCode)))];
 }
 
 /**
- * The reasons offered when releasing a lock. Free text is also accepted, but a
- * short list is what makes the weekly review readable: "upstream was actually
- * finished" and "this step does not apply" are different problems with
- * different fixes, and typed prose collapses them into noise.
- *
- * English — the UI is 100% English (CLAUDE.md).
+ * The reasons offered when releasing a lock live in ONE shared module with the
+ * server (validation + the audit's reason_code) — see
+ * src/api/lib/sequence-unlock-reasons.ts. Re-exported so every screen keeps
+ * importing from here.
  */
-export const UNLOCK_REASONS = [
-  "Earlier step was finished but not recorded",
-  "Earlier step does not apply to this order",
-  "Urgent — will record the earlier step later",
-  "Other",
-] as const;
+export {
+  UNLOCK_REASONS,
+  UNLOCK_REASON_OPTIONS,
+  OTHER_PREFIX,
+  UNLOCK_REASON_MIN,
+  UNLOCK_REASON_MAX,
+} from "@/api/lib/sequence-unlock-reasons";

@@ -65,7 +65,7 @@ test("DO labels are desktop's DO_STATUS_LABEL; scheduledDate reads as Expected",
   assert.match(DESKTOP, /LOADED: "Dispatched"/);
 });
 
-test("price override maps lineIndex === lineNo - 1 (desktop), newest wins", () => {
+test("price override maps lineIndex === lineNo - 1, newest wins", () => {
   const ov = [
     { lineIndex: 1, overridePrice: 330000, timestamp: "2026-10-04T10:00" },
     { lineIndex: 1, overridePrice: 320000, timestamp: "2026-10-05T10:00" },
@@ -74,7 +74,14 @@ test("price override maps lineIndex === lineNo - 1 (desktop), newest wins", () =
   assert.equal(overrideForLine(ov, 2).overridePrice, 320000);
   assert.equal(overrideForLine(ov, 1).overridePrice, 100);
   assert.equal(overrideForLine(ov, 3), null);
-  assert.match(DESKTOP, /o\.lineIndex === item\.lineNo - 1/);
+});
+
+// Owner 2026-12-23: 「更改过的价格不需要感叹号」. The history card still lists it.
+test("a changed unit price carries no warning mark, desktop or phone", () => {
+  assert.doesNotMatch(DESKTOP, /hasOverride/);
+  assert.doesNotMatch(read("src/pages/consignment/detail.tsx"), /hasOverride/);
+  assert.doesNotMatch(read("src/pages/m/screens/SalesOrderDetail.tsx"), /TriangleAlert/);
+  assert.match(DESKTOP, /Price Override History/);
 });
 
 test("item specs: chips from real fields, surcharges as facts, SO line ref", () => {

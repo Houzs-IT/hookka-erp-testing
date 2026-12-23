@@ -20,6 +20,7 @@ import { useResponsiveLayout } from "../lib/responsive-layout";
 import { useNavDrawer } from "../lib/nav-drawer";
 import { MOBILE_HEADER_ROW } from "../lib/header-geometry";
 import { MenuButton } from "./MenuButton";
+import { AiApprovalsMobileBadge } from "./AiApprovalsMobileBadge";
 
 type Props = {
   title: string;
@@ -90,12 +91,20 @@ export function MobileHeader({ title, onBack: onBackProp, trailing, menu = false
                     WebkitTapHighlightColor: "transparent",
                   }
                 : {
+                    // Tablet: a 44x44 target (P13-5) around the same 24px glyph. The margins give back the 8px the old
+                    // 6px padding box used, so the glyph and the title stay exactly where they were.
+                    width: 44,
+                    height: 44,
+                    marginLeft: -10,
+                    marginRight: -4,
                     background: "none",
                     border: "none",
-                    padding: 6,
-                    marginLeft: -6,
+                    padding: 0,
+                    flex: "none",
                     cursor: "pointer",
                     display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
                     color: M.taupe,
                   }
             }
@@ -119,6 +128,8 @@ export function MobileHeader({ title, onBack: onBackProp, trailing, menu = false
         >
           {title}
         </div>
+        {/* AI changes waiting for this person's Approve (hidden at 0; owner 2026-12-16). */}
+        <AiApprovalsMobileBadge />
         {trailing ? (
           <div
             style={

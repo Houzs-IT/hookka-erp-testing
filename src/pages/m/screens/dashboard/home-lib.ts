@@ -21,7 +21,7 @@ import {
 } from "../../../dashboards/dashboard-shared-lib";
 import { parseDashPeriod } from "../../../../api/lib/dash-period";
 import { dropIdleSundays } from "../../../../lib/idle-sundays";
-import { formatCurrency } from "../../../../lib/utils";
+import { formatCurrency, mytWallClock } from "../../../../lib/utils";
 import { pickCat, type RevCat, type RevenueSplitResp } from "../../../dashboard-b/revenue-split";
 
 // ---------------------------------------------------------------------------
@@ -32,7 +32,7 @@ export const DASHBOARD_VIEWS = [
   { key: "operations", label: "Operations", blurb: "Production, backlog, plant load", built: true },
   { key: "people", label: "Employees", blurb: "Efficiency and attendance", built: true },
   { key: "service", label: "Service", blurb: "Cases, report, to do", built: false },
-  { key: "finance", label: "Finance", blurb: "Per head, returns, outlook", built: false },
+  { key: "finance", label: "Finance", blurb: "Income, cash and balance sheet", built: true },
   { key: "ocr", label: "OCR", blurb: "Accuracy of the PO scanner", built: false },
 ] as const;
 export type DashView = (typeof DASHBOARD_VIEWS)[number]["key"];
@@ -197,11 +197,13 @@ export const titleCase = (s: string): string =>
 export const ymLabelShort = (ym: string): string => `${monthLabel(ym).slice(0, 3)} ${ym.slice(2, 4)}`;
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-export function todayLabel(d: Date = new Date()): string {
-  return `${DAYS[d.getDay()]}, ${d.getDate()} ${monthLabel(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`).slice(0, 3)} ${d.getFullYear()}`;
+// The Home date and greeting read the MALAYSIA wall clock (lib/utils mytWallClock: a Date whose UTC fields read Malaysian time), the
+// same clock the server uses for "today", so a phone set to another zone still agrees with the data. Pass such a Date in tests.
+export function todayLabel(d: Date = mytWallClock()): string {
+  return `${DAYS[d.getUTCDay()]}, ${d.getUTCDate()} ${monthLabel(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`).slice(0, 3)} ${d.getUTCFullYear()}`;
 }
-export function greetingWord(d: Date = new Date()): string {
-  const h = d.getHours();
+export function greetingWord(d: Date = mytWallClock()): string {
+  const h = d.getUTCHours();
   return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
 }
 
@@ -542,3 +544,11 @@ export function problemDest(key: string): ProblemDest {
     default: return { kind: "info", where: "Worker efficiency" };
   }
 }
+
+/** "Today · Thu 3 Dec" / "Tomorrow · Fri 4 Dec" / "Sat 5 Dec" (the desktop card's own rule). */
+export function upcomingDateLabel(date: string, asOf: string): string {
+  const days = Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${asOf}T00:00:00Z`)) / 86_400_000);
+  const day = new Date(`${date}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  return days === 0 ? `Today · ${day}` : days === 1 ? `Tomorrow · ${day}` : day;
+}
+

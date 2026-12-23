@@ -7,7 +7,7 @@
 // HTML's; the figures are the app's (overview-model.ts).
 import { Activity, ChevronRight, CircleCheck, Clock, UserCheck, Users } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { todayYmdMYForReads } from "@/lib/staging-today";
+import { todayYmdMY } from "@/lib/utils";
 import { M } from "../../theme";
 import { attendanceLink } from "./attendance-model";
 import { monthToDate, needsAction, overviewLabel, buildCards, type CardTone, type OverviewCard } from "./overview-model";
@@ -30,7 +30,7 @@ export default function OverviewSection({
   onGo: (section: Target) => void;
 }) {
   const navigate = useNavigate();
-  const today = todayYmdMYForReads();
+  const today = todayYmdMY();
   const data = useOverview(today);
   const range = monthToDate(today);
   const depts = useCachedJson<unknown>("/api/departments", 300);
@@ -38,7 +38,7 @@ export default function OverviewSection({
 
   // "Workers with logged hours" needs BOTH the roster and the hours summary; if either request failed it reads "—".
   const loggedSourcesOk = !data.workers.error && !data.hours.error;
-  const cards = buildCards({ workers: data.workers.rows, totals: data.totals.value, hours: loggedSourcesOk ? data.hours.rows : null });
+  const cards = buildCards({ workers: data.workers.rows, totals: data.totals.value, hours: loggedSourcesOk ? data.hours.rows : null, range });
   const cardsError = data.canWorkers && (data.workers.error || data.totals.error || data.hours.error);
   const needs = needsAction(
     { allowed: pending.allowed, rows: pending.rows as NonprodReq[] | null, loading: pending.loading, error: !!pending.error },
@@ -146,7 +146,7 @@ function Card({ c, onTap }: { c: OverviewCard; onTap: () => void }) {
     <button
       type="button"
       onClick={onTap}
-      aria-label={`${c.label}: ${c.value}`}
+      aria-label={`${c.label}: ${c.value}${c.sub ? `, ${c.sub}` : ""}`}
       style={{ minWidth: 0, display: "block", boxSizing: "border-box", height: "100%", padding: "12px 14px", border: "none", borderRadius: 14, background: M.card, boxShadow: "0 0 0 1px rgba(31,29,27,.04), 0 2px 4px rgba(31,29,27,.06), 0 10px 24px -12px rgba(31,29,27,.28)", fontFamily: "inherit", textAlign: "left", cursor: "pointer", WebkitTapHighlightColor: "transparent" }}
     >
       <span style={{ display: "flex", alignItems: "flex-start", gap: 6, fontSize: 10.5, fontWeight: 700, letterSpacing: 0.4, lineHeight: 1.3, color: M.taupe, minHeight: 27 }}>
@@ -156,6 +156,7 @@ function Card({ c, onTap }: { c: OverviewCard; onTap: () => void }) {
         <span style={{ minWidth: 0 }}>{c.label}</span>
       </span>
       <span style={{ display: "block", marginTop: 6, fontSize: 16, fontWeight: 700, lineHeight: 1.2, color: VALUE_COLOR[c.tone], fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{c.value}</span>
+      {c.sub ? <span style={{ display: "block", marginTop: 2, fontSize: 11, lineHeight: 1.3, color: M.muted, whiteSpace: "nowrap" }}>{c.sub}</span> : null}
     </button>
   );
 }

@@ -14,9 +14,18 @@
 // which reads e.g. `template.l1Processes[0].dept` directly.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import type { Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
-import { buildAuditStatement, recordAuditCreatedMetric } from "../lib/audit";
+import { hasPermission, requirePermission } from "../lib/rbac";
+import { buildAuditStatement, emitAudit, recordAuditCreatedMetric } from "../lib/audit";
+import { demoteOtherActiveBomsStatement, oneActivePerProduct } from "../lib/bom-single-active";
+import {
+  previewJobCardMinutesForBomChanges,
+  syncJobCardMinutesToBomChanges,
+  type SavedBomChange,
+} from "../lib/bom-edit-card-sync";
+import { todayYmdMY } from "../../lib/utils";
+import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
 
 const app = new Hono<Env>();
 
@@ -28,12 +37,52 @@ type BOMTemplateRow = {
   category: "BEDFRAME" | "SOFA" | null;
   l1Processes: string | null;
   wipComponents: string | null;
+  /** Product-level (L1) raw materials, JSON text. snake_case column added
+   *  2026-11-22 (runtime self-apply below); read dual-keyed. */
+  l1_materials?: string | null;
+  l1Materials?: string | null;
   version: string;
   versionStatus: "DRAFT" | "ACTIVE" | "OBSOLETE" | null;
   effectiveFrom: string | null;
   effectiveTo: string | null;
   changeLog: string | null;
 };
+
+type BomMinutesSaveShape = Pick<BOMTemplateRow, "productCode" | "baseModel" | "l1Processes" | "wipComponents"> & {
+  versionStatus: string | null;
+};
+
+function savedActiveBomChanges(
+  before: BomMinutesSaveShape | null,
+  after: BomMinutesSaveShape,
+): SavedBomChange[] {
+  if (after.versionStatus?.toUpperCase() !== "ACTIVE") return [];
+  const isSameProduct = before !== null && before.productCode === after.productCode;
+  return [{ productCode: after.productCode, before: isSameProduct ? before : null, after }];
+}
+
+function patchedText(
+  patch: Record<string, string | number | null>,
+  key: string,
+  fallback: string | null,
+): string | null {
+  const value = patch[key];
+  return typeof value === "string" ? value : fallback;
+}
+
+function templateAfterPatch(
+  id: string,
+  existing: BOMTemplateRow | null,
+  patch: Record<string, string | number | null>,
+): BomMinutesSaveShape {
+  return {
+    productCode: patchedText(patch, "productCode", existing?.productCode ?? id) ?? id,
+    baseModel: patchedText(patch, "baseModel", existing?.baseModel ?? null),
+    l1Processes: patchedText(patch, "l1Processes", existing?.l1Processes ?? null),
+    wipComponents: patchedText(patch, "wipComponents", existing?.wipComponents ?? null),
+    versionStatus: patchedText(patch, "versionStatus", existing?.versionStatus ?? "ACTIVE"),
+  };
+}
 
 type BOMVersionRow = {
   id: string;
@@ -59,6 +108,27 @@ function safeParse<T>(text: string | null, fallback: T): T {
   }
 }
 
+// L1 (product-level) materials were sent by the BOM editor but never stored:
+// no column, and no handler read them, so they vanished on reload (found
+// 2026-11-22 while planning product costing — docs/plans/product-costing.md).
+// Migrations do not run on deploy, so the column is self-applied before the
+// first write of every handler that stores it.
+let l1MaterialsMemo: Promise<void> | null = null;
+function ensureL1MaterialsColumn(db: D1Database): Promise<void> {
+  // runSelfApply reads the catalog first and skips DDL already applied, so a
+  // warm DB takes no ALTER lock (BUG-2026-11-21-001); memoizeSelfApply drops
+  // the memo if the round fails, so the next write tries again.
+  return memoizeSelfApply(
+    () => l1MaterialsMemo,
+    (p) => { l1MaterialsMemo = p; },
+    () => runSelfApply(db, "bom", ["ALTER TABLE bom_templates ADD COLUMN IF NOT EXISTS l1_materials TEXT"]),
+  );
+}
+
+function l1MaterialsOf(row: BOMTemplateRow): unknown[] {
+  return safeParse<unknown[]>(row.l1_materials ?? row.l1Materials ?? null, []);
+}
+
 function rowToTemplate(row: BOMTemplateRow) {
   return {
     id: row.id,
@@ -66,6 +136,7 @@ function rowToTemplate(row: BOMTemplateRow) {
     baseModel: row.baseModel ?? row.productCode,
     category: (row.category ?? "BEDFRAME") as "BEDFRAME" | "SOFA",
     l1Processes: safeParse<unknown[]>(row.l1Processes, []),
+    l1Materials: l1MaterialsOf(row),
     wipComponents: safeParse<unknown[]>(row.wipComponents, []),
     version: row.version,
     versionStatus: (row.versionStatus ?? "DRAFT") as
@@ -91,6 +162,7 @@ function rowToTemplateListItem(row: BOMTemplateRow) {
     baseModel: row.baseModel ?? row.productCode,
     category: (row.category ?? "BEDFRAME") as "BEDFRAME" | "SOFA",
     l1Processes: safeParse<unknown[]>(row.l1Processes, []),
+    l1Materials: l1MaterialsOf(row),
     wipComponents: safeParse<unknown[]>(row.wipComponents, []),
     version: row.version,
     versionStatus: (row.versionStatus ?? "DRAFT") as
@@ -126,6 +198,12 @@ function genId(): string {
 // bom_versions routes
 // ---------------------------------------------------------------------------
 
+// Same gate as routes/product-costing.ts requireCostingRead: cost figures only for product-costing / cost-ledger read.
+async function hideBomCost<T extends { labourCost: number; materialCost: number; totalCost: number }>(c: Context<Env>, rows: T[]): Promise<T[]> {
+  if ((await hasPermission(c, "product-costing", "read")) || (await hasPermission(c, "cost-ledger", "read"))) return rows;
+  return rows.map(({ labourCost: _l, materialCost: _m, totalCost: _t, ...rest }) => rest as unknown as T);
+}
+
 // GET /api/bom — list all BOM versions, optional ?productId= filter
 app.get("/", async (c) => {
   const productId = c.req.query("productId");
@@ -136,7 +214,7 @@ app.get("/", async (c) => {
     ? c.var.DB.prepare(sql).bind(productId)
     : c.var.DB.prepare(sql);
   const res = await stmt.all<BOMVersionRow>();
-  const data = (res.results ?? []).map(rowToVersion);
+  const data = await hideBomCost(c, (res.results ?? []).map(rowToVersion));
   return c.json({ success: true, data });
 });
 
@@ -175,7 +253,7 @@ app.post("/", async (c) => {
       productCode: String(productCode),
       version: version || "v1.0",
       status: status || "DRAFT",
-      effectiveFrom: effectiveFrom || new Date().toISOString().slice(0, 10),
+      effectiveFrom: effectiveFrom || todayYmdMY(),
       effectiveTo: effectiveTo ?? null,
       tree: JSON.stringify(tree),
       totalMinutes: Number(totalMinutes) || 0,
@@ -298,6 +376,19 @@ app.get("/templates", async (c) => {
   return c.json({ success: true, data });
 });
 
+// GET /api/bom/templates/:id — one template, in full. The AI connector reads it before and after an edit,
+// so every WIP, process and material there now can be checked (owner 2026-12-22).
+app.get("/templates/:id", async (c) => {
+  const row = await c.var.DB.prepare(
+    `WITH _hd_now AS (SELECT NOW() AS _hd_uncached)
+       SELECT bom_templates.* FROM bom_templates, _hd_now WHERE id = ?`,
+  )
+    .bind(c.req.param("id"))
+    .first<BOMTemplateRow>();
+  if (!row) return c.json({ success: false, error: "BOM template not found" }, 404);
+  return c.json({ success: true, data: rowToTemplate(row) });
+});
+
 // POST /api/bom/templates — create single template
 app.post("/templates", async (c) => {
   const denied = await requirePermission(c, "bom", "create");
@@ -306,6 +397,7 @@ app.post("/templates", async (c) => {
     const body = await c.req.json();
     const { productCode, baseModel, category, l1Processes, wipComponents } =
       body;
+    await ensureL1MaterialsColumn(c.var.DB);
     if (!productCode || !baseModel || !category) {
       return c.json(
         {
@@ -327,6 +419,7 @@ app.post("/templates", async (c) => {
       wipComponents: JSON.stringify(
         Array.isArray(wipComponents) ? wipComponents : [],
       ),
+      l1Materials: JSON.stringify(Array.isArray(body.l1Materials) ? body.l1Materials : []),
       version: body.version || "1.0",
       versionStatus: body.versionStatus || "DRAFT",
       effectiveFrom: body.effectiveFrom || new Date().toISOString(),
@@ -334,11 +427,11 @@ app.post("/templates", async (c) => {
       changeLog: body.changeLog ?? null,
     };
 
-    await c.var.DB.prepare(
+    const insertTemplate = c.var.DB.prepare(
       `INSERT INTO bom_templates (id, productCode, baseModel, category,
-         l1Processes, wipComponents, version, versionStatus, effectiveFrom,
+         l1Processes, wipComponents, l1_materials, version, versionStatus, effectiveFrom,
          effectiveTo, changeLog)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         row.id,
@@ -347,13 +440,22 @@ app.post("/templates", async (c) => {
         row.category,
         row.l1Processes,
         row.wipComponents,
+        row.l1Materials,
         row.version,
         row.versionStatus,
         row.effectiveFrom,
         row.effectiveTo,
         row.changeLog,
-      )
-      .run();
+      );
+    // One ACTIVE BOM per product: creating an ACTIVE one retires the old.
+    if (String(row.versionStatus).toUpperCase() === "ACTIVE") {
+      await c.var.DB.batch([
+        demoteOtherActiveBomsStatement(c.var.DB, row.productCode, id),
+        insertTemplate,
+      ]);
+    } else {
+      await insertTemplate.run();
+    }
 
     const created = await c.var.DB.prepare(
       "SELECT * FROM bom_templates WHERE id = ?",
@@ -366,6 +468,7 @@ app.post("/templates", async (c) => {
         500,
       );
     }
+    await emitAudit(c, { resource: "bom-templates", resourceId: id, action: "create", after: rowToTemplate(created) });
     return c.json({ success: true, data: rowToTemplate(created) }, 201);
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);
@@ -394,6 +497,7 @@ app.put("/templates", async (c) => {
       category: "BEDFRAME" | "SOFA";
       l1Processes: string;
       wipComponents: string;
+      l1Materials: string;
       version: string;
       versionStatus: "DRAFT" | "ACTIVE" | "OBSOLETE";
       effectiveFrom: string;
@@ -420,6 +524,7 @@ app.put("/templates", async (c) => {
         wipComponents: JSON.stringify(
           Array.isArray(raw.wipComponents) ? raw.wipComponents : [],
         ),
+        l1Materials: JSON.stringify(Array.isArray(raw.l1Materials) ? raw.l1Materials : []),
         version:
           typeof raw.version === "string" && raw.version ? raw.version : "1.0",
         versionStatus:
@@ -436,6 +541,8 @@ app.put("/templates", async (c) => {
       });
     }
 
+    oneActivePerProduct(sanitized);
+    await ensureL1MaterialsColumn(c.var.DB);
     // Single atomic batch: wipe + re-insert.
     const statements = [
       c.var.DB.prepare("DELETE FROM bom_templates"),
@@ -443,9 +550,9 @@ app.put("/templates", async (c) => {
         c.var.DB
           .prepare(
             `INSERT INTO bom_templates (id, productCode, baseModel, category,
-               l1Processes, wipComponents, version, versionStatus,
+               l1Processes, wipComponents, l1_materials, version, versionStatus,
                effectiveFrom, effectiveTo, changeLog)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(
             t.id,
@@ -454,6 +561,7 @@ app.put("/templates", async (c) => {
             t.category,
             t.l1Processes,
             t.wipComponents,
+            t.l1Materials,
             t.version,
             t.versionStatus,
             t.effectiveFrom,
@@ -463,6 +571,12 @@ app.put("/templates", async (c) => {
       ),
     ];
     await c.var.DB.batch(statements);
+    await emitAudit(c, {
+      resource: "bom-templates",
+      resourceId: "*",
+      action: "bulk-replace",
+      after: { count: sanitized.length, ids: sanitized.map((t) => t.id) },
+    });
 
     return c.json({ success: true, count: sanitized.length });
   } catch {
@@ -504,6 +618,10 @@ app.put("/templates/:id", async (c) => {
     if (Array.isArray(body.wipComponents)) {
       patch.wipComponents = JSON.stringify(body.wipComponents);
     }
+    if (Array.isArray(body.l1Materials)) {
+      await ensureL1MaterialsColumn(c.var.DB);
+      patch.l1_materials = JSON.stringify(body.l1Materials);
+    }
     if (typeof body.version === "string") patch.version = body.version;
     if (
       body.versionStatus === "DRAFT" ||
@@ -518,6 +636,14 @@ app.put("/templates/:id", async (c) => {
     }
     if (typeof body.changeLog === "string" || body.changeLog === null) {
       patch.changeLog = body.changeLog;
+    }
+
+    if (c.req.query("preview") === "true") {
+      const jobCardPreview = await previewJobCardMinutesForBomChanges(
+        c.var.DB,
+        savedActiveBomChanges(existing, templateAfterPatch(id, existing, patch)),
+      );
+      return c.json({ success: true, preview: true, jobCardPreview });
     }
 
     // Diagnostic surface: the response carries `debug` so the network tab
@@ -581,7 +707,24 @@ app.put("/templates/:id", async (c) => {
         500,
       );
     }
-    return c.json({ success: true, data: rowToTemplate(refreshed), debug });
+    // One ACTIVE BOM per product: this row is ACTIVE now, so any other
+    // ACTIVE row for the same product retires to OBSOLETE.
+    if (String(refreshed.versionStatus ?? "").toUpperCase() === "ACTIVE") {
+      const demoted = await demoteOtherActiveBomsStatement(c.var.DB, refreshed.productCode, id).run();
+      debug.demotedOtherActive = demoted.meta?.changes ?? 0;
+    }
+    await emitAudit(c, {
+      resource: "bom-templates",
+      resourceId: id,
+      action: existing ? "update" : "create",
+      before: existing ? rowToTemplate(existing) : null,
+      after: rowToTemplate(refreshed),
+    });
+    const hasMinutesChange = "l1Processes" in patch || "wipComponents" in patch;
+    const jobCardMinutes = hasMinutesChange
+      ? await syncJobCardMinutesToBomChanges(c, savedActiveBomChanges(existing, refreshed))
+      : null;
+    return c.json({ success: true, data: rowToTemplate(refreshed), jobCardMinutes, debug });
   } catch (err) {
     // Was bare `} catch {` returning 400 "Invalid request body" — masked
     // every internal error (DB constraint, schema mismatch, SQL syntax)
@@ -695,6 +838,7 @@ app.post("/templates/bulk-process-edit", async (c) => {
     let updated = 0;
     const failed: Array<{ templateId: string; error: string }> = [];
     const debug: Array<Record<string, unknown>> = [];
+    const savedChanges: SavedBomChange[] = [];
 
     for (const [templateId, templateEdits] of byTemplate) {
       try {
@@ -767,6 +911,13 @@ app.post("/templates/bulk-process-edit", async (c) => {
           updateMetaChanges: updateResult.meta?.changes,
         });
         updated += 1;
+        savedChanges.push(
+          ...savedActiveBomChanges(row, {
+            ...row,
+            l1Processes: JSON.stringify(l1Processes),
+            wipComponents: JSON.stringify(wipComponents),
+          }),
+        );
       } catch (err) {
         failed.push({
           templateId,
@@ -775,10 +926,12 @@ app.post("/templates/bulk-process-edit", async (c) => {
       }
     }
 
+    const jobCardMinutes = await syncJobCardMinutesToBomChanges(c, savedChanges);
     return c.json({
       success: true,
       updated,
       failed,
+      jobCardMinutes,
       debug: {
         incoming: incoming.length,
         validated: edits.length,
@@ -818,14 +971,24 @@ app.post("/templates/bulk-activate", async (c) => {
   }
 
   const draftRows = await c.var.DB.prepare(
-    "SELECT id FROM bom_templates WHERE UPPER(COALESCE(versionStatus, 'DRAFT')) = 'DRAFT'",
-  ).all<{ id: string }>();
-  const draftIds = new Set((draftRows.results ?? []).map((row) => row.id));
-  const activatedIds = requestedIds.filter((id) => draftIds.has(id));
-  const skippedIds = requestedIds.filter((id) => !draftIds.has(id));
+    "SELECT id, productCode FROM bom_templates WHERE UPPER(COALESCE(versionStatus, 'DRAFT')) = 'DRAFT'",
+  ).all<{ id: string; productCode: string }>();
+  const draftProduct = new Map((draftRows.results ?? []).map((row) => [row.id, row.productCode]));
+  // One ACTIVE BOM per product: two drafts of the same product in one request
+  // activate only the first; the rest are reported as skipped.
+  const seenProduct = new Set<string>();
+  const activatedIds = requestedIds.filter((id) => {
+    const product = draftProduct.get(id);
+    if (product === undefined || seenProduct.has(product)) return false;
+    seenProduct.add(product);
+    return true;
+  });
+  const activated = new Set(activatedIds);
+  const skippedIds = requestedIds.filter((id) => !activated.has(id));
 
   const statements: D1PreparedStatement[] = [];
   for (const id of activatedIds) {
+    statements.push(demoteOtherActiveBomsStatement(c.var.DB, String(draftProduct.get(id)), id));
     statements.push(
       c.var.DB.prepare(
         "UPDATE bom_templates SET versionStatus = 'ACTIVE' WHERE id = ? AND UPPER(COALESCE(versionStatus, 'DRAFT')) = 'DRAFT'",
@@ -1404,7 +1567,7 @@ app.get("/:id", async (c) => {
   if (!row) {
     return c.json({ success: false, error: "BOM version not found" }, 404);
   }
-  return c.json({ success: true, data: rowToVersion(row) });
+  return c.json({ success: true, data: (await hideBomCost(c, [rowToVersion(row)]))[0] });
 });
 
 // PUT /api/bom/:id — update BOM version (shallow merge over existing)
@@ -1508,7 +1671,7 @@ app.put("/:id", async (c) => {
         500,
       );
     }
-    return c.json({ success: true, data: rowToVersion(updated) });
+    return c.json({ success: true, data: (await hideBomCost(c, [rowToVersion(updated)]))[0] });
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);
   }

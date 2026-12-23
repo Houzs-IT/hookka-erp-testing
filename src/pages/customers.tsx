@@ -9,12 +9,12 @@ import { Input } from "@/components/ui/input";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { formatCurrency, formatRM } from "@/lib/utils";
+import { bedframePrice3Sen, formatCurrency, formatRM, todayYmdMY } from "@/lib/utils";
 import { humanizeError } from "@/lib/humanize-error";
 import { parseDebtorCode } from "@/lib/debtor";
 import { useCachedJson, invalidateCache, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
-import { useNavGuard } from "@/lib/use-nav-guard";
+import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
 import type { Customer } from "@/types";
 // generateCustomerQuotationPdf is dynamic-imported at the click handler so
 // the 1MB jspdf vendor chunk only ships when the user actually exports.
@@ -73,10 +73,20 @@ import {
   SofaComboHistoryDialog,
   type SofaComboHistoryRule,
 } from "./maintenance/SofaComboHistoryDialog";
+import { isMasterComboShadowed } from "@/api/lib/sofa-combo";
 import { moneyFieldToSen } from "@/lib/money-field";
 import { PartyFinanceFields } from "@/components/party/party-finance-fields";
+import { uploadConsentForm } from "@/lib/customer-consent";
+import { EMPTY_NEW_CUSTOMER, newCustomerCreateBody, newCustomerOnboardingBody, type NewCustomerForm } from "@/lib/customer-new-form";
+import { ConsentFormDownloads } from "@/components/customer/ConsentFormDownloads";
+import { FLOW_FILE_ACCEPT } from "@/lib/flow-files";
 import { useSofaSeatHeights } from "@/lib/use-sofa-seat-heights";
+import { fetchVariantsConfig } from "@/lib/kv-config";
 import { sofaSeatLabel } from "@/lib/sofa-seat-heights";
+import { useDiscardGuard, useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { figureOrDash } from "@/lib/loading-figure";
+import { CheckboxMultiSelect } from "@/components/checkbox-multi-select";
+import { pickQuotationModels, quotationModelOptions } from "@/lib/quotation-model-filter";
 
 type CustomerMutationResponse =
   | { success: true; data: Customer }
@@ -200,7 +210,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
   // grid AND the Export Quotation PDF — plumbed into both
   // /api/customer-products?asOf= and /api/customer-quotation?asOf=.
   const [quotationAsOf, setQuotationAsOf] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10),
+    todayYmdMY(),
   );
   const seatHeights = useSofaSeatHeights();
   const { data: resp, refresh } = useCachedJson<{ success?: boolean; data?: CustomerProduct[] }>(
@@ -257,9 +267,10 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
     customerProductId: string;
     basePriceSen?: number;
     price1Sen?: number | null;
-    // Full updated seatHeightPrices snapshot; the bulk POST sends this
-    // so the new history row carries the complete picture and doesn't
-    // accidentally clear cells that were never touched.
+    // ONLY the (height, tier) cells the user edited. The bulk POST sends
+    // them with seatHeightPricesMode "merge", so the server lays them over
+    // the price in force on the SAVE date and every other cell is kept
+    // (BUG-2026-11-30-620).
     seatHeightPrices?: SeatHeightEntry[];
   };
   const [dirtyEdits, setDirtyEdits] = useState<Map<string, DirtyCustomerEdit>>(new Map());
@@ -267,7 +278,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
   const [showBulkSaveDialog, setShowBulkSaveDialog] = useState(false);
   const [bulkSaving, setBulkSaving] = useState(false);
   const [bulkEffectiveFrom, setBulkEffectiveFrom] = useState(() =>
-    new Date().toISOString().slice(0, 10),
+    todayYmdMY(),
   );
   const [bulkNotes, setBulkNotes] = useState("");
 
@@ -280,7 +291,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
   const [editingSeatKey, setEditingSeatKey] = useState<string | null>(null);
   const [seatInput, setSeatInput] = useState("");
 
-  const todayIso = () => new Date().toISOString().slice(0, 10);
+  const todayIso = () => todayYmdMY();
 
   function recordDirty(cpId: string, patch: Partial<DirtyCustomerEdit>) {
     setDirtyEdits((prev) => {
@@ -317,40 +328,54 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
     if (dirtyEdits.size === 0) return;
     setBulkSaving(true);
     try {
+      // Send ONLY the fields the user edited. The server carries every
+      // omitted field forward from the price in force on the SAVE date
+      // (BUG-2026-11-30-620): filling them from `rows` used the grid's
+      // "Effective" view date instead, so saving with a different date
+      // reverted the untouched fields to the viewed date's prices.
       const requests = Array.from(dirtyEdits.values()).map((d) => {
-        const cur = rows.find((r) => r.id === d.customerProductId);
-        // Compose a complete snapshot — fields the user didn't edit get
-        // current values so the history row is self-contained.
         const body: Record<string, unknown> = {
           effectiveFrom: bulkEffectiveFrom,
           notes: bulkNotes || null,
-          basePriceSen:
-            d.basePriceSen !== undefined ? d.basePriceSen : (cur?.basePriceSen ?? null),
-          price1Sen:
-            d.price1Sen !== undefined ? d.price1Sen : (cur?.price1Sen ?? null),
-          seatHeightPrices:
-            d.seatHeightPrices !== undefined
-              ? d.seatHeightPrices
-              : (cur?.seatHeightPrices ?? null),
         };
+        if (d.basePriceSen !== undefined) body.basePriceSen = d.basePriceSen;
+        if (d.price1Sen !== undefined) body.price1Sen = d.price1Sen;
+        if (d.seatHeightPrices !== undefined) {
+          body.seatHeightPrices = d.seatHeightPrices;
+          body.seatHeightPricesMode = "merge";
+        }
         return fetch(`/api/customer-products/${d.customerProductId}/prices`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
-        }).then((r) => ({ ok: r.ok, status: r.status, cpId: d.customerProductId }));
+        })
+          .then((r) => ({ ok: r.ok, cpId: d.customerProductId }))
+          .catch(() => ({ ok: false, cpId: d.customerProductId }));
       });
       const results = await Promise.all(requests);
-      const failed = results.filter((r) => !r.ok);
-      if (failed.length > 0) {
-        toast.error(
-          `${failed.length} of ${results.length} updates failed. The successful ones were saved.`,
+      const failedIds = new Set(results.filter((r) => !r.ok).map((r) => r.cpId));
+      invalidateCachePrefix(`/api/customer-products?customerId=${customerId}`);
+      if (failedIds.size > 0) {
+        // Keep the failed rows' edits and stay in edit mode so they can be
+        // retried; name the SKUs that did not save (BUG-2026-11-30-621).
+        const codes = Array.from(failedIds).map(
+          (id) => rows.find((r) => r.id === id)?.productCode ?? id,
         );
+        setDirtyEdits((prev) => {
+          const next = new Map<string, DirtyCustomerEdit>();
+          for (const [id, edit] of prev) if (failedIds.has(id)) next.set(id, edit);
+          return next;
+        });
+        setShowBulkSaveDialog(false);
+        toast.error(
+          `${failedIds.size} of ${results.length} updates failed: ${codes.join(", ")}. The others were saved. Your edits to the failed ones are kept; press Save to retry.`,
+        );
+        return;
       }
       setDirtyEdits(new Map());
       setShowBulkSaveDialog(false);
       setEditMode(false);
       setBulkNotes("");
-      invalidateCachePrefix(`/api/customer-products?customerId=${customerId}`);
       refresh();
     } finally {
       setBulkSaving(false);
@@ -430,18 +455,16 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
     }
   };
 
-  // Two-phase sync: assign every unassigned master SKU AND mirror every
-  // master product_prices history row into customer_product_prices.
-  // Idempotent — re-clicking on a customer with all SKUs already
-  // assigned still backfills missing historical rows, so the customer's
-  // history dialog reflects the master timeline (baseline + scheduled
-  // changes) instead of just a single snapshot.
+  // Adds only the active master SKUs this customer does not have yet (each
+  // with the master price history). SKUs already assigned are not touched:
+  // their negotiated prices stay as they are (owner decision 2026-11-30,
+  // BUG-2026-11-30-624).
   const handleCopyFromMaster = async () => {
     const unassignedCount = allProducts.filter((p) => !assignedIds.has(p.id)).length;
     const confirmMsg =
       unassignedCount === 0
-        ? `All master SKUs already assigned to ${customerName}. Re-syncing the price HISTORY from Master will add any missing rows (idempotent — won't duplicate). Continue?`
-        : `Copy ${unassignedCount} unassigned SKU${unassignedCount === 1 ? "" : "s"} to ${customerName} AND mirror the full master price history (every effective-dated row). Continue?`;
+        ? `${customerName} already has every active master SKU, so nothing will be added. Prices of SKUs ${customerName} already has are never changed. Continue?`
+        : `Add the ${unassignedCount} SKU${unassignedCount === 1 ? "" : "s"} that ${customerName} does not have yet, at the master price. SKUs ${customerName} already has are not changed; their prices stay as they are. Continue?`;
     if (!(await confirm({ title: "Copy from Master?", message: confirmMsg }))) {
       return;
     }
@@ -464,7 +487,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
       const a = j.data?.assigned ?? 0;
       const h = j.data?.historyRowsAdded ?? 0;
       toast.success(
-        `Sync done — assigned ${a} new SKU${a === 1 ? "" : "s"}, mirrored ${h} master price-history row${h === 1 ? "" : "s"}.`,
+        `Done: added ${a} new SKU${a === 1 ? "" : "s"} (${h} master price row${h === 1 ? "" : "s"} copied). Existing SKUs were not changed.`,
       );
       invalidateCachePrefix(`/api/customer-products?customerId=${customerId}`);
       refresh();
@@ -473,6 +496,12 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
     }
   };
 
+  // HK-0168: models the quotation Export / Email covers. Empty = all models.
+  const [quotationModels, setQuotationModels] = useState<string[]>([]);
+  const quotationModelChoices = useMemo(
+    () => quotationModelOptions(rows, productById).map((m) => ({ value: m, label: m })),
+    [rows, productById],
+  );
   const [exportingQuotation, setExportingQuotation] = useState(false);
   const [emailingQuotation, setEmailingQuotation] = useState(false);
   const [exportingCatalogue, setExportingCatalogue] = useState(false);
@@ -486,7 +515,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
     if (rows.length === 0) return;
     setExportingCatalogue(true);
     try {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = todayYmdMY();
       const res = await fetch(
         `/api/customer-quotation?customerId=${encodeURIComponent(customerId)}&asOf=${today}`,
       );
@@ -660,11 +689,12 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
           "[Quotation] org-letterhead fetch failed — using fallback.",
         );
       }
+      if (!(await fetchVariantsConfig())) throw new Error("Maintenance Sizes did not load (BUG-826)");
       const { default: generateCustomerQuotationPdfV2 } = await import(
         "@/lib/generate-customer-quotation-pdf-v2"
       );
       const doc = generateCustomerQuotationPdfV2({
-        ...json.data,
+        ...pickQuotationModels(json.data, quotationModels, productById),
         letterhead,
       });
       const safeCode = (json.data.customer.code || customerName).replace(
@@ -672,6 +702,12 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
         "_",
       );
       doc.save(`Quotation-${safeCode}-${quotationAsOf}.pdf`);
+    } catch (err) {
+      // No catch here used to mean a network drop or a generator throw left
+      // the button spinning back to idle with nothing downloaded and no
+      // message (BUG-2026-11-30-637).
+      console.error("[Quotation PDF]", err);
+      toast.error("Failed to generate the quotation PDF. Please try again.");
     } finally {
       setExportingQuotation(false);
     }
@@ -775,10 +811,14 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
       } catch {
         /* fallback letterhead */
       }
+      if (!(await fetchVariantsConfig())) throw new Error("Maintenance Sizes did not load (BUG-826)");
       const { default: generateCustomerQuotationPdfV2 } = await import(
         "@/lib/generate-customer-quotation-pdf-v2"
       );
-      const doc = generateCustomerQuotationPdfV2({ ...json.data, letterhead });
+      const doc = generateCustomerQuotationPdfV2({
+        ...pickQuotationModels(json.data, quotationModels, productById),
+        letterhead,
+      });
       const safeCode = (json.data.customer.code || customerName).replace(
         /[^a-zA-Z0-9_-]+/g,
         "_",
@@ -802,6 +842,9 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
         return;
       }
       toast.success(`Quotation emailed to ${recipient}.`);
+    } catch (err) {
+      console.error("[Quotation email]", err);
+      toast.error("Failed to email the quotation. Please try again.");
     } finally {
       setEmailingQuotation(false);
     }
@@ -811,15 +854,15 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
   const isSofaView = categoryTab === "SOFA";
   const isAccessoryView = categoryTab === "ACCESSORY";
   // Column count (used as colSpan when rendering the table-level wrapper).
-  // BEDFRAME / ALL: Code | Description | Category | Size | Price 2 | Price 1 | Actions = 7
+  // BEDFRAME / ALL: Code | Description | Category | Size | Price 3 | Price 2 | Price 1 | Actions = 8
   // SOFA:           Code | Description | Model | <one per Maintenance size> | Actions
   // ACCESSORY:      Code | Description | Base Price | Actions = 4
-  const colSpanN = isSofaView ? 4 + seatHeights.length : isAccessoryView ? 4 : 7;
+  const colSpanN = isSofaView ? 4 + seatHeights.length : isAccessoryView ? 4 : 8;
   const gridCols = isSofaView
     ? `1.3fr 1.5fr 0.7fr ${seatHeights.map(() => "0.95fr").join(" ")} 0.7fr`
     : isAccessoryView
     ? "1.3fr 2.5fr 1fr 0.7fr"
-    : "1.3fr 2fr 0.8fr 0.8fr 1fr 1fr 0.7fr";
+    : "1.3fr 2fr 0.8fr 0.8fr 1fr 1fr 1fr 0.7fr";
   const thCls = "px-3 py-1.5 text-[11px] font-medium text-[#6B7280] uppercase tracking-wider";
 
   // The cp row whose history dialog is open, looked up against the current rows array.
@@ -863,6 +906,15 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                 className="h-8 px-2 text-xs border border-[#E2DDD8] rounded-md bg-white text-[#1F1D1B] focus:outline-none focus:ring-2 focus:ring-[#6B5C32]"
               />
             </div>
+            <CheckboxMultiSelect
+              options={quotationModelChoices}
+              selected={quotationModels}
+              onChange={setQuotationModels}
+              allLabel="All models"
+              noun="models"
+              title="Models the quotation PDF (Export and Email) covers"
+              className="min-w-[130px] h-8"
+            />
             <Button
               variant="outline"
               size="sm"
@@ -1118,6 +1170,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                           <>
                             <div className={`${thCls} text-left`}>Category</div>
                             <div className={`${thCls} text-left`}>Size</div>
+                            <div className={`${thCls} text-right`}>Price 3</div>
                             <div className={`${thCls} text-right`}>Price 2</div>
                             <div className={`${thCls} text-right`}>Price 1</div>
                             <div className={`${thCls} text-right`}>Actions</div>
@@ -1138,6 +1191,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                     const dirty = dirtyEdits.get(row.id);
                     const baseDirty = dirty?.basePriceSen !== undefined;
                     const p1Dirty = dirty?.price1Sen !== undefined;
+                    const price3Sen = row.category === "BEDFRAME" ? bedframePrice3Sen(row.basePriceSen) : null;
 
                     return (
                       <tr key={row.id} className="group">
@@ -1224,7 +1278,13 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                                 r.id === row.id ? { ...r, seatHeightPrices: updated } : r,
                                               ),
                                             );
-                                            recordDirty(row.id, { seatHeightPrices: updated });
+                                            // Dirty keeps ONLY the edited cells (merged on save).
+                                            const prevCells = (dirtyEdits.get(row.id)?.seatHeightPrices ?? []).filter(
+                                              (s) => !matches(s),
+                                            );
+                                            recordDirty(row.id, {
+                                              seatHeightPrices: [...prevCells, { height: hNum, priceSen: val, tier: sofaTier }],
+                                            });
                                           }}
                                           onKeyDown={(e) => {
                                             if (e.key === "Enter") (e.target as HTMLInputElement).blur();
@@ -1245,7 +1305,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                               : "text-[#111827]"
                                           } ${editMode ? "hover:text-[#6B5C32] hover:underline cursor-pointer" : "cursor-default"}`}
                                         >
-                                          {sh && sh.priceSen > 0 ? formatCurrency(sh.priceSen) : <span className="text-[#9CA3AF]">-</span>}
+                                          {sh && sh.priceSen != null ? formatCurrency(sh.priceSen) : <span className="text-[#9CA3AF]">-</span>}
                                         </button>
                                       )}
                                     </div>
@@ -1281,7 +1341,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                       onClick={() => {
                                         if (!editMode) return;
                                         setEditingBaseId(row.id);
-                                        setBaseInput((row.basePriceSen / 100).toFixed(2));
+                                        setBaseInput(row.basePriceSen != null ? (row.basePriceSen / 100).toFixed(2) : "");
                                       }}
                                       className={`text-sm font-medium ${
                                         baseDirty
@@ -1289,7 +1349,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                           : "text-[#111827]"
                                       } ${editMode ? "hover:text-[#6B5C32] hover:underline cursor-pointer" : "cursor-default"}`}
                                     >
-                                      {row.basePriceSen > 0 ? formatRM(row.basePriceSen) : <span className="text-[#9CA3AF]">Set price</span>}
+                                      {row.basePriceSen != null ? formatRM(row.basePriceSen) : <span className="text-[#9CA3AF]">Set price</span>}
                                     </button>
                                   )}
                                 </div>
@@ -1307,6 +1367,9 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                   </span>
                                 </div>
                                 <div className="px-3 py-1.5 text-sm text-[#111827]">{sizeLabel || "—"}</div>
+                                <div className="px-3 py-1.5 text-right text-sm font-medium text-[#111827]">
+                                  {price3Sen ? formatRM(price3Sen) : <span className="text-[#9CA3AF]">-</span>}
+                                </div>
                                 {/* Price 2 */}
                                 <div className="px-3 py-1.5 text-right">
                                   {isEditingBase ? (
@@ -1334,7 +1397,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                       onClick={() => {
                                         if (!editMode) return;
                                         setEditingBaseId(row.id);
-                                        setBaseInput((row.basePriceSen / 100).toFixed(2));
+                                        setBaseInput(row.basePriceSen != null ? (row.basePriceSen / 100).toFixed(2) : "");
                                       }}
                                       className={`text-sm font-medium ${
                                         baseDirty
@@ -1342,7 +1405,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                           : "text-[#111827]"
                                       } ${editMode ? "hover:text-[#6B5C32] hover:underline cursor-pointer" : "cursor-default"}`}
                                     >
-                                      {row.basePriceSen > 0 ? formatRM(row.basePriceSen) : <span className="text-[#9CA3AF]">Set price</span>}
+                                      {row.basePriceSen != null ? formatRM(row.basePriceSen) : <span className="text-[#9CA3AF]">Set price</span>}
                                     </button>
                                   )}
                                 </div>
@@ -1385,7 +1448,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                           : "text-[#111827]"
                                       } ${editMode ? "hover:text-[#6B5C32] hover:underline cursor-pointer" : "cursor-default"}`}
                                     >
-                                      {row.price1Sen != null && row.price1Sen > 0
+                                      {row.price1Sen != null
                                         ? formatRM(row.price1Sen)
                                         : <span className="text-[#9CA3AF]">-</span>}
                                     </button>
@@ -2275,7 +2338,7 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
           // kv_config('variants-config:<id>') key so sales/create.tsx etc.
           // see the same values immediately. Future-dated snapshots stay
           // only in the history table until their day arrives.
-          const today = new Date().toISOString().slice(0, 10);
+          const today = todayYmdMY();
           if (config && effectiveFrom <= today) {
             try {
               await fetch(`/api/kv-config/${encodeURIComponent(customerKey)}`, {
@@ -2349,7 +2412,7 @@ function custComboGroupKey(r: CustSofaComboRule): string {
 }
 
 function custPickRepresentative(rs: CustSofaComboRule[]): CustSofaComboRule {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmdMY();
   const sorted = rs.slice().sort((a, b) => {
     if (a.effectiveFrom !== b.effectiveFrom) {
       return b.effectiveFrom.localeCompare(a.effectiveFrom);
@@ -2370,7 +2433,7 @@ type CustComboGroup = {
 };
 
 function custGroupByCombo(rules: CustSofaComboRule[]): CustComboGroup[] {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmdMY();
   const buckets: Record<string, CustSofaComboRule[]> = {};
   for (const r of rules) {
     const k = custComboGroupKey(r);
@@ -2405,6 +2468,7 @@ function renderCustComponentSizes(sizes: CustSofaComboSizes): string {
 
 function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: string; customerName: string }) {
   const seatHeights = useSofaSeatHeights();
+  const { toast } = useToast();
   const { confirm } = useConfirm();
   const [rules, setRules] = useState<CustSofaComboRule[]>([]);
   const [loading, setLoading] = useState(true);
@@ -2495,20 +2559,52 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
     }
   };
 
-  const handleDelete = async (rule: CustSofaComboRule) => {
-    if (!(await confirm({
-      title: "Delete combo?",
-      message: `Delete combo "${rule.baseModel} — ${renderCustComponentSizes(rule.componentSizes)}"?`,
-      danger: true,
-    }))) return;
-    const res = await fetch(`/api/sofa-combos/${rule.id}`, { method: "DELETE" });
-    if (!res.ok) {
-      const j = await res.json().catch(() => ({}));
-      setErrorMsg(humanizeError({ status: res.status, message: (j as { error?: string })?.error }, "Delete failed. Please try again."));
+  // Customer-scoped rule ids that would be removed by deleting this group.
+  // BUG-2026-11-30-630: the panel lists company-wide (Master) rules too, and
+  // Delete used to hit whatever row it was given — deleting a Master rule
+  // removed that combo price for EVERY customer. Master groups are now
+  // refused here (they're managed on Maintenance → Sofa Combos), and a
+  // customer group deletes ALL of its dated versions: deleting only the
+  // newest one silently re-activated the previous price, which nobody
+  // reading "Delete combo" expects.
+  const handleDelete = async (g: CustComboGroup) => {
+    const r = g.representative;
+    if (!r.customerId) {
+      toast.error("This is a company-wide (Master) combo. Change it on Maintenance → Sofa Combos.");
       return;
     }
-    reload();
-    invalidateCachePrefix("/api/sofa-combos");
+    const ids = g.rules.filter((x) => x.customerId === customerId).map((x) => x.id);
+    if (ids.length === 0) return;
+    const hasMaster = rules.some(
+      (x) =>
+        !x.customerId &&
+        x.baseModel === r.baseModel &&
+        JSON.stringify(x.componentSizes) === JSON.stringify(r.componentSizes),
+    );
+    if (!(await confirm({
+      title: "Delete customer combo?",
+      message:
+        `Delete ${customerName}'s own combo "${r.baseModel} — ${renderCustComponentSizes(r.componentSizes)} (${r.fabricTier})"` +
+        (ids.length > 1 ? ` and all ${ids.length} of its dated price versions` : "") +
+        `?\n\nOnly this customer is affected. ` +
+        (hasMaster
+          ? `Afterwards the company-wide (Master) combo for this set applies to ${customerName} again.`
+          : `Afterwards no combo price applies to this set for ${customerName}.`),
+      danger: true,
+    }))) return;
+    try {
+      for (const id of ids) {
+        const res = await fetch(`/api/sofa-combos/${id}`, { method: "DELETE" });
+        if (!res.ok && res.status !== 404) {
+          const j = await res.json().catch(() => ({}));
+          setErrorMsg(humanizeError({ status: res.status, message: (j as { error?: string })?.error }, "Delete failed. Please try again."));
+          return;
+        }
+      }
+    } finally {
+      reload();
+      invalidateCachePrefix("/api/sofa-combos");
+    }
   };
 
   return (
@@ -2579,6 +2675,7 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
                     <th className="px-3 py-2 text-left font-semibold text-[#6B7280]">Base</th>
                     <th className="px-3 py-2 text-left font-semibold text-[#6B7280]">Components</th>
                     <th className="px-3 py-2 text-left font-semibold text-[#6B7280]">Tier</th>
+                    <th className="px-3 py-2 text-left font-semibold text-[#6B7280]">Scope</th>
                     {seatHeights.map((h) => (
                       <th key={h} className="px-3 py-2 text-right font-semibold text-[#6B7280]">
                         {sofaSeatLabel(h)}
@@ -2591,7 +2688,12 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
                 <tbody className="divide-y divide-[#F3F4F6]">
                   {comboGroups.map((g) => {
                     const r = g.representative;
-                    const isPending = r.effectiveFrom > new Date().toISOString().slice(0, 10);
+                    const isPending = r.effectiveFrom > todayYmdMY();
+                    const isMaster = !r.customerId;
+                    // Same ranking SO pricing uses (shared helper, not a copy):
+                    // a Master row this customer's own rules always outrank.
+                    const overridden =
+                      isMaster && isMasterComboShadowed(r, rules, customerId);
                     return (
                       <tr key={g.key} className="hover:bg-[#FAF9F7]">
                         <td className="px-3 py-2 font-mono text-[#1F1D1B]">{r.baseModel}</td>
@@ -2602,6 +2704,24 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
                           <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium bg-[#F0ECE9] text-[#4B5563] border border-[#E2DDD8]">
                             {r.fabricTier}
                           </span>
+                        </td>
+                        <td className="px-3 py-2">
+                          {isMaster ? (
+                            <span
+                              className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium bg-[#EEF1F6] text-[#3E5A7E] border border-[#C9D4E3]"
+                              title={
+                                overridden
+                                  ? "Company-wide rule. This customer's own combo for the same set takes priority, so it is not used for this customer."
+                                  : "Company-wide rule shared by every customer. Edit here creates a customer-specific price instead."
+                              }
+                            >
+                              Master{overridden ? " · overridden" : ""}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium bg-[#EEF3E4] text-[#4F7C3A] border border-[#C6DBA8]">
+                              Customer
+                            </span>
+                          )}
                         </td>
                         {seatHeights.map((h) => (
                           <td key={h} className="px-3 py-2 text-right text-[#374151]">
@@ -2621,7 +2741,11 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
                             <button
                               onClick={() => setHistoryKey(g.key)}
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#6B5C32] text-white hover:bg-[#5A4E2A] transition-colors"
-                              title="Schedule a new effective-dated price (or view full history)"
+                              title={
+                                isMaster
+                                  ? "Set a customer-specific price for this combo (the company-wide rule is not changed)"
+                                  : "Schedule a new effective-dated price (or view full history)"
+                              }
                             >
                               <Pencil className="h-3 w-3" />
                               Edit
@@ -2657,13 +2781,23 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
                                 }
                                 )
                             </button>
-                            <button
-                              onClick={() => handleDelete(r)}
-                              className="p-1 rounded hover:bg-[#FBE0DC] text-[#9A3A2D]"
-                              title="Delete combo"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
+                            {isMaster ? (
+                              <span
+                                className="p-1 text-[#D1D5DB] cursor-not-allowed"
+                                title="Company-wide (Master) combo — delete it on Maintenance → Sofa Combos"
+                                aria-label="Master combo cannot be deleted here"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => handleDelete(g)}
+                                className="p-1 rounded hover:bg-[#FBE0DC] text-[#9A3A2D]"
+                                title="Delete this customer's combo (all dated versions)"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -2681,6 +2815,7 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
           rules={historyRules as unknown as SofaComboHistoryRule[]}
           onClose={() => setHistoryKey(null)}
           refresh={reload}
+          scopeCustomer={{ id: customerId, name: customerName }}
         />
       )}
     </Card>
@@ -2708,14 +2843,14 @@ function CustomerPriceHistoryDialog({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const todayIso = () => new Date().toISOString().slice(0, 10);
+  const todayIso = () => todayYmdMY();
   const daysUntil = (iso: string): number => {
     const t = new Date(todayIso() + "T00:00:00Z").getTime();
     const d = new Date(iso + "T00:00:00Z").getTime();
     return Math.round((d - t) / 86400000);
   };
   const [effectiveFrom, setEffectiveFrom] = useState(todayIso());
-  const [baseRm, setBaseRm] = useState((cp.basePriceSen / 100).toFixed(2));
+  const [baseRm, setBaseRm] = useState(cp.basePriceSen != null ? (cp.basePriceSen / 100).toFixed(2) : "");
   const [price1Rm, setPrice1Rm] = useState(
     cp.price1Sen != null ? (cp.price1Sen / 100).toFixed(2) : "",
   );
@@ -2788,13 +2923,10 @@ function CustomerPriceHistoryDialog({
   /* eslint-enable react-hooks/exhaustive-deps, react-hooks/set-state-in-effect */
 
   // ESC closes the dialog.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // Esc or a backdrop click asks "Discard your changes?" while a new price
+  // is typed but not saved; a save re-bases it (review pass 2 C2-1
+  // follow-up). ✕ still closes at once.
+  const guard = useFormDiscardGuard({ effectiveFrom, baseRm, price1Rm, notes, seatGrid }, { onClose, busy: saving });
 
   const save = async () => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) {
@@ -2807,10 +2939,13 @@ function CustomerPriceHistoryDialog({
       body.basePriceSen = baseRm.trim() === "" ? null : Math.round(Number(baseRm) * 100);
       body.price1Sen = price1Rm.trim() === "" ? null : Math.round(Number(price1Rm) * 100);
       if (isSofa) {
-        // Build sparse seatHeightPrices from the grid. Each non-blank cell
-        // becomes one entry; blank cells are omitted so the resolver
-        // falls back to whatever was previously effective for that
-        // (height, tier) pair.
+        // Send the non-blank cells with seatHeightPricesMode "merge": the
+        // server lays them over the price in force on `effectiveFrom`, so a
+        // blank cell keeps that previous price for its (height, tier), and
+        // heights no longer listed in Maintenance > Sizes keep theirs too
+        // (BUG-2026-11-30-622: they used to be dropped on every save, and
+        // blank cells were dropped although this comment said otherwise).
+        // A cell cannot be cleared back to "no price" from here.
         const rows: { height: string; priceSen: number; tier: CustSofaTier }[] = [];
         for (const h of SOFA_HEIGHTS) {
           for (const t of SOFA_TIERS) {
@@ -2825,9 +2960,11 @@ function CustomerPriceHistoryDialog({
             rows.push({ height: h, priceSen: Math.round(num * 100), tier: t });
           }
         }
-        body.seatHeightPrices = rows.length > 0 ? rows : null;
-      } else {
-        body.seatHeightPrices = null;
+        if (rows.length > 0) {
+          body.seatHeightPrices = rows;
+          body.seatHeightPricesMode = "merge";
+        }
+        // No filled cell: field omitted, the server carries the seat prices forward.
       }
       body.notes = notes || null;
       const res = await fetch(`/api/customer-products/${cp.id}/prices`, {
@@ -2843,6 +2980,7 @@ function CustomerPriceHistoryDialog({
       onChanged();
       void load();
       setNotes("");
+      guard.markClean();
     } finally {
       setSaving(false);
     }
@@ -2867,7 +3005,7 @@ function CustomerPriceHistoryDialog({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-      onClick={onClose}
+      onMouseDown={guard.onBackdrop}
     >
       <div
         className="bg-white rounded-lg shadow-xl flex flex-col w-[80vw] h-[85vh] max-w-4xl mx-4"
@@ -3260,14 +3398,9 @@ function AssignSkuModal({
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // ESC closes the modal.
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  // Esc or a backdrop click asks "Discard your changes?" once a product is
+  // ticked (review pass 2 C2-1 follow-up); Cancel still closes at once.
+  const guard = useDiscardGuard({ open, dirty: picked.size > 0, busy: saving, onClose });
 
   const tabs: { key: ModalCategory; label: string }[] = [
     { key: "ALL", label: "All" },
@@ -3307,7 +3440,7 @@ function AssignSkuModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-      onClick={onClose}
+      onMouseDown={guard.onBackdrop}
     >
       <div
         className="bg-white rounded-lg shadow-xl flex flex-col w-[80vw] h-[80vh] max-w-6xl mx-4"
@@ -3470,8 +3603,12 @@ export default function CustomersPage() {
   // add-form state
   // Finance › Debtor List (2026-10-17): ?new=1 opens the Add form.
   const [showAdd, setShowAdd] = useState(() => new URLSearchParams(window.location.search).get("new") === "1");
-  const [addForm, setAddForm] = useState({ code: "", name: "", contactName: "", phone: "", email: "", creditTerms: "NET30", creditLimitSen: 0 });
+  // SSM No. / address / salesperson and the TIN / SST / e-Invoice ids joined the
+  // card 2026-11-11 (WORK-TRACKER 138); what each saves to: src/lib/customer-new-form.ts.
+  const [addForm, setAddForm] = useState<NewCustomerForm>(EMPTY_NEW_CUSTOMER);
   const [addSaving, setAddSaving] = useState(false);
+  // The customer's signed consent form, attached once the customer exists (WORK-TRACKER 134).
+  const [addConsentFile, setAddConsentFile] = useState<File | null>(null);
 
   // edit customer dialog state
   const [editCustomer, setEditCustomer] = useState<Customer | null>(null);
@@ -3485,6 +3622,13 @@ export default function CustomersPage() {
   const [showAddHub, setShowAddHub] = useState(false);
   const [editHubId, setEditHubId] = useState<string | null>(null);
   const [hubForm, setHubForm] = useState({ shortName: "", code: "", state: "KL", contactName: "", phone: "", email: "", address: "" });
+  // Leaving by menu, link, Back or phone swipe with a half-filled New
+  // Customer, Edit Customer or hub form asks "Leave without saving?" (review
+  // pass 2 H3-1 follow-up). A save closes the form, which clears it.
+  const [addDirty] = useFormDirty(addForm, showAdd);
+  const [editCustDirty] = useFormDirty(editCustForm, !!editCustomer);
+  const [hubDirty] = useFormDirty(hubForm, showAddHub || editHubId !== null);
+  useNavGuard(addDirty || editCustDirty || hubDirty, "You have an unsaved customer form. Leave without saving?");
 
   // ---------- Fetch ----------
   const fetchCustomers = () => {
@@ -3524,16 +3668,40 @@ export default function CustomersPage() {
       const res = await fetch("/api/customers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...addForm,
-          customerStage: addingPotential ? "POTENTIAL" : "CONFIRMED",
-        }),
+        body: JSON.stringify(newCustomerCreateBody(addForm, addingPotential)),
       });
       const json = asCustomerMutationResponse(await res.json());
       if (json?.success) {
         setData((prev) => [...prev, json.data]);
         invalidateCachePrefix("/api/customers");
-        setAddForm({ code: "", name: "", contactName: "", phone: "", email: "", creditTerms: "NET30", creditLimitSen: 0 });
+        const newId = json.data?.id ? String(json.data.id) : "";
+        // A signed consent form picked in the card goes up now that the customer
+        // has an id. A failed upload never undoes the customer — it says where to add it.
+        let consentUploaded = false;
+        if (addConsentFile && newId) {
+          const up = await uploadConsentForm(newId, addConsentFile);
+          if (up.ok) consentUploaded = true;
+          else toast.error(`Customer created, but the consent form did not upload (${up.error}). Add it in the customer's Onboarding / KYC.`);
+        }
+        // The TIN / SST / e-Invoice ids and the "Consent letter received" tick
+        // (today) go to Onboarding / KYC in ONE save — that PUT overwrites every
+        // column, so a second one would blank the first.
+        const kyc = newId ? newCustomerOnboardingBody(newId, addForm, consentUploaded, todayYmdMY()) : null;
+        let kycSaved = true;
+        if (kyc) {
+          const kr = await fetch("/api/customer-crm/onboarding", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(kyc),
+          }).catch(() => null);
+          kycSaved = !!kr?.ok;
+          if (!kycSaved) {
+            toast.error(`Customer created, but its TIN / SST / e-Invoice or consent details did not save${kr ? ` (HTTP ${kr.status})` : ""}. Add them in the customer's Onboarding / KYC.`);
+          }
+        }
+        if (consentUploaded && kycSaved) toast.success("Customer created with the signed consent form.");
+        setAddConsentFile(null);
+        setAddForm(EMPTY_NEW_CUSTOMER);
         setShowAdd(false);
       } else {
         toast.error(json?.error || `Failed to add customer (HTTP ${res.status})`);
@@ -3708,6 +3876,8 @@ export default function CustomersPage() {
     [data],
   );
 
+  // "—" until the list has arrived, not "0" (review pass 2 C1-11).
+  const kpiLoading = loading && !customersResp;
   const totalCustomers = stageScoped.length;
   const totalHubs = stageScoped.reduce((s, c) => s + (c.deliveryHubs?.length || 0), 0);
   const totalOutstanding = stageScoped.reduce((s, c) => s + c.outstandingSen, 0);
@@ -3750,7 +3920,6 @@ export default function CustomersPage() {
       sortable: true,
       // Stored as users.id, rendered as the name — so renaming a user in User
       // Management never orphans the assignment.
-      exportValue: (row) => (row.salespersonUserId ? salespersonName.get(row.salespersonUserId) ?? "" : ""),
       render: (_value, row) => {
         const name = row.salespersonUserId ? salespersonName.get(row.salespersonUserId) : "";
         return name ? (
@@ -3765,7 +3934,6 @@ export default function CustomersPage() {
       label: "Delivery Hubs",
       width: "200px",
       sortable: false,
-      exportValue: (row) => (row.deliveryHubs || []).map((h) => `${h.state} ${h.shortName}`).join("; "),
       render: (_value, row) => {
         const hubs = row.deliveryHubs || [];
         if (hubs.length === 0) return <span className="text-xs text-[#9CA3AF]">No hubs</span>;
@@ -3786,10 +3954,6 @@ export default function CustomersPage() {
       label: "PIC",
       width: "150px",
       sortable: true,
-      exportValue: (row) => {
-        const hubs = row.deliveryHubs || [];
-        return hubs.length <= 1 ? row.contactName ?? "" : hubs.map((h) => h.contactName).join("; ");
-      },
       render: (_value, row) => {
         const hubs = row.deliveryHubs || [];
         if (hubs.length <= 1) return <span className="text-sm">{row.contactName}</span>;
@@ -3806,12 +3970,6 @@ export default function CustomersPage() {
       key: "phone",
       label: "PIC Contact",
       width: "200px",
-      exportValue: (row) => {
-        const hubs = row.deliveryHubs || [];
-        return hubs.length <= 1
-          ? [row.phone, row.email].filter(Boolean).join(" / ")
-          : hubs.map((h) => h.phone).join("; ");
-      },
       render: (_value, row) => {
         const hubs = row.deliveryHubs || [];
         if (hubs.length <= 1) {
@@ -3864,7 +4022,6 @@ export default function CustomersPage() {
       width: "140px",
       sortable: true,
       align: "right",
-      exportValue: (row) => row.outstandingSen / 100,
       render: (_value, row) => {
         const pct = row.creditLimitSen > 0
           ? (row.outstandingSen / row.creditLimitSen) * 100
@@ -3896,7 +4053,6 @@ export default function CustomersPage() {
       sortable: true,
       align: "right",
       sortAccessor: (row) => row.creditLimitSen - row.outstandingSen,
-      exportValue: (row) => (row.creditLimitSen > 0 ? (row.creditLimitSen - row.outstandingSen) / 100 : null),
       render: (_value, row) => {
         if (row.creditLimitSen <= 0) return <span className="text-[#9CA3AF]">—</span>;
         const available = row.creditLimitSen - row.outstandingSen;
@@ -4006,7 +4162,7 @@ export default function CustomersPage() {
               <Building2 className="h-5 w-5 text-[#6B5C32]" />
             </div>
             <div>
-              <p className="text-2xl font-bold text-[#1F1D1B]">{totalCustomers}</p>
+              <p className="text-2xl font-bold text-[#1F1D1B]">{figureOrDash(kpiLoading, totalCustomers)}</p>
               <p className="text-xs text-[#6B7280]">Total Customers</p>
             </div>
           </CardContent>
@@ -4017,7 +4173,7 @@ export default function CustomersPage() {
               <Warehouse className="h-5 w-5 text-[#6B5C32]" />
             </div>
             <div>
-              <p className="text-2xl font-bold text-[#1F1D1B]">{totalHubs}</p>
+              <p className="text-2xl font-bold text-[#1F1D1B]">{figureOrDash(kpiLoading, totalHubs)}</p>
               <p className="text-xs text-[#6B7280]">Delivery Hubs</p>
             </div>
           </CardContent>
@@ -4071,6 +4227,28 @@ export default function CustomersPage() {
                 <Input value={addForm.name} onChange={(e) => setAddForm({ ...addForm, name: e.target.value })} placeholder="Company name" />
               </div>
               <div>
+                <label className="text-xs font-medium text-[#374151] mb-1 block">SSM No.</label>
+                <Input value={addForm.ssmNo} onChange={(e) => setAddForm({ ...addForm, ssmNo: e.target.value })} placeholder="e.g. 201901012345" />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-[#374151] mb-1 block">Salesperson</label>
+                <select
+                  value={addForm.salespersonUserId}
+                  onChange={(e) => setAddForm({ ...addForm, salespersonUserId: e.target.value })}
+                  className="flex h-10 w-full rounded-md border border-[#E2DDD8] bg-white px-3 py-2 text-sm text-[#1F1D1B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]"
+                  aria-label="Salesperson who owns this account"
+                >
+                  <option value="">Unassigned</option>
+                  {salespeople.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2 lg:col-span-4">
+                <label className="text-xs font-medium text-[#374151] mb-1 block">Company Address</label>
+                <Input value={addForm.companyAddress} onChange={(e) => setAddForm({ ...addForm, companyAddress: e.target.value })} placeholder="Registered company address" />
+              </div>
+              <div>
                 <label className="text-xs font-medium text-[#374151] mb-1 block">PIC</label>
                 <Input value={addForm.contactName} onChange={(e) => setAddForm({ ...addForm, contactName: e.target.value })} placeholder="e.g. Purchasing" />
               </div>
@@ -4092,6 +4270,44 @@ export default function CustomersPage() {
                 <label className="text-xs font-medium text-[#374151] mb-1 block">Credit Limit (RM)</label>
                 <Input type="number" onFocus={(e) => e.currentTarget.select()} value={addForm.creditLimitSen / 100} onChange={(e) => setAddForm({ ...addForm, creditLimitSen: Math.round(Number(e.target.value) * 100) })} placeholder="0.00" />
               </div>
+            </div>
+            {/* Tax / e-Invoice ids — kept in the customer's Onboarding / KYC block,
+                saved there right after the customer is created (WORK-TRACKER 138). */}
+            <div className="mt-4">
+              <p className="text-xs font-medium text-[#374151] mb-2">
+                Tax / e-Invoice <span className="font-normal text-[#9CA3AF]">— saved to the customer&apos;s Onboarding / KYC</span>
+              </p>
+              <div className="grid gap-4 grid-cols-1 sm:grid-cols-3">
+                <div>
+                  <label className="text-xs font-medium text-[#374151] mb-1 block">TIN</label>
+                  <Input value={addForm.tinNumber} onChange={(e) => setAddForm({ ...addForm, tinNumber: e.target.value })} placeholder="e.g. C2584563200" />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-[#374151] mb-1 block">SST Reg. No.</label>
+                  <Input value={addForm.sstRegNo} onChange={(e) => setAddForm({ ...addForm, sstRegNo: e.target.value })} placeholder="if registered" />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-[#374151] mb-1 block">e-Invoice ID</label>
+                  <Input value={addForm.einvoiceId} onChange={(e) => setAddForm({ ...addForm, einvoiceId: e.target.value })} />
+                </div>
+              </div>
+            </div>
+            {/* Consent form (owner 2026-11-11 「加新的customer 时可以下载consent form
+                给顾客填，填了后upload 会上去」, WORK-TRACKER 134). */}
+            <div className="mt-4 rounded-lg border border-[#E2DDD8] bg-[#FAF9F7] p-3 text-xs text-[#6B7280] space-y-2">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <span className="text-sm font-medium text-[#1F1D1B]">Consent form (CTOS credit check)</span>
+                <span>— give the customer the blank form to sign:</span>
+                <ConsentFormDownloads />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-2">
+                  <span>Signed copy (photo or PDF, optional):</span>
+                  <input type="file" accept={FLOW_FILE_ACCEPT} onChange={(e) => setAddConsentFile(e.target.files?.[0] ?? null)} className="text-xs" />
+                </label>
+                {addConsentFile && <span className="text-[#1F1D1B]">{addConsentFile.name} — attached when the customer is created</span>}
+              </div>
+              <div>Not signed yet? Attach it later in the customer's Onboarding / KYC.</div>
             </div>
             <div className="flex justify-end gap-2 mt-4">
               <Button variant="outline" onClick={() => setShowAdd(false)}>Cancel</Button>
@@ -4345,7 +4561,10 @@ export default function CustomersPage() {
               (SKUs, maintenance, combos, quotations). Wishlist was retired
               outright in the same pass; assigning SKUs covers that need. */}
           <KycPanel customerId={cust.id} />
-          <CustomerProductsPanel customerId={cust.id} customerName={cust.name} customer={cust} />
+          {/* key: switching customer must remount — otherwise the quotation
+              model picker / Effective date / unsaved edits of the previous
+              customer carried over (BUG-2026-11-30-633). */}
+          <CustomerProductsPanel key={cust.id} customerId={cust.id} customerName={cust.name} customer={cust} />
           <CustomerMaintenancePanel customerId={cust.id} customerName={cust.name} />
           <CustomerSofaCombosPanel customerId={cust.id} customerName={cust.name} />
           </>

@@ -15,7 +15,7 @@
 // The department bar / "Step N of 10" come from currentDepartment, as before.
 // ===========================================================================
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowDownUp, Calendar, CalendarX, Factory, Search, SearchX, TriangleAlert, X } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { todayISO } from "@/pages/production/utils";
@@ -25,6 +25,7 @@ import { ListCardShell } from "../components/ListCardShell";
 import { M, M_ACCENT, titleCaseStatus } from "../theme";
 import { resolveStatus, STATUS_MAPS, str, num, dateOnly } from "../config/helpers";
 import { useDebounced } from "../lib/use-debounced";
+import { matchesProductionSearch } from "../lib/production-search";
 import { CHIP_ROW, CHIP_ROW_CLASS, CHIP_COUNT, chip as chipStyle } from "../lib/control-styles";
 import { CARD_LABEL } from "../lib/list-card-styles";
 import {
@@ -38,7 +39,7 @@ import {
   TINT_WARNING,
 } from "../lib/production-ui";
 
-type PO = {
+export type PO = {
   id: string;
   poNo?: string;
   status?: string;
@@ -50,6 +51,10 @@ type PO = {
   quantity?: number;
   targetEndDate?: string;
   currentDepartment?: string;
+  customerPOId?: string;
+  customerReference?: string;
+  fabricCode?: string;
+  sizeLabel?: string;
 };
 type Resp = { success?: boolean; data?: PO[] };
 type OverdueResp = {
@@ -77,22 +82,6 @@ function isLive(po: PO): boolean {
   return s !== "COMPLETED" && s !== "CANCELLED";
 }
 
-function matches(po: PO, q: string): boolean {
-  if (!q) return true;
-  return [
-    str(po, "poNo"),
-    str(po, "companySOId"),
-    str(po, "customerSO"),
-    str(po, "productCode"),
-    str(po, "productName"),
-    str(po, "customerName"),
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase()
-    .includes(q);
-}
-
 export function ProductionScreen() {
   const navigate = useNavigate();
   // Dedicated board endpoint (perf 2026-07-14): ONLY the live set, slimmed to the
@@ -102,7 +91,9 @@ export function ProductionScreen() {
   // Same endpoint + params the desktop overview uses (no dept = Overview rule).
   // Slow historically, so it never blocks the list: tiles show "—" until it lands.
   const { data: odData } = useCachedJson<OverdueResp>("/api/production-orders/overdue-counts");
-  const [query, setQuery] = useState("");
+  // ?q= pre-fills the search (the Home Sales "Customer overdue sets" drill opens this list for one sales order).
+  const [params] = useSearchParams();
+  const [query, setQuery] = useState(params.get("q") ?? "");
   const dquery = useDebounced(query);
   const [chip, setChip] = useState("all");
   const [od, setOd] = useState<OverdueKey | null>(null);
@@ -119,7 +110,7 @@ export function ProductionScreen() {
   const q = dquery.trim().toLowerCase();
   const liveAll = useMemo(() => all.filter(isLive), [all]);
   // Live + searched (ignores the dept chip / overdue / status filters).
-  const live = useMemo(() => liveAll.filter((po) => matches(po, q)), [liveAll, q]);
+  const live = useMemo(() => liveAll.filter((po) => matchesProductionSearch(po, q)), [liveAll, q]);
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: live.length };
     for (const po of live) {
@@ -158,9 +149,17 @@ export function ProductionScreen() {
     setSheet(true);
   };
 
-  const overdueTiles: { key: OverdueKey; label: string; count: number | null; unit: string }[] = [
+  // Owner-verified rule (2026-06-12), unchanged: bedframe counts overdue PIECES, sofa counts SETS (one sales
+  // order). The list behind the sofa tile shows every overdue piece, so its piece count is shown beside the sets.
+  const overdueTiles: { key: OverdueKey; label: string; count: number | null; unit: string; pieces?: string }[] = [
     { key: "BEDFRAME", label: "BEDFRAME", count: odOk ? odData?.data?.bedframeCount ?? 0 : null, unit: "pieces overdue" },
-    { key: "SOFA", label: "SOFA", count: odOk ? odData?.data?.sofaCount ?? 0 : null, unit: "sets overdue" },
+    {
+      key: "SOFA",
+      label: "SOFA",
+      count: odOk ? odData?.data?.sofaCount ?? 0 : null,
+      unit: "sets overdue",
+      pieces: odOk ? `${sofaIds.size} ${sofaIds.size === 1 ? "piece" : "pieces"} in the list` : undefined,
+    },
   ];
 
   return (
@@ -288,7 +287,7 @@ export function ProductionScreen() {
                   type="button"
                   disabled={!enabled}
                   aria-pressed={on}
-                  aria-label={enabled ? `${t.label}: ${t.count} ${t.unit}` : `${t.label}: overdue count unavailable`}
+                  aria-label={enabled ? `${t.label}: ${t.count} ${t.unit}${t.pieces ? `, ${t.pieces}` : ""}` : `${t.label}: overdue count unavailable`}
                   onClick={() => {
                     if (on) setOd(null);
                     else {
@@ -331,9 +330,13 @@ export function ProductionScreen() {
                     </span>
                     <span style={{ fontSize: 11.5, color: M.ink }}>{t.unit}</span>
                   </div>
+                  {t.pieces ? <div style={{ fontSize: 11, color: M.ink, marginTop: 2, whiteSpace: "nowrap" }}>{t.pieces}</div> : null}
                 </button>
               );
             })}
+          </div>
+          <div style={{ fontSize: 11.5, lineHeight: 1.4, color: M.ink, marginTop: 8 }}>
+            Bedframe counts pieces. Sofa counts sets (one sales order); the list shows each overdue piece.
           </div>
         </div>
       </section>
@@ -601,16 +604,20 @@ export function ProductionScreen() {
 }
 
 // ---- One production-order card (Production Orders v3) ----------------------
-function PoCard({
+/** Also used by the Home Sales "Customer overdue sets" drill, so a line there looks exactly like it does in this list. */
+export function PoCard({
   po,
   today,
   overdue,
   onClick,
+  deptColor,
 }: {
   po: PO;
   today: string;
   overdue: boolean;
   onClick: () => void;
+  /** Optional (Home Sales overdue drill): a round dot in the department's own colour beside the department name. The stage bar is unchanged. */
+  deptColor?: (code: string) => string;
 }) {
   const [pressed, setPressed] = useState(false);
   const code = str(po, "poNo", "companySOId") || "—";
@@ -684,8 +691,10 @@ function PoCard({
                 whiteSpace: "nowrap",
               }}
             >
-              <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
-                Dept <span style={{ fontWeight: 700, color: tint.fg }}>{si >= 0 ? DEPTS[si].name : "—"}</span>
+              <span style={{ minWidth: 0, display: "flex", alignItems: "center", gap: 5, overflow: "hidden", whiteSpace: "nowrap" }}>
+                <span>Dept</span>
+                {deptColor && si >= 0 ? <span aria-hidden="true" style={{ width: 8, height: 8, flex: "none", borderRadius: "50%", background: deptColor(DEPTS[si].code) }} /> : null}
+                <span style={{ minWidth: 0, fontWeight: 700, color: tint.fg, overflow: "hidden", textOverflow: "ellipsis" }}>{si >= 0 ? DEPTS[si].name : "—"}</span>
               </span>
               <span style={{ flex: "none" }}>{si >= 0 ? `Step ${si + 1} of ${DEPTS.length}` : ""}</span>
             </div>

@@ -1,6 +1,5 @@
 import { freshAll, freshFirst } from "./worker-penalties";
 import { loadRecordedPeriods } from "./outsource-piece";
-import { recordApprovedPieceWages } from "./outsource-issue-pay";
 import type { IssueTarget, TargetLookup } from "./outsource-targets";
 
 type Stmt = {
@@ -432,7 +431,8 @@ export async function issueItem(
 export type UndoOutcome =
   | { kind: "undone"; issue: OutsourceIssue }
   | { kind: "not-found" }
-  | { kind: "already-completed"; issue: OutsourceIssue };
+  | { kind: "already-completed"; issue: OutsourceIssue }
+  | { kind: "pending-approval"; issue: OutsourceIssue };
 
 export async function undoIssue(
   db: Runner,
@@ -445,14 +445,16 @@ export async function undoIssue(
   await db
     .prepare(
       `WITH gone AS (
-         DELETE FROM outsource_issues WHERE id = ? AND org_id = ? AND status = 'INCOMPLETE' RETURNING id
+         DELETE FROM outsource_issues WHERE id = ? AND org_id = ? AND status = 'INCOMPLETE' AND submitted_at IS NULL RETURNING id
        )
        DELETE FROM outsource_issue_cards WHERE issue_id IN (SELECT id FROM gone)`,
     )
     .bind(request.id, request.orgId)
     .run();
   const remaining = await findIssueById(db, request.orgId, request.id);
-  if (remaining) return { kind: "already-completed", issue: remaining };
+  if (remaining) {
+    return { kind: remaining.status === "PENDING_APPROVAL" ? "pending-approval" : "already-completed", issue: remaining };
+  }
   return { kind: "undone", issue: before };
 }
 
@@ -874,30 +876,6 @@ async function closeDoneIssues(
   return closed;
 }
 
-async function recordPayForClosed(
-  db: Runner,
-  orgId: string,
-  closed: readonly OutsourceIssue[],
-  createdBy: string | null,
-): Promise<void> {
-  const seenOrders = new Set<string>();
-  for (const issue of closed) {
-    if (seenOrders.has(issue.productionOrderId)) continue;
-    seenOrders.add(issue.productionOrderId);
-    try {
-      const outcome = await recordApprovedPieceWages(db, { orgId, issue, createdBy, approvedAt: new Date() });
-      if (outcome.kind === "missing-rate" || outcome.kind === "month-locked") {
-        console.warn("[outsource-issue] approved but not recorded in payroll", { issueId: issue.id, outcome });
-      }
-    } catch (error) {
-      console.error(
-        "[outsource-issue] approved and completed, but the payroll record failed; import it from Employees > Outsource",
-        { issueId: issue.id, productionOrderId: issue.productionOrderId, error },
-      );
-    }
-  }
-}
-
 export interface ApprovalContext {
   orgId: string;
   productionOrderId: string;
@@ -911,8 +889,8 @@ async function approveHeldIssues(
   context: ApprovalContext,
 ): Promise<void> {
   const approvedBy = await loadUserName(db, context.officeUserId);
-  const closed = await closeDoneIssues(db, issueIds, approvedBy);
-  await recordPayForClosed(db, context.orgId, closed, context.officeUserId);
+  // Wages come from the completed FAB_SEW cards via syncScannedPieceRecords (HK-0163), not from here.
+  await closeDoneIssues(db, issueIds, approvedBy);
 }
 
 export async function finishIssueHandover(

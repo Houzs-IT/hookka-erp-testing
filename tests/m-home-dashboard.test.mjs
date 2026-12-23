@@ -6,15 +6,15 @@ import { readFileSync } from "node:fs";
 import {
   DASHBOARD_VIEWS, allowedViews, resolveView, legacyDashboardTarget, effectivePeriod, viewAllowsDay, periodMode, switchMode, stepSales,
   stateTile, revenuePoints, niceAxis, pipelineOf, perDayOf, perDayNote, buildForecast, forecastUnit, fcTone,
-  customerRows, catRev, topPlusOthers, periodResolved, fitLabel, wrapLabel, attribute, productsSold, stateSlices, donutArcs, problemDest, titleCase, todayLabel,
+  customerRows, catRev, topPlusOthers, periodResolved, fitLabel, wrapLabel, attribute, productsSold, stateSlices, donutArcs, problemDest, titleCase, todayLabel, greetingWord,
 } from "../src/pages/m/screens/dashboard/home-lib.ts";
 
 const read = (p) => readFileSync(new URL(`../src/pages/m/${p}`, import.meta.url), "utf8");
 
 // ---- views ----------------------------------------------------------------
-test("six views, in the desktop order; Sales, Operations and Employees are built, the rest are Soon", () => {
+test("six views, in the desktop order; Sales, Operations, Employees and Finance are built, the rest are Soon", () => {
   assert.deepEqual(DASHBOARD_VIEWS.map((v) => v.key), ["sales", "operations", "people", "service", "finance", "ocr"]);
-  assert.deepEqual(DASHBOARD_VIEWS.filter((v) => v.built).map((v) => v.key), ["sales", "operations", "people"]);
+  assert.deepEqual(DASHBOARD_VIEWS.filter((v) => v.built).map((v) => v.key), ["sales", "operations", "people", "finance"]);
 });
 
 test("a tab-restricted role sees only its tabs; everyone else sees all six", () => {
@@ -50,7 +50,7 @@ test("legacy /m/dashboard links keep the view and every period parameter", () =>
 
 test("routes: / is the dashboard, /dashboard[/:tab] redirect, the old Home is no longer routed", () => {
   const layout = read("MobileLayout.tsx");
-  assert.match(layout, /<Route path="\/" element=\{<DashboardRoute \/>\} \/>/);
+  assert.match(layout, /<Route path="\/" element=\{<><DashboardRoute \/><MissedTargetAlert \/><\/>\} \/>/);
   assert.match(layout, /<Route path="dashboard" element=\{<DashboardRoute legacy \/>\} \/>/);
   assert.match(layout, /<Route path="dashboard\/:tab" element=\{<DashboardRoute legacy \/>\} \/>/);
   assert.doesNotMatch(layout, /screens\/Home"/);
@@ -58,8 +58,9 @@ test("routes: / is the dashboard, /dashboard[/:tab] redirect, the old Home is no
 
 test("Dashboard Prototype is gone from the drawer / More list and the tablet rail", () => {
   assert.doesNotMatch(read("nav.ts"), /Dashboard Prototype/);
-  assert.doesNotMatch(read("components/LeftRail.tsx"), /Dashboard Prototype|"\/m\/dashboard"/);
-  assert.match(read("components/LeftRail.tsx"), /label: "Dashboard", icon: LayoutDashboard, path: "\/m"/);
+  // The rail keeps main's menu (owner 2026-10-24: /m is Home, "Dashboard" opens /m/dashboard); the staging
+  // rename of the Home item to "Dashboard" is NOT part of this change.
+  assert.doesNotMatch(read("components/LeftRail.tsx"), /Dashboard Prototype/);
 });
 
 // ---- period ---------------------------------------------------------------
@@ -284,7 +285,7 @@ test("problem tiles lead to a real list or say they cannot", () => {
 test("text helpers", () => {
   assert.equal(titleCase("IN_PRODUCTION"), "In Production");
   assert.equal(titleCase("(no category)"), "(no category)");
-  assert.equal(todayLabel(new Date(2026, 9, 30)), "Fri, 30 Oct 2026");
+  assert.equal(todayLabel(new Date(Date.UTC(2026, 9, 30))), "Fri, 30 Oct 2026", "reads a Malaysia wall-clock Date through its UTC fields");
 });
 
 test("no desktop dashboard view is embedded and no prototype sample value is shipped", () => {
@@ -336,7 +337,7 @@ test("a user without dashboard access gets the permission-filtered module list a
   const src = read("screens/dashboard/HomeDashboard.tsx");
   assert.match(src, /if \(!isNavAllowed\(DASHBOARD_NAV_HREF\)\) return <FallbackHome \/>;/);
   assert.match(src, /visibleModuleGroups\(isNavAllowed\)/);
-  const fallback = src.slice(src.indexOf("function FallbackHome"), src.indexOf("// Today's problems"));
+  const fallback = src.slice(src.indexOf("function FallbackHome"), src.indexOf("function PeriodCalendar("));
   assert.doesNotMatch(fallback, /useSalesData|useProblemTiles|useCachedJson/);
 });
 
@@ -403,7 +404,7 @@ test("Phase 3 fixes: state highlight toggles, belongs to its period, and never d
 test("Phase 3 fixes: a failed overview no longer hides the live Pending / Outstanding tiles, and the tag never says LIVE for an unavailable value", () => {
   const a = read("screens/dashboard/HomeSalesA.tsx");
   assert.doesNotMatch(a, /if \(data\.overview\.failure && !ov\) \{/);
-  assert.match(a, /const liveNow = stateTile\(periodKey, null, null, 0, curYm\)\.kind === "live";/);
+  assert.match(a, /const periodLive = stateTile\(periodKey, null, null, 0, curYm\)\.kind === "live";/);
   assert.match(a, /tag: failed \? "UNAVAILABLE" : liveNow \? "LIVE" : "MONTH-END"/);
   assert.match(a, /Could not load the Sales and Invoices totals\./);
 });
@@ -447,7 +448,7 @@ test("Phase 4 fixes: forecast months are short like Home v10, and the top-seller
   assert.match(a, /unit === "month" \? f\.label\.slice\(0, 3\) : f\.label/);
   const sheets = read("screens/dashboard/home-sheets.tsx");
   assert.match(sheets, /title: `\$\{s\.code\} · \$\{a\.periodText\}`,/);
-  assert.match(sheets, /sub: "Customers who bought it",/);
+  assert.match(sheets, /customers who bought it`,/); // v12: "<Category> · customers who bought it"
   assert.doesNotMatch(sheets, /by customer/);
 });
 
@@ -464,4 +465,36 @@ test("Phase 4 fixes: a label wraps to two lines when the name does not fit besid
   assert.equal(wrapLabel("Desa", "19%", 20, w, true).lines.length, 1, "a single word cannot wrap");
   const src = read("screens/dashboard/HomeDonut.tsx");
   assert.match(src, /\{` \$\{pct\}`\}/, "the percentage is always appended to the last line");
+});
+
+// Owner 2026-11-20 (Home Sales v12) restored Today's problems on the phone Home, superseding the 2026-11-11 removal.
+// Same tiles as the desktop strip (use-problem-tiles.ts); the /m/dashboard shell (DashboardScreen) still shows none.
+test("phone Home shows Today's problems from the desktop tile rules", () => {
+  const src = readFileSync("src/pages/m/screens/dashboard/HomeDashboard.tsx", "utf8");
+  assert.match(src, /useProblemTiles/);
+  assert.match(src, /aria-label="Today's problems"/);
+});
+
+test("the Home date, greeting and today follow the Malaysia clock, not the phone's zone", () => {
+  // 2026-10-30 18:30 UTC is already 02:30 on 31 Oct in Malaysia (UTC+8): the label and the greeting must say Saturday 31 Oct, morning.
+  const my = new Date(Date.UTC(2026, 9, 30, 18, 30) + 8 * 3600_000);
+  assert.equal(todayLabel(my), "Sat, 31 Oct 2026");
+  assert.equal(greetingWord(my), "Good morning");
+  assert.equal(greetingWord(new Date(Date.UTC(2026, 9, 31, 13, 0))), "Good afternoon");
+  assert.equal(greetingWord(new Date(Date.UTC(2026, 9, 31, 19, 0))), "Good evening");
+  const dir = "../src/pages/m/screens/dashboard/";
+  const home = readFileSync(new URL(dir + "HomeDashboard.tsx", import.meta.url), "utf8");
+  const hooks = readFileSync(new URL(dir + "hooks.ts", import.meta.url), "utf8");
+  assert.match(home, /const today = todayYmdMY\(\);/, "the shell's today is the Malaysia date");
+  assert.match(hooks, /resolvePeriod\(raw, months, todayYmdMY\(\)/, "the period a bare URL opens on is the Malaysia date");
+  assert.doesNotMatch(home, /ymd\(new Date\(\)\)/);
+  assert.doesNotMatch(hooks, /ymd\(new Date\(\)\)/);
+});
+
+test("D6-H1: Pending delivery / Outstanding are always live; a finished month says so instead of NO RECORD", () => {
+  const a = read("screens/dashboard/HomeSalesA.tsx");
+  assert.doesNotMatch(a, /ov\.stateKpis/, "never read the unserved saved snapshot");
+  assert.match(a, /const pdTile: StateTile \| null = livePending != null \? \{ kind: "live", sen: livePending \} : null;/);
+  assert.match(a, /const outTile: StateTile \| null = liveOut != null \? \{ kind: "live", sen: liveOut \} : null;/);
+  assert.match(a, /Live today, not month-end/);
 });

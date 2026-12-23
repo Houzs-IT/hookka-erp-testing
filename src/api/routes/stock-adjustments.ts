@@ -35,9 +35,14 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
+import { idempotent } from "../lib/idempotency";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
+import { capList } from "../lib/list-cap";
+import { mytYymm } from "../../lib/doc-number";
+import { docNoGuardStatements, withDocNoRetry } from "../lib/doc-no-guard";
+import { roundSen } from "../../lib/utils";
 
 const app = new Hono<Env>();
 
@@ -106,10 +111,7 @@ function genId(): string {
 // ADJ-YYMM-NNN sequential, human-readable adjustment number. Added
 // 2026-04-28 — older rows have NULL adjNo until backfilled.
 async function nextAdjNo(db: D1Database): Promise<string> {
-  const now = new Date();
-  const yymm = `${String(now.getFullYear()).slice(2)}${String(
-    now.getMonth() + 1,
-  ).padStart(2, "0")}`;
+  const yymm = mytYymm();
   const prefix = `ADJ-${yymm}-`;
   const res = await db
     .prepare(
@@ -182,11 +184,11 @@ app.get("/", async (c) => {
   const where = `WHERE ${clauses.join(" AND ")}`;
   const res = await c.var.DB
     .prepare(
-      `SELECT * FROM stock_adjustments ${where} ORDER BY adjustedAt DESC LIMIT 500`,
+      `SELECT * FROM stock_adjustments ${where} ORDER BY adjustedAt DESC LIMIT 501`,
     )
     .bind(...params)
     .all<StockAdjustmentRow>();
-  const data = (res.results ?? []).map(rowToApi);
+  const data = capList(c, res.results, 500).map(rowToApi);
   return c.json({ success: true, data, total: data.length });
 });
 
@@ -206,7 +208,30 @@ app.get("/", async (c) => {
 //   caseId?: string,        // service_cases.id — SERVICE_REPLACEMENT backlink
 // }
 // ---------------------------------------------------------------------------
-app.post("/", async (c) => {
+// The batch is one transaction. A subtraction that would leave less than zero
+// raises (the CAST of a value naming a column cannot be folded early), so the
+// whole batch rolls back — same marker pattern as grn.ts GRN_LINE_RACE_MARKER.
+const STOCK_SHORT_MARKER = "stock_adj_short";
+function outGuarded(
+  db: D1Database,
+  table: string,
+  col: string,
+  id: string,
+  qty: number,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE ${table}
+          SET ${col} = CASE
+                WHEN ${col} >= ? THEN ${col} - ?
+                ELSE CAST('${STOCK_SHORT_MARKER}:' || id AS DOUBLE PRECISION)
+              END
+        WHERE id = ?`,
+    )
+    .bind(qty, qty, id);
+}
+
+app.post("/", idempotent(), async (c) => {
   const denied = await requirePermission(c, "inventory", "create");
   if (denied) return denied;
   await ensureStockAdjustmentColumns(c.var.DB);
@@ -215,7 +240,7 @@ app.post("/", async (c) => {
     const type = body.type as AdjustmentType;
     const itemId = body.itemId as string;
     const qtyDelta = Number(body.qtyDelta);
-    const unitCostSen = Number(body.unitCostSen) || 0;
+    const unitCostSen = roundSen(Number(body.unitCostSen) || 0);
     const reason = body.reason as AdjustmentReason;
 
     // ---- validate ----
@@ -241,6 +266,14 @@ app.post("/", async (c) => {
           error:
             "reason must be one of FOUND/DAMAGED/COUNT_CORRECTION/WRITE_OFF/SERVICE_REPLACEMENT/OTHER",
         },
+        400,
+      );
+    }
+    // An RM stock-IN with no cost writes a 0-sen FIFO layer that later
+    // consumption values at zero. WIP/FG write no layer and have no cost source.
+    if (qtyDelta > 0 && type === "RM" && !(unitCostSen > 0)) {
+      return c.json(
+        { success: false, error: "Unit cost must be greater than 0 for a raw-material stock-in" },
         400,
       );
     }
@@ -313,7 +346,7 @@ app.post("/", async (c) => {
 
     // ---- compose all writes ----
     const id = genId();
-    const adjNo = await nextAdjNo(c.var.DB);
+    let adjNo = await nextAdjNo(c.var.DB);
     const direction: "IN" | "OUT" = qtyDelta > 0 ? "IN" : "OUT";
     const nowIso = new Date().toISOString();
     const today = nowIso.split("T")[0];
@@ -389,7 +422,9 @@ app.post("/", async (c) => {
     // 1. stock_adjustments — the canonical record. unitCostSen reflects the
     // FIFO-derived effective cost for RM OUT (vs the operator's claimed
     // pre-fill); totalCostSen is the true cost out of stock.
-    stmts.push(
+    // H3 B2: the batch opens with the numbering lock + "still free" check
+    // (doc-no-guard.ts); on a clash the number is re-read and both swapped.
+    const headerInsert = (no: string): D1PreparedStatement =>
       c.var.DB.prepare(
         `INSERT INTO stock_adjustments (id, adjNo, type, itemId, itemCode, itemName,
            qtyDelta, unitCostSen, totalCostSen, direction, reason, notes,
@@ -397,7 +432,7 @@ app.post("/", async (c) => {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         id,
-        adjNo,
+        no,
         type,
         itemId,
         itemCode,
@@ -413,8 +448,8 @@ app.post("/", async (c) => {
         nowIso,
         caseId,
         nowIso,
-      ),
-    );
+      );
+    stmts.push(...docNoGuardStatements(c.var.DB, "stock_adjustments", adjNo), headerInsert(adjNo));
 
     // 2. stock_movements — audit ledger ("what physically moved")
     const movementType = direction === "IN" ? "STOCK_IN" : "STOCK_OUT";
@@ -484,13 +519,18 @@ app.post("/", async (c) => {
       );
     }
 
-    // 4. UPDATE the parent item's qty + (for RM IN) create FIFO batch
+    // 4. UPDATE the parent item's qty + (for RM IN) create FIFO batch.
+    // A subtraction re-checks the on-hand qty inside the batch (outGuarded):
+    // the guard above read it before the batch, so two saves at once could
+    // both pass it and take the qty below zero.
+    const qtyUpdate = (table: string, col: string): D1PreparedStatement =>
+      direction === "OUT"
+        ? outGuarded(c.var.DB, table, col, itemId, -qtyDelta)
+        : c.var.DB.prepare(
+            `UPDATE ${table} SET ${col} = ${col} + ? WHERE id = ?`,
+          ).bind(qtyDelta, itemId);
     if (type === "RM") {
-      stmts.push(
-        c.var.DB.prepare(
-          `UPDATE raw_materials SET balanceQty = balanceQty + ? WHERE id = ?`,
-        ).bind(qtyDelta, itemId),
-      );
+      stmts.push(qtyUpdate("raw_materials", "balanceQty"));
       // Positive delta on RM = new FIFO cost layer.
       if (direction === "IN") {
         stmts.push(
@@ -521,28 +561,37 @@ app.post("/", async (c) => {
         for (const layer of fifoPlan) {
           if (!layer.batchId) continue;
           stmts.push(
-            c.var.DB.prepare(
-              `UPDATE rm_batches SET remainingQty = remainingQty - ? WHERE id = ?`,
-            ).bind(layer.qty, layer.batchId),
+            outGuarded(c.var.DB, "rm_batches", "remainingQty", layer.batchId, layer.qty),
           );
         }
       }
     } else if (type === "WIP") {
-      stmts.push(
-        c.var.DB.prepare(
-          `UPDATE wip_items SET stockQty = stockQty + ? WHERE id = ?`,
-        ).bind(qtyDelta, itemId),
-      );
+      stmts.push(qtyUpdate("wip_items", "stockQty"));
     } else {
       // FG: adjust the batch's remaining qty
-      stmts.push(
-        c.var.DB.prepare(
-          `UPDATE fg_batches SET remainingQty = remainingQty + ? WHERE id = ?`,
-        ).bind(qtyDelta, itemId),
-      );
+      stmts.push(qtyUpdate("fg_batches", "remainingQty"));
     }
 
-    await c.var.DB.batch(stmts);
+    try {
+      await withDocNoRetry(async (tryNo) => {
+        if (tryNo > 0) {
+          adjNo = await nextAdjNo(c.var.DB);
+          stmts.splice(0, 3, ...docNoGuardStatements(c.var.DB, "stock_adjustments", adjNo), headerInsert(adjNo));
+        }
+        await c.var.DB.batch(stmts);
+      });
+    } catch (e) {
+      if (String(e instanceof Error ? e.message : e).includes(STOCK_SHORT_MARKER)) {
+        return c.json(
+          {
+            success: false,
+            error: `Cannot subtract ${Math.abs(qtyDelta)} from ${itemCode} — another save just took that stock. Nothing was saved. Reload and try again.`,
+          },
+          409,
+        );
+      }
+      throw e;
+    }
 
     const created = await c.var.DB
       .prepare(`SELECT * FROM stock_adjustments WHERE id = ?`)

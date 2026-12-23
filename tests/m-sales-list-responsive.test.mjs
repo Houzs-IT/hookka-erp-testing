@@ -13,7 +13,10 @@ import { resolve as resolvePath } from "node:path";
 import { renderScreen, listFixture } from "./_ssr-sales.mjs";
 
 const LIST = ["src/pages/m/screens/SalesScreen.tsx", "SalesScreen"];
-const render = (opts) => renderScreen(...LIST, { route: "/m/sales", routePath: "/m/sales", ...opts });
+// The list opens on "Open" (BUG-2026-12-01-650); these checks need every fixture row, so they open "All"
+// through the URL view state (?v=), which is also how Back restores a list.
+const ALL = `/m/sales?v=${encodeURIComponent(JSON.stringify({ chip: "all" }))}`;
+const render = (opts) => renderScreen(...LIST, { route: ALL, routePath: "/m/sales", ...opts });
 const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 const WIDE_GRID = "grid-template-columns:repeat(auto-fill, minmax(min(100%, 320px), 1fr))";
 const FLEX_COLUMN = "display:flex;flex-direction:column;gap:11px;padding:8px 18px 120px";

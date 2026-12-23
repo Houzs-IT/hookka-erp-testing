@@ -24,6 +24,8 @@
 import type { MiddlewareHandler } from "hono";
 import type { Env } from "../worker";
 import { stagingViewAsUser } from "./staging-view-as"; // staging-only, never PR into main
+import { MCP_TOKEN_PREFIX, resolveAccessToken, revokeUserTokens, type McpIdentity } from "./mcp-store";
+import { MCP_ACTION_HEADER, MCP_APPROVED_HEADER, MCP_INNER_HEADER, isMcpInner, recallVerified, takeApprovedWrite, takeConfirmedAction } from "./mcp-inner";
 
 // Exact-match endpoints that always bypass the dashboard auth gate.
 export const PUBLIC_PATHS = [
@@ -42,6 +44,7 @@ export const PUBLIC_PATHS = [
   // Houzs Connect checking a Hookka account, server to server. The handler
   // checks Connect's own key (CONNECT_LOGIN_KEY) before anything else.
   "/api/connect/verify-login",
+  "/api/connect/users",
   // Note: /api/auth/totp/setup-start, /setup-confirm and /dismiss-prompt
   // are NOT public — they require an active dashboard session (the caller
   // is already logged in). They flow through the normal cookie/bearer
@@ -227,6 +230,27 @@ async function constantTimeEqualStr(a: string, b: string): Promise<boolean> {
   return diff === 0;
 }
 
+// Refresh user_sessions.last_seen_at for the "Signed-in devices" list
+// (lib/user-sessions.ts), skipping the write when it is under 15 minutes old.
+// Every error is swallowed — including "column does not exist" before
+// ensureSessionDeviceColumns has run on this database: a stale "last active"
+// is cosmetic, a failed request is not. Lives here (not in user-sessions.ts)
+// because that module imports this one.
+const LAST_SEEN_STALE_MS = 15 * 60 * 1000;
+async function touchLastSeen(db: D1Database, token: string): Promise<void> {
+  const now = Date.now();
+  try {
+    await db
+      .prepare(
+        "UPDATE user_sessions SET last_seen_at = ? WHERE token = ? AND (last_seen_at IS NULL OR last_seen_at < ?)",
+      )
+      .bind(new Date(now).toISOString(), token, new Date(now - LAST_SEEN_STALE_MS).toISOString())
+      .run();
+  } catch {
+    /* cosmetic — see comment above */
+  }
+}
+
 export async function sessionCacheKey(token: string): Promise<string> {
   const buf = await crypto.subtle.digest(
     "SHA-256",
@@ -278,6 +302,13 @@ export async function purgeUserSessions(
 
   if (kv && tokens.length > 0) {
     await Promise.all(tokens.map((t) => invalidateSessionCache(kv, t)));
+  }
+  // The AI connector's tokens go with the sessions (deactivate / delete /
+  // password reset / role change): an AI app must not outlive the login.
+  try {
+    await revokeUserTokens(db, userId);
+  } catch (err) {
+    console.warn("[auth] MCP token revoke failed:", err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -379,6 +410,38 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
     return c.json({ success: false, error: "Unauthorized" }, 401);
   }
 
+  // -------- MCP connector token (docs/plans/mcp-connector.md) ----------
+  // An AI app's `hkmcp_` token is honoured ONLY on the in-process call the
+  // MCP tool runner makes (routes/mcp.ts innerGet, proven by MCP_INNER_HEADER)
+  // and ONLY for GET: the connector is read-only by construction, and the
+  // token cannot be replayed straight at /api/* to skip its module gate and
+  // field redaction (owner 2026-11-25 「确保安全性问题」).
+  // The ONE exception to GET-only (owner 2026-11-26 「先确认再做」): a meeting
+  // or an email the person confirmed — inner secret + action header + an action
+  // armed for this token/method/path in this request + ACTION_ALLOWLIST, all in
+  // mcp-inner.ts takeConfirmedAction. Anything else stays 403.
+  if (!cookieToken && token.startsWith(MCP_TOKEN_PREFIX)) {
+    if (!isMcpInner(c.req.header(MCP_INNER_HEADER))) {
+      return c.json({ success: false, error: "AI connector tokens are only accepted through /api/mcp" }, 403);
+    }
+    const mcpWrite = c.req.method !== "GET" && c.req.method !== "HEAD";
+    if (mcpWrite && !c.req.header(MCP_ACTION_HEADER)) {
+      return c.json({ success: false, error: "The AI connector is read-only" }, 403);
+    }
+    // Verified at the door of this same request (routes/mcp.ts); else check now.
+    const id = recallVerified<McpIdentity>(token) ?? (await resolveAccessToken(c.var.DB, token).catch(() => null));
+    if (!id) return c.json({ success: false, error: "Unauthorized" }, 401);
+    if (mcpWrite && !takeConfirmedAction(c.req.header(MCP_ACTION_HEADER), id.tokenId, c.req.method, path)) {
+      return c.json({ success: false, error: "The AI connector is read-only" }, 403);
+    }
+    const setVar = (c as unknown as { set: (k: string, v: unknown) => void }).set;
+    setVar.call(c, "userId", id.userId);
+    setVar.call(c, "userRole", id.role);
+    if (id.orgId) setVar.call(c, "orgId", id.orgId);
+    setVar.call(c, "mcpTokenId", id.tokenId);
+    return next();
+  }
+
   // -------- CSRF: double-submit cookie ---------------------------------
   // Only enforce when the caller authenticated via the cookie path (the
   // browser session). Bearer-token callers (legacy + scripts) are immune to
@@ -445,6 +508,10 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
       c.executionCtx.waitUntil(
         kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttl }),
       );
+      // "Signed-in devices" last-active time (lib/user-sessions.ts). Only on a
+      // cache miss, so at most once per SESSION_CACHE_TTL_S per session, and
+      // never awaited — it cannot slow or fail this request.
+      c.executionCtx.waitUntil(touchLastSeen(c.var.DB, token));
     }
   }
 
@@ -525,9 +592,11 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
       row.orgId,
     );
   }
-  // Staging "view as": the viewed account's org wins.
-  if (viewAs?.orgId) {
-    (c as unknown as { set: (k: string, v: unknown) => void }).set("orgId", viewAs.orgId);
+  // A write the person approved in Hookka for their AI app (mcp-admin.ts
+  // /me/approvals/:id/approve): marked so the audit says ai-connector.
+  const approvedNonce = c.req.header(MCP_APPROVED_HEADER);
+  if (approvedNonce && c.req.method !== "GET" && takeApprovedWrite(approvedNonce, String(row.userId), c.req.method, path)) {
+    (c as unknown as { set: (k: string, v: unknown) => void }).set("mcpApprovedWrite", true);
   }
 
   await next();

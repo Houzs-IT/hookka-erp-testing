@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { MissedTargetAlert } from "@/pages/dashboards/MissedTargetAlert";
 import { Navigate, Routes, ScrollRestoration, useLocation } from "react-router-dom";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { prefetchRoutesWhenIdle } from "@/lib/prefetch-routes";
@@ -6,39 +7,24 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { ToastProvider, useToast } from "@/components/ui/toast";
-import { useConfirm } from "@/components/ui/confirm-dialog";
 import { fetchVariantsConfig } from "@/lib/kv-config";
 import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
 import { DASHBOARD_ROUTE_ELEMENTS } from "@/dashboard-routes";
 import { FloatingChatButton } from "@/components/assistant/FloatingChatButton";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
-import { isMobileClassDevice, prefersDesktop, setPreferDesktop, shouldRedirectToMobile } from "@/lib/prefer-desktop";
+import { isPhoneUa, prefersDesktop, setPreferDesktop, shouldRedirectToMobile } from "@/lib/prefer-desktop";
+import { phoneTargetForDesktopPath } from "@/pages/m/lib/notification-links";
+import { HighlightFromUrl } from "@/components/HighlightFromUrl";
 
 // Lives inside ToastProvider so it can pop a toast when a new deploy lands.
-// Polls for a new bundle hash every 2 min + on focus. On change: offers an
-// immediate reload, and — whatever the answer — reloads on the next page
-// change anyway (never mid-form), so no tab stays on an old deploy.
+// Polls for a new bundle hash every 2 min + on focus. On change: a toast only,
+// then reloads on the next page change (never mid-form), so no tab stays on an
+// old deploy. HK-0146: no blocking "Reload?" dialog — it popped up on every
+// deploy mid-work and added nothing the next-page-change reload doesn't do.
 function NewVersionWatcher() {
   const { toast } = useToast();
-  const { confirm } = useConfirm();
   useAutoUpdateOnNavigate(() => {
-      toast.info("A new version is available — it will load on your next page change.");
-      // After the toast, prompt for reload. Delay so the toast is visible.
-      // Fires from useVersionCheck's onNewVersion callback (not a render),
-      // so useTimeout doesn't apply — this is a one-shot reaction to an
-      // event, not a lifecycle-bound effect.
-      // eslint-disable-next-line no-restricted-syntax -- one-shot delay inside event-style callback, not in a React effect
-      window.setTimeout(async () => {
-        if (
-          await confirm({
-            title: "Reload for new version?",
-            message: "A new version is available. Reload now? Unsaved changes may be lost.",
-            confirmLabel: "Reload",
-          })
-        ) {
-          window.location.reload();
-        }
-      }, 1500);
+    toast.info("A new version is available — it will load on your next page change.");
   });
   return null;
 }
@@ -46,7 +32,7 @@ function NewVersionWatcher() {
 const SIDEBAR_COLLAPSED_KEY = "hookka:sidebar:collapsed";
 
 export default function DashboardLayout() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
 
   // Sidebar collapse state lives here (not inside <Sidebar/>) so the main
   // content's left padding can stay synced with the sidebar's actual width.
@@ -77,20 +63,6 @@ export default function DashboardLayout() {
   // sidebar full (not the icons-only rail) so the drawer is readable.
   const isMobile = useMediaQuery("(max-width: 767px)");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-
-  // Publishes the sticky top block's live height as --app-sticky-h on <html>,
-  // so a page with its own sticky header (the dashboard) docks UNDER it instead
-  // of over it. It wraps to 2-3 rows below lg, so it cannot be a constant.
-  const stickyRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = stickyRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() =>
-      document.documentElement.style.setProperty("--app-sticky-h", `${el.offsetHeight}px`),
-    );
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
   const closeMobileNav = useCallback(() => setMobileNavOpen(false), []);
 
   // Auto-collapse on narrow / portrait viewports — the always-on 240px
@@ -166,23 +138,25 @@ export default function DashboardLayout() {
     };
   }, [pathname]);
 
-  // Phones, foldables, iPads and Android tablets get the dedicated /m mobile
-  // app (owner 2026-10-22; this reverses the 2026-06-28 "iPad uses desktop"
-  // decision). iPadOS 13+ reports a "Macintosh" UA, so it is recognised by that
-  // UA plus touch points (a Mac reports 0) -- see isMobileClassDevice. Anything
-  // ambiguous, and every desktop or laptop, stays here. The worker portal
-  // (/worker) is a separate layout and never reaches here. The early return is
-  // AFTER all hooks above (rules-of-hooks safe). "Open desktop app" in /m lets a
-  // device through for the session (src/lib/prefer-desktop.ts); it then gets a
-  // way back below. The redirect is one-way (desktop -> /m) so it cannot loop.
+  // Phones (incl. foldables) get the dedicated /m mobile app; iPad + desktop
+  // keep this desktop shell (owner 2026-06-28: phones/folds → /m, "iPad 用电脑
+  // 版本"). So the redirect matches phone-class UAs only — iPhone, iPod, and
+  // Android (a folded foldable is phone-width and /m has a fold layout). iPad
+  // is deliberately EXCLUDED: old iPads send "iPad" (no longer matched) and
+  // iPadOS 13+ already reports a "Macintosh" desktop UA — both stay on desktop.
+  // A small *desktop* window also stays on desktop (no mobile UA token). The
+  // worker portal (/worker) is a separate layout and never reaches here. The
+  // early return is AFTER all hooks above (rules-of-hooks safe).
+  // "Open the full desktop app" in /m More lets a phone through for the
+  // session (src/lib/prefer-desktop.ts); it then gets a way back below.
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-  const touchPoints = typeof navigator !== "undefined" ? navigator.maxTouchPoints : undefined;
-  if (shouldRedirectToMobile(ua, prefersDesktop(), touchPoints)) return <Navigate to="/m" replace />;
-  const mobileClassOnDesktop = isMobileClassDevice(ua, touchPoints);
+  if (shouldRedirectToMobile(ua, prefersDesktop())) return <Navigate to={phoneTargetForDesktopPath(pathname, search)} replace />; // D6-H4: keep the record / dashboard tab, not just Home
+  const phoneOnDesktop = isPhoneUa(ua);
 
   return (
     <ToastProvider>
       <NewVersionWatcher />
+      <MissedTargetAlert />
       <div className="h-full">
         {/* App chrome is hidden when printing so a report page prints clean
             (only the routed <main> content — e.g. the Hookka Report). */}
@@ -197,16 +171,13 @@ export default function DashboardLayout() {
         {/* Full-width on phones (no rail); rail-padded at md+. Print drops the
             rail offset so content starts at the page edge. */}
         <div className={`pl-0 ${sidebarCollapsed ? "md:pl-14" : "md:pl-60"} transition-all duration-300 print:!pl-0`}>
-          {/* Sticky as one block: a sticky child cannot leave its parent, so
-              the header's own sticky did nothing while this wrapper scrolled.
-              z-[35]: above the DataGrid sticky header (z-30), below the phone menu (z-40). */}
-          <div ref={stickyRef} className="sticky top-0 z-[35] print:hidden">
+          <div className="print:hidden">
             <Topbar />
             <Breadcrumbs />
           </div>
           {/* Extra bottom padding on phones so content clears the bottom nav. */}
           <main className="p-4 pb-24 md:p-6 print:!p-0">
-            {mobileClassOnDesktop && (
+            {phoneOnDesktop && (
               <a
                 href="/m"
                 onClick={() => setPreferDesktop(false)}
@@ -231,6 +202,7 @@ export default function DashboardLayout() {
         </div>
       </div>
       <ScrollRestoration />
+      <HighlightFromUrl />
     </ToastProvider>
   );
 }

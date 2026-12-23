@@ -59,6 +59,8 @@
 // real dependency. The branch dimension is not optional.
 // ---------------------------------------------------------------------------
 
+import { branchEndsBelow, inBranchOrder, isSideStart } from "./branch-upstream";
+
 /** A step is finished for its department. Both statuses mean done — the same
  *  pair `compliance-report.ts` and the WIP cascade already use. */
 const DONE_STATUSES: ReadonlySet<string> = new Set(["COMPLETED", "TRANSFERRED"]);
@@ -74,6 +76,8 @@ export type SequenceCard = {
   sequence?: number | null;
   wipKey?: string | null;
   branchKey?: string | null;
+  /** DIVAN | HEADBOARD | SOFA_* — read by sequence-lock-scope.ts only. */
+  wipType?: string | null;
 };
 
 export type SequenceBlocker = {
@@ -111,11 +115,15 @@ function seqOf(card: SequenceCard): number {
  */
 export function sequenceBlockers(
   card: SequenceCard,
-  allCards: SequenceCard[],
+  cards: SequenceCard[],
 ): SequenceBlocker[] {
+  const allCards = inBranchOrder(cards);
+  // Foam Cutting starts from raw foam: nothing in its branch comes before it.
+  if (isSideStart({ departmentCode: card.departmentCode ?? allCards.find((c) => c.id === card.id)?.departmentCode })) return [];
+
   const wipKey = card.wipKey ?? "";
   const branchKey = card.branchKey ?? "";
-  const mySeq = seqOf(card);
+  const mySeq = seqOf(allCards.find((c) => c.id === card.id) ?? card);
   const chain = allCards.filter(
     (c) => c.id !== card.id && (c.wipKey ?? "") === wipKey,
   );
@@ -135,15 +143,10 @@ export function sequenceBlockers(
   //    earlier card in that branch is that terminal's own problem, and listing
   //    it would tell the operator to chase a step that is not next.
   if (branchKey === "") {
-    const terminalByBranch = new Map<string, SequenceCard>();
-    for (const c of chain) {
-      const bk = c.branchKey ?? "";
-      if (bk === "") continue;
-      if (seqOf(c) >= mySeq) continue;
-      const cur = terminalByBranch.get(bk);
-      if (!cur || seqOf(c) > seqOf(cur)) terminalByBranch.set(bk, c);
-    }
-    for (const terminal of terminalByBranch.values()) {
+    const others = chain
+      .filter((c) => (c.branchKey ?? "") !== "")
+      .map((c) => ({ ...c, wipKey }));
+    for (const terminal of branchEndsBelow({ ...card, wipKey }, others)) {
       if (isDone(terminal) || isDead(terminal)) continue;
       out.push(terminal);
     }
@@ -182,3 +185,4 @@ export function blockerMessage(blockers: SequenceBlocker[]): string {
     ? `${names[0]} must be completed first.`
     : `These must be completed first: ${names.join(", ")}.`;
 }
+

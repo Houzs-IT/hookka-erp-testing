@@ -33,6 +33,8 @@ import {
   clientIp,
 } from "../lib/rate-limit";
 import { emitAudit } from "../lib/audit";
+import { hashResetToken, resetTokenCandidates } from "../lib/reset-token";
+import { stampSessionDevice } from "../lib/user-sessions";
 import { provisionPersonalMailbox } from "../lib/mail-provision";
 import { issuePendingTotpToken } from "../lib/totp-pending";
 import {
@@ -99,18 +101,12 @@ type UserRow = {
   // a TOTP code (or recovery code) before /login issues a session.
   totpSecret?: string | null;
   totpEnrolledAt?: string | null;
-  totp_enrolled_at?: string | null;
   // TRUE while the account still carries the password an ADMIN chose for it.
   // Until the person changes it, nothing the account does can be attributed to
   // them — the admin knows the credential too. Dual-keyed: the column is
   // snake_case and db-pg camelCases it on read.
   mustChangePassword?: boolean | number | null;
   must_change_password?: boolean | number | null;
-  // The same photo the Org Chart shows; the header avatar reads it from /me.
-  photoFileId?: string | null;
-  photo_file_id?: string | null;
-  department?: string | null;
-  position?: string | null;
 };
 
 function publicUser(u: UserRow) {
@@ -123,12 +119,6 @@ function publicUser(u: UserRow) {
     // Surfaced so the app can make the first thing an admin-created user does
     // be choosing their own password. Nothing else depends on it.
     mustChangePassword: mustChange === true || mustChange === 1,
-    photoFileId: u.photoFileId ?? u.photo_file_id ?? null,
-    department: u.department ?? "",
-    position: u.position ?? "",
-    // Drives the profile menu: "Set up two-step sign-in" or "is on". A flag
-    // only; the secret never leaves the server.
-    twoFactorOn: !!(u.totpEnrolledAt ?? u.totp_enrolled_at),
   };
 }
 
@@ -322,6 +312,10 @@ app.post("/login", async (c) => {
     ),
   ]);
 
+  // "Signed-in devices" — record browser + IP on the new session (best-effort,
+  // never blocks sign-in). See lib/user-sessions.ts.
+  await stampSessionDevice(c, token);
+
   // P6.3 — count successful logins for the dashboard.
   emitCounter(c, "auth.login_success", { resource: user.role });
   // Reset the rate-limit counter on successful login so today's attempts
@@ -395,13 +389,7 @@ app.post("/login", async (c) => {
 // (reading 'user')"). A SUPER_ADMIN (nico) locked himself out exactly this way.
 // Until the verify flow ships, disable BOTH the hard gate AND the soft prompt
 // that lures admins into enrolling. Flip back to true when login-verify exists.
-//
-// 2026-10-23: the code step now exists on the login page (both layouts), so the
-// gate is back ON — an account that has set up 2FA must enter its code. The
-// set-up PROMPT stays off on its own switch until the owner decides who must
-// use 2FA; the gate only ever affects accounts that chose to enrol.
-const TOTP_LOGIN_ENFORCEMENT_ENABLED = true;
-const TOTP_SETUP_PROMPT_ENABLED = false;
+const TOTP_LOGIN_ENFORCEMENT_ENABLED = false;
 const TOTP_HARD_ENFORCE_CUTOFF_MS = Date.parse("2026-05-28T00:00:00.000Z");
 const TOTP_GRACE_MS = 14 * 24 * 60 * 60 * 1000;
 const TOTP_DISMISS_COOLOFF_MS = 24 * 60 * 60 * 1000;
@@ -410,8 +398,10 @@ async function computeTotpPrompt(
   c: Context<Env>,
   user: UserRow,
 ): Promise<{ severity: "soft" | "info" | "hard" } | null> {
-  // No prompt unless 2FA login works AND the owner has turned the prompt on.
-  if (!TOTP_LOGIN_ENFORCEMENT_ENABLED || !TOTP_SETUP_PROMPT_ENABLED) return null;
+  // Kill switch (BUG-2026-08-04-006): no soft prompt while 2FA login is
+  // disabled — do not lure anyone into enrolling into a feature that would lock
+  // them out. Re-enable with TOTP_LOGIN_ENFORCEMENT_ENABLED once login-verify ships.
+  if (!TOTP_LOGIN_ENFORCEMENT_ENABLED) return null;
   // Only SUPER_ADMIN gets the prompt for now. Other roles can opt-in
   // manually via Settings → Security in a future enhancement.
   if (user.role !== "SUPER_ADMIN") return null;
@@ -578,7 +568,13 @@ app.get("/me/permissions", async (c) => {
       return c.json({ success: true, permissions: [] });
     }
 
-    const resolvedRole = roleRow.roleName ?? roleRow.legacyRole ?? null;
+    // The GATE reads users.role (auth-middleware stamps u.role as userRole),
+    // so that text wins here too. Owner 2026-11-17: Lim was changed to Admin on
+    // User Management (which writes users.role only); users.roleId still named
+    // the old role, so this endpoint answered with the old role's permissions
+    // and the Employees dashboard showed "No access" for labour cost while the
+    // API itself would have answered. roles.name is only the fallback now.
+    const resolvedRole = roleRow.legacyRole || roleRow.roleName || null;
 
     // SUPER_ADMIN / ADMIN bypass — sentinel list keeps the payload tiny and
     // matches the rbac.ts short-circuit, which grants BOTH "*:*".
@@ -592,7 +588,6 @@ app.get("/me/permissions", async (c) => {
       });
     }
 
-    const roleId = roleRow.roleId ?? "role_read_only";
     const roleName = resolvedRole ?? "READ_ONLY";
 
     // An account a Super Admin has edited uses its OWN list — the same lookup,
@@ -629,13 +624,16 @@ app.get("/me/permissions", async (c) => {
       });
     }
 
+    // By role NAME, exactly as the gate looks it up (rbac.ts loadRolePermissions),
+    // so a role changed on User Management (users.role) is read the same way.
     const permsRes = await c.var.DB.prepare(
       `SELECT p.resource AS resource, p.action AS action
          FROM role_permissions rp
+         JOIN roles r       ON r.id  = rp.roleId
          JOIN permissions p ON rp.permissionId = p.id
-        WHERE rp.roleId = ?`,
+        WHERE r.name = ?`,
     )
-      .bind(roleId)
+      .bind(roleName)
       .all<{ resource: string; action: string }>();
 
     const rows = permsRes.results ?? [];
@@ -899,7 +897,8 @@ app.post("/forgot-password", async (c) => {
     `INSERT INTO password_reset_tokens (token, email, expiresAt)
      VALUES (?, ?, ?)`,
   )
-    .bind(token, email, expiresAt)
+    // The table keeps the token's SHA-256 only (lib/reset-token.ts); the link carries the token.
+    .bind(await hashResetToken(token), email, expiresAt)
     .run();
 
   // Send email. Best-effort — if Resend is down or unconfigured, we
@@ -979,6 +978,9 @@ app.post("/forgot-password", async (c) => {
   return respond();
 });
 
+/** A used reset / set-password link: the same answer whoever asks, whatever password they send. */
+const USED_LINK_ERROR = "This link was already used. If you just set your password, sign in with it — otherwise request a new link.";
+
 app.post("/reset-password", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const token = String((body as { token?: unknown }).token ?? "").trim();
@@ -1005,12 +1007,16 @@ app.post("/reset-password", async (c) => {
     );
   }
 
-  const row = await c.var.DB.prepare(
+  // Hashed rows first; a legacy raw row (written before hashing) still works until it expires.
+  const candidates = await resetTokenCandidates(token);
+  const row = candidates.length === 0 ? null : await c.var.DB.prepare(
     `SELECT token, email, expiresAt, usedAt
        FROM password_reset_tokens
-      WHERE token = ?`,
+      WHERE token = ? OR token = ?
+      ORDER BY CASE WHEN token = ? THEN 0 ELSE 1 END
+      LIMIT 1`,
   )
-    .bind(token)
+    .bind(candidates[0], candidates[1], candidates[0])
     .first<{
       token: string;
       email: string;
@@ -1023,11 +1029,13 @@ app.post("/reset-password", async (c) => {
       400,
     );
   }
+  // A used link is always 410 — never "is this the password I set?" (#1765
+  // review: that answer would let anyone holding a used token test guesses).
   if (row.usedAt) {
     return c.json(
       {
         success: false,
-        error: "This reset link has already been used. Request a new one.",
+        error: USED_LINK_ERROR,
       },
       410,
     );
@@ -1070,16 +1078,40 @@ app.post("/reset-password", async (c) => {
   }
 
   const newHash = await hashPassword(newPassword);
-  await c.var.DB.prepare(
-    "UPDATE users SET passwordHash = ? WHERE id = ?",
+  // Claim the link first, in one conditional statement (#1764 follow-up): two
+  // submits of the same link at once can never both set a password. A failed
+  // password write releases the claim so the link still works.
+  const usedAt = new Date().toISOString();
+  const claim = await c.var.DB.prepare(
+    "UPDATE password_reset_tokens SET usedAt = ? WHERE token = ? AND usedAt IS NULL",
   )
-    .bind(newHash, user.id)
+    .bind(usedAt, row.token)
     .run();
-  await c.var.DB.prepare(
-    "UPDATE password_reset_tokens SET usedAt = ? WHERE token = ?",
-  )
-    .bind(new Date().toISOString(), token)
-    .run();
+  if (Number((claim as { meta?: { changes?: number } }).meta?.changes ?? 0) !== 1) {
+    // Claimed in between (a double submit, or someone else).
+    return c.json(
+      {
+        success: false,
+        error: USED_LINK_ERROR,
+      },
+      410,
+    );
+  }
+  try {
+    await c.var.DB.prepare(
+      "UPDATE users SET passwordHash = ? WHERE id = ?",
+    )
+      .bind(newHash, user.id)
+      .run();
+  } catch (err) {
+    await c.var.DB.prepare(
+      "UPDATE password_reset_tokens SET usedAt = NULL WHERE token = ? AND usedAt = ?",
+    )
+      .bind(row.token, usedAt)
+      .run()
+      .catch(() => undefined);
+    throw err;
+  }
 
   // Security hardening — kill EVERY active session for this user. The
   // reason they're resetting is usually "I lost the old password" which
@@ -1336,6 +1368,10 @@ app.post("/accept-invite", async (c) => {
       "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
     ).bind(sessionToken, userId, nowIso, sessionExpires),
   ]);
+
+  // "Signed-in devices" — record browser + IP on the new session (best-effort,
+  // never blocks sign-in). See lib/user-sessions.ts.
+  await stampSessionDevice(c, sessionToken);
 
   // T-012 R5: link (or create) the personal mailbox the invite reserved.
   // Best-effort — the account and session above are already committed.

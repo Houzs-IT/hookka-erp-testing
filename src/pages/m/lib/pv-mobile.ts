@@ -37,6 +37,19 @@ export const pvChip = (r: PvRaw): "CANCELLED" | PvState => (pvIsVoid(r) ? "CANCE
 export const PV_CHIP_LABEL: Record<string, string> = { DRAFT: "Draft", PREPARED: "Prepared", CHECKED: "Checked", APPROVED: "Approved", CANCELLED: "Cancelled" };
 export const pvBillNo = (r: PvRaw): string => str(get(r, "billNo", "bill_no"));
 
+/** The bills an AP payment settled (desktop `allocs`: PI = purchase invoice, AP = other creditor bill, TF = trade finance draw). */
+export type PvAllocRow = { kind: string; docNo: string; docRef: string; amountSen: number };
+export function pvAllocs(r: PvRaw): PvAllocRow[] {
+  const raw = (r as { allocs?: unknown }).allocs;
+  if (!Array.isArray(raw)) return [];
+  return raw.map((a) => {
+    const o = (a ?? {}) as Record<string, unknown>;
+    return { kind: str(o.docKind), docNo: str(o.docNo) || str(o.docId), docRef: str(o.docRef), amountSen: Math.round(Number(o.amountSen) || 0) };
+  });
+}
+/** Money paid beyond the bills (a supplier advance), sen. */
+export const pvAdvanceSen = (r: PvRaw): number => Math.round(Number((r as { advanceSen?: unknown }).advanceSen) || 0);
+
 export type PvActionKey = "EDIT" | "PREPARE" | "WITHDRAW" | "REJECT" | "CHECK" | "APPROVE" | "RESTATE" | "SETTLE" | "VOID" | "DELETE" | "UNVOID";
 export const PV_ACTION_PERM: Record<PvActionKey, [string, string]> = {
   EDIT: ["accounting", "update"], PREPARE: ["accounting", "update"], WITHDRAW: ["accounting", "update"],
@@ -76,6 +89,8 @@ export function pvActions(r: PvRaw): { primary: PvActionKey | null; menu: PvActi
 export type PvFormLine = { key: string; accountCode: string; description: string; amount: string };
 export type PvForm = {
   date: string; payee: string; description: string; billNo: string; billDate: string; notes: string;
+  /** The TT / cheque no. (desktop's Reference). Always sent: the server stores a missing value as NULL. */
+  reference: string;
   accrued: boolean; payFrom: string; accrualAccount: string; lines: PvFormLine[];
 };
 export type CoaAccount = { code: string; name: string; type?: string; specialAccountType?: string | null; isPostable?: boolean | number | null; isActive?: boolean | number | null };
@@ -94,7 +109,7 @@ export const senToField = (sen: number): string => (Math.round(sen) / 100).toFix
 export function pvFormFromRow(r: PvRaw): PvForm {
   const lines = Array.isArray(r.lines) ? (r.lines as PvRaw[]) : [];
   return {
-    date: str(r.date).slice(0, 10), payee: str(r.payee), description: str(r.description), billNo: pvBillNo(r), billDate: str(get(r, "billDate", "bill_date")).slice(0, 10), notes: str(r.notes),
+    date: str(r.date).slice(0, 10), payee: str(r.payee), description: str(r.description), reference: str(r.reference), billNo: pvBillNo(r), billDate: str(get(r, "billDate", "bill_date")).slice(0, 10), notes: str(r.notes),
     accrued: Number(r.accrued) === 1, payFrom: str(get(r, "payFrom", "pay_from")), accrualAccount: str(get(r, "accrualAccount", "accrual_account")),
     lines: lines.map((l, i) => ({ key: `l${i}`, accountCode: str(l.accountCode), description: str(l.description), amount: senToField(Number(l.amountSen) || 0) })),
   };
@@ -125,7 +140,7 @@ export function pvFormBlockers(f: PvForm, coa: CoaAccount[]): string[] {
 /** The POST / PUT / restate body the desktop sends for a payment voucher. `draft` is only meaningful on create. */
 export function pvBody(f: PvForm, draft: boolean): Record<string, unknown> {
   const body: Record<string, unknown> = {
-    date: f.date, payee: f.payee.trim(), description: f.description, notes: f.notes, billNo: f.billNo.trim(), billDate: f.billDate || undefined,
+    date: f.date, payee: f.payee.trim(), description: f.description, reference: f.reference, notes: f.notes, billNo: f.billNo.trim(), billDate: f.billDate || undefined,
     accrued: f.accrued, payFrom: f.accrued ? undefined : f.payFrom, accrualAccount: f.accrued ? f.accrualAccount : undefined,
     lines: f.lines.map((l) => ({ accountCode: l.accountCode, description: l.description, amountSen: moneyFieldToSen(l.amount) ?? 0 })),
   };

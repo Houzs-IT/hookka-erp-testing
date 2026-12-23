@@ -48,9 +48,11 @@ const ProductionDeptPage = lazy(() => import('./pages/production/dept'))
 const WipTimesPage = lazy(() => import('./pages/production/wip-times'))
 const OutsourceIssuePage = lazy(() => import('./pages/production/outsource-issue'))
 const ProductionFolders = lazy(() => import('./pages/production/folders'))
+const SequenceUnlocksPage = lazy(() => import('./pages/production/sequence-unlocks'))
 const ProductionFolderDetail = lazy(() => import('./pages/production/folder-detail'))
 const ProductionScan = lazy(() => import('./pages/production/scan'))
 const FGScan = lazy(() => import('./pages/production/fg-scan'))
+const NavigateToPoOwner = lazy(() => import('./pages/production/po-redirect'))
 
 // Delivery
 const Delivery = lazy(() => import('./pages/delivery'))
@@ -67,6 +69,7 @@ const SupplierPayments = lazy(() => import('./pages/invoices/supplier-payments')
 const CreditNotes = lazy(() => import('./pages/invoices/credit-notes'))
 const DebitNotes = lazy(() => import('./pages/invoices/debit-notes'))
 const EInvoice = lazy(() => import('./pages/invoices/e-invoice'))
+const InvoicePriceSummary = lazy(() => import('./pages/invoices/price-summary'))
 
 // Procurement
 const Procurement = lazy(() => import('./pages/procurement'))
@@ -76,6 +79,7 @@ const GRN = lazy(() => import('./pages/procurement/grn'))
 const GRNCreate = lazy(() => import('./pages/procurement/grn/create'))
 const GRNDetail = lazy(() => import('./pages/procurement/grn-detail'))
 const ProcurementMaintenance = lazy(() => import('./pages/procurement/maintenance'))
+const ProcurementReports = lazy(() => import('./pages/procurement/reports'))
 const PI = lazy(() => import('./pages/procurement/pi'))
 const PICreate = lazy(() => import('./pages/procurement/pi/create'))
 const PIDetail = lazy(() => import('./pages/procurement/PurchaseInvoiceDetail'))
@@ -86,6 +90,7 @@ const Inventory = lazy(() => import('./pages/inventory'))
 const Fabrics = lazy(() => import('./pages/inventory/fabrics'))
 const StockValue = lazy(() => import('./pages/inventory/stock-value'))
 const StockAdjustments = lazy(() => import('./pages/inventory/adjustments'))
+const StockTake = lazy(() => import('./pages/inventory/stock-take'))
 
 // BOM
 const BOM = lazy(() => import('./pages/bom'))
@@ -94,6 +99,8 @@ const BOM = lazy(() => import('./pages/bom'))
 const Products = lazy(() => import('./pages/products'))
 const ProductBOM = lazy(() => import('./pages/products/bom'))
 const ProductDocuments = lazy(() => import('./pages/products/documents'))
+const ProductCosting = lazy(() => import('./pages/products/costing'))
+const ProductCustomers = lazy(() => import('./pages/products/customers'))
 
 // CNC Cutting Templates — fabric-cutting file library for the BUYI E-DIGIT
 // cutter, grouped by product code.
@@ -148,6 +155,7 @@ const RDMaintenance = lazy(() => import('./pages/rd/maintenance'))
 const Reports = lazy(() => import('./pages/reports'))
 const ForecastPnl = lazy(() => import('./pages/forecast'))
 const FinanceDashboard = lazy(() => import('./pages/finance-dashboard'))
+const BoardReport = lazy(() => import('./pages/board-report'))
 const DailyReport = lazy(() => import('./pages/daily-report'))
 const Notifications = lazy(() => import('./pages/notifications'))
 // Announcements — office posts that every worker sees on their phone home
@@ -155,13 +163,10 @@ const Notifications = lazy(() => import('./pages/notifications'))
 // sidebar link is permission-filtered too.
 const Announcements = lazy(() => import('./pages/announcements'))
 const MailCenter = lazy(() => import('./pages/mail-center'))
-// Staging patch notes — latest PRs merged into staging. STAGING ONLY, never
-// PR'd into main; data only exists on staging builds (gen-staging-notes.mjs).
+// STAGING ONLY, never PR'd into main.
 const StagingNotes = lazy(() => import('./pages/staging-notes'))
 const StagingMail = lazy(() => import('./pages/staging-mail'))
-// STAGING ONLY (never PR'd into main): Plant Load 7-day vs 14-day side by side.
-const DashboardCompare = lazy(() => import('./pages/dashboard-compare'))
-const StagingSchema = lazy(() => import('./pages/staging-schema')) // STAGING ONLY, never PR into main
+const StagingSchema = lazy(() => import('./pages/staging-schema'))
 const MailCenterDetail = lazy(() => import('./pages/mail-center/detail'))
 const Maintenance = lazy(() => import('./pages/maintenance'))
 const MaintenanceSofaCombos = lazy(() => import('./pages/maintenance/sofa-combos'))
@@ -172,6 +177,7 @@ const Settings = lazy(() => import('./pages/settings'))
 const Organisations = lazy(() => import('./pages/settings/organisations'))
 const SettingsUsers = lazy(() => import('./pages/settings/Users'))
 const SettingsEmailReports = lazy(() => import('./pages/settings/EmailReports'))
+const SettingsAiConnector = lazy(() => import('./pages/settings/AiConnector'))
 
 // Admin (SUPER_ADMIN-only screens — system health, etc.)
 const AdminHealth = lazy(() => import('./pages/admin/health'))
@@ -180,6 +186,7 @@ const AdminHealth = lazy(() => import('./pages/admin/health'))
 const AgentConsole = lazy(() => import('./pages/agents'))
 const KpiPage = lazy(() => import('./pages/kpi'))
 const ItSupport = lazy(() => import('./pages/it-support'))
+const Meetings = lazy(() => import('./pages/meetings').then((m) => ({ default: () => <m.Meetings erpName="Hookka ERP" /> })))
 
 // 2FA setup (any authenticated user — soft-prompt destination from /login).
 const Setup2FA = lazy(() => import('./pages/setup-2fa'))
@@ -243,15 +250,6 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
     element: <Navigate to={`/dashboard-experimental${typeof window !== 'undefined' ? window.location.search : ''}`} replace />,
   },
   { path: '/dashboard-b', element: <Navigate to="/dashboard" replace /> },
-  // STAGING ONLY (never PR'd into main). Same resource as /dashboard.
-  {
-    path: '/dashboard/compare',
-    element: (
-      <RequirePermission resource="dashboard" action="read">
-        <S><DashboardCompare /></S>
-      </RequirePermission>
-    ),
-  },
 
   // Experimental dashboard. Its own resource, same as its menu link in
   // nav-permissions.ts: every dashboard:read holder has it, plus a role in
@@ -303,6 +301,8 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
   // Production Folders — archive paper schedules. Both routes are LITERAL
   // prefixes so React Router's route matcher distinguishes them from the
   // dept routes below. `/folders` lists, `/folders/:id` opens one.
+  // Sequence-unlock report (PRD T-013 R12) — literal prefix, above the dept routes.
+  { path: '/production/sequence-unlocks', element: <S><SequenceUnlocksPage /></S> },
   { path: '/production/folders', element: <S><ProductionFolders /></S> },
   { path: '/production/folders/:id', element: <S><ProductionFolderDetail /></S> },
   // Per-department split routes — each renders the shared ProductionPage
@@ -317,11 +317,12 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
   { path: '/production/fibre', element: <S><ProductionDeptPage /></S> },
   { path: '/production/upholstery', element: <S><ProductionDeptPage /></S> },
   { path: '/production/packing', element: <S><ProductionDeptPage /></S> },
-  // /production/:id PO-detail route deleted (2026-04-26, user request).
-  // PO double-clicks now route directly to /sales/:salesOrderId — the SO
-  // page is the canonical place to track an order. Any stale link to
-  // /production/<pord-id> falls through to the dept routes above (which
-  // only match literal /production/<dept>) and then to the global 404.
+  // /production/:id PO-detail page deleted (2026-04-26, user request) — the
+  // SO page is the canonical place to track an order. Links to
+  // /production/<pord-id> still exist and rendered an EMPTY page (there is no
+  // global 404), so this redirects them to the owning SO / CO. Literal paths
+  // above outrank this dynamic one in React Router.
+  { path: '/production/:id', element: <S><NavigateToPoOwner /></S> },
 
   // Legacy redirects
   { path: '/production-test', element: <Navigate to="/production" replace /> },
@@ -397,12 +398,22 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
       </RequirePermission>
     ),
   },
+  {
+    path: '/invoices/price-summary',
+    element: (
+      <RequirePermission resource="invoices" action="read">
+        <S><InvoicePriceSummary /></S>
+      </RequirePermission>
+    ),
+  },
 
   // Procurement
   { path: '/procurement', element: <S><Procurement /></S> },
   // /procurement/create must come before the :id wildcard so React Router
   // matches the literal path first (otherwise "create" is captured as :id).
   { path: '/procurement/create', element: <S><ProcurementCreate /></S> },
+  // Procurement › Reports (review pass 2, H2-5 / H2-6) — also before :id.
+  { path: '/procurement/reports', element: <S><ProcurementReports /></S> },
   { path: '/procurement/:id', element: <S><ProcurementDetail /></S> },
   { path: '/procurement/grn', element: <S><GRN /></S> },
   // /procurement/grn/create must precede /procurement/grn/:id so React Router
@@ -427,6 +438,7 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
   { path: '/inventory/fabrics', element: <S><Fabrics /></S> },
   { path: '/inventory/stock-value', element: <S><StockValue /></S> },
   { path: '/inventory/adjustments', element: <S><StockAdjustments /></S> },
+  { path: '/inventory/stock-take', element: <S><StockTake /></S> },
 
   // BOM
   { path: '/bom', element: <S><BOM /></S> },
@@ -440,6 +452,8 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
   { path: '/products', element: <S><Products /></S> },
   { path: '/products/:id/bom', element: <S><ProductBOM /></S> },
   { path: '/products/:id/documents', element: <S><ProductDocuments /></S> },
+  { path: '/products/:id/costing', element: <S><ProductCosting /></S> },
+  { path: '/products/:id/customers', element: <S><ProductCustomers /></S> },
 
   // CNC Cutting Templates — fabric-cutting file library (BUYI E-DIGIT cutter).
   { path: '/cnc-templates', element: <S><CncTemplates /></S> },
@@ -506,6 +520,8 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
   // Forecast P&L — owner-keyed sales + % lines (2026-07-29).
   { path: '/forecast', element: <S><ForecastPnl /></S> },
   { path: '/finance-dashboard', element: <S><FinanceDashboard /></S> },
+  // Board Report — monthly, live from the ERP, prints as A4 (owner 2026-11-10).
+  { path: '/board-report', element: <S><BoardReport /></S> },
   // Daily Report — process / SOP exceptions ("what needs attention today").
   { path: '/daily-report', element: <S><DailyReport /></S> },
   { path: '/notifications', element: <S><Notifications /></S> },
@@ -523,6 +539,9 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
   // Settings
   { path: '/settings', element: <S><Settings /></S> },
   { path: '/settings/organisations', element: <S><Organisations /></S> },
+  // AI Connector (MCP, docs/plans/mcp-connector.md): every login sees its own
+  // connections; the server decides who sees the admin parts (Super Admin).
+  { path: '/settings/ai-connector', element: <S><SettingsAiConnector /></S> },
   // User Management is SUPER_ADMIN only — coarsest gate, role-based.
   {
     path: '/settings/users',
@@ -573,6 +592,12 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
     // session and never takes a user id from the request.
     path: '/it-support',
     element: <S><ItSupport /></S>,
+  },
+  {
+    // Meetings: every login books rooms and sees the shared calendar (the Houzs
+    // IT Hub holds it). Changing rooms is gated on the server (meeting-rooms).
+    path: '/meetings',
+    element: <S><Meetings /></S>,
   },
   {
     path: '/agents',
@@ -657,6 +682,7 @@ const ROUTE_CHUNK_LOADERS: Record<string, () => Promise<unknown>> = {
   '/invoices/payments': () => import('./pages/invoices/payments'),
   '/invoices/supplier-payments': () => import('./pages/invoices/supplier-payments'),
   '/invoices/e-invoice': () => import('./pages/invoices/e-invoice'),
+  '/invoices/price-summary': () => import('./pages/invoices/price-summary'),
   '/consignment': () => import('./pages/consignment'),
   '/consignment/note': () => import('./pages/consignment/note'),
   '/consignment/return': () => import('./pages/consignment/return'),
@@ -674,6 +700,7 @@ const ROUTE_CHUNK_LOADERS: Record<string, () => Promise<unknown>> = {
   '/production/packing': () => import('./pages/production/dept'),
   '/production/scan': () => import('./pages/production/scan'),
   '/production/folders': () => import('./pages/production/folders'),
+  '/production/sequence-unlocks': () => import('./pages/production/sequence-unlocks'),
   '/planning': () => import('./pages/planning'),
   '/planning/mrp': () => import('./pages/planning/mrp'),
   '/planning/dept/fabric-cutting': () => import('./pages/planning/dept/fabric-cutting'),
@@ -696,12 +723,14 @@ const ROUTE_CHUNK_LOADERS: Record<string, () => Promise<unknown>> = {
   '/inventory/fabrics': () => import('./pages/inventory/fabrics'),
   '/inventory/stock-value': () => import('./pages/inventory/stock-value'),
   '/inventory/adjustments': () => import('./pages/inventory/adjustments'),
+  '/inventory/stock-take': () => import('./pages/inventory/stock-take'),
   '/warehouse': () => import('./pages/warehouse'),
   '/procurement': () => import('./pages/procurement'),
   '/procurement/grn': () => import('./pages/procurement/grn'),
   '/procurement/grn/create': () => import('./pages/procurement/grn/create'),
   '/procurement/pi': () => import('./pages/procurement/pi'),
   '/procurement/maintenance': () => import('./pages/procurement/maintenance'),
+  '/procurement/reports': () => import('./pages/procurement/reports'),
   '/rd': () => import('./pages/rd'),
   '/rd/maintenance': () => import('./pages/rd/maintenance'),
   '/quality': () => import('./pages/quality'),
@@ -711,12 +740,14 @@ const ROUTE_CHUNK_LOADERS: Record<string, () => Promise<unknown>> = {
   '/reports': () => import('./pages/reports'),
   '/forecast': () => import('./pages/forecast'),
   '/finance-dashboard': () => import('./pages/finance-dashboard'),
+  '/board-report': () => import('./pages/board-report'),
   '/employees': () => import('./pages/employees'),
   '/maintenance': () => import('./pages/maintenance'),
   '/settings': () => import('./pages/settings'),
   '/settings/organisations': () => import('./pages/settings/organisations'),
   '/settings/users': () => import('./pages/settings/Users'),
   '/settings/email-reports': () => import('./pages/settings/EmailReports'),
+  '/settings/ai-connector': () => import('./pages/settings/AiConnector'),
   '/admin/health': () => import('./pages/admin/health'),
   '/agents': () => import('./pages/agents'),
 }

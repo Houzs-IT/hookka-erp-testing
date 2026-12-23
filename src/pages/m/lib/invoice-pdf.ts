@@ -21,33 +21,18 @@ export type PdfResult = { ok: true } | { ok: false; error: string };
 
 const VIEW_FAILED = "Couldn’t create the invoice PDF. Please try again.";
 const DOWNLOAD_FAILED = "Couldn’t download the invoice PDF. Please try again.";
-const POPUP_BLOCKED = "Please allow pop-ups to view the invoice.";
 
 /**
- * View: opens the tab FIRST — synchronously, inside the user's tap — so iOS
- * Safari and desktop browsers don't block it as an unsolicited pop-up; then
- * builds the PDF and points the tab at it. Closes the tab on any failure.
+ * View: builds the PDF and opens it in the in-app preview (viewUnifiedInvoicePdf, main #1250),
+ * so no pop-up window has to be opened inside the tap any more.
  */
 export async function viewInvoicePdf(doc: RawRow, id: string): Promise<PdfResult> {
-  const win = window.open("", "_blank");
-  if (!win) return { ok: false, error: POPUP_BLOCKED };
   try {
-    try {
-      win.document.title = "Invoice PDF";
-      win.document.body.textContent = "Preparing invoice PDF…";
-    } catch {
-      /* cosmetic only */
-    }
     const extras = await fetchPrintExtras(id);
     const { viewUnifiedInvoicePdf } = await import("@/lib/unified-doc-download");
-    await viewUnifiedInvoicePdf(doc, extras, win);
+    await viewUnifiedInvoicePdf(doc, extras);
     return { ok: true };
   } catch {
-    try {
-      win.close();
-    } catch {
-      /* already closed by the user */
-    }
     return { ok: false, error: VIEW_FAILED };
   }
 }

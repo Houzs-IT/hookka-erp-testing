@@ -8,6 +8,8 @@
 // Tapping a hub still opens the existing Edit Hub form (hubFormSpec).
 // Visual-only changes: no "⋯" menu, stacked credit rows, wrapping values.
 // ===========================================================================
+import { soNumber } from "../../lib/so-number";
+import { todayYmdMY } from "@/lib/utils";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { BadgeCheck, Building2, ChevronDown, ChevronRight, FileText, MapPin, Pencil, Tags, Warehouse, Mail, Phone, User, type LucideIcon } from "lucide-react";
@@ -26,6 +28,7 @@ import { DetailColumn, HeaderMore, MenuGroup, MenuRow } from "../procurement/par
 import {
   TONE_COLOR, priceRows, creditOf, hubsOf, invTone, isActive, soTone, stageOf, stateText, termsLabel, titleCase, stripRM, type DocTone,
 } from "./customer-lib";
+import { useBack } from "../../lib/use-back";
 
 const SHADOW = "0 1px 2px rgba(31,29,27,.05),0 12px 28px -16px rgba(31,29,27,.22)";
 const ICON_COLOR = "var(--m-taupe-icon, #8B7A4E)";
@@ -54,6 +57,7 @@ type Doc = { id: string; code: string; status: string; tone: DocTone; sub: strin
 
 function CustomerDetail({ id }: { id: string }) {
   const navigate = useNavigate();
+  const goBack = useBack();
   const resp = useCachedJson<unknown>(id ? `/api/customers/${encodeURIComponent(id)}` : null);
   const doc = resp.data ? selectDocData(resp.data, id) : null;
   const so = useCachedJson<{ data?: RawRow[] }>(doc ? "/api/sales-orders?fields=customer-mini" : null);
@@ -69,14 +73,14 @@ function CustomerDetail({ id }: { id: string }) {
   // Fetched only once the card is opened: a customer can have 375+ SKUs.
   const priceCid = doc ? str(doc, "id") : "";
   const priceUrl = pricingOpen && priceCid
-    ? `/api/customer-products?customerId=${encodeURIComponent(priceCid)}&asOf=${new Date().toISOString().slice(0, 10)}`
+    ? `/api/customer-products?customerId=${encodeURIComponent(priceCid)}&asOf=${todayYmdMY()}`
     : null;
   const prices = useCachedJson<{ success?: boolean; data?: RawRow[] }>(priceUrl);
   const [formSpec, setFormSpec] = useState<FormSpec | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const { hasPermission, loading: permLoading } = usePermissions();
 
-  const back = () => navigate(-1);
+  const back = () => goBack();
   const header = (title: string, more = false) => (
     <MobileHeader title={title} onBack={back} glass trailing={more ? <HeaderMore label="More actions" onClick={() => setMoreOpen(true)} /> : null} />
   );
@@ -140,7 +144,7 @@ function CustomerDetail({ id }: { id: string }) {
     const st = str(s, "status");
     const rid = str(s, "id", "companySO");
     return {
-      id: rid, code: str(s, "companySO", "companySOId") || "—", status: titleCase(st), tone: soTone(st),
+      id: rid, code: soNumber(s) || "—", status: titleCase(st), tone: soTone(st),
       sub: `Ordered ${shortDate(dateOnly(s, "companySODate")) || "—"}`, amount: money(num(s, "totalSen")),
       href: `/m/sales/${encodeURIComponent(rid)}`,
     };
@@ -306,7 +310,7 @@ function CustomerDetail({ id }: { id: string }) {
 
           <section aria-label="Documents" style={{ marginTop: 26, background: M.card, borderRadius: 18, boxShadow: SHADOW, overflow: "hidden" }}>
             <div style={{ padding: "12px 12px 4px" }}>
-              <div role="group" aria-label="Documents" style={segmentTrack(2)}>
+              <div role="group" aria-label="Documents" className="m-hit-seg" style={segmentTrack(2)}>
                 {([["orders", "Recent orders", orders.length], ["invoices", "Invoices", invoices.length]] as const).map(([k, label, n]) => (
                   <button key={k} type="button" aria-pressed={docTab === k} onClick={() => setDocTab(k)} style={segmentButton(docTab === k)}>
                     {label}

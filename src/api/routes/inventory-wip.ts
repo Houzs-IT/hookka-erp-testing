@@ -34,8 +34,12 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { laborRateForDate } from "../../lib/costing";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireSuperAdmin } from "../lib/rbac";
+import { emitAudit } from "../lib/audit";
+import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
+import { planWipReset, wipItemType, type StoredWipRow } from "../lib/wip-reset";
 import { reconcileWip, type WipJobCardLike } from "../lib/wip-expected";
+import { inBranchOrder, isSideStart } from "../lib/branch-upstream";
 
 const app = new Hono<Env>();
 
@@ -321,6 +325,7 @@ app.get("/", async (c) => {
     if (arr) arr.push(jc);
     else jcsByPo.set(jc.productionOrderId, [jc]);
   }
+  for (const [id, cards] of jcsByPo) jcsByPo.set(id, inBranchOrder(cards));
 
   // Group every JC by its wipLabel — both producer (same code) and
   // upstream (some other JC's code that this JC consumes from). Used
@@ -363,6 +368,9 @@ app.get("/", async (c) => {
     sameBranch.sort((a, b) => a.sequence - b.sequence);
     let mins = 0;
     for (const c2 of sameBranch) {
+      // Cut foam carries only its own minutes, and a webbed frame has no foam
+      // in it yet: the two meet at Foam Bonding.
+      if (c2.id !== jc.id && isSideStart(jc)) continue;
       if (
         c2.status === "COMPLETED" ||
         c2.status === "TRANSFERRED"
@@ -471,6 +479,7 @@ app.get("/", async (c) => {
           if (candidate.wipKey !== producer.wipKey) continue;
           if ((candidate.branchKey ?? "") !== producerBk) continue;
           if (candidate.sequence <= producer.sequence) continue;
+          if (isSideStart(candidate)) continue; // takes nothing from the main line
           if (immediate === null || candidate.sequence < immediate.sequence) {
             immediate = candidate;
           }
@@ -663,6 +672,50 @@ app.get("/", async (c) => {
   return c.json({ success: true, data: rows });
 });
 
+// A cancelled order holds no WIP: nobody can be given its next step, so its
+// finished cards must not count as stock (owner 2026-12-23, BUG-2026-12-23-848).
+// Its job cards are still read; without their order they justify nothing.
+// Every other PO and every job card — the derivation is a whole-ledger statement,
+// and a code shared across POs (a third of the balance is) can only be judged
+// by summing all of them. Quoted camelCase aliases: an unquoted `AS wipLabel`
+// comes back folded to lowercase.
+async function loadWipReconcile(db: D1Database) {
+  const [posRes, jcsRes, storedRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT id, quantity, itemCategory AS "itemCategory",
+                specialOrder AS "specialOrder"
+           FROM production_orders
+          WHERE COALESCE(status, '') <> 'CANCELLED'`,
+      )
+      .all<{
+        id: string;
+        quantity: number | null;
+        itemCategory: string | null;
+        specialOrder: string | null;
+      }>(),
+    db
+      .prepare(
+        `SELECT id, productionOrderId AS "productionOrderId",
+                departmentCode AS "departmentCode", sequence, status,
+                wipKey AS "wipKey", wipLabel AS "wipLabel", wipQty AS "wipQty",
+                branchKey AS "branchKey", wipType AS "wipType"
+           FROM job_cards`,
+      )
+      .all<WipJobCardLike>(),
+    db
+      .prepare(`SELECT id, code, stockQty AS "stockQty" FROM wip_items`)
+      .all<StoredWipRow>(),
+  ]);
+  const jcs = jcsRes.results ?? [];
+  const stored = (storedRes.results ?? []).map((r) => ({
+    id: r.id,
+    code: r.code,
+    stockQty: Number(r.stockQty ?? 0),
+  }));
+  return { result: reconcileWip(posRes.results ?? [], jcs, stored), stored, jcs };
+}
+
 // ---------------------------------------------------------------------------
 // GET /api/inventory/wip/reconcile — READ-ONLY. Writes nothing, ever.
 //
@@ -693,45 +746,7 @@ app.get("/reconcile", async (c) => {
   const limit = Number.isFinite(limitRaw) && limitRaw >= 0 ? limitRaw : 500;
   const nonZeroOnly = url.searchParams.get("nonZeroOnly") !== null;
 
-  // Every PO and every job card — the derivation is a whole-ledger statement,
-  // and a code shared across POs (a third of the balance is) can only be judged
-  // by summing all of them. Quoted camelCase aliases: an unquoted `AS wipLabel`
-  // comes back folded to lowercase.
-  const [posRes, jcsRes, storedRes] = await Promise.all([
-    db
-      .prepare(
-        `SELECT id, quantity, itemCategory AS "itemCategory",
-                specialOrder AS "specialOrder"
-           FROM production_orders`,
-      )
-      .all<{
-        id: string;
-        quantity: number | null;
-        itemCategory: string | null;
-        specialOrder: string | null;
-      }>(),
-    db
-      .prepare(
-        `SELECT id, productionOrderId AS "productionOrderId",
-                departmentCode AS "departmentCode", sequence, status,
-                wipKey AS "wipKey", wipLabel AS "wipLabel", wipQty AS "wipQty",
-                branchKey AS "branchKey", wipType AS "wipType"
-           FROM job_cards`,
-      )
-      .all<WipJobCardLike>(),
-    db
-      .prepare(`SELECT code, stockQty AS "stockQty" FROM wip_items`)
-      .all<{ code: string; stockQty: number }>(),
-  ]);
-
-  const result = reconcileWip(
-    posRes.results ?? [],
-    jcsRes.results ?? [],
-    (storedRes.results ?? []).map((r) => ({
-      code: r.code,
-      stockQty: Number(r.stockQty ?? 0),
-    })),
-  );
+  const { result } = await loadWipReconcile(db);
 
   const shown = nonZeroOnly
     ? result.rows.filter((r) => r.storedQty !== 0)
@@ -755,6 +770,110 @@ app.get("/reconcile", async (c) => {
     returned: limit > 0 ? Math.min(shown.length, limit) : shown.length,
     truncated: limit > 0 && shown.length > limit,
     rows: limit > 0 ? shown.slice(0, limit) : shown,
+  });
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/inventory/wip/reset — SUPER_ADMIN only. Sets every balance to what
+// the job cards justify (src/api/lib/wip-reset.ts).
+//
+// Writes nothing unless the body says `{ "confirm": true }`; without it the
+// answer is the plan. The old figures are kept in `wip_stock_resets`, in the
+// same transaction as the change, so a run can be put back by hand:
+// stock_qty = stock_qty - delta for that run_id.
+// ---------------------------------------------------------------------------
+let wipResetTableMemo: Promise<void> | null = null;
+function ensureWipResetTable(db: D1Database): Promise<void> {
+  return memoizeSelfApply(
+    () => wipResetTableMemo,
+    (p) => { wipResetTableMemo = p; },
+    () => runSelfApply(db, "wip-reset", [
+      `CREATE TABLE IF NOT EXISTS wip_stock_resets (
+         run_id TEXT NOT NULL, code TEXT NOT NULL, before_qty INTEGER, delta INTEGER NOT NULL,
+         created_at TEXT NOT NULL, created_by TEXT, PRIMARY KEY (run_id, code))`,
+    ]),
+  );
+}
+
+app.post("/reset", async (c) => {
+  const denied = requireSuperAdmin(c);
+  if (denied) return denied;
+
+  const db = c.var.DB;
+  const body = (await c.req.json().catch(() => ({}))) as { confirm?: unknown };
+  const { result, stored, jcs } = await loadWipReconcile(db);
+  const { updates, inserts } = planWipReset(result, stored);
+  const summary = {
+    codesChecked: result.checked,
+    toChange: updates.length + inserts.length,
+    newRows: inserts.length,
+    negativeRowsNow: result.negativeStoredRows,
+  };
+  if (body.confirm !== true) {
+    return c.json({ success: true, dryRun: true, summary, updates, inserts });
+  }
+  if (summary.toChange === 0) return c.json({ success: true, dryRun: false, summary });
+
+  await ensureWipResetTable(db);
+  const runId = `wrs-${crypto.randomUUID().slice(0, 12)}`;
+  const now = new Date().toISOString();
+  const by = (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
+  const cardByLabel = new Map(jcs.map((j) => [(j.wipLabel || "").trim(), j] as const));
+  const log = [
+    ...updates.map((u) => ({ code: u.code, before_qty: u.before, delta: u.delta })),
+    ...inserts.map((i) => ({ code: i.code, before_qty: null, delta: i.qty })),
+  ];
+  // One statement each, rows passed as JSON text: ~2,000 separate UPDATEs would
+  // pass the Worker's subrequest limit half way through.
+  const statements = [
+    db
+      .prepare(
+        `INSERT INTO wip_stock_resets (run_id, code, before_qty, delta, created_at, created_by)
+         SELECT ?, r.code, r.before_qty, r.delta, ?, ?
+           FROM jsonb_to_recordset(?::text::jsonb) AS r(code text, before_qty int, delta int)`,
+      )
+      .bind(runId, now, by, JSON.stringify(log)),
+    db
+      .prepare(
+        `UPDATE wip_items SET stock_qty = wip_items.stock_qty + r.delta
+           FROM jsonb_to_recordset(?::text::jsonb) AS r(id text, delta int)
+          WHERE wip_items.id = r.id`,
+      )
+      .bind(JSON.stringify(updates.map((u) => ({ id: u.id, delta: u.delta })))),
+  ];
+  if (inserts.length > 0) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO wip_items (id, code, type, dept_status, stock_qty, status)
+           SELECT r.id, r.code, r.type, r.dept, r.qty, 'COMPLETED'
+             FROM jsonb_to_recordset(?::text::jsonb) AS r(id text, code text, type text, dept text, qty int)
+           ON CONFLICT (org_id, code) DO UPDATE SET
+             stock_qty = wip_items.stock_qty + EXCLUDED.stock_qty`,
+        )
+        .bind(JSON.stringify(inserts.map((i) => {
+          const card = cardByLabel.get(i.code);
+          return {
+            id: `wip-dyn-${crypto.randomUUID().slice(0, 8)}`,
+            code: i.code,
+            type: wipItemType(card?.wipType),
+            dept: card?.departmentCode ?? "",
+            qty: i.qty,
+          };
+        }))),
+    );
+  }
+  await db.batch(statements);
+  await emitAudit(c, { resource: "wip-inventory", resourceId: runId, action: "update", before: { rows: "old balances kept in wip_stock_resets" }, after: { rows: summary } });
+
+  const after = await loadWipReconcile(db);
+  return c.json({
+    success: true,
+    dryRun: false,
+    runId,
+    summary,
+    stillDisagreeing: after.result.disagreeing,
+    negativeRowsAfter: after.result.negativeStoredRows,
   });
 });
 

@@ -7,7 +7,7 @@ import { agingBucketTotals } from "@/lib/aging-export";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   completedHeadline, customerRevenue, capacityPerWorkerMin, deptBacklogRows, fabricView,
-  financeRatios, orderPipeline, pendingDeliveryTotalSen, plantLoad, stateKpiTile, stateTags,
+  financeRatios, orderPipeline, pendingDeliveryTotalSen, plantLoad, stateTags,
   type CustCat, type DoStatsResp, type FinanceDashRow, type Overview, type PendingValueResp,
   type SoStats, type StateSnapshot,
 } from "./dashboard-widgets-lib";
@@ -171,11 +171,10 @@ function StateTags({ ss }: { ss: StateSnapshot | undefined }) {
 
 function Stat({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
   return (
-    <div className="@container min-w-0 rounded-lg bg-[#F7F4EF] px-3 py-2">
-      {/* Label and sub wrap; the value scales with the tile (cqi) and never splits a word. */}
-      <p className="break-words text-[10px] uppercase tracking-wider" style={{ color: MUTED }}>{label}</p>
-      <p className="whitespace-nowrap overflow-hidden text-ellipsis text-[clamp(0.8rem,8cqi,1.125rem)] font-bold tabular-nums" style={{ color: color ?? "#1F1D1B" }} title={value}>{value}</p>
-      {sub && <p className="break-words text-[10px]" style={{ color: MUTED }}>{sub}</p>}
+    <div className="min-w-0 rounded-lg bg-[#F7F4EF] px-3 py-2">
+      <p className="truncate text-[10px] uppercase tracking-wider" style={{ color: MUTED }}>{label}</p>
+      <p className="truncate text-lg font-bold tabular-nums" style={{ color: color ?? "#1F1D1B" }}>{value}</p>
+      {sub && <p className="truncate text-[10px]" style={{ color: MUTED }}>{sub}</p>}
     </div>
   );
 }
@@ -197,11 +196,6 @@ export function OrderPipelineCard({ period }: { period: Period }) {
   const doStats = ok(doR);
   const monthScoped = wp !== "all";
   const pipe = so && ov ? orderPipeline(wp, so, ov) : null;
-  // A finished month: its saved month-end figure or "no record" (stateKpiTile).
-  const pdTile = stateKpiTile(wp, ov?.stateKpis?.pendingDeliverySen, ov?.stateKpis?.asOf, pend && doStats ? pendingDeliveryTotalSen(pend, doStats) : 0);
-  const outTile = stateKpiTile(wp, ov?.stateKpis?.outstandingSen, ov?.stateKpis?.asOf, so?.outstandingItemsSen ?? 0);
-  const pastValue = (t: typeof pdTile) => (!ov ? "…" : t.sen == null ? "—" : fmtRM2(t.sen));
-  const pastSub = (t: typeof pdTile, live: string) => (t.sen == null && ov ? "nothing saved for that month" : live);
   return (
     <CardShell
       title={`Order Pipeline — ${label}`}
@@ -214,24 +208,16 @@ export function OrderPipelineCard({ period }: { period: Period }) {
       }
     >
       <div className="mb-3 grid grid-cols-2 gap-3">
-        {pdTile.past ? (
-          <Stat label={`Pending Delivery · ${pdTile.tag}`} value={pastValue(pdTile)} sub={pastSub(pdTile, "made / on DO, not yet delivered")} />
-        ) : (
-          <Stat
-            label="Pending Delivery · live"
-            value={pend && doStats ? fmtRM2(pendingDeliveryTotalSen(pend, doStats)) : pendR.loading || doR.loading ? "…" : "—"}
-            sub={pend && doStats ? "made / on DO, not yet delivered" : pendR.loading || doR.loading ? "loading" : "couldn't load — not shown as zero"}
-          />
-        )}
-        {outTile.past ? (
-          <Stat label={`Outstanding · ${outTile.tag}`} value={pastValue(outTile)} sub={pastSub(outTile, "confirmed · not yet delivered")} />
-        ) : (
-          <Stat
-            label="Outstanding · live"
-            value={so ? fmtRM2(so.outstandingItemsSen ?? 0) : soR.loading ? "…" : "—"}
-            sub={so ? "confirmed · not yet delivered" : soR.loading ? "loading" : "couldn't load — not shown as zero"}
-          />
-        )}
+        <Stat
+          label="Pending Delivery · live"
+          value={pend && doStats ? fmtRM2(pendingDeliveryTotalSen(pend, doStats)) : pendR.loading || doR.loading ? "…" : "—"}
+          sub={pend && doStats ? "made / on DO, not yet delivered" : pendR.loading || doR.loading ? "loading" : "couldn't load — not shown as zero"}
+        />
+        <Stat
+          label="Outstanding · live"
+          value={so ? fmtRM2(so.outstandingItemsSen ?? 0) : soR.loading ? "…" : "—"}
+          sub={so ? "confirmed · not yet delivered" : soR.loading ? "loading" : "couldn't load — not shown as zero"}
+        />
       </div>
       {!pipe ? (
         <Gate loading={soR.loading || ovR.loading} what="the order pipeline" />
@@ -575,9 +561,7 @@ export function PlantLoadCard({ period }: { period: Period }) {
   const prod = ov?.production;
   const pl = plantLoad(prod, true);
   const perWorker = prod ? capacityPerWorkerMin(prod.capacityDays ?? [], prod.dailyCapacityMin) : null;
-  // All-time and the current month: last 14 working days. A past month: its own average.
-  const wp = widgetPeriod(period);
-  const avgBasis = wp === "all" || wp === new Date().toISOString().slice(0, 7) ? "14-day avg" : "month avg";
+  const avgBasis = widgetPeriod(period) === "all" ? "12-day avg" : "month avg";
   const capDays = [...(prod?.capacityDays ?? [])].sort((a, b) => a.date.localeCompare(b.date));
   const tone = TONE[pl.tone];
   return (
@@ -618,7 +602,7 @@ export function PlantLoadCard({ period }: { period: Period }) {
           {capDays.length > 1 && (
             <div>
               <p className="mb-1 text-[11px] font-semibold text-[#5A5550]">
-                Production time per day <span className="font-normal" style={{ color: MUTED }}>· grey line = {fmtHM(prod.dailyCapacityMin)} {avgBasis}</span>
+                Earned time per day <span className="font-normal" style={{ color: MUTED }}>· grey line = {fmtHM(prod.dailyCapacityMin)} {avgBasis}</span>
               </p>
               <div style={{ width: "100%", height: 96 }}>
                 <ResponsiveContainer width="100%" height="100%">
@@ -627,7 +611,7 @@ export function PlantLoadCard({ period }: { period: Period }) {
                     <YAxis hide domain={[0, "auto"]} />
                     <ReferenceLine y={prod.dailyCapacityMin} stroke={CHART_AXIS} strokeWidth={1} />
                     <Tooltip
-                      formatter={(v) => [fmtHM(Number(v)), "Production time"]}
+                      formatter={(v) => [fmtHM(Number(v)), "Earned time"]}
                       contentStyle={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 8, fontSize: 12 }}
                     />
                     <Line type="monotone" dataKey="minutes" stroke={TEAL} strokeWidth={2} dot={{ r: 2.5, fill: TEAL, strokeWidth: 0 }} activeDot={{ r: 4 }} />
@@ -640,7 +624,7 @@ export function PlantLoadCard({ period }: { period: Period }) {
             <summary className="cursor-pointer select-none text-[11px] font-semibold text-[#5A5550] hover:text-[#1F1D1B]">Daily capacity per day — table</summary>
             <div className="mt-1">
               <MiniTable
-                cols={["Date", "Production time", "Workers", "Per worker", "vs Avg"]}
+                cols={["Date", "Earned time", "Workers", "Per worker", "vs Avg"]}
                 rows={capDays.map((d) => {
                   const diff = d.minutes - prod.dailyCapacityMin;
                   const w = d.workers ?? 0;
@@ -823,7 +807,7 @@ export function PurchasingCard({ period }: { period: Period }) {
         <Gate loading={ovR.loading} what="purchasing" />
       ) : (
         <div className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <Stat label="Open POs" value={fmtN(pur.openPOCount)} sub="all open" />
             <Stat label="PI spend" value={fmtRM2(pur.piSpendThisMonthSen)} sub={`${scoped ?? "all time"} · by invoice date`} />
             <Stat label="Prev month" value={pur.prevPeriod ? fmtRM2(pur.piSpendPrevMonthSen) : "—"} sub={pur.prevPeriod || "—"} />
@@ -857,7 +841,7 @@ export function FabricUsageCard({ period }: { period: Period }) {
   return (
     <CardShell
       title={`Fabric Usage — Bedframe vs Sofa · ${widgetPeriodLabel(period)}`}
-      sub={`${mode === "next" ? "forecast — fabric needed next 30 days" : "history — fabric used to date"} · ${gran === "quarter" ? "quarterly" : "monthly"} trend`}
+      sub={`${mode === "next" ? "forecast — fabric needed next 30 days" : "fabric cut · FIFO cost"} · ${gran === "quarter" ? "quarterly" : "monthly"} trend`}
       right={
         <div className="flex flex-wrap items-center gap-2">
           <Pills value={mode} options={[["prev", "Previous"], ["next", "Next"]] as const} onChange={setMode} />
@@ -887,18 +871,18 @@ export function FabricUsageCard({ period }: { period: Period }) {
                     <p className="text-xs" style={{ color: MUTED }}>{mode === "next" ? "No upcoming fabric demand." : "No fabric issued."}</p>
                   ) : (
                     <MiniTable
-                      cols={["Fabric", mode === "next" ? "Next 30d (live)" : `Used · ${wp === "all" ? "all time" : wp}`, "Past 30d (live)", "Avg buy (all time)", "Min–Max"]}
+                      cols={["Fabric", mode === "next" ? "Next 30d (live)" : `Used · ${wp === "all" ? "all time" : wp}`, "Past 30d (live)", "FIFO /m", "FIFO cost"]}
                       rows={v.rows.map((f) => [
                         f.fabCode,
                         `${fmtDec2(mode === "next" ? f.next30Meters : f.meters)} m`,
                         `${fmtDec2(f.past30Meters)} m`,
-                        f.buyAvgSen ? fmtRM2(f.buyAvgSen) : "—",
-                        f.buyMinSen || f.buyMaxSen ? `${fmtRM2(f.buyMinSen)}–${fmtRM2(f.buyMaxSen)}` : "—",
+                        f.fifoPerMeterSen ? fmtRM2(f.fifoPerMeterSen) : "—",
+                        f.costSen ? fmtRM2(f.costSen) : "—",
                       ])}
                     />
                   )}
                   <p className="pt-1 text-[11px] font-semibold text-[#5A5550]">
-                    {gran === "quarter" ? "Quarterly meters posted — last 8" : "Monthly meters posted — last 12"} (newest first)
+                    {gran === "quarter" ? "Quarterly meters used — last 8" : "Monthly meters used — last 12"} (newest first)
                   </p>
                   {v.trend.length === 0 ? (
                     <p className="text-xs" style={{ color: MUTED }}>No data.</p>
@@ -910,6 +894,7 @@ export function FabricUsageCard({ period }: { period: Period }) {
                           <div className="h-full rounded" style={{ width: `${Math.max(2, (t.meters / v.max) * 100)}%`, background: CHART_INK, opacity: 0.7 }} />
                         </div>
                         <span className="w-20 text-right text-[11px] font-semibold tabular-nums text-[#1F1D1B]">{fmtDec2(t.meters)} m</span>
+                        <span className="w-20 text-right text-[11px] tabular-nums" style={{ color: MUTED }}>{t.pricedMeters > 0 ? `${fmtRM2(Math.round(t.costSen / t.pricedMeters))}/m` : "—"}</span>
                       </div>
                     ))
                   )}
@@ -918,8 +903,8 @@ export function FabricUsageCard({ period }: { period: Period }) {
             })}
           </div>
           <p className="text-[10px]" style={{ color: MUTED }}>
-            Fabric issued to production (RM_ISSUE), grouped by the date the issue was POSTED — an order raised one month is
-            routinely cut the next, so a bar is not that month&rsquo;s production.
+            Meters = Fabric Usage on the orders cut that month. Cost is first-in-first-out, with the latest stock take as closing
+            stock. Meters with no receipt behind them carry no cost.
           </p>
         </div>
       )}
@@ -985,7 +970,7 @@ export function AgingRatiosCard({ period }: { period: Period }) {
           {!ratios ? (
             <FinGate s={ratiosS} what="the ratios" />
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-3 gap-3">
               <Stat label="Gross margin" value={fmtPct2(ratios.grossMarginPct)} sub="gross profit ÷ sales" />
               <Stat label="Current ratio" value={ratios.currentRatio == null ? "—" : fmtDec2(ratios.currentRatio)} sub="current assets ÷ current liabilities" />
               <Stat label="Quick ratio" value={ratios.quickRatio == null ? "—" : fmtDec2(ratios.quickRatio)} sub="(current assets − inventory) ÷ current liabilities" />

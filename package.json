@@ -4,9 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --open",
+    "dev": "vite",
     "test": "node --import tsx/esm --test tests/*.test.mjs",
-    "build": "vite build",
+    "build": "node scripts/gen-dark-theme.mjs && vite build",
     "build:strict": "npm run typecheck:app && npm run build",
     "typecheck": "tsc -b",
     "typecheck:app": "tsc -p tsconfig.app.json --noEmit",
@@ -15,7 +15,7 @@
     "lint:scripts": "eslint scripts",
     "lint:fix": "eslint . --fix",
     "preview": "vite preview",
-    "dev:worker": "wrangler pages dev --compatibility-date=2026-04-01 --port 8787",
+    "dev:worker": "wrangler pages dev --compatibility-date=2026-04-01 --port 8787 -- vite",
     "deploy": "npm run build && wrangler pages deploy dist",
     "db:migrate:supabase": "node scripts/apply-postgres-migrations-incremental.mjs",
     "db:migrate:supabase:dry": "node scripts/apply-postgres-migrations-incremental.mjs --dry-run",
@@ -27,15 +27,18 @@
     "_LEGACY_db:seed:local": "echo 'LEGACY: D1 retired. Local Postgres seeding is via apply-postgres-migrations.mjs --reset (which also seeds via migrations-postgres/*.sql).'",
     "_LEGACY_db:studio": "echo 'LEGACY: D1 retired. Inspect Supabase via the Supabase dashboard or psql with DATABASE_URL from .dev.vars.'",
     "prepare": "husky",
-    "trust": "node scripts/trust-report.mjs"
+    "trust": "node scripts/trust-report.mjs",
+    "gen:dark": "node scripts/gen-dark-theme.mjs",
+    "help:shots": "node --import tsx/esm scripts/capture-help-shots.mjs"
   },
   "lint-staged": {
-    "*.{ts,tsx}": "eslint"
+    "*.{ts,tsx}": "node node_modules/eslint/bin/eslint.js"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "5.3.0",
     "@hono/node-server": "^1.19.14",
     "@hookform/resolvers": "^5.2.2",
+    "@pdf-lib/fontkit": "^1.1.1",
     "@sentry/react": "^10.50.0",
     "@tailwindcss/vite": "^4.2.2",
     "@tanstack/react-table": "^8.21.3",
@@ -65,9 +68,11 @@
     "tailwindcss": "^4.2.2",
     "toucan-js": "^4.1.1",
     "xlsx": "^0.18.5",
+    "xlsx-js-style": "^1.2.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "1.22.0",
     "@cloudflare/workers-types": "^4.20260422.1",
     "@eslint/js": "^9.39.4",
     "@types/node": "^24.12.2",

@@ -9,20 +9,11 @@
 // ---------------------------------------------------------------------------
 
 import { COMPANY } from "./constants";
+import { csvCell } from "./csv-cell";
 
 export type Aoa = (string | number)[][];
 
-/** Per-column Excel display: money as 1,234.00, a YYYY-MM-DD day as a real date cell. */
-export type XlsxColFormat = "money" | "date" | undefined;
-
-/** Excel's day number for a YYYY-MM-DD day, from its parts (no timezone). */
-export function excelDateSerial(ymd: string): number | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
-  if (!m) return null;
-  return (Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 86400000;
-}
-
-function downloadBlob(blob: Blob, filename: string) {
+export function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -31,9 +22,9 @@ function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+// Formula-safe and RFC 4180 quoted: see csv-cell.ts.
 function csvEscape(v: string | number): string {
-  const s = String(v ?? "");
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return csvCell(v);
 }
 
 export function exportReportCsv(
@@ -54,24 +45,10 @@ export async function exportReportXlsx(
   filename: string,
   sheetName: string,
   aoa: Aoa,
-  opts?: { moneyFormat?: boolean; colFormats?: XlsxColFormat[] },
+  opts?: { moneyFormat?: boolean },
 ): Promise<void> {
   const XLSX = await import("xlsx");
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  if (opts?.colFormats) {
-    // Body rows only; the header row stays text.
-    for (let r = 1; r < aoa.length; r++) {
-      opts.colFormats.forEach((fmt, c) => {
-        const cell = ws[XLSX.utils.encode_cell({ r, c })] as { t?: string; v?: unknown; z?: string } | undefined;
-        if (!cell || !fmt) return;
-        if (fmt === "money" && cell.t === "n") cell.z = "#,##0.00";
-        if (fmt === "date" && cell.t === "s") {
-          const serial = excelDateSerial(String(cell.v));
-          if (serial != null) Object.assign(cell, { t: "n", v: serial, z: "dd/mm/yyyy" });
-        }
-      });
-    }
-  }
   if (opts?.moneyFormat) {
     // Give every numeric cell the accounting display format (1,392.50) —
     // still a real number underneath, so SUM/filter keep working.
@@ -89,23 +66,40 @@ export async function exportReportXlsx(
   downloadBlob(new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename);
 }
 
-// Optional per-row styling for the PDF (owner 2026-07-09: doc rows and
-// subtotal rows looked identical, party sections had no visible boundary).
-/** Several sheets in one .xlsx (e.g. one per tab of a page). */
+/**
+ * An Excel sheet name: no `: \ / ? * [ ]`, at most 31 characters, unique within
+ * the workbook (a repeat gets " (2)"). `used` collects the names taken so far.
+ */
+export function safeSheetName(name: string, used: Set<string>): string {
+  const base = (name.replace(/[:\\/?*[\]]/g, "-").trim() || "Sheet").slice(0, 31);
+  let out = base;
+  for (let n = 2; used.has(out.toLowerCase()); n++) out = `${base.slice(0, 31 - ` (${n})`.length)} (${n})`;
+  used.add(out.toLowerCase());
+  return out;
+}
+
+/** One workbook, several sheets (e.g. one count sheet per stock type); `cols` = column widths in characters. */
 export async function exportWorkbookXlsx(
   filename: string,
-  sheets: { name: string; aoa: Aoa }[],
+  sheets: { name: string; aoa: Aoa; cols?: number[] }[],
 ): Promise<void> {
   const XLSX = await import("xlsx");
   const wb = XLSX.utils.book_new();
+  const used = new Set<string>();
   for (const s of sheets) {
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s.aoa), s.name.slice(0, 31) || "Sheet");
+    const ws = XLSX.utils.aoa_to_sheet(s.aoa);
+    if (s.cols) ws["!cols"] = s.cols.map((wch) => ({ wch }));
+    XLSX.utils.book_append_sheet(wb, ws, safeSheetName(s.name, used));
   }
+  if (!sheets.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Nothing to export"]]), "Report");
   const out = XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
   downloadBlob(new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename);
 }
 
-export type PdfRowKind ="section" | "subtotal" | "grand" | undefined;
+// Optional per-row styling for the PDF (owner 2026-07-09: doc rows and
+// subtotal rows looked identical, party sections had no visible boundary).
+// "group": a parent account's row with its subtotal (the Balance Sheet, 2026-10-21) — bold, no band.
+export type PdfRowKind = "section" | "subtotal" | "grand" | "group" | undefined;
 export type PdfExportOpts = {
   /** Format numeric cells as 1,392.50 (default true — these are money reports). */
   formatNumbers?: boolean;
@@ -138,7 +132,7 @@ export async function exportReportPdf(
   ]);
   const autoTable = (autoTableMod as unknown as { default: (doc: unknown, opts: unknown) => void }).default;
   // Landscape for the wide month-column reports.
-  const doc = new jsPDF({ orientation: aoa[0] && aoa[0].length > 6 ? "landscape" : "portrait", unit: "pt", format: "a4" });
+  const doc = new jsPDF({ orientation: aoa[0] && aoa[0].length > 6 ? "landscape" : "portrait", unit: "pt", format: "a4", compress: true });
   doc.setFontSize(13);
   doc.text(opts?.company ?? COMPANY.HOOKKA.name, 40, 38);
   doc.setFontSize(10);
@@ -184,6 +178,8 @@ export async function exportReportPdf(
       } else if (k === "grand") {
         d.cell.styles.fillColor = [107, 92, 50];
         d.cell.styles.textColor = 255;
+        d.cell.styles.fontStyle = "bold";
+      } else if (k === "group") {
         d.cell.styles.fontStyle = "bold";
       }
     },

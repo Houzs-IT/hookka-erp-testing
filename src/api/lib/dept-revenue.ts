@@ -4,13 +4,16 @@
 //
 // DEPARTMENT REVENUE uses the Production Revenue rule (production-revenue.ts,
 // which is the UPHOLSTERY rule) with the department swapped in: department X
-// books a production order's FULL value — SO line → CO line → product master
-// price, × qty — on the day the LAST of that order's department-X job cards
+// books a production order's FULL value (PRODUCTION_ORDER_UNIT_PRICE_SQL × qty)
+// on the day the LAST of that order's department-X job cards
 // completes, and only once every one of them is COMPLETED/TRANSFERRED with a
 // completedDate. Every department books the full value, so a RM 2,000 sofa
 // through 9 departments shows RM 18,000 across the departments; equal rows
 // mean balanced output. An order with no card in a department books nothing
-// there. The UPHOLSTERY row therefore equals the chart's Production line.
+// there — unless a COMBINED card of the same order and category covers it (the
+// sofa fabric-cutting card names every module; see order_dept in
+// loadDeptRevenue). The same rule holds for every department. The UPHOLSTERY
+// row therefore equals the chart's Production line.
 //
 // This is NOT the Labor Cost tab's "category revenue" (working-hour-entries.ts),
 // which splits one order's value across departments by minutes so the slices
@@ -29,6 +32,7 @@
 //   `unclassified`: it counts in All only, never guessed into Bedframe.
 // ---------------------------------------------------------------------------
 import type { Env } from "../worker";
+import { ensureProductionOrderPriceColumns, PRODUCTION_ORDER_PRICE_JOINS_SQL, PRODUCTION_ORDER_UNIT_PRICE_SQL } from "./production-revenue";
 
 type Db = Env["Variables"]["DB"];
 
@@ -82,18 +86,62 @@ export function weekMonday(day: string): string {
 // Department revenue
 // ---------------------------------------------------------------------------
 
-export type DeptRevenueRow = { deptCode: string; date: string; category: RevCategory; totalSen: number };
+/**
+ * What a BEDFRAME production order makes, read from ALL its job cards'
+ * wipType (HK-0148): both HEADBOARD and DIVAN = full sets; one of them only
+ * = loose pieces (a "Headboard Only" line drops its DIVAN cards in
+ * production-builder.ts; a DIVAN-* SKU has no HEADBOARD); neither = UNKNOWN.
+ */
+export type BedPiece = "SET" | "HB" | "DIVAN" | "UNKNOWN";
+
+export type DeptRevenueRow = {
+  deptCode: string;
+  date: string;
+  category: RevCategory;
+  totalSen: number;
+  /** production_orders.quantity. */
+  qty?: number;
+  /** The sales / consignment order the PO belongs to (sofa: 1 order = 1 set). */
+  orderKey?: string;
+  bedPiece?: BedPiece;
+};
 
 /**
- * One row per (production order, department) whose department cards ALL
- * completed, with the last completion inside [from, to] (YYYY-MM-DD,
- * inclusive). The per-PO gate is production-revenue.ts's, grouped by
- * department as well.
+ * Sets (HK-0148, Violet 2026-11-12): bedframe 1 set = 1 headboard + 1 divan,
+ * sofa 1 set = 1 order. Only what that rule answers is counted: a full
+ * bedframe PO is `qty` sets; headboard-only / divan-only / unknown pieces are
+ * NOT counted as sets, they are reported beside the count. A sofa order counts
+ * once however many lines or pieces it has. Accessory makes no sets.
  */
-export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: string): Promise<DeptRevenueRow[]> {
-  const res = await db
-    .prepare(
-      `WITH per_po_dept AS (
+export type SetCount = { bedframe: number; sofa: number; total: number; hbOnly: number; divanOnly: number; unknown: number };
+
+export function countSets(rows: DeptRevenueRow[]): SetCount {
+  const out: SetCount = { bedframe: 0, sofa: 0, total: 0, hbOnly: 0, divanOnly: 0, unknown: 0 };
+  const sofaOrders = new Set<string>();
+  for (const r of rows) {
+    const qty = r.qty ?? 0;
+    if (r.category === "BEDFRAME") {
+      // Owner 2026-11-20 「床架就是1个sku算一个」: every bedframe SKU counts,
+      // × quantity — no headboard + divan pairing (HK-0148's rule retired).
+      out.bedframe += qty;
+    } else if (r.category === "SOFA" && r.orderKey) sofaOrders.add(r.orderKey);
+  }
+  out.sofa = sofaOrders.size;
+  out.total = out.bedframe + out.sofa;
+  return out;
+}
+
+/**
+ * The department-done rows, ONE RULE shared by Department Revenue and Floor
+ * Live's Completed counts (dept-completed.ts): `dept_done` = one row per
+ * (production order, department) whose cards in that department are all
+ * done, with the day the last one finished, including the POs a COMBINED
+ * card covers (see below). Floor Live used to count without the combined
+ * cards, so a bedframe whose Wood Cutting / Framing / Webbing card sat on its
+ * sibling PO never counted there (owner 2026-11-20, item 6).
+ */
+export const DEPT_DONE_CTES = `
+       per_po_dept AS (
          SELECT productionOrderId,
                 departmentCode,
                 MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
@@ -106,26 +154,82 @@ export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: s
             AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
                               AND completedDate IS NOT NULL
                          THEN 1 ELSE 0 END) = COUNT(*)
+       ),
+       -- ONE RULE FOR EVERY DEPARTMENT: a COMBINED card covers its sibling
+       -- modules. Some cards are made once for several production orders of the
+       -- same order and category — the sofa fabric-cutting card sits on the -01
+       -- PO and names every module ("5568-2A(LHF)+L(RHF)", qty 2). A combined
+       -- card = its label joins pieces with '+', or its qty is above its own
+       -- PO's quantity. When an order + category has one in department X, its
+       -- POs with no X card of their own book X once ALL that order +
+       -- category's X cards are done, on the last one's day.
+       -- Measured on prod 2026-11-17 (all production orders): sofa FAB_CUT
+       -- 883 POs covered this way (Nov: Fabric Cutting sofa RM 83,914 vs Fabric
+       -- Sewing RM 195,170 before), bedframe WOOD_CUT / FRAMING / WEBBING 8
+       -- each, sofa FIBRE 11, sofa FOAM_CUTTING 6, accessory PACKING 5. A PO
+       -- that lacks a department because its item does not go there (a pillow
+       -- has no Framing) has no combined sibling card and books nothing, as before.
+       order_dept AS (
+         SELECT COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) AS order_id,
+                cpo.itemCategory AS category,
+                cj.departmentCode AS dept,
+                MAX(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
+                              AND cj.completedDate IS NOT NULL
+                         THEN cj.completedDate END) AS done_at
+           FROM job_cards cj
+           JOIN production_orders cpo ON cpo.id = cj.productionOrderId
+          WHERE cj.departmentCode IS NOT NULL
+            AND COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) IS NOT NULL
+          GROUP BY COALESCE(cpo.salesOrderId, cpo.consignmentOrderId), cpo.itemCategory, cj.departmentCode
+         HAVING SUM(CASE WHEN cj.wipLabel LIKE '%+%' OR cj.wipQty > cpo.quantity THEN 1 ELSE 0 END) > 0
+            AND SUM(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
+                              AND cj.completedDate IS NOT NULL
+                         THEN 1 ELSE 0 END) = COUNT(*)
+       ),
+       dept_done AS (
+         SELECT productionOrderId, departmentCode, done_at FROM per_po_dept
+         UNION ALL
+         SELECT spo.id AS productionOrderId, od.dept AS departmentCode, od.done_at
+           FROM production_orders spo
+           JOIN order_dept od ON od.order_id = COALESCE(spo.salesOrderId, spo.consignmentOrderId)
+                             AND od.category = spo.itemCategory
+          WHERE spo.status <> 'CANCELLED'
+            AND NOT EXISTS (SELECT 1 FROM job_cards sj
+                             WHERE sj.productionOrderId = spo.id AND sj.departmentCode = od.dept)
+       )`;
+
+/**
+ * One row per (production order, department) whose department cards ALL
+ * completed, with the last completion inside [from, to] (YYYY-MM-DD,
+ * inclusive). The per-PO gate is production-revenue.ts's, grouped by
+ * department as well.
+ */
+export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: string): Promise<DeptRevenueRow[]> {
+  await ensureProductionOrderPriceColumns(db);
+  const res = await db
+    .prepare(
+      `WITH ${DEPT_DONE_CTES},
+       po_wip AS (
+         SELECT productionOrderId,
+                MAX(CASE WHEN UPPER(wipType) = 'HEADBOARD' THEN 1 ELSE 0 END) AS has_hb,
+                MAX(CASE WHEN UPPER(wipType) = 'DIVAN' THEN 1 ELSE 0 END) AS has_divan
+           FROM job_cards
+          GROUP BY productionOrderId
        )
        SELECT d.departmentCode AS "deptCode",
               substr(d.done_at::text, 1, 10) AS "day",
               po.itemCategory AS "category",
-              COALESCE(
-                soi.unitPriceSen,
-                coi.unitPriceSen,
-                (SELECT COALESCE(p.basePriceSen, p.price1Sen)
-                   FROM products p
-                  WHERE p.code = po.productCode
-                  ORDER BY p.basePriceSen DESC NULLS LAST, p.id
-                  LIMIT 1),
-                0
-              ) * po.quantity AS "totalSen"
-         FROM per_po_dept d
+              ${PRODUCTION_ORDER_UNIT_PRICE_SQL} * po.quantity AS "totalSen",
+              po.quantity AS "qty",
+              COALESCE(po.salesOrderId, po.consignmentOrderId, po.id) AS "orderKey",
+              CASE WHEN w.has_hb = 1 AND w.has_divan = 1 THEN 'SET'
+                   WHEN w.has_hb = 1 THEN 'HB'
+                   WHEN w.has_divan = 1 THEN 'DIVAN'
+                   ELSE 'UNKNOWN' END AS "bedPiece"
+         FROM dept_done d
          JOIN production_orders po ON po.id = d.productionOrderId
-         LEFT JOIN sales_order_items soi
-                ON soi.salesOrderId = po.salesOrderId AND soi.lineNo = po.lineNo
-         LEFT JOIN consignment_order_items coi
-                ON coi.consignmentOrderId = po.consignmentOrderId AND coi.lineNo = po.lineNo
+         LEFT JOIN po_wip w ON w.productionOrderId = po.id
+         ${PRODUCTION_ORDER_PRICE_JOINS_SQL}
         WHERE po.orgId = ?
           AND po.itemCategory IN ('SOFA','BEDFRAME','ACCESSORY')
           AND d.done_at IS NOT NULL
@@ -133,13 +237,29 @@ export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: s
           AND substr(d.done_at::text, 1, 10) <= ?`,
     )
     .bind(orgId, from, to)
-    .all<{ deptCode: string | null; day: string | null; category: string | null; totalSen: number | string | null }>();
+    .all<{
+      deptCode: string | null;
+      day: string | null;
+      category: string | null;
+      totalSen: number | string | null;
+      qty: number | string | null;
+      orderKey: string | null;
+      bedPiece: BedPiece | null;
+    }>();
   const out: DeptRevenueRow[] = [];
   for (const r of res.results ?? []) {
     const date = isoDay(r.day);
     if (!date || !r.deptCode) continue;
     if (r.category !== "SOFA" && r.category !== "BEDFRAME" && r.category !== "ACCESSORY") continue;
-    out.push({ deptCode: r.deptCode, date, category: r.category, totalSen: Math.round(num(r.totalSen)) });
+    out.push({
+      deptCode: r.deptCode,
+      date,
+      category: r.category,
+      totalSen: Math.round(num(r.totalSen)),
+      qty: num(r.qty),
+      orderKey: r.orderKey ?? undefined,
+      bedPiece: r.bedPiece ?? "UNKNOWN",
+    });
   }
   return out;
 }
@@ -150,6 +270,9 @@ export type DeptRevenueSummary = {
   period: CatSplit;
   /** Same order as `buckets`. */
   byBucket: CatSplit[];
+  /** Sets over the same rows as `period` / `byBucket` (HK-0148). */
+  sets: SetCount;
+  setsByBucket: SetCount[];
 };
 
 /**
@@ -166,20 +289,32 @@ export function summarizeDeptRevenue(
 ): DeptRevenueSummary[] {
   const idx = new Map(buckets.map((b, i) => [b, i]));
   const byDept = new Map<string, DeptRevenueSummary>();
+  const rowsOf = new Map<string, { all: DeptRevenueRow[]; byBucket: DeptRevenueRow[][] }>();
   const ensure = (code: string, label: string) => {
     let s = byDept.get(code);
     if (!s) {
-      s = { code, label, period: emptyCatSplit(), byBucket: buckets.map(() => emptyCatSplit()) };
+      s = { code, label, period: emptyCatSplit(), byBucket: buckets.map(() => emptyCatSplit()), sets: countSets([]), setsByBucket: [] };
       byDept.set(code, s);
+      rowsOf.set(code, { all: [], byBucket: buckets.map(() => []) });
     }
     return s;
   };
   for (const d of DEPT_REVENUE_ORDER) ensure(d.code, d.label);
   for (const r of rows) {
     const s = ensure(r.deptCode, r.deptCode);
+    const rs = rowsOf.get(r.deptCode)!;
     addTo(s.period, r.category, r.totalSen);
+    rs.all.push(r);
     const i = idx.get(bucketOf(r.date));
-    if (i !== undefined) addTo(s.byBucket[i], r.category, r.totalSen);
+    if (i !== undefined) {
+      addTo(s.byBucket[i], r.category, r.totalSen);
+      rs.byBucket[i].push(r);
+    }
+  }
+  for (const s of byDept.values()) {
+    const rs = rowsOf.get(s.code)!;
+    s.sets = countSets(rs.all);
+    s.setsByBucket = rs.byBucket.map(countSets);
   }
   return [...byDept.values()];
 }

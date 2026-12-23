@@ -1,15 +1,16 @@
+import { isPickableWorker } from "@/lib/worker";
 import { useState, useEffect, useMemo, useCallback, useRef, startTransition, Fragment } from "react";
 import { usePermissions } from "@/lib/use-permission";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { laborCostInclPayroll, loggedDayShare } from "@/lib/labor-cost-incl-payroll";
-import { dayTypedOt, workerDayEntryCostsSen } from "@/lib/labor-day-cost";
+import { isOutsourceWorker, sumOutsourceOffProduction } from "@/lib/labour-to-date";
+import { dailyPaidDayEntryCostsSen, dayTypedOt, payslipOtCostSen, premiumDayMults, workerDayEntryCostsSen } from "@/lib/labor-day-cost";
 import { humanizeError } from "@/lib/humanize-error";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import {
   countElapsedWorkingDays,
   isDailyPaidWorker,
-  dailyPaidEntryCostSen,
 } from "@/lib/labor-engine";
 import { computeAttendanceDay, hhmmToMinutes, type AttendanceRules } from "@/lib/attendance-rules";
 import { printDeptQrPoster as printDeptQrPosterShared } from "@/lib/dept-qr-poster";
@@ -20,12 +21,14 @@ import {
   payrollDayRateSen,
   payrollHourDivisor,
   payrollHourRateSen,
+  sundayOtMultiplierPaid,
   DEFAULT_PAY_RULES,
   minToHhmm,
   type PayRuleVersion,
   type PayRulesConfig,
 } from "@/lib/pay-rules";
 import { useToast } from "@/components/ui/toast";
+import { responseErrorMessage } from "@/lib/response-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +41,12 @@ import { formatCurrency, formatDate, formatDateDMY, formatHours, formatRM, round
 import { printReport, type PrintColumn, type PrintCard, type PrintSection } from "@/lib/print-report";
 import { normalizePaymentMethod, paymentDestinationLabel } from "@/lib/payment-method";
 import { EmployeeDrawer, type EmployeeDraft } from "@/components/employee-drawer";
+import { HelperTag } from "@/components/helper-tag";
+import { readDeptPerfDeepLink } from "@/lib/employees-deep-link";
+import { HelperOverallLine } from "@/pages/dashboards/HelperOverallLine";
+import { useLabourCost } from "@/pages/dashboards/use-labour-cost";
+import { employedDuring } from "@/lib/employment";
+import { roundWithinGroups } from "@/lib/labour-to-payroll";
 import { WorkerPenaltyTab } from "@/components/worker-penalty-tab";
 import { OutsourcePieceTab } from "@/components/outsource-piece-tab";
 import { DepartmentMultiSelect } from "@/components/department-multi-select";
@@ -79,6 +88,10 @@ import {
   pcbHasFigure,
   PCB_STATUS_NOTE,
 } from "@/lib/pcb";
+import { CSV_BOM, csvBlob, csvCell as sharedCsvCell } from "@/lib/csv-cell";
+import { useIdempotencyKeys } from "@/lib/idempotency-key";
+import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { figureOrDash } from "@/lib/loading-figure";
 
 // --------------- TYPES ---------------
 
@@ -146,6 +159,8 @@ type Worker = {
   icNumber: string;
   passportNumber: string;
   nationality: string;
+  /** Number in Houzs HRMS (migration 0268). Empty = not sent to HRMS. */
+  hrmsEmployeeNo?: string;
   /** Per-worker efficiency bonus config (migration 0151). efficiencyAllowanceSen
    *  = bonus in sen paid when efficiency over the period >= threshold. */
   efficiencyAllowanceSen?: number;
@@ -158,6 +173,8 @@ type Worker = {
   bankAccount?: string | null;
   /** Outsourced (numbered OSC-###). Paid per day worked, not a monthly salary. */
   isOutsource?: boolean;
+  /** Helper / 杂工 (owner 2026-11-11): no personal efficiency, no efficiency allowance. */
+  isHelper?: boolean;
   /** "MONTHLY" (default) or "DAILY". */
   payMode?: string | null;
   /** Rate per day worked, in sen. Only read when payMode is DAILY. */
@@ -229,6 +246,8 @@ type PayslipData = {
    *  Same rule as the advance: ALREADY subtracted from netPay by the backend. */
   penaltyDeductionSen?: number;
   pieceWagesSen?: number;
+  /** Settled KPI payout inside `allowances` (worker KPIs, 2026-12-01). */
+  kpiAllowanceSen?: number;
 };
 
 /** The slice of a worker penalty (DEV-22) the Payroll tab reads. */
@@ -275,7 +294,7 @@ type LeaveRecord = {
 // display without re-implementing.
 
 function todayStr(): string {
-  return new Date().toISOString().split("T")[0];
+  return todayYmdMY();
 }
 
 // Local (Malaysia, UTC+8) calendar date "YYYY-MM-DD". toISOString() above is in
@@ -400,10 +419,7 @@ function dateRangeLabel(from: string, to: string): string {
 // safe cells render as-is. Internal quotes are escaped by doubling per RFC
 // 4180.
 function csvCell(value: string): string {
-  if (value == null) return "";
-  const needsQuote = /[",\n\r]/.test(value);
-  const escaped = value.replace(/"/g, '""');
-  return needsQuote ? `"${escaped}"` : escaped;
+  return sharedCsvCell(value);
 }
 
 
@@ -538,6 +554,12 @@ type EntryDraft = {
   // (not persisted): they recompute `hours`, which is what gets saved.
   clockIn?: string;
   clockOut?: string;
+  // The punch as the server has it (owner 2026-12-20): the record it lives on (none = nobody punched
+  // that day) and its times when the grid loaded. A difference with clockIn / clockOut above is an edit
+  // the office has not saved yet: the row's Save (and Save All) writes it to the attendance record.
+  attId?: string;
+  origIn?: string;
+  origOut?: string;
 };
 
 // Payable hours (regular + OT) from a clock-in/out pair, rounded to 2 dp; null
@@ -1013,6 +1035,12 @@ function NonprodApprovalsCard({
   );
 }
 
+/** One timed department stint of an open punch (GET /api/working-hour-entries/live-segments). */
+type LiveSeg = { departmentCode: string; departmentName: string; isProduction: boolean; category: string | null; from: string; to: string | null; hours: number; open: boolean };
+
+/** One department QR scan (GET /api/working-hour-entries/dept-scans). */
+type DeptScan = { workerId: string; date: string; departmentCode: string; departmentName: string; isProduction: boolean; at: string };
+
 function WorkingHoursTab({
   workers,
   refreshAttendance,
@@ -1034,6 +1062,7 @@ function WorkingHoursTab({
   const allDepts = departments.length > 0 ? departments : ALL_DEPARTMENTS;
   const prodCodes = productionDeptCodes.size > 0 ? productionDeptCodes : PRODUCTION_DEPT_CODES;
   const { confirm, confirmDialog } = useConfirm();
+  const { toast: punchToast } = useToast();
   // Each worker's "home" department from the Employee Master, used to DEFAULT
   // the attendance dept when a row has none — e.g. a phone punch that didn't
   // scan a department lands here with an empty dept. Wei Siang 2026-06-24:
@@ -1087,6 +1116,8 @@ function WorkingHoursTab({
   // third time to clear.
   const [sortColumn, setSortColumn] = useState<SortColumn | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const [deptScans, setDeptScans] = useState<Map<string, DeptScan[]>>(new Map());
+  const [liveSegs, setLiveSegs] = useState<Map<string, LiveSeg[]>>(new Map());
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -1104,16 +1135,17 @@ function WorkingHoursTab({
       // punch flows into this grid: it pre-fills the Punch (in/out) cell + lets
       // Hours auto-compute, and anyone who punched but has no Working Hours entry
       // yet is auto-added below. Best-effort — the grid still loads if this fails.
-      const punchByKey = new Map<string, { clockIn?: string; clockOut?: string }>();
+      const punchByKey = new Map<string, { id?: string; clockIn?: string; clockOut?: string }>();
       try {
         const aRes = await fetch(`/api/attendance?from=${lo}&to=${hi}`);
         const aj = (await aRes.json()) as {
-          data?: Array<{ employeeId?: string; date?: string; clockIn?: string | null; clockOut?: string | null }>;
+          data?: Array<{ id?: string; employeeId?: string; date?: string; clockIn?: string | null; clockOut?: string | null }>;
         };
         for (const a of aj?.data ?? []) {
           if (!a.employeeId || !a.date) continue;
           if (a.clockIn || a.clockOut) {
             punchByKey.set(`${a.employeeId}|${a.date}`, {
+              id: a.id,
               clockIn: a.clockIn ?? undefined,
               clockOut: a.clockOut ?? undefined,
             });
@@ -1121,6 +1153,30 @@ function WorkingHoursTab({
         }
       } catch {
         /* attendance unavailable — grid works without the punch pre-fill */
+      }
+
+      // Department QR scans of each worker-day (owner 2026-11-14: check mid-day
+      // and tally with Floor Live). Best-effort, like the punches above.
+      try {
+        const sRes = await fetch(`/api/working-hour-entries/dept-scans?from=${lo}&to=${hi}`);
+        const sj = (await sRes.json()) as { data?: DeptScan[] };
+        const by = new Map<string, DeptScan[]>();
+        for (const x of sj?.data ?? []) {
+          const k = `${x.workerId}|${x.date}`;
+          by.set(k, [...(by.get(k) ?? []), x]);
+        }
+        setDeptScans(by);
+      } catch {
+        setDeptScans(new Map());
+      }
+      // Today's open punches as timed department segments (owner 2026-11-14:
+      // a finished stint shows at once; the running one waits for punch-out).
+      try {
+        const lRes = await fetch(`/api/working-hour-entries/live-segments?date=${todayYmdMY()}`);
+        const lj = (await lRes.json()) as { data?: { workerId: string; date: string; segments: LiveSeg[] }[] };
+        setLiveSegs(new Map((lj?.data ?? []).map((w) => [`${w.workerId}|${w.date}`, w.segments])));
+      } catch {
+        setLiveSegs(new Map());
       }
 
       // Segments per worker-day. A day the office SPLIT across departments has
@@ -1164,6 +1220,9 @@ function WorkingHoursTab({
           saved: !usePunch,
           clockIn: punch?.clockIn,
           clockOut: punch?.clockOut,
+          attId: punch?.id,
+          origIn: punch?.clockIn ?? "",
+          origOut: punch?.clockOut ?? "",
         };
       });
 
@@ -1188,6 +1247,9 @@ function WorkingHoursTab({
           saved: false,
           clockIn: punch.clockIn,
           clockOut: punch.clockOut,
+          attId: punch.id,
+          origIn: punch.clockIn ?? "",
+          origOut: punch.clockOut ?? "",
         });
       }
 
@@ -1337,7 +1399,32 @@ function WorkingHoursTab({
   const removeRow = useCallback(async (idx: number) => {
     const row = rows[idx];
     if (!row) return;
-    if (row.id) {
+    if (!row.id && (row.clockIn || row.clockOut)) {
+      // Draft built from a punch (refresh) — dropping it locally would let the
+      // punch rebuild it on the next refresh (HK-0178), so the punch goes on the server.
+      if (
+        !(await confirm({
+          title: "Remove this punch?",
+          message: "This deletes the worker's clock-in / clock-out for this day, and any automatic short-hour deduction from it. This cannot be undone.",
+          confirmLabel: "Remove",
+          tone: "danger",
+        }))
+      ) {
+        return;
+      }
+      try {
+        const q = `workerId=${encodeURIComponent(row.workerId)}&date=${encodeURIComponent(row.date)}`;
+        const res = await fetch(`/api/working-hour-entries/punch?${q}`, { method: "DELETE" });
+        if (!res.ok) {
+          const j = (await res.json().catch(() => null)) as { error?: string } | null;
+          patchRow(idx, { saveError: j?.error || humanizeError({ status: res.status }, "Couldn't remove. Please try again.") });
+          return;
+        }
+      } catch (e) {
+        patchRow(idx, { saveError: humanizeError(e, "Couldn't remove. Please try again.") });
+        return;
+      }
+    } else if (row.id) {
       // Persisted entry — ask before the destructive server DELETE.
       if (
         !(await confirm({
@@ -1353,7 +1440,8 @@ function WorkingHoursTab({
       try {
         const res = await fetch(`/api/working-hour-entries/${row.id}`, { method: "DELETE" });
         if (!res.ok) {
-          patchRow(idx, { saveError: humanizeError({ status: res.status }, "Couldn't delete. Please try again.") });
+          const j = (await res.json().catch(() => null)) as { error?: string } | null;
+          patchRow(idx, { saveError: j?.error || humanizeError({ status: res.status }, "Couldn't delete. Please try again.") });
           return;
         }
       } catch (e) {
@@ -1364,9 +1452,63 @@ function WorkingHoursTab({
     setRows((prev) => prev.filter((_, i) => i !== idx));
   }, [rows, patchRow, confirm]);
 
+  // Write the punch times of a worker-day to the attendance record (owner 2026-12-20: a wrong or
+  // double-tapped punch is fixed here). Clock-out left empty = release the day: the worker can
+  // scan job cards again and punch out. No record yet (nobody punched) = it is created.
+  const savePunch = useCallback(
+    async (row: EntryDraft, opts?: { batch?: boolean }): Promise<boolean> => {
+      if (!row.clockIn) {
+        punchToast.error("Clock-in is needed (key the time the worker really started).");
+        return false;
+      }
+      const releasing = !row.clockOut && !!row.origOut;
+      if (
+        releasing &&
+        !(await confirm({
+          title: "Release this day for punch-out?",
+          message: `This clears the clock-out (${row.origOut}) and keeps the clock-in (${row.clockIn}). The worker can scan job cards again and punch out at the end of the day; hours and any automatic short-hour deduction are recalculated then.`,
+          confirmLabel: "Release",
+        }))
+      )
+        return false;
+      const res = await fetch(row.attId ? `/api/attendance/${row.attId}/times` : "/api/attendance/punch", {
+        method: row.attId ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          row.attId
+            ? { clockIn: row.clockIn, clockOut: row.clockOut || null }
+            : { employeeId: row.workerId, date: row.date, clockIn: row.clockIn, clockOut: row.clockOut || null },
+        ),
+      });
+      const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+      if (!res.ok || !j?.success) {
+        punchToast.error(j?.error || `Couldn't save the punch (HTTP ${res.status}).`);
+        return false;
+      }
+      invalidateCachePrefix("/api/attendance");
+      invalidateCachePrefix("/api/payroll-hour-deductions");
+      invalidateCachePrefix("/api/working-hour-entries");
+      invalidateCachePrefix("/api/department-performance");
+      if (!opts?.batch) {
+        punchToast.success(releasing ? "Day released: the worker can punch out." : "Punch saved; hours recalculated.");
+        await refresh();
+      }
+      return true;
+    },
+    [confirm, punchToast, refresh],
+  );
+
+  const punchChanged = (r: EntryDraft) => (r.clockIn ?? "") !== (r.origIn ?? "") || (r.clockOut ?? "") !== (r.origOut ?? "");
+
   const saveRow = useCallback(async (idx: number) => {
     const row = rows[idx];
     if (!row) return;
+    // The in / out boxes were changed: Save writes them to the punch record (the server then recomputes
+    // the day's hours from them) and reloads the grid. One Save, no extra button (owner 2026-12-20).
+    if (punchChanged(row)) {
+      await savePunch(row);
+      return;
+    }
     // Effective dept: the picked dept, else the worker's Employee-Master home
     // dept. A phone punch with no dept scan lands here with an empty dept, so
     // we fall back to where the worker is "part under" instead of forcing a
@@ -1446,10 +1588,25 @@ function WorkingHoursTab({
         saveError: humanizeError(e, "Couldn't save. Please try again."),
       });
     }
-  }, [rows, patchRow, refreshAttendance, prodCodes, homeDeptByWorker]);
+  }, [rows, patchRow, refreshAttendance, prodCodes, homeDeptByWorker, savePunch]);
 
   const saveAll = useCallback(async () => {
     setBulkSaving(true);
+    // Rows whose in / out boxes were changed: write each worker-day's punch once, then reload (the
+    // server recomputes the hours, so the rows still on screen are stale). Press Save All again for
+    // any other unsaved rows.
+    const punchRows = new Map<string, EntryDraft>();
+    for (const r of rows) if (r.workerId && punchChanged(r) && !punchRows.has(`${r.workerId}|${r.date}`)) punchRows.set(`${r.workerId}|${r.date}`, r);
+    if (punchRows.size > 0) {
+      let ok = 0;
+      for (const r of punchRows.values()) if (await savePunch(r, { batch: true })) ok += 1;
+      setBulkSaving(false);
+      if (ok > 0) {
+        punchToast.success(`${ok} punch${ok === 1 ? "" : "es"} saved; hours recalculated.${rows.some((r) => !r.saved && r.workerId && !punchChanged(r)) ? " Press Save All again for the other rows." : ""}`);
+        await refresh();
+      }
+      return;
+    }
     const indices = rows
       .map((r, i) => ({ r, i }))
       .filter((x) => !x.r.saved && x.r.workerId && x.r.departmentCode)
@@ -1460,7 +1617,7 @@ function WorkingHoursTab({
       await saveRow(i);
     }
     setBulkSaving(false);
-  }, [rows, saveRow]);
+  }, [rows, saveRow, savePunch, punchToast, refresh]);
 
   // Per-worker totals on this date — surfaces over/under for the day at a
   // glance so the supervisor can spot mis-attributed hours before saving.
@@ -1966,7 +2123,7 @@ function WorkingHoursTab({
                         >
                           <option value="">— select worker —</option>
                           {workers
-                            .filter((w) => w.status === "ACTIVE")
+                            .filter((w) => isPickableWorker(w))
                             .map((w) => (
                               <option key={w.id} value={w.id}>{w.name}</option>
                             ))}
@@ -1987,6 +2144,18 @@ function WorkingHoursTab({
                             </span>
                           </div>
                         )}
+                        {gWorkerId && (deptScans.get(`${gWorkerId}|${row.date}`)?.length ?? 0) > 0 && (
+                          <div className="mt-1 text-[11px] leading-snug text-[#6B7280]" title="Department QR scans today — the same ones Floor Live shows">
+                            <span className="font-semibold">Scans:</span>{" "}
+                            {deptScans.get(`${gWorkerId}|${row.date}`)!.map((x, i) => (
+                              <span key={`${x.at}-${i}`}>
+                                {i > 0 && " → "}
+                                <span className="tabular-nums">{x.at}</span>{" "}
+                                <span className={x.isProduction ? "text-[#1F1D1B]" : "font-semibold text-[#9A3A2D]"}>{x.departmentName}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </td>
                     )}
                     <td className="px-3 py-1.5">
@@ -2000,6 +2169,21 @@ function WorkingHoursTab({
                           <option key={d.code} value={d.code}>{d.name}</option>
                         ))}
                       </select>
+                      {firstSeg && (liveSegs.get(`${row.workerId}|${row.date}`)?.length ?? 0) > 1 && (
+                        <div className="mt-1.5 space-y-0.5 rounded border border-dashed border-[#CDBE98] bg-[#FBF8F0] px-2 py-1 text-[11px] tabular-nums" title="Today so far, from department scans — written as rows at punch-out">
+                          {liveSegs.get(`${row.workerId}|${row.date}`)!.filter((x) => !x.open).map((x, i) => (
+                            <div key={`${x.from}-${i}`} className="flex justify-between gap-2">
+                              <span className={x.isProduction ? "text-[#1F1D1B]" : "font-semibold text-[#9A3A2D]"}>{x.departmentName}</span>
+                              <span className="text-[#4B5563]">{x.from}–{x.to} · {x.hours.toFixed(2)}h</span>
+                            </div>
+                          ))}
+                          {liveSegs.get(`${row.workerId}|${row.date}`)!.filter((x) => x.open).map((x) => (
+                            <div key="now" className="text-[#6B7280]">
+                              Now in <span className={x.isProduction ? "" : "font-semibold text-[#9A3A2D]"}>{x.departmentName}</span> since {x.from} — closes at punch-out
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-1.5">
                       <select
@@ -2580,7 +2764,7 @@ function EmployeeMasterTab({
           `${csvCell(r.empNo)},${csvCell(r.name)},${csvCell(r.pin)}`,
       )
       .join("\n");
-    const blob = new Blob([header + rows], {
+    const blob = new Blob([CSV_BOM + header + rows], {
       type: "text/csv;charset=utf-8",
     });
     const url = URL.createObjectURL(blob);
@@ -2616,16 +2800,22 @@ function EmployeeMasterTab({
         form.position === "Operator Leader"
           ? form
           : { ...form, categories: [] };
-      await fetch("/api/workers", {
+      const res = await fetch("/api/workers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      if (!res.ok) {
+        // Keep the form open with what was typed.
+        toast.error(await responseErrorMessage(res, "Could not add the employee"));
+        setSaving(false);
+        return;
+      }
       setShowAddForm(false);
       setForm({ ...emptyForm });
       refreshWorkers();
     } catch {
-      // handle error
+      toast.error("Network error — the employee was not added");
     }
     setSaving(false);
   };
@@ -2667,6 +2857,7 @@ function EmployeeMasterTab({
           : Number(w.taxChildReliefSen),
       joinDate: w.joinDate ?? "",
       nationality: w.nationality ?? "",
+      hrmsEmployeeNo: w.hrmsEmployeeNo ?? "",
       departmentCodes:
         Array.isArray(w.departmentCodes) && w.departmentCodes.length > 0
           ? w.departmentCodes
@@ -2683,6 +2874,11 @@ function EmployeeMasterTab({
       isOutsource: Boolean(
         (w as { isOutsource?: unknown; is_outsource?: unknown }).isOutsource ??
           (w as { is_outsource?: unknown }).is_outsource ??
+          false,
+      ),
+      isHelper: Boolean(
+        (w as { isHelper?: unknown; is_helper?: unknown }).isHelper ??
+          (w as { is_helper?: unknown }).is_helper ??
           false,
       ),
       payMode:
@@ -2706,8 +2902,9 @@ function EmployeeMasterTab({
       toast.error("Employee number and name are required.");
       return;
     }
-    if (draft.status === "RESIGNED" && !/^\d{4}-\d{2}-\d{2}$/.test(draft.resignedAt || "")) {
-      toast.error("A resignation date is required when status is Resigned.");
+    const isLeaver = draft.status === "RESIGNED" || draft.status === "INACTIVE";
+    if (isLeaver && !/^\d{4}-\d{2}-\d{2}$/.test(draft.resignedAt || "")) {
+      toast.error("A last working day is required when status is Resigned or Inactive.");
       return;
     }
     if (draft.efficiencyThresholdPct < 0 || draft.efficiencyThresholdPct > 100) {
@@ -2722,8 +2919,8 @@ function EmployeeMasterTab({
       toast.error("Leadership allowance cannot be negative.");
       return;
     }
-    // Backend rejects a non-empty resignedAt unless status is RESIGNED.
-    const resignedAt = draft.status === "RESIGNED" ? draft.resignedAt || "" : "";
+    // Backend rejects a non-empty resignedAt unless the worker is a leaver.
+    const resignedAt = isLeaver ? draft.resignedAt || "" : "";
     // A salary change is recorded with an EFFECTIVE DATE via a follow-up
     // prompt, not silently overwritten — so this PUT keeps the OLD salary and
     // the prompt writes the dated worker_salary_history row afterwards. A raise
@@ -2836,6 +3033,30 @@ function EmployeeMasterTab({
     setSalaryChangePrompt(null);
     refreshWorkers();
   };
+  // Esc or a backdrop click no longer throws away a pending salary change, a
+  // typed custom PIN or a one-time PIN on screen without asking first
+  // (review pass 2 C2-1 follow-up). Cancel / Done still close at once.
+  const salaryGuard = useDiscardGuard({
+    open: !!salaryChangePrompt,
+    dirty: true,
+    busy: salaryChangePrompt?.submitting,
+    onClose: cancelSalaryChange,
+    message: "The new salary will not be saved.",
+  });
+  const pinGuard = useDiscardGuard({
+    open: !!pinModal,
+    dirty: pinModal?.phase === "reveal" || (pinModal?.customPin ?? "") !== "",
+    busy: pinModal?.submitting,
+    onClose: closePinModal,
+    message: pinModal?.phase === "reveal" ? "The PIN on screen will not be shown again." : undefined,
+  });
+  const bulkGuard = useDiscardGuard({
+    open: !!bulkModal,
+    dirty: bulkModal?.phase === "reveal" && bulkModal.generated.length > 0,
+    busy: bulkModal?.phase === "submitting",
+    onClose: closeBulkModal,
+    message: "The PINs on screen will not be shown again.",
+  });
 
   const handleDelete = async (id: string) => {
     const name = workers.find((w) => w.id === id)?.name;
@@ -2879,7 +3100,10 @@ function EmployeeMasterTab({
         label: "Name",
         sortable: true,
         render: (_value, row) =>
-          <span className="font-medium text-[#1F1D1B]">{row.name}</span>,
+          <span className="font-medium text-[#1F1D1B]">
+            {row.name}
+            {row.isHelper && <HelperTag />}
+          </span>,
       },
       {
         key: "departmentCode",
@@ -3136,7 +3360,7 @@ function EmployeeMasterTab({
         render: (_value, row) =>
           <span className="inline-flex items-center gap-1">
               <Badge variant="status" status={row.status} />
-              {row.status === "RESIGNED" && row.resignedAt && (
+              {(row.status === "RESIGNED" || row.status === "INACTIVE") && row.resignedAt && (
                 <span className="text-[11px] text-[#9CA3AF]">
                   · left {formatDateDMY(row.resignedAt)}
                 </span>
@@ -3454,7 +3678,7 @@ function EmployeeMasterTab({
       {salaryChangePrompt && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={salaryChangePrompt.submitting ? undefined : cancelSalaryChange}
+          onMouseDown={salaryGuard.onBackdrop}
         >
           <div
             className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl"
@@ -3541,7 +3765,7 @@ function EmployeeMasterTab({
       {pinModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={closePinModal}
+          onMouseDown={pinGuard.onBackdrop}
         >
           <div
             className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl"
@@ -3713,9 +3937,7 @@ function EmployeeMasterTab({
       {bulkModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={
-            bulkModal.phase === "submitting" ? undefined : closeBulkModal
-          }
+          onMouseDown={bulkGuard.onBackdrop}
         >
           <div
             className="w-full max-w-2xl rounded-lg bg-white p-6 shadow-xl max-h-[90vh] overflow-y-auto"
@@ -3918,7 +4140,26 @@ function EfficiencyOverviewTab({
   // + Efficiency % columns alongside the existing working-hours pivot without
   // pulling every JC row to the client.
   const jcSummaryUrl = `/api/job-cards/summary?from=${dateFrom}&to=${dateTo}`;
+  // Helper rule (owner 2026-11-18): a flagged helper is a helper only on a day
+  // without a scan. On the days they scanned they are a worker, so they get an
+  // efficiency over THOSE days (from the performance summary); "—" only when
+  // they scanned on no day in the range.
+  const { data: perfSummaryResp } = useCachedJson<{ data?: { workers?: { workerId: string; workedDayProductionMinutes?: number; efficiencyPct?: number; isHelper?: boolean; workerDayWorkingMinutes?: number; workerDayProductionMinutes?: number }[] } }>(
+    `/api/department-performance?view=summary&from=${dateFrom}&to=${dateTo}`,
+  );
+  const workedDayEarnedByWorker = useMemo(
+    () => new Map((perfSummaryResp?.data?.workers ?? []).map((w) => [w.workerId, w.workedDayProductionMinutes ?? 0])),
+    [perfSummaryResp],
+  );
   const { data: jcSummaryResp } = useCachedJson<{ data?: { workerId: string; productionMinutes: number; jcCount: number }[] }>(jcSummaryUrl);
+  // Owner 2026-12-09 「helper 也要有output的」: a helper's efficiency is over
+  // every day they clocked (the server's efficiencyPct), not only scan days.
+  const helperScanEff = useMemo(
+    () => new Map((perfSummaryResp?.data?.workers ?? [])
+      .filter((w) => (w.workerDayWorkingMinutes ?? 0) > 0 || w.isHelper)
+      .map((w) => [w.workerId, { pct: w.efficiencyPct ?? 0, working: (w as { workingMinutes?: number }).workingMinutes ?? w.workerDayWorkingMinutes ?? 0, earned: w.workedDayProductionMinutes ?? w.workerDayProductionMinutes ?? 0 }])),
+    [perfSummaryResp],
+  );
   const prodMinsByWorker = useMemo(() => {
     const m = new Map<string, number>();
     for (const r of jcSummaryResp?.data ?? []) {
@@ -4015,6 +4256,7 @@ function EfficiencyOverviewTab({
           <span className="font-medium text-[#1F1D1B]">
             {row.empNo ? `${row.empNo} — ` : ""}
             {row.employeeName}
+            {workerById.get(row.workerId)?.isHelper && <HelperTag />}
           </span>
         ),
       },
@@ -4049,7 +4291,7 @@ function EfficiencyOverviewTab({
       // HOURS DASHBOARD column between "Total" and "Efficient".
       {
         key: "productionMinutes",
-        label: "Production Time",
+        label: "Earned time",
         align: "right",
         sortable: true,
         sortAccessor: (row) => prodMinsByWorker.get(row.workerId) ?? 0,
@@ -4071,10 +4313,10 @@ function EfficiencyOverviewTab({
       // an efficiency ratio computed against 34h 30m — the 4h gap (Warehousing
       // / Repair / Maintenance / Production Shortfall) is invisible. Now the
       // math shows its work: Total = Prod Hrs + Non-Prod Hrs, and
-      // Efficiency % = Production Time ÷ (Prod Hrs × 60).
+      // Efficiency % = Earned time ÷ (Hours worked × 60).
       {
         key: "prodHours",
-        label: "Prod Hrs",
+        label: "Hours worked",
         align: "right",
         sortable: true,
         sortAccessor: (row) =>
@@ -4151,6 +4393,8 @@ function EfficiencyOverviewTab({
             0,
           );
           if (prodHours <= 0 || row.daysWithEntries === 0) return -1;
+          // Helper: efficiency only over the days they scanned (owner 2026-11-18).
+          if (workerById.get(row.workerId)?.isHelper) return helperScanEff.get(row.workerId)?.pct ?? -1;
           const prodMins = prodMinsByWorker.get(row.workerId) ?? 0;
           return (prodMins / (prodHours * 60)) * 100;
         },
@@ -4175,6 +4419,23 @@ function EfficiencyOverviewTab({
             0,
           );
           const totalMins = prodHours * 60;
+          // Helper (owner 2026-11-18): a worker on the days they scanned — their
+          // efficiency over those days; "—" when they scanned on no day.
+          if (workerById.get(row.workerId)?.isHelper) {
+            const he = helperScanEff.get(row.workerId);
+            if (he) {
+              return (
+                <span className="tabular-nums" title={`Helper — efficiency on the days they scanned: ${Math.round(he.earned)} min earned on ${Math.round(he.working)} min clocked`}>
+                  {he.pct.toFixed(1)}%
+                </span>
+              );
+            }
+            return (
+              <span className="text-[#9CA3AF] tabular-nums" title="Helper — assists others; no personal efficiency, no efficiency allowance">
+                —
+              </span>
+            );
+          }
           // Show em-dash when the denominator is zero - either because the
           // worker has no working_hour_entries at all in the range, or
           // because all their hours were in non-production depts.
@@ -4292,8 +4553,8 @@ function EfficiencyOverviewTab({
     const columns: PrintColumn[] = [
       { header: "Employee", value: (r) => { const row = r as EffRow; return `${row.empNo ? `${row.empNo} — ` : ""}${row.employeeName}`; } },
       { header: "Total", align: "right", value: (r) => { const row = r as EffRow; return row.totalHours > 0 ? `${row.totalHours.toFixed(1)}h (${row.daysWithEntries}d)` : "—"; } },
-      { header: "Production Time", align: "right", value: (r) => { const m = prodMinsByWorker.get((r as EffRow).workerId) ?? 0; return m > 0 ? formatHours(m) : "—"; } },
-      { header: "Prod Hrs", align: "right", value: (r) => { const h = prodHoursOf(r as EffRow); return h > 0 ? formatHours(Math.round(h * 60)) : "—"; } },
+      { header: "Earned time", align: "right", value: (r) => { const m = prodMinsByWorker.get((r as EffRow).workerId) ?? 0; return m > 0 ? formatHours(m) : "—"; } },
+      { header: "Hours worked", align: "right", value: (r) => { const h = prodHoursOf(r as EffRow); return h > 0 ? formatHours(Math.round(h * 60)) : "—"; } },
       { header: "Non-Prod Hrs", align: "right", value: (r) => { const h = nonProdHoursOf(r as EffRow); return h > 0 ? formatHours(Math.round(h * 60)) : "—"; } },
       {
         header: "Efficiency %",
@@ -4318,20 +4579,29 @@ function EfficiencyOverviewTab({
     // KPI dashboard cards — computed over the visible rows.
     const present = printableRows.filter((r) => r.totalHours > 0).length;
     const totalHrs = printableRows.reduce((s, r) => s + r.totalHours, 0);
-    const effVals = printableRows
-      .map((r) => {
+    // In-house earned (days with logged hours only) ÷ total hours: the page header's rule.
+    const effTotals = printableRows.reduce(
+      (sum, r) => {
         const ph = prodHoursOf(r);
-        if (ph <= 0 || r.daysWithEntries === 0) return null;
-        const pm = prodMinsByWorker.get(r.workerId) ?? 0;
-        return (pm / (ph * 60)) * 100;
-      })
-      .filter((v): v is number => v != null);
-    const avgEff = effVals.length ? effVals.reduce((s, v) => s + v, 0) / effVals.length : 0;
+        if (ph <= 0 || r.daysWithEntries === 0) return sum;
+        if (workerById.get(r.workerId)?.isHelper) {
+          // Helper: only the days they scanned count (owner 2026-11-18).
+          const he = helperScanEff.get(r.workerId);
+          return he ? { earnedMinutes: sum.earnedMinutes + he.earned, hoursMinutes: sum.hoursMinutes + he.working } : sum;
+        }
+        return {
+          earnedMinutes: sum.earnedMinutes + (workedDayEarnedByWorker.get(r.workerId) ?? 0),
+          hoursMinutes: sum.hoursMinutes + ph * 60,
+        };
+      },
+      { earnedMinutes: 0, hoursMinutes: 0 },
+    );
+    const avgEff = perfSummaryResp && effTotals.hoursMinutes > 0 ? (effTotals.earnedMinutes / effTotals.hoursMinutes) * 100 : null;
     const cards: PrintCard[] = [
       { label: "Workers", value: String(printableRows.length) },
       { label: "Present", value: `${present} / ${printableRows.length}` },
       { label: "Total Working Hours", value: `${totalHrs.toFixed(1)}h` },
-      { label: "Avg Efficiency", value: `${avgEff.toFixed(1)}%`, color: avgEff >= 100 ? "#15803D" : avgEff >= 60 ? "#9C6F1E" : "#9A3A2D" },
+      { label: "Avg Efficiency", value: avgEff == null ? "—" : `${avgEff.toFixed(1)}%`, color: avgEff == null ? "#6B7280" : avgEff >= 100 ? "#15803D" : avgEff >= 60 ? "#9C6F1E" : "#9A3A2D" },
     ];
     printReport({
       title: "Efficiency Overview",
@@ -4340,7 +4610,7 @@ function EfficiencyOverviewTab({
       cards,
       sections: [{ columns, rows: printableRows }],
     });
-  }, [rows, printRows, prodMinsByWorker, productionDeptCodes, dateFrom, dateTo]);
+  }, [rows, printRows, prodMinsByWorker, productionDeptCodes, dateFrom, dateTo, workerById, perfSummaryResp, workedDayEarnedByWorker, helperScanEff]);
 
   return (
     <Card>
@@ -4652,10 +4922,10 @@ function DepartmentLaborTab({
       // 「如果它是 outsource 的话，它就应该要用 outsource 的算法，而不是去看我们
       // 正常 workers 的计算方式。」
       if (isDailyPaidWorker(w)) {
-        const dayHours = segs.reduce((s, e) => s + (Number(e.hours) || 0), 0);
-        for (const e of segs) {
+        const dayCosts = dailyPaidDayEntryCostsSen({ worker: w, date: k.split("|")[1], entryHours: segs.map((e) => Number(e.hours) || 0), holidays: holidayList, payRuleVersions });
+        for (const [si, e] of segs.entries()) {
           const hours = Number(e.hours) || 0;
-          const cost = dailyPaidEntryCostSen(w, hours, dayHours);
+          const cost = dayCosts[si];
           const cat = (typeof e.category === "string" ? e.category.trim().toUpperCase() : "") as "" | "SOFA" | "BEDFRAME" | "ACCESSORY";
           if (categoryFilter && cat !== categoryFilter && cat !== "") continue;
           let cell = acc.get(e.departmentCode);
@@ -4738,6 +5008,7 @@ function DepartmentLaborTab({
       // "Factory dept" = any known department (office / sales etc. that log no
       // hours are excluded as a data gap — mirrors the Labor Cost tab).
       const factoryCodes = new Set(allDepts.map((d) => d.code));
+      const otMults = premiumDayMults([...segsByWorkerDate.values()].flat(), holidayList, payRuleVersions);
       for (const p of deptPayslips) {
         const wid = p.employeeId;
         if (!wid) continue;
@@ -4786,7 +5057,6 @@ function DepartmentLaborTab({
           // Day-typed OT cost at ÷stdHours (weekday×mult + Sunday×2 + holiday×3),
           // matching the logged bucket; otAdj bridges to the day-typed paid OT so
           // the gap stays pure under-recorded hours.
-          const owMult = ow && ow.otMultiplier && ow.otMultiplier > 0 ? ow.otMultiplier : 1.5;
           const owStd = ow && ow.workingHoursPerDay > 0 ? ow.workingHoursPerDay : 9;
           const owDays = ow && ow.workingDaysPerMonth > 0 ? ow.workingDaysPerMonth : 26;
           // Effective-dated Sunday/holiday multipliers — as of this payslip's
@@ -4798,12 +5068,11 @@ function DepartmentLaborTab({
               ? `${p.period}-${String(new Date(bdY, bdM, 0).getDate()).padStart(2, "0")}`
               : "9999-12-31",
           );
-          const otCostSen = Math.round(
-            ((Number(p.otWeekdayHours) || 0) * owMult +
-              (Number(p.otSundayHours) || 0) * cfgDeptEnd.sundayOtMultiplier +
-              (Number(p.otPHHours) || 0) * cfgDeptEnd.holidayOtMultiplier) *
-              ((Number(p.basicSalary) || 0) / owDays / owStd),
-          );
+          const otCostSen = payslipOtCostSen({
+            worker: ow, basicSalarySen: Number(p.basicSalary) || 0,
+            weekdayHours: Number(p.otWeekdayHours) || 0, sundayHours: Number(p.otSundayHours) || 0, holidayHours: Number(p.otPHHours) || 0,
+            monthEndRules: cfgDeptEnd, mults: otMults.get(`${wid}|${p.period}`),
+          });
           const otAdj = (Number(p.totalOT) || 0) - otCostSen;
           // Round each worker's gap to whole sen BEFORE summing — identical to
           // the Labor Cost tab — so per-dept rows add up to the same grand total
@@ -5519,9 +5788,25 @@ function EmployeeDetailTab({
   // in any production dept, ratio stays null so the KPI shows em-dash.
   // efficiency% = numerator minutes / (prod-dept hours × 60) × 100, and since
   // productionWorkMins is already (prod-dept hours × 60) the ratio is direct.
+  // Helper / 杂工 (owner 2026-11-11): no personal efficiency → "—".
+  // Helper (owner 2026-11-18): a worker only on the days they scanned (a
+  // completed card or approved extra production time). Their efficiency is
+  // taken over those days' production-dept hours; "—" when there were none.
+  const helperScanDays = useMemo(() => {
+    const days = new Set<string>();
+    if (!selectedWorker?.isHelper) return days;
+    for (const r of workerJcs) if (r.completedDate) days.add(r.completedDate.slice(0, 10));
+    for (const r of addProdResp?.data ?? []) {
+      if (r.workerId === selectedEmployeeId && r.kind === "ADD_PROD" && r.status === "APPROVED" && r.date && r.date >= dateFrom && r.date <= dateTo) days.add(r.date.slice(0, 10));
+    }
+    return days;
+  }, [selectedWorker, workerJcs, addProdResp, selectedEmployeeId, dateFrom, dateTo]);
+  const effDenomMins = selectedWorker?.isHelper
+    ? Math.round(workerEntries.reduce((s, e) => (productionDeptCodes.has(e.departmentCode) && helperScanDays.has(e.date.slice(0, 10)) ? s + (e.hours || 0) : s), 0) * 60)
+    : productionWorkMins;
   const avgEff =
-    productionWorkMins > 0
-      ? ((numeratorProdMins / productionWorkMins) * 100).toFixed(1)
+    effDenomMins > 0
+      ? ((numeratorProdMins / effDenomMins) * 100).toFixed(1)
       : null;
   // Non-production hours = total working hours - production-dept hours.
   // Surfaced as a subtitle on the Total Working Hrs card so the operator
@@ -5755,7 +6040,7 @@ function EmployeeDetailTab({
       ? `${selectedWorker.empNo} — ${selectedWorker.name}`
       : "Employee";
     const cards: PrintCard[] = [
-      { label: "Production Hrs", value: productionWorkMins > 0 ? formatHours(productionWorkMins) : "—" },
+      { label: "Hours worked", value: productionWorkMins > 0 ? formatHours(productionWorkMins) : "—" },
       { label: "Non-Production Hrs", value: nonProductionWorkMins > 0 ? formatHours(nonProductionWorkMins) : "—" },
       { label: "Extra Production Time", value: addProdMins > 0 ? formatHours(addProdMins) : "—" },
       { label: "Efficiency", value: avgEff !== null ? `${avgEff}%` : "—", color: avgEff !== null ? (Number(avgEff) >= 100 ? "#15803D" : Number(avgEff) >= 60 ? "#9C6F1E" : "#9A3A2D") : undefined },
@@ -5905,7 +6190,7 @@ function EmployeeDetailTab({
             <p className="text-2xl font-bold text-[#4F7C3A]">
               {productionWorkMins > 0 ? formatHours(productionWorkMins) : "-"}
             </p>
-            <p className="text-xs text-[#6B7280]">Production Hours</p>
+            <p className="text-xs text-[#6B7280]">Hours worked</p>
             <p className="mt-0.5 text-[10px] text-[#3E6570]">Efficiency denominator</p>
           </CardContent>
         </Card>
@@ -5936,7 +6221,7 @@ function EmployeeDetailTab({
                 {avgEff}%
               </p>
             ) : (
-              <p className="text-2xl font-bold text-[#9CA3AF]" title="No production-dept working hours recorded in range — efficiency requires hours to compare against.">
+              <p className="text-2xl font-bold text-[#9CA3AF]" title={selectedWorker?.isHelper ? "Helper — assists others; no personal efficiency, no efficiency allowance" : "No production-dept working hours recorded in range — efficiency requires hours to compare against."}>
                 —
               </p>
             )}
@@ -6002,6 +6287,8 @@ type DrillDownWorker = {
   workingMinutes: number;
   productionMinutes: number;
   efficiencyPct: number;
+  /** Helper / 杂工 (owner 2026-11-11): no personal efficiency — render "—". */
+  isHelper?: boolean;
   jobs: Array<{
     jobCardId: string;
     productCode: string;
@@ -6016,7 +6303,10 @@ type DeptPerfDailyRow = {
   date: string;
   workingMinutes: number;
   productionMinutes: number;
+  /** Production efficiency (helpers left out). */
   efficiencyPct: number;
+  overallPct?: number;
+  helperWorkingMinutes?: number;
   // Drill-down array — backend extension. Optional on the type so the
   // renderer doesn't crash if an older response shape is served (e.g.
   // a stale browser tab hitting a freshly deployed backend before its own
@@ -6033,7 +6323,11 @@ type DeptPerfResponse = {
     totals: {
       workingMinutes: number;
       productionMinutes: number;
+      /** Production efficiency — helpers / 杂工 left out (owner 2026-11-11). */
       efficiencyPct: number;
+      /** Everyone incl. helpers; only shown when helperWorkingMinutes > 0. */
+      overallPct?: number;
+      helperWorkingMinutes?: number;
       workerCount: number;
       // Numerator provenance (BUG-2026-08-13-103): completed job cards in the
       // range, and how many recorded a duration that differs from their own
@@ -6074,17 +6368,22 @@ function DepartmentPerformanceTab({
     return copy;
   }, [allDepts]);
 
-  const [departmentCode, setDepartmentCode] = useState<string>("");
+  // A KPI card's link (?tab=department-performance&month=YYYY-MM[&dept=X])
+  // opens the tab on that month and department; read once, on mount.
+  const [deepLink] = useState(() =>
+    typeof window === "undefined" ? null : readDeptPerfDeepLink(window.location.search),
+  );
+  const [departmentCode, setDepartmentCode] = useState<string>(() => deepLink?.dept ?? "");
   const [category, setCategory] = useState<string>("");
 
   // Date range — last 7 days inclusive by default, persisted per-tab so
   // reopening the page restores the operator's window. Mirrors the pattern
   // every other tab on this page uses.
   const [dateFrom, setDateFrom] = useState<string>(() =>
-    readPersistedDateRangeThisMonth("employees:dept-perf:dateRange").from
+    deepLink?.from ?? readPersistedDateRangeThisMonth("employees:dept-perf:dateRange").from
   );
   const [dateTo, setDateTo] = useState<string>(() =>
-    readPersistedDateRangeThisMonth("employees:dept-perf:dateRange").to
+    deepLink?.to ?? readPersistedDateRangeThisMonth("employees:dept-perf:dateRange").to
   );
   useEffect(() => {
     writePersistedDateRange("employees:dept-perf:dateRange", dateFrom, dateTo);
@@ -6097,8 +6396,10 @@ function DepartmentPerformanceTab({
   const totals = payload?.totals;
   const daily: DeptPerfDailyRow[] = useMemo(() => payload?.daily ?? [], [payload]);
 
+  // Owner 2026-12-09 「department 用overall的」: the headline is Overall
+  // (helpers in); older snapshots without overallPct fall back.
   const avgEff = totals && totals.workingMinutes > 0
-    ? totals.efficiencyPct.toFixed(1)
+    ? (totals.overallPct ?? totals.efficiencyPct).toFixed(1)
     : null;
 
   // Expanded-row state per date. Set<string> so flipping one row doesn't
@@ -6131,11 +6432,11 @@ function DepartmentPerformanceTab({
     const cards: PrintCard[] = [
       { label: "Workers", value: String(totals?.workerCount ?? 0) },
       {
-        label: "Total Working Hrs",
+        label: "Hours worked",
         value: totals && totals.workingMinutes > 0 ? formatHours(totals.workingMinutes) : "—",
       },
       {
-        label: "Total Production Hrs",
+        label: "Earned time",
         value: totals && totals.productionMinutes > 0 ? formatHours(totals.productionMinutes) : "—",
       },
       {
@@ -6160,6 +6461,7 @@ function DepartmentPerformanceTab({
       workingMinutes: number;
       productionMinutes: number;
       efficiencyPct: number;
+      isHelper?: boolean;
     };
     const printRows: DeptPerfPrintRow[] = [];
     for (const d of daily) {
@@ -6173,10 +6475,11 @@ function DepartmentPerformanceTab({
       for (const w of d.workers ?? []) {
         printRows.push({
           isWorker: true,
-          label: w.workerName,
+          label: w.isHelper ? `${w.workerName} (Helper)` : w.workerName,
           workingMinutes: w.workingMinutes,
           productionMinutes: w.productionMinutes,
           efficiencyPct: w.efficiencyPct,
+          isHelper: w.isHelper,
         });
       }
     }
@@ -6193,12 +6496,12 @@ function DepartmentPerformanceTab({
         },
       },
       {
-        header: "Working Hrs",
+        header: "Hours worked",
         align: "right",
         value: (r) => hrsCell((r as DeptPerfPrintRow).workingMinutes, !(r as DeptPerfPrintRow).isWorker),
       },
       {
-        header: "Production Hrs",
+        header: "Earned time",
         align: "right",
         value: (r) => hrsCell((r as DeptPerfPrintRow).productionMinutes, !(r as DeptPerfPrintRow).isWorker),
       },
@@ -6208,6 +6511,7 @@ function DepartmentPerformanceTab({
         value: (r) => {
           const row = r as DeptPerfPrintRow;
           const bold = !row.isWorker;
+          // Helpers have their own efficiency too (owner 2026-12-09).
           if (row.workingMinutes <= 0) return { text: "—", bold };
           const pct = row.efficiencyPct;
           const color = pct >= 80 ? "#4F7C3A" : pct >= 60 ? "#9C6F1E" : "#9A3A2D";
@@ -6322,7 +6626,7 @@ function DepartmentPerformanceTab({
       <div className="grid gap-4 grid-cols-2 sm:grid-cols-4 max-sm:grid-cols-1">
         <Card>
           <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-[#1F1D1B]">{totals?.workerCount ?? 0}</p>
+            <p className="text-2xl font-bold text-[#1F1D1B]">{figureOrDash(loading && !resp, totals?.workerCount ?? 0)}</p>
             <p className="text-xs text-[#6B7280]">Workers</p>
           </CardContent>
         </Card>
@@ -6331,7 +6635,7 @@ function DepartmentPerformanceTab({
             <p className="text-2xl font-bold">
               {totals && totals.workingMinutes > 0 ? formatHours(totals.workingMinutes) : "-"}
             </p>
-            <p className="text-xs text-[#6B7280]">Total Working Hrs</p>
+            <p className="text-xs text-[#6B7280]">Hours worked</p>
           </CardContent>
         </Card>
         <Card>
@@ -6339,7 +6643,7 @@ function DepartmentPerformanceTab({
             <p className="text-2xl font-bold">
               {totals && totals.productionMinutes > 0 ? formatHours(totals.productionMinutes) : "-"}
             </p>
-            <p className="text-xs text-[#6B7280]">Total Production Hrs</p>
+            <p className="text-xs text-[#6B7280]">Earned time</p>
           </CardContent>
         </Card>
         <Card>
@@ -6356,6 +6660,11 @@ function DepartmentPerformanceTab({
               </p>
             )}
             <p className="text-xs text-[#6B7280]">Avg Efficiency</p>
+            <HelperOverallLine
+              overallPct={totals?.overallPct ?? null}
+              helperMinutes={totals?.helperWorkingMinutes ?? 0}
+              className="mt-0.5"
+            />
           </CardContent>
         </Card>
       </div>
@@ -6418,15 +6727,15 @@ function DepartmentPerformanceTab({
                   <tr className="border-b border-[#E2DDD8] bg-[#F0ECE9]">
                     <th className="h-10 px-2 text-left font-medium text-[#374151] w-8"></th>
                     <th className="h-10 px-3 text-left font-medium text-[#374151]">Date</th>
-                    <th className="h-10 px-3 text-right font-medium text-[#374151]">Working hrs</th>
-                    <th className="h-10 px-3 text-right font-medium text-[#374151]">Production hrs</th>
+                    <th className="h-10 px-3 text-right font-medium text-[#374151]">Hours worked</th>
+                    <th className="h-10 px-3 text-right font-medium text-[#374151]">Earned time</th>
                     <th className="h-10 px-3 text-right font-medium text-[#374151]">Efficiency %</th>
                   </tr>
                 </thead>
                 <tbody>
                   {daily.map((row) => {
                     const isOpen = expandedDates.has(row.date);
-                    const pct = row.efficiencyPct;
+                    const pct = row.overallPct ?? row.efficiencyPct;
                     const effColor =
                       row.workingMinutes <= 0
                         ? "text-[#9CA3AF]"
@@ -6459,6 +6768,11 @@ function DepartmentPerformanceTab({
                           </td>
                           <td className={`h-10 px-3 text-right tabular-nums font-semibold ${effColor}`}>
                             {row.workingMinutes <= 0 ? "—" : `${pct.toFixed(1)}%`}
+                            <HelperOverallLine
+                              overallPct={row.overallPct ?? null}
+                              helperMinutes={row.helperWorkingMinutes ?? 0}
+                              className="font-normal"
+                            />
                           </td>
                         </tr>
                         {isOpen && (
@@ -6537,8 +6851,8 @@ function DailyDrillDown({
         <div className="flex items-center gap-3 px-3 py-2 bg-[#F0ECE9] border-b border-[#E2DDD8] text-[10px] font-medium text-[#374151] uppercase tracking-wide">
           <span className="w-4 flex-shrink-0" />
           <span className="flex-1 min-w-0">Worker</span>
-          <span className="w-24 text-right">Working hrs</span>
-          <span className="w-24 text-right">Production hrs</span>
+          <span className="w-24 text-right">Hours worked</span>
+          <span className="w-24 text-right">Earned time</span>
           <span className="w-14 text-right">Efficiency</span>
         </div>
         <div className="divide-y divide-[#F0ECE9]">
@@ -6574,13 +6888,14 @@ function DailyDrillDown({
                 </span>
                 <span className="font-medium text-[#1F1D1B] flex-1 min-w-0 truncate">
                   {w.workerName}
+                  {w.isHelper && <HelperTag />}
                 </span>
                 <span className="tabular-nums text-[#374151] whitespace-nowrap w-24 text-right">
                   {w.workingMinutes > 0 ? formatHours(w.workingMinutes) : "-"}
                 </span>
                 <span
                   className="tabular-nums text-[#374151] whitespace-nowrap w-24 text-right"
-                  title="Production hours (pro-rated share of completed JCs)"
+                  title="Earned time (pro-rated share of completed job cards)"
                 >
                   {w.productionMinutes > 0 ? formatHours(w.productionMinutes) : "-"}
                 </span>
@@ -6822,6 +7137,8 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
         setRuleDraftOpen(false);
         invalidateCachePrefix("/api/pay-rules");
         refreshPayRules?.();
+      } else {
+        toast.error(await responseErrorMessage(r, "Could not save the pay-rule version"));
       }
     } finally {
       setSavingRules(false);
@@ -6839,7 +7156,11 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
     ) {
       return;
     }
-    await fetch(`/api/pay-rules/${id}`, { method: "DELETE" });
+    const delRes = await fetch(`/api/pay-rules/${id}`, { method: "DELETE" });
+    if (!delRes.ok) {
+      toast.error(await responseErrorMessage(delRes, "Could not delete the pay-rule version"));
+      return;
+    }
     invalidateCachePrefix("/api/pay-rules");
     refreshPayRules?.();
   };
@@ -6867,6 +7188,20 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
   // the Approve / Regenerate actions are gated on `storedPayslips` so a preview
   // can't be approved.
   const isProjected = storedPayslips.length === 0 && projectedPayslips.length > 0;
+  // When the stored drafts were last (re)generated — the nightly refresh or a
+  // manual Regenerate (owner 2026-12-04: computed once a day, not on every open).
+  const draftRefreshedAt = useMemo(() => {
+    const latest = storedPayslips
+      .map((p) => String((p as { createdAt?: unknown }).createdAt ?? ""))
+      .filter(Boolean)
+      .sort()
+      .pop();
+    if (!latest) return null;
+    const d = new Date(latest);
+    return Number.isNaN(d.getTime())
+      ? null
+      : d.toLocaleString("en-GB", { timeZone: "Asia/Kuala_Lumpur", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  }, [storedPayslips]);
   const payslipData: PayslipData[] =
     storedPayslips.length > 0 ? storedPayslips : projectedPayslips;
   const fetchPayslips = useCallback(() => {
@@ -7271,12 +7606,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
     });
     // Quote anything containing a comma / quote / newline — the new detail
     // columns join dates with "; " and would otherwise split the row.
-    const esc = (v: unknown) => {
-      const s = String(v ?? "");
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const csv = [headers.join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
+    const blob = csvBlob([headers, ...rows]);
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -7346,6 +7676,9 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
     const h = amountSen / (rateSen * mult);
     return h >= 0.005 ? h.toFixed(2) : String(storedHrs);
   };
+  // Sunday OT was 2x until 2026-12-10 and is 1.5x after; the line shows the one paid.
+  const sundayMult = (r: PayslipData) =>
+    sundayOtMultiplierPaid(payRuleVersionList, period, r.otSundayHours, r.otSundayAmount, r.hourlyRate);
   // Print-only money: no "RM " prefix. Ten money columns x ~22px of repeated
   // prefix is what pushed the payroll sheet off the page; the unit is stated
   // once in the report subtitle instead.
@@ -7599,9 +7932,16 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
               Use &ldquo;Regenerate&rdquo; before approving this period.
             </div>
           )}
+          {storedPayslips.length > 0 && storedPayslips.every((p) => p.status === "DRAFT") && (
+            <div className="mb-3 rounded-md border border-[#E2D9C3] bg-[#FBF7EC] px-3 py-2 text-xs text-[#6B5C32]">
+              <span className="font-semibold">Draft · refreshes automatically every night at 3:00 AM until approved.</span>{" "}
+              Workers see these same figures in My Pay.
+              {draftRefreshedAt && <> Last refreshed {draftRefreshedAt}.</>} Use Regenerate to refresh now; Approve locks the month.
+            </div>
+          )}
           {isProjected && (
             <div className="mb-3 rounded-md border border-[#E2D9C3] bg-[#FBF7EC] px-3 py-2 text-xs text-[#6B5C32]">
-              <span className="font-semibold">Estimate · month in progress.</span> Same engine the worker app shows — payslips aren&rsquo;t generated yet. The figures update as Working Hours are entered; click &ldquo;Generate (finalise)&rdquo; at month-end to lock them in (the numbers will match).
+              <span className="font-semibold">Estimate · month in progress.</span> Same engine the worker app shows — this month&rsquo;s draft payslips aren&rsquo;t generated yet. The nightly refresh (3:00 AM) generates them automatically, or click &ldquo;Generate (finalise)&rdquo; now.
             </div>
           )}
           {(loadingPayroll || loadingProjected) ? (
@@ -7736,7 +8076,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
                                     Weekday OT: {otHrsLabel(r.otWeekdayHours, r.otWeekdayAmount, r.hourlyRate, 1.5)} hrs x {fmtSen(r.hourlyRate)} x 1.5 = <span className="font-semibold">{fmtSen(r.otWeekdayAmount)}</span>
                                   </p>
                                   <p>
-                                    Sunday OT: {otHrsLabel(r.otSundayHours, r.otSundayAmount, r.hourlyRate, 2.0)} hrs x {fmtSen(r.hourlyRate)} x 2.0 = <span className="font-semibold">{fmtSen(r.otSundayAmount)}</span>
+                                    Sunday OT: {otHrsLabel(r.otSundayHours, r.otSundayAmount, r.hourlyRate, sundayMult(r))} hrs x {fmtSen(r.hourlyRate)} x {sundayMult(r).toFixed(2).replace(/0$/, "")} = <span className="font-semibold">{fmtSen(r.otSundayAmount)}</span>
                                   </p>
                                   <p>
                                     PH OT: {otHrsLabel(r.otPHHours, r.otPHAmount, r.hourlyRate, 3.0)} hrs x {fmtSen(r.hourlyRate)} x 3.0 = <span className="font-semibold">{fmtSen(r.otPHAmount)}</span>
@@ -7816,10 +8156,16 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
                                     <span>Total OT</span>
                                     <span className="font-semibold text-[#6B5C32]">{fmtSen(r.totalOT)}</span>
                                   </div>
-                                  {r.allowances > 0 && (
+                                  {(r.kpiAllowanceSen ?? 0) > 0 && (
+                                    <div className="flex justify-between">
+                                      <span>KPI allowance</span>
+                                      <span className="font-semibold">{fmtSen(r.kpiAllowanceSen ?? 0)}</span>
+                                    </div>
+                                  )}
+                                  {r.allowances - (r.kpiAllowanceSen ?? 0) > 0 && (
                                     <div className="flex justify-between">
                                       <span>Allowances</span>
-                                      <span className="font-semibold">{fmtSen(r.allowances)}</span>
+                                      <span className="font-semibold">{fmtSen(r.allowances - (r.kpiAllowanceSen ?? 0))}</span>
                                     </div>
                                   )}
                                   <hr className="border-[#E2DDD8]" />
@@ -8287,6 +8633,12 @@ type LaborCostRow = {
   isProduction: boolean;
   isShortfall: boolean;
   isWarehousing: boolean;
+  outsourceSen: number;
+  /** Payroll basis (owner 2026-11-20): each person's month as paid, spread
+   *  over their logged hours: the dashboard's labour figure
+   *  (src/lib/labour-to-payroll.ts). `laborCostSen` stays the logged-hours
+   *  value, which the payroll reconciliation below bridges from. */
+  paidSen: number;
 };
 
 function periodToDateRange(period: string): { from: string; to: string } {
@@ -8616,6 +8968,7 @@ function LaborCostTab({
   const allDepts = departments.length > 0 ? departments : ALL_DEPARTMENTS;
   const prodCodes = productionDeptCodes.size > 0 ? productionDeptCodes : PRODUCTION_DEPT_CODES;
   const { confirm, confirmDialog } = useConfirm();
+  const { toast } = useToast();
   // Department CRUD lives on the Department Labor tab now (per user request -
   // a "Department Cost" management view). Labor Cost just consumes the
   // department list.
@@ -8721,6 +9074,10 @@ function LaborCostTab({
   // refuse just fills the console with 403s on every date change.
   const { hasPermission: hasPerm } = usePermissions();
   const canSeeRevenue = hasPerm("revenue-figures", "read");
+  // The dashboard's labour, per worker-day-department, scaled to payroll. The
+  // table's Labor Cost is this figure so the two screens print one number per
+  // department (owner 2026-11-20).
+  const paidLabour = useLabourCost(from, to, hasPerm("payroll", "read"));
   const prodRevUrl = useMemo(
     () =>
       canSeeRevenue
@@ -8876,12 +9233,19 @@ function LaborCostTab({
         const r = await fetch(`/api/payroll-hour-deductions/${id}`, {
           method: "DELETE",
         });
-        if (!r.ok) throw new Error(`undo ${r.status}`);
-        await fetch("/api/payslips", {
+        if (!r.ok) {
+          toast.error(await responseErrorMessage(r, "Could not undo the deduction"));
+          return;
+        }
+        const regen = await fetch("/api/payslips", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ period: payrollPeriod, regenerate: true }),
         });
+        if (!regen.ok) {
+          // The deduction IS undone; only the payslip refresh was refused.
+          toast.error(await responseErrorMessage(regen, "Deduction undone, but the payslips could not be regenerated — regenerate them before paying"));
+        }
         invalidateCachePrefix("/api/payslips");
         invalidateCachePrefix("/api/payroll-hour-deductions");
         refreshDeductions?.();
@@ -8892,7 +9256,7 @@ function LaborCostTab({
         setUndoBusy(null);
       }
     },
-    [payrollPeriod, refreshRecon, refreshDeductions, confirm],
+    [payrollPeriod, refreshRecon, refreshDeductions, confirm, toast],
   );
 
   // FULL-AUTO settle the whole month (owner 2026-07-04, A). Docks every
@@ -8946,11 +9310,15 @@ function LaborCostTab({
         );
       }
       // Regenerate once so the docks land in pay (same as a single dock).
-      await fetch("/api/payslips", {
+      const regen = await fetch("/api/payslips", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ period: payrollPeriod, regenerate: true }),
       });
+      if (!regen.ok) {
+        // The docks ARE saved; only the payslip refresh was refused.
+        toast.error(await responseErrorMessage(regen, "Days settled, but the payslips could not be regenerated — regenerate them before paying"));
+      }
       invalidateCachePrefix("/api/payslips");
       invalidateCachePrefix("/api/payroll-hour-deductions");
       refreshDeductions?.();
@@ -8961,7 +9329,7 @@ function LaborCostTab({
     } finally {
       setSettleBusy(false);
     }
-  }, [payrollPeriod, payrollMonthLabel, confirm, refreshDeductions, refreshRecon]);
+  }, [payrollPeriod, payrollMonthLabel, confirm, toast, refreshDeductions, refreshRecon]);
 
   // Index departments by code once so the per-row / per-worker reconciliation
   // loops below do O(1) lookups instead of allDepts.find() on every iteration.
@@ -8994,8 +9362,20 @@ function LaborCostTab({
 
     // Group by (departmentCode, category). Hours summed; cost = sum over each
     // entry of regular_hours × regular_rate + ot_hours × ot_base_rate × multiplier.
-    type Bucket = { hours: number; laborCostSen: number };
+    type Bucket = { hours: number; laborCostSen: number; outsourceSen: number; paidSen: number };
     const buckets = new Map<string, Bucket>();
+    // Every costed segment, before the category filter, keyed by
+    // worker|date|department: the key the payroll scaling uses.
+    type Seg = { bucketKey: string; cat: string; hours: number; cost: number; isOutsource: boolean; wdd: string };
+    const segList: Seg[] = [];
+    const addToBucket = (bucketKey: string, hours: number, cost: number, isOutsource: boolean, paid: number) => {
+      const cur = buckets.get(bucketKey) ?? { hours: 0, laborCostSen: 0, outsourceSen: 0, paidSen: 0 };
+      cur.hours += hours;
+      cur.laborCostSen += cost;
+      cur.paidSen += paid;
+      if (isOutsource) cur.outsourceSen += paid;
+      buckets.set(bucketKey, cur);
+    };
 
     // Pro-rata OT split per (worker, date): if a worker did 11h split as
     // 5h Webbing + 6h Framing, the 2h OT is distributed proportionally
@@ -9016,21 +9396,17 @@ function LaborCostTab({
       const [workerId] = k.split("|");
       const w = workersById.get(workerId);
       if (!w) continue;
+      const isOutsource = isOutsourceWorker(w);
       // Outsourced / per-day people: day rate × days logged, split across the
       // day's entries. They never reach the monthly maths below — there is no
       // salary behind it for them. Owner 2026-08-02.
       if (isDailyPaidWorker(w)) {
-        const dayHours = segs.reduce((s, e) => s + (Number(e.hours) || 0), 0);
-        for (const e of segs) {
+        const dayCosts = dailyPaidDayEntryCostsSen({ worker: w, date: k.split("|")[1], entryHours: segs.map((e) => Number(e.hours) || 0), holidays: holidayList, payRuleVersions });
+        for (const [si, e] of segs.entries()) {
           const hours = Number(e.hours) || 0;
-          const cost = dailyPaidEntryCostSen(w, hours, dayHours);
+          const cost = dayCosts[si];
           const cat = (typeof e.category === "string" ? e.category.trim().toUpperCase() : "") as Category;
-          if (categoryFilter && cat !== categoryFilter && cat !== "") continue;
-          const bucketKey = `${e.departmentCode}|${cat}`;
-          const cur = buckets.get(bucketKey) ?? { hours: 0, laborCostSen: 0 };
-          cur.hours += hours;
-          cur.laborCostSen += cost;
-          buckets.set(bucketKey, cur);
+          segList.push({ bucketKey: `${e.departmentCode}|${cat}`, cat, hours, cost, isOutsource, wdd: `${k}|${e.departmentCode || ""}` });
         }
         continue;
       }
@@ -9062,12 +9438,40 @@ function LaborCostTab({
         // have empty cat and fall through into the "always-show" branch
         // below - they are not category-tagged labor and stay visible so
         // operators don't lose sight of borrowed / idle hours.
-        if (categoryFilter && cat !== categoryFilter && cat !== "") continue;
-        const bucketKey = `${e.departmentCode}|${cat}`;
-        const cur = buckets.get(bucketKey) ?? { hours: 0, laborCostSen: 0 };
-        cur.hours += hours;
-        cur.laborCostSen += cost;
-        buckets.set(bucketKey, cur);
+        segList.push({ bucketKey: `${e.departmentCode}|${cat}`, cat, hours, cost, isOutsource, wdd: `${k}|${e.departmentCode || ""}` });
+      }
+    }
+
+    // Payroll basis: each worker-day-department carries the dashboard's paid
+    // figure, split across its entries in the shape of their logged cost (or
+    // hours when nothing was costed). Paid days with no costed entry here (a
+    // person paid with no hours, spread over the month under their home
+    // department) land on that department's uncategorised line. Until the
+    // payroll figures arrive the paid column equals the logged one.
+    const paidByWdd = paidLabour.ready ? paidLabour.byWorkerDayDept : null;
+    const segsByWdd = new Map<string, Seg[]>();
+    for (const s of segList) {
+      const arr = segsByWdd.get(s.wdd) ?? [];
+      arr.push(s);
+      segsByWdd.set(s.wdd, arr);
+    }
+    const passes = (cat: string) => !categoryFilter || cat === categoryFilter || cat === "";
+    for (const [wdd, segs] of segsByWdd) {
+      const target = paidByWdd ? paidByWdd.get(wdd) ?? 0 : null;
+      const costSum = segs.reduce((s, x) => s + x.cost, 0);
+      const hourSum = segs.reduce((s, x) => s + x.hours, 0);
+      for (const s of segs) {
+        if (!passes(s.cat)) continue;
+        const share = costSum > 0 ? s.cost / costSum : hourSum > 0 ? s.hours / hourSum : 1 / segs.length;
+        addToBucket(s.bucketKey, s.hours, s.cost, s.isOutsource, target == null ? s.cost : target * share);
+      }
+    }
+    if (paidByWdd) {
+      for (const [wdd, sen] of paidByWdd) {
+        if (!sen || segsByWdd.has(wdd)) continue;
+        const [workerId, , dept] = wdd.split("|");
+        const w = workersById.get(workerId);
+        addToBucket(`${dept}|`, 0, 0, !!w && isOutsourceWorker(w), sen);
       }
     }
 
@@ -9076,7 +9480,11 @@ function LaborCostTab({
     // → "" (non-production has only the empty bucket).
     const catOrder: Record<string, number> = { SOFA: 0, BEDFRAME: 1, ACCESSORY: 2, "": 3 };
     const out: LaborCostRow[] = [];
-    for (const [key, b] of buckets.entries()) {
+    // Category lines of a department add up to that department's figure on
+    // the dashboard, to the sen.
+    const bucketList = [...buckets.entries()];
+    const paidRounded = roundWithinGroups(bucketList.map(([key, b]) => ({ group: key.split("|")[0], sen: b.paidSen })));
+    for (const [bi, [key, b]] of bucketList.entries()) {
       const [departmentCode, category] = key.split("|") as [string, Category];
       const dept = deptByCode.get(departmentCode);
       const isProduction = prodCodes.has(departmentCode);
@@ -9087,12 +9495,14 @@ function LaborCostTab({
         category,
         hours: Math.round(b.hours * 100) / 100,
         laborCostSen: roundSen(b.laborCostSen),
+        paidSen: paidRounded[bi],
         revenueSen: isProduction && category
           ? (byDeptCategory[`${departmentCode}|${category}`] ?? 0)
           : 0,
         isProduction,
         isShortfall: departmentCode === "PRODUCTION_SHORTFALL",
         isWarehousing: departmentCode === "WAREHOUSING",
+        outsourceSen: b.outsourceSen,
       });
     }
     out.sort((a, b) => {
@@ -9102,10 +9512,13 @@ function LaborCostTab({
       return (catOrder[a.category] ?? 99) - (catOrder[b.category] ?? 99);
     });
     return out;
-  }, [entriesResp, plResp, workersById, period, from, to, allDepts, prodCodes, categoryFilter, holidayList, effSalaryOf, payRuleVersions]);
+  }, [entriesResp, plResp, workersById, period, from, to, allDepts, prodCodes, categoryFilter, holidayList, effSalaryOf, payRuleVersions, paidLabour.ready, paidLabour.byWorkerDayDept]);
 
   // KPIs across the full table.
   const totalLaborCostSen = rows.reduce((s, r) => s + r.laborCostSen, 0);
+  // Payroll basis: what the cards and the tables print (same as the dashboard).
+  const paidTotalSen = rows.reduce((s, r) => s + r.paidSen, 0);
+  const paidProductionSen = rows.filter((r) => r.isProduction).reduce((s, r) => s + r.paidSen, 0);
   const productionLaborCostSen = rows
     .filter((r) => r.isProduction)
     .reduce((s, r) => s + r.laborCostSen, 0);
@@ -9202,6 +9615,7 @@ function LaborCostTab({
   // difference lands on the department line instead of silently in the Overhead plug.
   const otAdjustmentByPayslip = useMemo(() => {
     const m = new Map<string, number>();
+    const otMults = premiumDayMults((entriesResp?.success ? entriesResp.data ?? [] : []) as WorkingHourEntry[], holidayList, payRuleVersions);
     for (const p of bridgePayslips) {
       // Day-typed OT cost at the ÷stdHours production rate — the SAME weighting
       // the logged cost buckets now use (weekday×mult + Sunday×2 + holiday×3).
@@ -9213,10 +9627,6 @@ function LaborCostTab({
       const phH = Number(p.otPHHours) || 0;
       if (wkH + sunH + phH <= 0) continue;
       const w = p.employeeId ? workersById.get(p.employeeId) : undefined;
-      const mult = w && w.otMultiplier && w.otMultiplier > 0 ? w.otMultiplier : 1.5;
-      const stdHours = w && w.workingHoursPerDay > 0 ? w.workingHoursPerDay : 9;
-      const monthDays = w && w.workingDaysPerMonth > 0 ? w.workingDaysPerMonth : 26;
-      const otBaseSen = (Number(p.basicSalary) || 0) / monthDays / stdHours;
       // Effective-dated Sunday/holiday multipliers — as of this payslip's
       // period end (the rules that produced the stored OT).
       const [bY, bM] = (p.period || "").split("-").map(Number);
@@ -9226,16 +9636,16 @@ function LaborCostTab({
           ? `${p.period}-${String(new Date(bY, bM, 0).getDate()).padStart(2, "0")}`
           : "9999-12-31",
       );
-      const costOtSen = Math.round(
-        (wkH * mult + sunH * cfgEnd.sundayOtMultiplier + phH * cfgEnd.holidayOtMultiplier) *
-          otBaseSen,
-      );
+      const costOtSen = payslipOtCostSen({
+        worker: w, basicSalarySen: Number(p.basicSalary) || 0, weekdayHours: wkH, sundayHours: sunH, holidayHours: phH,
+        monthEndRules: cfgEnd, mults: otMults.get(`${p.employeeId}|${p.period}`),
+      });
       const paidOtSen = Number(p.totalOT) || 0;
       const adj = paidOtSen - costOtSen;
       if (adj !== 0) m.set(p.id, adj);
     }
     return m;
-  }, [bridgePayslips, workersById, payRuleVersions]);
+  }, [bridgePayslips, workersById, payRuleVersions, entriesResp, holidayList]);
   // Late/short-hour dock bridge — same idea as the absence leniency, for the
   // Deduct action (and AUTO punch docks). The dock reduces gross at the
   // UNIFIED pay rate (salary ÷ 26 ÷ 10 — RM7.88/h on RM2,050) but the
@@ -9362,14 +9772,10 @@ function LaborCostTab({
       const [workerId] = k.split("|");
       const w = workersById.get(workerId);
       if (!w) continue;
-      // Outsourced / per-day: the whole day is worth the day rate, whatever
-      // the hours or how many departments it was split across. Owner 2026-08-02.
+      // Outsourced / per-day: day rate, plus OT and Sunday / holiday hours as paid.
       if (isDailyPaidWorker(w)) {
-        const dayHours = segs.reduce((s, e) => s + (Number(e.hours) || 0), 0);
-        let dayValue = 0;
-        for (const e of segs) {
-          dayValue += dailyPaidEntryCostSen(w, Number(e.hours) || 0, dayHours);
-        }
+        const dayValue = dailyPaidDayEntryCostsSen({ worker: w, date: k.split("|")[1], entryHours: segs.map((e) => Number(e.hours) || 0), holidays: holidayList, payRuleVersions })
+          .reduce((s, c) => s + c, 0);
         out.set(workerId, (out.get(workerId) ?? 0) + dayValue);
         continue;
       }
@@ -9526,7 +9932,9 @@ function LaborCostTab({
         nonProdGrossSen += Number(p.grossPay) || 0;
         continue;
       }
-      const b = bucketOf(code);
+      // Outsource is direct labour whatever its home department (owner 2026-11-06).
+      const worker = workersById.get(p.employeeId);
+      const b = worker && isOutsourceWorker(worker) ? "production" : bucketOf(code);
       stat[b] += statutorySen;
       adj[b] +=
         (absenceLeniencyByPayslip.get(p.id) ?? 0) +
@@ -9541,7 +9949,14 @@ function LaborCostTab({
         (Number(p.allowances) || 0);
     }
     return { stat, adj, nonProdGrossSen };
-  }, [reconPayslips, absenceLeniencyByPayslip, otAdjustmentByPayslip, lateDockAdjByPayslip, prodCodes, factoryDeptCodes]);
+  }, [reconPayslips, absenceLeniencyByPayslip, otAdjustmentByPayslip, lateDockAdjByPayslip, prodCodes, factoryDeptCodes, workersById]);
+
+  // Outsourced hours keyed under a non-production department, by the line they
+  // would otherwise sit on. They move to Production Labor (owner 2026-11-06).
+  const outsourceOffProduction = useMemo(() => sumOutsourceOffProduction(rows), [rows]);
+  const outsourceMovedToProductionSen = roundSen(
+    outsourceOffProduction.warehousing + outsourceOffProduction.shortfall + outsourceOffProduction.overhead,
+  );
 
   // Loaded department buckets = logged labor + that department's own statutory
   // + its absent-day adjustment. Production / Warehousing / Shortfall computed
@@ -9549,11 +9964,11 @@ function LaborCostTab({
   // to Total Payroll Cost (it absorbs its own overhead labor + statutory + adj +
   // any office/sales salaries + sub-ringgit rounding).
   const loadedProductionSen =
-    productionLaborCostSen + reconBurden.stat.production + reconBurden.adj.production;
+    productionLaborCostSen + reconBurden.stat.production + reconBurden.adj.production + outsourceMovedToProductionSen;
   const loadedWarehousingSen =
-    warehousingLaborCostSen + reconBurden.stat.warehousing + reconBurden.adj.warehousing;
+    warehousingLaborCostSen + reconBurden.stat.warehousing + reconBurden.adj.warehousing - roundSen(outsourceOffProduction.warehousing);
   const loadedShortfallSen =
-    shortfallLaborCostSen + reconBurden.stat.shortfall + reconBurden.adj.shortfall;
+    shortfallLaborCostSen + reconBurden.stat.shortfall + reconBurden.adj.shortfall - roundSen(outsourceOffProduction.shortfall);
   // Under-recorded hours — the genuine paid-but-not-logged gap. Same per-worker
   // figure the "who & why" panel itemises, so both lines (and Department Labor's
   // Under-recorded column) show the identical number.
@@ -9643,13 +10058,13 @@ function LaborCostTab({
 
     // ── KPI dashboard cards — mirror the on-screen strip. ──
     const cards: PrintCard[] = [
-      { label: "Production Labor Cost", value: formatCurrency(productionLaborCostSen) },
+      { label: "Production Labor Cost", value: formatCurrency(paidProductionSen) },
       // Same rule as the screen: the printed report must not carry what the
       // screen withholds, or the restriction lasts until someone hits Print.
       ...(canSeeRevenue
         ? [
             { label: "Total Revenue", value: formatCurrency(totalRevenueSen) },
-            { label: "Remain", value: formatCurrency(totalRevenueSen - productionLaborCostSen), color: "#15803D" },
+            { label: "Remain", value: formatCurrency(totalRevenueSen - paidProductionSen), color: "#15803D" },
           ]
         : []),
       { label: "Borrowed (Warehousing)", value: formatCurrency(warehousingLaborCostSen), color: "#9C6F1E" },
@@ -9695,9 +10110,9 @@ function LaborCostTab({
         { header: "Department", value: (r) => (r as LaborCostRow).departmentName },
         { header: "Category", value: (r) => { const c = (r as LaborCostRow).category; return c ? c[0] + c.slice(1).toLowerCase() : "—"; } },
         { header: "Hours", align: "right", value: (r) => `${(r as LaborCostRow).hours.toFixed(1)}h` },
-        { header: "Labor Cost", align: "right", value: (r) => formatCurrency((r as LaborCostRow).laborCostSen) },
+        { header: "Labor Cost", align: "right", value: (r) => formatCurrency((r as LaborCostRow).paidSen) },
         ...(canSeeRevenue
-          ? [{ header: "Category Revenue", align: "right" as const, value: (r: unknown) => { const row = r as LaborCostRow; return row.category ? formatCurrency(row.revenueSen) : "n/a"; } }]
+          ? [{ header: "Department Revenue", align: "right" as const, value: (r: unknown) => { const row = r as LaborCostRow; return row.category ? formatCurrency(row.revenueSen) : "n/a"; } }]
           : []),
         {
           header: "Cost / Revenue",
@@ -9705,7 +10120,7 @@ function LaborCostTab({
           value: (r) => {
             const row = r as LaborCostRow;
             if (!row.category || row.revenueSen <= 0) return "—";
-            const pct = (row.laborCostSen / row.revenueSen) * 100;
+            const pct = (row.paidSen / row.revenueSen) * 100;
             // Red when labour eats a high share of the category's revenue.
             return { text: `${pct.toFixed(1)}%`, color: pct >= 35 ? "#9A3A2D" : "#15803D", bold: true };
           },
@@ -9751,7 +10166,7 @@ function LaborCostTab({
     canSeeRevenue,
     from,
     to,
-    productionLaborCostSen,
+    paidProductionSen,
     totalRevenueSen,
     warehousingLaborCostSen,
     shortfallLaborCostSen,
@@ -9841,21 +10256,21 @@ function LaborCostTab({
               <p className="text-xs text-[#6B7280]">Production Labor Cost</p>
               <p
                 className="text-lg font-bold text-[#1F1D1B]"
-                title={`Production-only (excl. Warehousing / Repair / Maintenance / Shortfall). Total incl. overhead = ${formatCurrency(totalLaborCostSen)}`}
+                title={`Payroll basis, as on the dashboard: each person's pay spread over their logged hours. Production departments only. Total incl. overhead = ${formatCurrency(paidTotalSen)}`}
               >
-                {formatCurrency(productionLaborCostSen)}
+                {formatCurrency(paidProductionSen)}
               </p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="p-3" title="Labor for the non-production depts — Warehousing / Repair / Maintenance / Production Shortfall / R&D — plus any office / sales / admin salaries. These don't earn revenue directly.">
               <p className="text-xs text-[#6B7280]">Non-Production Labor Cost</p>
-              <p className="text-lg font-bold text-[#1F1D1B]">{formatCurrency(totalLaborCostSen - productionLaborCostSen)}</p>
+              <p className="text-lg font-bold text-[#1F1D1B]">{formatCurrency(paidTotalSen - paidProductionSen)}</p>
             </CardContent>
           </Card>
           <Card>
-            <CardContent className="p-3" title="Production + Non-Production — the full labor bill for the period.">
-              <p className="text-xs text-[#6B7280]">Total Labor Cost</p>
+            <CardContent className="p-3" title="Logged hours at the Labor Cost rate, before allowances, employer EPF / SOCSO / EIS and anyone paid with no hours. Reference only; the reconciliation below bridges it to payroll.">
+              <p className="text-xs text-[#6B7280]">Logged Hours Value</p>
               <p className="text-lg font-bold text-[#1F1D1B]">{formatCurrency(totalLaborCostSen)}</p>
             </CardContent>
           </Card>
@@ -9869,7 +10284,7 @@ function LaborCostTab({
                     : "The month's payroll: gross pay plus employer EPF / SOCSO / EIS — the Total Payroll Cost in the reconciliation below."
                 }
               >
-                <p className="text-xs text-[#6B7280]">Labor Cost incl. EPF &amp; Allowances</p>
+                <p className="text-xs text-[#6B7280]">Total Labor Cost (Payroll)</p>
                 <p className="text-lg font-bold text-[#1F1D1B]">{formatCurrency(fullCostCard.sen)}</p>
                 {fullCostCard.asOf && (
                   <p className="text-[10px] text-[#9CA3AF]">to {formatDateDMY(fullCostCard.asOf)} · estimate</p>
@@ -9895,9 +10310,9 @@ function LaborCostTab({
                   title="Remain = Total Revenue − Production Labor Cost. Positive = labor came in under booked revenue this period; negative = labor outpaced bookings (e.g. workshop did a lot of in-progress work whose POs haven't completed UPHOLSTERY yet, so Total Revenue hasn't recognized it)."
                 >
                   <p className="text-xs text-[#6B7280]">Remain</p>
-                  <p className={`text-lg font-bold ${(totalRevenueSen - productionLaborCostSen) >= 0 ? "text-[#4F7C3A]" : "text-[#9A3A2D]"}`}>
-                    {totalRevenueSen > 0 || productionLaborCostSen > 0
-                      ? formatCurrency(totalRevenueSen - productionLaborCostSen)
+                  <p className={`text-lg font-bold ${(totalRevenueSen - paidProductionSen) >= 0 ? "text-[#4F7C3A]" : "text-[#9A3A2D]"}`}>
+                    {totalRevenueSen > 0 || paidProductionSen > 0
+                      ? formatCurrency(totalRevenueSen - paidProductionSen)
                       : "—"}
                   </p>
                 </CardContent>
@@ -9937,7 +10352,7 @@ function LaborCostTab({
                   <tr className="border-b border-[#E2DDD8]">
                     <td
                       className="py-1.5 pr-3 text-[#4B5563]"
-                      title="Logged production hours plus these workers' own EPF / SOCSO / EIS and the small ÷26-vs-÷working-days adjustment on their absent days."
+                      title="Logged production hours plus these workers' own EPF / SOCSO / EIS and the small ÷26-vs-÷working-days adjustment on their absent days. Outsourced work counts here whichever department it was keyed under."
                     >
                       Production Labor <span className="text-[#9CA3AF]">(incl. EPF)</span>
                     </td>
@@ -10068,9 +10483,9 @@ function LaborCostTab({
           {" "}Total incl. overhead = {formatCurrency(totalLaborCostSen)}.
           {" · "}
           Revenue is recognized when items complete UPHOLSTERY (production-completion bucket); labor at the day work happens.
-          Per-row Category Revenue is each dept's minute-weighted slice of the PO selling price
-          (po_price × dept_minutes ÷ total_PO_minutes), summed across every PO recognized in the period —
-          dept slices add back up to the category total. Treat any single-month ratio as a leading indicator, not a closed P&amp;L.
+          Per-row Department Revenue is the order&apos;s full value on the day this department&apos;s last card for it
+          closes — the same figure as Dashboard › Department Revenue and Floor Live (each department books the full
+          order, so rows do not add up to the total). Treat any single-month ratio as a leading indicator, not a closed P&amp;L.
         </div>
 
         {loading ? (
@@ -10092,7 +10507,7 @@ function LaborCostTab({
                 {showProduction ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                 Production Breakdown
                 <span className="text-xs font-normal text-[#6B7280]">
-                  ({rows.filter((r) => r.isProduction).length} dept{rows.filter((r) => r.isProduction).length === 1 ? "" : "s"} - {formatCurrency(productionLaborCostSen)})
+                  ({rows.filter((r) => r.isProduction).length} dept{rows.filter((r) => r.isProduction).length === 1 ? "" : "s"} - {formatCurrency(paidProductionSen)})
                 </span>
               </span>
             </button>
@@ -10105,13 +10520,13 @@ function LaborCostTab({
                     <th className="h-10 px-3 text-left font-medium text-[#374151]">Category</th>
                     <th className="h-10 px-3 text-right font-medium text-[#374151]">Hours</th>
                     <th className="h-10 px-3 text-right font-medium text-[#374151]">Labor Cost</th>
-                    <th className="h-10 px-3 text-right font-medium text-[#374151]">Category Revenue</th>
-                    <th className="h-10 px-3 text-right font-medium text-[#374151]" title="Per-row ratio = this dept's Labor Cost ÷ this dept's Category Revenue slice. Different denominator from the top KPI's Cost/Revenue (which uses Total Revenue), so per-row ratios won't average up to the KPI.">Category Cost / Revenue</th>
+                    <th className="h-10 px-3 text-right font-medium text-[#374151]">Department Revenue</th>
+                    <th className="h-10 px-3 text-right font-medium text-[#374151]" title="Per-row ratio = this department's Labor Cost ÷ its Department Revenue (the order's full value when this department's last card closes — same as Dashboard and Floor Live). Each department books the full order, so per-row ratios do not add up to the top KPI.">Cost / Department Revenue</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.filter((r) => r.isProduction).map((r) => {
-                    const ratio = r.revenueSen > 0 ? (r.laborCostSen / r.revenueSen) * 100 : 0;
+                    const ratio = r.revenueSen > 0 ? (r.paidSen / r.revenueSen) * 100 : 0;
                     return (
                       <tr key={r.id} className="border-b border-[#E2DDD8] hover:bg-[#FAF9F7] transition-colors">
                         <td className="h-10 px-3 font-medium text-[#1F1D1B]">{r.departmentName}</td>
@@ -10119,7 +10534,7 @@ function LaborCostTab({
                           {r.category ? r.category[0] + r.category.slice(1).toLowerCase() : <span className="text-[#9CA3AF]">—</span>}
                         </td>
                         <td className="h-10 px-3 text-right font-medium tabular-nums">{r.hours.toFixed(1)}h</td>
-                        <td className="h-10 px-3 text-right font-medium tabular-nums">{formatCurrency(r.laborCostSen)}</td>
+                        <td className="h-10 px-3 text-right font-medium tabular-nums">{formatCurrency(r.paidSen)}</td>
                         <td className="h-10 px-3 text-right tabular-nums text-[#4B5563]">
                           {r.category ? formatCurrency(r.revenueSen) : <span className="text-[#9CA3AF]">n/a</span>}
                         </td>
@@ -10151,7 +10566,7 @@ function LaborCostTab({
                 Warehousing, Production Shortfall). These don't have a
                 Category Revenue mapping so we drop the Cost / Revenue
                 columns; just show where the overhead dollars went. */}
-            {rows.some((r) => !r.isProduction && r.laborCostSen > 0) && (
+            {rows.some((r) => !r.isProduction && r.paidSen > 0) && (
               <div className="mt-4">
                 <button
                   type="button"
@@ -10162,7 +10577,7 @@ function LaborCostTab({
                     {showOverhead ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                     Overhead Breakdown
                     <span className="text-xs font-normal text-[#6B7280]">
-                      ({rows.filter((r) => !r.isProduction).length} - {formatCurrency(overheadLaborCostSen + warehousingLaborCostSen + shortfallLaborCostSen)} - not in Production Labor Cost)
+                      ({rows.filter((r) => !r.isProduction).length} - {formatCurrency(paidTotalSen - paidProductionSen)} - not in Production Labor Cost)
                     </span>
                   </span>
                 </button>
@@ -10193,7 +10608,7 @@ function LaborCostTab({
                           <tr key={r.id} className={`border-b border-[#E2DDD8] hover:bg-[#FAF9F7] transition-colors ${rowClass}`}>
                             <td className="h-10 px-3 font-medium text-[#1F1D1B]">{r.departmentName}</td>
                             <td className="h-10 px-3 text-right font-medium tabular-nums">{r.hours.toFixed(1)}h</td>
-                            <td className="h-10 px-3 text-right font-medium tabular-nums">{formatCurrency(r.laborCostSen)}</td>
+                            <td className="h-10 px-3 text-right font-medium tabular-nums">{formatCurrency(r.paidSen)}</td>
                             <td className="h-10 px-3 text-[#6B7280] text-xs">{bucketLabel}</td>
                           </tr>
                         );
@@ -10397,11 +10812,16 @@ function LeaveManagementTab({ workers }: { workers: Worker[] }) {
     setSaving(true);
     const days = calculateDays(newLeave.startDate, newLeave.endDate);
     try {
-      await fetch("/api/leaves", {
+      const res = await fetch("/api/leaves", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...newLeave, days }),
       });
+      if (!res.ok) {
+        toast.error(await responseErrorMessage(res, "Could not create the leave request"));
+        setSaving(false);
+        return;
+      }
       setShowAddForm(false);
       setNewLeave({ workerId: workers[0]?.id || "", type: "ANNUAL", startDate: todayStr(), endDate: todayStr(), reason: "" });
       fetchLeaves();
@@ -10413,11 +10833,12 @@ function LeaveManagementTab({ workers }: { workers: Worker[] }) {
 
   const handleLeaveAction = async (id: string, status: "APPROVED" | "REJECTED") => {
     try {
-      await fetch("/api/leaves", {
+      const res = await fetch("/api/leaves", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id, status, approvedBy: "Admin" }),
       });
+      if (!res.ok) toast.error(await responseErrorMessage(res, "Could not update the leave request"));
       fetchLeaves();
     } catch {
       toast.error("Error updating leave request");
@@ -10497,7 +10918,7 @@ function LeaveManagementTab({ workers }: { workers: Worker[] }) {
                     onChange={(e) => setNewLeave((f) => ({ ...f, workerId: e.target.value }))}
                     className="flex h-8 w-full rounded-md border border-[#E2DDD8] bg-white px-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#6B5C32]"
                   >
-                    {workers.filter((w) => w.status === "ACTIVE").map((w) => (
+                    {workers.filter((w) => isPickableWorker(w)).map((w) => (
                       <option key={w.id} value={w.id}>{w.name}</option>
                     ))}
                   </select>
@@ -10754,7 +11175,7 @@ function AdvancesTab({ workers }: { workers: Worker[] }) {
   const workerOptions = useMemo(
     () =>
       workers
-        .filter((w) => w.status === "ACTIVE" && !w.empNo?.startsWith("TEST"))
+        .filter((w) => isPickableWorker(w))
         .sort((a, b) => (a.empNo || "").localeCompare(b.empNo || ""))
         .map((w) => ({ value: w.id, label: `${w.empNo} — ${w.name}` })),
     [workers],
@@ -10772,6 +11193,9 @@ function AdvancesTab({ workers }: { workers: Worker[] }) {
   // one, so there is no second code path that can drift out of step with this.
   const [formDate, setFormDate] = useState(todayLocalStr());
   const [saving, setSaving] = useState(false);
+  // C1-7 (review pass 2): one key per worker row, so a retried row replays
+  // its own advance instead of recording a second one.
+  const advIdem = useIdempotencyKeys();
 
   /** Employees ticked for this batch, in the order they were ticked. */
   const [batchIds, setBatchIds] = useState<string[]>([]);
@@ -10815,16 +11239,18 @@ function AdvancesTab({ workers }: { workers: Worker[] }) {
     let ok = 0;
     for (const row of batchReady) {
       try {
-        const res = await fetch("/api/employee-advances", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            workerId: row.id,
-            date: formDate,
-            amountSen: row.amountSen,
-            note: row.note,
+        const res = await advIdem.withKey(`worker:${row.id}`, (key) =>
+          fetch("/api/employee-advances", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+            body: JSON.stringify({
+              workerId: row.id,
+              date: formDate,
+              amountSen: row.amountSen,
+              note: row.note,
+            }),
           }),
-        });
+        );
         if (res.ok) ok += 1;
         else failed.push(workerById.get(row.id)?.name ?? row.id);
       } catch {
@@ -10953,12 +11379,7 @@ function AdvancesTab({ workers }: { workers: Worker[] }) {
     // A payout sheet without its own total is a sheet somebody has to add up by
     // hand before they can count the cash.
     rows.push(["", "TOTAL", "", "", "", "", rm2(grandTotalSen)]);
-    const esc = (v: unknown) => {
-      const s = String(v ?? "");
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const csv = [headers.join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
+    const blob = csvBlob([headers, ...rows]);
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -11395,12 +11816,12 @@ const TABS: { key: TabKey; label: string; icon: React.ReactNode }[] = [
 
 // ============================================================
 // Attendance tab — worker PHONE punches (clock in/out) for a day, with a soft
-// geofence badge (At factory ✓ / Off-site ⚠ / No GPS —) against the 200 m
+// geofence badge (At factory ✓ / Off-site ⚠ / No GPS —) against the 150 m
 // factory fence, so the owner can spot home- / proxy-punching. Photos land here
 // next. Location is judged client-side from the punch's stored GPS — soft only,
 // never blocks a punch (matches the worker-side behaviour).
 // ============================================================
-const ATT_FENCE = { lat: 3.187681, lng: 101.570928, radiusM: 200 };
+const ATT_FENCE = { lat: 3.187681, lng: 101.570928, radiusM: 150 };
 function attMetersFromFactory(lat: number, lng: number): number {
   const R = 6_371_000;
   const toRad = (d: number) => (d * Math.PI) / 180;
@@ -11486,9 +11907,79 @@ function AttendanceTab({
   });
   // Full-size punch selfie shown in an overlay when a thumbnail is clicked.
   const [photoView, setPhotoView] = useState<{ src: string; title: string } | null>(null);
-  const { data } = useCachedJson<{ data?: AttPunchRow[] }>(
+  const { toast } = useToast();
+  const { confirm, confirmDialog } = useConfirm();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editIn, setEditIn] = useState("");
+  const [editOut, setEditOut] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [bulkIn, setBulkIn] = useState("");
+  const [bulkOut, setBulkOut] = useState("");
+  const { data, refresh: refreshPunches } = useCachedJson<{ data?: AttPunchRow[] }>(
     `/api/attendance?date=${date}`,
   );
+  // Correct a day's punch times from the office (owner 2026-12-20): a phone that punched everyone at
+  // 12:00 is put back to 08:00; clockOut null reopens a day punched out by a double tap (the clock-in
+  // stays, the worker can scan and punch out again). The server recomputes minutes, the "Auto from
+  // punch" hours and the short-hour dock.
+  const putTimes = async (r: AttPunchRow, patch: { clockIn?: string; clockOut?: string | null }): Promise<string | null> => {
+    const res = await fetch(`/api/attendance/${r.id}/times`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+    return res.ok && j?.success ? null : j?.error || `HTTP ${res.status}`;
+  };
+  const afterTimes = () => {
+    invalidateCachePrefix("/api/attendance");
+    invalidateCachePrefix("/api/payroll-hour-deductions");
+    invalidateCachePrefix("/api/working-hour-entries");
+    invalidateCachePrefix("/api/department-performance");
+    refreshPunches();
+  };
+  const saveOne = async (r: AttPunchRow, patch: { clockIn?: string; clockOut?: string | null }, done: string) => {
+    setBusyId(r.id);
+    const err = await putTimes(r, patch);
+    setBusyId(null);
+    if (err) {
+      toast.error(err);
+      return;
+    }
+    setEditing(null);
+    afterTimes();
+    toast.success(done);
+  };
+  const reopenDay = async (r: AttPunchRow) => {
+    const ok = await confirm({
+      title: `Reopen ${r.employeeName}'s day?`,
+      message: `This clears the clock-out (${r.clockOut ?? ""}) and keeps the clock-in (${r.clockIn ?? ""}). ${r.employeeName} can scan job cards again and punch out at the end of the day; hours and any automatic short-hour deduction are recalculated then.`,
+      confirmLabel: "Reopen day",
+    });
+    if (ok) await saveOne(r, { clockOut: null }, `${r.employeeName}'s day is open again`);
+  };
+  // One time for everyone shown (a phone that punched them all at the wrong time).
+  const applyToAll = async (field: "clockIn" | "clockOut", value: string) => {
+    const targets = rows.filter((r) => (field === "clockIn" ? !!r.clockIn : !!r.clockOut));
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value) || targets.length === 0) return;
+    const label = field === "clockIn" ? "clock-in" : "clock-out";
+    const ok = await confirm({
+      title: `Set ${label} to ${value} for ${targets.length} ${targets.length === 1 ? "person" : "people"}?`,
+      message: `Every person listed for ${date} gets ${label} ${value}. Their hours and automatic short-hour deductions are recalculated. Anyone whose other punch time would then be out of order is skipped and listed.`,
+      confirmLabel: `Set ${label}`,
+    });
+    if (!ok) return;
+    setBusyId("*");
+    const failed: string[] = [];
+    for (const r of targets) {
+      const err = await putTimes(r, { [field]: value });
+      if (err) failed.push(`${r.employeeName} (${err})`);
+    }
+    setBusyId(null);
+    afterTimes();
+    if (failed.length) toast.error(`${targets.length - failed.length} updated, ${failed.length} skipped: ${failed.slice(0, 3).join("; ")}${failed.length > 3 ? "…" : ""}`);
+    else toast.success(`${targets.length} updated`);
+  };
   const rows = (data?.data ?? []).filter((r) => r.clockIn || r.clockOut);
   const offSiteCount = rows.filter(
     (r) =>
@@ -11529,9 +12020,14 @@ function AttendanceTab({
   );
   const monthKpis = useMemo(() => {
     const prodCodes = productionDeptCodes.size > 0 ? productionDeptCodes : PRODUCTION_DEPT_CODES;
-    // Active, non-TEST workers only — mirrors the Payroll active-only rule.
-    const activeWorkers = workers.filter(
-      (w) => w.status === "ACTIVE" && !/^TEST/i.test(w.empNo || ""),
+    // The people employed in the selected month (one employment rule, owner
+    // 2026-11-21) — a joiner from their join date, a leaver through their last day.
+    const activeWorkers = workers.filter((w) =>
+      employedDuring(
+        { empNo: w.empNo, status: w.status, joinDate: w.joinDate, resignedAt: (w as { resignedAt?: string | null }).resignedAt },
+        monthFrom,
+        monthTo,
+      ),
     );
     const activeCount = activeWorkers.length;
     const avgSalarySen = activeCount
@@ -11576,6 +12072,10 @@ function AttendanceTab({
         <CardContent className="p-3" title="Production minutes ÷ production-dept clocked hours, averaged across workers — this calendar month to date.">
           <p className="text-xs text-[#6B7280]">Avg Efficiency <span className="text-[#9CA3AF]">(this month)</span></p>
           <p className={`text-lg font-bold ${monthKpis.avgEff >= 100 ? "text-[#15803D]" : monthKpis.avgEff >= 60 ? "text-[#9C6F1E]" : "text-[#9A3A2D]"}`}>{monthKpis.avgEff.toFixed(1)}%</p>
+          <HelperOverallLine
+            overallPct={monthPerfResp?.data?.totals?.overallPct ?? null}
+            helperMinutes={monthPerfResp?.data?.totals?.helperWorkingMinutes ?? 0}
+          />
         </CardContent>
       </Card>
       <Card>
@@ -11609,7 +12109,7 @@ function AttendanceTab({
           </label>
         </div>
         <p className="mt-1 text-xs text-[#6B7280]">
-          When a worker punches in / out on their phone it lands here, with their location vs the 200&nbsp;m factory fence.{" "}
+          When a worker punches in / out on their phone it lands here, with their location vs the {ATT_FENCE.radiusM}&nbsp;m factory fence.{" "}
           <span className="font-medium text-[#9A3A2D]">Off-site</span> = punched away from the factory;{" "}
           <span className="text-[#8A8680]">No GPS</span> = the phone gave no location.
           {offSiteCount > 0 && (
@@ -11618,6 +12118,25 @@ function AttendanceTab({
         </p>
       </CardHeader>
       <CardContent>
+        {rows.length > 0 && (
+          <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md bg-[#F7F5F0] px-3 py-2 text-sm">
+            <span className="font-medium text-[#374151]">Fix everyone shown ({rows.length}):</span>
+            <label className="flex items-center gap-1.5">
+              Clock in
+              <input type="time" value={bulkIn} onChange={(e) => setBulkIn(e.target.value)} className="h-8 rounded border border-[#D9D4C7] px-1.5" />
+              <button type="button" disabled={busyId !== null || !bulkIn} onClick={() => void applyToAll("clockIn", bulkIn)} className="rounded border border-[#D9D4C7] bg-white px-2.5 py-1 text-xs font-semibold hover:bg-[#FAF8F3] disabled:opacity-50">
+                Set for all
+              </button>
+            </label>
+            <label className="flex items-center gap-1.5">
+              Clock out
+              <input type="time" value={bulkOut} onChange={(e) => setBulkOut(e.target.value)} className="h-8 rounded border border-[#D9D4C7] px-1.5" />
+              <button type="button" disabled={busyId !== null || !bulkOut} onClick={() => void applyToAll("clockOut", bulkOut)} className="rounded border border-[#D9D4C7] bg-white px-2.5 py-1 text-xs font-semibold hover:bg-[#FAF8F3] disabled:opacity-50">
+                Set for all
+              </button>
+            </label>
+          </div>
+        )}
         <div className="rounded-md border border-[#E2DDD8] overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -11627,12 +12146,13 @@ function AttendanceTab({
                 <th className="h-10 px-3 text-left font-medium">Clock Out</th>
                 <th className="h-10 px-3 text-left font-medium">Location</th>
                 <th className="h-10 px-3 text-left font-medium">Photo</th>
+                <th className="h-10 px-3 text-left font-medium">Action</th>
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="h-20 text-center text-[#9CA3AF]">
+                  <td colSpan={6} className="h-20 text-center text-[#9CA3AF]">
                     No phone punches on {date}.
                   </td>
                 </tr>
@@ -11644,8 +12164,20 @@ function AttendanceTab({
                 return (
                   <tr key={r.id} className="border-b border-[#E2DDD8] hover:bg-[#FAF9F7]">
                     <td className="px-3 py-2 text-[#1F1D1B]">{r.employeeName}</td>
-                    <td className="px-3 py-2 tabular-nums text-[#4B5563]">{r.clockIn ?? "—"}</td>
-                    <td className="px-3 py-2 tabular-nums text-[#4B5563]">{r.clockOut ?? "—"}</td>
+                    <td className="px-3 py-2 tabular-nums text-[#4B5563]">
+                      {editing === r.id ? (
+                        <input type="time" value={editIn} onChange={(e) => setEditIn(e.target.value)} aria-label={`${r.employeeName} clock in`} className="h-8 rounded border border-[#D9D4C7] px-1.5 text-sm" />
+                      ) : (
+                        (r.clockIn ?? "—")
+                      )}
+                    </td>
+                    <td className="px-3 py-2 tabular-nums text-[#4B5563]">
+                      {editing === r.id ? (
+                        <input type="time" value={editOut} onChange={(e) => setEditOut(e.target.value)} aria-label={`${r.employeeName} clock out (empty reopens the day)`} className="h-8 rounded border border-[#D9D4C7] px-1.5 text-sm" />
+                      ) : (
+                        (r.clockOut ?? "—")
+                      )}
+                    </td>
                     <td className="px-3 py-2"><AttLocBadge status={loc} /></td>
                     <td className="px-3 py-2">
                       <div className="flex items-center gap-2">
@@ -11670,6 +12202,49 @@ function AttendanceTab({
                         )}
                       </div>
                     </td>
+                    <td className="px-3 py-2">
+                      {editing === r.id ? (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busyId !== null || !editIn}
+                            onClick={() => void saveOne(r, { clockIn: editIn, clockOut: editOut || null }, editOut ? `${r.employeeName}'s punch times saved` : `${r.employeeName}'s day is open again`)}
+                            className="rounded bg-[#6B5C32] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#574A27] disabled:opacity-50"
+                          >
+                            {editOut ? "Save" : "Save & reopen"}
+                          </button>
+                          <button type="button" disabled={busyId !== null} onClick={() => setEditing(null)} className="rounded border border-[#D9D4C7] bg-white px-2.5 py-1 text-xs font-semibold hover:bg-[#FAF8F3]">
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busyId !== null}
+                            onClick={() => {
+                              setEditing(r.id);
+                              setEditIn(r.clockIn ?? "");
+                              setEditOut(r.clockOut ?? "");
+                            }}
+                            className="rounded border border-[#D9D4C7] bg-white px-2.5 py-1 text-xs font-semibold text-[#1F1D1B] hover:bg-[#FAF8F3] disabled:opacity-50"
+                          >
+                            Edit times
+                          </button>
+                          {r.clockIn && r.clockOut && (
+                            <button
+                              type="button"
+                              disabled={busyId !== null}
+                              onClick={() => void reopenDay(r)}
+                              title="Clears the clock-out, keeps the clock-in. The worker can scan job cards and punch out again."
+                              className="rounded border border-[#D9D4C7] bg-white px-2.5 py-1 text-xs font-semibold text-[#1F1D1B] hover:bg-[#FAF8F3] disabled:opacity-50"
+                            >
+                              Reopen day
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
@@ -11678,6 +12253,7 @@ function AttendanceTab({
         </div>
       </CardContent>
     </Card>
+    {confirmDialog}
     {photoView && (
       <div
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
@@ -11705,7 +12281,11 @@ function AttendanceTab({
 }
 
 export default function EmployeesPage() {
-  const [activeTab, setActiveTab] = useState<TabKey>("working-hours");
+  const [activeTab, setActiveTab] = useState<TabKey>(() =>
+    typeof window !== "undefined" && readDeptPerfDeepLink(window.location.search)
+      ? "department-performance"
+      : "working-hours",
+  );
   // When the operator double-clicks a row on Efficiency Overview we stash the
   // workerId here and flip to the "detail" (Employee Performance) tab. The
   // detail tab is guarded by {activeTab === "detail" && ...} so it unmounts
@@ -11833,8 +12413,15 @@ export default function EmployeesPage() {
   // inactive) workers are excluded so the "Total Workers" / "Present" KPIs drop
   // the moment someone is marked Resigned. TEST accounts excluded too (owner
   // 2026-07-11) — same rule as Payroll, so headcount tallies system-wide.
-  const totalWorkers = workers.filter(
-    (w) => w.status === "ACTIVE" && !/^TEST/i.test(w.empNo || ""),
+  // Employed at any time in the summary range — the one employment rule
+  // (owner 2026-11-21). Present (people of them with attendance) is counted by
+  // the same rule server-side, so Present can never exceed this.
+  const totalWorkers = workers.filter((w) =>
+    employedDuring(
+      { empNo: w.empNo, status: w.status, joinDate: w.joinDate, resignedAt: (w as { resignedAt?: string | null }).resignedAt },
+      summaryRange.from,
+      summaryRange.to,
+    ),
   ).length;
   const presentCount = summaryTotals?.workerCount ?? 0;
   const summaryWorkingMinutes = summaryTotals?.workingMinutes ?? 0;
@@ -11923,6 +12510,10 @@ export default function EmployeesPage() {
                   {avgEfficiency}%
                 </p>
                 <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-[#8A8680]">Avg Efficiency</p>
+                <HelperOverallLine
+                  overallPct={summaryTotals?.overallPct ?? null}
+                  helperMinutes={summaryTotals?.helperWorkingMinutes ?? 0}
+                />
               </div>
             </CardContent>
           </Card>

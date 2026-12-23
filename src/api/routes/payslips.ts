@@ -11,8 +11,10 @@
 //   PUT  /api/payslips                        → bulk status update for period
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { emitAudit } from "../lib/audit";
 import { getOrgId } from "../lib/tenant";
 import {
   computeMonthlyLabor,
@@ -28,6 +30,8 @@ import {
   monthBounds,
 } from "../lib/efficiency-allowance";
 import { resolveLeadershipAllowanceSen } from "../lib/leadership-allowance";
+import { ensureKpiAllowanceColumn, prorateKpiPayoutSen } from "../lib/kpi-allowance";
+import { workerKpiPayoutsForPayroll } from "./kpi";
 import {
   // DEFAULT_PAY_RULES is deliberately NOT imported any more: it used to be
   // calcStatutory's default `rates` argument, and a defaulted rate set is how a
@@ -78,9 +82,11 @@ import {
 import {
   ensureOutsourcePieceTables,
   loadPeriodPieceSen,
+  syncScannedPieceRecords,
   linkPieceRecordsToPayslip,
   findPieceDrift,
 } from "../lib/outsource-piece";
+import { mytYymm } from "../../lib/doc-number";
 
 // Data-entry grace before an unrecorded working day is treated as a confirmed
 // absence. Spec (Wei Siang, 2026-06-02): the office keys Working Hours a few
@@ -187,6 +193,10 @@ type PayslipRow = {
   // How much of allowancesSen is outsource piece wages (HK-0130).
   pieceWagesSen?: number | null;
   piece_wages_sen?: number | null;
+  // How much of allowancesSen is the settled KPI payout (worker KPIs, owner
+  // 2026-12-01). Self-applied by ensureKpiAllowanceColumn.
+  kpiAllowanceSen?: number | null;
+  kpi_allowance_sen?: number | null;
   bankAccount: string;
   paymentMethod: string | null;
   bankName: string | null;
@@ -241,6 +251,7 @@ function rowToPayslip(r: PayslipRow) {
     penaltyDeductionSen:
       Number(r.penaltyDeductionSen ?? r.penalty_deduction_sen ?? 0) || 0,
     pieceWagesSen: Number(r.pieceWagesSen ?? r.piece_wages_sen ?? 0) || 0,
+    kpiAllowanceSen: Number(r.kpiAllowanceSen ?? r.kpi_allowance_sen ?? 0) || 0,
     bankAccount: r.bankAccount,
     paymentMethod: normalizePaymentMethod(r.paymentMethod),
     bankName: r.bankName ?? "",
@@ -485,10 +496,7 @@ async function nextPayslipId(
   if (m) {
     yymm = `${m[1].slice(2)}${m[2]}`;
   } else {
-    const now = new Date();
-    yymm = `${String(now.getFullYear()).slice(2)}${String(
-      now.getMonth() + 1,
-    ).padStart(2, "0")}`;
+    yymm = mytYymm();
   }
   const prefix = `PS-${yymm}-`;
   const res = await db
@@ -502,6 +510,34 @@ async function nextPayslipId(
   const seq = parseInt(tail, 10);
   if (!Number.isFinite(seq)) return `${prefix}001`;
   return `${prefix}${String(seq + 1).padStart(3, "0")}`;
+}
+
+export const MISSING_PAYSLIP_SQL =
+  "SELECT id, empNo, name FROM workers WHERE empNo NOT LIKE 'TEST%' AND (status = 'ACTIVE' OR (status IN ('RESIGNED','INACTIVE') AND resignedAt LIKE ?)) AND (joinDate IS NULL OR joinDate <= ?) AND id NOT IN (SELECT employeeId FROM payslips WHERE period = ?) ORDER BY empNo";
+
+export interface MissingPayslipWorker {
+  id: string;
+  empNo: string;
+  name: string;
+}
+
+export async function findWorkersMissingPayslip(
+  db: D1Database,
+  period: string,
+): Promise<MissingPayslipWorker[]> {
+  const [year, month] = period.split("-").map(Number);
+  const periodLastDay = `${period}-${String(new Date(year, month, 0).getDate()).padStart(2, "0")}`;
+  const [queryResult] = await db.batch<MissingPayslipWorker>([
+    db.prepare(MISSING_PAYSLIP_SQL).bind(`${period}%`, periodLastDay, period),
+  ]);
+  return queryResult?.results ?? [];
+}
+
+export interface PendingPayslipLink {
+  workerId: string;
+  payslipId: string;
+  penaltySen: number;
+  pieceSen: number;
 }
 
 // Per-period per-day absence/OT detail for a set of workers, computed from the
@@ -585,7 +621,7 @@ async function buildDayDetailForPeriod(
         ? Number(w.joinDate.slice(8, 10))
         : undefined;
     const resignedDay =
-      w?.status === "RESIGNED" &&
+      (w?.status === "RESIGNED" || w?.status === "INACTIVE") &&
       typeof w?.resignedAt === "string" &&
       w.resignedAt.startsWith(`${period}-`)
         ? Number(w.resignedAt.slice(8, 10))
@@ -759,7 +795,7 @@ app.get("/projected", async (c) => {
 
   // Same worker scope as POST: ACTIVE, plus RESIGNED in their final month.
   const wres = await c.var.DB.prepare(
-    "SELECT id, empNo, name, departmentCode, status, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier, epfEnabled, socsoEnabled, eisEnabled, pcbEnabled, taxResidency, taxCategory, taxChildReliefSen, resignedAt, joinDate, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen, paymentMethod, bankName, bankAccount, payMode, dailyRateSen FROM workers WHERE (status = 'ACTIVE' OR (status = 'RESIGNED' AND resignedAt LIKE ?)) AND empNo NOT LIKE 'TEST%'",
+    "SELECT id, empNo, name, departmentCode, status, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier, epfEnabled, socsoEnabled, eisEnabled, pcbEnabled, taxResidency, taxCategory, taxChildReliefSen, resignedAt, joinDate, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen, paymentMethod, bankName, bankAccount, payMode, dailyRateSen FROM workers WHERE (status = 'ACTIVE' OR (status IN ('RESIGNED','INACTIVE') AND resignedAt LIKE ?)) AND empNo NOT LIKE 'TEST%'",
   )
     .bind(`${period}-%`)
     .all<WorkerRow>();
@@ -847,7 +883,12 @@ app.get("/projected", async (c) => {
   const advancesByWorker = await loadPeriodAdvances(c.var.DB, period);
   // Approved penalties for the month — same helper as generation.
   const penaltySenByWorker = await loadPeriodPenaltySen(c.var.DB, period);
+  await syncScannedPieceRecords(c.var.DB, period);
   const pieceSenByWorker = await loadPeriodPieceSen(c.var.DB, period);
+  // Worker KPI payout before attendance (owner 2026-12-02: automatic, like
+  // the efficiency allowance). Derived now, never accumulated, so a
+  // regenerate pays it once (kpi.ts workerKpiPayoutsForPayroll).
+  const kpiPayoutByWorker = await workerKpiPayoutsForPayroll(c, period, activeWorkers);
 
   // Month-cumulative efficiency per worker (job_cards production minutes ÷
   // production-dept working hours) — drives the efficiency allowance below.
@@ -881,7 +922,7 @@ app.get("/projected", async (c) => {
         ? Number(worker.joinDate.slice(8, 10))
         : undefined;
     const resignedDay =
-      worker.status === "RESIGNED" &&
+      (worker.status === "RESIGNED" || worker.status === "INACTIVE") &&
       typeof worker.resignedAt === "string" &&
       worker.resignedAt.startsWith(`${period}-`)
         ? Number(worker.resignedAt.slice(8, 10))
@@ -946,7 +987,13 @@ app.get("/projected", async (c) => {
       absentDays: labor.payroll.absentDays,
     });
     const pieceSen = pieceSenByWorker.get(worker.id) ?? 0;
-    const allowances = efficiencyAllowance + leadershipAllowance + pieceSen;
+    // KPI allowance: non-statutory like the efficiency allowance. It joins the
+    // allowances bucket, which is added to gross AFTER calcStatutory below.
+    const kpiSen = prorateKpiPayoutSen(kpiPayoutByWorker.get(worker.id) ?? 0, {
+      workingDays: worker.workingDaysPerMonth,
+      absentDays: labor.payroll.absentDays,
+    });
+    const allowances = efficiencyAllowance + leadershipAllowance + pieceSen + kpiSen;
     const ytd = ytdPcbInputs.get(worker.id) ?? NO_YTD;
     const stat = calcStatutory(
       effectiveSalarySen,
@@ -1021,6 +1068,7 @@ app.get("/projected", async (c) => {
       advanceDeductionSen: advanceSen,
       penaltyDeductionSen: penaltySen,
       pieceWagesSen: pieceSen,
+      kpiAllowanceSen: kpiSen,
       bankAccount: worker.bankAccount ?? "",
       paymentMethod: normalizePaymentMethod(worker.paymentMethod),
       bankName: worker.bankName ?? "",
@@ -1050,6 +1098,33 @@ app.post("/", async (c) => {
   // RBAC gate (P3.3-followup) — payslips:create (generate).
   const denied = await requirePermission(c, "payslips", "create");
   if (denied) return denied;
+  let body: GenerateBody;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ success: false, error: "Invalid request body" }, 400);
+  }
+  return generatePayslipsForPeriod(c, body);
+});
+
+export type GenerateBody = {
+  period?: string;
+  regenerate?: boolean;
+  /**
+   * Onboarding / offboarding (owner 2026-11-21): recompute ONLY these
+   * workers' payslips for the period — their DRAFT rows are replaced, nobody
+   * else is touched, and the "already generated" guard does not apply. Refused
+   * when one of them already has an approved payslip in the period.
+   */
+  onlyWorkerIds?: string[];
+};
+
+/**
+ * Generate (or regenerate) a period's payslips. The route above and the
+ * worker onboarding / offboarding hook (syncWorkerPayroll) both call this, so
+ * a single worker's payslip is computed by exactly the same code as a full run.
+ */
+export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateBody): Promise<Response> {
   // Migrations are inert on deploy — the payment columns exist only because
   // this runs and is AWAITED before the first write below. Same for the
   // advance table + payslips.advance_deduction_sen: the INSERT further down
@@ -1062,9 +1137,14 @@ app.post("/", async (c) => {
   // SELECT reads the three tax-profile columns. Migration 0229 is inert until
   // this runs.
   await ensurePayrollTaxColumns(c.var.DB);
+  // The INSERT below binds payslips.kpi_allowance_sen (worker KPIs, 2026-12-01).
+  await ensureKpiAllowanceColumn(c.var.DB);
   try {
-    const body = await c.req.json();
     const { period, regenerate } = body;
+    const onlyWorkerIds = Array.isArray(body.onlyWorkerIds)
+      ? [...new Set(body.onlyWorkerIds.filter((x): x is string => typeof x === "string" && x.length > 0))]
+      : [];
+    const only = onlyWorkerIds.length > 0;
     if (!period) {
       return c.json(
         { success: false, error: "Period is required (e.g. 2026-04)" },
@@ -1080,7 +1160,29 @@ app.post("/", async (c) => {
     // worker config. APPROVED rows are protected — once payroll is
     // signed off the audit trail is inviolate, the operator has to
     // un-approve first (a separate flow) before a regenerate.
-    if (regenerate) {
+    const draftDeletions: D1PreparedStatement[] = [];
+    if (only) {
+      const ph = onlyWorkerIds.map(() => "?").join(",");
+      const approvedRow = await c.var.DB.prepare(
+        `SELECT COUNT(*) AS c FROM payslips WHERE period = ? AND status != 'DRAFT' AND employeeId IN (${ph})`,
+      )
+        .bind(period, ...onlyWorkerIds)
+        .first<{ c: number }>();
+      if ((approvedRow?.c ?? 0) > 0) {
+        return c.json(
+          {
+            success: false,
+            error: "Cannot recompute — this worker's payslip in this period is already approved. Un-approve first.",
+          },
+          400,
+        );
+      }
+      draftDeletions.push(
+        c.var.DB.prepare(
+          `DELETE FROM payslips WHERE period = ? AND status = 'DRAFT' AND employeeId IN (${ph})`,
+        ).bind(period, ...onlyWorkerIds),
+      );
+    } else if (regenerate) {
       const approvedRow = await c.var.DB.prepare(
         "SELECT COUNT(*) AS c FROM payslips WHERE period = ? AND status != 'DRAFT'",
       )
@@ -1095,11 +1197,9 @@ app.post("/", async (c) => {
           400,
         );
       }
-      await c.var.DB.prepare(
-        "DELETE FROM payslips WHERE period = ? AND status = 'DRAFT'",
-      )
-        .bind(period)
-        .run();
+      draftDeletions.push(
+        c.var.DB.prepare("DELETE FROM payslips WHERE period = ? AND status = 'DRAFT'").bind(period),
+      );
     } else {
       const existing = await c.var.DB.prepare(
         "SELECT COUNT(*) AS c FROM payslips WHERE period = ?",
@@ -1123,9 +1223,11 @@ app.post("/", async (c) => {
       // partial, month) — the existing absence math prorates the days after
       // they left. Later months exclude them because resignedAt no longer
       // matches the period. Earlier months were generated while still ACTIVE.
-      "SELECT id, empNo, name, departmentCode, status, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier, epfEnabled, socsoEnabled, eisEnabled, pcbEnabled, taxResidency, taxCategory, taxChildReliefSen, resignedAt, joinDate, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen, paymentMethod, bankName, bankAccount, payMode, dailyRateSen FROM workers WHERE (status = 'ACTIVE' OR (status = 'RESIGNED' AND resignedAt LIKE ?)) AND empNo NOT LIKE 'TEST%'",
+      `SELECT id, empNo, name, departmentCode, status, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier, epfEnabled, socsoEnabled, eisEnabled, pcbEnabled, taxResidency, taxCategory, taxChildReliefSen, resignedAt, joinDate, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen, paymentMethod, bankName, bankAccount, payMode, dailyRateSen FROM workers WHERE (status = 'ACTIVE' OR (status IN ('RESIGNED','INACTIVE') AND resignedAt LIKE ?)) AND empNo NOT LIKE 'TEST%'${
+        only ? ` AND id IN (${onlyWorkerIds.map(() => "?").join(",")})` : ""
+      }`,
     )
-      .bind(`${period}-%`)
+      .bind(`${period}-%`, ...onlyWorkerIds)
       .all<WorkerRow>();
     const activeWorkers = wres.results ?? [];
 
@@ -1246,7 +1348,12 @@ app.post("/", async (c) => {
     // estimate the screen was showing a moment earlier.
     const advancesByWorker = await loadPeriodAdvances(c.var.DB, period);
     const penaltySenByWorker = await loadPeriodPenaltySen(c.var.DB, period);
+    await syncScannedPieceRecords(c.var.DB, period);
     const pieceSenByWorker = await loadPeriodPieceSen(c.var.DB, period);
+    // Worker KPI payout before attendance (owner 2026-12-02: automatic, like
+    // the efficiency allowance). Derived now, never accumulated, so a
+    // regenerate pays it once (kpi.ts workerKpiPayoutsForPayroll).
+    const kpiPayoutByWorker = await workerKpiPayoutsForPayroll(c, period, activeWorkers);
 
     // Month-cumulative efficiency per worker — the basis for the efficiency
     // allowance written into each generated payslip's allowancesSen.
@@ -1256,6 +1363,13 @@ app.post("/", async (c) => {
       effBounds.start,
       effBounds.end,
     );
+
+    const nextId = await nextPayslipId(c.var.DB, period);
+    const firstId = draftDeletions.length > 0 && !only ? nextId.replace(/\d+$/, "001") : nextId;
+    const idPrefix = firstId.replace(/\d+$/, "");
+    const firstSequence = Number(firstId.slice(idPrefix.length));
+    const payslipInserts: D1PreparedStatement[] = [];
+    const payslipLinks: PendingPayslipLink[] = [];
 
     for (const worker of activeWorkers) {
       // Join date. A worker who joined AFTER this period had not started yet —
@@ -1282,7 +1396,7 @@ app.post("/", async (c) => {
       // worked nor absent. Workers still employed (resignedDay undefined) keep
       // the normal full-salary-minus-absences treatment.
       const resignedDay =
-        worker.status === "RESIGNED" &&
+        (worker.status === "RESIGNED" || worker.status === "INACTIVE") &&
         typeof worker.resignedAt === "string" &&
         worker.resignedAt.startsWith(`${period}-`)
           ? Number(worker.resignedAt.slice(8, 10))
@@ -1341,7 +1455,13 @@ app.post("/", async (c) => {
         absentDays: labor.payroll.absentDays,
       });
       const pieceSen = pieceSenByWorker.get(worker.id) ?? 0;
-      const allowances = efficiencyAllowance + leadershipAllowance + pieceSen;
+      // KPI allowance: non-statutory like the efficiency allowance. It joins the
+      // allowances bucket, which is added to gross AFTER calcStatutory below.
+      const kpiSen = prorateKpiPayoutSen(kpiPayoutByWorker.get(worker.id) ?? 0, {
+        workingDays: worker.workingDaysPerMonth,
+        absentDays: labor.payroll.absentDays,
+      });
+      const allowances = efficiencyAllowance + leadershipAllowance + pieceSen + kpiSen;
       // Statutory deductions computed on the month's effective monthly salary
       // (= the worker's salary, day-weighted if it changed mid-month).
       const ytd = ytdPcbInputs.get(worker.id) ?? NO_YTD;
@@ -1408,8 +1528,11 @@ app.post("/", async (c) => {
         statutoryRules,
       );
 
-      const id = await nextPayslipId(c.var.DB, period);
-      await c.var.DB.prepare(
+      const id = `${idPrefix}${String(firstSequence + payslipInserts.length).padStart(3, "0")}`;
+      if (penaltySen > 0 || pieceSen > 0) {
+        payslipLinks.push({ workerId: worker.id, payslipId: id, penaltySen, pieceSen });
+      }
+      payslipInserts.push(c.var.DB.prepare(
         `INSERT OR IGNORE INTO payslips (
            id, employeeId, employeeName, employeeNo, departmentCode, period,
            basicSalarySen, workingDays, absentDays, absenceDeductionSen,
@@ -1419,6 +1542,7 @@ app.post("/", async (c) => {
            socsoEmployeeSen, socsoEmployerSen, eisEmployeeSen, eisEmployerSen, pcbSen,
            pcb_status,
            totalDeductionsSen, netPaySen, advance_deduction_sen, penalty_deduction_sen, piece_wages_sen,
+           kpi_allowance_sen,
            bankAccount, paymentMethod, bankName, status
          ) VALUES (
            ?, ?, ?, ?, ?, ?,
@@ -1429,6 +1553,7 @@ app.post("/", async (c) => {
            ?, ?, ?, ?, ?,
            ?,
            ?, ?, ?, ?, ?,
+           ?,
            ?, ?, ?, 'DRAFT'
          )`,
       )
@@ -1468,29 +1593,30 @@ app.post("/", async (c) => {
           advanceSen,
           penaltySen,
           pieceSen,
+          kpiSen,
           bankAccount,
           paymentMethod,
           bankName,
-        )
-        .run();
+        ));
+    }
 
-      const inserted = await c.var.DB.prepare(
-        "SELECT * FROM payslips WHERE id = ?",
-      )
-        .bind(id)
-        .first<PayslipRow>();
-      if (inserted) rows.push(inserted);
-      // Production Order -> Penalty -> Worker -> Payslip: the line now names
-      // the slip that carries its deduction.
-      if (inserted && penaltySen > 0) {
-        await linkPenaltyLinesToPayslip(c.var.DB, period, worker.id, id);
-      }
-      if (inserted && pieceSen > 0) {
-        await linkPieceRecordsToPayslip(c.var.DB, period, worker.id, id);
-      }
+    const batchResults = await c.var.DB.batch<PayslipRow>([
+      ...draftDeletions,
+      ...payslipInserts,
+      c.var.DB.prepare("SELECT * FROM payslips WHERE period = ? ORDER BY id").bind(period),
+    ]);
+    rows.push(...(batchResults[batchResults.length - 1]?.results ?? []));
+    const storedPayslipIds = new Set(rows.map((storedRow) => storedRow.id));
+    // Production Order -> Penalty -> Worker -> Payslip: the line now names
+    // the slip that carries its deduction.
+    for (const { workerId, payslipId, penaltySen, pieceSen } of payslipLinks) {
+      if (!storedPayslipIds.has(payslipId)) continue;
+      if (penaltySen > 0) await linkPenaltyLinesToPayslip(c.var.DB, period, workerId, payslipId);
+      if (pieceSen > 0) await linkPieceRecordsToPayslip(c.var.DB, period, workerId, payslipId);
     }
 
     const data = rows.map(rowToPayslip);
+    await emitAudit(c, { resource: "payroll", resourceId: String(period), action: "generate", after: { period, payslips: data.length } });
     return c.json({ success: true, data, total: data.length }, 201);
   } catch (e) {
     // This bare catch wrapped the ENTIRE generation and reported every failure
@@ -1515,7 +1641,7 @@ app.post("/", async (c) => {
       isBadBody ? 400 : 500,
     );
   }
-});
+}
 
 // ---------------------------------------------------------------------------
 // PUT /api/payslips — bulk status update for a period
@@ -1539,6 +1665,22 @@ app.put("/", async (c) => {
     // took. Regenerate first. Refused BEFORE the status flip, as a 409 with the
     // names, not swallowed by the catch below.
     if (status !== "DRAFT") {
+      const workersWithoutPayslip = await findWorkersMissingPayslip(c.var.DB, period);
+      if (workersWithoutPayslip.length > 0) {
+        const names = workersWithoutPayslip
+          .slice(0, 5)
+          .map(({ empNo, name }) => `${empNo} ${name}`)
+          .join(", ");
+        const more = workersWithoutPayslip.length > 5 ? ` and ${workersWithoutPayslip.length - 5} more` : "";
+        return c.json(
+          {
+            success: false,
+            error: `${workersWithoutPayslip.length} worker(s) have no payslip for this period (${names}${more}). Regenerate the period before approving.`,
+            missingPayslips: workersWithoutPayslip,
+          },
+          409,
+        );
+      }
       await ensureWorkerPenaltyTables(c.var.DB);
       const drift = await findPenaltyDrift(c.var.DB, period);
       if (drift.length > 0) {
@@ -1556,6 +1698,7 @@ app.put("/", async (c) => {
       // Same guard for piece wages, plus a worker with wages and no payslip:
       // that money has no later month to roll into.
       await ensureOutsourcePieceTables(c.var.DB);
+      await syncScannedPieceRecords(c.var.DB, period);
       const pieceDrift = await findPieceDrift(c.var.DB, period);
       if (pieceDrift.length > 0) {
         const names = pieceDrift.slice(0, 5).map((d) => d.employeeName || d.workerId).join(", ");
@@ -1599,6 +1742,9 @@ app.put("/", async (c) => {
       penalties = await postPenaltiesForPeriod(c.var.DB, period, status !== "DRAFT");
     } catch (e) {
       console.warn("[payslips] penalty posting skipped:", e);
+    }
+    if ((res.meta?.changes ?? 0) > 0) {
+      await emitAudit(c, { resource: "payroll", resourceId: String(period), action: "update", after: { period, status, payslips: res.meta?.changes ?? 0 } });
     }
     return c.json({ success: true, updated: res.meta?.changes ?? 0, penalties });
   } catch {
@@ -1760,3 +1906,53 @@ app.get("/:id", async (c) => {
 });
 
 export default app;
+
+// ---------------------------------------------------------------------------
+// Nightly draft refresh (owner 2026-12-04: "payroll 和 mypay 一天计算一次就可以了
+// … 选个时间trigger计算就行"). Payroll and the worker's My Pay must show the SAME
+// number, so instead of each screen computing live, a cron recomputes the open
+// months' DRAFT payslips once a night and both screens read the stored rows.
+// A month is refreshed until it is approved: any non-DRAFT row in the period
+// locks it (generatePayslipsForPeriod refuses a regenerate then anyway).
+// Months refreshed: the current Malaysia month and the one before it, so last
+// month keeps picking up late attendance fixes until payroll signs it off.
+// ---------------------------------------------------------------------------
+export function openPayrollPeriods(now: Date = new Date()): string[] {
+  const myt = new Date(now.getTime() + 8 * 3_600_000);
+  const y = myt.getUTCFullYear();
+  const m = myt.getUTCMonth() + 1;
+  const prevY = m === 1 ? y - 1 : y;
+  const prevM = m === 1 ? 12 : m - 1;
+  const fmt = (yy: number, mm: number) => `${yy}-${String(mm).padStart(2, "0")}`;
+  return [fmt(prevY, prevM), fmt(y, m)];
+}
+
+export type DraftRefreshResult = { period: string; outcome: "refreshed" | "locked" | "failed"; payslips?: number; error?: string };
+
+/** `which` narrows the run to one month, so each HTTP call does one payroll recompute (Worker CPU limit). */
+export async function refreshDraftPayslips(c: Context<Env>, now: Date = new Date(), which?: "previous" | "current"): Promise<DraftRefreshResult[]> {
+  const results: DraftRefreshResult[] = [];
+  const [previous, current] = openPayrollPeriods(now);
+  const periods = which === "previous" ? [previous] : which === "current" ? [current] : [previous, current];
+  // One lock query for all the months (no awaited query inside the loop).
+  const lockRows = await c.var.DB.prepare(
+    `SELECT period, COUNT(*) AS c FROM payslips WHERE status != 'DRAFT' AND period IN (${periods.map(() => "?").join(",")}) GROUP BY period`,
+  )
+    .bind(...periods)
+    .all<{ period: string; c: number }>();
+  const lockedPeriods = new Set((lockRows.results ?? []).filter((r) => Number(r.c) > 0).map((r) => r.period));
+  for (const period of periods) {
+    if (lockedPeriods.has(period)) {
+      results.push({ period, outcome: "locked" });
+      continue;
+    }
+    const res = await generatePayslipsForPeriod(c, { period, regenerate: true });
+    const body = (await res.json().catch(() => null)) as { success?: boolean; total?: number; error?: string } | null;
+    results.push(
+      res.ok && body?.success
+        ? { period, outcome: "refreshed", payslips: Number(body.total ?? 0) }
+        : { period, outcome: "failed", error: body?.error ?? `HTTP ${res.status}` },
+    );
+  }
+  return results;
+}

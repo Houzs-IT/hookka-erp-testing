@@ -4,12 +4,13 @@
 // Reads GET /api/planning/proposals?status=… — one status per request, so "All"
 // is the three lists together. Needs production-orders:read, like the API.
 // ===========================================================================
-import { useMemo } from "react";
-import { ArrowRight } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ArrowRight, TriangleAlert } from "lucide-react";
 import { M } from "../../theme";
 import { CHIP_COUNT, CHIP_ROW, CHIP_ROW_CLASS, chip as chipStyle, chipDot } from "../../lib/control-styles";
 import { PROPOSAL_STATUSES, generatedLabel, proposalDeptName, useProposals, type ProposalRow } from "../../lib/planning-data";
 import { LANE_LABEL, diffDays, shortDate, laneOf } from "../../lib/planning-schedule";
+import { CAP_WARNING, PROPOSAL_PAGE, capState, chipCount, decidedLine, loadedLabel } from "../../lib/planning-proposals";
 import { sem, type Tone } from "../delivery/ui-tokens";
 import { CardTitleRow, EmptyState, ErrorState, NoAccessState, Pill, ProductLine, RailCard, RefChip, RefRow, SectionRow, SkeletonCards } from "./ui";
 import { ViewOnlyNote } from "./LeadTimesScreen";
@@ -27,8 +28,15 @@ const LABEL: Record<string, string> = { PENDING: "Pending", APPROVED: "Approved"
 export function ProposalsScreen({ canRead, filter, onFilter }: { canRead: boolean; filter: ProposalFilter; onFilter: (f: ProposalFilter) => void }) {
   const { rows, loading, error, refresh } = useProposals(canRead);
   const shown = useMemo(() => rows.filter((p) => filter === "ALL" || p.status === filter), [rows, filter]);
-  const count = (k: ProposalFilter) => rows.filter((p) => k === "ALL" || p.status === k).length;
+  const cap = useMemo(() => capState(rows, filter), [rows, filter]);
+  const count = (k: ProposalFilter) => {
+    const n = rows.filter((p) => k === "ALL" || p.status === k).length;
+    return chipCount(n, k === "ALL" ? cap.cappedStatuses.length > 0 : cap.cappedStatuses.includes(k));
+  };
   const latest = rows.reduce((m, p) => (p.generatedAt > m ? p.generatedAt : m), "");
+  // Cards drawn so far; resets when the status chip changes. Drawing more never loads more.
+  const [page, setPage] = useState({ filter, n: PROPOSAL_PAGE });
+  const limit = page.filter === filter ? page.n : PROPOSAL_PAGE;
 
   if (!canRead) {
     return (
@@ -54,7 +62,18 @@ export function ProposalsScreen({ canRead, filter, onFilter }: { canRead: boolea
           );
         })}
       </div>
-      <SectionRow left={`${shown.length} PROPOSAL${shown.length === 1 ? "" : "S"}`} right={generatedLabel(latest)} />
+      {cap.showWarning ? (
+        <div role="alert" style={{ display: "flex", gap: 10, alignItems: "flex-start", margin: "10px 18px 0", padding: "11px 13px", borderRadius: 14, background: "var(--pl-note)", boxShadow: `inset 3px 0 0 ${sem("warning")}` }}>
+          <span style={{ display: "flex", marginTop: 1 }}>
+            <TriangleAlert size={15} strokeWidth={2} color={sem("warning")} aria-hidden />
+          </span>
+          <span style={{ fontSize: 12.5, lineHeight: 1.45, color: M.ink }}>{CAP_WARNING}</span>
+        </div>
+      ) : null}
+      <SectionRow
+        left={cap.showWarning ? loadedLabel(shown.length).toUpperCase() : `${shown.length} PROPOSAL${shown.length === 1 ? "" : "S"}`}
+        right={cap.showWarning ? generatedLabel(latest).replace("Generated", "Newest loaded") : generatedLabel(latest)}
+      />
       <div style={{ padding: "0 18px" }}>
         {loading && rows.length === 0 ? (
           <SkeletonCards n={3} h={200} />
@@ -64,9 +83,14 @@ export function ProposalsScreen({ canRead, filter, onFilter }: { canRead: boolea
           <EmptyState title={filter === "PENDING" ? "No pending proposals" : "No proposals in this status."} />
         ) : (
           <div style={{ display: "grid", gap: 10 }}>
-            {shown.map((p) => (
+            {shown.slice(0, limit).map((p) => (
               <ProposalCard key={p.id} p={p} />
             ))}
+            {shown.length > limit ? (
+              <button type="button" onClick={() => setPage({ filter, n: limit + PROPOSAL_PAGE })} style={{ width: "100%", height: 44, border: "none", background: "none", color: M.taupe, fontFamily: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>
+                Show more ({shown.length - limit} of the {shown.length.toLocaleString("en-US")} loaded)
+              </button>
+            ) : null}
           </div>
         )}
       </div>
@@ -79,6 +103,11 @@ function ProposalCard({ p }: { p: ProposalRow }) {
   const shift = p.currentDue ? diffDays(p.proposedDue.slice(0, 10), p.currentDue.slice(0, 10)) : null;
   const shiftText = shift === null ? "" : shift > 0 ? ` · +${shift}d` : shift < 0 ? ` · ${shift}d` : "";
   const lane = laneOf(p.lane);
+  const decided = decidedLine(p, (iso) => {
+    // The timestamp is UTC; the day shown is the Malaysia day.
+    const t = new Date(iso).getTime();
+    return shortDate(Number.isNaN(t) ? iso : new Date(t + 8 * 3600e3).toISOString());
+  });
   return (
     <RailCard tone={tone}>
       <CardTitleRow code={p.soRef || "—"} pill={<Pill tone={tone} label={LABEL[p.status] ?? p.status} />} chevron={false} />
@@ -90,7 +119,7 @@ function ProposalCard({ p }: { p: ProposalRow }) {
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, padding: "9px 11px", borderRadius: 12, background: M.paper }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: 0.5, color: M.taupe }}>CURRENT DUE</div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: M.ink, marginTop: 2, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{p.currentDue ? shortDate(p.currentDue) : "Not set"}</div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: M.ink, marginTop: 2, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{p.currentDue ? shortDate(p.currentDue) : "unscheduled"}</div>
         </div>
         <ArrowRight size={16} strokeWidth={2} color="var(--dl-icon)" aria-hidden />
         <div style={{ flex: 1, minWidth: 0, textAlign: "right" }}>
@@ -102,6 +131,7 @@ function ProposalCard({ p }: { p: ProposalRow }) {
         </div>
       </div>
       {p.reason ? <div style={{ fontSize: 12.5, lineHeight: 1.45, color: "var(--dl-body)", marginTop: 9 }}>{p.reason}</div> : null}
+      {decided ? <div style={{ fontSize: 12, color: M.ink, marginTop: 8 }}>{decided}</div> : null}
     </RailCard>
   );
 }

@@ -1,8 +1,18 @@
 # Recurring bug classes — the index that makes P5 executable
 
-> **Last verified: 2026-10-21**: branch `design/mobile-products-v2`, to `staging`, adds **C16 row 12** (the phone Product detail's "Base Price RM 0.00", BUG-2026-10-21-346). Nothing else re-checked.
-> **Last verified: 2026-10-19**: branch `fix/users-org-columns-memo`, to `staging`. C9 row added (BUG-2026-10-19-334) and the rule corrected: a promise memo cleared on failure, or `memoizeSelfApply`, still shares a pending promise across requests. Nothing else re-checked.
-> **Last verified: 2026-10-19**: branch `chore/sync-staging-from-main-1019`, staging<-main merge. Both sides kept. Main's C21 row 16 (phone Finance Dashboard) is row 19 here, after staging's rows 16 to 18. Nothing else re-checked.
+> **Last verified: 2026-11-20**: branch `fix/pillow-ready-before-packing-main`, to `main`: C28 rule gains the pillow case, row 4 closed, row 6 added (BUG-2026-11-20-540). Nothing else re-checked.
+> **Last verified: 2026-11-18**: branch `fix/labour-card-day-view`, to `main`, updates **C33 row 6** (Labour cost card on the Day view, BUG-2026-11-18-533). Nothing else re-checked.
+
+> **Last verified: 2026-11-17**: branch `fix/labor-cost-outsource-direct`, to `main`, adds **C33 row 9** (Labor Cost Reconciliation counts outsource as direct, BUG-2026-11-17-526). Nothing else re-checked.
+
+> **Last verified: 2026-11-17**: branch `fix/in-house-efficiency`, to `main`, adds **C33 row 8** (in-house efficiency, BUG-2026-11-17-525). Nothing else re-checked.
+
+> **Last verified: 2026-11-17**: branch `fix/labour-card-follows-period`, to `main`, updates **C33 row 6** (Labour cost card follows the period, BUG-2026-11-17-524). Nothing else re-checked.
+
+> **Last verified: 2026-11-17**: branch `fix/credit-half-minutes`, to `main`, updates **C33 row 2** (shared-card halves kept, BUG-2026-11-17-522). Nothing else re-checked.
+
+> **Last verified: 2026-11-17**: branch `fix/jc-finish-date-myt-eff-decimal`, to `main`, adds **C33 row 7** (one-decimal Avg Efficiency, print card total ÷ total, BUG-2026-11-17-518) and closes **C33 rows 2 and 4** (one credit rule, BUG-2026-11-17-521). Nothing else re-checked.
+
 > **Last verified: 2026-10-17**: branch `fix/edit-keeps-bank-match`, to `main`, closes **C5 rows 8–10** and **C31 rows 2–5** (one shared rule each: `restoreEditedFamilyStatements`, `planEditBankCarry`) and **adds C32, a stored account code the chart later renamed** (BUG-2026-10-17-320 to -323). Nothing else re-checked.
 
 > **Last verified: 2026-10-17**: branch `feat/or-edit`, to `main`, adds **C5 rows 7–11** (the official-receipt edit, born correct; three unvoid paths found open on the way) and **C31, an edit that re-posts a bank leg under a new id**. Nothing else re-checked.
@@ -15,29 +25,14 @@
 
 > **Last verified: 2026-10-17**: branch `fix/ap-invoices-cancelled-outstanding`, to `main`, adds **C15 row 46** (AP Invoices counted cancelled documents as outstanding, BUG-2026-10-17-306). Nothing else re-checked.
 
-> **Last verified: 2026-10-16**: branch `feat/finance-v2-reports-4`, to `main`, adds **C15 row 45** (the P&L statement's FY-to-date % divided by the period's net sales, BUG-2026-10-16-305). Nothing else re-checked.
-> **Last verified: 2026-10-16**: branch `chore/sync-staging-from-main-1016`, staging<-main merge. Both sides kept. Main's C30 (SQLite-only SQL reaching Postgres) is C32 here, because staging already had C30 and C31. Nothing else re-checked.
-> **Last verified: 2026-10-16**: branch `fix/cached-fetch-inflight-298`, to `staging`, closes C15 row 8 (BUG-2026-10-16-298). Nothing else re-checked.
-> **Last verified: 2026-10-16**: branch `fix/production-poll-skip-inflight`, to `staging`, adds C15 rows 7 (fixed) and 8 (open), BUG-2026-10-16-297. Nothing else re-checked.
-> **Last verified: 2026-10-16**: branch `fix/po-list-cache-staging`, to `staging`, adds C22 row 4, fixed (BUG-2026-10-16-296). Nothing else re-checked.
-> **Last verified: 2026-10-16**: branch `fix/po-list-cache-staging`, to `staging`, adds C2 row 9 (BUG-2026-10-16-295). Nothing else re-checked.
-> **Last verified: 2026-10-12**: branch `fix/export-all-pages`: C30 row 2 closed (a status column exports with spaces, as on screen). Nothing else re-checked.
-> **Last verified: 2026-10-12**: branch `fix/export-all-pages` **adds C31 — a list that shows one server page, read as if it were the whole list** (BUG-2026-10-12-281). Nothing else re-checked.
-> **Last verified: 2026-10-12**: branch `fix/bug87-auto-grn-read` adds C23 row 2 (purchase-invoices auto receipt id read snake_case only).
-> **Last verified: 2026-10-12**: branch `fix/grid-export-computed-columns` **adds C30 — a list column whose screen value exists only in `render`, exported raw** (BUG-2026-10-12-278). Nothing else re-checked.
-> **Last verified: 2026-10-01**: restamped on branch `fix/grn-number-collision` (staging only): C27 row 2 marked verified on staging (2026-09-30), row 5 added for read-max-then-insert document numbers (BUG-2026-10-01-232).
-> **Last verified: 2026-09-30**: restamped on branch `fix/t006-r2-grn-receipt-race` (staging only): adds C27, a ceiling checked before the write with nothing in the write to back it (BUG-2026-09-30-226); C10 row 4 renamed to the functions that now exist. Nothing else re-checked.
-> **Last verified: 2026-09-30**: restamped on branch `fix/staging-so-detail-live-do` (staging): C21 gains row 18, the SO detail page that showed a cancelled DO as a production order's delivery (BUG-2026-09-30-225). Nothing else re-checked.
-> **Last verified: 2026-09-30**: restamped on branch `fix/t006-r7-return-qty` (staging only): adds C26, a guard and the write it guards reading one input two ways (BUG-2026-09-30-224). Nothing else re-checked.
+> **Last verified: 2026-10-28**: branch `fix/hk0118-draft-do-delete-so-stamp`, to `main`, adds **C28 row 5** (no-UPHOLSTERY order never rolled back from READY_TO_SHIP, BUG-2026-10-28-395). Nothing else re-checked.
 
-> **Last verified: 2026-09-29**: restamped on branch `fix/staging-notes-history` (staging only): C15 gains row 6, the staging patch notes that read a depth-1 clone and printed "0 PRs" (BUG-2026-09-29-215). Nothing else re-checked.
+> **Last verified: 2026-10-16**: branch `feat/finance-v2-reports-4`, to `main`, adds **C15 row 45** (the P&L statement's FY-to-date % divided by the period's net sales, BUG-2026-10-16-305). Nothing else re-checked.
 
 > **Last verified: 2026-10-16**: branch `fix/po-edit-save-rowid`, to `main`, **adds C30, SQLite-only SQL reaching Postgres** (BUG-2026-10-16-300). Nothing else re-checked.
 > **Last verified: 2026-10-16**: branch `fix/po-list-cache-main`, to `main`, ports from `staging` C2 row 9, C15 rows 7 and 8 (row 6 is staging-only) and C22 row 4 (BUG-2026-10-16-295 to -298). Nothing else re-checked.
 > **Last verified: 2026-10-14**: branch `fix/hk0093-cn-print-co-fabric` adds C29 row 6, the CN print reading CO No. / fabric from a stale-while-revalidate snapshot (BUG-2026-10-14-285). Nothing else re-checked.
 > **Last verified: 2026-10-01**: branch `fix/worker-history-snapshot-stale` **adds C29 — a read right after a write, served from Hyperdrive's cache** (BUG-2026-10-01-245). Nothing else re-checked.
-> **Last verified: 2026-11-20**: branch `fix/ready-before-packing-pillow-only`: C28 rule limited to pillows (BUG-2026-11-20-500). Nothing else re-checked.
-> **Last verified: 2026-11-20**: branch `fix/ready-before-packing`: C28 rule restated (cards before PACKING), row 4 closed, row 5 added (BUG-2026-11-20-499). Nothing else re-checked.
 > **Last verified: 2026-10-01**: branch `fix/dev08-accessory-so-ready` **adds C28 — UPHOLSTERY cards as the proxy for "made"** (BUG-2026-10-01-241, DEV-08). Nothing else re-checked.
 > **Last verified: 2026-09-25**: restamped on branch `feat/dashboard-kpi-no-icons` (PR #524): C15 gains row 5, the Worker Efficiency card that printed worker ids after a refused `/api/workers` read (BUG-2026-09-25-194). Nothing else re-checked.
 > **Last verified: 2026-09-25** — restamped on branch `feat/ocr-dashboard-tab`: C23 gains the OCR-tab row (BUG-2026-09-25-192, `readQueueRow` dual-key fix); no other class re-checked.
@@ -46,12 +41,6 @@
 > **Last verified: 2026-09-23** — restamped on branch `fix/so-duplicate-ref-saves-draft`: only C21 row 11
 > (the SO duplicate-reference guard is now a warning, anchor re-derived to `sales-orders.ts:1795`).
 >
-> **Last verified: 2026-09-24 (later)** — restamped on branch `fix/staging-legacy-convert-bugs`:
-> C21 gains rows 16 (GRN stock by shared description — fixed) and 17 (BOM consumption, same
-> shape — open).
-> **Last verified: 2026-09-24** — restamped on branch `fix/t006-live-findings`: C23 gains
-> instances 8-9 (BUG-2026-09-24-199), both found by running T-006's routes against the real
-> staging DB after their snake-keyed mocks had passed.
 > **Last verified: 2026-09-22** — restamped on branch `fix/scan-queue-client-driven`, which
 > **adds C25 — long work handed to `ctx.waitUntil`** (BUG-2026-09-22-178). Previously:
 >
@@ -597,13 +586,13 @@ this is the *load-bearing* path for schema.
 | 2026-08-02 (am) | #222 converted 26 sites to `runSelfApply` | Half a fix. The helper throws "so the caller's memo can be cleared" — and 38 callers cleared nothing, so the retry it enables never happened. |
 | 2026-08-02 (pm) | The 38 remaining callers | 32 by codemod, 6 by hand (they swallowed errors inline). Two of the six guard *unique indexes* that win a concurrent-create race — an isolate that remembered a failed `CREATE INDEX` as done is exactly the one where two documents get the same number. |
 | 2026-08-04 | `ensureCustomerOemColumn` + `ensureCustomerGroupColumn` (`customers.ts`), `ensureCustomerStageColumns` (`customer-stage.ts`) | A THIRD variant the sweep produced: promise→boolean, but the setter was placed PAST the `catch`, so the boolean is set true even when the `ALTER` threw. All three feed columns in the customer PUT `UPDATE` (`oem_marking`, `group_org_code`, `customer_stage`, `salesperson_user_id`); one poisoned isolate 500s the whole save — the reported "OEM marking / phone / name won't save". Fixed by moving each setter INSIDE its try, after `.run()` (matching the correct `ensureCustomerCompanyColumn` next door). Behavioural cover: `tests/customer-stage-self-apply-retry.test.mjs` (the generic `self-apply-memo-is-boolean` test passes this variant — an `await` does precede the setter). |
-| 2026-10-19 | `ensureUserOrgColumns` (`users.ts`) | Defect 2 live. The memo was cleared on failure, so it passed the class test, but the pending promise was shared: parallel `GET /api/users` calls hung 30 s on staging (BUG-2026-10-19-334). Fixed with a boolean memo. Behavioural cover: `tests/users-org-columns-memo.test.mjs`. **Still open:** measured 2026-10-19 on `staging`, 55 other `Promise<void> | null` memos in `src/api` plus 15 `memoizeSelfApply` call sites share a pending promise the same way. |
+| 2026-11-24 | `ensurePiMigrations` (`purchase-invoices.ts`) and every other "cleared on failure" promise memo, plus `memoizeSelfApply` itself | Defect 2 in prod: Purchase Invoice create from Scan supplier document failed with "This promise was created by a request that has since ended". Clearing on failure never fixed it: the in-flight promise was still shared, and once its request ended the `.catch` that clears it never ran. `memoizeSelfApply` now sets the memo only after the round lands and never returns the in-flight promise; every hand-rolled memo in `src/api` goes through it. The scan test now rejects explicit clears; a behavioural test covers the helper. BUG-2026-11-24-553. Open: `stockStatusInflight` (`mrp.ts`), a data single-flight with the same hazard. |
+| 2026-11-24 | Seven memoized rounds (`accounting.ts` ×4, `org-chart.ts`, `attendance-deduct.ts`, `announcements.ts`) that sent raw `ALTER TABLE … ADD COLUMN` | A cost of the fix above: with no shared in-flight round, every cold request runs its own, and a raw ALTER skips `runSelfApply`'s catalog filter, so each one took an ACCESS EXCLUSIVE lock (up to 24 on `payment_vouchers` per request). Now through `runSelfApply`; the PV status CHECK is rebuilt only when it lacks DRAFT, and `organisations_code_check` dropped only while it exists; `delivery-agent.ts` ALTERs gained `IF NOT EXISTS`. BUG-2026-11-24-556; `tests/self-apply-no-raw-alter.test.mjs`. |
 
 **The rule.** Memoise a **boolean**, set only after the statement lands
-(`src/api/lib/payment-columns.ts`). Never cache the promise itself. A promise
-memo cleared on failure, and `memoizeSelfApply`, fix defect 1 only: while the
-first round is pending, every other request awaits its socket (defect 2). The
-class test still accepts them, so it does not cover defect 2.
+(`src/api/lib/payment-columns.ts`), or use `memoizeSelfApply`, which sets the
+memo only after the round lands. Never cache or share the in-flight promise,
+even one cleared on failure.
 
 **Covered by** `tests/self-apply-memo-is-boolean.test.mjs`.
 
@@ -630,7 +619,7 @@ happens to read is caught, so the pair looks guarded under half the test orders 
 | 1 | PO line, invoiced | PI create off a PO / PI create off a GRN | ✅ fixed 2026-08-07 (BUG-2026-08-07-003 — 100 billed off the PO then 100 more off its GRN = 200 payable on a 100 PO. GRN→PO order was already caught, because the PO ceiling reads GRN-sourced lines through `COALESCE(pii.po_id, pi.purchaseOrderId)`) |
 | 2 | PO line, invoiced | PI **re-line** (PUT items) | ✅ fixed 2026-08-07 — same hole with one more step: raise the invoice for 1, edit it to 100. Now shares the helper, with the edited PI excluded from its own already-invoiced total |
 | 3 | GRN line, invoiced (`grn_items.invoiced_qty`) | PI create / PI re-line / PI delete / PI cancel / GRN un-post | ✅ one counter, incremented and restored through the shared `convert-chain.ts` helpers |
-| 4 | PO line, received (`purchase_order_items.receivedQty`) | GRN post-on-create / GRN post-on-PUT | ✅ both go through `buildPOCounterStatements` (guarded increase, C27 row 2); reversal through `restorePOReceivedQtyForGRN` |
+| 4 | PO line, received (`purchase_order_items.receivedQty`) | GRN post-on-create / GRN post-on-PUT | ✅ both go through `cascadePOStatusAfterGRNPost`; reversal through `restorePOReceivedQtyForGRN` |
 
 **The rule.** One quantity gets ONE ceiling function, called by every route that spends it —
 not one guard per route. When you add a second way to draw something down, the question is not
@@ -925,9 +914,9 @@ class must not use it.
 | 3 | **list pages** — ~25 grids whose empty caption (*"No draft orders."*, `DataGrid`'s default *"No data found."*) renders over a failed fetch | ⬜ **open, enumerated.** Each page owns its own caption and its own fetch shape, so this is a separate PR with its own before/after — not a blind sweep. Start from the files that import `useCachedJson` and pass an `emptyMessage`, and give `DataGrid` a `loadFailure` prop rather than editing 25 captions by hand |
 | 4 | **`cachedFetchJson` callers outside this class** | ⬜ unswept. The function returns `null` on every failure; any caller that renders that null as a factual empty state is row 1/2/3 wearing a different hat. `products/bom.tsx` and `products/documents.tsx` were two, found by this pass |
 | 5 | **Worker Efficiency card** (/m Home and /dashboard): `/api/workers` refused with 403 for PRODUCTION, and every row printed the raw worker id as if it were the name | ✅ 2026-09-25 (BUG-2026-09-25-194): the name now travels with the hours in `/api/working-hour-entries/summary`, so there is no second request left to fail. Test `tests/working-hours-summary-names.test.mjs` |
-| 6 | **Staging patch notes** (`/staging-notes`, staging only): `deploy.yml` asked for `fetch-depth` with `&& 0 \|\| 1`, a bare 0 is falsy in Actions, so the clone was depth 1, the git log had no merge parents, and the page printed *"Latest 0 PRs"* as fact | ✅ 2026-09-29 (BUG-2026-09-29-215): quoted `'0'`, and `scripts/gen-staging-notes.mjs` now exits 1 on a shallow repo so the page says "no notes in this build" instead of a false zero. Test `tests/staging-notes.test.mjs` |
 | 7 | **/production 8 s poll**: `refresh()` while the list request was still running cancelled it, silently, so a list slower than 8 s never reached the sheet and the page kept showing its older copy | ✅ on branch `fix/production-poll-skip-inflight` (BUG-2026-10-16-297): the poll checks `useCachedJson().isFetching()` first. Test `tests/production-poll-skip-inflight.test.mjs` |
 | 8 | **`joinInflight` settle deleted by URL**: an aborted request that settled after its replacement registered deleted the replacement's entry, so the next refresh could not abort the replacement; it finished and its body was dropped (its consumer was already gone) | ✅ on branch `fix/cached-fetch-inflight-298` (BUG-2026-10-16-298, found with row 7): the `.finally` deletes only its own entry. Test `tests/cached-fetch-inflight-identity.test.mjs` |
+| 9 | **Customer quotation PDF** (Customers, Export Quotation): a failed `/api/kv-config/variants-config` left the Sizes cache empty, so the PDF printed the fallback sizes plus every priced size, including the removed 43", as if they were the price list | ✅ 2026-12-11 (BUG-2026-12-11-826): both Export handlers stop when `fetchVariantsConfig()` returns null, and the existing catch shows the error; `tests/quotation-pdf-removed-size.test.mjs` fails when an Export handler builds the PDF without that check (proved red with one check removed) |
 
 Rows 3 and 4 are why this section exists rather than a note in the bug entry.
 Row 2's pass fixed **19 files across 11 modules**; every one would have been
@@ -1048,6 +1037,7 @@ place: `/api/department-performance` must keep dividing by clocked time,
 | 45 | the P&L statement's FY-to-date **% Sales** column | `/accounting?tab=pl` | every YTD % divided by the **period's** net sales (one month) instead of the FY to date's — Net Sales YTD read 241.8% on prod; the statement endpoint sent only the period's net sales, so the page had no other base to use. Found by the finance v2 prod check, not by a report | ✅ 2026-10-16 (-305, #927 prod-verified) — `/pl-statement` sends `ytdNetSalesSen`; the YTD cells and the download divide by it; `tests/pl-ytd-pct.test.mjs` counts the YTD and period call sites |
 | 46 | AP Invoices' *"N shown · outstanding"* (the default All view) and the Outstanding column on cancelled rows | `/accounting?tab=apinvoices` | `/ap-invoices` gave every row `outstandingSen = total − paid` whatever its status, so a voided bill or cancelled purchase invoice still "owed" its face amount and the All view added it in. The cards beside it counted OPEN rows only, so the two disagreed by every cancelled document. Found by the finance v2 prod check, not by a report | ✅ 2026-10-17 (-306) — only an OPEN row owes anything; `tests/ap-invoices-cancelled-outstanding.test.mjs` runs the route |
 | 28 | `production_time_minutes`, the `efficiencyPct` and the `deptBreakdown` on EVERY attendance row | `POST /api/attendance` + `POST /api/worker/clock` + the midnight auto-close → `GET /api/attendance`, `GET /api/worker/history` | `round(workingMinutes × 0.85)` — a fixed ratio of the clock time, written at clock-out and captioned as production. The efficiency divided it by the standard day, so it measured ATTENDANCE LENGTH; the dept split republished the same number under an EMPTY productCode. Prod Aug 2026: 180,928 / 212,850 = **0.85005**. Three writers, one of which (the forgotten-punch auto-close) produced a flat **85%** that could not vary — both sides came from `stdMin` | ✅ 2026-08-13 (-103) — writers cleared, readers publish `null` / `[]`, column made nullable |
+| 47 | the Finance Dashboard Cash Flow card's **Investing** and **Financing** tabs, 0 in every month | `/finance-dashboard` | `GET /dashboard` summed `subtotal` rows of CAPEX / LOAN / DEPOSIT / FINANCE_COST, but the Cash Flow statement emits a subtotal row only for Revenue Collection (every other section is a `group` over its lines), so the read matched nothing and printed 0 beside the report's real capex and loan figures | ✅ 2026-11-08 (-419) — summed from the statement's `line` rows by section in `src/lib/cashflow-card.ts`; `tests/cashflow-card.test.mjs` has a source guard |
 
 **Enforced by** six files, all structural (`readFileSync` source assertions),
 because nothing else can catch a number that is merely wrong-but-plausible:
@@ -1226,7 +1216,6 @@ narrowing has to state what it is dropping.
 | 9 | `total` / `totalSen` (the AR aging row carries five buckets and no total) | `/api/accounting/aging` | `receivablesConfig` → the phone's Receivables list | ✅ 2026-10-17 (-307) — every debtor read RM 0.00; the outstanding is now the sum of the five buckets; `tests/m-receivables-aging-total.test.mjs` imports the real config |
 | 10 | `pvKind` = `TRANSFER` (OVERWRITTEN, not dropped: the mapper wrote `isAp ? "AP" : "EXPENSE"` over the stored kind) | `GET /api/accounting/payment-vouchers` | every `pvKind === "TRANSFER"` branch in `src/pages/accounting/index.tsx` (door, print, detail, edit mode) | ✅ 2026-10-17 (-309) — a mapper written before the value existed; `tests/ap-payment-print.test.mjs` pins it |
 | 11 | `cnNo` / `creditNoteNo` / `dnNo` / `debitNoteNo` and `totalSen` (NEVER returned: the rows carry `noteNumber` / `totalAmount`) | `GET /api/credit-notes`, `GET /api/debit-notes` | `creditNotesSource` / `debitNotesSource` → the phone's Credit / Debit Notes lists | ✅ 2026-10-17 (-317) — latent (no notes on prod yet); `tests/finance-notes-post.test.mjs` pins the keys |
-| 12 | `basePriceSen` / `price1Sen` (stripped for roles without `product-pricing:read`; never present on a sofa) | `stripSellingPrice` on `GET /api/products/:id` (a PERMISSION projection, row 7's variant) | `productDetail` "Base Price" → the phone / tablet Product detail | 🟡 2026-10-21 (-346), fixed on branch `design/mobile-products-v2` — printed RM 0.00; Products now route to `ProductDetailScreen`, whose pricing card is gated on the permission and reads `priceDisplay()`; `tests/m-product-detail.test.mjs` |
 
 **Row 7 adds an axis: a projection can be narrowed by PERMISSION, not only by payload
 size, and it is the more dangerous variant.** The slim-payload kind at least drops the same
@@ -1516,8 +1505,9 @@ applies the same discipline to the receipt → purchase-order-line link.
 * a **display truncation that admits it** — `accounting.ts:11043` prints `"Cash +2"`, so the
   reader can see something was dropped;
 * a **deliberate one, labelled as deliberate** — `priceForItem`'s maps in `do-value.ts` are
-  first-one-wins on purpose, because for a PRICE LOOKUP any matching line's value will do.
-  Its identity twin next door counts instead, and both say so in comments. If that annotation
+  first-one-wins on purpose, because for a PRICE LOOKUP any matching line's value will do
+  **as long as those lines agree on price** — where they do not, `byPiece` answers first
+  (row 17). Its identity twin next door counts instead, and both say so in comments. If that annotation
   disappears, the next reader "fixes" the wrong one.
 
 The dangerous shape is a fallback to `[0]`, **or a match on a NON-UNIQUE key**, deciding
@@ -1540,10 +1530,9 @@ IDENTITY or MONEY.
 | 13 | UI selection defaults — `default-bank.ts:12`, `bom.tsx` ×6, `procurement/{create,detail,index}.tsx` + `pi/create.tsx` (`bindings.find(isMainSupplier) ?? bindings[0]`), `employees.tsx:5376`, `finance-dashboard.tsx:549`, `leads/index.tsx:402`, `m/FormSheet.tsx:527`, `m/ModuleListScreen.tsx:220-221`, `mail-center/index.tsx:3301`, `maintenance/sofa-combos.tsx:1212`, `inventory/index.tsx:2607`, `scan-supplier-modal.tsx` ×4 (`activeOrgs[0]?.code ?? "HOOKKA"`) | a **pre-filled** value the user sees and can change before saving | ✅ benign — see "Not every `[0]` is this class" above |
 | 14 | `accounting.ts:11043` (`others[0]` + `"+N"`), `delivery-orders.ts:2274` (error text) | display only, and the truncation is visible | ✅ benign |
 | 15 | grep false positives — `web-push.ts:107` (`pub[0] !== 0x04`, a byte), `do-component-breakdown.ts:102` (`a[0]`/`b[0]`, Map-entry tuples in a comparator), `sales/index.tsx:250-251` (`_flStatus[0]`, "any filter active?") | nothing | ✅ not this class |
-| 16 | `grn.ts` `resolveRmForGRNItem` — `raw_materials WHERE description = ? LIMIT 1` for a blank-code (PO-sourced) GRN line; 37 descriptions are shared on staging, e.g. five "WHITE SPONGE" | receiving NLY-D12-6MM posted stock onto D12-0.5 | ✅ 2026-09-24 (BUG-2026-09-24-202) — PO line's code first; a shared name resolves to nothing and is reported unresolved. Staging: 0 posted lines hit it (measured). Prod UNMEASURED |
-| 17 | `po-cost-cascade.ts` `resolveRmFromBom` — same `description = ? LIMIT 1` for a BOM line with no code | FIFO consumption could draw the wrong raw material | ⬜ open — refusing an ambiguous name there silently stops consumption for that line, so it needs its own decision |
-| 18 | `sales-orders.ts` `GET /:id` `poDeliveryMap` — first DO seen per production order over unordered `delivery_order_items` | which DO (and status) the SO detail page **shows** for a linked PO; a cancelled DO could hide its live replacement | ✅ 2026-09-30 (BUG-2026-09-30-225) — `buildPoDeliveryMap`: live DO beats cancelled. Two live DOs (split delivery) still keep the first seen, display only |
-| 19 | the phone's Finance Dashboard — `rows[rows.length - 1]` read as "the latest month" | `src/pages/m/screens/finance/DashScreen.tsx` (#944) | the LAST-one-wins twin: `/api/accounting/dashboard` appends the months ahead that carry only a forecast, so the last row is never the running month; the screen showed "—", charted future months and gave a month with no books | ✅ 2026-10-17 (-308) — `dashAnchorIndex` picks the latest row with actuals; `tests/m-dashboard-anchor-month.test.mjs` |
+| 16 | the phone's Finance Dashboard — `rows[rows.length - 1]` read as "the latest month" | `src/pages/m/screens/finance/DashScreen.tsx` (#944) | the LAST-one-wins twin: `/api/accounting/dashboard` appends the months ahead that carry only a forecast, so the last row is never the running month; the screen showed "—", charted future months and gave a month with no books | ✅ 2026-10-17 (-308) — `dashAnchorIndex` picks the latest row with actuals; `tests/m-dashboard-anchor-month.test.mjs` |
+| 17 | `do-value.ts` `priceForItem` — `byFull` first-one-wins when two SO lines share product + size + fabric at DIFFERENT prices | the unit price every delivered piece is **invoiced** at | ✅ 2026-10-28 (BUG-2026-10-28-398, HK-0120) — tier 0 `byPiece` replays the builder's per-piece PO counter, only for contested keys and only when the replayed line carries the PO's own key; `tests/do-value-piece-price.test.mjs` |
+| 18 | `grn.ts` POST (create), PO mode — `poItemIndex` resolved against `purchase_order_items` with **no ORDER BY**, while every client built the index from the PO GET (`PO_ITEMS_ORDER`); bulk Convert to GRN + 3 other bodies sent the index only | which PO line a receipt **draws down, posts to stock and costs** | ✅ 2026-11-30 (BUG-2026-11-30-681) — both selects read `PO_ITEMS_ORDER`; the four clients also send `poItemId` |
 
 **Enforced by** `tests/first-one-wins-refusal.test.mjs` — 8 behavioural assertions driving
 the pure resolver with adversarial fixtures (two orders with the SAME line count, so a
@@ -1631,32 +1620,10 @@ Same family as C15 (*"`0` is a claim, not a blank"*): in both, a value that
 | 2 | **every other cache key in the repo** | ⬜ unswept. The pattern to look for is a key builder that filters, defaults or omits any part of the request. At the time of the fix `.filter(([, v]) => v !== "")` appeared in exactly these two functions, but no test forbids a third — a new key builder can reintroduce it silently |
 | 3 | **callers that express a choice as an empty value** | ⬜ open. `src/pages/sales/index.tsx`, `src/pages/consignment/index.tsx` and `src/pages/warehouse.tsx` still send `include=` to mean "no job cards". `include=none` says the same thing without depending on how emptiness is handled anywhere downstream |
 | 4 | `GET /api/production-orders` KV keys carry no user scope: both `buildPoListBodyKey` (full list) and `buildPoListCacheKey` (paged) are org + query string, so a customer-scoped user's MISS or stale refresh wrote their narrowed list (5 of 5,012 orders on prod) into the shared org entry for every other user. The snapshot layer already kept scoped payloads out; the KV layer in front of it did not | ✅ 2026-10-16 on branch `fix/po-list-cache-staging` (BUG-2026-10-16-296): the KV block is skipped for scoped users; `tests/po-list-kv-scoped-user.test.mjs`. Whether a SALES user hit these URLs on prod is UNMEASURED |
+| 5 | finance table widths (`src/lib/use-resizable-tables.ts`): a report's width key names its description column only (so a dragged width survives new months), and the enhancer reused it as its "header changed" signature. Cash Flow's Forecast toggle turned 5 columns into 35 under the same key; the 5-column `<colgroup>` stayed and the other 30 columns shrank to nothing | ✅ 2026-11-10 (BUG-2026-11-10-462): the enhancer compares `colLayoutSig` (width key + every top header cell and its span); `tests/finance-tables-drills.test.mjs`. A coarse key is right for storage and wrong as a change detector |
 
 Row 2 is why this is a class and not a line in the bug entry: the fix repaired
 the two builders that existed, and nothing stops the third.
-
----
-
-## C23 — a row read by its SQL (snake_case) name after the driver camelCased it
-
-**Shape.** `getSql` (`src/api/lib/db-pg.ts`, `columnFrom`) returns every column camelCased.
-Code that reads `r.created_at` gets `undefined` — no error, just blank figures, until a `!`
-or a date parse turns it into a crash. Most likely in code written against PostgREST or
-psql output, where the names come back as written.
-
-**The rule.** Read `r.camelCase ?? r.snake_case` (CLAUDE.md), or, for a file that reads
-by SQL name throughout, route its rows through `withSnakeKeys` at the ONE place they enter.
-
-**Instances**
-
-| # | file | reads | state |
-|---|---|---|---|
-| 1 | `src/api/routes/dashboard-prototype.ts` | 105 snake reads across 17 queries | ✅ 2026-09-21 (-181) — `section()` mapped rows through `withSnakeKeys`. **Superseded 2026-09-22** by the staging↔main sync (PR #463): the route is now `main`'s rewrite, which reads every row camelCased (0 snake reads), so the wrap is gone; `withSnakeKeys` stays in `db-pg.ts` for the next file that needs it |
-| 2 | `src/api/routes/purchase-invoices.ts` (BUG-87 auto receipt, BUG-2026-10-12-279) | `auto_grn_id` (PUT, void, unvoid) and `grn_id` (confirm hook), read off `SELECT *` | ✅ 2026-10-12 — caught on the staging check of #803 (qty edit saved, void left the stock in); now `autoGrnIdOf` / dual-keyed. `tests/purchasing-convert-flow.test.mjs` mock returns camelCased PI rows so a snake-only read fails there too |
-
-**Enforced by** `tests/dashboard-prototype-snake-reads.test.mjs` (row 1 only — since 2026-09-22 it asserts the route has NO `r.snake_case` read and every `prepare` sits inside `section()`, plus the `withSnakeKeys` unit test). **Not swept
-repo-wide yet** — the next fixer should grep `\br\.[a-z]+_[a-z_]+` in `src/api` and check each
-hit is dual-keyed.
 
 ---
 
@@ -1744,12 +1711,11 @@ in both, a read that cannot succeed returns a value that looks like data.
 | 3 | P&L historical, read side | ✅ 2026-06-30 (BUG-2026-06-30-001) |
 | 4 | supplier payments list + PI outstanding | ✅ 2026-07-01 (BUG-2026-07-01-003) |
 | 5 | `dashboard-prototype.ts` — 260 reads, whole route | ✅ 2026-09-15 (BUG-2026-09-15-181) — converted from the rename map |
-| 8 | `createPurchaseReturn` — `accepted_qty` / `po_item_id` read snake-only: every GRN-linked return refused | ✅ 2026-09-24 (BUG-2026-09-24-199) |
-| 9 | `buildInvoiceDeathCnReleaseStatements` — `status_before_conversion` snake-only: every CN void restored `PARTIALLY_SOLD` | ✅ 2026-09-24 (BUG-2026-09-24-199) — both passed tests whose mock returned snake keys; `tests/t006-live-findings.test.mjs` uses a camelCase fake DB instead |
 | 6 | **every other route reading rows from `getSql`** | ⬜ unswept. No test forbids a sixth. The cheap sweep is `grep -oE "\br\.[a-z]+_[a-z_]+" src/api/routes/*.ts` — a hit is not automatically a bug (some are bound params or SQL fragments) but every hit deserves a look |
 | 7 | **no test asserts a payload's money field is non-zero** | ⬜ open. This class has now recurred five times and every instance was found by a human noticing a wrong number on a screen. One assertion per money-bearing endpoint — "this field is not 0 for a book with sales" — would have caught all five |
 | 8 | the customer KYC block (`KycPanel` over `GET /api/customer-crm/onboarding`) — the CLIENT read snake_case off a `SELECT *` row, and the upsert wrote the blanks back | ✅ 2026-10-17 (-313) — the write-back is what makes this variant destructive, not just wrong on screen |
 | 9 | `customers.default_company_code` in `rowToCustomer` and the PUT merge | ✅ 2026-10-17 (-312) — same destructive shape: the edit form sends the whole record |
+| 10 | `/purchase-returns` list — the CLIENT typed the `SELECT *` row snake_case: blank Return No / Supplier, "Confirm undefined", and **Issue Debit Note never shown** (`purchase_invoice_id` always undefined) | ✅ 2026-12-02 (BUG-2026-12-02-703) — row type retyped camelCase, tsc found every read; `tests/purchase-returns-page-camelcase.test.mjs` |
 
 ## C24 — the parent feeds the grid's own output back into the grid's inputs
 
@@ -1813,52 +1779,6 @@ re-queues; it never re-kicks under waitUntil.
 
 Test: `tests/scan-queue-client-driven.test.mjs` (no `waitUntil(` in scan-queue.ts).
 
-## C26 — a guard and the write it guards read the same input two ways
-
-**Shape.** A check parses a request field one way (`Number(x) || 0`) and the INSERT a few lines
-later parses it another (`Number(x ?? 1)`). Each looks reasonable alone. The request that
-lands in the gap (missing, negative) passes the check as one value and is stored as another.
-
-**The rule.** Parse and validate the field ONCE at the top, reject what is not valid with a
-400, and hand the one parsed value to both the guard and the write.
-
-| # | site | state |
-|---|---|---|
-| 1 | `delivery-return-create.ts` T-006 R7 cap vs item insert (quantity: missing counted 0, stored 1; negative accepted) | ✅ fixed 2026-09-30 (BUG-2026-09-30-224) |
-| 2 | same function: a line with no `productionOrderId` skipped the cap | ✅ fixed 2026-09-30, refused when the DO has production-order lines |
-| 3 | other capped create paths (purchase return, GRN, PI) | ⬜ unswept |
-
-Test: `tests/t006-r7-delivery-return.test.mjs` (real create function, fake DB).
-
-## C27 — a ceiling checked before the write, with nothing in the write to back it
-
-**Shape.** A handler SELECTs a counter, compares it with a limit in JavaScript, and later runs
-an unconditional `counter = counter + ?`. The check is right for the value it read. Anything
-that commits between the read and the write is invisible to it, so two requests at the same
-moment both pass. Sequential tests never see it. A longer wait is the same bug: a DRAFT checked
-at create and posted days later.
-
-**The rule.** Keep the friendly pre-check, and put the limit in the write as well, so the
-database decides on the value that is actually there:
-
-- a CHECK constraint when the limit is a fixed fact about the row (R5,
-  `chk_grn_items_invoiced_qty`), or
-- a guarded UPDATE that RAISES when the limit is a business tolerance (R2's 110%).
-
-It must raise, not match zero rows: a 0-row update lets the rest of the batch commit. The
-counter statement must ride in the same `db.batch()` as the document it belongs to, or the
-raise has nothing to roll back. Map the error to a 409.
-
-| # | site | state |
-|---|---|---|
-| 1 | `purchase-invoices.ts` PI create vs `grn_items.invoiced_qty` | ✅ CHECK constraint + 23514 mapped to 409 (T-006 R5) |
-| 2 | `grn.ts` GRN create / DRAFT → POSTED / qty edit vs `purchase_order_items.receivedQty` | ✅ fixed 2026-09-30 (BUG-2026-09-30-226), guarded UPDATE. Verified on staging 2026-09-30: two DRAFT receipts posted at the same instant, one posted and the other got the 409 and rolled back |
-| 3 | `purchase-invoices.ts` `checkPoRemaining` (PO invoiced ceiling) | ⬜ unswept: read-then-write, no backstop known |
-| 4 | delivery return cap (T-006 R7), DO invoiceable qty, stock allocation | ⬜ unswept |
-| 5 | Document numbers read as last+1 then inserted (`generateGrnNumber`). The unique index is the backstop; the gap was the collision surfacing as a raw 500 | ✅ GRN 2026-10-01 (BUG-2026-10-01-232): retry with the next number, 409 after 5, same as the PO number (`purchase-orders.ts` 5.3). ⬜ other document numbers (PI, DO, SO, invoice) not swept for the same 500 |
-
-Test: `tests/purchasing-convert-flow.test.mjs` ("R2 race"), `tests/purchase-edit-cascade.test.mjs`.
-A fake DB cannot show locking. It can show that a stale read ends with nothing written.
 ## C28 — UPHOLSTERY cards as the proxy for "made", and an accessory has none
 
 **Shape.** A gate decides "this PO / order is finished" by checking that every UPHOLSTERY job
@@ -1870,11 +1790,11 @@ done (vacuous true: the order ships early) or as never-done (the item is stuck f
 UPHOLSTERY cards, so the proxy is right for almost every row a tester looks at. Each gate was
 written separately and each fix repaired only the gate in front of its author.
 
-**The rule.** An empty UPHOLSTERY set never decides on its own. With no UPHOLSTERY card, the
-PO is made once it is `COMPLETED`. A pillow (`isPillow`) is made earlier, once every card
-before PACKING is done (`cardsBeforePackingDone` in `src/lib/delivery-pipeline.ts`; an empty
-set is never done), because PACKING only wraps it. For the order-level cascades use
-`siblingUphGateDone` in `production-orders/_helpers.ts`, which calls the same helpers.
+**The rule.** An empty UPHOLSTERY set never decides on its own. Fall back to the PO's own
+status (`COMPLETED`, which the backend only sets once every relevant dept is done). A pillow
+(`isPillow`) counts earlier, once every card before PACKING is done (`cardsBeforePackingDone`
+in `src/lib/delivery-pipeline.ts`; an empty set is never done), because PACKING only wraps it.
+For the order-level cascades use `siblingUphGateDone` in `production-orders/_helpers.ts`.
 
 **Instances**
 
@@ -1883,8 +1803,9 @@ set is never done), because PACKING only wraps it. For the order-level cascades 
 | 1 | `poReadyForDelivery` (`src/lib/delivery-pipeline.ts`) — completed pillows never reached Pending Delivery | ✅ 2026-06-20 (BUG-2026-06-20-001) |
 | 2 | Consignment "ready to ship" list — completed pillows missing | ✅ 2026-07-01 (BUG-2026-07-01-004) |
 | 3 | `cascadeUpholsteryToSO` / `ToCO` / `cascadeUpholsteryRollbackToSO` — SO flipped to READY_TO_SHIP on the sofa's upholstery while its pillows were on Fab Sew | ✅ 2026-10-01 on branch `fix/dev08-accessory-so-ready` (BUG-2026-10-01-241), not deployed |
-| 4 | `poInPlanning` (`src/lib/delivery-pipeline.ts`) — an in-production pillow does not preview in the Delivery Planning tab | ✅ 2026-11-20 on branch `fix/ready-before-packing` (BUG-2026-11-20-499), owner asked for it |
-| 5 | Rows 1 to 3 fell back to the PO's `COMPLETED` status, so a pillow waited for the PACKING scan before it could go on a DO | ✅ 2026-11-20, #1505 (BUG-2026-11-20-499), limited to pillows on branch `fix/ready-before-packing-pillow-only` (BUG-2026-11-20-500) |
+| 4 | `poInPlanning` (`src/lib/delivery-pipeline.ts`) — an in-production pillow does not preview in the Delivery Planning tab | ✅ 2026-11-20 on branch `fix/pillow-ready-before-packing-main` (BUG-2026-11-20-540), owner asked for it |
+| 5 | `cascadeUpholsteryToSO` / `ToCO` returned early on an order with no UPHOLSTERY card at all, so un-completing a service / all-accessory order left it READY_TO_SHIP (SV-2610-036) | ✅ 2026-10-28 on branch `fix/hk0118-draft-do-delete-so-stamp` (BUG-2026-10-28-395), not deployed |
+| 6 | Rows 1 to 3 fell back to the PO's `COMPLETED` status, so a pillow waited for the PACKING scan before it could go on a DO | ✅ 2026-11-20 on branch `fix/pillow-ready-before-packing-main` (BUG-2026-11-20-540), pillows only, not deployed |
 
 Test: `tests/so-ready-accessory-gate.test.mjs` (no `mine.length === 0) return true` left in
 `_helpers.ts`; every cascade goes through `siblingUphGateDone`).
@@ -1912,42 +1833,7 @@ Test: `tests/so-ready-accessory-gate.test.mjs` (no `mine.length === 0) return tr
 
 Tests: `tests/worker-history-snapshot-fresh.test.mjs` (row 4), `tests/cn-pdf-co-fabric-fresh.test.mjs` (row 6).
 
-## C30 — a list column whose screen value exists only in `render`, exported raw
-
-**Shape.** A DataGrid column computes what it shows inside `render` (a count of an array, a sum, an id looked up to a name, sen formatted as RM). The grid Export (`cellExportValue`, `src/lib/grid-export.ts`) never calls `render`; it reads `exportValue`, else `filterAccessor`, else the raw value at the key. So the file gets `[object Object]`, a blank, an id or a sen integer.
-
-**Why it keeps happening.** The screen is right, so nobody looks at the file until an operator opens it. `exportName` is switched on per page, and the columns were written long before export existed.
-
-**The rule.** When a page has `exportName`, every column whose render shows something other than the raw key value carries an `exportValue` that returns the same thing as text or a number (money as RM). Add the column to `RENDER_ONLY_COLUMNS` in `tests/grid-export-coverage.test.mjs`.
-
-**Instances**
-
-| # | where | state |
-|---|---|---|
-| 1 | Sales/Service Orders, Purchase Orders, GRN, Purchase Invoices, Delivery Orders, Consignment, Customers (list in BUG-2026-10-12-278) | ✅ on branch `fix/grid-export-computed-columns` (BUG-2026-10-12-278), not deployed |
-| 2 | status columns export the raw code (`IN_PRODUCTION`) where the screen swaps `_` for a space | ✅ on branch `fix/export-all-pages`, `cellExportValue` does the same swap for `type: "status"` |
-
-Test: `tests/grid-export-coverage.test.mjs` "render-only columns carry an exportValue".
-
-## C31 — a list that shows one server page, read as if it were the whole list
-
-**Shape.** A list page loads one server page (`?page=&limit=`) and a feature built on the grid's rows (the Export, a total, a "select all") treats those rows as the whole list. Or a request carries a `limit` the route clamps lower, so the "whole" list is silently cut.
-
-**Why it keeps happening.** Paging was added to these pages for speed long after the grid features that read its rows. Staging and local data are small, so one page often IS everything.
-
-**The rule.** A grid feature that means "every row" on a paged page takes its rows from `exportAllRows` (or the page's own all-rows path), never from the grid's `data`. A request that means "all" sends no `limit`, or walks pages with `fetchAllPages`.
-
-**Instances**
-
-| # | where | state |
-|---|---|---|
-| 1 | grid Export on Sales Orders, Purchase Orders, GRN, Invoices, Delivery Orders (unfiltered) | ✅ on branch `fix/export-all-pages` (BUG-2026-10-12-281), not deployed |
-| 2 | Invoices search and filter sent `limit=2000`, clamped to 500 | ✅ on branch `fix/export-all-pages` (BUG-2026-10-12-281), not deployed |
-| 3 | Purchase Orders and GRN Draft tab: not in the "load everything" switch, so the tab shows only the drafts on the current 200-row page | ⬜ open, screen only (the Export is complete) |
-
-Test: `tests/export-all-pages.test.mjs`.
-
-## C32 — SQLite-only SQL reaching Postgres
+## C30 — SQLite-only SQL reaching Postgres
 
 **Shape.** A query written for D1 (SQLite) names something Postgres does not have, most often the `rowid` pseudo-column. On prod the statement throws and the route 500s; the toast shows the generic "Something went wrong" because the raw Postgres text is technical.
 
@@ -2000,3 +1886,25 @@ Tests: `tests/bank-leg-carry.test.mjs` (the rule, a pin on every edit, an invent
 | 3 | other-party bills, other-party / customer / supplier payments | ⬜ not converted; none carries a renamed code on prod (measured 2026-10-17) — resolve the read if a rename ever touches them |
 
 Tests: `tests/official-receipt-edit-flow.test.mjs` (the renamed-code case), `tests/official-receipt-edit.test.mjs`.
+
+## C33 — one business figure computed in several copies that drift
+
+**Shape.** A figure with one name on screen (efficiency, production revenue, labour cost) is computed by hand in several files. Each copy starts from the same idea, then one copy gets a fix or a new input and the others do not. Every screen looks right on its own; two screens disagree for the same worker or month, and the code comments often claim they "cannot disagree".
+
+**The rule.** One shared function per figure, with every input it needs as a required argument, so a new input forces every caller to decide. A screen that must differ says so on screen. Found by the same-term cross-check of 2026-11-11 (code reading only; how far the numbers differ is UNMEASURED).
+
+**Instances**
+
+| # | where | state |
+|---|---|---|
+| 1 | Efficiency: approved extra time missing from the dashboard Employees tab, KPI, board report, Floor Live and daily email; the dashboard counted earned minutes on days with no keyed hours; the daily email divided by all-department hours; "Production time" / "Prod hours" swapped between pages | ✅ fixed 2026-11-11 (BUG-2026-11-11-501) |
+| 2 | Efficiency: the payslip splits a shared card by PIC 1 / PIC 2; Department Performance and the dashboard split by piece (`efficiency-allowance.ts` vs `workforce-perf.ts`) | ✅ #1417 (BUG-2026-11-17-521): every screen uses the payslip's split, `creditCardToPics`; on branch (BUG-2026-11-17-522): halves no longer rounded per card |
+| 3 | Efficiency: the AI assistant tools divide estimate by "actual" card minutes, not keyed hours (`assistant-tools.ts`) | ⬜ open |
+| 4 | Efficiency: worker phone daily rows (piece split, no extra time) vs its period tile (PIC split, extra time) (`worker.ts`) | ✅ on branch (BUG-2026-11-17-521) |
+| 5 | Production revenue: the same recognition SQL in nine places and the price lookup in six; the Daily panel on main joined the order line on `line_no` only, and the shared module counts a 0 quantity as 1 while the dashboard copies do not | ✅ structure 2026-11-11: one copy of the rule, price and joins in `production-revenue.ts` (guard `tests/one-production-revenue-sql.test.mjs`); line join fixed in BUG-2026-11-11-502. ⬜ still open: the quantity rule and the shared loader's missing company filter |
+| 6 | Labour: the dashboard scales a short date range up to the whole month's payroll (`labour-to-payroll.ts`) | ✅ tile #1345; card cut to the period #1423 (BUG-2026-11-17-524, `labourMonthsWithin`); on the Day view it still got the whole month, on branch (BUG-2026-11-18-533, cut to `period.day`) |
+| 7 | Efficiency: Department Performance rounded to a whole % and pages printed it as "84.0%"; the printed Efficiency Overview averaged each worker's % instead of total ÷ total (`department-performance.ts`, `employees.tsx`) | ✅ #1417 (BUG-2026-11-17-518) |
+| 8 | Efficiency: factory totals added every finished card (outsource, today's cards before punch-out, no-PIC cards) over in-house hours, while per-person figures did not; Employees header 124.1% vs print 114.0% for Nov (`workforce-perf.ts`, `department-performance.ts`, `employees.tsx`) | ✅ on branch (BUG-2026-11-17-525): earned minutes count only for people with logged production hours that day |
+| 9 | Labour: the dashboard split counts outsource as direct wherever it was keyed (owner 2026-11-06); the Labor Cost Payroll Reconciliation filed it by the keyed department, so Production Labor was RM 140.15 (Aug) and RM 55.44 (Sep) under the dashboard (`labour-to-date.ts` vs `employees.tsx`) | ✅ on branch (BUG-2026-11-17-526): one outsource test (`isOutsourceWorker`) shared by both; the move itself is still two copies (server step 5, page `sumOutsourceOffProduction`) |
+
+Tests: `tests/efficiency-one-rule.test.mjs` (row 1), `tests/workforce-perf.test.mjs`, `tests/credit-card-to-pics.test.mjs` (rows 2 and 4), `tests/labour-to-date.test.mjs` (row 9).

@@ -11,12 +11,14 @@
 // ---------------------------------------------------------------------------
 import { invalidateCache, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { csrfHeaders } from "@/lib/csrf";
+import { refreshMailWaiting } from "@/lib/mail-waiting";
 
 // Refresh both the list cache (prefix — any status/mailbox query) and, when
 // known, the single-thread cache so the reading pane updates too.
 function refreshThread(id?: string): void {
   invalidateCachePrefix("/api/mail-center/threads");
   if (id) invalidateCache(`/api/mail-center/threads/${id}`);
+  void refreshMailWaiting();
 }
 
 // Generic single-thread PATCH used by the star / label / unread / trash

@@ -8,6 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { renderScreen, soFixture } from "./_ssr-sales.mjs";
+import { SO_ACTION_LABEL, soActionPlan, soMenuActions } from "../src/pages/m/lib/so-actions.ts";
 
 const ENTRY = ["src/pages/m/screens/SalesDetailScreen.tsx", "SalesDetailScreen"];
 const render = (opts) => renderScreen(...ENTRY, { permissions: ["*:*"], ...opts }); // a user who may do everything, unless a test says otherwise
@@ -18,19 +19,17 @@ const WIDE_ONLY = ["Payments", "Paid", "Balance", "No payments recorded"];
 
 // ---- phone: the same read-only blocks, PLUS the status actions (Mr Lim, 2026-11-03) ---------
 
-test("phone (390, 600, 719): no Payments / Paid / Balance and one column, but the status actions are there", async () => {
+// Owner 2026-12-01: "anything floating in the detail, put in the option". The status actions are rows in
+// the header's ⋯ "More actions" sheet at every width; nothing is docked over the page.
+test("phone (390, 600, 719): no Payments / Paid / Balance, one column, and no floating action bar", async () => {
   for (const width of [390, 600, 719]) {
-    for (const status of ["DRAFT", "CONFIRMED", "CANCELLED", "IN_PRODUCTION"]) {
+    for (const status of ["DRAFT", "CONFIRMED", "CANCELLED", "IN_PRODUCTION", "READY_TO_SHIP"]) {
       const html = await render({ width, fixture: soFixture({ status }) });
       const t = text(html);
       for (const word of WIDE_ONLY) assert.ok(!t.includes(word), `${width} ${status} must not show "${word}"`);
-      assert.ok(html.includes("data-responsive-action-dock"), `${width} ${status}: the action bar is on the phone too`);
+      assert.ok(!html.includes("data-responsive-action-dock"), `${width} ${status}: no floating bar`);
+      assert.ok(html.includes('aria-label="More actions"'), `${width} ${status}: the ⋯ menu is there`);
       assert.ok(!html.includes(TWO_COLS), `${width} ${status}: one column`);
-    }
-    // Nothing to do in these statuses: no bar, no empty gap.
-    for (const status of ["SOMETHING_NEW"]) {
-      const html = await render({ width, fixture: soFixture({ status }) });
-      assert.ok(!html.includes("data-responsive-action-dock"), `${width} ${status}: no action bar`);
     }
   }
 });
@@ -79,69 +78,56 @@ test("the balance is coloured as due only while money is owed", async () => {
 
 // ---- status actions on wider screens ---------------------------------------------
 
-const ALL_LABELS = ["Edit Draft", "Edit", "Override Edit Lock", "Confirm Order", "Put On Hold", "Resume Order", "Cancel Order", "Undo Cancel", "Issue Delivery Order"];
-const buttons = (html) => [...html.matchAll(/<button[^>]*>(?:<span[^>]*>)?([^<]+)(?:<\/span>)?<\/button>/g)].map((m) => m[1]);
+const ALL = { confirm: true, update: true, issueDo: true, invoice: true, serviceCase: true, del: true };
+const menu = (status, can = ALL, eligibility = null) => soMenuActions(soActionPlan(status, { can, eligibility })).map((k) => SO_ACTION_LABEL[k]);
 
-// What each status offers, in the order the buttons appear: the DESKTOP rules (src/pages/sales/detail.tsx).
+// What each status offers in the ⋯ menu, in order: the DESKTOP rules (src/pages/sales/detail.tsx).
+// (Open Service Case has its own row in the same menu, so it is not counted here.)
 const expected = {
-  DRAFT: ["Confirm Order", "Edit Draft", "Cancel Order"],
+  DRAFT: ["Confirm Order", "Edit Draft", "Cancel Order", "Delete Draft"],
   CONFIRMED: ["Edit", "Put On Hold", "Cancel Order"],
   IN_PRODUCTION: ["Edit", "Put On Hold", "Cancel Order"],
   READY_TO_SHIP: ["Issue Delivery Order"],
   ON_HOLD: ["Resume Order"],
   CANCELLED: ["Undo Cancel"],
-  DELIVERED: [],
-  SHIPPED: [],
+  DELIVERED: ["Generate Invoice"],
 };
 
-test("each status offers exactly desktop's actions, at every width from phone to tablet", async () => {
-  for (const width of [390, 768, 1024, 1180]) {
-    for (const [status, want] of Object.entries(expected)) {
-      const html = await render({ width, fixture: soFixture({ status }) });
-      const got = buttons(html).filter((b) => ALL_LABELS.includes(b));
-      assert.deepEqual(got, want, `${width} ${status}`);
-    }
+test("each status offers exactly desktop's actions in the ⋯ menu", () => {
+  for (const [status, want] of Object.entries(expected)) {
+    assert.deepEqual(menu(status).filter((l) => l !== "Open Service Case"), want, status);
   }
 });
 
-test("a user without sales-orders:confirm sees a draft without Confirm Order, on the phone and on every tablet width", async () => {
-  for (const width of [390, 768, 1024, 1180]) {
-    const html = await render({ width, fixture: soFixture({ status: "DRAFT" }), permissions: ["sales-orders:read", "sales-orders:update"] });
-    assert.deepEqual(buttons(html).filter((b) => ALL_LABELS.includes(b)), ["Edit Draft", "Cancel Order"], String(width));
-    assert.ok(text(html).includes("needs the Confirm permission"), "says why");
-  }
-  const allowed = await render({ width: 390, fixture: soFixture({ status: "DRAFT" }), permissions: ["sales-orders:read", "sales-orders:update", "sales-orders:confirm"] });
-  assert.deepEqual(buttons(allowed).filter((b) => ALL_LABELS.includes(b)), ["Confirm Order", "Edit Draft", "Cancel Order"]);
+test("the ⋯ sheet lists the plan's actions and its note, and runs the same handlers", () => {
+  const src = readFileSync(new URL("../src/pages/m/screens/SalesOrderDetail.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(src, /const menuActions = soMenuActions\(plan\);/);
+  assert.match(src, /\{menuActions\.map\(\(kind, i\) => \{/);
+  assert.match(src, /\{plan\.note \? <div/);
+  assert.match(src, /"issue-do": actions\.openIssueDo,/);
+  assert.match(src, /cancel: actions\.onCancel,/);
+  assert.doesNotMatch(src, /SalesOrderActionBar|BottomDock/);
 });
 
-test("a read-only user gets no status action and is told why (phone and tablet)", async () => {
-  for (const width of [390, 768]) {
-    for (const status of ["DRAFT", "CONFIRMED", "ON_HOLD", "CANCELLED"]) {
-      const html = await render({ width, fixture: soFixture({ status }), permissions: ["sales-orders:read"] });
-      const got = buttons(html).filter((b) => ALL_LABELS.includes(b));
-      // Confirm needs its own permission, so a DRAFT with neither shows nothing.
-      assert.deepEqual(got, [], `${width} ${status}`);
-    }
-  }
-  assert.ok(text(await render({ width: 390, fixture: soFixture({ status: "CONFIRMED" }), permissions: ["sales-orders:read"] })).includes("do not have permission"));
+test("a user without sales-orders:confirm sees a draft without Confirm Order", () => {
+  const can = { ...ALL, confirm: false, del: false };
+  assert.deepEqual(menu("DRAFT", can), ["Edit Draft", "Cancel Order"]);
+  assert.match(soActionPlan("DRAFT", { can }).note, /needs the Confirm permission/);
 });
 
-test("Issue Delivery Order needs delivery-orders:create", async () => {
-  const withIt = await render({ width: 390, fixture: soFixture({ status: "READY_TO_SHIP" }), permissions: ["sales-orders:read", "delivery-orders:create"] });
-  assert.deepEqual(buttons(withIt).filter((b) => ALL_LABELS.includes(b)), ["Issue Delivery Order"]);
-  const without = await render({ width: 390, fixture: soFixture({ status: "READY_TO_SHIP" }), permissions: ["sales-orders:read", "sales-orders:update"] });
-  assert.deepEqual(buttons(without).filter((b) => ALL_LABELS.includes(b)), []);
+test("a read-only user gets no status action and is told why", () => {
+  const can = { confirm: false, update: false, issueDo: false, invoice: false, serviceCase: false, del: false };
+  for (const status of ["DRAFT", "CONFIRMED", "ON_HOLD", "CANCELLED"]) assert.deepEqual(menu(status, can), [], status);
+  assert.match(soActionPlan("CONFIRMED", { can }).note, /do not have permission/);
 });
 
-test("a cancelled order says so above its Undo Cancel", async () => {
-  const t = text(await render({ width: 390, fixture: soFixture({ status: "CANCELLED" }) }));
-  assert.ok(t.includes("This order was cancelled."));
+test("Issue Delivery Order needs delivery-orders:create", () => {
+  assert.deepEqual(menu("READY_TO_SHIP", { ...ALL, issueDo: true }), ["Issue Delivery Order"]);
+  assert.deepEqual(menu("READY_TO_SHIP", { ...ALL, issueDo: false }), []);
 });
 
-test("the action bar sits in the right dock: the pane in the split view, the content otherwise", async () => {
-  assert.match(await render({ width: 768 }), /data-responsive-action-dock="content"/); // no split at 768
-  assert.match(await render({ width: 1024 }), /data-responsive-action-dock="detail"/); // split possible
-  assert.match(await render({ width: 1180 }), /data-responsive-action-dock="detail"/);
+test("a cancelled order says so (the note leads the ⋯ sheet)", () => {
+  assert.match(soActionPlan("CANCELLED", { can: ALL }).note, /This order was cancelled\./);
 });
 
 // ---- one column or two, by the width of the box it is in ------------------------------

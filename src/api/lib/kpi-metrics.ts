@@ -21,7 +21,6 @@
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { kpiByKey, type KpiDef } from "./kpi-catalog";
-import { getOrgId } from "./tenant";
 import {
   collectOnTimeOrders,
   judgeOnTimeRow,
@@ -31,16 +30,18 @@ import {
 } from "./on-time-delivery";
 import {
   buildPerfDays,
-  poolEfficiencyPct,
-  dailyEfficiencyPct,
   type PerfWheRow,
   type PerfJcRow,
-  type PerfPicRow,
+  type PerfDay,
 } from "./workforce-perf";
 import {
   computeMonthlyEfficiencyByWorker,
+  loadApprovedExtraTime,
+  helperWorkerIds,
   type EfficiencyScope,
 } from "./efficiency-allowance";
+import { todayYmdMY } from "../../lib/utils";
+import { computeDepartmentPerformance } from "../routes/department-performance";
 
 /** Categories a production_efficiency scope may name (DEV-36). */
 export const EFFICIENCY_CATEGORIES = ["SOFA", "BEDFRAME"] as const;
@@ -480,7 +481,7 @@ async function invoiceLag(
   const { start, end } = periodBounds(period);
   const def = kpiByKey("documents_not_stuck");
   const grace = Number(def?.graceDays ?? 3);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmdMY();
   const asAt = today < end ? today : end;
 
   // DISPATCH, in the owner's word — the day the goods left. (The on-time
@@ -748,6 +749,9 @@ export async function productionEfficiency(
   let counted = 0;
   for (const w of byWorker.values()) {
     if (!(w.prodHours > 0)) continue;
+    // Owner 2026-12-09 「lim的KPI 也是用overall的」: the KPI is the Overall
+    // figure — helpers (杂工) count on both sides, as in "Overall xx% (incl.
+    // helpers)". Each worker's own allowance figure is unchanged.
     minutes += w.prodMinutes;
     hours += w.prodHours;
     counted += 1;
@@ -764,25 +768,15 @@ export async function productionEfficiency(
 }
 
 /**
- * Department efficiency: the Dashboard Experimental > People > Efficiency
- * figure for the month, for the workers whose home department is one of the
- * assignment's departments (DEV-36). No departments = everyone, the page with
- * no department picked.
- *
- * Built by lib/workforce-perf.ts, the same code the dashboard route runs, from
- * the same tables, so this card and the page cannot disagree. The month's rows
- * only: every per-day figure depends on that day's rows alone.
+ * One month's per-day, per-worker minutes (lib/workforce-perf.ts buildPerfDays)
+ * from the month's working-hour entries and completed job cards — the rows the
+ * Dashboard Experimental > People > Efficiency page reads for that month. Also
+ * read by the Board Report's efficiency bands (board-report-sources.ts).
  */
-export async function departmentEfficiency(
-  c: Context<Env>,
-  period: string,
-  scope?: EfficiencyScope | null,
-): Promise<MetricResult> {
-  const { start } = periodBounds(period);
+export async function loadMonthPerfDays(db: Context<Env>["var"]["DB"], orgId: string, period: string): Promise<PerfDay[]> {
+  const { start, end } = periodBounds(period);
   const [y, m] = period.split("-").map(Number);
   const next = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
-  const orgId = getOrgId(c);
-  const db = c.var.DB;
 
   const depts = await db.prepare(`SELECT code, is_production FROM departments`)
     .all<{ code: string; isProduction: number | boolean | null }>();
@@ -808,41 +802,94 @@ export async function departmentEfficiency(
   )
     .bind(orgId, start, next)
     .all<PerfJcRow>();
-  const pics = await db.prepare(
-    `SELECT job_card_id, pic1_id, pic2_id FROM piece_pics
-      WHERE org_id = ? AND job_card_id IN (SELECT id FROM job_cards WHERE ${doneInMonth})`,
-  )
-    .bind(orgId, orgId, start, next)
-    .all<PerfPicRow>();
+  const approvedExtraTime = await loadApprovedExtraTime(db, start, end);
 
-  let workerIds: Set<string> | null = null;
-  if (scope?.length) {
-    const want = new Set(scope.map((s) => s.dept));
-    const ws = await db.prepare(`SELECT id, department_code FROM workers`)
-      .all<{ id: string; departmentCode: string | null }>();
-    workerIds = new Set(
-      (ws.results ?? []).filter((w) => want.has(String(w.departmentCode ?? ""))).map((w) => String(w.id)),
-    );
-  }
-
-  const { perfDays } = buildPerfDays({
+  return buildPerfDays({
     whe: whe.results ?? [],
     jobCards: jobCards.results ?? [],
-    pics: pics.results ?? [],
+    approvedExtraTime,
     productionDepts,
-  });
-  const r = poolEfficiencyPct(perfDays, workerIds, (d) => d.startsWith(period));
-  const where = scope?.length ? ` in ${scope.map((s) => s.dept).join(" + ")}` : "";
-  if (r.pct === null) {
+    helperIds: await helperWorkerIds(db),
+  }).perfDays;
+}
+
+/**
+ * Department efficiency: the /employees > Department Performance figure for
+ * the assignment's departments and month — the DEPARTMENT is scored, not the
+ * people who belong to it (owner 2026-12-04: "KPI 也要根据department perfomance
+ * 啊 不是看人的 是看部门"). Hours clocked IN the department and job cards
+ * completed IN the department, whoever did them; helpers handled the same way.
+ *
+ * Calls computeDepartmentPerformance (routes/department-performance.ts), the
+ * code behind that tab, so the two screens cannot disagree. Several departments
+ * (or dept:category parts) = earned and clocked minutes summed across them. No
+ * departments = all production departments, the tab with no department picked.
+ *
+ * Before 2026-12-04 this pooled the workers whose HOME department was assigned,
+ * across every department they clocked in (Upholstery Nov 2026: 97.1% here vs
+ * 87.3% on the tab).
+ */
+export async function departmentEfficiency(
+  c: Context<Env>,
+  period: string,
+  scope?: EfficiencyScope | null,
+): Promise<MetricResult> {
+  const { start, end } = periodBounds(period);
+  const parts: Array<{ dept: string | null; category: "SOFA" | "BEDFRAME" | null }> = scope?.length
+    ? scope.map((s) => ({
+        dept: s.dept,
+        category: s.category === "SOFA" || s.category === "BEDFRAME" ? s.category : null,
+      }))
+    : [{ dept: null, category: null }];
+
+  const results = await Promise.all(
+    parts.map((p) => computeDepartmentPerformance(c, start, end, p.dept, p.category)),
+  );
+
+  // Sum per day, then over the month — the tab's Overall figure (earned ÷
+  // clocked, helpers included; owner 2026-12-09 「department 用overall的」),
+  // across every part.
+  type Acc = { work: number; prod: number; hw: number; hp: number };
+  const byDay = new Map<string, Acc>();
+  for (const r of results) {
+    for (const d of r._snap_payload.data.daily) {
+      const a = byDay.get(d.date) ?? { work: 0, prod: 0, hw: 0, hp: 0 };
+      a.work += d.workingMinutes;
+      a.prod += d.productionMinutes;
+      a.hw += d.helperWorkingMinutes;
+      a.hp += d.helperProductionMinutes;
+      byDay.set(d.date, a);
+    }
+  }
+  const tot: Acc = { work: 0, prod: 0, hw: 0, hp: 0 };
+  for (const a of byDay.values()) {
+    tot.work += a.work;
+    tot.prod += a.prod;
+    tot.hw += a.hw;
+    tot.hp += a.hp;
+  }
+  const pct1 = (num: number, den: number) => Math.round((num / den) * 1000) / 10;
+
+  const where = scope?.length ? ` in ${formatEfficiencyScope(scope)}` : "";
+  if (tot.work <= 0) {
     return { actual: null, sampleSize: 0, detail: `No production hours clocked${where} this month` };
   }
-  const h = (min: number) => Math.round(min / 60).toLocaleString();
-  const daily = dailyEfficiencyPct(perfDays, workerIds, (d) => d.startsWith(period));
+  const daily = [...byDay.entries()]
+    .filter(([, a]) => a.work > 0)
+    .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
+    .map(([date, a]) => ({ date, pct: pct1(a.prod, a.work) }));
+  const hm = (min: number) => `${Math.floor(min / 60).toLocaleString()}h${String(Math.round(min % 60)).padStart(2, "0")}m`;
   return {
-    actual: Math.round(r.pct * 10) / 10,
-    sampleSize: r.days,
+    actual: pct1(tot.prod, tot.work),
+    sampleSize: daily.length,
     daily,
-    detail: `${h(r.productionMinutes)} production hours on ${h(r.workingMinutes)} clocked hours over ${r.days} days${where}`,
+    // Overall (helpers in); the production-only figure is named beside it
+    // when the department has helpers.
+    detail:
+      `${hm(tot.prod)} earned on ${hm(tot.work)} worked over ${daily.length} days${where} (incl. helpers)` +
+      (tot.hw > 0 && tot.work - tot.hw > 0
+        ? ` · Production ${pct1(tot.prod - tot.hp, tot.work - tot.hw)}% (excl. helpers ${hm(tot.hw)})`
+        : ""),
   };
 }
 
@@ -866,7 +913,7 @@ export async function serviceCaseResolution(
   period: string,
 ): Promise<MetricResult> {
   const { start, end } = periodBounds(period);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmdMY();
   const asAt = today < end ? today : end;
 
   const res = await c.var.DB.prepare(

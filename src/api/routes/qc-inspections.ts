@@ -8,6 +8,9 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { capList } from "../lib/list-cap";
+import { todayYmdMY } from "../../lib/utils";
+import { mytYymm } from "../../lib/doc-number";
 
 const app = new Hono<Env>();
 
@@ -141,8 +144,7 @@ function genId(prefix: string): string {
 }
 
 async function getNextQCNo(db: D1Database): Promise<string> {
-  const now = new Date();
-  const yymm = `${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const yymm = mytYymm();
   const prefix = `QC-${yymm}-`;
   const res = await db
     .prepare("SELECT COUNT(*) as n FROM qc_inspections WHERE inspectionNo LIKE ?")
@@ -204,10 +206,10 @@ app.get("/", async (c) => {
     params.push(status);
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-  const sql = `SELECT * FROM qc_inspections ${where} ORDER BY created_at DESC LIMIT 500`;
+  const sql = `SELECT * FROM qc_inspections ${where} ORDER BY created_at DESC LIMIT 501`;
 
   const inspRes = await c.var.DB.prepare(sql).bind(...params).all<InspectionRow>();
-  const inspections = inspRes.results ?? [];
+  const inspections = capList(c, inspRes.results, 500);
   const ids = inspections.map((i) => i.id);
 
   const [defRes, itemRes] = await Promise.all([
@@ -267,7 +269,7 @@ app.post("/", async (c) => {
     const inspectionNo = await getNextQCNo(c.var.DB);
     const createdAt = new Date().toISOString();
     const inspectionDate =
-      body.inspectionDate || new Date().toISOString().split("T")[0];
+      body.inspectionDate || todayYmdMY();
 
     await c.var.DB.prepare(
       `INSERT INTO qc_inspections (id, inspectionNo, productionOrderId, poNo, productCode,

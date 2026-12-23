@@ -10,15 +10,30 @@
 // mapper handles the rename.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
-import { runSelfApply } from "../lib/self-apply";
+import type { Context } from "hono";
+import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import { ensureUnitPricePrecision } from "../lib/unit-price-precision";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { textCapError, PO_HEADER_CAPS, PO_ITEM_CAPS } from "../lib/text-caps";
 import { getOrgId } from "../lib/tenant";
 import { poLineUnit, rmUnitMap } from "../../lib/material-variants";
 import { emitAudit } from "../lib/audit";
+import { idempotent } from "../lib/idempotency";
 import { availableQty as computeAvailableQty } from "../../lib/convert-chain";
 import { createPurchaseOrderMirror } from "../lib/intercompany-mirror-create";
+import { openPoIdsDeliveredInFull } from "../lib/po-delivered";
+import { ensureGrnItemPoRef, GRN_OF_PO_SQL } from "./grn";
+import { editConflictMessage } from "../lib/edit-conflict";
+import { mytYymm } from "../../lib/doc-number";
+import {
+  inactiveCodesFromRows,
+  inactiveMaterialError,
+  newlyAddedCodes,
+  type RmActiveRow,
+} from "../../lib/po-inactive-material";
+import { pickSupplierDateSlot, readSupplierDates } from "../../lib/po-supplier-dates";
+import { summarizePoGrns, type GrnHeaderLite, type GrnLineLink } from "../../lib/po-grn-refs";
 
 const app = new Hono<Env>();
 
@@ -89,12 +104,14 @@ type PurchaseOrderItemRow = {
 // previous backend transition map ended at RECEIVED with no further
 // allowed states, so clicking Close PO returned 400 (the audit caught
 // this as a FE/BE drift). CLOSED is terminal: nothing more flows from
-// it. CANCELLED is also terminal.
+// it. CANCELLED is also terminal. HK-0119: CONFIRMED / PARTIAL_RECEIVED →
+// CLOSED is the short-close for a PO the supplier under-delivered — the office
+// bills from the PO without a GRN, so those POs never reach RECEIVED.
 const VALID_TRANSITIONS: Record<string, string[]> = {
   DRAFT: ["SUBMITTED", "CANCELLED"],
   SUBMITTED: ["CONFIRMED", "CANCELLED"],
-  CONFIRMED: ["PARTIAL_RECEIVED", "RECEIVED", "CANCELLED"],
-  PARTIAL_RECEIVED: ["RECEIVED", "CANCELLED"],
+  CONFIRMED: ["PARTIAL_RECEIVED", "RECEIVED", "CLOSED", "CANCELLED"],
+  PARTIAL_RECEIVED: ["RECEIVED", "CLOSED", "CANCELLED"],
   RECEIVED: ["CLOSED"],
   CLOSED: [],
   CANCELLED: [],
@@ -139,6 +156,8 @@ function rowToPO(row: PurchaseOrderRow, items: PurchaseOrderItemRow[] = []) {
     // Dual-keyed read — Postgres folds snake_case to camelCase on some adapters
     // but raw rows stay snake_case. Default to HOOKKA when both are null.
     purchaseOrgCode: row.purchaseOrgCode ?? row.purchase_org_code ?? "HOOKKA",
+    // Review H2-8: supplier delivery Date 1 + revised 2/3/4 (null = not given).
+    supplierDates: readSupplierDates(row as unknown as Record<string, unknown>),
     createdAt: row.createdAt ?? "",
     updatedAt: row.updatedAt ?? "",
   };
@@ -214,22 +233,35 @@ async function rmBaseUoms(
   db: D1Database,
   orgId: string,
   items: Array<Record<string, unknown>>,
-): Promise<Map<string, string>> {
+): Promise<{ uom: Map<string, string>; inactive: Set<string> }> {
   const codes = [...new Set(items.map((i) => String(i.materialCode ?? "").trim().toUpperCase()).filter(Boolean))];
-  if (codes.length === 0) return new Map();
+  if (codes.length === 0) return { uom: new Map(), inactive: new Set() };
   // D1 caps bound parameters at 100 per statement: orgId + 90 codes per query.
-  const rows: Array<{ itemCode: string; baseUOM: string | null }> = [];
+  // isActive / status ride along for review C2-8 (inactive codes) — same read.
+  const rows: Array<{ itemCode: string; baseUOM: string | null } & RmActiveRow> = [];
   for (let i = 0; i < codes.length; i += 90) {
     const chunk = codes.slice(i, i + 90);
     const { results } = await db
       .prepare(
-        `SELECT itemCode, baseUOM FROM raw_materials WHERE orgId = ? AND UPPER(TRIM(itemCode)) IN (${chunk.map(() => "?").join(",")})`,
+        `SELECT itemCode, baseUOM, isActive, status FROM raw_materials WHERE orgId = ? AND UPPER(TRIM(itemCode)) IN (${chunk.map(() => "?").join(",")})`,
       )
       .bind(orgId, ...chunk)
-      .all<{ itemCode: string; baseUOM: string | null }>();
+      .all<{ itemCode: string; baseUOM: string | null } & RmActiveRow>();
     rows.push(...(results ?? []));
   }
-  return rmUnitMap(rows);
+  return { uom: rmUnitMap(rows), inactive: inactiveCodesFromRows(rows) };
+}
+
+/**
+ * Review C2-8 — the material codes on the payload that the PO does not carry
+ * yet and whose every raw-material row is deactivated.
+ */
+function inactiveNewMaterials(
+  inactive: Set<string>,
+  items: Array<Record<string, unknown>>,
+  existingCodes: Iterable<unknown> = [],
+): string[] {
+  return newlyAddedCodes(items as Array<{ materialCode?: unknown }>, existingCodes).filter((c) => inactive.has(c));
 }
 
 function genItemId(): string {
@@ -239,8 +271,7 @@ function genItemId(): string {
 // Compute the next-suffix poNo for the current YYMM prefix. Pure scan-and-
 // increment — concurrency safety lives in the retry wrapper below.
 async function nextPoNoCandidate(db: D1Database): Promise<string> {
-  const now = new Date();
-  const yymm = `${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const yymm = mytYymm();
   const prefix = `PO-${yymm}-`;
   const res = await db
     .prepare(
@@ -266,6 +297,9 @@ async function nextPoNoCandidate(db: D1Database): Promise<string> {
 const generatePoNo = nextPoNoCandidate;
 
 const PO_NO_RETRY_LIMIT = 5;
+
+// H3 B4: raised inside the PUT batch when the PO moved after it was read.
+const PO_EDIT_CONFLICT = "PO_EDIT_CONFLICT";
 
 function isPoNoUniqueViolation(err: unknown): boolean {
   if (!err) return false;
@@ -423,12 +457,64 @@ app.get("/", async (c) => {
     poRows.map((p) => p.supplierId),
   );
   fillBlankSupplierSku(data, bindings);
+  // Review H2-3 / C2-7: each PO's GRN number(s) + received date (read-only).
+  await attachPoGrnRefs(c.var.DB, data);
   return c.json(
     paginate
       ? { success: true, data, total, page, limit }
       : { success: true, data },
   );
 });
+
+/**
+ * Review H2-3 / C2-7 — add `grnRefs` / `grnNumbers` / `grnDate` to each PO in
+ * the list (in place). Two read-only queries over the returned POs (header poId, and the
+ * line po_id of multi-PO receipts). A failure leaves the columns blank rather
+ * than failing the list.
+ */
+export async function attachPoGrnRefs<T extends { id: string }>(
+  db: D1Database,
+  pos: T[],
+): Promise<void> {
+  const ids = pos.map((p) => p.id);
+  let grns: GrnHeaderLite[] = [];
+  let links: GrnLineLink[] = [];
+  if (ids.length) {
+    try {
+      await ensureGrnItemPoRef(db);
+      const ph = ids.map(() => "?").join(", ");
+      const [gRes, lRes] = await Promise.all([
+        db
+          .prepare(
+            `SELECT id, grnNumber, poId, receiveDate, status FROM grns WHERE poId IN (${ph}) OR id IN (SELECT grnId FROM grn_items WHERE po_id IN (${ph}))`,
+          )
+          .bind(...ids, ...ids)
+          .all<Record<string, unknown>>(),
+        db
+          .prepare(`SELECT grnId, po_id FROM grn_items WHERE po_id IN (${ph})`)
+          .bind(...ids)
+          .all<Record<string, unknown>>(),
+      ]);
+      grns = (gRes.results ?? []).map((r) => ({
+        id: String(r.id ?? ""),
+        grnNumber: String(r.grnNumber ?? r.grn_number ?? ""),
+        poId: String(r.poId ?? r.po_id ?? ""),
+        receiveDate: String(r.receiveDate ?? r.receive_date ?? ""),
+        status: String(r.status ?? ""),
+      }));
+      links = (lRes.results ?? []).map((r) => ({
+        grnId: String(r.grnId ?? r.grn_id ?? ""),
+        poId: String(r.poId ?? r.po_id ?? ""),
+      }));
+    } catch (err) {
+      console.warn("[purchase-orders] GRN refs:", err);
+    }
+  }
+  const summary = summarizePoGrns(ids, grns, links);
+  for (const p of pos) {
+    Object.assign(p, summary.get(p.id) ?? { grnRefs: [], grnNumbers: "", grnDate: "" });
+  }
+}
 
 // GET /api/purchase-orders/stats — whole-dataset PO header rows (NO line items),
 // so the list page's summary widgets (Draft / Confirmed counts, the overdue
@@ -448,12 +534,16 @@ app.get("/stats", async (c) => {
     )
     .bind(orgId)
     .all<PurchaseOrderRow>();
-  const rows = (pos.results ?? []).map((p) => rowToPO(p));
+  const delivered = await openPoIdsDeliveredInFull(c.var.DB, orgId);
+  const rows = (pos.results ?? []).map((p) => ({
+    ...rowToPO(p),
+    deliveredInFull: delivered.has(p.id),
+  }));
   return c.json({ success: true, data: rows, total: rows.length });
 });
 
 // POST /api/purchase-orders — create PO + items atomically
-app.post("/", async (c) => {
+app.post("/", idempotent(), async (c) => {
   // RBAC gate (P3.3-followup) — purchase-orders:create.
   const denied = await requirePermission(c, "purchase-orders", "create");
   if (denied) return denied;
@@ -465,6 +555,9 @@ app.post("/", async (c) => {
   await ensurePendingMigrations(c.var.DB);
   try {
     const body = await c.req.json();
+    // Free-text length caps (hardening batch 2026-11-08) — see lib/text-caps.ts.
+    const tooLong = textCapError(body, PO_HEADER_CAPS, PO_ITEM_CAPS);
+    if (tooLong) return c.json({ success: false, error: tooLong }, 400);
     const { supplierId, supplierName } = body;
     const rawItems = Array.isArray(body.items) ? body.items : [];
     if (!supplierId || !supplierName || rawItems.length === 0) {
@@ -475,6 +568,11 @@ app.post("/", async (c) => {
         },
         400,
       );
+    }
+    const status: string = body.status ?? "DRAFT";
+    // A new PO starts open; RECEIVED / CLOSED / CANCELLED are reached through their own checks.
+    if (!["DRAFT", "SUBMITTED", "CONFIRMED"].includes(status)) {
+      return c.json({ success: false, error: `A new purchase order cannot start as ${status}.` }, 400);
     }
 
     // Validate supplier exists + grab its default purchase company code so
@@ -525,7 +623,12 @@ app.post("/", async (c) => {
         return c.json({ success: false, error: `items[${i}]: unitPriceSen must be a number >= 0` }, 400);
       }
     }
-    const rmUom = await rmBaseUoms(c.var.DB, getOrgId(c), poItems);
+    const { uom: rmUom, inactive: rmInactive } = await rmBaseUoms(c.var.DB, getOrgId(c), poItems);
+    // Review C2-8: a deactivated material can't be put on a new PO.
+    const inactiveNew = inactiveNewMaterials(rmInactive, poItems);
+    if (inactiveNew.length > 0) {
+      return c.json({ success: false, error: inactiveMaterialError(inactiveNew) }, 400);
+    }
     const items = poItems.map((item) => {
       const quantity = Number(item.quantity) || 0;
       const unitPriceSen = Number(item.unitPriceSen) || 0;
@@ -543,7 +646,6 @@ app.post("/", async (c) => {
       };
     });
     const subtotalSen = items.reduce((sum, i) => sum + i.totalSen, 0);
-    const status: string = body.status ?? "DRAFT";
 
     // 5.3 — retry-on-unique-collision. Two concurrent POSTs in the same
     // YYMM bucket would otherwise both compute the same suffix and the
@@ -729,15 +831,16 @@ app.get("/:id", async (c) => {
   const denied = await requirePermission(c, "purchase-orders", "read");
   if (denied) return denied;
   const id = c.req.param("id");
+  await ensureGrnItemPoRef(c.var.DB);
   const [po, grnRes, piRes] = await Promise.all([
     fetchPOWithItems(c.var.DB, id),
     c.var.DB.prepare(
       `SELECT id, grnNumber, status, receiveDate, totalAmount
          FROM grns
-        WHERE poId = ?
+        WHERE ${GRN_OF_PO_SQL}
         ORDER BY grnNumber`,
     )
-      .bind(id)
+      .bind(id, id)
       .all<{
         id: string;
         grnNumber: string | null;
@@ -808,7 +911,13 @@ app.put("/:id", async (c) => {
       );
     }
     const body = await c.req.json();
+    // Free-text length caps (hardening batch 2026-11-08) — see lib/text-caps.ts.
+    const tooLong = textCapError(body, PO_HEADER_CAPS, PO_ITEM_CAPS);
+    if (tooLong) return c.json({ success: false, error: tooLong }, 400);
     const now = new Date().toISOString();
+    // Two people saving the same PO: the edit form sends the updatedAt it loaded.
+    const staleMsg = editConflictMessage(existing as { updated_at?: unknown; updatedAt?: unknown }, body?.expectedUpdatedAt, "purchase order");
+    if (staleMsg) return c.json({ success: false, error: staleMsg, conflict: true }, 409);
 
     // Lock supplier + line items once goods have been received against this PO.
     // A POSTED/CONFIRMED GRN has written rm_batches + cost_ledger against the
@@ -818,11 +927,19 @@ app.put("/:id", async (c) => {
     const wantsSupplierChange =
       body.supplierId !== undefined && body.supplierId !== existing.supplierId;
     const wantsItemChange = body.items !== undefined;
+    // The page locks these once a PO is finished; the server must too.
+    if ((wantsSupplierChange || wantsItemChange) && ["RECEIVED", "CLOSED", "CANCELLED"].includes(existing.status)) {
+      return c.json(
+        { success: false, error: `A ${existing.status} purchase order's supplier and line items cannot be changed.` },
+        409,
+      );
+    }
     if (wantsSupplierChange || wantsItemChange) {
+      await ensureGrnItemPoRef(c.var.DB);
       const postedGrn = await c.var.DB.prepare(
-        `SELECT id FROM grns WHERE poId = ? AND status IN ('POSTED','CONFIRMED') LIMIT 1`,
+        `SELECT id FROM grns WHERE ${GRN_OF_PO_SQL} AND status IN ('POSTED','CONFIRMED') LIMIT 1`,
       )
-        .bind(id)
+        .bind(id, id)
         .first<{ id: string }>();
       if (postedGrn) {
         return c.json(
@@ -865,20 +982,46 @@ app.put("/:id", async (c) => {
       // rm_batches + cost_ledger empty. Now: requires the operator to
       // create + post a GRN first. CONFIRMED is treated as committed
       // for this check (rare but legal — see grn.ts COMMITTED_STATUSES).
-      if (body.status === "RECEIVED") {
+      // BUG-2026-11-28-611: PARTIAL_RECEIVED takes the same gate. The manual
+      // "Mark Partially Received" flipped CONFIRMED POs with nothing received
+      // (20 of the 40 newest PARTIAL_RECEIVED POs live had 0 received, no GRN),
+      // and the GRN self-heal back to CONFIRMED only runs on GRN events.
+      // Cancel takes the opposite gate: refused once a GRN is posted, because
+      // cancelling leaves that GRN's stock + cost in place and hides Create
+      // Invoice. Close PO (CLOSED) is the way to end a part-received PO.
+      if (
+        body.status === "RECEIVED" ||
+        body.status === "PARTIAL_RECEIVED" ||
+        body.status === "CANCELLED"
+      ) {
+        await ensureGrnItemPoRef(c.var.DB);
         const postedGrn = await c.var.DB.prepare(
           `SELECT id FROM grns
-            WHERE poId = ?
+            WHERE ${GRN_OF_PO_SQL}
               AND status IN ('POSTED','CONFIRMED')
             LIMIT 1`,
         )
-          .bind(id)
+          .bind(id, id)
           .first<{ id: string }>();
-        if (!postedGrn) {
+        if (body.status === "CANCELLED") {
+          if (postedGrn) {
+            return c.json(
+              {
+                success: false,
+                error:
+                  "This PO has a posted goods receipt, so it cannot be cancelled. Use Close PO to end it, or cancel the GRN first.",
+              },
+              409,
+            );
+          }
+        } else if (!postedGrn) {
           return c.json(
             {
               success: false,
-              error: "Create + post a GRN before marking received",
+              error:
+                body.status === "PARTIAL_RECEIVED"
+                  ? "Receive the goods first (create + post a GRN). The PO turns Partially Received by itself when a GRN is posted."
+                  : "Create + post a GRN before marking received",
               requiresGrn: true,
             },
             412,
@@ -906,7 +1049,7 @@ app.put("/:id", async (c) => {
           return c.json({ success: false, error: `items[${i}]: unitPriceSen must be a number >= 0` }, 400);
         }
       }
-      const rmUom = await rmBaseUoms(c.var.DB, getOrgId(c), rawItems);
+      const { uom: rmUom, inactive: rmInactive } = await rmBaseUoms(c.var.DB, getOrgId(c), rawItems);
       // What is stored now decides whether a line was already received: the
       // payload's receivedQty is client-supplied and can be 0 or missing.
       const { results: storedLines } = await c.var.DB
@@ -915,6 +1058,16 @@ app.put("/:id", async (c) => {
         )
         .bind(id)
         .all<{ id: string; material_code: string | null; unit: string | null; receivedQty: number | null }>();
+      // Review C2-8: lines already on the PO stay editable; a material the PO
+      // does not carry yet must be active.
+      const inactiveNew = inactiveNewMaterials(
+        rmInactive,
+        rawItems,
+        (storedLines ?? []).map((l) => l.material_code ?? (l as { materialCode?: string | null }).materialCode ?? ""),
+      );
+      if (inactiveNew.length > 0) {
+        return c.json({ success: false, error: inactiveMaterialError(inactiveNew) }, 400);
+      }
       const stored = new Map((storedLines ?? []).map((l) => [l.id, l]));
       // A payload line with no id (or an id we do not hold) is matched to the
       // stored line with the same materialCode, in line order, so a received
@@ -1041,7 +1194,34 @@ app.put("/:id", async (c) => {
     // cascade was a no-op in practice and misleading in code: removed
     // to keep the receipt path single-sourced through grn.ts.
 
-    await c.var.DB.batch(statements);
+    // H3 B4 (review pass 2): the stale-edit check above compares in memory,
+    // so two saves a few ms apart could both pass it. When the form sent
+    // the updatedAt it loaded, the batch now opens by row-locking the PO and
+    // re-checking updated_at against what this request read — the second
+    // save waits for the first, sees the moved stamp and is refused (409).
+    const stampRow = existing as { updated_at?: unknown; updatedAt?: unknown };
+    const readStamp = stampRow.updatedAt ?? stampRow.updated_at;
+    const readIso = readStamp == null || readStamp === "" ? null : new Date(readStamp as string).toISOString();
+    if (body?.expectedUpdatedAt != null && body.expectedUpdatedAt !== "" && readIso && !Number.isNaN(Date.parse(readIso))) {
+      statements.unshift(
+        c.var.DB.prepare(
+          `SELECT CASE WHEN date_trunc('milliseconds', updated_at::timestamptz) = date_trunc('milliseconds', ?::timestamptz)
+                       THEN 1 ELSE CAST('${PO_EDIT_CONFLICT} ' || id AS INTEGER) END AS ok
+             FROM purchase_orders WHERE id = ? FOR UPDATE`,
+        ).bind(readIso, id),
+      );
+    }
+    try {
+      await c.var.DB.batch(statements);
+    } catch (e) {
+      if (String(e instanceof Error ? e.message : e).includes(PO_EDIT_CONFLICT)) {
+        return c.json(
+          { success: false, error: editConflictMessage({ updated_at: "moved" }, "read", "purchase order"), conflict: true },
+          409,
+        );
+      }
+      throw e;
+    }
 
     // No supplier email on → SUBMITTED any more (HK-0113): the PO now goes out
     // from the operator's own mailbox via Mail Center with the PDF attached,
@@ -1089,8 +1269,7 @@ app.put("/:id", async (c) => {
 // behaviour.
 let pendingMigrations: Promise<void> | null = null;
 function ensurePendingMigrations(db: D1Database): Promise<void> {
-  if (pendingMigrations) return pendingMigrations;
-  pendingMigrations = (async () => {
+  return memoizeSelfApply(() => pendingMigrations, (p) => { pendingMigrations = p; }, async () => {
     // A unit price is a RATE with four decimals of sen. Shared with the PI and
     // GRN routes so the three cannot drift apart again.
     await ensureUnitPricePrecision(db);
@@ -1116,15 +1295,83 @@ function ensurePendingMigrations(db: D1Database): Promise<void> {
       "ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS group_org_code TEXT NOT NULL DEFAULT ''",
     ];
     await runSelfApply(db, "purchase-orders", stmts);
-  })().catch((err) => {
-    // A FAILED round must not be remembered as done — otherwise one
-    // transient blip leaves the column unapplied for the life of this
-    // isolate. Dropping the memo lets the next request retry.
-    pendingMigrations = null;
-    throw err;
   });
-  return pendingMigrations;
 }
+
+// Review H2-8 — supplier delivery dates (Date 1, revised 2/3/4). Own memo so
+// the four columns land even when the main self-apply round already ran.
+let supplierDateColumnsEnsured: Promise<void> | null = null;
+export function ensureSupplierDateColumns(db: D1Database): Promise<void> {
+  return memoizeSelfApply(() => supplierDateColumnsEnsured, (p) => { supplierDateColumnsEnsured = p; }, () =>
+    runSelfApply(db, "purchase-orders:supplier-dates", [
+      "ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS supplier_date_1 TEXT",
+      "ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS supplier_date_2 TEXT",
+      "ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS supplier_date_3 TEXT",
+      "ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS supplier_date_4 TEXT",
+    ]),
+  );
+}
+
+// POST /api/purchase-orders/:id/supplier-date — review H2-8. Body
+// { date: "YYYY-MM-DD", slot?: 1|2|3|4|"next" } records a delivery date the
+// supplier gave into the next empty slot (or the named one). A recorded slot
+// is never overwritten or cleared: 409. The write is compare-and-set
+// (`WHERE supplier_date_N IS NULL`), so two clicks cannot both fill a slot;
+// the same date sent again is a no-op. Dates only — nothing is recomputed.
+app.post("/:id/supplier-date", async (c) => {
+  const denied = await requirePermission(c, "purchase-orders", "update");
+  if (denied) return denied;
+  const id = c.req.param("id");
+  let body: { date?: unknown; slot?: unknown };
+  try {
+    body = (await c.req.json()) as { date?: unknown; slot?: unknown };
+  } catch {
+    return c.json({ success: false, error: "Invalid JSON in request body" }, 400);
+  }
+  // Columns first, before the read that judges the slots and the write.
+  await ensureSupplierDateColumns(c.var.DB);
+  const row = await c.var.DB
+    .prepare("SELECT * FROM purchase_orders WHERE id = ?")
+    .bind(id)
+    .first<Record<string, unknown>>();
+  if (!row) return c.json({ success: false, error: "Purchase order not found" }, 404);
+  if (String(row.status ?? "") === "CANCELLED") {
+    return c.json({ success: false, error: "This purchase order is cancelled." }, 409);
+  }
+  const date = String(body.date ?? "").trim();
+  const pick = pickSupplierDateSlot(readSupplierDates(row), date, body.slot);
+  if (!pick.ok) {
+    return c.json({ success: false, code: pick.status === 409 ? "supplier_date_recorded" : undefined, error: pick.error }, pick.status);
+  }
+  if (pick.unchanged) {
+    return c.json({ success: true, unchanged: true, data: await fetchPOWithItems(c.var.DB, id) });
+  }
+  const col = `supplier_date_${pick.slot}`; // slot is 1..4, validated above
+  const now = new Date().toISOString();
+  const res = await c.var.DB
+    .prepare(`UPDATE purchase_orders SET ${col} = ?, updated_at = ? WHERE id = ? AND ${col} IS NULL`)
+    .bind(date, now, id)
+    .run();
+  if (!res.meta?.changes) {
+    return c.json(
+      {
+        success: false,
+        code: "supplier_date_recorded",
+        error: "Someone recorded this supplier date a moment ago. Reload the PO to see it.",
+      },
+      409,
+    );
+  }
+  const updated = await fetchPOWithItems(c.var.DB, id);
+  await emitAudit(c, {
+    resource: "purchase-orders",
+    resourceId: id,
+    action: "update",
+    before: { [col]: null },
+    after: { [col]: date },
+  });
+  return c.json({ success: true, slot: pick.slot, data: updated });
+});
 
 // POST /api/purchase-orders/:id/mark-emailed — stamps lastEmailedAt after the
 // PO detail page sent the PO through Mail Center (HK-0113). The mail itself
@@ -1167,9 +1414,25 @@ app.delete("/:id", async (c) => {
   if (!existing) {
     return c.json({ success: false, error: "Purchase order not found" }, 404);
   }
-  await c.var.DB.prepare("DELETE FROM purchase_orders WHERE id = ?")
-    .bind(id)
-    .run();
+  // Only a DRAFT never left the office; anything later is cancelled or closed, not deleted.
+  if (existing.status !== "DRAFT") {
+    return c.json(
+      { success: false, error: `Only a DRAFT purchase order can be deleted (this one is ${existing.status}). Cancel or close it instead.` },
+      409,
+    );
+  }
+  try {
+    // `AND status = 'DRAFT'`: a submit that lands between the read and here is not deleted.
+    const res = await c.var.DB.prepare("DELETE FROM purchase_orders WHERE id = ? AND status = 'DRAFT'")
+      .bind(id)
+      .run();
+    if ((res.meta?.changes ?? 1) === 0) {
+      return c.json({ success: false, error: "The purchase order changed while deleting; reload and try again." }, 409);
+    }
+  } catch (err) {
+    console.error("[DELETE /api/purchase-orders/:id]", err);
+    return c.json({ success: false, error: "Could not delete the purchase order" }, 500);
+  }
 
   // The delete cascades to purchase_order_items via FK, so the whole document —
   // supplier, prices, quantities — is destroyed in one statement with nothing
@@ -1183,5 +1446,153 @@ app.delete("/:id", async (c) => {
   });
   return c.json({ success: true, data: existing });
 });
+
+// ---------------------------------------------------------------------------
+// createPurchaseOrdersAtomic — several POs in ONE database batch (owner
+// 2026-11-24, MRP Proceed PO 「开 PO 改成服务器一次开完」, as Houzs' /from-sos):
+// every PO, every line and the caller's extra statements (supplier bindings)
+// commit together or not at all — never "half the suppliers got a PO".
+// Same validation, line units and PO numbering as POST / ; consecutive numbers
+// in the month, re-scanned on a unique collision. Audit + inter-company mirror
+// run per PO after the commit, as POST / does.
+export type AtomicPoDraft = {
+  supplierId: string;
+  supplierName: string;
+  status: string;
+  expectedDate: string;
+  notes: string;
+  items: Array<{ materialCategory: string; materialCode: string; materialName: string; supplierSKU: string; quantity: number; unitPriceSen: number; unit: string }>;
+};
+export type AtomicPoResult =
+  | { ok: true; created: Array<{ id: string; poNo: string; supplierName: string; lines: number }>; mirrorErrors: string[] }
+  | { ok: false; error: string };
+export async function createPurchaseOrdersAtomic(
+  c: Context<Env>,
+  drafts: AtomicPoDraft[],
+  extraStatements: D1PreparedStatement[] = [],
+): Promise<AtomicPoResult> {
+  const db = c.var.DB;
+  await ensurePoItemLineNo(db);
+  await ensurePendingMigrations(db);
+  if (drafts.length === 0) return { ok: false, error: "Nothing to order" };
+  const orgId = getOrgId(c);
+  const allItems = drafts.flatMap((d) => d.items) as unknown as Array<Record<string, unknown>>;
+  const { uom: rmUom, inactive: rmInactive } = await rmBaseUoms(db, orgId, allItems);
+  const inactiveNew = inactiveNewMaterials(rmInactive, allItems);
+  if (inactiveNew.length > 0) return { ok: false, error: inactiveMaterialError(inactiveNew) };
+  type PreparedItem = AtomicPoDraft["items"][number] & { id: string; totalSen: number };
+  type Prepared = { id: string; d: AtomicPoDraft; supplier: Record<string, unknown>; purchaseOrgCode: string; items: PreparedItem[]; subtotalSen: number };
+  const prepared: Prepared[] = [];
+  // Every supplier in one read (no query per PO).
+  const supIds = [...new Set(drafts.map((d) => d.supplierId).filter(Boolean))];
+  const supRes = supIds.length
+    ? await db.prepare(`SELECT * FROM suppliers WHERE id IN (${supIds.map(() => "?").join(",")})`).bind(...supIds).all<Record<string, unknown>>()
+    : { results: [] as Record<string, unknown>[] };
+  const supById = new Map((supRes.results ?? []).map((r) => [String(r.id), r]));
+  for (const d of drafts) {
+    if (!d.supplierId || !d.supplierName || d.items.length === 0) return { ok: false, error: "Each PO needs a supplier and at least one line" };
+    const supplier = supById.get(d.supplierId);
+    if (!supplier) return { ok: false, error: `Supplier not found: ${d.supplierName}` };
+    const orgCode = (supplier.purchaseOrgCode ?? supplier.purchase_org_code ?? null) as string | null;
+    const items: PreparedItem[] = [];
+    for (let i = 0; i < d.items.length; i++) {
+      const it = d.items[i];
+      const quantity = Number(it.quantity);
+      const unitPriceSen = Number(it.unitPriceSen);
+      if (!Number.isFinite(quantity) || quantity <= 0) return { ok: false, error: `${d.supplierName} line ${i + 1}: quantity must be more than 0` };
+      if (!Number.isFinite(unitPriceSen) || unitPriceSen < 0) return { ok: false, error: `${d.supplierName} line ${i + 1}: price must be 0 or more` };
+      items.push({ ...it, id: genItemId(), quantity, unitPriceSen, totalSen: quantity * unitPriceSen, unit: poLineUnit(rmUom, it.materialCode, it.unit) });
+    }
+    prepared.push({
+      id: genPoId(),
+      d,
+      supplier,
+      purchaseOrgCode: orgCode && String(orgCode).trim() ? String(orgCode).trim() : "HOOKKA",
+      items,
+      subtotalSen: items.reduce((a, x) => a + x.totalSen, 0),
+    });
+  }
+  const now = new Date().toISOString();
+  const today = now.split("T")[0];
+  let first = await generatePoNo(db);
+  let poNos: string[] = [];
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < PO_NO_RETRY_LIMIT; attempt++) {
+    const prefix = first.slice(0, first.lastIndexOf("-") + 1);
+    const seq0 = Number(first.split("-").pop());
+    poNos = prepared.map((_, i) => `${prefix}${String(seq0 + i).padStart(3, "0")}`);
+    const statements: D1PreparedStatement[] = [...extraStatements];
+    prepared.forEach((p, i) => {
+      statements.push(
+        db
+          .prepare(
+            `INSERT INTO purchase_orders (id, poNo, supplierId, supplierName,
+               subtotalSen, totalSen, status, orderDate, expectedDate, receivedDate,
+               notes, purchase_org_code, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(p.id, poNos[i], p.d.supplierId, p.d.supplierName, p.subtotalSen, p.subtotalSen, p.d.status, today, p.d.expectedDate ?? "", null, p.d.notes ?? "", p.purchaseOrgCode, now, now),
+        ...p.items.map((it, idx) =>
+          db
+            .prepare(
+              `INSERT INTO purchase_order_items (id, purchaseOrderId,
+                 materialCategory, material_code, materialName, supplierSKU, quantity,
+                 unitPriceSen, totalSen, receivedQty, unit, line_no)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .bind(it.id, p.id, it.materialCategory, it.materialCode, it.materialName, it.supplierSKU, it.quantity, it.unitPriceSen, it.totalSen, 0, it.unit, idx + 1),
+        ),
+      );
+    });
+    try {
+      await db.batch(statements);
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (!isPoNoUniqueViolation(err)) throw err;
+      first = await generatePoNo(db);
+    }
+  }
+  if (lastErr) throw new Error("PO number generation failed after 5 retries — concurrent insert storm");
+
+  const mirrorErrors: string[] = [];
+  const created: Array<{ id: string; poNo: string; supplierName: string; lines: number }> = [];
+  const cfgRow = await db
+    .prepare("SELECT auto_create_mirror_docs FROM inter_company_config WHERE id = 1")
+    .first<{ auto_create_mirror_docs?: number | boolean | null }>()
+    .catch(() => null);
+  const autoCreateMirrorDocs = cfgRow?.auto_create_mirror_docs === 1 || cfgRow?.auto_create_mirror_docs === true;
+  for (let i = 0; i < prepared.length; i++) {
+    const p = prepared[i];
+    created.push({ id: p.id, poNo: poNos[i], supplierName: p.d.supplierName, lines: p.items.length });
+    // The after-state as written (the batch above), without a re-read per PO.
+    const after = { id: p.id, poNo: poNos[i], supplierId: p.d.supplierId, supplierName: p.d.supplierName, status: p.d.status, orderDate: today, expectedDate: p.d.expectedDate ?? "", notes: p.d.notes ?? "", subtotalSen: p.subtotalSen, totalSen: p.subtotalSen, purchaseOrgCode: p.purchaseOrgCode, items: p.items };
+    await emitAudit(c, { resource: "purchase-orders", resourceId: p.id, action: "create", after });
+    if (!autoCreateMirrorDocs) continue;
+    try {
+      const s = p.supplier;
+      await createPurchaseOrderMirror(
+        db,
+        {
+          id: p.id,
+          poNo: poNos[i],
+          orderDate: today,
+          purchaseOrgCode: p.purchaseOrgCode,
+          supplier: {
+            isGroupCompany: s.isGroupCompany === 1 || s.isGroupCompany === true || s.is_group_company === 1 || s.is_group_company === true,
+            groupOrgCode: (s.groupOrgCode ?? s.group_org_code ?? null) as string | null,
+            name: (s.name as string | null) ?? p.d.supplierName,
+          },
+          items: p.items.map((it) => ({ materialCode: it.materialCode, materialName: it.materialName, quantity: it.quantity, unitPriceSen: it.unitPriceSen })),
+        },
+        { autoCreateMirrorDocs },
+      );
+    } catch (mirrorErr) {
+      mirrorErrors.push(`${poNos[i]}: intercompany mirror not created: ${mirrorErr instanceof Error ? mirrorErr.message : String(mirrorErr)}`);
+    }
+  }
+  return { ok: true, created, mirrorErrors };
+}
 
 export default app;

@@ -5,9 +5,12 @@
 // doesn't need any changes. On POST/PUT, `departmentCode` is resolved by
 // joining on the departments table rather than trusting the client payload.
 // ---------------------------------------------------------------------------
+import { canUseWorkerApp, employedOnParams, employedOnSql } from "../../lib/employment";
+import { syncWorkerPayroll } from "../lib/worker-payroll-sync";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { getOrgId } from "../lib/tenant";
 import { normalizePaymentMethod } from "../../lib/payment-method";
 import { ensurePaymentColumns } from "../lib/payment-columns";
 import { ensureLeaveEntitlementColumns } from "../lib/ensure-leave-columns";
@@ -18,6 +21,8 @@ import { ensurePayrollTaxColumns } from "../lib/payroll-tax-columns";
 import { effectiveSalarySenForMonth } from "../../lib/labor-engine";
 import { emitAudit } from "../lib/audit";
 import { hashPin } from "../lib/auth-utils";
+import { todayYmdMY } from "../../lib/utils";
+import { ensureHrmsColumns, normalizeHrmsEmployeeNo } from "../lib/ensure-hrms-columns";
 
 const app = new Hono<Env>();
 
@@ -86,6 +91,8 @@ type WorkerRow = {
   bankAccount: string | null;
   isOutsource?: boolean | number | null;
   is_outsource?: boolean | number | null;
+  isHelper?: boolean | number | null;
+  is_helper?: boolean | number | null;
   payMode?: string | null;
   pay_mode?: string | null;
   dailyRateSen?: number | null;
@@ -99,6 +106,9 @@ type WorkerRow = {
   annual_leave_entitlement_days?: number | null;
   medicalLeaveEntitlementDays?: number | null;
   medical_leave_entitlement_days?: number | null;
+  // The worker's number in Houzs HRMS (migration 0268, lib/ensure-hrms-columns.ts).
+  hrmsEmployeeNo?: string | null;
+  hrms_employee_no?: string | null;
 };
 
 /**
@@ -243,8 +253,11 @@ function rowToWorker(row: WorkerRow) {
     // Dual-keyed per the repo rule — the driver camelCases, but a row read
     // through another path can arrive snake_case.
     isOutsource: Boolean(row.isOutsource ?? row.is_outsource ?? false),
+    // Helper / 杂工 (owner 2026-11-11): no personal efficiency, no efficiency allowance.
+    isHelper: Boolean(row.isHelper ?? row.is_helper ?? false),
     payMode: String(row.payMode ?? row.pay_mode ?? "MONTHLY") || "MONTHLY",
     dailyRateSen: Number(row.dailyRateSen ?? row.daily_rate_sen ?? 0),
+    hrmsEmployeeNo: String(row.hrmsEmployeeNo ?? row.hrms_employee_no ?? ""),
   };
 }
 
@@ -357,7 +370,12 @@ app.post("/", async (c) => {
     }
 
     const id = genId();
-    const joinDate = new Date().toISOString().split("T")[0];
+    // The join date the form sends is recorded (owner 2026-11-21); it was
+    // always overwritten with today. Empty / malformed → today, as before.
+    const joinDate =
+      typeof body.joinDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.joinDate)
+        ? body.joinDate
+        : todayYmdMY();
     const resolvedHours =
       workingHoursPerDay ?? department.workingHoursPerDay;
 
@@ -387,8 +405,8 @@ app.post("/", async (c) => {
          epfEnabled, socsoEnabled, eisEnabled, pcbEnabled,
          joinDate, icNumber, passportNumber, nationality,
          efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen,
-         paymentMethod, bankName, bankAccount)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         paymentMethod, bankName, bankAccount, isHelper)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         id,
@@ -424,6 +442,8 @@ app.post("/", async (c) => {
         normalizePaymentMethod(paymentMethod),
         normalizePaymentMethod(paymentMethod) === "CASH" ? null : (typeof bankName === "string" ? bankName.trim() : null),
         normalizePaymentMethod(paymentMethod) === "CASH" ? null : (typeof bankAccount === "string" ? bankAccount.trim() : null),
+        // A real boolean — is_helper is a Postgres BOOLEAN (see the isOutsource note in PUT).
+        body.isHelper === true,
       )
       .run();
 
@@ -448,7 +468,10 @@ app.post("/", async (c) => {
       action: "create",
       after: rowToWorker(created),
     });
-    return c.json({ success: true, data: rowToWorker(created) }, 201);
+    // Onboarding reaches payroll on its own: months already generated (and not
+    // approved) get this worker's payslip from the join month on.
+    const payrollSync = await syncWorkerPayroll(c, id, { fromPeriod: joinDate.slice(0, 7) });
+    return c.json({ success: true, data: rowToWorker(created), payrollSync }, 201);
   } catch (e) {
     return c.json(
       { success: false, error: e instanceof Error ? e.message : "Invalid request body" },
@@ -483,6 +506,7 @@ app.put("/:id", async (c) => {
   // columns. Migrations are inert on deploy here; this is the only path by
   // which those columns exist in production.
   await ensureLeaveEntitlementColumns(c.var.DB);
+  await ensureHrmsColumns(c.var.DB);
   try {
     const existing = await c.var.DB.prepare(
       "SELECT * FROM workers WHERE id = ?",
@@ -493,6 +517,27 @@ app.put("/:id", async (c) => {
       return c.json({ success: false, error: "Worker not found" }, 404);
     }
     const body = await c.req.json();
+
+    // Absent from the body = keep. "" clears the link. Checked before anything is
+    // written, so a bad or taken number refuses the whole save.
+    let nextHrmsNo: string | undefined;
+    if ("hrmsEmployeeNo" in body) {
+      const n = normalizeHrmsEmployeeNo(body.hrmsEmployeeNo);
+      if (n === null) {
+        return c.json({ success: false, error: "HRMS employee no: letters, digits and dashes only, 2 to 20 characters." }, 400);
+      }
+      if (n) {
+        const taken = await c.var.DB.prepare(
+          "SELECT emp_no FROM workers WHERE upper(hrms_employee_no) = ? AND id <> ?",
+        )
+          .bind(n, id)
+          .first<{ emp_no?: string; empNo?: string }>();
+        if (taken) {
+          return c.json({ success: false, error: `HRMS employee no ${n} is already linked to ${taken.emp_no ?? taken.empNo ?? "another worker"}.` }, 409);
+        }
+      }
+      nextHrmsNo = n;
+    }
 
     // If departmentId changes, re-resolve departmentCode from the departments table.
     let nextDepartmentCode = existing.departmentCode;
@@ -560,14 +605,16 @@ app.put("/:id", async (c) => {
     const isValidDate = (v: unknown): v is string =>
       typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
     let nextResignedAt: string | null;
-    if (nextStatus === "RESIGNED") {
+    // INACTIVE is a leaver too and needs the last working day (owner
+    // 2026-11-21) — otherwise payroll, headcount and history can't place them.
+    if (nextStatus === "RESIGNED" || nextStatus === "INACTIVE") {
       const candidate =
         body.resignedAt !== undefined ? body.resignedAt : existing.resignedAt;
       if (!isValidDate(candidate)) {
         return c.json(
           {
             success: false,
-            error: "A resignation date (YYYY-MM-DD) is required when status is Resigned.",
+            error: "A last working day (YYYY-MM-DD) is required when status is Resigned or Inactive.",
           },
           400,
         );
@@ -580,7 +627,7 @@ app.put("/:id", async (c) => {
         return c.json(
           {
             success: false,
-            error: "Set status to Resigned before recording a resignation date.",
+            error: "Set status to Resigned or Inactive before recording a last working day.",
           },
           400,
         );
@@ -636,6 +683,7 @@ app.put("/:id", async (c) => {
       bankName: body.bankName ?? existing.bankName,
       bankAccount: body.bankAccount ?? existing.bankAccount,
       isOutsource: body.isOutsource ?? existing.isOutsource,
+      isHelper: body.isHelper ?? existing.isHelper ?? existing.is_helper ?? false,
       payMode: body.payMode ?? existing.payMode,
       dailyRateSen: body.dailyRateSen ?? existing.dailyRateSen,
       name: body.name ?? existing.name,
@@ -722,7 +770,7 @@ app.put("/:id", async (c) => {
          joinDate = ?, icNumber = ?, passportNumber = ?, nationality = ?, resignedAt = ?,
          efficiencyAllowanceSen = ?, efficiencyThresholdPct = ?, leadershipAllowanceSen = ?,
          paymentMethod = ?, bankName = ?, bankAccount = ?,
-         isOutsource = ?, payMode = ?, dailyRateSen = ?,
+         isOutsource = ?, payMode = ?, dailyRateSen = ?, isHelper = ?,
          annual_leave_entitlement_days = ?, medical_leave_entitlement_days = ?
        WHERE id = ?`,
     )
@@ -770,18 +818,43 @@ app.put("/:id", async (c) => {
         // Only DAILY is special; anything else means the ordinary monthly rule.
         String(merged.payMode ?? "MONTHLY") === "DAILY" ? "DAILY" : "MONTHLY",
         Math.max(0, Math.round(Number(merged.dailyRateSen) || 0)),
+        // Real boolean, same reason as isOutsource above.
+        merged.isHelper === true || merged.isHelper === 1,
         merged.annualLeaveEntitlementDays,
         merged.medicalLeaveEntitlementDays,
         id,
       )
       .run();
 
+    if (nextHrmsNo !== undefined) {
+      await c.var.DB.prepare("UPDATE workers SET hrms_employee_no = ? WHERE id = ?")
+        .bind(nextHrmsNo || null, id)
+        .run();
+    }
+
     // Resigning / deactivating a worker locks them OUT of the worker app
     // immediately: purge their login tokens so a phone already signed in is
     // kicked. (Login already blocks non-ACTIVE, and getWorker now rejects a
     // non-ACTIVE worker on every request — this clears the lingering session
     // so the lock takes effect the moment you set the status, not on next login.)
-    if (merged.status !== "ACTIVE") {
+    // Helper / 杂工 changed (owner 2026-11-11): the workers table has no
+    // updated_at, so the saved dashboard feed cannot see this edit and would
+    // keep the old efficiency figures for up to half an hour. Drop the saved
+    // copies so the next dashboard read rebuilds with the new flag.
+    const wasHelper = Boolean(existing.isHelper ?? existing.is_helper ?? false);
+    const isHelperNow = merged.isHelper === true || merged.isHelper === 1;
+    if (wasHelper !== isHelperNow) {
+      try {
+        await c.var.DB.prepare("DELETE FROM dashboard_feed_snapshot WHERE org_id = ?").bind(getOrgId(c)).run();
+      } catch {
+        // No snapshot table yet (cold isolate) — nothing saved to drop.
+      }
+    }
+
+    // Only kill the open session once the worker may no longer use the app —
+    // a leaver keeps it up to and including their last working day (owner
+    // 2026-11-21); after that resolveWorkerToken refuses the token anyway.
+    if (!canUseWorkerApp(merged, todayYmdMY())) {
       await c.var.DB.prepare("DELETE FROM worker_tokens WHERE workerId = ?")
         .bind(id)
         .run();
@@ -796,7 +869,7 @@ app.put("/:id", async (c) => {
       merged.basicSalarySen !== existing.basicSalarySen
     ) {
       try {
-        const todayIso = new Date().toISOString().slice(0, 10);
+        const todayIso = todayYmdMY();
         const cur = await c.var.DB.prepare(
           "SELECT id FROM worker_salary_history WHERE workerId = ? AND effectiveFrom <= ? ORDER BY effectiveFrom DESC, createdAt DESC LIMIT 1",
         )
@@ -846,7 +919,32 @@ app.put("/:id", async (c) => {
       before: rowToWorker(existing),
       after: rowToWorker(updated),
     });
-    return c.json({ success: true, data: rowToWorker(updated) });
+    // Onboarding / offboarding reach payroll on their own (owner 2026-11-21):
+    // a moved join date, a new last day, or a return to ACTIVE re-syncs this
+    // worker's DRAFT payslips from the earliest affected month.
+    const LEFT = ["RESIGNED", "INACTIVE"];
+    const oldJoin = String(existing.joinDate ?? "").slice(0, 10);
+    const newJoin = String(updated.joinDate ?? "").slice(0, 10);
+    const wasLeft = LEFT.includes(String(existing.status ?? ""));
+    const isLeft = LEFT.includes(String(updated.status ?? ""));
+    const oldLast = String(existing.resignedAt ?? "").slice(0, 10);
+    const newLast = String(updated.resignedAt ?? "").slice(0, 10);
+    const months: string[] = [];
+    let recomputePeriod: string | null = null;
+    if (oldJoin !== newJoin) months.push(oldJoin.slice(0, 7), newJoin.slice(0, 7));
+    if (isLeft && newLast && (!wasLeft || newLast !== oldLast)) {
+      months.push(newLast.slice(0, 7));
+      if (oldLast) months.push(oldLast.slice(0, 7));
+      recomputePeriod = newLast.slice(0, 7);
+    }
+    if (wasLeft && !isLeft && oldLast) {
+      months.push(oldLast.slice(0, 7));
+      recomputePeriod = oldLast.slice(0, 7);
+    }
+    const affected = months.filter((m) => /^\d{4}-\d{2}$/.test(m)).sort();
+    const payrollSync =
+      affected.length > 0 ? await syncWorkerPayroll(c, id, { fromPeriod: affected[0], recomputePeriod }) : null;
+    return c.json({ success: true, data: rowToWorker(updated), payrollSync });
   } catch (e) {
     // Was a bare "Invalid request body" with the real cause thrown away —
     // matched the DB error to nothing and cost a diagnosis round-trip on
@@ -938,22 +1036,32 @@ app.delete("/:id", async (c) => {
   //
   // NOTE: the workers table has no updated_at column (see 0001_init.sql),
   // which is why the spec's `updated_at = ?` clause is skipped here.
-  await c.var.DB.batch([
-    c.var.DB.prepare(
-      "UPDATE workers SET status = 'INACTIVE' WHERE id = ?",
-    ).bind(id),
-    // Kill any live worker-portal sessions so the inactive worker can't
-    // keep browsing on an old token.
-    c.var.DB.prepare("DELETE FROM worker_tokens WHERE workerId = ?").bind(id),
-  ]);
+  // INACTIVE needs a last working day (owner 2026-11-21): keep one already on
+  // record, otherwise today.
+  const lastDay = todayYmdMY();
+  await c.var.DB.prepare(
+    "UPDATE workers SET status = 'INACTIVE', resignedAt = COALESCE(NULLIF(resignedAt, ''), ?) WHERE id = ?",
+  )
+    .bind(lastDay, id)
+    .run();
   const updated = await c.var.DB.prepare("SELECT * FROM workers WHERE id = ?")
     .bind(id)
     .first<WorkerRow>();
+  // Kill live worker-portal sessions only once the last working day has
+  // passed (owner 2026-11-21) — until then the worker may still clock out and
+  // finish; afterwards resolveWorkerToken refuses the token regardless.
+  if (!updated || !canUseWorkerApp(updated, lastDay)) {
+    await c.var.DB.prepare("DELETE FROM worker_tokens WHERE workerId = ?").bind(id).run();
+  }
+  // Offboarding reaches payroll: the last month is re-prorated, later drafts go.
+  const leftMonth = String(updated?.resignedAt ?? lastDay).slice(0, 7);
+  const payrollSync = await syncWorkerPayroll(c, id, { fromPeriod: leftMonth, recomputePeriod: leftMonth });
   return c.json({
     success: true,
     data: updated
       ? rowToWorker(updated)
       : { ...rowToWorker(existing), status: "INACTIVE" },
+    payrollSync,
   });
 });
 
@@ -1096,9 +1204,12 @@ app.post("/bulk-generate-pins", async (c) => {
       `SELECT w.id AS id, w.empNo AS empNo, w.name AS name
          FROM workers w
          LEFT JOIN worker_pins p ON p.workerId = w.id
-        WHERE w.status = 'ACTIVE' AND p.workerId IS NULL
+        WHERE ${employedOnSql("w")} AND p.workerId IS NULL
         ORDER BY w.empNo`,
-    ).all<{ id: string; empNo: string; name: string }>();
+    )
+      // Employed today by the one rule (owner 2026-11-21): no test accounts.
+      .bind(...employedOnParams(todayYmdMY()))
+      .all<{ id: string; empNo: string; name: string }>();
     targets = res.results ?? [];
   }
 
@@ -1163,7 +1274,7 @@ app.post("/bulk-generate-pins", async (c) => {
 /** Re-sync workers.basic_salary_sen to the row effective TODAY (newest
  *  effectiveFrom <= today), so the scalar everything else reads stays current. */
 async function resyncCurrentSalary(c: Context<Env>, workerId: string): Promise<void> {
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = todayYmdMY();
   const cur = await c.var.DB.prepare(
     "SELECT basicSalarySen FROM worker_salary_history WHERE workerId = ? AND effectiveFrom <= ? ORDER BY effectiveFrom DESC, createdAt DESC LIMIT 1",
   )

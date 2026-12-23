@@ -160,8 +160,8 @@ export interface KpiDef {
    * PENALTY_PER_PCT only — the early-delivery bonus. Every `earlyStepPct` of
    * orders delivered before the promised date earns `earlyBonusPerStep` points,
    * up to `earlyMaxBonus`. The bonus only wins back late points: the score
-   * never goes above 100 (owner 2026-10-05). Late points stop at 0 before the
-   * bonus is added (owner 2026-10-08).
+   * never goes above 100 (owner 2026-10-05). Late points keep falling below 0
+   * and the bonus is added on top (HK-0129, Violet 2026-11-03).
    */
   earlyStepPct?: number;
   earlyBonusPerStep?: number;
@@ -222,6 +222,13 @@ export interface KpiDef {
   drillPath?: string;
   /** Which roles this KPI is offered for. */
   roles: string[];
+  /**
+   * Factory employees only (owner 2026-12-01, docs/features/worker-kpi.md).
+   * The figure is the WORKER'S OWN (their job cards, their punches, their QC
+   * fails), so it has no meaning for an office account, which carries no
+   * employee link. The assign route refuses it for an office account.
+   */
+  workerOnly?: boolean;
 }
 
 /**
@@ -288,7 +295,8 @@ function deliveryText(
   const lateRows: string[] = [];
   if (zeroAt !== null) {
     for (let i = 0; i < zeroAt; i++) lateRows.push(`${i}% → ${Math.round((100 - i * per) * 10) / 10}`);
-    lateRows.push(`${zeroAt}% or worse → 0`);
+    const worse = Math.round((zeroAt + 10) * 10) / 10;
+    lateRows.push(`${zeroAt}% → 0`, `worse goes below 0, e.g. ${worse}% → ${Math.round((100 - worse * per) * 10) / 10}`);
   }
   const earlyRows: string[] = [];
   if (step > 0 && bonus > 0 && max > 0) {
@@ -309,8 +317,8 @@ function deliveryText(
   return {
     detail: `Every 1% of orders delivered late costs ${per} points`,
     formula:
-      `100 − (late % × ${per}), never below 0, + early bonus + urgent points, capped at 100.` +
-      (zeroAt !== null ? ` ${zeroAt}% late or worse scores 0 before the bonuses, and the bonuses still count.` : ""),
+      `100 − (late % × ${per}), can go below 0, + early bonus + urgent points, kept between 0 and 100.` +
+      (zeroAt !== null ? ` ${zeroAt}% late scores 0 before the bonuses; worse than that is negative and eats into them.` : ""),
     measurement: [
       "Take the date promised to the customer on the sales order. Our own internal estimate is never used.",
       "Find the date the goods were DELIVERED, on the Malaysia calendar. An order sent in several deliveries is judged on its LAST one, because the customer has their order only when the last piece arrives.",
@@ -321,10 +329,10 @@ function deliveryText(
         ? `Late points, starting at 100 and losing ${per} per 1% late: ${lateRows.join(" · ")}.`
         : "Late orders cost no points.",
       earlyRows.length
-        ? `Early bonus, added after the late points (even at 0): ${earlyRows.join(" · ")}.`
+        ? `Early bonus, added after the late points (even below 0): ${earlyRows.join(" · ")}.`
         : "Delivering early earns nothing extra.",
       `Urgent points, for the share of urgent orders delivered on time or early: ${urgentRows.join(" · ")}. A month with no urgent orders adds nothing.`,
-      "Score = late points + early bonus + urgent points. It never goes above 100.",
+      "Score = late points + early bonus + urgent points. It never goes above 100 or below 0.",
       "That score is then multiplied by whatever weight this KPI was assigned.",
     ],
   };
@@ -465,23 +473,25 @@ export const KPI_CATALOG: KpiDef[] = [
     unit: "%",
     scoring: "AUTO",
     curve: "EFFICIENCY_BANDS",
-    efficiencyFloorPct: 80,
-    efficiencyFloorScore: 60,
-    efficiencyZeroPct: 75,
+    // HK-0226, Violet 2026-12-22: 1% = 1 point, capped at 100. All three at 0
+    // makes the bands one straight line (same numbers as department_efficiency).
+    efficiencyFloorPct: 0,
+    efficiencyFloorScore: 0,
+    efficiencyZeroPct: 0,
     purpose:
       "Every hour a production worker is paid for is an hour we quoted against a standard time. When the floor runs below its standard, the difference is not a number in a report — it is work we sold at one price and paid for at another.",
     definition:
-      "The standard minutes earned by completed job cards, divided by the hours actually worked in production departments, as a percentage. 100% means the floor produced exactly what the BOM said the work should take. This is the SAME figure the efficiency allowance and the daily report already use, so a worker's payslip and this KPI can never disagree.",
+      "The standard minutes earned by completed job cards, divided by the hours actually worked in production departments, as a percentage. 100% means the floor produced exactly what the BOM said the work should take. It is the Overall figure — helpers (杂工) included on both sides, as the Department Performance tab headlines it (owner 2026-12-09); a worker's own efficiency allowance is computed the same way per worker.",
     measurement: [
       "Earned minutes: every job card completed or transferred in the month, valued at its BOM standard time. A card with two people on it splits the credit.",
-      "Worked hours: hours logged against production departments only. Office and admin hours are not in the denominator.",
+      "Worked hours: hours logged against production departments only. Office and admin hours are not in the denominator. Helpers count on both sides — the Overall figure (owner 2026-12-09).",
       "Efficiency % = earned minutes ÷ (worked hours × 60) × 100.",
-      "100% or better scores the full 100 points. There is no bonus above 100 — beating the standard usually means the standard is wrong, not that the month was twice as good.",
-      "80% is the FLOOR and scores 60. Between 80% and 100% the score rises 2 points for every 1% of efficiency: 85% → 70, 90% → 80, 95% → 90.",
-      "Below the floor it falls away fast: 78% → 36, 76% → 12, and 75% or under scores 0. Work costed at 75% of its standard time is not work we can price.",
+      "1% = 1 point. The score is the efficiency itself: 50% scores 50, 80% scores 80, 90% scores 90, 96.7% scores 96.7.",
+      "100% or better scores the full 100 points, and that is the cap. There is no bonus above 100 — beating the standard usually means the standard is wrong, not that the month was twice as good.",
+      "There is no floor and no zero line: a month at 76% scores 76, not 12. Every point of efficiency counts the same from 0% to 100%.",
     ],
     formula:
-      "100% → 100 pts · 90% → 80 · 80% → 60 (the floor) · 78% → 36 · 75% or below → 0",
+      "1% = 1 pt · 50% → 50 · 80% → 80 · 90% → 90 · 100% or above → 100",
     defaultTarget: 100,
     defaultWeight: 30,
     available: true,
@@ -501,32 +511,36 @@ export const KPI_CATALOG: KpiDef[] = [
     // Kept apart from production_efficiency, which stays the payslip figure.
     key: "department_efficiency",
     label: "Department efficiency",
-    detail: "The Dashboard Experimental efficiency for the departments you are assigned. 100% is the norm",
+    detail: "The Department Performance efficiency of the departments you are assigned. 100% is the norm",
     shape: "RATIO",
     direction: "HIGHER_IS_BETTER",
     unit: "%",
     scoring: "AUTO",
     curve: "EFFICIENCY_BANDS",
-    efficiencyFloorPct: 80,
-    efficiencyFloorScore: 60,
-    efficiencyZeroPct: 75,
+    // HK-0131, Violet 2026-11-04: 1% = 1 score. All three at 0 makes the bands
+    // one straight line.
+    efficiencyFloorPct: 0,
+    efficiencyFloorScore: 0,
+    efficiencyZeroPct: 0,
     purpose:
-      "A department lead answers for how well their people's paid hours turn into finished work. This is the number they already watch on Dashboard Experimental, so the score never comes as a surprise.",
+      "A department lead answers for how well the department's paid hours turn into finished work. The department is scored, not the people on its list: it is the number they already watch on Employees > Department Performance, so the score never comes as a surprise.",
     definition:
-      "For the workers whose home department is one of the assigned departments: the production time their completed job cards earned, divided by the hours they clocked in production departments, as a percentage. It is the same figure Dashboard Experimental > People > Efficiency shows for those departments and month.",
+      "For the assigned department(s): the standard time earned by job cards completed in that department, divided by the hours clocked in that department, as a percentage — whoever did the work. It is the same figure Employees > Department Performance shows for that department and month.",
     measurement: [
-      "Workers: everyone whose home department (on their worker record) is one of the assigned departments. With no department assigned, the whole floor.",
-      "Production time: each completed or transferred job card in the month, valued at its standard time and shared between the people on it.",
-      "Clocked time: hours those workers logged against production departments that day. Days with no clocked hours are left out.",
-      "Efficiency % = production time ÷ clocked time × 100, over the whole month.",
-      "Scored like Production time efficiency: 100% or better scores the full 100, 80% is the floor and scores 60, and 75% or under scores 0.",
+      "Department: the hours and job cards recorded IN the assigned department, by anyone who worked there. With several departments assigned, earned and clocked time are added up across them. With no department assigned, all production departments.",
+      "Earned time: each job card completed or transferred in the department during the month, valued at its standard time, plus approved extra production time. Only people who clocked hours that day earn time.",
+      "Clocked time: hours logged against the department during the month. Helpers count on both sides — the Overall figure on the Department Performance tab (owner 2026-12-09).",
+      "Efficiency % = earned time ÷ clocked time × 100, over the whole month.",
+      "The score is the efficiency itself: 1% is 1 point, so 50% scores 50 and 79% scores 79. 100% or better scores the full 100.",
     ],
     formula:
-      "100% → 100 pts · 90% → 80 · 80% → 60 (the floor) · 78% → 36 · 75% or below → 0",
+      "1% = 1 pt · 50% → 50 · 79% → 79 · 90% → 90 · 100% or above → 100",
     defaultTarget: 100,
     defaultWeight: 30,
     available: true,
-    drillPath: "/dashboard-experimental?tab=people&sub=efficiency&month={period}",
+    // Opens /employees > Department Performance on the card's month
+    // (src/lib/employees-deep-link.ts reads tab + month).
+    drillPath: "/employees?tab=department-performance&month={period}",
     roles: ["OFFICE", "PRODUCTION", "QA"],
   },
   {
@@ -651,6 +665,131 @@ export const KPI_CATALOG: KpiDef[] = [
     available: true,
     roles: ["OFFICE", "QA", "SALES", "HR", "FINANCE", "PRODUCTION", "WAREHOUSE"],
   },
+  // ---- Factory employees (owner 2026-12-01: 「类似 chee 的 KPI 我要 set 给员工也
+  // 是啊 根据部门」). Each one is the worker's OWN figure, read from data the
+  // factory already records. Sources and limits: docs/features/worker-kpi.md.
+  {
+    key: "worker_efficiency",
+    label: "Personal production efficiency",
+    detail: "The worker's own standard minutes earned against their production hours. 100% is the norm",
+    shape: "RATIO",
+    direction: "HIGHER_IS_BETTER",
+    unit: "%",
+    scoring: "AUTO",
+    curve: "EFFICIENCY_BANDS",
+    efficiencyFloorPct: 80,
+    efficiencyFloorScore: 60,
+    efficiencyZeroPct: 75,
+    purpose:
+      "Every paid production hour was quoted against a standard time. This is the worker's own share of that: how much finished work their hours turned into.",
+    definition:
+      "The standard minutes of the job cards this worker completed in the month (shared cards split the credit), divided by their hours logged in production departments. It is the SAME per-worker figure the efficiency allowance pays on, so the KPI and the payslip can never disagree.",
+    measurement: [
+      "Earned minutes: every job card the worker completed or transferred in the month, at its BOM standard time. A card with two people on it splits the credit. Approved extra production time is added, as for the allowance.",
+      "Worked hours: the worker's hours logged against production departments only.",
+      "Efficiency % = earned minutes / (worked hours x 60) x 100.",
+      "Helpers have no personal efficiency, the same rule as the allowance, so the line shows no figure for them.",
+      "100% or better scores 100. 80% is the floor and scores 60; between them, 2 points per 1%. Below 80% it falls fast and 75% or under scores 0.",
+    ],
+    formula: "100% → 100 pts · 90% → 80 · 80% → 60 (the floor) · 78% → 36 · 75% or below → 0",
+    defaultTarget: 100,
+    defaultWeight: 40,
+    available: true,
+    // The Monthly Operations edition lists every worker's efficiency for the
+    // month from the same computeMonthlyEfficiencyByWorker this line reads.
+    drillPath: "/daily-report?edition=monthly&period={period}",
+    roles: ["WORKER"],
+    workerOnly: true,
+  },
+  {
+    key: "worker_attendance",
+    label: "Attendance and punctuality",
+    detail: "Working days present and on time, out of the working days in the month",
+    shape: "RATIO",
+    direction: "HIGHER_IS_BETTER",
+    unit: "%",
+    scoring: "AUTO",
+    curve: "TARGET_RATIO",
+    purpose:
+      "A line planned for ten people that starts with eight is late all day. Turning up, and turning up on time, is the part of the job everything else waits on.",
+    definition:
+      "Of the month's working days (Monday to Saturday, not a public holiday, inside the worker's employment), the share where the worker clocked in by 08:15. Days on approved leave are left out, so leave never counts against anyone.",
+    measurement: [
+      "Working days: Monday to Saturday, minus the public holidays set in HR, from the join date (or the 1st) to the last working day (or yesterday, while the month is still running).",
+      "Approved leave days, and days the attendance record marks as leave or holiday, are removed from the count.",
+      "On time: clocked in at or before 08:15 (08:00 plus the 15-minute grace the payroll uses).",
+      "Late: clocked in after 08:15. Absent: no clock-in at all on a working day.",
+      "Attendance % = on-time days / working days x 100. Against a target of 100%, 95% scores 95.",
+    ],
+    formula: "On-time days / working days x 100, scored against the target",
+    defaultTarget: 100,
+    defaultWeight: 20,
+    available: true,
+    roles: ["WORKER"],
+    workerOnly: true,
+  },
+  {
+    key: "worker_quality",
+    label: "Quality: no rework, no penalties",
+    detail: "QC fails on the worker's own job cards plus approved worker penalties. Each one costs 20 points",
+    shape: "RATIO",
+    direction: "LOWER_IS_BETTER",
+    unit: "count",
+    scoring: "AUTO",
+    curve: "PENALTY_PER_UNIT",
+    penaltyPerUnit: 20,
+    graceDays: 0,
+    purpose:
+      "A piece done twice is paid for twice and delivered late once. Getting it right first time is worth more than doing it fast.",
+    definition:
+      "The number of quality incidents in the month traceable to this worker: a WIP QC inspection that FAILED a job card they are a PIC on, plus each worker penalty approved against them in the month.",
+    measurement: [
+      "QC fails: completed WIP inspections of a job card, result FAIL, finished in the month, where the worker is PIC 1 or PIC 2 on that card.",
+      "Penalties: worker penalties in APPROVED status, dated in the month, with a line for this worker.",
+      "Incidents = QC fails + penalties.",
+      "No incidents scores 100. Each incident takes 20 points off: 1 → 80, 2 → 60, 5 or more → 0.",
+      "A month with no completed job cards and no incidents shows no figure rather than a free 100.",
+    ],
+    formula: "100 − 20 × (QC fails on own job cards + approved penalties)",
+    defaultTarget: 0,
+    defaultWeight: 20,
+    available: true,
+    roles: ["WORKER"],
+    workerOnly: true,
+  },
+  {
+    key: "worker_supervisor_rating",
+    label: "Supervisor rating",
+    detail: "Scored by the supervisor at month end. Not counted by the system",
+    shape: "RATIO",
+    direction: "HIGHER_IS_BETTER",
+    unit: "score",
+    scoring: "MANUAL",
+    curve: "MANUAL_SCORE",
+    purpose:
+      "Some of what makes a good worker never reaches a job card: helping the next station, keeping the area safe and tidy, following instructions without being chased. Only the supervisor sees it.",
+    definition:
+      "A score out of 100, entered by Super Admin for the supervisor at month end, with a written reason. A month that has not been rated shows 'not yet rated', never 0.",
+    measurement: [
+      "At month end the supervisor scores the worker out of 100 against the bands below, and writes the reason.",
+      "A normal, steady month is 60–69.",
+      "The score and the reason are kept with the month.",
+    ],
+    formula: "The supervisor's score out of 100, multiplied by this KPI's weight",
+    ratingGuide: [
+      "90–100 — Went clearly beyond the job: trained or covered for others, fixed a problem at the station before it spread, needed no reminders.",
+      "80–89 — Reliable and helpful all month. Follows instructions first time, keeps the area clean and safe, helps the next station without being asked.",
+      "70–79 — A good, steady month with the odd reminder.",
+      "60–69 — The ordinary month. Does the work asked, nothing more, nothing wrong. This is the default.",
+      "40–59 — Needed repeated reminders on instructions, tidiness or safety.",
+      "1–39 — A serious issue: ignored a safety rule, refused instructions, or caused a problem for others and did not raise it.",
+    ],
+    defaultTarget: 100,
+    defaultWeight: 20,
+    available: true,
+    roles: ["WORKER"],
+    workerOnly: true,
+  },
 ];
 
 export function kpiByKey(key: string): KpiDef | undefined {
@@ -664,8 +803,9 @@ export function kpisForRole(role: string): KpiDef[] {
 
 /**
  * PENALTY_PER_PCT's three parts, so the card can show the sum it scored.
- * The late part stops at 0 before the bonuses are added, so 10.5% late with
- * a full bonus scores the bonus, not 0 (owner 2026-10-08).
+ * The late part has no floor: 23.1% late at 5 per 1% is -15.5, and the
+ * bonuses are added to that; only the total stops at 0 (HK-0129, Violet
+ * 2026-11-03, replacing owner 2026-10-08's floor on the late part).
  */
 export function penaltyParts(
   def: Partial<Pick<KpiDef, "penaltyPerPct" | "earlyStepPct" | "earlyBonusPerStep" | "earlyMaxBonus" | UrgentRule>>,
@@ -677,7 +817,7 @@ export function penaltyParts(
   const step = Number(def.earlyStepPct) || 0;
   const early = Number(earlyPct) || 0;
   return {
-    late: Math.round(Math.max(0, 100 - actual * per) * 10) / 10,
+    late: Math.round((100 - actual * per) * 10) / 10,
     early:
       step > 0 && early > 0
         ? Math.min(
@@ -704,13 +844,12 @@ export function deliveryBreakdown(
   const per = Number.isFinite(Number(def.penaltyPerPct)) ? Number(def.penaltyPerPct) : 10;
   const step = Number(def.earlyStepPct) || 0;
   const bonus = Number(def.earlyBonusPerStep) || 0;
-  const raw = Math.round((100 - actual * per) * 10) / 10;
   const steps = step > 0 ? Math.floor((Number(earlyPct) || 0) / step + 1e-9) : 0;
   const u = urgentRule(def);
   const uSteps = urgentOnTimePct == null ? 0 : urgentSteps(urgentOnTimePct, u.step);
   return [
     `Late: ${n.late} of ${n.judged} orders = ${actual}% late → ${p.late} points` +
-      ` (100 − ${actual} × ${per} = ${raw}${raw < 0 ? ", never below 0" : ""})`,
+      ` (100 − ${actual} × ${per} = ${p.late})`,
     `Early: ${n.early} of ${n.judged} orders = ${earlyPct ?? 0}% early → +${p.early} points` +
       (step > 0 && bonus > 0
         ? ` (${steps} full ${step}% step(s) × +${bonus} = +${steps * bonus}${steps * bonus > p.early ? `, capped at +${p.early}` : ""})`
@@ -763,7 +902,7 @@ export function attainment(
   // lifts the score past 100.
   if (def.curve === "PENALTY_PER_PCT") {
     const p = penaltyParts(def, actual, earlyPct, urgentOnTimePct);
-    return Math.min(100, Math.round((p.late + p.early + p.urgent) * 10) / 10);
+    return Math.max(0, Math.min(100, Math.round((p.late + p.early + p.urgent) * 10) / 10));
   }
   // Same shape, but the actual is a COUNT (document-days late) rather than a
   // percentage, so nothing is normalised by a denominator first.

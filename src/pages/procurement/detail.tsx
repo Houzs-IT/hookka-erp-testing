@@ -1,11 +1,15 @@
+import { bindingIdForLine, cheapestBinding, uniqueSkuOptions } from "@/lib/cheapest-binding";
+import { todayYmdMY } from "@/lib/utils";
 import { useMemo, useState, useCallback, lazy, Suspense } from "react";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { PoSupplierDatesCard } from "@/components/po-supplier-dates-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { useToast } from "@/components/ui/toast";
+import { responseErrorMessage } from "@/lib/response-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 import {
@@ -27,12 +31,19 @@ import type {
 import {
   ArrowLeft, Download, Printer, ChevronRight, Package, FileText,
   CheckCircle, Send, Lock, Pencil, Save, X, Trash2, AlertTriangle, Mail,
-  GitCompare, ChevronDown, ChevronUp, Receipt,
+  GitCompare, ChevronDown, ChevronUp, Receipt, Copy,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useParams, useNavigate } from "react-router-dom";
 import { ObjectPageHeader } from "@/components/ui/object-page-header";
 import { buildPoEmailDraft, type PoEmailDraft } from "@/lib/po-email-draft";
+import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
+import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
+// Review C1-5: photos / videos / PDFs on the PO and on each of its lines.
+import { FlowFilesCard, LineFilesButton } from "@/components/flow-files";
+import { useFlowLineFiles } from "@/lib/use-flow-line-files";
+import { PoLineUnitSelect } from "@/components/po-line-unit-select";
+import { isPoEditable, hasReceivingGrn } from "@/lib/po-editable";
 
 const ComposeDialog = lazy(() =>
   import("@/pages/mail-center/compose").then((m) => ({ default: m.ComposeDialog })),
@@ -141,6 +152,8 @@ export default function PurchaseOrderDetailPage() {
     [resp]
   );
   const error: string | null = fetchError ?? (resp && resp.success === false ? resp.error || "Purchase order not found" : null);
+  // Review C1-5: every line's files in one request (rights: the component).
+  const lineFiles = useFlowLineFiles("PO", po?.id);
 
   // Auxiliary data needed for inline edit. Same endpoints procurement/index
   // already pulls — useCachedJson dedupes if the user navigated from there.
@@ -204,11 +217,7 @@ export default function PurchaseOrderDetailPage() {
   // gate the Mark Received button + show a Create GRN CTA when the
   // operator's at CONFIRMED / PARTIAL_RECEIVED with no GRN yet. Reads the
   // server-side reverse lookup, which is already scoped to this PO.
-  const hasPostedGrn = useMemo(
-    () =>
-      relatedGrns.some((g) => g.status === "POSTED" || g.status === "CONFIRMED"),
-    [relatedGrns],
-  );
+  const hasPostedGrn = useMemo(() => hasReceivingGrn(relatedGrns), [relatedGrns]);
 
   // ------- Edit mode state ------- (`editing` itself is declared above, where
   // it gates the raw-materials fetch)
@@ -217,11 +226,17 @@ export default function PurchaseOrderDetailPage() {
   const [editLines, setEditLines] = useState<EditLine[]>([]);
   const [rmSearch, setRmSearch] = useState("");
   const [saving, setSaving] = useState(false);
+  // Leaving the PO mid-edit by menu, link, Back or phone swipe asks first
+  // (review pass 2 H3-1 / C2-2); Save closes edit mode, so it never asks.
+  const [editDirty] = useFormDirty({ editExpectedDate, editNotes, editLines }, editing);
+  useNavGuard(editing && editDirty && !saving, "Your changes to this purchase order are not saved. Leave without saving?");
 
   // ------- Cancel-PO modal state (2.2) -------
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelling, setCancelling] = useState(false);
+  // HK-0119 — same modal, but closes the PO short instead of cancelling it.
+  const [closeShort, setCloseShort] = useState(false);
 
   // ------- Delete-PO state (DRAFT-only physical delete) -------
   const [deleting, setDeleting] = useState(false);
@@ -286,7 +301,7 @@ export default function PurchaseOrderDetailPage() {
     try {
       const body: Record<string, unknown> = { status: newStatus };
       if (newStatus === "RECEIVED") {
-        body.receivedDate = new Date().toISOString().split("T")[0];
+        body.receivedDate = todayYmdMY();
       }
       const res = await fetch(`/api/purchase-orders/${po.id}`, {
         method: "PUT",
@@ -335,7 +350,7 @@ export default function PurchaseOrderDetailPage() {
     const bindings = supplierMaterialBindings.filter(
       (b) => b.materialCode === rmCode && activeSupplierIds.has(b.supplierId),
     );
-    const main = bindings.find((b) => b.isMainSupplier) ?? bindings[0];
+    const main = cheapestBinding(bindings, todayYmdMY());
     const sid = main?.supplierId ?? "";
     setEditLines((prev) => [
       ...prev,
@@ -367,17 +382,14 @@ export default function PurchaseOrderDetailPage() {
     });
   };
 
-  const switchLineSupplier = (idx: number, sid: string) => {
-    if (!sid) return;
-    const line = editLines[idx];
-    const binding = supplierMaterialBindings.find(
-      (b) => b.materialCode === line.rmCode && b.supplierId === sid,
-    );
+  const switchLineSupplier = (idx: number, bindingId: string) => {
+    const binding = supplierMaterialBindings.find((b) => b.id === bindingId);
+    if (!binding) return;
     updateLine(idx, {
-      supplierId: sid,
-      supplierName: resolveSupplierName(sid),
-      supplierSku: binding?.supplierSku ?? line.supplierSku,
-      unitPriceSen: binding?.unitPrice ?? line.unitPriceSen,
+      supplierId: binding.supplierId,
+      supplierName: resolveSupplierName(binding.supplierId),
+      supplierSku: binding.supplierSku,
+      unitPriceSen: binding.unitPrice,
     });
   };
 
@@ -415,6 +427,8 @@ export default function PurchaseOrderDetailPage() {
     setSaving(true);
     try {
       const payload = {
+        // Refused (409) if someone else saved this PO after it was opened.
+        ...(po?.updatedAt ? { expectedUpdatedAt: po.updatedAt } : {}),
         supplierId: headerSupplierId,
         supplierName: editLines[0].supplierName || resolveSupplierName(headerSupplierId),
         expectedDate: editExpectedDate,
@@ -467,23 +481,24 @@ export default function PurchaseOrderDetailPage() {
     }
     setCancelling(true);
     try {
-      const today = new Date().toISOString().split("T")[0];
-      const annotation = `[CANCELLED ${today}: ${reason}]`;
+      const target = closeShort ? "CLOSED" : "CANCELLED";
+      const today = todayYmdMY();
+      const annotation = `[${target} ${today}: ${reason}]`;
       const newNotes = po.notes ? `${po.notes}\n${annotation}` : annotation;
       const res = await fetch(`/api/purchase-orders/${po.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "CANCELLED", notes: newNotes }),
+        body: JSON.stringify({ status: target, notes: newNotes }),
       });
       const body = await res.json().catch(() => ({})) as { success?: boolean; error?: string };
       if (!res.ok || !body.success) {
-        toast.error(body.error || `Failed to cancel (HTTP ${res.status})`);
+        toast.error(body.error || `Failed to ${closeShort ? "close" : "cancel"} (HTTP ${res.status})`);
         return;
       }
       invalidateCachePrefix("/api/purchase-orders");
       invalidateCachePrefix("/api/grn");
       fetchPO();
-      toast.success("Purchase order cancelled");
+      toast.success(closeShort ? "Purchase order closed" : "Purchase order cancelled");
       setShowCancelModal(false);
       setCancelReason("");
     } catch (err) {
@@ -545,6 +560,8 @@ export default function PurchaseOrderDetailPage() {
         poNo: po.poNo,
         supplierName: po.supplierName,
         supplierEmail: sup?.email,
+        supplierEmail2: sup?.email2,
+        supplierEmail3: sup?.email3,
         companyName: lh.name,
         pdfBase64: dataUri.slice(dataUri.indexOf(",") + 1),
       });
@@ -563,7 +580,10 @@ export default function PurchaseOrderDetailPage() {
   const markEmailed = async () => {
     if (!po) return;
     try {
-      await fetch(`/api/purchase-orders/${po.id}/mark-emailed`, { method: "POST" });
+      const res = await fetch(`/api/purchase-orders/${po.id}/mark-emailed`, { method: "POST" });
+      if (!res.ok) toast.error(await responseErrorMessage(res, "Could not mark the PO as emailed"));
+    } catch {
+      toast.error("Network error — the PO was not marked as emailed");
     } finally {
       invalidateCachePrefix("/api/purchase-orders");
       fetchPO();
@@ -621,7 +641,12 @@ export default function PurchaseOrderDetailPage() {
   // 2.2 — Cancel-with-reason gate: SUBMITTED / CONFIRMED / PARTIAL_RECEIVED.
   // DRAFT keeps its existing one-click Cancel (no reason needed for a PO
   // that never left the office). RECEIVED / CLOSED / CANCELLED are terminal.
-  const canCancelWithReason = ["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED"].includes(po.status);
+  // Not once a GRN is posted: the server refuses it (stock + cost would stay); Close PO instead.
+  const canCancelWithReason =
+    ["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED"].includes(po.status) && !hasPostedGrn;
+  // HK-0119 — short-close: the office bills from the PO without a GRN, so a
+  // PO the supplier under-delivered never reaches RECEIVED and its Close PO.
+  const canCloseShort = ["CONFIRMED", "PARTIAL_RECEIVED"].includes(po.status);
 
   // Determine available status advancement actions. 2.3 — Mark Received
   // only renders when a POSTED GRN exists for this PO; otherwise the
@@ -634,8 +659,12 @@ export default function PurchaseOrderDetailPage() {
   if (po.status === "SUBMITTED") {
     statusActions.push({ label: "Mark Confirmed", status: "CONFIRMED", variant: "primary" });
   } else if (po.status === "CONFIRMED") {
-    statusActions.push({ label: "Mark Partially Received", status: "PARTIAL_RECEIVED", variant: "outline" });
+    // BUG-2026-11-28-611: "Mark Partially Received" only once a GRN is posted,
+    // like Mark Fully Received. Shown bare, it flipped the status with nothing
+    // received; posting a GRN (the Create GRN button) sets PARTIAL_RECEIVED
+    // itself, and the server refuses the flip without a posted GRN.
     if (hasPostedGrn) {
+      statusActions.push({ label: "Mark Partially Received", status: "PARTIAL_RECEIVED", variant: "outline" });
       statusActions.push({ label: "Mark Fully Received", status: "RECEIVED", variant: "primary" });
     }
   } else if (po.status === "PARTIAL_RECEIVED") {
@@ -667,13 +696,9 @@ export default function PurchaseOrderDetailPage() {
   // route already permits supplier/line edits until a POSTED/CONFIRMED GRN
   // exists (purchase-orders.ts), so this gate just mirrors that server lock
   // instead of the old DRAFT-only rule. Once anything is received (posted GRN
-  // or receivedQty > 0) or the PO is terminal, it locks.
-  const isEditable =
-    !isCancelled &&
-    po.status !== "RECEIVED" &&
-    po.status !== "CLOSED" &&
-    !hasPostedGrn &&
-    totalReceived === 0;
+  // or receivedQty > 0) or the PO is terminal, it locks. Shared with the PO
+  // list's right-click Edit (src/lib/po-editable.ts, BUG-2026-11-27-593).
+  const isEditable = isPoEditable(po, hasPostedGrn);
 
   return (
     <div className="space-y-6">
@@ -701,6 +726,16 @@ export default function PurchaseOrderDetailPage() {
                 <Pencil className="h-4 w-4" /> Edit
               </Button>
             )}
+            {/* Review H2-2 / C2-5: New PO pre-filled from this one. */}
+            {!editing && (
+              <Button
+                variant="outline"
+                onClick={() => navigate(`/procurement/create?copyFrom=${encodeURIComponent(po.id)}`)}
+                title="Open a new PO with this supplier, lines and prices (dates and number blank)"
+              >
+                <Copy className="h-4 w-4" /> Copy as new
+              </Button>
+            )}
             {canEmail && !editing && (
               <div className="flex items-center gap-2">
                 {po.lastEmailedAt && (
@@ -718,6 +753,16 @@ export default function PurchaseOrderDetailPage() {
                 </Button>
               </div>
             )}
+            <Button variant="outline" onClick={async () => {
+              const { generatePurchaseOrderPdf, letterheadForPurchaseOrg } = await import("@/lib/generate-purchase-order-pdf");
+              const sup = allSuppliers.find((s) => s.id === po.supplierId);
+              const purchaseOrgCode = sup?.purchaseOrgCode || "HOOKKA";
+              const lh = letterheadForPurchaseOrg(purchaseOrgCode, orgsResp?.organisations);
+              // In-app preview: Print / Download / Open in new tab (review D1).
+              generatePurchaseOrderPdf({ ...po, purchaseOrgCode }, lh, { mode: "view" });
+            }}>
+              <FileText className="h-4 w-4" /> Preview
+            </Button>
             <Button variant="outline" onClick={async () => {
               const { generatePurchaseOrderPdf, letterheadForPurchaseOrg } = await import("@/lib/generate-purchase-order-pdf");
               // Print under the supplier's Purchase Company letterhead (HOOKKA /
@@ -739,7 +784,8 @@ export default function PurchaseOrderDetailPage() {
                 // GRN prints under the supplier's Purchase Company; accounting stays HOOKKA.
                 const sup = allSuppliers.find((s) => s.id === po.supplierId);
                 const lh = letterheadForPurchaseOrg(sup?.purchaseOrgCode || "HOOKKA", orgsResp?.organisations);
-                generateGRNPdf(po, lh);
+                // Opens the in-app preview; its Print button prints (review D1).
+                generateGRNPdf(po, lh, { mode: "view" });
               }}>
                 <Printer className="h-4 w-4" /> Print GRN
               </Button>
@@ -821,6 +867,17 @@ export default function PurchaseOrderDetailPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Review H2-8: supplier delivery Date 1 + revised 2/3/4 (never overwritten). */}
+      <PoSupplierDatesCard
+        poId={po.id}
+        dates={po.supplierDates}
+        cancelled={isCancelled}
+        onRecorded={() => {
+          invalidateCachePrefix("/api/purchase-orders");
+          fetchPO();
+        }}
+      />
 
       {/* Edit-mode form (editable until goods land — see isEditable). Replaces
           the read-only details/items cards while editing — the operator sees
@@ -914,7 +971,7 @@ export default function PurchaseOrderDetailPage() {
 
             {/* Line items */}
             {editLines.length > 0 && (
-              <div className="space-y-2">
+              <div className="space-y-2" {...LINE_GRID_PROPS}>
                 {editLines.map((line, idx) => {
                   // Active-only bindings — same gate as addLineFromRM so the
                   // dropdown can never offer a deactivated vendor.
@@ -922,7 +979,7 @@ export default function PurchaseOrderDetailPage() {
                     (b) => b.materialCode === line.rmCode && activeSupplierIds.has(b.supplierId),
                   );
                   return (
-                    <div key={idx} className="p-3 bg-[#FAF9F7] rounded border border-[#E2DDD8] overflow-x-auto">
+                    <div key={idx} data-line-row="" className="p-3 bg-[#FAF9F7] rounded border border-[#E2DDD8] overflow-x-auto">
                       <div className="grid grid-cols-8 gap-2 items-end" style={{ minWidth: "560px" }}>
                         <div className="col-span-2">
                           <label className="block text-xs text-[#6B7280] mb-1">RM Code</label>
@@ -943,13 +1000,13 @@ export default function PurchaseOrderDetailPage() {
                           {bindings.length > 0 ? (
                             <select
                               className="flex h-8 w-full rounded border border-[#E2DDD8] bg-white px-2 text-xs"
-                              value={line.supplierId}
+                              value={bindingIdForLine(uniqueSkuOptions(bindings), line)}
                               onChange={(e) => switchLineSupplier(idx, e.target.value)}
                             >
                               <option value="">Pick supplier…</option>
-                              {bindings.map((b) => (
-                                <option key={b.id} value={b.supplierId}>
-                                  {resolveSupplierName(b.supplierId)}{b.isMainSupplier ? " (main)" : ""}
+                              {uniqueSkuOptions(bindings).map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  {resolveSupplierName(b.supplierId)}{b.supplierSku ? ` · ${b.supplierSku}` : ""}{b.isMainSupplier ? " (main)" : ""}
                                 </option>
                               ))}
                             </select>
@@ -1000,7 +1057,7 @@ export default function PurchaseOrderDetailPage() {
                           <label className="block text-xs text-[#6B7280] mb-1">Qty</label>
                           <Input
                             className="h-8 text-xs"
-                            type="number"
+                            type="number" inputMode="decimal"
                             min={0}
                             onFocus={(e) => e.currentTarget.select()}
                             value={line.quantity}
@@ -1025,9 +1082,12 @@ export default function PurchaseOrderDetailPage() {
                         </div>
                         <div>
                           <label className="block text-xs text-[#6B7280] mb-1">Unit</label>
-                          <div className="h-8 flex items-center px-2 text-xs text-[#374151] bg-white rounded border border-[#E2DDD8]">
-                            {line.unit}
-                          </div>
+                          <PoLineUnitSelect
+                            className="w-full"
+                            value={line.unit}
+                            disabled={line.receivedQty > 0}
+                            onChange={(u) => updateLine(idx, { unit: u })}
+                          />
                         </div>
                         <div className="col-span-5 flex items-end justify-end">
                           <span className="text-xs font-medium text-[#1F1D1B]">
@@ -1128,6 +1188,7 @@ export default function PurchaseOrderDetailPage() {
                       <th className="h-10 px-4 text-right font-medium text-[#374151]">Received</th>
                       <th className="h-10 px-4 text-right font-medium text-[#374151]">Unit Price</th>
                       <th className="h-10 px-4 text-right font-medium text-[#374151]">Total</th>
+                      <th className="h-10 px-2 text-center font-medium text-[#374151]" title="Files on this line">Files</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1178,6 +1239,14 @@ export default function PurchaseOrderDetailPage() {
                           </td>
                           <td className="h-12 px-4 text-right text-[#4B5563]">{formatCurrency(item.unitPriceSen)}</td>
                           <td className="h-12 px-4 text-right font-medium text-[#1F1D1B]">{formatCurrency(item.totalSen)}</td>
+                          <td className="h-12 px-2 text-center">
+                            <LineFilesButton
+                              lineType="PO_LINE"
+                              lineId={item.id}
+                              files={lineFiles}
+                              lineLabel={`Line ${idx + 1} — ${internalCode || description}`}
+                            />
+                          </td>
                         </tr>
                       );
                     })}
@@ -1189,6 +1258,7 @@ export default function PurchaseOrderDetailPage() {
                       <td className="h-10 px-4 text-right font-semibold text-[#374151]">{totalReceived}</td>
                       <td className="h-10 px-4"></td>
                       <td className="h-10 px-4 text-right font-bold text-[#6B5C32]">{formatCurrency(po.totalSen)}</td>
+                      <td className="h-10 px-2"></td>
                     </tr>
                   </tfoot>
                 </table>
@@ -1202,7 +1272,7 @@ export default function PurchaseOrderDetailPage() {
           no SUBMITTED intermediate state — operator's flow skips it).
           Non-DRAFT POs get the relevant status-advance buttons + Cancel PO
           (status=CANCELLED, row preserved). */}
-      {!isCancelled && !editing && (statusActions.length > 0 || canCancelWithReason || showCreateGrnCta || canReceiveInline || isDraft) && (
+      {!isCancelled && !editing && (statusActions.length > 0 || canCancelWithReason || canCloseShort || showCreateGrnCta || canReceiveInline || isDraft) && (
         <Card>
           <CardContent className="p-4">
             <div className="flex items-center justify-between flex-wrap gap-3">
@@ -1245,11 +1315,19 @@ export default function PurchaseOrderDetailPage() {
                     <Trash2 className="h-4 w-4" /> {deleting ? "Deleting…" : "Delete PO"}
                   </Button>
                 )}
+                {canCloseShort && (
+                  <Button
+                    variant="outline"
+                    onClick={() => { setCloseShort(true); setShowCancelModal(true); }}
+                  >
+                    <Lock className="h-4 w-4" /> Close PO
+                  </Button>
+                )}
                 {canCancelWithReason && (
                   <Button
                     variant="outline"
                     className="text-red-600 border-red-200 hover:bg-red-50"
-                    onClick={() => setShowCancelModal(true)}
+                    onClick={() => { setCloseShort(false); setShowCancelModal(true); }}
                   >
                     Cancel PO
                   </Button>
@@ -1268,7 +1346,7 @@ export default function PurchaseOrderDetailPage() {
           <div className="bg-white rounded-lg shadow-xl w-full max-w-md">
             <div className="flex items-center justify-between p-5 border-b border-[#E2DDD8]">
               <div>
-                <h2 className="text-lg font-semibold text-[#1F1D1B]">Cancel Purchase Order</h2>
+                <h2 className="text-lg font-semibold text-[#1F1D1B]">{closeShort ? "Close Purchase Order" : "Cancel Purchase Order"}</h2>
                 <p className="text-xs text-[#6B7280] mt-0.5">{po.poNo}</p>
               </div>
               <Button
@@ -1283,7 +1361,7 @@ export default function PurchaseOrderDetailPage() {
             <div className="p-5 space-y-3">
               <div>
                 <label className="block text-sm font-medium text-[#374151] mb-1">
-                  Reason for cancellation <span className="text-[#9A3A2D]">*</span>
+                  {closeShort ? "Why is the rest not coming?" : "Reason for cancellation"} <span className="text-[#9A3A2D]">*</span>
                 </label>
                 <textarea
                   className="w-full min-h-[90px] rounded-md border border-[#E2DDD8] bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#6B5C32]/20 focus:border-[#6B5C32]"
@@ -1295,7 +1373,13 @@ export default function PurchaseOrderDetailPage() {
                   {cancelReason.trim().length}/10 minimum
                 </p>
               </div>
-              {po.status === "PARTIAL_RECEIVED" && (
+              {closeShort && (
+                <p className="text-xs text-[#6B7280]">
+                  Use this when the supplier delivered or billed less than ordered and nothing more is
+                  coming. The PO leaves Overdue POs; received stock, bills and payments stay as they are.
+                </p>
+              )}
+              {!closeShort && po.status === "PARTIAL_RECEIVED" && (
                 <div className="flex items-start gap-2 p-3 rounded border border-amber-200 bg-amber-50 text-xs text-amber-800">
                   <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
                   <span>
@@ -1306,7 +1390,7 @@ export default function PurchaseOrderDetailPage() {
               )}
               <p className="text-xs text-[#6B7280]">
                 Reason will be appended to PO notes as a tagged
-                <code className="mx-1 px-1 py-0.5 rounded bg-[#FAF9F7] text-[#374151]">[CANCELLED YYYY-MM-DD: …]</code>
+                <code className="mx-1 px-1 py-0.5 rounded bg-[#FAF9F7] text-[#374151]">[{closeShort ? "CLOSED" : "CANCELLED"} YYYY-MM-DD: …]</code>
                 annotation.
               </p>
             </div>
@@ -1320,11 +1404,11 @@ export default function PurchaseOrderDetailPage() {
               </Button>
               <Button
                 variant="primary"
-                className="bg-[#9A3A2D] hover:bg-[#7A2E24]"
+                className={closeShort ? undefined : "bg-[#9A3A2D] hover:bg-[#7A2E24]"}
                 onClick={submitCancel}
                 disabled={cancelling || cancelReason.trim().length < 10}
               >
-                {cancelling ? "Cancelling…" : "Cancel PO"}
+                {cancelling ? (closeShort ? "Closing…" : "Cancelling…") : closeShort ? "Close PO" : "Cancel PO"}
               </Button>
             </div>
           </div>
@@ -1367,6 +1451,10 @@ export default function PurchaseOrderDetailPage() {
           />
         </CardContent>
       </Card>
+
+      {/* Review C1-5: photos, videos and PDFs on this PO (shared /api/files,
+          resourceType "PO" — the same files the phone app shows). */}
+      {po && <FlowFilesCard resourceType="PO" resourceId={po.id} />}
 
       {/* Three-Way Match panel (Phase 4.3) — collapsible "tab" surfacing
           PO ↔ GRN ↔ PI variance per material. Hidden until the user clicks

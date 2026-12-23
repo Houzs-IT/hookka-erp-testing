@@ -26,14 +26,16 @@
 // ADDITIVE: imported only by files under src/pages/m/. No backend changes.
 // ===========================================================================
 import { type FormSpec, type FormValues, type SelectOption } from "./form-types";
-import { formLineFromServer, itemFromFormLine, soEditBlockers, soEditItemsBody, type SoEditHeader } from "../lib/so-edit";
+import { formLineFromServer, itemFromFormLine, soEditBlockers, soEditItemsBody, soExpectedUpdatedAt, type SoEditHeader } from "../lib/so-edit";
 import { mutateJson, refreshList, refreshOne, newIdOf } from "./mutate";
+import { todayYmdMY } from "@/lib/utils";
+import { resultAnswered } from "@/lib/idempotency-key";
 
 // ---------------------------------------------------------------------------
 // Small shared helpers.
 // ---------------------------------------------------------------------------
 function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
+  return todayYmdMY();
 }
 function s(v: unknown): string {
   return typeof v === "string" ? v : v == null ? "" : String(v);
@@ -195,6 +197,8 @@ export type SOCreatePrefill = {
 };
 
 export function newSalesOrderSpec(prefill?: SOCreatePrefill): FormSpec {
+  // Held across a lost response so a retry replays the same SO (dropped once the server answers).
+  let idemKey = "";
   // Map OCR-extracted item shape onto the SO line shape FormSheet expects.
   // Empty array if no prefill items — Quick Action create flow stays unchanged.
   const items = (prefill?.items ?? []).map((it) => ({
@@ -211,7 +215,7 @@ export function newSalesOrderSpec(prefill?: SOCreatePrefill): FormSpec {
     title: prefill ? "New Sales Order · from scan" : "New Sales Order",
     submitLabel: "Create (Draft)",
     note:
-      "Creates a Draft Sales Order. Confirm it (which runs the BOM + PO cascade) from the desktop app.",
+      "Creates a Draft Sales Order. Open it and tap Confirm to start production (BOM + production orders).",
     fields: SO_FIELDS,
     lineItems: SO_LINE,
     initial: {
@@ -239,9 +243,11 @@ export function newSalesOrderSpec(prefill?: SOCreatePrefill): FormSpec {
         status: "DRAFT",
         isServiceOrder: false,
       };
+      idemKey ||= uuid();
       const res = await mutateJson("/api/sales-orders", "POST", body, {
-        "Idempotency-Key": uuid(),
+        "Idempotency-Key": idemKey,
       });
+      if (resultAnswered(res)) idemKey = "";
       if (!res.ok) return { ok: false, error: res.error };
       // OCR accuracy: report the FINAL imported values against the raw scan.
       // Overlay the comparable fields onto the raw extraction so the diff in
@@ -315,6 +321,8 @@ export function editSalesOrderSpec(doc: Record<string, unknown>, id: string): Fo
         hookkaExpectedDD: s(v.hookkaExpectedDD),
         notes: s(v.notes),
         items: soEditItemsBody(arr(v.items).map((l, i) => itemFromFormLine(l, i))),
+        // Refused (409) if someone else saved this order after it was opened (BUG-2026-12-01-645).
+        ...(soExpectedUpdatedAt(doc) ? { expectedUpdatedAt: soExpectedUpdatedAt(doc) } : {}),
       };
       const res = await mutateJson(`/api/sales-orders/${encodeURIComponent(id)}`, "PUT", body);
       if (!res.ok) return { ok: false, error: res.error };
@@ -607,19 +615,27 @@ const INVOICE_FIELDS = [
   { name: "notes", label: "Notes", kind: "textarea" as const, full: true },
 ];
 
-export function newInvoiceSpec(): FormSpec {
+/** `deliveryOrderId` pre-picks the DO (a DO page's "Convert to Invoice"). */
+export function newInvoiceSpec(deliveryOrderId = ""): FormSpec {
+  // Phase 7 (I7-H2): same Idempotency-Key discipline as the desktop create — the
+  // key is held while an attempt is unresolved (timeout / network drop, so a
+  // retry replays the first result instead of billing the DO twice) and dropped
+  // as soon as the server answers. One spec = one open form = one key.
+  let idemKey = "";
   return {
     title: "New Invoice",
     submitLabel: "Generate",
     note:
       "An Invoice is generated from a delivered Delivery Order — the customer, lines, Amount and due date are filled in automatically. Pick the delivered DO to bill.",
     fields: INVOICE_FIELDS,
-    initial: { deliveryOrderId: "", notes: "" },
+    initial: { deliveryOrderId, notes: "" },
     submit: async (v) => {
       const body: Record<string, unknown> = { deliveryOrderId: s(v.deliveryOrderId) };
       const notes = s(v.notes);
       if (notes) body.notes = notes;
-      const res = await mutateJson("/api/invoices", "POST", body);
+      idemKey ||= uuid();
+      const res = await mutateJson("/api/invoices", "POST", body, { "Idempotency-Key": idemKey });
+      if (resultAnswered(res)) idemKey = "";
       if (!res.ok) return { ok: false, error: res.error };
       refreshList("/api/invoices", "/api/delivery-orders");
       const id = newIdOf(res.body);
@@ -1317,77 +1333,27 @@ export function recordPaymentSpec(doc: Record<string, unknown>, id: string): For
       paymentReference: "",
     },
     submit: async (v) => {
-      const amountSen = n(v.amount);
-      if (amountSen <= 0) return { ok: false, error: "Enter a payment amount." };
-      const body = {
-        paidAmount: paidSen + amountSen,
-        paymentMethod: s(v.paymentMethod) || "BANK_TRANSFER",
-        paymentDate: s(v.paymentDate) || undefined,
-        paymentReference: s(v.paymentReference),
-      };
-      const res = await mutateJson(`/api/invoices/${encodeURIComponent(id)}`, "PUT", body);
-      if (!res.ok) return { ok: false, error: res.error };
-      refreshOne(`/api/invoices/${encodeURIComponent(id)}`);
-      refreshList("/api/invoices");
-      return { ok: true };
+      // Loaded on first save: keeps verified-save out of the forms chunk.
+      const { recordInvoicePayment } = await import("../lib/invoice-payment");
+      const result = await recordInvoicePayment({
+        id,
+        opened: { totalSen, paidSen },
+        amountSen: n(v.amount),
+        method: s(v.paymentMethod) || "BANK_TRANSFER",
+        date: s(v.paymentDate) || undefined,
+        reference: s(v.paymentReference),
+      });
+      // Every outcome except "the server refused / nothing was read" may have changed the invoice.
+      if (result.touched) refreshInvoiceCaches(id);
+      return result.ok ? { ok: true } : { ok: false, error: result.error };
     },
   };
 }
 
-// ===========================================================================
-// STOCK ADJUSTMENT (Raw Material, REMOVE-ONLY) — POST /api/stock-adjustments
-// { type:"RM", itemId, qtyDelta (negative), unitCostSen:0, reason, notes }.
-// Only negative deltas are exposed on mobile: the backend values a stock-OUT by
-// FIFO on the existing cost layers, so no unit cost is needed (the mobile RM API
-// doesn't return one). Positive "found" adjustments — which WOULD need a cost to
-// value the new stock — stay on desktop. Matches inventory/adjustments.tsx.
-// ===========================================================================
-const ADJUST_REASON_OPTS: SelectOption[] = [
-  { value: "COUNT_CORRECTION", label: "Count correction (reduce)" },
-  { value: "DAMAGED", label: "Damaged" },
-  { value: "WRITE_OFF", label: "Write-off" },
-];
-
-export function stockAdjustmentSpec(doc: Record<string, unknown>, id: string): FormSpec {
-  const balance = n(doc.balanceQty);
-  const uom = s(doc.baseUOM);
-  return {
-    title: "Reduce Stock",
-    submitLabel: "Confirm Adjustment",
-    fields: [
-      { name: "reason", label: "Reason", kind: "select" as const, options: ADJUST_REASON_OPTS, required: true, full: true },
-      {
-        name: "qty",
-        label: `Quantity to remove${uom ? ` (${uom})` : ""}${balance > 0 ? ` — in stock: ${balance}` : ""}`,
-        kind: "number" as const,
-        required: true,
-        full: true,
-      },
-      { name: "notes", label: "Notes", kind: "textarea" as const, full: true },
-    ],
-    initial: { reason: "COUNT_CORRECTION", qty: 0, notes: "" },
-    submit: async (v) => {
-      const qty = n(v.qty);
-      if (qty <= 0) return { ok: false, error: "Enter a quantity to remove." };
-      if (balance > 0 && qty > balance) {
-        return { ok: false, error: `Only ${balance} in stock — can't remove ${qty}.` };
-      }
-      const body = {
-        type: "RM",
-        itemId: id,
-        qtyDelta: -qty, // remove-only
-        unitCostSen: 0, // stock-OUT is FIFO-valued; cost not needed
-        reason: s(v.reason) || "COUNT_CORRECTION",
-        notes: s(v.notes) || null,
-      };
-      const res = await mutateJson("/api/stock-adjustments", "POST", body);
-      if (!res.ok) return { ok: false, error: res.error };
-      refreshOne(`/api/raw-materials/${encodeURIComponent(id)}`);
-      refreshList("/api/raw-materials");
-      refreshList("/api/stock-adjustments");
-      return { ok: true };
-    },
-  };
+/** Every cached read a payment can change: the invoice, lists, aging, audit trail, customer + ledger figures. */
+function refreshInvoiceCaches(id: string): void {
+  refreshOne(`/api/invoices/${encodeURIComponent(id)}`);
+  refreshList("/api/invoices", "/api/audit-events", "/api/customers", "/api/accounting");
 }
 
 // ===========================================================================
@@ -1446,110 +1412,6 @@ export function editThreePlSpec(doc: Record<string, unknown>, id: string): FormS
       if (!res.ok) return { ok: false, error: res.error };
       refreshOne(`/api/drivers/${encodeURIComponent(id)}`);
       refreshList("/api/drivers");
-      return { ok: true };
-    },
-  };
-}
-
-// ===========================================================================
-// R&D PROJECT — create. Wires to /api/rd-projects POST (rd-projects.ts:383).
-// Required: name + productCategory. Optional: projectType, currentStage,
-// targetLaunchDate, totalBudget.
-// ===========================================================================
-const RD_CATEGORY_OPTS: SelectOption[] = [
-  { value: "BEDFRAME", label: "Bedframe" },
-  { value: "SOFA", label: "Sofa" },
-  { value: "ACCESSORY", label: "Accessory" },
-];
-const RD_STAGE_OPTS: SelectOption[] = [
-  { value: "CONCEPT", label: "Concept" },
-  { value: "DESIGN", label: "Design" },
-  { value: "PROTOTYPE", label: "Prototype" },
-  { value: "TESTING", label: "Testing" },
-  { value: "APPROVED", label: "Approved" },
-  { value: "PRODUCTION_READY", label: "Production Ready" },
-];
-
-export function newRdProjectSpec(): FormSpec {
-  return {
-    title: "New R&D Project",
-    submitLabel: "Create",
-    fields: [
-      { name: "name", label: "Project Name", kind: "text" as const, required: true, full: true },
-      { name: "productCategory", label: "Category", kind: "select" as const, options: RD_CATEGORY_OPTS, required: true, full: true },
-      { name: "currentStage", label: "Current Stage", kind: "select" as const, options: RD_STAGE_OPTS, full: true },
-      { name: "targetLaunchDate", label: "Target Launch Date", kind: "date" as const, full: true },
-      { name: "totalBudget", label: "Total Budget (RM)", kind: "money" as const, full: true },
-      { name: "description", label: "Description", kind: "textarea" as const, full: true },
-    ],
-    initial: {
-      name: "",
-      productCategory: "BEDFRAME",
-      currentStage: "CONCEPT",
-      targetLaunchDate: "",
-      totalBudget: 0,
-      description: "",
-    },
-    submit: async (v) => {
-      const body = {
-        name: s(v.name).trim(),
-        productCategory: s(v.productCategory),
-        description: s(v.description),
-        currentStage: s(v.currentStage) || "CONCEPT",
-        targetLaunchDate: s(v.targetLaunchDate),
-        totalBudget: n(v.totalBudget),
-      };
-      const res = await mutateJson("/api/rd-projects", "POST", body);
-      if (!res.ok) return { ok: false, error: res.error };
-      refreshList("/api/rd-projects");
-      const id = newIdOf(res.body);
-      return {
-        ok: true,
-        navigateTo: id ? `/m/rd/${encodeURIComponent(id)}` : undefined,
-      };
-    },
-  };
-}
-
-// ===========================================================================
-// USER MANAGEMENT — invite. Wires to /api/users/invite POST (users.ts:625).
-// SUPER_ADMIN-only on the backend; FE just opens the form. Body: { email,
-// displayName, role }. Backend generates 72h link.
-// ===========================================================================
-const USER_ROLE_OPTS: SelectOption[] = [
-  { value: "SUPER_ADMIN", label: "Super Admin" },
-  { value: "ADMIN", label: "Admin" },
-  { value: "MANAGER", label: "Manager" },
-  { value: "STAFF", label: "Staff" },
-  { value: "READ_ONLY", label: "Read Only" },
-];
-
-export function inviteUserSpec(): FormSpec {
-  return {
-    title: "Invite User",
-    submitLabel: "Send Invite",
-    fields: [
-      { name: "email", label: "Email", kind: "text" as const, required: true, full: true, placeholder: "name@hookka.com" },
-      { name: "displayName", label: "Display Name", kind: "text" as const, required: true, full: true },
-      { name: "role", label: "Role", kind: "select" as const, options: USER_ROLE_OPTS, required: true, full: true },
-    ],
-    initial: { email: "", displayName: "", role: "STAFF" },
-    validate: (v) => {
-      const e = s(v.email).trim();
-      if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) {
-        return "Enter a valid email address.";
-      }
-      return null;
-    },
-    submit: async (v) => {
-      const body = {
-        email: s(v.email).trim(),
-        displayName: s(v.displayName).trim(),
-        role: s(v.role) || "STAFF",
-      };
-      const res = await mutateJson("/api/users/invite", "POST", body);
-      if (!res.ok) return { ok: false, error: res.error };
-      refreshList("/api/users");
       return { ok: true };
     },
   };
@@ -1845,10 +1707,6 @@ export function createSpecFor(slug: string): FormSpec | null {
       return newCustomerSpec();
     case "suppliers":
       return newSupplierSpec();
-    case "rd":
-      return newRdProjectSpec();
-    case "usermgmt":
-      return inviteUserSpec();
     case "serviceorders":
       return newServiceOrderSpec();
     default:

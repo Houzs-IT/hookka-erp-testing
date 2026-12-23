@@ -222,7 +222,7 @@ export function StateCard({
           type="button"
           onClick={action.onClick}
           style={{
-            marginTop: 12, height: 40, padding: "0 16px", borderRadius: 999, border: "none", background: "var(--pl-round-btn)", color: M.taupe,
+            marginTop: 12, height: 44, padding: "0 18px", borderRadius: 999, border: "none", background: "var(--pl-round-btn)", color: M.taupe,
             fontFamily: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6,
           }}
         >

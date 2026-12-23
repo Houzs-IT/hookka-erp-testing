@@ -2,10 +2,12 @@
 // Mail Center — in-ERP shared inbox for hookka.com email.
 //
 // Architecture (see the owner's decision 2026-06-16):
-//   inbound : Cloudflare Email Routing → standalone email Worker → POST
+//   inbound : hookka.com MX is on Hostinger, so the live path is the Hostinger
+//             IMAP poller (mail-sync/, a GitHub Actions cron) → POST
 //             /api/mail-center/inbound (secret-guarded, machine-to-machine,
 //             registered BEFORE authMiddleware in worker.ts). That handler
-//             calls ingestInboundEmail() below.
+//             calls ingestInboundEmail() below. mail-inbound-worker/ (Cloudflare
+//             Email Routing) posts the same payload but is not deployed (HK-0150).
 //   outbound: replies reuse the existing Brevo/Resend sender (lib/email.ts).
 //             Added in P2.
 //   storage : three tables created lazily here (no migration file yet) so
@@ -24,7 +26,12 @@ import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requireSuperAdmin, requirePermission } from "../lib/rbac";
 import { getOrgId, DEFAULT_ORG_ID } from "../lib/tenant";
-import { sendMail } from "../lib/email";
+import { sendOrQueueMail } from "../lib/mail-send";
+import { deliveryStatus } from "../lib/mail-delivery";
+import { ensureMailParitySchema } from "../lib/mail-delivery-refresh";
+import { afterReplySent, findReplyConflict, replyingOn } from "../lib/mail-reply-guard";
+import { registerReplyGuardRoutes } from "./mail-reply-guard";
+import { selfApplyForRead } from "../lib/self-apply";
 import { validateMailAttachments } from "../lib/mail-attachments";
 import {
   EMAIL_RE,
@@ -56,6 +63,7 @@ import {
 } from "../lib/mail-acks";
 import { ensureOrgReporting, loadPeople } from "./org-chart";
 import { personKey, subtreeKeys, uplineKeys } from "../../lib/org-people";
+import { maskLoginLinks } from "../lib/mail-outbox-mask";
 import {
   DEFAULT_BUCKET,
   putFile,
@@ -289,9 +297,9 @@ export async function ensureMailSchema(db: D1Database): Promise<void> {
 // ---------------------------------------------------------------------------
 // Inbound ingestion — called by the worker.ts pre-auth handler.
 // ---------------------------------------------------------------------------
-// One inbound attachment as it arrives on the /inbound payload. The routing
-// worker (mail-inbound-worker — the ONE inbound channel since T-012 R13
-// retired the Hostinger IMAP poller) base64-encodes the raw bytes so the
+// One inbound attachment as it arrives on the /inbound payload. The sender
+// (the Hostinger IMAP poller in mail-sync/, or mail-inbound-worker if Email
+// Routing is ever switched on) base64-encodes the raw bytes so the
 // JSON POST stays credential-free; the ERP owns storage (uploads to Supabase
 // Storage here). Oversized files are dropped at the worker (see the size caps
 // there) so contentBase64 is always sane to decode here.
@@ -315,6 +323,10 @@ export interface InboundEmailPayload {
   references?: string[] | string;
   date?: string;
   attachments?: InboundAttachmentPayload[];
+  // The one @hookka.com box this copy was delivered to (SMTP envelope
+  // recipient / the IMAP box read). Set by both senders; files the mail under
+  // that box even when it was Bcc'd or the To: header names someone else.
+  deliveredTo?: string;
 }
 
 export type IngestResult =
@@ -467,10 +479,12 @@ export async function ingestInboundEmail(
   const cc = toArray(payload.cc);
   const recipients = [...to, ...cc];
 
-  // Which of OUR addresses did this hit? Prefer an explicit email_addresses
-  // match, else the first @hookka.com recipient, else just the first to:.
+  // Which of OUR addresses did this hit? The delivered-to box when the sender
+  // says (HK-0150); else an explicit email_addresses match, else the first
+  // @hookka.com recipient, else just the first to:.
+  const deliveredTo = (payload.deliveredTo || "").trim().toLowerCase();
   let mailbox = "";
-  for (const r of recipients) {
+  for (const r of deliveredTo ? [deliveredTo] : recipients) {
     const hit = await db
       .prepare(
         `SELECT address FROM email_addresses WHERE org_id = ? AND lower(address) = lower(?) LIMIT 1`,
@@ -483,14 +497,18 @@ export async function ingestInboundEmail(
     }
   }
   if (!mailbox) {
-    mailbox = recipients.find((r) => /@hookka\.com$/i.test(r)) || recipients[0] || "";
+    mailbox =
+      deliveredTo || recipients.find((r) => /@hookka\.com$/i.test(r)) || recipients[0] || "";
   }
 
   const now = new Date().toISOString();
   const sentAt = safeIso(payload.date, now);
   const subject = (payload.subject || "(no subject)").slice(0, 500);
-  const snippet = (payload.text || stripHtml(payload.html || "") || "")
-    .trim()
+  // Stored masked (#1764 follow-up): the thread search matches last_snippet
+  // with LIKE, so a raw sign-in link here could be recovered one character at
+  // a time by anyone with the mailbox in scope. Masked BEFORE the cut, so a
+  // link cut at 240 characters is never left half-visible.
+  const snippet = maskLoginLinks((payload.text || stripHtml(payload.html || "") || "").trim())
     .slice(0, 240);
 
   // Idempotency — the email worker may retry. Skip if we already stored this
@@ -499,12 +517,18 @@ export async function ingestInboundEmail(
   // This is what lets a re-run of the sync (with the new attachments-capable
   // payload) add attachments to emails that were first ingested before this
   // feature existed — see the "re-backfill" note in the PR description.
+  // The check is per mailbox (HK-0150): one mail to siti@ and lim@ arrives
+  // twice, once per box, and each person must get their own copy.
   if (payload.messageId) {
     const dup = await db
       .prepare(
-        `SELECT id, thread_id FROM email_messages WHERE org_id = ? AND message_id = ? LIMIT 1`,
+        `SELECT m.id, m.thread_id FROM email_messages m
+           JOIN email_threads t ON t.id = m.thread_id
+          WHERE m.org_id = ? AND m.message_id = ?
+            AND LOWER(COALESCE(t.mailbox_address, '')) = LOWER(?)
+          LIMIT 1`,
       )
-      .bind(orgId, payload.messageId)
+      .bind(orgId, payload.messageId, mailbox)
       // The pg driver camelCases result columns (db-pg.ts transform.column.from),
       // so thread_id arrives as threadId. Dual-read so dedupe returns the real
       // threadId instead of undefined on a retry.
@@ -552,15 +576,19 @@ export async function ingestInboundEmail(
     // the id the provider reported (provider_message_id). Brevo rewrites the
     // header with its own id, so a customer's In-Reply-To may name either —
     // match both, or every reply to a mail WE sent would start a new thread.
+    // Only a thread in THIS mailbox: another box's thread is not visible to
+    // this box's owner (HK-0150).
     const ref = await db
       .prepare(
-        `SELECT thread_id FROM email_messages
-          WHERE org_id = ?
-            AND (message_id IN (${placeholders})
-                 OR provider_message_id IN (${placeholders}))
+        `SELECT m.thread_id FROM email_messages m
+           JOIN email_threads t ON t.id = m.thread_id
+          WHERE m.org_id = ?
+            AND (m.message_id IN (${placeholders})
+                 OR m.provider_message_id IN (${placeholders}))
+            AND LOWER(COALESCE(t.mailbox_address, '')) = LOWER(?)
           LIMIT 1`,
       )
-      .bind(orgId, ...refs, ...refs)
+      .bind(orgId, ...refs, ...refs, mailbox)
       // Result columns come back camelCase (db-pg.ts transform.column.from), so
       // thread_id → threadId. Reading the snake key returned undefined → every
       // reply started a NEW thread instead of joining the referenced one.
@@ -713,7 +741,8 @@ function rowToThread(r: ThreadRow) {
     assignedToName: r.assignedToName ?? r.assigned_to_name ?? undefined,
     lastMessageAt: r.lastMessageAt ?? r.last_message_at ?? "",
     lastDirection: r.lastDirection ?? r.last_direction ?? "inbound",
-    lastSnippet: r.lastSnippet ?? r.last_snippet ?? "",
+    // A preview never carries a sign-in link (the thread itself shows it to the mailbox owner only).
+    lastSnippet: maskLoginLinks(r.lastSnippet ?? r.last_snippet ?? ""),
     messageCount: Number(r.messageCount ?? r.message_count ?? 0),
     unread: Number(r.myUnread ?? r.my_unread ?? r.unread ?? 0) === 1,
     starred: Number(r.starred ?? 0) === 1,
@@ -746,6 +775,12 @@ type MessageRow = {
   created_at: string | null;
   ack_required?: number | boolean | null;
   ack_due_at?: string | null;
+  // Parity rows 19/20: the outbox row of a queued send (joined as
+  // outbox_status) and the provider's Delivered / Bounced answer.
+  outbox_status?: string | null;
+  outboxStatus?: string | null;
+  delivery_status?: string | null;
+  deliveryStatus?: string | null;
   // The pg driver camelCases EVERY result column (db-pg.ts transform.column.from),
   // so the snake reads above arrive camelCased and the snake key is undefined.
   // Without dual-reads the detail view shows EMPTY messages. Dual-read like
@@ -802,6 +837,11 @@ function rowToMessage(r: MessageRow) {
     sentByName: r.sentByName ?? r.sent_by_name ?? undefined,
     ackRequired: Number(r.ackRequired ?? r.ack_required ?? 0) === 1,
     ackDueAt: r.ackDueAt ?? r.ack_due_at ?? null,
+    // queued / failed / delivered / bounced / null (lib/mail-delivery.ts).
+    deliveryStatus:
+      r.direction === "outbound"
+        ? deliveryStatus(r.outboxStatus ?? r.outbox_status, r.deliveryStatus ?? r.delivery_status)
+        : null,
     createdAt: r.createdAt ?? r.created_at ?? "",
   };
 }
@@ -1053,6 +1093,12 @@ app.get("/threads", async (c) => {
   const scope = await getMailScope(c, orgId);
   // A non-admin with no assigned address has no mailbox → sees nothing.
   if (!scope.isAdmin && scope.addresses.length === 0) return c.json([]);
+  // One-off: previews stored before they were masked (lib/mail-snippet-backfill.ts).
+  // Before the search below, which matches last_snippet. Never fails the list.
+  await selfApplyForRead("mail-center.snippet-mask", async () => {
+    const { maskStoredSnippets } = await import("../lib/mail-snippet-backfill");
+    await maskStoredSnippets(c.var.DB as never);
+  });
 
   const mailbox = c.req.query("mailbox");
   const status = c.req.query("status");
@@ -1179,12 +1225,43 @@ app.get("/threads/:id", async (c) => {
     return c.json({ error: "Thread not found" }, 404);
   }
 
+  // The outbox status rides along so a queued send shows "Queued, retrying" /
+  // "Not delivered" (parity row 19). If the parity columns cannot be applied
+  // yet, fall back to the plain read rather than failing the thread.
+  await selfApplyForRead("mail-center.parity", () => ensureMailParitySchema(c.var.DB));
   const msgs = await c.var.DB.prepare(
-    `SELECT * FROM email_messages WHERE org_id = ? AND thread_id = ? ORDER BY created_at ASC`,
+    `SELECT m.*, o.status AS outbox_status FROM email_messages m
+       LEFT JOIN outbox_emails o ON o.id = m.outbox_id
+      WHERE m.org_id = ? AND m.thread_id = ? ORDER BY m.created_at ASC`,
   )
     .bind(orgId, id)
-    .all<MessageRow>();
-  const mappedMsgs = (msgs.results ?? []).map(rowToMessage);
+    .all<MessageRow>()
+    .catch(() =>
+      c.var.DB.prepare(
+        `SELECT * FROM email_messages WHERE org_id = ? AND thread_id = ? ORDER BY created_at ASC`,
+      )
+        .bind(orgId, id)
+        .all<MessageRow>(),
+    );
+  // Sign-in links (password reset, invite) in INBOUND mail are shown only to
+  // the person the mailbox is assigned to (#1764 follow-up): access to a
+  // colleague's or a shared mailbox — granted, or through a wider scope level —
+  // must never be a way to take over the account a reset link was sent for.
+  // The owner still gets their own reset links. Accounts are one per person
+  // (owner 2026-12-13), so a shared mailbox has no sign-in of its own to reset.
+  const ownerRow = await c.var.DB.prepare(
+    `SELECT assigned_user_id FROM email_addresses WHERE org_id = ? AND LOWER(address) = LOWER(?) LIMIT 1`,
+  )
+    .bind(orgId, thread.mailboxAddress ?? thread.mailbox_address ?? "")
+    .first<{ assigned_user_id?: string | null; assignedUserId?: string | null }>()
+    .catch(() => null);
+  const mailboxOwner = ownerRow?.assignedUserId ?? ownerRow?.assigned_user_id ?? null;
+  const maskInbound = !(scope.userId && mailboxOwner && mailboxOwner === scope.userId);
+  const mappedMsgs = (msgs.results ?? []).map(rowToMessage).map((m) =>
+    maskInbound && m.direction !== "outbound"
+      ? { ...m, textBody: maskLoginLinks(m.textBody), htmlBody: maskLoginLinks(m.htmlBody) }
+      : m,
+  );
 
   // Attachments — load every attachment for THIS thread's messages, then stamp
   // a short-lived SIGNED Storage URL onto each and group them under their
@@ -1263,6 +1340,8 @@ app.get("/threads/:id", async (c) => {
 
   return c.json({
     thread: { ...rowToThread(thread), unread: false, readBy, audience },
+    // Colleagues writing a reply right now (parity row 21).
+    replying: await replyingOn(c.var.DB, orgId, id, scope.userId),
     messages: mappedMsgs.map((m) => ({
       ...m,
       attachments: attByMsg.get(m.id) ?? [],
@@ -1367,6 +1446,9 @@ function outboxAttachmentNames(raw: string | null): string[] {
 }
 
 const OUTBOX_STATUSES = ["PENDING", "RETRYING", "SENDING", "SENT", "FAILED"];
+// A Mail Center reply / compose queued for retry (lib/mail-send.ts) is an
+// outbox row too; its payload_json starts with this kind (envelopePayload).
+const NOT_MAIL_CENTER_SEND = `COALESCE(payload_json, '') NOT LIKE '{"kind":"mail-center-send"%'`;
 
 // GET /api/mail-center/outbox?status=&q=&limit=&offset= — the org's auto-sent
 // log (newest first). Returns metadata + a snippet + attachment NAMES; the full
@@ -1390,7 +1472,9 @@ app.get("/outbox", async (c) => {
   const offset = Math.max(parseInt(c.req.query("offset") || "0", 10) || 0, 0);
 
   try {
-    const where: string[] = ["org_id = ?"];
+    // Mail Center replies queued for retry (parity row 19) live on their
+    // thread, not in this auto-sent log.
+    const where: string[] = ["org_id = ?", NOT_MAIL_CENTER_SEND];
     const binds: (string | number)[] = [orgId];
     if (status && OUTBOX_STATUSES.includes(status)) {
       where.push("status = ?");
@@ -1417,7 +1501,7 @@ app.get("/outbox", async (c) => {
               body_html        AS "bodyHtml"
          FROM outbox_emails
         WHERE ${whereSql}
-        ORDER BY created_at DESC
+        ORDER BY created_at DESC, id DESC
         LIMIT ? OFFSET ?`,
     )
       .bind(...binds, limit, offset)
@@ -1432,10 +1516,10 @@ app.get("/outbox", async (c) => {
       lastError: r.lastError ?? null,
       sentAt: r.sentAt ?? null,
       createdAt: r.createdAt ?? "",
-      snippet: (
-        (r.bodyText && r.bodyText.trim()) ||
-        (r.bodyHtml ? stripHtml(r.bodyHtml) : "")
-      ).slice(0, 200),
+      // Sign-in links (invite / reset) only for a Mail Center admin (lib/mail-outbox-mask.ts).
+      snippet: ((s: string) => (scope.isAdmin ? s : maskLoginLinks(s)))(
+        ((r.bodyText && r.bodyText.trim()) || (r.bodyHtml ? stripHtml(r.bodyHtml) : "")).slice(0, 200),
+      ),
       attachmentNames: outboxAttachmentNames(r.attachmentsJson),
     }));
 
@@ -1443,7 +1527,7 @@ app.get("/outbox", async (c) => {
     // can show sent / failed / pending totals and surface any failures.
     const counts = { sent: 0, failed: 0, pending: 0 };
     const countRes = await c.var.DB.prepare(
-      `SELECT status, COUNT(*) AS n FROM outbox_emails WHERE org_id = ? GROUP BY status`,
+      `SELECT status, COUNT(*) AS n FROM outbox_emails WHERE org_id = ? AND ${NOT_MAIL_CENTER_SEND} GROUP BY status`,
     )
       .bind(orgId)
       .all<{ status: string; n: number | string }>();
@@ -1490,7 +1574,7 @@ app.get("/outbox/:id", async (c) => {
               body_text        AS "bodyText",
               body_html        AS "bodyHtml"
          FROM outbox_emails
-        WHERE org_id = ? AND id = ? LIMIT 1`,
+        WHERE org_id = ? AND id = ? AND ${NOT_MAIL_CENTER_SEND} LIMIT 1`,
     )
       .bind(orgId, id)
       .first<OutboxReadRow>();
@@ -1505,8 +1589,8 @@ app.get("/outbox/:id", async (c) => {
       lastAttemptAt: r.lastAttemptAt ?? null,
       sentAt: r.sentAt ?? null,
       createdAt: r.createdAt ?? "",
-      bodyText: r.bodyText ?? "",
-      bodyHtml: r.bodyHtml ?? "",
+      bodyText: scope.isAdmin ? r.bodyText ?? "" : maskLoginLinks(r.bodyText),
+      bodyHtml: scope.isAdmin ? r.bodyHtml ?? "" : maskLoginLinks(r.bodyHtml),
       attachmentNames: outboxAttachmentNames(r.attachmentsJson),
     });
   } catch (e) {
@@ -1926,8 +2010,8 @@ app.post("/test-inject", async (c) => {
 // same hard gate that protects user-account management in routes/users.ts),
 // independent of any mail-center:* permission grant.
 //
-// NOTE: this creates an in-ERP ADDRESS RECORD for hookka.com mail received via
-// Cloudflare Email Routing — it is NOT a Google/Gmail account. No Google API
+// NOTE: this creates an in-ERP ADDRESS RECORD for hookka.com mail (read from
+// Hostinger by mail-sync/) — it is NOT a Google/Gmail account. No Google API
 // is touched here.
 // ---------------------------------------------------------------------------
 
@@ -2565,6 +2649,9 @@ async function storeOutboundAttachments(
   );
 }
 
+// Reply guard heartbeat + waiting-count badge (parity rows 13 + 21).
+registerReplyGuardRoutes(app, getMailScope, (db, userId) => senderName(db, userId));
+
 // POST /api/mail-center/threads/:id/reply — send an outbound reply via the
 // shared sender (Brevo when BREVO_API_KEY is set — hookka.com is verified
 // there, so replies SEND today without any MX change), then record it.
@@ -2600,6 +2687,10 @@ app.post("/threads/:id/reply", async (c) => {
     ackDueHours?: number;
     // Inline outbound attachments (images + PDF), base64 (no data: prefix).
     attachments?: OutboundAttachmentBody[];
+    // Reply guard (parity row 21): the newest message the sender had on
+    // screen; `force` sends past a colleague's newer reply.
+    afterMessageId?: string | null;
+    force?: boolean;
   };
   const body: ReplyBody = await c.req
     .json<ReplyBody>()
@@ -2612,10 +2703,10 @@ app.post("/threads/:id/reply", async (c) => {
   }
 
   const attachments = body.attachments ?? [];
-  // This route, like /compose, sends SYNCHRONOUSLY via sendMail and BYPASSES
-  // the outbox, so the outbox's MAX_ATTACHMENT_TOTAL_BYTES guard does NOT
-  // protect it — own the cap here (same 5 MB decoded / 10-file / images+PDF
-  // rule the frontend mirrors). Interactive path → reject clearly.
+  // This route, like /compose, sends SYNCHRONOUSLY first (lib/mail-send.ts)
+  // and only queues on a passing failure, so own the cap here (same 5 MB
+  // decoded / 10-file / images+PDF rule the frontend mirrors). Interactive
+  // path → reject clearly.
   const attachCheck = validateMailAttachments(attachments);
   if (!attachCheck.ok) {
     return c.json({ error: attachCheck.error || "Invalid attachments." }, 400);
@@ -2660,7 +2751,23 @@ app.post("/threads/:id/reply", async (c) => {
   )
     .bind(orgId, id)
     .all<MessageRow>();
-  const history: ThreadMessageLite[] = (msgs.results ?? []).map(rowToMessage);
+  const historyRows = (msgs.results ?? []).map(rowToMessage);
+  const history: ThreadMessageLite[] = historyRows;
+
+  // Reply guard: a colleague replied after the newest message this sender
+  // saw. Refuse once with who and when; the sender may then force it.
+  const userId = getUserId(
+    c as unknown as { get: (k: string) => string | undefined },
+  );
+  if (!body.force) {
+    const clash = findReplyConflict(historyRows, body.afterMessageId ?? null, userId);
+    if (clash) {
+      return c.json(
+        { code: "already_replied", ...clash, error: `${clash.by} already replied.` },
+        409,
+      );
+    }
+  }
 
   const mode = body.mode === "reply_all" ? "reply_all" : "reply";
   const ours = [fromAddress, mailbox].filter(Boolean);
@@ -2705,7 +2812,13 @@ app.post("/threads/:id/reply", async (c) => {
   const references = referencesChain(base?.referenceIds, base?.messageId);
   const headers = buildThreadingHeaders({ messageId, inReplyTo, references });
 
-  const result = await sendMail(c.env, from, {
+  // Parity row 19: send now; on a passing provider failure the mail is
+  // queued for retry and recorded on the thread as "Queued, retrying" rather
+  // than answered 502 (which would make the operator send it twice).
+  await ensureMailParitySchema(c.var.DB);
+  const rowId = crypto.randomUUID();
+  const result = await sendOrQueueMail(c, {
+    from,
     to,
     cc,
     bcc,
@@ -2713,35 +2826,26 @@ app.post("/threads/:id/reply", async (c) => {
     text: text || undefined,
     html: htmlBody,
     headers,
-    // Forward the validated attachments (already capped at 5 MB / 10 files /
-    // images+PDF above). Omitted when empty so the payload is byte-identical to
-    // the pre-attachment behaviour.
-    ...(attachments.length > 0 ? { attachments } : {}),
+    // The validated attachments (already capped at 5 MB / 10 files /
+    // images+PDF above).
+    attachments,
+    messageRowId: rowId,
   });
-  if (!result.ok) {
+  if (result.status === "error") {
     return c.json({ error: result.error || "failed to send reply" }, 502);
   }
-  // Sent, but the provider could not carry something (staging's free
-  // MailSlurp plan drops threading headers). Never silent.
-  if (result.warning) {
-    console.warn("[mail-center] reply sent with a downgrade:", result.warning);
-  }
 
-  const userId = getUserId(
-    c as unknown as { get: (k: string) => string | undefined },
-  );
   const fromName = await senderName(c.var.DB, userId);
 
   const now = new Date().toISOString();
-  const snippet = (text || stripHtml(htmlBody)).slice(0, 240);
-  const rowId = crypto.randomUUID();
+  const snippet = maskLoginLinks(text || stripHtml(htmlBody)).slice(0, 240);
   await c.var.DB.prepare(
     `INSERT INTO email_messages
        (id, org_id, thread_id, direction, message_id, in_reply_to, reference_ids,
         from_address, from_name, to_addresses, cc_addresses, bcc_addresses,
         subject, text_body, html_body, sent_at, received_at,
-        sent_by_user_id, sent_by_name, provider_message_id, created_at)
-     VALUES (?, ?, ?, 'outbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sent_by_user_id, sent_by_name, provider_message_id, outbox_id, created_at)
+     VALUES (?, ?, ?, 'outbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       rowId,
@@ -2765,7 +2869,8 @@ app.post("/threads/:id/reply", async (c) => {
       now,
       userId,
       fromName || null,
-      result.id ?? null,
+      result.status === "sent" ? result.providerId : null,
+      result.status === "queued" ? result.outboxId : null,
       now,
     )
     .run();
@@ -2800,14 +2905,37 @@ app.post("/threads/:id/reply", async (c) => {
     });
   }
 
+  // No longer writing; an unassigned email becomes the replier's (row 13).
+  // Best effort: the reply is already sent and recorded.
+  const assigned = await afterReplySent(c.var.DB, {
+    orgId,
+    threadId: id,
+    assignedToUserId: thread.assignedToUserId ?? thread.assigned_to_user_id ?? null,
+    me: userId,
+    myName: fromName || null,
+  }).catch((e: unknown) => {
+    console.warn("[mail-center] auto-assign after reply failed:", e);
+    return false;
+  });
+
   await emitAudit(c, {
     resource: "mail-center",
     resourceId: id,
     action: "reply",
-    after: { messageId: rowId, from: fromAddress, to, cc, bcc: bcc.length, mode },
+    after: {
+      messageId: rowId,
+      from: fromAddress,
+      to,
+      cc,
+      bcc: bcc.length,
+      mode,
+      ...(result.status === "queued" ? { queued: true } : {}),
+      ...(assigned ? { assignedTo: userId } : {}),
+      ...(body.force ? { forced: true } : {}),
+    },
   });
 
-  return c.json({ ok: true, messageId: rowId, to, cc });
+  return c.json({ ok: true, messageId: rowId, to, cc, queued: result.status === "queued" });
 });
 
 // POST /api/mail-center/compose — start a NEW outbound conversation (the reply
@@ -2869,10 +2997,10 @@ app.post("/compose", async (c) => {
     return c.json({ error: "message body is required" }, 400);
   }
 
-  // This route sends SYNCHRONOUSLY via sendMail and BYPASSES the outbox, so the
-  // outbox's MAX_ATTACHMENT_TOTAL_BYTES guard does NOT protect it — own the cap
-  // here (same 5 MB decoded / 10-file / images+PDF rule the frontend mirrors).
-  // Interactive path → reject clearly, never silently drop the attachment.
+  // This route sends SYNCHRONOUSLY first (lib/mail-send.ts) and only queues on
+  // a passing failure, so own the cap here (same 5 MB decoded / 10-file /
+  // images+PDF rule the frontend mirrors). Interactive path → reject clearly,
+  // never silently drop the attachment.
   const attachCheck = validateMailAttachments(attachments);
   if (!attachCheck.ok) {
     return c.json({ error: attachCheck.error || "Invalid attachments." }, 400);
@@ -2904,7 +3032,11 @@ app.post("/compose", async (c) => {
   const messageId = newMessageId();
   const headers = buildThreadingHeaders({ messageId });
 
-  const result = await sendMail(c.env, from, {
+  // Parity row 19: send now, queue for retry on a passing provider failure.
+  await ensureMailParitySchema(c.var.DB);
+  const rowId = crypto.randomUUID();
+  const result = await sendOrQueueMail(c, {
+    from,
     to,
     cc,
     bcc,
@@ -2912,20 +3044,17 @@ app.post("/compose", async (c) => {
     text,
     html: htmlBody,
     headers,
-    // Forward the validated attachments (already capped at 5 MB / 10 files /
-    // images+PDF above). Omitted when empty so the payload is byte-identical to
-    // the pre-attachment behaviour.
-    ...(attachments.length > 0 ? { attachments } : {}),
+    // The validated attachments (already capped at 5 MB / 10 files /
+    // images+PDF above).
+    attachments,
+    messageRowId: rowId,
   });
-  if (!result.ok) {
+  if (result.status === "error") {
     // Surface the REAL provider error instead of a blank "send failed" — the
     // owner needs to see WHY (e.g. "No email provider configured" when staging
     // has no BREVO_API_KEY, or a Brevo "sender not authenticated" after the
     // domain moved to Hostinger). Same transparency as the reply path.
     return c.json({ error: result.error || "send failed" }, 502);
-  }
-  if (result.warning) {
-    console.warn("[mail-center] compose sent with a downgrade:", result.warning);
   }
 
   const userId = getUserId(
@@ -2934,9 +3063,8 @@ app.post("/compose", async (c) => {
   const fromName = await senderName(c.var.DB, userId);
 
   const now = new Date().toISOString();
-  const snippet = text.slice(0, 200);
+  const snippet = maskLoginLinks(text).slice(0, 200);
   const threadId = crypto.randomUUID();
-  const rowId = crypto.randomUUID();
 
   // NEW thread row — outbound-initiated, so last_direction='outbound',
   // message_count=1, unread=0 (we sent it; nothing for us to read). The
@@ -2956,8 +3084,8 @@ app.post("/compose", async (c) => {
     `INSERT INTO email_messages
        (id, org_id, thread_id, direction, message_id, from_address, from_name,
         to_addresses, cc_addresses, bcc_addresses, subject, text_body, html_body,
-        sent_at, sent_by_user_id, sent_by_name, provider_message_id, created_at)
-     VALUES (?, ?, ?, 'outbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sent_at, sent_by_user_id, sent_by_name, provider_message_id, outbox_id, created_at)
+     VALUES (?, ?, ?, 'outbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       rowId,
@@ -2975,7 +3103,8 @@ app.post("/compose", async (c) => {
       now,
       userId,
       fromName || null,
-      result.id ?? null,
+      result.status === "sent" ? result.providerId : null,
+      result.status === "queued" ? result.outboxId : null,
       now,
     )
     .run();
@@ -3010,10 +3139,11 @@ app.post("/compose", async (c) => {
       cc,
       bcc: bcc.length,
       ...(forwardOf ? { forwardOf } : {}),
+      ...(result.status === "queued" ? { queued: true } : {}),
     },
   });
 
-  return c.json({ ok: true, threadId, messageId: rowId }, 201);
+  return c.json({ ok: true, threadId, messageId: rowId, queued: result.status === "queued" }, 201);
 });
 
 // PATCH /api/mail-center/threads/:id — mutate a thread: assign / resolve /

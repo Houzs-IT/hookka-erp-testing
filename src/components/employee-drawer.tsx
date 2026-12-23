@@ -32,6 +32,8 @@ import {
 // One money parser. NOTE: hours/day, OT multiplier and efficiency threshold %
 // below are NOT money and deliberately keep `parseFloat`.
 import { moneyFieldToSen } from "@/lib/money-field";
+import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { useNavGuard } from "@/lib/use-nav-guard";
 
 /** Only what the drawer touches — the page owns the full Worker type. */
 export type EmployeeDraft = {
@@ -77,10 +79,18 @@ export type EmployeeDraft = {
   bankAccount: string;
   /** Outsourced rather than own staff — drives the OSC-### series. */
   isOutsource: boolean;
+  /**
+   * Helper / 杂工 (owner 2026-11-11): assists others, scans no completions of
+   * their own. Hours still count as Production Hours; no personal efficiency,
+   * no efficiency allowance, left out of production efficiency.
+   */
+  isHelper: boolean;
   /** "MONTHLY" (default) or "DAILY". */
   payMode: string;
   /** Rate per day worked, sen. Only used when payMode is DAILY. */
   dailyRateSen: number;
+  /** Their number in Houzs HRMS (HK0001). Empty = clock records are not sent to HRMS. */
+  hrmsEmployeeNo: string;
 };
 
 export type { DepartmentOption };
@@ -139,6 +149,13 @@ export function EmployeeDrawer({
   // the list cannot wipe what is being typed — which a props-syncing effect
   // would have done, and which also made this a setState-inside-an-effect.
   const [draft, setDraft] = useState<EmployeeDraft | null>(employee);
+  // Esc or a click beside the drawer asks "Discard your changes?" once the
+  // draft differs from the person as opened; nothing happens mid-save
+  // (review pass 2 C2-1 follow-up). Cancel / ✕ still close at once.
+  const guard = useFormDiscardGuard(draft, { open: !!employee && !!draft, onClose, busy: saving });
+  // Menu, link, Back or phone swipe ask "Leave without saving?" too
+  // (review pass 2 H3-1 follow-up).
+  useNavGuard(guard.dirty, "You have an unsaved employee. Leave without saving?");
 
   if (!employee || !draft) return null;
   const set = <K extends keyof EmployeeDraft>(k: K, v: EmployeeDraft[K]) =>
@@ -155,11 +172,13 @@ export function EmployeeDrawer({
   // Shown when they ARE resigned, and also whenever a date is already on the
   // record — otherwise flipping someone back to ACTIVE hides a stale leaving
   // date that nobody can see or clear.
-  const showResignedAt = draft.status === "RESIGNED" || Boolean(draft.resignedAt);
+  // Inactive is a leaver too and needs the last working day (owner 2026-11-21).
+  const isLeaver = draft.status === "RESIGNED" || draft.status === "INACTIVE";
+  const showResignedAt = isLeaver || Boolean(draft.resignedAt);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true">
-      <div className="flex-1 bg-black/25" onClick={saving ? undefined : onClose} />
+      <div className="flex-1 bg-black/25" onMouseDown={guard.onBackdrop} />
       <div className="flex h-full w-full max-w-[420px] flex-col bg-white shadow-xl">
         <div className="flex items-start justify-between border-b border-[#E2DDD8] px-4 py-3">
           <div className="min-w-0">
@@ -273,11 +292,11 @@ export function EmployeeDrawer({
                 pay them for months they were gone. */}
             {showResignedAt && (
               <Field
-                label="Resigned on"
+                label="Last working day"
                 hint={
-                  draft.status === "RESIGNED"
-                    ? "Required — payroll stops at this date."
-                    : "Not resigned; this date is ignored and cleared on save."
+                  isLeaver
+                    ? "Required — payroll, headcount and attendance stop after this date."
+                    : "Still employed; this date is ignored and cleared on save."
                 }
               >
                 <Input
@@ -300,6 +319,14 @@ export function EmployeeDrawer({
               <Input
                 value={draft.nationality}
                 onChange={(e) => set("nationality", e.target.value)}
+                className="mt-0.5 h-8 text-xs"
+              />
+            </Field>
+            <Field label="HRMS employee no" hint="Their number in Houzs HRMS, e.g. HKFW0001. Empty = clock records are not sent to HRMS." full>
+              <Input
+                value={draft.hrmsEmployeeNo}
+                onChange={(e) => set("hrmsEmployeeNo", e.target.value.toUpperCase())}
+                placeholder="HKFW0001"
                 className="mt-0.5 h-8 text-xs"
               />
             </Field>
@@ -333,6 +360,22 @@ export function EmployeeDrawer({
                 />
                 Outsourced (paid per day, numbered OSC-###)
               </label>
+            </Field>
+            <Field label="Role on the floor" full>
+              <label className="mt-1 flex items-center gap-2 text-[11px] text-[#374151]">
+                <input
+                  type="checkbox"
+                  checked={draft.isHelper}
+                  onChange={(e) => set("isHelper", e.target.checked)}
+                />
+                Helper (assists others — no personal efficiency, no efficiency allowance)
+              </label>
+              {draft.isHelper && (
+                <p className="mt-1 text-[10px] text-[#6B7280]">
+                  Their clocked hours still count as Production Hours. Department efficiency
+                  leaves them out and shows an &quot;Overall&quot; figure that includes them.
+                </p>
+              )}
             </Field>
             {draft.isOutsource && (
               <>

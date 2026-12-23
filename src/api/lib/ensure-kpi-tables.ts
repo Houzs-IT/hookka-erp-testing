@@ -173,6 +173,25 @@ const DDL: string[] = [
      updated_at   TIMESTAMP NOT NULL DEFAULT NOW(),
      PRIMARY KEY (org_id, kpi_key)
    )`,
+  // One row per (subject, month) Super Admin has SETTLED (2026-12-01, worker
+  // KPIs → payslip). The per-KPI lines go to kpi_periods with locked_at; this
+  // row freezes what the month PAYS: the score, the payout settings in force
+  // and the amount in sen. The payslip reads payout_sen from here and only
+  // from here, so an open month pays nothing and a later change to the bonus
+  // ladder cannot move a settled payslip (src/api/lib/kpi-allowance.ts).
+  `CREATE TABLE IF NOT EXISTS kpi_settlements (
+     subject_id        TEXT NOT NULL,
+     period            TEXT NOT NULL,
+     org_id            TEXT NOT NULL DEFAULT 'hookka',
+     score             DOUBLE PRECISION,
+     payout_mode       TEXT NOT NULL DEFAULT 'SCORE_ONLY',
+     payout_amount_sen INTEGER NOT NULL DEFAULT 0,
+     payout_bands      TEXT NOT NULL DEFAULT '[]',
+     payout_sen        INTEGER NOT NULL DEFAULT 0,
+     settled_by        TEXT,
+     settled_at        TIMESTAMP NOT NULL DEFAULT NOW(),
+     PRIMARY KEY (org_id, subject_id, period)
+   )`,
   `ALTER TABLE kpi_assignments ADD COLUMN IF NOT EXISTS assigned_by TEXT`,
   // DEV-36: which department production_efficiency is scored on. NULL / '' =
   // Overall; 'FAB_CUT' or 'FAB_CUT:SOFA' otherwise (parseEfficiencyScope).

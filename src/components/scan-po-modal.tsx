@@ -20,6 +20,7 @@ import { resolveScanParty } from "@/lib/scan-party-resolve";
 import { usePartyAliases, teachPartyAlias } from "@/lib/party-alias-client";
 import { moneyFieldToSen } from "@/lib/money-field";
 import { toConsignmentOrderBody, hasCustomSpecials, type ScanTarget } from "@/lib/scan-po-target";
+import { todayYmdMY } from "@/lib/utils";
 
 // Background scan queue dispatch — shared with scan-supplier-modal. >2-file
 // drops POST to /api/scan-queue/upload + navigate to /scan-queue/<batchId>
@@ -933,13 +934,17 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
       if (!hub.hubId) hubless.push(po.poNo || "(no PO no.)");
     }
     if (hubless.length > 0) {
-      const ok = window.confirm(
-        `${hubless.length} PO(s) matched NO delivery hub:\n\n${hubless.join(", ")}\n\n` +
+      const ok = await confirm({
+        title: "No delivery hub",
+        danger: true,
+        confirmLabel: "Create without hub",
+        message:
+          `${hubless.length} PO(s) matched NO delivery hub:\n\n${hubless.join(", ")}\n\n` +
           `Their ${isCO ? "COs" : "SOs"} would be created WITHOUT a hub — State falls back to the raw PDF text, ` +
           `and DO grouping / 3PL rates won't resolve it. Pick a hub in the Delivery Hub ` +
           `dropdown (or add the hub under Customers, then re-open this scan) before creating.\n\n` +
           `Create WITHOUT hub anyway?`,
-      );
+      });
       if (!ok) return;
     }
 
@@ -1148,7 +1153,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
           // alongside Customer PO.
           customerSOId: po.customerSO ?? null,
           deliveryHubId: resolvedHubId,
-          companySODate: new Date().toISOString().split("T")[0],
+          companySODate: todayYmdMY(),
           // The "Delivery Date" on a customer PO is what the customer
           // expects — that's customerDeliveryDate. hookkaExpectedDD is
           // computed downstream by Production Planning (customer DD minus
@@ -1250,7 +1255,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
           customerState: hub.state || po.deliveryHub,
           customerPOId: po.poNo,
           deliveryHubId: hub.hubId,
-          companySODate: po.poDate || new Date().toISOString().split("T")[0],
+          companySODate: po.poDate || todayYmdMY(),
           hookkaExpectedDD: po.deliveryDate,
           terms: po.terms,
           isUrgent: po.isUrgent,
@@ -1532,6 +1537,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
       }
       return next;
     });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when the row COUNT changes; re-running on every claudeRows edit would re-tick rows the operator unticked
   }, [claudeRows.length, parseResult?.purchaseOrders.length]);
 
   // Ask the server which of the scanned customer POs are ALREADY orders. Purely

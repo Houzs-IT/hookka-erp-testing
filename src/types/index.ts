@@ -577,6 +577,9 @@ export type Supplier = {
   contactPerson: string;
   phone: string;
   email: string;
+  // 2nd / 3rd address, Cc'd on the PO email (P6). Absent on old payloads.
+  email2?: string;
+  email3?: string;
   address: string;
   state: string;
   paymentTerms: string;
@@ -599,6 +602,8 @@ export type Supplier = {
   currency?: string;
   sstRegNo?: string;
   bankAccount?: string;
+  /** Can use trade finance (owner 2026-11-23). */
+  tfEligible?: boolean;
 };
 
 export type POItem = {
@@ -626,6 +631,12 @@ export type PurchaseOrder = {
   orderDate: string;
   expectedDate: string;
   receivedDate: string | null;
+  // Review H2-3 / C2-7: GRNs that received this PO (list GET only).
+  grnRefs?: Array<{ id: string; grnNumber: string; receiveDate: string; status?: string }>;
+  grnNumbers?: string;
+  grnDate?: string;
+  // Review H2-8: supplier delivery Date 1 + revised 2/3/4 (null = not given).
+  supplierDates?: [string | null, string | null, string | null, string | null];
   notes: string;
   // Purchase company that buys on this PO (HOOKKA / OHANA / sister co).
   // Mirrors the supplier-level default in Supplier.purchaseOrgCode but is
@@ -637,6 +648,9 @@ export type PurchaseOrder = {
   // Client-side only: line items flattened for the PO list's global search
   // (src/lib/po-items-search.ts). Never sent by the API.
   itemsSearchText?: string;
+  // HK-0114 — /api/purchase-orders/stats only: every line covered by received
+  // or invoiced qty, so the Overdue POs widget skips it.
+  deliveredInFull?: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -726,6 +740,9 @@ export type ChartOfAccount = {
   pnlCategory?: "FIXED" | "VARIABLE" | "OTHERS";
   /** False = header/parent account; journals must post to leaf accounts. */
   isPostable?: boolean;
+  /** Ticked "Estimate every month" (owner 2026-10-21): the running month's
+   *  P&L shows it at last month's amount while nothing is recorded. */
+  estimateMonthly?: boolean;
 };
 
 export type JournalLine = {
@@ -741,6 +758,8 @@ export type JournalEntry = {
   entryNo: string;
   date: string;
   description: string;
+  // Optional, its own field (owner 2026-10-19 「先做 Reference 栏」).
+  reference?: string | null;
   lines: JournalLine[];
   status: "DRAFT" | "POSTED" | "REVERSED";
   lifecycleState?: string;
@@ -898,11 +917,12 @@ export type EInvoice = {
   customerTIN?: string;
   submissionId?: string;
   uuid?: string;
-  status: "PENDING" | "SUBMITTED" | "VALID" | "INVALID" | "CANCELLED";
+  status: "PENDING" | "SUBMITTED" | "VALID" | "INVALID" | "REJECTED" | "CANCELLED";
   submittedAt?: string;
   validatedAt?: string;
   errorMessage?: string;
   xmlContent?: string;
+  // Sen (BUG-2026-10-20-345 — the columns are integer).
   totalExcludingTax: number;
   taxAmount: number;
   totalIncludingTax: number;
@@ -1002,8 +1022,10 @@ export type SupplierMaterialBinding = {
    * was missing from this type, so the scanner could not see it.
    */
   supplierDescription?: string;
+  /** Latest PI or PO for this supplier and code; older than 4 months = no longer supplied. */
+  lastOrderedAt?: string;
   unitPrice: number;
-  currency: "MYR" | "RMB";
+  currency: "MYR" | "CNY";
   leadTimeDays: number;
   paymentTerms: string;
   moq: number;
@@ -1022,7 +1044,7 @@ export type PriceHistory = {
   materialCode: string;
   oldPrice: number;
   newPrice: number;
-  currency: "MYR" | "RMB";
+  currency: "MYR" | "CNY";
   changedDate: string;
   // The date the price takes effect (effective-dated model). Falls back to
   // changedDate for rows that predate the column.
@@ -1232,7 +1254,7 @@ export type GoodsInTransit = {
   actualArrival: string | null;
   customsClearanceDate: string | null;
   customsStatus: "N/A" | "PENDING" | "CLEARED" | "HELD";
-  currency: "MYR" | "RMB";
+  currency: "MYR" | "CNY";
   productCost: number;
   shippingCost: number;
   customsDuty: number;
@@ -1555,8 +1577,15 @@ export type ProofOfDelivery = {
   receiverIC: string;
   signatureDataUrl: string;
   photoDataUrls: string[];
+  /** Photos already uploaded when taken (review H3-4); the server copies
+   *  them into photoDataUrls on the POD write. */
+  photoIds?: string[];
+  /** Server time each uploaded photo arrived (C2-3). */
+  photoServerTimes?: string[];
   remarks: string;
+  /** Server time of the POD write (C2-3); the phone's clock is in deviceDeliveredAt. */
   deliveredAt: string;
+  deviceDeliveredAt?: string | null;
   capturedBy: string;
 };
 
@@ -1608,11 +1637,18 @@ export type BalanceSheetEntry = {
   category: "CURRENT_ASSET" | "FIXED_ASSET" | "CURRENT_LIABILITY" | "LONG_TERM_LIABILITY" | "EQUITY";
   balance: number;
   asOfDate: string;
+  /** Its Chart of Accounts parent, for the sheet's parent rows (2026-10-21; src/lib/bs-groups.ts). */
+  parentCode?: string | null;
+  parentName?: string | null;
 };
 
 // --- GRN & 3-Way Matching ---
 export type GRNItem = {
   poItemIndex: number;
+  // Review H1-5: the PO this line receives (multi-PO receipts); the server
+  // fills the header PO on legacy lines.
+  poId?: string;
+  poNumber?: string;
   materialCode: string;
   supplierSKU?: string;
   materialName: string;
@@ -1722,6 +1758,9 @@ export type CreditNote = {
   noteNumber: string;
   invoiceId: string;
   invoiceNumber: string;
+  /** Present when the note credits several invoices (2026-12-07); a
+      single-invoice note carries one part built from invoiceId. */
+  allocations?: { invoiceId: string; invoiceNo: string; amountSen: number }[];
   customerId: string;
   customerName: string;
   date: string;

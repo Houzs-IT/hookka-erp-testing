@@ -50,7 +50,8 @@ test("Cash Flow: the month's own column or none — never another month's", () =
 
 test("each screen reads its desktop endpoint", () => {
   const pl = read(dir + "PlScreen.tsx");
-  assert.match(pl, /useCachedJson<StmtResp>\(`\/api\/accounting\/pl-statement\?period=\$\{period\}&line=\$\{line\}`\)/);
+  assert.match(pl, /useCachedJson<StmtResp>\(url, undefined, \{ retryStale: true \}\)/);
+  assert.match(pl, /`\/api\/accounting\/pl-statement\?period=\$\{period\}&line=\$\{line\}\$\{basisQs\(basis\)\}`/);
   assert.match(pl, /const shown = foldStatementRows\(rows, folded\);/);
   assert.match(pl, /const head = plHeadline\(rows, net\);/);
   assert.match(pl, /company|COMPANY\.HOOKKA\.name/);
@@ -64,15 +65,18 @@ test("each screen reads its desktop endpoint", () => {
   assert.match(bs, /sides\.diff === 0 \? "Balanced ✓" : checkLabel\(sides\.diff\)/);
   for (const t of ["CURRENT ASSETS LESS CURRENT LIABILITIES", "FINANCED BY", "TOTAL EQUITY + NON-CURRENT LIABILITIES"]) assert.ok(bs.includes(t), t);
   const ov = read(dir + "OverviewScreen.tsx");
-  assert.match(ov, /`\/api\/accounting\/overview-trend\?months=\$\{range\}`/);
-  assert.match(ov, /rmPct: p \? shareOfSales\(p\.rm\.usedSen, p\.netSalesSen\) : null/, "the desktop's own share");
-  assert.match(ov, /dlPct: p \? shareOfSales\(p\.labourSen, p\.netSalesSen\) : null/);
+  // Batch 3: the prototype's bar cards — the same read and the desktop's own share and explanation.
+  assert.match(ov, /\/api\/accounting\/overview-trend\?months=/);
+  assert.match(ov, /shareOfSales\(m\.pnl\.rm\.usedSen, m\.pnl\.netSalesSen\)/, "the desktop's own share");
+  assert.match(ov, /shareOfSales\(m\.pnl\.labourSen, m\.pnl\.netSalesSen\)/);
+  assert.match(ov, /explainMonth/, "a bar opens how the desktop makes that month's figure");
 });
 
 test("the menu now lists the four reports; failures and empty months are said in words", () => {
   const route = read(dir + "FinanceRoute.tsx");
-  for (const k of ["overview", "pl", "cashflow", "bs"]) assert.match(route, new RegExp(`\\n  ${k}: \\(\\) => <`), k);
+  for (const k of ["materialtrend", "pl", "cashflow", "bs"]) assert.match(route, new RegExp(`\\n  ${k}: \\(\\) => <`), k);
+  assert.match(route, /screen === "overview" \? \(\) => <FinanceTabsScreen initial="ov" \/>/, "the old Overview link opens the merged screen on its Overview tab");
   for (const f of ["PlScreen.tsx", "CashFlowScreen.tsx", "BalanceSheetScreen.tsx", "OverviewScreen.tsx"]) {
-    assert.match(read(dir + f), /<FinanceNote tone="error">/, `${f}: a failed read says so`);
+    assert.match(read(dir + f), /<FinState icon=\{CloudOff\} bg="#FBE7E3" c=\{F\.neg\} t="Couldn't load the /, `${f}: a failed read says so`);
   }
 });

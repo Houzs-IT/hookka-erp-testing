@@ -10,7 +10,7 @@
 //   card read (and follows its link when it has a mobile screen). Switching
 //   tabs, loading, searching or filtering marks nothing. "Mark all read" is an
 //   explicit header action and always covers ALL unread rows; while a search
-//   or filter hides some, it asks first (the /m `window.confirm` pattern).
+//   or filter hides some, it asks first (the in-app confirm dialog).
 // • Search + one filter sheet (Category · Read status · Severity, single-select
 //   each, AND together) — rules in lib/notification-filters.ts. State lives in
 //   the URL (`q`, `cat`, `read`, `sev`), so Back restores it. Counts (tab badge,
@@ -62,6 +62,7 @@ import {
 } from "lucide-react";
 import type { Notification } from "@/types";
 import { isUnread } from "@/lib/notifications-feed";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { MobileHeader, SegmentedSwitch } from "../components";
 import { M, M_ACCENT, SEMANTIC, titleCaseStatus } from "../theme";
 import { useNotificationFeed, type NotificationFeed } from "../lib/use-notification-feed";
@@ -83,6 +84,7 @@ import { useDebounced } from "../lib/use-debounced";
 import { AnnouncementsList, NewAnnouncementButton } from "./AnnouncementsScreen";
 import { NotificationFilterSheet } from "./NotificationFilterSheet";
 import { useNewAnnouncementSheet } from "../lib/use-new-announcement-sheet";
+import { useBack } from "../lib/use-back";
 
 type UpdatesView = "notifications" | "announcements";
 
@@ -96,7 +98,7 @@ const SHADOW_SEG = "0 1px 2px rgba(31,29,27,.08),0 6px 14px -6px rgba(31,29,27,.
 const SHADOW_HEADER_ACTION = "0 1px 2px rgba(31,29,27,.06),0 6px 16px -8px rgba(31,29,27,.22)";
 
 export function UpdatesScreen() {
-  const navigate = useNavigate();
+  const goBack = useBack();
   const [params, setParams] = useSearchParams();
   const view: UpdatesView = params.get("view") === "announcements" ? "announcements" : "notifications";
   const feed = useNotificationFeed();
@@ -115,6 +117,7 @@ export function UpdatesScreen() {
   // ALWAYS every unread row, whatever is filtered. Nothing filtered → no
   // prompt (as today, and as the desktop bell / page). Something filtered →
   // the list on screen is not "all", so say so before writing.
+  const { confirm } = useConfirm();
   const markAllRead = async () => {
     const ids = feed.items.filter(isUnread).map((n) => n.id);
     if (ids.length === 0 || markAllBusy) return;
@@ -122,10 +125,13 @@ export function UpdatesScreen() {
     const filtering = applied.q.trim() !== "" || activeFilterCount(applied.filters) > 0;
     if (
       filtering &&
-      !window.confirm(
-        `Mark all ${ids.length} unread notification${ids.length === 1 ? "" : "s"} as read? ` +
+      !(await confirm({
+        title: "Mark all as read?",
+        message:
+          `Mark all ${ids.length} unread notification${ids.length === 1 ? "" : "s"} as read? ` +
           "This includes notifications hidden by your search or filters.",
-      )
+        confirmLabel: "Mark all read",
+      }))
     )
       return;
     setMarkAllBusy(true);
@@ -138,7 +144,7 @@ export function UpdatesScreen() {
     <>
       <MobileHeader
         title="Updates"
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         menu
         trailing={
           view === "notifications" ? (

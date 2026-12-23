@@ -27,12 +27,6 @@ import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import {
-  saveBomAndSyncCards,
-  CardsBusyError,
-  type BomWrite,
-  type CardSyncResult,
-} from "./jobcard-sync";
-import {
   resolveWipTokens,
   type BomVariantContext,
 } from "../lib/bom-wip-breakdown";
@@ -41,6 +35,11 @@ import {
   aggregateWipTimes,
   countProductsWithoutActiveBom,
 } from "../lib/wip-times-core";
+import {
+  previewJobCardMinutesForBomChanges,
+  syncJobCardMinutesToBomChanges,
+  type SavedBomChange,
+} from "../lib/bom-edit-card-sync";
 
 const app = new Hono<Env>();
 
@@ -58,6 +57,16 @@ type BomRow = {
   sizeCode: string | null;
   sizeLabel: string | null;
 };
+
+type SavableBomRow = BomRow & { id: string; l1Processes: string | null };
+
+function savedBomChange(row: SavableBomRow, newWipComponents: string): SavedBomChange {
+  return {
+    productCode: row.productCode,
+    before: row,
+    after: { ...row, wipComponents: newWipComponents },
+  };
+}
 
 type BomProcess = {
   deptCode?: string;
@@ -255,11 +264,6 @@ function mutateMatchingNodes(
   return count;
 }
 
-// The BOM rows and the job cards are written in one transaction, so a failure
-// saves nothing and the same save can be retried.
-const BUSY_RESPONSE = (c: Parameters<typeof saveBomAndSyncCards>[0], e: CardsBusyError) =>
-  c.json({ success: false, error: e.message }, 503);
-
 app.put("/", async (c) => {
   const denied = await requirePermission(c, "bom", "update");
   if (denied) return denied;
@@ -308,6 +312,7 @@ app.put("/", async (c) => {
        bt.baseModel        AS "baseModel",
        bt.category         AS "category",
        bt.wipComponents    AS "wipComponents",
+       bt.l1Processes      AS "l1Processes",
        p.defaultVariants   AS "defaultVariants",
        p.sizeCode          AS "sizeCode",
        p.sizeLabel         AS "sizeLabel"
@@ -316,11 +321,11 @@ app.put("/", async (c) => {
      WHERE bt.orgId = ? AND UPPER(bt.versionStatus) = 'ACTIVE'`,
   )
     .bind(orgId)
-    .all<BomRow & { id: string }>();
+    .all<SavableBomRow>();
 
   let updatedBomCount = 0;
   let updatedNodeCount = 0;
-  const bomWrites: BomWrite[] = [];
+  const savedChanges: SavedBomChange[] = [];
 
   for (const row of result.results ?? []) {
     if (!row.wipComponents) continue;
@@ -357,43 +362,26 @@ app.put("/", async (c) => {
     );
     if (nodesUpdated > 0) {
       const newJson = JSON.stringify(tree);
-      bomWrites.push({
-        stmt: c.var.DB.prepare(
-          `UPDATE bom_templates SET wipComponents = ? WHERE id = ? AND orgId = ?`,
-        ).bind(newJson, row.id, orgId),
-        productCode: row.productCode,
-        before: row.wipComponents,
-        after: newJson,
-      });
+      await c.var.DB.prepare(
+        `UPDATE bom_templates SET wipComponents = ? WHERE id = ? AND orgId = ?`,
+      )
+        .bind(newJson, row.id, orgId)
+        .run();
       updatedBomCount++;
       updatedNodeCount += nodesUpdated;
+      savedChanges.push(savedBomChange(row, newJson));
     }
   }
 
-  // dryRun: nothing is written; the response lists the job cards the save
-  // would change, for the confirm pop-up.
-  const dryRun = (body as { dryRun?: unknown }).dryRun === true;
-  let jobCards: CardSyncResult;
-  try {
-    jobCards = await saveBomAndSyncCards(
-      c,
-      bomWrites,
-      new Set(bomWrites.map((w) => `${w.productCode}::${deptCode}`)),
-      { preview: dryRun },
-    );
-  } catch (e) {
-    if (e instanceof CardsBusyError) return BUSY_RESPONSE(c, e);
-    throw e;
-  }
+  const jobCardMinutes = await syncJobCardMinutesToBomChanges(c, savedChanges);
   return c.json({
     success: true,
-    dryRun,
     updatedBomCount,
     updatedNodeCount,
     wipLabel,
     deptCode,
     minutes,
-    jobCards,
+    jobCardMinutes,
   });
 });
 
@@ -528,6 +516,7 @@ app.post("/bulk-import", async (c) => {
        bt.baseModel        AS "baseModel",
        bt.category         AS "category",
        bt.wipComponents    AS "wipComponents",
+       bt.l1Processes      AS "l1Processes",
        p.defaultVariants   AS "defaultVariants",
        p.sizeCode          AS "sizeCode",
        p.sizeLabel         AS "sizeLabel"
@@ -536,19 +525,17 @@ app.post("/bulk-import", async (c) => {
      WHERE bt.orgId = ? AND UPPER(bt.versionStatus) = 'ACTIVE'`,
   )
     .bind(orgId)
-    .all<BomRow & { id: string }>();
+    .all<SavableBomRow>();
   const bomRows = result.results ?? [];
 
   // Parse each BOM tree once and cache the variant context. Each item's
   // pass then walks the cached parsed structures in memory.
   type BomCache = {
     id: string;
-    productCode: string;
+    row: SavableBomRow;
     tree: BomWipNode[];
     ctx: BomVariantContext;
     dirty: boolean;
-    depts: Set<string>;
-    before: string;
   };
   const bomCache: BomCache[] = [];
   for (const row of bomRows) {
@@ -575,7 +562,7 @@ app.post("/bulk-import", async (c) => {
       row.sizeLabel,
       defaults,
     );
-    bomCache.push({ id: row.id, productCode: row.productCode, tree: tree as BomWipNode[], ctx, dirty: false, depts: new Set(), before: row.wipComponents });
+    bomCache.push({ id: row.id, row, tree: tree as BomWipNode[], ctx, dirty: false });
   }
 
   // Per-item update pass over the cache. We DON'T write until after the
@@ -601,7 +588,6 @@ app.post("/bulk-import", async (c) => {
       );
       if (nodesUpdated > 0) {
         bom.dirty = true;
-        bom.depts.add(item.deptCode);
         updatedBomCount++;
         updatedNodeCount += nodesUpdated;
       }
@@ -615,39 +601,46 @@ app.post("/bulk-import", async (c) => {
     });
   }
 
-  // Write the dirty BOMs and the matching job cards in one transaction: the
-  // whole import lands or none of it does, so a failed import can be re-run.
-  // A dry run previews the job cards too (nothing is written either way).
+  // Write the dirty BOMs back, one row per UPDATE. Sequential to keep
+  // error reporting per-row simple and to avoid pile-up under load.
   let appliedBomCount = 0;
-  let cards: { jobCards?: CardSyncResult } = {};
-  {
-    const bomWrites: BomWrite[] = [];
-    const pairs = new Set<string>();
+  const savedChanges: SavedBomChange[] = [];
+  if (!dryRun) {
     for (const bom of bomCache) {
       if (!bom.dirty) continue;
-      const after = JSON.stringify(bom.tree);
-      bomWrites.push({
-        stmt: c.var.DB.prepare(
-          `UPDATE bom_templates SET wipComponents = ? WHERE id = ? AND orgId = ?`,
-        ).bind(after, bom.id, orgId),
-        productCode: bom.productCode,
-        before: bom.before,
-        after,
-      });
-      for (const d of bom.depts) pairs.add(`${bom.productCode}::${d}`);
+      try {
+        const newWipComponents = JSON.stringify(bom.tree);
+        await c.var.DB
+          .prepare(
+            `UPDATE bom_templates SET wipComponents = ? WHERE id = ? AND orgId = ?`,
+          )
+          .bind(newWipComponents, bom.id, orgId)
+          .run();
+        appliedBomCount++;
+        savedChanges.push(savedBomChange(bom.row, newWipComponents));
+      } catch (e) {
+        // Don't abort the rest — record the write failure but keep going
+        // so an isolated row corruption doesn't lose every other update.
+        itemErrors.push({
+          rowIdx: -1,
+          error: `bom_template ${bom.id} write failed: ${e instanceof Error ? e.message : String(e)}`,
+        });
+      }
     }
-    try {
-      cards = { jobCards: await saveBomAndSyncCards(c, bomWrites, pairs, { preview: dryRun }) };
-    } catch (e) {
-      if (e instanceof CardsBusyError) return BUSY_RESPONSE(c, e);
-      throw e;
-    }
-    if (!dryRun) appliedBomCount = bomWrites.length;
   }
 
   const totalItems = rawItems.length;
   const applied = perItem.filter((p) => p.updatedNodeCount > 0).length;
   const skipped = perItem.length - applied;
+  const jobCardMinutes = await syncJobCardMinutesToBomChanges(c, savedChanges);
+  const jobCardPreview = dryRun
+    ? await previewJobCardMinutesForBomChanges(
+        c.var.DB,
+        bomCache
+          .filter((bom) => bom.dirty)
+          .map((bom) => savedBomChange(bom.row, JSON.stringify(bom.tree))),
+      )
+    : null;
 
   return c.json({
     success: true,
@@ -657,9 +650,10 @@ app.post("/bulk-import", async (c) => {
     applied,
     skipped,
     appliedBomCount,
+    jobCardMinutes,
+    jobCardPreview,
     itemErrors,
     perItem,
-    ...cards,
   });
 });
 

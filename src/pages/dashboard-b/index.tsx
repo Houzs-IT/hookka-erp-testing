@@ -8,7 +8,21 @@
 // not a different skin. Self-contained & disposable: delete this folder,
 // the /dashboard-b route line, and the sidebar line to remove it.
 // ===========================================================================
+import { CAT, NEUTRAL, STATUS } from "@/lib/chart-standard";
 import { lazy, Suspense, useMemo, useState } from "react";
+import { categoryDays } from "@/pages/dashboards/dashboard-widgets-lib";
+import {
+  backlogMonthKeys,
+  deptMonthSegments,
+  filterDeptByMonths,
+  filterJobs,
+  monthColor,
+  shownBacklogMin,
+  type JobsMonth,
+  type MonthMin,
+} from "@/pages/dashboards/backlog-months";
+import { bucketLabel, NO_DATE, OVERDUE } from "@/lib/delivery-bucket";
+import { toggleBacklogCategory, toggleBacklogMonth, useBacklogToggles } from "@/pages/dashboards/backlog-toggle-store";
 import { CompletedDrill } from "./CompletedDrill";
 import { InvoiceListDrill, OutstandingDrill, PendingDeliveryDrill, SoListDrill } from "./KpiDrills";
 import { parseDashPeriod } from "../../api/lib/dash-period";
@@ -20,8 +34,8 @@ import { useCachedJson, isUnknownOutcome } from "@/lib/cached-fetch";
 import { OcrAccuracyCard } from "./OcrAccuracyCard";
 import { DeptRevenueCard, CatToggle } from "./DeptRevenueCard";
 import { pickCat, type RevCat, type RevenueSplitResp } from "./revenue-split";
-import { stateKpiTile, type StateKpis } from "@/pages/dashboards/dashboard-widgets-lib";
 import { dropIdleSundays } from "@/lib/idle-sundays";
+import { perWorkerMin } from "@/pages/m/screens/dashboard/ops-lib";
 // recharts (~357 KB) is loaded lazily so the KPI numbers paint first; the
 // chart code streams in behind a placeholder. See ./charts.tsx.
 const RevenueChart = lazy(() =>
@@ -102,7 +116,8 @@ type Overview = {
     completedLast7: { date: string; bedframeUnits: number; sofaSets: number }[];
     /** Whole-window totals, deduped — NOT the per-day series added up. */
     completedRange?: { bedframeUnits: number; sofaSets: number };
-    capacityDays: { date: string; minutes: number; workers: number }[];
+    capacityDays: { date: string; minutes: number; workers: number; picWorkers?: number; outsourceMinutes?: number; inHouseMinutes?: number }[];
+    capacityWorkersSource?: "punch-in" | "job-card-pic";
     // backlogDays: null = "stalled" (zero completions in the rolling window —
     // no honest way to express the queue in days).
     backlogByDept: {
@@ -111,9 +126,17 @@ type Overview = {
       bedframeMin: number;
       totalMin: number;
       dailyCapMin: number;
+      sofaCapMin?: number;
+      bedframeCapMin?: number;
+      sofaDays?: number | null;
+      bedframeDays?: number | null;
       backlogDays: number | null;
+      /** Open minutes per customer-delivery bucket (lib/delivery-bucket). */
+      byMonth?: MonthMin[];
     }[];
     backlogGrandMin: number;
+    /** Active Jobs per customer and delivery bucket; live feed only. */
+    activeJobsByMonth?: JobsMonth[];
   };
   purchasing?: {
     openPOCount: number;
@@ -194,11 +217,10 @@ type Overview = {
         meters: number;
         past30Meters: number;
         next30Meters: number;
-        buyAvgSen: number;
-        buyMinSen: number;
-        buyMaxSen: number;
+        costSen: number;
+        fifoPerMeterSen: number;
       }[];
-      monthly: { month: string; meters: number; lateMeters?: number; costSen?: number }[];
+      monthly: { month: string; meters: number; pricedMeters?: number; costSen?: number }[];
     };
     SOFA: {
       list: {
@@ -206,11 +228,10 @@ type Overview = {
         meters: number;
         past30Meters: number;
         next30Meters: number;
-        buyAvgSen: number;
-        buyMinSen: number;
-        buyMaxSen: number;
+        costSen: number;
+        fifoPerMeterSen: number;
       }[];
-      monthly: { month: string; meters: number; lateMeters?: number; costSen?: number }[];
+      monthly: { month: string; meters: number; pricedMeters?: number; costSen?: number }[];
     };
   };
   monthlyRevenue?: {
@@ -235,9 +256,6 @@ type Overview = {
     isHistorical: boolean; // true → past-month value (snapshot-less): live or reconstructed
     asOf: string | null; // snap_date (snapshot) or month-end (reconstructed)
   };
-  // A finished month's saved Pending Delivery / Outstanding (null for the
-  // current month and All-time, which stay live).
-  stateKpis?: StateKpis | null;
 };
 // Σ valueSen of every PO that is made-but-not-yet-on-a-DO, computed server-side
 // by GET /api/delivery-orders/pending-value off the SAME buildReadyPlanning rows
@@ -354,20 +372,16 @@ const CUR_YM = new Date().toISOString().slice(0, 7);
 
 // Roll the last-12 monthly fabric series up into the last 8 quarters.
 function toQuarterly(
-  monthly: { month: string; meters: number; lateMeters?: number; costSen?: number }[],
-): { label: string; meters: number; lateMeters: number; costSen: number }[] {
-  // The late share rolls up too: a quarter that absorbed the PREVIOUS
-  // quarter's postings deserves the same warning a month gets. Late-within-
-  // the-same-quarter is still flagged — the tag says "an earlier month", which
-  // remains true, and a quarter bar is read against other quarters anyway.
-  const q = new Map<string, { meters: number; lateMeters: number; costSen: number }>();
+  monthly: { month: string; meters: number; pricedMeters?: number; costSen?: number }[],
+): { label: string; meters: number; pricedMeters: number; costSen: number }[] {
+  const q = new Map<string, { meters: number; pricedMeters: number; costSen: number }>();
   for (const m of monthly) {
     const [y, mm] = m.month.split("-");
     const qn = Math.ceil((Number(mm) || 1) / 3);
     const key = `${y}-Q${qn}`;
-    const e = q.get(key) ?? { meters: 0, lateMeters: 0, costSen: 0 };
+    const e = q.get(key) ?? { meters: 0, pricedMeters: 0, costSen: 0 };
     e.meters += m.meters;
-    e.lateMeters += m.lateMeters ?? 0;
+    e.pricedMeters += m.pricedMeters ?? 0;
     e.costSen += m.costSen ?? 0;
     q.set(key, e);
   }
@@ -378,25 +392,16 @@ function toQuarterly(
     .reverse();
 }
 
-// Customer-mix donut palette — professional financial-report scheme
-// (deep navy → teal → steel, grey tail for "Others"). The blue/teal
-// family is the convention in audit decks, fintech & SaaS finance UIs.
-const PIE_COLORS = [
-  "#16425B", // deep navy
-  "#1F6E8C", // teal-navy
-  "#2E8FA3", // teal
-  "#4FA8B8", // light teal
-  "#7FB9C6", // steel
-  "#A9C7D0", // pale steel
-  "#C6CDD3", // neutral grey — Others
-];
-
-// Brand-consistent chart palette (warm, matches the app — no neon).
-const C_SO = "#6B5C32"; // brand brown
-const C_PROD = "#C9A24B"; // muted gold
-const C_INV = "#A8A29A"; // warm grey
-const C_GREEN = "#15803D";
-const C_RED = "#DC2626";
+// Chart colours — the house chart standard (owner 2026-11-19: every dashboard
+// takes the Board Report look, src/lib/chart-standard.ts). Series in the house
+// order; green / red for good / bad only. Page chrome (buttons, icons) keeps
+// the app's own theme.
+const PIE_COLORS = [...CAT, NEUTRAL];
+const C_SO = CAT[0];
+const C_PROD = CAT[1];
+const C_INV = NEUTRAL;
+const C_GREEN = STATUS.good;
+const C_RED = STATUS.bad;
 
 function Spark({ data, stroke }: { data: number[]; stroke: string }) {
   if (data.length < 2) return null;
@@ -480,7 +485,7 @@ function KTile({
           : ""
       }`}
     >
-      <CardContent className="p-5">
+      <CardContent className="p-5 max-sm:p-3">
         <div className="flex items-start justify-between">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5A5550]">
             {label}
@@ -501,7 +506,9 @@ function KTile({
           {loading ? (
             <Skeleton height={26} width={96} />
           ) : (
-            <p className="text-[26px] font-[800] tracking-[-0.5px] text-[#1F1D1B] tabular-nums leading-none">
+            // Phone / tablet (owner 2026-10-23, -24): the 26px figure ran off the card
+            // on narrow widths ("RM 469,588…"), so it scales with the window.
+            <p className="text-[clamp(17px,calc(1.6vw+6px),26px)] font-[800] tracking-[-0.5px] text-[#1F1D1B] tabular-nums leading-none whitespace-nowrap">
               {value}
             </p>
           )}
@@ -736,18 +743,18 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
     });
   const [fabMode, setFabMode] = useState<"prev" | "next">("prev");
   const [fabGran, setFabGran] = useState<"month" | "quarter">("month");
-  const [hiddenDept, setHiddenDept] = useState<Set<string>>(new Set());
-  const toggleDept = (k: string) =>
-    setHiddenDept((prev) => {
-      const n = new Set(prev);
-      if (n.has(k)) n.delete(k);
-      else n.add(k);
-      return n;
-    });
+  // Sofa / Bedframe + delivery-month toggles live in a page-wide store:
+  // Operations mounts Department Backlog and Plant Load as separate instances
+  // of this page, and both must follow the same legend (backlog-toggle-store).
+  const { hiddenCat: hiddenDept, hiddenMonth } = useBacklogToggles();
+  const toggleDept = toggleBacklogCategory;
+  const toggleMonth = toggleBacklogMonth;
   const [drill, setDrill] = useState<{
     title: string;
     subtitle?: string;
     node: React.ReactNode;
+    /** Drills that redraw with the Sofa / Bedframe / month toggles. */
+    live?: "backlog" | "jobs";
   } | null>(null);
   // Embedded (merged dashboard): fetch only what the shown sections draw. A
   // tab used to embed this page several times and every copy fetched — and
@@ -782,7 +789,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
   // Whole-dataset per-status value sums (valueByStatus) — the SAME aggregate
   // the Delivery list page reads. The dispatch-chain KPIs (pending-dispatch /
   // in-transit) sum from this so they reflect ALL DOs, not the 200-row page.
-  const { data: doStatsRaw } = useCachedJson<{
+  const { data: doStatsRaw, loading: doStatsL } = useCachedJson<{
     valueByStatus?: Record<string, number>;
   }>(needs("kpis", "pipeline") ? "/api/delivery-orders/stats" : null);
   // Worker-Efficiency window follows the selected month: a specific month →
@@ -901,9 +908,11 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
         ? dropIdleSundays(weekRev, (r) => r.week, (r) => [r.salesOrderSen, r.invoiceSen, r.productionSen]).map((r) => ({
             // All-time → "MM-DD" of the week-start; month → "MM-DD" of the day.
             m: r.week.slice(5),
-            "Sales Orders": Math.round(r.salesOrderSen / 100),
-            Invoices: Math.round(r.invoiceSen / 100),
-            Production: Math.round(r.productionSen / 100),
+            // Exact ringgit (owner 2026-11-20: one rounding everywhere) — the
+            // tooltip prints these to the sen; bar heights don't care.
+            "Sales Orders": r.salesOrderSen / 100,
+            Invoices: r.invoiceSen / 100,
+            Production: r.productionSen / 100,
           }))
         : dropIdleSundays(
             splitRaw?.revenue ?? [],
@@ -911,9 +920,9 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
             (r) => [pickCat(r.salesOrder, revCat), pickCat(r.invoice, revCat), pickCat(r.production, revCat)],
           ).map((r) => ({
             m: r.bucket.slice(5),
-            "Sales Orders": Math.round(pickCat(r.salesOrder, revCat) / 100),
-            Invoices: Math.round(pickCat(r.invoice, revCat) / 100),
-            Production: Math.round(pickCat(r.production, revCat) / 100),
+            "Sales Orders": pickCat(r.salesOrder, revCat) / 100,
+            Invoices: pickCat(r.invoice, revCat) / 100,
+            Production: pickCat(r.production, revCat) / 100,
           })),
     [weekRev, revCat, splitRaw],
   );
@@ -961,8 +970,81 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
     const sum = (f: (r: (typeof weekRev)[number]) => number) => live.reduce((a, r) => a + f(r), 0);
     return { days, orders: sum((r) => r.salesOrderSen) / days, production: sum((r) => r.productionSen) / days, invoiced: sum((r) => r.invoiceSen) / days };
   })();
-  const backlogDays = prod?.backlogDays ?? 0;
+  // Sofa / Bedframe and delivery-month toggles (Department Backlog legend)
+  // drive Plant Load, Total Backlog and Active Jobs too (owner 2026-11-22).
+  const sofaOn = !hiddenDept.has("Sofa");
+  const bedOn = !hiddenDept.has("Bedframe");
+  const monthKeys = backlogMonthKeys(prod?.backlogByDept ?? [], prod?.activeJobsByMonth);
+  const monthIdx = new Map(monthKeys.filter((k) => k !== OVERDUE && k !== NO_DATE).map((k, i) => [k, i]));
+  const colorOfMonth = (k: string) => monthColor(k, monthIdx.get(k) ?? 0);
+  const backlogFiltered = hiddenMonth.size > 0 || !sofaOn || !bedOn;
+  const shownMin = backlogFiltered
+    ? shownBacklogMin(prod?.backlogByDept ?? [], hiddenMonth, sofaOn, bedOn)
+    : (prod?.backlogMin ?? 0);
+  // Same capacity as the API's headline (backlogMin ÷ backlogDays), so the
+  // filtered days are the visible share of the same queue.
+  const backlogDays =
+    backlogFiltered && (prod?.backlogMin ?? 0) > 0
+      ? Math.round(((prod?.backlogDays ?? 0) * shownMin) / (prod?.backlogMin ?? 1) * 10) / 10
+      : (prod?.backlogDays ?? 0);
+  const jobsShown = prod?.activeJobsByMonth
+    ? filterJobs(prod.activeJobsByMonth, hiddenMonth, sofaOn, bedOn)
+    : prod?.activeJobs
+      ? {
+          bedframeUnits: bedOn ? prod.activeJobs.bedframeUnits : 0,
+          sofaSets: sofaOn ? prod.activeJobs.sofaSets : 0,
+          byCustomer: prod.activeJobs.byCustomer
+            .map((c) => ({ ...c, bedframeUnits: bedOn ? c.bedframeUnits : 0, sofaSets: sofaOn ? c.sofaSets : 0 }))
+            .filter((c) => c.bedframeUnits || c.sofaSets),
+        }
+      : null;
+  const showingLabel = `${sofaOn && bedOn ? "Sofa + Bedframe" : sofaOn ? "Sofa" : bedOn ? "Bedframe" : "nothing"} · ${
+    hiddenMonth.size === 0 ? "all delivery months" : monthKeys.filter((k) => !hiddenMonth.has(k)).map(bucketLabel).join(", ") || "no month"
+  }`;
   const util = Math.min(1, backlogDays / 14);
+  // Sofa / Bedframe + delivery-month toggles — one legend, used on the card
+  // and inside the Total Backlog / Active Jobs drills.
+  const backlogLegend = (
+    <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs">
+      {(
+        [
+          ["Sofa", C_INV],
+          ["Bedframe", C_SO],
+        ] as const
+      ).map(([k, c]) => {
+        const off = hiddenDept.has(k);
+        return (
+          <button
+            key={k}
+            type="button"
+            aria-pressed={!off}
+            onClick={() => toggleDept(k)}
+            className="inline-flex items-center gap-1 transition-opacity"
+            style={{ color: off ? "#C2BBAE" : c, opacity: off ? 0.55 : 1, textDecoration: off ? "line-through" : "none" }}
+          >
+            ● {k}
+          </button>
+        );
+      })}
+      {monthKeys.length > 0 && <span aria-hidden="true" className="h-3 w-px bg-[#E2DDD8]" />}
+      {monthKeys.map((k) => {
+        const off = hiddenMonth.has(k);
+        return (
+          <button
+            key={k}
+            type="button"
+            aria-pressed={!off}
+            onClick={() => toggleMonth(k)}
+            className="inline-flex items-center gap-1 transition-opacity"
+            style={{ color: off ? "#C2BBAE" : "#1F1D1B", opacity: off ? 0.55 : 1, textDecoration: off ? "line-through" : "none" }}
+          >
+            <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: colorOfMonth(k) }} />
+            {bucketLabel(k)}
+          </button>
+        );
+      })}
+    </div>
+  );
   const gaugeAccent = backlogDays > 12 ? C_RED : backlogDays > 7 ? C_PROD : C_GREEN;
   // Month-awareness: the state widgets (Backlog / Active Jobs / Workforce)
   // are point-in-time counts. Three cases for a selected period:
@@ -1096,17 +1178,6 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
   // (Outstanding / Pending Delivery) are point-in-time and carry a "live" tag.
   const isAllTime = period === "all";
   const isCurrentMonth = period === CUR_YM;
-  // A finished month keeps its saved month-end figure, or "no record"; never
-  // today's live one (owner 2026-10-09). Same rule on the mobile home and the
-  // experimental dashboard (stateKpiTile).
-  const pdTile = stateKpiTile(
-    period,
-    ov.stateKpis?.pendingDeliverySen,
-    ov.stateKpis?.asOf,
-    pendingDeliveryValueSen + dispatchChain.pendingDispatchSen + dispatchChain.inTransitSen,
-    CUR_YM,
-  );
-  const outTile = stateKpiTile(period, ov.stateKpis?.outstandingSen, ov.stateKpis?.asOf, outstanding, CUR_YM);
   // This Month Sales — confirmed-SO value for the selected month (all-time =
   // cumulative). Owner 2026-06-12 kept this card alongside Invoices.
   const salesLabel = isAllTime
@@ -1138,12 +1209,9 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
   // Completed, Worker Efficiency). All-time keeps each widget's original
   // rolling phrase; a selected month shows the month string.
   const revTitle = isAllTime ? "Revenue — last 12 weeks" : `Revenue — ${period}`;
-  // All-time and the current month average the last 14 working days; a past
-  // month averages its own working days (owner 2026-10-08).
-  const capacityRolling = isAllTime || isCurrentMonth;
-  const capacityWindowLabel = capacityRolling ? "14-day avg" : `${period} avg`;
-  const capacityDrillTitle = capacityRolling
-    ? "Daily Capacity — Past 14 Working Days"
+  const capacityWindowLabel = isAllTime ? "12-day avg" : `${period} avg`;
+  const capacityDrillTitle = isAllTime
+    ? "Daily Capacity — Past 7 Working Days"
     : `Daily Capacity — ${period}`;
   const completedDrillTitle = isAllTime
     ? "Completed — last 7 days"
@@ -1250,22 +1318,28 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
             Owner 2026-06-12. */}
         <KTile
           label="Pending Delivery"
-          value={pdTile.sen == null ? "—" : rm(pdTile.sen)}
-          sub={pdTile.past && pdTile.sen == null ? "nothing saved for that month" : "made / on DO, not yet delivered"}
+          value={rm(
+            pendingDeliveryValueSen +
+              dispatchChain.pendingDispatchSen +
+              dispatchChain.inTransitSen,
+          )}
+          sub="made / on DO, not yet delivered"
           icon={Package}
           accent={C_GREEN}
-          loading={pdTile.past ? overviewLoading : pendingL}
-          tag={pdTile.tag}
+          // The DO money (pending dispatch + on the road) is part of this sum —
+          // a dash until it is here too, not a part-total (review pass 2 C1-11).
+          loading={pendingL || (doStatsL && !doStatsRaw)}
+          tag="live"
           onClick={() => setDrill({ title: "Pending Delivery — by stage", subtitle: "Live: everything made but not yet delivered", node: <PendingDeliveryDrill pendingSen={pendingDeliveryValueSen} dispatchSen={dispatchChain.pendingDispatchSen} transitSen={dispatchChain.inTransitSen} /> })}
         />
         <KTile
           label="Outstanding"
-          value={outTile.sen == null ? "—" : rm(outTile.sen)}
-          sub={outTile.past && outTile.sen == null ? "nothing saved for that month" : "confirmed · not yet delivered"}
+          value={rm(outstanding)}
+          sub="confirmed · not yet delivered"
           icon={Clock}
           accent={C_INV}
-          loading={outTile.past ? overviewLoading : soL}
-          tag={outTile.tag}
+          loading={soL}
+          tag="live"
           onClick={() => setDrill({ title: "Outstanding — how it adds up", subtitle: "Confirmed order value minus value delivered (live)", node: <OutstandingDrill /> })}
         />
       </div>
@@ -1526,7 +1600,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                 onClick={() => {
                   if (!prod?.capacityDays) return;
                   const days = prod.capacityDays;
-                  // Average capacity per worker — avg daily capacity
+                  // 7-day average capacity per worker — avg daily capacity
                   // ÷ avg workers/day. Days with zero credited workers are
                   // left out so they don't distort the average.
                   const wDays = days.filter((d) => (d.workers ?? 0) > 0);
@@ -1534,18 +1608,20 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                     ? wDays.reduce((s, d) => s + (d.workers ?? 0), 0) /
                       wDays.length
                     : 0;
-                  const perWorkerAvg =
-                    avgWorkers > 0
-                      ? hm(Math.round(prod.dailyCapacityMin / avgWorkers))
-                      : "—";
+                  // Per worker = IN-HOUSE minutes ÷ punched-in staff: outsource
+                  // are not counted as workers, so their minutes come off too
+                  // (owner 2026-11-18). perWorkerMin is shared with /m.
+                  const perWorkerMinAvg = perWorkerMin(days, prod.dailyCapacityMin);
+                  const perWorkerAvg = perWorkerMinAvg != null && avgWorkers > 0 ? hm(perWorkerMinAvg) : "—";
                   setDrill({
                     title: capacityDrillTitle,
-                    subtitle: `Average ${hm(prod.dailyCapacityMin)}/day · ${perWorkerAvg}/worker across all production depts`,
+                    subtitle: `Average ${hm(prod.dailyCapacityMin)}/day · ${perWorkerAvg}/worker across all production depts · ${prod.capacityWorkersSource === "job-card-pic" ? "Workers = people named on the cards finished that day" : "Workers = everyone who punched in that day, helpers included, outsource excluded; Per Worker leaves out the outsource minutes"}`,
                     node: (
                       <MiniTable
                         cols={[
                           "Date",
                           "Production time",
+                          "Outsource",
                           "Workers",
                           "Per Worker",
                           "vs Avg",
@@ -1555,11 +1631,13 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                           .map((d) => {
                             const diff = d.minutes - prod.dailyCapacityMin;
                             const w = d.workers ?? 0;
+                            const inHouse = d.inHouseMinutes ?? d.minutes - (d.outsourceMinutes ?? 0);
                             return [
                               d.date,
                               hm(d.minutes),
+                              d.outsourceMinutes ? hm(d.outsourceMinutes) : "—",
                               w > 0 ? String(w) : "—",
-                              w > 0 ? hm(Math.round(d.minutes / w)) : "—",
+                              w > 0 ? hm(Math.round(inHouse / w)) : "—",
                               `${diff >= 0 ? "+" : "−"}${hm(Math.abs(diff))}`,
                             ];
                           })}
@@ -1585,30 +1663,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                 disabled={!prod?.backlogByDept}
                 onClick={() =>
                   prod?.backlogByDept &&
-                  setDrill({
-                    title: "Total Backlog — per Department",
-                    subtitle: `${hm(prod.backlogGrandMin)} of active work across ${prod.backlogByDept.length} dept${prod.backlogByDept.length === 1 ? "" : "s"}`,
-                    node: (
-                      <MiniTable
-                        cols={[
-                          "Department",
-                          "Sofa",
-                          "Bedframe",
-                          "Total",
-                          "Daily cap",
-                          "Backlog",
-                        ]}
-                        rows={prod.backlogByDept.map((d) => [
-                          d.dept,
-                          hm(d.sofaMin),
-                          hm(d.bedframeMin),
-                          hm(d.totalMin),
-                          `${hm(d.dailyCapMin)}/d`,
-                          d.backlogDays == null ? "stalled" : `${d.backlogDays.toLocaleString()}d`,
-                        ])}
-                      />
-                    ),
-                  })
+                  setDrill({ title: "Total Backlog — per Department", node: null, live: "backlog" })
                 }
                 className="w-full flex items-center justify-between gap-2 rounded-lg bg-[#F7F4EF] hover:bg-[#F0ECE6] px-3 py-2 text-left transition-colors"
               >
@@ -1621,30 +1676,13 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                 </span>
                 <span className="shrink-0 whitespace-nowrap pl-2 text-[13px] font-bold text-[#1F1D1B] tabular-nums">
                   {backlogDays.toLocaleString()}d ·{" "}
-                  {hrs(prod?.backlogMin)}
+                  {hrs(shownMin)}
                 </span>
               </button>
               <button
                 type="button"
                 disabled={!prod?.activeJobs}
-                onClick={() =>
-                  prod?.activeJobs &&
-                  setDrill({
-                    title: "Active Jobs — pending by customer",
-                    subtitle:
-                      "Bedframe = pieces in production · Sofa = sets (1 SO = 1 set)",
-                    node: (
-                      <MiniTable
-                        cols={["Customer", "Bedframe units", "Sofa sets"]}
-                        rows={prod.activeJobs.byCustomer.map((c) => [
-                          c.customer,
-                          c.bedframeUnits ? c.bedframeUnits.toLocaleString() : "—",
-                          c.sofaSets ? c.sofaSets.toLocaleString() : "—",
-                        ])}
-                      />
-                    ),
-                  })
-                }
+                onClick={() => prod?.activeJobs && setDrill({ title: "Active Jobs — pending by customer", node: null, live: "jobs" })}
                 className="w-full flex items-center justify-between gap-2 rounded-lg bg-[#F7F4EF] hover:bg-[#F0ECE6] px-3 py-2 text-left transition-colors"
               >
                 <span className="flex min-w-0 items-center gap-2">
@@ -1655,8 +1693,8 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                   </span>
                 </span>
                 <span className="shrink-0 whitespace-nowrap pl-2 text-[13px] font-bold text-[#1F1D1B] tabular-nums">
-                  {(prod?.activeJobs?.bedframeUnits ?? 0).toLocaleString()} /{" "}
-                  {(prod?.activeJobs?.sofaSets ?? 0).toLocaleString()}
+                  {(jobsShown?.bedframeUnits ?? 0).toLocaleString()} /{" "}
+                  {(jobsShown?.sofaSets ?? 0).toLocaleString()}
                 </span>
               </button>
               <button
@@ -1759,8 +1797,8 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                     pct: deliveredRate,
                   },
                 ].map((s) => (
-                  <div key={s.k} className="flex items-center gap-3 py-1.5">
-                    <span className="w-24 text-xs text-[#5A5550]">{s.k}</span>
+                  <div key={s.k} className="flex items-center gap-3 max-sm:gap-2 py-1.5">
+                    <span className="w-24 max-sm:w-20 shrink-0 text-xs text-[#5A5550]">{s.k}</span>
                     <div className="flex-1 h-3 rounded-full bg-[#F5F2ED] overflow-hidden">
                       <div
                         className="h-full rounded-full transition-all"
@@ -1770,10 +1808,10 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                         }}
                       />
                     </div>
-                    <span className="w-12 text-right text-[11px] text-[#9CA3AF] tabular-nums">
+                    <span className="w-12 max-sm:w-8 shrink-0 text-right text-[11px] text-[#9CA3AF] tabular-nums">
                       {s.pct.toFixed(0)}%
                     </span>
-                    <span className="w-24 text-right text-xs font-semibold text-[#1F1D1B] tabular-nums">
+                    <span className="w-24 shrink-0 whitespace-nowrap text-right text-xs font-semibold text-[#1F1D1B] tabular-nums">
                       {rm(s.v)}
                     </span>
                   </div>
@@ -1807,16 +1845,20 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                     const sen = so.revenueByStatus?.[k] ?? 0;
                     const d = daysOf(k, sen);
                     return (
-                      <div key={k} className="flex items-center gap-3 py-1">
-                        <span className="w-24 shrink-0 text-xs text-[#5A5550]">{label}</span>
+                      <div key={k} className="flex items-center gap-3 max-sm:gap-2 py-1">
+                        <span className="w-24 max-sm:w-20 shrink-0 text-xs text-[#5A5550]">
+                          {label}
+                          {/* phone: the count and days sit under the label */}
+                          <span className="hidden max-sm:block text-[10.5px] text-[#9CA3AF] tabular-nums">{n.toLocaleString()} SO{d == null ? "" : ` · ≈ ${d.toFixed(1)} d`}</span>
+                        </span>
                         <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#F5F2ED]">
                           <div className="h-full rounded-full" style={{ width: `${Math.max(3, (n / maxN) * 100)}%`, background: k === "ON_HOLD" ? C_RED : C_PROD }} />
                         </div>
-                        <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-[#9CA3AF]">{n.toLocaleString()} SO</span>
-                        <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-[#9C6F1E]" title={d == null ? undefined : k === "IN_PRODUCTION" ? "Days of production at the current pace" : "Days of invoicing at the current pace"}>
+                        <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-[#9CA3AF] max-sm:hidden">{n.toLocaleString()} SO</span>
+                        <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-[#9C6F1E] max-sm:hidden" title={d == null ? undefined : k === "IN_PRODUCTION" ? "Days of production at the current pace" : "Days of invoicing at the current pace"}>
                           {d == null ? "" : `≈ ${d.toFixed(1)} d`}
                         </span>
-                        <span className="w-28 shrink-0 text-right text-xs font-semibold tabular-nums text-[#1F1D1B]">{rm(sen)}</span>
+                        <span className="w-28 max-sm:w-auto shrink-0 whitespace-nowrap text-right text-xs font-semibold tabular-nums text-[#1F1D1B]">{rm(sen)}</span>
                       </div>
                     );
                   });
@@ -1834,7 +1876,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                       ].map(([k, v, c]) => (
                         <div key={k as string} className="min-w-0">
                           <p className="truncate text-[11px] text-[#6B7280]">{k as string}</p>
-                          <p className="truncate text-sm font-bold tabular-nums" style={{ color: c as string }}>{rm(Math.round(v as number))}</p>
+                          <p className="text-sm max-sm:text-[12px] font-bold tabular-nums whitespace-nowrap" style={{ color: c as string }}>{rm(Math.round(v as number))}</p>
                         </div>
                       ))}
                     </div>
@@ -2016,20 +2058,20 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                         <th className="py-1.5 font-medium">Customer</th>
                         {custCat !== "sofa" && (
                           <>
-                            <th className="py-1.5 font-medium text-right">
+                            <th className="py-1.5 font-medium text-right max-sm:hidden">
                               Bedframe AOV
                             </th>
-                            <th className="py-1.5 font-medium text-right">
+                            <th className="py-1.5 font-medium text-right max-sm:hidden">
                               Units
                             </th>
                           </>
                         )}
                         {custCat !== "bedframe" && (
                           <>
-                            <th className="py-1.5 font-medium text-right">
+                            <th className="py-1.5 font-medium text-right max-sm:hidden">
                               Sofa AOV
                             </th>
-                            <th className="py-1.5 font-medium text-right">
+                            <th className="py-1.5 font-medium text-right max-sm:hidden">
                               Sets
                             </th>
                           </>
@@ -2047,12 +2089,12 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                           </td>
                           {custCat !== "sofa" && (
                             <>
-                              <td className="py-1.5 text-right font-semibold text-[#1F1D1B] tabular-nums">
+                              <td className="py-1.5 text-right font-semibold text-[#1F1D1B] tabular-nums max-sm:hidden">
                                 {ov.aovCompany.bedframeUnits
                                   ? rm(ov.aovCompany.bedframeAvgSen)
                                   : "—"}
                               </td>
-                              <td className="py-1.5 text-right text-[#9CA3AF] tabular-nums">
+                              <td className="py-1.5 text-right text-[#9CA3AF] tabular-nums max-sm:hidden">
                                 {ov.aovCompany.bedframeUnits
                                   ? ov.aovCompany.bedframeUnits.toLocaleString()
                                   : "—"}
@@ -2061,19 +2103,19 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                           )}
                           {custCat !== "bedframe" && (
                             <>
-                              <td className="py-1.5 text-right font-semibold text-[#1F1D1B] tabular-nums">
+                              <td className="py-1.5 text-right font-semibold text-[#1F1D1B] tabular-nums max-sm:hidden">
                                 {ov.aovCompany.sofaSets
                                   ? rm(ov.aovCompany.sofaAvgSen)
                                   : "—"}
                               </td>
-                              <td className="py-1.5 text-right text-[#9CA3AF] tabular-nums">
+                              <td className="py-1.5 text-right text-[#9CA3AF] tabular-nums max-sm:hidden">
                                 {ov.aovCompany.sofaSets
                                   ? ov.aovCompany.sofaSets.toLocaleString()
                                   : "—"}
                               </td>
                             </>
                           )}
-                          <td className="py-1.5 text-right font-bold text-[#1F1D1B] tabular-nums">
+                          <td className="py-1.5 pl-2 text-right font-bold text-[#1F1D1B] tabular-nums whitespace-nowrap">
                             {/* The all-customer total for the active category —
                                 the SAME figure as the header Total chip and the
                                 concentration denominator below, so the card no
@@ -2152,20 +2194,28 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                                 }}
                               />
                               {a.customerName}
-                              <span className="text-[10px] text-[#9CA3AF]">
+                              <span className="text-[10px] text-[#9CA3AF] max-sm:hidden">
                                 {" "}
                                 · monthly
                               </span>
                               <span className="text-[#C2BBAE]"> ›</span>
+                              {/* Phone (owner 2026-10-24): the AOV columns fold
+                                  into one line under the name. */}
+                              <span className="hidden max-sm:block text-[11px] text-[#9CA3AF] tabular-nums">
+                                {[
+                                  custCat !== "sofa" && a.bedframeUnits ? `Bedframe ${rm(a.bedframeAvgSen)} × ${a.bedframeUnits}` : null,
+                                  custCat !== "bedframe" && a.sofaSets ? `Sofa ${rm(a.sofaAvgSen)} × ${a.sofaSets}` : null,
+                                ].filter(Boolean).join(" · ") || "—"}
+                              </span>
                             </td>
                             {custCat !== "sofa" && (
                               <>
-                                <td className="py-1.5 text-right text-[#1F1D1B] tabular-nums">
+                                <td className="py-1.5 text-right text-[#1F1D1B] tabular-nums max-sm:hidden">
                                   {a.bedframeUnits
                                     ? rm(a.bedframeAvgSen)
                                     : "—"}
                                 </td>
-                                <td className="py-1.5 text-right text-[#9CA3AF] tabular-nums">
+                                <td className="py-1.5 text-right text-[#9CA3AF] tabular-nums max-sm:hidden">
                                   {a.bedframeUnits
                                     ? a.bedframeUnits.toLocaleString()
                                     : "—"}
@@ -2174,17 +2224,17 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                             )}
                             {custCat !== "bedframe" && (
                               <>
-                                <td className="py-1.5 text-right text-[#1F1D1B] tabular-nums">
+                                <td className="py-1.5 text-right text-[#1F1D1B] tabular-nums max-sm:hidden">
                                   {a.sofaSets ? rm(a.sofaAvgSen) : "—"}
                                 </td>
-                                <td className="py-1.5 text-right text-[#9CA3AF] tabular-nums">
+                                <td className="py-1.5 text-right text-[#9CA3AF] tabular-nums max-sm:hidden">
                                   {a.sofaSets
                                     ? a.sofaSets.toLocaleString()
                                     : "—"}
                                 </td>
                               </>
                             )}
-                            <td className="py-1.5 text-right font-semibold text-[#1F1D1B] tabular-nums">
+                            <td className="py-1.5 pl-2 text-right font-semibold text-[#1F1D1B] tabular-nums whitespace-nowrap">
                               {rm(rowTotal)}
                             </td>
                           </tr>
@@ -2451,7 +2501,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                     .map((m) => ({
                       label: m.month,
                       meters: m.meters,
-                      lateMeters: m.lateMeters ?? 0,
+                      pricedMeters: m.pricedMeters ?? 0,
                       costSen: m.costSen ?? 0,
                     }))
                     // Newest at the top (owner 2026-08-05). The series arrives
@@ -2480,12 +2530,12 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                     sub={
                       fabMode === "next"
                         ? "forecast — next 30 days · purchase price /m"
-                        : `used in ${period === "all" ? "all time" : period} · lifetime purchase price /m`
+                        : `used in ${period === "all" ? "all time" : period} · from Fabric Usage on cut orders · FIFO cost`
                     }
                     right={
                       <div className="text-right">
                         <p className="text-[10px] uppercase tracking-wider text-[#9CA3AF]">
-                          Avg cost /m
+                          FIFO cost /m
                         </p>
                         <p className="text-sm font-bold text-[#1F1D1B] tabular-nums">
                           {rm(cat === "BEDFRAME" ? fc?.bedframe : fc?.sofa)}
@@ -2523,22 +2573,14 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                               live
                             </span>
                           </th>
-                          {/* Weighted average across EVERY receipt ever, not
-                              the selected month — three columns on this row sit
-                              on three different clocks (Used = the month,
-                              Past 30d = a rolling window, Avg buy = lifetime)
-                              and none of them said so. Owner 2026-08-05. */}
                           <th
                             className="font-medium pb-1.5 text-right"
-                            title="Weighted average purchase price across all receipts to date — not scoped to the selected month."
+                            title="First-in-first-out cost per metre of what this fabric used in the selected period."
                           >
-                            Avg buy
-                            <span className="ml-1 text-[8px] uppercase tracking-wide text-[#9CA3AF]">
-                              all time
-                            </span>
+                            FIFO /m
                           </th>
                           <th className="font-medium pb-1.5 text-right">
-                            Min–Max
+                            FIFO cost
                           </th>
                         </tr>
                       </thead>
@@ -2568,12 +2610,10 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                               {f.past30Meters.toLocaleString()} m
                             </td>
                             <td className="py-1 text-right tabular-nums text-[#1F1D1B]">
-                              {f.buyAvgSen ? rm(f.buyAvgSen) : "—"}
+                              {f.fifoPerMeterSen ? rm(f.fifoPerMeterSen) : "—"}
                             </td>
                             <td className="py-1 text-right tabular-nums text-[#9CA3AF]">
-                              {f.buyMinSen || f.buyMaxSen
-                                ? `${rm(f.buyMinSen)}–${rm(f.buyMaxSen)}`
-                                : "—"}
+                              {f.costSen ? rm(f.costSen) : "—"}
                             </td>
                           </tr>
                         ))}
@@ -2584,9 +2624,9 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                   <div className="mt-3 border-t border-[#F0ECE6] pt-2 space-y-1">
                     <p className="text-[11px] font-semibold text-[#5A5550] mb-1">
                       {fabGran === "quarter"
-                        ? "Quarterly meters posted — last 8"
-                        : "Monthly meters posted — last 12"}
-                      <span className="float-right font-normal text-[#9CA3AF]">avg cost / m</span>
+                        ? "Quarterly meters used — last 8"
+                        : "Monthly meters used — last 12"}
+                      <span className="float-right font-normal text-[#9CA3AF]">FIFO cost / m</span>
                     </p>
                     {trend.length === 0 ? (
                       <p className="text-xs text-[#9CA3AF]">No data.</p>
@@ -2616,19 +2656,19 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                             {Math.round(t.meters).toLocaleString()} m
                           </span>
                           {/* That month's average cost per metre (owner 2026-10-17). */}
-                          <span className="w-20 text-right text-[11px] text-[#6B5C32] tabular-nums" title="Issue cost ÷ meters that month">
-                            {t.meters > 0 && t.costSen > 0 ? `${rm(Math.round(t.costSen / t.meters))}/m` : "—"}
+                          <span className="w-20 text-right text-[11px] text-[#6B5C32] tabular-nums" title="FIFO cost ÷ the meters that have a receipt behind them">
+                            {t.pricedMeters > 0 ? `${rm(Math.round(t.costSen / t.pricedMeters))}/m` : "—"}
                           </span>
                         </div>
                       ))
                     )}
                   </div>
                   <p className="text-[10px] text-[#9CA3AF] mt-2">
-                    Fabric issued to{" "}
-                    {cat === "BEDFRAME" ? "bedframe" : "sofa"} production
-                    (RM_ISSUE). Bars are grouped by the date the issue was
-                    POSTED — an order raised one month is routinely cut the
-                    next, so a bar is not that month&rsquo;s production.
+                    Meters = Fabric Usage on the{" "}
+                    {cat === "BEDFRAME" ? "bedframe" : "sofa"} orders cut that
+                    month. Cost is first-in-first-out, with the latest stock
+                    take as closing stock. Meters with no receipt behind them
+                    carry no cost.
                   </p>
                 </CardContent>
               </Card>
@@ -2671,37 +2711,9 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
             <SectionTitle
               title="Department Backlog"
               sub="active work vs daily capacity — bottleneck first · click a legend to toggle"
-              right={
-                <div className="flex gap-3 text-xs">
-                  {(
-                    [
-                      ["Sofa", C_INV],
-                      ["Bedframe", C_SO],
-                    ] as const
-                  ).map(([k, c]) => {
-                    const off = hiddenDept.has(k);
-                    return (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => toggleDept(k)}
-                        className="inline-flex items-center gap-1 transition-opacity"
-                        style={{
-                          color: off ? "#C2BBAE" : c,
-                          opacity: off ? 0.55 : 1,
-                          textDecoration: off ? "line-through" : "none",
-                        }}
-                      >
-                        ● {k}
-                      </button>
-                    );
-                  })}
-                </div>
-              }
+              right={backlogLegend}
             />
             {(() => {
-              const sofaOn = !hiddenDept.has("Sofa");
-              const bedOn = !hiddenDept.has("Bedframe");
               // 2026-05-25: bar widths now scale by DAYS-to-clear, not by
               // raw work minutes. Wei Siang reported: "22.8d 的 bar 比 8.7d
               // 还短" — because Fabric Sewing had high work-minutes (long
@@ -2712,7 +2724,15 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
               // = segment minutes / dept's daily capacity; the bar's two
               // segments now sum to `showDays` and each row's total bar
               // width is proportional to the biggest dept's wait days.
-              const rows = (prod?.backlogByDept ?? []).map((d) => {
+              const rows = (prod?.backlogByDept ?? []).map((raw) => {
+                // Delivery months switched off leave the row as if those
+                // orders did not exist (backlog-months.filterDeptByMonths).
+                const d = filterDeptByMonths(raw, hiddenMonth);
+                const segs = deptMonthSegments(raw, hiddenMonth, sofaOn, bedOn);
+                // Owner 2026-11-12: one category shown → its own capacity;
+                // both shown → total / total (dashboard-widgets-lib categoryDays).
+                const cat = categoryDays(d, sofaOn, bedOn);
+                if (cat) return { d, segs, ...cat };
                 // dailyCapMin === 0 → "stalled" (no completions in the rolling
                 // window). Never divide by a 1-minute fallback — that painted
                 // thousands of fake days (owner audit 2026-07-11).
@@ -2726,8 +2746,8 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                   : filtered
                     ? sofaDays + bedDays
                     : d.backlogDays;
-                return { d, sofaDays, bedDays, showDays };
-              });
+                return { d, segs, sofaDays, bedDays, showDays };
+              }).sort((a, b) => (b.showDays ?? Infinity) - (a.showDays ?? Infinity));
               const mxDays = Math.max(1, ...rows.map((r) => r.showDays ?? 0));
               // Rows spread over the card's height (it stretches to Plant
               // Load beside it); each row also says what the days are made of.
@@ -2739,7 +2759,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                     <span className="hidden w-32 shrink-0 text-right sm:block">Queued · capacity</span>
                     <span className="w-12 shrink-0 text-right">Days</span>
                   </div>
-                  {rows.map(({ d, sofaDays, bedDays, showDays }) => (
+                  {rows.map(({ d, segs, sofaDays, bedDays, showDays }) => (
                 <div
                   key={d.dept}
                   className="flex items-center gap-3 py-1.5 border-b border-[#F7F4EF] last:border-0"
@@ -2748,7 +2768,18 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                     {d.dept}
                   </span>
                   <div className="flex-1 h-3 rounded bg-[#F5F2ED] overflow-hidden flex">
-                    {sofaOn && (
+                    {/* With the delivery-month split the bar is coloured by
+                        month (owner 2026-11-22); an older feed keeps the
+                        Sofa / Bedframe colours. */}
+                    {segs.length > 0 && segs.map((sg) => (
+                      <div
+                        key={sg.month}
+                        className="h-full"
+                        title={`${bucketLabel(sg.month)} · ${sg.days.toFixed(1)}d`}
+                        style={{ width: `${(sg.days / mxDays) * 100}%`, background: colorOfMonth(sg.month) }}
+                      />
+                    ))}
+                    {segs.length === 0 && sofaOn && (
                       <div
                         className="h-full"
                         style={{
@@ -2757,7 +2788,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                         }}
                       />
                     )}
-                    {bedOn && (
+                    {segs.length === 0 && bedOn && (
                       <div
                         className="h-full"
                         style={{
@@ -2768,9 +2799,13 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                     )}
                   </div>
                   <span className="hidden w-32 shrink-0 text-right text-[11px] text-[#9CA3AF] tabular-nums sm:block">
-                    {hrs(d.totalMin)} · {hrs(d.dailyCapMin)}/d
+                    {/* Queued · capacity of the categories shown (owner 2026-11-12:
+                        the hours must follow the Sofa / Bedframe toggle). */}
+                    {d.sofaCapMin !== undefined && sofaOn !== bedOn
+                      ? `${hrs(sofaOn ? d.sofaMin : d.bedframeMin)} · ${hrs((sofaOn ? d.sofaCapMin : d.bedframeCapMin) ?? 0)}/d`
+                      : `${hrs(d.totalMin)} · ${hrs(d.dailyCapMin)}/d`}
                   </span>
-                  <span className="w-12 shrink-0 text-right text-xs font-semibold text-[#DC2626] tabular-nums" title={showDays == null ? "No completions in the last 14 working days — queue can't be sized in days" : undefined}>
+                  <span className="w-12 shrink-0 text-right text-xs font-semibold text-[#DC2626] tabular-nums" title={showDays == null ? "No completions in the last 12 working days — queue can't be sized in days" : undefined}>
                     {showDays == null ? "stalled" : `${showDays.toFixed(1)}d`}
                   </span>
                 </div>
@@ -2886,7 +2921,54 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
           subtitle={drill.subtitle}
           onClose={() => setDrill(null)}
         >
-          {drill.node}
+          {drill.live ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-[#5A5550]">Showing <b>{showingLabel}</b></span>
+                {backlogLegend}
+              </div>
+              {drill.live === "backlog" ? (
+                <MiniTable
+                  cols={["Department", "Sofa", "Bedframe", "Total", "Daily cap", "Backlog"]}
+                  rows={(prod?.backlogByDept ?? [])
+                    .map((raw) => filterDeptByMonths(raw, hiddenMonth))
+                    .map((d) => {
+                      const cat = categoryDays(d, sofaOn, bedOn);
+                      const days = cat ? cat.showDays : sofaOn && bedOn ? d.backlogDays : 0;
+                      const q = (sofaOn ? d.sofaMin : 0) + (bedOn ? d.bedframeMin : 0);
+                      return { d, days, q };
+                    })
+                    .filter((r) => r.q > 0 || r.d.dailyCapMin > 0)
+                    .sort((a, b) => (b.days ?? Infinity) - (a.days ?? Infinity))
+                    .map(({ d, days, q }) => [
+                      d.dept,
+                      sofaOn ? hm(d.sofaMin) : "—",
+                      bedOn ? hm(d.bedframeMin) : "—",
+                      hm(q),
+                      `${hm(d.dailyCapMin)}/d`,
+                      days == null ? "stalled" : `${days.toLocaleString()}d`,
+                    ])}
+                />
+              ) : (
+                <>
+                  <p className="text-xs text-[#9CA3AF]">
+                    Bedframe = pieces in production · Sofa = sets (1 order = 1 set, consignment included)
+                    {!prod?.activeJobsByMonth && hiddenMonth.size > 0 ? " · this view has no delivery-month split, so the month toggles do not apply here" : ""}
+                  </p>
+                  <MiniTable
+                    cols={["Customer", "Bedframe units", "Sofa sets"]}
+                    rows={(jobsShown?.byCustomer ?? []).map((c) => [
+                      c.customer,
+                      c.bedframeUnits ? c.bedframeUnits.toLocaleString() : "—",
+                      c.sofaSets ? c.sofaSets.toLocaleString() : "—",
+                    ])}
+                  />
+                </>
+              )}
+            </div>
+          ) : (
+            drill.node
+          )}
         </Modal>
       )}
     </div>

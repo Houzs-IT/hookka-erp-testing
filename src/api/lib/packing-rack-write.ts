@@ -21,7 +21,9 @@
 // the office path. No NEW column here.
 // ---------------------------------------------------------------------------
 
+import { isPillow } from "../../lib/delivery-pipeline";
 import { packingPieceIdentity } from "./packing-piece-identity";
+import { todayYmdMY } from "../../lib/utils";
 
 // Runtime self-apply for the per-PIECE rack column (mig 0192). A migration file
 // is INERT on prod (deploys do NOT replay migrations-postgres/*.sql) — the
@@ -68,7 +70,66 @@ export type PackingRackWriteResult =
 // row PER PIECE (piece-distinct identity). When pieceNo is omitted / 0, or the
 // WIP is genuinely a single piece, behavior is EXACTLY the legacy card-level
 // path — old single-piece stickers and the office dropdown are unaffected.
+// Pillow carton (owner 2026-11-20): all of an order's pillows sit in ONE box,
+// so racking that box's card racks the order's other pillow PACKING cards too
+// (card-level). The extra cards go through the single-card writer, so they
+// never fan out again.
 export async function applyPackingRack(
+  db: D1Database,
+  jobCardId: string | null | undefined,
+  rackingNumber: string | null | undefined,
+  pieceNo?: number | null,
+): Promise<PackingRackWriteResult> {
+  const res = await applyPackingRackOne(db, jobCardId, rackingNumber, pieceNo);
+  if (res.ok && jobCardId) await rackCartonRiders(db, jobCardId, rackingNumber ?? "");
+  return res;
+}
+
+// The pillow carton's riders: the order's OTHER pillow PACKING cards that have
+// no sticker of their own (no token). Racked card-level through the single-card
+// writer, so it never fans out again. Shared by the item→rack scan
+// (applyPackingRack) and the /r/ rack page's "scan items" stock-in (owner
+// 2026-11-20: 「要显示」). No-op for anything that is not a pillow.
+export async function rackCartonRiders(
+  db: D1Database,
+  jobCardId: string,
+  rackingNumber: string,
+): Promise<void> {
+  try {
+    const po = await db
+      .prepare(
+        `SELECT po.id AS "id", po.salesOrderId AS "salesOrderId", po.consignmentOrderId AS "consignmentOrderId",
+                po.productName AS "productName", po.productCode AS "productCode"
+           FROM job_cards jc JOIN production_orders po ON po.id = jc.productionOrderId
+          WHERE jc.id = ?`,
+      )
+      .bind(jobCardId)
+      .first<{ id: string; salesOrderId: string | null; consignmentOrderId: string | null; productName: string | null; productCode: string | null }>();
+    if (!po || !isPillow(po)) return;
+    const orderCol = po.salesOrderId ? "salesOrderId" : po.consignmentOrderId ? "consignmentOrderId" : null;
+    const orderId = po.salesOrderId || po.consignmentOrderId;
+    if (!orderCol || !orderId) return;
+    const sibs = await db
+      .prepare(
+        `SELECT jc.id AS "cardId", po.productName AS "productName", po.productCode AS "productCode"
+           FROM production_orders po
+           JOIN job_cards jc ON jc.productionOrderId = po.id AND jc.departmentCode = 'PACKING'
+          WHERE po.${orderCol} = ? AND po.id <> ? AND po.status <> 'CANCELLED'
+            -- A pillow with its OWN printed sticker (token minted) is racked on
+            -- its own scan; only the carton's riders follow (owner 2026-11-20).
+            AND (jc.qr_token IS NULL OR jc.qr_token = '')`,
+      )
+      .bind(orderId, po.id)
+      .all<{ cardId: string; productName: string | null; productCode: string | null }>();
+    for (const s of (sibs.results ?? []).filter((x) => isPillow(x))) {
+      await applyPackingRackOne(db, s.cardId, rackingNumber, null);
+    }
+  } catch (e) {
+    console.warn("[rackCartonRiders] pillow carton fan-out skipped", e);
+  }
+}
+
+async function applyPackingRackOne(
   db: D1Database,
   jobCardId: string | null | undefined,
   rackingNumber: string | null | undefined,
@@ -244,7 +305,7 @@ export async function applyPackingRack(
               );
               affected.add(curRow.rackLocationId);
             }
-            const today = new Date().toISOString().split("T")[0];
+            const today = todayYmdMY();
             stmts.push(
               db
                 .prepare(
@@ -377,7 +438,7 @@ export async function applyPackingRack(
             );
             affected.add(curRow.rackLocationId);
           }
-          const today = new Date().toISOString().split("T")[0];
+          const today = todayYmdMY();
           stmts.push(
             db
               .prepare(

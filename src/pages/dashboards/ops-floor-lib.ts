@@ -4,7 +4,7 @@
 // (overdue, due-soon) keys by job-card departmentCode ("FAB_CUT"), while
 // /api/dashboard/overview (backlog) keys by display name ("Fabric Cutting").
 // This table mirrors DEPARTMENTS in src/api/routes/dashboard-overview.ts
-// (~line 1000) — same codes, same names, same floor order. A code not listed
+// (~line 994) — same codes, same names, same floor order. A code not listed
 // here is shown as-is, after the listed ones.
 export const DEPT_FLOOR = [
   ["FAB_CUT", "Fabric Cutting"],
@@ -59,4 +59,24 @@ export function deptStatusRows<B extends { d: { dept: string } }>(
   for (const o of dueSoon) row(deptName(o.currentDept || "(no dept)")).dueSoon += 1;
   const idx = (n: string) => FLOOR_IDX.get(n) ?? DEPT_FLOOR.length;
   return [...rows.values()].sort((a, b) => idx(a.name) - idx(b.name));
+}
+
+/**
+ * An overdue order's current stages (Customer overdue sets, owner 2026-11-12)
+ * in floor order — Not started first, then the departments as on DEPT_FLOOR,
+ * Production done last — each with its display label. An unknown department
+ * code sorts after the listed ones, as-is.
+ */
+export function orderStages(
+  stages: { stage: string; sets: number }[] | undefined,
+): { stage: string; sets: number; label: string }[] {
+  const codeIdx = new Map<string, number>(DEPT_FLOOR.map(([code], i) => [code, i]));
+  const rank = (stage: string) =>
+    stage === "NOT_STARTED" ? -1 : stage === "DONE" ? 1000 : (codeIdx.get(stage) ?? 500);
+  const label = (stage: string) =>
+    stage === "NOT_STARTED" ? "Not started" : stage === "DONE" ? "Production done" : deptName(stage).replace(/_/g, " ");
+  return (stages ?? [])
+    .filter((s) => s.sets > 0)
+    .map((s) => ({ ...s, label: label(s.stage) }))
+    .sort((a, b) => rank(a.stage) - rank(b.stage));
 }

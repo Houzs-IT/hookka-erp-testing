@@ -1,0 +1,58 @@
+name: Payroll Draft Refresh (Nightly)
+
+# Owner 2026-12-04: payroll and the worker's My Pay are computed ONCE a day,
+# not live on every open, and must show the same number. This hits
+# POST /api/internal/payroll-draft-refresh, which regenerates the DRAFT
+# payslips of the current and previous Malaysia month. A month that has any
+# approved payslip is left alone (locked), so approving payroll freezes it.
+#
+# 03:00 MYT (19:00 UTC) — after the auto clock-out runs (00:30 / 02:00 MYT) so
+# forgotten punches are closed first. 05:00 MYT is a safety net for GitHub's
+# occasionally skipped schedules; a second regenerate is harmless (it only
+# replaces drafts with the same numbers).
+#
+# Auth: x-cron-secret = CRON_SECRET (repo secret and Cloudflare Pages env).
+# GitHub only runs `schedule:` from the default branch (main).
+on:
+  schedule:
+    - cron: '0 19 * * *'   # 03:00 MYT
+    - cron: '0 21 * * *'   # 05:00 MYT (safety net)
+  workflow_dispatch:
+
+concurrency:
+  group: payroll-draft-refresh
+  cancel-in-progress: false
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: POST /api/internal/payroll-draft-refresh
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::CRON_SECRET repo secret is empty. See workflow header for setup."
+            exit 1
+          fi
+          # One call per month: each is one full payroll recompute, which keeps
+          # a single request well inside the Worker CPU limit.
+          rc=0
+          for which in previous current; do
+            response=$(curl --silent --show-error --write-out '\nHTTP_STATUS:%{http_code}' \
+              --max-time 120 \
+              --request POST \
+              --header "Content-Type: application/json" \
+              --header "x-cron-secret: $CRON_SECRET" \
+              --data "{\"which\":\"$which\"}" \
+              'https://hookka-erp-testing.pages.dev/api/internal/payroll-draft-refresh')
+            status=$(echo "$response" | tail -n1 | sed 's/HTTP_STATUS://')
+            body=$(echo "$response" | sed '$d')
+            # PUBLIC repo: print only counts and period outcomes, never money.
+            echo "$which -> HTTP $status $(printf '%s' "$body" | jq -rc '{ok, refreshed, locked, failed, periods}' 2>/dev/null || echo "<${#body} bytes, not JSON>")"
+            if [ "$status" -ne 200 ]; then
+              echo "::error::payroll-draft-refresh ($which) failed with HTTP $status"
+              rc=1
+            fi
+          done
+          exit $rc

@@ -79,6 +79,15 @@ read-only/append-only. Money is integer sen throughout.
    nets ledger legs per account (incl. opening-slice — see `src/lib/opening-slice.ts`).
 4. **Closing-stock journal** — `buildClosingStockLegs` (**L5667**) posts month-end 330 = closing −
    opening from `stockSummaryRange` (still the source for the journal legs, even though P&L reads FIFO).
+5. **Scan Petty Cash → draft JV** (owner 2026-12-11) — New Journal Entry's *Scan Petty Cash*
+   (`src/pages/accounting/tabs/PettyCashScan.tsx`, logic in `src/lib/petty-cash-jv.ts`) reads the
+   petty cash listing (Excel in the browser, or a PDF / photo via `POST /api/scan-finance/petty-cash-listing`)
+   and its receipts (`POST /api/scan-finance/extract`), and prefills one debit per Out row plus one
+   credit of the total to `320-0000` CASH IN HAND. In rows (top-ups) stay out — a top-up is a PV
+   TRANSFER. Accounts are learned from earlier posted journals that credit `320-0000`, then from
+   approved PV lines. Saving attaches the files to the journal
+   (`/api/accounting/journals/:id/attachments`, file store `resourceType = 'journal_entry'`;
+   deletable only while DRAFT). Prefill only — the journal saves as DRAFT.
 
 ## Key functions / sections (locate-to-function)
 | Tab / endpoint / function | file:line | Role |
@@ -116,6 +125,7 @@ read-only/append-only. Money is integer sen throughout.
 - **Opening-month P&L slice** is a report-layer injection (zero ledger rows) — `applyOpeningSlice` in `src/lib/opening-slice.ts`; opening legs are netted, not dropped.
 - **Multi-company scoping** appends `&orgId=<code-lowercased>`; `/pl-statement` deliberately does NOT accept `orgId` (would need FIFO threaded through — out of scope).
 - **`e-invoices.invoiceId` is intentionally not FK-enforced** (legacy standalone e-invoices). Service-order invoices price RM 0 by owner ruling.
+- **Cash Book strict-lock switch, Finalise-while-unbalanced and Trade Finance setup confirm in the ERP dialog (2026-11-08)** — `CashBookTab` and `TfSetupCard` call `useConfirm()` instead of `window.confirm`; a new native confirm under `src/pages` / `src/components` fails `tests/no-native-confirm.test.mjs` (allowlist: `confirm-dialog.tsx` fallback, `/m/config/modules.ts` non-component actions). `GET /api/invoices?search=` is now AND-of-words (`allWordsClause`, `src/api/lib/search-words-sql.ts`).
 
 ## Common tasks (mini-playbook)
 - **Add a money field to an invoice/PI** → snake_case column + runtime `ALTER … ADD COLUMN IF NOT EXISTS` before the INSERT (pattern `invoices.ts:1463`); add a `column-rename-map.json` entry; read dual-keyed `r.camelCase ?? r.snake_case`; store integer sen via `MoneyInput`/`roundSen`.
@@ -125,3 +135,7 @@ read-only/append-only. Money is integer sen throughout.
 
 ## Related modules
 [[sales]] [[procurement]] [[inventory]] [[production]] [[delivery]]
+
+### Mobile Finance v1 (phone only)
+
+The phone Finance area (`src/pages/m/screens/finance/`, Home view `src/pages/m/screens/dashboard/FinanceHomeView.tsx`) reads the same `/api/accounting/*` endpoints and the shared helpers in `src/lib/finance-dashboard-calc.ts`, `dashboard-forecast.ts` and `bs-monthly.ts`; it adds no calculation of its own. `FinanceTabs.tsx` merges Dashboard and Overview into one screen (each tab keeps its own permission gate, see `finance-menu.ts`), keeps the period, Month/Quarter mode, tab and scroll in `sessionStorage`, and is mounted both on Home (`?view=finance`, gated by `accounting:read`) and as `/m/finance/dashboard`. New screens: `MaterialTrendScreen.tsx`, Balance Sheet "Six months" (`BsSixMonths.tsx`) and Cash Flow "Range" (`CfRange.tsx`). Back from a report uses the shared `useBack`. Left out on purpose: Year mode, the Overview Month-by-Month table, company filters and By Company views.

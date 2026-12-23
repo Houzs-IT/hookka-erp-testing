@@ -12,8 +12,9 @@
 // Inventory, Employees, Mail) declare multiple DataSources.
 //
 // L2 detail routes resolve to /m/<slug>/:id — Phase 3 supplies the detail
-// screen; today they land on a ComingSoon detail (see MobileLayout).
+// screen; a module without `detail` has no tappable detail (see MobileLayout).
 // ===========================================================================
+import { soNumber } from "../lib/so-number";
 import {
   type ModuleConfig,
   type DataSource,
@@ -23,8 +24,12 @@ import {
 import { logHoursSpec, hubFormSpec, addAffectedProductSpec } from "./forms";
 import { DO_STATUS_LABEL, TIMELINE_STEPS } from "../lib/do-mobile";
 import { normalizeStoredPcbStatus, pcbHasFigure } from "@/lib/pcb";
+import { todayYmdMY } from "@/lib/utils";
+import { createElement, lazy, Suspense } from "react";
+import { latestPayslips, PAYSLIPS_URL } from "./payroll";
+import { EmployeesPayrollPanel } from "../screens/EmployeesPayrollPanel";
 import { getStatusColor } from "@/lib/utils";
-import { PAYABLE_STATUSES, eInvoiceSen, methodLabel } from "../lib/invoices-mobile";
+import { PAYABLE_STATUSES, methodLabel } from "../lib/invoices-mobile";
 import {
   type DetailConfig,
   type FlowStep,
@@ -44,6 +49,7 @@ import {
   STATUS_MAPS,
   PAYMENT_STATUS_MAP,
   SERVICE_CASE_STATUS_MAP,
+  E_INVOICE_STATUS_MAP,
   selectData,
   selectNested,
   selectDocData,
@@ -69,6 +75,31 @@ const fld = (
   value: (d: RawRow) => string,
   full = false,
 ): FieldDef => ({ label, value, full });
+
+/** "FAB_CUT" -> "Fab Cut". */
+function titleWords(code: string): string {
+  return code
+    .split(/[_\s]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0) + w.slice(1).toLowerCase())
+    .join(" ");
+}
+
+/** Whole days from today (MYT) to a YYYY-MM-DD date; null when there is no date. */
+function daysFromToday(ymd: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(ymd)) return null;
+  const t = Date.parse(todayYmdMY());
+  const d = Date.parse(ymd.slice(0, 10));
+  return Number.isFinite(d) ? Math.round((d - t) / 86_400_000) : null;
+}
+
+/** "12 Nov (in 3 days)" / "12 Nov (today)" / "12 Nov (2 days late)". */
+function dateWithCountdown(ymd: string): string {
+  const n = daysFromToday(ymd);
+  if (n == null) return "";
+  const rel = n === 0 ? "today" : n > 0 ? `in ${n} day${n === 1 ? "" : "s"}` : `${-n} day${n === -1 ? "" : "s"} late`;
+  return `${shortDate(ymd)} (${rel})`;
+}
 
 /** Build flow steps from an UPPER_SNAKE enum list (Title Case labels). */
 function flowSteps(keys: string[]): FlowStep[] {
@@ -250,11 +281,12 @@ const PROD_STATUSES = [
 const salesSource: DataSource = {
   url: "/api/sales-orders",
   select: selectData,
+  amountSen: (r) => num(r, "totalSen"),
   // dc13 card shape (Hookka ERP Mobile.dc.html line ~1714):
   //   code · customer · items summary · [Cust PO · Cust SO · Hub · Exp DD]
   toVM: (r): RowVM => ({
     id: str(r, "id", "companySOId", "companySO"),
-    code: str(r, "companySO", "companySOId") || "—",
+    code: soNumber(r) || "—",
     title: str(r, "customerName") || "—",
     items: summariseItems(r),
     metas: [
@@ -266,7 +298,7 @@ const salesSource: DataSource = {
     status: resolveStatus(str(r, "status"), STATUS_MAPS.so),
   }),
   columns: [
-    textCol("companySO", "Company SO", (r) => str(r, "companySO", "companySOId")),
+    textCol("companySO", "Company SO", soNumber),
     textCol("customerSO", "Customer SO", (r) => str(r, "customerSO", "customerSOId")),
     textCol("customerPO", "Customer PO", (r) => str(r, "customerPO", "customerPOId")),
     textCol("customer", "Customer", (r) => str(r, "customerName")),
@@ -295,7 +327,7 @@ const salesSource: DataSource = {
 const salesDetail: DetailConfig = {
   url: (id) => `/api/sales-orders/${encodeURIComponent(id)}`,
   selectDoc: selectDocData,
-  code: (d) => str(d, "companySO", "companySOId") || "—",
+  code: (d) => soNumber(d) || "—",
   title: (d) => str(d, "customerName") || "—",
   status: (d) => resolveStatus(str(d, "status"), STATUS_MAPS.so),
   flow: {
@@ -420,44 +452,9 @@ const salesDetail: DetailConfig = {
   attachmentsResource: (id) => ({ type: "SO", id }),
   auditResource: () => "sales-orders",
   lineAttachmentsResource: (_parent, lineId) => ({ type: "SO_LINE", id: lineId }),
-  // dc13 v13 sync (owner 2026-06-29): "Copy SO" — matches the desktop's
-  // existing clone flow (src/pages/sales/detail.tsx → "Copy" button which
-  // writes localStorage.so-clone-data + navigates to /sales/create?clone=1).
-  // Mobile re-uses that pipeline: fetch the SO doc fresh, write the exact
-  // payload shape desktop reads, then deep-link to desktop /sales/create.
-  // The user lands on the desktop create form fully prefilled — owner can
-  // tweak + save there. No new backend needed.
-  extraActions: (_d, id) => [
-    {
-      label: "Copy SO",
-      icon: "copy",
-      primary: true,
-      onClick: async (navigate) => {
-        try {
-          const res = await fetch(
-            `/api/sales-orders/${encodeURIComponent(id)}`,
-          );
-          const j = (await res.json().catch(() => null)) as
-            | { success?: boolean; data?: Record<string, unknown> }
-            | null;
-          if (!res.ok || !j?.success || !j.data) {
-            window.alert("Could not load SO to copy.");
-            return;
-          }
-          // Match desktop's so-clone-data shape: the entire SO record,
-          // including header + items, becomes the prefill payload. Desktop
-          // /sales/create on mount reads this and hydrates the form.
-          window.localStorage.setItem(
-            "so-clone-data",
-            JSON.stringify(j.data),
-          );
-          navigate("/sales/create?clone=1");
-        } catch {
-          window.alert("Copy failed — please try again.");
-        }
-      },
-    },
-  ],
+  // "Copy SO" is hidden on the phone (owner 2026-12-08): it handed the order to the DESKTOP create form,
+  // which a phone cannot open (DashboardLayout sends it to Home). Back when a mobile copy workflow exists.
+  extraActions: () => [],
 };
 
 export const salesConfig: ModuleConfig = {
@@ -481,21 +478,31 @@ const deliveryOrdersSource: DataSource = {
   toVM: (r): RowVM => {
     const hub = str(r, "hubName", "hubShortName");
     const veh = str(r, "vehicleNo", "driverName", "providerName");
+    // Not yet out of the door → the planned pick-up date (the desktop's
+    // "Dispatch Date (planned)"); out → when it left; delivered → when it landed.
+    const picked = dateOnly(r, "dispatchedAt", "dispatchDate");
+    const delivered = dateOnly(r, "deliveredAt");
+    const when = delivered
+      ? { label: "Delivered", value: shortDate(delivered) }
+      : picked
+        ? { label: "Picked up", value: shortDate(picked) }
+        : { label: "Pick up by", value: dateWithCountdown(dateOnly(r, "deliveryDate")) || "—" };
     return {
       id: str(r, "id", "doNo"),
       code: str(r, "doNo") || "—",
       title: str(r, "customerName") || "—",
       items: [hub, veh].filter(Boolean).join(" · ") || undefined,
       metas: [
-        { label: "Dispatch", value: shortDate(dateOnly(r, "dispatchDate", "deliveryDate")) || "—" },
-        { label: "SO", value: str(r, "companySO", "companySOId") || "—" },
+        when,
+        { label: "Expected DD", value: shortDate(dateOnly(r, "hookkaExpectedDD", "deliveryDate")) || "—" },
+        { label: "SO", value: soNumber(r) || "—" },
       ],
       status: resolveStatus(str(r, "status"), STATUS_MAPS.delivery),
     };
   },
   columns: [
     textCol("doNo", "Customer Delivery", (r) => str(r, "doNo")),
-    textCol("companySO", "Company SO", (r) => str(r, "companySO", "companySOId")),
+    textCol("companySO", "Company SO", soNumber),
     // customerPO + reference kept searchable (owner 2026-07-04: "PO 也 search
     // 不到" — the DO tabs lacked these columns, so a PO/reference query missed).
     textCol("customerPO", "Customer PO", (r) => str(r, "customerPO", "customerPOId")),
@@ -557,7 +564,7 @@ const pendingSosSource: DataSource = {
     };
   },
   columns: [
-    textCol("companySO", "Company SO", (r) => str(r, "companySO", "companySOId")),
+    textCol("companySO", "Company SO", soNumber),
     textCol("customer", "Customer", (r) => str(r, "customerName")),
     textCol("customerPO", "Customer PO", (r) => str(r, "customerPO", "customerPOId")),
     textCol("customerSO", "Customer SO", (r) => str(r, "customerSO", "customerSOId")),
@@ -653,13 +660,19 @@ const deliveryDetail: DetailConfig = {
     // A DO can consolidate several sales orders — the backend joins them into
     // salesOrderNos ("SO-x, SO-y") and aggregates the customer identifiers so a
     // consolidated DO no longer shows a blank header (owner 2026-07-11).
-    fld("Sales Order", (d) => str(d, "salesOrderNos", "companySO", "companySOId")),
+    fld("Sales Order", (d) => str(d, "salesOrderNos") || soNumber(d)),
     fld("Customer", (d) => str(d, "customerName")),
     fld("Customer PO", (d) => str(d, "customerPOId", "customerPO")),
     fld("Customer SO", (d) => str(d, "customerSO", "customerSOId")),
     fld("State", (d) => str(d, "hubState", "customerState")),
-    fld("Delivery Date", (d) => dateOnly(d, "deliveryDate")),
-    fld("Expected DD", (d) => dateOnly(d, "hookkaExpectedDD")),
+    fld("Expected DD", (d) => dateOnly(d, "hookkaExpectedDD", "deliveryDate")),
+    fld("Pick up by", (d) =>
+      dateOnly(d, "dispatchedAt") ? shortDate(dateOnly(d, "deliveryDate")) : dateWithCountdown(dateOnly(d, "deliveryDate"))),
+    fld("Picked up", (d) => dateOnly(d, "dispatchedAt")),
+    fld("Delivered", (d) => dateOnly(d, "deliveredAt")),
+    fld("Signed by", (d) =>
+      [str(d, "signedByWorkerName"), dateOnly(d, "signedAt")].filter(Boolean).join(" · ")),
+    fld("Lorry", (d) => str(d, "lorryName")),
     fld("Driver", (d) => str(d, "driverName")),
     fld("Vehicle", (d) => str(d, "vehicleNo", "vehicleType")),
     fld("Contact", (d) => str(d, "contactPerson")),
@@ -673,7 +686,7 @@ const deliveryDetail: DetailConfig = {
   relatedDocs: (d) => {
     const out: RelatedDocVM[] = [];
     const soId = str(d, "salesOrderId");
-    const soNo = str(d, "companySO", "companySOId");
+    const soNo = soNumber(d);
     if (soId || soNo) {
       out.push({
         id: soId || soNo,
@@ -703,6 +716,24 @@ const deliveryDetail: DetailConfig = {
     const s = str(d, "status");
     return s === "LOADED" || s === "IN_TRANSIT" ? "Mark Delivered" : undefined;
   },
+  // The desktop's per-row "Print DO": print-extras (best-effort) + the delivery
+  // status QR, then the same generateDOPdf, opened to read on the phone.
+  print: async (d, id) => {
+    let extras: import("@/lib/generate-do-pdf").DOPrintExtras = {};
+    try {
+      const r = await fetch(`/api/delivery-orders/${encodeURIComponent(id)}/print-extras`);
+      const j = (await r.json()) as { success?: boolean; data?: import("@/lib/generate-do-pdf").DOPrintExtras };
+      if (j?.success && j.data) extras = j.data;
+    } catch {
+      /* the PDF still renders without extras */
+    }
+    const [{ fetchDoQrDataUrl }, { generateDOPdf }] = await Promise.all([
+      import("@/lib/do-qr"),
+      import("@/lib/generate-do-pdf"),
+    ]);
+    extras.qrDataUrl = await fetchDoQrDataUrl("DO", id);
+    generateDOPdf(d as unknown as import("@/types").DeliveryOrder, extras, "view");
+  },
   attachmentsResource: (id) => ({ type: "DO", id }),
   auditResource: () => "delivery-orders",
   lineAttachmentsResource: (_parent, lineId) => ({ type: "DO_LINE", id: lineId }),
@@ -716,7 +747,7 @@ export const deliveryConfig: ModuleConfig = {
   detailPath: (vm, row) =>
     str(row, "doNo")
       ? `/m/delivery/${encodeURIComponent(vm.id)}`
-      : str(row, "companySO", "companySOId")
+      : soNumber(row)
         ? `/m/sales/${encodeURIComponent(str(row, "id", "companySO", "companySOId"))}`
         : null,
   detail: deliveryDetail,
@@ -734,13 +765,14 @@ export const deliveryConfig: ModuleConfig = {
 const invoicesSource: DataSource = {
   url: "/api/invoices",
   select: selectData,
+  amountSen: (r) => num(r, "totalSen"),
   // dc13 card shape (line ~1739):
   //   code · customer · SO/DO ref · [Due · Balance/Amount]
   toVM: (r): RowVM => ({
     id: str(r, "id", "invoiceNo"),
     code: str(r, "invoiceNo") || "—",
     title: str(r, "customerName") || "—",
-    items: str(r, "companySO", "companySOId", "doNo") || undefined,
+    items: soNumber(r) || str(r, "doNo") || undefined,
     metas: [
       { label: "Due", value: shortDate(dateOnly(r, "dueDate")) || "—" },
       {
@@ -853,30 +885,25 @@ const debitNotesSource: DataSource = {
   subTabs: [{ key: "debit_notes", label: "Debit Notes", match: () => true }],
 };
 
-// GET /api/e-invoices rows (e-invoices.ts rowToEInvoice): totalIncludingTax is in
-// RINGGIT (eInvoiceSen converts once); statuses PENDING / SUBMITTED / VALID /
-// CANCELLED. The old totalSen key is not on the payload (RM 0.00) and VALID had
-// no colour (owner D5, 2026-10-21).
+// The e-Invoice record (src/api/routes/e-invoices.ts): the amount is the
+// gross total in sen (totalIncludingTax — the row has no totalSen, so this
+// read 0), and the statuses are the record's own six.
 const eInvoiceSource: DataSource = {
   url: "/api/e-invoices",
   select: selectData,
-  toVM: (r): RowVM => {
-    const sen = eInvoiceSen(r);
-    const st = str(r, "status").toUpperCase() || "PENDING";
-    return {
-      id: str(r, "id", "invoiceNo"),
-      code: str(r, "invoiceNo") || str(r, "id"),
-      title: str(r, "customerName") || "—",
-      subLine: "LHDN MyInvois",
-      meta1: { label: "Amount", value: sen == null ? "—" : money(sen) },
-      status: { style: st === "VALID" ? getStatusColor("APPROVED") : getStatusColor(st), label: st },
-    };
-  },
+  toVM: (r): RowVM => ({
+    id: str(r, "id", "invoiceNo"),
+    code: str(r, "invoiceNo") || str(r, "id"),
+    title: str(r, "customerName") || "—",
+    subLine: str(r, "errorMessage") || (str(r, "uuid") ? `UUID ${str(r, "uuid")}` : str(r, "submissionId") ? `Submission ID ${str(r, "submissionId")}` : undefined),
+    meta1: { label: "Amount", value: money(num(r, "totalIncludingTax")) },
+    status: resolveStatus(str(r, "status"), E_INVOICE_STATUS_MAP),
+  }),
   columns: [
     textCol("invoiceNo", "Invoice No", (r) => str(r, "invoiceNo")),
     textCol("customer", "Customer", (r) => str(r, "customerName")),
-    numCol("amount", "Amount", (r) => eInvoiceSen(r) ?? 0),
-    enumCol("status", "Status", (r) => str(r, "status"), ["PENDING", "SUBMITTED", "VALID", "CANCELLED"]),
+    numCol("amount", "Amount", (r) => num(r, "totalIncludingTax")),
+    enumCol("status", "Status", (r) => str(r, "status"), ["PENDING", "SUBMITTED", "VALID", "INVALID", "REJECTED", "CANCELLED"]),
   ],
   defaultSort: { key: "invoiceNo", dir: "desc" },
   subTabs: [{ key: "e_invoice", label: "e-Invoice", match: () => true }],
@@ -1005,61 +1032,105 @@ export const invoicesConfig: ModuleConfig = {
 // item screen, so its statuses and labels follow the real documents
 // (docs/mobile/PROCUREMENT-MOBILE.md). Suppliers are their own module.
 // ---------------------------------------------------------------------------
-const P = PAYMENT_STATUS_MAP;
+// Still owed by the supplier: issued to them and not fully received.
+const PO_OUTSTANDING = ["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED"];
+// CLOSED = short-closed / done (most finished prod POs end here, not RECEIVED).
+const PO_STATUSES = ["DRAFT", "SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED", "RECEIVED", "CLOSED", "CANCELLED"];
+const PI_STATUSES = ["DRAFT", "CONFIRMED", "PARTIAL_PAID", "PAID", "CANCELLED"];
+
+function poLines(r: RawRow): RawRow[] {
+  return Array.isArray(r.items) ? (r.items as RawRow[]) : [];
+}
+
+/** Lines still to come in, "Foam 40D ×12, Pine 2x2 ×400" (remaining qty). */
+function summariseOutstanding(r: RawRow, limit = 60): string {
+  const parts: string[] = [];
+  for (const it of poLines(r)) {
+    const left = num(it, "availableQty") || Math.max(0, num(it, "quantity") - num(it, "receivedQty"));
+    if (left <= 0) continue;
+    parts.push(`${str(it, "materialName", "materialCode") || "Item"} ×${left}`);
+    if (parts.join(", ").length > limit) break;
+  }
+  const joined = parts.join(", ");
+  return joined.length > limit ? joined.slice(0, limit - 1) + "…" : joined;
+}
+
+// Status colour maps for the redesigned Procurement lists (from the Procurement core redesign).
+const PAY = PAYMENT_STATUS_MAP;
 const PO_STATUS_MAP = {
-  DRAFT: P.DRAFT, SUBMITTED: P.SUBMITTED, CONFIRMED: P.CONFIRMED, PARTIAL_RECEIVED: P.PARTIAL,
-  RECEIVED: P.RECEIVED, CLOSED: P.CLOSED, CANCELLED: P.CANCELLED,
+  DRAFT: PAY.DRAFT, SUBMITTED: PAY.SUBMITTED, CONFIRMED: PAY.CONFIRMED, PARTIAL_RECEIVED: PAY.PARTIAL,
+  RECEIVED: PAY.RECEIVED, CLOSED: PAY.CLOSED, CANCELLED: PAY.CANCELLED,
 };
-const GRN_STATUS_MAP = { DRAFT: P.DRAFT, CONFIRMED: P.CONFIRMED, POSTED: P.RECEIVED, CANCELLED: P.CANCELLED };
+const GRN_STATUS_MAP = { DRAFT: PAY.DRAFT, CONFIRMED: PAY.CONFIRMED, POSTED: PAY.RECEIVED, CANCELLED: PAY.CANCELLED };
 const PI_STATUS_MAP = {
-  DRAFT: P.DRAFT, PENDING_APPROVAL: P.CONFIRMED, APPROVED: P.CONFIRMED, CONFIRMED: P.CONFIRMED,
-  PARTIAL_PAID: P.PARTIAL, PAID: P.PAID, CANCELLED: P.CANCELLED,
+  DRAFT: PAY.DRAFT, PENDING_APPROVAL: PAY.CONFIRMED, APPROVED: PAY.CONFIRMED, CONFIRMED: PAY.CONFIRMED,
+  PARTIAL_PAID: PAY.PARTIAL, PAID: PAY.PAID, CANCELLED: PAY.CANCELLED,
 };
 const poSource: DataSource = {
   url: "/api/purchase-orders",
   select: selectData,
-  // dc13 (line ~1753): code · supplier · items summary · [ETA · Amount]
-  toVM: (r): RowVM => ({
-    id: str(r, "id", "poNo"),
-    code: str(r, "poNo") || "—",
-    title: str(r, "supplierName") || "—",
-    items: summariseItems(r),
-    metas: [
-      { label: "Expected", value: shortDate(dateOnly(r, "expectedDate")) || "—" },
-      { label: "Amount", value: money(num(r, "totalSen")) },
-    ],
-    status: resolveStatus(str(r, "status"), PO_STATUS_MAP),
-  }),
+  amountSen: (r) => num(r, "totalSen"),
+  // code · supplier · items (outstanding lines while owed) · [Issued · ETA / Received · Amount]
+  toVM: (r): RowVM => {
+    const status = str(r, "status");
+    const owed = PO_OUTSTANDING.includes(status);
+    const eta = dateOnly(r, "expectedDate");
+    const received = dateOnly(r, "receivedDate");
+    return {
+      id: str(r, "id", "poNo"),
+      code: str(r, "poNo") || "—",
+      title: str(r, "supplierName") || "—",
+      items: (owed ? summariseOutstanding(r) : "") || summariseItems(r),
+      metas: [
+        { label: "Issued", value: status === "DRAFT" ? "Not yet" : shortDate(dateOnly(r, "orderDate")) || "—" },
+        (status === "RECEIVED" || status === "CLOSED") && received
+          ? { label: "Received", value: shortDate(received) }
+          : { label: "ETA", value: (owed ? dateWithCountdown(eta) : shortDate(eta)) || "—" },
+        { label: "Amount", value: money(num(r, "totalSen")) },
+      ],
+      status: resolveStatus(status, PAYMENT_STATUS_MAP),
+    };
+  },
   columns: [
     textCol("poNo", "PO No.", (r) => str(r, "poNo")),
     textCol("supplier", "Supplier", (r) => str(r, "supplierName")),
-    dateCol("orderDate", "Order Date", (r) => dateOnly(r, "orderDate")),
-    dateCol("expectedDate", "Expected Date", (r) => dateOnly(r, "expectedDate")),
-    numCol("items", "Items", (r) => (Array.isArray(r.items) ? (r.items as unknown[]).length : 0)),
+    // Searched too: a PO stays findable by what it bought (code / name / supplier SKU).
+    textCol("items", "Item", (r) =>
+      poLines(r).map((it) => [str(it, "materialCode"), str(it, "materialName"), str(it, "supplierSKU")].join(" ")).join(" ")),
+    dateCol("orderDate", "Issued", (r) => dateOnly(r, "orderDate")),
+    dateCol("expectedDate", "ETA", (r) => dateOnly(r, "expectedDate")),
+    numCol("lines", "Lines", (r) => poLines(r).length),
     numCol("amount", "Amount", (r) => num(r, "totalSen")),
-    enumCol("status", "Status", (r) => str(r, "status"), ["DRAFT", "SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED", "RECEIVED", "CLOSED", "CANCELLED"]),
+    enumCol("status", "Status", (r) => str(r, "status"), PO_STATUSES),
   ],
   defaultSort: { key: "orderDate", dir: "desc" },
-  subTabs: [{ key: "po", label: "Purchase Orders", match: () => true }],
+  subTabs: [
+    { key: "outstanding", label: "Outstanding", match: (r) => PO_OUTSTANDING.includes(str(r, "status")) },
+    { key: "to_issue", label: "To Issue", match: (r) => str(r, "status") === "DRAFT" },
+    { key: "po", label: "All POs", match: () => true },
+  ],
 };
+
+const GRN_STATUSES = ["DRAFT", "CONFIRMED", "POSTED", "CANCELLED"];
 
 const grnSource: DataSource = {
   url: "/api/grn",
   select: selectData,
-  // dc13 (line ~1756): code · supplier · "PO-... · full/partial" · [Date · Lines]
+  amountSen: (r) => num(r, "totalAmount"),
+  // code · supplier · "PO-... · full/partial" · [Received · Lines]
   toVM: (r): RowVM => {
     const items = Array.isArray(r.items) ? (r.items as RawRow[]) : [];
-    const matched = items.filter((i) => num(i, "receivedQty") > 0).length;
-    const total = items.length;
+    const short = items.filter((i) => num(i, "receivedQty") < num(i, "orderedQty")).length;
     const sub = str(r, "poNumber", "poRef", "poNo");
     return {
-      id: str(r, "id", "grnNo"),
+      id: str(r, "id", "grnNumber"),
       code: str(r, "grnNumber", "grnNo") || "—",
       title: str(r, "supplierName") || "—",
-      items: sub ? `${sub} · ${matched === total ? "full" : "partial"}` : undefined,
+      items: sub ? `${sub} · ${short === 0 ? "full" : "partial"}` : undefined,
       metas: [
-        { label: "Received", value: shortDate(dateOnly(r, "receiveDate", "receivedDate", "createdAt")) || "—" },
-        { label: "Lines", value: total === matched ? `${total}` : `${matched}/${total}` },
+        { label: "Received", value: shortDate(dateOnly(r, "receiveDate", "receivedDate")) || "—" },
+        { label: "By", value: str(r, "receivedBy") || "—" },
+        { label: "Lines", value: short === 0 ? `${items.length}` : `${items.length - short}/${items.length}` },
       ],
       status: resolveStatus(str(r, "status"), GRN_STATUS_MAP),
     };
@@ -1068,8 +1139,10 @@ const grnSource: DataSource = {
     textCol("grnNo", "GRN No.", (r) => str(r, "grnNumber", "grnNo")),
     textCol("poRef", "PO No.", (r) => str(r, "poNumber", "poRef", "poNo")),
     textCol("supplier", "Supplier", (r) => str(r, "supplierName")),
-    dateCol("receivedDate", "Receive Date", (r) => dateOnly(r, "receiveDate", "receivedDate", "createdAt")),
-    enumCol("status", "Status", (r) => str(r, "status"), ["DRAFT", "CONFIRMED", "POSTED", "CANCELLED"]),
+    textCol("items", "Item", (r) =>
+      (Array.isArray(r.items) ? (r.items as RawRow[]) : []).map((it) => `${str(it, "materialCode")} ${str(it, "materialName")}`).join(" ")),
+    dateCol("receivedDate", "Received", (r) => dateOnly(r, "receiveDate", "receivedDate")),
+    enumCol("status", "Status", (r) => str(r, "status"), GRN_STATUSES),
   ],
   defaultSort: { key: "receivedDate", dir: "desc" },
   subTabs: [{ key: "grn", label: "Goods Receipt", match: () => true }],
@@ -1078,17 +1151,18 @@ const grnSource: DataSource = {
 const piSource: DataSource = {
   url: "/api/purchase-invoices",
   select: selectData,
-  // dc13 (line ~1758): code · supplier · "GRN-... · matched" · [Due · Amount]
+  amountSen: (r) => num(r, "amountSen", "totalSen"),
+  // code · supplier · "PO-... · GRN linked" · [Invoice · Due · Amount]
   toVM: (r): RowVM => {
-    const sub = [str(r, "poRef", "poNo"), str(r, "supplierInvoiceNo") ? `Supplier inv ${str(r, "supplierInvoiceNo")}` : ""]
-      .filter(Boolean)
-      .join(" · ") || undefined;
+    const po = str(r, "poRef", "poNo");
+    const sub = [po, str(r, "grnId") ? "GRN linked" : ""].filter(Boolean).join(" · ");
     return {
       id: str(r, "id", "piNo"),
       code: str(r, "piNo") || "—",
       title: str(r, "supplier", "supplierName") || "—",
-      items: sub,
+      items: sub || undefined,
       metas: [
+        { label: "Invoice", value: shortDate(dateOnly(r, "invoiceDate")) || "—" },
         { label: "Due", value: shortDate(dateOnly(r, "dueDate")) || "—" },
         { label: "Amount", value: money(num(r, "amountSen", "totalSen")) },
       ],
@@ -1099,11 +1173,11 @@ const piSource: DataSource = {
     textCol("piNo", "PI No.", (r) => str(r, "piNo")),
     textCol("poRef", "PO No.", (r) => str(r, "poRef", "poNo")),
     textCol("supplier", "Supplier", (r) => str(r, "supplier", "supplierName")),
-    textCol("supplierInvoiceNo", "Supplier Inv No.", (r) => str(r, "supplierInvoiceNo")),
+    textCol("supplierInvoiceNo", "Supplier Invoice", (r) => str(r, "supplierInvoiceNo")),
     dateCol("invoiceDate", "Invoice Date", (r) => dateOnly(r, "invoiceDate")),
     dateCol("dueDate", "Due Date", (r) => dateOnly(r, "dueDate")),
     numCol("amount", "Amount", (r) => num(r, "amountSen", "totalSen")),
-    enumCol("status", "Status", (r) => str(r, "status"), ["DRAFT", "CONFIRMED", "PARTIAL_PAID", "PAID", "CANCELLED"]),
+    enumCol("status", "Status", (r) => str(r, "status"), PI_STATUSES),
   ],
   defaultSort: { key: "invoiceDate", dir: "desc" },
   subTabs: [{ key: "pi", label: "Purchase Invoice", match: () => true }],
@@ -1119,17 +1193,92 @@ const poDetail: DetailConfig = {
   title: (d) => str(d, "supplierName") || "—",
   status: (d) => resolveStatus(str(d, "status"), PO_STATUS_MAP),
   flow: {
-    steps: flowSteps(["DRAFT", "SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED", "RECEIVED", "CLOSED"]),
+    steps: flowSteps(PO_STATUSES.filter((k) => k !== "CANCELLED")),
     current: (d) => str(d, "status"),
   },
   fields: [
     fld("Supplier", (d) => str(d, "supplierName")),
-    fld("Order Date", (d) => dateOnly(d, "orderDate")),
-    fld("Expected Date", (d) => dateOnly(d, "expectedDate")),
+    fld("Issued", (d) => (str(d, "status") === "DRAFT" ? "Not issued yet" : dateOnly(d, "orderDate"))),
+    fld("ETA", (d) =>
+      PO_OUTSTANDING.includes(str(d, "status")) ? dateWithCountdown(dateOnly(d, "expectedDate")) : dateOnly(d, "expectedDate")),
+    fld("Received", (d) => dateOnly(d, "receivedDate")),
+    // Only while the PO is still owed: prod closes POs off the supplier
+    // invoice without booking receivedQty, so a closed PO reads 0 received.
+    fld("Outstanding", (d) => {
+      if (!PO_OUTSTANDING.includes(str(d, "status"))) return "";
+      const lines = poLines(d);
+      const open = lines.filter((it) => num(it, "quantity") - num(it, "receivedQty") > 0).length;
+      return lines.length ? (open ? `${open} of ${lines.length} lines` : "None") : "";
+    }),
     fld("Amount", (d) => money(num(d, "totalSen"))),
     fld("Notes", (d) => str(d, "notes"), true),
   ],
-  lineItems: (d) => itemsOf(d, "items"),
+  // Ordered vs received per line, so "what is still owed" reads off the PO.
+  lineItems: (d) => {
+    const owed = PO_OUTSTANDING.includes(str(d, "status"));
+    return poLines(d).map((it, i): LineItemVM => {
+      const qty = num(it, "quantity");
+      const got = num(it, "receivedQty");
+      const unit = str(it, "unit");
+      const left = Math.max(0, qty - got);
+      return {
+        id: str(it, "id") || String(i),
+        title: str(it, "materialName", "materialCode") || "—",
+        subLine: [str(it, "materialCode"), !owed ? "" : left > 0 ? `${left}${unit ? ` ${unit}` : ""} to come` : "fully received"]
+          .filter(Boolean)
+          .join(" · "),
+        meta1: owed ? { label: "Received", value: `${got}/${qty}` } : { label: "Qty", value: qty },
+        meta2: { label: "Amount", value: money(num(it, "totalSen")) },
+      };
+    });
+  },
+  // Goods arriving is mostly booked through the supplier's invoice (PI, with
+  // the supplier DO no.), rarely a GRN, so the PO lists both. The PI list has
+  // no PO filter; this is the same cached list the Purchase Invoice tab reads.
+  extraFetches: {
+    a: { key: "grns", url: (id) => `/api/grn?poId=${encodeURIComponent(id)}` },
+    b: { key: "pis", url: () => "/api/purchase-invoices" },
+  },
+  subDocLists: (d, _resp, extras) => {
+    const poId = str(d, "id");
+    const pis = selectData(extras?.pis).filter(
+      (p) => str(p, "purchaseOrderId") === poId && str(p, "status") !== "CANCELLED",
+    );
+    const grns = selectData(extras?.grns).filter((g) => str(g, "status") !== "CANCELLED");
+    return [
+      {
+        title: "Supplier Invoices",
+        emptyText: "No supplier invoice yet",
+        rows: pis.map((p) => ({
+          id: str(p, "id"),
+          title: str(p, "piNo") || "—",
+          subLine: [str(p, "supplierDoNo") ? `Supplier DO ${str(p, "supplierDoNo")}` : "", money(num(p, "amountSen"))]
+            .filter(Boolean)
+            .join(" · "),
+          trailing: shortDate(dateOnly(p, "invoiceDate")) || undefined,
+          status: resolveStatus(str(p, "status"), PAYMENT_STATUS_MAP),
+          icon: "file-text" as const,
+          href: str(p, "id") ? `/m/procurement/${encodeURIComponent(str(p, "id"))}` : undefined,
+        })),
+      },
+      {
+        title: "Goods Receipts",
+        emptyText: "No goods receipt",
+        rows: grns.map((g) => {
+          const lines = Array.isArray(g.items) ? (g.items as RawRow[]) : [];
+          return {
+            id: str(g, "id"),
+            title: str(g, "grnNumber") || "—",
+            subLine: [`${lines.length} line${lines.length === 1 ? "" : "s"}`, str(g, "receivedBy")].filter(Boolean).join(" · "),
+            trailing: shortDate(dateOnly(g, "receiveDate")) || undefined,
+            status: resolveStatus(str(g, "status"), PAYMENT_STATUS_MAP),
+            icon: "arrow-down" as const,
+            href: str(g, "id") ? `/m/procurement/${encodeURIComponent(str(g, "id"))}` : undefined,
+          };
+        }),
+      },
+    ];
+  },
   // Supplier cross-link (design procurement detail links the Supplier). PO GET
   // returns supplierId. (The design's Goods-Receipt link is NOT backable — the
   // PO GET attaches no receipts array — so it is intentionally omitted.)
@@ -1191,7 +1340,7 @@ const grnDetail: DetailConfig = {
   fields: [
     fld("PO No.", (d) => str(d, "poNumber", "poRef", "poNo")),
     fld("Supplier", (d) => str(d, "supplierName")),
-    fld("Receive Date", (d) => dateOnly(d, "receiveDate", "receivedDate")),
+    fld("Received", (d) => dateOnly(d, "receiveDate", "receivedDate")),
     fld("Received By", (d) => str(d, "receivedBy")),
     fld("QC Status", (d) => str(d, "qcStatus")),
     fld("Notes", (d) => str(d, "notes"), true),
@@ -1230,6 +1379,7 @@ const piDetail: DetailConfig = {
     fld("PO No.", (d) => str(d, "poRef", "poNo")),
     fld("Supplier", (d) => str(d, "supplier", "supplierName")),
     fld("Supplier Invoice", (d) => str(d, "supplierInvoiceNo")),
+    fld("Supplier DO", (d) => str(d, "supplierDoNo")),
     fld("Invoice Date", (d) => dateOnly(d, "invoiceDate")),
     fld("Due Date", (d) => dateOnly(d, "dueDate")),
     fld("Amount", (d) => money(num(d, "amountSen", "totalSen"))),
@@ -1280,6 +1430,11 @@ const procurementDetail: DetailConfig = {
   url: (id) => pickProcurementDetail(id).url(id),
   selectDoc: (resp, id) => pickProcurementDetail(id).selectDoc(resp, id),
   resolve: (_doc, id) => pickProcurementDetail(id),
+  // Pre-fetch slots come from this dispatcher, so route them by id too.
+  extraFetches: {
+    a: { key: "grns", url: (id) => pickProcurementDetail(id).extraFetches?.a?.url(id) ?? null },
+    b: { key: "pis", url: (id) => pickProcurementDetail(id).extraFetches?.b?.url(id) ?? null },
+  },
   code: (d) => str(d, "poNo", "grnNumber", "piNo") || "—",
   title: (d) => str(d, "supplierName", "supplier") || "—",
   fields: [],
@@ -1333,7 +1488,7 @@ const productionSource: DataSource = {
   // dc13 (line ~1765): code · product · "customer · SO-..." · [Our SO · Cust PO · Cust SO · Ref]
   toVM: (r): RowVM => {
     const cust = str(r, "customerName");
-    const ourSO = str(r, "companySO", "companySOId");
+    const ourSO = soNumber(r);
     return {
       id: str(r, "id", "poNo"),
       code: str(r, "poNo") || "—",
@@ -1356,7 +1511,7 @@ const productionSource: DataSource = {
     // Cust SO / Ref) were DISPLAYED but not in the searchable columns, so a
     // customer PO/SO or Company SOID query missed. Add them so the operator can
     // find "what stage is this product at" by any of its reference numbers.
-    textCol("companySO", "Our SO", (r) => str(r, "companySO", "companySOId")),
+    textCol("companySO", "Our SO", soNumber),
     textCol("customerPO", "Cust PO", (r) => str(r, "customerPO", "customerPOId")),
     textCol("customerSO", "Cust SO", (r) => str(r, "customerSO", "customerSOId")),
     textCol("reference", "Ref", (r) => str(r, "reference")),
@@ -1410,7 +1565,7 @@ const productionDetail: DetailConfig = {
   relatedDocs: (d) => {
     const out: RelatedDocVM[] = [];
     const soId = str(d, "salesOrderId");
-    const soNo = str(d, "companySO", "companySOId", "customerSO");
+    const soNo = soNumber(d) || str(d, "customerSO");
     if (soId || soNo) {
       out.push({
         id: soId || soNo,
@@ -1580,7 +1735,7 @@ const planningMasterSource: DataSource = {
     const items = [product, dept].filter(Boolean).join(" · ");
     return {
       id: str(r, "id", "poNo"),
-      code: str(r, "companySO", "companySOId", "poNo") || "—",
+      code: soNumber(r) || str(r, "poNo") || "—",
       title: str(r, "customerName") || "—",
       items: items || undefined,
       metas: [
@@ -1591,7 +1746,7 @@ const planningMasterSource: DataSource = {
     };
   },
   columns: [
-    textCol("companySO", "Reference", (r) => str(r, "companySO", "companySOId")),
+    textCol("companySO", "Reference", soNumber),
     textCol("customer", "Customer", (r) => str(r, "customerName")),
     dateCol("targetEndDate", "Expected DD", (r) => dateOnly(r, "targetEndDate")),
     enumCol("status", "Status", (r) => str(r, "status"), PROD_STATUSES),
@@ -2057,9 +2212,6 @@ const rawMaterialDetail: DetailConfig = {
 
     return lists;
   },
-  // Remove-only stock adjustment (damage / write-off / count-down). Opens the
-  // adjustment form via runCta (inventory slug). Positive "found" stays desktop.
-  primaryCta: () => "Reduce Stock",
 };
 
 const rawMaterialsSource: DataSource = {
@@ -2179,7 +2331,7 @@ export const inventoryConfig: ModuleConfig = {
 //   • Payroll    → /api/payslips?period=<this month>
 // ---------------------------------------------------------------------------
 function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
+  return todayYmdMY();
 }
 function thisPeriod(): string {
   return new Date().toISOString().slice(0, 7); // YYYY-MM
@@ -2307,28 +2459,47 @@ const deptLaborSource: DataSource = {
   })(),
   // Response wraps the rows under `buckets` (the route shape):
   // { success, buckets: [{departmentCode, category, hours}] }.
+  // Folded to one row per department (the buckets are dept × category), with
+  // the category split on the card and the department's share of all hours.
   select: (resp) => {
     if (!resp || typeof resp !== "object") return [];
     const o = resp as { buckets?: unknown; data?: { buckets?: unknown } };
     const buckets = (o.buckets ?? o.data?.buckets) as unknown;
-    return Array.isArray(buckets) ? (buckets as RawRow[]) : [];
+    if (!Array.isArray(buckets)) return [];
+    const byDept = new Map<string, { departmentCode: string; hours: number; byCategory: Record<string, number> }>();
+    for (const b of buckets as RawRow[]) {
+      const dept = str(b, "departmentCode") || "UNASSIGNED";
+      const e = byDept.get(dept) ?? { departmentCode: dept, hours: 0, byCategory: {} };
+      const h = num(b, "hours");
+      e.hours += h;
+      const cat = str(b, "category") || "OTHER";
+      e.byCategory[cat] = (e.byCategory[cat] ?? 0) + h;
+      byDept.set(dept, e);
+    }
+    const total = [...byDept.values()].reduce((t, e) => t + e.hours, 0);
+    return [...byDept.values()].map((e) => ({ ...e, sharePct: total > 0 ? (e.hours / total) * 100 : 0 }));
   },
   toVM: (r): RowVM => {
     const hrs = num(r, "hours");
     const dept = str(r, "departmentCode") || "—";
-    const cat = str(r, "category");
+    const cats = Object.entries((r.byCategory ?? {}) as Record<string, number>)
+      .sort((a, b) => b[1] - a[1])
+      .map(([c, h]) => `${titleWords(c)} ${h.toFixed(0)}h`)
+      .join(" · ");
     return {
-      id: `${dept}-${cat || "all"}`,
+      id: dept,
       code: dept,
-      title: cat || dept,
-      subLine: cat ? dept : undefined,
-      meta1: { label: "Hours", value: `${hrs.toFixed(1)}h` },
+      title: titleWords(dept),
+      items: cats || undefined,
+      metas: [
+        { label: "Hours", value: `${hrs.toFixed(1)}h` },
+        { label: "Share", value: `${num(r, "sharePct").toFixed(0)}%` },
+      ],
     };
   },
   columns: [
-    textCol("dept", "Reference", (r) => str(r, "departmentCode")),
-    textCol("category", "State", (r) => str(r, "category")),
-    numCol("hours", "Qty", (r) => num(r, "hours")),
+    textCol("dept", "Department", (r) => str(r, "departmentCode")),
+    numCol("hours", "Hours", (r) => num(r, "hours")),
   ],
   defaultSort: { key: "hours", dir: "desc" },
   subTabs: [{ key: "deptlabor", label: "Dept Labor", match: () => true }],
@@ -2418,16 +2589,21 @@ const laborRevenueSource: DataSource = {
 // efficiencyPct, jobsCompleted, productionMinutes }. Sorted by efficiency desc.
 const efficiencySource: DataSource = {
   url: "/api/reports/efficiency.json",
+  // Ranked once here so a row keeps its place in the ranking under a filter.
   select: (resp) => {
     const w = (resp as { data?: { workers?: unknown[] } } | null)?.data?.workers;
-    return Array.isArray(w) ? (w as RawRow[]) : [];
+    if (!Array.isArray(w)) return [];
+    return (w as RawRow[])
+      .slice()
+      .sort((a, b) => num(b, "efficiencyPct") - num(a, "efficiencyPct"))
+      .map((r, i) => ({ ...r, rank: i + 1 }));
   },
   toVM: (r): RowVM => {
     const eff = num(r, "efficiencyPct");
     const prod = num(r, "productionMinutes");
     return {
       id: str(r, "workerId", "empNo") || str(r, "name"),
-      code: str(r, "empNo") || str(r, "departmentName") || "—",
+      code: [`#${num(r, "rank")}`, str(r, "empNo")].filter(Boolean).join(" · "),
       title: str(r, "name") || "—",
       items: str(r, "departmentName") || undefined,
       metas: [
@@ -2448,9 +2624,10 @@ const efficiencySource: DataSource = {
     };
   },
   columns: [
-    textCol("name", "Customer", (r) => str(r, "name")),
-    textCol("dept", "State", (r) => str(r, "departmentName")),
-    numCol("efficiency", "Amount", (r) => num(r, "efficiencyPct")),
+    textCol("name", "Employee", (r) => str(r, "name")),
+    textCol("dept", "Department", (r) => str(r, "departmentName")),
+    numCol("efficiency", "Efficiency %", (r) => num(r, "efficiencyPct")),
+    numCol("rank", "Rank", (r) => num(r, "rank")),
   ],
   defaultSort: { key: "efficiency", dir: "desc" },
   subTabs: [{ key: "efficiency", label: "Efficiency", match: () => true }],
@@ -2503,19 +2680,25 @@ const deptPerfSource: DataSource = {
 };
 
 const payrollSource: DataSource = {
-  url: `/api/payslips?period=${thisPeriod()}`,
-  select: selectData,
+  url: PAYSLIPS_URL,
+  select: (resp) => latestPayslips(selectData(resp)).rows,
   toVM: (r): RowVM => ({
     id: str(r, "id", "payslipNo"),
-    code: str(r, "period", "periodLabel") || thisPeriod(),
+    code: [str(r, "period"), str(r, "employeeNo")].filter(Boolean).join(" · ") || "—",
     title: str(r, "employeeName", "workerName", "name") || "—",
-    subLine: str(r, "departmentName", "departmentCode") || undefined,
-    meta1: { label: "Amount", value: money(num(r, "netPaySen", "netSen", "grossSen")) },
+    items: str(r, "departmentCode") || undefined,
+    metas: [
+      { label: "Gross", value: money(num(r, "grossPay")) },
+      { label: "Net pay", value: money(num(r, "netPay")) },
+      { label: "OT", value: money(num(r, "totalOT")) },
+    ],
+    status: resolveStatus(str(r, "status"), PAYMENT_STATUS_MAP),
   }),
   columns: [
-    textCol("name", "Customer", (r) => str(r, "employeeName", "workerName", "name")),
-    textCol("dept", "State", (r) => str(r, "departmentName", "departmentCode")),
-    numCol("net", "Amount", (r) => num(r, "netPaySen", "netSen", "grossSen")),
+    textCol("name", "Employee", (r) => str(r, "employeeName", "workerName", "name")),
+    textCol("dept", "Department", (r) => str(r, "departmentCode")),
+    numCol("gross", "Gross", (r) => num(r, "grossPay")),
+    numCol("net", "Net pay", (r) => num(r, "netPay")),
   ],
   defaultSort: { key: "name", dir: "asc" },
   subTabs: [{ key: "payroll", label: "Payroll", match: () => true }],
@@ -2678,6 +2861,19 @@ function monthTitle(): string {
   return now.toLocaleString("en-US", { month: "long", year: "numeric" });
 }
 
+// Overview: the dashboard's Employees tab (department labour, efficiency, labour
+// cost, salary). Panel-only; its url is the dashboard feed the panel reads, so
+// the list engine's fetch and the panel share one cached request.
+const employeesOverviewSource: DataSource = {
+  url: "/api/dashboard/prototype",
+  select: () => [],
+  toVM: (r): RowVM => ({ id: str(r, "id"), code: "", title: "" }),
+  columns: [],
+  subTabs: [{ key: "overview", label: "Overview", match: () => true, panelOnly: true }],
+};
+
+const EmployeesOverviewPanel = lazy(() => import("../screens/EmployeesOverviewPanel"));
+
 export const employeesConfig: ModuleConfig = {
   slug: "employees",
   title: "Employees",
@@ -2701,7 +2897,14 @@ export const employeesConfig: ModuleConfig = {
   // Tab order matches the .dc.html employees tab-bar exactly (owner: .dc.html为准):
   // Working Hours · Attendance · Labor Cost · Efficiency · Dept Labor ·
   // Employee Perf · Dept Perf · Payroll · Employee Master.
+  topPanel: (tab) =>
+    tab === "overview"
+      ? createElement(Suspense, { fallback: null }, createElement(EmployeesOverviewPanel))
+      : tab === "payroll"
+        ? createElement(EmployeesPayrollPanel)
+        : null,
   sources: [
+    employeesOverviewSource,
     workingHoursSource,
     attendanceSource,
     laborRevenueSource,
@@ -3137,7 +3340,7 @@ export const customerDetail: DetailConfig = {
         title: `Recent Orders · ${sos.length}`,
         rows: sos.slice(0, 20).map((s) => ({
           id: str(s, "id", "companySO"),
-          title: str(s, "companySO", "companySOId") || "—",
+          title: soNumber(s) || "—",
           subLine: [shortDate(dateOnly(s, "companySODate")), str(s, "status")].filter(Boolean).join(" · ") || undefined,
           trailing: money(num(s, "totalSen")),
           href: `/m/sales/${encodeURIComponent(str(s, "id", "companySO"))}`,
@@ -3566,7 +3769,7 @@ const serviceCasesSource: DataSource = {
       title: str(r, "customerName") || "—",
       items: [str(r, "sourceNo") || str(r, "sourceType"), str(r, "rootCauseCategory")].filter(Boolean).join(" · ") || undefined,
       metas: [
-        { label: "Stage", value: str(r, "status") || "—" },
+        { label: "Stage", value: str(r, "currentStage") || "—" },
         { label: "Order", value: firstOrder ? str(firstOrder, "serviceOrderNo") || "—" : "—" },
       ],
       status: resolveStatus(str(r, "status"), SERVICE_CASE_STATUS_MAP),
@@ -3816,208 +4019,17 @@ export const serviceCasesConfig: ModuleConfig = {
 };
 
 // ---------------------------------------------------------------------------
-// USER MANAGEMENT — owner 2026-06-28 design v12 "System" group. Read-only
-// list of system users (publicUser shape from /api/users). Mutations
-// (create / reset-password / role change) stay on the desktop /settings/users
-// page — they're SUPER_ADMIN-only and the mobile detail-edit form isn't
-// built. Tapping a row stays non-tappable for the same reason.
+// USER MANAGEMENT — Final Batch 5: /m/usermgmt is the bespoke screen in
+// src/pages/m/screens/usermgmt (SUPER_ADMIN only, invite-only). The config stays
+// registered for the slug/title (route loop), but carries NO sources and no
+// detail: the generic list / Global Search must never fetch /api/users or
+// /api/users/invites (invite rows carry the raw invite token, which must not
+// reach a URL or persistent storage), and the old invite-token detail route is gone.
 // ---------------------------------------------------------------------------
-// User detail — enables tap-to-open for the per-row admin actions
-// (Reset password / Deactivate / Resend invite / Revoke). Reuses the
-// existing /api/users/:id GET (users.ts) — fields are read from the row.
-const userDetail: DetailConfig = {
-  url: (id) => `/api/users/${encodeURIComponent(id)}`,
-  selectDoc: selectDocData,
-  code: (d) => str(d, "role") || "USER",
-  title: (d) => str(d, "displayName") || str(d, "email") || "—",
-  status: (d) => resolveStatus(
-    read(d, "isActive") === true ? "ACTIVE" : "INACTIVE",
-    PAYMENT_STATUS_MAP,
-  ),
-  fields: [
-    fld("Email", (d) => str(d, "email")),
-    fld("Role", (d) => str(d, "role")),
-    fld("Department", (d) => str(d, "department")),
-    fld("Position", (d) => str(d, "position")),
-    fld("Phone", (d) => str(d, "phone")),
-    fld("Last Login", (d) => dateOnly(d, "lastLoginAt")),
-    fld("Created", (d) => dateOnly(d, "createdAt")),
-  ],
-  // CHANGELOG L: per-row admin actions. Backend already supports each
-  // (users.ts:480 reset-password, :417 DELETE, /invites/:token/resend, etc).
-  extraActions: (_d, id) => [
-    {
-      label: "Reset Password",
-      icon: "package-check",
-      onClick: async () => {
-        if (!window.confirm("Send password reset email to this user?")) return;
-        try {
-          const r = await fetch(`/api/users/${encodeURIComponent(id)}/reset-password`, { method: "POST" });
-          if (r.ok) window.alert("Reset password email sent.");
-          else window.alert("Failed to send reset password email.");
-        } catch {
-          window.alert("Network error.");
-        }
-      },
-    },
-    {
-      label: "Deactivate",
-      icon: "copy",
-      onClick: async () => {
-        if (!window.confirm("Deactivate this user? They will lose access.")) return;
-        try {
-          const r = await fetch(`/api/users/${encodeURIComponent(id)}`, { method: "DELETE" });
-          if (r.ok) window.alert("User deactivated.");
-          else window.alert("Failed to deactivate user.");
-        } catch {
-          window.alert("Network error.");
-        }
-      },
-    },
-  ],
-  hideActionBar: true,
-};
-
-// Pending-invite detail — invites have no single-GET, so (like announcementsDetail)
-// we fetch the invites LIST and find the row by token. Route id is "invite-<token>".
-// Actions map to real endpoints: POST /invites/:token/resend, DELETE /invites/:token.
-const inviteTokenOf = (id: string) => (id ?? "").replace(/^invite-/, "");
-const inviteDetail: DetailConfig = {
-  url: () => "/api/users/invites",
-  selectDoc: (resp, id) => {
-    const token = inviteTokenOf(id);
-    const rows = (resp as { data?: RawRow[] } | null | undefined)?.data;
-    return (Array.isArray(rows) ? rows : []).find((r) => str(r, "token") === token) ?? {};
-  },
-  code: (d) => str(d, "role") || "USER",
-  title: (d) => str(d, "displayName") || str(d, "email") || "—",
-  status: () => resolveStatus("PENDING", PAYMENT_STATUS_MAP),
-  fields: [
-    fld("Email", (d) => str(d, "email")),
-    fld("Role", (d) => str(d, "role")),
-    fld("Invited By", (d) => str(d, "inviterName")),
-    fld("Expires", (d) => dateOnly(d, "expiresAt")),
-  ],
-  extraActions: (_d, id) => {
-    const token = inviteTokenOf(id);
-    return [
-      {
-        label: "Resend Invite",
-        icon: "package-check",
-        onClick: async () => {
-          if (!window.confirm("Resend this invitation email?")) return;
-          try {
-            const r = await fetch(`/api/users/invites/${encodeURIComponent(token)}/resend`, { method: "POST" });
-            window.alert(r.ok ? "Invitation resent." : "Failed to resend invitation.");
-          } catch {
-            window.alert("Network error.");
-          }
-        },
-      },
-      {
-        label: "Revoke Invite",
-        icon: "copy",
-        onClick: async () => {
-          if (!window.confirm("Revoke this invitation? The invite link will stop working.")) return;
-          try {
-            const r = await fetch(`/api/users/invites/${encodeURIComponent(token)}`, { method: "DELETE" });
-            window.alert(r.ok ? "Invitation revoked." : "Failed to revoke invitation.");
-          } catch {
-            window.alert("Network error.");
-          }
-        },
-      },
-    ];
-  },
-  hideActionBar: true,
-};
-
-/** Dispatch the usermgmt detail by route id — "invite-…" → pending invite. */
-function pickUserDetail(id: string): DetailConfig {
-  return id.startsWith("invite-") ? inviteDetail : userDetail;
-}
-const userDetailDispatcher: DetailConfig = {
-  url: (id) => pickUserDetail(id).url(id),
-  selectDoc: (resp, id) => pickUserDetail(id).selectDoc(resp, id),
-  resolve: (_doc, id) => pickUserDetail(id),
-  code: (d) => str(d, "role") || "USER",
-  title: (d) => str(d, "displayName") || str(d, "email") || "—",
-  fields: [],
-};
-
 export const usermgmtConfig: ModuleConfig = {
   slug: "usermgmt",
   title: "User Management",
-  // Members → /m/usermgmt/<userId> (user detail). Pending-invite rows carry a
-  // `token` (no user record) → /m/usermgmt/invite-<token> (invite detail with
-  // Resend / Revoke). The dispatcher picks the right sub-config by id prefix.
-  detailPath: (vm, row) =>
-    read(row, "token")
-      ? `/m/usermgmt/invite-${encodeURIComponent(str(row, "token"))}`
-      : `/m/usermgmt/${encodeURIComponent(vm.id)}`,
-  detail: userDetailDispatcher,
-  sources: [
-    {
-      url: "/api/users",
-      select: selectData,
-      // dc13 (line ~1880): code · name · email · [Role · Last seen]
-      toVM: (r): RowVM => ({
-        id: str(r, "id"),
-        code: str(r, "role") || "USER",
-        title: str(r, "displayName") || str(r, "email") || "—",
-        items: str(r, "email") || undefined,
-        metas: [
-          { label: "Role", value: str(r, "role") || "—" },
-          { label: "Last seen", value: shortDate(dateOnly(r, "lastLoginAt", "createdAt")) || "—" },
-        ],
-        status: resolveStatus(
-          read(r, "isActive") === true ? "ACTIVE" : "INACTIVE",
-          PAYMENT_STATUS_MAP,
-        ),
-      }),
-      columns: [
-        textCol("displayName", "Customer", (r) => str(r, "displayName")),
-        textCol("email", "Reference", (r) => str(r, "email")),
-        textCol("role", "State", (r) => str(r, "role")),
-        textCol("department", "Reference", (r) => str(r, "department")),
-        dateCol("lastLoginAt", "Order Date", (r) =>
-          dateOnly(r, "lastLoginAt", "createdAt"),
-        ),
-        enumCol(
-          "status",
-          "Status",
-          (r) => (read(r, "isActive") === true ? "ACTIVE" : "INACTIVE"),
-          ["ACTIVE", "INACTIVE"],
-        ),
-      ],
-      defaultSort: { key: "displayName", dir: "asc" },
-      subTabs: [{ key: "members", label: "Members", match: () => true }],
-    },
-    // Pending Invites — un-accepted, un-expired invitations (separate table via
-    // GET /api/users/invites). Rows are non-navigable (no user record yet).
-    {
-      url: "/api/users/invites",
-      select: selectData,
-      toVM: (r): RowVM => ({
-        id: str(r, "token"),
-        code: str(r, "role") || "USER",
-        title: str(r, "displayName") || str(r, "email") || "—",
-        items: str(r, "email") || undefined,
-        metas: [
-          { label: "Invited by", value: str(r, "inviterName") || "—" },
-          { label: "Expires", value: shortDate(dateOnly(r, "expiresAt")) || "—" },
-        ],
-        status: resolveStatus("PENDING", PAYMENT_STATUS_MAP),
-      }),
-      columns: [
-        textCol("email", "Reference", (r) => str(r, "email")),
-        textCol("displayName", "Customer", (r) => str(r, "displayName")),
-        textCol("role", "State", (r) => str(r, "role")),
-      ],
-      defaultSort: { key: "email", dir: "asc" },
-      subTabs: [{ key: "pending", label: "Pending Invites", match: () => true }],
-    },
-  ],
+  sources: [],
 };
 
 // ---------------------------------------------------------------------------
@@ -4243,11 +4255,11 @@ const rdSource: DataSource = {
     id: str(r, "id"),
     code: str(r, "code") || "—",
     title: str(r, "name") || "—",
-    items: [str(r, "projectType"), str(r, "leadName") || str(r, "leadId")].filter(Boolean).join(" · ") || undefined,
+    items: str(r, "projectType") || undefined,
     metas: [
       { label: "Stage", value: str(r, "status") || "—" },
-      { label: "Budget", value: money(num(r, "budgetSen")) },
-      { label: "Launch", value: shortDate(dateOnly(r, "targetCompleteAt")) || "—" },
+      { label: "Budget", value: money(num(r, "totalBudget")) },
+      { label: "Launch", value: shortDate(dateOnly(r, "targetLaunchDate")) || "—" },
     ],
     status: resolveStatus(str(r, "status"), PAYMENT_STATUS_MAP),
   }),
@@ -4255,139 +4267,19 @@ const rdSource: DataSource = {
     textCol("code", "Reference", (r) => str(r, "code")),
     textCol("name", "Customer", (r) => str(r, "name")),
     textCol("projectType", "State", (r) => str(r, "projectType")),
-    numCol("budget", "Amount", (r) => num(r, "budgetSen")),
+    numCol("budget", "Budget", (r) => num(r, "totalBudget")),
     dateCol("createdAt", "Order Date", (r) => dateOnly(r, "createdAt")),
     enumCol("status", "Status", (r) => str(r, "status"), RD_STATUSES),
   ],
   defaultSort: { key: "createdAt", dir: "desc" },
-  // v17 (line ~1907): [All, Drafts, Projects, Pipeline, Completed]
-  subTabs: [
-    { key: "all", label: "All", match: () => true },
-    { key: "draft", label: "Drafts", match: (r) => str(r, "status") === "DRAFT" },
-    { key: "active", label: "Projects", match: (r) => ["ACTIVE", "PROTOTYPING", "COSTING", "DESIGN"].includes(str(r, "status")) },
-    { key: "pipeline", label: "Pipeline", match: (r) => ["PIPELINE", "ON_HOLD", "CONCEPT", "AT_RISK"].includes(str(r, "status")) },
-    { key: "done", label: "Completed", match: (r) => ["COMPLETED", "LAUNCHED"].includes(str(r, "status")) },
-  ],
-};
-
-const rdDetail: DetailConfig = {
-  url: (id) => `/api/rd-projects/${encodeURIComponent(id)}`,
-  selectDoc: selectDocData,
-  code: (d) => str(d, "code") || "—",
-  title: (d) => str(d, "name") || "—",
-  status: (d) => resolveStatus(str(d, "status"), PAYMENT_STATUS_MAP),
-  // CHANGELOG I.2 Stage Timeline — the 6-stage R&D lifecycle matches the
-  // milestone array the backend writes at create time (rd-projects.ts:405).
-  flow: {
-    steps: flowSteps(["CONCEPT", "DESIGN", "PROTOTYPE", "TESTING", "APPROVED", "PRODUCTION_READY"]),
-    current: (d) => str(d, "currentStage", "status"),
-  },
-  fields: [
-    fld("Code", (d) => str(d, "code")),
-    fld("Category", (d) => str(d, "productCategory")),
-    fld("Project Type", (d) => str(d, "projectType")),
-    fld("Current Stage", (d) => str(d, "currentStage")),
-    fld("Target Launch", (d) => dateOnly(d, "targetLaunchDate")),
-    fld("Total Budget", (d) => money(num(d, "totalBudget"))),
-    fld("Actual Cost", (d) => money(num(d, "actualCost"))),
-    fld("Labour Cost (logged)", (d) => {
-      const lc = d.labourCost as { totalSen?: number } | undefined;
-      return money(num(lc ?? {}, "totalSen") || num(d, "manualLabourCostSen"));
-    }),
-    fld("Target Sell Price", (d) => money(num(d, "targetSellingPriceSen"))),
-    fld("Target Material Cost", (d) => money(num(d, "targetMaterialCostSen"))),
-    // CHANGELOG I.2: Clone Source block
-    fld("Clone Source", (d) => str(d, "sourceProductName")),
-    fld("Source Brand", (d) => str(d, "sourceBrand")),
-    fld("Source Price", (d) => money(num(d, "sourcePriceSen"))),
-    fld("Started", (d) => dateOnly(d, "createdDate", "startedAt")),
-    fld("Description", (d) => str(d, "description"), true),
-  ],
-  extraFetches: {
-    a: {
-      key: "issuances",
-      url: (id) => `/api/rd-projects/${encodeURIComponent(id)}/issuances`,
-    },
-  },
-  // CHANGELOG I.2 sub-sections: Milestones · Prototypes (per-dept) ·
-  // Material Issuance · Labour Logs. Each rendered as a sub-doc list.
-  subDocLists: (d, _resp, extras) => {
-    const lists: SubDocList[] = [];
-
-    const milestones = asArr(d.milestones);
-    if (milestones.length > 0) {
-      lists.push({
-        title: `Milestones · ${milestones.length}`,
-        rows: milestones.slice(0, 20).map((m, i) => {
-          const stage = str(m, "stage");
-          const done = !!str(m, "actualDate");
-          return {
-            id: stage || String(i),
-            title: stage || "Milestone",
-            subLine: done ? `Done ${shortDate(dateOnly(m, "actualDate"))}` : `Target ${shortDate(dateOnly(m, "targetDate"))}`,
-            trailing: done ? "✓" : undefined,
-            icon: "file-text" as const,
-          };
-        }),
-      });
-    }
-
-    const protos = asArr(d.prototypes);
-    if (protos.length > 0) {
-      lists.push({
-        title: `Prototypes · ${protos.length}`,
-        rows: protos.slice(0, 30).map((p) => ({
-          id: str(p, "id"),
-          title: str(p, "prototypeType") || `v${str(p, "version") || "1"}`,
-          subLine: [str(p, "description"), shortDate(dateOnly(p, "createdDate"))].filter(Boolean).join(" · ") || undefined,
-          trailing: num(p, "labourHours") > 0 ? `${num(p, "labourHours").toFixed(1)}h` : undefined,
-          icon: "package" as const,
-        })),
-      });
-    }
-
-    const issuancesResp = extras?.issuances as
-      | { data?: { id: string; materialCode?: string; materialName?: string; qty?: number; cost?: number; issuedAt?: string }[] }
-      | undefined;
-    const issuances = issuancesResp?.data ?? [];
-    if (issuances.length > 0) {
-      lists.push({
-        title: `Material Issuance · ${issuances.length}`,
-        rows: issuances.slice(0, 30).map((m) => ({
-          id: m.id,
-          title: m.materialName || m.materialCode || "Material",
-          subLine: [m.materialCode, shortDate(m.issuedAt || "")].filter(Boolean).join(" · ") || undefined,
-          trailing: `${m.qty || 0} · ${money((m.cost || 0))}`,
-          icon: "package" as const,
-        })),
-      });
-    }
-
-    const labourLogs = asArr(d.labourLogs);
-    if (labourLogs.length > 0) {
-      lists.push({
-        title: `Labour Hours · ${labourLogs.length}`,
-        rows: labourLogs.slice(0, 30).map((l, i) => ({
-          id: str(l, "id") || String(i),
-          title: str(l, "workerName", "worker") || "Worker",
-          subLine: [str(l, "stage"), shortDate(dateOnly(l, "date", "loggedAt"))].filter(Boolean).join(" · ") || undefined,
-          trailing: `${num(l, "hours").toFixed(1)}h`,
-          icon: "file-text" as const,
-        })),
-      });
-    }
-
-    return lists;
-  },
-  attachmentsResource: (id) => ({ type: "RD_PROJECT", id }),
-  hideActionBar: true,
+  // Kept for Global Search only (/m/rd is the bespoke screen in screens/rd).
+  subTabs: [{ key: "all", label: "All", match: () => true }],
 };
 
 export const rdConfig: ModuleConfig = {
   slug: "rd",
   title: "R&D Projects",
   detailPath: (vm) => `/m/rd/${encodeURIComponent(vm.id)}`,
-  detail: rdDetail,
   sources: [rdSource],
 };
 

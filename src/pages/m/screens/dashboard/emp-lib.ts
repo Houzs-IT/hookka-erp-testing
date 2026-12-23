@@ -5,19 +5,19 @@
 // lives inside a component body and cannot be imported. The desktop files are NOT edited; tests/m-home-employees
 // holds fixtures that pin this copy to the desktop's documented behaviour.
 import { dropIdleSundays } from "../../../../lib/idle-sundays";
-import { AMBER, GREEN, MUTED, RED, inFocus, inPeriod, isOutsourced, periodLabel, type Period } from "../../../dashboards/dashboard-shared-lib";
+import { AMBER, GREEN, MUTED, RED, hasKeyedHours, inFocus, inPeriod, isOutsourced, countsOn, countsDuring, expectedWorkDays, periodLabel, type Period } from "../../../dashboards/dashboard-shared-lib";
 import { DEPT_FLOOR, deptName } from "../../../dashboards/ops-floor-lib";
 
 // ---------------------------------------------------------------------------
 // Feed shapes (GET /api/dashboard/prototype → employee)
 // ---------------------------------------------------------------------------
-export type EmpWorker = { id: string; empNo?: string | null; name: string | null; dept: string | null; role?: string | null; countsToHeadcount: boolean };
+export type EmpWorker = { id: string; empNo?: string | null; name: string | null; dept: string | null; role?: string | null; countsToHeadcount: boolean; isHelper?: boolean; status?: string | null; joinDate?: string | null; resignedAt?: string | null; isOutsource?: boolean };
 export type EmpAtt = {
   employeeId: string | null; employeeName: string | null; dept: string | null; date: string | null; clockIn: string | null; clockOut: string | null;
   workingMinutes: number; productionMinutes: number; overtimeMinutes: number; efficiencyPct: number | null;
 };
-export type EmpDayWorker = { workerId: string; workingMinutes: number; productionMinutes: number; allDeptMinutes?: number };
-export type EmpDay = { date: string; workingMinutes: number; productionMinutes: number; allDeptMinutes?: number; workers?: EmpDayWorker[] };
+export type EmpDayWorker = { workerId: string; workingMinutes: number; productionMinutes: number; allDeptMinutes?: number; isHelper?: boolean };
+export type EmpDay = { date: string; workingMinutes: number; productionMinutes: number; allDeptMinutes?: number; helperWorkingMinutes?: number; helperProductionMinutes?: number; workers?: EmpDayWorker[] };
 export type EmpSlice = { workers: EmpWorker[]; attendance: EmpAtt[]; performance: { byDay: EmpDay[] } };
 export type HourEntry = { workerId: string; date: string; hours: number | string; departmentCode?: string | null };
 
@@ -30,6 +30,13 @@ export type Win = "day" | "7d" | "period";
 export const hrs = (min: number) => `${(min / 60).toLocaleString("en-MY", { maximumFractionDigits: 1 })} h`;
 export const pct = (v: number | null) => (v == null ? "—" : `${v.toFixed(1)}%`);
 export const eff = (prod: number, work: number) => (work > 0 ? (prod / work) * 100 : null);
+// Helpers / 杂工 (owner 2026-11-11) — same rule as the desktop dashboard:
+// production efficiency leaves helper minutes out; a helper row shows "—".
+// Overall everywhere (owner 2026-12-09 「全场都show overall helper 也要有output的」): helpers count on both sides and have their own figure.
+export const poolEff = (t: { prod: number; work: number; hp?: number; hw?: number }) => eff(t.prod, t.work);
+export const rowEff = (r: { prod: number; work: number; isHelper?: boolean }) => eff(r.prod, r.work);
+/** The main figure is Overall now, so no separate Overall line (kept for callers). */
+export const overallText = (_t: { prod: number; work: number; hw?: number }) => "";
 export const ratio = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : null);
 /** Desktop effColor: green at target, amber from 85% of the configured target, red below. */
 export const effColor = (v: number | null, target: number) => (v == null ? MUTED : v >= target ? GREEN : v >= target * 0.85 ? AMBER : RED);
@@ -107,20 +114,25 @@ export function rosterOf(slice: EmpSlice) {
 }
 export function presenceOn(slice: EmpSlice, roster: EmpWorker[], anchor: string) {
   const att = new Set(slice.attendance.filter((r) => r.date === anchor).map((r) => r.employeeId));
-  const absent = roster.filter((w) => !att.has(w.id));
-  return { present: roster.length - absent.length, absent };
+  const onDay = roster.filter((w) => countsOn(w, anchor));
+  const absent = onDay.filter((w) => !att.has(w.id));
+  return { present: onDay.length - absent.length, absent, headcount: onDay.length };
 }
 
 // ---------------------------------------------------------------------------
 // Headline numbers (desktop: sumWindow + the tile maths)
 // ---------------------------------------------------------------------------
-export type WindowSum = { work: number; prod: number; sen: number; workerDays: number; workingDays: number; fte: number; revenue: number };
+export type WindowSum = { work: number; prod: number; hw: number; hp: number; sen: number; workerDays: number; workingDays: number; fte: number; revenue: number };
 export function sumWindow(allDays: EmpDay[], has: (d: string) => boolean, cost: Map<string, number>, outsourced: Set<string>, revenueByDay: Map<string, { total: number }> | null): WindowSum {
-  let work = 0, prod = 0, sen = 0, workerDays = 0, workingDays = 0, revenue = 0;
+  let work = 0, prod = 0, hw = 0, hp = 0, sen = 0, workerDays = 0, workingDays = 0, revenue = 0;
   for (const d of allDays) {
     if (!has(d.date)) continue;
-    work += d.workingMinutes;
-    prod += d.productionMinutes;
+    if (hasKeyedHours(d)) {
+      work += d.workingMinutes;
+      prod += d.productionMinutes;
+      hw += d.helperWorkingMinutes ?? 0;
+      hp += d.helperProductionMinutes ?? 0;
+    }
     let any = false;
     for (const x of d.workers ?? []) {
       sen += cost.get(`${x.workerId}|${d.date}`) ?? 0;
@@ -130,7 +142,7 @@ export function sumWindow(allDays: EmpDay[], has: (d: string) => boolean, cost: 
   }
   for (const [d, v] of revenueByDay ?? []) if (has(d)) revenue += v.total;
   const fte = workingDays ? workerDays / workingDays : 0;
-  return { work, prod, sen, workerDays, workingDays, fte, revenue };
+  return { work, prod, hw, hp, sen, workerDays, workingDays, fte, revenue };
 }
 
 export function headlineOf(a: { totals: WindowSum; prev: WindowSum | null; costByDept: Map<string, number>; winDates: Set<string>; revenueKnown: boolean }) {
@@ -149,26 +161,33 @@ export function headlineOf(a: { totals: WindowSum; prev: WindowSum | null; costB
 // ---------------------------------------------------------------------------
 // Worker rows, ranking (desktop: rows / ranked / upper / lower)
 // ---------------------------------------------------------------------------
-export type Row = { id: string; name: string; dept: string; work: number; prod: number; cost: number; daysWorked: number; byDay: { date: string; work: number; prod: number; cost: number }[] };
+export type Row = { id: string; name: string; dept: string; isHelper?: boolean; work: number; prod: number; cost: number; daysWorked: number; byDay: { date: string; work: number; prod: number; cost: number; helper?: boolean }[] };
 export function workerRows(days: EmpDay[], winDates: Set<string>, workerById: Map<string, EmpWorker>, dept: string, cost: Map<string, number>): Row[] {
   const m = new Map<string, Row>();
+  const scanned = new Map<string, number>(); // minutes worked on days the person was NOT flagged a helper
   for (const d of days) {
     if (!winDates.has(d.date)) continue;
     for (const x of d.workers ?? []) {
+      const earnedMinutes = hasKeyedHours(d) ? x.productionMinutes : 0;
       const w = workerById.get(x.workerId);
       const wDept = w?.dept ?? "—";
       if (dept !== "ALL" && wDept !== dept) continue;
       const c = cost.get(`${x.workerId}|${d.date}`) ?? 0;
       const r = m.get(x.workerId) ?? { id: x.workerId, name: w?.name ?? x.workerId, dept: wDept, work: 0, prod: 0, cost: 0, daysWorked: 0, byDay: [] };
       r.work += x.workingMinutes;
-      r.prod += x.productionMinutes;
+      r.prod += earnedMinutes;
       r.cost += c;
       if (x.workingMinutes > 0) r.daysWorked += 1;
-      r.byDay.push({ date: d.date, work: x.workingMinutes, prod: x.productionMinutes, cost: c });
+      // The DAY's own helper flag, as the desktop does (a helper who scanned that day is a worker).
+      if (!x.isHelper) scanned.set(x.workerId, (scanned.get(x.workerId) ?? 0) + x.workingMinutes);
+      r.byDay.push({ date: d.date, work: x.workingMinutes, prod: earnedMinutes, cost: c, ...(x.isHelper ? { helper: true } : {}) });
       m.set(x.workerId, r);
     }
   }
-  return [...m.values()].filter((r) => r.work > 0).sort((a, b) => (eff(b.prod, b.work) ?? -1) - (eff(a.prod, a.work) ?? -1));
+  // Phase 6 E6-2: a helper only when they never scanned in the window (desktop EmployeesDashboard `isHelper`).
+  // Mobile used the first day's flag or the worker master flag, which dropped 4 of 36 people from the ranking.
+  for (const r of m.values()) r.isHelper = r.work > 0 && (scanned.get(r.id) ?? 0) <= 0 && r.byDay.some((d) => d.helper);
+  return [...m.values()].filter((r) => r.work > 0).sort((a, b) => (rowEff(b) ?? -1) - (rowEff(a) ?? -1));
 }
 export function rankSplit(rows: Row[], outsourced: Set<string>) {
   const ranked = rows.filter((r) => r.work >= MIN_RANK_MIN && !outsourced.has(r.id));
@@ -184,7 +203,9 @@ export const departmentsOf = (workers: EmpWorker[]) => [...new Set(workers.map((
 // ---------------------------------------------------------------------------
 // Department efficiency (desktop: deptRows / deptTotal / progByDept)
 // ---------------------------------------------------------------------------
-export type DeptRow = { dept: string; people: Set<string>; work: number; prod: number; cost: number; bf: number; sofa: number };
+/** `sofa` holds sofa + accessory output (labour % and the output total read bf + sofa); `acc` is the accessory part of it, shown
+ *  as its own segment of the output bar (desktop keeps an Accessory column). */
+export type DeptRow = { dept: string; people: Set<string>; work: number; prod: number; hw: number; hp: number; cost: number; bf: number; sofa: number; acc: number };
 export function foldProgressive(byDeptCategory: Record<string, number> | undefined) {
   const m = new Map<string, { bf: number; sofa: number; other: number }>();
   for (const [k, v] of Object.entries(byDeptCategory ?? {})) {
@@ -205,7 +226,7 @@ export function deptRowsOf(a: {
   const floor = floorSet();
   const m = new Map<string, DeptRow>();
   const row = (k: string) => {
-    const r = m.get(k) ?? { dept: k, people: new Set<string>(), work: 0, prod: 0, cost: 0, bf: 0, sofa: 0 };
+    const r = m.get(k) ?? { dept: k, people: new Set<string>(), work: 0, prod: 0, hw: 0, hp: 0, cost: 0, bf: 0, sofa: 0, acc: 0 };
     m.set(k, r);
     return r;
   };
@@ -220,6 +241,7 @@ export function deptRowsOf(a: {
   for (const d of days) {
     if (!winDates.has(d.date)) continue;
     for (const x of d.workers ?? []) {
+      const earnedMinutes = hasKeyedHours(d) ? x.productionMinutes : 0;
       const k = `${x.workerId}|${d.date}`;
       const shares = split.get(k);
       const total = shares ? [...shares.values()].reduce((s, v) => s + v, 0) : 0;
@@ -228,14 +250,15 @@ export function deptRowsOf(a: {
         const r = row(dep);
         if (x.workingMinutes > 0 && !outsourced.has(x.workerId)) r.people.add(x.workerId);
         r.work += x.workingMinutes * f;
-        r.prod += x.productionMinutes * f;
+        r.prod += earnedMinutes * f;
+        if (x.isHelper) { r.hw += x.workingMinutes * f; r.hp += earnedMinutes * f; }
       }
       if (costByDept.size === 0) row(parts[0][0]).cost += costByWorkerDay.get(k) ?? 0;
     }
   }
   let unlinked = 0;
   for (const d of days) {
-    if (!winDates.has(d.date)) continue;
+    if (!winDates.has(d.date) || !hasKeyedHours(d)) continue;
     unlinked += d.productionMinutes - (d.workers ?? []).reduce((s, x) => s + x.productionMinutes, 0);
   }
   if (unlinked > 0.5) row("UNLINKED").prod += unlinked;
@@ -248,16 +271,23 @@ export function deptRowsOf(a: {
     const r = row(dep);
     r.bf = pr.bf;
     r.sofa = pr.sofa + pr.other;
+    r.acc = pr.other;
   }
   return [...m.values()]
     .filter((r) => r.work > 0 || r.prod > 0 || r.cost > 0 || r.bf + r.sofa > 0)
-    .sort((x, y) => Number(!floor.has(x.dept)) - Number(!floor.has(y.dept)) || (eff(y.prod, y.work) ?? -1) - (eff(x.prod, x.work) ?? -1));
+    .sort((x, y) => Number(!floor.has(x.dept)) - Number(!floor.has(y.dept)) || (poolEff(y) ?? -1) - (poolEff(x) ?? -1));
 }
-export function deptTotalOf(rows: DeptRow[]) {
-  return rows.reduce(
-    (t, r) => ({ work: t.work + r.work, prod: t.prod + r.prod, cost: t.cost + r.cost, bf: t.bf + r.bf, sofa: t.sofa + r.sofa, people: new Set([...t.people, ...r.people]) }),
-    { work: 0, prod: 0, cost: 0, bf: 0, sofa: 0, people: new Set<string>() },
+/** Output total = production revenue = the Upholstery row (owner 2026-11-20): each
+ *  department books an order's full value, so adding departments would count it
+ *  once per department. Without the map the rows are summed (old callers). */
+export function deptTotalOf(rows: DeptRow[], progByDept?: Map<string, { bf: number; sofa: number; other: number }>) {
+  const t = rows.reduce(
+    (t, r) => ({ work: t.work + r.work, prod: t.prod + r.prod, hw: t.hw + r.hw, hp: t.hp + r.hp, cost: t.cost + r.cost, bf: t.bf + r.bf, sofa: t.sofa + r.sofa, acc: t.acc + r.acc, people: new Set([...t.people, ...r.people]) }),
+    { work: 0, prod: 0, hw: 0, hp: 0, cost: 0, bf: 0, sofa: 0, acc: 0, people: new Set<string>() },
   );
+  if (!progByDept) return t;
+  const up = progByDept.get("UPHOLSTERY");
+  return { ...t, bf: up?.bf ?? 0, sofa: (up?.sofa ?? 0) + (up?.other ?? 0), acc: up?.other ?? 0 };
 }
 /** Workers whose home department this is, or who logged hours there in the window (desktop deptDrill). */
 export function deptWorkers(rows: Row[], hourEntries: HourEntry[], winDates: Set<string>, dept: string) {
@@ -277,7 +307,7 @@ export function mainChartPoints(days: EmpDay[], cost: Map<string, number>): Char
     days.map((d) => {
       let c = 0;
       for (const x of d.workers ?? []) c += cost.get(`${x.workerId}|${d.date}`) ?? 0;
-      return { date: d.date, workingMin: d.workingMinutes, productionMin: d.productionMinutes, eff: eff(d.productionMinutes, d.workingMinutes), cost: c };
+      return { date: d.date, workingMin: d.workingMinutes, productionMin: d.productionMinutes, eff: poolEff({ prod: d.productionMinutes, work: d.workingMinutes, hp: d.helperProductionMinutes, hw: d.helperWorkingMinutes }), cost: c };
     }),
     (r) => r.date,
     (r) => [Math.round((r.workingMin / 60) * 10) / 10, Math.round((r.productionMin / 60) * 10) / 10],
@@ -360,14 +390,18 @@ export type LogRow = {
   key: string; id: string | null; name: string; dept: string | null; date: string | null; clockIn: string | null; clockOut: string | null;
   working: number | null; prod: number | null; nonProd: number | null; eff: number | null; absent: boolean; days: number; late: number;
 };
-export type LogGroups = { absent: { n: string; d: string }[]; late: { n: string; d: string }[]; on: { n: string; d: string }[] };
+/** `id` = the worker the row belongs to (lets the card show that person's punch photo); null when the record has no worker. */
+export type LogItem = { n: string; d: string; id?: string | null };
+export type LogGroups = { absent: LogItem[]; late: LogItem[]; on: LogItem[] };
 export type MonthRow = { id: string; name: string; dept: string | null; daysIn: number; notIn: number; late: number; lateMin: number };
 
 const workerIdOf = (r: EmpAtt, byId: Set<string>, byName: Map<string, string>) =>
   r.employeeId && byId.has(r.employeeId) ? r.employeeId : (byName.get((r.employeeName ?? "").trim().toLowerCase()) ?? null);
 
 /** One day in focus: every clock record that day, plus every headcount worker with none as NOT IN; not in → late → on time. */
-export function dayLog(slice: EmpSlice, day: string): { rows: LogRow[]; absent: number; late: number; on: number; groups: LogGroups } {
+/** `tileRule`: presence exactly as the Today's problems "Not in" tile counts it (use-problem-tiles.ts): only a record with a clock-in or
+ *  clock-out counts a person as in, matched by employee id alone. Off = the log's own rule (any record that day, id or name). */
+export function dayLog(slice: EmpSlice, day: string, tileRule = false): { rows: LogRow[]; absent: number; late: number; on: number; groups: LogGroups } {
   const { clockers } = rosterOf(slice);
   const byId = new Set(slice.workers.map((w) => w.id));
   const byName = new Map(slice.workers.map((w) => [(w.name ?? "").trim().toLowerCase(), w.id]));
@@ -377,7 +411,8 @@ export function dayLog(slice: EmpSlice, day: string): { rows: LogRow[]; absent: 
   const byEmp = new Map<string, { last: EmpAtt; workerId: string | null; days: number }>();
   for (const r of slice.attendance) {
     if (!r.date || r.date.slice(0, 10) !== day) continue;
-    const workerId = workerIdOf(r, byId, byName);
+    if (tileRule && !(r.clockIn || r.clockOut)) continue;
+    const workerId = tileRule ? (r.employeeId && byId.has(r.employeeId) ? r.employeeId : null) : workerIdOf(r, byId, byName);
     const k = workerId ?? r.employeeId ?? r.employeeName ?? "";
     const cur = byEmp.get(k);
     byEmp.set(k, { last: !cur || r.date >= (cur.last.date ?? "") ? r : cur.last, workerId, days: (cur?.days ?? 0) + 1 });
@@ -392,16 +427,16 @@ export function dayLog(slice: EmpSlice, day: string): { rows: LogRow[]; absent: 
   });
   const seen = new Set([...byEmp.values()].map((v) => v.workerId).filter(Boolean));
   for (const w of slice.workers) {
-    if (!w.countsToHeadcount || isOutsourced(w) || !clockers.has(w.id) || seen.has(w.id)) continue;
+    if (!countsOn(w, day) || isOutsourced(w) || !clockers.has(w.id) || seen.has(w.id)) continue;
     rows.push({ key: `absent|${w.id}`, id: w.id, name: w.name ?? "—", dept: w.dept, date: day, clockIn: null, clockOut: null, working: null, prod: null, nonProd: null, eff: null, absent: true, days: 0, late: 0 });
   }
   const rank = (r: LogRow) => (r.absent ? 0 : r.late > 0 ? 1 : 2);
   rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   const absent = rows.filter((r) => r.absent), late = rows.filter((r) => !r.absent && r.late > 0), on = rows.filter((r) => !r.absent && r.late === 0);
   const groups: LogGroups = {
-    absent: absent.map((r) => ({ n: r.name, d: r.dept ? deptName(r.dept) : "—" })),
-    late: [...late].sort((a, b) => b.late - a.late).map((r) => ({ n: r.name, d: `${hhmm(r.clockIn)} · ${r.late}m late` })),
-    on: [...on].sort((a, b) => (a.clockIn ?? "").localeCompare(b.clockIn ?? "")).map((r) => ({ n: r.name, d: hhmm(r.clockIn) })),
+    absent: absent.map((r) => ({ n: r.name, d: r.dept ? deptName(r.dept) : "—", id: r.id })),
+    late: [...late].sort((a, b) => b.late - a.late).map((r) => ({ n: r.name, d: `${hhmm(r.clockIn)} · ${r.late}m late`, id: r.id })),
+    on: [...on].sort((a, b) => (a.clockIn ?? "").localeCompare(b.clockIn ?? "")).map((r) => ({ n: r.name, d: hhmm(r.clockIn), id: r.id })),
   };
   return { rows, absent: absent.length, late: late.length, on: on.length, groups };
 }
@@ -419,13 +454,12 @@ export function monthLog(slice: EmpSlice, monthYm: string): { rows: MonthRow[]; 
     byWorker.set(id, [...(byWorker.get(id) ?? []), r]);
   }
   const rows: MonthRow[] = slice.workers
-    .filter((w) => w.countsToHeadcount && !isOutsourced(w) && clockers.has(w.id))
+    .filter((w) => countsDuring(w, `${monthYm}-01`, `${monthYm}-31`) && !isOutsourced(w) && clockers.has(w.id))
     .map((w) => {
       const mine = byWorker.get(w.id) ?? [];
       const inDays = new Set(mine.map((r) => r.date));
       const lates = mine.map((r) => lateMin(r.clockIn)).filter((m) => m > 0);
-      const first = [...inDays].sort()[0] ?? workDays[0];
-      const expected = workDays.filter((d) => d >= (first ?? ""));
+      const expected = expectedWorkDays(w, workDays, [...inDays].sort()[0]);
       return { id: w.id, name: w.name ?? w.id, dept: w.dept, daysIn: inDays.size, notIn: Math.max(0, expected.length - inDays.size), late: lates.length, lateMin: lates.reduce((a, b) => a + b, 0) };
     })
     .sort((a, b) => b.notIn - a.notIn || b.late - a.late || b.lateMin - a.lateMin || a.name.localeCompare(b.name));
@@ -449,6 +483,8 @@ const AVC: [string, string][] = [["#F4EFE6", "#6B5C32"], ["#E7EEF1", "#1F4654"],
 export const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 export const avatarOf = (n: string) => { const c = AVC[[...n].reduce((a, ch) => a + ch.charCodeAt(0), 0) % AVC.length]; return { ini: initials(n), avBg: c[0], avFg: c[1] }; };
 /** Efficiency bar: scale 0..130 %, the dark tick sits at the configured target. */
+/** Compact RM for table cells: RM 1.09M · RM 283.8k · RM 950 (sen in). */
+export const kfmt = (sen: number) => { const r = sen / 100; return r >= 1e6 ? `RM ${(r / 1e6).toFixed(2)}M` : r >= 1e3 ? `RM ${(r / 1e3).toFixed(1)}k` : `RM ${Math.round(r).toLocaleString("en-MY")}`; };
 export const effBar = (v: number | null, target: number) => (v == null ? null : { w: `${(Math.min(v, 130) / 130) * 100}%`, t: `${(Math.min(target, 130) / 130) * 100}%`, c: "" });
 
 /** Chart geometry that does not depend on React (axis ticks of the main chart). */
@@ -477,4 +513,29 @@ export function axisLabelIdx(n: number): Set<number> {
   const out = new Set<number>();
   for (let i = 0; i < n; i++) if ((i % every === 0 || i === n - 1) && !(i !== n - 1 && n - 1 - i < every && i % every === 0 && n - 1 - i < every / 2)) out.add(i);
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Workers under the efficiency line on one day: the "Efficiency" Today's-problems tile's own rule (use-problem-tiles.ts)
+// ---------------------------------------------------------------------------
+export const LOW_EFF_PCT = 75;
+export const LOW_EFF_MIN_WORK = 60;
+export type LowEffRow = { id: string; name: string; dept: string | null; work: number; prod: number; eff: number };
+/**
+ * Same inputs as the tile: that day's `performance.byDay[].workers` (workingMinutes / productionMinutes); helpers left out by the
+ * row's own `isHelper` flag; a worker counts when workingMinutes >= 60 and production / working is below 75%. Lowest first.
+ * `considered` = the people the tile measures (non-helpers that day), so the count and the names can be checked against it.
+ */
+export function lowEffOn(slice: EmpSlice, date: string): { rows: LowEffRow[]; considered: number; overall: number | null } {
+  const day = slice.performance.byDay.find((d) => d.date === date);
+  // Helpers count too (owner 2026-12-09).
+  const ws = day?.workers ?? [];
+  const byId = new Map(slice.workers.map((w) => [w.id, w]));
+  const work = ws.reduce((a, w) => a + w.workingMinutes, 0);
+  const prod = ws.reduce((a, w) => a + w.productionMinutes, 0);
+  const rows = ws
+    .filter((w) => w.workingMinutes >= LOW_EFF_MIN_WORK && (w.productionMinutes / w.workingMinutes) * 100 < LOW_EFF_PCT)
+    .map((w) => ({ id: w.workerId, name: byId.get(w.workerId)?.name ?? w.workerId, dept: byId.get(w.workerId)?.dept ?? null, work: w.workingMinutes, prod: w.productionMinutes, eff: (w.productionMinutes / w.workingMinutes) * 100 }))
+    .sort((a, b) => a.eff - b.eff || a.name.localeCompare(b.name));
+  return { rows, considered: ws.length, overall: work > 0 ? (prod / work) * 100 : null };
 }

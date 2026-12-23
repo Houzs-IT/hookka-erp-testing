@@ -10,6 +10,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Calendar, CalendarCheck, CalendarX, ChevronLeft, ChevronRight, GitBranch } from "lucide-react";
 import { M } from "../../theme";
+import { ResponsiveGrid } from "../../components";
+import { useResponsiveLayout } from "../../lib/responsive-layout";
+import { nowMY } from "../../lib/planning-capacity";
 import { CHIP_COUNT, CHIP_ROW, CHIP_ROW_CLASS, chip as chipStyle } from "../../lib/control-styles";
 import { useScheduleSnapshots, useScopedOrders } from "../../lib/planning-data";
 import {
@@ -23,13 +26,15 @@ import { laneTone } from "./tones";
 
 const UNSCHED = "UNSCHED" as const;
 
-function initialDay(now: Date = new Date()): string {
+function initialDay(now: Date = nowMY()): string {
   const t = todayLocal(now);
   return weekdayOf(t) === "SUN" ? addDays(t, 1) : t;
 }
 
 export function ScheduleTab({ deptCode, onDeptChange }: { deptCode: string; onDeptChange: (code: string) => void }) {
   const navigate = useNavigate();
+  // Tablet / foldable: as many card columns as fit (Delivery / 3PL pattern); phone stays one column.
+  const gridMaxColumns = useResponsiveLayout().mode !== "phone" ? undefined : 1;
   const today = todayLocal();
   const homeDay = initialDay();
   const homeWeek = mondayOf(homeDay);
@@ -119,7 +124,7 @@ export function ScheduleTab({ deptCode, onDeptChange }: { deptCode: string; onDe
         <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "0 4px" }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <DashLabel>{cfg.name.toUpperCase()}</DashLabel>
-            <div style={{ fontSize: 15, fontWeight: 700, color: M.raisin, marginTop: 4, whiteSpace: "nowrap" }}>
+            <div style={{ fontSize: 15, fontWeight: 700, color: M.raisin, marginTop: 4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {shortDate(days[0])} – {shortDate(days[5])} {days[5].slice(0, 4)}
             </div>
           </div>
@@ -130,23 +135,26 @@ export function ScheduleTab({ deptCode, onDeptChange }: { deptCode: string; onDe
                 setWeek(homeWeek);
                 setDay(homeDay);
               }}
-              style={{ height: 32, padding: "0 12px", borderRadius: 999, border: "none", background: "var(--pl-round-btn)", color: M.taupe, fontFamily: "inherit", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+              style={{ height: 44, padding: 0, border: "none", background: "none", fontFamily: "inherit", cursor: "pointer", display: "flex", alignItems: "center", flex: "none" }}
             >
-              Today
+              <span style={{ height: 32, display: "inline-flex", alignItems: "center", padding: "0 12px", borderRadius: 999, background: "var(--pl-round-btn)", color: M.taupe, fontSize: 12, fontWeight: 700 }}>Today</span>
             </button>
           ) : null}
           {[
             { label: "Previous week", to: addDays(week, -7), Icon: ChevronLeft },
             { label: "Next week", to: addDays(week, 7), Icon: ChevronRight },
-          ].map(({ label, to, Icon }) => (
+          ].map(({ label, to, Icon }, i) => (
+            // 44px hit area around the 36px visual circle; the negative margins (-3 + -3 against the 6px gap) leave the two 44px boxes touching, never overlapping.
             <button
               key={label}
               type="button"
               onClick={() => go(to)}
               aria-label={label}
-              style={{ width: 36, height: 36, borderRadius: "50%", border: "none", background: M.paper, color: M.taupe, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", padding: 0 }}
+              style={{ width: 44, height: 44, flex: "none", margin: i ? "0 -4px 0 -3px" : "0 -3px 0 0", border: "none", background: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", padding: 0 }}
             >
-              <Icon size={18} strokeWidth={2} />
+              <span style={{ width: 36, height: 36, borderRadius: "50%", background: M.paper, color: M.taupe, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <Icon size={18} strokeWidth={2} />
+              </span>
             </button>
           ))}
         </div>
@@ -207,7 +215,7 @@ export function ScheduleTab({ deptCode, onDeptChange }: { deptCode: string; onDe
               onClick={() => setDay(UNSCHED)}
               aria-pressed={day === UNSCHED}
               style={{
-                flex: "none", height: 30, display: "inline-flex", alignItems: "center", gap: 6, padding: "0 10px", border: "none", borderRadius: 999,
+                flex: "none", height: 44, display: "inline-flex", alignItems: "center", gap: 6, padding: "0 12px", border: "none", borderRadius: 999,
                 background: day === UNSCHED ? M.taupe : M.paper, color: day === UNSCHED ? "var(--m-text-on-accent)" : M.raisin,
                 fontFamily: "inherit", fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap",
               }}
@@ -249,11 +257,11 @@ export function ScheduleTab({ deptCode, onDeptChange }: { deptCode: string; onDe
                   <span style={{ fontSize: 13, fontWeight: 700, color: M.raisin }}>{g.label}</span>
                   <span style={{ fontSize: 12, color: M.ink, fontVariantNumeric: "tabular-nums" }}>{summarize(g.jobs, cfg)}</span>
                 </div>
-                <div style={{ display: "grid", gap: 10 }}>
+                <ResponsiveGrid maxColumns={gridMaxColumns} gap={10}>
                   {g.jobs.map((j) => (
                     <JobCard key={j.id} job={j} cfg={cfg} res={resolved.get(j.id)} today={today} onOpen={(id) => navigate(`/m/production/${encodeURIComponent(id)}`)} />
                   ))}
-                </div>
+                </ResponsiveGrid>
               </div>
             ))}
             {hasUnmatched ? (

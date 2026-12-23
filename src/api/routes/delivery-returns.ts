@@ -11,13 +11,13 @@
 // later phases. Deploy does NOT replay migration files, so the tables are
 // self-applied at runtime (see 0207_delivery_returns.sql for the record copy).
 // ---------------------------------------------------------------------------
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
-import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
+import { idempotent } from "../lib/idempotency";
 import { customerScopeSql } from "../lib/customer-scope";
 import { getOrgId } from "../lib/tenant";
-import { reverseFGForDeliveryReturn } from "../lib/do-cost-cascade";
+import { reverseFGForDeliveryReturn, undoFGForDeliveryReturn } from "../lib/do-cost-cascade";
 import {
   buildFgStockEventStatements,
   ensureFgStockEventsSchema,
@@ -28,7 +28,15 @@ import {
   createDeliveryReturnRecord,
   ensureDeliveryReturnTables,
   loadDoItemsForReturn,
+  loadReturnedQtyByPo,
 } from "../lib/delivery-return-create";
+import { returnableByLine } from "../../lib/delivery-return-qty";
+import {
+  isStaleStatus,
+  readExpectedStatus,
+  staleReturnStatusMessage,
+} from "../../lib/delivery-return-status";
+import { capList } from "../lib/list-cap";
 
 const app = new Hono<Env>();
 export default app;
@@ -178,11 +186,11 @@ app.get("/", async (c) => {
   const res = await c.var.DB
     .prepare(
       `SELECT ${HEADER_COLS} FROM delivery_returns
-        WHERE org_id = ?${scopeClause} ORDER BY created_at DESC LIMIT 500`,
+        WHERE org_id = ?${scopeClause} ORDER BY created_at DESC LIMIT 501`,
     )
     .bind(orgId, ...scope.binds)
     .all<ReturnHeaderRow>();
-  const headers = res.results ?? [];
+  const headers = capList(c, res.results, 500);
   // Attach a lightweight item summary per row (count + first problem).
   const data = [] as ReturnType<typeof rowToReturn>[];
   for (const h of headers) {
@@ -231,23 +239,26 @@ app.get("/do-items", async (c) => {
   const doId = String(c.req.query("doId") ?? "").trim();
   if (!doId) return c.json({ success: false, error: "doId is required" }, 400);
   try {
+    await ensureDeliveryReturnTables(c.var.DB);
     const items = await loadDoItemsForReturn(c.var.DB, doId);
-    return c.json({ success: true, data: items });
+    // HK-0110: partial returns — the picker defaults each line to (and caps it
+    // at) what is still returnable. The create cap stays the authority.
+    const returnable = returnableByLine(items, await loadReturnedQtyByPo(c.var.DB, doId));
+    return c.json({
+      success: true,
+      data: items.map((it, i) => ({ ...it, returnableQty: returnable[i] })),
+    });
   } catch (err) {
     console.error("[delivery-returns/do-items] failed:", err);
     return c.json({ success: false, error: "Failed to load the delivery order's items" }, 500);
   }
 });
 
-app.post("/", async (c) => {
+app.post("/", idempotent(), async (c) => {
   const denied = await requirePermission(c, "delivery-returns", "update");
   if (denied) return denied;
   await ensureDeliveryReturnTables(c.var.DB);
   const orgId = getOrgId(c);
-  // T-006 R10 — a retried create (network blip on the round-trip) must not
-  // raise a second return. No-op when the client sends no Idempotency-Key.
-  const idemKey = readIdempotencyKey(c);
-  return withIdempotency(c, "delivery-returns", idemKey, async () => {
   try {
     const body = await c.req.json();
     const doId = String(body.deliveryOrderId ?? "").trim();
@@ -285,7 +296,6 @@ app.post("/", async (c) => {
     console.error("[delivery-returns] POST failed:", err);
     return c.json({ success: false, error: "Failed to create delivery return" }, 400);
   }
-  });
 });
 
 // -- POST /:id/return-to-stock ----------------------------------------------
@@ -357,18 +367,161 @@ async function buildReturnToStockStatements(
   return { statements, reversedCogsSen };
 }
 
+// HK-0110 — undo buildReturnToStockStatements, for cancelling a
+// RETURNED_TO_STOCK return: FG batches + COGS back via
+// undoFGForDeliveryReturn, the returned fg_units back to DELIVERED (with their
+// stock-event counter-rows), the return to CANCELLED — one batch. Refused
+// (nothing written) if a unit is no longer RETURNED or a batch no longer holds
+// the returned qty. Race-safe: a per-return lock first, then a guard that the
+// return is still RETURNED_TO_STOCK, and a last guard that no batch went
+// negative; either guard failing divides by zero and rolls the batch back.
+export async function buildUndoReturnToStockStatements(
+  db: D1Database,
+  drId: string,
+  items: ReturnItemRow[],
+  now: string,
+): Promise<
+  | { ok: true; statements: D1PreparedStatement[]; undoneCogsSen: number }
+  | { ok: false; error: string }
+> {
+  const unitIds = items.map((it) => it.fgUnitId).filter((x): x is string => !!x);
+  const marks = unitIds.map(() => "?").join(",");
+  let units: Awaited<ReturnType<typeof loadFgUnitsForEvent>> = [];
+  if (unitIds.length) {
+    await ensureFgStockEventsSchema(db);
+    units = await loadFgUnitsForEvent(db, `id IN (${marks})`, unitIds);
+    const moved = units.find((u) => u.status !== "RETURNED");
+    if (moved) {
+      return {
+        ok: false,
+        error: `Cannot undo: FG unit ${moved.id} is now ${moved.status ?? "missing"}, not RETURNED — it was re-used since this return. Fix the stock with a stock adjustment instead.`,
+      };
+    }
+  }
+  const fg = await undoFGForDeliveryReturn(db, drId, now);
+  if (!fg.ok) return fg;
+
+  const statements: D1PreparedStatement[] = [
+    db
+      .prepare(`SELECT pg_advisory_xact_lock(hashtext('delivery_return_undo:' || ?)::bigint)`)
+      .bind(drId),
+    db
+      .prepare(
+        `SELECT 1 / CASE WHEN EXISTS (
+           SELECT 1 FROM delivery_returns WHERE id = ? AND status = 'RETURNED_TO_STOCK'
+         ) THEN 1 ELSE 0 END AS "stillReturned"`,
+      )
+      .bind(drId),
+    ...fg.statements,
+  ];
+  if (unitIds.length) {
+    statements.push(
+      db
+        .prepare(
+          `UPDATE fg_units SET status='DELIVERED', returnedAt=NULL
+            WHERE id IN (${marks}) AND status='RETURNED'`,
+        )
+        .bind(...unitIds),
+      ...buildFgStockEventStatements(db, units, {
+        toStatus: "DELIVERED",
+        doc: { docType: "DELIVERY_RETURN", docId: drId, docNo: null },
+        actor: SYSTEM_ACTOR,
+        occurredAt: now,
+        note: "Delivery return cancelled — return to stock undone",
+        reverses: { docType: "DELIVERY_RETURN", docId: drId },
+      }),
+    );
+  }
+  statements.push(
+    db
+      .prepare(
+        `UPDATE delivery_returns SET status='CANCELLED', updated_at=?
+          WHERE id=? AND status='RETURNED_TO_STOCK'`,
+      )
+      .bind(now, drId),
+  );
+  if (fg.batchIds.length) {
+    statements.push(
+      db
+        .prepare(
+          `SELECT 1 / CASE WHEN EXISTS (
+             SELECT 1 FROM fg_batches WHERE id IN (${fg.batchIds.map(() => "?").join(",")}) AND remainingQty < 0
+           ) THEN 0 ELSE 1 END AS "batchesOk"`,
+        )
+        .bind(...fg.batchIds),
+    );
+  }
+  return { ok: true, statements, undoneCogsSen: fg.undoneCogsSen };
+}
+
+// Status flip that fails loudly: the UPDATE only matches the status the caller
+// read, and the trailing check raises (division by zero) when it matched
+// nothing, so a batch holding stock changes rolls back instead of committing
+// next to a return that someone else already resolved.
+const STATUS_RACE_ERROR = "This return was changed by someone else just now. Reload and check.";
+function flipStatus(db: D1Database, sql: string, binds: unknown[], id: string, to: string, now: string) {
+  return [
+    db.prepare(sql).bind(...binds),
+    db
+      .prepare(
+        `SELECT 1 / CASE WHEN EXISTS (
+           SELECT 1 FROM delivery_returns WHERE id = ? AND status = ? AND updated_at = ?
+         ) THEN 1 ELSE 0 END AS "flipped"`,
+      )
+      .bind(id, to, now),
+  ];
+}
+// Review O1 (owner-approved 2026-11-10): the 409 for a return that moved
+// says what it is NOW and what the caller saw, read again after the lost
+// write. `currentStatus` lets the page refresh to the real state.
+async function staleStatusResponse(c: Context<Env>, id: string, saw: string | null) {
+  let current: string | null = null;
+  try {
+    const row = await c.var.DB
+      .prepare(`SELECT status FROM delivery_returns WHERE id = ?`)
+      .bind(id)
+      .first<{ status: string }>();
+    current = row?.status ?? null;
+  } catch {
+    return c.json({ success: false, error: STATUS_RACE_ERROR, code: "status_changed" }, 409);
+  }
+  return c.json(
+    {
+      success: false,
+      error: staleReturnStatusMessage(current, saw),
+      code: "status_changed",
+      currentStatus: current,
+    },
+    409,
+  );
+}
+async function runFlip(c: Context<Env>, statements: D1PreparedStatement[], id: string, saw: string | null) {
+  try {
+    await c.var.DB.batch(statements);
+    return null;
+  } catch (err) {
+    if (/division by zero/i.test(err instanceof Error ? err.message : String(err))) {
+      return staleStatusResponse(c, id, saw);
+    }
+    throw err;
+  }
+}
+
 app.post("/:id/return-to-stock", async (c) => {
   const denied = await requirePermission(c, "delivery-returns", "update");
   if (denied) return denied;
   await ensureDeliveryReturnTables(c.var.DB);
   const id = c.req.param("id");
   const now = new Date().toISOString();
+  const expected = readExpectedStatus(await c.req.json().catch(() => ({})));
 
   const header = await c.var.DB
     .prepare(`SELECT delivery_order_id AS "doId", status FROM delivery_returns WHERE id = ?`)
     .bind(id)
     .first<{ doId: string | null; status: string }>();
   if (!header) return c.json({ success: false, error: "Not found" }, 404);
+  // O1: the page acted on the status it showed — refuse if it has moved since.
+  if (isStaleStatus(expected, header.status)) return staleStatusResponse(c, id, expected);
   // One-and-done: an outcome can only be chosen from OPEN. This is what makes
   // "restock" and "repair" MUTUALLY EXCLUSIVE — you cannot return-to-stock (+1
   // good stock) and then also repair-&-remake (produce a replacement), which
@@ -390,12 +543,18 @@ app.post("/:id/return-to-stock", async (c) => {
     now,
   );
   statements.push(
-    c.var.DB.prepare(
-      `UPDATE delivery_returns SET status='RETURNED_TO_STOCK', returned_at=?, updated_at=? WHERE id=?`,
-    ).bind(now, now, id),
+    ...flipStatus(
+      c.var.DB,
+      `UPDATE delivery_returns SET status='RETURNED_TO_STOCK', returned_at=?, updated_at=? WHERE id=? AND status='OPEN'`,
+      [now, now, id],
+      id,
+      "RETURNED_TO_STOCK",
+      now,
+    ),
   );
 
-  await c.var.DB.batch(statements);
+  const lost = await runFlip(c, statements, id, header.status);
+  if (lost) return lost;
   return c.json({ success: true, reversedCogsSen });
 });
 
@@ -412,12 +571,14 @@ app.post("/:id/set-outcome", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const type = body.returnType === "PURE_RETURN" ? "PURE_RETURN" : "REPAIR_REDELIVER";
   const now = new Date().toISOString();
+  const expected = readExpectedStatus(body);
 
   const header = await c.var.DB
     .prepare(`SELECT delivery_order_id AS "doId", status FROM delivery_returns WHERE id = ?`)
     .bind(id)
     .first<{ doId: string | null; status: string }>();
   if (!header) return c.json({ success: false, error: "Not found" }, 404);
+  if (isStaleStatus(expected, header.status)) return staleStatusResponse(c, id, expected);
   // Mutual exclusivity (see return-to-stock): an outcome is settable only from
   // OPEN, so REPAIR can never follow a RESTOCK (which would book the defective
   // unit as good stock AND produce a replacement — a double count).
@@ -440,23 +601,29 @@ app.post("/:id/set-outcome", async (c) => {
     statements.push(...rts.statements);
   }
   statements.push(
-    c.var.DB.prepare(
+    ...flipStatus(
+      c.var.DB,
       `UPDATE delivery_returns
           SET return_type=?, status=?, service_case_id=?, service_order_id=?, credit_note_id=?,
               returned_at=COALESCE(?, returned_at), updated_at=?
-        WHERE id=?`,
-    ).bind(
-      type,
-      status,
-      String(body.serviceCaseId ?? ""),
-      String(body.serviceOrderId ?? ""),
-      String(body.creditNoteId ?? ""),
-      type === "PURE_RETURN" ? now : null,
-      now,
+        WHERE id=? AND status='OPEN'`,
+      [
+        type,
+        status,
+        String(body.serviceCaseId ?? ""),
+        String(body.serviceOrderId ?? ""),
+        String(body.creditNoteId ?? ""),
+        type === "PURE_RETURN" ? now : null,
+        now,
+        id,
+      ],
       id,
+      status,
+      now,
     ),
   );
-  await c.var.DB.batch(statements);
+  const lost = await runFlip(c, statements, id, header.status);
+  if (lost) return lost;
   return c.json({ success: true });
 });
 
@@ -467,12 +634,31 @@ app.post("/:id/mark-redelivered", async (c) => {
   await ensureDeliveryReturnTables(c.var.DB);
   const id = c.req.param("id");
   const now = new Date().toISOString();
-  await c.var.DB
-    .prepare(
-      `UPDATE delivery_returns SET status='REDELIVERED', updated_at=? WHERE id=?`,
-    )
-    .bind(now, id)
-    .run();
+  const expected = readExpectedStatus(await c.req.json().catch(() => ({})));
+  const h = await c.var.DB
+    .prepare(`SELECT status FROM delivery_returns WHERE id = ?`)
+    .bind(id)
+    .first<{ status: string }>();
+  if (!h) return c.json({ success: false, error: "Not found" }, 404);
+  if (isStaleStatus(expected, h.status)) return staleStatusResponse(c, id, expected);
+  // Only a repair that was handed to service can come back as re-delivered.
+  if (h.status !== "SERVICE_SPAWNED") {
+    return c.json({ success: false, error: `Cannot mark a ${h.status} return as re-delivered` }, 409);
+  }
+  const lost = await runFlip(
+    c,
+    flipStatus(
+      c.var.DB,
+      `UPDATE delivery_returns SET status='REDELIVERED', updated_at=? WHERE id=? AND status='SERVICE_SPAWNED'`,
+      [now, id],
+      id,
+      "REDELIVERED",
+      now,
+    ),
+    id,
+    h.status,
+  );
+  if (lost) return lost;
   return c.json({ success: true });
 });
 
@@ -482,41 +668,67 @@ app.post("/:id/cancel", async (c) => {
   if (denied) return denied;
   await ensureDeliveryReturnTables(c.var.DB);
   const id = c.req.param("id");
+  const expected = readExpectedStatus(await c.req.json().catch(() => ({})));
   const h = await c.var.DB
     .prepare(`SELECT status FROM delivery_returns WHERE id = ?`)
     .bind(id)
     .first<{ status: string }>();
   if (!h) return c.json({ success: false, error: "Not found" }, 404);
-  // T-006 R7 — RETURNED_TO_STOCK belongs in this refused list too: that
-  // status means buildReturnToStockStatements already credited stock back
-  // (fg_batches + cost_ledger + fg_units RETURNED). Cancelling from there
-  // used to succeed silently with no reversal, leaving stock overstated by
-  // whatever this return put back. No reversal is implemented (a wrong
-  // double-reversal would be worse than a refused cancel) — refuse instead,
-  // per the PRD's own "or is refused" wording.
-  if (
-    h.status === "CLOSED" ||
-    h.status === "REDELIVERED" ||
-    h.status === "CN_ISSUED" ||
-    h.status === "RETURNED_TO_STOCK"
-  ) {
-    // Name the way out. A refusal with no recovery path reads as a dead end,
-    // and this one has real consequences: the returned quantity stays off the
-    // delivery order's invoiceable total for as long as the return stands.
-    const recovery =
-      h.status === "RETURNED_TO_STOCK"
-        ? " The goods were already credited back to stock, so cancelling here would leave stock overstated. If this return was raised in error, correct the stock with a stock adjustment and raise the shortfall with the office — the delivered quantity cannot be re-invoiced from this screen."
-        : "";
+  // O1: a cancel pressed on an OPEN return must not undo a return-to-stock
+  // someone else did meanwhile (or re-cancel one already moved on).
+  if (isStaleStatus(expected, h.status)) return staleStatusResponse(c, id, expected);
+  if (h.status === "CLOSED" || h.status === "REDELIVERED" || h.status === "CN_ISSUED") {
     return c.json(
-      { success: false, error: `Cannot cancel a ${h.status} return.${recovery}` },
+      { success: false, error: `Cannot cancel a ${h.status} return` },
       409,
     );
   }
-  await c.var.DB
-    .prepare(
-      `UPDATE delivery_returns SET status='CANCELLED', updated_at=? WHERE id=?`,
-    )
-    .bind(new Date().toISOString(), id)
-    .run();
+  // HK-0110: RETURNED_TO_STOCK already credited stock back. Cancelling it
+  // (which also frees its qty under the return cap) must take that back first.
+  if (h.status === "RETURNED_TO_STOCK") {
+    const now = new Date().toISOString();
+    const undo = await buildUndoReturnToStockStatements(
+      c.var.DB,
+      id,
+      await loadItems(c.var.DB, id),
+      now,
+    );
+    if (!undo.ok) return c.json({ success: false, error: undo.error }, 409);
+    try {
+      await c.var.DB.batch(undo.statements);
+    } catch (err) {
+      if (/division by zero/i.test(err instanceof Error ? err.message : String(err))) {
+        // O1: say what it is now when someone else moved it; otherwise the
+        // stock-went-negative guard tripped.
+        const now2 = await c.var.DB
+          .prepare(`SELECT status FROM delivery_returns WHERE id = ?`)
+          .bind(id)
+          .first<{ status: string }>()
+          .catch(() => null);
+        if (now2 && now2.status !== "RETURNED_TO_STOCK") return staleStatusResponse(c, id, h.status);
+        return c.json(
+          { success: false, error: "Not undone: this return was already cancelled, or its stock was used while undoing. Reload and check." },
+          409,
+        );
+      }
+      throw err;
+    }
+    return c.json({ success: true, undoneCogsSen: undo.undoneCogsSen });
+  }
+  const now = new Date().toISOString();
+  const lost = await runFlip(
+    c,
+    flipStatus(
+      c.var.DB,
+      `UPDATE delivery_returns SET status='CANCELLED', updated_at=? WHERE id=? AND status=?`,
+      [now, id, h.status],
+      id,
+      "CANCELLED",
+      now,
+    ),
+    id,
+    h.status,
+  );
+  if (lost) return lost;
   return c.json({ success: true });
 });

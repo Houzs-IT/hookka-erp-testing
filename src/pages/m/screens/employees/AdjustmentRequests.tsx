@@ -2,7 +2,7 @@
 //
 // Pending requests (each with the HTML's "Approve [min] min of N requested" input and its Reject / Approve buttons, shown
 // only with `attendance:update`), then Approved adjustments and Rejected history, each with the request's WORK date.
-// Approve / Reject call the same endpoints as desktop (adjustment-calls.ts; rules in adjustment-actions.ts). Remove on an approved row and the Daily
+// Approve / Reject / Remove (approved rows) call the same endpoints as desktop (adjustment-calls.ts; rules in adjustment-actions.ts). The Daily
 // Working Hours Edit / Delete are NOT here (a separate plan).
 // The lists carry no date and ignore the Working Hours date filter; each status is capped at the newest 200 by the
 // server, so a full response reads "Showing latest 200" instead of an exact total.
@@ -13,8 +13,8 @@ import { Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, ClipboardCheck,
 import { ResponsiveActionDock } from "../../components";
 import { M } from "../../theme";
 import DecisionSheet from "./DecisionSheet";
-import { approveConfirm, clampMinutes, type Outcome } from "./adjustment-actions";
-import { approveRequest, rejectRequest } from "./adjustment-calls";
+import { approveConfirm, clampMinutes, removeConfirm, type Outcome } from "./adjustment-actions";
+import { approveRequest, rejectRequest, removeRequest } from "./adjustment-calls";
 import { AMBER_PILL, CARD, CARD_HEAD, CARD_TITLE, COUNT_PILL, INNER, LINK_BUTTON, SEARCH_BOX, SEARCH_INPUT, TONE } from "./employees-styles";
 import { fmtMin } from "./employees-format";
 import {
@@ -52,6 +52,7 @@ export function AdjustmentRequests({ pending, deptName }: Props) {
   const canDecide = hasPermission("attendance", "update");
   const [approveFor, setApproveFor] = useState<{ r: NonprodReq; minutes: number } | null>(null);
   const [rejectFor, setRejectFor] = useState<NonprodReq | null>(null);
+  const [removeFor, setRemoveFor] = useState<NonprodReq | null>(null);
   const [reason, setReason] = useState("");
   const [reasonErr, setReasonErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -61,6 +62,7 @@ export function AdjustmentRequests({ pending, deptName }: Props) {
     setBusy(false);
     setApproveFor(null);
     setRejectFor(null);
+    setRemoveFor(null);
     setReason("");
     setReasonErr("");
     // "ok" and "already decided" both refreshed the lists inside adjustment-actions; an error changed nothing.
@@ -70,6 +72,11 @@ export function AdjustmentRequests({ pending, deptName }: Props) {
     if (!approveFor || busy) return;
     setBusy(true);
     finish(await approveRequest(approveFor.r, approveFor.minutes));
+  }
+  async function confirmRemove() {
+    if (!removeFor || busy) return;
+    setBusy(true);
+    finish(await removeRequest(removeFor));
   }
   async function confirmReject() {
     if (!rejectFor || busy) return;
@@ -134,6 +141,7 @@ export function AdjustmentRequests({ pending, deptName }: Props) {
         deptName={deptName}
         mode="APPROVED"
         onViewAll={() => setPage("APPROVED")}
+        onRemove={canDecide ? setRemoveFor : undefined}
       />
       <HistoryGroup
         title="Rejected"
@@ -191,6 +199,20 @@ export function AdjustmentRequests({ pending, deptName }: Props) {
         </label>
       </DecisionSheet>
 
+      <DecisionSheet
+        open={!!removeFor}
+        onClose={() => setRemoveFor(null)}
+        title="Remove this approved adjustment?"
+        confirmLabel="Remove"
+        tone="danger"
+        busy={busy}
+        onConfirm={() => void confirmRemove()}
+      >
+        <div style={{ background: M.card, borderRadius: 16, padding: 16, fontSize: 13, lineHeight: 1.55, color: "#3A352C", boxShadow: "0 1px 2px rgba(31,29,27,.05), 0 12px 28px -16px rgba(31,29,27,.22)" }}>
+          {removeFor ? removeConfirm(removeFor) : null}
+        </div>
+      </DecisionSheet>
+
       {toast ? <DecisionToast text={toast.text} tone={toast.tone} onDone={() => setToast(null)} /> : null}
 
       {page ? (
@@ -198,6 +220,7 @@ export function AdjustmentRequests({ pending, deptName }: Props) {
           mode={page}
           list={page === "APPROVED" ? approved : rejected}
           deptName={deptName}
+          onRemove={canDecide ? (r) => { setPage(null); setRemoveFor(r); } : undefined}
           onClose={() => setPage(null)}
         />
       ) : null}
@@ -301,7 +324,7 @@ function KindPill({ r }: { r: NonprodReq }) {
   );
 }
 
-function HistoryRow({ r, mode, deptName, first }: { r: NonprodReq; mode: "APPROVED" | "REJECTED"; deptName: (c: string) => string; first: boolean }) {
+function HistoryRow({ r, mode, deptName, first, onRemove }: { r: NonprodReq; mode: "APPROVED" | "REJECTED"; deptName: (c: string) => string; first: boolean; onRemove?: (r: NonprodReq) => void }) {
   const approved = mode === "APPROVED";
   return (
     <div style={{ padding: "8px 0", borderTop: first ? "none" : "1px solid #F0ECE9" }}>
@@ -323,6 +346,13 @@ function HistoryRow({ r, mode, deptName, first }: { r: NonprodReq; mode: "APPROV
       ) : (
         <div style={{ fontSize: 11.5, color: M.ink, marginTop: 2, overflowWrap: "anywhere" }}>{rejectedSub(r)}</div>
       )}
+      {approved && onRemove ? (
+        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6 }}>
+          <button type="button" onClick={() => onRemove(r)} aria-label={`Remove adjustment for ${r.workerName || r.workerId}`} style={{ height: 32, padding: "0 12px", border: "1px solid #E6E0D9", borderRadius: 9, background: M.card, color: "#9A3A2D", fontFamily: "inherit", fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}>
+            Remove
+          </button>
+        </div>
+      ) : null}
       {!approved && r.rejectReason ? (
         <div style={{ fontSize: 11.5, color: TONE.red.fg, marginTop: 2, overflowWrap: "anywhere" }}>
           <b style={{ fontWeight: 700 }}>Reason:</b> {r.rejectReason}
@@ -339,6 +369,7 @@ function HistoryGroup({
   deptName,
   mode,
   onViewAll,
+  onRemove,
 }: {
   title: string;
   icon: React.ReactNode;
@@ -346,6 +377,7 @@ function HistoryGroup({
   deptName: (c: string) => string;
   mode: "APPROVED" | "REJECTED";
   onViewAll: () => void;
+  onRemove?: (r: NonprodReq) => void;
 }) {
   const rows = list.rows ?? [];
   return (
@@ -359,7 +391,7 @@ function HistoryGroup({
       {list.rows === null && !list.loading && list.error ? <div style={{ fontSize: 12, color: M.ink, padding: "6px 0" }}>Couldn't load.</div> : null}
       <div style={{ marginTop: 4 }}>
         {rows.slice(0, PREVIEW).map((r, i) => (
-          <HistoryRow key={r.id} r={r} mode={mode} deptName={deptName} first={i === 0} />
+          <HistoryRow key={r.id} r={r} mode={mode} deptName={deptName} first={i === 0} onRemove={onRemove} />
         ))}
       </div>
       {rows.length > PREVIEW ? (
@@ -381,11 +413,13 @@ function HistoryPage({
   mode,
   list,
   deptName,
+  onRemove,
   onClose,
 }: {
   mode: "APPROVED" | "REJECTED";
   list: AdjustmentList;
   deptName: (c: string) => string;
+  onRemove?: (r: NonprodReq) => void;
   onClose: () => void;
 }) {
   const [q, setQ] = useState("");
@@ -444,7 +478,7 @@ function HistoryPage({
         ) : (
           <div style={{ ...CARD, padding: "2px 14px" }}>
             {found.slice(0, n).map((r, i) => (
-              <HistoryRow key={r.id} r={r} mode={mode} deptName={deptName} first={i === 0} />
+              <HistoryRow key={r.id} r={r} mode={mode} deptName={deptName} first={i === 0} onRemove={onRemove} />
             ))}
           </div>
         )}

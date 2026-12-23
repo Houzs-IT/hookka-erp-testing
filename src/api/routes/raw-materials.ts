@@ -28,6 +28,7 @@ import {
   checkRawMaterialDeleteLocked,
   checkRawMaterialUomLocked,
   lockedResponse,
+  uomChangeGate,
 } from "../lib/lock-helpers";
 import {
   isFractionOfWholeUom,
@@ -45,11 +46,13 @@ import {
 } from "./_fabric-cascade";
 
 import { emitAudit } from "../lib/audit";
+import { mergeRmBulkUpdate } from "../lib/rm-bulk-import";
 import {
   accountsForItemGroup,
   accountDiff,
   type StockGroupAccounts,
 } from "../lib/stock-group-accounts";
+import { buildRmRenameStatements } from "../lib/rm-rename";
 
 const app = new Hono<Env>();
 
@@ -122,6 +125,8 @@ type RawMaterialBody = {
   itemType?: string | null;
   stockControl?: boolean | number;
   mainSupplierCode?: string | null;
+  /** The unit label was wrong; the quantities are already in the new unit (Super Admin only; see uomChangeGate). */
+  uomRelabel?: boolean;
 };
 
 function rowToApi(r: RawMaterialRow) {
@@ -497,8 +502,15 @@ app.put("/:id", async (c) => {
       );
     }
   }
-  if (uomChanged) {
-    const lockMsg = await checkRawMaterialUomLocked(c.var.DB, existing);
+  // A relabel keeps the quantities (they were already in the new unit) and
+  // skips the stock lock; Super Admin only (owner 2026-11-11 「用mtr」).
+  const role = (c.get as unknown as (k: string) => string | undefined)("userRole");
+  const gate = uomChangeGate({ uomChanged, relabel: body.uomRelabel === true, role });
+  if (gate === "forbidden") {
+    return c.json({ success: false, error: "Only a Super Admin can relabel a unit (quantities kept as they are)." }, 403);
+  }
+  if (gate === "lock-check") {
+    const lockMsg = await checkRawMaterialUomLocked(c.var.DB, { ...existing, orgId: getOrgId(c) });
     if (lockMsg) return c.json(lockedResponse(lockMsg), 409);
   }
 
@@ -573,6 +585,16 @@ app.put("/:id", async (c) => {
     );
   }
 
+  // A code rename carries the material's standing references (supplier
+  // bindings, BOM child lines, price history) in the same batch — see
+  // rm-rename.ts. Documents keep the code they were issued with.
+  let renameNote: string | null = null;
+  if (existing.itemCode !== merged.itemCode) {
+    const plan = await buildRmRenameStatements(c.var.DB, id, existing.itemCode, merged.itemCode);
+    if (plan.carried) cascadeStmts.push(...plan.statements);
+    else if (plan.reason !== "code unchanged") renameNote = plan.reason;
+  }
+
   if (cascadeStmts.length > 0) {
     await c.var.DB.batch([updateStmt, ...cascadeStmts]);
   } else {
@@ -597,7 +619,7 @@ app.put("/:id", async (c) => {
       resourceId: id,
       action: "update",
       before: { itemCode: existing.itemCode, baseUOM: existing.baseUOM },
-      after: { itemCode: merged.itemCode, baseUOM: merged.baseUOM },
+      after: { itemCode: merged.itemCode, baseUOM: merged.baseUOM, relabel: gate === "relabel", balanceQty: merged.balanceQty },
     });
   }
 
@@ -638,7 +660,7 @@ app.put("/:id", async (c) => {
     });
   }
 
-  return c.json({ success: true, data: rowToApi(updated) });
+  return c.json({ success: true, data: rowToApi(updated), ...(renameNote ? { warning: `Code renamed, but ${renameNote}.` } : {}) });
 });
 
 // DELETE /api/raw-materials/:id
@@ -719,19 +741,31 @@ app.post("/bulk-import", async (c) => {
     return c.json({ success: true, data: { created: 0, updated: 0, rejected: [] } });
   }
 
+  const orgId = getOrgId(c);
   // Fetch existing itemCodes in one shot for the match test.
   // itemGroup rides along so a bulk sheet cannot RE-GROUP materials
   // silently — see the audit note on the single-row update.
   // baseUOM / balanceQty ride along for the DEV-20 UOM rules below.
   const existingRes = await c.var.DB.prepare(
-    "SELECT id, itemCode, itemGroup, baseUOM, balanceQty FROM raw_materials",
-  ).all<{
+    "SELECT id, itemCode, itemGroup, baseUOM, balanceQty, description, status, minStock, maxStock, notes, uomCount, itemType, stockControl, mainSupplierCode FROM raw_materials WHERE orgId = ?",
+  ).bind(orgId).all<{
     id: string;
     itemCode: string;
     itemGroup: string | null;
     baseUOM: string | null;
     balanceQty: number | null;
+    description: string | null;
+    status: string | null;
+    minStock: number | null;
+    maxStock: number | null;
+    notes: string | null;
+    uomCount: number | null;
+    itemType: string | null;
+    stockControl: number | null;
+    mainSupplierCode: string | null;
   }>();
+  // HK-0002: stored values a blank cell must not clear (UPDATE only).
+  const idToStored = new Map<string, Parameters<typeof mergeRmBulkUpdate>[0]>();
   const codeToId = new Map<string, string>();
   const codeToGroup = new Map<string, string>();
   const idToCode = new Map<string, string>();
@@ -741,6 +775,18 @@ app.post("/bulk-import", async (c) => {
     codeToGroup.set(r.itemCode, r.itemGroup ?? "");
     idToCode.set(r.id, r.itemCode);
     idToUnit.set(r.id, { baseUOM: r.baseUOM ?? "", balanceQty: r.balanceQty });
+    idToStored.set(r.id, {
+      description: r.description ?? "",
+      itemGroup: r.itemGroup ?? "",
+      status: r.status ?? "ACTIVE",
+      minStock: r.minStock ?? 0,
+      maxStock: r.maxStock ?? 0,
+      notes: r.notes,
+      uomCount: r.uomCount ?? 1,
+      itemType: r.itemType,
+      stockControl: r.stockControl ?? 1,
+      mainSupplierCode: r.mainSupplierCode,
+    });
   }
   // Bulk import never writes balanceQty on UPDATE, so only the unit rules apply.
   const { units } = await loadUomConfig(c.var.DB);
@@ -770,9 +816,11 @@ app.post("/bulk-import", async (c) => {
         continue;
       }
     }
-    const description = (r.description ?? "").trim() || itemCode;
-    const itemGroup = (r.itemGroup ?? "OTHERS").trim() || "OTHERS";
     const existingId = priorCode ? bodyId : codeToId.get(itemCode);
+    const stored = existingId ? idToStored.get(existingId) : undefined;
+    const merged = stored ? mergeRmBulkUpdate(stored, r as Record<string, unknown>) : undefined;
+    const description = merged?.description || (r.description ?? "").trim() || itemCode;
+    const itemGroup = merged?.itemGroup || (r.itemGroup ?? "OTHERS").trim() || "OTHERS";
     const priorGroup = existingId ? codeToGroup.get(priorCode ?? itemCode) ?? "" : "";
 
     // DEV-20 UOM rules — checked BEFORE the rename re-keys the maps, so a
@@ -790,6 +838,7 @@ app.post("/bulk-import", async (c) => {
         id: existingId,
         itemCode: priorCode ?? itemCode,
         balanceQty: prior?.balanceQty ?? 0,
+        orgId,
       });
       if (lockMsg) {
         rejected.push({ row: rowIdx + 1, reason: lockMsg });
@@ -803,19 +852,19 @@ app.post("/bulk-import", async (c) => {
       codeToId.delete(priorCode);
       codeToGroup.delete(priorCode);
     }
-    const status = statusFromBody(r);
+    const status = merged?.status ?? statusFromBody(r);
     const isActive = status === "ACTIVE" ? 1 : 0;
-    const minStock = Number(r.minStock) || 0;
-    const maxStock = Number(r.maxStock) || 0;
-    const notes = typeof r.notes === "string" ? r.notes : null;
-    const uomCount = r.uomCount !== undefined && Number.isFinite(Number(r.uomCount))
+    const minStock = merged?.minStock ?? (Number(r.minStock) || 0);
+    const maxStock = merged?.maxStock ?? (Number(r.maxStock) || 0);
+    const notes = merged ? merged.notes : typeof r.notes === "string" ? r.notes : null;
+    const uomCount = merged?.uomCount ?? (r.uomCount !== undefined && Number.isFinite(Number(r.uomCount))
       ? Number(r.uomCount)
-      : 1;
-    const itemType = typeof r.itemType === "string" && r.itemType.trim()
+      : 1);
+    const itemType = merged ? merged.itemType : typeof r.itemType === "string" && r.itemType.trim()
       ? r.itemType.trim()
       : null;
-    const stockControl = stockControlFromBody(r);
-    const mainSupplierCode = typeof r.mainSupplierCode === "string" && r.mainSupplierCode.trim()
+    const stockControl = merged?.stockControl ?? stockControlFromBody(r);
+    const mainSupplierCode = merged ? merged.mainSupplierCode : typeof r.mainSupplierCode === "string" && r.mainSupplierCode.trim()
       ? r.mainSupplierCode.trim()
       : null;
 
@@ -831,7 +880,7 @@ app.post("/bulk-import", async (c) => {
              minStock = ?, maxStock = ?, status = ?,
              notes = ?, updated_at = ?,
              uomCount = ?, itemType = ?, stockControl = ?, mainSupplierCode = ?
-           WHERE id = ?`,
+           WHERE id = ? AND orgId = ?`,
         ).bind(
           itemCode,
           description,
@@ -848,12 +897,15 @@ app.post("/bulk-import", async (c) => {
           stockControl,
           mainSupplierCode,
           existingId,
+          orgId,
         ),
       );
       codeToId.set(itemCode, existingId);
       codeToGroup.set(itemCode, itemGroup);
       idToCode.set(existingId, itemCode);
       idToUnit.set(existingId, { baseUOM, balanceQty: prior?.balanceQty ?? 0 });
+      // A later row for the same code merges against this row, not the original.
+      idToStored.set(existingId, merged!);
       updated++;
     } else {
       // INSERT — balanceQty defaults to 0; the sheet's Total Bal. Qty is ignored.
@@ -864,8 +916,8 @@ app.post("/bulk-import", async (c) => {
              (id, itemCode, description, baseUOM, itemGroup, isActive,
               balanceQty, minStock, maxStock, status, notes,
               created_at, updated_at,
-              uomCount, itemType, stockControl, mainSupplierCode)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              uomCount, itemType, stockControl, mainSupplierCode, orgId)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).bind(
           id,
           itemCode,
@@ -884,6 +936,7 @@ app.post("/bulk-import", async (c) => {
           itemType,
           stockControl,
           mainSupplierCode,
+          orgId,
         ),
       );
       codeToId.set(itemCode, id);
@@ -899,7 +952,8 @@ app.post("/bulk-import", async (c) => {
         itemCode,
         description,
         itemGroup,
-        balanceQty: 0,
+        // An existing code keeps its fabric stock (BUG-2026-11-12-506); a new one starts at 0.
+        balanceQty: existingId ? undefined : 0,
       });
       statements.push(...cascadeStmts);
     }

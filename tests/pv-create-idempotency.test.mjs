@@ -1,15 +1,15 @@
 // ---------------------------------------------------------------------------
-// pv-create-idempotency.test.mjs — POST /api/accounting/payment-vouchers is safe to retry and refuses a duplicate bill.
+// pv-create-idempotency.test.mjs — POST /api/accounting/payment-vouchers is safe to retry.
 //
-// The gap (measured 2026-11-04, accounting.ts): the voucher create had no Idempotency-Key handling (GRN / PI create do) and no
-// duplicate-bill guard, so a retry after a lost response, or a bill scanned twice, made a second voucher. Now:
+// The gap (measured 2026-11-04, accounting.ts): the voucher create had no Idempotency-Key handling (GRN / PI create do), so a
+// retry guard, so a retry after a lost response made a second voucher. Now:
 //   · a request carrying an Idempotency-Key is replayed from the first answer (withIdempotency, same wrapper as GRN / PI);
-//   · a live voucher with the same payee + bill number refuses a second one (409, names the voucher), ignoring case, spacing,
-//     punctuation and bills merged on one voucher; a cancelled voucher does not count; no bill number = no check;
 //   · an unexpected failure answers 500 (was 400), so a transient database error is NOT cached for 24 h under the key.
 // The REAL route handler runs here, over an in-memory stand-in for the database that understands only the statements this path
 // issues, and a stand-in for the KV cache. That proves the handler's logic and the values it binds. It does NOT prove Postgres
-// accepts the SQL (the duplicate check is one plain SELECT) — nothing here touches a real database.
+// accepts the SQL — nothing here touches a real database.
+// HELD BACK (2026-11-18): the payee + bill-number duplicate refusal (409) is NOT in this change; it waits for the owner's
+// confirmation. The test "no duplicate refusal yet" below pins that, so shipping the rule later is a deliberate edit.
 // ---------------------------------------------------------------------------
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -103,32 +103,11 @@ test("a different key (a different attempt) is not a replay", async () => {
   assert.equal(h.db.t.payment_vouchers.length, 2);
 });
 
-test("with NO key, a second voucher for the same payee + bill number is refused (409) and names the first", async () => {
+test("no duplicate refusal yet: the same payee + bill number is still accepted (held back until the owner confirms the rule)", async () => {
   const h = harness();
-  const a = await h.post(body());
-  const b = await h.post(body());
-  assert.equal(b.status, 409);
-  assert.equal(b.json.duplicateOf, a.json.data.id);
-  assert.match(b.json.error, /already on a draft voucher/);
-  assert.equal(h.db.t.payment_vouchers.length, 1, "nothing was written");
-});
-
-test("the duplicate check ignores case, spacing and punctuation, and sees a bill merged with others on one voucher", async () => {
-  const h = harness();
-  await h.post(body({ billNo: "TNB-88, TNB-99" }));
-  assert.equal((await h.post(body({ payee: "TENAGA  NASIONAL BERHAD", billNo: "tnb 99" }))).status, 409);
-  assert.equal((await h.post(body({ billNo: "TNB-88" }))).status, 409);
-  assert.equal((await h.post(body({ billNo: "TNB-100" }))).status, 201, "a different number is fine");
-});
-
-test("another payee with the same bill number, a cancelled voucher, or no bill number are not duplicates", async () => {
-  const h = harness();
-  const first = await h.post(body());
-  assert.equal((await h.post(body({ payee: "Syarikat Air" }))).status, 201, "bill numbers are only unique per payee");
-  h.db.t.payment_vouchers.find((r) => r.id === first.json.data.id).status = "VOID";
-  assert.equal((await h.post(body())).status, 201, "a cancelled voucher does not block");
-  assert.equal((await h.post(body({ billNo: "" }))).status, 201);
-  assert.equal((await h.post(body({ billNo: "" }))).status, 201, "no bill number, no check");
+  assert.equal((await h.post(body())).status, 201);
+  assert.equal((await h.post(body())).status, 201);
+  assert.equal(h.db.t.payment_vouchers.length, 2);
 });
 
 test("an unexpected failure answers 500 and is NOT cached under the key: the retry runs and succeeds", async () => {
@@ -144,21 +123,11 @@ test("an unexpected failure answers 500 and is NOT cached under the key: the ret
   assert.equal(h.db.t.payment_vouchers.length, 1);
 });
 
-test("a refused duplicate (409) under a key is replayed as the same refusal, not retried into a second voucher", async () => {
-  const h = harness();
-  await h.post(body());
-  const a = await h.post(body(), "key-d");
-  const b = await h.post(body(), "key-d");
-  assert.deepEqual([a.status, b.status], [409, 409]);
-  assert.equal(h.db.t.payment_vouchers.length, 1);
-});
-
-test("source: the create is wrapped in withIdempotency, the guard is on the expense path (not AP / transfer), the phone sends the key", () => {
+test("source: the create is wrapped in withIdempotency, there is no duplicate guard yet, the phone sends the key", () => {
   const src = readFileSync(new URL("../src/api/routes/accounting.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  const create = src.slice(src.indexOf('app.post("/payment-vouchers", async'), src.indexOf("/** A live (not cancelled) voucher with this payee"));
+  const create = src.slice(src.indexOf('app.post("/payment-vouchers", async'), src.indexOf("// Edit a voucher that has NOT been checked yet"));
   assert.match(create, /withIdempotency\(c, "payment-vouchers", idemKey/);
-  assert.match(create, /if \(!isTransfer && extra\.billNo/);
-  assert.ok(create.indexOf("findPvDuplicateBill") > create.indexOf("PV_KIND_AP"), "the AP branch returns before the guard");
+  assert.doesNotMatch(create, /findPvDuplicateBill/, "the duplicate-bill rule is held back for the owner");
   const sheet = readFileSync(new URL("../src/pages/m/screens/finance/ScanPvSheet.tsx", import.meta.url), "utf8");
   assert.match(sheet, /"Idempotency-Key": key/);
 });

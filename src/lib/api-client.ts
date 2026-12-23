@@ -32,6 +32,8 @@ import { reportApiCall } from "./fe-rum";
 import { readStagingToday, STAGING_TODAY_HEADER } from "./staging-today"; // staging-only
 import { readStagingViewAs, STAGING_VIEW_AS_HEADER } from "./staging-view-as"; // staging-only "view as", never PR into main
 import { recordApiCall } from "./staging-api-log"; // staging-only API log drawer, never PR into main
+import { invalidateCachePrefix } from "./cached-fetch";
+import { uploadInvalidationPrefixes } from "./upload-cache-invalidation";
 
 const originalFetch = window.fetch.bind(window);
 
@@ -44,6 +46,17 @@ const CSRF_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 // a fetch error, the user retries / refreshes. Without this cap the call
 // hangs indefinitely and never shows up in observability.
 const API_TIMEOUT_MS = 30_000;
+// OCR calls legitimately run past 30s; they bring their own timeout or sweeper (BUG-2026-10-19-334).
+// The Board Report's first build of a month reads a dozen uncached reports in one call (2026-11-10).
+// The Cash Flow forecast and the Forecast Balance Sheet, when built afresh, read
+// a dozen agings (measured 55–105 s on prod 2026-11-23); their copy is kept on
+// the server, so only a first build waits that long (owner 「看没有forecast了？」).
+// An in-app Approve of an AI change runs the ERP's own write (a PO, a sales
+// order with its production orders) — cutting it off at 30 s would leave the
+// person unsure whether it ran (review 2026-12-15). The same for Approve all /
+// selected and for a stand-in's Approve (owner 2026-12-22: a large batch import
+// showed "signal is aborted without reason").
+export const NO_TIMEOUT_PATH = /^\/api\/(scan-queue\/batch\/[^/]+\/work|scan-po\/extract|scan-supplier\/extract|reports\/board|accounting\/cashflow-forecast|accounting\/bs-forecast|mcp-admin\/me\/(approvals\/bulk|approvals\/[^/]+\/(approve|continue|retry|repropose-remaining)|delegated\/[^/]+\/approve))$/;
 
 function pathOf(url: string): string {
   try {
@@ -107,10 +120,13 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const viewAs = readStagingViewAs();
     if (viewAs && !headers.has(STAGING_VIEW_AS_HEADER)) headers.set(STAGING_VIEW_AS_HEADER, viewAs.id);
     const controller = new AbortController();
-    timeoutId = setTimeout(() => {
-      aborted = true;
-      controller.abort();
-    }, API_TIMEOUT_MS);
+    if (!NO_TIMEOUT_PATH.test(pathOf(url))) {
+      // eslint-disable-next-line no-restricted-syntax -- plain module, not a component; fetch timeout is cleared when the request ends
+      timeoutId = setTimeout(() => {
+        aborted = true;
+        controller.abort();
+      }, API_TIMEOUT_MS);
+    }
     // Chain a caller-supplied signal if there is one. This way both
     // caller-cancel and our timeout can fire abort.
     const callerSignal = init?.signal ?? (input instanceof Request ? input.signal : null);
@@ -186,6 +202,33 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     clearAuth();
     const intended = window.location.pathname + window.location.search;
     window.location.href = `/login?next=${encodeURIComponent(intended)}`;
+  }
+
+  // ---- uploads clear the read cache (O5) ----------------------------------
+  // A successful upload / file-store write drops the cached reads it changed,
+  // so the new file shows at once instead of after the cache ages out. A
+  // failed one changes nothing on the server and leaves the cache alone.
+  if (isApiRequest(url) && response.ok) {
+    for (const prefix of uploadInvalidationPrefixes(methodOf(input, init), pathOf(url), init?.body)) {
+      try {
+        invalidateCachePrefix(prefix);
+      } catch {
+        // The cache is an optimisation; never fail the caller's request over it.
+      }
+    }
+  }
+
+  // ---- capped lists ------------------------------------------------------
+  // A list endpoint that stops at its newest N rows says so with
+  // X-List-Truncated (src/api/lib/list-cap.ts). Raised here so every capped
+  // list warns the operator without touching its page.
+  if (isApiRequest(url) && response.ok) {
+    const cap = Number(response.headers.get("X-List-Truncated") ?? "");
+    if (cap > 0) {
+      window.dispatchEvent(
+        new CustomEvent("hookka:list-truncated", { detail: { path: pathOf(url), cap } }),
+      );
+    }
   }
 
   // ---- movementErrors --------------------------------------------------

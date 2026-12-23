@@ -18,6 +18,14 @@ import {
   serializeRepairScope,
   canonicalizeComponentPicks,
 } from "../../../lib/repair-scope";
+import { mytYymm } from "../../../lib/doc-number";
+import { ensureStockOrderSchema } from "../../lib/stock-orders";
+import {
+  ensureStockAllocationSchema,
+  loadAllocatedPOsForOrder,
+  buildOwnershipReleaseStatements,
+  buildAllocationStatement,
+} from "../../lib/stock-allocations";
 
 export type SalesOrderRow = {
   id: string;
@@ -466,7 +474,9 @@ export async function findIncompleteBomProducts(
   const names = new Map<string, string>();
   for (const item of items) {
     const productCode = item.productCode ?? "";
-    if (!item.productId || !productCode || names.has(productCode)) continue;
+    // A line with no productId (code not in the catalog) is checked too: the
+    // builder still makes a PO for it from the code alone (HK-0177).
+    if (!productCode || names.has(productCode)) continue;
     names.set(productCode, item.productName ?? productCode);
   }
   const empty = await findEmptyWipProducts(db, [...names.keys()]);
@@ -669,8 +679,7 @@ export async function generateCompanySOId(
   if (m) {
     yymm = `${m[1].slice(2)}${m[2]}`;
   } else {
-    const now = new Date();
-    yymm = `${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, "0")}`;
+    yymm = mytYymm();
   }
   const prefix = isServiceOrder ? `SV-${yymm}-` : `SO-${yymm}-`;
   // MAX+1 read-then-write. Two concurrent creates both read the same maximum
@@ -977,8 +986,39 @@ export async function cascadeSOStatusToPOs(
   }
 
   if (isCancel) {
+    // Stock this order took on confirm goes back to stock instead of being
+    // cancelled with the order — the same two writes as POST
+    // /stock-allocations/release: ownership home, plus a RELEASE ledger row.
+    await ensureStockOrderSchema(db);
+    await ensureStockAllocationSchema(db);
+    const held = await loadAllocatedPOsForOrder(db, soId);
+    const heldIds = new Set(held.map((p) => p.id));
+    for (const po of held) {
+      const origin = await db
+        .prepare("SELECT companySOId FROM sales_orders WHERE id = ?")
+        .bind(po.stockOriginSoId)
+        .first<{ companySOId: string | null }>();
+      result.statements.push(
+        ...buildOwnershipReleaseStatements(db, [po], origin?.companySOId ?? null, now),
+        buildAllocationStatement(db, "RELEASE", {
+          productCode: po.productCode,
+          quantity: po.quantity,
+          salesOrderId: soId,
+          sourcePoId: po.id,
+          occurredAt: now,
+          reason: "Order cancelled",
+        }),
+      );
+    }
+    if (held.length > 0) {
+      result.actions.push(
+        `Returned ${held.length} stock piece(s) to stock: ${held.map((p) => p.poNo ?? p.id).join(", ")}.`,
+      );
+    }
+
     const affected = pos.filter(
-      (p) => p.status !== "COMPLETED" && p.status !== "CANCELLED",
+      (p) =>
+        p.status !== "COMPLETED" && p.status !== "CANCELLED" && !heldIds.has(p.id),
     );
     if (affected.length === 0) {
       result.actions.push("No active production orders to cancel.");
@@ -1482,32 +1522,5 @@ export async function pushNewlyCreatedJobCardsToSheet(
       },
     );
   }
-}
-
-/**
- * Which DO each production order shows in the SO detail page's "Linked
- * Production Orders" Delivery column (BUG-2026-09-30-225, class C21).
- *
- * A production order can sit on a CANCELLED DO and on the live DO that
- * replaced it, and the item rows come back in no chosen order. A live DO
- * always beats a cancelled one; a cancelled DO shows only when nothing live
- * does. Two live DOs (a split delivery) keep the first seen: display only,
- * it decides no identity or money.
- */
-export function buildPoDeliveryMap(
-  items: ReadonlyArray<{ productionOrderId: string; deliveryOrderId: string }>,
-  dos: ReadonlyArray<{ id: string; doNo: string; status: string }>,
-): Map<string, { doNo: string; status: string }> {
-  const doById = new Map(dos.map((d) => [d.id, d]));
-  const out = new Map<string, { doNo: string; status: string }>();
-  for (const di of items) {
-    const d = doById.get(di.deliveryOrderId);
-    if (!d) continue;
-    const prev = out.get(di.productionOrderId);
-    if (!prev || (prev.status === "CANCELLED" && d.status !== "CANCELLED")) {
-      out.set(di.productionOrderId, { doNo: d.doNo, status: d.status });
-    }
-  }
-  return out;
 }
 

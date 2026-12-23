@@ -21,7 +21,7 @@
 // ===========================================================================
 import foamCuttingSnapshot from "../../../data/foamcutting-schedule-snapshot.json";
 import fibreSnapshot from "../../../data/fibre-schedule-snapshot.json";
-import type { PlanJobCard, PlanOrder } from "./planning-capacity";
+import { nowMY, type PlanJobCard, type PlanOrder } from "./planning-capacity";
 
 export type Cell = string | number | null;
 export type Sheet = Cell[][];
@@ -108,7 +108,7 @@ const parseLocal = (iso: string): Date => {
 };
 export const toISO = (d: Date): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-export const todayLocal = (now: Date = new Date()): string => toISO(now);
+export const todayLocal = (now: Date = nowMY()): string => toISO(now);
 export const addDays = (iso: string, n: number): string => {
   const d = parseLocal(iso);
   d.setDate(d.getDate() + n);
@@ -137,14 +137,15 @@ export function longDate(iso: string | null | undefined): string {
 }
 
 /**
- * Desktop `isOverdueDate` (_DepartmentSchedulePage.tsx:87-95): a Customer DD is
- * overdue when it is before `new Date().toISOString().slice(0,10)` — the UTC
- * date, kept as-is so mobile and desktop never disagree on the same job.
+ * Desktop `isOverdueDate` (_DepartmentSchedulePage.tsx, `todayISO = todayYmdMY()`):
+ * a Customer DD is overdue when it is before TODAY IN MALAYSIA. `now` defaults
+ * to the Malaysia wall clock (nowMY), so the day rolls over at MY midnight on
+ * any device — the same day desktop uses.
  */
-export function isCustomerDdOverdue(cdd: string | null | undefined, now: Date = new Date()): boolean {
+export function isCustomerDdOverdue(cdd: string | null | undefined, now: Date = nowMY()): boolean {
   const s = (cdd ?? "").slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
-  return s < now.toISOString().slice(0, 10);
+  return s < toISO(now);
 }
 
 // ── Parsing ─────────────────────────────────────────────────────────────────

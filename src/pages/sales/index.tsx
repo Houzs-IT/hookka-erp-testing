@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from "react";
+import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -10,18 +11,19 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
+import { isCancelledStatusRow } from "@/lib/grid-layout";
+import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabValueSen } from "@/lib/status-tab-strip";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { getPrimarySoCategory } from "@/lib/so-category";
 import { matchesCompanyFilter } from "@/lib/company-dimension";
 import { narrowToIds, validPeriod } from "@/lib/kpi-drill";
-import { Plus, ShoppingCart, Download, Filter, X, Eye, Pencil, Printer, Truck, FileText, ClipboardList, RefreshCw, Package, CheckCircle, ScanLine, DollarSign, Building2, Trash2 } from "lucide-react";
+import { Plus, ShoppingCart, Download, Filter, X, Eye, Pencil, Printer, Truck, FileText, ClipboardList, RefreshCw, Package, CheckCircle, ScanLine, DollarSign, Building2, Trash2, Upload } from "lucide-react";
 // Note: generateSOPdf is dynamic-imported at the click handler so the
 // 1MB jspdf vendor chunk only ships when the user actually prints a SO.
 import { ScanPOModal } from "@/components/scan-po-modal";
 import { StagingTestOrderFactory } from "@/components/staging-test-order-factory";
-import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import {
   OUTSTANDING_STATUSES,
@@ -32,14 +34,16 @@ import {
 } from "@/lib/so-status";
 import type { SalesOrder } from "@/types";
 import type { Customer, DeliveryOrder } from "@/types";
-import { fetchJson, FetchJsonError } from "@/lib/fetch-json";
-import { askCreditOverride, isCreditBlock } from "@/pages/delivery/credit-override";
+import { fetchJson } from "@/lib/fetch-json";
+import { fetchAllPages } from "@/lib/fetch-all-pages";
+import { DocImportDialog } from "@/components/doc-import-dialog";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { mutationWithData } from "@/lib/schemas/common";
 import { DeliveryOrderSchema } from "@/lib/schemas/delivery-order";
 import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { buildSoDetailListingAoa } from "@/lib/so-detail-listing";
 import { z } from "zod";
+import { figureOrDash } from "@/lib/loading-figure";
 
 const DOListSchema = z
   .object({
@@ -222,6 +226,11 @@ export default function SalesPage() {
   // dropdown filter) — otherwise the search only sees the current
   // 200-row server page and misses matches on other pages.
   const [gridSearch, setGridSearch] = useState("");
+  // Review G3 (2026-11-10): a header sort / funnel / Group By on the grid
+  // judges the grid's rows — one 200-row page in the browse view. While one is
+  // on, the fetch widens to every record exactly as for the search box, so it
+  // covers the whole list (Houzs#4753). DataGrid fires `onColumnViewChange`.
+  const [gridColumnView, setGridColumnView] = useState(false);
 
   // Filter state read up front so we can adjust the fetch URL when any
   // filter is active (filters were silently scoped to the current 200-row
@@ -275,11 +284,11 @@ export default function SalesPage() {
   // the grid would disagree with the card it was reached from.
   const _filtersActive = !!(
     _flStatus[0] || _flCustomer[0] || _flFrom[0] || _flTo[0] ||
-    _flCat[0] || _flDDFrom[0] || _flDDTo[0] || _flCompany[0] || gridSearch.trim() ||
+    _flCat[0] || _flDDFrom[0] || _flDDTo[0] || _flCompany[0] || gridColumnView || gridSearch.trim() ||
     tab === "DRAFT" || lateDrillActive
   );
 
-  const { data: ordersResp, loading, refresh: refreshOrders } = useCachedJson<{
+  const { data: ordersResp, loading, error: ordersError, refresh: refreshOrders } = useCachedJson<{
     success?: boolean;
     data?: SalesOrder[];
     page?: number;
@@ -445,15 +454,14 @@ export default function SalesPage() {
   // Tab + filter state lives in the URL so refresh, back/forward, and
   // shared links all land the user on exactly the view they had open.
   const [scanPOOpen, setScanPOOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   // Transfer to DO / Invoice states
   const [transferDORow, setTransferDORow] = useState<SalesOrder | null>(null);
   const [transferInvRow, setTransferInvRow] = useState<SalesOrder | null>(null);
   const [transferLoading, setTransferLoading] = useState(false);
-  // T-006 R10 — this is the entry point that shipped 13 duplicate DOs. The
-  // server-side guard now refuses a second delivery of the same production
-  // order, but a retry after a lost response should replay the first answer
-  // rather than surface that refusal as a failure.
+  // T-006 R10 — a retry after a lost response replays the first answer
+  // instead of creating a second DO.
   const transferDoIdem = useIdempotencyKey();
   const [doDeliveryDate, setDoDeliveryDate] = useState("");
   const [doDriverName, setDoDriverName] = useState("");
@@ -731,6 +739,9 @@ export default function SalesPage() {
   ]);
 
   const statsTotal = kpiSource.total;
+  // Neither the stats nor the list has arrived yet: the KPI tiles show "—",
+  // not "0" (review pass 2 C1-11). A real zero after loading is unchanged.
+  const kpiLoading = !statsResp && !ordersResp;
   const draftCount = kpiSource.byStatus.DRAFT ?? 0;
   const confirmedCount = Math.max(0, statsTotal - draftCount);
   // Tab money — order value (each SO's own totalSen, the grid's "Total" column).
@@ -796,17 +807,13 @@ export default function SalesPage() {
   }, [orgsResp]);
 
   const columns: Column<SalesOrder>[] = useMemo<Column<SalesOrder>[]>(() => [
-    { key: "companySOId", label: "Company SO", type: "docno", width: "130px", sortable: true },
+    { key: "companySOId", label: "Company SO", type: "docno", width: "130px", sortable: true, cellClassName: (r) => cancelledDocNoClass(r.status) },
     {
       key: "salesOrgCode",
       label: "Company",
       type: "text",
       width: "120px",
       sortable: true,
-      exportValue: (row: SalesOrder) => {
-        const code = row.salesOrgCode || "HOOKKA";
-        return orgNameByCode[code] || code;
-      },
       render: (_v: unknown, row: SalesOrder) => {
         const code = row.salesOrgCode || "HOOKKA";
         const label = orgNameByCode[code] || code;
@@ -834,7 +841,6 @@ export default function SalesPage() {
       type: "number",
       width: "50px",
       sortable: true,
-      exportValue: (row: SalesOrder) => row.items.length,
       render: (_value, row) => <span>{row.items.length}</span>,
     },
     {
@@ -844,7 +850,6 @@ export default function SalesPage() {
       width: "55px",
       align: "right" as const,
       sortable: true,
-      exportValue: (row: SalesOrder) => row.items.reduce((s, i) => s + i.quantity, 0),
       render: (_value: unknown, row: SalesOrder) => {
         const totalQty = row.items.reduce((s, i) => s + i.quantity, 0);
         return <span>{totalQty}</span>;
@@ -947,7 +952,7 @@ export default function SalesPage() {
         return <span className="text-[#6B7280]">{stage}</span>;
       },
     },
-    { key: "totalSen", label: "Total", type: "currency", width: "100px", sortable: true },
+    { key: "totalSen", label: "Total", type: "currency", width: "100px", sortable: true, total: "sum" },
     // Service Orders panel only (#13): the repair's current production dept +
     // progress, aggregated from its linked production order(s) — the same
     // dept/progress the production grid shows. Hidden on the normal Sales list.
@@ -958,8 +963,6 @@ export default function SalesPage() {
             label: "Current Dept",
             type: "text" as const,
             width: "120px",
-            exportValue: (row: SalesOrder) =>
-              aggregateServiceOrderProgress(linkedPOMap[row.id] ?? []).dept ?? "",
             render: (_value: unknown, row: SalesOrder) => {
               const agg = aggregateServiceOrderProgress(linkedPOMap[row.id] ?? []);
               return agg.dept ? (
@@ -974,8 +977,6 @@ export default function SalesPage() {
             label: "Progress",
             type: "number" as const,
             width: "130px",
-            exportValue: (row: SalesOrder) =>
-              aggregateServiceOrderProgress(linkedPOMap[row.id] ?? []).progress ?? null,
             render: (_value: unknown, row: SalesOrder) => {
               const agg = aggregateServiceOrderProgress(linkedPOMap[row.id] ?? []);
               if (agg.progress == null)
@@ -1100,15 +1101,9 @@ export default function SalesPage() {
         const seq = ++transferReqSeq.current;
         setTransferPOsLoading(true);
         try {
-          // fresh=1: the shared list is served stale for a moment after a
-          // change, which showed a just-finished order as "Nothing ready".
-          const rp = await fetchJson("/api/delivery-orders/ready-planning?fresh=1", ReadyPlanningSchema);
+          const rp = await fetchJson("/api/delivery-orders/ready-planning", ReadyPlanningSchema);
           if (seq !== transferReqSeq.current) return;
-          const forThisSO = (rp.ready ?? []).filter((po) => po.salesOrderId === row.id);
-          setTransferReadyPOs(forThisSO);
-          if (forThisSO.length === 0) {
-            toast.warning("No production orders are ready to deliver for this SO yet.");
-          }
+          setTransferReadyPOs((rp.ready ?? []).filter((po) => po.salesOrderId === row.id));
         } catch {
           if (seq === transferReqSeq.current) toast.error("Couldn't load production orders for this SO. Try again.");
         } finally {
@@ -1274,13 +1269,19 @@ export default function SalesPage() {
               <ScanLine className="h-4 w-4" /> Scan PO
             </Button>
           )}
+          {/* Import creates sales orders only — never a service order. */}
+          {!isServiceOrderMode && (
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              <Upload className="h-4 w-4" /> Import
+            </Button>
+          )}
           <Button variant="primary" onClick={() => navigate(`${basePath}/create`)}>
             <Plus className="h-4 w-4" /> {soNewButtonLabel(mode)}
           </Button>
         </div>
       </div>
-      {!isServiceOrderMode && <StagingTestOrderFactory basePath={basePath} />}
 
+      {!isServiceOrderMode && <StagingTestOrderFactory basePath={basePath} />}
       <div className="grid gap-4 grid-cols-1 sm:grid-cols-5 max-[360px]:grid-cols-1">
         {isServiceOrderMode ? (
           // Service Order mode: every card is count-based — SVs are priced
@@ -1289,31 +1290,31 @@ export default function SalesPage() {
             <Card>
               <CardContent className="p-4 flex items-center gap-3">
                 <div className="rounded-lg bg-[#F0ECE9] p-2.5 shrink-0"><ClipboardList className="h-5 w-5 text-[#6B5C32]" /></div>
-                <div className="min-w-0"><p className="text-2xl font-bold text-[#1F1D1B]">{statsTotal}</p><p className="text-xs text-[#6B7280]">Total Service Orders</p></div>
+                <div className="min-w-0"><p className="text-2xl font-bold text-[#1F1D1B]">{figureOrDash(kpiLoading, statsTotal)}</p><p className="text-xs text-[#6B7280]">Total Service Orders</p></div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-4 flex items-center gap-3">
                 <div className="rounded-lg bg-[#FAEFCB] p-2.5 shrink-0"><DollarSign className="h-5 w-5 text-[#9C6F1E]" /></div>
-                <div className="min-w-0"><p className="text-2xl font-bold text-[#9C6F1E]">{outstandingCount}</p><p className="text-xs text-[#6B7280]">Outstanding</p></div>
+                <div className="min-w-0"><p className="text-2xl font-bold text-[#9C6F1E]">{figureOrDash(kpiLoading, outstandingCount)}</p><p className="text-xs text-[#6B7280]">Outstanding</p></div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-4 flex items-center gap-3">
                 <div className="rounded-lg bg-[#F0ECE9] p-2.5 shrink-0"><Package className="h-5 w-5 text-[#6B5C32]" /></div>
-                <div className="min-w-0"><p className="text-2xl font-bold text-[#6B5C32]">{inProductionCount}</p><p className="text-xs text-[#6B7280]">In Production</p></div>
+                <div className="min-w-0"><p className="text-2xl font-bold text-[#6B5C32]">{figureOrDash(kpiLoading, inProductionCount)}</p><p className="text-xs text-[#6B7280]">In Production</p></div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-4 flex items-center gap-3">
                 <div className="rounded-lg bg-[#E6F0F3] p-2.5 shrink-0"><Truck className="h-5 w-5 text-[#3E6570]" /></div>
-                <div className="min-w-0"><p className="text-2xl font-bold text-[#3E6570]">{pendingDeliveryCount}</p><p className="text-xs text-[#6B7280]">Pending Delivery</p></div>
+                <div className="min-w-0"><p className="text-2xl font-bold text-[#3E6570]">{figureOrDash(kpiLoading, pendingDeliveryCount)}</p><p className="text-xs text-[#6B7280]">Pending Delivery</p></div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-4 flex items-center gap-3">
                 <div className="rounded-lg bg-[#EEF3E4] p-2.5 shrink-0"><CheckCircle className="h-5 w-5 text-[#4F7C3A]" /></div>
-                <div className="min-w-0"><p className="text-2xl font-bold text-[#4F7C3A]">{deliveredCount + completedCount}</p><p className="text-xs text-[#6B7280]">Delivered</p></div>
+                <div className="min-w-0"><p className="text-2xl font-bold text-[#4F7C3A]">{figureOrDash(kpiLoading, deliveredCount + completedCount)}</p><p className="text-xs text-[#6B7280]">Delivered</p></div>
               </CardContent>
             </Card>
           </>
@@ -1322,7 +1323,7 @@ export default function SalesPage() {
             <Card>
               <CardContent className="p-4 flex items-center gap-3">
                 <div className="rounded-lg bg-[#F0ECE9] p-2.5 shrink-0"><ShoppingCart className="h-5 w-5 text-[#6B5C32]" /></div>
-                <div className="min-w-0"><p className="text-2xl font-bold text-[#1F1D1B]">{statsTotal}</p><p className="text-xs text-[#6B7280]">Total Orders</p></div>
+                <div className="min-w-0"><p className="text-2xl font-bold text-[#1F1D1B]">{figureOrDash(kpiLoading, statsTotal)}</p><p className="text-xs text-[#6B7280]">Total Orders</p></div>
               </CardContent>
             </Card>
             <Card>
@@ -1330,7 +1331,7 @@ export default function SalesPage() {
                 <div className="rounded-lg bg-[#F0ECE9] p-2.5 shrink-0"><DollarSign className="h-5 w-5 text-[#6B5C32]" /></div>
                 <div className="min-w-0">
                   <p className={cn("text-xl font-bold truncate", hasActiveFilters ? "text-[#6B5C32]" : "text-[#1F1D1B]")}>
-                    {formatCurrency(displayRevenue)}
+                    {figureOrDash(kpiLoading, displayRevenue, formatCurrency)}
                   </p>
                   <p
                     className="text-xs text-[#6B7280]"
@@ -1344,19 +1345,19 @@ export default function SalesPage() {
             <Card>
               <CardContent className="p-4 flex items-center gap-3">
                 <div className="rounded-lg bg-[#FAEFCB] p-2.5 shrink-0"><DollarSign className="h-5 w-5 text-[#9C6F1E]" /></div>
-                <div className="min-w-0"><p className="text-2xl font-bold text-[#9C6F1E]">{outstandingCount}</p><p className="text-xs text-[#6B7280]">Outstanding</p></div>
+                <div className="min-w-0"><p className="text-2xl font-bold text-[#9C6F1E]">{figureOrDash(kpiLoading, outstandingCount)}</p><p className="text-xs text-[#6B7280]">Outstanding</p></div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-4 flex items-center gap-3">
                 <div className="rounded-lg bg-[#E6F0F3] p-2.5 shrink-0"><Truck className="h-5 w-5 text-[#3E6570]" /></div>
-                <div className="min-w-0"><p className="text-2xl font-bold text-[#3E6570]">{pendingDeliveryCount}</p><p className="text-xs text-[#6B7280]">Pending Delivery</p></div>
+                <div className="min-w-0"><p className="text-2xl font-bold text-[#3E6570]">{figureOrDash(kpiLoading, pendingDeliveryCount)}</p><p className="text-xs text-[#6B7280]">Pending Delivery</p></div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-4 flex items-center gap-3">
                 <div className="rounded-lg bg-[#EEF3E4] p-2.5 shrink-0"><CheckCircle className="h-5 w-5 text-[#4F7C3A]" /></div>
-                <div className="min-w-0"><p className="text-2xl font-bold text-[#4F7C3A]">{completedCount}</p><p className="text-xs text-[#6B7280]">Completed</p></div>
+                <div className="min-w-0"><p className="text-2xl font-bold text-[#4F7C3A]">{figureOrDash(kpiLoading, completedCount)}</p><p className="text-xs text-[#6B7280]">Completed</p></div>
               </CardContent>
             </Card>
           </>
@@ -1555,6 +1556,7 @@ export default function SalesPage() {
                 </Button>
               )}
               <StatusTabStrip
+                loading={loading && !ordersResp}
                 value={tab}
                 onChange={(k) => { setTab(k as "DRAFT" | "CONFIRMED"); setSelectedRows([]); }}
                 moneyLabel="Order value"
@@ -1743,17 +1745,23 @@ export default function SalesPage() {
             selectable
             onSelectionChange={setSelectedRows}
             onSearchChange={setGridSearch}
+            onColumnViewChange={setGridColumnView}
             gridId="sales-orders-list"
+            // Review G5: a cancelled document is faded, its number struck through.
+            cancelledRow={isCancelledStatusRow}
+            // Review G4: the Total row leaves cancelled rows out (still listed).
+            totalsSkipRow={isCancelledStatusRow}
+            totalRows={!_filtersActive && totalPages > 1 ? totalOrdersServer : undefined}
+            // Review G7: a failed load says so, with Retry, instead of an empty list.
+            error={listLoadError(ordersResp, ordersError)}
+            onRetry={refreshOrders}
             exportName={isServiceOrderMode ? "service-orders" : "sales-orders"}
-            // Unfiltered, the grid holds one 200-row page; Export walks them
-            // all with the same tab rule as filteredOrders. Any filter already
-            // loads the whole set. The Draft tab counts as a filter
-            // (_filtersActive), so this only ever runs on Confirmed.
-            exportAllRows={_filtersActive ? undefined : () =>
-              fetchAllPages<SalesOrder>((p, l) => `/api/sales-orders?page=${p}&limit=${l}&${soFilterQs}`)
-                .then((rows) => rows.filter((o) => o.status !== "DRAFT"))}
             exportSheetLabel={isServiceOrderMode ? "Service Orders" : "Sales Orders"}
             detailExport={{ label: "Detail Listing", build: (rows) => buildSoDetailListingAoa(rows, detailExportLookups) }}
+            // Unfiltered = server-paged CONFIRMED view: export every non-draft
+            // order, not just this page. Under a filter the whole set is loaded.
+            fetchAllRows={_filtersActive ? undefined : async () =>
+              (await fetchAllPages<SalesOrder>(`/api/sales-orders?${soFilterQs}`)).filter((o) => o.status !== "DRAFT")}
             // Give each Status-dropdown selection its own filter session
             // so a sticky column-filter from a previous selection can't
             // blank the grid. BUG (Wei Siang 2026-05-16): picking
@@ -1783,7 +1791,7 @@ export default function SalesPage() {
             rowClassName={(row) =>
               row.status === "DRAFT"
                 ? "!bg-[#FAEFCB]/60 border-l-2 border-l-amber-400"
-                : ""
+                : cancelledRowClass(row.status)
             }
           />
 
@@ -1971,33 +1979,18 @@ export default function SalesPage() {
                         // This is what makes validateDoComposition's
                         // once-only-delivery guard actually run; the old
                         // items-only body skipped it entirely.
-                        const body = {
-                          productionOrderIds: transferReadyPOs.map((po) => po.id),
-                          ...(doDeliveryDate && { deliveryDate: doDeliveryDate }),
-                          ...(doDriverName && { driverName: doDriverName }),
-                          ...(doVehicleNo && { vehicleNo: doVehicleNo }),
-                        };
-                        const postDo = (b: Record<string, unknown>) =>
-                          transferDoIdem.withKey((key) =>
-                            fetchJson("/api/delivery-orders", DOMutationSchema, {
-                              method: "POST",
-                              headers: { "Idempotency-Key": key },
-                              body: b,
-                            }),
-                          );
-                        let d: Awaited<ReturnType<typeof postDo>>;
-                        try {
-                          d = await postDo(body);
-                        } catch (e) {
-                          // Customer credit block (BUG-34): same dialog as the
-                          // Delivery page, re-sent with the override reason when
-                          // the server allows one.
-                          const eb = e instanceof FetchJsonError ? e.body : null;
-                          if (!isCreditBlock(eb)) throw e;
-                          const reason = await askCreditOverride(confirm, toast, eb);
-                          if (!reason) return;
-                          d = await postDo({ ...body, creditOverride: { reason } });
-                        }
+                        const d = await transferDoIdem.withKey((key) =>
+                          fetchJson("/api/delivery-orders", DOMutationSchema, {
+                            method: "POST",
+                            headers: { "Idempotency-Key": key },
+                            body: {
+                              productionOrderIds: transferReadyPOs.map((po) => po.id),
+                              ...(doDeliveryDate && { deliveryDate: doDeliveryDate }),
+                              ...(doDriverName && { driverName: doDriverName }),
+                              ...(doVehicleNo && { vehicleNo: doVehicleNo }),
+                            },
+                          }),
+                        );
                         if (d.success) {
                           invalidateCachePrefix("/api/delivery-orders");
                           invalidateCachePrefix("/api/sales-orders");
@@ -2006,10 +1999,8 @@ export default function SalesPage() {
                         } else {
                           toast.error(d.error || "Failed to create Delivery Order.");
                         }
-                      } catch (e) {
-                        // Show the server's reason when there is one, not a fixed line.
-                        const msg = e instanceof FetchJsonError ? (e.body as { error?: string } | null)?.error || e.message : null;
-                        toast.error(msg || "Failed to create Delivery Order. Please try again.");
+                      } catch {
+                        toast.error("Failed to create Delivery Order. Please try again.");
                       } finally {
                         setTransferLoading(false);
                       }
@@ -2130,6 +2121,14 @@ export default function SalesPage() {
           </div>
         </div>
       )}
+      <DocImportDialog
+        docType="so"
+        title="Import sales orders from a Detail Listing"
+        hint="Edit: Qty / Discount on existing lines, or add a line with a blank Line ID (Item Code + Qty). Create: blank Doc No. (or NEW-1, NEW-2 …), Party Code = customer code, one row per line with Item Code + Qty."
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onApplied={() => fetchAll()}
+      />
       {/* Scan PO Modal */}
       <ScanPOModal
         open={scanPOOpen}

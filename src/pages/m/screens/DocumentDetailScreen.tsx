@@ -11,7 +11,7 @@
 //     repo's status enum order for that doc type).
 //   • Field grid: the document's real fields/columns (dual-key reads inside
 //     the config's value() extractors).
-//   • Line-items list: tappable rows → an L3 ComingSoon (next phase).
+//   • Line-items list: tappable rows → the L3 <LineItemDetailScreen>.
 //   • Related documents: cross-links (SO↔DO↔Invoice↔Customer) the payload
 //     already exposes.
 //   • Bottom action bar: Print · Edit · primary CTA — placeholder Sheets
@@ -50,13 +50,15 @@ import {
   type SubDocRow,
 } from "../config/types";
 import { type FormSpec } from "../config/form-types";
-import { editSpecFor, newMailSpec, recordPaymentSpec, stockAdjustmentSpec } from "../config/forms";
+import { editSpecFor, newMailSpec, recordPaymentSpec } from "../config/forms";
 import { PodSheet } from "../components/PodSheet";
+import { readPodDraft } from "@/lib/pod-capture";
 import { GrnReceiveSheet } from "../components/GrnReceiveSheet";
 import type { ProofOfDelivery } from "@/types";
 import { mutateJson, refreshOne, refreshList } from "../config/mutate";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { str } from "../config/helpers";
+import { useBack } from "../lib/use-back";
 
 /** Leading-glyph map for the "Convert document" action buttons. */
 const EXTRA_ACTION_ICONS: Record<string, LucideIcon> = {
@@ -67,7 +69,7 @@ const EXTRA_ACTION_ICONS: Record<string, LucideIcon> = {
 };
 
 export function DocumentDetailScreen({ config }: { config: ModuleConfig }) {
-  const navigate = useNavigate();
+  const goBack = useBack();
   const { id = "" } = useParams();
   const detail = config.detail;
 
@@ -76,7 +78,7 @@ export function DocumentDetailScreen({ config }: { config: ModuleConfig }) {
   if (!detail) {
     return (
       <>
-        <MobileHeader title={config.title} onBack={() => navigate(-1)} />
+        <MobileHeader title={config.title} onBack={() => goBack()} />
         <Msg text="No detail configured for this document type." />
       </>
     );
@@ -94,6 +96,7 @@ function Inner({
   id: string;
 }) {
   const navigate = useNavigate();
+  const goBack = useBack();
   const url = id ? detail.url(id) : null;
   const { data, loading, error } = useCachedJson<unknown>(url);
   // Optional extra fetches (dc12: employee detail joins attendance + payslip
@@ -130,7 +133,11 @@ function Inner({
   // Edit / reply forms (FormSheet). When set, the prefilled form is open.
   const [formSpec, setFormSpec] = useState<FormSpec | null>(null);
   // Proof-of-delivery capture sheet (delivery "Mark Delivered").
-  const [podOpen, setPodOpen] = useState(false);
+  // Reopens by itself after the phone reloaded the page under the camera
+  // (review H3-4): the sheet keeps a per-DO draft with `open: true`.
+  const [podOpen, setPodOpen] = useState(
+    () => config.slug === "delivery" && !!id && readPodDraft(id)?.open === true,
+  );
   // Goods-receipt sheet (procurement PO "Receive (GRN)").
   const [grnOpen, setGrnOpen] = useState(false);
   // T-006 R10 — same receipt route as the desktop form, same protection: a
@@ -283,7 +290,7 @@ function Inner({
   if (loading && !doc) {
     return (
       <>
-        <MobileHeader title={config.title} onBack={() => navigate(-1)} />
+        <MobileHeader title={config.title} onBack={() => goBack()} />
         <Msg text="Loading…" />
       </>
     );
@@ -291,7 +298,7 @@ function Inner({
   if (!doc) {
     return (
       <>
-        <MobileHeader title={config.title} onBack={() => navigate(-1)} />
+        <MobileHeader title={config.title} onBack={() => goBack()} />
         <Msg
           text={
             error
@@ -329,6 +336,16 @@ function Inner({
         kind: "err",
         text: "Editing this document is available in the desktop app.",
       });
+  };
+
+  const onPrint = () => {
+    if (!eff.print || !doc) {
+      setSheet("print");
+      return;
+    }
+    void eff.print(doc, id).catch(() =>
+      setToast({ kind: "err", text: "Couldn’t build the PDF. Try again." }),
+    );
   };
 
   // ---- Primary CTA → a real action for the wired doc types. ----
@@ -373,12 +390,6 @@ function Inner({
         return { ok: true };
       };
       setFormSpec(spec);
-      return;
-    }
-
-    if (config.slug === "inventory" && primaryCta === "Reduce Stock") {
-      // Remove-only raw-material stock adjustment (FIFO-valued).
-      setFormSpec(stockAdjustmentSpec(doc, id));
       return;
     }
 
@@ -453,7 +464,7 @@ function Inner({
 
   return (
     <>
-      <MobileHeader title={config.title} onBack={() => navigate(-1)} />
+      <MobileHeader title={config.title} onBack={() => goBack()} />
 
       {/* Breadcrumb */}
       <div
@@ -1125,7 +1136,7 @@ function Inner({
               ? { label: "Sign", onClick: onSign }
               : undefined
           }
-          onPrint={() => setSheet("print")}
+          onPrint={onPrint}
           onEdit={onEdit}
           onCta={runCta}
         />
@@ -1146,6 +1157,8 @@ function Inner({
       {/* Proof of Delivery — same PUT the desktop DO detail uses. */}
       <PodSheet
         open={podOpen}
+        doId={id}
+        doNo={doc ? str(doc as Record<string, unknown>, "doNo", "do_no") : ""}
         onClose={() => setPodOpen(false)}
         onSubmit={async (pod: ProofOfDelivery) => {
           const res = await mutateJson(

@@ -13,7 +13,7 @@ import {
   materialPickerRows, lineFromBinding, lowStockRms, lowStockLines, supplierLabel, grnReceiveBody, RECEIVED_BY_ERROR,
   RECEIVE_QTY_ERROR, receiveRemaining, grnActions, GRN_POST_NEEDS_ARRIVAL, grnCancelLines, landedCost, canVoidRole, piActions,
   markPaidBody, piCreateError, piMismatchError, grnImportCandidates, poImportCandidates, importLines, poDeepLinkLines,
-  grnDeepLinkLines, mergeImport, piCreateBody, piEditError, piEditLines, piEditTotals, piEditBody, piEditNeedsConfirm,
+  grnDeepLinkLines, mergeImport, piCreateBody, piCreateTotals, piEditError, piEditLines, piEditTotals, piEditBody, piEditNeedsConfirm,
 } from "../src/pages/m/lib/procurement-mobile.ts";
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -118,9 +118,11 @@ test("PO card numbers: outstanding (desktop list), late expected date", () => {
 
 test("PO actions per status match detail.tsx", () => {
   assert.match(PO_DETAIL, /const canEmail = \["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED", "RECEIVED"\]/);
-  assert.match(PO_DETAIL, /const canCancelWithReason = \["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED"\]/);
+  assert.match(PO_DETAIL, /const canCancelWithReason =\s*\["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED"\]\.includes\(po\.status\) && !hasPostedGrn/);
   assert.match(PO_DETAIL, /const canPrintGRN = \["PARTIAL_RECEIVED", "RECEIVED"\]/);
-  assert.match(PO_DETAIL, /relatedGrns\.some\(\(g\) => g\.status === "POSTED" \|\| g\.status === "CONFIRMED"\)/);
+  // The posted-GRN lock and the edit rule are the shared helpers (BUG-2026-11-27-593).
+  assert.match(PO_DETAIL, /hasReceivingGrn\(relatedGrns\)/);
+  assert.match(PO_DETAIL, /const isEditable = isPoEditable\(po, hasPostedGrn\)/);
 
   const draft = poActions(po("DRAFT", [item(5)]), [], []);
   assert.equal(draft.primary, "EDIT");
@@ -133,11 +135,15 @@ test("PO actions per status match detail.tsx", () => {
   assert.ok(sub.menu.includes("CANCEL") && sub.menu.includes("EMAIL") && sub.menu.includes("CREATE_INVOICE"));
 
   const conf = poActions(po("CONFIRMED", [item(5)]), [], []);
-  assert.deepEqual([conf.primary, conf.secondary], ["CREATE_GRN", "MARK_PARTIAL"]);
+  // BUG-2026-11-28-611: no Mark Partially Received before a GRN is posted.
+  assert.deepEqual([conf.primary, conf.secondary], ["CREATE_GRN", null]);
+  assert.ok(!conf.menu.includes("MARK_PARTIAL"));
   const confPosted = poActions(po("CONFIRMED", [item(5, 2)]), [{ status: "POSTED" }], []);
   assert.deepEqual([confPosted.primary, confPosted.secondary], ["RECEIVE_GOODS", "MARK_RECEIVED"]);
   assert.ok(confPosted.menu.includes("MARK_PARTIAL"));
   assert.ok(!confPosted.menu.includes("EDIT"), "locked once anything is received");
+  assert.ok(!confPosted.menu.includes("CANCEL"), "no Cancel once a GRN is posted");
+  assert.ok(confPosted.menu.includes("CLOSE"), "Close PO instead");
 
   const partial = poActions(po("PARTIAL_RECEIVED", [item(5, 2)]), [], []);
   assert.equal(partial.primary, "CREATE_GRN");
@@ -170,7 +176,8 @@ test("PO transitions: received date, the GRN gate, cancel reason + note", () => 
   assert.equal(cancelReasonError("supplier discontinued"), null);
   assert.deepEqual(poCancelBody("", "supplier discontinued", "2026-10-21"), { status: "CANCELLED", notes: "[CANCELLED 2026-10-21: supplier discontinued]" });
   assert.equal(poCancelBody("Q4 run", "supplier gone away", "2026-10-21").notes, "Q4 run\n[CANCELLED 2026-10-21: supplier gone away]");
-  assert.match(PO_DETAIL, /\[CANCELLED \$\{today\}: \$\{reason\}\]/);
+  // Desktop main writes `[${target} ${today}: ${reason}]` (target is CANCELLED, or CLOSED for a short-close).
+  assert.match(PO_DETAIL, /\[\$\{target\} \$\{today\}: \$\{reason\}\]/);
   assert.ok(PO_DETAIL.includes(PARTIAL_CANCEL_WARNING.split(" Run")[0]));
 });
 
@@ -272,7 +279,7 @@ test("mobile receive body is GrnReceiveSheet's, plus desktop's Received By check
   assert.equal(ok.ok, true);
   assert.deepEqual(ok.body, {
     poId: "po-1", purchaseOrgCode: "OHANA", receivedBy: "Hafiz", notes: "n", ocrUsed: false, arrival_state: "ARRIVED",
-    items: [{ poItemIndex: 0, receivedQty: 6, acceptedQty: 6, rejectedQty: 0, rejectionReason: "" }],
+    items: [{ poItemIndex: 0, poItemId: "it-10-4", receivedQty: 6, acceptedQty: 6, rejectedQty: 0, rejectionReason: "" }],
   });
   // The server reads the same field.
   assert.match(GRN_API, /receivedBy,\n      notes,/);
@@ -330,9 +337,27 @@ test("Mark Paid on a foreign PI sends the payment-day rate (pi.tsx)", () => {
   assert.deepEqual(markPaidBody({ currency: "USD" }, "4.45"), { ok: true, body: { status: "PAID", payFxRate: 4.45 } });
 });
 
+// BUG-2026-11-28-612: the PI DETAIL page's Mark Paid sent a bare { status: "PAID" },
+// which the server refuses for a foreign PI. It must ask for the rate and build
+// the body with the same markPaidBody.
+test("Mark Paid on the PI detail page asks a foreign PI for the payment-day rate", () => {
+  const detail = read("src/pages/procurement/PurchaseInvoiceDetail.tsx");
+  assert.match(detail, /import \{ markPaidBody \} from "@\/pages\/m\/lib\/procurement-mobile"/);
+  assert.match(
+    detail,
+    /if \(next === "PAID" && pi\.currency && pi\.currency !== "MYR"\) \{[\s\S]{0,700}?window\.prompt\([\s\S]{0,500}?markPaidBody\(pi as unknown as Record<string, unknown>, input\)[\s\S]{0,200}?body = built\.body;/,
+  );
+  assert.match(detail, /body: JSON\.stringify\(body\),/);
+  assert.doesNotMatch(detail, /body: JSON\.stringify\(\{ status: next \}\)/);
+  // and the server still demands the rate, so the page must keep sending it
+  const piApi = read("src/api/routes/purchase-invoices.ts");
+  assert.match(piApi, /provide payFxRate \(MYR per 1/);
+});
+
 test("PI create checks + supplier mismatch wording (pi/create.tsx)", () => {
-  assert.ok(PI_CREATE.includes('toast.error("Select a supplier")'));
-  assert.ok(PI_CREATE.includes('toast.error("Add at least one item")'));
+  // Desktop main collects these through the consolidated save blockers (#1231); the wording is unchanged.
+  assert.ok(PI_CREATE.includes('blockers.error("Select a supplier")'));
+  assert.ok(PI_CREATE.includes('blockers.error("Add at least one item")'));
   assert.match(PI_CREATE, /`This invoice is for \$\{name\}\. Create a separate PI for \$\{res\.supplierName\}\.`/);
   assert.equal(piCreateError("", []), "Select a supplier");
   assert.equal(piCreateError("s1", [{ materialName: " ", qty: 1 }]), "Add at least one item");
@@ -380,7 +405,9 @@ test("PI create body: DRAFT, no due date, grnId / purchaseOrderId only when set"
   assert.equal("dueDate" in b, false);
   assert.deepEqual([b.supplierInvoiceNo, b.supplierDoNo, b.grnId, b.purchaseOrderId], ["INV", null, "g1", "p1"]);
   assert.equal(b.items.length, 1);
-  assert.deepEqual([b.items[0].poId, b.items[0].grnItemId, b.items[0].lineType], ["p1", "gi", "STOCKED"]);
+  // BUG-2026-12-01-710: a line with no PO of its own is NOT stamped with the header PO (desktop: `l.poId ?? null`).
+  assert.deepEqual([b.items[0].poId, b.items[0].grnItemId, b.items[0].lineType], [null, "gi", "STOCKED"]);
+  assert.match(PI_CREATE, /poId: l\.poId \?\? null,\n\s*poItemId: l\.poItemId \?\? null,/);
   // The server sets the due date itself on create.
   assert.match(PI_API, /nextMonthDueDate/);
 });
@@ -488,4 +515,54 @@ test("detail screens are keyed by document id (tablet split view)", () => {
   assert.match(d, /<GrnDetail key=\{id\} id=\{id\} \/>/);
   assert.match(d, /<PiDetail key=\{id\} id=\{id\} \/>/);
   assert.match(d, /<PoDetail key=\{id\} id=\{id\} \/>/);
+});
+
+// BUG-2026-12-01-710: a hand-added line was stamped with the header PO, so the
+// server measured it against that PO's ceiling; PO-imported lines dropped the
+// PO line id, so the server guessed the line from the material code.
+test("BUG-710: PI lines say which PO line they bill; a hand-added line bills none", () => {
+  const p = { id: "p1", poNo: "PO-1", items: [
+    { id: "pl1", materialCode: "", materialName: "Foam", supplierSKU: "F1", quantity: 5, unitPriceSen: 100, unit: "PCS", availableQty: 5 },
+    { id: "pl2", materialCode: "", materialName: "Foam (2nd price)", supplierSKU: "F1", quantity: 3, unitPriceSen: 120, unit: "PCS", availableQty: 3 },
+  ] };
+  const imported = importLines("po", p, { pl1: 5, pl2: 3 });
+  assert.deepEqual(imported.map((l) => [l.poId, l.poItemId]), [["p1", "pl1"], ["p1", "pl2"]]);
+  assert.deepEqual(poDeepLinkLines(p).map((l) => l.poItemId), ["pl1", "pl2"]);
+  const manual = { materialCode: "TRANSPORT", materialName: "Lorry charge", supplierSku: "", qty: 1, unitPriceSen: 5000, grnItemId: null, poId: null };
+  const b = piCreateBody({
+    supplierId: "s1", supplierName: "Kain", invoiceDate: "2026-11-01", remarks: "", purchaseOrgCode: "HOOKKA",
+    supplierInvoiceNo: "", supplierDoNo: "", purchaseOrderId: "p1", grnId: null, lines: [...imported, manual],
+  });
+  assert.equal(b.purchaseOrderId, "p1", "the header still names the PO");
+  assert.deepEqual(b.items.map((i) => [i.poId, i.poItemId]), [["p1", "pl1"], ["p1", "pl2"], [null, null]]);
+  // No uom: a uom without poQty would make the server's ceiling count the line as 0.
+  assert.ok(b.items.every((i) => !("uom" in i)));
+  // Two blank-code lines from the same PO are two lines, not one.
+  const merged = mergeImport([imported[0]], [imported[1]], { source: "po", hasGrnSource: false, prevRemarks: "x", docLabel: "PO-1" });
+  assert.equal(merged.lines.length, 2);
+});
+
+// ---- SST and discount on manual create — BUG-2026-12-14-835 -------------------------------------------------------------
+const PI_HEAD = { supplierId: "s1", supplierName: "Kain", invoiceDate: "2026-12-14", remarks: "", purchaseOrgCode: "HOOKKA", supplierInvoiceNo: "", supplierDoNo: "", purchaseOrderId: null, grnId: null };
+const piL = (qty, unitPriceSen, over = {}) => ({ materialCode: "F", materialName: "Foam", supplierSku: "", qty, unitPriceSen, grnItemId: null, poId: null, ...over });
+const sumOf = (items, k) => items.reduce((a, i) => a + i[k], 0);
+
+test("PI create: per-line SST is sent; no SST and no discount stays zero", () => {
+  assert.deepEqual(piCreateBody({ ...PI_HEAD, lines: [piL(2, 5000, { taxSen: 600 }), piL(1, 1000)] }).items.map((i) => [i.taxSen, i.discountSen]), [[600, 0], [0, 0]]);
+  assert.deepEqual(piCreateBody({ ...PI_HEAD, lines: [piL(2, 5000)] }).items.map((i) => [i.taxSen, i.discountSen]), [[0, 0]]);
+});
+
+test("PI create: the invoice discount and the SST override are spread to the sen, as desktop", () => {
+  const lines = [piL(1, 3333), piL(1, 3333), piL(1, 3334, { taxSen: 99 })];
+  const items = piCreateBody({ ...PI_HEAD, lines, invoiceDiscountSen: 1000, sstOverrideSen: 541 }).items;
+  assert.equal(sumOf(items, "discountSen"), 1000);
+  assert.equal(sumOf(items, "taxSen"), 541, "the override replaces the line SST and the last line takes the rounding");
+  const t = piCreateTotals(lines, 1000, 541);
+  assert.deepEqual([t.grossSen, t.discountSen, t.taxSen, t.totalSen], [10000, 1000, 541, 9541]);
+});
+
+test("PI create: override 0 keeps line SST; a discount above the gross stops at the gross; unnamed lines count for nothing", () => {
+  assert.equal(piCreateTotals([piL(1, 1000, { taxSen: 60 })], 0, 0).taxSen, 60);
+  const t = piCreateTotals([piL(1, 1000), piL(5, 1000, { materialName: "" })], 5000, 100);
+  assert.deepEqual([t.grossSen, t.discountSen, t.taxSen, t.totalSen], [1000, 1000, 0, 0]);
 });

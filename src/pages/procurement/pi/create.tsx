@@ -17,15 +17,19 @@
 // ---------------------------------------------------------------------------
 
 import React, { useState, useEffect, useMemo, useCallback, Suspense } from "react";
+import { SaveBlockers, reportSaveBlockers } from "@/lib/save-blockers";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useToast } from "@/components/ui/toast";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { savedDocHref, sourceBackLabel, sourceFromParams, sourceHref } from "@/lib/return-to-source";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
-import { formatCurrency } from "@/lib/utils";
+import { useIdempotencyKey } from "@/lib/idempotency-key";
+import { formatCurrency, todayYmdMY } from "@/lib/utils";
 import { roundUnitPriceSen, allocateDiscountSen } from "@/lib/unit-price";
 import { DiscountInput } from "@/components/ui/discount-input";
 import type { Supplier, RawMaterial, SupplierMaterialBinding, PurchaseOrder } from "@/types";
@@ -36,14 +40,19 @@ import {
   ConvertToPIModal,
   type ConvertToPIResult,
 } from "@/components/convert-to-pi-modal";
+import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
+import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
+import { PiLineUomCell } from "@/components/pi-line-uom-cell";
 
 // ── Source-doc shapes (minimal fields we need for pre-fill) ────────────────
 type POItemShape = {
+  id: string;
   materialCode?: string | null;
   materialName: string;
   supplierSKU?: string | null;
   quantity: number;
   unitPriceSen: number;
+  unit?: string | null;
 };
 type POShape = {
   id: string;
@@ -95,6 +104,18 @@ type PILineDraft = {
    * null = manual line with no PO behind it.
    */
   poId?: string | null;
+  /**
+   * The PO LINE it bills (T-006 R8) — set only when picked off a PO. Lets the
+   * backend cap a line whose material code is blank.
+   */
+  poItemId?: string | null;
+  /** HK-0149: the unit billed in, and the PO line's own (PO-picked lines only). */
+  uom?: string | null;
+  poUnit?: string | null;
+  /** HK-0149: with another unit, how much of the PO line it covers; and the
+   *  quantity it was picked with (the default for that). */
+  poQty?: number | null;
+  pickedQty?: number;
 };
 
 function emptyPILine(): PILineDraft {
@@ -107,6 +128,7 @@ function emptyPILine(): PILineDraft {
     taxRM: 0,
     grnItemId: null,
     poId: null,
+    poItemId: null,
   };
 }
 
@@ -142,7 +164,26 @@ export default function CreatePurchaseInvoicePageWrapper() {
 function CreatePurchaseInvoicePage() {
   const navigate = useNavigate();
   const { toast } = useToast();
+  // The server already honours the key (purchase-invoices.ts POST); without it
+  // a retry after a lost response could bill the same invoice twice.
+  const piIdem = useIdempotencyKey();
   const [searchParams] = useSearchParams();
+  const { confirm } = useConfirm();
+  // Review C2-6: a PI raised from a GRN (or a PO) offers "Back to GRN/PO" after save.
+  const saveSource = sourceFromParams(searchParams, ["GRN", "PO"]);
+  const leaveAfterSave = async (newId?: string | null) => {
+    if (!saveSource) {
+      navigate("/procurement/pi");
+      return;
+    }
+    const back = await confirm({
+      title: "Purchase invoice created",
+      message: `Go back to the ${saveSource.kind === "GRN" ? "goods receipt" : "purchase order"} this invoice was raised from, or open the new invoice?`,
+      confirmLabel: sourceBackLabel(saveSource),
+      cancelLabel: newId ? "Open invoice" : "Go to invoice list",
+    });
+    navigate(back ? sourceHref(saveSource) : savedDocHref("PI", newId));
+  };
 
   // Data fetches — same endpoints as pi.tsx; cache is shared.
   const { data: supResp } = useCachedJson<{
@@ -190,7 +231,7 @@ function CreatePurchaseInvoicePage() {
   // ── Form state ────────────────────────────────────────────────────────────
   const [supplierId, setSupplierId] = useState("");
   const [invoiceDate, setInvoiceDate] = useState(
-    () => new Date().toISOString().split("T")[0],
+    () => todayYmdMY(),
   );
   const [remarks, setRemarks] = useState("");
   // Supplier reference numbers (owner 2026-06-21): the supplier's own invoice
@@ -254,6 +295,10 @@ function CreatePurchaseInvoicePage() {
             taxRM: 0,
             grnItemId: null,
             poId: po.id,
+            poItemId: it.id,
+            uom: it.unit ?? null,
+            poUnit: it.unit ?? null,
+            pickedQty: it.quantity,
           }));
           setLines(prefilled.length > 0 ? prefilled : [emptyPILine()]);
         })
@@ -434,16 +479,23 @@ function CreatePurchaseInvoicePage() {
       taxRM: 0,
       grnItemId: l.grnItemId,
       poId: res.purchaseOrderId,
+      poItemId: l.poItemId,
+      uom: l.unit ?? null,
+      poUnit: l.unit ?? null,
+      pickedQty: l.qty,
     }));
     setLines((prev) => {
       if (!append) return incoming.length > 0 ? incoming : [emptyPILine()];
       // Drop the blank starter row, and skip a (PO, material) already billed on
       // this invoice so re-picking the same PO cannot double-count it.
       const kept = prev.filter((l) => l.materialName.trim() || l.qty > 0);
-      const seen = new Set(kept.map((l) => `${l.poId ?? ""}:${l.materialCode}`));
+      // Keyed by the PO LINE when known: two blank-code lines are not one line.
+      const lineKey = (l: PILineDraft) =>
+        l.poItemId ? `item:${l.poItemId}` : `${l.poId ?? ""}:${l.materialCode}`;
+      const seen = new Set(kept.map(lineKey));
       return [
         ...kept,
-        ...incoming.filter((l) => !seen.has(`${l.poId ?? ""}:${l.materialCode}`)),
+        ...incoming.filter((l) => !seen.has(lineKey(l))),
       ];
     });
   };
@@ -457,6 +509,17 @@ function CreatePurchaseInvoicePage() {
   // Discount". Spread across the lines pro-rata on save (allocateDiscountSen)
   // so each stored line total is net of its share.
   const [docDiscountSen, setDocDiscountSen] = useState<number>(0);
+
+  // ── Leave guard (review pass 2 H3-1 / C2-2) ───────────────────────────────
+  // Compared with the form as it opened — blank, or as seeded from ?poId /
+  // ?grnId once that seed lands — so anything typed or picked counts and the
+  // seed alone does not.
+  const seededFromLink = !!(searchParams.get("poId") || searchParams.get("grnId"));
+  const [formEdited] = useFormDirty(
+    { supplierId, invoiceDate, remarks, supplierInvoiceNo, supplierDoNo, lines, headerTaxRMInput, docDiscountSen },
+    !seededFromLink || sourcePurchaseOrderId !== null || sourceGrnId !== null,
+  );
+  const navGuard = useNavGuard(!saving && formEdited, "This purchase invoice is not saved. Leave without saving?");
 
   // ── Derived totals ────────────────────────────────────────────────────────
   const validLines = lines.filter((l) => l.materialName.trim() !== "");
@@ -483,14 +546,11 @@ function CreatePurchaseInvoicePage() {
 
   // ── Submit ────────────────────────────────────────────────────────────────
   const handleSave = async () => {
-    if (!supplier) {
-      toast.error("Select a supplier");
-      return;
-    }
-    if (validLines.length === 0) {
-      toast.error("Add at least one item");
-      return;
-    }
+    // Both checks collected into one toast (src/lib/save-blockers.ts, 2026-11-08).
+    const blockers = new SaveBlockers();
+    if (!supplier) blockers.error("Select a supplier");
+    if (validLines.length === 0) blockers.error("Add at least one item");
+    if (reportSaveBlockers(toast, blockers) || !supplier) return;
     if (saving) return;
     setSaving(true);
     try {
@@ -551,7 +611,16 @@ function CreatePurchaseInvoicePage() {
               // Which PO this line bills — the guard checks each purchase
               // order against its own ceiling, so pooling them would both
               // over-invoice one and wrongly reject another.
-              poId: l.poId ?? sourcePurchaseOrderId ?? null,
+              //
+              // Only a line that really came off a PO says so. A hand-added line
+              // used to be stamped with the source PO too; the backend files it
+              // under the header PO anyway, but would now refuse it as a PO line
+              // with no material code (T-006 R8).
+              poId: l.poId ?? null,
+              poItemId: l.poItemId ?? null,
+              // HK-0149: the server keeps it only when it differs from the PO line's.
+              uom: l.uom ?? null,
+              poQty: l.poQty ?? null,
             };
           });
         })(),
@@ -564,13 +633,15 @@ function CreatePurchaseInvoicePage() {
       if (sourceGrnId) {
         payload.grnId = sourceGrnId;
       }
-      const res = await fetch("/api/purchase-invoices", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const res = await piIdem.withKey((key) =>
+        fetch("/api/purchase-invoices", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+          body: JSON.stringify(payload),
+        }),
+      );
       const j = (await res.json().catch(() => null)) as
-        | { success?: boolean; error?: string; data?: { piNo?: string } }
+        | { success?: boolean; error?: string; data?: { id?: string; piNo?: string } }
         | null;
       if (!res.ok || !j?.success) {
         toast.error(
@@ -588,7 +659,8 @@ function CreatePurchaseInvoicePage() {
           ? `Invoice ${j.data.piNo} created`
           : "Purchase invoice created",
       );
-      navigate("/procurement/pi");
+      navGuard.allowNext();
+      await leaveAfterSave(j.data?.id ?? null);
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Network error creating invoice",
@@ -877,7 +949,7 @@ function CreatePurchaseInvoicePage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="overflow-x-auto rounded-md border border-[#E2DDD8]">
-            <table className="w-full text-sm">
+            <table className="w-full text-sm" {...LINE_GRID_PROPS}>
               <thead className="bg-[#F0ECE9] border-b border-[#E2DDD8]">
                 <tr className="text-xs uppercase tracking-wide text-[#6B7280]">
                   <th className="text-left px-3 py-2 font-medium">
@@ -900,6 +972,9 @@ function CreatePurchaseInvoicePage() {
                     style={{ minWidth: 100 }}
                   >
                     Qty
+                  </th>
+                  <th className="text-left px-3 py-2 font-medium" style={{ minWidth: 90 }}>
+                    Unit
                   </th>
                   <th
                     className="text-right px-3 py-2 font-medium"
@@ -935,6 +1010,14 @@ function CreatePurchaseInvoicePage() {
                           On pick: fills code + name + supplier SKU; if no supplier is
                           selected yet, auto-fills the supplier from the main binding. */}
                       <td className="px-2 py-1.5">
+                        {/* A line drawn off a goods receipt bills what was
+                            received — the server refuses a different material,
+                            so the picker is not offered (Houzs review 2026-11-08). */}
+                        {line.grnItemId ? (
+                          <span className="block h-8 leading-8 truncate text-sm text-[#1F1D1B]" title="From the goods receipt — the material is fixed">
+                            {line.materialName}
+                          </span>
+                        ) : (
                         <MaterialPicker
                           className="h-8"
                           inputClassName="h-8"
@@ -963,6 +1046,7 @@ function CreatePurchaseInvoicePage() {
                             updateLine(idx, "materialName", text)
                           }
                         />
+                        )}
                       </td>
                       {/* Internal Code — read-only display of materialCode, set
                           by the Description picker. Blank until a catalog item
@@ -1005,6 +1089,18 @@ function CreatePurchaseInvoicePage() {
                           onChange={(e) =>
                             updateLine(idx, "qty", Number(e.target.value))
                           }
+                        />
+                      </td>
+                      {/* Unit (HK-0149) — saved on this invoice line only */}
+                      <td className="px-2 py-1.5">
+                        <PiLineUomCell
+                          uom={line.uom}
+                          poUnit={line.poUnit}
+                          editable={!!line.poItemId && !line.grnItemId}
+                          onChange={(u) => updateLine(idx, "uom", u)}
+                          poQty={line.poQty}
+                          defaultPoQty={line.pickedQty}
+                          onPoQtyChange={(q) => updateLine(idx, "poQty", q)}
                         />
                       </td>
                       {/* Unit Price (RM) */}
@@ -1054,7 +1150,7 @@ function CreatePurchaseInvoicePage() {
               <tfoot className="bg-[#FAF9F7] border-t border-[#E2DDD8]">
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={7}
                     className="px-3 py-1.5 text-right text-xs font-medium text-[#6B7280]"
                   >
                     Gross
@@ -1071,7 +1167,7 @@ function CreatePurchaseInvoicePage() {
                     "Less: Discount". RM, or "10%" of the gross. */}
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={7}
                     className="px-3 py-1.5 text-right text-xs font-medium text-[#6B7280]"
                   >
                     Less: Discount
@@ -1088,7 +1184,7 @@ function CreatePurchaseInvoicePage() {
                 </tr>
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={7}
                     className="px-3 py-1.5 text-right text-xs font-medium text-[#6B7280]"
                   >
                     SST
@@ -1103,7 +1199,7 @@ function CreatePurchaseInvoicePage() {
                 </tr>
                 <tr className="border-t border-[#E2DDD8]">
                   <td
-                    colSpan={6}
+                    colSpan={7}
                     className="px-3 py-2 text-right text-sm font-medium text-[#6B7280]"
                   >
                     TOTAL
@@ -1173,7 +1269,8 @@ function CreatePurchaseInvoicePage() {
                 ? "Purchase invoice created"
                 : `${ids.length} purchase invoices created`,
             );
-            navigate("/procurement/pi");
+            navGuard.allowNext();
+            void leaveAfterSave(ids.length === 1 ? ids[0] : null);
           }
         }}
       />

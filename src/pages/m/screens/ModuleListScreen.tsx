@@ -13,6 +13,10 @@
 // ===========================================================================
 import { useMemo, useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { buildBulkGrnPlan, bulkGrnCreateBody, type BulkGrnPoInput } from "@/lib/po-bulk-grn";
+import { BulkGrnConfirmBody } from "@/components/procurement/bulk-grn-confirm-body";
+import { isCancelledStatus } from "@/lib/cancelled-doc";
 import { Search, SlidersHorizontal, Plus, ScanLine, FileSearch, ListChecks, X, Download, Check, PackageCheck } from "lucide-react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { MobileHeader, DocCard, StatusPill, FormSheet, ScanSheet, ScanPOSheet, ResponsiveActionDock } from "../components";
@@ -24,6 +28,9 @@ import { FilterSheet } from "../components/FilterSheet";
 import { M } from "../theme";
 import { type ModuleConfig, type ActiveFilter, type DataSource, type RawRow } from "../config/types";
 import { useDebounced } from "../lib/use-debounced";
+import { listLoadError } from "@/lib/list-load-error";
+import { money } from "../config/helpers";
+import { isCappedResponse, mobileListTotal, serverTotalOf, type MobileListTotal } from "../lib/list-total";
 import { type FormSpec } from "../config/form-types";
 import { createSpecFor } from "../config/forms";
 import {
@@ -32,6 +39,7 @@ import {
   activeFilterCount,
   findSourceForTab,
 } from "../config/helpers";
+import { useBack } from "../lib/use-back";
 
 type Sort = { key: string; dir: "asc" | "desc" } | null;
 
@@ -54,6 +62,7 @@ export function ModuleListScreen({
   subTabsStickyOffset?: number;
 }) {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { mode } = useResponsiveLayout();
 
   // Flatten every source's sub-tabs into one ordered tab row.
@@ -82,6 +91,7 @@ export function ModuleListScreen({
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+  const { confirm } = useConfirm();
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -99,7 +109,8 @@ export function ModuleListScreen({
   //   sales      → CONFIRMED        (DRAFT → CONFIRMED)
   //   delivery   → DISPATCHED       (LOADED/READY → DISPATCHED)
   //   procurement→ SENT             (DRAFT → SENT)
-  //   invoices   → PAID             (UNPAID → PAID)
+  //   invoices   → none: a paid status needs a recorded payment
+  //                 (BUG-2026-11-28-613); /m/invoices has its own list anyway.
   // For modules with no obvious next-status, the Mark button just toasts.
   const bulkMarkConfig: Record<
     string,
@@ -120,11 +131,6 @@ export function ModuleListScreen({
       status: "SENT",
       endpoint: (id) => `/api/purchase-orders/${encodeURIComponent(id)}`,
     },
-    invoices: {
-      label: "Mark Paid",
-      status: "PAID",
-      endpoint: (id) => `/api/invoices/${encodeURIComponent(id)}`,
-    },
     announcements: {
       label: "Mark Read",
       status: "READ",
@@ -133,44 +139,54 @@ export function ModuleListScreen({
   };
   const bulkCfg = bulkMarkConfig[config.slug];
   /** Procurement-only bulk Convert to GRN. Mirrors desktop pattern in
-   * src/pages/procurement/index.tsx:1186 — for each PO id, fetch the PO,
-   * build full-receipt items from outstanding qty per line, POST /api/grn,
-   * then PUT GRN status=POSTED to fire the cascade. Sequential to avoid
-   * deadlock. */
+   * src/pages/procurement/index.tsx (handleBulkConvertToGRN) — fetch each
+   * selected PO, build ONE plan of the outstanding qty per line, show it for
+   * confirmation (BUG-2026-11-27-592: this used to post stock with no
+   * confirmation at all), then for each PO POST /api/grn and PUT GRN
+   * status=POSTED to fire the cascade. Sequential to avoid deadlock. Nothing
+   * is written before Confirm. */
   async function runBulkConvertToGrn() {
     if (selectedIds.size === 0) return;
     setBulkBusy(true);
     const ids = Array.from(selectedIds);
     let ok = 0, failed = 0;
+    const loaded: BulkGrnPoInput[] = [];
     for (const id of ids) {
       try {
         const poRes = await fetch(`/api/purchase-orders/${encodeURIComponent(id)}`);
         if (!poRes.ok) { failed++; continue; }
-        const poJson = (await poRes.json()) as { data?: { id: string; poNo?: string; items?: { quantity: number; receivedQty?: number }[] } };
+        const poJson = (await poRes.json()) as { data?: BulkGrnPoInput & { items?: BulkGrnPoInput["items"] } };
         const po = poJson.data;
         if (!po?.items) { failed++; continue; }
-        const items = po.items
-          .map((it, idx) => {
-            const outstanding = Math.max(0, it.quantity - (it.receivedQty ?? 0));
-            return outstanding > 0
-              ? { poItemIndex: idx, receivedQty: outstanding, acceptedQty: outstanding, rejectedQty: 0, rejectionReason: null }
-              : null;
-          })
-          .filter((x): x is NonNullable<typeof x> => x !== null);
-        if (items.length === 0) { failed++; continue; }
+        loaded.push(po);
+      } catch { failed++; }
+    }
+    const plan = buildBulkGrnPlan(loaded);
+    failed += loaded.length - plan.length; // nothing outstanding
+    if (plan.length === 0) {
+      setBulkBusy(false);
+      setScanToast(`Nothing to receive${failed > 0 ? ` · ${failed} skipped` : ""}`);
+      window.setTimeout(() => setScanToast(null), 3000);
+      return;
+    }
+    const go = await confirm({
+      title: `Receive and post ${plan.length} GRN${plan.length === 1 ? "" : "s"} to stock?`,
+      message: <BulkGrnConfirmBody plan={plan} />,
+      confirmLabel: "Confirm",
+      cancelLabel: "Cancel",
+    });
+    if (!go) { setBulkBusy(false); return; }
+    for (const planned of plan) {
+      try {
         const create = await fetch(`/api/grn`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ poId: po.id, items, receivedBy: "Bulk Convert", notes: `Auto-created from /m bulk Convert (${po.poNo ?? ""})`, qcStatus: "PENDING" }),
+          // Created ARRIVED, so the create posts to stock itself (BUG-2026-12-02-701).
+          body: JSON.stringify(bulkGrnCreateBody(planned, `Auto-created from /m bulk Convert (${planned.poNo})`)),
         });
         const cb = (await create.json().catch(() => ({}))) as { success?: boolean; data?: { id?: string } };
         if (!create.ok || !cb.success || !cb.data?.id) { failed++; continue; }
-        const post = await fetch(`/api/grn/${cb.data.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: "POSTED" }),
-        });
-        if (post.ok) ok++; else failed++;
+        ok++;
       } catch { failed++; }
     }
     setBulkBusy(false);
@@ -237,8 +253,13 @@ export function ModuleListScreen({
   const resolved = findSourceForTab(config.sources, activeTab);
   const source = resolved?.source ?? config.sources[0];
   const tab = resolved?.tab ?? source.subTabs[0];
+  const panelOnly = !!tab?.panelOnly;
 
-  const { data, loading, error } = useCachedJson<unknown>(source.url);
+  const { data, loading, error, refresh } = useCachedJson<unknown>(source.url);
+  // Review G7 on the phone (item 121): a failed request, or a 200 with
+  // { success: false }, is an error with the server's reason and a Retry —
+  // never an empty list that reads as "nothing here".
+  const loadError = listLoadError(data, error);
 
   const filters = useMemo(
     () => filtersByUrl[source.url] ?? {},
@@ -356,6 +377,22 @@ export function ModuleListScreen({
 
   const fCount = activeFilterCount(filters);
 
+  // Review G4 on the phone (item 121): the total line above the cards — the
+  // same rules as the desktop footer (cancelled rows not counted, "loaded rows
+  // only" when the phone holds part of the list). Lists without an amount, and
+  // a cross-source search (rows from several sources), show none.
+  const listTotal = useMemo(() => {
+    const amountSen = source.amountSen;
+    if (!amountSen || crossActive || results.length === 0) return null;
+    return mobileListTotal({
+      rows: results.map((r) => r.row),
+      all: sourceRows.length,
+      amountSen,
+      serverTotal: serverTotalOf(data),
+      capped: isCappedResponse(data),
+    });
+  }, [source, crossActive, results, sourceRows.length, data]);
+
   return (
     <>
       {/* Cross-source search companions — fetch the OTHER order source(s) so a
@@ -368,7 +405,7 @@ export function ModuleListScreen({
       {embedded ? null : (
       <MobileHeader
         title={config.title}
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         menu
         trailing={
           canCreate ? (
@@ -410,6 +447,7 @@ export function ModuleListScreen({
           #E2DDD8) + a square sliders button that dots when filters are active.
           gap 7px + 40px buttons so the row fits in 380px even on Sales (which
           has the most buttons: Search + ScanQR + ScanPO + Filter + Select). */}
+      {panelOnly ? null : (
       <div
         style={{
           display: "flex",
@@ -543,6 +581,7 @@ export function ModuleListScreen({
           <ListChecks size={19} strokeWidth={1.75} />
         </button>
       </div>
+      )}
 
       {salesTop ? (
         <ChipTabs
@@ -560,6 +599,7 @@ export function ModuleListScreen({
       ) : null}
 
       {/* List — card per document (design source: card-based list). */}
+      {panelOnly ? null : (
       <div
         style={{
           padding: "6px 18px 0",
@@ -568,16 +608,18 @@ export function ModuleListScreen({
           gap: 11,
         }}
       >
+        {loadError && results.length > 0 ? (
+          <LoadErrorBanner reason={loadError} onRetry={refresh} />
+        ) : null}
+        {listTotal ? <TotalLine total={listTotal} /> : null}
         {loading && results.length === 0 ? (
           <Msg text="Loading…" />
         ) : results.length === 0 ? (
-          <Msg
-            text={
-              error
-                ? "Couldn’t load — pull to refresh or use the desktop app."
-                : "No records match."
-            }
-          />
+          loadError ? (
+            <LoadErrorCard reason={loadError} onRetry={refresh} />
+          ) : (
+            <Msg text="No records match." />
+          )
         ) : (
           visibleResults.map(({ row, src }) => {
             const vm = src.toVM(row);
@@ -595,6 +637,7 @@ export function ModuleListScreen({
               >
                 <DocCard
                   code={vm.code}
+                  cancelled={isCancelledStatus(vm.status?.label)}
                   title={vm.title}
                   items={vm.items}
                   subLine={vm.subLine}
@@ -663,6 +706,7 @@ export function ModuleListScreen({
           </button>
         ) : null}
       </div>
+      )}
 
       <div style={{ height: 12 }} />
 
@@ -914,6 +958,108 @@ function SourceSubscriber({
     onRows(source.url, rows);
   }, [source, rows, onRows]);
   return null;
+}
+
+// "Couldn't load this list" + the server's reason + Retry, in place of the
+// cards (no rows to show). Review G7 on the phone (item 121).
+function LoadErrorCard({ reason, onRetry }: { reason: string; onRetry: () => void }) {
+  return (
+    <div
+      role="alert"
+      style={{
+        backgroundColor: M.card,
+        border: `1px solid ${M.border}`,
+        borderRadius: 16,
+        padding: "24px 16px",
+        textAlign: "center",
+        color: M.muted,
+        fontSize: 13,
+      }}
+    >
+      <div style={{ color: M.raisin, fontSize: 14, fontWeight: 700 }}>Couldn’t load this list</div>
+      <div style={{ marginTop: 6, overflowWrap: "anywhere" }}>{reason}</div>
+      <button
+        onClick={onRetry}
+        style={{
+          marginTop: 14,
+          padding: "10px 22px",
+          borderRadius: 12,
+          border: "none",
+          backgroundColor: M.taupe,
+          color: "#fff",
+          fontSize: 14,
+          fontWeight: 700,
+          cursor: "pointer",
+          WebkitTapHighlightColor: "transparent",
+        }}
+      >
+        Retry
+      </button>
+    </div>
+  );
+}
+
+// The same, as a strip above cards that are still shown (an older copy).
+function LoadErrorBanner({ reason, onRetry }: { reason: string; onRetry: () => void }) {
+  return (
+    <div
+      role="alert"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 10,
+        backgroundColor: M.card,
+        border: `1px solid ${M.border}`,
+        borderRadius: 12,
+        padding: "9px 12px",
+        fontSize: 12.5,
+        color: M.muted,
+      }}
+    >
+      <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
+        <b style={{ color: M.raisin }}>Couldn’t load this list.</b> {reason}
+      </span>
+      <button
+        onClick={onRetry}
+        style={{
+          flexShrink: 0,
+          padding: "6px 12px",
+          borderRadius: 10,
+          border: `1px solid ${M.hairline}`,
+          backgroundColor: M.card,
+          color: M.ink,
+          fontSize: 12.5,
+          fontWeight: 700,
+          cursor: "pointer",
+          WebkitTapHighlightColor: "transparent",
+        }}
+      >
+        Retry
+      </button>
+    </div>
+  );
+}
+
+// The total line above the cards (review G4 on the phone, item 121).
+function TotalLine({ total }: { total: MobileListTotal }) {
+  return (
+    <div
+      data-testid="m-list-total"
+      style={{
+        display: "flex",
+        alignItems: "baseline",
+        gap: 10,
+        padding: "2px 4px",
+        fontSize: 12,
+        color: M.muted,
+      }}
+    >
+      <span style={{ flex: 1, minWidth: 0 }}>{total.text}</span>
+      <span style={{ flexShrink: 0, color: M.raisin, fontSize: 13.5, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
+        {money(total.sumSen)}
+      </span>
+    </div>
+  );
 }
 
 function Msg({ text }: { text: string }) {

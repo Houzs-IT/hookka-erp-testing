@@ -8,12 +8,12 @@ import {
 import {
   buildSalesTrend, computeSalesKpis, previousSalesKpis, customerRevenue, overviewTotals, pctDelta,
 } from "../src/pages/dashboards/dashboard-sales-lib.ts";
-import { opensOnToday } from "../src/pages/dashboards/dashboard-shared-lib.ts";
+import { opensOnToday, widgetPeriod } from "../src/pages/dashboards/dashboard-shared-lib.ts";
 
 const months = ["2026-06", "2026-07", "2026-08"];
 
 test("tabs are in the agreed order", () => {
-  assert.deepEqual(MOBILE_TABS.map((t) => t.key), ["sales", "operations", "people", "service", "finance"]);
+  assert.deepEqual(MOBILE_TABS.map((t) => t.key), ["sales", "operations", "people", "service", "ocr"]);
 });
 
 test("period round-trips through the URL and keeps sub + unrelated params", () => {
@@ -41,8 +41,18 @@ test("a bare URL opens on TODAY; anything the user picked is left alone", () => 
   assert.equal(resolvePeriod({ mode: "monthly", month: "2026-07", day: "2026-07-02" }, months, today).day, "2026-07-02");
   assert.equal(resolvePeriod({ mode: "ytd", month: "" }, months, today).day, undefined);
   assert.equal(resolvePeriod({ mode: "range", month: "", from: "2026-08-01", to: "2026-08-07" }, months, today).day, undefined);
-  // Feed not loaded yet: no months, so no day and no crash.
-  assert.deepEqual(resolvePeriod({ mode: "monthly", month: "" }, [], today), { mode: "monthly", month: "" });
+});
+
+test("feed not loaded yet: the period is this month, never empty (empty = all-time, charted by week)", () => {
+  const today = "2026-12-18";
+  const bare = { mode: "monthly", month: "" };
+  assert.deepEqual(resolvePeriod(bare, [], today), { mode: "monthly", month: "2026-12", day: today });
+  assert.deepEqual(resolvePeriod(bare, [], today, false), { mode: "monthly", month: "2026-12" });
+  // The Command Center cards get a month, so /api/dashboard/overview buckets by day.
+  assert.equal(widgetPeriod(resolvePeriod(bare, [], today, false)), "2026-12");
+  assert.equal(widgetPeriod(resolvePeriod({ mode: "ytd", month: "" }, [], today)), "2026");
+  // A month the user picked is kept while the feed loads.
+  assert.equal(resolvePeriod({ mode: "monthly", month: "2026-11" }, [], today).month, "2026-11");
 });
 
 test("every dashboard tab opens on the MONTH to date (merged dashboard 2026-10-17)", () => {

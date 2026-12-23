@@ -247,7 +247,10 @@ test("the surviving efficiency metric keeps its clocked denominator", () => {
   assert.equal(
     (
       src.match(
-        /w\.workingMinutes > 0\s*\n?\s*\?\s*Math\.round\(\(w\.productionMinutes \/ w\.workingMinutes\) \* 100\)/g,
+        // The summary takes the helper rule (owner 2026-11-18): earned ÷ clocked
+        // over the days the person counted as a worker — still real clocked minutes.
+        // Owner 2026-12-09: helpers count every day — earned (days with hours) ÷ clocked.
+        /w\.(?:workingMinutes|workerDayWorking) > 0\s*\n?\s*\?\s*Math\.round\(\(w\.(?:productionMinutes|workerDayProduction|workedDayProductionMinutes) \/ w\.(?:workingMinutes|workerDayWorking)\) \* 1000\) \/ 10/g,
       ) ?? []
     ).length,
     2,
@@ -258,8 +261,16 @@ test("the surviving efficiency metric keeps its clocked denominator", () => {
   // ...and the department/day rollup, whose denominator is the same clocked sum.
   assert.match(
     src,
-    /cell\.workingMinutes > 0\s*\n?\s*\?\s*Math\.round\(\(cell\.productionMinutes \/ cell\.workingMinutes\) \* 100\)/,
+    // Helpers / 杂工 (owner 2026-11-11): the rollup leaves helpers' clocked and earned
+    // minutes out of production efficiency; the denominator is still the clocked sum.
+    /\.\.\.effPair\(cell\.workingMinutes, production, hw, hp\)/,
     "department-performance.ts: the per-day rollup must divide by clocked time too",
+  );
+  assert.match(
+    src,
+    // Overall (owner 2026-12-09): earned ÷ every clocked minute, helpers included.
+    /efficiencyPct: work > 0 \? Math\.round\(\(prod \/ work\) \* 1000\) \/ 10 : 0,/,
+    "department-performance.ts: effPair must divide earned by CLOCKED minutes",
   );
 });
 

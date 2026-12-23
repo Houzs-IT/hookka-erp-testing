@@ -1,0 +1,38 @@
+/* ===========================================================================
+ * Phone/tablet touch targets (Phase 12 B12-13).
+ *
+ * Chips, segmented tabs and small pill buttons are 30-38 px tall by design; fingers want 44. The drawn control is
+ * left exactly as it is: an invisible ::after grows the HIT area to 44 x 44 (never smaller than the control itself).
+ * Nothing about layout changes, so there is no extra scroll and no shifted neighbour.
+ *
+ * Why it cannot overlap a neighbour or scroll: the growth is at most (44 - size) / 2 on each side, and it is only
+ * switched on where the parent leaves at least that much room:
+ *   .m-hit-row  a single-line, scrolling chip row (CHIP_ROW in lib/control-styles.ts): its padding holds the growth
+ *   .m-hit-seg  a segmented track: the growth stays inside the track's own padding
+ *   .m-hit      a lone control whose neighbours are >= 8 px away (3PL Edit / Delete, the Meetings calendar toolbar)
+ *   segmented tracks and the 42 px round header actions that are built inline, one per screen (Updates, Members /
+ *   Pending, Meetings, ...): matched by their structure below, so a new screen that builds the same track is covered
+ * tests/m-phase12-shell.test.mjs pins the three selectors; the geometry was measured in the browser (see the PR).
+ * ========================================================================= */
+/* A segmented track: a grid of buttons with 3-4 px of padding (growth <= 4 px stays inside that padding). Several screens draw their
+   own track inline; the style attribute is the only thing they share. */
+[data-mobile-content] :is([role="group"], [role="tablist"], [role="radiogroup"])[style*="display: grid"]:is([style*="padding: 3px"], [style*="padding: 4px"]) > button,
+/* The 42 px round header actions (New project, Invite user, Options, ...): 1 px short of 44. */
+[data-mobile-content] button[style*="width: 42px"][style*="height: 42px"],
+.m-hit-row > button,
+.m-hit-seg > button,
+.m-hit {
+  position: relative;
+}
+[data-mobile-content] :is([role="group"], [role="tablist"], [role="radiogroup"])[style*="display: grid"]:is([style*="padding: 3px"], [style*="padding: 4px"]) > button::after,
+[data-mobile-content] button[style*="width: 42px"][style*="height: 42px"]::after,
+.m-hit-row > button::after,
+.m-hit-seg > button::after,
+.m-hit::after {
+  content: "";
+  position: absolute;
+  top: min(0px, calc((100% - 44px) / 2));
+  bottom: min(0px, calc((100% - 44px) / 2));
+  left: min(0px, calc((100% - 44px) / 2));
+  right: min(0px, calc((100% - 44px) / 2));
+}

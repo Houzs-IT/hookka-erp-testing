@@ -12,7 +12,7 @@
 //   it, not in a round every production write pays for.
 //
 // Deploys do not replay migration files in this repo, so this is the
-// load-bearing copy of migrations-postgres/0236. Keep the two in step.
+// load-bearing copy of migrations-postgres/0251. Keep the two in step.
 // ---------------------------------------------------------------------------
 import type { D1Database } from "@cloudflare/workers-types";
 import { runSelfApply, memoizeSelfApply } from "./self-apply";
@@ -51,7 +51,7 @@ export function ensureStockOrderSchema(db: D1Database): Promise<void> {
       runSelfApply(db, "stock-orders", [
         "ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS is_stock BOOLEAN NOT NULL DEFAULT FALSE",
         "ALTER TABLE production_orders ADD COLUMN IF NOT EXISTS is_stock BOOLEAN NOT NULL DEFAULT FALSE",
-        // 0237 — the stock order this production order was BORN against, kept
+        // 0252 — the stock order this production order was BORN against, kept
         // for life. salesOrderId is then free to move to the customer who is
         // allocated the goods, and "still unallocated" is simply
         // `sales_order_id = stock_origin_so_id` — one column, no second state

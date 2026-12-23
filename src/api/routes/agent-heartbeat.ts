@@ -94,6 +94,51 @@ app.post("/heartbeat", async (c) => {
   c.executionCtx.waitUntil(
     sendAiUsageToHubIfDue(db, c.env, new Date()).catch((err) => console.error("[ai-usage-hub] send failed:", err)),
   );
+  // AI Connector round 4d: the morning brief + urgent alerts tick rides this
+  // 30-minute beat on its OWN invocation (a same-origin sub-request, like
+  // run-generate below), so its reads get their own CPU budget and a slow
+  // brief can never starve the agents. Not an agent: the kill switch does not
+  // stop it; people unsubscribe themselves. The tick is idempotent per person
+  // per day, so a double beat (Cron Worker + GitHub fallback) sends nothing twice.
+  c.executionCtx.waitUntil(
+    fetch(new URL("/api/internal/mcp-proactive/tick", c.req.url).toString(), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-cron-secret": expected },
+      body: "{}",
+    })
+      .then((r) => {
+        if (!r.ok) console.warn(`[agents/heartbeat] mcp-proactive tick HTTP ${r.status}`);
+      })
+      .catch((err) => console.error("[agents/heartbeat] mcp-proactive tick failed:", err)),
+  );
+  // PR D: proactive alerts to the person responsible (routes/mcp-alerts.ts).
+  // Same pattern: its own invocation; it does its work once per Malaysia day
+  // (the day is claimed first), so every other beat is a cheap no-op.
+  c.executionCtx.waitUntil(
+    fetch(new URL("/api/internal/mcp-alerts/run", c.req.url).toString(), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-cron-secret": expected },
+      body: "{}",
+    })
+      .then((r) => {
+        if (!r.ok) console.warn(`[agents/heartbeat] mcp-alerts run HTTP ${r.status}`);
+      })
+      .catch((err) => console.error("[agents/heartbeat] mcp-alerts run failed:", err)),
+  );
+  // Clock records to Houzs HRMS (routes/hrms-sync.ts). Not an agent: the kill
+  // switch does not stop it. Its own invocation, like the ticks above; resending
+  // is safe, so a double beat costs nothing.
+  c.executionCtx.waitUntil(
+    fetch(new URL("/api/internal/hrms/attendance-push", c.req.url).toString(), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-cron-secret": expected },
+      body: "{}",
+    })
+      .then((r) => {
+        if (!r.ok) console.warn(`[agents/heartbeat] hrms attendance push HTTP ${r.status}`);
+      })
+      .catch((err) => console.error("[agents/heartbeat] hrms attendance push failed:", err)),
+  );
   if (await isKillSwitchOn(db)) {
     return c.json({ ok: true, ran: [], skipped: [{ task: "ALL", reason: "kill switch" }] });
   }

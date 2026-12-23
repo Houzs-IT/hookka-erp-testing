@@ -6,6 +6,7 @@ import { DEFAULT_ORG_ID, getOrgId, tryGetOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import { resolveWorkerToken } from "./worker-auth";
 import { resolveIssueTarget } from "../lib/outsource-targets";
+import { capList } from "../lib/list-cap";
 import {
   ISSUE_LIST_CAP,
   countIssuesByStatus,
@@ -71,8 +72,7 @@ admin.get("/", async (c) => {
   };
   const rows = await listIssues(c.var.DB, { orgId, filter: { ...filter, status } });
   const counts = await countIssuesByStatus(c.var.DB, { orgId, filter });
-  if (rows.length > ISSUE_LIST_CAP) c.header("X-List-Truncated", String(ISSUE_LIST_CAP));
-  return c.json({ success: true, data: rows.slice(0, ISSUE_LIST_CAP), counts });
+  return c.json({ success: true, data: capList(c, rows, ISSUE_LIST_CAP), counts });
 });
 
 admin.post("/", async (c) => {
@@ -190,6 +190,17 @@ admin.delete("/:id", async (c) => {
         success: false,
         code: "ALREADY_COMPLETED",
         error: "This item is already completed and cannot be undone.",
+        data: outcome.issue,
+      },
+      409,
+    );
+  }
+  if (outcome.kind === "pending-approval") {
+    return c.json(
+      {
+        success: false,
+        code: "PENDING_APPROVAL",
+        error: "This item is waiting for approval. Send it back first, then delete it.",
         data: outcome.issue,
       },
       409,

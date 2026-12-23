@@ -35,8 +35,11 @@
 // ---------------------------------------------------------------------------
 
 import React, { useState, useEffect, useRef, useMemo, Suspense } from "react";
+import { SaveBlockers, reportSaveBlockers } from "@/lib/save-blockers";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useToast } from "@/components/ui/toast";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { savedDocHref, sourceBackLabel, sourceFromParams, sourceHref } from "@/lib/return-to-source";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,6 +47,7 @@ import { MoneyInput } from "@/components/ui/money-input";
 import { roundUnitPriceSen } from "@/lib/unit-price";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { useIdempotencyKey } from "@/lib/idempotency-key";
 import type { PurchaseOrder, Supplier, RawMaterial, SupplierMaterialBinding } from "@/types";
 import { ArrowLeft, Save, ScanLine, Plus, Trash2, ChevronDown, ChevronUp, Ship, FolderInput } from "lucide-react";
 import {
@@ -54,6 +58,8 @@ import {
   ConvertFromPOModal,
   type ConvertFromPOResult,
 } from "@/components/convert-from-po-modal";
+import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
+import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -127,7 +133,26 @@ export default function GRNCreatePageWrapper() {
 function GRNCreatePage() {
   const navigate = useNavigate();
   const { toast } = useToast();
+  // The server already honours the key (grn.ts POST); without it a retry after
+  // a lost response could post the same goods twice.
+  const grnIdem = useIdempotencyKey();
   const [searchParams] = useSearchParams();
+  const { confirm } = useConfirm();
+  // Review C2-6: a GRN raised from a PO offers "Back to PO" after save.
+  const saveSource = sourceFromParams(searchParams, ["PO"]);
+  const leaveAfterSave = async (newId?: string | null) => {
+    if (!saveSource) {
+      navigate("/procurement/grn");
+      return;
+    }
+    const back = await confirm({
+      title: "GRN created",
+      message: "Go back to the purchase order this receipt was raised from, or open the new GRN?",
+      confirmLabel: sourceBackLabel(saveSource),
+      cancelLabel: newId ? "Open GRN" : "Go to GRN list",
+    });
+    navigate(back ? sourceHref(saveSource) : savedDocHref("GRN", newId));
+  };
 
   const seedPoId = searchParams.get("poId") ?? "";
   const autoScan = searchParams.get("scan") === "1";
@@ -242,6 +267,18 @@ function GRNCreatePage() {
     () => (orgsResp?.organisations ?? []).filter((o) => o.isActive !== false),
     [orgsResp],
   );
+
+  // ── Leave guard (review pass 2 H3-1 / C2-2) ───────────────────────────────
+  // Anything typed or picked counts; a deep-linked PO's seeded lines count
+  // only once edited (the seed itself is not the operator's work).
+  const [poEntriesEdited] = useFormDirty(poItemEntries, !isLockedPO || poItemEntries.length > 0);
+  const isDirty = !saving && (
+    !!receivedBy || !!notes || !!supplierDoNo || !!supplierId ||
+    !!shipmentMethod || !!shipmentCarrier || !!shipmentExpectedArrival ||
+    manualItems.some((m) => !!m.materialCode || !!m.materialName || m.receivedQty > 0) ||
+    (!isLockedPO && isPoLinked) || (isLockedPO && poEntriesEdited)
+  );
+  const navGuard = useNavGuard(isDirty, "This goods receipt is not saved. Leave without saving?");
 
   // ── Auto-scan gate ─────────────────────────────────────────────────────────
   // ?scan=1 + locked PO → open the in-page apply-mode autofill (legacy).
@@ -532,38 +569,30 @@ function GRNCreatePage() {
   const handleSave = async () => {
     if (saving) return;
 
+    // Same checks, collected into one toast (src/lib/save-blockers.ts,
+    // 2026-11-08) instead of stopping at the first.
+    const blockers = new SaveBlockers();
     if (isPoLinked) {
-      if (!selectedPO) {
-        toast.error("Select a purchase order");
-        return;
-      }
+      if (!selectedPO) blockers.error("Select a purchase order");
       if (!receivedBy.trim()) {
-        toast.error("Enter the name of the person who received the goods");
-        return;
+        blockers.error("Enter the name of the person who received the goods");
       }
-      if (!hasItems) {
-        toast.error("Enter received quantities for at least one item");
-        return;
-      }
+      if (!hasItems) blockers.error("Enter received quantities for at least one item");
     } else {
-      if (!supplierId) {
-        toast.error("Select a supplier");
-        return;
-      }
+      if (!supplierId) blockers.error("Select a supplier");
       if (!receivedBy.trim()) {
-        toast.error("Enter the name of the person who received the goods");
-        return;
+        blockers.error("Enter the name of the person who received the goods");
       }
       const validLines = manualItems.filter(
         (m) => m.materialName.trim() && m.receivedQty > 0,
       );
       if (validLines.length === 0) {
-        toast.error(
+        blockers.error(
           "Add at least one line with a material name and received quantity",
         );
-        return;
       }
     }
+    if (reportSaveBlockers(toast, blockers)) return;
 
     setSaving(true);
     try {
@@ -630,11 +659,13 @@ function GRNCreatePage() {
         };
       }
 
-      const res = await fetch("/api/grn", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      const res = await grnIdem.withKey((key) =>
+        fetch("/api/grn", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+          body: JSON.stringify(body),
+        }),
+      );
       const resBody = (await res.json().catch(() => ({}))) as {
         success?: boolean;
         error?: string;
@@ -665,7 +696,8 @@ function GRNCreatePage() {
       } else {
         toast.success("GRN created");
       }
-      navigate("/procurement/grn");
+      navGuard.allowNext();
+      await leaveAfterSave(resBody.data?.id ?? null);
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Network error creating GRN",
@@ -1074,7 +1106,7 @@ function GRNCreatePage() {
               </div>
             ) : (
               <div className="overflow-x-auto rounded-md border border-[#E2DDD8]">
-                <table className="w-full text-sm">
+                <table className="w-full text-sm" {...LINE_GRID_PROPS}>
                   <thead className="bg-[#F0ECE9] border-b border-[#E2DDD8]">
                     <tr className="text-xs uppercase tracking-wide text-[#6B7280]">
                       <th
@@ -1158,7 +1190,7 @@ function GRNCreatePage() {
                           </td>
                           <td className="px-3 py-2 text-right">
                             <Input
-                              type="number"
+                              type="number" inputMode="decimal"
                               onFocus={(e) => e.currentTarget.select()}
                               min={0}
                               className={`w-24 text-right ml-auto ${overReceipt ? "border-[#9A3A2D]" : ""}`}
@@ -1182,7 +1214,7 @@ function GRNCreatePage() {
                           </td>
                           <td className="px-3 py-2 text-right">
                             <Input
-                              type="number"
+                              type="number" inputMode="decimal"
                               onFocus={(e) => e.currentTarget.select()}
                               min={0}
                               max={entry.receivedQty}
@@ -1246,7 +1278,7 @@ function GRNCreatePage() {
           ) : (
             /* Manual mode grid */
             <div className="overflow-x-auto rounded-md border border-[#E2DDD8]">
-              <table className="w-full text-sm">
+              <table className="w-full text-sm" {...LINE_GRID_PROPS}>
                 <thead className="bg-[#F0ECE9] border-b border-[#E2DDD8]">
                   <tr className="text-xs uppercase tracking-wide text-[#6B7280]">
                     <th
@@ -1330,7 +1362,7 @@ function GRNCreatePage() {
                       </td>
                       <td className="px-3 py-2 text-right">
                         <Input
-                          type="number"
+                          type="number" inputMode="decimal"
                           onFocus={(e) => e.currentTarget.select()}
                           min={0}
                           value={row.receivedQty}
@@ -1346,7 +1378,7 @@ function GRNCreatePage() {
                       </td>
                       <td className="px-3 py-2 text-right">
                         <Input
-                          type="number"
+                          type="number" inputMode="decimal"
                           onFocus={(e) => e.currentTarget.select()}
                           min={0}
                           max={row.receivedQty}
@@ -1491,7 +1523,8 @@ function GRNCreatePage() {
                 ? "Goods Receipt Note created"
                 : `${ids.length} Goods Receipt Notes created`,
             );
-            navigate("/procurement/grn");
+            navGuard.allowNext();
+            void leaveAfterSave(ids.length === 1 ? ids[0] : null);
           }
         }}
       />

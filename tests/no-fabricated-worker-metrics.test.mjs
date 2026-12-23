@@ -114,6 +114,7 @@ test("every Employee figure comes from a named real source", () => {
   // rather than to 0% when the worker clocked nothing.
   assert.match(
     body,
+    // A helper (杂工) shows their own efficiency too (owner 2026-12-09).
     /w\.workingMinutes > 0 \? `\$\{w\.efficiencyPct\}%` : "—"/,
     `${REPORTS} › EmployeeReportTab: a worker with no clocked time must read ` +
       '"—", not 0% — the row exists, the measurement does not',
@@ -174,7 +175,8 @@ test("view=summary projects the trusted engine, it does not recompute it", () =>
   // Same expression as the daily rows, applied to the range sums.
   assert.match(
     body,
-    /w\.workingMinutes > 0\s*\?\s*Math\.round\(\(w\.productionMinutes \/ w\.workingMinutes\) \* 100\)/,
+    // Owner 2026-12-09: every day counts (helpers too) — earned on days with hours ÷ clocked.
+    /w\.workingMinutes > 0\s*\?\s*Math\.round\(\(w\.workedDayProductionMinutes \/ w\.workingMinutes\) \* 1000\) \/ 10/,
     "department-performance.ts: the range efficiency must be the same " +
       "productionMinutes ÷ workingMinutes the daily rows use",
   );
@@ -280,7 +282,7 @@ test("the range roll-up equals the daily rows it was folded from", async () => {
   assert.equal(byId.w1.efficiencyPct, 100);
   assert.equal(byId.w1.jobCards, 3, "jc-a, jc-b, jc-c — jc-a counted once");
   assert.equal(byId.w2.workingMinutes, 900, "360 + 540");
-  assert.equal(byId.w2.efficiencyPct, 67, "600 / 900 rounded");
+  assert.equal(byId.w2.efficiencyPct, 66.7, "600 / 900 to one decimal");
 
   // A worker who clocked nothing gets 0 here; the PAGE is what must turn that
   // into "—" (asserted above), because 0% would read as terrible performance

@@ -280,6 +280,32 @@ body:has([data-fin-ui]) [data-dg="menu"] {
   background-color: #F7F5F1;
 }
 
+/* Forecast columns (owner 2026-11-09 「forecast 的 background 可以不要红色吗？
+   红色对我来说是 negative」「docs forecast 和 P&L forecast background colour
+   要不一样」): a tint, never red. The Docs forecast (token fc) on blue; the
+   P&L forecast (fc fp — the Forecast P&L, on Cash Flow, Monthly P&L and Balance Sheet) on
+   lavender, after the blue so it wins. The figures read like any other: a
+   negative keeps the report's own negative colour, a zero stays pale. Their
+   headings' rules sit after the two-row header rules, which would otherwise
+   override them. */
+[data-fin-ui] table[data-fin-report] > tbody > tr > td[data-cell~="fc"] {
+  background-color: #EEF4FB;
+}
+
+[data-fin-ui] table[data-fin-report] > tbody > tr > td[data-cell~="fp"] {
+  background-color: #F3EFFA;
+}
+
+/* Cash Flow (owner 2026-12-21): this month's Total (tot) on grey and bold, as
+   part of it is still an estimate. */
+[data-fin-ui] table[data-fin-report] > tbody > tr > td[data-cell~="tot"] {
+  background-color: #F0F1F3;
+}
+
+[data-fin-ui] table[data-fin-report] > tbody > tr > td[data-cell~="num"][data-cell~="tot"] {
+  font-weight: 700;
+}
+
 /* Row kinds. */
 /* A break between sections is a line, not an empty strip (design rule 3,
    "Lines, not fills, separate groups"; owner 2026-10-17 screenshot: the 10px
@@ -350,6 +376,36 @@ body:has([data-fin-ui]) [data-dg="menu"] {
   font-weight: 600;
 }
 
+/* A forecast column keeps its colour down to the totals (prod 2026-11-09: on
+   Cash Surplus / (Deficit), the row the owner reads most, the row's own beige
+   won and the two forecasts looked alike): on a subtotal or a result row, a
+   shade deeper of the same blue / lavender, so the row still reads as a total.
+   The row in the selector outranks the row kind whatever the order; lavender
+   after blue, as a P&L cell carries both tokens. */
+[data-fin-ui] table[data-fin-report] > tbody > tr[data-row="sub"] > td[data-cell~="fc"] {
+  background-color: #E2EBF6;
+}
+
+[data-fin-ui] table[data-fin-report] > tbody > tr[data-row="sub"] > td[data-cell~="fp"] {
+  background-color: #EAE4F6;
+}
+
+[data-fin-ui] table[data-fin-report] > tbody > tr[data-row="res"] > td[data-cell~="fc"] {
+  background-color: #D7E3F2;
+}
+
+[data-fin-ui] table[data-fin-report] > tbody > tr[data-row="res"] > td[data-cell~="fp"] {
+  background-color: #E1D8F1;
+}
+
+[data-fin-ui] table[data-fin-report] > tbody > tr[data-row="sub"] > td[data-cell~="tot"] {
+  background-color: #E3E5E9;
+}
+
+[data-fin-ui] table[data-fin-report] > tbody > tr[data-row="res"] > td[data-cell~="tot"] {
+  background-color: #D6D9DF;
+}
+
 /* After the row kinds, so they win: an estimate (a cell, or a whole row), a
    drop target in Edit Layout, % cells, a negative amount. */
 [data-fin-ui] table[data-fin-report] > tbody > tr > td[data-cell~="est"],
@@ -414,13 +470,99 @@ body:has([data-fin-ui]) [data-dg="menu"] {
   color: #374151;
 }
 
+/* A forecast heading: its kind's colour over a dashed rule — Docs forecast
+   blue, P&L forecast purple (after the blue, so it wins on a P&L heading).
+   After the two header-row rules above, which set the same properties at the
+   same specificity. */
+[data-fin-ui] table[data-fin-report] > thead > tr > th[data-cell~="fc"] {
+  color: #2F5F9E;
+  border-bottom: 1.5px dashed #2F5F9E;
+}
+
+[data-fin-ui] table[data-fin-report] > thead > tr > th[data-cell~="fp"] {
+  color: #6B4FA0;
+  border-bottom: 1.5px dashed #6B4FA0;
+}
+
+[data-fin-ui] table[data-fin-report] > thead > tr > th[data-cell~="tot"] {
+  color: #1F1D1B;
+  font-weight: 700;
+}
+
 /* A report that keeps to its content's width (owner 2026-10-01: the month
    reports stop stretching). */
 [data-fin-ui] table[data-fin-report][data-fin-fit] {
   width: auto;
 }
 
+/* A report narrower than its card closes on the right (owner 2026-10-21
+   「sep2026 旁边没有线条？」): its columns draw only their left line, so the
+   last one had none. A report that fills its card needs none — the card's
+   own border is there. */
+[data-fin-ui] table[data-fin-report][data-fin-fit] > thead > tr > th:last-child,
+[data-fin-ui] table[data-fin-report][data-colw] > thead > tr > th:last-child {
+  border-right: 1px solid #CBD5E1;
+}
+
+[data-fin-ui] table[data-fin-report][data-fin-fit] > tbody > tr > td:last-child,
+[data-fin-ui] table[data-fin-report][data-colw] > tbody > tr > td:last-child,
+[data-fin-ui] table[data-fin-report][data-fin-fit] > tfoot > tr > td:last-child,
+[data-fin-ui] table[data-fin-report][data-colw] > tfoot > tr > td:last-child {
+  border-right: 1px solid #E7E1D8;
+}
+
 /* A zero ("-") reads pale, so the figures stand out. */
 [data-fin-ui] table[data-fin-report] > tbody > tr > td[data-zero] {
   color: #C4BDB3;
+}
+
+/* Motion (the design: a toggle's rows fade in, about 180ms). No fill mode, so
+   a row's own hover lift is untouched once it has arrived. */
+[data-fin-ui] [data-fin-reveal] {
+  animation: fin-reveal .18s ease-out;
+}
+
+/* Opening and switching (owner 2026-10-20 「要」, the design's 150–200 ms): a
+   page's content fades in as it opens or its tab switches; a popup's panel
+   rises in over its fading backdrop. No fill mode — nothing keeps a transform
+   once it has arrived (a transform would re-anchor fixed menus inside it). */
+[data-fin-ui] [data-fin-tab] {
+  animation: fin-fade .16s ease-out;
+}
+[data-fin-ui] [data-fin-backdrop] {
+  animation: fin-fade .15s ease-out;
+}
+[data-fin-ui] [data-fin-pop] {
+  animation: fin-pop .18s ease-out;
+}
+
+/* ── Full screen report (owner 2026-11-17 「空间太小了」) ────────────────────
+   report-shell.tsx FullScreenToggle marks the report's container. It covers
+   the window; the frame takes the height left under the toolbar and its
+   scroll box fills the frame (--fin-full-h lifts a page's maxHeight). */
+[data-fin-ui] [data-report-full] {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  padding: 12px;
+  background: var(--fin-page);
+  --fin-full-h: none;
+}
+[data-fin-ui] [data-report-full] > * {
+  flex: none;
+  margin: 0;
+}
+[data-fin-ui] [data-report-full] > [data-fin-frame] {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+[data-fin-ui] [data-report-full] > [data-fin-frame] > [data-fin-report-scroll] {
+  flex: 1 1 auto;
+  min-height: 0;
 }

@@ -43,6 +43,7 @@ import {
   type BomVariantContext,
 } from "../../lib/bom-wip-breakdown";
 import { isHeadboardOnlySpecial } from "../fg-units";
+import { ensureProductionOrderSourceLine } from "../../lib/production-order-line";
 import {
   parseRepairScope,
   serializeRepairScope,
@@ -471,6 +472,8 @@ export async function createProductionOrdersForOrder(
     }
   }
 
+  await ensureProductionOrderSourceLine(db);
+
   // ---- Department lookup ----
   const deptRes = await db
     .prepare("SELECT id, code, name FROM departments")
@@ -749,13 +752,11 @@ export async function createProductionOrdersForOrder(
           startDate,
         );
 
-      // PO.currentDepartment = first-in-DEPT_ORDER dept across all WIP chains
-      // (the L1 steps, for an L1-only BOM).
+      // PO.currentDepartment = first-in-DEPT_ORDER dept across all WIP chains.
       let currentDept = "FAB_CUT";
-      const firstDeptFrom = planned.length > 0 ? planned : l1ProcsAll;
-      if (firstDeptFrom.length > 0) {
+      if (planned.length > 0) {
         let minIdx = 999;
-        for (const p of firstDeptFrom) {
+        for (const p of planned) {
           const idx = DEPT_ORDER.indexOf(
             p.deptCode as (typeof DEPT_ORDER)[number],
           );
@@ -784,8 +785,8 @@ export async function createProductionOrdersForOrder(
                itemCategory, sizeCode, sizeLabel, fabricCode, quantity, gapInches,
                divanHeightInches, legHeightInches, specialOrder, notes, status,
                currentDepartment, progress, startDate, targetEndDate, completedDate,
-               rackingNumber, stockedIn, repairScope, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               rackingNumber, stockedIn, repairScope, created_at, updated_at, source_line_no)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(
             poId,
@@ -824,6 +825,7 @@ export async function createProductionOrdersForOrder(
             serializeRepairScope(repairScope),
             nowIso,
             nowIso,
+            item.lineNo,
           ),
       );
 
@@ -1038,4 +1040,54 @@ export async function createProductionOrdersForOrder(
   }
 
   return { statements, created, preExisting: false };
+}
+
+// ---------------------------------------------------------------------------
+// Option D teardown + re-fan-out, shared by the SO PUT and the CO PUT
+// (HK-0208: the CO PUT rewrote its items but never rebuilt production, so a
+// qty edit never reached the production orders). Callers must already have
+// proved every job card is still WAITING (or CANCELLED).
+//
+// Returns statements to run in ONE batch: DELETE fg_units → job_cards →
+// production_orders, then the builder INSERTs. fg_units.po_id is a NOT-NULL
+// FK without CASCADE; pre-WAITING orders only hold PENDING stubs, so removing
+// them is lossless. forceRebuild: the builder's "POs already exist" bail would
+// see the rows this same batch deletes.
+//
+// Already-printed PACKING stickers keep resolving: their job cards are copied
+// to job_cards_archive first (best-effort, awaited, never blocks the rebuild).
+// ---------------------------------------------------------------------------
+export async function buildProductionRebuild(
+  db: D1Database,
+  order: OrderForProduction,
+  items: OrderItemForProduction[],
+): Promise<{ statements: D1PreparedStatement[]; created: CreatedProductionOrder[] }> {
+  const fk = order.sourceType === "SO" ? "salesOrderId" : "consignmentOrderId";
+  const built = await createProductionOrdersForOrder(db, order, items, { forceRebuild: true });
+  try {
+    await db
+      .prepare(
+        `INSERT INTO job_cards_archive
+           SELECT jc.*, ? AS "archivedAt"
+             FROM job_cards jc
+            WHERE jc.productionOrderId IN (
+                    SELECT id FROM production_orders WHERE ${fk} = ?)
+              AND jc.departmentCode = 'PACKING'
+              AND jc.qr_token IS NOT NULL
+              AND jc.qr_token <> ''`,
+      )
+      .bind(new Date().toISOString(), order.id)
+      .run();
+  } catch (e) {
+    console.warn(`[production rebuild ${order.sourceType}] preserve packing qr_token to archive skipped`, e);
+  }
+  return {
+    statements: [
+      db.prepare(`DELETE FROM fg_units WHERE po_id IN (SELECT id FROM production_orders WHERE ${fk} = ?)`).bind(order.id),
+      db.prepare(`DELETE FROM job_cards WHERE productionOrderId IN (SELECT id FROM production_orders WHERE ${fk} = ?)`).bind(order.id),
+      db.prepare(`DELETE FROM production_orders WHERE ${fk} = ?`).bind(order.id),
+      ...built.statements,
+    ],
+    created: built.created,
+  };
 }

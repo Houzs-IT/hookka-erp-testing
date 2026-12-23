@@ -1,17 +1,17 @@
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
-import { Link } from "react-router-dom";
-import { ChevronDown, LogOut, User, Building2, ScrollText, ShieldCheck } from "lucide-react";
+import { useCallback, useState } from "react";
+import { ChevronDown, LogOut, User, Building2, MonitorSmartphone, Sun, Moon, Laptop } from "lucide-react";
+import { readThemePref, setThemePref, type ThemePref } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { GlobalSearch } from "./global-search";
 import { NotificationBell } from "./notification-bell";
+import { AiApprovalsBadge } from "./ai-approvals-badge";
 import { WorkspaceTabs } from "./workspace-tabs";
-import { ProfileDialog, type Me } from "./profile-dialog";
-import { PHOTO_CHANGED_EVENT, type PhotoChanged } from "@/lib/photo-changed";
+import { Link } from "react-router-dom";
+import { StagingApiLog } from "@/components/staging-api-log";
+import { StagingViewAs } from "@/components/staging-view-as";
+import { StagingTodayControl } from "@/components/staging-today-control";
 import { clearAuth, getCurrentUser } from "@/lib/auth";
-import { StagingTodayControl } from "@/components/staging-today-control"; // staging-only
-import { StagingApiLog } from "@/components/staging-api-log"; // staging-only, never PR into main
-import { StagingViewAs } from "@/components/staging-view-as"; // staging-only, never PR into main
+import { SignedInDevicesDialog } from "./signed-in-devices-dialog";
 
 interface TopbarProps {
   user?: {
@@ -44,33 +44,10 @@ const organisations = [
 export function Topbar({ user }: TopbarProps) {
   const [orgDropdownOpen, setOrgDropdownOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-  // The signed-in person from /api/auth/me, for the avatar photo and the
-  // Profile panel. Plain fetch, not useCachedJson. A photo saved anywhere in
-  // the app is applied from the event, not by refetching (see photo-changed.ts).
-  const [me, setMe] = useState<Me | null>(null);
-  const [photoBroken, setPhotoBroken] = useState(false);
-  useEffect(() => {
-    const load = () =>
-      fetch("/api/auth/me")
-        .then((r) => (r.ok ? (r.json() as Promise<{ data?: { user?: Me } }>) : null))
-        .then((j) => {
-          if (j?.data?.user) {
-            setMe(j.data.user);
-            setPhotoBroken(false);
-          }
-        })
-        .catch(() => {});
-    load();
-    const onPhoto = (e: Event) => {
-      const { personKey, fileId } = (e as CustomEvent<PhotoChanged>).detail;
-      setMe((cur) => (cur && personKey === `user:${cur.id}` ? { ...cur, photoFileId: fileId } : cur));
-      setPhotoBroken(false);
-    };
-    window.addEventListener(PHOTO_CHANGED_EVENT, onPhoto);
-    return () => window.removeEventListener(PHOTO_CHANGED_EVENT, onPhoto);
-  }, []);
-  const photoFileId = photoBroken ? null : me?.photoFileId;
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const closeDevices = useCallback(() => setDevicesOpen(false), []);
+  const [themePref, setThemePrefState] = useState<ThemePref>(() => readThemePref());
+  const pickTheme = (p: ThemePref) => { setThemePref(p); setThemePrefState(p); };
   const currentOrg = user?.organisationCode || "HOOKKA";
 
   // Prefer the real signed-in user for the avatar label + dropdown.
@@ -88,30 +65,21 @@ export function Topbar({ user }: TopbarProps) {
         .replace(/\b\w/g, (c) => c.toUpperCase())
     : "—";
 
+  // z-[35], not z-30: page-level sticky bars (e.g. the dashboard tab strip)
+  // are z-30 and come later in the DOM, so at an equal z they painted over
+  // this header's user menu and hid its lower items. Still below the mobile
+  // sidebar backdrop (z-40) and every modal (z-50+).
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-[#E2DDD8] bg-white px-4 xl:px-6 max-lg:h-auto max-lg:flex-wrap max-lg:justify-end max-lg:gap-2 max-lg:py-2">
+    <header className="sticky top-0 z-[35] flex h-16 items-center gap-4 border-b border-[#E2DDD8] bg-white px-6">
       {/* Workspace tab strip (open pages persist as browser-style tabs).
           Renders a plain flex spacer until a 2nd tab exists. */}
-      {/* Staging only (never PR'd into main): the staging tools take the tab strip's
-          place, all in one row on the left. Labels drop to icons below xl instead of
-          wrapping. The row never shrinks below its pills (no min-w-0): the search box
-          is the one that gives, otherwise it covered the last pill. Below lg (phones
-          and tablets): the tools drop to their own wrapping row under the search /
-          org / bell, or the one row was wider than the screen (measured 5px over
-          at 768) and the page slid sideways. */}
+      {/* Staging only (never PR'd into main): the staging tools take the tab strip's place. */}
       {window.location.hostname.startsWith("staging.") ? (
-        <div className="flex flex-1 items-center gap-2 max-lg:order-last max-lg:basis-full max-lg:flex-wrap">
+        <div className="flex flex-1 items-center gap-2">
           <StagingApiLog />
           <StagingViewAs />
           <StagingTodayControl />
-          <Link
-            to="/staging-notes"
-            title="Staging patch notes"
-            className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-amber-100 px-3 text-xs font-semibold text-amber-800 hover:bg-amber-200"
-          >
-            <ScrollText className="h-4 w-4" />
-            <span className="hidden xl:inline">Patch notes</span>
-          </Link>
+          <Link to="/staging-notes" title="Staging patch notes" className="flex h-9 shrink-0 items-center whitespace-nowrap rounded-full bg-amber-100 px-3 text-xs font-semibold text-amber-800 hover:bg-amber-200">Patch notes</Link>
         </div>
       ) : (
         <WorkspaceTabs />
@@ -121,10 +89,10 @@ export function Topbar({ user }: TopbarProps) {
       <GlobalSearch />
 
       {/* Organisation Switcher */}
-      <div className="relative shrink-0">
+      <div className="relative">
         <button
           onClick={() => { setOrgDropdownOpen(!orgDropdownOpen); setUserDropdownOpen(false); }}
-          className="flex h-9 items-center gap-2 rounded-md border border-[#E2DDD8] px-3 py-1.5 text-sm hover:bg-[#F0ECE9] transition-colors"
+          className="flex items-center gap-2 rounded-md border border-[#E2DDD8] px-3 py-1.5 text-sm hover:bg-[#F0ECE9] transition-colors"
         >
           <Building2 className="h-4 w-4 text-[#6B5C32]" />
           <span className="hidden sm:inline font-medium text-[#1F1D1B]">{currentOrg}</span>
@@ -152,74 +120,68 @@ export function Topbar({ user }: TopbarProps) {
         )}
       </div>
 
+      {/* High-risk AI changes waiting for this person's own Approve (hidden at 0). */}
+      <AiApprovalsBadge />
+
       {/* Notifications — real feed + real unread count (see notification-bell.tsx) */}
       <NotificationBell />
 
       {/* User menu */}
-      <div className="relative shrink-0">
+      <div className="relative">
         <button
-          onClick={() => {
-            // Re-read the 2FA flag on open: set-up happens on another page while
-            // this header stays mounted, so the menu would still offer it.
-            if (!userDropdownOpen && me && !me.twoFactorOn) {
-              fetch("/api/auth/me")
-                .then((r) => (r.ok ? (r.json() as Promise<{ data?: { user?: Me } }>) : null))
-                .then((j) => {
-                  const on = j?.data?.user?.twoFactorOn;
-                  if (on) setMe((cur) => (cur ? { ...cur, twoFactorOn: true } : cur));
-                })
-                .catch(() => {});
-            }
-            setUserDropdownOpen(!userDropdownOpen);
-            setOrgDropdownOpen(false);
-          }}
+          onClick={() => { setUserDropdownOpen(!userDropdownOpen); setOrgDropdownOpen(false); }}
           className="flex items-center gap-2 rounded-md p-1.5 hover:bg-[#F0ECE9] transition-colors"
         >
-          <div className="h-8 w-8 shrink-0 overflow-hidden rounded-full bg-[#6B5C32] flex items-center justify-center text-white text-sm font-medium">
-            {photoFileId ? (
-              <img
-                src={`/api/files/${photoFileId}/stream`}
-                alt=""
-                className="h-full w-full object-cover"
-                onError={() => setPhotoBroken(true)}
-              />
-            ) : (
-              displayName.charAt(0).toUpperCase() || "U"
-            )}
+          <div className="h-8 w-8 rounded-full bg-[#6B5C32] flex items-center justify-center text-white text-sm font-medium">
+            {displayName.charAt(0).toUpperCase() || "U"}
           </div>
-          <div className="hidden xl:block whitespace-nowrap text-left">
+          <div className="hidden sm:block text-left">
             <p className="text-sm font-medium text-[#1F1D1B]">{displayName}</p>
             <p className="text-xs text-[#9CA3AF]">{displayRole}</p>
           </div>
-          <ChevronDown className="h-3 w-3 text-[#9CA3AF] hidden xl:block" />
+          <ChevronDown className="h-3 w-3 text-[#9CA3AF] hidden sm:block" />
         </button>
         {userDropdownOpen && (
           <div className="absolute right-0 top-full mt-1 w-56 rounded-md border border-[#E2DDD8] bg-white shadow-lg py-1 z-50">
-            <button
-              className="flex w-full items-center gap-2 px-4 py-2 text-sm text-[#4B5563] hover:bg-[#F0ECE9] disabled:opacity-50"
-              disabled={!me}
-              onClick={() => { setProfileOpen(true); setUserDropdownOpen(false); }}
-            >
+            <button className="flex w-full items-center gap-2 px-4 py-2 text-sm text-[#4B5563] hover:bg-[#F0ECE9]">
               <User className="h-4 w-4" />
               Profile
             </button>
-            {/* Opt-in until it is decided who must use it: the set-up prompt after
-                login is off (TOTP_SETUP_PROMPT_ENABLED in auth.ts). */}
-            {me?.twoFactorOn ? (
-              <div className="flex w-full items-center gap-2 px-4 py-2 text-sm text-[#9CA3AF]">
-                <ShieldCheck className="h-4 w-4" />
-                Two-step sign-in on
+            <button
+              className="flex w-full items-center gap-2 px-4 py-2 text-sm text-[#4B5563] hover:bg-[#F0ECE9]"
+              onClick={() => { setUserDropdownOpen(false); setDevicesOpen(true); }}
+            >
+              <MonitorSmartphone className="h-4 w-4" />
+              Signed-in Devices
+            </button>
+            <hr className="my-1 border-[#E2DDD8]" />
+            {/* Theme (src/lib/theme.ts). Default Light; System follows the OS. */}
+            <div className="px-4 pt-1 pb-2" role="group" aria-label="Theme">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-[#9CA3AF] mb-1.5">Theme</p>
+              <div className="grid grid-cols-3 gap-1">
+                {([
+                  ["light", "Light", Sun],
+                  ["dark", "Dark", Moon],
+                  ["system", "System", Laptop],
+                ] as const).map(([value, label, Icon]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={themePref === value}
+                    onClick={() => pickTheme(value)}
+                    className={cn(
+                      "flex flex-col items-center gap-0.5 rounded-md border px-1 py-1.5 text-[11px]",
+                      themePref === value
+                        ? "border-[#6B5C32] bg-[#F5F2ED] text-[#6B5C32] font-medium"
+                        : "border-[#E2DDD8] text-[#4B5563] hover:bg-[#F0ECE9]",
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {label}
+                  </button>
+                ))}
               </div>
-            ) : (
-              <Link
-                to="/setup-2fa"
-                className="flex w-full items-center gap-2 px-4 py-2 text-sm text-[#4B5563] hover:bg-[#F0ECE9]"
-                onClick={() => setUserDropdownOpen(false)}
-              >
-                <ShieldCheck className="h-4 w-4" />
-                Set up two-step sign-in
-              </Link>
-            )}
+            </div>
             <hr className="my-1 border-[#E2DDD8]" />
             <button
               className="flex w-full items-center gap-2 px-4 py-2 text-sm text-red-600 hover:bg-red-50"
@@ -231,13 +193,7 @@ export function Topbar({ user }: TopbarProps) {
           </div>
         )}
       </div>
-      {/* Portalled: the sticky header is its own stacking context, so a
-          dialog rendered inside it would sit under the sidebar. */}
-      {profileOpen && me &&
-        createPortal(
-          <ProfileDialog me={me} roleLabel={displayRole} onClose={() => setProfileOpen(false)} />,
-          document.body,
-        )}
+      {devicesOpen && <SignedInDevicesDialog onClose={closeDevices} />}
     </header>
   );
 }

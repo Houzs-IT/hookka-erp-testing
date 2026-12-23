@@ -16,6 +16,7 @@
 import { cellFor, stageKind, DEPARTMENTS } from "../../production/utils";
 import type { ProductionOrder } from "../../production/types";
 import type { StageRow } from "../components/StageTimeline";
+import { poCurrentDept, poProgressPct } from "./po-progress";
 
 type Row = Record<string, unknown>;
 
@@ -58,7 +59,12 @@ export function productionLabel(po: Row, fmtDate: (d: string) => string): string
     const d = s(po, "completedDate");
     return d ? `Completed ${fmtDate(d)}` : "Completed";
   }
-  if (st === "PENDING") return "Not started";
+  // BUG-2026-12-01-644: a PO can stay PENDING while its job cards move; once it
+  // has progress, say where it is instead of "Not started".
+  if (st === "PENDING") {
+    const dept = poCurrentDept(st, s(po, "currentDepartment"));
+    return dept && poProgressPct(st, po.progress) != null ? `In production — ${titleCase(dept)}` : "Not started";
+  }
   if (st === "ON_HOLD") return "On hold";
   if (st === "CANCELLED") return "Cancelled";
   const dept = s(po, "currentDepartment").replace(/_/g, " ");
@@ -352,6 +358,15 @@ export type StatusEvent = {
   at: string;
 };
 
+/** The "Done:" label under the stage bar (mobile QA SO polish 4, BUG-2026-12-01-657). Stage 1 is
+ *  "Draft", but an order created straight as Confirmed never was one, so it read "Done: Draft". It
+ *  says "Draft" only when the status history shows the order in DRAFT; otherwise "Order created". */
+export function doneStageLabel(prev: string, history: Row[]): string {
+  if (prev !== "Draft") return prev;
+  const wasDraft = history.some((h) => s(h, "fromStatus").toUpperCase() === "DRAFT" || s(h, "toStatus").toUpperCase() === "DRAFT");
+  return wasDraft ? "Draft" : "Order created";
+}
+
 /** statusHistory newest first (the API already sends newest first; sorted
  *  again so the phone does not depend on it). */
 export function statusEvents(history: Row[]): StatusEvent[] {
@@ -488,4 +503,83 @@ export function fmtDateTime(iso: string): string {
   const hh = String(d.getHours()).padStart(2, "0");
   const mi = String(d.getMinutes()).padStart(2, "0");
   return `${fmtDate(`${y}-${mo}-${da}`)}, ${hh}:${mi}`;
+}
+
+// ---------------------------------------------------------------------------
+// Production headline (owner 2026-12-01, mobile QA H2 step 2, BUG-2026-12-01-649):
+// the first lines of "Order progress", so staff see where the order is without
+// tapping. Same data the stage timeline uses (poStages), same department rule
+// (po-progress.ts). Lateness is judged on the production target date, like the
+// card's Expected DD tag.
+// ---------------------------------------------------------------------------
+export type ProductionHeadline = {
+  /** "Now at Upholstery · 6/8 done", or for several orders "3 production orders · 12/20 done · at Upholstery ×2, Packing". */
+  now: string;
+  /** "Left: Upholstery, Packing" ("" when nothing is left or nothing is scheduled). */
+  left: string;
+  /** "Target 17 Nov · 14 days late" / "Target 17 Nov" ("" when there is no target). */
+  target: string;
+  late: boolean;
+};
+
+function dayDiff(from: string, to: string): number | null {
+  const a = /^(\d{4})-(\d{2})-(\d{2})/.exec(from || "");
+  const b = /^(\d{4})-(\d{2})-(\d{2})/.exec(to || "");
+  if (!a || !b) return null;
+  const utc = (m: RegExpExecArray) => Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Math.round((utc(b) - utc(a)) / 864e5);
+}
+
+/** null when the order has no open production order (none, or all completed / cancelled). */
+export function productionHeadline(pos: Row[], today: string): ProductionHeadline | null {
+  const open = pos.filter((p) => {
+    const st = s(p, "status").toUpperCase();
+    return st !== "COMPLETED" && st !== "CANCELLED";
+  });
+  if (!open.length) return null;
+
+  let applicable = 0;
+  let done = 0;
+  // "Not scheduled yet" only when the API sent job cards and there are none — an
+  // API that omits them must not read as unscheduled (same care as poStageBlock).
+  let unscheduled = false;
+  const leftCodes = new Set<string>();
+  const at = new Map<string, number>();
+  for (const p of open) {
+    const stg = poStages(p, pos, shortDay);
+    applicable += stg.applicable;
+    if (stg.stagesSent && !stg.scheduled) unscheduled = true;
+    done += stg.done;
+    for (const r of stg.rows) if (r.kind !== "skipped" && r.kind !== "done") leftCodes.add(r.code);
+    const dept = poCurrentDept(s(p, "status"), s(p, "currentDepartment"));
+    if (dept) {
+      const name = DEPARTMENTS.find((d) => d.code === s(p, "currentDepartment"))?.name ?? titleCase(dept);
+      at.set(name, (at.get(name) ?? 0) + 1);
+    }
+  }
+  const atText = [...at.entries()].map(([name, k]) => (open.length > 1 && k > 1 ? `${name} ×${k}` : name)).join(", ");
+  const doneText = applicable > 0 ? `${done}/${applicable} done` : "";
+
+  let now: string;
+  if (open.length === 1) {
+    now = [atText ? `Now at ${atText}` : applicable > 0 && done === 0 ? "Not started" : "", doneText].filter(Boolean).join(" · ");
+    if (!now && unscheduled) now = "Not scheduled yet";
+  } else {
+    now = [`${open.length} production orders`, doneText, atText ? `at ${atText}` : ""].filter(Boolean).join(" · ");
+  }
+
+  const left = leftCodes.size
+    ? `Left: ${DEPARTMENTS.filter((d) => leftCodes.has(d.code)).map((d) => d.name).join(", ")}`
+    : "";
+
+  // The latest target among the open orders is when the whole order can be ready.
+  const targets = open.map((p) => s(p, "targetEndDate").slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  const last = targets[targets.length - 1] ?? "";
+  const lateBy = last ? dayDiff(last, today) : null;
+  const late = lateBy != null && lateBy > 0;
+  const target = last ? `Target ${shortDay(last)}${late ? ` · ${lateBy} ${lateBy === 1 ? "day" : "days"} late` : ""}` : "";
+
+  // Nothing real to say (no stage data, no department, no target): no headline at all.
+  if (!now && !left && !target) return null;
+  return { now, left, target, late };
 }

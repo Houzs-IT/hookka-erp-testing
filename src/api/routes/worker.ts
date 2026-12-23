@@ -18,15 +18,18 @@
 //   POST   /issues       file new issue
 //   PATCH  /profile      update phone
 // ============================================================
+import { canUseWorkerApp, employedOnParams, employedOnSql } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { resolveWorkerToken } from "./worker-auth";
 import { computeMonthlyLabor, computeAttendanceDayDetail, absenceCutoffDay, effectiveSalarySenForMonth, workerPayrollDayRateSen } from "../../lib/labor-engine";
-import { jcMinutesTotal } from "../../lib/job-card-minutes";
+import { creditCardToPics, jcMinutesTotal } from "../../lib/job-card-minutes";
+import { dayKey } from "../lib/workforce-perf";
 import { deriveBarcodeToken, deptOfBarcodeToken, isBarcodeToken } from "../../lib/job-card-id";
-import { computeMonthlyEfficiencyByWorker, resolveEfficiencyAllowanceSen, monthBounds } from "../lib/efficiency-allowance";
+import { computeMonthlyEfficiencyByWorker, helperWorkerIds, resolveEfficiencyAllowanceSen, monthBounds } from "../lib/efficiency-allowance";
 import { resolveLeadershipAllowanceSen } from "../lib/leadership-allowance";
+import { workerKpiPayoutsForPayroll } from "./kpi";
 import { ensureLeaveEntitlementColumns } from "../lib/ensure-leave-columns";
 import {
   calendarLeaveDays,
@@ -77,9 +80,15 @@ import { normalizeStoredPcbStatus } from "../../lib/pcb";
 import { ensurePayrollTaxColumns } from "../lib/payroll-tax-columns";
 import { ensureWorkerPenaltyTables, freshAll } from "../lib/worker-penalties";
 import { ensureAdvanceTables, rowToAdvance, type AdvanceRow } from "../lib/employee-advances";
+import { ensureKpiAllowanceColumn } from "../lib/kpi-allowance";
+import { ensureOutsourcePieceTables, loadWorkerPieceLines, syncScannedPieceRecords } from "../lib/outsource-piece";
 // One shared completion core with the desktop QC page — see the QC-on-the-
 // phone block below for why the phone must not own a second copy.
 import { completeInspection } from "./qc-pending";
+import { todayYmdMY, mytWallClock } from "../../lib/utils";
+import { loadDeptCompletedByDay, usualDays } from "../lib/dept-completed";
+import { cached } from "../lib/kv-cache";
+import { loadHolidaySet } from "../lib/agent-learning";
 
 const app = new Hono<Env>();
 
@@ -129,6 +138,7 @@ type WorkerRow = {
   position: string | null;
   phone: string | null;
   status: string;
+  resignedAt?: string | null;
   basicSalarySen: number;
   workingHoursPerDay: number;
   workingDaysPerMonth: number;
@@ -176,7 +186,7 @@ async function getWorker(
     };
   }
   const w = await c.var.DB.prepare(
-    "SELECT id, empNo, name, departmentId, departmentCode, departmentCodes, categories, position, phone, status, basicSalarySen, workingHoursPerDay, workingDaysPerMonth, otMultiplier FROM workers WHERE id = ?",
+    "SELECT id, empNo, name, departmentId, departmentCode, departmentCodes, categories, position, phone, status, resignedAt, basicSalarySen, workingHoursPerDay, workingDaysPerMonth, otMultiplier FROM workers WHERE id = ?",
   )
     .bind(workerId)
     .first<WorkerRow>();
@@ -186,11 +196,11 @@ async function getWorker(
       response: c.json({ success: false, error: "Worker not found" }, 404),
     };
   }
-  // A worker who is no longer ACTIVE (RESIGNED / INACTIVE) is locked out of the
-  // ENTIRE worker app — every request is rejected, not just fresh logins. This
-  // catches a phone that was already signed in before the worker was resigned
-  // (the login gate alone wouldn't kick an existing session).
-  if (w.status !== "ACTIVE") {
+  // A leaver (RESIGNED / INACTIVE) is locked out of the ENTIRE worker app from
+  // the day AFTER their last working day (owner 2026-11-21) — every request,
+  // not just fresh logins, so a phone signed in before they left is cut off
+  // too. On the last day itself they can still clock out and finish work.
+  if (!canUseWorkerApp(w, todayYmdMY())) {
     return {
       ok: false,
       response: c.json(
@@ -217,7 +227,7 @@ async function getCurrentDeptForWorker(
   try {
     const ds = await db
       .prepare(
-        "SELECT departmentcode FROM dept_scan_events WHERE workerid = ? AND date = ? ORDER BY atmin DESC LIMIT 1",
+        "SELECT departmentcode FROM dept_scan_events WHERE workerid = ? AND date = ? ORDER BY atmin DESC, createdat DESC LIMIT 1",
       )
       .bind(workerId, date)
       .first<{ departmentcode: string | null }>();
@@ -327,6 +337,81 @@ async function buildDeptDay(
     hoursSoFar: live.hoursSoFar,
   };
 }
+
+// ============================================================
+// GET /api/worker/dept-completed?month=YYYY-MM — "Department completed today"
+// on the Scan screen + its history (owner 2026-11-12, design
+// https://claude.ai/artifact/VGJkETK2UuzsMjcYqMZshE). The DEPARTMENT's count,
+// not the worker's: bedframe units + sofa sets, each department's 12-working-day
+// average beside it (rules: src/api/lib/dept-completed.ts — outsourced work
+// counted). Departments shown: the one scanned into now first, then the
+// worker's own set; an Operator Leader sees every department. On a Sunday or
+// public holiday it shows the last working day (owner: 0 would alarm).
+// ============================================================
+app.get("/dept-completed", async (c) => {
+  const auth = await getWorker(c);
+  if (!auth.ok) return auth.response;
+  const db = c.var.DB;
+  const today = malaysiaNow().toISOString().slice(0, 10);
+  const askedMonth = (c.req.query("month") || "").trim();
+  const month = /^\d{4}-\d{2}$/.test(askedMonth) && askedMonth <= today.slice(0, 7) ? askedMonth : today.slice(0, 7);
+  try {
+    const [days, names, holidays, deptDay, deptRows] = await Promise.all([
+      cached(c, "dept-completed:byday:all", 120, () => loadDeptCompletedByDay(db, null)),
+      loadDeptNames(db),
+      loadHolidaySet(db),
+      buildDeptDaySafe(db, auth.worker),
+      db.prepare("SELECT code, is_production FROM departments").all<Record<string, unknown>>(),
+    ]);
+    // Production departments only (owner 2026-11-12: 「nonprod 部门不需要show」).
+    const production = new Set(
+      (deptRows.results ?? [])
+        .filter((d) => d.is_production === true || d.is_production === 1 || d.isProduction === true || d.isProduction === 1)
+        .map((d) => String(d.code ?? "").trim().toUpperCase()),
+    );
+    const off = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay() === 0 || holidays.has(d);
+    const isWorkDay = !off(today);
+    let shownDate = today;
+    if (!isWorkDay) {
+      const t = new Date(`${today}T00:00:00Z`);
+      for (let i = 0; i < 14; i++) {
+        t.setUTCDate(t.getUTCDate() - 1);
+        const d = t.toISOString().slice(0, 10);
+        if (!off(d)) { shownDate = d; break; }
+      }
+    }
+    const own = parseWorkerDepartmentCodes(auth.worker.departmentCodes, auth.worker.departmentCode)
+      .map((d) => d.trim().toUpperCase()).filter(Boolean);
+    const now = (deptDay?.current?.departmentCode ?? "").toUpperCase() || null;
+    const isLeader = (auth.worker.position ?? "") === "Operator Leader";
+    const order: string[] = [];
+    const add = (d: string | null) => { if (d && (production.size === 0 || production.has(d)) && !order.includes(d)) order.push(d); };
+    add(now);
+    own.forEach(add);
+    if (isLeader) [...new Set(days.map((d) => d.dept.toUpperCase()))].sort().forEach(add);
+    const usual = usualDays(days, today);
+    const onDay = new Map(days.filter((d) => d.date === shownDate).map((d) => [d.dept.toUpperCase(), d]));
+    const depts = order.map((code) => {
+      const d = onDay.get(code);
+      const u = usual.get(code) ?? { bed: 0, sofa: 0 };
+      return {
+        code,
+        name: names.get(code) ?? code,
+        bedframeUnits: d?.bedframeUnits ?? 0,
+        sofaSets: d?.sofaSets ?? 0,
+        usualBedframe: u.bed,
+        usualSofa: u.sofa,
+      };
+    });
+    const inMonth = days
+      .filter((d) => d.date.startsWith(month) && d.date <= today && order.includes(d.dept.toUpperCase()))
+      .map((d) => ({ ...d, dept: d.dept.toUpperCase() }));
+    return c.json({ success: true, data: { today, shownDate, isWorkDay, now, isLeader, depts, month, days: inMonth } });
+  } catch (err) {
+    console.error("[worker] dept-completed failed:", err);
+    return c.json({ success: false, error: "Could not load the department count" }, 500);
+  }
+});
 
 // The card is extra: a failure here must never take down /today or a scan.
 async function buildDeptDaySafe(
@@ -1190,9 +1275,22 @@ app.post("/clock", async (c) => {
     return c.json({ success: false, error: "Invalid action" }, 400);
   }
 
-  // Optional punch location (soft geofence). Absent / denied → null → not stored.
+  // Punch location is REQUIRED (owner 2026-11-23: 「先强制一定要有地点」).
+  // A punch with no coordinates — location denied, off, or no fix — is
+  // refused, so "No GPS" punches can no longer happen. The fence itself stays
+  // soft for now: an off-site punch is recorded and flagged red, not blocked.
   const lat = parseCoord((body as { lat?: unknown }).lat);
   const lng = parseCoord((body as { lng?: unknown }).lng);
+  if (lat == null || lng == null) {
+    return c.json(
+      {
+        success: false,
+        code: "LOCATION_REQUIRED",
+        error: "Location is required to clock in or out. Turn on location and try again.",
+      },
+      400,
+    );
+  }
   // Optional punch selfie (anti-buddy-punching). Absent / cancelled → null.
   const photo =
     typeof (body as { photo?: unknown }).photo === "string"
@@ -1511,7 +1609,8 @@ app.get("/history", async (c) => {
   const hoursPerDay =
     (auth.worker as { workingHoursPerDay?: number }).workingHoursPerDay ?? 9;
 
-  const today = new Date();
+  // Malaysia day — the Worker's clock is UTC (P2, check-clock-dates).
+  const today = mytWallClock();
   const defaultTo = today.toISOString().slice(0, 10);
   const thirtyAgo = new Date(today.getTime() - 30 * 86400000);
   const defaultFrom = thirtyAgo.toISOString().slice(0, 10);
@@ -1605,26 +1704,30 @@ app.get("/history", async (c) => {
   // Soft-fails to empty (cold isolate / missing column) → pre-feature numbers.
   let addProdTotalMin = 0;
   const addProdMinByJobCard = new Map<string, number>();
+  const addProdMinByDate = new Map<string, number>();
   try {
     await ensureNonprodRequests(db);
     const apRes = await db.prepare(
-      `SELECT COALESCE(approved_hours, hours) AS hours, job_card_id AS jobCardId
+      `SELECT COALESCE(approved_hours, hours) AS hours, job_card_id AS jobCardId, date
          FROM worker_nonprod_requests
         WHERE worker_id = ? AND kind = 'ADD_PROD' AND status = 'APPROVED'
           AND date >= ? AND date <= ?`,
     )
       .bind(workerId, fromStr, toStr)
-      .all<{ hours: number | string | null; jobCardId: string | null }>();
+      .all<{ hours: number | string | null; jobCardId: string | null; date: string | null }>();
     for (const r of apRes.results ?? []) {
       const h = typeof r.hours === "number" ? r.hours : Number(r.hours) || 0;
       const mins = Math.round(h * 60);
       addProdTotalMin += mins;
       const jc = (r.jobCardId ?? "").trim();
       if (jc) addProdMinByJobCard.set(jc, (addProdMinByJobCard.get(jc) ?? 0) + mins);
+      const day = dayKey(r.date);
+      if (day) addProdMinByDate.set(day, (addProdMinByDate.get(day) ?? 0) + mins);
     }
   } catch {
     addProdTotalMin = 0;
     addProdMinByJobCard.clear();
+    addProdMinByDate.clear();
   }
 
   const standardMins = hoursPerDay * 60;
@@ -1823,25 +1926,17 @@ app.get("/history", async (c) => {
     let role: "PIC1" | "PIC2" | "MIXED" = "PIC1";
     const rolesSeen = new Set<"PIC1" | "PIC2">();
 
+    // Minutes follow the payslip rule: the card's two PIC slots, half each.
+    // The piece scans below only describe which pieces the worker did.
+    myMinutes = creditCardToPics(jc.estMinutes || 0, jc).get(workerId) ?? 0;
+    const isInCardSlot = jc.pic1Id === workerId || jc.pic2Id === workerId;
+
     if (pieces.length > 0) {
-      // Per-piece minute base. Normal depts store per-PIECE estMinutes, so each
-      // piece row carries jc.estMinutes (summing over the piece rows the worker
-      // did = their share of the JC). Merged FAB_CUT cards store the per-SET
-      // TOTAL on the JC (not per-piece), so the per-piece base is that total ÷
-      // piece count — a worker who did every piece sums to the stored total
-      // (credited once), not total × piece count (the 3× over-count this fix
-      // removes); a worker who did only some pieces still gets their pro-rata
-      // share. Co-pic halving (÷ picCount) then applies per piece as before.
-      const perPieceMinutes =
-        (jc.departmentCode ?? "") === "FAB_CUT"
-          ? (jc.productionTimeMinutes || jc.estMinutes || 0) / Math.max(1, pieces.length)
-          : jc.estMinutes || 0;
       for (const s of pieces) {
         const isPic1 = s.pic1Id === workerId;
         const isPic2 = s.pic2Id === workerId;
         if (!isPic1 && !isPic2) continue;
         const picCount = (s.pic1Id ? 1 : 0) + (s.pic2Id ? 1 : 0);
-        myMinutes += perPieceMinutes / Math.max(1, picCount);
         piecesWorked++;
         if (picCount >= 2) {
           piecesShared++;
@@ -1851,7 +1946,12 @@ app.get("/history", async (c) => {
         if (isPic1) rolesSeen.add("PIC1");
         if (isPic2) rolesSeen.add("PIC2");
       }
-      if (piecesWorked === 0) continue;
+      if (piecesWorked === 0 && !isInCardSlot) continue;
+      if (piecesWorked === 0) {
+        rolesSeen.add(jc.pic1Id === workerId ? "PIC1" : "PIC2");
+        const otherPic = jc.pic1Id === workerId ? jc.pic2Id : jc.pic1Id;
+        if (otherPic) sharedIds.add(otherPic);
+      }
       role =
         rolesSeen.size === 2
           ? "MIXED"
@@ -1860,18 +1960,8 @@ app.get("/history", async (c) => {
             : "PIC1";
     } else {
       // Legacy path (pre piece_pics — single-JC PIC tracking).
-      // B2 fix (2026-05-11 audit): jc.estMinutes is per-UNIT; the pieces
-      // path above implicitly sums across pieces (one row per piece), but
-      // the legacy path treats the JC as a single chunk and forgot to
-      // multiply by wipQty. Result: a worker on a 6-unit divan JC (10 min
-      // per unit, no co-pic) was credited 10 min not 60 → under-payment.
-      // Mirror the pieces-path math: jc.estMinutes × wipQty ÷ coPicCount.
-      // jcMinutesTotal applies that ×wipQty for normal depts and skips it for
-      // FAB_CUT (estMinutes is already the per-SET total there) — keeps this
-      // legacy credit consistent with the FAB_CUT pieces-path base above.
-      if (jc.pic1Id !== workerId && jc.pic2Id !== workerId) continue;
+      if (!isInCardSlot) continue;
       const coPicCount = (jc.pic1Id ? 1 : 0) + (jc.pic2Id ? 1 : 0);
-      myMinutes = jcMinutesTotal(jc.estMinutes || 0, jc) / Math.max(1, coPicCount);
       piecesWorked = 1;
       piecesShared = coPicCount >= 2 ? 1 : 0;
       role = jc.pic1Id === workerId ? "PIC1" : "PIC2";
@@ -1888,7 +1978,7 @@ app.get("/history", async (c) => {
       departmentCode: jc.departmentCode ?? "",
       estMinutes: jc.estMinutes,
       actualMinutes: jc.actualMinutes,
-      myMinutes: Math.round(myMinutes),
+      myMinutes,
       piecesWorked,
       piecesShared,
       totalPieces: pieces.length || (jc.wipQty || 1),
@@ -1951,6 +2041,18 @@ app.get("/history", async (c) => {
       };
     prev.productionMinutes += c2.myMinutes || 0;
     if (!prev.departmentName) prev.departmentName = c2.departmentCode;
+    dailyMap.set(d, prev);
+  }
+  // Approved extra time lands on its own day, as in the period total.
+  for (const [d, mins] of addProdMinByDate) {
+    const prev =
+      dailyMap.get(d) ?? {
+        date: d,
+        departmentName: "",
+        workingMinutes: wheMinutesByDate.get(d) ?? 0,
+        productionMinutes: 0,
+      };
+    prev.productionMinutes += mins;
     dailyMap.set(d, prev);
   }
   const daily = Array.from(dailyMap.values())
@@ -2027,6 +2129,8 @@ app.get("/history", async (c) => {
     // Extra production time credited to the numerator this period (display).
     addProdMinutes: addProdTotalMin,
     efficiencyPct,
+    // Helper / 杂工 (owner 2026-11-11): no personal efficiency — the phone shows "—".
+    isHelper: myEff?.isHelper ?? false,
     // The two halves of efficiencyPct itself, so the phone can show
     // Production Hours (prod-dept hours) and Standard Production Duration (credited minutes)
     // that divide to exactly the Efficiency % beside them.
@@ -2084,6 +2188,10 @@ type PayslipRow = {
   otPhHours?: number | null;
   advanceDeductionSen?: number | null;
   advance_deduction_sen?: number | null;
+  pieceWagesSen?: number | null;
+  piece_wages_sen?: number | null;
+  kpiAllowanceSen?: number | null;
+  kpi_allowance_sen?: number | null;
   status?: string | null;
 };
 
@@ -2102,12 +2210,34 @@ app.get("/payslips", async (c) => {
   await ensurePayrollTaxColumns(c.var.DB);
   // Same for payslips.advance_deduction_sen and the employee_advances table.
   await ensureAdvanceTables(c.var.DB);
+  await ensureOutsourcePieceTables(c.var.DB);
+  // The history SELECT names payslips.kpi_allowance_sen (worker KPI, 2026-12-01):
+  // without it My Pay never showed the KPI line from a stored payslip.
+  await ensureKpiAllowanceColumn(c.var.DB);
 
   // Current-month key for the snapshot. Computed up front so the cache_key is
   // stable for the whole request; the live compute below re-derives the same
   // period from `now`.
   const snapNow = new Date();
   const snapPeriod = `${snapNow.getFullYear()}-${String(snapNow.getMonth() + 1).padStart(2, "0")}`;
+
+  let pieceLines: Awaited<ReturnType<typeof loadWorkerPieceLines>> = [];
+  let piecePending: { completedDate: string; poNo: string; itemCode: string; quantity: number }[] = [];
+  const outsourceRow = await c.var.DB.prepare("SELECT is_outsource FROM workers WHERE id = ?")
+    .bind(workerId)
+    .first<{ is_outsource?: unknown; isOutsource?: unknown }>();
+  if (outsourceRow?.is_outsource ?? outsourceRow?.isOutsource) {
+    try {
+      const synced = await syncScannedPieceRecords(c.var.DB, snapPeriod);
+      piecePending = synced.pending
+        .filter((p) => p.kind === "NO_RATE" && p.workerIds.includes(workerId))
+        .map((p) => ({ completedDate: p.completedDate, poNo: p.poNo, itemCode: p.missing.join(", "), quantity: p.quantity }));
+    } catch (e) {
+      console.error(`[worker/payslips] piece sync failed for ${workerId} ${snapPeriod}, showing saved piece wages only:`, e);
+    }
+    pieceLines = await loadWorkerPieceLines(c.var.DB, workerId, snapPeriod);
+  }
+  const pieceWagesSen = pieceLines.reduce((sum, line) => sum + line.amountSen, 0);
 
   // Cache-aside snapshot (lazy recompute-on-READ). Freshness = MAX across the
   // labor + efficiency inputs (working_hour_entries, payroll_hour_deductions,
@@ -2139,9 +2269,9 @@ app.get("/payslips", async (c) => {
       // The suffix retires snapshots built before a fix to what history
       // carries (":adv" the salary advance, ":late" the late charge priced
       // from a per-day worker's day rate, ":daily" the per-day fields on the
-      // current month, ":past" each past month's status), so no cached month
-      // hides one.
-      cacheKey: `${workerId}:${snapPeriod}:adv:late:daily:past`,
+      // current month, ":past" each past month's status, ":piece" each month's
+      // piece wages), so no cached month hides one.
+      cacheKey: `${workerId}:${snapPeriod}:adv:late:daily:past:piece`,
     },
     async (db) => {
 
@@ -2155,7 +2285,8 @@ app.get("/payslips", async (c) => {
     `SELECT id, employeeId, period, status, basicSalarySen, totalOtSen, allowancesSen,
             grossPaySen, netPaySen, epfEmployeeSen, socsoEmployeeSen,
             eisEmployeeSen, pcbSen, pcb_status, absentDays, absenceDeductionSen,
-            otWeekdayHours, otSundayHours, otPhHours, advance_deduction_sen
+            otWeekdayHours, otSundayHours, otPhHours, advance_deduction_sen, piece_wages_sen,
+            kpi_allowance_sen
        FROM payslips
       WHERE employeeId = ?
       ORDER BY period DESC`,
@@ -2271,6 +2402,11 @@ app.get("/payslips", async (c) => {
     // showed Net below Gross with nothing in between to explain the gap.
     advanceDeductionSen: Number(r.advanceDeductionSen ?? r.advance_deduction_sen ?? 0) || 0,
     advanceDays: advancesByPeriod.get(r.period) ?? [],
+    pieceWagesSen: Number(r.pieceWagesSen ?? r.piece_wages_sen ?? 0) || 0,
+    // The settled KPI payout inside allowancesSen (2026-12-01), shown as its
+    // own line. The running month's live estimate has none: a KPI month pays
+    // only once it is settled, which a running month never is.
+    kpiAllowanceSen: Number(r.kpiAllowanceSen ?? r.kpi_allowance_sen ?? 0) || 0,
     // DRAFT until the office approves it; the per-day card tags it Estimate.
     status: r.status ?? null,
   }));
@@ -2455,6 +2591,14 @@ app.get("/payslips", async (c) => {
   const leadershipAllowanceSen = resolveLeadershipAllowanceSen(
     effCfg?.leadershipAllowanceSen,
   );
+  // KPI allowance (owner 2026-12-02) — the same to-date estimate shape as the
+  // efficiency allowance: this month's KPI payout so far, not pro-rated until
+  // the office generates the payslip. The worker sees the money only, never a
+  // KPI card. 0 for a worker without a KPI.
+  const kpiAllowanceSen =
+    (await workerKpiPayoutsForPayroll(c, period, [
+      { id: workerId, departmentCode: auth.worker.departmentCode ?? null },
+    ])).get(workerId) ?? 0;
 
   // The stored payslip for this period, if the office has generated one.
   // DRAFT (or none) → the numbers above are an estimate.
@@ -2489,8 +2633,9 @@ app.get("/payslips", async (c) => {
           otSen: labor.payroll.otPaySen,
           efficiencyAllowanceSen,
           leadershipAllowanceSen,
+          kpiAllowanceSen,
           estimatedGrossSen:
-            labor.payroll.grossSen + efficiencyAllowanceSen + leadershipAllowanceSen,
+            labor.payroll.grossSen + efficiencyAllowanceSen + leadershipAllowanceSen + kpiAllowanceSen,
           // Per-day detail so My Pay can show WHICH days were absent / had OT /
           // were late-or-short (each docked day + the hours docked).
           absentDates: dayDetail.absentDates,
@@ -2518,7 +2663,19 @@ app.get("/payslips", async (c) => {
     },
   );
 
-  return c.json({ success: true, data: payslipsData });
+  return c.json({
+    success: true,
+    data: {
+      ...payslipsData,
+      current: {
+        ...payslipsData.current,
+        estimatedGrossSen: payslipsData.current.estimatedGrossSen + pieceWagesSen,
+        pieceWagesSen,
+        pieceLines,
+        piecePending,
+      },
+    },
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -2737,6 +2894,8 @@ app.get("/payslip/:period", async (c) => {
       otPHAmount: num("otPhAmtSen"),
       totalOT: num("totalOtSen"),
       allowances: num("allowancesSen"),
+      // The settled KPI payout inside allowances, printed on its own line.
+      kpiAllowanceSen: Number(row.kpiAllowanceSen ?? row.kpi_allowance_sen ?? 0) || 0,
       grossPay: num("grossPaySen"),
       epfEmployee: num("epfEmployeeSen"),
       epfEmployer: num("epfEmployerSen"),
@@ -3592,7 +3751,8 @@ app.get("/team-stats", async (c) => {
   const { worker } = auth;
 
   // Date defaults: last 7 days inclusive.
-  const today = new Date();
+  // Malaysia day — the Worker's clock is UTC (P2, check-clock-dates).
+  const today = mytWallClock();
   const defaultTo = today.toISOString().slice(0, 10);
   const sixDaysAgo = new Date(today.getTime() - 6 * 86400000);
   const defaultFrom = sixDaysAgo.toISOString().slice(0, 10);
@@ -3622,9 +3782,10 @@ app.get("/team-stats", async (c) => {
   // ---- Resolve every team worker (active workers whose dept set intersects
   // the leader's). We pull ACTIVE workers and parse their JSON client-side
   // (≤50 active workers, brute force is fine).
+  // The team = people employed today (one employment rule, owner 2026-11-21).
   const allWorkersRes = await c.var.DB.prepare(
-    "SELECT id, departmentCode, departmentCodes FROM workers WHERE status = 'ACTIVE'",
-  ).all<{
+    `SELECT id, departmentCode, departmentCodes FROM workers WHERE ${employedOnSql("")}`,
+  ).bind(...employedOnParams(todayYmdMY())).all<{
     id: string;
     departmentCode: string | null;
     departmentCodes: string | null;
@@ -3685,9 +3846,18 @@ app.get("/team-stats", async (c) => {
     category: "SOFA" | "BEDFRAME";
     workingMinutes: number;
     productionMinutes: number;
+    /** Helpers / 杂工 (owner 2026-11-11): their part of the two figures above. */
+    helperWorkingMinutes: number;
+    helperProductionMinutes: number;
     workerIds: Set<string>;
   };
   const cells = new Map<CellKey, Cell>();
+  const teamHelpers = await helperWorkerIds(c.var.DB);
+  // A helper is a helper only on a day he scanned nothing (owner 2026-11-18
+  // 「当他们scan了 就代表那天不是helper了」): his hours wait until the cards
+  // say which days he scanned.
+  const helperHours: { cell: Cell; key: string; m: number }[] = [];
+  const helperScanDays = new Set<string>();
   for (const dc of leaderDepts) {
     for (const cat of CATEGORIES) {
       cells.set(cellKey(dc, cat), {
@@ -3695,6 +3865,8 @@ app.get("/team-stats", async (c) => {
         category: cat,
         workingMinutes: 0,
         productionMinutes: 0,
+        helperWorkingMinutes: 0,
+        helperProductionMinutes: 0,
         workerIds: new Set<string>(),
       });
     }
@@ -3707,7 +3879,7 @@ app.get("/team-stats", async (c) => {
     const idPh = idArr.map(() => "?").join(",");
     const deptPh = leaderDepts.map(() => "?").join(",");
     const wheRes = await c.var.DB.prepare(
-      `SELECT workerId, departmentCode, category, hours
+      `SELECT workerId, departmentCode, category, hours, date
          FROM working_hour_entries
         WHERE workerId IN (${idPh})
           AND departmentCode IN (${deptPh})
@@ -3725,7 +3897,9 @@ app.get("/team-stats", async (c) => {
       if (cat !== "SOFA" && cat !== "BEDFRAME") continue;
       const cell = cells.get(cellKey(r.departmentCode, cat));
       if (!cell) continue;
-      cell.workingMinutes += Math.round((Number(r.hours) || 0) * 60);
+      const m = Math.round((Number(r.hours) || 0) * 60);
+      cell.workingMinutes += m;
+      if (teamHelpers.has(r.workerId)) helperHours.push({ cell, key: `${r.workerId}|${String((r as { date?: unknown }).date ?? "").slice(0, 10)}`, m });
       cell.workerIds.add(r.workerId);
     }
   }
@@ -3826,19 +4000,29 @@ app.get("/team-stats", async (c) => {
       // estMinutes is ALREADY the per-SET total — ×wipQty would 3× it).
       const mins = jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc);
       cell.productionMinutes += mins;
+      // A helper on a card scanned that day: a worker that day, his output counts.
+      for (const id of onJc) if (teamHelpers.has(id)) helperScanDays.add(`${id}|${String(jc.completedDate ?? "").slice(0, 10)}`);
       for (const id of onJc) cell.workerIds.add(id);
     }
   }
+  for (const h of helperHours) if (!helperScanDays.has(h.key)) h.cell.helperWorkingMinutes += h.m;
 
   const rows = Array.from(cells.values()).map((cell) => ({
     departmentCode: cell.departmentCode,
     category: cell.category,
     workingMinutes: cell.workingMinutes,
     productionMinutes: cell.productionMinutes,
+    // Production efficiency — helpers left out; Overall = everyone (owner 2026-11-11).
+    // Overall (owner 2026-12-09) — helpers in.
     efficiencyPct:
       cell.workingMinutes > 0
         ? Math.round((cell.productionMinutes / cell.workingMinutes) * 100)
         : 0,
+    overallPct:
+      cell.workingMinutes > 0
+        ? Math.round((cell.productionMinutes / cell.workingMinutes) * 100)
+        : 0,
+    helperWorkingMinutes: cell.helperWorkingMinutes,
     workerCount: cell.workerIds.size,
   }));
 
@@ -3898,7 +4082,8 @@ app.get("/department-performance", async (c) => {
   const { worker } = auth;
 
   // Date defaults: last 7 days inclusive.
-  const today = new Date();
+  // Malaysia day — the Worker's clock is UTC (P2, check-clock-dates).
+  const today = mytWallClock();
   const defaultTo = today.toISOString().slice(0, 10);
   const sixDaysAgo = new Date(today.getTime() - 6 * 86400000);
   const defaultFrom = sixDaysAgo.toISOString().slice(0, 10);
@@ -4220,51 +4405,11 @@ app.get("/department-performance", async (c) => {
         workerIds: jcWorkerIds,
       });
 
-      // Per-worker pro-rated share — same logic as the admin endpoint.
-      // B3 fix: pieces path iterates pieces.length (= wipQty) times so
-      // jcMins-per-piece sums to total naturally. Legacy path treats the
-      // JC as one chunk → needs × wipQty.
+      // Per-worker share — the payslip rule, same as the admin endpoint.
       const jcMins = jc.estMinutes ?? jc.actualMinutes ?? 0;
-      const pieces = picsByJc.get(jc.id) ?? [];
-      const perWorkerMins = new Map<string, number>();
-      if (pieces.length > 0) {
-        // Per-piece minute base. Non-FAB_CUT: jcMins is per-piece, so each
-        // piece row credits jcMins (summed over pieces.length ≈ wipQty → JC
-        // total). FAB_CUT stores the per-SET total on the JC (not per-piece),
-        // so the per-piece base is total ÷ piece count — keeps the per-piece
-        // sum equal to jcMinutesTotal instead of total × piece count (the 3×
-        // over-count this fix removes). Mirrors department-performance.ts.
-        const perPieceMins =
-          (jc.departmentCode ?? "") === "FAB_CUT"
-            ? jcMinutesTotal(jcMins, jc) / Math.max(1, pieces.length)
-            : jcMins;
-        for (const s of pieces) {
-          const picCount = (s.pic1Id ? 1 : 0) + (s.pic2Id ? 1 : 0);
-          const share = perPieceMins / Math.max(1, picCount);
-          if (s.pic1Id) {
-            perWorkerMins.set(
-              s.pic1Id,
-              (perWorkerMins.get(s.pic1Id) ?? 0) + share,
-            );
-          }
-          if (s.pic2Id) {
-            perWorkerMins.set(
-              s.pic2Id,
-              (perWorkerMins.get(s.pic2Id) ?? 0) + share,
-            );
-          }
-        }
-      } else {
-        // jcMinutesTotal applies the ×wipQty for normal depts and skips it for
-        // FAB_CUT (jcMins is already the per-SET total there).
-        const picCount = (jc.pic1Id ? 1 : 0) + (jc.pic2Id ? 1 : 0);
-        const share = jcMinutesTotal(jcMins, jc) / Math.max(1, picCount);
-        if (jc.pic1Id) perWorkerMins.set(jc.pic1Id, share);
-        if (jc.pic2Id) perWorkerMins.set(jc.pic2Id, share);
-      }
+      const perWorkerMins = creditCardToPics(jcMins, jc);
 
-      for (const [wid, rawMins] of perWorkerMins) {
-        const myMins = Math.round(rawMins);
+      for (const [wid, myMins] of perWorkerMins) {
         let wc = day.workersByWorker.get(wid);
         if (!wc) {
           wc = {
@@ -4303,6 +4448,9 @@ app.get("/department-performance", async (c) => {
     }
   }
 
+  // Helpers / 杂工 (owner 2026-11-11): kept in the hours, left out of production
+  // efficiency, no personal efficiency (0 + isHelper → the phone shows "—").
+  const leaderHelpers = await helperWorkerIds(c.var.DB);
   const daily = Array.from(byDate.entries())
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([date, cell]) => {
@@ -4312,10 +4460,13 @@ app.get("/department-performance", async (c) => {
           workerName: workerNameById.get(w.workerId) ?? "",
           workingMinutes: w.workingMinutes,
           productionMinutes: w.productionMinutes,
+          // Owner 2026-12-09: helpers have their own efficiency too.
           efficiencyPct:
             w.workingMinutes > 0
               ? Math.round((w.productionMinutes / w.workingMinutes) * 100)
               : 0,
+          // A helper who scanned that day is a worker that day (owner 2026-11-18).
+          ...(leaderHelpers.has(w.workerId) && w.productionMinutes <= 0 ? { isHelper: true } : {}),
           jobs: w.jobs
             .slice()
             .sort((a, b) => b.productionMinutes - a.productionMinutes),
@@ -4339,14 +4490,24 @@ app.get("/department-performance", async (c) => {
         }))
         .sort((a, b) => b.productionMinutes - a.productionMinutes);
 
+      let hw = 0;
+      let hp = 0;
+      for (const w of workers) if (w.isHelper) { hw += w.workingMinutes; hp += w.productionMinutes; }
       return {
         date,
         workingMinutes: cell.workingMinutes,
         productionMinutes: cell.productionMinutes,
+        // Overall (owner 2026-12-09) — helpers in.
         efficiencyPct:
           cell.workingMinutes > 0
             ? Math.round((cell.productionMinutes / cell.workingMinutes) * 100)
             : 0,
+        overallPct:
+          cell.workingMinutes > 0
+            ? Math.round((cell.productionMinutes / cell.workingMinutes) * 100)
+            : 0,
+        helperWorkingMinutes: hw,
+        helperProductionMinutes: hp,
         workers,
         jobs,
       };
@@ -4354,6 +4515,7 @@ app.get("/department-performance", async (c) => {
 
   const totalWorking = daily.reduce((s, r) => s + r.workingMinutes, 0);
   const totalProduction = daily.reduce((s, r) => s + r.productionMinutes, 0);
+  const totalHw = daily.reduce((s, r) => s + r.helperWorkingMinutes, 0);
 
   return c.json({
     success: true,
@@ -4375,10 +4537,17 @@ app.get("/department-performance", async (c) => {
         // Hrs card sums both so the operator can reconcile the two.
         productionWorkingMinutes: totalProductionWorkingMinutes,
         nonProductionWorkingMinutes: totalNonProductionWorkingMinutes,
+        // Production efficiency — helpers left out; Overall = everyone.
+        // Overall (owner 2026-12-09) — helpers in.
         efficiencyPct:
           totalWorking > 0
             ? Math.round((totalProduction / totalWorking) * 100)
             : 0,
+        overallPct:
+          totalWorking > 0
+            ? Math.round((totalProduction / totalWorking) * 100)
+            : 0,
+        helperWorkingMinutes: totalHw,
         workerCount: workerIds.size,
       },
       daily,
@@ -4437,7 +4606,7 @@ app.post("/rack-bulk-stock-in", async (c) => {
       return c.json({ ok: false, error: "rack not found" }, 404);
     }
 
-    const today = new Date().toISOString().split("T")[0];
+    const today = todayYmdMY();
     const now = new Date().toISOString();
     // Atomic (audit H1): build EVERY write into one db.batch() so a mid-loop
     // failure can't half-stock the rack, and a retry can't double-insert

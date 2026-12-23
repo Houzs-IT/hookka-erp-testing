@@ -169,7 +169,7 @@ test("picking a main chip drops a sheet Status filter at every width", () => {
 
 test("Show N orders is the real applyFilters count over the real rows", () => {
   assert.match(sheet, /applyFilters\(rows, columns, built as Record<string, ActiveFilter>, search\)\.length/);
-  assert.match(sheet, /n === 1 \? "Show 1 order" : `Show \$\{n\} orders`/);
+  assert.match(sheet, /n === 1 \? `Show 1 \$\{noun\}` : `Show \$\{n\} \$\{noun\}s`/);
   assert.match(screen, /rows=\{allRows\}\s*search=\{dq\}/);
 });
 
@@ -181,16 +181,18 @@ test("one SalesFilterSheet at every width; the shared FilterSheet itself is unch
 });
 
 test("Sort & filter sheet: no Sort | Filter switch; the Sort section at every width (owner 2026-10-27); list sorting untouched", () => {
-  assert.ok(sheet.includes('title="Filter orders"')); // the approved design title
+  assert.ok(sheet.includes('"Filter orders"')); // the approved design title (the default; Invoices pass variant)
   assert.doesNotMatch(sheet, /SegmentedSwitch|onSort|TOP_SORTS|SortList/);
   // The list bar button opens this sheet at every width, so the screen always opts in.
   assert.match(screen, /\n\s*withSort\s*\n/);
   assert.ok(!screen.includes("withSort={tablet}"));
-  assert.match(sheet, /withSort = false,/);
-  assert.ok(sheet.includes("{withSort ? <SortBy columns={columns} sort={draftSort} onChange={setDraftSort} /> : null}"));
-  // The list still sorts exactly as before: same state, default and applySort.
-  assert.ok(screen.includes("const [sort, setSort] = useState<Sort>(source.defaultSort ?? null);"));
-  assert.ok(screen.includes("return applySort(filtered, source.columns, sort);"));
+  assert.match(sheet, /withSort = variant === "invoices",/);
+  assert.ok(sheet.includes("{withSort ? <SortBy columns={columns} sort={draftSort} onChange={setDraftSort} mainSorts={mainSorts} /> : null}"));
+  // The list still sorts exactly as before: same default and applySort. The sort now lives in the
+  // URL view state with the search and filters (BUG-2026-12-01-647), so Back keeps it.
+  assert.ok(screen.includes("q: \"\", chip: OPEN_CHIP, filters: {}, sort: source.defaultSort ?? null,"));
+  // Same applySort; rows with an empty sort value (no Expected DD) then go last (BUG-2026-12-01-650).
+  assert.ok(screen.includes("return emptyLast(applySort(filtered, source.columns, sort), sortCol ? (r) => sortCol.value(r) : null);"));
 });
 
 // ── Summary card layout ────────────────────────────────────────────────────

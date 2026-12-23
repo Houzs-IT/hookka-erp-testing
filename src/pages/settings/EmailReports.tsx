@@ -37,8 +37,8 @@ const REPORTS: { kind: Kind; title: string; description: string }[] = [
   },
   {
     kind: "efficiency",
-    title: "Production Efficiency & Revenue",
-    description: "Today's per-worker and per-department efficiency, plus production revenue (same figure as the dashboard).",
+    title: "Production Efficiency",
+    description: "Per-worker and per-department efficiency for the previous working day.",
   },
   {
     kind: "brief",

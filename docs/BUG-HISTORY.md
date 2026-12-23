@@ -1,19 +1,32 @@
 # Bug History
-> **Last verified: 2026-11-20**: newest entry BUG-2026-11-20-500 (branch `fix/ready-before-packing-pillow-only`, to `staging`); BUG-2026-11-20-499 marked narrowed.
-> **Last verified: 2026-11-20**: newest entry BUG-2026-11-20-499 (branch `fix/ready-before-packing`, to `staging`; 427-498 are taken on other branches).
-> **Last verified: 2026-11-11**: BUG-2026-11-11-426 marked reverted on staging (branch `fix/revert-1337-revenue-line-replay`); main's BUG-2026-11-11-498 (#1318) is the fix kept; nothing else re-checked.
-> **Last verified: 2026-11-11**: newest entry BUG-2026-11-11-426 (branch `fix/production-revenue-line-replay`, to `staging`; 394-425 not checked on other branches).
-> **Last verified: 2026-10-26**: newest entry BUG-2026-10-26-393 (branch `fix/staging-password-from-secret`, to `staging`; 383-392 are taken on other branches).
-> **Last verified: 2026-10-23**: newest entry BUG-2026-10-23-382 (branch `feat/2fa-login-code-step`, to `staging`).
-> **Last verified: 2026-10-22**: newest entry BUG-2026-10-22-381 (branch `feat/dashboard-feed-snapshot`, to `staging`; 347-380 are taken on `main`).
-> **Last verified: 2026-10-22**: newest entries BUG-2026-10-22-350 / -351 (round 5; 349's mobile-impact line updated) — open, code-reading findings, prod UNMEASURED.
-> **Last verified: 2026-10-22**: newest entries BUG-2026-10-22-347 / -348 / -349 (branch `design/mobile-invoicesv2`, to `staging`) — all open, code-inspection findings logged for backend review, nothing fixed, prod UNMEASURED.
-> **Last verified: 2026-10-21**: newest entry BUG-2026-10-21-346 (branch `design/mobile-products-v2`, to `staging`; committed `31afa056`; 344 and 345 are Procurement's, from `design/mobile-procurement`).
-> **Last verified: 2026-10-21**: newest entries BUG-2026-10-21-344 / -345 (branch `design/mobile-procurement`, to `staging`) — both 🔴 open, logged for backend review, nothing fixed.
-> **Last verified: 2026-10-19**: newest entry BUG-2026-10-19-336 (branch `fix/dashboard-period-keeps-scroll`, to `staging`).
-> **Last verified: 2026-10-19**: newest entry BUG-2026-10-19-335 (branch `fix/chart-click-focus-box`, to `staging`; 334 is taken on both branches).
+
+> **New entries do not go in this file (2026-10-21).** Write each new bug as its own file,
+> `docs/bugs/BUG-YYYY-MM-DD-NNN.md`, with the same `## BUG-… — title` heading. This file is
+> the archive up to BUG-2026-10-21-380. Every branch used to insert its entry and a
+> verified-stamp line at the same spot near the top, so every merge to `main` put every
+> other open PR into conflict; a new file never conflicts. Do not add stamp lines here
+> either: `check-docs-freshness.mjs` fails a PR that adds an entry or a stamp to this file.
+
+> **Last verified: 2026-10-20**: newest entries BUG-2026-10-20-355 to -357 (branch `claude/t006-pi-caps-main-096a64`, to main, ported from staging T-006 R5 / R8 / R9; 355 to 359 are assigned to this branch); a log, so "verified" means the entry matches the code on its branch.
+> **Last verified: 2026-10-21**: newest entry BUG-2026-10-21-380 (branch `claude/fix-precommit-hang-b6c42d`, to main; highest number seen on any remote branch was 372); a log, so "verified" means the entry matches the code on its branch.
+> **Last verified: 2026-10-20**: BUG-2026-10-20-350 flipped to ✅ after the #1062 prod check.
+> **Last verified: 2026-10-20**: newest entry BUG-2026-10-20-350 (branch `feat/fx-confirm-bank`, to main; 347–349 are taken on other branches); a log, so "verified" means the entry matches the code on its branch.
+> **Last verified: 2026-10-20**: newest entry BUG-2026-10-20-348 (branch `fix/hk0109-cn-convert-customers-updated-at`, to main; number reserved for HK-0109); a log, so "verified" means the entry matches the code on its branch.
+> **Last verified: 2026-10-20**: BUG-2026-10-20-347 gains its PO-side fix (same branch `fix/hk0108-posted-grn-line-pairing`, to main): the correction now moves each line's own PO line.
+> **Last verified: 2026-10-20**: newest entry BUG-2026-10-20-347 (branch `fix/hk0108-posted-grn-line-pairing`, to main); a log, so "verified" means the entry matches the code on its branch.
+> **Last verified: 2026-10-20**: BUG-2026-10-20-349 gains the return-to-stock undo and partial returns (branch `fix/hk0110-delivery-return-caps`, to main).
+> **Last verified: 2026-10-20**: newest entry BUG-2026-10-20-349 (branch `fix/hk0110-delivery-return-caps`, to main; HK-0110); a log, so "verified" means the entry matches the code on its branch.
+> **Last verified: 2026-10-20**: newest entry BUG-2026-10-20-346 (branch `feat/duplicate-pv-ap-receipt`, to main); a log, so "verified" means the entry matches the code on its branch.
+> **Last verified: 2026-10-19**: BUG-2026-10-19-336 added (branch `fix/dashboard-dept-revenue-to-main`, to main, cherry-picked from staging #1008).
+> **Last verified: 2026-10-19**: BUG-2026-10-19-335 added (branch `fix/dashboard-dept-revenue-to-main`, to main, cherry-picked from staging #1006).
+> **Last verified: 2026-10-20**: newest entry BUG-2026-10-20-345 (branch `feat/einvoice-myinvois-tracking`, to main; 343 is taken on another branch); a log, so "verified" means the entry matches the code on its branch.
+> **Last verified: 2026-10-19**: BUG-2026-10-19-344 flipped to ✅ after the #1026 prod check.
+> **Last verified: 2026-10-19**: newest entry BUG-2026-10-19-344 (branch `fix/dashboard-equity-net-assets`, to main; 343 is taken on another branch); a log, so "verified" means the entry matches the code on its branch.
+> **Last verified: 2026-10-19**: newest entry BUG-2026-10-19-340 (branch `fix/hk0107-line-po-keep`, to main; highest number on any remote branch was 334); a log, so "verified" means the entry matches the code on its branch.
+> **Last verified: 2026-10-19**: newest entry BUG-2026-10-19-375 (branch `fix/hk0002-import-blank-keeps`, to main; renumbered from 287, then 342, on rebase; both taken on main); a log, so "verified" means the entry matches the code on its branch.
+> **Last verified: 2026-10-19**: BUG-2026-10-19-334 gains its root cause and fix (branch `fix/scan-no-30s-cap`, to main); the step logs from #1005 caught it on prod.
+> **Last verified: 2026-10-19**: newest entry BUG-2026-10-19-334 (branch `fix/scan-po-step-logs`, to main; 332 and 333 are taken on staging); a log, so "verified" means the entry matches the code on its branch.
 > **Last verified: 2026-10-19**: newest entry BUG-2026-10-19-331 (branch `fix/hk0025-receipts-targeted`, to main; 329 and 330 are taken on main); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-19**: staging<-main sync (branch `chore/sync-staging-from-main-1019`): both sides kept. Main entries staging lacked are added above staging's newest; main's copies of 329 and 330 (the same bugs, ported) are folded into staging's entries as a "Ported to main" line, and a stray 303 heading from the merge was dropped (staging's 303 entry stays).
 > **Last verified: 2026-10-19**: newest entry BUG-2026-10-19-330 (branch `feat/production-overview-default-grid-main`, to `main`, cherry-picked from the staging change; 328 is taken on `main`, 329 on `staging`); a log, so "verified" means the entry matches the code on its branch.
 > **Last verified: 2026-10-19**: newest entry BUG-2026-10-19-329 (branch `fix/ocr-tab-myt-time-main`, to `main`, cherry-picked from the staging fix); a log, so "verified" means the entry matches the code on its branch.
 > **Last verified: 2026-10-18**: BUG-2026-10-18-325 (#980) and -326 (#982) flipped to 🟢 after their prod checks.
@@ -41,32 +54,6 @@
 > **Last verified: 2026-10-16**: newest entry BUG-2026-10-16-305 (branch `feat/finance-v2-reports-4`, to main; 304 is taken on `staging`); a log, so "verified" means the entry matches the code on its branch.
 > **Last verified: 2026-10-16**: BUG-2026-10-16-303 flipped to 🟢 after the #910 prod check (branch `feat/finance-v2-foundation`).
 
-> **Last verified: 2026-10-19**: newest entry BUG-2026-10-19-333 (branch `fix/view-as-loading-state`, to `staging`; 331 is taken on `main`); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-19**: newest entry BUG-2026-10-19-330 (branch `feat/production-overview-default-grid`, to `staging`; 328 is taken on `main`, 329 on `staging`); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-19**: newest entry BUG-2026-10-19-329 (branch `fix/ocr-tab-myt-time`, to `staging`; 328 is taken on `main`); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-18**: newest entry BUG-2026-10-18-327 (branch `fix/staging-duplicate-usepermissions-import`, to `staging`; numbers up to 326 are taken on `main`); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-16**: staging<-main sync (branch `chore/sync-staging-from-main-1016`): both sides kept. Bugs that main logged again under a different number keep staging's number with a "Ported to main" line. Where main reused a number for another entry, main's copy is suffixed `b` (BUG-2026-10-16-293b, BUG-2026-10-14-288b, BUG-2026-09-30-223b).
-> **Last verified: 2026-10-16**: newest entry BUG-2026-10-16-304 (branch `fix/self-apply-skip-existing-column`, to `main`; 302 is taken on `staging`, 303 on `main`); a log, so "verified" means the entry matches the code on that branch.
-> **Last verified: 2026-10-16**: BUG-2026-10-16-302 corrected after the #907 staging run (the cut-off was the app's 30 s timeout after a server stall; branch `docs/bug302-staging-verified`).
-> **Last verified: 2026-10-16**: newest entry BUG-2026-10-16-302 (branch `fix/wip-sync-audit-atomic`, to `staging`; 299 to 301 are taken on other branches); a log, so "verified" means the entry matches the code on that branch.
-> **Last verified: 2026-10-16**: BUG-2026-10-16-291 (DEV-05 A9) now carries BOTH halves
-> measured on staging — the note on a real confirm, and the positive take-from-stock
-> path (order ten, take four, build six) that this entry previously listed as
-> unmeasured. Also notes the availability read lagging a minute after a confirm,
-> which is the query cache and not a stale write (branch `docs/dev05-a9-live-verified`).
-> **Last verified: 2026-10-16**: newest entry BUG-2026-10-16-298 (branch `fix/cached-fetch-inflight-298`, to `staging`); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-16**: newest entry BUG-2026-10-16-297 (branch `fix/production-poll-skip-inflight`, to `staging`); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-16**: newest entry BUG-2026-10-16-296 (branch `fix/po-list-cache-staging`, to `staging`); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-16**: newest entries BUG-2026-10-16-294 and -295 (branch `fix/po-list-cache-staging`, to `staging`; 293 is taken twice on other branches); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-16**: newest entry BUG-2026-10-16-293 (branch `fix/fg-sticker-notes-wrap`, to `staging`; 292 is taken on `main`); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-16**: entry BUG-2026-10-16-291 (branch
-> `fix/dev-05-allocation-loser-note`, DEV-05 A9 + A7 pins, to `staging`). Renumbered
-> twice while this branch sat open: -223 was taken by the DO duplicate-guard bug, then
-> -273 by the stock-take price-list bug. Highest on staging at the merge was -290.
-> A log, so "verified" means this entry matches the code on its branch, not that every
-> older entry was re-checked.
-> **Last verified: 2026-10-15**: newest entry BUG-2026-10-15-290 (branch `design/mobile-home-dashboard`, to staging; open, logged only). Logged on that branch as 289, renumbered to 290 in the staging merge because staging's BOM DRAFT entry took 289 first; 290 unused on `upstream/staging` and `upstream/main`; a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-15**: newest entry BUG-2026-10-15-289 (branch `feat/bom-draft-activate`, to staging; no open PR holds 289); a log, so "verified" means the entry matches the code on its branch.
 > **Last verified: 2026-10-16**: newest entry BUG-2026-10-16-303 (branch `fix/pv-print-bill-date`, to main; 302 is taken on `staging`); a log, so "verified" means the entry matches the code on its branch.
 > **Last verified: 2026-10-16**: newest entry BUG-2026-10-16-301 (branch `fix/resigned-month-absence`, to main; no open PR holds 301); a log, so "verified" means the entry matches the code on its branch.
 > **Last verified: 2026-10-16**: newest entry BUG-2026-10-16-300 (branch `fix/po-edit-save-rowid`, to main; no open PR holds 300); a log, so "verified" means the entry matches the code on its branch.
@@ -100,6 +87,8 @@
 > **Last verified: 2026-10-12**: newest entry BUG-2026-10-12-276 (branch `fix/po-picker-duplicate-supplier-rows`, to main); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-10-09**: newest entry BUG-2026-10-09-275 (branch `fix/undone-labour-post-hides-payroll`, to main); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-10-09**: newest entry BUG-2026-10-09-274 (branch `fix/do-accessory-uom`, to main); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
+> **Last verified: 2026-10-09**: BUG-2026-10-09-272 follow-up (branch `fix/worker-i18n-single-words`, to staging then main): single-word worker labels translated; a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
+> **Last verified: 2026-10-09**: newest entry BUG-2026-10-09-272 (branch `fix/worker-i18n-popups-and-date`, to staging then main); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-10-09**: newest entry BUG-2026-10-09-273 (branch `fix/stock-take-price-list-sen`; 272 is on `staging`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-10-09**: newest entry BUG-2026-10-09-271 (branch `fix/co-scan-po-creates-co`, to main); a log, so "verified" means the entry matches the code on its branch.
 > **Last verified: 2026-10-09**: BUG-2026-10-09-270 got a follow-up, the sync job timeout raised to 45 minutes (branch `fix/staging-sync-timeout`, to main).
@@ -123,55 +112,25 @@
 > **Last verified: 2026-10-05**: newest entry BUG-2026-10-05-254 (branch `fix/bom-minutes-leading-zero-main`, to main); a log, so "verified" means the entry matches the fix it describes.
 > **Last verified: 2026-10-05**: newest entry BUG-2026-10-05-253 (branch `feat/kpi-assign-unassign-to-main`, to main; 252 is taken on staging).
 > **Last verified: 2026-10-02**: newest entry BUG-2026-10-02-251 (branch `feat/finance-row-menu-esc`; renumbered from 250, which `main` took first; 249 is on `staging`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
-> **Last verified: 2026-10-06**: BUG-2026-10-06-259 follow-up 2 no longer claims a before-statutory note; the note was removed (branch `fix/pay-card-drop-statutory-note`, to staging).
-> **Last verified: 2026-10-06**: BUG-2026-10-06-259 got a second follow-up, monthly workers use the same card (branch `feat/pay-card-all-workers`, to staging); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-06**: BUG-2026-10-06-259 got a follow-up (past months use the per-day card too) and main's BUG-2026-10-05-258 entry was copied in with its fix (branch `feat/daily-pay-card-past-months`, to staging); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-06**: newest entry BUG-2026-10-06-259 (branch `feat/daily-pay-card`, to staging; 258 is on `main`); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-05**: newest entry BUG-2026-10-05-257 (branch `fix/worker-pay-advance-line`, to staging; 254 and 255 are on `main`, 256 is on open branch `fix/backfill-zero-minutes-open-cards`); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-05**: newest entry BUG-2026-10-05-253 (branch `feat/kpi-assign-unassign`, to staging); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-02**: newest entry BUG-2026-10-02-252 (branch `fix/dashboard-exp-kpi-scale`, to staging; 251 is taken on `main`); a log, so "verified" means the entry matches the code on its branch.
-> **Last verified: 2026-10-02** (branch `chore/sync-staging-from-main-1002`, staging<-main merge): both logs merged, one copy of each entry. Numbering follows `main`: staging's BUG-2026-10-01-241 (accessories got every job card twice) is the same bug as main's BUG-2026-10-01-244, so staging's entry is dropped for main's (which has the (FC) follow-up), and 241 now means main's DEV-08 entry. Main-only entries 238, 237, 241, 243 to 247 and 250 added.
-> **Last verified: 2026-10-02**: BUG-2026-10-01-240 got a second follow-up (the email is now summary only; branch `feat/schedule-dept-share-table`, to staging); a log, so "verified" means the entry matches the code on its branch, not that every older entry is still true.
-> **Last verified: 2026-10-02**: BUG-2026-10-01-240 got a follow-up paragraph (the "Show full list" row, branch `fix/schedule-email-full-list-row`, to staging); a log, so "verified" means the entry matches the code on its branch, not that every older entry is still true.
-> **Last verified: 2026-10-02**: newest entry BUG-2026-10-02-248 (branch `fix/efficiency-email-dept-table`, to staging); a log, so "verified" means the entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-10-02**: newest entry BUG-2026-10-02-250 (branch `feat/m-install-and-desktop-switch`, to main); a log, so "verified" means the entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-10-02**: BUG-2026-10-01-240 got a follow-up (the Schedule email is now summary only; branch `feat/schedule-summary-email-to-main`, to main); a log, so "verified" means the entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-10-02**: newest entry BUG-2026-10-02-248 (branch `feat/email-reports-to-main`, to main); entries -221, -232, -240 and -248 are the Email Reports phone and size fixes brought over from staging; a log, so "verified" means the entries match the code on this branch, not that every older entry is still true.
-> **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-242 (branch `fix/worker-login-signin-text`, to staging then main); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
-> **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-241 (branch `fix/accessory-l1-only-job-cards`, to staging; now BUG-2026-10-01-244, main's number, since the 2026-10-02 sync); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-240 (branch `fix/schedule-email-size`, to staging); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-239 (branch `fix/worker-login-keypad-capture`, to staging then main); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
-> **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-236 (branch `fix/dev22-penalty-fresh-reads` → `staging`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-10-01**: BUG-2026-10-01-234 measured and fixed on branch `fix/staging-mail-bare-raw` (STAGING ONLY): MailSlurp's raw is bare HTML; a log, so "verified" means the entry matches the code.
-> **Last verified: 2026-10-01**: BUG-2026-10-01-234 still open after #635; diagnostics branch `fix/staging-mail-source-diagnostics` (STAGING ONLY) noted in the entry; a log, so "verified" means the entry matches the code.
-> **Last verified: 2026-10-01**: BUG-2026-10-01-234 corrected (measured cause: MailSlurp's sent record holds only the first line; branch `fix/staging-mail-raw-body`, STAGING ONLY); a log, so "verified" means the entry matches the code.
-> **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-235 (branch `perf/production-qr-speed-staging` → `staging`; -234 is the staging mail entry); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-234 (branch `fix/staging-mail-empty-body`, STAGING ONLY; ids up to 233 are taken on `main` / `staging`); a log, so "verified" means the newest entry matches the code.
-> **Last verified: 2026-10-01**: entry BUG-2026-10-01-232 added (branch `fix/grn-number-collision`, to staging); its text matches the code on that branch.
 > **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-246 (branch `fix/fin-tables-ceil`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-10-01**: BUG-2026-10-01-244 got a follow-up section (the (FC) Fab Cut card, branch `claude/main-accessories-duplicate-cards-fdxaik`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 > **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-245 (branch `fix/worker-history-snapshot-stale`; ids 240 and 242 are on `staging`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-244 (branch `fix/accessory-l1-only-job-cards-main`; merged to staging as 241 in #656, renumbered because DEV-08 holds 241 on main); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
+> **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-242 (branch `fix/worker-login-signin-text`, to staging then main); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-243 (branch `fix/worker-today-hours-utc`; ids 240 and 242 are on `staging`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-241 (branch `fix/dev08-accessory-so-ready`, DEV-08); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
+> **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-239 (branch `fix/worker-login-keypad-capture`, to staging then main); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-238 (branch `fix/cn-duplicate-po`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 > **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-237 (branch `fix/bom-accessory-category`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 > **Last verified: 2026-10-01**: newest entry BUG-2026-10-01-236 (staging id, brought to `main` on branch `feat/dev22-worker-penalty-main`; ids 232-235 are on `staging`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-09-30** (branch `chore/sync-staging-from-main-0930`, staging<-main merge): both logs merged. Numbering follows `main`: staging's report-emails entry BUG-2026-09-29-222 is renumbered to -232 (main's -222 is the storage not-found bug) and staging's customer-credit entry BUG-2026-09-28-218 to -233 (main's -218 is the PR label workflow). The one BUG-2026-09-29-214 entry kept is main's copy. Newest entry is BUG-2026-09-28-233.
 > **Last verified: 2026-09-30**: newest entry BUG-2026-09-30-231 (branch `fix/pillow-fab-sew-sticker`, DEV-26); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 > **Last verified: 2026-09-30**: newest entries BUG-2026-09-30-229 / -230 (branch `fix/selfcheck-recon-and-opening-seeds`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 > **Last verified: 2026-09-30**: newest entry BUG-2026-09-30-228 (branch `fix/drill-receipt-description`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 > **Last verified: 2026-09-30**: BUG-2026-09-29-214 and BUG-2026-09-30-227 (org-chart photos, staging ids) brought to `main` on branch `feat/org-chart-to-main`; a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-09-29**: newest entry BUG-2026-09-29-222 (branch `fix/storage-delete-not-found`; ids 219-221 are on `staging`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
-> **Last verified: 2026-09-30**: newest entry BUG-2026-09-30-227 (branch `fix/org-photo-file-scope`, to staging; renumbered from 224, which `fix/t006-r7-return-qty` claimed first); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
-> **Last verified: 2026-09-30**: newest entry BUG-2026-09-30-226 (branch `fix/t006-r2-grn-receipt-race`, to staging); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-09-30**: newest entry BUG-2026-09-30-225 (branch `fix/staging-so-detail-live-do`, to staging); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-09-30**: newest entry BUG-2026-09-30-224 (branch `fix/t006-r7-return-qty`, to staging); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-09-30**: newest entry BUG-2026-09-30-223 (branch `test/bug06-do-guard-behavioural`, to staging); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-09-29**: newest entry BUG-2026-09-29-232 (branch `fix/report-emails-mobile`, to staging); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-09-29**: newest entry BUG-2026-09-29-221 (branch `fix/overdue-email-mobile`, to staging; -220 is taken on staging); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-09-29** (branch `chore/sync-main-into-staging`, staging<-main merge): both logs merged; staging's customer-credit entry renumbered BUG-2026-09-28-210 to -218 (main's -210 is the RM stock-qty bug) and staging's DEV-05 dual-key BUG-2026-09-29-216 (PR #572) to -219 (main's -216 is the staging nightly wipe). Newest entry is -219.
-
 > **Last verified: 2026-09-29**: newest entry BUG-2026-09-29-217 (branch `fix/scan-short-supplier-code`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry is still true.
 > **Last verified: 2026-09-29**: newest entry BUG-2026-09-29-216 (branch `fix/staging-no-nightly-wipe`; ids 213-215 are on `staging`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 
@@ -180,16 +139,10 @@
 > **Last verified: 2026-09-29**: newest entry BUG-2026-09-29-196 (branch `fix/tf-interest-account-collision`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 > **Last verified: 2026-09-29**: BUG-2026-09-28-209 / 210 (DEV-20, staging ids) brought to `main` on branch `feat/rm-uom-options-main`; a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 > **Last verified: 2026-09-28**: newest entry BUG-2026-09-28-210 (branch `feat/rm-uom-options`, DEV-20, PR #536; ids 196-208 are taken on `staging`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-09-29**: newest entry BUG-2026-09-29-215 (branch `fix/staging-notes-history`, staging only); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-09-29**: newest entry BUG-2026-09-29-214 (branch `fix/org-chart-photo-stream`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-09-29**: newest entry BUG-2026-09-29-211 (branch `fix/so-customer-price-on-edit`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-09-28**: newest entry BUG-2026-09-28-210 (branch `feat/customer-credit-control`; renumbered to -218 in the 09-29 staging<-main sync, the id collided with main's); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-09-28**: newest entry BUG-2026-09-28-209 (branch `feat/rm-uom-options`, DEV-20; ids 196-208 are taken on `staging`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 > **Last verified: 2026-09-25**: newest entry BUG-2026-09-25-195 (branch `feat/employees-kpi-layout`, PR #530); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 > **Last verified: 2026-09-25**: newest entry BUG-2026-09-25-194 (branch `feat/dashboard-kpi-no-icons`, PR #524); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 > **Last verified: 2026-09-25** — newest entry BUG-2026-09-25-192 (branch `feat/ocr-dashboard-tab`, PR #522); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 > **Last verified: 2026-09-25** — newest entry BUG-2026-09-24-191 (branch `fix/so-customer-po-view`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
-> **Last verified: 2026-09-25** — newest entry BUG-2026-09-25-208 (renumbered from -195 on the staging sync; branch `feat/m-warehouse-locate`; renumbered from 193 in the staging←main sync). **Numbering follows `main`:** staging entries that reused a sequence number main had already given a different bug were renumbered 196-207 (see WORK-TRACKER 2026-09-25 sync entry for the map). Previously: newest entry BUG-2026-09-23-182 (branch `laphii/fix/dashboard-exp-production-revenue`); a log, so "verified" means the newest entry matches the code on its branch, not that every older entry was re-checked.
 
 Living log of bugs we've identified, diagnosed, and fixed in Hookka ERP.
 
@@ -202,18 +155,6 @@ Status legend:
 - 🟢 **Fixed** — code shipped + verified
 
 ---
-
-## BUG-2026-10-15-HK0033 — Chat could not approve or reject the Delivery Agent's schedule proposals `assistant` `planning` 🟡
-
-🟡 **Fixed on branch** (`fix/hk0033-pic-decide-proposals-chat`, PR #861). Prod occurrences UNMEASURED for non-super-admins.
-
-**Symptom.** The person in charge asked the chat to approve schedule proposals and it could not.
-
-**Root cause.** `list_schedule_proposals` / `decide_schedule_proposals` were missing from `STAFF_TOOL_NAMES` (`assistant.ts`) and `decide` was gated to SUPER_ADMIN only.
-
-**Fix.** Both tools are on the staff list; list needs `production-orders:read`, decide needs `production-orders:update` (super admin always passes). Approval still only records the plan: no DO or packing list is created (Delivery Agent v1 red line).
-
-**Regression.** `tests/assistant-schedule-decide.test.mjs`.
 
 ## Categories — Quick Index
 
@@ -237,220 +178,106 @@ Entries themselves stay newest-first.
 
 ---
 
-## BUG-2026-11-20-500 — The before-Packing rule from 499 is limited to pillows `delivery` `production` 🟡
+## BUG-2026-11-21-003 — Attendance log counted days before joining / after leaving as "not in" `hr` `dashboard` 🟡
 
-Fixed on branch (`fix/ready-before-packing-pillow-only`, to `staging`). Not deployed. Prod effect UNMEASURED.
+- **Symptom:** Dashboard → Employees → Attendance log → This month showed SAN WIN (joined and left 2026-11-10, worked that day) with "10 days not in"; the phone month log said the same.
+- **Cause:** a person's expected days ran from their first clock-in to the end of the month, ignoring the last working day (and the join date when the first day had no punch).
+- **Fix:** `expectedWorkDays` (dashboard-shared-lib) keeps only days the person was employed by the one employment rule; desktop AttendanceLogCard and phone emp-lib both use it. Same sweep: the Reports "Active" count and Planning's per-department headcount now use `isPickableWorker` (they counted TEST accounts / ignored dates).
+- **Regression test:** `tests/attendance-expected-days.test.mjs`.
 
-**Why.** Owner asked for pillows only. BUG-2026-11-20-499 applied "every card before PACKING done" to every product with no UPHOLSTERY card, so cushions, service-charge lines and scoped repairs also stopped waiting for PACKING.
+## BUG-2026-11-21-002 — Leave balances (Employees → Leave) always returned 500 `hr` `sql` 🔴
 
-**Fix.** `isPillow` (`src/lib/delivery-pipeline.ts`): the product code or name contains PILLOW. There is no pillow category, pillows are ACCESSORY next to cushions and service charges. Only a pillow takes the before-PACKING rule in `poReadyForDelivery`, `poReadyForConsignment`, `poInPlanning`, `poInPlanningConsignment` and the backend `siblingUphGateDone`. Every other no-UPHOLSTERY product is back to the pre-499 rule: ready when the PO is COMPLETED, or a scoped repair with every card done, and not shown in Planning unless it is a scoped repair. `PipelinePO` gained `productCode` / `productName`; the dashboard pipeline (`dashboard-prototype.ts`) and the DO QR candidate check (`public-do-qr.ts`) now pass them, so they agree with the Delivery page. The SO rollback query reads `productCode, productName` too.
+- **Symptom:** GET /api/leaves/balances returned 500 for every call (found 2026-11-21 while verifying #1531 live; tail: `column "org_id" does not exist`).
+- **Cause:** the balances worker SELECT filtered `FROM workers WHERE orgId = ?`, but migration 0087 deliberately left `workers` single-org — it has no org_id column. The filter predates #1531.
+- **Fix:** drop the orgId filter on the workers SELECT (the leaves SELECT keeps its own, which is a real column).
+- **Regression test:** `tests/leave-entitlement.test.mjs` ("never filters on orgId").
 
-**Known limit.** A product named with PILLOW that is not a pillow would take the pillow rule; a pillow named without the word would not.
+## BUG-2026-11-21-001 — List reads returned 500 for a few minutes after every deploy `infrastructure` `sql` 🟡
 
-**Regression.** `tests/delivery-pipeline.test.mjs` (`isPillow`; a cushion with PACKING pending is not ready and not in Planning), `tests/so-ready-accessory-gate.test.mjs` (a cushion does not count toward READY_TO_SHIP before COMPLETED), `tests/repair-scope.test.mjs` source guard.
+- **Symptom:** GET /api/sales-orders (list + stats) on 2026-11-20 and GET /api/production-orders on 2026-11-21 returned fast 500s for a few minutes right after a deploy, then recovered on their own.
+- **Cause:** every cold isolate re-ran its module's runtime self-apply. Postgres takes an ACCESS EXCLUSIVE lock for every `ALTER TABLE`, even an `ADD COLUMN IF NOT EXISTS` that changes nothing; `ALTER COLUMN org_id TYPE TEXT USING …` on wip_cascade_log rewrote the table each time. With many isolates booting at once on hot tables, the locks queued behind long reads and the reads behind them; lock timeouts and deadlocks are not "benign", so the read that triggered the self-apply 500'd.
+- **Fix:** `runSelfApply` reads the catalog first (information_schema.columns + pg_indexes) and skips every statement whose effect is already there, so a warm DB runs no DDL. Unrecognised statements run as before, and so does everything if the catalog read fails. List/stats reads now use `selfApplyForRead`, which logs a self-apply failure instead of failing the read.
+- **Regression test:** `tests/self-apply-skip-applied.test.mjs`.
 
-## BUG-2026-11-20-499 — Pillows waited for the Packing scan before they could go on a Delivery Order `delivery` `production` 🟡
+## BUG-2026-11-20-001 — Labour Cost and Finance production revenue returned 500 after the one-rule change `dashboard` `sql` 🔴
 
-Narrowed to pillows only by BUG-2026-11-20-500. Was: merged to `staging` as #1505 and checked there (5 of 5 cases). Prod effect UNMEASURED.
+- **Symptom:** `/api/working-hour-entries/production-revenue` returned 500 right after #1490 shipped. Labour Cost department revenue showed nothing.
+- **Cause:** `loadProductionRevenue` gained a tenant filter written as `(? IS NULL OR po.orgId = ?)`. Postgres cannot type an untyped null parameter, so the whole query errored.
+- **Fix:** add `AND po.orgId = ?` and bind the tenant only when one exists.
+- **Regression test:** `tests/production-revenue-org-param.test.mjs`.
 
-**Symptom.** A pillow whose Fibre card was scanned complete still did not show in Pending Delivery. It only appeared after the Packing department scanned it. While it was being made it showed in neither Planning nor Pending Delivery.
+## BUG-2026-10-20-372 — A retried DO / GRN / PI create, CN convert or return create could make a second document `procurement` `delivery` `idempotency` 🟡
 
-**Root cause.** The Delivery readiness rule uses the UPHOLSTERY cards as the "made" signal. A pillow or cushion has none, so the no-Upholstery branch fell back to the PO's own `COMPLETED` status, and the PO only completes when its last card, PACKING, is done. The SO / CO READY_TO_SHIP cascade (`siblingUphGateDone`) had the same fallback, and `cascadeUpholsteryToSO` / `ToCO` loaded only UPHOLSTERY cards and stopped early for an order with none.
+🟡 **Fixed on branch** (`claude/t006-idempotency-main-0d4efa`, not merged). T-006 R10, ported from staging.
 
-**Fix.** One rule: every card before PACKING done means ready, because PACKING only wraps finished goods. Sofas and bedframes keep the UPHOLSTERY gate (Upholstery is their last card before Packing), so they are unchanged, and the sofa-set check on the Delivery page is unchanged. For a PO with no UPHOLSTERY card, `cardsBeforePackingDone` (`src/lib/delivery-pipeline.ts`) decides, and an empty set never counts. It is used by `poReadyForDelivery`, `poReadyForConsignment`, `poInPlanning`, `poInPlanningConsignment` and, on the backend, `siblingUphGateDone`. The two cascades and the SO rollback now load every card except PACKING. The old repair-scope special case is folded in: a scoped repair with no Upholstery follows the same before-PACKING rule. Cards are inserted with the PO in one batch (`_shared/production-builder.ts`), so a PO cannot be missing cards that would let it through early.
+**Symptom.** A create whose response was lost (timeout, network drop) and then retried could mint a duplicate DO, GRN, purchase invoice, CN-conversion invoice, purchase return or delivery return.
 
-**Known gap, not fixed here.** Finished-goods units are still created when the PO completes, which is at PACKING. A DO dispatched before PACKING marks no units as LOADED (sofas already behave this way), and the units created later read as in the warehouse.
+**Root cause.** The six routes had no `withIdempotency`, and no screen sent an `Idempotency-Key` to them.
 
-**Prod check.** UNMEASURED. Before deploy, count the non-completed, non-cancelled POs with no UPHOLSTERY card whose every non-PACKING card is COMPLETED/TRANSFERRED: those rows move into Pending Delivery, and their SOs can move to READY_TO_SHIP on the next card scan.
+**Fix.** Each route carries the `idempotent()` middleware (one changed line). Screens send a key from `useIdempotencyKey(s)` (`src/lib/idempotency-key.ts`), held while the attempt is unresolved (no answer, a 5xx, or the server's in-flight 409) and dropped once the server answers. The PI scan uploads its source PDF once per card, so a retry sends the same body.
 
-**Class.** C28 row 4 closed, row 5 added.
-
-**Regression.** `tests/delivery-pipeline.test.mjs` (pillow ready with PACKING pending, pillow on FIBRE not ready, sofa still gated on UPHOLSTERY only, CO mirror, Planning), `tests/so-ready-accessory-gate.test.mjs` (sofa + pillow SO goes READY_TO_SHIP at FIBRE done, pillow-only SO goes up and back down; DEV-08 cases kept), `tests/repair-scope.test.mjs` source guard.
-
-## BUG-2026-11-11-426 — Production Revenue priced an order from the wrong sales-order line (piece number used as line number) `production` `pricing` 🟡
-
-⚪ **Reverted** (2026-11-11, `fix/revert-1337-revenue-line-replay`, to `staging`). Merged as #1337 and deployed to staging, then backed out: the same bug is fixed on `main` by BUG-2026-11-11-498 (#1318, a stored `source_line_no` plus a one-off backfill), and the two fixes rewrite the same joins. Kept here so the number is not reused. Was: fixed on branch (`fix/production-revenue-line-replay`, to `staging`). Not deployed. Prod effect UNMEASURED by this fix; the owner's 2026-11-11 read-only snapshot put Jan–Nov at +RM 7,275.50 with a slightly different rule (see below).
-
-**Symptom.** Production Revenue (Labor Cost screen, both dashboards, department revenue, efficiency email) under- or over-priced some orders. SO-2610-074 line 3 (SB02, qty 4, RM 180) counted RM 180 + 80 + 150 + 0 = RM 410 instead of RM 720.
-
-**Root cause.** The production-order builder (`_shared/production-builder.ts`) writes a running piece number across the whole order into `production_orders.lineNo`. Eight revenue queries joined `sales_order_items.lineNo = po.lineNo` (and the same for consignment lines), so every piece after a qty>1 line read the next line's price, or no line.
-
-**Fix.** `src/api/lib/po-source-line.ts` replays the piece order per product: the k-th live (not cancelled) piece of product P on an order maps to the k-th piece across that order's P lines in line order (a sofa line counts 1, others their qty). Counting per product means stock-allocated or edited lines of other products cannot shift it. When no line matches, the piece keeps today's price, so nothing newly drops to RM 0. All eight queries (`production-revenue.ts` x2, `dept-revenue.ts`, `dashboard-overview.ts` x2, `working-hour-entries.ts` x2) use it. Cache versions bumped (`overviewV` v29, `DASH_PAYLOAD_V` v20). Main dashboard months already frozen by `freezeMonth` keep their stored figures.
-
-**Differs from the snapshot.** The snapshot replayed across all products and kept today's price on a product mismatch; this counts per product, so edited or stock-allocated orders get their own line instead of today's price. Service orders numbered `SV-YYMM-NNN` are sales orders built by the same builder, so they are repriced from their own lines like the snapshot (SV-2607-003, -013, -024, -029 drop to RM 0 / RM 100); the older repair inserts in `service-orders.ts` set no `itemCategory` and never counted. Known limit: the same product on two lines at different prices, with one line partly taken from stock, can still take the other line's price.
-
-**Class.** None in `BUG-CLASSES.md` fits (a column named for one thing holding another); the guard test below pins all eight copies to the shared join.
-
-**Prod check.** `scripts/check-production-revenue-line-fix.sql`, read-only, one statement: per month today vs fixed, RM 0 counts, and `orders` vs `distinct_orders` (must be equal, or a piece matched two lines).
-
-**Regression.** `tests/production-revenue-source-line.test.mjs` (runs the loader SQL on node:sqlite: SO-2610-074 shape, qty-3 line then a dearer line, product on no line, no line falls back to catalogue, stock-allocated earlier line, cancelled piece, consignment; plus a guard that every revenue query uses the shared join).
-
-## BUG-2026-10-26-393: Staging test password was written in the public source and printed in the job log `security` 🟡
-
-🟡 **Fixed on branch** (`fix/staging-password-from-secret` → `staging`). Found 2026-10-26. Which password staging accounts hold today is UNMEASURED (the last three syncs failed or were cancelled).
-
-**Symptom.** `scripts/sanitize-staging.mjs` sets every staging account to one shared password. It read `STAGING_TEST_PASSWORD` but fell back to a literal in the file, and the GitHub secret did not exist, so every sync used the literal. The repo is public, so anyone could read it and sign in to staging as any user. The script also printed the password in the sync log, which is public too.
-
-**Root cause.** The fallback was meant for local runs, but it hid the missing secret: the sync never failed, so nobody noticed the secret was never created.
-
-**Fix.** No fallback. The script stops with "STAGING_TEST_PASSWORD is not set. Refusing to run." before touching the database, and the log names the variable instead of the value. The secret is now set. The old value stays in git history, so it is treated as burned; staging accounts get the new password on the next sync.
-
-**Regression.** `tests/sync-staging-no-nightly-wipe.test.mjs`: "sanitiser takes the staging password from the environment only, and never logs it".
+**Regression.** `tests/t006-r10-idempotency.test.mjs`.
 
 ---
 
-## BUG-2026-10-23-382 — Two-step sign-in was switched off because the login page had no code step `auth` `security` 🟡
+## BUG-2026-10-20-371 — The same Idempotency-Key with a different body replayed the first response `idempotency` 🟡
 
-🟡 **Fixed on branch** (`feat/2fa-login-code-step` → `staging`, then `main`). Found 2026-10-23 when the owner asked whether 2FA was on for staging. Prod impact UNMEASURED (no prod read of who has `totpEnrolledAt` set).
+🟡 **Fixed on branch** (`claude/t006-idempotency-main-0d4efa`, not merged). Gap found in staging's R10.
 
-**Symptom.** Since BUG-2026-08-04-006 the login gate `TOTP_LOGIN_ENFORCEMENT_ENABLED` was `false` on `staging` and `main`: an account that had set up 2FA on `/setup-2fa` still signed in with its password alone. Turning the gate on was not possible, because `/login` answered `totpRequired` and the login page only showed "isn't available yet", so an enrolled account could not sign in at all.
+**Symptom.** A second request carrying an already-used key but a different body got the first request's response back, as if it had succeeded.
 
-**Root cause.** The backend half (`POST /api/auth/totp/login-verify` + the pending token, BUG-2026-08-13-101) was finished, but the login page never got the screen that asks for the code. There was also no way back for a lost phone: `/setup-2fa` issues no backup codes and the self-service disable needs a signed-in session. Google sign-in (not configured today) would have issued a session with no code step.
+**Root cause.** `withIdempotency` cached by key only and never compared the request.
 
-**Fix.** `src/pages/login.tsx` shows a "Two-step sign-in" code step in both layouts and posts the code with the pending token to `login-verify`; a timed-out token goes back to the password step. The gate is on again; the set-up prompt stays off on its own switch (`TOTP_SETUP_PROMPT_ENABLED = false`) until it is decided who must use 2FA. New `POST /api/users/:id/reset-2fa` (Super Admin only) clears the 2FA columns, ends the person's sessions and is audited, with a "Reset two-step sign-in" button in the Users drawer. The Google callback refuses an account with 2FA on.
+**Fix.** The SHA-256 of the raw body is stored with the entry; a mismatch returns 422.
 
-**Regression.** `tests/2fa-login-code-step.test.mjs` (8 tests, all red on the old code). The verify flow itself stays covered by `tests/totp-login-password-gate.test.mjs`.
-
----
-
-## BUG-2026-10-22-381 — Experimental dashboard took 2-3 s to load whenever its cache had gone cold `dashboard` `performance` 🟡
-
-🟡 **Fixed on branch** (`feat/dashboard-feed-snapshot` → `staging`). Found 2026-10-22 by measuring `/dashboard-experimental` on staging after the owner asked why the new dashboard loads slowly. Prod impact UNMEASURED (no prod read).
-
-**Symptom.** Measured on staging 2026-10-22. `GET /api/dashboard/prototype` (5 MB, 306 KB on the wire) answered in 150-350 ms when warm, but **2,764 ms** after 7 minutes with no visitor, and the request right after it still took 1,906 ms. `GET /api/dashboard/overview` for a month nobody had opened took ~2.3 s (2,377 / 2,254 / 2,430 ms) against 80-175 ms warm.
-
-**Root cause.** Both feeds had only the 60 s KV copy (`cached()`, `src/api/lib/kv-cache.ts`), which is gone 6 minutes after the last read. The prototype feed had no database snapshot at all, and the overview's snapshot only covers `period=all`, which the new dashboard never sends (`widgetPeriod` always gives a month, quarter or year). So the first visitor after a quiet spell paid the full rebuild.
-
-**Fix.** Both feeds now read through `withSnapshot` (`src/api/lib/snapshot.ts`) behind the KV copy, into a new `dashboard_feed_snapshot` table (runtime self-applied, migration 0217). The saved copy is reused until a source table changes, served stale while it refreshes in the background, and the KV key is cleared when the refresh lands. Keys carry the payload version and the day, because both payloads hold "today" figures; rows older than two days are pruned on each rebuild. A prototype payload with a failed section (`availability.*.live === false`) is not saved, through a new `shouldStore` option on `withSnapshot`. Past months (already frozen), `period=all` (own snapshot) and the compare view are unchanged. The first visitor of each day still waits once, as the day key is new.
-
-**Regression.** `tests/snapshot-swr.test.mjs` (`shouldStore` false is never written, true is).
-## BUG-2026-10-22-351 — Nothing advances an invoice to OVERDUE; desktop's Overdue KPI / chip count only manually-set rows `invoices` `docs-vs-code` 🟡
-
-🟡 **Open, not fixed.** Logged on branch `design/mobile-invoicesv2` (to `staging`) during the round-5 Overdue investigation. **Code-reading finding.** The owner's screenshot of `erp.hookka.com/invoices` (Super Admin, 2026-10-22) shows **Overdue 0** on both the KPI card and the status chip, with 237 Sent invoices — consistent with this reading; how many invoices are actually past their due date on prod is UNMEASURED.
-
-**What the code does.** `OVERDUE` is a persisted status, reachable only through the manual status transition (`INV_VALID_TRANSITIONS` in `src/api/routes/invoices.ts`: SENT / PARTIAL_PAID → OVERDUE). No route, cron or worker sets it (no `status = 'OVERDUE'` write in `src/api`). `src/pages/invoices/index.tsx` says OVERDUE is "advanced by the backend when dueDate passes" — it is not — and its Overdue KPI reads `/stats byStatus.OVERDUE`. The backend's own credit gate (`src/api/lib/customer-credit.ts`, PAYMENT_OVERDUE) judges overdue by DATE (invoice date + the customer's current term), not by status.
-
-**Effect.** Desktop's Overdue card and chip read 0 while invoices can be past due. Mobile Invoices v2's date-based **Past Due Outstanding** tile + filter (`isPastDue`: SENT / PARTIAL_PAID / OVERDUE, balance > 0, due date before today) catches them.
-
-**Fix (proposed, not done).** Owner decision: a daily backend job that advances past-due SENT / PARTIAL_PAID to OVERDUE (needs review), or define the UI's "Overdue" by date everywhere. Correct the desktop comment either way.
+**Regression.** `tests/t006-r10-idempotency.test.mjs` ("BUG-371").
 
 ---
 
-## BUG-2026-10-22-350 — `/api/auth/me/permissions` can disagree with the gate after a role edit (`users.roleId` never updated) `auth-rbac` 🟡
+## BUG-2026-10-20-370 — Idempotency keys were not scoped per org `idempotency` `multi-tenancy` 🟡
 
-🟡 **Open, not fixed — for backend review.** Logged on branch `design/mobile-invoicesv2` (to `staging`) during the round-5 AR Aging access investigation. **Code-reading finding only; how many accounts have drifted is UNMEASURED.**
+🟡 **Fixed on branch** (`claude/t006-idempotency-main-0d4efa`, not merged). Gap found in staging's R10.
 
-**What the code does.** The gate stamps `userRole` from `users.role` (`auth-middleware.ts` session join); `rbac.ts` and `customer-scope.ts` both decide on it. `/api/auth/me/permissions` (`auth.ts`) resolves `roles.name` via `users.roleId` FIRST and falls back to `users.role`. `roleId` was backfilled once from `users.role` by migration 0045; `PUT /api/users/:id` (`users.ts`) updates `role` and never `roleId`. An account that existed at 0045 and later changed role keeps the old `roleId`: a former ADMIN now `SALES` receives the `"*"` sentinel (every menu and button) while the gate scopes it as SALES; the reverse hides menus a real admin may use. The `auth.ts` comment "so the menu can never disagree with the gate" holds only while `roleId` matches.
+**Symptom.** Two orgs sending the same `Idempotency-Key` to the same route would share one cache slot: the second org got the first org's response.
 
-**Fix (proposed, not done).** Resolve `/me/permissions` from `users.role` (the gate's column), or update `roleId` with `role` in `users.ts` PUT plus a one-off resync. Security area — deep review.
+**Root cause.** The KV key was `idem:<resource>:<key>`, with no org.
 
----
+**Fix.** The key is `idem:<orgId>:<resource>:<key>` (requests with no org share an `_` bucket). Applies to every wrapped route, including the seven wrapped before R10.
 
-## BUG-2026-10-22-349 — AR Aging (`GET /api/invoices/aging`) is customer-scoped only by name, through the response filter `auth-rbac` `invoices` 🟡
-
-🟡 **Open, not fixed — for backend review.** Logged on branch `design/mobile-invoicesv2` (to `staging`) by the mobile Invoices v2 two-tab audit; the owner asked for it to be documented, not changed. **Code-reading finding only: not run, no database measured, production exposure UNMEASURED.**
-
-**What the code does.** The handler (`src/api/routes/invoices.ts` `app.get("/aging")`) builds its SQL with no customer scope — unlike `GET /api/invoices` and `/stats`, which add `customerScopeSql`. Its rows are still narrowed for the scoped role (`SCOPED_ROLES = {"SALES"}`) by `customerScopeMiddleware` (`src/api/lib/customer-scope.ts`, registered on `/api/*` in `worker.ts`), which drops rows of customers assigned to another salesperson and fails closed (empty) when the owner lookup fails. Aging rows carry no `customerId`, so that filter can only match on **`customerName`** (upper-cased, against `customers.name`).
-
-**Residual risks (as read).**
-1. An invoice's `customerName` is a snapshot. If a customer was renamed after invoicing, its aging row carries the old name, does not match `customers.name`, and is **kept** for a salesperson who does not own that customer.
-2. The handler groups by name, so two customers with the same name merge into one row; if either is someone else's, the whole merged row is dropped (over-hiding, not a leak).
-3. A fail-closed lookup returns `{ success: true, data: [] }` — indistinguishable on the client from "no outstanding invoices".
-
-**Fix (proposed, not done).** Scope the aging SQL itself with `customerScopeSql(c, "customerId")`, as `/` and `/stats` do (and ideally return `customerId` per row).
-
-**Mobile impact (updated round 5, 2026-10-22).** `AR_AGING_LIVE` is gone; the tab follows one rule, `canUseArAging` in `src/pages/m/lib/invoices-mobile.ts`: `invoices:read` AND (the backend scopes `/aging` by customer id — `AGING_SERVER_SCOPED`, false until this fix is verified on prod — OR the `"*"` permission sentinel confirmed by `users.role` ∈ SUPER_ADMIN / ADMIN). Round 6 (owner-approved): `users.role` is read fresh from `GET /api/auth/me`, so the tab is live for SUPER_ADMIN / ADMIN (unscoped by this middleware) and hidden for every other role until this fix lands. `"*"` alone is not trusted: see BUG-2026-10-22-350. Desktop's Invoices › AR Aging tab already calls this endpoint.
+**Regression.** `tests/t006-r10-idempotency.test.mjs` ("BUG-370").
 
 ---
 
-## BUG-2026-10-22-348 — A second payment on a Partial Paid invoice is likely refused by the edit lock `invoices` `money` 🔴
+## BUG-2026-10-20-355 — Two purchase invoices saved at once could bill the same goods-receipt line twice `procurement` `purchase-invoice` 🟡
 
-🔴 **Open, not fixed — for backend review.** Logged on branch `design/mobile-invoicesv2` (to `staging`) by the mobile Invoices v2 audit; the owner asked for it to be documented, not changed (decision D6). **Code-inspection finding only: not run, nothing measured on any database, production behaviour UNMEASURED.**
+Ported from staging (T-006 R5); not reproduced on prod, which would take two concurrent writes. Each invoice checks a GRN line's remaining quantity and then raises `grn_items.invoiced_qty`, in separate statements, so two saves in the same moment both pass the check and the line ends up billed past what was received. Nothing in the database refused it.
 
-**Symptom (expected from the code).** Recording a payment on an invoice that already has one (status PARTIAL_PAID) returns 403 "Cannot edit Invoice … — a payment has been recorded. Issue a credit note instead." — from desktop and phone alike, since both send the same body.
+Fix = migration `0246` (and the PI route's self-apply) adds `chk_grn_items_invoiced_qty` (`invoiced_qty` between 0 and `accepted_qty`) as NOT VALID, so old rows are not checked but every new write is. The PI create, edit and unvoid map that one constraint's error to a 409 that says to refresh; the batch is one transaction, so nothing is written. Count of old rows that break it, read-only: `SELECT COUNT(*) FROM grn_items WHERE invoiced_qty < 0 OR invoiced_qty > accepted_qty;` (UNMEASURED on prod). Regression: `tests/purchasing-convert-flow.test.mjs` ("T-006 R5" tests) and `tests/convert-chain.test.mjs` (the matcher).
 
-**Root cause (as read).** `PUT /api/invoices/:id` computes `lockMsg = checkInvoiceLocked(...)` (locked once `paidAmount > 0` or status PAID, `src/api/lib/lock-helpers.ts` L204) and rejects with 403 when `lockMsg && !isStatusOnly`. `isStatusOnly` needs `body.status`; the payment body (`paidAmount`, `paymentMethod`, `paymentDate`, `paymentReference` — `src/pages/invoices/detail.tsx` `recordPayment`, `src/pages/m/config/forms.ts` `recordPaymentSpec`) carries no status, so it is not exempt. Receipts recorded through `/api/payments` (allocations) do not use this path.
+## BUG-2026-10-20-356 — A PO line with no material code could be billed past the PO without limit `procurement` `purchase-invoice` 🟡
 
-**Fix (proposed, not done).** Confirm on sandbox first. If it reproduces, exempt a pure payment body (paidAmount + payment fields only) from the edit lock, or route invoice-page payments through the receipts API.
+Ported from staging (T-006 R8, with staging f740d53c). The PO ceiling on a purchase invoice grouped lines by material code only, so a PO line with a blank code matched nothing and was skipped: billing it, straight off the PO or through its GRN, was never capped. The invoiced-so-far query also joined `grn_items.id` (a number) to `pii.grn_item_id` (text) without a cast.
 
-**Mobile impact.** `/m/invoices/:id` keeps the existing Record Payment form and API unchanged; a refused save surfaces the server's message in the form.
+Fix = invoice lines store `po_item_id` (migration `0247` plus self-apply), filled from the PO picker, the scan flow and the GRN line's own `po_item_id`. The ceiling buckets by PO line first and code second, so a material ordered on two lines is billable for both; a stocked line billed straight off a PO that matches neither key is refused with a 409 naming the PO, while fee lines, hand-added lines and GRN-sourced lines (capped by the receipt) stay allowed; the code is tried before the PO line, so a line re-coded after picking counts under its new code. The join casts `gi.id::text`. Regression: `tests/purchasing-convert-flow.test.mjs` ("T-006 R8" tests).
 
----
+## BUG-2026-10-20-357 — A purchase invoice line's own PO was not capped when the header named no PO `procurement` `purchase-invoice` 🟡
 
-## BUG-2026-10-22-347 — Recording a payment skips the invoice status-transition check (Draft / Cancelled can become Paid) `invoices` `money` 🔴
+Ported from staging (T-006 R9). On create, the PO ceiling ran only when the invoice header carried a `purchaseOrderId`, so lines that each named their PO (several POs on one invoice, the header left blank) were never checked against their PO. The edit side was already fixed on main.
 
-🔴 **Open, not fixed — for backend review.** Logged on branch `design/mobile-invoicesv2` (to `staging`); owner decision D6: document only. **Code-inspection finding only: not run, nothing measured on any database, production behaviour UNMEASURED** (whether any invoice was ever paid from Draft or Cancelled is not known).
+Fix = the create guard runs for every line that names a PO, using the line's own `poId` before the header's. Regression: `tests/purchasing-convert-flow.test.mjs` ("T-006 R9: a line's own poId is capped even when the header names no PO and no GRN").
+## BUG-2026-10-21-380 — A commit with 9 or more staged ts/tsx files hung in pre-commit `infrastructure` 🟡
 
-**Symptom (expected from the code).** A `PUT /api/invoices/:id` carrying `paidAmount` moves the invoice to PARTIAL_PAID or PAID whatever its current status — including DRAFT (never posted to the ledger) and CANCELLED.
+Found 2026-10-21: merges of `main` into open PR branches (about 33 staged files) hung in the pre-commit hook for 20+ minutes with no CPU. Reproduced in a worktree: 8 staged ts files lint in 5 s, 9 hang, whichever files they are.
 
-**Root cause (as read).** `src/api/routes/invoices.ts` validates `INV_VALID_TRANSITIONS` only for `body.status`. The payment branch (L2487–2503) then sets `nextStatus = "PAID" | "PARTIAL_PAID"` from the new paid amount without that check. Until 2026-10-21 the phone detail offered Record Payment on every status except PAID (desktop only on SENT / PARTIAL_PAID).
+**Root cause.** lint-staged 16 starts its task with tinyexec. On Windows a bare `node_modules/.bin` name (`eslint`, from `package.json` `lint-staged`) is run as `cmd.exe /d /s /c "eslint ^^^"file^^^" …"` (the `.cmd` shim rule in tinyexec's bundled cross-spawn). cmd.exe on this machine (Windows 11 build 26200) hangs before running anything once that line holds 9 or more `^^^"…^^^"` arguments — even `echo` does; with plain `"…"` quoting it does not. No eslint process ever starts, so the hook waits forever. eslint itself lints the same 40 files in 8 s.
 
-**Fix (proposed, not done).** In the payment branch, refuse unless the current status is SENT / PARTIAL_PAID / OVERDUE (and run the same transition validation on the derived status).
+**Fix.** The task is `node node_modules/eslint/bin/eslint.js`: `node` resolves to node.exe, which tinyexec spawns directly with no cmd.exe. Same rules, same files; an unused variable still fails the commit. 40 staged files: hung (killed at 5 min) → 5 s for lint-staged.
 
-**Mobile change (done, frontend only).** Invoices v2 shows and runs Record Payment only for SENT / PARTIAL_PAID / OVERDUE with `invoices:update` (button and handler), and the old list's bulk "Mark Paid" is gone. That closes the phone's door; the API itself is still open to any caller.
+**Regression.** `tests/lint-staged-no-cmd-shim.test.mjs` fails if any lint-staged command does not start with `node `. Class: none (tooling).
 
----
-
-## BUG-2026-10-21-346 — Phone / tablet Product detail showed "Base Price RM 0.00" for sofas and for roles without price access `products` `mobile` 🟡
-
-🟡 **Fixed on branch** (`design/mobile-products-v2` → `staging`). Found 2026-10-21 by reading the code during the Products Hub v2 Product Detail audit, not reported by a user. Prod impact UNMEASURED (no prod read).
-
-**Symptom.** `/m/products/:id` (the generic `DocumentDetailScreen` driven by `productDetail` in `src/pages/m/config/modules.ts`) printed a "Base Price" row of **RM 0.00** for (a) every sofa — sofas are priced only by `seatHeightPrices` and carry no `basePriceSen` / `price1Sen` — and (b) every SKU opened by a role without `product-pricing:read`, because `GET /api/products/:id` strips the selling-price fields for that role (`stripSellingPrice`, `src/api/routes/products.ts`). A wrong figure, not a leak: the real price never reached the phone.
-
-**Root cause.** `fld("Base Price", (d) => money(num(d, "basePriceSen", "price1Sen")))`: `num()` turns a missing key into 0 and `money(0)` formats it (`src/pages/m/config/helpers.ts`). The row was neither permission-aware nor category-aware. Class C16 (a field the projection drops and a consumer still reads), the permission-projection variant of its row 7.
-
-**Fix.** Products now have their own L2, `src/pages/m/screens/ProductDetailScreen.tsx` (CUSTOM_L2 `products` in `MobileLayout.tsx`). Its pricing card follows the owner-approved rules (Sofa: SEAT PRICES + View prices → the seat sheet; Bedframe: Price 1 + Price 2, "—" when one is unset; Accessory: its price; none: "No price set") through `priceDisplay()`, and the whole card is hidden without `product-pricing:read`. The old `productDetail` config line is no longer routed for Products and was left untouched (the shared screen and config serve other modules).
-
-**Regression.** `tests/m-product-detail.test.mjs` (routing + permission gate + no formatting of a missing price) and the `priceDisplay` cases in `tests/m-products-hub.test.mjs`.
-
----
-
-## BUG-2026-10-21-345 — Purchase invoice list and detail reads have no permission check `auth-rbac` `procurement` 🔴
-
-🔴 **Open, not fixed — for backend review.** Logged on branch `design/mobile-procurement` (to `staging`) by the mobile Procurement audit; the owner asked for it to be documented, not changed, in that task. Found by reading code; nothing measured on any database.
-
-**Symptom.** Any logged-in account, of any role, can list every purchase invoice and open any one of them, even when its role has no `purchase-invoices` grant. A UI that hides invoices from such a user hides them only on screen.
-
-**Root cause.** `src/api/routes/purchase-invoices.ts` `app.get("/")` (L821) and `app.get("/:id")` (L874) call no `requirePermission`; create / update / delete do (`purchase-invoices`, L1397 / L2306 / L3078). Neither read filters by organisation in its SQL either (`SELECT * FROM purchase_invoices …` / `… WHERE id = ?`); whether the table carries an org column was not checked. Already listed as open in `docs/RBAC-REMEDIATION.md` ("`purchase-invoices` ×2").
-
-**Fix (proposed, not done).** Gate both reads on `requirePermission(c, "purchase-invoices", "read")`, per the RBAC-REMEDIATION per-batch loop (check which roles hold the grant first, so no current reader is locked out).
-
-**Mobile impact.** `/m/procurement` shows the Invoices segment only with `purchase-invoices:read` (the same check the server would make once gated). Until this is fixed that is a screen-level hide, not a security boundary.
-
----
-
-## BUG-2026-10-21-344 — Approving a goods receipt posts its stock but never draws down the purchase order `procurement` `inventory-cascade` 🔴
-
-🔴 **Open, not fixed — for backend review.** Logged on branch `design/mobile-procurement` (to `staging`) by the mobile Procurement audit; the owner asked for it to be documented and the backend left alone. Found by reading code; nothing measured on any database (how many GRNs took this path is UNMEASURED).
-
-**Symptom (expected from the code).** A GRN taken Draft → Approved (CONFIRMED) → Posted puts its goods into stock, but the PO line's `receivedQty` never rises, so the PO stays receivable for goods already received (and its status is recomputed from an unchanged counter). A GRN posted straight from Draft is correct.
-
-**Root cause.** `src/api/routes/grn.ts` PUT `/:id`, L2411-2428: `crossesIntoCommitted` is true for DRAFT → CONFIRMED and for DRAFT → POSTED (COMMITTED_STATUSES = {CONFIRMED, POSTED}), and `postGRNToStock` runs on either (L2451). But the guarded PO counter (`buildPOCounterStatements`) is added only `if (crossesIntoCommitted && newStatus === "POSTED")`. So Approve posts stock without the counter, and the later CONFIRMED → POSTED is not a crossing, so it adds neither. Desktop exposes Approve on `grn.tsx` (row menu, "Convert N drafts") and `grn-detail.tsx`.
-
-**Related desktop copy.** `grn-detail.tsx` `cancelReceipt` (L484-486) tells the user "No stock was posted" for any status other than POSTED, but an Approved receipt has posted stock (see above); the cancel route does reverse its lots.
-
-**Fix (proposed, not done).** Raise the PO counter on the same boundary the stock posts on (any crossing into a committed status), or stop Approve posting stock — an owner decision. Backfill needs a measured list of CONFIRMED / POSTED GRNs whose PO lines were never drawn down.
-
-**Mobile impact.** `/m/procurement` offers no Approve action (owner 2026-10-21). Post to Stock (from Draft, once arrived) and mobile receiving (born POSTED) are the paths that do draw the PO down.
-
----
-
-## BUG-2026-10-19-343 — Clicking a day on the Department Revenue chart jumped the page down to the worklist `dashboard` `ui` 🟡
-
-🟡 **Fixed on branch** (`fix/tabs-no-page-scroll` → `staging`). Reported 2026-10-19 on staging, after BUG-2026-10-19-336 stopped the jump to the top.
-
-**Symptom.** On Operations, clicking a day on a Department Revenue small chart scrolled the page down to the overdue production orders / Due within 3 Days worklist.
-
-**Root cause.** Measured on staging in Chrome: after the click, `scrollIntoView` ran on four buttons in a row (`Overview`, `Still in production · 625`, `All · 625`, `All · 113`). All four are the active pill of a `scrollable` `Tabs` strip. `src/components/ui/tabs.tsx` passed an inline ref callback that called `el.scrollIntoView({ block: "nearest", inline: "center" })`. An inline ref is a new function on every render, so React re-ran it on every re-render of those cards, and `scrollIntoView` scrolls every scrollable ancestor, including the page. The last strip (the worklist filter) won, so the page landed there. It was meant only to centre the active pill inside its own horizontally scrolling row on phones.
-
-**Fix.** The ref now sets `scrollLeft` on the pill row itself, and does nothing when the row does not overflow (desktop). The page's vertical scroll is never touched. One shared component, so all 13 `scrollable` callers are covered. `main` carries the same code.
-
-**Regression.** `tests/tabs-no-page-scroll.test.mjs`.
-
----
 ## BUG-2026-10-19-336 — Clicking a day on the dashboard jumped the page back to the top `dashboard` `ui` 🟡
 
-🟡 **Fixed on branch** (`fix/dashboard-period-keeps-scroll` → `staging`). Reported 2026-10-19 on staging, right after the Day view (#1003).
+🟡 **Fixed on branch** (`fix/dashboard-period-keeps-scroll` → `staging`, #1008; to `main` in #1015). Reported 2026-10-19 on staging, right after the Day view (#1003).
 
 **Symptom.** On Operations, clicking a day on the Department Revenue chart (or any period change) scrolled the page to the top, away from the chart.
 
@@ -464,7 +291,7 @@ Narrowed to pillows only by BUG-2026-11-20-500. Was: merged to `staging` as #150
 
 ## BUG-2026-10-19-335 — Clicking a dashboard chart drew a box round it and selected the axis labels `dashboard` `ui` 🟡
 
-🟡 **Fixed on branch** (`fix/chart-click-focus-box` → `staging`). Reported 2026-10-19 on staging after the Day view (#1003) made the Department Revenue chart clickable.
+🟡 **Fixed on branch** (`fix/chart-click-focus-box` → `staging`, #1006; to `main` in #1015). Reported 2026-10-19 on staging after the Day view (#1003) made the Department Revenue chart clickable.
 
 **Symptom.** Clicking a day on the Department Revenue chart, or anywhere on the Revenue chart, drew a dark box round the whole chart. Clicking quickly also highlighted the x-axis dates in blue.
 
@@ -476,45 +303,126 @@ Narrowed to pillows only by BUG-2026-11-20-500. Was: merged to `staging` as #150
 
 ---
 
-## BUG-2026-10-19-334 — /api/users hung for 30 s when two requests arrived together `auth` `self-apply` `C9` 🟡
+## BUG-2026-10-19-343 — Clicking a day on the Department Revenue chart jumped the page down to the worklist `dashboard` `ui` 🟡
 
-🟡 **Fixed on branch** (`fix/users-org-columns-memo` → `staging`). The same code is on `main`; prod impact is UNMEASURED.
+🟡 **Fixed on branch** (`fix/tabs-no-page-scroll` → `staging`; cherry-picked to `main` on `fix/dashboard-dept-revenue-to-main`). Reported 2026-10-19 on staging, after BUG-2026-10-19-336 stopped the jump to the top.
 
-**Symptom.** On staging the "View as" picker, and the User Management page that reads the same list, sometimes got no user list. Measured 2026-10-19: of three parallel `GET /api/users` calls, one answered (53 ms, later 1.9 s) and the others hung until the app's 30 s timeout; six parallel calls all hung past 3 s. In the same seconds `/api/auth/me`, `/api/notifications` and `/api/organisations` answered in under 120 ms, so it was not the database or a lock on `users`.
+**Symptom.** On Operations, clicking a day on a Department Revenue small chart scrolled the page down to the overdue production orders / Due within 3 Days worklist.
 
-**Root cause.** `ensureUserOrgColumns` in `src/api/routes/users.ts` (four `ALTER TABLE users ADD COLUMN IF NOT EXISTS`, run at the top of the list) cached its in-flight PROMISE per isolate. It cleared the memo on failure, which fixes C9 defect 1, but a pending promise still holds the socket of the request that started it (C9 defect 2). Every other `/api/users` in that isolate awaited it and hung. Why the first round in an isolate was slow enough to be aborted is UNMEASURED.
+**Root cause.** Measured on staging in Chrome: after the click, `scrollIntoView` ran on four buttons in a row (`Overview`, `Still in production · 625`, `All · 625`, `All · 113`). All four are the active pill of a `scrollable` `Tabs` strip. `src/components/ui/tabs.tsx` passed an inline ref callback that called `el.scrollIntoView({ block: "nearest", inline: "center" })`. An inline ref is a new function on every render, so React re-ran it on every re-render of those cards, and `scrollIntoView` scrolls every scrollable ancestor, including the page. The last strip (the worklist filter) won, so the page landed there. It was meant only to centre the active pill inside its own horizontally scrolling row on phones.
 
-**Fix.** A boolean memo, set only after `runSelfApply` resolves (the `payment-columns.ts` shape). Each request runs its own round until one lands; the ALTERs are `IF NOT EXISTS`, so a repeat is harmless.
+**Fix.** The ref now sets `scrollLeft` on the pill row itself, and does nothing when the row does not overflow (desktop). The page's vertical scroll is never touched. One shared component, so all 13 `scrollable` callers are covered. `main` carries the same code.
 
-**Regression.** `tests/users-org-columns-memo.test.mjs`: with one caller's DDL never settling, a second caller must finish within 1 s and run its own four statements (fails on the old code: "timed out"); a failed round is retried and a landed one is not re-run.
-
----
-
-— "View as" sometimes listed only Me after a switch `staging` `ui` 🟡
-
-🟡 **Fixed on branch** (`fix/view-as-loading-state` → `staging`). Staging-only tool.
-
-**Symptom.** After switching the topbar "View as" pick (the page reloads), opening the dropdown sometimes showed only "Me".
-
-**Root cause.** The list of people comes from `GET /api/users` after the reload, and the picker turned any failure into an empty list with no message, so the dropdown held only "Me". The request was not just slow: measured on staging 2026-10-19 after this fix deployed, two of three `/api/users` calls on one page load hung until the app's 30 s timeout while the third answered in 53 ms (an earlier switch took 1.66 s, the next 34 ms). The server cause is BUG-2026-10-19-334. An already-open native dropdown also does not pick up rows that arrive later.
-
-**Fix.** `src/components/staging-view-as.tsx` shows a disabled "Loading users…" row under "Me" until the list arrives, and on failure a disabled "Users failed to load (HTTP n), reopen to retry" row; opening the dropdown again after a failure re-requests the list.
-
-**Regression.** None automated: `tests/staging-view-as.test.mjs` covers the header parser and the server half, not the picker's UI state. Checked on staging by reading the dropdown's rows right after a switch.
+**Regression.** `tests/tabs-no-page-scroll.test.mjs`.
 
 ---
 
-## BUG-2026-10-19-332 — "View as" dropdown was white on white while viewing as someone `staging` `ui` 🟢
+## BUG-2026-10-20-350 — A posted AP Payment's popup said "Nothing posted yet" under Ledger entry `finance` `payments` ✅
 
-🟢 **Fixed on `staging`** (PR #1000). Staging-only tool.
+Found 2026-10-20 building Confirm bank amount (Currency & FX step 4). The Payment Vouchers popup reads its Ledger entry and bank state from `GET /doc-trail?family=payment_voucher&sourceId=<voucher id>`. An AP Payment writes no ledger legs of its own — at Approve its money posts on the settlement document (a supplier or other-creditor payment) under the voucher's number — so every posted AP Payment showed "Nothing posted yet — a voucher reaches the ledger when it is approved" and no bank state. Measured on prod read-only on one posted AP Payment: 0 legs as a voucher, 2 legs (creditors, bank) as its supplier payment. Nothing wrong was recorded; only the popup missed it.
 
-**Symptom.** While a "View as" pick was active (red pill), the opened dropdown showed blank white rows; only the hovered row was readable.
+Fix = an AP voucher's popup asks for `supplier_payment` (or `other_party_payment`) under its number, keyed so it reloads after a bank amount is confirmed. Shipped in #1062; checked on prod read-only the same day — the posted AP Payment it was measured on now shows its two legs and the HLBB bank state. Regression: `tests/fx-confirm-bank.test.mjs`, `tests/pv-popup-form-transfer.test.mjs`, `tests/doc-detail-dblclick.test.mjs`.
 
-**Root cause.** The invisible native `<select>` laid over the pill inherited the pill's `text-white`, and the browser draws the opened list with the select's text colour on a white background.
+## BUG-2026-10-20-349 — One delivered item could be returned twice: no qty cap on a delivery return `delivery-orders` `inventory-cascade` 🟡
 
-**Fix.** The select carries its own `bg-white text-gray-900` (still `opacity-0`, so the pill looks the same).
+Ticket HK-0110 (YH, prod hub, 2026-10-20): on prod DO-2610-071, production order SO-2610-095-01 (qty 1) was returned twice the same day (DR-2610-001, DR-2610-002, both CN_ISSUED); whether stock went back twice or two credit notes were issued is not measured. `createDeliveryReturnRecord` never compared the returned quantity with the DO line or with earlier returns, saved a missing quantity as 1 (`Number(it.quantity ?? 1)`) and let zero / negative through. Return-to-stock is idempotent only per return (refId = this DR), so each of two returns on one item puts stock back. Cancel refused only CLOSED / REDELIVERED / CN_ISSUED, so a RETURNED_TO_STOCK return could be cancelled with nothing reversed (and would free its quantity for another return).
 
-**Regression.** None automated (UI colour on a staging-only control). Checked on staging: the rows compute to dark text on white with the pill red.
+Fix (ported from staging T-006 R7, #604, plus its two known gaps): a line's quantity must be a number > 0 (400); a line must name its production order when the DO's lines do; per production order, earlier non-cancelled returns + this one may not exceed the DO's delivered quantity, summed over every DO line carrying that order (staging kept only the last line's). Race: the write batch (one transaction) takes `pg_advisory_xact_lock` on the DO first and re-checks the cap last, after its own rows are in; over the cap divides by zero and rolls back. Regression: `tests/hk0110-delivery-return-caps.test.mjs`.
+
+Follow-up on the same branch (YH, relayed 2026-10-20). Cancelling a RETURNED_TO_STOCK return now undoes the restock instead of being refused (the return's page shows "Undo return to stock"). `undoFGForDeliveryReturn` (`do-cost-cascade.ts`) replays that return's own `DELIVERY_RETURN` ledger rows: each qty comes back off its batch, with an ADJUSTMENT OUT counter-row at the same unit cost, refType `DELIVERY_RETURN_UNDO`. The returned `fg_units` go back to DELIVERED with stock-event counter-rows, and the return becomes CANCELLED, all in one batch. It is refused (409, nothing written) if it already ran, if a batch no longer holds what the return put on it, or if a unit is no longer RETURNED. In the batch, a per-return lock and two divide-by-zero guards (return still RETURNED_TO_STOCK; no batch below 0) cover a double click or a sale running at the same time. CN_ISSUED (pure return, which also restocks) is still refused. Partial returns: the "New return" picker takes a quantity per line. It defaults to what is still returnable (delivered minus earlier non-cancelled returns, split across lines of the same production order: `src/lib/delivery-return-qty.ts`) and is capped there. The invoice now subtracts only the returned quantity; before, a line dropped out whole on any return (the staging 26bc84c9 change, with the same split). Review fixes: a database failure on create is now 500, not 400. The driver QR "returned at delivery" flow logs a refused return instead of dropping it silently.
+
+## BUG-2026-10-20-348 — CN → invoice convert never worked: it wrote `customers.updated_at`, which does not exist `consignment` `data-integrity` 🟡
+
+HK-0109 (YH, 2026-10-20). Same bug as staging's BUG-2026-09-24-201, whose fix (T-006 R4, `6f242d90`) never reached `main`. Since `7701e1aa` (2026-05-04) `POST /api/consignment-notes/:id/convert-to-invoice` bumps the customer's A/R with `UPDATE customers SET outstandingSen = …, updated_at = ?`, and the CN `/return` A/R refund does the same. `customers` has no `updated_at`: not in `0001_init.sql`, no later migration adds it, and the prod schema snapshot `tests/db-schema.json` does not list it. Both writes sit in one atomic `DB.batch`, so the whole convert (invoice, CN → FULLY_SOLD, items SOLD, units DELIVERED) rolls back, and so does a return on a converted CN. Prod: 22 CNs, none with `convertedInvoiceId` (per the ticket); whether prod's live `customers` has the column is UNMEASURED.
+
+Fix = drop `updated_at` from both `UPDATE customers` in `consignment-notes.ts`, as staging did. Not brought over: staging's release of the CN when its invoice is voided or deleted (owner question on the PR). Regression: `tests/sql-columns-exist.test.mjs` checks every column an `UPDATE customers` sets against the snapshot.
+
+## BUG-2026-10-20-347 — Editing a received GRN could correct the wrong line `procurement` `grn` 🟡
+
+HK-0108, the POSTED-edit sibling of BUG-2026-10-19-340 (HK-0107). Prod impact unmeasured. On a received (POSTED) GRN whose lines' ids and PO-line order differ (e.g. a multi-PO receipt), correcting one line's accepted qty could land on another line, so its stock, cost and PO received qty moved instead. Even on the right line, the PO received qty moved on the header PO's line at the same position, not the line's own PO line, so correcting a PO-2 line moved PO-1.
+
+Cause: GET returns the lines sorted by `poItemIndex` (`rowToGRN`), but `PUT /:id` on a POSTED GRN read the stored lines `ORDER BY id` and paired them with the body lines by position. Fix = pair by line id, else by position in GET order (as the draft path does since HK-0107); the stored lines stay in id order, so `lineIdx` still names the batch `postGRNToStock` wrote. Second cause: `cascadePOReceivedQtyDelta` looked the PO line up by `poItemIndex` in the header PO only, and the over-receipt check on the edit was fed only `poItemIndex`, so both ignored each line's `po_id` / `po_item_id`. Fix = both now carry the line's own PO link through `resolveGrnLineTargets` (header PO by position only for legacy lines, as the post cascade does), and status is recomputed for every PO touched. Regression: `tests/grn-posted-edit-line-pairing.test.mjs`.
+
+## BUG-2026-10-20-346 — After a post, the other-party settle form stayed on "Loading bills…" `finance` `receipts` 🟡
+
+Found 2026-10-20 reading the form while adding Duplicate (owner 「duplicate 可以做」); not reproduced on prod, which would take a post. `OtherPartyPaymentForm` (the Receipts page's New Other Debtor Receipt, and the old Other Creditor Payments page) keeps the party picked after a post and clears its bills so they reload — but the bills load in an effect keyed on the party, the side and the payment being edited, none of which change on a post. The cleared list is read as "still loading" (it is tagged with no party), so the form said "Loading bills…" until the party was changed; nothing wrong was recorded.
+
+Fix = a counter bumped after each post is part of the effect's key, so the picked party's bills load again at once. Regression: `tests/finance-duplicate.test.mjs`.
+
+## BUG-2026-10-20-345 — e-Invoice Generate failed for every invoice whose total had cents `finance` `e-invoice` 🟡
+
+Found 2026-10-19 while building the MyInvois tracking (owner 「1 做」). `POST /api/e-invoices` wrote the three amounts as ringgit with decimals (total ÷ 100) into the table's INTEGER columns. postgres.js sends a number untyped, so the server reads it as the column's type and refuses a decimal for an integer; the catch-all answered 400 "Invalid request body", and the page never read the answer — Generate looked as if it worked and nothing was made. (A whole-ringgit total would have saved, in ringgit, against the sen rule.) The phone's e-Invoice list read `totalSen`, which the row does not have, so every amount there showed 0. Prod held no e-invoices when the list was read through the API on 2026-10-19.
+
+Fix (with the tracking): the columns hold sen, taken from the invoice — total, its stored SST, total − SST; the page and the phone read them as sen (`totalIncludingTax`); every refusal is shown (Generate collects each one, the catch logs and names the error). Regression: `tests/einvoice-tracking.test.mjs` (its mock refuses a non-integer amount the way Postgres does).
+
+## BUG-2026-10-19-344 — The Financial Dashboard's equity read 0 every month, so ROE never showed `finance` `dashboard` ✅
+
+Found 2026-10-19 while checking the phone dashboard's new Balance Sheet card (owner 「要」 — the five sections): its Equity line read 0.00 for October, though total assets were well above total liabilities. `GET /api/accounting/dashboard` added up only the accounts whose balance-sheet section is EQUITY. The un-closed current-year earnings sit in the P&L accounts until a year close, and those have no balance-sheet section, so they were left out. On these books the equity side of the Balance Sheet tab is exactly that one line ("Current Year Earnings (unclosed)"), so the dashboard's equity was 0 in every month, and ROE (`net ÷ equity`, only when equity > 0) read "-" on the desktop dashboard all along. The desktop card never printed equity itself, which is why nobody saw it.
+
+Fix = equity is net assets (total assets − total liabilities): the equity accounts plus the un-closed earnings, the sum the Balance Sheet tab's equity side adds up to. Payload version v20 retires the stored copies. Regression: `tests/dashboard-equity-net-assets.test.mjs`. Verified on prod after #1026: each month's equity equals the Balance Sheet tab's equity side (September negative, October positive), ROE shows for the month whose equity is positive, and the phone's Balance Sheet / Ratios cards read the same.
+
+## BUG-2026-10-19-342 — Today's efficiency read 4,000% on the dashboard: working hours only land at punch-out `dashboard` `workforce` ✅
+
+Owner 2026-10-19 (10-19 tile: 4,173%, 166.9 h production over 4 h working). Job-card credit lands all day, but `working_hour_entries` are written only when the worker punches out (`punch-autofill.ts`), so until evening the day's efficiency divided a full morning's output by almost no working time. Same for the Attendance log's "Production time" (0h for everyone) and the Today's problems efficiency tile.
+
+Fix = every punch still open today gets its hours so far in the dashboard feed — clock-in to now, rules engine (lunch off, late ceiled), less approved non-production hours, split by department scans: the same maths as the worker phone's live card (`liveSplitRows`, now shared by `computeLiveDeptDay` and the bulk `liveOpenPunchRows`). "Now" steps every 30 minutes (owner: refresh half-hourly); the dashboard page refetches every 30 minutes. Feed cache key v5. Regression: `tests/live-open-punch.test.mjs`.
+
+## BUG-2026-10-19-341 — Two receipts could each take the full PO qty; returned and cancelled goods stayed billable `procurement` `data-integrity` 🟡
+
+🟡 **On branch** (`fix/hk0096-qty-guards` → `main`). HK-0096, the follow-up to HK-0003 parts 2 and 3.
+
+**Symptom.** Against a 100-unit PO line, two goods receipts of 100 each both posted (each passed "100 <= 110"). A DRAFT receipt could be posted on top of another receipt that had already taken the line. A POSTED receipt's qty could be raised past the line. A purchase invoice could be raised through the API off a DRAFT or CANCELLED receipt. Goods returned off a GRN before billing could still be invoiced in full, and a GRN line could be returned more than once.
+
+**Cause.** The 110% over-receipt check in `grn.ts` POST compared only this document's qty to the ordered qty. `purchase_order_items.receivedQty` already holds what earlier posted receipts drew down, but the check never read it. The DRAFT → POSTED flip and the POSTED qty edit had no ceiling at all. PI create never read the source GRN's status (only the UI hid the button). PI-from-GRN availability was `accepted - invoiced`, so a GRN-sourced return was ignored, and `issuePurchaseReturnDebitNote` refuses a debit note for such a return. So the supplier's credit never landed anywhere. Purchase-return create had no qty cap.
+
+**Fix.** `findOverReceipt` checks (already received + this receipt) <= 110% of ordered, summed per PO line, at GRN create, the DRAFT → POSTED flip and a POSTED qty increase. PI create refuses a source GRN that is not POSTED/CONFIRMED (409). PI create and the PI re-line ceiling subtract `loadGrnReturnedBeforeBilling` (returns with no PI) from what a GRN line may still bill. `checkPurchaseReturnQty` caps cumulative returns per GRN line at accepted and per PI line at its billed qty (409).
+
+**Regression.** `tests/purchasing-convert-flow.test.mjs` — the seven `HK-0096` tests fail without the fix.
+
+---
+
+## BUG-2026-10-19-340 — Editing a GRN or PI dropped each line's own PO link `procurement` `grn` `purchase-invoice` 🟡
+
+🟡 **On branch** (`fix/hk0107-line-po-keep` → `main`), HK-0107. Preventive: prod has 0 DRAFT GRNs and 0 PIs whose line PO differs from the header, so no backfill.
+
+**Symptom.** A GRN or PI covering lines from several POs lost each line's PO on edit: every line fell back to the header PO, so the PO received / invoiced counters and the over-invoicing guard would act on the wrong PO.
+
+**Cause.** GRN `PUT /:id` (DRAFT) deleted and re-inserted `grn_items` without `po_id` / `po_item_id`, so `resolveGrnLineTargets` fell back to header PO + positional `poItemIndex`. PI `PUT /:id` wrote `po_id = body poId ?? header PO`, and the PI editor never sent `poId` (GET did not return it).
+
+**Fix.** GRN DRAFT replace writes `po_id` / `po_item_id` from the body line, else from the old line matched by line id, then by position in GET order; the GRN editor sends line ids. PI PUT keeps the old line's `po_id` (matched by line id, then `grn_item_id`) when the body omits `poId`, before falling back to the header; PI GET returns `poId` per line and the editor sends it back. DRAFT GRN lines still get new ids on edit: the UI only invoices POSTED GRNs, so no PI line points at a DRAFT GRN line.
+
+**Regression.** `tests/grn-pi-edit-keeps-line-po.test.mjs`.
+
+---
+## BUG-2026-10-19-375 — Inventory raw-material batch import wiped min / max stock, notes, item type and supplier on every row it touched; exports wrote an unpriced SKU as RM 0 `inventory` `import-export` 🟡
+
+🟡 **Fixed on branch** (`fix/hk0002-import-blank-keeps` → `main`). IT Hub HK-0002 (reporter Lim Wei Siang, 2026-09-07). Prod occurrences UNMEASURED (no prod access this session).
+
+**Symptom.** HK-0002 says an empty cell in a batch import clears a saved value, and that an exported file cannot be imported back without damage. Re-checked against the code on `main` 2026-10-15: the products import and the "batch import never saves" half were already fixed (both inventory dialogs call `/api/products/bulk-import` and `/api/raw-materials/bulk-import`; `shapeProductBulkRow` drops blanks). What was still true: the raw-material import and the price export.
+
+**Root cause.** `POST /api/raw-materials/bulk-import` built every UPDATE from the sheet row alone: description fell back to the item code, group to "OTHERS", `minStock`/`maxStock` to 0, `notes`/`itemType`/`mainSupplierCode` to NULL, `uomCount` to 1, `stockControl` to 1. The template carries none of the last seven, so every re-import reset them on every row it touched; a blank group cell re-grouped the material to OTHERS and with it its GL accounts (BUG-2026-08-21-160). Separately, the products and inventory FG exports wrote `(basePriceSen ?? 0) / 100`, so a SKU with no price exported as 0 and re-imported as a real RM 0.
+
+**Fix.** `mergeRmBulkUpdate` (`src/api/lib/rm-bulk-import.ts`): on UPDATE a blank / null / absent cell keeps the stored value, a typed value (including 0) wins; the route reads the stored columns first. INSERT is unchanged. Exports write a null base price as an empty cell. Review fixes: the route's stored-value read and UPDATE/INSERT are scoped by `orgId`; `[CLEAR]` in a notes / main supplier code / item type cell sets NULL (blank still keeps; documented in the RM import template); whitespace-only notes keep; an unrecognised `stockControl` keeps. `products.basePriceSen` is nullable (`0001_init.sql:90`, so the blank export is live; `:425` is `sales_order_items`), while `products.costPriceSen` is NOT NULL DEFAULT 0 (`:89`) so a never-priced cost cannot be told from 0 and now also exports blank (imports back as keep = 0).
+
+**Not done (needs the ticket's PRD, not visible to this session).** Preview and audit row already exist (dialog diff preview; `products` bulk-import audit; RM audit only on re-group). Other modules' exports (customers, suppliers, ...) were not swept.
+
+**Regression.** `tests/rm-bulk-import-blank-keeps.test.mjs` (red before the fix; now drives the route with two orgs).
+
+## BUG-2026-10-19-334 — Two PO files die on every scan attempt with no error recorded `ocr` `scan-queue` 🟡
+
+🟡 **Fixed on branch** (`fix/scan-no-30s-cap` → `main`). Step logs shipped first in #1005.
+
+**Symptom.** On prod (19 Oct) `HC-PO-2610-245-SO2610-196 HOK.pdf` and `HC-PO-2610-200-SO011254 HOK..pdf` ended every scan as "worker died before completing OCR", across several uploads. Twelve other POs scanned fine the same day, sofas included.
+
+**What was measured.** For the 08:35 UTC attempt the forwarder logged the Claude call as 200 after 32 s, but no `po_scan_samples` row was written and the `scan_queue` row stayed `processing`; no DB query was active or blocked. No attempt ever wrote a `retry n/3` error, so the 150 s fetch timeout never fired. Closing the modal later logged no cancelled `/work` request, so the request most likely ended (killed) soon after the reply arrived. Which step it died in is unmeasured: nothing is logged between the reply and the sample insert.
+
+**Change.** `runPoExtract` logs each step after the AI call (headers, body read, parse, sample insert, corrections replay) with elapsed ms, and `processOneRow` logs the claim, the extract result and the row write. Retry the file with `wrangler pages deployment tail` running to see the last step reached.
+
+**Regression.** `tests/scan-step-logs.test.mjs` pins the markers.
+
+**Root cause (measured with the step logs, 09:09 UTC).** The `/work` request ended `outcome=canceled` at `wall=29996` ms; its last log was `ai call start +0ms`, and the forwarder's Claude call for it took 31.5 s. `src/lib/api-client.ts` patches `window.fetch` to abort every `/api/*` call at `API_TIMEOUT_MS` (30 s), the scan-queue `/work` request included, although the client-driven design (BUG-2026-09-22-178) relies on that request staying open for as long as the extract takes. A PO whose Claude call finishes under 30 s scans fine; these two take about 31 s (seven lines with long fabric and special-instruction text), so the browser cancelled every attempt, Cloudflare cancelled the Worker with it, and the row sat `processing` until the 5-minute sweeper. The same cap also overrode the legacy `/api/scan-po/extract` (90 s) and `/api/scan-supplier/extract` (180 s) callers' own timeouts.
+
+**Fix.** `NO_TIMEOUT_PATH` in `api-client.ts` exempts those three OCR paths from the 30 s abort; a caller's own signal still chains. Every other `/api/*` call keeps the cap. `tests/api-client-ocr-no-timeout.test.mjs` drives the real patch with fake timers.
 
 ---
 
@@ -534,9 +442,7 @@ Narrowed to pillows only by BUG-2026-11-20-500. Was: merged to `staging` as #150
 
 ## BUG-2026-10-19-330 — Production Overview opened on Cards; the floor wants Grid first `production` `ui` 🟡
 
-🟡 **Fixed on branch** (`feat/production-overview-default-grid` → `staging`). Owner request 2026-10-19.
-
-Ported to `main` on branch `feat/production-overview-default-grid-main`.
+🟡 **Fixed on branch** (`feat/production-overview-default-grid-main` → `main`, same change as `feat/production-overview-default-grid` → `staging`, #995). Owner request 2026-10-19.
 
 **Symptom.** The /production Overview tab always opened on the Cards layout. Users had to click Grid every visit to get the matrix they work from.
 
@@ -550,9 +456,7 @@ Ported to `main` on branch `feat/production-overview-default-grid-main`.
 
 ## BUG-2026-10-19-329 — The OCR tab showed scan times in UTC and filtered by the UTC date `ocr` `dashboard` 🟡
 
-🟡 **Fixed on branch** (`fix/ocr-tab-myt-time` → `staging`). Found 2026-10-19 from the owner's screenshot of "Recent problem scans".
-
-Ported to `main` on branch `fix/ocr-tab-myt-time-main`.
+🟡 **Fixed on branch** (`fix/ocr-tab-myt-time-main` → `main`, same fix as `fix/ocr-tab-myt-time` → `staging`). Found 2026-10-19 from the owner's screenshot of "Recent problem scans".
 
 **Symptom.** On the dashboard's OCR tab the When column read `2026-10-19 02:05` for a scan made at 10:05 Malaysia time, eight hours early. The period filter had the same offset: a scan before 08:00 MYT counted on the previous day, so the first eight hours of a selected range were left out and the last eight hours of the day before it were counted.
 
@@ -563,34 +467,6 @@ Ported to `main` on branch `fix/ocr-tab-myt-time-main`.
 **Unmeasured.** `mytDateSql` casts the text column to `timestamptz`; a value that does not cast would fail the query. `scan_queue.created_at` is already cast on this table by the timing query. `po_scan_samples.created_at` and `supplier_scan_samples.created_at` were not checked; read-only check per table: `SELECT count(*) FROM po_scan_samples WHERE created_at IS NOT NULL AND created_at !~ '^d{4}-d{2}-d{2}[T ]d{2}:d{2}'` (expect 0).
 
 **Regression.** `tests/ocr-tab-myt.test.mjs`: the formatter turns `02:05Z` into `10:05` and `17:30Z` into the next day, and the route has no UTC `substr(created_at::text` bound left. It fails on the old code.
-
----
-
-## BUG-2026-10-18-327 — A staging<-main sync merge left a duplicate import and every staging deploy failed to build `infrastructure` `production` 🟡
-
-🟡 **Fixed on branch** (`fix/staging-duplicate-usepermissions-import` → `staging`). Found 2026-10-18 while checking why the merged PR #919 (phone Sales Order detail) never reached the staging site.
-
-**Symptom.** The staging deploy failed in `npm run build` with `Identifier 'usePermissions' has already been declared` in `src/pages/production/index.tsx`. Per the GitHub `deploy` check, the last good staging deploy is `809422cb` (#914, 2026-10-16 09:28 UTC); `7be89ef4` (#916), `1f09a13e` (#920) and `c27c5aba` (#919) all failed, so none of those three PRs is on the staging site. Production (`main`) is not affected: `upstream/main` has one import.
-
-**Root cause.** Staging had `import { usePermissions } from "@/lib/use-permission"` as line 7 since 2026-09-17 (`dbb38a1d`); main added the same import as line 2 on 2026-10-15 (`35a03e27`). The sync merge `a5832856` ("chore: sync staging from main (2026-10-16)", PR #916) kept both, without a conflict because they sit on different lines. `npx tsc -p tsconfig.app.json --noEmit` reports it (`TS2300: Duplicate identifier 'usePermissions'`), so the strict check that CLAUDE.md requires before every push was not run on the merged tree.
-
-**Fix.** Remove the line-7 import and keep line 2, so the import block matches `main` and the next sync does not reintroduce it. No behaviour change: the one remaining import is the same symbol from the same module, used by the existing `usePermissions()` call.
-
-**Regression.** No new test: the build and `npx tsc -p tsconfig.app.json --noEmit` already fail on a duplicate import. The lesson is process: after any sync merge, run `npm run build:strict` on the merged tree before pushing it.
-
----
-
-## BUG-2026-10-16-304 — A no-op self-apply ALTER locked the whole table and stalled every query behind it `database` `performance` 🟡
-
-🟡 **Fixed on branch** (`fix/self-apply-skip-existing-column` → `main`). Found 2026-10-16 on staging while testing the WIP time auto-sync (BUG-2026-10-16-302); not reported by a user. How often it bites production is UNMEASURED.
-
-**Symptom.** Right after a deploy, a save that writes job cards hung past the app's 30 s timeout, twice in about 20 minutes, then ran in 1.4 s a few minutes later. The staging slow-SQL log for the same window shows `ALTER TABLE job_cards ADD COLUMN IF NOT EXISTS distributedAt TEXT` (from `/api/production-orders`) at p95 24 s, next to job-card SELECTs of 5 to 15 s.
-
-**Root cause.** Routes self-apply columns with `ALTER TABLE t ADD COLUMN IF NOT EXISTS c` once per isolate (233 distinct statements in `src/api`). Postgres takes an ACCESS EXCLUSIVE lock on `t` before it checks whether `c` exists, so a no-op ALTER waits behind any running query on `t`, and every later query on `t` queues behind the ALTER. A deploy starts many fresh isolates, so the busy tables get a burst of these. The lock queue itself was not observed (no `pg_locks` access from this session); the cause is inferred from the code, Postgres's documented lock order and the timing.
-
-**Fix.** `PgBoundStatement.run/all/first` in `src/api/lib/supabase-compat.ts` recognise the single-column self-apply shape (`parseAddColumnIfNotExists`, on the SQL after the adapter's own rename, with Postgres's case folding), look the column up in `information_schema.columns` for the `public` schema, as the other lookups do (no lock on the table) and skip the ALTER when it exists. A hit is remembered for the isolate, since a column is only ever added. A missing column, an unrecognised shape or a failed lookup runs the ALTER exactly as before. All 233 distinct statements in `src/api` match the shape. Statements inside `batch()` are not touched.
-
-**Regression.** `tests/self-apply-skip-existing-column.test.mjs`.
 
 ---
 
@@ -872,24 +748,6 @@ Data repair also runs server-side (2026-10-18): `GET /api/admin/fix-ready-to-shi
 
 **Regression.** `tests/pv-print-bill-date.test.mjs`: the bill-date check is a real digit pattern (a real date passes, "dddd-dd-dd" does not), plus a class guard that fails on any regex line in `src/` quantifying a bare `d` (`d{4}` with no backslash).
 
-## BUG-2026-10-16-302 — Saving a WIP time could change a job card without writing its audit row `production` `audit` 🟡
-
-🟡 **Fixed on branch** (`fix/wip-sync-audit-atomic` → `staging`). Found 2026-10-16 while testing #905 on staging, not reported by a user. The feature is on `staging` only; `main` never had it.
-
-**Symptom.** Saving 5543-LONG PILLOW / Fab Sew from 9 back to 8 on WIP Production Times moved the one card that was following the BOM (SO-2610-043-09, 9 to 8), but its audit trail kept only the earlier 8 to 9 row. Read fresh (a new `limit` value, so not Hyperdrive's cache) more than two minutes later: still one row. The browser's network log shows that PUT as `net::ERR_ABORTED`; the BOM and the card were written anyway.
-
-**Root cause.** `syncOpenCardsToBom` (`jobcard-sync.ts`) wrote in two steps: a batch of guarded job-card UPDATEs, then a second batch with the audit rows for the UPDATEs that applied. When the request was cut off between the two, the Worker stopped after the first batch, so the card changed with no audit row.
-
-**Fix.** Each chunk is now one batch (one transaction): every UPDATE is followed by its audit INSERT, which is written only if the card now holds the new minutes (`buildAuditStatement` gained an optional `onlyIf` condition: `INSERT ... SELECT ... WHERE EXISTS (...)`). A card and its audit row now land together or not at all, and a card the guard left alone still gets no audit row. Callers that pass no condition get the same INSERT as before.
-
-**Why the request was cut off (corrected 2026-10-16 after #907 was on staging).** It was the app's own 30 s client timeout (`src/lib/api-client.ts`), not the test: the server stalled on the job-card write for over 30 s. Under #907 the same stall happened once more (8 to 9): the BOM saved, the card stayed at 8, no audit row, so the one-transaction write held. The next tries completed in 1.0 s (no card write), 1.4 s (8 to 9) and through the page (9 to 8), each with its audit row (08:32:34 and 08:34:05). Why the write stalled for about 20 minutes is UNMEASURED; the slow-SQL log in the same window shows `ALTER TABLE job_cards ADD COLUMN IF NOT EXISTS` taking up to 24 s, which fits a lock queue on `job_cards`. Checking needs `pg_stat_activity` / `pg_locks` on the staging project.
-
-**Risk that stays.** A save that stalls past 30 s can still finish on the server after the page has shown an error (the #905 case above). The banner is not proof of the outcome in that window; re-open the page to see the real state.
-
-**Regression.** `tests/refresh-open-minutes.test.mjs` TC-14 (each UPDATE followed by its conditional audit in one batch; a raced card gets no audit row).
-
----
-
 ## BUG-2026-10-16-301 — A worker who resigned this month showed near full pay on the month's payroll `payroll` 🟡
 
 🟡 **Fixed on branch** (`fix/resigned-month-absence` → `main`). Prod check after deploy still to do.
@@ -914,43 +772,13 @@ Data repair also runs server-side (2026-10-18): `GET /api/admin/fix-ready-to-shi
 
 **Fix.** `ORDER BY line_no, id`.
 
-**Not changed.** `admin.ts` invoice price backfill still orders `invoice_items` by `rowid` (same failure on Postgres). That table has no line number and the backfill pairs lines by position, so a replacement order would be a guess; logged open as BUG-CLASSES C32 row 2.
+**Not changed.** `admin.ts` invoice price backfill still orders `invoice_items` by `rowid` (same failure on Postgres). That table has no line number and the backfill pairs lines by position, so a replacement order would be a guess; logged open as BUG-CLASSES C30 row 2.
 
 **Regression.** `tests/no-sqlite-rowid-in-sql.test.mjs` fails on any new `rowid` in API code.
 
-## BUG-2026-10-16-299 — The staging mail sender nested its recipient list and dropped every copy and threading header `mail-center` `staging` 🟡
-
-🟡 **Fixed on branch** (`feat/t012-mail-center` → `staging`). Found 2026-10-16 while setting up the staging verification for PRD T-012; nobody reported it, because the only sends staging had made since were single-recipient. **STAGING ONLY** — production is unaffected.
-
-**Symptom.** None visible yet. It would have shown up as T-012's headline features looking broken on staging: a mail addressed to several people, or carrying Cc or Bcc, would have gone out wrong (or not at all), and no outgoing mail would have carried `Message-ID` / `In-Reply-To` / `References`. A tester would have concluded the feature was broken when only this provider path was.
-
-**Root cause.** `sendEmailViaMailSlurp` (`src/api/lib/email.ts`, added by `bf8daf5a` on 2026-09-29) was written while `SendEmailArgs.to` was a single string, so it spelled the payload as:
-
-```js
-to: [args.to],
-```
-
-T-012 widened `to` to `string | string[]` so Mail Center could address several people. The two changes touched different lines of different files and Git merged them without a conflict, but they collide in meaning: with an array, `[args.to]` nests it into `[[...]]`. The same call never passed `cc`, `bcc`, `replyTo` or `headers` at all, because none of them existed when it was written.
-
-TypeScript cannot catch this: `[args.to]` is a valid `(string | string[])[]` and goes straight into `JSON.stringify`.
-
-**Class.** Two changes that merge cleanly and are each correct on their own, but whose meanings collide — a widened type on one side, a consumer written against the narrow one on the other. A conflict-free merge is not evidence that the result works; only the type checker and the tests are, and here neither could see it.
-
-**Fix.** `to: toRecipientList(args.to)`, plus `cc` / `bcc` / `replyTo` and `customHeaders` for the RFC threading headers. Field names verified against the `SendEmailOptions` model in the `mailslurp-client` SDK (`dist/generated/models/SendEmailOptions.d.ts`): `to`, `cc` and `bcc` are `Array<string>`, `replyTo` is a `string`, and custom headers ride `customHeaders` as a flat string map. Each field is omitted when empty, so a plain single-recipient send keeps the exact payload it had before.
-
-**Why production is unaffected.** `sendMail` picks Brevo if `BREVO_API_KEY` is set, else Resend, and only falls through to MailSlurp when neither is. Production has Brevo; both the Brevo and Resend senders were updated with T-012 and carry these fields correctly.
-
-**Follow-up, same day: passing the headers broke staging sending.** Measured on staging right after deploying the fix — the free sandbox plan rejects the extras outright: *"Free sandbox sending supports one explicit To recipient and a plain-text or HTML body only. CC, BCC, contacts, groups, aliases, custom sender/reply headers, attachments, templates, tracking, validation, AMP, multipart bodies, and alternate send strategies require a paid plan."* Every Mail Center send stamps a `Message-ID`, so once the headers were actually passed, **every** Mail Center send on staging began failing 400 — where before the fix they went out (single recipient, headers silently dropped).
-
-So the sender now downgrades, narrowly: a mail with ONE To, no copies, no reply-to and no attachments retries once without `customHeaders` and returns `ok` with a `warning` on `SendEmailResult`, which the compose and reply handlers log. Dropping a threading header costs cross-client threading only, and staging has no inbound routing to exercise that anyway. Copies and attachments are never dropped — delivering a mail that lies about who received it is the failure this entry is about — so those still fail with the provider's own words.
-
-**What this means for verifying T-012 on staging: it cannot be done on the free plan.** Multiple recipients, Cc, Bcc and threading headers are exactly what the plan refuses, and they are exactly what T-012 added. Verifying the send path needs `BREVO_API_KEY` on the staging Pages Preview environment (the provider production uses), a paid MailSlurp plan, or verification on production.
-
-**Regression.** `tests/mail-send-path.test.mjs` — "the MailSlurp path carries the same recipients and headers (staging only)", which also pins that `to: [args.to]` does not come back, and "the MailSlurp free plan drops only threading headers, never recipients".
-
----
-
 ## BUG-2026-10-16-298 — A cancelled request could unregister the newer request for the same page data, which then downloaded for nobody `frontend` `performance` 🟡
+
+Ported to `main` on branch `fix/po-list-cache-main`.
 
 🟡 **Fixed on branch** (`fix/cached-fetch-inflight-298` → `staging`). Found 2026-10-16 while reproducing BUG-2026-10-16-297; not reported by a user. How often it happens on the live sites is UNMEASURED.
 
@@ -973,7 +801,7 @@ Reproduced 2026-10-16 with the real hook rendered by react-dom in node (refresh 
 
 Ported to `main` on branch `fix/po-list-cache-main`.
 
-🟡 **Fixed on branch** (`fix/production-poll-skip-inflight` → `staging`). Seen 2026-10-16 in the app's network panel while checking BUG-2026-10-16-294: `GET /api/production-orders`, status 0, AbortError, at 8,007 ms. Which site that was, and how often it happens, are UNMEASURED.
+🟡 **Fixed on branch** (`fix/production-poll-skip-inflight` → `staging`). Seen 2026-10-16 in the app's network panel while checking BUG-2026-10-16-299: `GET /api/production-orders`, status 0, AbortError, at 8,007 ms. Which site that was, and how often it happens, are UNMEASURED.
 
 **Symptom.** A list request still running 8 s after it started is cancelled and a new one starts. If every response takes over 8 s, the sheet never refreshes, while the server still builds every list it is asked for.
 
@@ -989,12 +817,11 @@ Reproduced 2026-10-16 with the real hook rendered by react-dom in node (100 ms p
 
 **Regression.** `tests/production-poll-skip-inflight.test.mjs`. The return-line pin in `tests/record-load-failure-class.test.mjs` now allows fields after `refresh`.
 
-
 ## BUG-2026-10-16-296 — A salesperson's narrowed order list could be served to the whole factory from the KV cache `production` `customer-scope` `cache` 🟡
 
 Ported to `main` on branch `fix/po-list-cache-main`.
 
-🟡 **Fixed on branch** (`fix/po-list-cache-staging` → `staging`). Found in passing on 2026-10-16 while adding the ETag (BUG-2026-10-16-294); not reported by a user.
+🟡 **Fixed on branch** (`fix/po-list-cache-staging` → `staging`). Found in passing on 2026-10-16 while adding the ETag (BUG-2026-10-16-299); not reported by a user.
 
 **Symptom (expected, not observed).** After a SALES user loads a page that lists production orders, other users on the same URL could see only the orders that salesperson may see, until the next write refreshes the entry or the cache expires (300 s for the full list, 60 s for a paged one).
 
@@ -1008,10 +835,9 @@ Ported to `main` on branch `fix/po-list-cache-main`.
 
 **Regression.** `tests/po-list-kv-scoped-user.test.mjs` (source-level; fails on the old `if (kvCache) {`).
 
+## BUG-2026-10-16-299 — /production re-downloaded the whole order list every 8 seconds `production` `performance` 🟡
 
-## BUG-2026-10-16-294 — /production re-downloaded the whole order list every 8 seconds `production` `performance` 🟡
-
-Ported to `main` on branch `fix/po-list-cache-main`, where it is logged as BUG-2026-10-16-299.
+Ported to `main` on branch `fix/po-list-cache-main`. Logged as BUG-2026-10-16-294 on `staging`; main's 294 is the packing sticker fix.
 
 🟡 **Fixed on branch** (`fix/po-list-cache-staging` → `staging`).
 
@@ -1039,11 +865,9 @@ Ported to `main` on branch `fix/po-list-cache-main`.
 
 **Regression.** `tests/po-list-etag-304.test.mjs` (the version-order case).
 
-## BUG-2026-10-16-293 — Packing sticker cut the Notes line to one line `production` `printing` 🟡
+## BUG-2026-10-16-294 — Packing sticker cut the Notes line to one line `production` `printing` 🟡
 
-Ported to `main` on branch `fix/fg-sticker-notes-wrap-main`, where it is logged as BUG-2026-10-16-294.
-
-🟡 Fixed on the branch, not yet checked on a printed sticker. The FG (packing)
+🟡 Fixed on branch (`fix/fg-sticker-notes-wrap-main` -> `main`); on staging since #886 (logged there as 293). Not yet checked on a printed sticker. The FG (packing)
 sticker printed Notes as one truncated line, e.g. "TAG ★ Nylon Fabric, Extend …",
 so the packer could not read the rest of the Special Order. Fab Cut / Fab Sew
 stickers already wrapped their Notes (owner 2026-07-11); only the FG sticker,
@@ -1088,105 +912,7 @@ fixed print layout.
 
 ---
 
-## BUG-2026-10-16-291 — the order that lost the race was told nothing `sales` `inventory` 🟢
-
-🟢 Fixed. DEV-05 acceptance criterion **A9** is *"two orders want the same
-piece; one gets it, the other is told."* The first half worked — contention was
-measured on staging and there was no overselling: order X took all four finished
-pieces and queued none, order Y queued four fresh ones. The second half did not.
-Y's confirm was **silent**: no note, no mention of stock, nothing separating
-"somebody beat you to it" from "we have never stocked this product".
-
-Root cause is that losing a race is **invisible from the allocation pool**.
-`loadAllocatablePOs` only ever returns production orders still owned by Factory
-Stock, so the moment X claims them they stop being returned — and an emptied
-pool is byte-for-byte identical to a product nobody stocks. `planAutoAllocation`
-did `if (taken.length === 0) continue;`, which is the correct decision and the
-wrong silence.
-
-**Fix** (`src/api/lib/stock-allocations.ts:510`, `:534`): `loadAvailability` is
-now read once alongside the pool and consulted **only** when a line takes
-nothing. On hand > 0 with available = 0 is contention, and says so by number:
-*"all 4 on hand are already committed to other orders."* The oversized-set case
-(the only stock is a set of 3 and the line wants 1 — sets go out whole, owner
-2026-09-17) gets its own sentence. Everything else stays quiet: a note on every
-product the factory does not stock is noise, not information.
-
-**The availability read cannot change what is taken.** It is loaded for the
-notes and nothing else — the pool stays the single authority on what moves, so
-a stale aggregate can only produce a wrong sentence, never a wrong allocation.
-
-**Why the tests missed it**: every auto-allocation test asserted on
-`plan.statements`, and the two zero-allocation tests asserted
-`notes.length === 0` — they pinned the silence as correct. The suite now has a
-contention case (stock on hand, none available → the loser is told) and keeps a
-no-stock case asserting silence, so the two are no longer the same test.
-
-**MEASURED ON STAGING 2026-10-16**, after the merge, because until then this was
-proven only in tests — and a note nobody has watched appear is a claim, not a
-fix. A throwaway order for `1013-(Q)` (availability at the time: 4 on hand, 0
-available, all four allocated to SO-2609-395) was confirmed, and its
-`autoActions` read:
-
-```
-Created PO SO-2610-186-01
-No stock allocated for 1013-(Q) — all 4 on hand are already committed to other orders.
-```
-
-The `4` is counted live, so this also re-confirms the dual-keyed availability
-read of BUG-2026-09-29-219 on current code: a regression there would have put a
-0 in that sentence, or produced no sentence at all.
-
-The same confirm still raised one production order, which is the behaviour to
-keep: losing the stock does not quietly shrink what the customer gets. The test
-order and its production order were cancelled afterwards (14 job cards with
-them, 0 cost_ledger rows to reverse) and availability was re-read as unchanged —
-4 on hand, 0 available, the same four pieces still held by SO-2609-395 at
-RM 305.00 each. The check consumed no stock.
-
-**The positive path, MEASURED on staging the same day.** It had last been seen
-live BEFORE BUG-2026-09-29-219 (dual-key reads) and BUG-2026-09-29-220 (netting
-key) landed, so it was carried here as unmeasured until it was re-run. Four
-stock pieces were released to make them available, a throwaway order for TEN was
-confirmed, and its `autoActions` read:
-
-```
-Created PO SO-2610-187-01 ... -06
-Allocated 4 x 1013-(Q) from stock (6 to be produced)
-```
-
-Six fresh production orders, not ten; four stock orders changed hands; 4 + 6 =
-10 with nothing built twice. Released, cancelled and restored afterwards, so the
-stock figures ended where they started.
-
-**One thing that run exposed, and it is a UX trap rather than a bug.** Read
-immediately after the confirm, availability still said 4 available / 0 allocated
-while the four pieces had already moved. It settles on its own in a minute or
-two -- the Hyperdrive query cache, not a stale write -- but on a demo screen it
-reads as the feature having failed. Worth saying out loud before anyone clicks.
-
-With that and A7 (invoice `INV-2610-005`, SO-2609-395, RM 1,220.00 at the
-customer's price) measured the same day, every DEV-05 acceptance criterion has
-now been run on staging end to end. The fuller account is in WORK-TRACKER; this
-entry keeps only what bears on the bug it describes.
-
----
-
-## BUG-2026-10-15-290 — Mobile filter sheet's Amount filter reads the typed number as sen, not RM `mobile` `money` 🔴
-
-🔴 **Open, not fixed.** Logged on branch `design/mobile-home-dashboard` (to `staging`) during the phone Sales Orders filter work; owner asked to log it and leave the shared component alone in that task.
-
-**Symptom (from the code; not reproduced in a browser).** In the shared `/m` `FilterSheet`, typing `10000` in Sales Orders → Amount with `≥` keeps orders of **RM 100.00** and up, not RM 10,000. The box has no unit and the placeholder just says "Value".
-
-**Root cause.** `src/pages/m/components/FilterSheet.tsx` number control stores `Number(input)` as is. `applyFilters` (`src/pages/m/config/helpers.ts`) compares it with the column value, and money columns return **sen** (Sales `amount` = `num(r, "totalSen")`; Delivery `amount` = `valueSen`). So every money column on every `/m` screen that uses the shared sheet is off by ×100. The removable filter chips on the phone Sales list did the same until they started labelling Amount in RM.
-
-**Workaround in place.** The phone Sales Orders screen no longer uses the shared sheet: its own `SalesFilterSheet` takes RM and converts to sen (`rmToSen` in `src/pages/m/lib/so-filter-presets.ts`). Tablet Sales and the other modules still have the bug.
-
-**Fix (not done).** Give `ColumnDef` a money flag (or a `numCol` variant) and convert RM → sen in `FilterSheet` for those columns, then label the box "RM". Regression: a test that a money column filter of `10000` keeps a 1,000,000-sen row.
-
----
-
-## BUG-2026-10-16-293b — Cards lost their top padding on phones on main (IT Support report form flush at the top) `ui-frontend` 🟡
+## BUG-2026-10-16-293 — Cards lost their top padding on phones on main (IT Support report form flush at the top) `ui-frontend` 🟡
 
 🟡 **Fixed on branch** (`fix/card-phone-padding` -> `main`). Seen on `/m` IT Support > Report an issue: the "What is the issue?" label sits on the card's top edge. Staging already had the fix (#684, BUG-2026-10-02-252) and never sent it to main.
 
@@ -1224,7 +950,7 @@ entry keeps only what bears on the bug it describes.
 
 **Not measured.** The "scan time drops by a third" acceptance is UNMEASURED: no staging or prod timing was taken. The row-size effect and the prompt-size effect are real by construction; the wall-clock effect is not proven.
 
-## BUG-2026-10-14-288b — Table column headers showed through the notifications panel `ui` `layout` 🟡
+## BUG-2026-10-14-288 — Table column headers showed through the notifications panel `ui` `layout` 🟡
 
 🟡 **Fixed on branch** (`fix/hk0080-po-scan-date-iso` -> `main`). Ticket HK-0080 (Violet, 2026-10-07: "why are there many PO overdue? is OCR using convert?"). Whether this is THE cause of the volume she saw is UNMEASURED (no prod access from this branch); it is a real hole on the path she named.
 
@@ -1252,7 +978,7 @@ entry keeps only what bears on the bug it describes.
 **Regression.** `tests/rm-uom-options.test.mjs`: `poLineUnit`, `rmUnitMap`, create rejects an unlisted unit, no `|| "ea"`, PUT keeps a received line's unit (`tests/po-put-line-unit.test.mjs`: PUT through the route with ids dropped, chunked lookup, explicit unit kept).
 ## BUG-2026-10-15-289 — Bulk-generated BOMs were stuck on DRAFT, so WIP times never listed them `bom` `production` 🟡
 
-🟡 **Fixed on branch** (`feat/bom-draft-activate` → `staging`).
+🟡 **Fixed on branch** (`feat/bom-draft-activate-main` → `main`; same change as staging #875).
 
 **Symptom.** Reported 2026-10-15: the WIP production times page could not find models 8210 and 8211 in any department.
 
@@ -1262,47 +988,31 @@ entry keeps only what bears on the bug it describes.
 
 **Regression.** `tests/bom-draft-activate.test.mjs` checks the badge, the Activate wiring and that the PUT accepts ACTIVE; fails without the change.
 
-## BUG-2026-10-14-288 — Table column headers showed through the notifications panel `ui` `layout` 🟡
+## BUG-2026-10-15-HK0033 — Chat could not approve or reject the Delivery Agent's schedule proposals `assistant` `planning` 🟡
 
-🟡 **Fixed on branch** (`fix/topbar-over-grid-header` → `staging`).
+🟡 **Fixed on branch** (`fix/hk0033-pic-decide-proposals-chat`, PR #861). Prod occurrences UNMEASURED for non-super-admins.
 
-**Symptom.** Seen on staging 2026-10-14 on /it-support: with the notifications panel open, the ticket table's header row (Urgency, Handled by, Last update) painted across the middle of the panel.
+**Symptom.** The person in charge asked the chat to approve schedule proposals and it could not.
 
-**Root cause.** The top bar and breadcrumbs sit in one sticky wrapper in `src/layouts/DashboardLayout.tsx` at `z-30`, which caps every top bar dropdown at 30. The DataGrid sticky `<thead>` is also `z-30` and comes later in the page, so it wins. Every grid page had this, for every top bar dropdown. Global search hit the same thing earlier and was fixed only for itself by portalling its overlay.
+**Root cause.** `list_schedule_proposals` / `decide_schedule_proposals` were missing from `STAFF_TOOL_NAMES` (`assistant.ts`) and `decide` was gated to SUPER_ADMIN only.
 
-**Fix.** The wrapper is `z-[35]`: above the grid header (30), below the phone menu backdrop (40) and drawer (50), so the phone menu still covers the top bar.
+**Fix.** Both tools are on the staff list; list needs `production-orders:read`, decide needs `production-orders:update` (super admin always passes). Approval still only records the plan: no DO or packing list is created (Delivery Agent v1 red line).
 
-**Regression.** `tests/topbar-above-grid-header.test.mjs` reads the three z values from source and checks the order; fails on the old `z-30`.
+**Regression.** `tests/assistant-schedule-decide.test.mjs`.
 
-## BUG-2026-10-14-287 — Finance could not void a purchase invoice billed straight off a PO `procurement` `rbac` 🟢
+## BUG-2026-10-14-286 — Voiding a purchase invoice a second time failed with a server error `procurement` `accounting` 🟡
 
-🟢 **Fixed and verified on staging** (#852, 2026-10-14). Follow-up to BUG-2026-10-12-279 (client tracker BUG-87). Staging-only: `main` has no auto receipt.
+🟡 **Fixed on branch** (`fix/pi-revoid-legno-main` → `main`). Same fix as staging #852, which was verified on the staging site 2026-10-14. Number shared with the staging entry.
 
-**Symptom.** Measured on staging 2026-10-14, acting as the Finance user: voiding PI-2610-026 answered 409 "that receipt can't be cancelled: Forbidden". Stock and the invoice were left as they were.
+**Symptom.** Void → unvoid → void of the same purchase invoice answers 500. Seen on staging 2026-10-14 (log: `duplicate key value violates unique constraint "idx_lje_idempotent"`). `main` has the same code. Prod occurrences UNMEASURED.
 
-**Root cause.** Void is gated by `requireFinance` (Finance, Super Admin, Admin). For a PO-direct invoice it also cancels the auto receipt by calling the GRN route in-process as the same user (`grnRoute`), and `POST /api/grn/:id/cancel` checks that user's own `grn:delete`. Finance's grants live in `role_permissions`; on staging the role holds 53, none for `grn`. Unvoid and Confirm reach `POST /api/grn` the same way (`grn:create`). Prod grants UNMEASURED.
+**Root cause.** `buildPiDeltaLegs` numbered legs from 1 on every call. Void, unvoid and `resync-gl` all post with `sourceId = <invoice id>` and a fixed sourceType, and the ledger is UNIQUE on `(orgId, sourceType, sourceId, legNo)`, so the second void (or unvoid, or re-sync) of an invoice reuses leg numbers the first one owns. The older note that void → unvoid → void is safe is about the amounts, not the leg numbers.
 
-**Fix.** Owner 2026-10-14: ignore that permission for the auto receipt. `grnRoute` sets an `autoReceipt` context var on its sub-request; `POST /api/grn` and `POST /api/grn/:id/cancel` skip their `requirePermission` when it is set. A context var cannot come from an outside request. `userRole` is left as the real role, so the GRN audit row keeps the real actor role.
+**Fix.** `buildPiDeltaLegs` reads `MAX(legNo)` for its sourceType + sourceId and numbers on from there, the way the sales invoice cancel reversal does (`invoices.ts`). One place, all three callers.
 
-**Regression.** `tests/purchasing-convert-flow.test.mjs` "BUG-2026-10-14-287": a FINANCE caller voids and unvoids a PO-direct invoice; fails 409 without the fix.
+**Not checked.** Other posters that number from 1 with a reused sourceId (e.g. `invoices.ts` `invoice_void`).
 
-**Verified on staging (after #852 deployed, 2026-10-14).** As the Finance user (staging role switcher): PI-2610-024 void 200 (DARK PINK SPONGE 199 → 196, PO back to CONFIRMED) and unvoid 200 (196 → 199, PO RECEIVED). On fresh documents: Office created and confirmed PI-2610-028 (196 → 199), Office void still 403 by design, Finance void 200 (199 → 196).
-
-## BUG-2026-10-14-286 — Voiding a purchase invoice a second time failed with a server error `procurement` `accounting` 🟢
-
-🟢 **Fixed and verified on staging** (#852, 2026-10-14). Found on the BUG-87 staging re-test. `main` fix on branch `fix/pi-revoid-legno-main`.
-
-**Symptom.** Void → unvoid → void of the same purchase invoice answered 500. Staging log 2026-10-14: `duplicate key value violates unique constraint "idx_lje_idempotent"` on `POST /api/purchase-invoices/:id/void`. Reproduced on PI-2610-023 and a fresh PI-2610-024. For a PO-direct invoice the void had already cancelled its auto receipt, so `receiveAfterFailedRemoval` received the goods again: stock stayed right, but each try left one more cancelled receipt (GRN-2610-008, 009, 011, 012).
-
-**Root cause.** `buildPiDeltaLegs` numbered legs from 1 on every call. Void, unvoid and `resync-gl` all post with `sourceId = <invoice id>` and a fixed sourceType, and the ledger is UNIQUE on `(orgId, sourceType, sourceId, legNo)`, so the second void (or unvoid, or re-sync) of an invoice reused leg numbers the first one owns. The note under the 2026-08 re-sync entry ("what makes void → unvoid → void safe") is about the amounts; the leg numbers were never covered. The `main` copy has the same code.
-
-**Fix.** `buildPiDeltaLegs` reads `MAX(legNo)` for its sourceType + sourceId and numbers on from there, the way the sales invoice cancel reversal does (`invoices.ts`). One place, all three callers. No bug class fits (closest is C5, which is about suffixed sourceTypes).
-
-**Not checked.** Other posters that number from 1 with a reused sourceId, e.g. `invoices.ts` `invoice_void` with `sourceId = inv.id`. Owner: fix this one first.
-
-**Regression.** `tests/purchasing-convert-flow.test.mjs` "BUG-2026-10-14-286": void, unvoid, void, unvoid all answer 200 and no void leg number repeats. The mock now reads the invoice's legs back and raises on a duplicate leg like the real index; the test fails 500 without the fix.
-
-**Verified on staging (after #852 deployed, 2026-10-14).** PI-2610-023 third void 200 (202 → 199). PI-2610-024: void, unvoid, void, unvoid, void all 200, stock moving 199 → 196 → 199 → 196 → 199 → 196. Fresh PI-2610-027: confirm, void, unvoid, void again all 200, and only two auto receipts (confirm, unvoid), no extra cancelled ones. Test documents cleaned up, stock back at 196.
+**Regression.** `tests/purchasing-convert-flow.test.mjs` "BUG-2026-10-14-286": confirm, then void, unvoid, void, unvoid all answer 200 and no void leg number repeats; fails 500 without the fix. The mock now keeps ledger legs, reads them back, raises on a duplicate leg like the real index, and applies `UPDATE purchase_invoices SET … WHERE id = ?`.
 
 ## BUG-2026-10-14-285 — A CN printed right after it was created had no CO No. and no fabric `consignment` `do-cn-parity` 🟡
 
@@ -1322,7 +1032,7 @@ entry keeps only what bears on the bug it describes.
 
 ## BUG-2026-10-13-284 — Scans failed for users whose internet provider routes to Cloudflare in Hong Kong `scanning` 🟡
 
-🟡 **Fixed on branch** (`fix/claude-calls-via-sg-forwarder` → `staging`). Needs the new Worker deployed first (see Fix).
+🟡 **Fixed on branch** (`fix/claude-calls-via-sg-forwarder-main` → `main`). Needs the new Worker deployed first (see Fix).
 
 **Symptom.** A user's document scans failed on erp.hookka.com while the same scans worked for others. That user's requests reached Cloudflare through its Hong Kong data centre. The Hong Kong routing comes from an earlier request-log analysis; it was not re-measured on this branch. Users on other routes were not affected.
 
@@ -1330,113 +1040,7 @@ entry keeps only what bears on the bug it describes.
 
 **Fix.** New Worker `claude-forwarder-worker/` (`hookka-claude-forwarder`) is pinned to Singapore with `[placement] region = "aws:ap-southeast-1"` and has no public URL. The root `wrangler.toml` binds it as `CLAUDE_FORWARDER`; `functions/api/[[route]].ts` hands the binding to `setClaudeForwarder`, and every Claude call now goes through `claudeFetch` (`src/api/lib/claude-fetch.ts`) in `scan-engine.ts`, `ocr-distill.ts`, `agent-brain.ts`, `anthropic-client.ts` and `translate-announcement.ts`. Without the binding (tests, local dev) it calls Anthropic directly as before. The forwarder must be deployed before this reaches a Pages deploy, or the binding points at nothing.
 
-**Regression.** `tests/claude-fetch.test.mjs`: with the binding set, the call goes to the forwarder and never to Anthropic directly; without it, it goes to Anthropic. Not yet verified on the staging site, and the Singapore placement is not yet observed (`wrangler tail` on the forwarder shows it).
-
----
-
-## BUG-2026-10-12-283 — Fabric cost compare planned sofa orders without their seat height `dashboard` 🟡
-
-🟡 **Fixed on branch** (`fix/fabric-meter-calc` → `staging`). Found by build:strict (`tsc -p tsconfig.app.json`) on another branch.
-
-**Symptom.** On the dashboard's fabric cost compare, the planned fabric meters for sofa orders ignored seat height. A BOM fabric line that scales with seat height was planned at its base quantity. Bedframes were not affected. How far the prod figures move is UNMEASURED.
-
-**Root cause.** `GET /api/dashboard/overview/fabric-cost-compare` (`src/api/routes/dashboard-overview.ts`) selects the order category as `cat`, but `computeFcFabricUsageMeters` reads `itemCategory`. The row was spread as-is, so `itemCategory` was always undefined. Every order was treated as a non-sofa and `seatHeightInches` was never worked out.
-
-**Fix.** The call now passes `itemCategory: r.cat`. In the same commit, a typecheck-only fix in `src/pages/sales/index.tsx`: the list Export filter checked `tab === "DRAFT"` on a path that only runs on the Confirmed tab (the Draft tab counts as a filter in `_filtersActive`). The dead check is removed; behaviour is unchanged.
-
-**Regression.** `tests/fabric-usage.test.mjs`: a sofa plans 2.4 m with the category and 2 m without it, and the route must map `r.cat` to `itemCategory`. The route test fails on the old code. Not yet verified on the staging site.
-
----
-
-## BUG-2026-10-12-282 — Drivers could not dispatch a lorry for a customer with overdue bills `delivery-orders` 🟡
-
-🟡 **Fixed on branch** (`fix/credit-no-dispatch-check` → `staging`). Follow-up to BUG-2026-09-28-233 (client tracker BUG-34).
-
-**Symptom.** The phone scan page showed "Carress has 12 overdue invoices ... Collect payment before releasing goods." and Dispatch failed. The phone has no override step and drivers scan without signing in, so nobody could release the lorry from the phone, not even an admin. The block reached production in #808 and was reverted in #809.
-
-**Root cause.** `applyDeliveryOrderUpdate` re-ran the credit gate on DRAFT → LOADED. The public QR advance lands there with no user, so `creditOverrideAllowed` is always false and the block could not be passed.
-
-**Fix.** Owner 2026-10-12: no credit check at dispatch. The DRAFT → LOADED re-check is removed, for the office button and the phone scan alike. The gate still runs when a DO is created (`createDeliveryOrderForPOs`) and on packing-list-first, with the same override. A DO raised before a bill went overdue can now leave.
-
-**Regression.** `tests/customer-credit-gate.test.mjs` structural test now asserts `applyDeliveryOrderUpdate` calls neither `checkCustomerCredit` nor `gateCredit`; fails on the old code. Not yet verified on the staging site.
-
----
-
-## BUG-2026-10-12-281 — List Export wrote only the page on screen; Invoices search and filter stopped at 500 `ui-frontend` `exports` `C31` 🟡
-
-🟡 **Fixed on branch** (`fix/export-all-pages` → `staging`). Found comparing Hookka's list Export with the Houzs ERP one.
-
-**Symptom.** With no filter, Sales Orders, Purchase Orders, GRN and Invoices load 200 rows a page and Delivery Orders 50 a tab. The grid Export reads only the rows the grid holds, so an unfiltered export was one page. A filter or search already loads the whole set on each of these pages, so those exports were complete. Consignment Orders was never affected: its list route ignores `page` / `limit` and returns every order.
-
-**Second, same class.** Invoices asks `?search=…&limit=2000` and `?<filters>&limit=2000`. Any `limit` makes the invoice route paginate, and it clamps `limit` to 500, so a search or filter matching more than 500 invoices showed and exported only the first 500. Prod volume against that 500 is UNMEASURED.
-
-**Fix.** The grid's filter and sort steps moved out of its memos into `filterGridRows` / `sortGridRows` (same code, the memos call them). New opt-in prop `exportAllRows`: when nothing is ticked, the Export loads every row through it and runs the same filter and sort. `src/lib/fetch-all-pages.ts` walks the page's own scoped list route 500 rows at a time and refuses (toast, no file) on a failed page, more than 20,000 rows, or a list that shrank mid-walk. The five paged pages pass it only while unfiltered, with the page's own row mapping and Draft/Confirmed tab rule. Invoices drops `limit=2000` so search and filter return every match.
-
-**Regression.** `tests/export-all-pages.test.mjs` (page walk with a stubbed fetch, the refusals, the lifted filter and sort on fixtures, the five pages wired, Consignment needs none, no `limit=2000` on Invoices); fails on the old code. Not yet verified on the staging site.
-
----
-
-## BUG-2026-10-12-280 — Every Sales and Office account could override the customer credit block `rbac` `delivery-orders` 🟢
-
-🟢 **Fixed and verified on staging** (#804). Follow-up to BUG-2026-09-28-233 (client tracker BUG-34).
-
-**Symptom, measured on staging 2026-10-12 (read-only).** Using "View as" on each non-admin account, a packing-list-first preview for a blocked Houzs order came back as "override allowed" for Adrian, Wei Seng and sales (Sales), and Office@ and Siti (Office). Finance, Lim, QA, Zamri, Zira and Chee get 403 on DOs at all. So nobody who can make a DO saw the no-override dialog, and the "only admin approves" SOP did not hold. Production permission lists are UNMEASURED.
-
-**Root cause.** The Sales and Office@ lists hold `delivery-orders:*`, and `permitted()` in `src/api/lib/rbac.ts` lets a module wildcard grant every action on it, the special `credit-override` included. Siti has `delivery-orders:credit-override` ticked by name, which is intended.
-
-**Fix.** `src/lib/explicit-rights.ts` lists rights a wildcard does not grant (`delivery-orders:credit-override`). `permitted()` (API gate), `checkSet()` (`src/lib/use-permission.ts`, browser) and `granted()` (`src/components/user-permissions-panel.tsx`, User Management boxes) all require the exact tick for those. ADMIN / SUPER_ADMIN still pass before `permitted()`. Accounts with the exact tick keep it (Siti on staging); untick in User Management if not wanted.
-
-**Regression.** `tests/credit-override-explicit.test.mjs` runs the real `hasPermission` with a stubbed role list (wildcard denied, exact tick and admins allowed) and pins the same rule in all three places. 2 of its 3 tests fail on the old code. Not yet verified on the staging site.
-
----
-
-## BUG-2026-10-12-279 — A purchase invoice billed straight off a PO never put the goods into stock or closed the PO `procurement` `inventory` 🟡
-
-🟡 **Fixed on branch** (`fix/bug87-po-overdue-stock-check` → `staging`). Client tracker BUG-87 ("PO overdue").
-
-**Symptom.** The overdue PO count kept growing. Measured on staging 2026-10-12: 109 overdue POs, all CONFIRMED; 91 of them already had a purchase invoice and no goods receipt. Staging has 573 invoices against 42 receipts, so PO → PI direct is the normal route. Prod UNMEASURED.
-
-**Root cause.** Stock goes in only when a GRN posts (`postGRNToStock`), and a PO leaves CONFIRMED only through a GRN (`cascadePOStatusAfterGRNPost`; a direct flip to RECEIVED answers 412 `requiresGrn`). `purchase-invoices.ts` never writes stock or PO status. Measured live on staging with one material: PO → GRN put 2 in and moved the PO to RECEIVED; PO → PI direct changed nothing and left the PO CONFIRMED.
-
-**Fix.** Owner 2026-10-12: stock should change on PO → PI, at Confirm (every invoice is born DRAFT; a draft holds no stock). On DRAFT → CONFIRMED, an invoice line billed straight off a PO (`po_id` set, no `grn_item_id`, STOCKED) makes the GRN route post an ordinary receipt (`createAutoReceipt`, via an in-process request to `grn.ts` as the same user), remembered in `purchase_invoices.auto_grn_id` (self-applied). Only the part no receipt covers is received: `need = clamp(invoiced by others + this − (received + returned), 0, this)`, so a PO that already had a GRN is never stocked twice. Not for a GRN-sourced invoice. Void cancels the receipt first and is refused with the GRN's own message if that stock was already used; unvoid receives again. Delete is DRAFT-only, so it never touches stock. While the receipt holds the stock, the quantity and material of those lines are frozen (price edits still save). The invoice lines are not linked to the receipt, so the PO ceiling still governs billing; the receipt does show as unbilled in the Convert-to-PI GRN tab, and picking it is refused by that ceiling.
-
-**Not changed.** The old overdue POs (owner: leave them for now). Their already-confirmed invoices never get a receipt; an old draft invoice does when it is confirmed.
-
-**Regression.** `tests/purchasing-convert-flow.test.mjs` BUG-87 tests: a draft holds no stock and deletes cleanly; Confirm → one lot and PO RECEIVED; a received PO is not stocked twice; a partly received PO receives only the rest; qty frozen, price free; void out, unvoid back; void refused once the lot was used.
-
-**Follow-up, caught on the staging check (#803 deployed).** Draft → Confirm worked (196 → 199, PO RECEIVED, GRN-2610-008 "Auto (PI-2610-023)"), but a qty edit saved and void left the stock in. The adapter camelCases result rows (`db-pg.ts`), so `auto_grn_id` reads back as `autoGrnId` and the snake-only read saw nothing; the confirm hook's `grn_id` read had the same flaw. Both now read dual-keyed (`autoGrnIdOf`). The test mock's `SELECT * FROM purchase_invoices WHERE id = ?` now returns camelCased rows like the adapter; three BUG-87 tests fail without the fix.
-
----
-
-## BUG-2026-10-12-278 — List Export wrote "[object Object]" for Items, blanks for Qty, and ids / sen in other columns `ui-frontend` `exports` `C30` 🟡
-
-🟡 **Fixed on branch** (`fix/grid-export-computed-columns` → `staging`). Found on the Sales Orders Listing → Excel export.
-
-**Symptom.** Sales Orders export: Items showed `[object Object],[object Object]` and Qty was empty, while the screen shows a count and a total.
-
-**Root cause.** `cellExportValue` (`src/lib/grid-export.ts`) uses `exportValue`, else `filterAccessor`, else the raw value at the column key. It never sees `render`. Items is keyed on the `items` array and shows its length only in render; `totalQty` is not a field on the row at all. A sweep of the 12 export grids found the same gap on six pages: Sales/Service Orders (Company, Items, Qty, Current Dept, Progress), Purchase Orders (Purchase co, Supplier OTR%, Ordered, Outstanding), GRN (Purchase co, Arrival: `NOT_ARRIVED` shows as "Planning"), Purchase Invoices (Purchase co, Status: legacy values show as CONFIRMED), Delivery Orders (Packing List, Dispatch Date fallback, Customers, State, Sales Orders, Amount exported in sen, Status label, Transport Co. exported as the provider id, plus two headerless columns from `_select` / `_view`), Consignment (Items, Qty, Outstanding) and Customers (Salesperson exported as a user id, Delivery Hubs as `[object Object]`, PIC, PIC Contact, Outstanding in sen, Available blank).
-
-**Fix.** Each of those columns gets an `exportValue` that returns what its render shows, as plain text or a number (money as RM). `buildListingAoa` also drops `_select` and `_view`. Left as is: status columns export the raw code (`IN_PRODUCTION`, screen shows "IN PRODUCTION"), and SO Outstanding exports its stage bucket via the existing `filterAccessor`.
-
-**Regression.** `tests/grid-export.test.mjs` (array-keyed and render-only columns) and `tests/grid-export-coverage.test.mjs` "render-only columns carry an exportValue" (7 pages; all 7 fail on the old pages). Not yet verified on the staging site.
-
----
-
-## BUG-2026-10-12-277 — Credit block counted bills dated before the books' opening date as overdue `delivery-orders` `accounting` 🟢
-
-🟢 **Fixed and verified on staging** (#800, deployed 2026-10-12 01:28 UTC). Follow-up to BUG-2026-09-28-233 (client tracker BUG-34).
-
-**Symptom, measured on staging 2026-10-12 (read-only).** The overdue rule of the customer credit gate listed 77 unpaid bills dated 8 to 20 May 2026 (Houzs 53, RM 295,996.60; Carress 18, RM 51,093.64; The Conts 6, RM 8,683.00). The opening date is 2026-05-22, the opening AR balance is RM 41,242.00 (28 Carress seeds, all paid) and these bills are not part of it. Each customer's `outstandingSen` equals its unpaid bills dated from 22 May to the sen, so the limit rule already ignored them; only the overdue rule did not.
-
-**Root cause.** `loadCreditCheck` read every unpaid invoice with no opening-date floor, while `rebuildArCounterSen` and every AR report skip rows where `rowBeforeOpening` is true.
-
-**Fix.** `decideCredit` skips unpaid bills with `rowBeforeOpening(invoiceDate, openingDate, isOpening)`; `loadCreditCheck` passes `getOpeningDate` and the `isOpening` flag. Opening seeds still count. Owner decision 2026-10-12: ignore the pre-opening bills. Staging impact today: the same 6 customers stay blocked on post-opening bills (Houzs 17 bills RM 52,201.00, Carress 25 bills RM 110,595.28, The Conts 12 bills RM 13,438.00).
-
-**Regression.** `tests/customer-credit-gate.test.mjs` "bills dated before the opening date never block; opening seeds still do" fails on the old code.
-
-**Verified on staging, 2026-10-12.** A packing-list-first preview (writes nothing) for one ready order each returned the server's own block text: Houzs Century 17 overdue invoices RM 52,201.00, Carress 25 RM 110,595.28, The Conts 12 RM 13,438.00. These match the post-fix numbers predicted above.
-
-**Follow-up (branch `feat/credit-block-invoice-list`).** A user who may not override only got a one-line toast with the count and total, not which invoices. `askCreditOverride` now shows the same dialog (overdue invoice list, or the limit breakdown) with a single OK button (`ConfirmOptions.hideCancel`) and no reason box. Test: `tests/customer-credit-gate.test.mjs` "no override: the dialog still lists each overdue invoice" renders the dialog and fails on the old code.
+**Regression.** `tests/claude-fetch.test.mjs`: with the binding set, the call goes to the forwarder and never to Anthropic directly; without it, it goes to Anthropic. Not yet verified on the live site, and the Singapore placement is not yet observed (`wrangler tail` on the forwarder shows it).
 
 ---
 
@@ -1485,6 +1089,21 @@ entry keeps only what bears on the bug it describes.
 **Verify.** Unit test only. Not yet seen on a printed DO: print one with accessory lines on staging after deploy.
 
 ---
+## BUG-2026-10-09-272 — Worker portal: scan pop-ups and ~45 strings were English-only; non-prod date pre-filled yesterday `worker-portal` `ui-frontend` 🟢
+
+🟢 **Fixed** (branch `fix/worker-i18n-popups-and-date` → `staging`, then `main`; not yet deployed) · Found scanning the worker pages before the Play Store work.
+
+**1. Hardcoded English.** The worker portal runs in four languages, but about 45 visible strings never went through `worker-i18n.ts`: the pop-up that STOPS a scan ("Wrong department"; the sequence-lock "Not this step yet" pop-up is translated too but that feature is on `staging` only), "Not found: …", the scan result card labels, leave types, "Standard Times", the payslip alerts, the announcement image fallbacks. A worker who does not read English got the most important instruction on the page in English. All now use `t()`; 35 new entries (en / ms / zh / my), existing keys reused where the wording matched. The wrong-department sentences keep their bold department names in every language through `fillBold()` in `scan.tsx`. **The Burmese lines were drafted, not reviewed by a native reader.** Screen-reader labels (`aria-label`) are still English.
+
+**2. Yesterday's date.** My page → non-production time request pre-filled its date with `new Date().toISOString().slice(0, 10)`, which is UTC: before 08:00 Malaysia time it is yesterday. Now `todayYmdMY()` (`src/lib/utils.ts`), the helper that exists for exactly this.
+
+**Regression.** `tests/worker-pages-translated.test.mjs`: every `t("key")` on a worker page exists; every entry has four non-empty languages; translations keep their English placeholders; the old literals are gone; the date default is the Malaysia date. 4 of 7 fail on the old pages.
+
+**Verify.** Not driven in a browser (worker pages need a PIN login). To check on staging: switch language on the worker app and trigger a wrong-department scan.
+
+**Follow-up 2026-10-09** (branch `fix/worker-i18n-single-words`). The first pass searched for phrases of two or more words, so single-word and conditional labels slipped through — found when the owner-facing staging check showed "Photo" in English on a Malay page. Eight more now use `t()`: Photo, Open, Exit, Save (3 places), the two Standard Times descriptions, "Opening… / Save payslip as PDF", and the login's "WORKER PORTAL" (existing `brand.title`). Also `scan.prodTime` replaces the reused `home.productionTime`, so `staging` and `main` carry the same entry. The test gained a block for these.
+
+---
 
 ## BUG-2026-10-09-273 — Stock-take price-list hints read 100× too high `accounting` 🟢
 
@@ -1499,22 +1118,6 @@ given to the owner ("the price list's units don't match"), now corrected.
 
 Fix: read the price list as sen. Regression test: `tests/stock-take-priced-count.test.mjs` (pins the conversion
 and that the PO screen reads the same field as sen).
-
-## BUG-2026-10-09-272 — Worker portal: scan pop-ups and ~45 strings were English-only; non-prod date pre-filled yesterday `worker-portal` `ui-frontend` 🟢
-
-🟢 **Fixed** (branch `fix/worker-i18n-popups-and-date` → `staging`, then `main`; not yet deployed) · Found scanning the worker pages before the Play Store work.
-
-**1. Hardcoded English.** The worker portal runs in four languages, but about 45 visible strings never went through `worker-i18n.ts`: the two pop-ups that STOP a scan ("Wrong department", "Not this step yet / Finish first"), the unlock confirm, "Not found: …", the scan result card labels, leave types, "Standard Times", the payslip alerts, the announcement image fallbacks. A worker who does not read English got the most important instruction on the page in English. All now use `t()`; 34 new entries (en / ms / zh / my), existing keys reused where the wording matched. The wrong-department sentences keep their bold department names in every language through `fillBold()` in `scan.tsx`. **The Burmese lines were drafted, not reviewed by a native reader.** Screen-reader labels (`aria-label`) are still English.
-
-**2. Yesterday's date.** My page → non-production time request pre-filled its date with `new Date().toISOString().slice(0, 10)`, which is UTC: before 08:00 Malaysia time it is yesterday. Now `todayYmdMY()` (`src/lib/utils.ts`), the helper that exists for exactly this.
-
-**Regression.** `tests/worker-pages-translated.test.mjs`: every `t("key")` on a worker page exists; every entry has four non-empty languages; translations keep their English placeholders; the old literals are gone; the date default is the Malaysia date. 4 of 7 fail on the old pages.
-
-**Verify.** Not driven in a browser (worker pages need a PIN login). To check on staging: switch language on the worker app and trigger a wrong-department scan.
-
-**Follow-up 2026-10-09** (branch `fix/worker-i18n-single-words`). The first pass searched for phrases of two or more words, so single-word and conditional labels slipped through — found when the owner-facing staging check showed "Photo" in English on a Malay page. Eight more now use `t()`: Photo, Open, Exit, Save (3 places), the two Standard Times descriptions, "Opening… / Save payslip as PDF", and the login's "WORKER PORTAL" (existing `brand.title`). Also `scan.prodTime` replaces the reused `home.productionTime`, so `staging` and `main` carry the same entry. The test gained a block for these.
-
----
 
 ## BUG-2026-10-09-271 — Scan PO on the Consignment Orders page created Sales Orders `consignment` `sales` `ocr` 🟡
 
@@ -1543,21 +1146,6 @@ and that the PO screen reads the same field as sen).
 **Follow-up (same day, run #152):** the hang is gone (213 tables copied, no stall), but a fresh connection per table costs about 3 s extra, so the median table went from 2 s (run #151) to 5 s. 279 tables need about 25 minutes and the job limit was 20, so #152 was cancelled while still copying. `timeout-minutes` in `sync-staging.yml` raised to 45.
 
 ---
-
-## BUG-2026-10-08-285 — Plant Load backlog left out Foam Cutting (and Fibre) `dashboard` `production` 🟡
-
-_Logged on `staging` as BUG-2026-10-08-269. Renumbered in the 2026-10-13 staging<-main sync because `main` had already used 269 for the payroll hourly-rate bug._
-
-🟡 Fix on `feat/plant-load-14d` (to `staging`).
-
-**Measured, read-only on prod, 2026-10-08.** The dashboard's Plant Load card and its department backlog table walk their own department list in `dashboard-overview.ts`. That list had 8 departments; Planning's has 10. Open job cards on Foam Cutting (132 sofa cards, 23h) were left out of the headline backlog (card showed 4,440h, the real total is 4,464h), and Foam Cutting has had no completions in the last 14 working days, so its "stalled" flag never showed. Fibre had no open work, so no figure moved for it.
-
-**Fix.** Foam Cutting and Fibre added to `DEPARTMENTS` in `dashboard-overview.ts`, and to its mirror `DEPT_FLOOR` in `src/pages/dashboards/ops-floor-lib.ts` (the Operations board joins two feeds through it; without it Foam Cutting would show as two rows).
-
-**Guard.** `tests/dashboard-plant-load-14d.test.mjs` requires the dashboard list, the Planning list and the Operations board list to hold the same codes in the same order. Same shape as C4: several copies of one list, only some of them updated.
-
----
-
 ## BUG-2026-10-08-269 — Payroll row: "4 hrs x RM 9.44 x 1.5 = RM 51.00", the hourly rate shown was not the rate paid `payroll` `employees` 🟡
 
 🟡 Fix on `fix/ot-hourly-rate-display` (to `main`). Reported 2026-10-08 from the expanded payroll row of a per-day worker (RM 85 a day, 9h day, 2h OT on 6 and 7 Oct).
@@ -1592,7 +1180,7 @@ _Logged on `staging` as BUG-2026-10-08-269. Renumbered in the 2026-10-13 staging
 
 ## BUG-2026-10-08-267 — On-time delivery KPI scored the first dispatch, not the last delivery, on the UTC date `kpi` `delivery` `C21` 🟡
 
-🟡 Fix on `fix/kpi-delivered-last-leg-myt` (to `staging`, stacked on #748). The owner's rule (2026-08-14, BUG-2026-08-13-140): on time means the date the goods were DELIVERED against `sales_orders.customer_delivery_date`, once per sales order, judged on its LAST delivery.
+🟡 Fix on `fix/kpi-delivery-rules-main` (to `main`), the same change as staging #749, together with #748 underneath it (late points floor at 0 before the early bonus; urgent orders with an editable share, default 100%). The owner's rule (2026-08-14, BUG-2026-08-13-140): on time means the date the goods were DELIVERED against `sales_orders.customer_delivery_date`, once per sales order, judged on its LAST delivery.
 
 **Measured, read-only, 2026-10-08.** The KPI had its own query (2026-08-06), older than that rule, and was never moved onto it. (1) It scored `dispatched_at`, not `delivered_at`. (2) It took the FIRST dispatch (MIN), so a part-delivered order whose first lorry left on time counted as on time however late the last one arrived. (3) It took the date as `substr(x, 1, 10)`, the UTC date of a `toISOString()` value, and so did the Hookka Report's shared module: a delivery at 07:00 MYT on the 5th read as the 4th. Formats checked on staging and production first: every non-null `delivered_at` / `dispatched_at` is ISO with a Z, no plain dates, no blanks. Production, August: the old KPI said 31 late of 295 shipped (10.5%); the shared rule says 49 late of 267 fully delivered (18.4%). September: 66 of 337 (19.6%) against 130 of 364 (35.7%). The Malaysia date moves 1 of 549 production deliveries today (staff record deliveries in working hours), none in August or September, so almost all of the change is (1) and (2).
 
@@ -1618,8 +1206,6 @@ _Logged on `staging` as BUG-2026-10-08-269. Renumbered in the 2026-10-13 staging
 
 **Guard.** `tests/do-auto-invoice-empty-guard.test.mjs` replays the losing request against a book whose reads change underneath it (first billing read pre-commit, later reads see INV-2610-020): no invoice statements, and SOs and DO finish INVOICED. Fails on the old code (it goes on to `nextInvoiceNo`). `npm test` 5264 pass / 0 fail, strict typecheck clean.
 
-**On `staging` (2026-10-13 sync).** Staging already had its own gate from T-006 (`if (lines && (lines.invItems.length > 0 || lines.computedTotal > 0))`, no invoice for a DO whose lines all came back on a Delivery Return). It ran first, so this guard was never reached and the losing request left the SOs at DELIVERED. The guard now runs just before that gate, so both hold; the guard test and `tests/t006-r7-delivery-return.test.mjs` pass.
-
 ---
 
 ## BUG-2026-10-07-265 — Production dept pages downloaded the whole sheet again on every tab switch `production-orders` `ui-frontend` 🟡
@@ -1633,7 +1219,7 @@ _Logged on `staging` as BUG-2026-10-08-269. Renumbered in the 2026-10-13 staging
 **Fix.** `fetchOrders` refetches the sheet and the overdue chips without invalidating; the stock-PO create path invalidates first. `cached-fetch.ts` keeps a body that localStorage refuses in memory (up to 9 entries, ~6 MB heap each, measured), cleared by every invalidation path. The dead seed is removed; dept pages keep loading every open order (owner's choice). Same test, new code: 0.55 s, no "(loading…)".
 
 **Guard.** `tests/production-dept-tab-cache.test.mjs`.
-## BUG-2026-09-30-223b — (main port of 223) "Transfer to Delivery Order" skipped the once-only-delivery guard, so one production order could be delivered twice `delivery-orders` 🔵
+## BUG-2026-09-30-223 — "Transfer to Delivery Order" skipped the once-only-delivery guard, so one production order could be delivered twice `delivery-orders` 🔵
 
 🔵 Fixed on `fix/bug06-do-duplicate-guard-main` (to `main`). Already on `staging` since 2026-09-30 (#593, T-006 R1 before it); this brings the same code to main.
 
@@ -1650,20 +1236,6 @@ _Logged on `staging` as BUG-2026-10-08-269. Renumbered in the 2026-10-13 staging
 **Verified.** Staging, 2026-09-30, all 10 BUG-06 cases passed on the same code. On main: tests only. Prod not checked yet (UNMEASURED).
 
 **Guard.** `tests/do-create-requires-production-orders.test.mjs` runs the real create function on a fake DB (no DO row written for the refused shapes). `tests/t006-r1-transfer-to-do.test.mjs` checks the Sales page request body.
-
----
-
-## BUG-2026-10-07-263 — Sales "Transfer to Delivery Order" box: credit block shown as "Failed to create Delivery Order", and "Nothing ready" for a finished order `sales` `delivery-orders` 🟡
-
-🟡 Fix on `fix/sales-transfer-credit-block` (to `staging`). Found by the credit control test run on staging (case CC-31), 2026-10-07.
-
-**Measured on staging.** Sales Orders › right-click SO-2610-007 (SL HOME DESIGN, 2 overdue invoices) › Transfer to Delivery Order, as Super Admin. (1) The box said "Ready to deliver 0 item(s)" although all 3 production orders were COMPLETED; a console GET of `/api/delivery-orders/ready-planning` at the same time listed them, and the box listed them after a reload. (2) Create DO: `POST /api/delivery-orders` returned 409 `PAYMENT_OVERDUE` with the invoice list and `overrideAllowed: true`; the page showed only "Failed to create Delivery Order. Please try again."
-
-**Cause.** (2) `fetchJson` throws `FetchJsonError` on every non-2xx, and the button's bare `catch {}` in `src/pages/sales/index.tsx` showed a fixed line, dropping the reason, the invoice list and the override. Only the Delivery page was wired to `askCreditOverride` in BUG-34. (1) `GET /ready-planning` uses `withSnapshot(..., { staleWhileRevalidate: true })`: the first read after a change gets the old snapshot while the rebuild runs in the background, and the freshness probe can also be answered from Hyperdrive's query cache (BUG-CLASSES C29). The box was the first reader after the orders were finished.
-
-**Fix.** The Create DO button uses the Delivery page's dialog: on a credit block it calls `askCreditOverride` and re-sends with `creditOverride: { reason }`; any other server error shows the server's message. `GET /ready-planning?fresh=1` skips serve-stale and reads through `freshReads`, so a stale snapshot is rebuilt before the answer; the Sales box asks with `fresh=1`. The Delivery page keeps serve-stale (its speed), so its own short lag is unchanged. Not changed: the phone New Delivery Order form and the DO detail "Load & Generate DO" show the reason but still have no override (owner to decide).
-
-**Guard.** `tests/customer-credit-gate.test.mjs` "Sales transfer box shows the credit dialog and reads a fresh ready list".
 
 ---
 
@@ -1740,7 +1312,6 @@ _Logged on `staging` as BUG-2026-10-08-269. Renumbered in the 2026-10-13 staging
 
 **Guard.** `tests/worker-pay-late-daily-rate.test.mjs` (no bare salary-only rate in the worker routes; RM 85.00 a day and those three days give 1021 sen).
 
-
 ## BUG-2026-10-05-257 — Worker My Pay: Net below Gross with no reason shown when a salary advance was taken `payroll` 🟢
 
 🟢 Fixed on `fix/worker-pay-advance-line` (to `main`; also PR #700 to `staging`). Report (owner, photo of a worker's phone): Gross RM 2,114.80, Net RM 2,014.80, no line explaining the RM 100.
@@ -1799,24 +1370,6 @@ _Logged on `staging` as BUG-2026-10-08-269. Renumbered in the 2026-10-13 staging
 
 **Guard.** `tests/kpi-module.test.mjs` ("a settled month is served as stored"): the locked branch must come before the inactive skip.
 
-## BUG-2026-10-02-252 — Dashboard Experimental: number tiles flush at the top on phones, cramped and split at laptop width `ui-frontend` 🟢
-
-🟢 Fixed on `fix/dashboard-exp-kpi-scale` (to `staging`). Report (owner, after #681): numbers out of their boxes, bad padding, not centred, cramped, not scaling.
-
-**Measured on staging (2026-10-02, after #681 and #682 deployed), at 390 / 768 / 1024 / 1280 / 1440 / 1920px:**
-- Phones: every number tile had padding-top 0px and padding-bottom 12px. `CardContent`'s base classes carried `max-md:p-[var(--card-pad,1rem)] max-md:pt-0`; a caller's `p-3` beats the plain classes through tailwind-merge but cannot beat a `max-md:` variant, so every card that set its own padding (52 in the dashboards alone) lost its top padding below 768px.
-- 1024px: the Overview row went to 5 columns at `lg` (a screen-width breakpoint) inside ~730px of content beside the sidebar, about 130px a tile; with #681's `break-words` the bottleneck value read "UPHOLSTER / Y".
-- Sideways scroll: Sales at 390px was 91px too wide (the state / category donut card, a grid item that could not shrink below its chart); every tab at 768px was 5px too wide (the staging top bar was one row from `md`).
-- Scrolling: the dashboard's sticky header used `top-0`, the same spot as the app's sticky top block, so it covered the top bar on desktop and stacked half over the 3-row bar on phones.
-
-**Fix.** `card.tsx`: the phone default padding goes through `--card-pad-auto` instead of a `max-md:` padding class, so a caller's own padding wins at every width (no change for cards that do not set one). Number tiles: the value is `whitespace-nowrap` and sized `clamp(0.875rem, 8.5cqi, 1.5rem)` against the tile (`@container`), so it shrinks with the tile and never splits a word; rows use `KPI_ROW` (flex-wrap, 10rem basis) instead of breakpoint grids, so the count follows the space the row really has. The dashboard root sets `[&_.grid>*]:min-w-0`. The staging top bar wraps below `lg`. The sticky top block stays (owner ask, `fix/staging-sticky-topbar`) and publishes its height as `--app-sticky-h`; the dashboard header docks under it instead of over it, which also stops it hiding the top bar on desktop.
-
-**Sweep.** All tile rows on the page (Overview, Sales, Operations, Employees, Service, Service Performance, Finance) moved to `KPI_ROW`; the four callers that forced `text-xl` to squeeze RM values in no longer need it. Other pages: the card padding fix applies to every page; their non-padded cards render exactly as before.
-
-**Regression.** `tests/card-padding-phone.test.mjs` (fails on the old `card.tsx`: 3 of 4).
-
----
-
 ## BUG-2026-10-02-251 — Finance popups said Esc closes them (it did not); a fund transfer's popup said its page could edit it (it never could) `accounting` `ui-frontend` 🟢
 
 🟢 Fixed on `feat/finance-row-menu-esc`.
@@ -1857,31 +1410,9 @@ Not checked yet: a real phone on the deployed site.
 
 Regression test: `tests/prefer-desktop.test.mjs` (fails on the old always-redirect rule).
 
-## BUG-2026-10-02-249 — Staging mail: a link in an opened email showed "refused to connect" `ui-frontend` 🟢
-
-🟢 Fixed on `fix/staging-mail-links-new-tab` (to `staging`, STAGING ONLY).
-
-Found by the owner: on `/staging-mail`, opening the Production Schedule email and
-clicking its "View full list" link replaced the email preview with
-"staging.hookka-erp-testing.pages.dev refused to connect".
-
-Cause (measured 2026-10-02): the email body is shown inside an iframe, so the
-link loaded the staging page inside that iframe. The worker sends
-`X-Frame-Options: DENY` and `frame-ancestors 'none'` (`src/api/worker.ts`) on
-purpose, so the browser refused to show it there. The link itself was fine.
-
-Fix (`src/pages/staging-mail.tsx`): a `<base target="_blank">` is put inside the
-email's `<head>` (or in front when there is none), and the iframe sandbox now
-allows popups that escape the sandbox, so links open in a new tab. Scripts stay
-off. The anti-framing headers are unchanged.
-
-Not checked yet: clicking the link on the deployed staging site.
-
-Regression test: `tests/staging-mail.test.mjs` (links case; fails on the old page).
-
 ## BUG-2026-10-02-248 — the Efficiency email cut off its Efficiency column on a phone `reports` `ui-frontend` 🟢
 
-🟢 Fixed on `fix/efficiency-email-dept-table` (BUG-36 follow-up to -232, to `staging`).
+🟢 Fixed on `feat/email-reports-to-main` (BUG-36 follow-up to -232).
 
 Found by rendering all four report emails at 375px wide, not by a test: the
 -232 test only checked that the viewport tag and the card CSS were present.
@@ -1898,22 +1429,74 @@ LOW badge takes two lines), and its text is 9pt. The employee cards and the
 A4 print are unchanged.
 
 Measured after the fix at 375px with four departments (longest names, two
-flagged LOW) and the revenue box: scrollWidth 375, Efficiency column fully
-visible. Not checked: a real mail app (Gmail, Outlook), real data.
+flagged LOW): scrollWidth 375, Efficiency column fully visible. Not checked: a
+real mail app (Gmail, Outlook), real data.
 
 Regression test: `tests/report-emails-mobile.test.mjs` (efficiency case).
 
-## BUG-2026-10-01-242 — Worker login told returning workers to "Create a 6-digit PIN" `worker-portal` `ui-frontend` 🟢
+## BUG-2026-10-01-240 — Today's Production Orders email was too big (past Gmail's clip size) `reports` 🟢
 
-🟢 **Fixed** (branch `fix/worker-login-signin-text` → `staging`, then `main`; not yet deployed) · Found scanning the worker pages; seen live on the staging login page.
+🟢 Fixed on `feat/email-reports-to-main` (BUG-36 follow-up). First found on staging, where the mail
+provider refuses a body over 100,000 bytes; Gmail also clips HTML past ~102 KB,
+so production's Schedule email on a busy day is cut off too (UNMEASURED on prod).
 
-**Root cause.** `src/pages/worker/login.tsx` picked the sentence under the title with a three-way switch whose `login` and `setup` branches both returned `login.setupDesc`. So the normal sign-in screen showed the first-time setup sentence.
+Measured on staging 2026-10-01: 256 job cards rendered ~199 KB (Efficiency
+48 KB, Overdue 14 KB); data and render were fast, the body was just twice the cap.
 
-**Fix.** New `login.signInDesc` (en / ms / zh / my) for sign-in mode; setup mode keeps `login.setupDesc`. The Burmese line was drafted, not reviewed by a native reader.
+Fix (`schedule-overdue-report.ts`, email mode only, no figure changes): row
+markup is capped at `EMAIL_ROWS_BUDGET` (80,000 bytes) split evenly across
+departments. Department totals always show; rows past a department's share
+become "N more job cards ... not shown in this email" plus a link, and a line
+under the summary says "This email lists X of Y job cards". The link is
+`<origin>/api/reports/schedule?date=` where origin is the request that
+triggered the send. Whitespace between row tags is stripped. A 100-card day is
+not capped at all, and the in-app page is never capped.
 
-**Regression.** `tests/worker-login-signin-text.test.mjs`.
+Regression: `tests/schedule-email-size.test.mjs`.
 
----
+Follow-up 2026-10-02 (branch `feat/schedule-summary-email-to-main`): the email no longer carries job rows at all, only the four top boxes, a department table and one "Show full list" link, so the row cap (`EMAIL_ROWS_BUDGET`) is gone and the email is about 8 KB on any day. The full list page has every row plus a department filter (`?dept=<code>`).
+
+## BUG-2026-09-29-232 — the Schedule, Efficiency and Morning Brief emails were unreadable on a phone `reports` `ui-frontend` 🟢
+
+🟢 Fixed on `feat/email-reports-to-main` (BUG-36 follow-up to -221).
+
+Same cause as the Overdue email (-221): each email is a desktop or A4 page
+with no viewport tag, so a phone shrinks it to fit. The Schedule email is a
+9-column table per department; the Efficiency email a 7-column employee table.
+The Morning Brief was already a 720px email layout but had no viewport tag,
+and one of its notices (pending schedule proposals) was in Chinese, against
+the English-only UI rule.
+
+Fix: `schedule-overdue-report.ts` shares `PHONE_CSS` between Schedule and
+Overdue (rows become cards below 900px, labels added, status with spaces);
+`efficiency-report.ts`: below 640px summary boxes go two per row and each
+employee row becomes a card; `production-brief.ts`: viewport tag, tighter
+padding below 640px, the proposals notice in English.
+`renderScheduleHtml` / `renderEfficiencyHtml` take `{ email: true }` from
+`runAndSendReport` and drop the Print button; the in-app pages keep it. No
+figure, query or date changes. All phone rules are `screen`-only, so the A4
+prints are unchanged. Outlook's phone app partly ignores embedded media queries.
+
+Regression test: `tests/report-emails-mobile.test.mjs`.
+
+## BUG-2026-09-29-221 — the Overdue email was unreadable on a phone `reports` `ui-frontend` 🟢
+
+🟢 Fixed on `feat/email-reports-to-main` (BUG-36 follow-up).
+
+The emailed Overdue Report is the same HTML as the A4-landscape print page:
+a 10-column table, no viewport tag, no small-screen rules. A phone shrank the
+whole ~1000px page to fit, so the table text was a third of its size, and
+`IN_PRODUCTION` (one word, no break point) was cut off in its column. The email
+also carried a "Print / Save as PDF" button that does nothing inside a mail
+client.
+
+Fix (`schedule-overdue-report.ts`): a viewport tag plus a `screen`-only media
+query below 900px that turns each SO row into a card with small labels, and the
+summary boxes two per row. Status now renders with spaces (`IN PRODUCTION`).
+`renderOverdueHtml` takes `{ email: true }`, which drops the Print button from
+the email only. No figure changes.
+
+Regression test: `tests/overdue-email-mobile.test.mjs`.
 
 ## BUG-2026-10-01-247 — Edit BOM's WIP tree lost its layers: every row read "{DIVAN_HEIGHT} Divan- {SI…" `bom` `ui-frontend` 🟢
 
@@ -1968,7 +1551,6 @@ Regression test: `tests/report-emails-mobile.test.mjs` (efficiency case).
 **Verify.** Not driven on staging (worker login is the user's). After deploy: clock in, open My Pay, clock out, open My Pay within a minute; the day must show the clock-out and its department hours.
 
 ---
-
 ## BUG-2026-10-01-244 — Accessories got every job card twice, plus one in every dept `production-orders` `bom` 🟢
 
 🟢 **Fixed** (staging #656, verified there; branch `fix/accessory-l1-only-job-cards-main` → `main`, not yet deployed) · Report: on Fabric Cutting every accessory line shows twice although its quantity is 1.
@@ -1986,6 +1568,18 @@ Regression test: `tests/report-emails-mobile.test.mjs` (efficiency case).
 **Verified on staging (2026-10-01, after #656 deployed).** Test order SO-2610-002 (BC05-MF, qty 1) got 3 cards: FAB_CUT, FAB_SEW, PACKING, all `wipKey` FG. Control SO-2610-003 (SQUARE PILLOW, tree BOM) got its usual 4: merged FC, FAB_SEW, FOAM, PACKING FG, matching a pre-fix order card for card. Both under TEST COMPANY.
 
 **Follow-up: #660 kept the wrong Fab Cut card (branch `claude/main-accessories-duplicate-cards-fdxaik` → `main`).** Of the two Fab Cut rows, #660 dropped the auto-generated `BC05-MF | FABRIC | (FC)` one and kept the L1 one, labelled with the bare product code. The (FC) card is the right one: its label carries the fabric and matches the WIP inventory format, and the IT team confirmed a BOM without WIP components is incomplete setup, not the SOP shape. New rule, in `breakBomIntoJobCardWips` + `l1ProcessesWithoutWipDupes`: auto-generated cards first; an L1 step is skipped when its dept already has a WIP card. An L1-only BOM now gets an auto-generated `FG_MAIN` chain of its own L1 steps only (no Wood Cut / Foam / Framing / Webbing / Upholstery), so its Fab Cut goes through the (FC) merge. BC05-MF qty 1 → merged `(FC)` Fab Cut + Fab Sew + Packing, the last two on `wipKey` `BC05-MF::FG_MAIN` (the same key the pre-#660 fallback cards used). Packing is now the end of that chain, not an FG-level card. The skip also covers a tree BOM that repeats a dept on its L1 tab; how many prod BOMs have that overlap is UNMEASURED (no DB access in this session). Builder and jobcard-sync both. Regression: `tests/bom-explosion.test.mjs` (6 new tests fail on the #660 code).
+
+## BUG-2026-10-01-242 — Worker login told returning workers to "Create a 6-digit PIN" `worker-portal` `ui-frontend` 🟢
+
+🟢 **Fixed** (branch `fix/worker-login-signin-text` → `staging`, then `main`; not yet deployed) · Found scanning the worker pages; seen live on the staging login page.
+
+**Root cause.** `src/pages/worker/login.tsx` picked the sentence under the title with a three-way switch whose `login` and `setup` branches both returned `login.setupDesc`. So the normal sign-in screen showed the first-time setup sentence.
+
+**Fix.** New `login.signInDesc` (en / ms / zh / my) for sign-in mode; setup mode keeps `login.setupDesc`. The Burmese line was drafted, not reviewed by a native reader.
+
+**Regression.** `tests/worker-login-signin-text.test.mjs`.
+
+---
 
 ## BUG-2026-10-01-243 — Worker home hid "Hours worked today" while punched in `worker-portal` `attendance` 🟢
 
@@ -2028,42 +1622,6 @@ progress stays IN_PRODUCTION; pillow COMPLETED or CANCELLED flips it; rollback a
 7 of its 9 cases fail on the old code.
 
 **Lesson.** "No card of type X" is not "type X is done". Ask what the item's own route is.
-
-## BUG-2026-10-01-240 — Today's Production Orders email was too big to send on staging (and past Gmail's clip size) `reports` 🟢
-
-🟢 Fixed on `staging` (branch `fix/schedule-email-size`, BUG-36 follow-up).
-
-Symptom: Settings > Email Reports, "Send test now" on Today's Production
-Orders failed (owner saw a 504 toast); the other reports sent.
-
-Measured on staging 2026-10-01: `schedule.json` 139 ms (256 job cards), the
-HTML 117 ms but 199 KB (Efficiency 48 KB, Overdue 14 KB). One timed send to
-the card's sandbox address returned in 1.2 s with MailSlurp 400 "Free sandbox
-message body exceeds the 100000 byte limit." So the data and render were
-fast; the email body was simply twice the provider's cap. Gmail also clips
-HTML past ~102 KB, so on production the same email is likely cut off in Gmail
-(UNMEASURED: `main` has an older renderer without the phone layout).
-
-Fix (`schedule-overdue-report.ts`, email mode only):
-- Row markup is capped at `EMAIL_ROWS_BUDGET` (80,000 bytes) split evenly
-  across departments. Department totals always show; rows past a department's
-  share become "N more job cards ... not shown in this email" plus a link,
-  and a line under the summary says "This email lists X of Y job cards".
-- The link is `<origin>/api/reports/schedule?date=` where origin is the
-  request that triggered the send (cron on prod links to prod, a staging test
-  send to staging); `dispatchReport` passes it through.
-- Whitespace between row tags is stripped (~15% of each row), so about 119
-  rows fit instead of 98. A 100-card day is not capped at all.
-- The in-app page (`GET /api/reports/schedule`) is never capped.
-
-Follow-up 2026-10-02 (branch `fix/schedule-email-full-list-row`): the "N more ... not shown" sentence under each capped department became that department's last table row, with "Show full list" in the last column (a link to the same URL, or "Full list in Reports" when there is no origin). The one-line total under the summary is unchanged.
-
-Second follow-up 2026-10-02 (branch `feat/schedule-dept-share-table`): the email no longer carries job rows at all, only the four top boxes, a department table and one "Show full list" link, so the row cap (`EMAIL_ROWS_BUDGET`) and its last-row note are gone and the email is about 8 KB on any day. The in-app page has every row plus a department filter.
-
-Regression: `tests/schedule-email-size.test.mjs` (256 and 1,000 cards stay
-under 100,000 bytes, every department still shows, light day and in-app page
-uncapped, no link without an origin).
-
 ## BUG-2026-10-01-239 — Worker login: typing the Employee No. also typed into the PIN `worker-portal` `ui-frontend` 🟢
 
 🟢 **Fixed** (branch `fix/worker-login-keypad-capture` → `staging`, then `main`; not yet deployed) · Owner report: on the worker login page, typing the employee number also fills the PIN keypad.
@@ -2136,7 +1694,6 @@ How many prod templates belong to accessory products is UNMEASURED.
 **Test.** `tests/bom-accessory-category.test.mjs`.
 
 ---
-
 ## BUG-2026-10-01-236 — Worker Penalty status and payroll reads could be served from Hyperdrive's cache `employees` `payroll` 🟡
 
 🟡 **Fix in progress** (branch `fix/dev22-penalty-fresh-reads` → `staging`) · Found while driving DEV-22 on staging.
@@ -2162,87 +1719,6 @@ result and issues no plain read; a stub without `batch` falls back.
 
 **Lesson.** On this stack a SELECT right after a write is not a read of the write. Anything that decides money or a
 state transition reads through a transaction.
-
-## BUG-2026-10-01-235 — Production Show QR / Print were slow, and a big FG print could fire before its QRs were drawn `production-orders` `ui-frontend` 🟡
-
-🟡 **Fix in progress** (branch `perf/production-qr-speed-staging` → `staging`) · Reported by the owner: loading the Production QRs,
-showing them and printing take very long and hold up the people printing.
-
-**What happened.** Every QR on the Production page (screen tiles and the hidden print containers) was a PNG drawn on a
-canvas: 600 px for job-card prints, 72-104 px for FG prints. Measured in Chromium 2026-10-01 (qrcode 1.5.4): 200 codes at
-600 px took 4.7 s of main-thread time before the print dialog could open (1.4 s at 104 px). Nothing was cached: `qr-img.tsx` claimed
-`qrcode` memoises, it does not, so Show / hide / Print paid again each time. The FG and Foam packing prints waited a fixed
-1500 ms for the QRs, sized for ~100 PNGs: a larger batch printed grey placeholders, a small one sat idle. The FG prints
-also used the 72-104 px bitmap, which is soft at 34 mm.
-
-**Fix.** `getQRCodeSvgDataURL` in `src/lib/qr-utils.ts`: the same code (level Q, 2-module quiet zone) as an SVG data
-URL, 200 codes in 0.5-0.8 s in the same Chromium, half the bytes, vector at any print size, memoised for the session so a
-QR already shown costs nothing on Print. `<QRImg>` and both
-job-card print builders use it. The PNG function stays for jsPDF callers. The FG / Foam print timers now fire at 300 ms
-and wait on `whenQrsReady` (no `(loading)` placeholder or undecoded `<img>` left in `#batch-fg-print`, 10 s cap) instead
-of 1500 ms.
-
-**Not fixed here.** Building FG stickers sends 2 requests per PO plus one full sales-order read per SO. That fan-out is the
-likely bulk of the Packing Show QR wait, but the prod split between network and QR time is UNMEASURED; it needs a Network
-waterfall before a batch endpoint is built.
-
-**Regression.** `tests/qr-utils.test.mjs`: the SVG is a data URL whose viewBox equals the level-Q module count plus the
-quiet zone, and a second call returns the memoised string. Checked in Chromium: the SVG at 104 px and at 34 mm decodes
-back to the exact sticker URL (jsQR).
-
-**Lesson.** A comment that says a library caches is a claim; check it before relying on it.
-
-## BUG-2026-10-01-234 — Mail Outbox showed an empty frame when a sent email was opened `ui-frontend` 🟡
-
-🟡 **Fix in progress** (branch `fix/staging-mail-raw-body` → `staging`, STAGING ONLY; earlier rounds #629 and #633) · Found
-by the owner on the first use of `/staging-mail` after the MailSlurp secrets were added to the Pages Preview environment.
-
-**What happened.** The list of sent mail loaded, and clicking a row showed an empty white frame.
-
-**Cause (measured 2026-10-01).** MailSlurp's sent record (`GET /sent/{id}`) held a `body` of 121 characters for the
-Production Morning Brief: exactly its first line (`renderBriefHtml` in `src/api/lib/production-brief.ts`, which has a line
-break after the viewport meta). A page cut there has no `<body>`, so it renders blank. The send path posts the full HTML
-(`sendEmailViaMailSlurp`), and the copy delivered to the receiving MailSlurp inbox is complete (owner checked it in the
-MailSlurp dashboard). So only the stored sent record is short; delivery is fine.
-
-**Wrong first guess (#629).** It assumed `body` came back empty and added a `/sent/{id}/html` fallback only for an empty
-body, so the fallback never ran. #633 added "Show source" and the body length, which is what showed the 121 characters.
-
-**Fix.** `getSentMail` also reads `GET /sent/{id}/html` and the raw SMTP message (`GET /sent/{id}/raw`, decoded by
-`htmlFromRawMime`: multipart, base64, quoted-printable) and shows the longest. A failing fallback keeps the record's body.
-
-**Test.** `tests/staging-mail.test.mjs`: a record cut at the first line plus a multipart quoted-printable raw message gives
-the full HTML; base64 raw decodes as utf-8; `/html` wins when it is longest; `/html` and `/raw` failing keep the body. Two
-cases fail on the previous reader. UNMEASURED: whether `/html` or `/raw` holds the full body on MailSlurp's side; check by
-opening the brief on `/staging-mail` (the length should be thousands of characters).
-
-**#635 did not fix it (2026-10-01).** The owner still sees 121 characters after the deploy, so `/html` and `/raw` either came
-back short or failed, and #635 swallowed failures, so the page could not say which. Branch `fix/staging-mail-source-diagnostics`
-measures instead of fixing: the detail response lists each source (record, `/html`, `/raw`, `/raw/json`) with its HTTP status,
-length and decoded length, failures are reported instead of swallowed, `/raw/json` is added as a fourth source, and a "Show raw"
-view prints the raw message. A sender change (sending the HTML on one line) is held back until the raw message is measured: delivery
-works today, and every staging email would go through it.
-
-**Measured and fixed (2026-10-01, branch `fix/staging-mail-bare-raw`).** The sources line read `record 121 · html 121 · raw
-31,976 -> 0 decoded · raw/json 31,976 -> 0 decoded`, and "Show raw" showed the full brief as bare HTML with no MIME headers.
-So `/raw` holds the whole email; `htmlFromRawMime` took the HTML's first lines for headers (the brief has blank lines in it),
-found no `Content-Type` and returned nothing. It now returns text that already starts with a tag as the HTML. Old emails are
-covered too, since the fix is on the read side. Test: `tests/staging-mail.test.mjs` uses that bare-HTML shape (fails before,
-passes after). No sender change was needed.
-
----
-
-## BUG-2026-10-01-232 — Two GRNs created in the same instant: the second failed with a raw database error `grn` `purchasing` 🟡
-
-**Symptom:** Measured on staging 2026-09-30 while testing T-006 R2. Two GRN creates fired together for the same PO: in two of three rounds the second answered `500 duplicate key value violates unique constraint "ux_grns_grn_number"`. No duplicate GRN was written (the unique index held), but the person saw a database error instead of a retry.
-
-**Root cause:** `generateGrnNumber` reads the last GRN number of the month and adds one. Two requests in the same instant read the same last number, so the second INSERT collides on `ux_grns_grn_number`. Nothing caught it. The PO number had the same race and was fixed long ago with a retry (`purchase-orders.ts` 5.3); GRN never got it.
-
-**Fix:** `POST /api/grn` builds and runs its batch in a loop. On a GRN number collision (`isGrnNumberCollision`) the batch has already rolled back, so it reads the next number, rebuilds the statements (the number is in the header and in the stock notes) and tries again, up to 5 times. After that it answers 409 "Another GRN was being saved at the same moment and took this GRN number. Please try again."
-
-**Test:** `tests/purchasing-convert-flow.test.mjs` "GRN number collision" (2 cases). The mock has no unique index, so the collision is injected as the Postgres error; both cases failed on the old code with a 500.
-
----
 
 ## BUG-2026-09-30-231 — Pillows had a Fab Cut QR sticker and no Fab Sew one `production-orders` `ui-frontend` 🟡
 
@@ -2277,7 +1753,6 @@ sticker, the same row on a SOFA is still skipped, and both builders call the one
 
 **Lesson.** A `wipType` of `SOFA_*` says which BOM type was picked, not what the order is. A rule meant for one category
 has to check the category.
-
 ## BUG-2026-09-30-230 — The opening sum still counted CANCELLED supplier opening seeds `accounting` `opening-balance` 🟢
 
 🟢 **Fixed** (branch `fix/selfcheck-recon-and-opening-seeds` → `main`) · Found while the owner asked what the Self-check's
@@ -2363,166 +1838,6 @@ here one look at the receipt would have shown an empty note, not "from".
 
 ---
 
-## BUG-2026-09-30-226 — two simultaneous GRNs could both pass the over-receipt check `procurement` `grn` 🟡
-
-**Symptom:** not observed in data. Known gap from T-006 R2. Measured on staging 2026-09-30: a second receipt sent after the first is refused (400 "Over-receipt ... already received 10 + this receipt 2 = 12"). Two receipts sent at the same moment were not covered: both could post and take a PO line past 110% of ordered.
-
-**Root cause:** class C27 (check-then-write with no backstop in the write). `POST /api/grn` read `purchase_order_items.receivedQty`, compared, and only later ran `db.batch()` with an unconditional `receivedQty = receivedQty + ?`. Anything committed between the read and the batch was invisible to the check. The same unconditional statement was used when a DRAFT was posted (no check at all at post time) and when a POSTED line's qty was edited upward (no check at all), and on those two paths it ran in its own batch after the GRN status or the stock adjustment had already committed.
-
-**Fix:** `poCounterIncrement` (`grn.ts:952`) puts the ceiling in the counter statement: `SET receivedQty = CASE WHEN receivedQty + ? <= quantity * 1.1 THEN receivedQty + ? ELSE CAST('po_line_over_receipt:' || id AS DOUBLE PRECISION) END`. When the ceiling is already used the cast raises, and because `db.batch()` is one transaction the whole batch rolls back. The route maps it to 409 (`grn.ts:1973`, `:2406`). The DRAFT to POSTED path and the qty-edit path now carry the counter statements in their main batch instead of a later one, so a refusal leaves nothing half written. The pre-batch check is kept for the friendly 400. Not a CHECK constraint: the ceiling is 110% and over-receipt is a path the business uses.
-
-**Behaviour that changes besides the race:** posting a second DRAFT that would take the PO line past 110% is now refused (409). Raising a POSTED line's accepted qty past 110% of the PO line is now refused (400). See the T-006 plan, "R2's concurrency window".
-
-**Test:** `tests/purchasing-convert-flow.test.mjs` (three "R2 race" tests: stale read on create ends with nothing written and a 409; the guard is in the create batch and survives the column rewriter; posting a second DRAFT is refused and stays DRAFT) and `tests/purchase-edit-cascade.test.mjs` (edit past the ceiling refused; raced edit rolls the stock adjustment back). These five fail on the old code. Source pins in `tests/t006-r2-grn-cumulative-overreceipt.test.mjs`.
-
-**UNVERIFIED:** real Postgres locking. The fake DB has no locks. After deploy to staging, fire two receipts at one PO line at once and confirm exactly one posts.
-
----
-
-## BUG-2026-09-30-225 — SO detail showed a cancelled DO as a production order's delivery `sales` `delivery-orders` 🟢
-
-**Symptom:** the Delivery column in the SO detail page's "Linked Production Orders" table could name a CANCELLED DO for a production order that was already on a new live DO. Seen on staging with SO-2609-397: DO-2609-090 was cancelled and DO-2609-091 created, and the page still showed DO-2609-090 CANCELLED.
-
-**Root cause:** class C21 (first-one-wins). `GET /api/sales-orders/:id` built `linkedPOs[].deliveryDoNo` / `deliveryStatus` by looping `delivery_order_items` and keeping the first DO seen per production order. Cancelling a DO keeps its item rows, so the production order links to both DOs, and the query has no `ORDER BY`, so which one came first was luck.
-
-**Fix:** the loop moved into `buildPoDeliveryMap` (`sales-orders/_helpers.ts`). A live DO replaces a cancelled one; a cancelled DO shows only when no live DO exists. Display only, no data changes.
-
-**Test:** `tests/so-detail-live-do.test.mjs` drives the helper with the cancelled row first and last, the cancelled-only case, and an unlinked DO, and checks the route calls it. The cancelled-first case fails on the old first-wins rule.
-
----
-
-## BUG-2026-09-30-224 — delivery return cap passed a negative or missing quantity `delivery-orders` 🟡
-
-**Symptom:** measured on staging 2026-09-30. `POST /api/delivery-returns` accepted `quantity: -1` (201, stored as -1). An open negative return lowers the "already returned" sum, so a later return could go over what the DO line delivered. With the whole delivered qty already returned, a line with no `quantity` was accepted (201) and stored as 1, while `quantity: 1` sent explicitly was refused with 409.
-
-**Root cause:** `createDeliveryReturnRecord` read the same field two ways. The T-006 R7 cap summed `Number(it.quantity) || 0` (missing counts as 0, negative passes through) and the insert bound `Number(it.quantity ?? 1)` (missing writes 1). Nothing required a positive number. Separately, the cap is keyed by production order, so a line with no `productionOrderId` skipped it entirely.
-
-**Fix:** `delivery-return-create.ts:276` reads each line's quantity once, refuses missing, zero, negative and non-finite values with a 400, and the cap (`:363`) and the insert (`:478`) both use that value. A line with no production order is refused (400) when the DO's own lines carry one (`:307`); a legacy DO with no production-order lines is left as it was, since there is nothing to key a cap on. The result carries `status: 400` for these, and the office route sends `created.status ?? 409`, so a real cap refusal is still 409.
-
-**Test:** `tests/t006-r7-delivery-return.test.mjs` now drives the real create function on a stateful fake DB. The negative, omitted, zero/null/non-numeric and PO-less cases fail on the old code; a valid partial return asserts the stored quantity equals what the cap measured. Class: [C26](BUG-CLASSES.md#c26--a-guard-and-the-write-it-guards-read-the-same-input-two-ways).
-
-**Not changed:** the driver flow in `public-do-qr.ts` ignores `ok: false` from the create (it only logs a throw), so a refused driver return is silent. Its quantities come from the DO lines, not the client.
-
----
-
-## BUG-2026-09-30-223 — DO create let `items` name an already-delivered production order past the duplicate guard `delivery-orders` 🟡
-
-**Symptom:** BUG-06 (T-006 R1) closed the Sales page entry point, but a create request that carried `items` could still deliver a production order twice. Two shapes got through: `productionOrderIds: [po-2]` with an item for already-delivered `po-1`, and `customerId` plus items with no sales order and no `productionOrderIds`. No UI sends either today; a direct API call could.
-
-**Root cause:** `createDeliveryOrderForPOs` writes `body.items` as sent, but ran `validateDoComposition` only over `body.productionOrderIds`. R1's refusal only fires when a sales order is named. The edit path already derived its guard ids from the items; create did not.
-
-**Fix:** create guards the union of `body.productionOrderIds` and every `productionOrderId` in `body.items`. Those POs are also loaded, so the consignment-PO refusal, customer/hub inference and rack snapshot cover them too.
-
-**Test:** `tests/do-create-requires-production-orders.test.mjs` drives the real create function on a fake DB that logs every statement, including batched writes. The two new cases wrote a second DO for `po-1` on the old code. It also replaces the source-text check for R1's server refusal in `t006-r1-transfer-to-do.test.mjs`.
-
----
-
-## BUG-2026-09-29-232 — the Schedule, Efficiency and Morning Brief emails were unreadable on a phone `reports` `ui-frontend` 🟢
-
-🟢 Fixed on `staging` (branch `fix/report-emails-mobile`, BUG-36 follow-up to -221).
-
-Same cause as the Overdue email (-221): each email is a desktop or A4 page
-with no viewport tag, so a phone shrinks it to fit. The Schedule email is a
-9-column table per department; the Efficiency email a 7-column employee table.
-The Morning Brief was already a 720px email layout but had no viewport tag,
-and one of its notices (pending schedule proposals) was in Chinese, against
-the English-only UI rule.
-
-Fix:
-- `schedule-overdue-report.ts`: the Overdue phone CSS is now `PHONE_CSS`,
-  shared by the Schedule email (job cards become cards below 900px, size /
-  stage / qty / mins / PIC labelled, status with spaces, department header
-  wraps).
-- `efficiency-report.ts`: below 640px the summary boxes go two per row and
-  each employee row becomes a card (name, status, clock, work / prod /
-  efficiency); department table cells stop wrapping hour values.
-- `production-brief.ts`: viewport tag, tighter padding below 640px, SO numbers
-  stay on one line, the proposals notice in English.
-- `renderScheduleHtml` / `renderEfficiencyHtml` take `{ email: true }` from
-  `runAndSendReport` and drop the Print button; the in-app pages keep it.
-
-All phone rules are `screen`-only, so the A4 prints are unchanged. Outlook's
-phone app partly ignores embedded media queries.
-
-Regression test: `tests/report-emails-mobile.test.mjs` (fails on the old
-templates, passes on the new ones).
-
-## BUG-2026-09-29-221 — the Overdue email was unreadable on a phone `reports` `ui-frontend` 🟢
-
-🟢 Fixed on `staging` (branch `fix/overdue-email-mobile`, BUG-36 follow-up).
-
-The emailed Overdue Report is the same HTML as the A4-landscape print page:
-a 10-column table, no viewport tag, no small-screen rules. A phone shrank the
-whole ~1000px page to fit, so the table text was a third of its size, and
-`IN_PRODUCTION` (one word, no break point) was cut off in its column even on
-a desktop. The email also carried a "Print / Save as PDF" button that does
-nothing inside a mail client.
-
-Fix (`src/api/lib/schedule-overdue-report.ts`): a viewport tag plus
-`OVERDUE_PHONE_CSS`, a `screen`-only media query below 900px that turns each
-SO row into a card with small labels, and the summary boxes two per row. The
-print output is unchanged because the rules never apply to `print`. Status
-now renders with spaces (`IN PRODUCTION`) so it wraps. `renderOverdueHtml`
-takes `{ email: true }`, passed by `runAndSendReport`, which drops the Print
-button from the email only.
-
-Not covered: Outlook's phone app partly ignores embedded media queries, so it
-may still show the shrunk table. The Schedule, Efficiency and Morning Brief
-emails have the same problem and are not changed here.
-
-Regression test: `tests/overdue-email-mobile.test.mjs` (fails on the old
-template, passes on the new one).
-
-## BUG-2026-09-29-219 — every availability figure was silently zero `production` `inventory` 🟢
-
-🟢 Fixed. **Measured on staging**: four stock production orders created, and
-seconds later `GET /api/stock-allocations/availability?productCodes=1013-(Q)`
-returned `{onHandQty:0, inProductionQty:0, allocatedQty:0, availableQty:0}`
-with `productCode` **absent from the object entirely**.
-
-The Postgres adapter folds snake_case columns AND snake_case SELECT aliases to
-camelCase on read. `SUM(...) AS on_hand_qty` therefore arrives as `onHandQty`,
-and this module read `r.on_hand_qty` — undefined, `Number(undefined ?? 0)` = 0,
-no error anywhere. The missing `productCode` was the tell: the row was being
-keyed by `undefined`.
-
-Sixteen reads across four functions were affected, so the damage was not one
-number: `loadAllocatablePOs` returned pieces with a blank product code (matching
-nothing) and a blank `stockOriginSoId` (leaving release unable to send a piece
-home).
-
-**"No stock available" and "I cannot read the columns" rendered identically** —
-the same shape as BUG-2026-08-13-096, where a planner's "0 items" meant *cannot
-see* rather than *nothing wrong*.
-
-CLAUDE.md lists this under the repo's **#1 trap**, and states the rule outright:
-*"Read rows dual-keyed: `r.camelCase ?? r.snake_case`"*. This walked straight
-into it.
-
-**Fix**: all sixteen reads are dual-keyed, and the row types carry both
-spellings the way `SalesOrderRow` already does for `holdReason` / `hold_reason`.
-Four tests added — three that feed camelCase (the half that was broken; the
-existing tests fed snake_case, which already worked), and one structural guard
-that fails on any bare `r.snake_case` read in the module, because the failure
-mode is silent and a value-based test only covers the columns someone
-remembered.
-
----
-
-## BUG-2026-09-28-233 — customer credit control let DOs through: no overdue-term block, undelivered DOs not counted `delivery-orders` `accounting` 🟡
-
-🟡 **Fix in progress** (branch `feat/customer-credit-control` → `staging`). Client tracker BUG-34.
-
-**Symptom.** A customer over their credit limit, or with last month's invoice unpaid past their term, could still get goods out on a DO.
-
-**Root cause.** (1) The only gate was the credit limit at DO create (`createDeliveryOrderForPOs`). It compared `outstandingSen + this DO`, but `outstandingSen` only rises when a DO is DELIVERED, so DOs created but not yet delivered were invisible: several DOs in a row each passed on their own. (2) Nothing read the customer's credit term (COD / NET30 / NET60 / NET90) at all, so there was no overdue block. The DO auto-invoice stamped `dueDate` as invoice date + 30 days, while manual invoices used end of next month. (3) The gate ran only at create, not at dispatch.
-
-**Fix.** One shared gate, `src/api/lib/customer-credit.ts` (`checkCustomerCredit` + `gateCredit`): PAYMENT_OVERDUE when an issued, unpaid invoice is past `dueDateForTerms(invoiceDate, creditTerms)` (`src/lib/terms.ts`, last day of invoice month + term months), and CREDIT_LIMIT_EXCEEDED on outstanding + undelivered DOs (DRAFT / LOADED / IN_TRANSIT, priced by `do-value.ts`) + this DO. Run at DO create (all paths, incl. the delivery agent), packing-list-first (summed per customer, replaces `projectCreditFailure`) and DRAFT→LOADED (office button and driver QR). Admin override: `creditOverride: { reason }`, allowed for `delivery-orders:credit-override` (ADMIN / SUPER_ADMIN always) while kv_config `credit-override-enabled` is not `false`; each override is an audit event (`credit-override`). Invoice due dates now follow the customer's term on the DO auto-invoice and the manual invoice. Consignment-note convert keeps its limit-only check (it bills goods already out).
-
-**Verified.** `tsc -p tsconfig.app.json` exit 0; `tests/customer-credit-gate.test.mjs` + `tests/terms.test.mjs` + full `npm test` pass. NOT verified on staging yet; staging data impact UNMEASURED.
-
----
-
 ## BUG-2026-09-29-222 — A file already gone from storage could never be deleted, and streamed as a 500 `platform` 🟢
 
 🟢 **Fixed** (branch `fix/storage-delete-not-found`, not yet deployed) · Found while verifying the org-chart "delete the old photo on change" feature on staging.
@@ -2594,31 +1909,6 @@ Confirmed live: opening that exact signed URL directly in a browser tab reproduc
 **Follow-up (same day):** the same stale ref was still in `.mcp.json` (the Supabase MCP connector), the `CLAUDE.md` environment table, `docs/PRE-DEPLOY-CHECKLIST.md`, `docs/RBAC-REMEDIATION.md`, the write allowlists of `scripts/clone-prod-to-staging.mjs` and `scripts/repair-uncosted-deliveries.mjs`, and `scripts/seed-sandbox-rbac.sql`. All now name the current staging project, and every project ref now comes from `.env` / GitHub secrets (`SUPABASE_PROJECT_REF`, `SUPABASE_STAGING_REF`) instead of source. Measured: Hyperdrive `hookka-erp-staging` targets this project, and it was written at 18:22 UTC on 2026-09-28 by the last nightly sync. Nothing deployed uses the old staging project. The test now fails if any tracked file names a known project ref.
 
 ---
-
-## BUG-2026-09-29-215 — Staging patch notes page listed 0 PRs `infrastructure` 🟢
-
-🟢 **Fixed** · The new `/staging-notes` page (staging only, PR #551) went live and read "Latest 0 PRs merged into staging".
-
-**Root cause, measured in the deploy log** (run for `36b60552`): the checkout step ran with `fetch-depth: 1`, and the notes step printed `staging-notes.json: 0 PRs`. `deploy.yml` asked for `fetch-depth: ${{ github.ref == 'refs/heads/staging' && 0 || 1 }}`. In Actions expressions a bare `0` is falsy, so `true && 0` is `0` and `0 || 1` is `1`: every staging build got a depth-1 clone. In a shallow clone HEAD has no parents, so `git log --merges` finds nothing, and the script wrote an empty list that the page rendered as fact (class [C15](BUG-CLASSES.md#c15--a-request-that-died-rendered-as-an-answer)).
-
-**Fix.** `'0'` / `'1'` quoted (a non-empty string is truthy). `scripts/gen-staging-notes.mjs` now checks `git rev-parse --is-shallow-repository` and exits 1, so a future shallow build shows "No patch notes in this build" instead of a false "0 PRs"; the step is `continue-on-error`, so the deploy itself is unaffected.
-
-**Regression.** `tests/staging-notes.test.mjs`: the fetch-depth line must use the quoted `'0'`, and the script must carry the shallow guard. Proved by hand: a `git clone --depth 1` of staging makes the script exit 1; the full worktree gives 30 PRs.
-
-**Verify.** Live check on staging after the deploy of this fix: pending at time of writing.
-
----
-
-## BUG-2026-09-29-213 — Settings sub-pages showed the breadcrumb "Settings > Settings" `settings` 🟢
-
-**Symptom:** on the new Settings > Email Reports page (BUG-36) the breadcrumb read "Settings > Settings". User Management (`/settings/users`) had the same trail, and System Health read "Admin > Admin".
-
-**Root cause:** `titleForPath` in `src/lib/route-titles.ts` has no entry for these routes, and its fallback titles a path by its FIRST segment, so every unlisted `/settings/*` page is called "Settings".
-
-**Fix:** explicit titles for `/settings/users`, `/settings/email-reports` and `/admin/health`. `tests/route-titles-settings.test.mjs` fails if any `/settings/*` or `/admin/*` route in `src/dashboard-routes.tsx` is left on the generic title.
-
----
-
 ## BUG-2026-09-29-212 — Invoice "Save Prices" always said the save did NOT take effect `invoices` `ui-frontend` 🟡
 
 **Symptom:** editing a line price on an invoice and pressing Save Prices showed "Save did NOT take effect, totalAmount: tried 44000, system has (empty)", even though the edit had been written.
@@ -2640,31 +1930,6 @@ Confirmed live: opening that exact signed URL directly in a browser tab reproduc
 **Not fixed here:** existing invoices/SOs keep their stored price; the affected SO must be re-saved (or invoice lines edited) before re-sending. Prod rows affected are UNMEASURED (no prod read in this session). Known ceiling, pre-existing on POST too: the server seat-height match ignores the fabric tier (PRICE_1/2/3) and bedframe `price1Sen`.
 
 ---
-
-## BUG-2026-09-28-210: Editing a raw material's stock qty dropped the decimals (12.5 MTR saved as 12) `inventory` 🟡
-
-🟡 **Fix in progress** (branch `feat/rm-uom-options` → `staging`, PR #536; not verified in a browser).
-
-**Symptom.** Found while scoping DEV-20, not reported. In Inventory → Raw Materials → Edit, typing a decimal Stock Qty (e.g. 12.5 for a fabric in MTR) saved a whole number (12). The half metre left the books with no adjustment record. Prod impact UNMEASURED.
-
-**Root cause.** The Stock Qty input parsed with `parseInt(e.target.value)` while every RM quantity column (`raw_materials.balance_qty`, `rm_batches`, PO / GRN lines) is DOUBLE PRECISION.
-
-**Fix.** `Number(e.target.value)` in the Edit RM dialog (`src/pages/inventory/index.tsx`). Units that genuinely must be whole (BOX / CTN / SET / PAIR by default) are now a setting in RM Settings, enforced by `raw-materials.ts` POST / PUT on a typed balance only. Regression: `tests/rm-uom-options.test.mjs`.
-
----
-
-## BUG-2026-09-28-209: A raw material's UOM could change with no conversion; a blank UOM cell on import reset it to PCS `inventory` `procurement` 🟡
-
-🟡 **Fix in progress** (branch `feat/rm-uom-options` → `staging`, DEV-20; not verified in a browser).
-
-**Symptom.** Found while building DEV-20, not reported. (1) Edit / Batch Edit / Import let anyone switch a material's unit (e.g. MTR → ROLL) while it held stock. Nothing converts, so "50 MTR" becomes "50 ROLL" and open PO lines, rm_batches and BOM consumption all read the old number in the new unit. (2) Bulk import set `baseUOM = pickUnit(r)` on UPDATE, whose fallback is `"PCS"`, so a row with the UOM cell blank silently turned an existing fabric into PCS. Prod impact UNMEASURED (no prod access this session).
-
-**Root cause.** `baseUOM` was a plain editable field with no guard on any of the three write paths (`src/api/routes/raw-materials.ts` PUT and bulk-import), and bulk-import's UPDATE did not fall back to the stored value.
-
-**Fix.** `checkRawMaterialUomLocked` (`src/api/lib/lock-helpers.ts`) refuses a unit change while the material has a non-zero balance, a batch with remaining qty, or an open PO line (matched on `material_code`, else the "CODE - name" prefix, same key as `mrp.ts`). PUT returns 409; bulk-import rejects the row; the Edit dialog disables the Unit select when the balance is non-zero. Bulk-import now falls back to the stored unit when the cell is blank. A unit change is audited. Regression: `tests/rm-uom-options.test.mjs`.
-
----
-
 ## BUG-2026-09-29-196 — Trade-finance interest was booked to "INCORPORATION EXPENSE WRITTEN OFF": the interest account's code 900-I001 already belonged to another account `accounting` `trade-finance` `chart-of-accounts` 🟢
 
 **Symptom (owner, 2026-09-28, while checking the Cash Flow Trade Finance block):** the Sep'26 P&L showed
@@ -2699,6 +1964,30 @@ gone. Guard `tests/tf-interest-account.test.mjs`.
 
 ---
 
+## BUG-2026-09-28-210: Editing a raw material's stock qty dropped the decimals (12.5 MTR saved as 12) `inventory` 🟡
+
+🟡 **Fix in progress** (branch `feat/rm-uom-options` → `staging`, PR #536; not verified in a browser).
+
+**Symptom.** Found while scoping DEV-20, not reported. In Inventory → Raw Materials → Edit, typing a decimal Stock Qty (e.g. 12.5 for a fabric in MTR) saved a whole number (12). The half metre left the books with no adjustment record. Prod impact UNMEASURED.
+
+**Root cause.** The Stock Qty input parsed with `parseInt(e.target.value)` while every RM quantity column (`raw_materials.balance_qty`, `rm_batches`, PO / GRN lines) is DOUBLE PRECISION.
+
+**Fix.** `Number(e.target.value)` in the Edit RM dialog (`src/pages/inventory/index.tsx`). Units that genuinely must be whole (BOX / CTN / SET / PAIR by default) are now a setting in RM Settings, enforced by `raw-materials.ts` POST / PUT on a typed balance only. Regression: `tests/rm-uom-options.test.mjs`.
+
+---
+
+## BUG-2026-09-28-209: A raw material's UOM could change with no conversion; a blank UOM cell on import reset it to PCS `inventory` `procurement` 🟡
+
+🟡 **Fix in progress** (branch `feat/rm-uom-options` → `staging`, DEV-20; not verified in a browser).
+
+**Symptom.** Found while building DEV-20, not reported. (1) Edit / Batch Edit / Import let anyone switch a material's unit (e.g. MTR → ROLL) while it held stock. Nothing converts, so "50 MTR" becomes "50 ROLL" and open PO lines, rm_batches and BOM consumption all read the old number in the new unit. (2) Bulk import set `baseUOM = pickUnit(r)` on UPDATE, whose fallback is `"PCS"`, so a row with the UOM cell blank silently turned an existing fabric into PCS. Prod impact UNMEASURED (no prod access this session).
+
+**Root cause.** `baseUOM` was a plain editable field with no guard on any of the three write paths (`src/api/routes/raw-materials.ts` PUT and bulk-import), and bulk-import's UPDATE did not fall back to the stored value.
+
+**Fix.** `checkRawMaterialUomLocked` (`src/api/lib/lock-helpers.ts`) refuses a unit change while the material has a non-zero balance, a batch with remaining qty, or an open PO line (matched on `material_code`, else the "CODE - name" prefix, same key as `mrp.ts`). PUT returns 409; bulk-import rejects the row; the Edit dialog disables the Unit select when the balance is non-zero. Bulk-import now falls back to the stored unit when the cell is blank. A unit change is audited. Regression: `tests/rm-uom-options.test.mjs`.
+
+---
+
 ## BUG-2026-09-25-195: Overall Efficiency showed a dash on the People tab, and the month figure counted days with no hours `dashboard` `employees` 🟡
 
 🟡 **Fix in progress** (branch `feat/employees-kpi-layout`, PR #530, not verified in a browser).
@@ -2710,244 +1999,6 @@ gone. Guard `tests/tf-interest-account.test.mjs`.
 **Fix.** `overallEfficiencyPct` (`src/pages/dashboards/dashboard-shared-lib.ts`) skips days with no clocked production time. The /m Operations tab now calls the helper instead of its copy. The Employees tile says "No production hours clocked on <day>" (or "in <period>") instead of a bare dash. Regression: `tests/dashboard-period.test.mjs` ("skips days whose hours are not in yet").
 
 ---
-
-## BUG-2026-09-25-208 — rack-scan movements showed the rack ID, "Public scan", and no trace of a move `warehouse` `data-integrity` 🟢
-
-🟢 **Fixed** · found planning DEV-09 (Mobile Warehouse — movement history).
-
-**Symptom.** Every stock-in made by scanning a rack QR (`/r/<rackId>`) wrote a movement whose
-Rack column held the rack's id, whose "by" read `Public scan` even for a logged-in
-storekeeper, and a piece re-scanned into a different rack left only a plain `STOCK_IN` at the
-new rack — nothing recorded where it came from. **Measured on prod 2026-09-25 (read-only):** 21
-racks, 20 of which have `id = label` ("Rack 11"), so the id-for-label bug only shows on the
-one whose id is a UUID — `Floor`, also the fullest rack (701 items). Of the newest 500
-`STOCK_IN` movements, 333 are rack scans and all 333 read `Public scan`.
-
-**Root cause.** `buildRackStockInStatements` (`public-rack-qr.ts`) bound `rackLocationId` into
-BOTH the id and the `rackLabel` column, hard-coded `performedBy = "Public scan"`, and the
-stock-in POST's move-detect deleted the old `rack_items` row without telling the movement write.
-
-**Fix.** The builder takes the rack label; `performedBy` = `scannerName(c)` — the session user's
-`displayName` (the auth middleware still attaches a valid session on this auth-bypassed path),
-else `Public scan`, never the request body; a detected move sets `movedFromLabel` so the movement
-is a `TRANSFER` "Moved from <old rack>". Rows written before this keep the id / "Public scan".
-
-**Verified.** `tests/warehouse-scan-history.test.mjs` runs the real route on node:sqlite: label,
-name, no-session fallback, TRANSFER from → to, same-rack re-scan stays `STOCK_IN`. 2 of its
-cases fail on the pre-fix code. **Not yet verified live** (not deployed; prod counts UNMEASURED).
-
----
-
-## BUG-2026-09-24-207 — voiding a CN's invoice left its consignment order DELIVERED `consignment` `data-integrity` 🟢
-
-🟢 **Fixed** · completes T-006 R4 at the order level (-201 / -204 released the CN and its items).
-
-**Root cause.** Convert-to-invoice runs `cascadeCNCompletionToCO`: once every CN of a
-consignment order is sold, the CO goes `DELIVERED`. The void and delete release put the CN back
-to `ACTIVE` but never ran the existing inverse, `cascadeCNReversalToCO`, so the CO kept reading
-complete — counted under "Completed", not "Outstanding" — with goods still at the branch.
-
-**Fix.** `consignmentOrderForInvoice` reads the CO **before** the void/delete batch (the release
-clears `convertedInvoiceId`); `reopenConsignmentOrderAfterRelease` runs `cascadeCNReversalToCO`
-**after** it lands, best-effort like the completion cascade on convert. The reversal only moves
-a `DELIVERED` CO whose CNs are no longer all sold (→ `READY_TO_SHIP`), so a non-CN invoice or a
-CO with other unsold CNs is untouched. (`consignment-note-shared.ts`, `invoices.ts` PUT void +
-DELETE.)
-
-**Verified.** Live on the staging DB (rolled back; the "last unsold CN on its CO" state was
-created inside the transaction — staging had no such CN): convert → CO `DELIVERED` → void → CO
-`READY_TO_SHIP`; convert again → delete the draft → CO `READY_TO_SHIP`. 8/8 on this branch, 6/8
-on deployed `81c77972` (both CO checks stayed `DELIVERED`). Tests: `t006-live-findings`
-(read-before / reopen-after ordering on both paths; best-effort never throws).
-
----
-
-## BUG-2026-09-24-206 — goods returned off a GRN before billing stayed billable `procurement` `data-integrity` 🟢
-
-🟢 **Fixed** · pre-existing on `main` (left open by -200, which covered PI-sourced returns only).
-
-**Root cause.** Two ceilings limit a purchase invoice and neither counted returns. The GRN
-line's available was `accepted − invoiced`; the PO ceiling was `max(ordered, received)`, and a
-return lowers `received` but not `ordered`, so it fell back to the full order. Measured on the
-deployed staging commit `81c77972`: receive 140, return 2 off the GRN → the GRN still showed 140
-available, a PI for 139 was accepted, and a further PO-direct PI for 1 was accepted too — 141
-billable against 138 kept.
-
-**Fix.** `loadGrnReturnedQty` / `loadPoReturnedQty` (`purchase-return-create.ts`) sum returns
-raised off the GRN (`purchase_invoice_id` empty — a PI-sourced return is billed goods, credited
-by its debit note, and never counts). Subtracted in the GRN list/detail `availableQty`
-(`grn.ts`, what the invoice-from-GRN picker reads), PI create (GRN branch), PI edit ceiling, PI
-un-void re-draw, and the PO ceiling, now `max(ordered − returned, received)` so a replacement
-receipt becomes billable again. Both helpers fail soft on a DB with no return tables.
-
-**Verified.** Live on the staging DB (rolled back), 16/16: returned 2 → available 138; PI 139
-refused, 138 accepted; PO-direct +1 refused; PI edit up refused, down accepted; replacement
-receipt of 2 billable; un-void refused after 3 more returned; a PI-sourced return is not counted.
-Same run against `81c77972`: 5/15. Tests: `t006-live-findings` (helpers, fail-soft, every site),
-`pi-void` pin updated.
-
----
-
-## BUG-2026-09-24-205 — a purchase return of a PO-sourced GRN line never left stock `procurement` `inventory-cascade` 🟢
-
-🟢 **Fixed** · pre-existing on `main`; same root as -186 (blank `material_code` on PO-sourced GRN lines).
-
-**Root cause.** `applyPurchaseReturnStockOut` resolved the raw material only from the return
-line's `material_code` and skipped the line when it was blank — while still flipping the return
-to `STOCK_OUT`. A PO-sourced GRN line (and any PI raised from one) has a blank code, so the
-return "succeeded" and moved no stock. `loadGrnItemsForReturn` dropped those lines outright, so a
-GRN-sourced return could not even offer them. Staging's existing 45 GRN lines all carry codes
-(imports), so nothing there was affected yet; every new PO receipt would have been.
-
-**Fix** (`purchase-return-create.ts`). `orderedCodeForGrnItem`: the GRN line's `po_item_id` →
-the PO line's item code, used by both the stock-out and the GRN return picker — the same
-resolution GRN posting uses since -186, so goods leave from the material they arrived on.
-
-**Verified.** Live lifecycle run on the staging DB (rolled back), 23/23: return 3 off a PI →
-confirm → `NLY-D12-6MM` 5355 → 5352, same-named materials untouched (was 5355 → 5355). Tests:
-`t006-live-findings` (stock-out of a blank-code line; picker offers it with the PO line's code).
-
----
-
-## BUG-2026-09-24-202 — GRN stock posted to the wrong raw material when several share a name `procurement` `inventory-cascade` 🟢
-
-🟢 **Fixed** · pre-existing on `main`; [C21](BUG-CLASSES.md) row 16. Found by the same live run as 182-185.
-
-**Root cause.** A PO-sourced GRN line stores a blank `material_code` (BUG-2026-08-13-052,
-deliberately not filled), so `resolveRmForGRNItem` fell through to
-`raw_materials WHERE description = ? LIMIT 1`. 37 descriptions are shared on staging; five
-materials are "WHITE SPONGE". Receiving 140 of `NLY-D12-6MM` posted `rm_batches`, `cost_ledger`
-and `balanceQty` onto `D12-0.5`.
-
-**Fix** (`grn.ts`). Resolve through the GRN line's `po_item_id` → the PO line's `materialCode`
-first. The description fallback now accepts only a unique name; a shared one resolves to nothing
-and the line is returned in `unresolvedLines` instead of guessed. A POSTED-line edit adjusts the
-raw material its original batch was posted to (`rm_batches.rmId`), so an edit can never move
-stock between materials.
-
-**Verified.** Live (staging DB, rolled back): the same receipt now posts to `NLY-D12-6MM`.
-Staging exposure measured: 45 posted GRN lines, **0** with a blank code — nothing to repair
-there. **Prod exposure UNMEASURED.** Test: `tests/grn-rm-resolution.test.mjs`. Same shape still
-open in `po-cost-cascade.ts` `resolveRmFromBom` (C21 row 17).
-
----
-
-## BUG-2026-09-24-203 — a delivery order returned in full still invoiced the whole sales order `delivery-orders` `data-integrity` 🟢
-
-🟢 **Fixed** · pre-existing on `main`.
-
-**Root cause.** `computeDoInvoiceLines` falls back to billing the SO lines directly when
-"nothing priced" (BUG-2026-05-18-004). It read an empty `invItems` as "priced at zero" — but a
-DO whose every line came back on a Delivery Return is empty because nothing is left. A
-single-line DO returned in full would invoice RM 830.00 on staging.
-
-**Fix** (`delivery-orders/_helpers.ts`). The fallbacks fire only when there is something
-delivered to bill (a line that survived but priced at zero, or a legacy DO with no lines). The
-auto-invoice-on-delivery path raises no invoice when nothing is left, rather than an empty RM 0
-one; the manual path already 409s and now says "already billed or were returned".
-
-**Verified.** Live: the fully-returned DO now shows 0 invoiceable. Tests:
-`t006-r7-delivery-return` (single line returned in full → nothing), `invoice-death-releases-source`.
-
----
-
-## BUG-2026-09-24-204 — voiding/deleting a CN's invoice left its items SOLD and units DELIVERED `consignment` `inventory-cascade` 🟢
-
-🟢 **Fixed** · completes T-006 R4 (BUG-2026-09-24-201 released the CN header only).
-
-**Root cause.** Convert flips the CN's AT_BRANCH items to SOLD and its LOADED units to
-DELIVERED; the release put the CN back to ACTIVE and left both. The CN read as unsold with
-every item sold, and `/return` matched no LOADED unit.
-
-**Fix** (`consignment-note-shared.ts`). Convert stamps ONE `now` on the invoice's `created_at`,
-each item's `soldDate` and each unit's `deliveredAt`. The release reads that stamp and reverts
-exactly those rows (items → AT_BRANCH, units → LOADED with a counter-row in the FG stock ledger,
-and the CN's `deliveredAt` if convert set it). Anything sold or delivered at another moment is
-left alone.
-
-**Verified.** Live: convert → void → items back to `AT_BRANCH:5`. Staging has no LOADED
-consignment units, so the unit half is proven by `t006-live-findings` only. **Still open:** a
-parent consignment order that convert's `cascadeCNCompletionToCO` marked complete is not
-reopened.
-
----
-
-> **How this batch was found (182-185).** T-006 (#448) passed 4,635 mocked tests and was on
-> `staging`. Nobody could log in to click it, so its real route code was run against the staging
-> DB inside one transaction that was always rolled back (`zz-live` harness, 2026-09-24; staging
-> re-read afterwards and unchanged). Every bug below passed the mocks: they return snake_case
-> keys and have no column types, the real client does neither.
-
-## BUG-2026-09-24-198 — every PO/GRN-linked purchase invoice create 500'd: `bigint = text` `procurement` `data-integrity` 🟢
-
-🟢 **Fixed** · found by the live staging run; `staging` only (T-006 never reached `main`).
-
-**Root cause.** T-006 R8 added `LEFT JOIN grn_items gi ON gi.id = pii.grn_item_id` to
-`checkPoRemaining`. `grn_items.id` is BIGINT, `purchase_invoice_items.grn_item_id` is TEXT;
-Postgres has no such operator (`42883`). `checkPoRemaining` runs for GRN-sourced, PO-direct and
-line-`poId` PIs — so every one of them 500'd, and R8/R9/R10-on-PI could not work at all.
-
-**Fix.** `gi.id::text = pii.grn_item_id` (`purchase-invoices.ts` `checkPoRemaining`).
-
-**Verified.** Live: PI off a GRN 200; R8 PO-direct over ceiling 409; R9 line-only `poId` 409;
-R10 replay returns the same PI id, one row. Test: `t006-live-findings` "no join compares
-grn_items.id (BIGINT) to a TEXT grn_item_id"; `pi-multi-po` pin updated.
-
----
-
-## BUG-2026-09-24-199 — purchase return always refused, CN void restored the wrong status: snake-only reads `data-migration` `procurement` 🟢
-
-🟢 **Fixed** · [C23](BUG-CLASSES.md#c23--sql-says-snake_case-the-row-comes-back-camelcase) instances 8-9.
-
-**Root cause.** `createPurchaseReturn` read `grnLine.accepted_qty` / `grnLine.po_item_id`; the
-client returns `acceptedQty` / `poItemId`. Accepted read as 0, so **every** GRN-linked return
-409'd "accepted 0", and the PO counter was never given back. `buildInvoiceDeathCnReleaseStatements`
-read `cn.status_before_conversion` → always `undefined` → every voided CN went to
-`PARTIALLY_SOLD`, never the status it had.
-
-**Fix.** Dual-keyed reads (`purchase-return-create.ts`, `consignment-note-shared.ts`).
-
-**Verified.** Live: return of 1 accepted, PO line 154 → 153; CN void → back to `ACTIVE`. Test:
-`t006-live-findings` drives both functions with a fake DB that returns camelCase rows.
-
----
-
-## BUG-2026-09-24-200 — a purchase return re-opened billing; deleting one kept the PO counter it took `procurement` `data-integrity` 🟢
-
-🟢 **Fixed** · deviates from PRD T-006 R6's literal wording — needs the PRD author's sign-off.
-
-**Root cause.** R6 lowered `grn_items.invoiced_qty` on every return. The PI still bills those
-units (the supplier's credit is the debit note), so the GRN line re-opened and the returned goods
-could be invoiced again — live: 139 of 140 billed, return 2 from the PI, a new PI for 2 went
-through. Separately, `DELETE /purchase-returns/:id` removed the rows but not the `receivedQty`
-the create had taken off the PO line, so the same goods could be received again.
-
-**Fix.** No `invoiced_qty` write-back (`createPurchaseReturn`). New
-`deletePurchaseReturnRestoreStatements` puts `receivedQty` back in the same batch as the delete.
-
-**Verified.** Live: after a PI-sourced return, billing 2 more → 409; delete of an OPEN return →
-`receivedQty` 151 → 152. **Still open (also on `main`):** a return raised off the GRN *before*
-billing leaves those units billable — closing it needs a returned-qty counter in every GRN
-availability read; owner decision, not patched here.
-
----
-
-## BUG-2026-09-24-201 — CN → invoice convert never worked on staging; deleting the draft stranded the CN `consignment` `data-integrity` 🟢
-
-🟢 **Fixed** · convert bug pre-dates T-006 (`7701e1aa`, 2026-05-04); delete-path gap is T-006 R4.
-
-**Root cause.** Convert (and the CN-edit A/R refund) wrote `customers.updated_at`, a column the
-staging `customers` table does not have — the whole batch failed 400, and no CN on staging had
-ever converted (0 of 21, measured). Prod's `customers` columns are **UNMEASURED**. And R4 hooked
-the CN release into invoice void only; the convert creates a DRAFT, whose natural death is
-DELETE, which left the CN `FULLY_SOLD`.
-
-**Fix.** Dropped `updated_at` from both `UPDATE customers` (`consignment-notes.ts`); invoice
-DELETE now pushes `buildInvoiceDeathCnReleaseStatements` into its batch (`invoices.ts`).
-
-**Verified.** Live: convert 201 → void → CN `ACTIVE` → convert again 201 → delete the draft →
-CN `ACTIVE`. **Still open:** void/delete leave the CN's items `SOLD` and units `DELIVERED`;
-re-convert still works (it reads every item regardless of status).
 
 ## BUG-2026-09-25-194: Worker Efficiency showed raw worker ids ("worker-45109bfc") instead of names for PRODUCTION `dashboard` `employees` 🟡
 
@@ -3648,35 +2699,6 @@ number on a screen, never by a test.
 a money field in a payload is non-zero for a book that has sales. That single
 assertion would have caught all five instances of this class. Logged as C23 row 7.
 
-## BUG-2026-09-21-181 — the Dashboard Prototype feed read every row by its SQL name, and the driver had renamed them all `dashboard` `api` 🟢
-
-🟢 Fixed on `staging` (the route is also on `main` — prod impact **UNMEASURED**, no prod
-read access). `/test/dashboard-prototype` on staging showed no values: the page got a
-**500** from `GET /api/dashboard/prototype` (and a 504 on the page).
-
-**Root cause.** `src/api/routes/dashboard-prototype.ts` reads rows as `r.created_at`,
-`r.driver_name`, … (105 snake_case reads, 5 dual-keyed). `getSql` (`src/api/lib/db-pg.ts`,
-`columnFrom`) returns every row **camelCased**, so all of them were `undefined`. The DO loop
-then threw on `touchDay(dayKey(r.created_at))!.created++` (null day key), taking the whole
-feed down. The file's own header says its SQL "cannot be executed anywhere but production",
-so it was never run against a real driver before shipping.
-
-**Fix.** One place: `section()` — which all 17 queries go through — now maps each row
-through the new `withSnakeKeys` (`db-pg.ts`), the exact inverse of `columnFrom` (rename map,
-then `postgres.fromCamel`), keeping the camelCase keys too. Reproduced in-process against
-staging data (`kahx…`) as SUPER_ADMIN: 500 before, 200 after, every section `live: true`.
-
-**Regression test.** `tests/dashboard-prototype-snake-reads.test.mjs` — unit-tests
-`withSnakeKeys` and pins that every `prepare` in the route is inside a `section()`.
-Class: [BUG-CLASSES C23](BUG-CLASSES.md).
-
-**Superseded 2026-09-22 (staging↔main sync, PR #463).** `main` had rewritten the same route
-independently (`/dashboard-experimental`, `src/pages/dashboards/`), reading every row
-camelCased — 0 snake reads — so the sync took that version and the `withSnakeKeys` wrap in
-`section()` no longer exists. `withSnakeKeys` stays in `db-pg.ts`; the guard test now
-asserts the route has no `r.snake_case` read and every `prepare` is inside `section()`.
-Nothing about this entry's root cause changes — it is how the bug is prevented that moved.
-
 ---
 
 ## BUG-2026-09-11-180 — the Production Overview was served another page's payload, and rendered its emptiness as fact `production` `infrastructure` `caching` 🟢
@@ -3735,201 +2757,6 @@ correctness bug in the key, and mixing them into one change would have made the
 2-line fix unreviewable.
 
 ---
-
-
-
-## BUG-2026-09-29-220 — a release did not cancel its own allocation `sales` `inventory` 🟢
-
-🟢 Fixed. **Measured on staging** during the DEV-05 acceptance run: four pieces
-allocated to SO-2609-394, then released. Ownership went home correctly (all four
-production orders back to Factory Stock, `sales_order_id = stock_origin_so_id`)
-and availability returned to 4 — but the order's netted holding still read **4**,
-so the detail panel kept offering to release goods that were already back.
-
-The netting group key was
-`(product_code, sales_order_id, sales_order_no, so_item_id, so_line_no)`.
-ALLOCATE rows — written by the confirm path — carry the line
-(`soi-…`, `1`, `SO-2609-394`). RELEASE counter-rows carry `(null, null, null)`,
-because those come from the request body on the release path and nothing
-required them. **Different groups**: the `+4` stayed open and the `−4` was
-hidden by the `HAVING SUM(...) > 0`.
-
-Nothing disagreed anywhere: the goods were home, availability was right, and
-only this one view was wrong — which is why it needed a human clicking Release
-and then looking at the panel.
-
-**Fix is the KEY, not the write sites.** `so_item_id`, `so_line_no` and
-`sales_order_no` DESCRIBE an allocation; they do not identify one. A
-counter-row reverses a claim on a product by an order, and that pair is the
-whole identity, so the group is now `(product_code, sales_order_id)` with the
-descriptive columns reported via `MIN(...)` for display only. Patching the
-release endpoint to fill the fields in would have worked until the next write
-site forgot one.
-
-**Why the tests missed it**: the existing netting test fed a ready-made
-`net_qty` row, so it verified the READ and never once exercised a release
-cancelling an allocation. The new test allocates with the line fields and
-releases without them — the exact staging shape — and asserts the holding
-disappears.
-
-
-
-## BUG-2026-09-24-202b — the note said six, the factory would have queued ten `sales` `production` 🟢
-
-
-🟢 Fixed before it could reach anyone — found while testing DEV-05 on staging,
-in the window where no stock had finished yet, so the double-build never
-actually happened.
-
-Confirm called `createProductionOrdersForSO` for the FULL line quantity and
-THEN allocated stock beside it. The two steps did not know about each other.
-Order ten with four finished in the yard and you would have got **ten fresh
-production orders plus four re-pointed ones — fourteen pieces for a ten-piece
-order**, under an autoActions line reading `(6 to be produced)`.
-
-That is not a cosmetic slip. Building ten when four already exist is exactly
-the waste make-to-stock exists to prevent, so the feature would have shipped
-doing the opposite of its purpose, while telling the operator it had not.
-
-**A5 says it plainly** — *"A sales order can be allocated four pieces from
-stock and PRODUCE THE REMAINING SIX."*
-
-**Why the tests passed.** `tests/stock-allocations.test.mjs` had a case named
-"A5: order ten, take the four that exist, produce the other six". It asserted
-that four production orders changed hands and that the note said "6 to be
-produced". **It never asserted that six were built.** The note is a string
-assembled in the same function — the test checked the wording and called it
-the behaviour.
-
-**Fix**: allocation now runs BEFORE the builder, and the builder is fed the
-remainder — each line's quantity reduced by what stock covered, and a line
-covered entirely is DROPPED rather than left at zero (the builder floors piece
-count at 1, `production-builder.ts:519`, so a zero-quantity line would still
-queue one order). Four new tests assert the ORDER of the two steps and the
-arithmetic that reaches the builder, not the sentence.
-
-## BUG-2026-09-23-197 — the fix for 196 deployed correctly and still did not reach the screen: the list snapshot had no payload-shape version `production` `caching` 🟢
-
-🟢 Fixed. Same symptom as BUG-2026-09-23-196, second and independent cause —
-caught because the STOCK chip still did not render after 184 shipped, while the
-dialog copy in the same deploy plainly had.
-
-`production_orders_list_snapshot` is rebuilt only when a SOURCE TABLE changes.
-`snapshotCacheKey` was built purely from the URL query params, so it carried no
-notion of what SHAPE the stored payload had. After 184 widened the projection,
-every existing snapshot row kept being served — without the new fields — until
-somebody happened to touch a production order. The code was right and the data
-on the wire was old.
-
-**The repo already had the answer**, one endpoint over: `overdueCountsCacheKey`
-carries a `vN` token whose test says *"Bump the version on any payload SHAPE
-change"* — because that payload's meaning had changed twice before. The list
-key simply never got one.
-
-**Fix**: the key is now `v2&<sorted params>`, with the reason written at the
-call site, and a test pins that a vN token is present.
-
-**The lesson is about verification, not caching.** 184 was found by clicking
-staging; so was this. Both were invisible to a full green test run, and the
-second one was invisible even to a correct deploy of a correct fix. A payload
-that changes shape is not shipped when the code merges — it is shipped when the
-cache holding the old shape is gone.
-
-## BUG-2026-09-23-196 — the stock delivery gate shipped as a no-op: its two fields were not on the payload it reads `production` `delivery` 🟢
-
-🟢 Fixed. **Found by clicking it on staging, not by a test.**
-
-`poReadyForDelivery` keeps an unallocated stock order out of Pending Delivery by
-comparing `salesOrderId` against `stockOriginSoId` (BUG-2026-09-17-183). The
-Delivery page's ready-planning fetch asks for the MINIMAL projection —
-`delivery-orders.ts:592` passes `minimal=true` — and `MinimalPOOut` carried
-neither field. Both read `undefined`, `if (po.isStock && …)` was never true, and
-the gate never fired. The fix for 183 was live and doing nothing.
-
-**Why the tests passed the whole time.** They hand the predicate a PO object
-with the fields already populated. That proves the LOGIC is correct and says
-nothing about whether the DATA reaches it. Two separate claims; only the first
-had ever been tested, and the gap between them is exactly where this lived.
-
-**Same class as the 2026-04-28 CO fix four lines away in the same file**:
-*"previously only `rowToMinimalPO` carried these fields; `rowToPO` silently
-dropped them, leaving CO POs misclassified as SO-source on the FE."* A routing
-field present on one mapper and absent on the other. Ownership is routing too.
-
-**Fix**: both fields declared on `MinimalPOOut` and emitted at all three
-construction sites. Two new guards in `tests/minimal-po-stocked-in.test.mjs` —
-one pins the declarations, one asserts all three mappers emit them — because
-the predicate test could never have caught this and a second copy of it would
-not have either.
-
-Same payload, same missing field, also fixed: the STOCK chip never rendered on
-the production grid.
-
-## BUG-2026-09-17-183 — a finished stock order walked into Pending Delivery and could ride a customer's delivery note at price zero `production` `delivery` `invoicing` 🟢
-
-🟢 Fixed (DEV-05, PRD T-014 findings 14 + 15). Two halves of one hole.
-
-**The gate had no case for it.** `poReadyForDelivery` (`src/lib/delivery-pipeline.ts`)
-excluded CANCELLED, ON_HOLD and consignment orders, but not a stock order — so
-the moment its upholstery cards completed, a stock PO appeared in Pending
-Delivery beside real customers' pieces, with no check that its order had ever
-been confirmed (it never is; it sits in DRAFT).
-
-**The one-customer check could not see it.** The delivery order's
-customer-consistency guard (`delivery-orders/_helpers.ts:2168`) builds its set
-with `if (r.customerId) custMap.set(...)`. A stock order's `customerId` was the
-empty string — falsy — so it was never added, never conflicted, and passed
-silently. The invoice then resolved back through the production order to the
-placeholder order at price zero (`invoice-so-item-link.ts` walks
-`production_order_id` → SO line; the placeholder's lines were all RM 0).
-
-**Fix.** (1) The gate now blocks a stock PO while it still belongs to its stock
-order (`is_stock AND sales_order_id = stock_origin_so_id`), and lets it through
-once allocated — allocation moves `sales_order_id` to the customer, so from then
-on it is that order's piece with no special case anywhere downstream
-(`delivery-pipeline.ts poReadyForDelivery`). (2) The stock order is now booked
-against a real row, `cust-factory-stock`, so a truthy `customerId` makes the
-existing one-customer check see it — no change to that check.
-
-**Verified**: `tests/delivery-pipeline.test.mjs` — unallocated stock → not
-deliverable; the same order after allocation → deliverable. Prod exposure
-before the fix: UNMEASURED by this session; owner-reported zero stock orders on
-2026-09-07, so the path had never been exercised.
-
-## BUG-2026-09-17-182 — Create Stock PO bound the empty string into a foreign-key column `production` `schema` 🟢
-
-🟢 Fixed (DEV-05, PRD T-014 finding 13). `POST /production-orders/stock` wrote
-`customerId = ""` into `sales_orders`, under a comment reading *"NOT NULL but
-empty string OK"*. The column is `TEXT NOT NULL REFERENCES customers(id)`
-(`0001_init.sql:382,400`). The empty string only ever survived because D1 does
-not enforce foreign keys by default; Supabase Postgres does, so on the current
-engine every call was an FK violation and the button could not have worked.
-
-**Why nobody noticed.** Owner measured 2026-09-07: 1,617 sales orders, 3,354
-production orders, **zero** stock orders. The button had never once run to
-completion, so there was no failure to see — only an absence, which reads as
-"nobody used it".
-
-**Fix**: the stock order is booked against a real internal customer,
-`cust-factory-stock` ("Factory Stock", `is_active = 0` so it stays out of the
-pickers), seeded by `ensureStockOrderSchema` (`src/api/lib/stock-orders.ts`)
-before the first write. Migration 0235 is the record copy.
-
-**Verified** by type + column-existence tests only; the INSERT has not been run
-against Postgres by this session — first exercise is on the preview deploy.
-
-## BUG-2026-09-17-181 — the "Reserved" column never meant reserved `inventory` `naming` 🟢
-
-🟢 Fixed (DEV-05, PRD T-014 finding 6 / R17). The Finished Products grid, its
-KPI tile and the breakdown drawer all called a number "Reserved" that only ever
-counted pieces named on a **DRAFT delivery note** (`src/lib/fg-stock.ts`
-`deriveFGStock`, `poStatusByDO` DRAFT → `reservedQty`). That is downstream of
-production and says nothing about an order commitment; the word sent people
-looking for a reservation mechanism that existed nowhere in the system — there
-was no way to reserve anything for a sales order at all. Renamed "On draft DO"
-on all three surfaces (`tests/stock-breakdown.test.mjs` pins the parity and
-that neither screen calls it a reservation again). An order commitment is now a
-`stock_allocations` row, and is a different number.
 
 ## BUG-2026-09-07-179 — the unlock audit wrote to a column that rejects its own code `production` `audit` 🟢
 
@@ -5263,7 +4090,6 @@ a query; the endpoint now computes it on every load, so the first real page view
 
 **Verified.** 6 assertions, each proved RED — including one that reintroduces
 `rowsObserved = !loading` and one that removes the unknown-first colour branch.
-
 ## BUG-2026-08-13-150 — the three-way match priced a receipt line against ANOTHER purchase order's line at the same position `procurement` `data-integrity` 🟢
 
 **Class:** [C21 — first-one-wins](BUG-CLASSES.md#c21--first-one-wins-taking-0-when-several-rows-could-answer),
@@ -5577,7 +4403,6 @@ snapshot key hot on every warm-lists cron run for a reader that no longer existe
 confusion, plus a sweep of `src/**` for any caller of the removed path. 4 mutations proved RED,
 including "the LIVE html brief is deleted by mistake" and "the delivery-agent brief.json is
 deleted by mistake".
-
 ## BUG-2026-08-13-130…133 — leave entitlement was a frontend constant, never reset, charged public holidays, and disagreed with the worker's phone `payroll` `data-integrity` 🟢
 
 **Symptom.** Four defects in one area, found while acting on the owner's request that
@@ -5647,7 +4472,6 @@ an OLD-vs-NEW fingerprint per worker and explains every difference as `year-rese
 `holiday`, `per-worker override` or `UNEXPLAINED`. Fixing -131 and -132 *does* raise
 balances for anyone who had old-year leave or holiday-overlapping leave — that is the
 requested fix, not a regression, but the owner should see the list first.
-
 ## BUG-2026-08-13-121 — PCB was never calculated, so net pay on every payslip was overstated by the tax that should have been withheld `payroll` `money` `C15` 🟢
 
 **Symptom.** None. That is the whole problem — the figure was silent by construction. Every
@@ -6119,7 +4943,6 @@ this very test failed against its own explanatory note. Asserts the identifiers 
 CODE, that `loading` is `workersLoading` alone, and — the other half — that
 `refreshAttendance` STILL invalidates the attendance prefix, so "clean up the dead code" can
 never take the live part with it. Red-proved (mutation M8).
-
 ## BUG-2026-08-13-107 — the Command Center printed a green `0` and "All clear" over a compliance read that had died `dashboard` `data-integrity` `ui-frontend` 🟢
 
 **Symptom.** The Daily Report tile on `/dashboard` — the first card under the KPI rail —
@@ -6229,7 +5052,6 @@ mutating.
 
 Full context for all four, plus the 40-odd findings this pass did **not** fix, is in
 [`docs/DASHBOARD-DATA-AUDIT.md`](DASHBOARD-DATA-AUDIT.md).
-
 ## BUG-2026-08-13-103 — "production time" and every efficiency built on it were `clocked × 0.85`; a punch has never measured production `data-integrity` `attendance` `reporting` 🟢
 
 **Symptom.** None — which is the point. Attendance carried a per-day "Production Time" and
@@ -6588,7 +5410,6 @@ all-clears here twice this week.
 > per-PIECE counter (`production-builder.ts:786`), while `sales_order_items.lineNo` is
 > per-LINE. They agree only when every line has quantity 1 — so a join on it attaches WRONG
 > links precisely on multi-quantity orders, and would look entirely reasonable in review.
-
 ## BUG-2026-08-13-098 — invoice_items gains `so_item_id`: the per-line link that makes an SO↔invoice audit possible at all `money` `invoices` `auditability` `data-integrity` `schema` 🟡 code done / 🔴 backfill NOT RUN, awaiting review
 
 > **STATUS: forward fill SHIPPED, backfill written but DELIBERATELY NOT EXECUTED.**
@@ -6828,7 +5649,6 @@ nobody has watched fail is not a guard.
 deploy and the live read/write check.
 
 ---
-
 ## BUG-2026-08-13-084 — five more source files still carried a raw NUL byte, so `grep` had never read them either `infrastructure` `data-integrity` 🟢
 
 **Symptom.** None visible to a user. The damage is to every audit anyone runs: GNU
@@ -6987,7 +5807,6 @@ was always right — only the printed statement was wrong.
 **Guard.** `tests/accounting-subledger-parity.test.mjs` asserts the closing balance, not
 the presence of a clause; the mock applies the exclusion **only when the SQL asks for
 it**, so deleting the predicate makes the balance move and the test go red.
-
 ## BUG-2026-08-13-090 — "Record Payment" on Debtor/Creditor Aging wrote to a dead table, and swallowed the failure `accounting` `money` `ui-frontend` `data-integrity` 🟢
 
 **Symptom.** On Accounting › Debtor Aging (and its Creditor twin), each row with a balance
@@ -7342,7 +6161,6 @@ survived. Proved by deleting the check (77 bytes) and watching it go red.
 stayed green. That looked like "the guard doesn't work" but was actually "the mutation
 didn't apply". Always assert the mutation changed the file before believing a red-or-green
 result — a mutation test that doesn't mutate is a false all-clear.
-
 ## BUG-2026-08-13-042 — every CO save with a Customer PO filled in reported "Save did NOT take effect" — on a save that had worked `consignment` `ui-frontend` `data-integrity` 🟢
 
 **Symptom.** Edit a consignment order with anything in **Customer PO No.**, press Save,
@@ -7529,7 +6347,6 @@ both halves of the combo recompute; against the pre-fix tree the class test fail
 unmeasured — run the `row 34` probe in `docs/AUDIT-LAYER-CONSISTENCY.md` §7 to count the
 eligible lines. Per the standing rule, existing orders are **not** repriced
 (「旧的 order 就算了」); this is fix-forward.
-
 ## BUG-2026-08-13-064 — R&D's whole page stated "All active projects are on track and within budget. ✓" over a dead request `rnd` `ui-frontend` `C15` 🟢
 
 **Symptom.** `/rd` reads `/api/rd-projects` once and every tab derives from it. When that
@@ -8040,7 +6857,6 @@ the database. `tests/sql-columns-exist.test.mjs` cannot see them because it pars
 flat `SELECT` lists — extending it to `INSERT INTO t (…)` and `UPDATE t SET …` catches
 this class mechanically, and is the top follow-up in
 `docs/AUDIT-LAYER-CONSISTENCY.md` §9.
-
 ## BUG-2026-08-13-026 — the /m Customer detail downloaded 1,342 sales orders (2.16 MB) to show one customer's last 20, behind a comment that had been false for a month `performance` `ui-frontend` `sales-orders` 🟢
 
 **Symptom.** Opening ONE customer on a phone (`/m/customers/:id`). `src/pages/m/config/modules.ts` `customerDetail.extraFetches` fetched the **bare `/api/sales-orders`** — the whole-org list, every SO field plus every 24-field line item — and the bare `/api/invoices`, then client-filtered to that customer and rendered at most **20 rows of five fields**.
@@ -8065,7 +6881,6 @@ This is the third time on this codebase that a **code comment described intent r
 **Numbers.** The 2.16 MB / 1,342 rows figure is **measured on prod** (BUG-2026-08-13-013, same list). The post-change size is **NOT measured** — this branch is not deployed and the prod API is behind login. The row count is unchanged by construction; only the per-row field count drops.
 
 ---
-
 ## BUG-2026-08-13-025 — the /m WIP list read `data.wip`, a key the endpoint never emitted `inventory-display` `ui-frontend` 🟢 *(superseded — fixed by #292 / BUG-2026-08-13-014)*
 
 **Kept as a cross-reference, not as a claim.** This branch found the defect
@@ -8087,7 +6902,6 @@ rows visible, it no longer drags the 365-row product catalogue and the
 raw-material list along to show them.
 
 ---
-
 ## BUG-2026-08-13-024 — the supplier SKU picker read `finishedGoods`; the endpoint emits `finishedProducts`, so finished goods never appeared `ui-frontend` `data-migration` 🟢
 
 **Symptom.** `/suppliers/:id` → **Add/Edit SKU mapping**. The Internal Code / Internal Description search boxes advertise *"Search by code or description (**FG / WIP / RM**)"* (`src/pages/procurement/sku-form-dialog.tsx:252`). Only RM has ever been searchable.
@@ -8104,7 +6918,6 @@ raw-material list along to show them.
 **Verified.** `tests/inventory-buckets-projection.test.mjs` asserts the endpoint never emits a `finishedGoods` key and that asking for one lands on the safe fallback rather than an empty picker.
 
 ---
-
 ## BUG-2026-08-13-023 — the Service Case detail pulled the whole customer master to resolve one foreign key `performance` `ui-frontend` 🟢
 
 **Symptom.** Opening any service case fetched the bare **`/api/customers`** — every customer and every delivery hub — and used it for exactly one thing: `custResp.data.find(c => c.id === caseDetail.customerId)` (`src/pages/service-cases/detail.tsx:236`), to render a name, a code, a phone and the default delivery hub on the printed report.
@@ -8120,7 +6933,6 @@ raw-material list along to show them.
 **Verified.** `tests/customer-detail-scoped-read.test.mjs` (4 tests) runs BOTH real handlers against one fixture and asserts the `/:id` body is `deepEqual` **and** `JSON.stringify`-equal to the row `.find()` produced — including the delivery-hub array's contents and ORDER, which the page's `hubs.find(h => h.isDefault) ?? hubs[0]` depends on — plus the no-hubs case and the 404 case.
 
 ---
-
 ## BUG-2026-08-13-022 — the Service Case stepper downloaded 1.07 MB of delivery orders to read five fields off a handful `performance` `delivery-orders` `ui-frontend` 🟢
 
 **Symptom.** `src/pages/service-cases/detail.tsx:260` fetched **bare `/api/delivery-orders`** — the whole org, ~393 DOs with every line item, **1.07 MB** (PERF-BACKLOG P6) — so the eight-step Case Pipeline stepper (and the Download-PDF handler that shares it) could read `{salesOrderId, status, createdAt, dispatchedAt, deliveredAt}` off at most a handful of rows.
@@ -8137,7 +6949,6 @@ raw-material list along to show them.
 **Verified.** `tests/service-case-do-scope-equivalence.test.mjs` (7 tests) runs the REAL `computeCasePipeline` over a whole-org fixture and over the server-scoped subset and asserts the pipelines are `deepEqual` — with the fixture deliberately containing foreign DOs whose `deliveredAt` is LATER than the case's, so a leak would move `deliveredEnteredAt` and fail. It also pins order-independence, the blank-`salesOrderId` case, and — as source-level locks — that the page no longer requests the bare URL, that an unscoped projection returns `[]`, and that the customer-scope clause is applied.
 
 ---
-
 ## BUG-2026-08-13-021 — twenty call sites downloaded a 1.16 MB three-bucket inventory payload; nineteen of them read exactly one bucket `performance` `inventory-display` `ui-frontend` 🟢
 
 **Symptom.** `GET /api/inventory` returns `products` (365 rows, 21 fields) + `wip_items` + `raw_materials` (279 rows) as three unfiltered `SELECT *`s — **1.16 MB** (PERF-BACKLOG P6).
@@ -8164,7 +6975,6 @@ Worse, on two of them the payload was fetched for something the operator was not
 **Numbers.** The 1.16 MB figure is **measured on prod** (PERF-BACKLOG P6), as is the 319,231 bytes / 365 rows for `/api/products` used to argue the product bucket is the bulk (BUG-2026-08-13-008). **The `wip_items` row count is unknown and was not measured**, so the saving per call site is stated structurally — two of three buckets removed, the largest of them always — not as a percentage. Nothing here was observed on prod: this branch is not deployed and the prod API is behind login.
 
 ---
-
 ## BUG-2026-08-13-020 — `/api/inventory` had no way to ask for less than everything `performance` `infrastructure` 🟢
 
 **Symptom.** The backend half of BUG-2026-08-13-021, recorded separately because it is the reusable piece: `GET /api/inventory` had exactly one shape — three unfiltered `SELECT *`s, always — so no caller could ask for less, however little it needed.
@@ -8174,7 +6984,6 @@ Worse, on two of them the payload was fetched for something the operator was not
 **Why a param and not a new endpoint.** `/api/raw-materials` already serves the RM bucket alone, but its `rowToApi` is a **wider** per-row shape than `inventory.ts`'s `rowToRawMaterial` (it adds `unit`, `status`, `notes`, timestamps, `uomCount`, `itemType`, `stockControl`, `mainSupplierCode`, sheet dims). Switching call sites to it would have been a **shape change requiring its own before/after measurement per page**, not a projection — audit finding D12 flagged exactly this. `?buckets=` keeps every row byte-identical, which is what made the nineteen conversions provable.
 
 ---
-
 ## BUG-2026-08-13-016 — a request killed at 30 s was reported to the operator as "Order not found" `ui-frontend` `data-integrity` `sales-orders` `performance` 🟢
 
 **Symptom.** Open a sales order on a slow link. Thirty seconds later the page
@@ -8284,7 +7093,6 @@ failed fetch. That is the identical conflation one level up, and it is
 enumerated as C15 row 2 in `BUG-CLASSES.md` rather than patched blind: each
 page owns its own empty caption, and it needs its own PR with its own
 before/after.
-
 ## BUG-2026-08-13-014 — the fabricated-figure sweep: seven more places where a number was invented, including random overtime written into payroll and a self-minted LHDN clearance `data-integrity` `money` `ui-frontend` `inventory` `payroll` 🟢
 
 **Why this is one entry.** BUG-2026-08-13-004 / -005 / -006 / -009 / -010 were five instances of a single class found in one day, and each was fixed where it stood. The owner asked for the whole app to be swept instead. This is that sweep. Every item below is the same shape — *a figure that reads as measured and is not* — so they share a class, a guard file, and one PR.
@@ -8421,7 +7229,6 @@ Measured on prod: **2.16 MB decoded, 1,342 rows, 278–477 ms warm, 4,108 ms on 
 **Verified.** `tests/sales-orders-orders-due.test.mjs` (10 tests) carries a **verbatim copy of the pre-change `Home.tsx` algorithm** and asserts the projection produces an identical id sequence and an identical rendered-content fingerprint over a fixture with tied dates, undated rows, all four terminal statuses, `ON_HOLD`/`SHIPPED`, and a missing status. Full suite green (**3,763 tests, 3,760 pass / 0 fail / 3 skipped**); `npx tsc -p tsconfig.app.json --noEmit` clean; `npx eslint` on the four changed files **0 errors** (1 pre-existing `setTimeout` warning at the unrelated `pdEnabled` idle fallback). **Payload after the fix is COMPUTED, not measured: ~1.35 KB / 6 rows** (a realistic six-row body, `JSON.stringify`d) versus the 2.16 MB / 1,342 rows measured on prod — ~1,600×. **Nothing here was observed on prod**: this branch is not deployed, the prod API returns 401 unauthenticated, and the DSN in the local `.dev.vars` fails password authentication. The main session owns deploy and live verification.
 
 ---
-
 ## BUG-2026-08-13-009 — Reports › Financial presented an invented P&L as accounts: COGS was `revenue × 0.65` and every operating expense was a constant `ui-frontend` `money` `data-integrity` 🟢
 
 **Symptom.** `/reports` → **Financial** → **Generate Financial Report** rendered a card headed *"Profit & Loss Statement (Simplified)"* with Revenue, Cost of Goods Sold, Gross Profit, four operating-expense lines and Net Profit / (Loss), all formatted as currency in the same typeface as the AR aging beside it. Only the Revenue line touched data, and even that was wrong.
@@ -8562,7 +7369,6 @@ Everything else in that payload was discarded. The desktop Command Center's equi
 **Verified.** `tests/pending-delivery-value.test.mjs` gains a source guard asserting the phone no longer names `/ready-planning`, does name `/pending-value`, still folds `DRAFT`/`LOADED`/`IN_TRANSIT`, and re-sums no row list. Full suite green (3,745 pass / 0 fail); `npx tsc -p tsconfig.app.json --noEmit` clean; `npx eslint src/pages/m/screens/Home.tsx` 0 errors (1 pre-existing `setTimeout` warning, unrelated, at the `pdEnabled` idle fallback); `npm run build` succeeds. **Not observed on prod** — this branch is not deployed, and the main session owns deploy + live verification. The before/after request comparison above is from reading the code and the endpoints, not from a live page load.
 
 ---
-
 ## BUG-2026-08-13-006 — Reports › Employee showed per-worker performance computed from a hash of the worker's id `ui-frontend` `data-integrity` `audit-logging` 🟢
 
 **Symptom.** The **Worker Efficiency** table on `/reports` → **Employee** listed every active worker with Hours Worked, Items Completed and Efficiency %. None of it was data. Beside it sat summary cards reading **"Attendance Rate 94.5%"** and **"Avg Hours/Day 8.7"**, and an Attendance Overview row **"Average OT Hours / Worker 12.5"**. The owner has been reading this.
@@ -8620,7 +7426,6 @@ Prod for 2026-06-14 → 2026-08-13 returns **38 workers spanning 28% – 186% ef
 **Verified.** Ground truth for the failing window was computed **against live prod** by pulling the same production orders through the paginated list API in the browser and running the page's own arithmetic over them (1,113 / 820 / 3 / 10.5 days / 8 dept rows / 38 overdue, above). `tests/production-report-summary.test.mjs` (8 tests) runs the endpoint's **own SQL against node:sqlite** through a D1-shaped shim and asserts numbers, not shape: the window is honoured on both sides, an unmeasured completed card counts as work but enters **neither** side of the ratio (had the fallback been present, both subtotals would read 200 — the estimate over itself), an explicit `actualMinutes = 0` is absence rather than speed, an IN_PROGRESS card is not work, a recording equal to its estimate is measured but **not distinct** (and a book of only those produces exactly 100%), an order due TODAY is not yet overdue — the old client's `new Date(target) < new Date()` called it 1 day late every afternoon — and a missing or malformed window is refused with 400 rather than scanned. `tests/cached-fetch-result.test.mjs` (6 tests) runs the real `cachedFetchJsonResult`: an empty list stays a success, a non-2xx and an abort are failures with operator-safe wording (the abort reads "took too long", never the AbortError's own "Aborted"), a **200 OK carrying the `_stub` envelope is a FAILURE** rather than an empty dataset, a clean backend sentence is preserved and a constraint string is translated before it can reach a screen. `tests/reports-failed-fetch-is-not-empty.test.mjs` (4 tests) forbids `cachedFetchJson` on this page, forbids a `catch { set…([]) }` in **any** of the five tabs, requires each to branch on `ok` and render `<ReportError>`, forbids a bare `/api/production-orders` read or `include=jobCards` in the Production tab, and pins the endpoint's 400 on a missing window plus its registration before `/:id`. `tests/no-fabricated-efficiency.test.mjs` keeps its -004 guards and gains one that **follows the paired accumulation into the SQL** (all four measured subtotals gated on the same `COALESCE(jc.actualMinutes, 0) > 0`, no `COALESCE(actual, est)` fallback) rather than pinning a client loop that no longer exists. Both guards were **proved by putting the bug back**: reintroducing `COALESCE(jc.actualMinutes, jc.estMinutes, 0)` turns the two ratio tests and the SQL pin red, and restoring a `catch { setProducts([]) }` turns the page-wide pin red; both go green again on revert. `npx tsc -p tsconfig.app.json --noEmit` clean, `npm run build` clean, eslint clean, full suite green. **The new endpoint is NOT yet observed on prod** — this branch is not deployed; the deploying session must re-run the 2026-06-14 → 2026-08-13 report and check it against the figures above.
 
 **Still open (same class, not fixed here).** The Financial tab's P&L is largely invented in a different way: COGS is `revenue × 0.65` and Salaries / Utilities / Rent / Others are the hardcoded constants RM 50,000 / 8,000 / 15,000 / 5,000. It is labelled "(Simplified)" and only the COGS line names its rule; the four expense lines look sourced. Untouched here because replacing them needs a chart-of-accounts decision, not a fix.
-
 ## BUG-2026-08-13-007 — `/employees` built 46,137 DOM nodes for one screen of working hours, and a plain scroll froze the renderer for 45 s+ `ui-frontend` `performance` 🟢
 
 **Symptom.** The owner's "page unresponsive / do you want to close this site" on `/employees`. Reproduced twice on prod (erp.hookka.com, 2026-08-13): a plain scroll blocked the renderer long enough that a CDP `Runtime.evaluate` timed out with *"the renderer may be frozen or unresponsive"*.
@@ -8741,7 +7546,6 @@ Independently, the isolated joins were replayed against the same prod rows asser
 **Verified.** Replayed both pipelines against live prod rows: **957 POs and 13,418 attached job cards, output byte-identical** (`JSON.stringify` equal), join **6,865 ms → 8 ms**, fetch **30.77 MB → 10.76 MB**, ~**7.3 s** of server work removed. The `/delivery` variant benefits more — join **18,132 ms → 33 ms** — with its row count unchanged. The exact new SQL was run through the real `translateSql` compat layer and executed on prod: correct snake_case rewriting inside the nested sub-select, 13,418 rows, matching expectation; the `includeArchive` UNION form parses in both the existing and the new position. `tests/production-orders-jobcard-grouping.test.mjs` (6 tests) pins order-equivalence including the equal-`sequence` stable-sort tie, empty-bucket and orphan-card cases, non-mutation of the shared array, and the SQL shape. Full suite 3,690 pass / 0 fail; `npx tsc -p tsconfig.app.json --noEmit` exit 0. **Not yet observed on a running prod deploy** — Actions is billing-blocked, so the end-to-end cold-call timing is a projection from the measured server-side saving, not a measurement.
 
 **Prod DB note (corrects the entry below).** The local `.dev.vars` `DATABASE_URL` is indeed dead (`28P01`), but a **working** read-only DSN for live prod exists in the repo's own scripts (the prod host, used by ~65 `scripts/*.mjs`) — that is how the live figures above were read. The second DSN in `scripts/` (the old staging project) is a **stale copy**, last written 2026-08-10. Both are hardcoded credentials sitting in tracked files and belong on the rotation list.
-
 ## BUG-2026-08-13-004 — Department Efficiency let unmeasured job cards divide their own estimate by itself, burying the 4,289 real recordings at ~100% `ui-frontend` `production-orders` `data-integrity` 🟢
 
 **Symptom.** Reports › Production › **Department Efficiency** parked every department near **100%** whatever the date range, and the **Export CSV** button shipped that as a KPI. The dead Master Tracker page (`src/pages/production/tracker.tsx`, deleted in the same branch) carried the same expression in an "Actual Hours / Efficiency %" table.
@@ -9316,7 +8120,6 @@ normal-punch paths unchanged). Full attendance/payroll suite green.
 **Fix** (`src/lib/cached-fetch.ts`). Add a bounded automatic retry (2 attempts, jittered 200–550ms backoff) for transient statuses 502/503/504 inside `joinInflight`, before it throws. Every URL through this path is an idempotent GET (SWR reads — writes use raw `fetch()`), so a retry can never double-apply a mutation. The abort signal short-circuits the backoff so an unmount/url-change still cancels cleanly. Non-retriable statuses (4xx/500) still throw on the first try, preserving the blank-page guard that keeps last-known-good cached data.
 
 **Verified.** `npx tsc -p tsconfig.app.json --noEmit` clean; `npx eslint` clean; behavioral test `tests/cached-fetch-503-retry.test.mjs` (503×2→200 retries and resolves; persistent 503 stops after the cap; 404 not retried; 200 no retry); full pre-commit suite green. PR to follow. Deeper root cause (cold daily snapshot key + concurrent-load connection pressure) noted for a later server-side pass — the client retry makes the symptom invisible to users now.
-
 ## BUG-2026-07-27-003 — chat assistant refused every agent/scheduling command: SYSTEM_PROMPT predated the v1.9 agent tools `assistant` `agents` 🟡 (fix on PR canary, merges after supervisor's live test)
 
 **Symptom:** Production supervisor asked Hookka AI to re-arrange the framing schedule and
@@ -10248,7 +9051,6 @@ so one throwing section 500'd all 15 sections.
 **Fix (c09ed847 + 7d857ac4):** rename the `do` alias; wrap each section in its own
 guard so one bad query DEGRADES (returns partial) instead of 500-ing the report;
 self-apply `products.created_at` for the new-products reader. operations-report.ts.
-
 ## BUG-2026-07-14-007 — Mobile lag: /m shell warmed Home's heavy endpoints on EVERY landing (incl. /m/production) `performance` `mobile` `ui-frontend` 🟢
 **Symptom:** the phone app felt laggy the moment a factory worker opened straight to
 `/m/production` (their default screen). The production board itself is already slim
@@ -11561,7 +10363,6 @@ Both sticker loaders fetched every production order + job card (`?fields=minimal
 **Follow-up bug caught LIVE (same day):** the reason did NOT reach the production grid — `holdReason`/`heldBy`/`heldAt` were only a post-hoc mutation on the PO row in `attachCustomerSO`, NOT declared fields of the minimal projection, so the KV body cache + `production_orders_list_snapshot` serialize→deserialize silently dropped them (`customerSO` survived only because it is a declared own-property of `rowToMinimalPO`). Prod-verified: `/api/production-orders?fields=minimal` returned `customerSO` but no `holdReason` key on ANY row, even ON_HOLD ones. **Fix:** made the 3 fields declared own-properties (defaults `""`) of `rowToMinimalPO` / `rowToPO` / `rowsToPOsBatch` + the `MinimalPOOut` type, so they always ride the cache; `attachCustomerSO` still overwrites with the real SO/CO values. Added a RUNTIME behavioral test (round-trips the projected row through JSON, asserts `holdReason` survives) — the structural test + review had missed it. **Lesson:** an enrich that mutates a field onto a row served through a serialize/deserialize cache must DECLARE that field on the projection, or the cache drops it; verify-live on the actual payload caught what static review could not.
 
 ---
-
 ## BUG-2026-06-24-005 — Announcement "Got it" was a DEVICE-LOCAL acknowledgement only; the office had no way to see who had read a notice, and a fresh phone / cache-clear silently suppressed the must-tap popup (enhancement: server-recorded read-receipts + remind)
 
 🟢 **Fixed** · `ui-frontend` / `auth-rbac` (worker-token + admin permission) · enhancement build
@@ -11601,7 +10402,6 @@ Both sticker loaders fetched every production order + job card (`?fields=minimal
 **Regression test:** new `tests/session-cookie-remember-me.test.mjs` (registered in `package.json` test list) — asserts persistent mode carries `Max-Age=604800` + all security attributes, session-only mode has NO `Max-Age`/`Expires` but stays HttpOnly/Secure/SameSite=Strict, CSRF cookie persistence tracks the session cookie, and the two modes produce DIFFERENT headers (the explicit guard against re-hardcoding Max-Age). Full suite: 1096 pass / 1 skip / 0 fail. build:strict clean (only the 3 known jsbarcode/@zxing sandbox errors).
 
 **Verify live:** sign in with "Remember me" CHECKED → fully quit and reopen the browser → still logged in on the dashboard. Sign out, sign in with "Remember me" UNCHECKED → fully quit and reopen the browser → bounced to /login (session cookie was dropped on close). DevTools → Application → Cookies: checked shows `hookka_session` with an Expires/Max-Age value; unchecked shows it as "Session". **Lesson:** when the credential is a server-set cookie, a "Remember me" checkbox must travel to the server and toggle the cookie's `Max-Age` — client-side React state alone can't change cookie persistence.
-
 ## BUG-2026-06-24-003 — Customer DO/Invoice emails could not be RE-SENT, and a no-email customer's invoice was skipped with ZERO operator signal (remediation for BUG-2026-06-23-005's 128-DO backlog)
 
 🟢 **Fixed** · `delivery-orders` / `ui-frontend` · follow-up to BUG-2026-06-23-005 (backend choke-point trigger)
@@ -11618,7 +10418,6 @@ Both sticker loaders fetched every production order + job card (`?fields=minimal
 **Regression test:** extended `tests/customer-notify.test.mjs` — asserts the resend endpoint is admin-gated + validates kind, clears the stamp to NULL BEFORE re-firing `queueDoCustomerNotice` (no duplicate send path), reports sent/skipped-no-email/error, has NO bulk auto-blast route, and that the FE wires the Resend button (footer + row menu) and the no-email warning into all transition points. 45 pass / 0 fail. build:strict clean (only the 3 known jsbarcode/@zxing sandbox errors).
 
 **Verify live:** open a DELIVERED/INVOICED DO whose customer has an email → detail footer shows "Resend invoice email"; click → Confirm → toast "Invoice email re-sent to <email>"; check the outbox (`/api/internal/process-email-outbox` cron) for the queued mail. Open one whose customer has NO email → button reads "No email on file" + is disabled; Mark-Delivered/Generate-Invoice such a DO → warning toast fires, delivery still proceeds. For the Houzs 128 backlog: add the PIC Email on the customer, then Resend per-DO the ones that need it.
-
 ## BUG-2026-06-24-004 — Packing-sticker QR sent a storekeeper to the Worker-Portal LOGIN screen (gated rack assignment) instead of letting them set the rack without a PIN
 
 🟢 **Fixed** · `auth-rbac` / `production-orders` · feature build (public packing-sticker rack-scan)
@@ -21076,4 +19875,3 @@ Owner spotted it on the Creditor page 2026-08-05 (「还有漂吗？」). Verifi
 ## BUG-2026-08-05-001 — The SUPER ADMIN's own menu was cut down to a read-only one `auth` `rbac`
 
 🟢 Fixed. `/api/auth/me/permissions` resolved the role ONLY through `users.roleId → roles.name`, while the GATE (rbac.ts) reads the `users.role` TEXT and short-circuits SUPER_ADMIN/ADMIN. The owner's row carries role='SUPER_ADMIN' with a roleId the roles table doesn't resolve → the JOIN returned NULL → the handler's READ_ONLY fallback ran → hiddenNavPrefixes hid `/procurement/pi` and the whole HR group from him, while every one of those pages opened fine by URL (owner 2026-08-05: 「我就是 super admin 啊」). Two sources of truth for one fact. The endpoint now selects both and lets the legacy TEXT stand in (`roleName ?? legacyRole ?? READ_ONLY`), and treats ADMIN like SUPER_ADMIN as the gate does. Regression: `tests/me-permissions-role-source.test.mjs`. Lesson for the class: when a screen and its gate answer the same question, they must read the same column — a menu that disagrees with the gate looks like a missing feature, not a permission bug.
-

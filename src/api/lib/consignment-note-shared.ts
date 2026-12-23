@@ -16,6 +16,8 @@ import {
   recordFgStockEvents,
   SYSTEM_ACTOR,
 } from "./fg-stock-events";
+import { memoizeSelfApply, runSelfApply } from "./self-apply";
+import { mytYymm } from "../../lib/doc-number";
 
 // ---------------------------------------------------------------------------
 // Shared row types + mappers for the consignment_notes / consignment_items
@@ -163,8 +165,9 @@ export async function nextConsignmentNoteNumber(
   db: D1Database,
   now: Date,
 ): Promise<string> {
-  const yy = String(now.getFullYear()).slice(-2);
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const yymmMy = mytYymm(now);
+  const yy = yymmMy.slice(0, 2);
+  const mm = yymmMy.slice(2);
   const prefix = `CGN-${yy}${mm}-`;
   const res = await db
     .prepare(
@@ -413,150 +416,6 @@ const STATUS_RANK: Record<string, number> = {
 // allowed so a no-status-change PATCH (e.g. items replace, carrier edit)
 // passes through.
 // ----------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// T-006 R4 — voiding a CN-sourced invoice must release the CN back to its
-// pre-conversion status, not leave it stuck at FULLY_SOLD forever.
-//
-// convert-to-invoice has no status gate (a CN can convert from ACTIVE,
-// PARTIALLY_SOLD, or IN_TRANSIT), so there is no single fixed prior value to
-// restore — it has to be recorded at conversion time.
-// ---------------------------------------------------------------------------
-let cnStatusBeforeConversionColumnReady = false;
-export async function ensureCnStatusBeforeConversionColumn(
-  db: D1Database,
-): Promise<void> {
-  if (cnStatusBeforeConversionColumnReady) return;
-  try {
-    await db
-      .prepare(
-        "ALTER TABLE consignment_notes ADD COLUMN IF NOT EXISTS status_before_conversion TEXT",
-      )
-      .run();
-  } catch {
-    // ignore — column may already exist or DDL transiently rejected
-  }
-  cnStatusBeforeConversionColumnReady = true;
-}
-
-// Called from BOTH ways an invoice dies in invoices.ts — void (PUT → CANCELLED)
-// and DELETE (a draft thrown away). The CN link is
-// one-way — consignment_notes.convertedInvoiceId points at the invoice, the
-// invoice carries nothing back — so this looks the CN up by that column.
-// Returns [] when the invoice did not come from a CN (the common case).
-export async function buildInvoiceDeathCnReleaseStatements(
-  db: D1Database,
-  args: { invoiceId: string },
-): Promise<D1PreparedStatement[]> {
-  await ensureCnStatusBeforeConversionColumn(db);
-  const cn = await db
-    .prepare(
-      "SELECT id, status_before_conversion FROM consignment_notes WHERE convertedInvoiceId = ?",
-    )
-    .bind(args.invoiceId)
-    .first<{
-      id: string;
-      statusBeforeConversion?: string | null;
-      status_before_conversion?: string | null;
-    }>();
-  if (!cn) return [];
-  // Dual-keyed: the Postgres client camelCases the column, so the snake-only
-  // read was always undefined and every release fell back to PARTIALLY_SOLD.
-  const restoreTo =
-    cn.statusBeforeConversion ?? cn.status_before_conversion ?? "PARTIALLY_SOLD";
-
-  // convert-to-invoice stamps ONE `now` on everything it changes: the
-  // invoice's created_at, each AT_BRANCH item's soldDate (→ SOLD), each LOADED
-  // unit's deliveredAt (→ DELIVERED) and, if unset, the CN's deliveredAt. So
-  // that stamp identifies exactly what the conversion did — and only that is
-  // undone. An item sold, or a unit delivered, at any other moment is left
-  // alone. Without this the CN went back to ACTIVE while its items stayed
-  // SOLD and its units DELIVERED (measured on staging, 2026-09-24), and
-  // /return then matched no LOADED unit.
-  const inv = await db
-    .prepare("SELECT created_at FROM invoices WHERE id = ?")
-    .bind(args.invoiceId)
-    .first<{ createdAt?: string | null; created_at?: string | null }>();
-  const convertedAt = inv?.createdAt ?? inv?.created_at ?? null;
-
-  const statements: D1PreparedStatement[] = [
-    db
-      .prepare(
-        `UPDATE consignment_notes
-            SET status = ?,
-                status_before_conversion = NULL,
-                convertedInvoiceId = NULL,
-                deliveredAt = CASE WHEN deliveredAt = ? THEN NULL ELSE deliveredAt END
-          WHERE id = ?`,
-      )
-      .bind(restoreTo, convertedAt, cn.id),
-  ];
-  if (!convertedAt) return statements;
-
-  statements.push(
-    db
-      .prepare(
-        `UPDATE consignment_items SET status = 'AT_BRANCH', soldDate = NULL
-          WHERE consignmentNoteId = ? AND status = 'SOLD' AND soldDate = ?`,
-      )
-      .bind(cn.id, convertedAt),
-  );
-  // Units: read the FROM side with the SAME predicate the UPDATE uses, so the
-  // ledger records exactly the transition that happens (fg-stock-events.ts).
-  await ensureFgStockEventsSchema(db);
-  const unitWhere = "cnId = ? AND status = 'DELIVERED' AND deliveredAt = ?";
-  const units = await loadFgUnitsForEvent(db, unitWhere, [cn.id, convertedAt]);
-  if (units.length > 0) {
-    statements.push(
-      db
-        .prepare(`UPDATE fg_units SET status = 'LOADED', deliveredAt = NULL WHERE ${unitWhere}`)
-        .bind(cn.id, convertedAt),
-      ...buildFgStockEventStatements(db, units, {
-        toStatus: "LOADED",
-        doc: { docType: "CONSIGNMENT_NOTE", docId: cn.id, docNo: null },
-        actor: SYSTEM_ACTOR,
-        occurredAt: new Date().toISOString(),
-        note: `Invoice ${args.invoiceId} voided/deleted — CN conversion undone`,
-        reverses: { docType: "CONSIGNMENT_NOTE", docId: cn.id },
-      }),
-    );
-  }
-  return statements;
-}
-
-// Side quest H (BUG-2026-09-24-207). convert-to-invoice runs
-// cascadeCNCompletionToCO: once every CN of a consignment order is sold, the CO
-// goes DELIVERED. The void / delete release above puts the CN back to ACTIVE,
-// but nothing stepped the CO back, so it read "complete" with goods still at
-// the branch. The caller reads the CO BEFORE its batch (the release clears
-// convertedInvoiceId) and reopens it AFTER — cascadeCNReversalToCO is the
-// existing inverse and only moves a DELIVERED CO whose CNs are no longer all
-// sold. Best-effort, exactly like the completion cascade on convert.
-export async function consignmentOrderForInvoice(
-  db: D1Database,
-  invoiceId: string,
-): Promise<string | null> {
-  const row = await db
-    .prepare("SELECT consignmentOrderId FROM consignment_notes WHERE convertedInvoiceId = ?")
-    .bind(invoiceId)
-    .first<{ consignmentOrderId?: string | null; consignment_order_id?: string | null }>();
-  return row?.consignmentOrderId ?? row?.consignment_order_id ?? null;
-}
-
-export async function reopenConsignmentOrderAfterRelease(
-  db: D1Database,
-  consignmentOrderId: string | null,
-): Promise<void> {
-  if (!consignmentOrderId) return;
-  try {
-    await cascadeCNReversalToCO(db, consignmentOrderId);
-  } catch (err) {
-    console.error(
-      "[invoice void/delete] CO reversal cascade failed:",
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-}
-
 export const CN_VALID_TRANSITIONS: Record<string, string[]> = {
   ACTIVE: ["ACTIVE", "PARTIALLY_SOLD"],
   PARTIALLY_SOLD: [
@@ -584,6 +443,171 @@ export const CN_VALID_TRANSITIONS: Record<string, string[]> = {
   RETURNED: ["RETURNED", "ACTIVE"],
 };
 
+// ---------------------------------------------------------------------------
+// T-006 R4 — when a CN-sourced invoice dies (void or DRAFT delete), hand the
+// consignment note back. convert-to-invoice has no status gate, so the status
+// to restore is recorded per conversion in status_before_conversion (mig 0248).
+// Migrations are inert on deploy: convert awaits this self-apply before its
+// batch. The release path reads with SELECT * so it needs no DDL — a missing
+// column simply reads as "unknown prior status" and the release refuses.
+// ---------------------------------------------------------------------------
+let _cnStatusBeforeConversionMig: Promise<void> | null = null;
+export function ensureCnStatusBeforeConversionColumn(db: D1Database): Promise<void> {
+  return memoizeSelfApply(
+    () => _cnStatusBeforeConversionMig,
+    (p) => (_cnStatusBeforeConversionMig = p),
+    () =>
+      runSelfApply(db, "consignment-notes", [
+        "ALTER TABLE consignment_notes ADD COLUMN IF NOT EXISTS status_before_conversion TEXT",
+      ]),
+  );
+}
+
+// Marker raised INSIDE the batch when the CN moved on between the read below
+// and the write. The route maps it to a 409; the transaction has rolled back.
+export const CN_RELEASE_CONFLICT = "CN_RELEASE_CONFLICT";
+
+export type CnReleaseResult = {
+  statements: D1PreparedStatement[];
+  consignmentOrderId: string | null;
+  // Set when the CN could only be unlinked, not restored. The caller writes it
+  // as an audit_events row (resource consignment-notes) in the same batch.
+  unlinked: { cnId: string; noteNo: string; status: string | null; reason: string } | null;
+};
+
+// Statements to undo convert-to-invoice for `invoiceId`, for the caller to put
+// in the SAME batch as the void/delete — and BEFORE a `DELETE FROM invoices`,
+// whose FK (ON DELETE SET NULL) would otherwise clear convertedInvoiceId first.
+// Not a CN-sourced invoice → no statements.
+//
+// Never guesses a status. When the CN is still FULLY_SOLD from this invoice
+// with its prior status recorded, it is restored. Otherwise (converted before
+// 0248, returned / closed / edited since, or no convert stamp to match by) the
+// void still goes ahead, the CN keeps its status and is only unlinked, and the
+// reason is recorded (owner YH, 2026-10-20). Either way a row-locked guard
+// re-checks the CN inside the batch and aborts it (→ 409) if it changed.
+export async function buildInvoiceDeathCnReleaseStatements(
+  db: D1Database,
+  invoiceId: string,
+): Promise<CnReleaseResult> {
+  const cn = await db
+    .prepare("SELECT * FROM consignment_notes WHERE convertedInvoiceId = ?")
+    .bind(invoiceId)
+    .first<Record<string, unknown>>();
+  if (!cn) return { statements: [], consignmentOrderId: null, unlinked: null };
+  const cnId = String(cn.id);
+  const noteNo = String(cn.noteNumber ?? cn.note_number ?? cnId);
+  const status = (cn.status ?? null) as string | null;
+  const prior = (cn.statusBeforeConversion ?? cn.status_before_conversion ?? null) as string | null;
+  const coId = (cn.consignmentOrderId ?? cn.consignment_order_id ?? null) as string | null;
+
+  // convert-to-invoice stamps ONE `now` on the invoice's created_at, each item
+  // it sold (soldDate), each unit it delivered (deliveredAt) and, if unset, the
+  // CN's deliveredAt — so that stamp picks out exactly what the conversion did.
+  const inv = await db
+    .prepare("SELECT created_at FROM invoices WHERE id = ?")
+    .bind(invoiceId)
+    .first<{ createdAt?: string | null; created_at?: string | null }>();
+  const convertedAt = inv?.createdAt ?? inv?.created_at ?? null;
+
+  const reason =
+    status !== "FULLY_SOLD"
+      ? `the consignment note is ${status ?? "without a status"}, no longer FULLY_SOLD from this invoice`
+      : !prior || !Object.hasOwn(CN_VALID_TRANSITIONS, prior)
+        ? "its status from before the conversion was never recorded (converted before migration 0248)"
+        : !convertedAt
+          ? "the invoice has no creation time to match the conversion's items and units by"
+          : null;
+
+  // Row-locked re-check inside the transaction: the CN must still be in the
+  // state read above. CAST of non-numeric text fails, which aborts the whole
+  // batch (void/delete included). It refers to a column so the planner cannot
+  // fold the ELSE branch away early.
+  const guard = db
+    .prepare(
+      `SELECT CASE WHEN status IS NOT DISTINCT FROM ? AND convertedInvoiceId = ? THEN 1
+                   ELSE CAST('${CN_RELEASE_CONFLICT} ' || id AS INTEGER) END AS ok
+         FROM consignment_notes WHERE id = ? FOR UPDATE`,
+    )
+    .bind(status, invoiceId, cnId);
+
+  if (reason) {
+    return {
+      statements: [
+        guard,
+        db
+          .prepare(
+            `UPDATE consignment_notes
+                SET convertedInvoiceId = NULL, status_before_conversion = NULL
+              WHERE id = ? AND convertedInvoiceId = ?`,
+          )
+          .bind(cnId, invoiceId),
+      ],
+      // The CN's status did not change, so its order has nothing to reopen.
+      consignmentOrderId: null,
+      unlinked: { cnId, noteNo, status, reason },
+    };
+  }
+
+  const statements: D1PreparedStatement[] = [
+    guard,
+    db
+      .prepare(
+        `UPDATE consignment_notes
+            SET status = ?,
+                status_before_conversion = NULL,
+                convertedInvoiceId = NULL,
+                deliveredAt = CASE WHEN deliveredAt = ? THEN NULL ELSE deliveredAt END
+          WHERE id = ? AND status = 'FULLY_SOLD' AND convertedInvoiceId = ?`,
+      )
+      .bind(prior, convertedAt, cnId, invoiceId),
+    db
+      .prepare(
+        `UPDATE consignment_items SET status = 'AT_BRANCH', soldDate = NULL
+          WHERE consignmentNoteId = ? AND status = 'SOLD' AND soldDate = ?`,
+      )
+      .bind(cnId, convertedAt),
+  ];
+  // Read the FROM side with the same predicate the UPDATE uses, so the
+  // ledger records exactly the transition that happens.
+  await ensureFgStockEventsSchema(db);
+  const unitWhere = "cnId = ? AND status = 'DELIVERED' AND deliveredAt = ?";
+  const units = await loadFgUnitsForEvent(db, unitWhere, [cnId, convertedAt]);
+  if (units.length > 0) {
+    statements.push(
+      db
+        .prepare(`UPDATE fg_units SET status = 'LOADED', deliveredAt = NULL WHERE ${unitWhere}`)
+        .bind(cnId, convertedAt),
+      ...buildFgStockEventStatements(db, units, {
+        toStatus: "LOADED",
+        doc: { docType: "CONSIGNMENT_NOTE", docId: cnId, docNo: noteNo },
+        actor: SYSTEM_ACTOR,
+        occurredAt: new Date().toISOString(),
+        note: `Invoice ${invoiceId} voided/deleted — CN conversion undone`,
+        reverses: { docType: "CONSIGNMENT_NOTE", docId: cnId },
+      }),
+    );
+  }
+  return { statements, consignmentOrderId: coId, unlinked: null };
+}
+
+// After the batch lands: a CO that convert marked complete is no longer fully
+// sold. Best-effort, like every other CO cascade in this module.
+export async function reopenConsignmentOrderAfterRelease(
+  db: D1Database,
+  consignmentOrderId: string | null,
+): Promise<void> {
+  if (!consignmentOrderId) return;
+  try {
+    await cascadeCNReversalToCO(db, consignmentOrderId);
+  } catch (err) {
+    console.error(
+      "[invoice void/delete] CO reversal cascade failed:",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}
+
 export type UpdateCNResult =
   | { ok: true; note: ConsignmentNoteRow; items: ConsignmentItemRow[] }
   | { ok: false; reason: "not_found" }
@@ -598,7 +622,8 @@ export type UpdateCNResult =
       reason: "items_locked";
       currentStatus: string | null;
     }
-  | { ok: false; reason: "po_conflict"; message: string };
+  | { ok: false; reason: "po_conflict"; message: string }
+  | { ok: false; reason: "status_changed"; from: string | null; current: string | null };
 
 // ----------------------------------------------------------------------------
 // validatePOMutex (latent gap 1, 2026-04-29).
@@ -929,7 +954,10 @@ export async function updateConsignmentNoteById(
       ? existing.sentDate
       : ((body.sentDate as string | null) ?? null);
 
-  await db
+  // H3 B1 (review pass 2): compare-and-set on the status read above. A late
+  // status tap that lands after a return / convert matches nothing and is
+  // refused before any cascade below runs (this is the helper's first write).
+  const headerWrite = await db
     .prepare(
       `UPDATE consignment_notes SET
          status = ?, notes = ?, branchName = ?, sentDate = ?,
@@ -937,7 +965,7 @@ export async function updateConsignmentNoteById(
          vehicleId = ?, vehicleNo = ?, vehicleType = ?,
          dispatchedAt = ?, inTransitAt = ?, deliveredAt = ?, acknowledgedAt = ?,
          consignmentOrderId = ?, hubId = ?
-       WHERE id = ?`,
+       WHERE id = ? AND status IS NOT DISTINCT FROM ?`,
     )
     .bind(
       nextStatus,
@@ -958,8 +986,16 @@ export async function updateConsignmentNoteById(
       consignmentOrderId,
       hubId,
       id,
+      existing.status ?? null,
     )
     .run();
+  if (Number(headerWrite?.meta?.changes ?? 1) === 0) {
+    const cur = await db
+      .prepare("SELECT status FROM consignment_notes WHERE id = ?")
+      .bind(id)
+      .first<{ status: string | null }>();
+    return { ok: false, reason: "status_changed", from: existing.status ?? null, current: cur?.status ?? null };
+  }
 
   // -------------------------------------------------------------------
   // Phase-4 inventory cascade on dispatch (ACTIVE → PARTIALLY_SOLD,

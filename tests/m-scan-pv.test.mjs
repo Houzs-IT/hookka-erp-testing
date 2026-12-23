@@ -9,6 +9,7 @@ import {
   PV_ACTION_PERM, accrualAccounts, bankAccounts, lineAccounts, pvActions, pvBody, pvChip, pvFormBlockers, pvFormFromRow, pvIsPosted, pvKind, pvState,
 } from "../src/pages/m/lib/pv-mobile.ts";
 import { buildMemory, buildPvCard, findDraftTwin, scanBlockers } from "../src/pages/m/lib/scan-pv.ts";
+import { normaliseReference } from "../src/lib/doc-reference.ts";
 
 const read = (p) => readFileSync(new URL(`../src/pages/m/${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const codeOf = (src) => src.split("\n").filter((l) => !l.trim().startsWith("//")).join("\n");
@@ -199,7 +200,9 @@ test("create: success only for a real id, an unknown outcome makes the next tap 
 test("the voucher screens: one ladder call per tap, reject needs a reason, approve says it books the ledger, actions gated by the server's permission keys", () => {
   const code = codeOf(read("screens/finance/VoucherScreens.tsx"));
   assert.match(code, /hasPermission\(\.\.\.PV_ACTION_PERM\[k\]\)/);
-  assert.match(code, /disabled=\{!reason\.trim\(\)\}/);
+  // Batch 3: the reason box is the prototype's dialog; OK refuses a blank reason (useFinDialog).
+  assert.match(code, /okL: "Reject", danger: true, reason: true/);
+  assert.match(read("screens/finance/fin-dialog.tsx"), /if \(spec && \(spec\.reason \|\| spec\.accounts\) && !value\.trim\(\)\) \{ setTried\(true\); return; \}/);
   assert.match(code, /This is the step that books it/);
   assert.match(code, /approval`, \{ action, reason \}/);
   const run = code.slice(code.indexOf("const run = async"), code.indexOf("const onPickFile"));
@@ -213,7 +216,39 @@ test("a voucher with no formal number yet says so (the number is issued at Check
 });
 
 test("the Finance menu row and routes exist, gated like the desktop Payment Vouchers page", () => {
-  assert.match(read("finance-menu.ts"), /screen: "vouchers", label: "Payment Vouchers", icon: WalletCards, navGate: "\/accounting\?tab=payments"/);
+  assert.match(read("finance-menu.ts"), /screen: "vouchers", label: "Payment Vouchers", sub: "Prepare, check and approve", icon: FileCheck2, c: "#6B5C32", bg: "#F4EFE6", navGate: "\/accounting\?tab=payments"/);
   assert.match(read("MobileLayout.tsx"), /path="finance\/:screen\/:id"/);
   assert.match(read("screens/finance/FinanceRoute.tsx"), /VoucherDetailScreen id=\{id\}/);
+});
+
+// ---- the Reference (TT / cheque no.) — BUG-2026-12-14-833 ----------------------------------------------------------------
+test("editing only the notes or description keeps the Reference, on a draft and on a posted voucher", () => {
+  for (const row of [V({ reference: "TT 0101" }), V({ reference: "TT 0101", status: "POSTED", approvalState: "APPROVED" })]) {
+    for (const change of [{ notes: "new remark" }, { description: "new description" }]) {
+      const body = pvBody({ ...pvFormFromRow(row), ...change }, false);
+      assert.equal(normaliseReference(body.reference), "TT 0101");
+    }
+  }
+});
+
+test("changing or clearing the Reference sends what the operator typed, as desktop does (blank = none)", () => {
+  const form = pvFormFromRow(V({ reference: "TT 0101" }));
+  assert.equal(normaliseReference(pvBody({ ...form, reference: "CHQ 555" }, false).reference), "CHQ 555");
+  const cleared = pvBody({ ...form, reference: "" }, false);
+  assert.ok("reference" in cleared, "sent, so the server clears it on purpose");
+  assert.equal(normaliseReference(cleared.reference), null);
+});
+
+test("a scanned draft is saved with or without a Reference", () => {
+  const card = buildPvCard({ partyName: "TNB", docNo: "INV-9", totalSen: 10000, lines: [{ description: "Power", amountSen: 10000 }] }, buildMemory([], [], []), COA, { today: "2026-12-14", fileName: "bill.jpg" });
+  assert.equal(card.reference, "", "the scan never guesses one");
+  const without = pvBody(card, true);
+  assert.equal(without.saveAs, "draft");
+  assert.equal(normaliseReference(without.reference), null);
+  assert.equal(pvBody({ ...card, reference: "TT 0202" }, true).reference, "TT 0202");
+});
+
+test("the Reference has a field on the edit / scan form and a row on the voucher", () => {
+  assert.match(read("screens/finance/pv-ui.tsx"), /l="Reference \(TT \/ cheque no\.\)" v=\{form\.reference\}/);
+  assert.match(read("screens/finance/VoucherScreens.tsx"), /\["Reference", s\(r\.reference\)\]/);
 });

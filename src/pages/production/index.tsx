@@ -5,18 +5,17 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useUrlState, useUrlBatch } from "@/lib/use-url-state";
 import { useSessionState } from "@/lib/use-session-state";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Plus, Lock, ExternalLink, Filter, ChevronDown } from "lucide-react";
 import { DataGrid } from "@/components/ui/data-grid";
 import type { Column, ContextMenuItem } from "@/components/ui/data-grid";
-import { getQRCodeSvgDataURL, whenQrsReady, generateStickerData, generateCompartmentStickerData } from "@/lib/qr-utils";
+import { getQRCodeDataURL, generateStickerData } from "@/lib/qr-utils";
 import { appOrigin } from "@/lib/app-origin";
 import { todayYmdMY } from "@/lib/utils";
 import { todayYmdMYForReads } from "@/lib/staging-today";
 import { deriveBarcodeToken } from "@/lib/job-card-id";
-import { packingRackScanUrl } from "@/api/lib/jobcard-qr-token";
 // Static import (not dynamic) so the schedule code is generated SYNCHRONOUSLY
 // inside the print click gesture — an await before window.open would trip the
 // pop-up blocker. `qrcode` is already a dependency (the sticker QRs use it), so
@@ -30,12 +29,31 @@ import { useTimeout } from "@/lib/scheduler";
 import { useToast } from "@/components/ui/toast";
 import { getCurrentUser } from "@/lib/auth";
 import { readCsrfCookie, CSRF_HEADER_NAME } from "@/lib/csrf";
-import { workerCoversDept } from "@/lib/worker";
-import { sequenceBlockers, type SequenceCard, type SequenceBlocker } from "@/api/lib/sequence-lock";
+import { workerCoversDept, isPickableWorker } from "@/lib/worker";
+import { fetchVariantsConfig, getVariantsConfigSync } from "@/lib/kv-config";
+import { componentBadgeLabel } from "@/lib/wip-types";
+import { oemMarkForSticker, stickersForDeptRows } from "@/lib/jobcard-stickers";
+import type { LegHeightOption } from "@/lib/leg-packing";
+import {
+  aggregateFgStickers,
+  customerSoOf,
+  fgModelFontSizePt,
+  fgNotesFontSize,
+  fgStickerFromUnit,
+  legHeightOptionsOf,
+  packingStickerUrl as sharedPackingStickerUrl,
+  packingTokenItems,
+  splitPillowName,
+  withPackingTokens,
+  type FgProductMini,
+  type FgSticker,
+  type FgUnitMini,
+} from "@/lib/fg-stickers";
+import { labelPrintCss } from "@/lib/label-print-css";
+import { type SequenceCard, type SequenceBlocker } from "@/api/lib/sequence-lock";
+import { coveringFabCut, enforcedSequenceBlockers, isMergedFabCut, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
 import { asSequenceLockRefusal, type SequenceLockRefusal } from "@/lib/sequence-unlock";
 import { SequenceUnlockDialog } from "@/components/sequence-unlock-dialog";
-import { fetchVariantsConfig } from "@/lib/kv-config";
-import { legPacksSeparately, type LegHeightOption } from "@/lib/leg-packing";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
 
 // Build headers for mutating fetches. The default Hookka fetcher (fetchJson)
@@ -64,6 +82,7 @@ import {
   todayISO,
   CARD_HEIGHT,
   overviewRowLook,
+  overviewSoFilterFromSearch,
   stageTint,
   type LiveDepartment,
   type StageClick,
@@ -73,7 +92,7 @@ import type { BaseRowsResponse } from "./baserows.worker";
 // loader (Fab Cut tab) runs this synchronously on a freshly-fetched,
 // all-dept order set so its DeptRow output is byte-identical to the grid's
 // — see loadFabSewStickers.
-import { buildOnePickerEntry, buildBaseRows, travelsWithBaseSticker, type PickerByDept } from "./baserows-core";
+import { buildOnePickerEntry, buildBaseRows, type PickerByDept } from "./baserows-core";
 import { CellBox } from "./components/CellBox";
 import { WorkOrderCard } from "./components/OverviewCards";
 import { CheckboxMultiSelect } from "@/components/checkbox-multi-select";
@@ -81,15 +100,15 @@ import { ProductDetailLine } from "./components/ProductDetailLine";
 import { CreateStockPODialog } from "./components/CreateStockPODialog";
 import { FibreStickerPage } from "./components/FibreStickerPage";
 import {
-  buildFallbackPackingHeader,
+  fibreStickerParts,
   isOrderInFibreStickerScope,
-  numberWithinSalesOrder,
-  pickPackingHeaderForPo,
   type FibreStickerSetPosition,
   type PackingStickerHeader,
 } from "./fibre-sticker-set";
 import { SendOrderNotificationDialog } from "./components/SendOrderNotificationDialog";
-import { CutListButton } from "./components/CutListDialog";
+import { PltUploadButton } from "./components/PltUploadDialog";
+import { groupForCutting, groupMarkers, layoutFor, type CutLayout, type CutMarkerLike } from "./cut-groups";
+import { exportReportXlsx } from "@/lib/export-report";
 import {
   BatchActionToolbar,
   ApplyBatchDateDialog,
@@ -137,7 +156,7 @@ type OverviewSort = { key: OverviewSortKey; dir: "asc" | "desc" } | null;
 // too-wide complaint was a long id). The ENCODED VALUE is unchanged
 // (deriveBarcodeToken), so the scanner's parseJobCardBarcode + the worker.ts /
 // public-rack-qr.ts dept-scoped re-derivation resolve it with zero change, and
-// the sticker QR flows (qr-utils) are untouched — only the schedule's 1D
+// the sticker QR flows (getQRCodeDataURL) are untouched — only the schedule's 1D
 // column reverts.
 //
 // JsBarcode draws synchronously to the canvas, so there is no await before
@@ -197,6 +216,59 @@ const OverviewResizeCtx = createContext<{ start: (e: React.MouseEvent, key: stri
 // Portaled to <body> with fixed positioning so no scroll/overflow container
 // (the Grid's horizontal scroll box) can clip it; re-anchors on scroll/resize.
 // Mount it only while open. `panelWidth` keeps a wide panel on screen.
+// The pillow carton's body (owner 2026-11-20): what is in the box, in place of
+// the size / seat / leg rows. One pillow line → Item / Colour / Qty rows; more
+// → one row per item + colour with its qty, then the total. Lives inside the
+// fixed sticker box (flex-1 + overflow hidden) and shrinks the type as lines
+// grow, so the QR at the bottom is never pushed off the 100 × 150 mm label.
+type PillowCartonSticker = {
+  pillowLines?: { name: string; fabric: string; qty: number }[];
+  pillowTotal?: number;
+};
+const CARTON_SCALE = {
+  screen: { label: "72px", size: 13, unit: "px", big: 16 },
+  foam: { label: "58px", size: 9, unit: "px", big: 11 },
+  print: { label: "30mm", size: 14, unit: "pt", big: 18 },
+} as const;
+function PillowCartonLines({ s, scale }: { s: PillowCartonSticker; scale: keyof typeof CARTON_SCALE }) {
+  const sc = CARTON_SCALE[scale];
+  const lines = s.pillowLines ?? [];
+  const shrink = lines.length <= 3 ? 1 : lines.length <= 5 ? 0.85 : 0.72;
+  const fs = `${Math.round(sc.size * shrink * 10) / 10}${sc.unit}`;
+  const big = `${sc.big}${sc.unit}`;
+  const label = (t: string) => (
+    <span className="font-semibold shrink-0" style={{ display: "inline-block", width: sc.label, color: "#6B7280" }}>{t}</span>
+  );
+  const one = lines.length === 1 ? splitPillowName(lines[0].name) : null;
+  return (
+    <div className="flex-1 overflow-hidden" style={{ fontSize: fs, lineHeight: 1.25, borderTop: "1px solid #E6E0D9", marginTop: "2px", paddingTop: "2px" }}>
+      {one ? (
+        <>
+          <div className="flex">{label("Item")}<span className="min-w-0 break-words">: {one.item}</span></div>
+          {one.size && <div className="flex">{label("Size")}<span>: {one.size}</span></div>}
+          <div className="flex">{label("Colour")}<span className="font-bold break-all">: {lines[0].fabric || "—"}</span></div>
+          <div className="flex items-baseline">{label("Qty")}: <span className="font-bold" style={{ fontSize: big }}>&nbsp;{lines[0].qty} PCS</span></div>
+        </>
+      ) : (
+        <>
+          {lines.map((l) => {
+            const n = splitPillowName(l.name);
+            return (
+              <div key={`${l.name}|${l.fabric}`} className="flex items-baseline gap-1">
+                <span className="flex-1 min-w-0 break-words">
+                  {n.item.replace(/\s*PILLOW$/i, "")}{n.size ? ` ${n.size}` : ""} · <span className="font-bold">{l.fabric || "—"}</span>
+                </span>
+                <span className="font-bold shrink-0 whitespace-nowrap">× {l.qty}</span>
+              </div>
+            );
+          })}
+          <div className="flex items-baseline">{label("Total")}: <span className="font-bold" style={{ fontSize: big }}>&nbsp;{s.pillowTotal ?? 0} PCS</span></div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function AnchoredPopover({
   anchorRef,
   onClose,
@@ -501,6 +573,38 @@ function MultiSelectFilter({
   );
 }
 
+// HK-0179: text box + tick-list of the column's values. The text box narrows
+// the list; ticked values = show only those rows (empty = all).
+function TextAndPickFilter({
+  text, onText, options, picked, onPick,
+}: {
+  text: string;
+  onText: (v: string) => void;
+  options: string[];
+  picked: string[];
+  onPick: (next: string[]) => void;
+}) {
+  const q = text.toLowerCase();
+  return (
+    <div className="flex flex-col gap-1.5">
+      <TextContainsFilter value={text} onChange={onText} placeholder="Contains…" />
+      <MultiSelectFilter
+        options={q ? options.filter((o) => o.toLowerCase().includes(q)) : options}
+        selected={picked}
+        onChange={onPick}
+      />
+    </div>
+  );
+}
+
+// Overview columns that get a tick-list (HK-0179) → the order value they show.
+type OverviewPickCol = "soId" | "product" | "customerPO" | "specialOrder";
+const overviewPickValue = (
+  o: { poNo?: string | null; productCode?: string | null; customerPOId?: string | null; specialOrder?: string | null },
+  col: OverviewPickCol,
+): string =>
+  (col === "soId" ? o.poNo : col === "product" ? o.productCode : col === "customerPO" ? o.customerPOId : o.specialOrder) || "";
+
 function DeptStatusFilter({
   selected, onChange,
   dateRange, onDateRangeChange,
@@ -599,36 +703,6 @@ function pickRelevantUphCards(po: ProductionOrder): JobCard[] {
   return uph.filter((j) => (j.wipType || "").toUpperCase() !== "DIVAN");
 }
 
-// Component-type badge label for a job-card sticker (HB / Divan / Base /
-// Armrest / Cushion / Leg), or null when the piece doesn't map to one of the
-// six (whole/full product, HEADREST, untyped/accessory). Derived from the
-// SAME normalized wipType the grid already produced (baserows-core.ts), with a
-// case-insensitive wipName fallback for legs / un-typed bedframe rows. Shared
-// by BOTH the printed 100×150mm Fab Cut/Sew sticker AND the on-screen QR
-// Stickers preview tile so the two never drift — see the print badge call site
-// in the large-sticker branch and renderLargeStickerTile.
-function componentBadgeLabel(s: { wipType?: string; wipName?: string }): string | null {
-  const wt = (s.wipType || "").toUpperCase();
-  const wn = (s.wipName || "").toUpperCase();
-  // Primary: the normalized wipType the grid already derived.
-  if (wt === "HB" || wt === "HEADBOARD") return "HB";
-  if (wt === "DIVAN") return "Divan";
-  if (wt === "BASE" || wt === "SOFA_BASE") return "Base";
-  if (wt === "ARMREST" || wt === "SOFA_ARMREST") return "Armrest";
-  if (wt === "CUSHION" || wt === "SOFA_CUSHION") return "Cushion";
-  if (wt === "LEG") return "Leg";
-  // Fallback: match the WIP description text (case-insensitive) for rows where
-  // wipType is blank or a leg piece.
-  if (/\bDIVAN\b/.test(wn)) return "Divan";
-  if (/HEADBOARD|\bHB\b/.test(wn)) return "HB";
-  if (/ARM\s?REST|ARMREST|\b(LEFT|RIGHT)\s+ARM\b/.test(wn)) return "Armrest";
-  if (/CUSHION/.test(wn)) return "Cushion";
-  if (/\bLEG\b/.test(wn)) return "Leg";
-  if (/\bBASE\b/.test(wn)) return "Base";
-  // No confident match → omit the badge.
-  return null;
-}
-
 // ----- main page -----
 
 // Rendering mode — injected by the per-route wrappers in overview.tsx / dept.tsx.
@@ -694,6 +768,11 @@ export default function ProductionPage({
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- setDatesSeeded retained for future flip if needed; intentionally unused after F1
   const [datesSeeded, setDatesSeeded] = useState<boolean>(true);
   const { data: workersResp } = useCachedJson<{ success?: boolean; data?: WorkerRec[] }>("/api/workers");
+  // Per-WIP raw-material status from the MRP (owner 2026-11-23: 「是在这里看到
+  // stocks status 不是新的界面 多一个column而已」) — one extra "Stock" column on
+  // the existing sheet. Keyed "poId|wipKey"; "poId|" = lines not tied to a WIP.
+  const { data: stockResp } = useCachedJson<{ success?: boolean; data?: Record<string, "READY" | "WAITING_PO" | "SHORT"> }>("/api/mrp/stock-status");
+  const stockStatus = stockResp?.success ? stockResp.data : undefined;
   const { data: warehouseResp } = useCachedJson<{ success?: boolean; data?: Array<{ rack: string; status: string; productCode?: string; customerName?: string }> }>("/api/warehouse");
   // OEM Tag/Label marking — per customer × category (customers.oem_marking).
   // Shown on the Fab Cut / Fab Sew sticker Notes so the line knows to attach
@@ -726,22 +805,10 @@ export default function ProductionPage({
     // so `itemCategory` was always undefined, `key` was always "", and the
     // OEM tag never printed for anyone. Owner 2026-08-06: Houzs Century is
     // set to TAG for sofa and SO-2608-082-01 came out with no tag on it.
-    const cat = (row.itemCategory || row.category || "").toUpperCase();
-    const key = cat === "BEDFRAME" ? "bedframe" : cat === "SOFA" ? "sofa" : cat === "ACCESSORY" ? "accessory" : "";
-    if (!key) return "";
-    const mk = custOemRef.current.get(row.customerName || "");
-    const v = mk?.[key as "bedframe" | "sofa" | "accessory"];
-    return v === "TAG" || v === "LABEL" ? v : "";
+    return oemMarkForSticker({ customerName: row.customerName, category: row.itemCategory || row.category }, custOemRef.current);
   };
-  // FG sticker Notes: largest size (11 → 7pt) whose wrapped lines fit above the QR (bedframe gets one label line).
-  const notesFontSize = (row: Parameters<typeof oemMarkFor>[0] & { specialOrder?: string }): number => {
-    const len = oemMarkFor(row).length + (row.specialOrder?.length ?? 0) + 4;
-    const roomPt = (row.itemCategory || row.category || "").toUpperCase() === "BEDFRAME" ? 17.5 : 30;
-    for (const f of [11, 10, 9, 8]) {
-      if (Math.ceil((len * 0.6 * f) / 162) * f * 1.15 <= roomPt) return f;
-    }
-    return 7;
-  };
+  const notesFontSize = (row: Parameters<typeof oemMarkFor>[0] & { specialOrder?: string }): number =>
+    fgNotesFontSize(oemMarkFor(row), row.specialOrder, row.itemCategory || row.category);
   const [orders, setOrders] = useState<ProductionOrder[]>([]);
 
   // Phase 2 — baseRows Web Worker state. Declared here (with the other
@@ -1090,18 +1157,28 @@ export default function ProductionPage({
   // the per-dept grid the deptForceShowKeys search exemption for gate 3, which
   // re-surfaces a matched COMPLETED row past the grid's seeded Status hide).
   // 2026-06-23.
+  // HK-0225: a 2+ character search is matched on the server (GET ?q=), which
+  // reads the order however old or completed it is. The unfiltered call is
+  // what returned 500 on prod. A 1-character term stays client-side.
   const searchActive = fltSearch.trim().length > 0;
+  const serverSearch = fltSearch.trim().length >= 2;
+  // "Load more" raises the row limit for the term it was clicked on; a new
+  // term starts again at the server's default.
+  const [searchMore, setSearchMore] = useState({ q: "", rows: 0 });
+  const searchRows = searchMore.q === fltSearch.trim() ? searchMore.rows : 0;
+  const serverSearchFrag = serverSearch ? `&q=${encodeURIComponent(fltSearch.trim())}` : "";
+  const searchLimitFrag = serverSearch && searchRows ? `&searchLimit=${searchRows}` : "";
   const excludeCompletedFrag =
-    clearAllActive || searchActive ? "" : "&excludeCompleted=true";
+    clearAllActive || serverSearch ? "" : "&excludeCompleted=true";
   // Same reasoning for the date window: on standalone dept routes the cold
   // start seeds from=to=today, which would drop a non-today order the operator
   // is searching for. Send NO date window while a search is active so the
   // match survives the server's dueFrom/dueTo filter (gate 2 of 3).
-  const dueFrag = searchActive ? "" : dueQueryFrag;
+  const dueFrag = serverSearch ? "" : dueQueryFrag;
   const baseUrl =
     mode === "dept" && deptCode
-      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}${excludeCompletedFrag}${dueFrag}${serverCatFrag}`
-      : `/api/production-orders?fields=minimal${excludeCompletedFrag}${dueFrag}${serverCatFrag}`;
+      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`
+      : `/api/production-orders?fields=minimal${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`;
   const ordersUrl: string | null = datesSeeded ? baseUrl : null;
   // Phase 5 was reverted on 2026-05-24: the worker-parse path added
   // structured-clone overhead that ate the JSON.parse savings on desktop
@@ -1109,7 +1186,7 @@ export default function ProductionPage({
   // by Phase 6 — server-side KV snapshot cache — which gives every
   // repeat fetch a <200ms response instead of trying to optimise the
   // first-fetch parse cost.
-  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[] }>(
+  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[]; truncated?: boolean; limit?: number; canLoadMore?: boolean }>(
     ordersUrl,
     300,
     // The 8 s poll below usually returns a byte-identical body — reuse the
@@ -1270,6 +1347,8 @@ export default function ProductionPage({
     // latestCompleted; others use earliestDue). Independent of deptStatuses
     // so operators can combine both: "FAB CUT pending AND due before 12 May".
     deptDates: Partial<Record<string, { from: string; to: string }>>;
+    // HK-0179: ticked values per text column; empty / missing = all.
+    picks: Partial<Record<OverviewPickCol, string[]>>;
   };
   const emptyOverviewFilters: OverviewFilters = {
     soId: "", product: "", customers: [], customerPO: "", specialOrder: "",
@@ -1277,6 +1356,7 @@ export default function ProductionPage({
     customerDDFrom: "", customerDDTo: "", ourExpectedDDFrom: "", ourExpectedDDTo: "",
     deptStatuses: {},
     deptDates: {},
+    picks: {},
   };
   const OVERVIEW_TABLE_LS_KEY = "hookka-production-overview-table-state";
   type OverviewTableState = { sort: OverviewSort; filters: OverviewFilters };
@@ -1293,7 +1373,15 @@ export default function ProductionPage({
       return { sort: null, filters: emptyOverviewFilters };
     }
   };
-  const initialOverviewState = loadOverviewTableState();
+  // HK-0144: `/production?soId=<value>` opens with ONLY that SO ID filter (so a
+  // saved filter can't hide the rows), and the visit is not persisted below, so
+  // the user's saved table state is untouched for later plain visits.
+  const [searchParams] = useSearchParams();
+  const urlSoFilter = overviewSoFilterFromSearch(searchParams.toString());
+  const savedOverviewState = loadOverviewTableState();
+  const initialOverviewState: OverviewTableState = urlSoFilter
+    ? { sort: savedOverviewState.sort, filters: { ...emptyOverviewFilters, soId: urlSoFilter } }
+    : savedOverviewState;
   const [overviewSort, setOverviewSort] = useState<OverviewSort>(initialOverviewState.sort);
   const [overviewFilters, setOverviewFilters] = useState<OverviewFilters>(initialOverviewState.filters);
   const [openFilterCol, setOpenFilterCol] = useState<string | null>(null);
@@ -1406,6 +1494,7 @@ export default function ProductionPage({
   }, []);
   // Persist sort + filter to localStorage on change.
   useEffect(() => {
+    if (urlSoFilter) return;
     try {
       localStorage.setItem(
         OVERVIEW_TABLE_LS_KEY,
@@ -1414,7 +1503,7 @@ export default function ProductionPage({
     } catch {
       // ignore quota / private-mode failures
     }
-  }, [overviewSort, overviewFilters]);
+  }, [overviewSort, overviewFilters, urlSoFilter]);
   // Cycle a column's sort: unset → asc → desc → unset.
   const cycleOverviewSort = useCallback((key: OverviewSortKey) => {
     setOverviewSort((prev) => {
@@ -1427,11 +1516,11 @@ export default function ProductionPage({
   const isFilterActive = useCallback((col: string): boolean => {
     const f = overviewFilters;
     switch (col) {
-      case "soId": return !!f.soId;
-      case "product": return !!f.product;
+      case "soId": return !!f.soId || !!f.picks.soId?.length;
+      case "product": return !!f.product || !!f.picks.product?.length;
       case "customer": return f.customers.length > 0;
-      case "customerPO": return !!f.customerPO;
-      case "specialOrder": return !!f.specialOrder;
+      case "customerPO": return !!f.customerPO || !!f.picks.customerPO?.length;
+      case "specialOrder": return !!f.specialOrder || !!f.picks.specialOrder?.length;
       case "qty": return !!f.qtyMin || !!f.qtyMax;
       case "customerDD": return !!f.customerDDFrom || !!f.customerDDTo;
       case "ourExpectedDD": return !!f.ourExpectedDDFrom || !!f.ourExpectedDDTo;
@@ -1448,6 +1537,7 @@ export default function ProductionPage({
     const f = overviewFilters;
     if (f.soId || f.product || f.customerPO || f.specialOrder || f.qtyMin || f.qtyMax || f.customerDDFrom || f.customerDDTo || f.ourExpectedDDFrom || f.ourExpectedDDTo) return true;
     if (f.customers.length > 0) return true;
+    if (Object.values(f.picks).some((v) => v && v.length > 0)) return true;
     for (const k of Object.keys(f.deptStatuses)) {
       if ((f.deptStatuses[k] || []).length > 0) return true;
     }
@@ -1692,99 +1782,6 @@ export default function ProductionPage({
       setPosition: FibreStickerSetPosition;
     };
   };
-  // Each FgSticker now = one FG unit (one physical box), NOT one PO.
-  // A PO with qty=3 and 3 pieces/set produces 9 FgSticker rows.
-  type FgSticker = {
-    key: string;                // fgUnit.id (or synthetic id for leg-pack)
-    unitSerial: string;         // full canonical serial for QR
-    shortCode: string;          // human-readable batch+piece
-    poNo: string;
-    poId: string;
-    productName: string;
-    productCode: string;
-    sku: string;                // product.skuCode (fallback to productCode) — kept for compatibility, header now uses productCode directly per Wei Siang spec 2026-05-09
-    sizeLabel: string;          // product.sizeCode (e.g. "5 FTS") or order.sizeLabel
-    // SOFA-only seat depth in inches (e.g. "28"). Surfaced on the
-    // sticker as a separate "Seat" row in ADDITION to sizeLabel (the
-    // variant code "1A(LHF)" stays). Empty for non-sofa categories.
-    seatSize?: string;
-    fabricCode: string;
-    fabricColor: string;
-    customerName: string;
-    customerHub: string;
-    salesOrderNo: string;
-    salesOrderId: string;       // for SO-level sofa pack aggregation
-    // WIP-style label shown on the sticker body. For SOFA this is the SO-
-    // wide joined compartment string (e.g. "5530-1A(LHF)+1NA+1A(RHF)") so
-    // packers see the full sofa configuration on every compartment box.
-    // For BEDFRAME this is the per-PO size+fabric WIP label.
-    wipLabel?: string;
-    // Sofa-only: the SO-wide leg height summary (string for display).
-    legsInfo?: string;
-    // Sofa: per-line "Special order" note from the SO (free-text).
-    specialOrder?: string;
-    // Customer-facing references shown on the body, between Company SO
-    // and Special. customerPOId = customer's own PO number; customerRef =
-    // customer's free-text reference (e.g. ship-to dept code).
-    customerPOId?: string;
-    customerRef?: string;
-    // Customer SO — customer's own SO number (sales_orders.customerSO).
-    // Distinct from companySOId; shown on bedframe stickers per Wei
-    // Siang spec (2026-05-09). Sofa stickers don't need this field.
-    customerSO?: string;
-    // Bedframe: divan height in inches (used both as a body field and to
-    // build the Divan box's "Code" line "{N}\" Divan {sizeLabel}").
-    divanHeightInches?: number | null;
-    // Bedframe: gap height in inches (used in totalH = gap + divan + leg
-    // for the HB box's WIP label "{productCode}-HB{totalH}\"").
-    gapInches?: number | null;
-    // The "Code" line on the sticker body — describes what's physically in
-    // THIS box (vs the top header which shows the product/WIP). Set by
-    // the aggregator per piece-type:
-    //   BF HB:    "{productCode} {sizeCode} HB"     (e.g. "1013 Q HB")
-    //   BF Divan: "{divanH}\" Divan {sizeLabel}"    (e.g. "8\" Divan 6FT")
-    //   Sofa:     {fullCompartment}                 (SO-wide concat)
-    //   Pillow:   {productName}                     (e.g. "Square Pillow")
-    boxLabel?: string;
-    // Synthetic Pillow sticker — same pairing pattern as legs but pinned
-    // to the LAST compartment as a 2-in-1.
-    isSyntheticPillow?: boolean;
-    pieceNo: number;
-    totalPieces: number;
-    pieceName: string;
-    unitNo: number;
-    totalUnits: number;
-    mfdDate: string | null;
-    // Category + leg height — needed by the SO-level sofa aggregator that
-    // renumbers pieceNo across all sofa POs in the same SO and inserts a
-    // synthetic Legs sticker when any sofa line in the SO has
-    // legHeightInches > 0.5". Not persisted; populated from the source PO
-    // when stickers are loaded.
-    itemCategory?: "BEDFRAME" | "SOFA" | "ACCESSORY";
-    legHeightInches?: number | null;
-    // Combined-sticker pairing. When set, this sticker shares a physical
-    // card with `comboPairKey`. The aggregator pairs Compartment 1 with
-    // the Legs sticker so they print on a single 2-in-1 label.
-    comboPairKey?: string;
-    // True when this sticker is a synthetic leg-pack injected by the
-    // aggregator (no fg_units row backing it). Used by the renderer to
-    // skip standalone rendering — the combined card carries both.
-    isSyntheticLegs?: boolean;
-    // The unguessable 64-hex token for the PUBLIC packing-sticker → rack page
-    // (/p/<token>). Resolved + minted at print/show time by the authed
-    // POST /api/production-orders/packing-rack-tokens (keyed by poNo+pieceName →
-    // the PO's ONE matching PACKING job_card). When present, the printed QR
-    // encodes /p/<token> so a storekeeper with NO Worker-Portal PIN can set the
-    // rack; when absent (no single PACKING card resolved, or the mint failed)
-    // the QR keeps the /worker/scan deep link so the logged-in worker flow is
-    // never broken.
-    packingToken?: string;
-    // The resolved PACKING job_card id (from the same mint call). Embedded on
-    // the /worker/scan fallback URL as &jc= so an external scan can resolve by
-    // card id even when the printed poNo drifted AND the token mint couldn't
-    // persist — the FG-PACKING sticker otherwise carries only po= (TASK 2).
-    packingJobCardId?: string;
-  };
   const [jobCardStickers, setJobCardStickers] = useState<JobCardSticker[]>([]);
   const [fgStickers, setFgStickers] = useState<FgSticker[]>([]);
   // Loading flag shown on the header button while a batch of QRs pre-renders.
@@ -1859,21 +1856,31 @@ export default function ProductionPage({
   // by product+size+fabric for FG), so the picker only shows SKUs the
   // factory has actually built before — no need to prefill a catalog.
   const [stockDialogOpen, setStockDialogOpen] = useState(false);
-  // R7 — same (resource, action) POST /production-orders/stock enforces.
   const { hasPermission } = usePermissions();
+  // R7 - same (resource, action) POST /production-orders/stock enforces.
   const canCreateStockPO = hasPermission("production-orders", "create");
   const canSendNotice = hasPermission("announcements", "create");
   // Print Schedule mode toggle. "detailed" → handlePrintSchedule (one row
   // per PO/JC). "total" → handlePrintTotalListing (rows merged on
   // model+spec so the floor sees "make N of X").
   const [printMode, setPrintMode] = useState<"detailed" | "total">("detailed");
+  // HK-0036: Fab Cut Print Schedule / Excel in nesting-job blocks (bedframe by
+  // colour, sofa by model + colour). Starts OFF so today's print is unchanged.
+  const [cutGroupByColour, setCutGroupByColour] = useState(false);
+  // HK-0036: Layout / Metres column data (sofa .plt templates + attached
+  // bedframe .plt files), loaded on the Fab Cut tab only.
+  const [cutLookups, setCutLookups] = useState<{
+    layouts: CutLayout[];
+    markers: (CutMarkerLike & { sentAt: string | null; colour: string })[];
+  }>({ layouts: [], markers: [] });
+  const [cutLookupsTick, setCutLookupsTick] = useState(0);
   // Replaces the native browser window.confirm "Mark all as Sent?" prompt shown
   // at print time with a system-styled dialog. When set, the dialog renders; its
   // buttons re-invoke the print handler with the decision (true = mark + print,
   // false = print only) — crucially from the button-click gesture, so the
   // window.open print popup the handler opens is not pop-up-blocked.
   const [printSentPrompt, setPrintSentPrompt] = useState<
-    { count: number; which: "schedule" | "total" } | null
+    { count: number; which: "schedule" | "total" | "excel" } | null
   >(null);
 
   // Refetch the sheet and the overdue chips. It used to also call
@@ -3163,6 +3170,9 @@ export default function ProductionPage({
         if (f.customers.length > 0 && !f.customers.includes(o.customerName)) return false;
         if (f.customerPO && !((o.customerPOId || "").toLowerCase().includes(f.customerPO.toLowerCase()))) return false;
         if (f.specialOrder && !((o.specialOrder || "").toLowerCase().includes(f.specialOrder.toLowerCase()))) return false;
+        for (const [col, vals] of Object.entries(f.picks) as [OverviewPickCol, string[] | undefined][]) {
+          if (vals && vals.length > 0 && !vals.includes(overviewPickValue(o, col))) return false;
+        }
         if (f.qtyMin && Number(o.quantity) < Number(f.qtyMin)) return false;
         if (f.qtyMax && Number(o.quantity) > Number(f.qtyMax)) return false;
         const custDD = o.customerDeliveryDate || "";
@@ -3500,20 +3510,35 @@ export default function ProductionPage({
   // is what the owner asked for: 「不可以写死的，应该是根据我的 BOM 的变化的」.
   //
   // Only the active dept's cards are evaluated — that is what the grid draws —
-  // and each is compared against its own PO's cards only.
+  // and each is compared against its own PO's cards, plus (for Fab Sew) the
+  // merged Fab Cut card that cut its fabric, which for a sofa set lives on the
+  // set's first order (sequence-lock-scope.ts coveringFabCut — the server
+  // gate reads the same).
   const blockersByJc = useMemo<Map<string, SequenceBlocker[]>>(() => {
     const out = new Map<string, SequenceBlocker[]>();
     if (!activeTab || activeTab === "ALL") return out;
+    const mergedFc: SequenceCard[] =
+      activeTab === "FAB_SEW"
+        ? orders.flatMap((o) => (o.jobCards as unknown as SequenceCard[]).filter(isMergedFabCut))
+        : [];
     for (const o of filteredOrders) {
-      const cards = o.jobCards as unknown as SequenceCard[];
+      const own = o.jobCards as unknown as SequenceCard[];
+      const cards = mergedFc.length
+        ? [
+            ...own,
+            ...coveringFabCut(o as unknown as Parameters<typeof coveringFabCut>[0], mergedFc).filter(
+              (fc) => !own.some((x) => x.id === fc.id),
+            ),
+          ]
+        : own;
       for (const jc of cards) {
         if (jc.departmentCode !== activeTab) continue;
-        const blockers = sequenceBlockers(jc, cards);
+        const blockers = enforcedSequenceBlockers(jc, cards);
         if (blockers.length > 0) out.set(jc.id, blockers);
       }
     }
     return out;
-  }, [filteredOrders, activeTab]);
+  }, [filteredOrders, orders, activeTab]);
 
   // Dept-view rows: one row per JobCard in the selected dept, flattened
   // across all production orders. Matches the "Production Sheet" columns
@@ -3641,6 +3666,11 @@ export default function ProductionPage({
       (name as string) ||
       (typeof id === "string" ? workerNameById.get(id) ?? "" : "") ||
       "";
+    const sentChangePending = (jcId: string): boolean => {
+      if (pendingJcPatchesRef.current.has(jcId)) return true;
+      const pin = recentlyPatchedRef.current.get(jcId);
+      return !!pin && pin.expiry > Date.now() && "distributedAt" in pin.expect;
+    };
     const rows: DeptRow[] = baseRows
       .filter((r) => r._deptCode === activeTab)
       .map((r, i) => {
@@ -3662,6 +3692,11 @@ export default function ProductionPage({
           dueDate: (jc.dueDate as string) || "",
           completedDate: (jc.completedDate as string) || "",
           distributedAt,
+          // While a Sent change is in flight the server has not stamped the new
+          // sender yet, so show no name rather than the previous sender's.
+          distributedBy: sentChangePending(clean.jobCardId)
+            ? null
+            : ((jc.distributedBy as string | null | undefined) ?? null),
           sent: distributedAt ? "Yes" : "No",
           pic1: picName(jc.pic1Name, jc.pic1Id),
           pic2: picName(jc.pic2Name, jc.pic2Id),
@@ -3675,8 +3710,14 @@ export default function ProductionPage({
     // source of duplicate-row, qty-mismatch and mixed-status filter bugs
     // (Wei Siang Apr 26 2026). FAB_CUT now behaves identically to every
     // other dept — one row per matching JobCard, no merge.
-    return rows;
-  }, [baseRows, activeTab, filteredOrders, workers]);
+    if (activeTab !== "FAB_CUT" || (cutLookups.layouts.length === 0 && cutLookups.markers.length === 0)) return rows;
+    // HK-0036 Layout / Metres columns: sofa → library .plt, bedframe → the
+    // .plt attached to this card (its metres print on the block heading).
+    return rows.map((r) => {
+      const lay = layoutFor(r, cutLookups.layouts, cutLookups.markers);
+      return { ...r, layout: lay?.name ?? "", layoutMetres: lay?.metres ?? "" };
+    });
+  }, [baseRows, activeTab, filteredOrders, workers, cutLookups]);
 
   // Force-show allowlist passed to the dept <DataGrid>. Two sources unioned:
   //   1. forceShowCompletedIds — rows the operator just flipped to COMPLETED
@@ -3786,9 +3827,10 @@ export default function ProductionPage({
   // src/lib/worker.ts. On the "ALL" overview tab there's no inline PIC
   // editor, so the filter is bypassed there as a defensive fallback.
   const deptWorkers = useMemo(() => {
-    const list = [...(workers || [])].sort((a, b) =>
-      (a.name || "").localeCompare(b.name || ""),
-    );
+    // Only people employed today are offered (one employment rule).
+    const list = [...(workers || [])]
+      .filter((w) => isPickableWorker(w))
+      .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
     if (activeTab === "ALL" || picShowAll) return list;
     return list.filter((w) => workerCoversDept(w, activeTab));
   }, [workers, activeTab, picShowAll]);
@@ -3801,7 +3843,7 @@ export default function ProductionPage({
     _field: "dueDate" | "completedDate",
     value: string,
     onChange: (v: string) => void,
-    placeholder = "— Set —",
+    placeholder = "— Set —",
   ) => {
     const has = !!value;
     return (
@@ -3815,7 +3857,7 @@ export default function ProductionPage({
         title="Click to edit date"
       >
         <span
-          className={`flex items-center justify-center px-1.5 py-[2px] rounded-sm text-[10px] font-semibold whitespace-nowrap leading-tight w-full ${
+          className={`flex items-center justify-center px-1.5 py-[2px] rounded-sm text-[10px] font-semibold whitespace-nowrap leading-tight w-full min-w-[64px] ${
             has
               ? "bg-[#F5F2EE] text-[#1F1D1B]"
               : "text-[#BDB4A8] border border-dashed border-[#E6E0D9] hover:bg-[#FFF8E6]"
@@ -3946,7 +3988,7 @@ export default function ProductionPage({
     renderDateCell(row, "dueDate", row.dueDate, (v) => applyDueDateBound(row, v));
 
   // Clickable completion date cell. Shows the stamped date in a cyan
-  // pill when present, or a subtle "— Set —" placeholder when empty. The
+  // pill when present, or a subtle "— Set —" placeholder (non-breaking spaces) when empty. The
   // full cell area is a native date picker, matching the dept column pill
   // UX so the user can fill/clear from one place.
   //
@@ -3990,7 +4032,7 @@ export default function ProductionPage({
         }
       >
         <span
-          className={`flex items-center justify-center px-1.5 py-[2px] rounded-sm text-[10px] font-semibold whitespace-nowrap leading-tight w-full ${
+          className={`flex items-center justify-center px-1.5 py-[2px] rounded-sm text-[10px] font-semibold whitespace-nowrap leading-tight w-full min-w-[64px] ${
             has
               ? "bg-[#E0EDF0] text-[#3E6570]"
               : isPartial
@@ -4002,7 +4044,7 @@ export default function ProductionPage({
             ? fmtShortDate(row.completedDate)
             : isPartial
             ? `${done}/${total}`
-            : "— Set —"}
+            : "— Set —"}
         </span>
       </div>
     );
@@ -4081,9 +4123,11 @@ export default function ProductionPage({
           <input
             type="checkbox"
             checked={isSent}
+            // The "by" name comes from the server, so it appears after the next
+            // list refresh, not on the optimistic tick. Full history: audit_events.
             title={
               isSent && row.distributedAt
-                ? `Sent at ${new Date(row.distributedAt).toLocaleString()}`
+                ? `Sent at ${new Date(row.distributedAt).toLocaleString()}${row.distributedBy ? ` by ${row.distributedBy}` : ""}`
                 : "Tick when handed to the floor"
             }
             onChange={() => {
@@ -4180,6 +4224,46 @@ export default function ProductionPage({
         );
       },
     },
+    // Stock (MRP, 2026-11-23): are the raw materials THIS department issues for
+    // this WIP covered (per dept since 2026-11-25)? READY =
+    // all from stock, WAITING PO = the rest is on an open PO, SHORT = not
+    // covered. "—" = nothing left to issue (no BOM materials, or already
+    // deducted when the WIP's job card completed). Toggle it in Columns.
+    {
+      key: "stockStatus",
+      label: "Stock",
+      type: "text",
+      width: "104px",
+      align: "center",
+      render: (_v, row) => {
+        if (!stockStatus) return <span className="text-[11px] text-[#9CA3AF]">…</span>;
+        // Only the materials THIS department issues (owner 2026-11-25). A Fab
+        // Cut row is one merged cut per order + fabric (its wipKey is not a BOM
+        // WIP key): it reads the order's FAB_CUT status ("poId|@FAB_CUT").
+        const st =
+          (row.wipKey ?? "").endsWith("::FAB_CUT")
+            ? stockStatus[`${row.poId}|@FAB_CUT`]
+            : stockStatus[`${row.poId}|${row.wipKey ?? ""}|@${activeTab}`];
+        if (!st) {
+          return (
+            <span className="text-[11px] text-[#9CA3AF]" title="Nothing left to issue — no BOM materials, or already deducted">
+              —
+            </span>
+          );
+        }
+        const cfg =
+          st === "READY"
+            ? { label: "Ready", cls: "bg-[#E7F3EC] text-[#1E6B3F]", tip: "All materials covered by stock" }
+            : st === "WAITING_PO"
+              ? { label: "Waiting PO", cls: "bg-[#E8F0F8] text-[#1F4E6B]", tip: "Part of the materials is still on an open PO" }
+              : { label: "Short", cls: "bg-[#FDECEA] text-[#B42318]", tip: "Materials not covered — see Planning > MRP" };
+        return (
+          <span className={`inline-block whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-bold ${cfg.cls}`} title={cfg.tip}>
+            {cfg.label}
+          </span>
+        );
+      },
+    },
     // Customer PO + Customer SO sit together right after the sticky SO ID
     // so operators can read both customer-side reference numbers without
     // scrolling. customerSO is the customer's own SO number (CO number for
@@ -4245,6 +4329,11 @@ export default function ProductionPage({
         );
       },
     },
+    // HK-0036: the .plt layout for this card and its metres (sofa: library
+    // template, metres as written in the file name; bedframe: the attached
+    // cut file, metres on the Group-by-colour block). Hidden by default.
+    { key: "layout",        label: "Layout (.plt)",  type: "text",   width: "160px", sortable: true, hidden: activeTab !== "FAB_CUT", defaultHidden: true },
+    { key: "layoutMetres",  label: "Metres",         type: "number", width: "80px",  sortable: true, align: "right", hidden: activeTab !== "FAB_CUT", defaultHidden: true },
     // Per-row production minutes — supervisors use this as a capacity /
     // time-budget read. On FAB_CUT the merged row sums across all
     // components (Base + Cushion + Arm cut together) so the number
@@ -4431,7 +4520,7 @@ export default function ProductionPage({
         );
       },
     },
-  ], [activeTab, upstreamDepts, isTablet]);
+  ], [activeTab, upstreamDepts, isTablet, stockStatus]);
 
   const activeDept = DEPARTMENTS.find((d) => d.code === activeTab);
 
@@ -4465,10 +4554,11 @@ export default function ProductionPage({
   // Job Card sticker flow, so their cards must NEVER appear in the Job Card
   // tile grid (one dept never carries both sticker types).
   //
-  // The preview tiles render through <QRImg> (local SVG, lazy per tile). The
-  // batch-print path in `handlePrintJobCardStickers` builds every QR up front
-  // via `getQRCodeSvgDataURL` (memoised, so a QR already shown is free) before
-  // the print timer fires.
+  // The preview uses the external qrserver.com URL (only a handful of tiles
+  // are visible at once, so rate-limits are not a concern). The batch-print
+  // path in `handlePrintJobCardStickers` regenerates every QR locally via
+  // `getQRCodeDataURL` so the print preview does NOT depend on hundreds of
+  // external HTTP calls completing in time.
   // When a dept sub-tab is active, the Production Sheet DataGrid does its
   // own in-component filtering (search + per-column value/text filters).
   // Mirror that set of visible row ids so the on-screen QR tile row and the
@@ -4515,7 +4605,7 @@ export default function ProductionPage({
               gap: o.itemCategory === "BEDFRAME" && o.gapInches != null ? `${o.gapInches}"` : "",
               divan: o.itemCategory === "BEDFRAME" && o.divanHeightInches != null ? `${o.divanHeightInches}"` : "",
               leg: o.legHeightInches != null ? `${o.legHeightInches}"` : "",
-              specialOrder: o.specialOrder || "",
+              specialOrder: (jc.departmentCode === "FAB_CUT" && o.groupSpecialOrder) || o.specialOrder || "",
               pieceNo: p,
               totalPieces: rowQty,
               qrPayload: generateStickerData(
@@ -4540,149 +4630,13 @@ export default function ProductionPage({
     // scanned). `gridFilteredDeptRows` reflects the grid's current
     // search/filter; falls back to the full deptRows until the grid
     // reports back on first paint.
-    const orderById = new Map(filteredOrders.map((o) => [o.id, o] as const));
     // Cast via unknown because gridFilteredDeptRows is declared with a
     // narrower inline type (id/poId/jobCardId) above where DeptRow is
     // defined — it actually receives full DeptRow objects from the grid.
     const rowsSource = (gridFilteredDeptRows as unknown as DeptRow[] | null) ?? deptRows;
-    for (const row of rowsSource) {
-      const order = orderById.get(row.poId);
-      if (!order) continue;
-      // Wei Siang 2026-05-15: on the FAB_SEW tab for sofa, the
-      // operator sews the whole upholstery assembly in one pass —
-      // they don't need separate stickers for Back Cushion / Armrest /
-      // Headrest. Skip those sub-component JCs in the sticker list.
-      // The BASE sticker is the one that travels with the assembly.
-      if (
-        (activeTab === "FAB_SEW" || activeTab === "FAB_CUT") &&
-        travelsWithBaseSticker(row)
-      ) {
-        continue;
-      }
-      // FAB_CUT / FAB_SEW: ONE sticker per sofa variant — the BASE represents
-      // the whole variant (CUSHION/ARMREST/HEADREST skipped above). Its QR
-      // encodes the FG-<DEPT> sentinel, so scanning routes to scan-complete-dept,
-      // which fans out and marks EVERY compartment job card of this variant in
-      // this department complete in one scan (Wei Siang 2026-06-03: one worker
-      // does the whole variant). Every other dept keeps per-JC stickers + the
-      // standard /scan-complete flow. The variant PO travels in the QR `po` param.
-      const opId =
-        activeTab === "FAB_SEW"
-          ? "FG-FAB_SEW"
-          : activeTab === "FAB_CUT"
-            ? "FG-FAB_CUT"
-            : row.jobCardId;
-      // qty > 1 fans the row into N physical piece stickers, each with
-      // its own p=N&t=M marker so the worker portal can reject double-
-      // scans. qty=1 stays single-sticker.
-      //
-      // Wei Siang 2026-05-15 (REVISED later same day): fan out for ALL
-      // dept tabs including FAB_CUT / FAB_SEW. A row with qty=6 now
-      // produces 6 physical stickers, each with its own Fab Cut /
-      // Fab Sew sign-off line and "Piece N of 6" marker. Each fanned-
-      // out sticker represents one physical fabric panel, so displayQty
-      // is 1 (the "Qty" line on the body says "Qty 1" — this sticker
-      // covers 1 piece). The piece-position marker conveys batch context.
-      // Fan out one physical sticker PER PIECE — use piecesToCut (the
-      // cutting-recipe panel count), NOT qty (the order quantity, always
-      // 1). See BUG-2026-06-01-001: qty used to carry the piece count;
-      // it now carries order quantity, so the piece count moved here.
-      // FAB_CUT stays ONE sticker per variant (one worker cuts the whole
-      // variant — Wei Siang 2026-06-03). FAB_SEW now fans out PER PIECE like
-      // every other dept (Wei Siang 2026-06-06: a qty-2 Divan = 2 Fab Sew
-      // stickers, scan each to complete that piece). The shared FG-FAB_SEW
-      // sentinel is kept (one sticker still serves both Sewing and Upholstery —
-      // the completing dept is decided by who scans, and pieceNo flows in the
-      // QR p=/t= so the backend completes just the scanned piece).
-      // FAB_SEW per-piece fan-out is ONLY for bedframe pieces (Divan / Headboard),
-      // which are separately scannable. A sofa BASE represents the WHOLE variant
-      // (base + cushion + armrest sewn together — Wei Siang 2026-06-03 / -07), so
-      // it stays ONE sticker. FAB_CUT is one-per-variant too.
-      const pieceCount =
-        activeTab === "FAB_CUT" ||
-        (activeTab === "FAB_SEW" && row.wipType === "BASE")
-          ? 1
-          : Math.max(1, row.piecesToCut || 1);
-      const displayQty = pieceCount > 1 ? 1 : Math.max(1, row.piecesToCut || 1);
-      // Wei Siang 2026-05-15: BASE on FAB_SEW shows the variant-
-      // qualified product code (e.g. "5540-1A(LHF)" / "5540-2A(RHF)")
-      // as the WIP label, NOT the long fabric-encoded string
-      // (e.g. "5537-2S -Base 28 GD8371-02") and NOT just the bare
-      // model ("5540"). The sewing operator needs to see the variant
-      // marker so they know WHICH compartment of the sofa they're
-      // assembling.
-      const stickerWipName =
-        activeTab === "FAB_SEW" && row.wipType === "BASE"
-          ? row.productCode || row.model || row.wip || ""
-          : row.wip;
-      // Fab Sew sticker carries the SHORT compartment subtype (the wipKey's 3rd
-      // ::-segment, e.g. DIVAN / SOFA_BASE) so the QR stays low-density (v5,
-      // scannable like Fab Cut). Empty for a wipKey-less row → op=<jobCardId>.
-      const fsCompartment =
-        activeTab === "FAB_SEW" ? (row.wipKey || "").split("::")[2] || "" : "";
-      for (let p = 1; p <= pieceCount; p++) {
-        stickers.push({
-          key: pieceCount > 1 ? `${row.id}:${p}` : row.id,
-          poNo: order.poNo,
-          deptCode: activeTab,
-          jobCardId: opId,
-          wipName: stickerWipName,
-          wipCode: "",
-          sizeLabel: row.size || "",
-          qty: displayQty,
-          customerPOId: row.customerPOId || "",
-          customerState: row.customerState || "",
-          customerName: row.customerName || "",
-          customerRef: row.customerRef || "",
-          salesOrderNo: row.salesOrderNo || "",
-          model: row.model || "",
-          wipType: row.wipType || "",
-          category: row.category || "",
-          colour: row.colour || "",
-          gap: row.gap || "",
-          divan: row.divan || "",
-          leg: row.leg || "",
-          totalHeight: row.totalHeight || "",
-          specialOrder: row.specialOrder || "",
-          pieceNo: p,
-          totalPieces: pieceCount,
-          // Fab Sew sticker = the SHORT compartment form (c=<subtype>) so the QR
-          // is low-density (v5) and scans like Fab Cut; the dense wipKey/UUID blob
-          // (v6+) was what the camera couldn't lock onto. Completion resolves the
-          // right dept server-side: handleConfirmScan routes a FAB_SEW card to
-          // scan-complete-shared (dept by the worker's section; a sofa BASE fans
-          // out to the whole variant). wipKey-less rows fall back to op=jobCardId.
-          // FAB_CUT keeps its FG sentinel; other depts already use op=<jobCardId>.
-          qrPayload:
-            activeTab !== "FAB_SEW"
-              ? generateStickerData(
-                  order.poNo,
-                  activeTab,
-                  opId,
-                  "/worker/scan",
-                  pieceCount > 1 ? p : undefined,
-                  pieceCount > 1 ? pieceCount : undefined,
-                )
-              : fsCompartment
-                ? generateCompartmentStickerData(
-                    order.poNo,
-                    fsCompartment,
-                    "/worker/scan",
-                    pieceCount > 1 ? p : undefined,
-                    pieceCount > 1 ? pieceCount : undefined,
-                  )
-                : generateStickerData(
-                    order.poNo,
-                    "FAB_SEW",
-                    row.jobCardId,
-                    "/worker/scan",
-                    pieceCount > 1 ? p : undefined,
-                    pieceCount > 1 ? pieceCount : undefined,
-                  ),
-        });
-      }
-    }
-    return stickers;
+    const poNoById = new Map(filteredOrders.map((o) => [o.id, o.poNo] as const));
+    // Shared with the AI connector's get_sticker_pdf (src/lib/jobcard-stickers.ts).
+    return stickersForDeptRows(rowsSource, poNoById, activeTab);
   }, [filteredOrders, activeTab, wipNameFor, deptRows, gridFilteredDeptRows]);
 
   // FAB_CUT only: load + build the downstream Fabric Sewing (FAB_SEW)
@@ -4837,82 +4791,9 @@ export default function ProductionPage({
       for (const o of scoped) pickerIndex.set(o.id, buildOnePickerEntry(o));
       const builtRows = buildBaseRows(scoped, pickerIndex, "full", "FAB_SEW", today);
       const fabSewRows = builtRows.filter((r) => r._deptCode === "FAB_SEW");
-      const orderById = new Map(scoped.map((o) => [o.id, o] as const));
-      const stickers: JobCardSticker[] = [];
-      for (const row of fabSewRows) {
-        const order = orderById.get(row.poId);
-        if (!order) continue;
-        // Same FAB_SEW rule as onScreenStickers: the operator sews the whole
-        // upholstery assembly in one pass — skip the Back Cushion / Armrest /
-        // Headrest sub-component JCs; the BASE sticker travels with the
-        // assembly.
-        if (travelsWithBaseSticker(row)) continue;
-        // FAB_SEW shared sticker — sentinel opId (one sticker serves both
-        // Sewing and Upholstery; completing dept decided by who scans). Fans
-        // out PER PIECE (Wei Siang 2026-06-06), mirroring the FAB_SEW branch of
-        // onScreenStickers — a qty-2 Divan = 2 stickers, scan each.
-        const opId = "FG-FAB_SEW";
-        // Sofa BASE = one sticker for the whole variant; only bedframe pieces
-        // (Divan / Headboard) fan per piece (mirror onScreenStickers).
-        const pieceCount =
-          row.wipType === "BASE" ? 1 : Math.max(1, row.piecesToCut || 1);
-        const displayQty = pieceCount > 1 ? 1 : Math.max(1, row.piecesToCut || 1);
-        // BASE on FAB_SEW shows the variant-qualified product code as the WIP
-        // label (e.g. "5540-1A(LHF)"), not the long fabric-encoded string —
-        // identical to the FAB_SEW branch of onScreenStickers.
-        const stickerWipName =
-          row.wipType === "BASE"
-            ? row.productCode || row.model || row.wip || ""
-            : row.wip;
-        // Short compartment subtype for the low-density QR (mirror onScreenStickers).
-        const fsCompartment = (row.wipKey || "").split("::")[2] || "";
-        for (let p = 1; p <= pieceCount; p++) {
-          stickers.push({
-            key: pieceCount > 1 ? `fabsew:${row.id}:${p}` : `fabsew:${row.id}`,
-            poNo: order.poNo,
-            deptCode: "FAB_SEW",
-            jobCardId: opId,
-            wipName: stickerWipName,
-            wipCode: "",
-            sizeLabel: row.size || "",
-            qty: displayQty,
-            customerPOId: row.customerPOId || "",
-            customerState: row.customerState || "",
-            customerName: row.customerName || "",
-            customerRef: row.customerRef || "",
-            salesOrderNo: row.salesOrderNo || "",
-            model: row.model || "",
-            wipType: row.wipType || "",
-            category: row.category || "",
-            colour: row.colour || "",
-            gap: row.gap || "",
-            divan: row.divan || "",
-            leg: row.leg || "",
-            totalHeight: row.totalHeight || "",
-            specialOrder: row.specialOrder || "",
-            pieceNo: p,
-            totalPieces: pieceCount,
-            // SHORT compartment form (c=<subtype>) → low-density v5 QR (mirror
-            // onScreenStickers); wipKey-less rows fall back to op=<jobCardId>.
-            qrPayload: fsCompartment
-              ? generateCompartmentStickerData(
-                  order.poNo,
-                  fsCompartment,
-                  "/worker/scan",
-                  pieceCount > 1 ? p : undefined,
-                  pieceCount > 1 ? pieceCount : undefined,
-                )
-              : generateStickerData(
-                  order.poNo,
-                  "FAB_SEW",
-                  row.jobCardId,
-                  "/worker/scan",
-                  pieceCount > 1 ? p : undefined,
-                  pieceCount > 1 ? pieceCount : undefined,
-                ),
-          });
-        }
-      }
+      const poNoById = new Map(scoped.map((o) => [o.id, o.poNo] as const));
+      // Same builder as the Fab Sew tab's own print (src/lib/jobcard-stickers.ts).
+      const stickers: JobCardSticker[] = stickersForDeptRows(fabSewRows, poNoById, "FAB_SEW", { keyPrefix: "fabsew:" });
       setFabSewStickers(stickers);
       return stickers;
     } catch (err) {
@@ -4930,7 +4811,7 @@ export default function ProductionPage({
     if (onScreenStickers.length === 0) {
       toast.info(
         activeTab === "ALL"
-          ? "No job-card stickers to print. Upholstery & Packing use FG Stickers instead."
+          ? "No job-card stickers to print. Upholstery & Packing use Packing Stickers instead."
           : "No job cards in the current filter.",
       );
       return;
@@ -4950,7 +4831,7 @@ export default function ProductionPage({
       const batch: JobCardSticker[] = await Promise.all(
         onScreenStickers.map(async (s) => ({
           ...s,
-          qrDataUrl: await getQRCodeSvgDataURL(s.qrPayload),
+          qrDataUrl: await getQRCodeDataURL(s.qrPayload, 600),
         })),
       );
       setFgStickers([]); // never mix modes in one print job
@@ -5007,7 +4888,7 @@ export default function ProductionPage({
       const batch: JobCardSticker[] = await Promise.all(
         source.map(async (s) => ({
           ...s,
-          qrDataUrl: await getQRCodeSvgDataURL(s.qrPayload),
+          qrDataUrl: await getQRCodeDataURL(s.qrPayload, 600),
         })),
       );
       setFgStickers([]); // never mix modes in one print job
@@ -5111,7 +4992,7 @@ export default function ProductionPage({
                   printed sticker. */}
               <div className="text-right leading-tight flex flex-col items-end gap-[2px]">
                 {(() => {
-                  const label = componentBadgeLabel(s);
+                  const label = componentBadgeLabel(s, getVariantsConfigSync()?.wipTypes);
                   if (!label) return null;
                   return (
                     <div
@@ -5162,20 +5043,6 @@ export default function ProductionPage({
     ordersToProcess: ProductionOrder[],
   ): Promise<FgSticker[]> => {
     if (ordersToProcess.length === 0) return [];
-    type ProductMini = {
-      id: string; code: string;
-      skuCode?: string; sizeCode?: string; fabricColor?: string;
-      pieces?: { count: number; names: string[] };
-    };
-    type FGUnitMini = {
-      id: string; unitSerial: string; shortCode: string;
-      poId: string; poNo: string;
-      productCode: string; productName: string;
-      unitNo: number; totalUnits: number;
-      pieceNo: number; totalPieces: number; pieceName: string;
-      customerName: string; customerHub?: string;
-      mfdDate: string | null;
-    };
 
     // Pre-fetch sales_orders for unique salesOrderIds in this batch — we
     // need sales_orders.customerSO (the customer's own SO number, distinct
@@ -5196,7 +5063,7 @@ export default function ProductionPage({
             // Prefer the populated customerSOId column over the sparse
             // customerSO column (same resolution as the Delivery page fix,
             // commit 2c548b60).
-            customerSOBySo.set(id, j.data.customerSOId || j.data.customerSO || "");
+            customerSOBySo.set(id, customerSoOf(j.data));
           }
         } catch {
           // tolerate single-fetch failure — sticker just shows "—"
@@ -5227,38 +5094,12 @@ export default function ProductionPage({
     let bedframeLegHeightOptions: LegHeightOption[] = [];
     try {
       const vc = await fetchVariantsConfig();
-      const pickOptions = (list: unknown): LegHeightOption[] =>
-        Array.isArray(list)
-          ? (list.filter(
-              (o) => o && typeof o === "object" && "value" in (o as object),
-            ) as LegHeightOption[])
-          : [];
-      legHeightOptions = pickOptions(vc?.sofaLegHeights);
-      bedframeLegHeightOptions = pickOptions(vc?.legHeights);
+      legHeightOptions = legHeightOptionsOf(vc?.sofaLegHeights);
+      bedframeLegHeightOptions = legHeightOptionsOf(vc?.legHeights);
     } catch {
       // Catalog fetch failed — an empty option list means legPacksSeparately
       // returns false, so legs simply don't split until the config loads.
     }
-
-    // Mirror of joinModelLabel from src/api/routes/_shared/production-builder.ts:
-    // join multiple sofa productCodes into a single composite "fullcompartment"
-    // string with shared-prefix stripping. Preserves order + duplicates so the
-    // packer sees every component on the sticker.
-    //   ["5530-1A(LHF)", "5530-1NA", "5530-1A(RHF)"]
-    //     → "5530-1A(LHF)+1NA+1A(RHF)"
-    const joinModelLabel = (codes: string[]): string => {
-      const all = codes.filter(Boolean);
-      if (all.length === 0) return "";
-      if (all.length === 1) return all[0];
-      const firstDash = all[0].indexOf("-");
-      if (firstDash > 0) {
-        const prefix = all[0].slice(0, firstDash + 1);
-        if (all.every((m) => m.startsWith(prefix))) {
-          return prefix + all.map((m) => m.slice(prefix.length)).join("+");
-        }
-      }
-      return all.join("+");
-    };
 
     // Per-order sticker fetch. Each order makes the same two-call
     // Promise.all as before (generate fg-units + fetch product). Returns
@@ -5271,64 +5112,15 @@ export default function ProductionPage({
       const slice: FgSticker[] = [];
       const [gRes, pRes] = await Promise.all([
         fetch(`/api/fg-units/generate/${encodeURIComponent(o.id)}`, { method: "POST" })
-          .then((r) => r.json() as Promise<{ success?: boolean; data?: FGUnitMini[] }>),
+          .then((r) => r.json() as Promise<{ success?: boolean; data?: FgUnitMini[] }>),
         fetch(`/api/products/${encodeURIComponent(o.productId)}`)
-          .then((r) => r.json() as Promise<{ success?: boolean; data?: ProductMini }>)
+          .then((r) => r.json() as Promise<{ success?: boolean; data?: FgProductMini }>)
           .catch(() => null),
       ]);
-      const units: FGUnitMini[] = gRes?.success ? (gRes.data ?? []) : [];
-      const p: ProductMini | undefined = pRes?.success ? pRes.data : undefined;
+      const units: FgUnitMini[] = gRes?.success ? (gRes.data ?? []) : [];
+      const p: FgProductMini | undefined = pRes?.success ? pRes.data : undefined;
       for (const u of units) {
-        slice.push({
-            key: u.id,
-            unitSerial: u.unitSerial,
-            shortCode: u.shortCode,
-            poNo: u.poNo,
-            poId: u.poId,
-            productName: u.productName,
-            productCode: u.productCode,
-            sku: p?.skuCode || u.productCode,
-            sizeLabel: p?.sizeCode || o.sizeLabel || o.sizeCode || "",
-            // Wei Siang 2026-05-15: SOFA stickers need BOTH the variant
-            // code ("1A(LHF)" — kept on the Size row above) AND the
-            // SEAT size (depth in inches, e.g. "28"). The seat size
-            // lives on the SO line's sizeLabel — kv_config.sofaSizes
-            // dropdown bare numerics (sales-orders.ts L1500-1504).
-            // Empty for non-sofa categories.
-            seatSize: o.itemCategory === "SOFA" ? (o.sizeLabel || o.sizeCode || "") : "",
-            fabricCode: o.fabricCode || "",
-            fabricColor: p?.fabricColor || o.fabricCode || "",
-            customerName: u.customerName || o.customerName || "",
-            customerHub: u.customerHub || "",
-            // CO-aware + line-suffix: For BEDFRAME / ACCESSORY use the
-            // FG unit's poNo which IS the line-suffixed PO id (e.g.
-            // "CO-2605-007-01" / "SO-2604-218-01"). For SOFA fall back
-            // to the parent SO/CO id (no line suffix) because a sofa
-            // SET spans multiple variant-POs and the parent id is
-            // what identifies the set. Wei Siang 2026-05-15:
-            // "consignment order 也是要 show consignment order 出来".
-            salesOrderNo:
-              o.itemCategory === "SOFA"
-                ? (o.salesOrderNo || o.companySOId || o.companyCOId || u.poNo || "")
-                : (u.poNo || o.salesOrderNo || o.companySOId || o.companyCOId || ""),
-            // SO id used by aggregateSofaStickers to group sofa POs of
-            // the same SO so pieceNo / totalPieces span the whole SO.
-            salesOrderId: o.salesOrderId || o.consignmentOrderId || "",
-            pieceNo: u.pieceNo,
-            totalPieces: u.totalPieces,
-            pieceName: u.pieceName,
-            unitNo: u.unitNo,
-            totalUnits: u.totalUnits,
-            mfdDate: u.mfdDate,
-            itemCategory: (o.itemCategory as "BEDFRAME" | "SOFA" | "ACCESSORY" | undefined),
-            legHeightInches: o.legHeightInches ?? null,
-            divanHeightInches: o.divanHeightInches ?? null,
-            gapInches: o.gapInches ?? null,
-            specialOrder: o.specialOrder ?? "",
-            customerPOId: o.customerPOId ?? "",
-            customerRef: o.customerReference ?? "",
-            customerSO: customerSOBySo.get(o.salesOrderId) ?? "",
-          });
+        slice.push(fgStickerFromUnit(u, o, p, customerSOBySo.get(o.salesOrderId) ?? ""));
       }
       return slice;
     };
@@ -5362,275 +5154,7 @@ export default function ProductionPage({
       console.error("[fetchFgStickersForOrders] failed", err);
       return [];
     }
-    // SO-level sofa pack aggregation. Sofa pack count is computed across
-    // every sofa PO in the same SO (not per PO). Within a sofa SO we also:
-    //   - Inject a synthetic Legs sticker as 2-in-1 with Compartment 1
-    //     when any sofa line's leg height has the catalog "Pack leg
-    //     separately" flag set (legacy fallback: leg taller than 1").
-    //   - Pull the SO's pillow stickers (ACCESSORY POs whose productName
-    //     contains "pillow") out of nonSofa and append them as the LAST
-    //     pack — last sofa compartment becomes 2-in-1 with the pillow.
-    // The pillow is its own real fg_unit (not synthetic like legs) so its
-    // QR scans normally; it just gets renumbered + paired into the
-    // compartment chain.
-    const isPillowSticker = (s: FgSticker): boolean =>
-      s.itemCategory === "ACCESSORY" &&
-      /pillow/i.test(s.productName + " " + s.productCode);
-
-    const sofaBySo = new Map<string, FgSticker[]>();
-    const pillowsBySo = new Map<string, FgSticker[]>();
-    const nonSofa: FgSticker[] = [];
-    for (const s of all) {
-      if (s.itemCategory === "SOFA" && s.salesOrderId) {
-        const list = sofaBySo.get(s.salesOrderId) ?? [];
-        list.push(s);
-        sofaBySo.set(s.salesOrderId, list);
-      } else if (isPillowSticker(s) && s.salesOrderId) {
-        const list = pillowsBySo.get(s.salesOrderId) ?? [];
-        list.push(s);
-        pillowsBySo.set(s.salesOrderId, list);
-      } else {
-        nonSofa.push(s);
-      }
-    }
-    // Pillows belonging to a SO that has NO sofa go back into nonSofa
-    // (they print as standalone 1/1 stickers, no aggregation).
-    for (const [soId, pillows] of pillowsBySo) {
-      if (!sofaBySo.has(soId)) {
-        nonSofa.push(...pillows);
-        pillowsBySo.delete(soId);
-      }
-    }
-
-    // Bedframe boxLabel — matches Production Sheet's WIP column format.
-    //   Full bedframe (HB + Divan):
-    //     HB box    → "{productCode}-HB{totalH}\""    e.g. "1005-(Q)-HB22\""
-    //     Divan box → "{divanH}\" Divan-{sizeLabel}"  e.g. "8\" Divan-6FT"
-    //   Divan-only (productCode starts "DIVAN"):
-    //     ALL boxes are Divan boxes, no HB.
-    //   totalH = gapInches + divanHeightInches + legHeightInches
-    for (const s of nonSofa) {
-      if (s.itemCategory === "BEDFRAME") {
-        const parts = [s.sizeLabel, s.fabricCode].filter(Boolean);
-        s.wipLabel = parts.join(" | ");
-        const isDivanOnly = (s.productCode || "").toUpperCase().startsWith("DIVAN");
-        // Divan-only: every box is a Divan. Full BF: pieceNo 1 = HB, rest = Divan.
-        if (!isDivanOnly && s.pieceNo === 1) {
-          const totalH = (s.gapInches ?? 0) + (s.divanHeightInches ?? 0) + (s.legHeightInches ?? 0);
-          s.boxLabel = totalH > 0
-            ? `${s.productCode}-HB${totalH}"`
-            : `${s.productCode}-HB`;
-          s.pieceName = "HB";
-        } else {
-          const divanH = s.divanHeightInches != null ? `${s.divanHeightInches}"` : "";
-          const sizeLbl = s.sizeLabel || "";
-          s.boxLabel = divanH && sizeLbl
-            ? `${divanH} Divan-${sizeLbl}`
-            : `${divanH || sizeLbl} Divan`.trim() || (s.productCode + " Divan");
-          s.pieceName = "Divan";
-        }
-      }
-    }
-
-    // Bedframe legs — mirror the sofa leg behaviour, but PER BED (per PO
-    // line), because each bedframe SKU line picks its own leg in Maintenance.
-    // When a bed's leg height is ticked "pack separately" in the BEDFRAME leg
-    // catalog (legHeights), inject a synthetic leg piece for that bed:
-    //   - numbered last for the bed (e.g. HB + 2 Divan + Leg → leg is 4/4),
-    //   - badge shows the actual leg size (e.g. "6\" leg"),
-    //   - rendered 2-in-1 with the bed's FIRST piece (the headboard) via the
-    //     same comboPairKey machinery as sofa — never a standalone page.
-    // The HB box-height number is left exactly as-is (Wei Siang 2026-06-02:
-    // splitting the leg's packing does not change the headboard height).
-    const bedframeBeds = new Map<string, FgSticker[]>();
-    for (const s of nonSofa) {
-      if (s.itemCategory === "BEDFRAME" && s.salesOrderId) {
-        const bedKey = `${s.poId || s.poNo}__${s.unitNo}`;
-        const list = bedframeBeds.get(bedKey) ?? [];
-        list.push(s);
-        bedframeBeds.set(bedKey, list);
-      }
-    }
-    const bedframeLegStickers: FgSticker[] = [];
-    for (const [, bed] of bedframeBeds) {
-      const hasLegs = bed.some((s) =>
-        legPacksSeparately(s.legHeightInches, bedframeLegHeightOptions),
-      );
-      if (!hasLegs) continue;
-      bed.sort((a, b) => a.pieceNo - b.pieceNo);
-      const totalWithLeg = bed.length + 1;
-      const heights = Array.from(
-        new Set(
-          bed
-            .map((s) => s.legHeightInches)
-            .filter((h): h is number => h !== null && h !== undefined && h > 0),
-        ),
-      ).sort((a, b) => a - b);
-      const legsInfo = heights.length ? heights.map((h) => `${h}"`).join(", ") : "";
-      // Bump every real piece's total so they read 1/4, 2/4, 3/4...; keep
-      // their existing pieceNo (HB = 1, Divans follow) and HB box label.
-      for (const s of bed) s.totalPieces = totalWithLeg;
-      const first = bed[0]; // HB for a full bedframe, first Divan for divan-only
-      const legBadge = legsInfo ? `${legsInfo} leg` : "leg";
-      bedframeLegStickers.push({
-        ...first,
-        key: `legs-${first.key}`,
-        unitSerial: `${first.unitSerial}-LEGS`,
-        shortCode: "LEGS",
-        pieceNo: totalWithLeg,
-        totalPieces: totalWithLeg,
-        pieceName: legBadge,
-        isSyntheticLegs: true,
-        comboPairKey: first.key,
-        legsInfo: legsInfo || first.legsInfo,
-      });
-    }
-    nonSofa.push(...bedframeLegStickers);
-
-    const aggregated: FgSticker[] = [...nonSofa];
-    for (const [soId, group] of sofaBySo) {
-      // Deterministic order so renumbering is stable across loads.
-      group.sort((a, b) =>
-        a.poNo.localeCompare(b.poNo) ||
-        a.unitNo - b.unitNo ||
-        a.pieceNo - b.pieceNo,
-      );
-      // Wei Siang 2026-05-14 clarified the leg behaviour: KEEP the
-      // synthetic leg sticker (so the piece count is correct, e.g.
-      // 4/4 for "3 sofa + 1 leg"), but RENDER it as a 2-in-1 with
-      // Compartment 1's physical card — never as a standalone fourth
-      // page. The comboPairKey + pair-lookup below already implements
-      // the 2-in-1 visual; just hasLegs needs to track real legs
-      // again so the legs sticker actually gets generated.
-      //
-      // The leg now becomes its own piece when ANY sofa line in the SO
-      // carries a leg height whose catalog "Pack leg separately" flag is
-      // ticked (legPacksSeparately resolves the flag, falling back to the
-      // legacy >1" rule for un-flagged / unknown heights).
-      const hasLegs = group.some(
-        (s) => legPacksSeparately(s.legHeightInches, legHeightOptions),
-      );
-      const rawPillows = pillowsBySo.get(soId) ?? [];
-      // Group pillows by productCode so the badge shows
-      // "Square Pillow x3" instead of producing 3 separate stickers.
-      // Each group → 1 representative sticker (uses the first fg_unit's
-      // QR; others are dropped from rendering).
-      const pillowGroups = new Map<string, FgSticker[]>();
-      for (const p of rawPillows) {
-        const k = p.productCode || p.productName || "PILLOW";
-        const list = pillowGroups.get(k) ?? [];
-        list.push(p);
-        pillowGroups.set(k, list);
-      }
-      const hasPillow = pillowGroups.size > 0;
-      const compartmentCount = group.length;
-      const totalPacks =
-        compartmentCount + (hasLegs ? 1 : 0) + pillowGroups.size;
-
-      // Sofa fullCompartment label — joined productCodes of every sofa PO
-      // in the SO (preserving order + duplicates) with shared-prefix
-      // stripping. Same string lives on every compartment sticker so the
-      // packer sees the full sofa config on each box.
-      const fullCompartment = joinModelLabel(group.map((s) => s.productCode));
-      // Sofa legs summary — distinct heights across the SO. Usually one
-      // height; multi-height SOs surface all values.
-      const legHeights = Array.from(
-        new Set(
-          group
-            .map((s) => s.legHeightInches)
-            .filter((h): h is number => h !== null && h !== undefined && h > 0),
-        ),
-      ).sort((a, b) => a - b);
-      const legsInfo =
-        legHeights.length === 0
-          ? ""
-          : legHeights.map((h) => `${h}"`).join(", ");
-
-      // Renumber sofa compartments. Wei Siang spec 2026-05-10:
-      //   Sofas: 1, 2, ..., N (in SO line order)
-      //   Leg (if any): N+1 (after ALL sofas, not position 2)
-      //   Pillow (if any): N+2 (after leg) — or N+1 if no leg
-      // Physical 2合1 pairings unchanged: Leg shares Compartment 1's
-      // box, Pillow shares the LAST compartment's box.
-      group.forEach((s, idx) => {
-        s.pieceNo = idx + 1;
-        s.totalPieces = totalPacks;
-        s.wipLabel = fullCompartment;
-        // boxLabel = SO-wide joined fullCompartment so the WIP body
-        // line is meaningfully DIFFERENT from the productCode header.
-        // (Listing format = productCode but that duplicates the header
-        // — packer wants to see all sibling components on the sticker.)
-        s.boxLabel = fullCompartment;
-        s.pieceName = "sofa";
-        if (legsInfo) s.legsInfo = legsInfo;
-      });
-
-      // Build the output in pieceNo order:
-      //   Sofas 1..N (in SO line order)
-      //   Leg at N+1 (if any) — physically 2合1 with Compartment 1
-      //   Pillows at N+1+i (or N+2 with leg, etc) — first pillow 2合1
-      //     with the LAST sofa compartment
-      // Pairing direction: secondary.comboPairKey → primary. The
-      // render-time lookup walks the sticker list and finds any
-      // secondary whose comboPairKey points back to a given primary,
-      // so primary cards display their paired secondary inline.
-      const compartment1 = group[0];
-      const lastCompartment = group[group.length - 1];
-
-      const outputForSo: FgSticker[] = [];
-      // Sofas first, in order
-      outputForSo.push(...group);
-      // Leg (after all sofas, position N+1)
-      if (hasLegs) {
-        const legsKey = `legs-${compartment1.salesOrderId}`;
-        const legBadge = legsInfo ? `${legsInfo} leg` : "leg";
-        const legsSticker: FgSticker = {
-          ...compartment1,
-          key: legsKey,
-          unitSerial: `${compartment1.salesOrderNo || compartment1.salesOrderId}-LEGS`,
-          shortCode: "LEGS",
-          pieceNo: compartmentCount + 1,
-          totalPieces: totalPacks,
-          pieceName: legBadge,
-          boxLabel: fullCompartment,
-          isSyntheticLegs: true,
-          comboPairKey: compartment1.key,
-          wipLabel: fullCompartment,
-          legsInfo: legsInfo || compartment1.legsInfo,
-        };
-        outputForSo.push(legsSticker);
-      }
-      // Pillows (after leg, last)
-      if (hasPillow) {
-        const legShift = hasLegs ? 1 : 0;
-        let pillowIdx = 0;
-        for (const [, pillowGroup] of pillowGroups) {
-          const rep = pillowGroup[0];
-          const qty = pillowGroup.length;
-          const name = rep.productName || rep.productCode || "Pillow";
-          // Include fabric color so packers see "Square Pillow KN390-2 x3"
-          // instead of just "Square Pillow x3" — color is what differentiates
-          // pillow groups within the same SO.
-          const fabric = rep.fabricCode ? ` ${rep.fabricCode}` : "";
-          const labelWithFabric = `${name}${fabric} x${qty}`;
-          rep.pieceNo = compartmentCount + legShift + 1 + pillowIdx;
-          rep.totalPieces = totalPacks;
-          rep.wipLabel = fullCompartment;
-          rep.boxLabel = labelWithFabric;
-          rep.pieceName = labelWithFabric;
-          if (pillowIdx === 0) {
-            rep.comboPairKey = lastCompartment.key;
-            rep.isSyntheticPillow = true;
-          }
-          outputForSo.push(rep);
-          pillowIdx++;
-        }
-      }
-
-      aggregated.push(...outputForSo);
-    }
-
-    return aggregated;
+    return aggregateFgStickers(all, ordersToProcess, legHeightOptions, bedframeLegHeightOptions);
   }, []);
 
   const loadPackingHeadersForFibre = useCallback(
@@ -5666,19 +5190,19 @@ export default function ProductionPage({
     setPrintingJobCards(true);
     try {
       const packingHeaders = await loadPackingHeadersForFibre(onScreenStickers);
-      const setPositions = numberWithinSalesOrder(onScreenStickers);
+      const parts = fibreStickerParts(onScreenStickers, packingHeaders);
       const posWithoutPackingData = new Set<string>();
       const batch: JobCardSticker[] = await Promise.all(
         onScreenStickers.map(async (sticker, index) => {
-          const packingHeader = pickPackingHeaderForPo(packingHeaders, sticker.poNo);
-          if (!packingHeader) posWithoutPackingData.add(sticker.poNo);
+          const part = parts[index];
+          if (!part.fromPacking) posWithoutPackingData.add(sticker.poNo);
           return {
             ...sticker,
-            qrDataUrl: await getQRCodeSvgDataURL(sticker.qrPayload),
+            qrDataUrl: await getQRCodeDataURL(sticker.qrPayload, 600),
             fibre: {
-              header: packingHeader ?? buildFallbackPackingHeader(sticker),
-              componentLabel: componentBadgeLabel(sticker),
-              setPosition: setPositions[index],
+              header: part.header,
+              componentLabel: componentBadgeLabel(sticker, getVariantsConfigSync()?.wipTypes),
+              setPosition: part.setPosition,
             },
           };
         }),
@@ -5711,14 +5235,8 @@ export default function ProductionPage({
   const enrichWithPackingTokens = useCallback(
     async (stickers: FgSticker[]): Promise<FgSticker[]> => {
       if (stickers.length === 0) return stickers;
-      const realPieces = stickers.filter(
-        (s) => !s.isSyntheticLegs && !s.isSyntheticPillow && s.poNo,
-      );
-      if (realPieces.length === 0) return stickers;
-      const items = realPieces.map((s) => ({
-        poNo: s.poNo,
-        pieceName: s.pieceName,
-      }));
+      const items = packingTokenItems(stickers);
+      if (items.length === 0) return stickers;
       try {
         const res = await fetch(
           "/api/production-orders/packing-rack-tokens",
@@ -5738,19 +5256,7 @@ export default function ProductionPage({
         };
         const tokens = j?.data?.tokens;
         if (!tokens || typeof tokens !== "object") return stickers;
-        const cardIds = j?.data?.cardIds;
-        return stickers.map((s) => {
-          const key = `${s.poNo}|${s.pieceName}`;
-          const token = tokens[key];
-          const jcId =
-            cardIds && typeof cardIds === "object" ? cardIds[key] : undefined;
-          if (!token && !jcId) return s;
-          return {
-            ...s,
-            ...(token ? { packingToken: token } : {}),
-            ...(jcId ? { packingJobCardId: jcId } : {}),
-          };
-        });
+        return withPackingTokens(stickers, tokens, j?.data?.cardIds);
       } catch {
         // Network hiccup — keep the /worker/scan fallback on every sticker.
         return stickers;
@@ -5768,38 +5274,10 @@ export default function ProductionPage({
   // sites — on-screen primary, pillow pair, print primary, print pillow — build
   // the URL identically and can never drift.
   const packingStickerUrl = useCallback(
-    (s: {
-      poNo: string;
-      pieceNo: number;
-      totalPieces: number;
-      pieceName: string;
-      packingToken?: string;
-      packingJobCardId?: string;
-    }): string => {
+    (s: Parameters<typeof sharedPackingStickerUrl>[1]): string =>
       // Canonical origin: a packing sticker printed from the legacy prod
       // pages.dev URL still encodes erp.hookka.com (owner 2026-06-26).
-      const origin = appOrigin();
-      // Pass the piece number so each physical sticker of a multi-piece WIP gets
-      // its OWN public rack link (/p/<token>?p=<pieceNo>) and can be racked
-      // separately. Single-piece cards (pieceNo 1, totalPieces 1) still send
-      // ?p=1 — harmless, the route only diverges from card-level when the piece
-      // actually carries a per-piece rack.
-      if (s.packingToken)
-        return packingRackScanUrl(origin, s.packingToken, s.pieceNo);
-      // Fallback deep-link. ADD &jc=<packing card id> when known so the scan
-      // resolves by the stable card id even if the printed poNo drifted (TASK
-      // 2). Additive — po=/p=/t=/pn= unchanged, so OLD stickers (and stickers
-      // minted before a card id was available) still resolve exactly as before.
-      let url = `${origin}/worker/scan?op=FG-PACKING&po=${encodeURIComponent(
-        s.poNo,
-      )}&p=${s.pieceNo}&t=${s.totalPieces}&pn=${encodeURIComponent(
-        s.pieceName,
-      )}`;
-      if (s.packingJobCardId) {
-        url += `&jc=${encodeURIComponent(s.packingJobCardId)}`;
-      }
-      return url;
-    },
+      sharedPackingStickerUrl(appOrigin(), s),
     [],
   );
 
@@ -5948,32 +5426,38 @@ export default function ProductionPage({
       // companySOId pulls all its compartments); visible grid → the visible po
       // ids. The free-text Search path matches any field, so it can't be
       // pre-scoped — it keeps the full fetch.
+      const searchFrag = q ? `&q=${encodeURIComponent(q)}` : "";
       const FETCH_BASE =
         "/api/production-orders?fields=minimal&include=jobCards";
       let scopeTokens: string[] = [];
+      // The visible rows' SO numbers ride along so the SAME order's pillows
+      // load too: pillows never pass Foam Bonding, so they are not in this
+      // grid, yet they are part of the order's packing (pillow carton, and
+      // the sofa's x/N count). Owner 2026-11-20.
+      const visibleSoIds = Array.from(new Set(visibleRows.map((r) => r.soId || "").filter(Boolean)));
       if (hasSelectionScope) scopeTokens = Array.from(selSoIds);
       else if (!q && hasGridScope)
-        scopeTokens = visibleRows.map((r) => r.poId || "").filter(Boolean);
+        scopeTokens = [...visibleRows.map((r) => r.poId || "").filter(Boolean), ...visibleSoIds];
+      // A typed search is matched on the server and never widens to the whole
+      // org. If the server had to cut the matches, stop: a short packing run
+      // is worse than asking the user to narrow the search.
       const url =
         scopeTokens.length > 0
-          ? `${FETCH_BASE}&scope=${encodeURIComponent(scopeTokens.join(","))}`
-          : FETCH_BASE;
+          ? `${FETCH_BASE}${searchFrag}&scope=${encodeURIComponent(scopeTokens.join(","))}`
+          : `${FETCH_BASE}${searchFrag}`;
       const res = await fetch(url, { credentials: "include" });
       const json = (await res.json().catch(() => null)) as
-        | { success?: boolean; data?: ProductionOrder[] }
+        | { success?: boolean; data?: ProductionOrder[]; truncated?: boolean }
         | null;
-      let all: ProductionOrder[] = json?.success && Array.isArray(json.data) ? json.data : [];
-      // Safety net: a scoped fetch that returned nothing falls back to the full
-      // fetch so packing is never silently short.
-      if (all.length === 0 && url !== FETCH_BASE) {
-        const r2 = await fetch(FETCH_BASE, { credentials: "include" });
-        const j2 = (await r2.json().catch(() => null)) as
-          | { success?: boolean; data?: ProductionOrder[] }
-          | null;
-        all = j2?.success && Array.isArray(j2.data) ? j2.data : [];
+      const all: ProductionOrder[] = json?.success && Array.isArray(json.data) ? json.data : [];
+      if (json?.truncated === true) {
+        toast.warning("Too many matches. Narrow the search so every packing sticker is included.");
+        return [];
       }
       if (all.length === 0) {
-        toast.warning("Could not load production orders.");
+        if (!json?.success) toast.warning("Could not load production orders.");
+        else if (q) toast.warning("Nothing found for that search.");
+        else toast.warning("Nothing found for the selected orders.");
         return [];
       }
       let scoped: ProductionOrder[];
@@ -6002,7 +5486,15 @@ export default function ProductionPage({
         const poIds = new Set(
           visibleRows.map((r) => r.poId || "").filter(Boolean),
         );
-        scoped = all.filter((o) => poIds.has(o.id));
+        const soSet = new Set(visibleSoIds);
+        const isPillowPo = (o: ProductionOrder) =>
+          (o.itemCategory || "").toUpperCase() === "ACCESSORY" &&
+          /pillow/i.test(`${o.productName || ""} ${o.productCode || ""}`);
+        scoped = all.filter(
+          (o) =>
+            poIds.has(o.id) ||
+            (isPillowPo(o) && (soSet.has(o.companySOId || "") || soSet.has(o.companyCOId || ""))),
+        );
       }
       if (scoped.length === 0) {
         toast.warning(
@@ -6176,8 +5668,8 @@ export default function ProductionPage({
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // Once the batch container is rendered, fire the print dialog. Small
-  // timeout lets React paint the hidden container first; the job-card QRs
-  // are already built as data URLs by handlePrintJobCardStickers.
+  // timeout lets React paint the hidden container first; QR images are
+  // external URLs but that's OK — the dialog waits for them to load.
   // P4.3 final: replaced raw setTimeout-in-effect with useTimeout, which
   // pauses on document.hidden and auto-clears on unmount. The inner
   // post-print cleanup is intentionally still raw — it fires from inside
@@ -6203,25 +5695,26 @@ export default function ProductionPage({
         setFgPrintRequested(false);
         return;
       }
-      whenQrsReady(document.getElementById("batch-fg-print"), () => {
-        window.print();
-        // Don't clear fgStickers here anymore — the on-screen preview on UPH/
-        // PACK tabs depends on that state. Reset just the print-requested flag.
-        // eslint-disable-next-line no-restricted-syntax -- one-shot post-print state cleanup, fires from print callback
-        setTimeout(() => setFgPrintRequested(false), 500);
-      });
+      window.print();
+      // Don't clear fgStickers here anymore — the on-screen preview on UPH/
+      // PACK tabs depends on that state. Reset just the print-requested flag.
+      // eslint-disable-next-line no-restricted-syntax -- one-shot post-print state cleanup, fires from print callback
+      setTimeout(() => setFgPrintRequested(false), 500);
     },
-    // The print-only <QRImg> instances are `eager` (an IntersectionObserver
-    // never fires inside a `display: none` parent, BUG 2026-05-12 blank FG
-    // prints). This used to be a fixed 1500 ms guess at how long ~100 PNG
-    // QRs took; a bigger batch printed grey placeholders and a small one sat
-    // idle. Now 300 ms for React to mount the tree, then whenQrsReady waits
-    // until the last QR is drawn (SVG, ~1 ms each).
-    fgPrintRequested ? 300 : null,
+    // 1500ms — gives the eager <QRImg> tree time to generate all QR data
+    // URLs before window.print() fires. Pre-2026-05-12 this was 300ms
+    // under the (incorrect) assumption that mounting the tree inside the
+    // hidden print container would let IntersectionObserver kick off QR
+    // generation. The observer never fires for `display: none` parents,
+    // so the QRs would stay as gray placeholders → operator-reported
+    // blank/broken FG sticker prints. The `eager` flag on the print-only
+    // <QRImg> instances below skips the observer; this bumped delay
+    // accommodates ~100 sequential 500px QR generations (~10-30ms each).
+    fgPrintRequested ? 1500 : null,
   );
 
   // Foam-tab print timer — mirror of the PACKING-tab timer above. Same
-  // mount delay + QR-ready wait; clears `foamPrintStickers` after the dialog
+  // 1500ms QR-settle delay; clears `foamPrintStickers` after the dialog
   // closes (the foam state is single-use per click, unlike `fgStickers`
   // which keeps the PACKING preview tiles alive between prints).
   useTimeout(
@@ -6230,16 +5723,14 @@ export default function ProductionPage({
         setFoamPrintRequested(false);
         return;
       }
-      whenQrsReady(document.getElementById("batch-fg-print"), () => {
-        window.print();
-        // eslint-disable-next-line no-restricted-syntax -- one-shot post-print cleanup, fires from print callback
-        setTimeout(() => {
-          setFoamPrintRequested(false);
-          setFoamPrintStickers([]);
-        }, 500);
-      });
+      window.print();
+      // eslint-disable-next-line no-restricted-syntax -- one-shot post-print cleanup, fires from print callback
+      setTimeout(() => {
+        setFoamPrintRequested(false);
+        setFoamPrintStickers([]);
+      }, 500);
     },
-    foamPrintRequested ? 300 : null,
+    foamPrintRequested ? 1500 : null,
   );
 
   // Print the current filtered schedule as an A4 landscape listing. Opens
@@ -6318,7 +5809,19 @@ export default function ProductionPage({
     return () => { cancelled = true; };
   }, [activeTab]);
 
-  const handlePrintSchedule = useCallback((markDecision: boolean | null = null) => {
+  useEffect(() => {
+    if (activeTab !== "FAB_CUT") return;
+    let cancelled = false;
+    fetch("/api/cnc-cut-list/layouts", { credentials: "include" })
+      .then((r) => (r.ok ? (r.json() as Promise<{ success?: boolean; data?: typeof cutLookups }>) : null))
+      .then((j) => {
+        if (!cancelled && j?.success && j.data) setCutLookups(j.data);
+      })
+      .catch(() => { /* columns stay blank; the schedule still prints */ });
+    return () => { cancelled = true; };
+  }, [activeTab, cutLookupsTick]);
+
+  const handlePrintSchedule = useCallback((markDecision: boolean | null = null, asExcel = false) => {
     const today = new Date().toLocaleDateString("en-MY", {
       year: "numeric", month: "short", day: "numeric",
     });
@@ -6395,6 +5898,7 @@ export default function ProductionPage({
           <td class="so">${o.poNo || ""}</td>
           <td class="prod"><b>${o.productCode || ""}</b><br/><small>${details.join(" · ")}</small></td>
           <td>${o.customerName || ""}</td>
+          <td class="so">${o.customerPOId || ""}</td>
           <td class="num">${o.quantity || ""}</td>
           <td>${fmt(o.customerDeliveryDate || "")}</td>
           <td>${fmt(o.hookkaExpectedDD || "")}</td>
@@ -6408,6 +5912,7 @@ export default function ProductionPage({
               <th>SO ID</th>
               <th>Product</th>
               <th>Customer</th>
+              <th>PO No</th>
               <th class="num">Qty</th>
               <th>Cust DD</th>
               <th>Our DD</th>
@@ -6416,8 +5921,8 @@ export default function ProductionPage({
           </thead>
           <tbody>${rowsHtml}</tbody>
         </table>`;
-      // 6 fixed columns (SO ID, Product, Customer, Qty, Cust DD, Our DD) + 8 dept matrix columns.
-      columnCount = 6 + DEPARTMENTS.length;
+      // 7 fixed columns (SO ID, Product, Customer, PO No, Qty, Cust DD, Our DD) + 8 dept matrix columns.
+      columnCount = 7 + DEPARTMENTS.length;
     } else {
       // Dept sub-tab: print template mirrors the on-screen Production Sheet
       // columns 1:1 so the operator sees the same data on paper. Trimmed to
@@ -6459,7 +5964,7 @@ export default function ProductionPage({
       const unsentPrintRows = printRows.filter((r) => !r.distributedAt && r.jobCardId);
       if (unsentPrintRows.length > 0) {
         if (markDecision === null) {
-          setPrintSentPrompt({ count: unsentPrintRows.length, which: "schedule" });
+          setPrintSentPrompt({ count: unsentPrintRows.length, which: asExcel ? "excel" : "schedule" });
           return;
         }
         if (markDecision === true) {
@@ -6580,6 +6085,42 @@ export default function ProductionPage({
       // phone marks that WIP complete — the same scan as the sticker QR for the
       // no-sticker depts. Off by default; when hidden the schedule is
       // byte-identical to before this feature.
+      // HK-0036 "Group by colour": one block = one nesting job (bedframe by
+      // colour, sofa by model + colour), rows earliest due first. Off → one block
+      // with no heading, so the printout is byte-identical to before.
+      const blocks =
+        activeTab === "FAB_CUT" && cutGroupByColour
+          ? groupForCutting(printRows).map((g) => {
+              const mk = groupMarkers(g.rows, cutLookups.markers);
+              const head = [
+                `${g.label} (${g.rows.length})`,
+                ...(mk.names.length ? [mk.names.join(", ")] : []),
+                ...(mk.metres != null ? [`${mk.metres} m`] : []),
+              ].join(" · ");
+              return { head, rows: g.rows };
+            })
+          : [{ head: "", rows: printRows }];
+      if (asExcel) {
+        // Same rows, columns and blocks as the printout; cells are the raw
+        // values (ISO dates, plain text), only the dept pills are re-worded.
+        const xCols = orderedColumns.filter((c) => c.key !== "scanCode");
+        const plain = (c: Column<DeptRow>, r: DeptRow): string | number => {
+          if (/^sched_[A-Z_]+\.sortKey$/.test(c.key)) {
+            return renderPillFor(r, c.key.slice(6, -8)).replace(/<[^>]+>/g, "");
+          }
+          const v = (r as unknown as Record<string, unknown>)[c.key];
+          if (typeof v === "number") return v;
+          return v == null ? "" : String(v);
+        };
+        const aoa: (string | number)[][] = [xCols.map((c) => c.label)];
+        for (const b of blocks) {
+          if (b.head) aoa.push([b.head]);
+          for (const r of b.rows) aoa.push(xCols.map((c) => plain(c, r)));
+        }
+        const stamp = todayYmdMY();
+        void exportReportXlsx(`production-schedule-${activeTab.toLowerCase()}-${stamp}.xlsx`, "Schedule", aoa);
+        return;
+      }
       const showScan = orderedColumns.some((c) => c.key === "scanCode");
       const barcodeByJc = new Map<string, string>();
       if (showScan) {
@@ -6635,16 +6176,21 @@ export default function ProductionPage({
       const headerCellsHtml = orderedColumns
         .map((c) => `<th${cellClassFor(c) ? ` class="${cellClassFor(c)}"` : ""}>${escapeHtml(c.label)}</th>`)
         .join("");
-      const rowsHtml = printRows
-        .map((r) => {
-          const cells = orderedColumns
-            .map((c) => {
-              const cls = cellClassFor(c);
-              return `<td${cls ? ` class="${cls}"` : ""}>${renderCell(c, r)}</td>`;
+      const rowsHtml = blocks
+        .map((b) =>
+          (b.head ? `<tr class="grp"><td colspan="${orderedColumns.length}">${escapeHtml(b.head)}</td></tr>` : "") +
+          b.rows
+            .map((r) => {
+              const cells = orderedColumns
+                .map((c) => {
+                  const cls = cellClassFor(c);
+                  return `<td${cls ? ` class="${cls}"` : ""}>${renderCell(c, r)}</td>`;
+                })
+                .join("");
+              return `<tr>${cells}</tr>`;
             })
-            .join("");
-          return `<tr>${cells}</tr>`;
-        })
+            .join(""),
+        )
         .join("");
       body = `
         <table class="schedule">
@@ -6753,6 +6299,7 @@ export default function ProductionPage({
        code matches the piece. Wraps on word breaks (it's a readable name). */
     table.schedule td.bc .bccode { display: block; font-family: Arial, sans-serif; font-size: 9px; line-height: 1.1; color: #000; margin-top: 1px; word-break: normal; overflow-wrap: anywhere; }
     table.schedule td.so { font-weight: 700; white-space: nowrap; }
+    table.schedule tr.grp td { font-weight: 700; border-top: 1.5px solid #000; padding-top: ${sizes.padY + 3}px; }
     table.schedule td.prod small,
     table.schedule tbody small { color: #555; font-size: ${sizes.small}px; }
     td.m.done    { background: #fff; color: #000; font-weight: 700; }
@@ -6827,7 +6374,7 @@ export default function ProductionPage({
     filteredOrders.length,
     fltSearch, fltCustomer, fltState, fltCategory, fltDueFrom, fltDueTo, incompleteOnly,
     gridFilterIdSet, gridFilteredDeptRows,
-    saveAllNow, toast,
+    saveAllNow, toast, cutGroupByColour, cutLookups.markers,
   ]);
 
   // "Total Listing" — sibling to handlePrintSchedule. Same filter inputs,
@@ -7265,6 +6812,15 @@ export default function ProductionPage({
       className="cursor-pointer align-middle"
     />
   );
+  const pickFilter = (col: OverviewPickCol) => (
+    <TextAndPickFilter
+      text={overviewFilters[col]}
+      onText={(v) => setOverviewFilters((p) => ({ ...p, [col]: v }))}
+      options={Array.from(new Set(orders.map((o) => overviewPickValue(o, col)).filter(Boolean))).sort()}
+      picked={overviewFilters.picks[col] || []}
+      onPick={(next) => setOverviewFilters((p) => ({ ...p, picks: { ...p.picks, [col]: next } }))}
+    />
+  );
   const overviewFieldFilters: {
     key: (typeof OVERVIEW_FIXED_COLS)[number];
     label: string;
@@ -7274,24 +6830,12 @@ export default function ProductionPage({
     {
       key: "soId",
       label: "SO ID",
-      render: () => (
-        <TextContainsFilter
-          value={overviewFilters.soId}
-          onChange={(v) => setOverviewFilters((p) => ({ ...p, soId: v }))}
-          placeholder="Contains…"
-        />
-      ),
+      render: () => pickFilter("soId"),
     },
     {
       key: "product",
       label: "Product",
-      render: () => (
-        <TextContainsFilter
-          value={overviewFilters.product}
-          onChange={(v) => setOverviewFilters((p) => ({ ...p, product: v }))}
-          placeholder="Contains…"
-        />
-      ),
+      render: () => pickFilter("product"),
     },
     {
       key: "customer",
@@ -7307,24 +6851,12 @@ export default function ProductionPage({
     {
       key: "customerPO",
       label: "Customer PO",
-      render: () => (
-        <TextContainsFilter
-          value={overviewFilters.customerPO}
-          onChange={(v) => setOverviewFilters((p) => ({ ...p, customerPO: v }))}
-          placeholder="Contains…"
-        />
-      ),
+      render: () => pickFilter("customerPO"),
     },
     {
       key: "specialOrder",
       label: "Special Order",
-      render: () => (
-        <TextContainsFilter
-          value={overviewFilters.specialOrder}
-          onChange={(v) => setOverviewFilters((p) => ({ ...p, specialOrder: v }))}
-          placeholder="Contains…"
-        />
-      ),
+      render: () => pickFilter("specialOrder"),
     },
     {
       key: "qty",
@@ -7604,7 +7136,7 @@ export default function ProductionPage({
           <p className="text-xs text-[#6B7280]">Real-time production status across all 8 departments</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {/* R7 — the button carries the permission its endpoint does
+          {/* R7 - the button carries the permission its endpoint does
               (production-orders:create). Offering a button that can only 403
               is how an operator learns to distrust the screen. */}
           {canCreateStockPO && (
@@ -7617,6 +7149,16 @@ export default function ProductionPage({
             </Button>
           )}
           <Button variant="outline" onClick={() => navigate("/planning?tab=tracker")}>Master Tracker</Button>
+          {/* Always visible on Overview (HK-0025: the only other entry is the yellow
+              "N selected" bar, which Violet never saw). Disabled until orders are ticked. */}
+          {canSendNotice && activeTab === "ALL" && (<span title={selectedOverviewOrders.length === 0 ? "Tick one or more orders first" : undefined}>
+            <Button variant="outline" disabled={selectedOverviewOrders.length === 0} onClick={() => setOverviewNotifyOpen(true)}>
+              Send Notification
+            </Button></span>
+          )}
+          {SEQUENCE_UNLOCK_ROLES.has(String(getCurrentUser()?.role ?? "").toUpperCase()) && (
+            <Button variant="outline" onClick={() => navigate("/production/sequence-unlocks")}>Unlock report</Button>
+          )}
           {/* Print Schedule mode picker. Detailed = one row per PO/JC
               (handlePrintSchedule). Total Listing = rows merged by
               model+spec for the floor (handlePrintTotalListing). Both
@@ -7646,12 +7188,29 @@ export default function ProductionPage({
           >
             Print Schedule
           </Button>
+          {/* HK-0036: nesting-job blocks + the same view as Excel for the
+              ETMark operator. Detailed mode only; both start OFF/unused. */}
+          {activeTab === "FAB_CUT" && printMode === "detailed" && (
+            <>
+              <label className="flex items-center gap-1.5 text-xs text-[#6B7280]" title="Bedframe by colour, sofa by model + colour; earliest due first">
+                <input
+                  type="checkbox"
+                  checked={cutGroupByColour}
+                  onChange={(e) => setCutGroupByColour(e.target.checked)}
+                />
+                Group by colour
+              </label>
+              <Button variant="outline" onClick={() => handlePrintSchedule(null, true)}>
+                Download Excel
+              </Button>
+            </>
+          )}
           {/* UPHOLSTERY & PACKING scan the finished good, not job cards. Keep
               the FG sticker entry point for those depts only; the QR Stickers
               section below handles job-card printing for all others via its
               own "Print All" button. */}
           {(activeTab === "UPHOLSTERY" || activeTab === "PACKING") && (
-            <Button variant="outline" onClick={handlePrintFgStickers}>Print FG Stickers</Button>
+            <Button variant="outline" onClick={handlePrintFgStickers}>Print Packing Stickers</Button>
           )}
           {/* Foam Bonding packing-stickers entry point was MOVED out of
               this header on 2026-05-24 per Wei Siang: he wanted the
@@ -7665,6 +7224,21 @@ export default function ProductionPage({
       {/* Filter bar — applies to Overview matrix AND all dept sub-tabs.
           While the response is in-flight the page shows a spinner below.
           The "Refresh" button forces a re-fetch. */}
+      {ordersResp?.truncated === true && (
+        <div className="text-xs text-amber-700 flex items-center gap-2">
+          {`Showing the newest ${ordersResp?.limit ?? ""} matches. Type more to narrow the search.`}
+          {ordersResp?.canLoadMore === true && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={ordersFetching()}
+              onClick={() => setSearchMore({ q: fltSearch.trim(), rows: (ordersResp?.limit ?? 0) + 200 })}
+            >
+              Load more
+            </Button>
+          )}
+        </div>
+      )}
       <div className="rounded-lg border border-[#E6E0D9] bg-white p-3 flex flex-wrap gap-2 items-center">
         <input
           type="text"
@@ -8617,17 +8191,7 @@ export default function ProductionPage({
                   </div>
                 )}
               </div>
-              <div className="px-3 py-1.5 text-xs text-[#6B7280] truncate flex items-center gap-1.5">
-                {/* R16 — a stock PO has no customer behind it until it is
-                    allocated. Marked here so the floor never reads "Factory
-                    Stock" as just another customer name. */}
-                {order.isStock && (
-                  <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-[#6B5C32]/10 text-[#6B5C32]">
-                    Stock
-                  </span>
-                )}
-                <span className="truncate">{order.customerName}</span>
-              </div>
+              <div className="px-3 py-1.5 text-xs text-[#6B7280] truncate flex items-center">{order.customerName}</div>
               <div
                 className="px-3 py-1.5 text-xs text-[#1F1D1B] doc-number truncate flex items-center"
                 title={order.customerPOId || ""}
@@ -8795,7 +8359,7 @@ export default function ProductionPage({
           the Production Sheet count above, 1:1 (FAB_CUT respects the per-
           PO fabric merge, UPHOLSTERY gets one sticker per job card).
           Hidden on Overview (dashboard) and on Packing (which uses the
-          richer FG Sticker Preview below — each physical box carries its
+          richer Packing Sticker Preview below — each physical box carries its
           own piece-N-of-M numbering that differs between bedframes and
           sofas). Horizontally scrollable so the row stays one line. */}
       {activeTab !== "ALL" && activeTab !== "PACKING" && (
@@ -8929,7 +8493,11 @@ export default function ProductionPage({
                   >
                     {printingFabSew ? "Generating…" : "Print Fab Sew Stickers"}
                   </Button>
-                  <CutListButton />
+                  <PltUploadButton
+                    rows={deptRows}
+                    markers={cutLookups.markers}
+                    onChanged={() => setCutLookupsTick((n) => n + 1)}
+                  />
                 </>
               );
             })()}
@@ -9103,10 +8671,11 @@ export default function ProductionPage({
                           <div className="truncate"><span className="inline-block w-[58px] font-semibold text-[#6B7280]">Our SO</span>: {s.salesOrderNo || "—"}</div>
                           <div className="truncate"><span className="inline-block w-[58px] font-semibold text-[#6B7280]">Model</span>: <span className="font-bold">{s.productCode || "—"}</span></div>
                           {s.boxLabel && (
-                            <div className="truncate"><span className="inline-block w-[58px] font-semibold text-[#6B7280]">WIP</span>: {s.boxLabel}</div>
+                            <div className="truncate"><span className="inline-block w-[58px] font-semibold text-[#6B7280]">{s.isPillowCarton ? "For sofa" : "WIP"}</span>: {s.boxLabel}</div>
                           )}
                         </div>
                         <div className="border-t border-black my-1" />
+                        {s.isPillowCarton ? <PillowCartonLines s={s} scale="foam" /> : (<>
                         <div className="space-y-[1.5px] leading-tight text-[#1F1D1B]" style={{ fontSize: "9px" }}>
                           <div><span className="inline-block w-[58px] font-semibold text-[#6B7280]">Size</span>: {s.sizeLabel || "—"}</div>
                           {s.itemCategory === "SOFA" && s.seatSize && (
@@ -9131,6 +8700,7 @@ export default function ProductionPage({
                             >: {oemMarkFor(s) ? <span className="font-bold text-[#6B5C32]">{oemMarkFor(s)} </span> : null}{s.specialOrder ? <span className="font-bold text-[#9A3A2D]">★ {s.specialOrder}</span> : (oemMarkFor(s) ? null : "—")}</span>
                           </div>
                         )}
+                        </>)}
                         <div className="mt-auto pt-1 border-t border-dashed border-black flex items-end gap-1">
                           <QRImg
                             eager
@@ -9153,7 +8723,7 @@ export default function ProductionPage({
                             <div className="font-bold leading-none" style={{ fontSize: "18px" }}>
                               {s.pieceNo}/{s.totalPieces}
                             </div>
-                            <div className="font-bold uppercase" style={{ fontSize: "9px" }}>{s.pieceName}</div>
+                            <div className="font-bold uppercase" style={{ fontSize: "9px" }}>{s.isPillowCarton ? "PILLOW" : s.pieceName}</div>
                             <div className="text-[7px] text-[#888]">{s.shortCode}</div>
                           </div>
                           {pillowPair && (
@@ -9195,7 +8765,7 @@ export default function ProductionPage({
             <div className="flex items-center gap-2">
               <span className="h-2.5 w-2.5 rounded-full bg-[#6B5C32]" />
               <h2 className="text-sm font-semibold text-[#1F1D1B]">
-                FG Sticker Preview
+                Packing Sticker Preview
                 <span className="ml-2 text-xs font-normal text-[#8A7F73]">
                   {(() => {
                     // Two-source count, mirrors how UPH's QR Stickers
@@ -9352,7 +8922,7 @@ export default function ProductionPage({
                         </div>
                         {s.boxLabel && (
                           <div className="flex items-baseline gap-1">
-                            <span className="inline-block w-[72px] font-semibold text-[#6B7280] shrink-0">WIP</span>
+                            <span className="inline-block w-[72px] font-semibold text-[#6B7280] shrink-0">{s.isPillowCarton ? "For sofa" : "WIP"}</span>
                             <span
                               className="flex-1 min-w-0 truncate"
                               style={{
@@ -9364,6 +8934,7 @@ export default function ProductionPage({
                         )}
                       </div>
                       <div className="border-t border-[#E6E0D9] my-1" />
+                      {s.isPillowCarton ? <PillowCartonLines s={s} scale="screen" /> : (<>
                       <div className="space-y-[2px] text-[13px] leading-tight text-[#1F1D1B]">
                         <div className="truncate"><span className="inline-block w-[72px] font-semibold text-[#6B7280]">Size</span>: {s.sizeLabel || "—"}</div>
                         {s.itemCategory === "SOFA" && s.seatSize && (
@@ -9389,6 +8960,7 @@ export default function ProductionPage({
                           }}
                         >: {oemMarkFor(s) ? <span className="font-bold text-[#6B5C32]">{oemMarkFor(s)} </span> : null}{s.specialOrder ? <span className="font-bold text-[#9A3A2D]">★ {s.specialOrder}</span> : (oemMarkFor(s) ? null : "—")}</span>
                       </div>
+                      </>)}
                       {/* Wei Siang 2026-05-15 (revised again): leg moves
                           INTO the right column ABOVE the SOFA piece-name
                           / pieceNo. Single dashed separator at the top
@@ -9409,7 +8981,7 @@ export default function ProductionPage({
                               </>
                             )}
                             <div className="leading-tight truncate uppercase font-semibold text-[#6B7280]" style={{ fontSize: "10px" }}>
-                              {s.pieceName || "Packing"}
+                              {s.isPillowCarton ? "PILLOW" : (s.pieceName || "Packing")}
                             </div>
                             <div className="font-bold leading-tight" style={{ fontSize: "22px" }}>
                               {s.pieceNo}/{s.totalPieces}
@@ -9487,20 +9059,7 @@ export default function ProductionPage({
           <style>{`
             @media print {
               @page { size: ${useLargeSticker ? "100mm 150mm" : "50mm 75mm"}; margin: 0; }
-              /* visibility: hidden on ancestors still lets visible:visible
-                 descendants render. display:none would clip the whole chain,
-                 which is why the old body>* selector produced a blank page
-                 when the container was nested inside layout wrappers. */
-              html, body { background: #fff !important; }
-              body * { visibility: hidden !important; }
-              #batch-jobcard-print,
-              #batch-jobcard-print * { visibility: visible !important; }
-              #batch-jobcard-print {
-                position: absolute !important;
-                left: 0 !important; top: 0 !important;
-                width: ${useLargeSticker ? "100mm" : "50mm"} !important;
-                margin: 0 !important; padding: 0 !important;
-              }
+              ${labelPrintCss("batch-jobcard-print", useLargeSticker ? "100mm" : "50mm")}
               .sticker-jc-page {
                 width: ${useLargeSticker ? "100mm" : "50mm"} !important;
                 height: ${useLargeSticker ? "150mm" : "75mm"} !important;
@@ -9644,7 +9203,8 @@ export default function ProductionPage({
                               MAP that label (plus a case-insensitive wipName fallback
                               for legs / un-typed bedframe rows) to one of the six
                               human labels: HB / Divan / Base / Armrest / Cushion /
-                              Leg. A piece that maps to none of the six (whole/full
+                              Leg, or an extra WIP type's own name (Sandback,
+                              HK-0116). A piece that maps to none of them (whole/full
                               product, HEADREST, accessory) shows NO badge rather than
                               a wrong label. Boxed + large so it reads on a B/W print. */}
                           <div className="text-right leading-tight flex flex-col items-end gap-[1mm]">
@@ -9652,7 +9212,7 @@ export default function ProductionPage({
                               // Shared with the on-screen QR Stickers preview tile
                               // (renderLargeStickerTile) via componentBadgeLabel so
                               // the printout and the preview never drift.
-                              const label = componentBadgeLabel(s);
+                              const label = componentBadgeLabel(s, getVariantsConfigSync()?.wipTypes);
                               // No confident match → omit the badge.
                               if (!label) return null;
                               return (
@@ -9759,18 +9319,7 @@ export default function ProductionPage({
           <style>{`
             @media print {
               @page { size: 100mm 150mm; margin: 0; }
-              /* See jobcard block — visibility trick works through any
-                 layout nesting, display: none would hide the whole chain. */
-              html, body { background: #fff !important; }
-              body * { visibility: hidden !important; }
-              #batch-fg-print,
-              #batch-fg-print * { visibility: visible !important; }
-              #batch-fg-print {
-                position: absolute !important;
-                left: 0 !important; top: 0 !important;
-                width: 100mm !important;
-                margin: 0 !important; padding: 0 !important;
-              }
+              ${labelPrintCss("batch-fg-print", "100mm")}
               .sticker-fg-page {
                 width: 100mm !important; height: 150mm !important;
                 page-break-after: always;
@@ -9798,9 +9347,10 @@ export default function ProductionPage({
               the React reconciliation of ~1000 siblings made tab entry
               feel like the QR grid was opening (Wei Siang 2026-05-10:
               "一打开就直接 show 出来会很卡"). The handlePrintFgStickers
-              path flips fgPrintRequested true, and the useTimeout above
-              fires window.print() once whenQrsReady sees every `eager`
-              <QRImg> inside this hidden container drawn. The
+              path flips fgPrintRequested true, the useTimeout below
+              fires window.print() at ~1500ms — enough time for the
+              `eager` <QRImg> instances inside this hidden container to
+              generate all their data URLs synchronously on mount. The
               eager flag is required: IntersectionObserver never fires
               inside a `display: none` parent (operator-reported blank
               FG sticker bug 2026-05-12), so the on-screen lazy gate
@@ -9810,7 +9360,7 @@ export default function ProductionPage({
             {(() => {
               // Pick the active source. Mutually exclusive — both print
               // paths flip their flag and the useTimeout fires
-              // window.print() once the QRs are drawn; the operator can't click
+              // window.print() within 1500ms; the operator can't click
               // the second button in between because the first click
               // grabs focus into the OS print dialog.
               if (!fgPrintRequested && !foamPrintRequested) return null;
@@ -9870,12 +9420,12 @@ export default function ProductionPage({
                             long ones (e.g. 1030(HF)(W)-(Q)) shrink to fit, floor 11pt. */}
                         <span
                           className="font-bold whitespace-nowrap"
-                          style={{ fontSize: `${Math.max(11, Math.min(20, Math.round(250 / ((s.productCode || "—").length + 2))))}pt`, lineHeight: 1.1 }}
+                          style={{ fontSize: `${fgModelFontSizePt(s.productCode || "—")}pt`, lineHeight: 1.1 }}
                         >: {s.productCode || "—"}</span>
                       </div>
                       {s.boxLabel && (
                         <div className="flex items-baseline gap-[1mm]">
-                          <span className="font-semibold shrink-0" style={{ width: "30mm" }}>WIP</span>
+                          <span className="font-semibold shrink-0" style={{ width: "30mm" }}>{s.isPillowCarton ? "For sofa" : "WIP"}</span>
                           <span
                             className="flex-1 min-w-0 truncate"
                             style={{
@@ -9887,6 +9437,7 @@ export default function ProductionPage({
                       )}
                     </div>
                     <div className="border-t border-black my-[2mm]" />
+                    {s.isPillowCarton ? <PillowCartonLines s={s} scale="print" /> : (<>
                     <div className="space-y-[1.5mm]" style={{ fontSize: "14pt", lineHeight: 1.25 }}>
                       <div><span className="inline-block w-[30mm] font-semibold">Size</span>: {s.sizeLabel || "—"}</div>
                       {s.itemCategory === "SOFA" && s.seatSize && (
@@ -9930,6 +9481,7 @@ export default function ProductionPage({
                         </span>
                       </div>
                     )}
+                    </>)}
                     {/* Wei Siang 2026-05-15 (revised again): leg moves
                         INTO the right column ABOVE the main piece
                         name / pieceNo. Single dashed separator at the
@@ -9955,7 +9507,7 @@ export default function ProductionPage({
                             </>
                           )}
                           <div className="uppercase font-semibold" style={{ fontSize: "11pt" }}>
-                            {s.pieceName || "Packing"}
+                            {s.isPillowCarton ? "PILLOW" : (s.pieceName || "Packing")}
                           </div>
                           <div className="font-bold" style={{ fontSize: pillowPair || legsPair ? "22pt" : "28pt", lineHeight: 1 }}>
                             {s.pieceNo}/{s.totalPieces}
@@ -10033,10 +9585,10 @@ export default function ProductionPage({
                   const which = printSentPrompt.which;
                   setPrintSentPrompt(null);
                   if (which === "total") handlePrintTotalListing(false);
-                  else handlePrintSchedule(false);
+                  else handlePrintSchedule(false, which === "excel");
                 }}
               >
-                Print only
+                {printSentPrompt.which === "excel" ? "Download only" : "Print only"}
               </Button>
               <Button
                 size="sm"
@@ -10044,10 +9596,10 @@ export default function ProductionPage({
                   const which = printSentPrompt.which;
                   setPrintSentPrompt(null);
                   if (which === "total") handlePrintTotalListing(true);
-                  else handlePrintSchedule(true);
+                  else handlePrintSchedule(true, which === "excel");
                 }}
               >
-                Mark all &amp; print
+                {printSentPrompt.which === "excel" ? "Mark all & download" : "Mark all & print"}
               </Button>
             </div>
           </div>

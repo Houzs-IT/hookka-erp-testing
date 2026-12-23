@@ -1,45 +1,28 @@
-// ---------------------------------------------------------------------------
-// fetch-all-pages — every row of a server-paged list, for the grid Export.
+// fetchAllPages — read EVERY row a paginated list endpoint matches (HK-0002).
 //
-// A paged list page holds only the page on screen, so its Export wrote only
-// that page (BUG-2026-10-12-281). This walks the SAME scoped list route the
-// page already uses, page by page, and refuses rather than return a short set:
-// a failed page, a total above EXPORT_ROW_CAP, or a list that shrank mid-walk
-// all throw, so no file is written.
-// ---------------------------------------------------------------------------
+// The list routes (sales-orders, purchase-orders, grn, delivery-orders,
+// invoices) clamp `limit` to 500 and return `{ data, total }`, so a grid that
+// exports only its loaded page — or a "filtered" fetch that asked for
+// limit=2000 and silently got 500 — hands over a partial file that looks
+// whole. This pages until `total` is reached (or a short page ends it).
+import { envelope, fetchJson, passthrough } from "./fetch-json";
+import { z } from "zod";
 
-export const EXPORT_ROW_CAP = 20000;
-const PAGE_LIMIT = 500; // the list routes clamp limit to 500
+const Page = envelope(z.array(passthrough));
 
-type PageBody<T> = { success?: boolean; data?: T[]; total?: number; limit?: number };
-
-export async function fetchAllPages<T extends { id?: string }>(
-  urlForPage: (page: number, limit: number) => string,
-  fetchImpl: typeof fetch = fetch,
+export async function fetchAllPages<T>(
+  url: string,
+  pageSize = 500,
+  getPage: (u: string) => Promise<{ data: unknown[]; total?: number }> = (u) =>
+    fetchJson(u, Page, { timeoutMs: 60_000 }),
 ): Promise<T[]> {
-  const get = async (page: number): Promise<PageBody<T> & { data: T[] }> => {
-    const r = await fetchImpl(urlForPage(page, PAGE_LIMIT));
-    const body = (r.ok ? await r.json() : null) as PageBody<T> | null;
-    if (!body?.success || !Array.isArray(body.data)) {
-      throw new Error(`Export stopped: page ${page} of the list did not load. Nothing was downloaded, try again.`);
-    }
-    return body as PageBody<T> & { data: T[] };
-  };
-
-  const first = await get(1);
-  const total = Number(first.total ?? first.data.length);
-  if (total > EXPORT_ROW_CAP) {
-    throw new Error(`${total} rows match, the export takes up to ${EXPORT_ROW_CAP}. Narrow the filter and try again.`);
+  const sep = url.includes("?") ? "&" : "?";
+  const out: T[] = [];
+  for (let page = 1; ; page++) {
+    const r = await getPage(`${url}${sep}page=${page}&limit=${pageSize}`);
+    out.push(...(r.data as T[]));
+    // ponytail: 200-page guard (100k rows) against a server ignoring `page`.
+    if (r.data.length < pageSize || (r.total !== undefined && out.length >= r.total) || page >= 200) break;
   }
-  const size = Number(first.limit) || PAGE_LIMIT;
-  const rows = [...first.data];
-  for (let p = 2; p <= Math.ceil(total / size); p++) rows.push(...(await get(p)).data);
-
-  // A row added while walking shifts the pages and repeats a row; keep one.
-  const seen = new Set<string>();
-  const unique = rows.filter((r) => !r.id || (seen.has(r.id) ? false : (seen.add(r.id), true)));
-  if (unique.length < total) {
-    throw new Error("The list changed while exporting. Nothing was downloaded, try again.");
-  }
-  return unique;
+  return out;
 }

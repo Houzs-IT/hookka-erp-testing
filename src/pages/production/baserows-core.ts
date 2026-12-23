@@ -496,7 +496,7 @@ export const buildBaseRows = (
         // badge, the merged cutting-schedule print total). NOT the order
         // quantity.
         piecesToCut: (jc as JobCard & { wipQty?: number }).wipQty ?? o.quantity ?? 0,
-        specialOrder: o.specialOrder || "",
+        specialOrder: (jc.departmentCode === "FAB_CUT" && o.groupSpecialOrder) || o.specialOrder || "",
         // Per-jc production time (minutes), TOTAL = per-unit × wipQty so the
         // sheet column shows hours of work, not per-piece. Populated on every
         // dept sheet — the FAB_CUT merge step below aggregates this across
@@ -525,6 +525,7 @@ export const buildBaseRows = (
         // ISO timestamp the operator clicked the "Sent" tick. NULL =
         // not yet handed out; truthy = printed + given to the floor.
         distributedAt: jc.distributedAt ?? null,
+        distributedBy: jc.distributedBy ?? null,
         sent: jc.distributedAt ? "Yes" : "No",
         // Predicted fabric meters for FAB_CUT JCs, computed server-side
         // from bom_templates (see rowToMinimalJobCard in

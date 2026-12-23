@@ -14,6 +14,9 @@ import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { useToast } from "@/components/ui/toast";
 import { Undo2, Plus, X, Loader2 } from "lucide-react";
 import { deliveryReturnStatus } from "@/lib/delivery-return-status";
+import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { useNavGuard } from "@/lib/use-nav-guard";
+import { figureOrDash } from "@/lib/loading-figure";
 
 interface ReturnItem {
   problem: string;
@@ -59,6 +62,8 @@ export default function DeliveryReturnsPage() {
     if (createFrom) setShowCreate(true);
   }, [createFrom]);
 
+  // "—" until the list has arrived, not "0" (review pass 2 C1-11).
+  const countsLoading = loading && !raw;
   const counts = useMemo(() => {
     const c = { open: 0, inService: 0, closed: 0 };
     for (const r of rows) {
@@ -89,7 +94,6 @@ export default function DeliveryReturnsPage() {
       key: "reference",
       label: "Ref",
       width: "110px",
-      exportValue: (row) => row.items?.[0]?.reference || "",
       render: (_v, row) => row.items?.[0]?.reference || "—",
     },
     {
@@ -97,7 +101,6 @@ export default function DeliveryReturnsPage() {
       label: "Type",
       width: "150px",
       sortable: true,
-      exportValue: (row) => (row.returnType ? (TYPE_LABEL[row.returnType] ?? row.returnType) : ""),
       render: (_v, row) =>
         row.returnType ? (TYPE_LABEL[row.returnType] ?? row.returnType) : "—",
     },
@@ -105,7 +108,6 @@ export default function DeliveryReturnsPage() {
       key: "problem",
       label: "Problem",
       width: "160px",
-      exportValue: (row) => row.items?.[0]?.problem || "",
       render: (_v, row) => row.items?.[0]?.problem || "—",
     },
     {
@@ -113,7 +115,6 @@ export default function DeliveryReturnsPage() {
       label: "Status",
       width: "150px",
       sortable: true,
-      exportValue: (row) => deliveryReturnStatus(row).label,
       render: (_v, row) => {
         const v = deliveryReturnStatus(row);
         return (
@@ -162,9 +163,9 @@ export default function DeliveryReturnsPage() {
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <Card><CardContent className="p-4"><div className="text-2xl font-bold text-[#1F1D1B]">{counts.open}</div><div className="text-xs text-[#6B7280]">Open</div></CardContent></Card>
-        <Card><CardContent className="p-4"><div className="text-2xl font-bold text-[#6B5C32]">{counts.inService}</div><div className="text-xs text-[#6B7280]">Service in progress</div></CardContent></Card>
-        <Card><CardContent className="p-4"><div className="text-2xl font-bold text-[#1F1D1B]">{counts.closed}</div><div className="text-xs text-[#6B7280]">Resolved</div></CardContent></Card>
+        <Card><CardContent className="p-4"><div className="text-2xl font-bold text-[#1F1D1B]">{figureOrDash(countsLoading, counts.open)}</div><div className="text-xs text-[#6B7280]">Open</div></CardContent></Card>
+        <Card><CardContent className="p-4"><div className="text-2xl font-bold text-[#6B5C32]">{figureOrDash(countsLoading, counts.inService)}</div><div className="text-xs text-[#6B7280]">Service in progress</div></CardContent></Card>
+        <Card><CardContent className="p-4"><div className="text-2xl font-bold text-[#1F1D1B]">{figureOrDash(countsLoading, counts.closed)}</div><div className="text-xs text-[#6B7280]">Resolved</div></CardContent></Card>
       </div>
 
       <DataGrid<DeliveryReturn>
@@ -173,7 +174,6 @@ export default function DeliveryReturnsPage() {
         keyField="id"
         loading={loading}
         gridId="delivery-returns"
-        exportName="delivery-returns"
         onRowClick={(row) => navigate(`/delivery-returns/${row.id}`)}
         emptyMessage="No delivery returns yet."
       />
@@ -204,8 +204,13 @@ interface DoItem {
   // these, and without them two identical lines are indistinguishable.
   customerPO?: string;
   reference?: string;
+  // HK-0110: delivered minus earlier non-cancelled returns (from do-items).
+  returnableQty?: number;
 }
-type TickState = Record<string, { on: boolean; problem: string }>;
+// qty: how many of the line come back (partial returns); defaults to all
+// that is still returnable. The server cap stays the authority.
+type TickState = Record<string, { on: boolean; problem: string; qty?: number }>;
+const returnableOf = (it: DoItem) => it.returnableQty ?? it.quantity;
 
 function CreateReturnModal({
   initialDoId,
@@ -232,6 +237,14 @@ function CreateReturnModal({
   const [loadingItems, setLoadingItems] = useState(false);
   const [ticked, setTicked] = useState<TickState>({});
   const [creating, setCreating] = useState(false);
+  // Esc or a backdrop click asks "Discard your changes?" once a line is
+  // ticked or a different DO picked; a deep-linked DO loading by itself does
+  // not count (review pass 2 C2-1 follow-up).
+  const dirty = Object.values(ticked).some((t) => t.on) || (doId !== "" && doId !== (initialDoId ?? ""));
+  const guard = useDiscardGuard({ open: true, dirty, busy: creating, onClose });
+  // Menu, link, Back or phone swipe ask "Leave without saving?" too (review
+  // pass 2 H3-1 follow-up); the jump to the new return after a create doesn't.
+  const nav = useNavGuard(dirty, "You have an unsaved delivery return. Leave without saving?");
   // T-006 R10 — the create route is wrapped in withIdempotency server-side; a
   // retry after a lost response must not raise a second return for the same
   // goods (which the R7 cap would then reject as an over-return).
@@ -259,20 +272,26 @@ function CreateReturnModal({
         );
         const j2 = (await r2.json()) as {
           data?: Array<{
+            doItemId?: string;
             productionOrderId?: string;
             customerPO?: string;
             reference?: string;
+            returnableQty?: number;
           }>;
         };
         const refs = new Map(
           (j2?.data ?? []).map((x) => [x.productionOrderId ?? "", x]),
         );
+        const byLine = new Map((j2?.data ?? []).map((x) => [x.doItemId ?? "", x]));
         setItems(
           base.map((it) => {
             const hit = refs.get(it.productionOrderId ?? "");
-            return hit
-              ? { ...it, customerPO: hit.customerPO ?? "", reference: hit.reference ?? "" }
-              : it;
+            const line = byLine.get(it.id);
+            return {
+              ...it,
+              ...(hit ? { customerPO: hit.customerPO ?? "", reference: hit.reference ?? "" } : {}),
+              ...(line && typeof line.returnableQty === "number" ? { returnableQty: line.returnableQty } : {}),
+            };
           }),
         );
       } catch {
@@ -300,6 +319,15 @@ function CreateReturnModal({
       toast.error("Pick a delivered DO and tick at least one problem item.");
       return;
     }
+    const qtyOf = (it: DoItem) => ticked[it.id]?.qty ?? returnableOf(it);
+    const badQty = chosen.find((it) => {
+      const q = qtyOf(it);
+      return !(Number.isFinite(q) && q > 0 && q <= returnableOf(it));
+    });
+    if (badQty) {
+      toast.error(`${badQty.productCode}: return between 1 and ${returnableOf(badQty)}.`);
+      return;
+    }
     // Stamp each returned line "already invoiced?" from the source DO status so
     // the detail page shows it correctly and the office knows a Credit Note is
     // needed (an INVOICED DO's returned line was already billed).
@@ -318,7 +346,7 @@ function CreateReturnModal({
             poNo: it.poNo,
             productCode: it.productCode,
             productName: it.productName,
-            quantity: it.quantity,
+            quantity: qtyOf(it),
             problem: ticked[it.id]?.problem ?? "",
             wasInvoiced,
             sizeLabel: it.sizeLabel ?? "",
@@ -338,6 +366,7 @@ function CreateReturnModal({
         toast.error(json?.error || "Failed to create the return");
         return;
       }
+      nav.allowNext();
       onCreated(json.data.id);
     } catch {
       toast.error("Network error");
@@ -349,7 +378,7 @@ function CreateReturnModal({
   return (
     <div
       className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
-      onClick={onClose}
+      onMouseDown={guard.onBackdrop}
     >
       <div
         className="bg-white rounded-xl w-full max-w-lg max-h-[85vh] overflow-auto"
@@ -391,10 +420,13 @@ function CreateReturnModal({
                       <input
                         type="checkbox"
                         checked={t.on}
+                        disabled={returnableOf(it) <= 0}
                         onChange={(e) => setTicked((p) => ({ ...p, [it.id]: { ...t, on: e.target.checked } }))}
                       />
                       <b>{it.productCode}</b> <span className="text-[#6B7280]">{it.productName}</span>
-                      <span className="text-gray-400 ml-auto">×{it.quantity}</span>
+                      <span className="text-gray-400 ml-auto">
+                        {returnableOf(it) < it.quantity ? `${returnableOf(it)} of ×${it.quantity} returnable` : `×${it.quantity}`}
+                      </span>
                     </label>
                     {/* Which line IS this? Two identical products on one DO are
                         otherwise the same row twice (owner 2026-07-16: "要不然
@@ -412,6 +444,21 @@ function CreateReturnModal({
                           .filter(Boolean)
                           .join(" · ")}
                       </div>
+                    )}
+                    {t.on && (
+                      <label className="mt-2 flex items-center gap-2 text-xs text-[#6B7280]">
+                        Qty returned
+                        <input
+                          type="number"
+                          min={1}
+                          max={returnableOf(it)}
+                          step={1}
+                          value={t.qty ?? returnableOf(it)}
+                          onChange={(e) => setTicked((p) => ({ ...p, [it.id]: { ...t, qty: Number(e.target.value) } }))}
+                          className="w-20 rounded border border-[#E2DDD8] px-2 py-1 text-sm focus:outline-none focus:border-[#6B5C32]"
+                        />
+                        <span>of {returnableOf(it)}</span>
+                      </label>
                     )}
                     {t.on && (
                       <input

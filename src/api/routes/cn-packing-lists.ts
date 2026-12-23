@@ -35,11 +35,12 @@
 // because the CN money shape omits cost.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
-import { runSelfApply } from "../lib/self-apply";
+import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
+import { foreignPackingListMask } from "../lib/customer-scope";
 import { emitAudit } from "../lib/audit";
 import { loadCnValueMap } from "../lib/cn-value";
 import { parseIds, genNextPackingNo, normAddr } from "../lib/packing-list-shared";
@@ -51,8 +52,7 @@ const app = new Hono<Env>();
 // break these endpoints before migration 0170 lands. Cached per module load.
 let cnPlTableEnsured: Promise<void> | null = null;
 function ensureCnPackingListsTable(db: D1Database): Promise<void> {
-  if (cnPlTableEnsured) return cnPlTableEnsured;
-  cnPlTableEnsured = (async () => {
+  return memoizeSelfApply(() => cnPlTableEnsured, (p) => { cnPlTableEnsured = p; }, async () => {
     const stmts = [
       `CREATE TABLE IF NOT EXISTS cn_packing_lists (
          id          text PRIMARY KEY,
@@ -71,14 +71,7 @@ function ensureCnPackingListsTable(db: D1Database): Promise<void> {
       "CREATE UNIQUE INDEX IF NOT EXISTS ux_cn_packing_lists_no ON cn_packing_lists (org_id, packing_no)",
     ];
     await runSelfApply(db, "cn-packing-lists", stmts);
-  })().catch((err) => {
-    // A FAILED round must not be remembered as done — otherwise one
-    // transient blip leaves the column unapplied for the life of this
-    // isolate. Dropping the memo lets the next request retry.
-    cnPlTableEnsured = null;
-    throw err;
   });
-  return cnPlTableEnsured;
 }
 
 // Columns are snake_case in the SQL strings (the adapter rewrites identifiers
@@ -388,7 +381,10 @@ app.get("/", async (c) => {
     )
       .bind(orgId)
       .all<CnPackingListRow>();
-    const rows = res.results ?? [];
+    // Salesperson scope (#1663 rule): drop lists holding another salesperson's customer.
+    const all = res.results ?? [];
+    const hidden = await foreignPackingListMask(c, "consignment_notes", orgId, all.map((r) => parseIds(r.cnIds)));
+    const rows = all.filter((_, i) => !hidden[i]);
     // Compute Revenue + Units + M³ + Stops + States LIVE so existing PLs also
     // show values.
     const money = await computeCnPackingListMoney(
@@ -434,6 +430,8 @@ app.get("/:id", async (c) => {
       .bind(id, orgId)
       .first<CnPackingListRow>();
     if (!pl)
+      return c.json({ success: false, error: "Packing list not found." }, 404);
+    if ((await foreignPackingListMask(c, "consignment_notes", orgId, [parseIds(pl.cnIds)]))[0])
       return c.json({ success: false, error: "Packing list not found." }, 404);
 
     const cnIds = parseIds(pl.cnIds);
@@ -666,6 +664,9 @@ app.post("/", async (c) => {
   const orgId = getOrgId(c);
   try {
     const body = await c.req.json<{ cnIds?: string[]; remarks?: string }>();
+    const picked = Array.isArray(body.cnIds) ? body.cnIds.filter((x) => typeof x === "string" && x) : [];
+    if ((await foreignPackingListMask(c, "consignment_notes", orgId, [picked]))[0])
+      return c.json({ success: false, error: "Not found" }, 404);
     const result = await createCnPackingListCore(c, orgId, body);
     if (!result.ok) return c.json(result.body, result.status);
     return c.json({ success: true, data: result.data }, 201);
@@ -701,11 +702,13 @@ app.delete("/:id", async (c) => {
   try {
     await ensureCnPackingListsTable(c.var.DB);
     const existing = await c.var.DB.prepare(
-      "SELECT id FROM cn_packing_lists WHERE id = ? AND org_id = ?",
+      "SELECT id, cn_ids FROM cn_packing_lists WHERE id = ? AND org_id = ?",
     )
       .bind(id, orgId)
-      .first<{ id: string }>();
+      .first<{ id: string; cnIds: string | null }>();
     if (!existing)
+      return c.json({ success: false, error: "Packing list not found." }, 404);
+    if ((await foreignPackingListMask(c, "consignment_notes", orgId, [parseIds(existing.cnIds)]))[0])
       return c.json({ success: false, error: "Packing list not found." }, 404);
     await c.var.DB.prepare(
       "DELETE FROM cn_packing_lists WHERE id = ? AND org_id = ?",

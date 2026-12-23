@@ -49,7 +49,10 @@ type ResultCategory =
   // modules were never findable from search before.
   | "purchase_orders" | "purchase_invoices" | "goods_receipts" | "suppliers"
   | "production_orders" | "service_orders" | "service_cases"
-  | "employees" | "leads" | "journal_entries";
+  | "employees" | "leads" | "journal_entries"
+  // Review pass 2 (C2-10 / H3-11): returns, notes, receipts, vouchers.
+  | "delivery_returns" | "credit_notes" | "debit_notes" | "purchase_returns"
+  | "stock_adjustments" | "payment_receipts" | "official_receipts" | "payment_vouchers";
 
 type StatusTone = "green" | "amber" | "blue" | "red" | "neutral";
 
@@ -141,12 +144,14 @@ const PAGE_RESULTS: SearchResult[] = [
   { id: "p-grn", label: "GRN", href: "/procurement/grn", icon: ClipboardList, category: "pages" },
   { id: "p-purchase-invoice", label: "Purchase Invoice", href: "/procurement/pi", icon: CreditCard, category: "pages" },
   { id: "p-maintenance", label: "Suppliers", href: "/procurement/maintenance", icon: Building2, category: "pages" },
+  { id: "p-procurement-reports", label: "Procurement Reports", description: "Supplier delay score, outstanding PO lines", href: "/procurement/reports", icon: ClipboardList, category: "pages" },
   { id: "p-quality", label: "QC / Quality", href: "/quality", icon: ShieldCheck, category: "pages" },
   { id: "p-accounting", label: "Accounting", href: "/accounting", icon: BookOpen, category: "pages" },
   { id: "p-cash-flow", label: "Cash Flow", href: "/accounting/cash-flow", icon: Wallet, category: "pages" },
   { id: "p-credit-notes", label: "Credit Notes", href: "/invoices/credit-notes", icon: FileX, category: "pages" },
   { id: "p-payments", label: "Payments", href: "/invoices/payments", icon: CreditCard, category: "pages" },
   { id: "p-e-invoice", label: "e-Invoice", href: "/invoices/e-invoice", icon: FileText, category: "pages" },
+  { id: "p-invoice-price-summary", label: "Invoice Price Summary", href: "/invoices/price-summary", icon: FileText, category: "pages" },
   { id: "p-reports", label: "Reports", href: "/reports", icon: BarChart3, category: "pages" },
   { id: "p-employees", label: "Employees", href: "/employees", icon: Users, category: "pages" },
   // Removed in chore/dead-code-sweep: "Approvals" (/approvals), "Documents"
@@ -198,6 +203,14 @@ const CATEGORY_CONFIG: Record<ResultCategory, { label: string; icon: LucideIcon 
   employees: { label: "Employees", icon: Users },
   leads: { label: "Sales Pipeline", icon: TrendingUp },
   journal_entries: { label: "Journal Entries", icon: FileText },
+  delivery_returns: { label: "Delivery Returns", icon: FileX },
+  credit_notes: { label: "Credit Notes", icon: CreditCard },
+  debit_notes: { label: "Debit Notes", icon: CreditCard },
+  purchase_returns: { label: "Purchase Returns", icon: FileX },
+  stock_adjustments: { label: "Stock Adjustments", icon: Layers },
+  payment_receipts: { label: "Payment Receipts", icon: Wallet },
+  official_receipts: { label: "Official Receipts", icon: Wallet },
+  payment_vouchers: { label: "Payment Vouchers", icon: Wallet },
 };
 
 // Server /api/search `kind` → the palette's category + icon. A kind the UI
@@ -220,6 +233,14 @@ const SERVER_KIND_MAP: Record<string, { category: ResultCategory; icon: LucideIc
   employee: { category: "employees", icon: Users },
   lead: { category: "leads", icon: TrendingUp },
   journal_entry: { category: "journal_entries", icon: FileText },
+  delivery_return: { category: "delivery_returns", icon: FileX },
+  credit_note: { category: "credit_notes", icon: CreditCard },
+  debit_note: { category: "debit_notes", icon: CreditCard },
+  purchase_return: { category: "purchase_returns", icon: FileX },
+  stock_adjustment: { category: "stock_adjustments", icon: Layers },
+  payment_receipt: { category: "payment_receipts", icon: Wallet },
+  official_receipt: { category: "official_receipts", icon: Wallet },
+  payment_voucher: { category: "payment_vouchers", icon: Wallet },
 };
 
 // ---------------------------------------------------------------------------
@@ -429,6 +450,14 @@ export function GlobalSearch() {
       "leads",
       "employees",
       "journal_entries",
+      "delivery_returns",
+      "credit_notes",
+      "debit_notes",
+      "purchase_returns",
+      "stock_adjustments",
+      "payment_receipts",
+      "official_receipts",
+      "payment_vouchers",
     ];
 
     for (const cat of categoryOrder) {
@@ -541,7 +570,7 @@ export function GlobalSearch() {
       {/* Trigger button in the topbar */}
       <button
         onClick={() => setOpen(true)}
-        className="relative hidden md:flex items-center h-9 w-56 2xl:w-80 min-w-0 shrink rounded-md border border-[#E2DDD8] bg-[#FAF9F7] px-3 text-sm text-[#9CA3AF] hover:border-[#6B5C32]/40 transition-colors cursor-pointer"
+        className="relative hidden md:flex items-center h-9 w-80 rounded-md border border-[#E2DDD8] bg-[#FAF9F7] px-3 text-sm text-[#9CA3AF] hover:border-[#6B5C32]/40 transition-colors cursor-pointer"
       >
         <Search className="h-4 w-4 mr-2 shrink-0" />
         <span className="flex-1 text-left truncate whitespace-nowrap">

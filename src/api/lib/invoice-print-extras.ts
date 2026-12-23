@@ -21,7 +21,14 @@
 // sales order's own unit, and every line carries the reconciliation verdict so no
 // consumer has to re-derive it.
 import { readInvoiceItemPoLink } from "./invoice-po-link";
+import { CN_PER_INVOICE_SQL, ensureCnAllocations } from "./cn-allocations";
 import { invoiceBuildUpReconciles, invoiceLineUnitSen } from "../../lib/invoice-line-price";
+import {
+  invoicePaymentLines,
+  type DirectPaymentRow,
+  type InvoicePrintPayment,
+  type ReceiptAllocationRow,
+} from "../../lib/invoice-payments-print";
 
 interface DbLike {
   prepare(sql: string): {
@@ -76,20 +83,37 @@ export interface InvoicePrintExtras {
    *  cascade moved the stored totals by this much, so the printed invoice
    *  adds it back and shows what it was issued at (BUG-2026-10-17-315). */
   noteAdjustSen: number;
+  /** Payments received against the invoice, to list on the print (review
+   *  H1-6). Display only; sums to `paidSen`. */
+  payments: InvoicePrintPayment[];
+  /** The stored invoices.paidAmount (sen). */
+  paidSen: number;
 }
 
 /**
  * Compute the invoice's print enrichment, or null when the invoice is not
  * found. Same output shape the /print-extras endpoint returns.
+ *
+ * orgId: the caller's company; another company's invoice reads as not found.
+ * null only when the caller already holds the id from a row it gated itself.
  */
 export async function computeInvoicePrintExtras(
   db: DbLike,
   invoiceId: string,
+  orgId: string | null,
 ): Promise<InvoicePrintExtras | null> {
   const inv = await db
-    .prepare("SELECT id, salesOrderId, deliveryOrderId FROM invoices WHERE id = ?")
-    .bind(invoiceId)
-    .first<{ id: string; salesOrderId: string | null; deliveryOrderId: string | null }>();
+    .prepare(`SELECT id, salesOrderId, deliveryOrderId, customerId, paidAmount FROM invoices WHERE id = ?${orgId === null ? "" : " AND orgId = ?"}`)
+    .bind(...(orgId === null ? [invoiceId] : [invoiceId, orgId]))
+    .first<{
+      id: string;
+      salesOrderId: string | null;
+      deliveryOrderId: string | null;
+      customerId?: string | null;
+      customer_id?: string | null;
+      paidAmount?: number | null;
+      paid_amount?: number | null;
+    }>();
   if (!inv) return null;
 
   let customerSO = "";
@@ -349,6 +373,49 @@ export async function computeInvoicePrintExtras(
         if (!refByCode.has(code)) refByCode.set(code, rv);
       }
     }
+  } else if (!inv.salesOrderId) {
+    // HK-0216 — an invoice converted from a consignment note has no DO / SO;
+    // the link lives on consignment_notes.convertedInvoiceId. Its lines carry
+    // no CN-item id, so refs key by product code, and a code taken from
+    // several consignment orders lists every one of them.
+    // Best-effort, like the invoice GET's CN lookup: a failed read prints blank refs.
+    const cnRes = await db
+      .prepare(
+        `SELECT ci.productCode,
+                COALESCE(po.companyCOId, co.companyCOId) AS companyCOId,
+                co.customerCOId AS customerCOId, co.reference
+           FROM consignment_items ci
+           JOIN consignment_notes cn ON cn.id = ci.consignmentNoteId
+           LEFT JOIN production_orders po ON po.id = ci.productionOrderId
+           LEFT JOIN consignment_orders co ON co.id = COALESCE(po.consignmentOrderId, cn.consignmentOrderId)
+          WHERE cn.convertedInvoiceId = ? AND ci.status IS DISTINCT FROM 'RETURNED'`,
+      )
+      .bind(invoiceId)
+      .all<{
+        productCode?: string | null; product_code?: string | null;
+        companyCOId?: string | null; company_co_id?: string | null;
+        customerCOId?: string | null; customer_co_id?: string | null;
+        reference?: string | null;
+      }>()
+      .catch((err: unknown) => {
+        console.error("[invoice-print-extras] source CN lookup failed:", err instanceof Error ? err.message : String(err));
+        return { results: [] };
+      });
+    const byCode = new Map<string, { po: Set<string>; ref: Set<string>; co: Set<string> }>();
+    const add = (set: Set<string>, v: string | null) => { if (v && v.trim()) set.add(v.trim()); };
+    for (const r of cnRes.results ?? []) {
+      const code = (r.productCode ?? r.product_code ?? "").trim();
+      if (!code) continue;
+      const acc = byCode.get(code) ?? { po: new Set(), ref: new Set(), co: new Set() };
+      add(acc.po, r.customerCOId ?? r.customer_co_id ?? null);
+      add(acc.ref, r.reference ?? null);
+      add(acc.co, r.companyCOId ?? r.company_co_id ?? null);
+      byCode.set(code, acc);
+    }
+    const join = (set: Set<string>) => [...set].join(", ") || null;
+    for (const [code, acc] of byCode) {
+      refByCode.set(code, { customerPOId: join(acc.po), customerSOLine: null, customerRefLine: join(acc.ref), companySO: join(acc.co) });
+    }
   }
 
   const items: Record<string, InvoiceLineExtra> = {};
@@ -451,10 +518,11 @@ export async function computeInvoicePrintExtras(
 
   let noteAdjustSen = 0;
   try {
+    await ensureCnAllocations(db as unknown as Parameters<typeof ensureCnAllocations>[0]);
     const n = await db
       .prepare(
         `SELECT
-           (SELECT COALESCE(SUM(totalAmount), 0) FROM credit_notes WHERE invoiceId = ? AND status IN ('APPROVED','POSTED')) AS cn_sen,
+           (SELECT COALESCE(SUM(totalAmount), 0) FROM ${CN_PER_INVOICE_SQL} credit_notes WHERE invoiceId = ? AND status IN ('APPROVED','POSTED')) AS cn_sen,
            (SELECT COALESCE(SUM(totalAmount), 0) FROM debit_notes WHERE invoiceId = ? AND status = 'POSTED') AS dn_sen`,
       )
       .bind(invoiceId, invoiceId)
@@ -464,5 +532,71 @@ export async function computeInvoicePrintExtras(
     /* notes unreadable → the stored totals print, as before */
   }
 
-  return { customerSO, customerRef, priceByCode, items, noteAdjustSen };
+  // Payments received (review H1-6) — read-only, best-effort: an unreadable
+  // receipt table just prints the invoice without the block's detail rows.
+  const paidSen = Number(inv.paidAmount ?? inv.paid_amount) || 0;
+  const payments = await loadInvoicePrintPayments(db, invoiceId, inv.customerId ?? inv.customer_id ?? null, paidSen);
+
+  return { customerSO, customerRef, priceByCode, items, noteAdjustSen, payments, paidSen };
+}
+
+/**
+ * The payment rows for the invoice print: official receipts allocated to it
+ * (receipt number + the amount allocated to THIS invoice) and payments
+ * recorded straight on the invoice. Shaped by `invoicePaymentLines`, which
+ * reconciles to the stored paidAmount. Never writes.
+ */
+export async function loadInvoicePrintPayments(
+  db: DbLike,
+  invoiceId: string,
+  customerId: string | null,
+  paidSen: number,
+): Promise<InvoicePrintPayment[]> {
+  const receipts: ReceiptAllocationRow[] = [];
+  const direct: DirectPaymentRow[] = [];
+  try {
+    if (customerId) {
+      const res = await db
+        .prepare(
+          `SELECT receiptNumber, date, status, allocations FROM payment_records
+            WHERE customerId = ? AND allocations LIKE ?`,
+        )
+        .bind(customerId, `%${invoiceId}%`)
+        .all<Record<string, unknown>>();
+      for (const r of res.results ?? []) {
+        let allocs: unknown = [];
+        try {
+          allocs = JSON.parse(String(r.allocations ?? "[]"));
+        } catch {
+          allocs = [];
+        }
+        if (!Array.isArray(allocs)) continue;
+        const amountSen = allocs
+          .filter((a) => a && (a as { invoiceId?: unknown }).invoiceId === invoiceId)
+          .reduce((s, a) => s + (Number((a as { amount?: unknown }).amount) || 0), 0);
+        if (!amountSen) continue;
+        receipts.push({
+          receiptNumber: String(r.receiptNumber ?? r.receipt_number ?? ""),
+          date: String(r.date ?? ""),
+          status: (r.status as string | null) ?? null,
+          amountSen,
+        });
+      }
+    }
+    const dp = await db
+      .prepare("SELECT date, amountSen, method, reference FROM invoice_payments WHERE invoiceId = ?")
+      .bind(invoiceId)
+      .all<Record<string, unknown>>();
+    for (const d of dp.results ?? []) {
+      direct.push({
+        date: String(d.date ?? ""),
+        amountSen: Number(d.amountSen ?? d.amount_sen) || 0,
+        method: (d.method as string | null) ?? null,
+        reference: (d.reference as string | null) ?? null,
+      });
+    }
+  } catch {
+    /* unreadable → only the reconciling row below */
+  }
+  return invoicePaymentLines(receipts, direct, paidSen);
 }

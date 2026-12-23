@@ -498,8 +498,6 @@ export default function SupplierDetailPage() {
       width: "120px",
       align: "right",
       sortable: true,
-      exportValue: (row: SkuBinding) =>
-        row.currency !== "MYR" ? `${row.unitPrice / 100} ${row.currency}` : row.unitPrice / 100,
       render: (_val: unknown, row: SkuBinding) => (
         <span className="text-[#1F1D1B]">
           {formatCurrency(row.unitPrice)} {row.currency !== "MYR" ? row.currency : ""}
@@ -520,7 +518,6 @@ export default function SupplierDetailPage() {
       label: "Main",
       width: "80px",
       sortable: true,
-      exportValue: (row: SkuBinding) => (row.isMainSupplier ? "Main" : ""),
       render: (_val: unknown, row: SkuBinding) =>
         row.isMainSupplier ? (
           <Badge className="bg-green-50 text-green-800 border-green-300">Main</Badge>
@@ -681,6 +678,9 @@ export default function SupplierDetailPage() {
             <div>
               <p className="text-xs text-[#9CA3AF] mb-0.5">Email</p>
               <p className="text-[#374151] truncate" title={supplier.email}>{supplier.email || "-"}</p>
+              {[supplier.email2, supplier.email3].filter(Boolean).map((e) => (
+                <p key={e} className="text-[#6B7280] text-xs truncate" title={`${e} (Cc on PO emails)`}>{e}</p>
+              ))}
             </div>
             <div>
               <p className="text-xs text-[#9CA3AF] mb-0.5">Phone</p>
@@ -827,7 +827,6 @@ export default function SupplierDetailPage() {
                   data={skus}
                   keyField="id"
                   gridId="supplier-detail-sku-mappings"
-                  exportName={["supplier-sku-prices", supplier.code].filter(Boolean).join("-")}
                   onDoubleClick={(row) => {
                     setEditingSKU(bindingToSKU(row));
                     setShowSKUForm(true);
@@ -1134,6 +1133,8 @@ export default function SupplierDetailPage() {
             contactPerson: supplier.contactPerson,
             phone: supplier.phone,
             email: supplier.email,
+            email2: supplier.email2,
+            email3: supplier.email3,
             address: supplier.address,
             // status/paymentTerms are stored as plain strings on the @/types
             // Supplier; the form's union types are a subset of those strings.
@@ -1147,6 +1148,7 @@ export default function SupplierDetailPage() {
             sstRegNo: supplier.sstRegNo ?? "",
             currency: supplier.currency || "MYR",
             bankAccount: supplier.bankAccount ?? "",
+            tfEligible: !!supplier.tfEligible,
           }}
           orgOptions={orgOptions}
           onSave={handleSaveSupplier}

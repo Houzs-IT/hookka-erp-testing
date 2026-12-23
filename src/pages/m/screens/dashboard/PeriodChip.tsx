@@ -73,7 +73,7 @@ export function PeriodChip({
   /** Newest day that carries data - the presets anchor to it, not to the clock. */
   latestDay: string;
   onChange: (p: Period) => void;
-  /** false hides Day (only Employees has one — same as the desktop). */
+  /** false hides Day (only Employees and Operations have one — same as the desktop). */
   allowDay?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -162,7 +162,7 @@ export function PeriodChip({
         <ChevronDown size={15} strokeWidth={2.2} color={M.muted} />
       </button>
 
-      <Sheet open={open} onClose={() => setOpen(false)} title="Period">
+      <Sheet open={open} onClose={() => setOpen(false)} title="Period" backToClose>
         <div style={{ display: "flex", gap: 8 }}>
           {(allowDay ? (["day", "month", "quarter", "ytd"] as const) : (["month", "quarter", "ytd"] as const)).map((v) => (
             <button key={v} type="button" aria-pressed={view === v} style={seg(view === v)} onClick={() => setView(v)}>

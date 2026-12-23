@@ -1,6 +1,6 @@
 # Pre-Deploy Checklist — IRON LAW
 
-> **Last verified: 2026-10-16** (branch `fix/po-list-cache-staging`, to `staging`): only the `src/api/worker.ts` / `production-orders.ts` line refs, shifted by the list ETag change and re-read at their new lines. Nothing else re-checked.
+> **Last verified: 2026-10-16** (branch `fix/po-list-cache-main`, to `main`): only the `src/api/worker.ts` / `production-orders.ts` line refs, shifted by the list ETag change and re-read at their new lines. Nothing else re-checked.
 > **Last verified: 2026-09-29** — step 2 only: staging project ref moved to `SUPABASE_STAGING_REF` (measured against the `HYPERDRIVE_STAGING` config); the old Tokyo staging project is retired; `canary-*` hosts route to production per `src/api/worker.ts`. Rest of the page not re-checked.
 >
 > **Last verified: 2026-08-13** against `migrations-postgres/0049_multi_tenant_skeleton.sql`, `package.json` (`test` = `node --import tsx/esm --test tests/*.test.mjs`; `build` is a bare `vite build`), `src/api/lib/auth-middleware.ts:196` (`SESSION_CACHE_TTL_S = 300`), `src/api/lib/tenant.ts`, and `.github/workflows/deploy.yml`.

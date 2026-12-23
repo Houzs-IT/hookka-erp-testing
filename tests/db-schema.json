@@ -199,6 +199,12 @@
     "created_at",
     "leg_id"
   ],
+  "bank_line_leg_splits": [
+    "amount_sen",
+    "created_at",
+    "leg_id",
+    "line_id"
+  ],
   "bank_statement_lines": [
     "account_code",
     "amount_sen",
@@ -280,6 +286,7 @@
     "cash_flow_category",
     "code",
     "created_at",
+    "estimate_monthly",
     "is_active",
     "is_postable",
     "name",
@@ -676,7 +683,10 @@
     "org_id",
     "updated_at",
     "updated_by",
-    "visible_cols"
+    "visible_cols",
+    "name",
+    "created_by",
+    "created_by_name"
   ],
   "debit_notes": [
     "approved_by",
@@ -792,6 +802,15 @@
     "org_id",
     "refresh_count",
     "source_rows"
+  ],
+  "delivery_pod_photos": [
+    "created_by",
+    "data_url",
+    "do_id",
+    "id",
+    "org_id",
+    "server_at",
+    "size_chars"
   ],
   "delivery_proposals": [
     "decided_at",
@@ -1607,6 +1626,7 @@
     "entry_no",
     "id",
     "org_id",
+    "reference",
     "status"
   ],
   "journal_lines": [
@@ -2020,6 +2040,16 @@
     "reference",
     "status"
   ],
+  "payment_voucher_allocs": [
+    "amount_sen",
+    "doc_id",
+    "doc_kind",
+    "foreign_sen",
+    "full_pay",
+    "id",
+    "line_order",
+    "voucher_id"
+  ],
   "payment_voucher_lines": [
     "account_code",
     "amount_sen",
@@ -2041,6 +2071,10 @@
     "created_by",
     "date",
     "description",
+    "fx_bank_confirmed_at",
+    "fx_bank_confirmed_by",
+    "fx_currency",
+    "fx_rate",
     "id",
     "party_id",
     "party_kind",
@@ -2051,6 +2085,7 @@
     "product_line",
     "pv_kind",
     "pv_no",
+    "reference",
     "reject_reason",
     "settled_at",
     "status",
@@ -2127,9 +2162,8 @@
   ],
   "payslips": [
     "absence_deduction_sen",
-    "advance_deduction_sen",
-    "piece_wages_sen",
     "absent_days",
+    "advance_deduction_sen",
     "allowances_sen",
     "bank_account",
     "bank_name",
@@ -2159,6 +2193,8 @@
     "pcb_sen",
     "pcb_status",
     "period",
+    "piece_wages_sen",
+    "kpi_allowance_sen",
     "socso_employee_sen",
     "socso_employer_sen",
     "status",
@@ -2495,10 +2531,13 @@
     "notes",
     "pi_id",
     "po_id",
+    "po_item_id",
+    "po_qty",
     "qty",
     "supplier_sku",
     "tax_sen",
     "unit_price_sen",
+    "uom",
     "updated_at"
   ],
   "purchase_invoices": [
@@ -2558,6 +2597,10 @@
     "received_date",
     "status",
     "subtotal_sen",
+    "supplier_date_1",
+    "supplier_date_2",
+    "supplier_date_3",
+    "supplier_date_4",
     "supplier_id",
     "supplier_name",
     "total_sen",
@@ -3512,7 +3555,10 @@
     "expires_at",
     "org_id",
     "token",
-    "user_id"
+    "user_id",
+    "user_agent",
+    "ip_address",
+    "last_seen_at"
   ],
   "users": [
     "active_org_id",
@@ -3872,19 +3918,5 @@
     "supplier_name",
     "total_sen",
     "updated_at"
-  ],
-  "bank_line_leg_splits": [
-    "amount_sen",
-    "created_at",
-    "leg_id",
-    "line_id"
-  ],
-  "payment_voucher_allocs": [
-    "amount_sen",
-    "doc_id",
-    "doc_kind",
-    "id",
-    "line_order",
-    "voucher_id"
   ]
 }

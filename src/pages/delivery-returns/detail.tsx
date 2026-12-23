@@ -12,11 +12,16 @@ import { Button } from "@/components/ui/button";
 import { useCachedJson, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { useToast } from "@/components/ui/toast";
+import { responseErrorMessage } from "@/lib/response-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Loader2, ArrowLeft, Printer } from "lucide-react";
 import { generateDeliveryReturnPdf } from "@/lib/generate-delivery-return-pdf";
 import { deliveryReturnStatus } from "@/lib/delivery-return-status";
 import { returnCandidateBlock, type ReturnCreditCandidate } from "@/lib/cn-from-return";
+// Review C1-5: photos / videos / PDFs on the return and on each line (a line
+// also shows its DO line's and SO line's files, read-only).
+import { FlowFilesCard, LineFilesButton } from "@/components/flow-files";
+import { useFlowLineFiles } from "@/lib/use-flow-line-files";
 
 interface DRItem {
   id: string;
@@ -73,29 +78,40 @@ export default function DeliveryReturnDetail() {
   );
   const dr = raw?.data ?? null;
   const [busy, setBusy] = useState(false);
+  // Review C1-5: every line's files in one request (rights: the component).
+  const lineFiles = useFlowLineFiles("DR", dr?.id);
   // Only asked while the return waits for its credit note (BUG-2026-10-17-318).
   const { data: cnCandidateResp } = useCachedJson<{ success?: boolean; data?: ReturnCreditCandidate[] }>(
     dr && deliveryReturnStatus(dr).awaitingCreditNote ? `/api/credit-notes/from-returns?returnId=${encodeURIComponent(String(id))}` : null,
   );
 
-  const call = async (path: string, body?: unknown) => {
-    if (busy) return;
+  // Resolves true only when the server accepted the change, so a follow-up
+  // step (open the credit note) never runs after a refusal.
+  const call = async (path: string, body?: unknown): Promise<boolean> => {
+    if (busy) return false;
     setBusy(true);
     try {
+      // Review O1: every status change names the status this page showed, so
+      // the server refuses (409) instead of acting on a return someone else
+      // moved meanwhile.
       const res = await fetch(`/api/delivery-returns/${id}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: body ? JSON.stringify(body) : undefined,
+        body: JSON.stringify({ ...((body as Record<string, unknown> | undefined) ?? {}), expectedStatus: dr?.status }),
       });
-      const json = (await res.json()) as { success?: boolean; error?: string };
+      const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || json?.success === false) {
-        toast.error(json?.error || "Action failed");
-      } else {
-        toast.success("Done");
-        refresh();
+        toast.error(json?.error || `Action failed (HTTP ${res.status})`);
+        // The return moved under us — show its real state.
+        if (res.status === 409) refresh();
+        return false;
       }
+      toast.success("Done");
+      refresh();
+      return true;
     } catch {
       toast.error("Network error");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -212,7 +228,7 @@ export default function DeliveryReturnDetail() {
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-[11px] uppercase tracking-wide text-[#6B7280] border-b border-[#E2DDD8]">
-                <th className="py-2">Returned item</th><th>Size / Fabric</th><th>Qty</th><th>Problem</th><th>Invoiced?</th>
+                <th className="py-2">Returned item</th><th>Size / Fabric</th><th>Qty</th><th>Problem</th><th>Invoiced?</th><th title="Files on this line">Files</th>
               </tr>
             </thead>
             <tbody>
@@ -245,6 +261,14 @@ export default function DeliveryReturnDetail() {
                   <td>{it.quantity}</td>
                   <td>{it.problem ? <span className="text-[#9A3A2D] font-medium">{it.problem}</span> : "—"}</td>
                   <td>{it.wasInvoiced ? <span className="text-[#9A3A2D]">Invoiced</span> : <span className="text-[#6B7280]">Not yet</span>}</td>
+                  <td>
+                    <LineFilesButton
+                      lineType="DR_LINE"
+                      lineId={it.id}
+                      files={lineFiles}
+                      lineLabel={`${it.productCode || ""} ${it.productName || ""}`.trim()}
+                    />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -292,13 +316,13 @@ export default function DeliveryReturnDetail() {
                 onClick={async () => {
                   const invoiced = dr.items.some((it) => it.wasInvoiced);
                   if (invoiced) {
-                    await call("/set-outcome", { returnType: "PURE_RETURN" });
+                    if (!(await call("/set-outcome", { returnType: "PURE_RETURN" }))) return;
                     toast.info(
                       "Returned to stock — this DO was invoiced, so a Credit Note is pre-filled; confirm the refund amount.",
                     );
                     navigate(`/invoices/credit-notes?fromReturn=${id}`);
                   } else {
-                    await call("/return-to-stock");
+                    if (!(await call("/return-to-stock"))) return;
                     toast.success(
                       "Returned to stock. No Credit Note — this DO was never invoiced.",
                     );
@@ -335,14 +359,23 @@ export default function DeliveryReturnDetail() {
                           })),
                         }),
                       });
+                      if (!r.ok) {
+                        toast.error(await responseErrorMessage(r, "Couldn't open the service case"));
+                        return;
+                      }
                       const j = (await r.json()) as { data?: { id?: string } };
                       caseId = j?.data?.id ?? "";
                     }
-                    await fetch(`/api/delivery-returns/${id}/set-outcome`, {
+                    const so = await fetch(`/api/delivery-returns/${id}/set-outcome`, {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ returnType: "REPAIR_REDELIVER", serviceCaseId: caseId }),
+                      body: JSON.stringify({ returnType: "REPAIR_REDELIVER", serviceCaseId: caseId, expectedStatus: dr.status }),
                     });
+                    if (!so.ok) {
+                      toast.error(await responseErrorMessage(so, "Couldn't set the return outcome"));
+                      if (so.status === 409) refresh();
+                      return;
+                    }
                     // Standard step is DR → Service Case → Service Order: land on
                     // the case so the operator spawns the SV order from there
                     // (the case detail's "Spawn Service Order" button).
@@ -376,9 +409,29 @@ export default function DeliveryReturnDetail() {
                 Cancel return
               </Button>
             )}
+            {dr.status === "RETURNED_TO_STOCK" && (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={async () => {
+                  if (await confirm({ title: "Undo return to stock?", message: "The returned goods come back off stock, the units go back to Delivered, and this return is cancelled.", confirmLabel: "Undo and cancel" })) {
+                    call("/cancel");
+                  }
+                }}
+              >
+                Undo return to stock
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>
+
+      {/* Review C1-5: photos, videos and PDFs on this return (resourceType "DR"). */}
+      <FlowFilesCard
+        resourceType="DR"
+        resourceId={dr.id}
+        hint="Photos, videos and PDFs for this return — the damage, the customer's note."
+      />
     </div>
   );
 }

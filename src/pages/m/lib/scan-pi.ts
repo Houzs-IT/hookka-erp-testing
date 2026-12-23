@@ -22,6 +22,8 @@ import {
 } from "../../../lib/supplier-material-candidates";
 import { allocateLinesToPos, headerPoId, type AllocPo } from "../../../lib/po-line-allocate";
 import { resolvePoLink, splitPoRefs } from "../../../lib/po-ref-match";
+import { scanPiLineUnit } from "../../../lib/scan-pi-line-uom";
+import { ALL_RM_UOMS } from "../../../lib/material-variants";
 import { allocateDiscountSen, lineTotalSen, roundUnitPriceSen } from "../../../lib/unit-price";
 import { bestMatch } from "../../../lib/party-fuzzy-match";
 import { resolveAlias } from "../../../lib/party-alias-client";
@@ -30,7 +32,7 @@ import { resolveAlias } from "../../../lib/party-alias-client";
 export type PiSupplier = { id: string; name: string; code: string; purchaseOrgCode?: string | null };
 export type PiMaterial = MaterialLike & { itemCode: string; description?: string | null };
 export type PiBinding = BindingLike & { supplierDescription?: string | null };
-export type PiPoItem = { id: string; materialCode?: string | null; materialName?: string | null; supplierSKU?: string | null; quantity?: number | null; receivedQty?: number | null; unitPriceSen?: number | null };
+export type PiPoItem = { id: string; materialCode?: string | null; materialName?: string | null; supplierSKU?: string | null; quantity?: number | null; receivedQty?: number | null; unitPriceSen?: number | null; unit?: string | null };
 export type PiPo = CandPo & AllocPo & { id: string; poNo?: string | null; supplierId?: string | null; status?: string | null; items?: PiPoItem[] | null };
 export type PiOrg = { code: string; name: string; isActive?: boolean };
 
@@ -42,6 +44,8 @@ export type PiContext = {
   orgs: PiOrg[];
   /** Taught aliases: normalised OCR name → supplierId. */
   aliases: Record<string, string>;
+  /** HK-0169: the RM unit list (variants config); the built-in list when not loaded. */
+  units?: string[];
 };
 
 /** One doc of a queue row's rawJson.docs[] (scan-engine SupplierDoc). */
@@ -86,6 +90,13 @@ export type PiCardLine = {
   unitPriceRm: string;
   taxRm: string;
   poId: string | null;
+  /**
+   * The PO LINE this line bills, from the same allocation as `poId` (the desktop scan wizard sends it too). Without it the server
+   * stores no PO-line link and falls back to matching by material code. Null / absent = none.
+   */
+  poItemId?: string | null;
+  /** HK-0169: billed in another unit than the PO line, how many PO units it covers (typed). */
+  poQty?: string;
   autoMatched: boolean;
   matchTier: CandidateTier | null;
   matchVia: "sku" | "code" | "text" | null;
@@ -106,6 +117,8 @@ export type PiCard = {
   discountRm: string;
   docType: string;
   currency: string;
+  /** MYR per 1 unit of `currency` — only asked for a foreign document (BUG-2026-12-01-709). */
+  fxRate: string;
   /** Printed footer figures, for the reconciliation line. */
   docTotalRm: number | null;
   docTaxRm: number | null;
@@ -250,7 +263,7 @@ const posById = (ctx: PiContext, ids: string[]): PiPo[] => ids.map((id) => ctx.p
 export function relinkToPos(card: PiCard, poIds: string[], ctx: PiContext): PiCard {
   const pos = posById(ctx, poIds);
   const allocations = allocateLinesToPos(card.lines, pos);
-  const lines = card.lines.map((l, i) => ({ ...l, poId: allocations[i]?.poId ?? null }));
+  const lines = card.lines.map((l, i) => ({ ...l, poId: allocations[i]?.poId ?? null, poItemId: allocations[i]?.poItemId ?? null }));
   const byId = new Map(pos.map((p) => [p.id, p]));
   return { ...card, purchaseOrderIds: poIds, lines: lines.map((l) => applyPoPriceFill([l], byId.get(l.poId ?? "") ?? null)[0]) };
 }
@@ -321,7 +334,7 @@ export function buildPiCard(ex: SupplierDoc, ctx: PiContext, opts: { defaultSupp
   });
 
   const allocations = allocateLinesToPos(lines, linkedPos);
-  const allocated = lines.map((l, i) => ({ ...l, poId: allocations[i]?.poId ?? null }));
+  const allocated = lines.map((l, i) => ({ ...l, poId: allocations[i]?.poId ?? null, poItemId: allocations[i]?.poItemId ?? null }));
   const byId = new Map(linkedPos.map((p) => [p.id, p]));
   const filled = allocated.map((l) => applyPoPriceFill([l], byId.get(l.poId ?? "") ?? null)[0]);
 
@@ -339,6 +352,7 @@ export function buildPiCard(ex: SupplierDoc, ctx: PiContext, opts: { defaultSupp
     discountRm: rmStr(Math.max(0, num(ex.discount)) + (ex.lines ?? []).reduce((s, l) => s + Math.max(0, num(l.discount)), 0)),
     docType: str(ex.docType),
     currency: str(ex.currency),
+    fxRate: "",
     docTotalRm: ex.total == null ? null : num(ex.total),
     docTaxRm: ex.tax == null ? null : num(ex.tax),
     lines: filled,
@@ -421,6 +435,14 @@ export function poOrderedFor(line: { materialCode: string; poId: string | null }
   return found ? { poNo: str(po.poNo), ordered } : null;
 }
 
+/** HK-0169: the PO line's unit, and the unit + PO-unit cover this line saves (the desktop wizard's rule). */
+export function piLineUnit(line: PiCardLine, ctx: PiContext) {
+  const items: PiPoItem[] = ctx.purchaseOrders.find((p) => p.id === line.poId)?.items ?? [];
+  const poUnit = line.poItemId ? items.find((it) => it.id === line.poItemId)?.unit ?? null : null;
+  const cover = str(line.poQty) === "" ? null : num(line.poQty);
+  return { poUnit, ...scanPiLineUnit({ uom: line.uom, poQty: cover }, poUnit, ctx.units ?? ALL_RM_UOMS) };
+}
+
 // ---- money -----------------------------------------------------------------------------------------------------------
 const grossSen = (l: PiCardLine): number => lineTotalSen(num(l.qty), roundUnitPriceSen(num(l.unitPriceRm) * 100));
 const discountSplit = (card: PiCard): number[] => allocateDiscountSen(card.lines.map(grossSen), Math.round(num(card.discountRm) * 100));
@@ -451,6 +473,18 @@ export function cardTotals(card: PiCard): { subtotalSen: number; discountSen: nu
   return { subtotalSen, discountSen, taxSen, totalSen: subtotalSen - discountSen + taxSen };
 }
 
+/**
+ * BUG-2026-12-01-709: the document's currency, normalised. "RM" and an empty
+ * read are MYR. A foreign invoice must carry its rate to the server, which
+ * converts every amount to MYR at that rate — sent without one it used to be
+ * booked as if the foreign figures were ringgit.
+ */
+export function piCurrency(card: Pick<PiCard, "currency">): { code: string; foreign: boolean } {
+  const raw = (card.currency || "").trim().toUpperCase();
+  const code = raw === "" || raw === "RM" ? "MYR" : raw;
+  return { code, foreign: code !== "MYR" };
+}
+
 // ---- gates and the request ------------------------------------------------------------------------------------------
 /** What stops "Create": the same rules as the desktop wizard and the server. */
 export function piBlockers(card: PiCard, ctx: PiContext, now = Date.now()): string[] {
@@ -460,6 +494,12 @@ export function piBlockers(card: PiCard, ctx: PiContext, now = Date.now()): stri
   if (valid.length === 0) out.push("Add at least one line.");
   const unbound = valid.filter((l) => !l.materialCode.trim());
   if (unbound.length > 0) out.push(`${unbound.length} line${unbound.length === 1 ? "" : "s"} not matched to a catalogue item — pick the internal code.`);
+  for (const l of valid) {
+    const u = piLineUnit(l, ctx);
+    if (u.missingPoQty) out.push(`${l.materialCode || "A line"} is billed in ${u.uom} — enter how many ${u.poUnit} of the PO it covers (more than 0).`);
+  }
+  const cur = piCurrency(card);
+  if (cur.foreign && !(num(card.fxRate) > 0)) out.push(`The document is in ${cur.code} — enter the exchange rate (MYR per 1 ${cur.code}).`);
   if (isFutureInvoiceDate(card.invoiceDate, now)) out.push(`Invoice date ${card.invoiceDate} is in the future — check the supplier's invoice.`);
   return out;
 }
@@ -479,6 +519,9 @@ export function piDraftBody(card: PiCard, ctx: PiContext, fileName: string, sour
     purchaseOrgCode: card.purchaseOrgCode,
     supplierInvoiceNo: card.supplierInvoiceNo.trim() || null,
     supplierDoNo: card.supplierDoNo.trim() || null,
+    // BUG-2026-12-01-709: the figures below are in the document's currency;
+    // the server converts them to MYR at this rate.
+    ...((cur) => (cur.foreign ? { currency: cur.code, fxRate: num(card.fxRate) } : { currency: "MYR" }))(piCurrency(card)),
     items: kept.lines.map((l, i) => ({
       materialCode: l.materialCode.trim() || null,
       materialName: (l.materialName || l.description).trim(),
@@ -492,6 +535,10 @@ export function piDraftBody(card: PiCard, ctx: PiContext, fileName: string, sour
       grnItemId: null,
       // Which of our orders this line bills (the server's per-PO over-invoicing ceiling reads it).
       poId: l.poId ?? null,
+      // The PO line it bills, so the server's ceiling and the PI's auto stock-in do not have to guess it from the material code.
+      ...(l.poItemId ? { poItemId: l.poItemId } : {}),
+      // HK-0169: billed in another unit than the PO line — that unit, and how many PO units it covers.
+      ...((u) => (u.uom ? { uom: u.uom, poQty: u.poQty } : {}))(piLineUnit(l, ctx)),
       // The catalogue tier is the scanner reading text with nothing to corroborate it: it may fill the field, it may not teach a binding.
       unverifiedMatch: l.autoMatched === true && l.matchTier === "catalog",
     })),
@@ -547,7 +594,7 @@ export function piContextFrom(raw: { suppliers?: unknown; orgs?: unknown; materi
     bindings: arr(raw.bindings).map((r) => ({ supplierId: str(r.supplierId), materialCode: str(r.materialCode), supplierSku: r.supplierSku == null ? null : str(r.supplierSku), supplierDescription: r.supplierDescription == null ? null : str(r.supplierDescription) })),
     purchaseOrders: arr(raw.purchaseOrders).map((r) => ({
       id: str(r.id), poNo: str(r.poNo), supplierId: str(r.supplierId), status: str(r.status),
-      items: arr(r.items).map((it) => ({ id: str(it.id), materialCode: it.materialCode == null ? null : str(it.materialCode), materialName: it.materialName == null ? null : str(it.materialName), supplierSKU: it.supplierSKU == null ? null : str(it.supplierSKU), quantity: num(it.quantity), receivedQty: num(it.receivedQty), unitPriceSen: num(it.unitPriceSen) })),
+      items: arr(r.items).map((it) => ({ id: str(it.id), materialCode: it.materialCode == null ? null : str(it.materialCode), materialName: it.materialName == null ? null : str(it.materialName), supplierSKU: it.supplierSKU == null ? null : str(it.supplierSKU), quantity: num(it.quantity), receivedQty: num(it.receivedQty), unitPriceSen: num(it.unitPriceSen), unit: it.unit == null ? null : str(it.unit) })),
     })),
     aliases,
   };

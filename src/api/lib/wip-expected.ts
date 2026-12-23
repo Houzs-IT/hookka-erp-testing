@@ -31,6 +31,7 @@
 // (BUG-2026-04-27-016 — it is a metadata-only step that records a rack number).
 // ---------------------------------------------------------------------------
 import { isHeadboardOnlySpecial } from "../routes/fg-units";
+import { inBranchOrder, isSideStart } from "./branch-upstream";
 
 /** Departments that write no `wip_items` rows at all (BUG-2026-04-27-016). */
 export const NON_CASCADE_DEPARTMENTS = new Set(["PACKING"]);
@@ -135,7 +136,7 @@ export function wipTerminalCards(
   po: WipProductionOrderLike,
   allJcRows: WipJobCardLike[],
 ): WipJobCardLike[] {
-  const cards = wipCascadeCards(po, allJcRows);
+  const cards = inBranchOrder(wipCascadeCards(po, allJcRows));
   if (cards.length === 0) return [];
   const chains = new Map<string, WipJobCardLike[]>();
   for (const c of cards) {
@@ -174,7 +175,9 @@ export function isWipTerminalDone(
  * The stage that consumes `card`'s output, if any.
  *
  * Resolution order, all read off the job cards themselves:
- *   1. the next card up in the SAME (wipKey, branchKey) — the branch's own chain;
+ *   1. the next card up in the SAME (wipKey, branchKey) — the branch's own chain,
+ *      never a side-start step (Foam Cutting takes nothing from Webbing; see
+ *      branch-upstream.ts);
  *   2. failing that (this card IS its branch's last stage), the LAST stage of
  *      its `wipKey` chain — parallel BOM branches run independently and
  *      converge only at the chain's terminal, which is exactly the set the
@@ -193,7 +196,7 @@ export function wipDownstreamCards(
   cascadeCards: WipJobCardLike[],
 ): WipJobCardLike[] {
   const above = (pool: WipJobCardLike[]): WipJobCardLike[] => {
-    const higher = pool.filter((c) => c.id !== card.id && seq(c) > seq(card));
+    const higher = pool.filter((c) => c.id !== card.id && seq(c) > seq(card) && !isSideStart(c));
     if (higher.length === 0) return [];
     const mn = Math.min(...higher.map(seq));
     return higher.filter((c) => seq(c) === mn);
@@ -224,7 +227,7 @@ export function poWipStanding(
   allJcRows: WipJobCardLike[],
   opts: { ignoreTerminalDone?: boolean } = {},
 ): WipContribution[] {
-  const cards = wipCascadeCards(po, allJcRows);
+  const cards = inBranchOrder(wipCascadeCards(po, allJcRows));
   if (cards.length === 0) return [];
   if (!opts.ignoreTerminalDone && isWipTerminalDone(po, allJcRows)) return [];
   const out: WipContribution[] = [];

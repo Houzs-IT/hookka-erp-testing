@@ -10,6 +10,7 @@ import { useCachedJson, invalidateCache, invalidateCachePrefix, isUnknownOutcome
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { LockBanner } from "@/components/ui/lock-banner";
 import { DocumentChainMap } from "@/components/ui/document-chain-map";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ObjectPageHeader } from "@/components/ui/object-page-header";
 import {
   User,
@@ -27,16 +28,22 @@ import {
   AlertTriangle,
   Box,
   QrCode,
-} from "lucide-react";
+  FileText, Pencil } from "lucide-react";
 // PDF generators are dynamic-imported in the click handlers so the 1MB
 // jspdf vendor chunk only ships when the user actually downloads a PDF.
 import PODDialog from "@/components/delivery/POD-dialog";
 import DoQrDialog from "@/components/delivery/do-qr-dialog";
 import type { ProofOfDelivery } from "@/types";
+import type { PodEarlierAttempt } from "@/lib/pod-history";
 import { usePresence } from "@/lib/use-presence";
 import { PresenceBanner } from "@/components/presence-banner";
 import { FetchJsonError } from "@/lib/fetch-json";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
+import { invoiceFromDoPath } from "@/lib/invoiceable-do";
+// Review C1-5: photos / videos / PDFs on the DO and on each line (a line also
+// shows its SO line's files, read-only).
+import { DeliveryQualityPhotos, FlowFilesCard, LineFilesButton } from "@/components/flow-files";
+import { useFlowLineFiles } from "@/lib/use-flow-line-files";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -88,6 +95,8 @@ type DeliveryOrder = {
   lorryId?: string | null;
   lorryName?: string;
   proofOfDelivery?: ProofOfDelivery | null;
+  // PODs of deliveries that were undone (review H3-8), oldest first.
+  podEarlierAttempts?: PodEarlierAttempt[];
   // Delivered "with issues" — goods arrived but paperwork incomplete, so the
   // invoice is on hold until resolved (POST /:id/resolve-incomplete).
   deliveryIncomplete?: boolean;
@@ -168,6 +177,8 @@ export default function DeliveryDetailPage() {
     [lorryResp]
   );
   const loading = doLoading || lorryLoading;
+  // Review C1-5: every line's files in one request (rights: the component).
+  const lineFiles = useFlowLineFiles("DO", order?.id);
   const [updating, setUpdating] = useState(false);
   const [podOpen, setPodOpen] = useState(false);
   // Delivery-status QR modal — drivers scan it to Mark Dispatched/Delivered
@@ -180,11 +191,9 @@ export default function DeliveryDetailPage() {
     const target = nextStatus || STATUS_FLOW[order.status]?.next;
     if (!target) return;
 
-    // Gate DELIVERED transition on proof of delivery
-    if (target === "DELIVERED" && !order.proofOfDelivery) {
-      setPodOpen(true);
-      return;
-    }
+    // Owner 2026-11-11: Mark Delivered no longer forces the Proof of Delivery
+    // form — the DO goes straight to DELIVERED. "Capture POD" below stays as
+    // an optional extra (photos / signature) — same as the bulk button.
 
     setUpdating(true);
     try {
@@ -474,6 +483,46 @@ export default function DeliveryDetailPage() {
   // Returns raised against this DO — server-side reverse lookup, no list fetch.
   const linkedReturns: LinkedReturn[] = doResp?.linkedReturns ?? [];
 
+  // The DO PDF: "view" opens the in-app preview (Print / Download / Open in
+  // new tab, review D1); "download" saves "<DO no> <customer>.pdf".
+  const doPdf = async (mode: "download" | "view") => {
+    const { downloadUnifiedDoPdf } = await import("@/lib/unified-doc-download");
+    // Best-effort print enrichment (customerSO / customerRef /
+    // bedframe build params). Never block the download.
+    let extras: import("@/lib/generate-do-pdf").DOPrintExtras = {};
+    try {
+      const r = await fetch(
+        `/api/delivery-orders/${encodeURIComponent((order as { id: string }).id)}/print-extras`,
+      );
+      const j = (await r.json()) as {
+        success?: boolean;
+        data?: import("@/lib/generate-do-pdf").DOPrintExtras;
+      };
+      if (j?.success && j.data) extras = j.data;
+    } catch {
+      /* graceful — PDF still renders without extras */
+    }
+    // The POD photos (and signature) print after the DO's own pages, two per
+    // page, downscaled so the file stays small (review D4).
+    let pod: import("@/lib/pod-photos-pdf").PodPdfInput | null = null;
+    if (order.proofOfDelivery) {
+      const { loadPodPdfInput } = await import("@/lib/pod-photos-load");
+      pod = await loadPodPdfInput(order.doNo, order.customerName, order.proofOfDelivery);
+    }
+    await downloadUnifiedDoPdf(order, extras, mode, pod);
+  };
+
+  // "POD photos PDF": one PDF of just the photos, to send on WhatsApp (review D3).
+  const podPhotosPdf = async () => {
+    try {
+      const { openPodPhotosPdf } = await import("@/lib/pod-photos-load");
+      const ok = await openPodPhotosPdf(order.doNo, order.customerName, order.proofOfDelivery, "view");
+      if (!ok) toast.error("None of the POD photos could be read.");
+    } catch {
+      toast.error("Could not make the POD photos PDF.");
+    }
+  };
+
   return (
     <div className="space-y-6 max-md:space-y-4">
       <LockBanner reason={lockReason} />
@@ -500,31 +549,10 @@ export default function DeliveryDetailPage() {
             <Button variant="outline" size="sm" onClick={() => setQrOpen(true)}>
               <QrCode className="h-4 w-4" /> QR
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={async () => {
-                const { downloadUnifiedDoPdf } = await import("@/lib/unified-doc-download");
-                // Best-effort print enrichment (customerSO / customerRef /
-                // bedframe build params). Never block the download.
-                let extras: import("@/lib/generate-do-pdf").DOPrintExtras = {};
-                try {
-                  const r = await fetch(
-                    `/api/delivery-orders/${encodeURIComponent(
-                      (order as { id: string }).id,
-                    )}/print-extras`,
-                  );
-                  const j = (await r.json()) as {
-                    success?: boolean;
-                    data?: import("@/lib/generate-do-pdf").DOPrintExtras;
-                  };
-                  if (j?.success && j.data) extras = j.data;
-                } catch {
-                  /* graceful — PDF still renders without extras */
-                }
-                await downloadUnifiedDoPdf(order, extras);
-              }}
-            >
+            <Button variant="outline" size="sm" onClick={() => void doPdf("view")}>
+              <FileText className="h-4 w-4" /> Preview
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void doPdf("download")}>
               <Download className="h-4 w-4" /> Download DO PDF
             </Button>
             <Button
@@ -558,6 +586,12 @@ export default function DeliveryDetailPage() {
             >
               <ClipboardList className="h-4 w-4" /> Print Packing List
             </Button>
+            {order.status === "DRAFT" && (
+              // The line editor (add / remove, tick several) lives on the Delivery page; open this DO in it.
+              <Button variant="outline" size="sm" onClick={() => navigate(`/delivery?editDO=${encodeURIComponent(order.id)}`)}>
+                <Pencil className="h-4 w-4" /> Edit DO
+              </Button>
+            )}
             {flow && (
               <Button variant="primary" size="sm" onClick={() => advanceStatus()} disabled={updating}>
                 {flow.icon} {updating ? "Updating..." : flow.label}
@@ -586,11 +620,18 @@ export default function DeliveryDetailPage() {
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => advanceStatus("INVOICED")}
+                onClick={() => {
+                  // Opens the New Invoice dialog with this DO picked, so the
+                  // invoice is really created (POST /api/invoices). It used to
+                  // PUT status INVOICED, which created no invoice at all
+                  // (BUG-2026-11-27-595). Fresh DO list so the pick is found.
+                  invalidateCachePrefix("/api/delivery-orders");
+                  navigate(invoiceFromDoPath(order.id));
+                }}
                 disabled={updating}
               >
                 <ReceiptText className="h-4 w-4" />
-                {updating ? "Updating..." : "Convert to Invoice"}
+                Convert to Invoice
               </Button>
             )}
             {(order.status === "DELIVERED" || order.status === "INVOICED") && (
@@ -854,9 +895,14 @@ export default function DeliveryDetailPage() {
 
               {order.proofOfDelivery.photoDataUrls.length > 0 && (
                 <div>
-                  <p className="text-xs text-[#9CA3AF] mb-1">
-                    Photos ({order.proofOfDelivery.photoDataUrls.length})
-                  </p>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <p className="text-xs text-[#9CA3AF]">
+                      Photos ({order.proofOfDelivery.photoDataUrls.length})
+                    </p>
+                    <Button variant="outline" size="sm" onClick={() => void podPhotosPdf()}>
+                      <FileText className="h-4 w-4" /> POD photos PDF
+                    </Button>
+                  </div>
                   <div className="flex flex-wrap gap-2">
                     {order.proofOfDelivery.photoDataUrls.map((src, idx) => (
                       <img
@@ -886,6 +932,56 @@ export default function DeliveryDetailPage() {
               )}
             </div>
           )}
+
+          {/* H3-8: the POD of an undone delivery is kept, not lost. */}
+          {(order.podEarlierAttempts ?? []).length > 0 && (
+            <div className="mt-5 space-y-3 border-t border-[#E2DDD8] pt-4">
+              {(order.podEarlierAttempts ?? [])
+                .slice()
+                .reverse()
+                .map((a, i) => (
+                  <div key={i} className="rounded-md border border-dashed border-[#D1CBC5] bg-[#FAF9F7] p-3">
+                    <p className="text-xs font-semibold text-[#6B7280]">
+                      Earlier delivery attempt
+                      {a.undoneAt ? ` · undone ${formatDateTime(a.undoneAt)}` : ""}
+                    </p>
+                    <div className="mt-2 grid grid-cols-3 gap-3 text-sm max-sm:grid-cols-1">
+                      <div>
+                        <p className="text-xs text-[#9CA3AF]">Receiver</p>
+                        <p className="text-[#4B5563]">{a.receiverName || "-"}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-[#9CA3AF]">Delivered At</p>
+                        <p className="text-[#4B5563]">{a.deliveredAt ? formatDateTime(a.deliveredAt) : "-"}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-[#9CA3AF]">Remarks</p>
+                        <p className="text-[#4B5563]">{a.remarks || "-"}</p>
+                      </div>
+                    </div>
+                    {(a.signatureDataUrl || (a.photoDataUrls ?? []).length > 0) && (
+                      <div className="mt-2 flex flex-wrap items-end gap-2">
+                        {a.signatureDataUrl && (
+                          <img
+                            src={a.signatureDataUrl}
+                            alt="Earlier signature"
+                            className="h-16 rounded border border-[#E2DDD8] bg-white p-1"
+                          />
+                        )}
+                        {(a.photoDataUrls ?? []).map((src, j) => (
+                          <img
+                            key={j}
+                            src={src}
+                            alt={`Earlier photo ${j + 1}`}
+                            className="h-16 w-16 rounded border border-[#E2DDD8] object-cover"
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -909,6 +1005,7 @@ export default function DeliveryDetailPage() {
                   <th className="h-10 px-4 text-right font-medium text-[#374151]">Total M&sup3;</th>
                   <th className="h-10 px-4 text-left font-medium text-[#374151]">Rack #</th>
                   <th className="h-10 px-4 text-left font-medium text-[#374151]">Packing</th>
+                  <th className="h-10 px-2 text-center font-medium text-[#374151]" title="Files on this line">Files</th>
                 </tr>
               </thead>
               <tbody>
@@ -959,6 +1056,14 @@ export default function DeliveryDetailPage() {
                         {item.packingStatus}
                       </Badge>
                     </td>
+                    <td className="h-12 px-2 text-center">
+                      <LineFilesButton
+                        lineType="DO_LINE"
+                        lineId={item.id}
+                        files={lineFiles}
+                        lineLabel={`Line ${idx + 1} — ${item.productCode || item.productName}`}
+                      />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -974,6 +1079,7 @@ export default function DeliveryDetailPage() {
                   <td className="px-4 py-3 text-right font-bold">
                     {order.items.reduce((s, i) => s + i.itemM3 * i.quantity, 0).toFixed(2)}
                   </td>
+                  <td />
                   <td />
                   <td />
                 </tr>
@@ -1110,6 +1216,14 @@ export default function DeliveryDetailPage() {
         </Card>
       )}
 
+      {/* Review C1-5: photos, videos and PDFs on this DO (resourceType "DO",
+          the phone app's type). The driver's POD photos stay on the POD. */}
+      <FlowFilesCard resourceType="DO" resourceId={order.id} />
+
+      {/* Quality proof before and after delivery (owner YH 2026-11-30).
+          Optional; also shown read-only on this DO's invoice. */}
+      <DeliveryQualityPhotos doId={order.id} />
+
       {/* Document Relationship — the same chain graph as the SO page, so you
           can see how THIS delivery order connects to its SO / invoice / payment
           right from here. */}
@@ -1127,9 +1241,24 @@ export default function DeliveryDetailPage() {
         ) : null;
       })()}
 
+      {/* Who changed this DO, when, and what (status, driver, lines, POD, driver QR scans). */}
+      <AuditHistoryPanel
+        resource="delivery-orders"
+        resourceId={order.id}
+        fieldLabels={{
+          status: "Status",
+          driverName: "Driver",
+          driverId: "Driver ID",
+          deliveryDate: "Delivery Date",
+          podPhotoCount: "POD Photos",
+          remarks: "Remarks",
+        }}
+      />
+
       {/* POD Capture Dialog */}
       <PODDialog
         open={podOpen}
+        doId={order.id}
         doNo={order.doNo}
         customerName={order.customerName}
         onClose={() => setPodOpen(false)}

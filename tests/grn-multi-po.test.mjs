@@ -23,10 +23,10 @@ import { resolve } from "node:path";
 const SRC = readFileSync(resolve(process.cwd(), "src/api/routes/grn.ts"), "utf8");
 
 function fnBody(name) {
-  const start = SRC.indexOf(`async function ${name}(`);
+  const start = SRC.indexOf(`function ${name}(`);
   assert.ok(start !== -1, `${name} must exist`);
-  const after = SRC.indexOf("\nasync function ", start + 1);
-  return SRC.slice(start, after === -1 ? undefined : after);
+  const next = SRC.slice(start + 1).search(/\n(export )?(async )?function /);
+  return SRC.slice(start, next === -1 ? undefined : start + 1 + next);
 }
 
 test("the per-line PO columns are self-applied, not assumed", () => {
@@ -59,50 +59,36 @@ test("a line's own PO is used, with the header PO only as fallback", () => {
   assert.match(body, /const explicitPo = \(\(l\.poId \?\? l\.po_id\) \?\? headerPoId \?\? ""\)\.trim\(\)/);
 });
 
-// T-006 R3 folded the cascade's SQL-building into buildPOCounterStatements
-// (a pure builder, no execution) so the create path can push its statements
-// into the SAME batch as the header+lines insert instead of a separate one.
-// T-006 R2 then did the same for the DRAFT -> POSTED path: the PUT handler
-// calls the builder itself and the old execute-in-its-own-batch wrapper
-// (cascadePOStatusAfterGRNPost) is gone. The increase goes through
-// poCounterIncrement, which carries the 110% ceiling in the statement.
-test("the counter-statement builder draws down each line's own PO line", () => {
-  const body = fnBody("buildPOCounterStatements");
-  assert.match(body, /resolveGrnLineTargets\(db, grnId, headerPoId, preloadedLines\)/);
-  assert.match(body, /perLine\.get\(t\.poItemId\)/);
-  assert.match(body, /poCounterIncrement\(db, poItemId, q\.bump, q\.check\)/);
-  // No positional lookup survives in the builder itself.
+test("posting draws down each line's own PO line", () => {
+  // T-006 R3: the cascade is a statement builder fed resolved targets.
+  const body = fnBody("buildPoReceiptStatements");
+  assert.match(body, /targets\.map\(\(t\) => poCounterIncrement\(db, t\.poItemId, t\.qty\)\)/);
+  // No positional lookup survives in the cascade itself.
   assert.doesNotMatch(body, /poItemIndex/);
 });
 
-const PUT_HANDLER = SRC.slice(SRC.indexOf('app.put("/:id", async (c) => {'), SRC.indexOf('app.put("/:id/arrival"'));
-
-test("posting calls the counter-statement builder with the header PO", () => {
-  assert.match(
-    PUT_HANDLER,
-    /buildPOCounterStatements\(\s*c\.var\.DB,\s*id,\s*header\?\.poId \?\? null,\s*replacedDraftLines,\s*\)/,
-  );
-  assert.doesNotMatch(SRC, /cascadePOStatusAfterGRNPost\(/, "the separate-batch wrapper must stay gone");
-});
-
 test("posting recomputes EVERY purchase order the receipt touched", () => {
+  const body = fnBody("buildPoReceiptStatements");
   assert.match(
-    PUT_HANDLER,
-    /for \(const poId of poIdsToRecompute\)/,
+    body,
+    /for \(const poId of \[\.\.\.new Set\(targets\.map\(\(t\) => t\.poId\)\)\]\)/,
     "a second PO must not be left at CONFIRMED while its goods are in the building",
   );
-  assert.match(PUT_HANDLER, /recomputePoStatusFromReceipts\(c\.var\.DB, poId\)/);
+  assert.match(body, /poStatusStatements\(db, poId\)/);
 });
 
 test("reversal decrements each line's own PO line and clamps at zero", () => {
-  const body = fnBody("restorePOReceivedQtyForGRN");
-  assert.match(body, /resolveGrnLineTargets\(db, grnId, grn\?\.poId \?\? null\)/);
+  // The clamp lives in buildPoReceivedDecrements, shared with the HK-0223 redo.
+  const restore = fnBody("restorePOReceivedQtyForGRN");
+  assert.match(restore, /resolveGrnLineTargets\(db, grnId, grn\?\.poId \?\? null\)/);
+  assert.match(restore, /buildPoReceivedDecrements\(db, targets\)/);
+  const body = fnBody("buildPoReceivedDecrements");
   assert.match(body, /clampDecrement\(currentById\.get\(t\.poItemId\) \?\? 0, t\.qty\)/);
   assert.match(body, /receivedQty = receivedQty - \?/);
 });
 
 test("two lines against the SAME PO line cannot over-restore", () => {
-  const body = fnBody("restorePOReceivedQtyForGRN");
+  const body = fnBody("buildPoReceivedDecrements");
   // Each clamp must see the running figure, not the original — otherwise both
   // lines clamp against the same starting value and take more than was there.
   assert.match(
@@ -121,7 +107,7 @@ test("reversal also recomputes every touched purchase order", () => {
 test("partial receipt still accumulates rather than overwrites", () => {
   // The owner confirmed a PO is received across several deliveries, so the
   // draw-down must be += / -=, never =.
-  const post = SRC.slice(SRC.indexOf("function poCounterIncrement("), SRC.indexOf("function isPoOverReceiptRace("));
+  const post = fnBody("poCounterIncrement");
   assert.match(post, /THEN receivedQty \+ \?/);
   assert.doesNotMatch(post, /SET receivedQty = \?/);
 });
@@ -140,7 +126,8 @@ test("a PO-linked line falls back to the header PO line when the caller omits it
   // An older client that still posts only poItemIndex must keep producing
   // resolvable rows rather than NULLs that silently stop drawing down.
   assert.match(SRC, /poId: \(item\.poId \?\? ""\)\.trim\(\) \|\| grnPoId/);
-  assert.match(SRC, /poItemId: \(item\.poItemId \?\? ""\)\.trim\(\) \|\| poItem\?\.id \|\| null/);
+  // The resolved line wins over a sent id (BUG-2026-11-30-681).
+  assert.match(SRC, /poItemId: poItem\?\.id \?\? \(\(item\.poItemId \?\? ""\)\.trim\(\) \|\| null\)/);
 });
 
 // ── A second PO's lines must be read off the SECOND PO ──────────────────────
@@ -172,9 +159,7 @@ test("the resolver prefers the line id, and only then its own PO's index", () =>
 
 test("the over-receipt guard checks the line's own ordered quantity", () => {
   const guard = SRC.slice(SRC.indexOf("// Over-receipt validation"));
-  // T-006 R2 lengthened the header comment (cumulative-receipt fix) —
-  // widened from 400 to still capture the marker below it.
-  assert.match(guard.slice(0, 700), /const poItem = resolvePoItem\(item\)/);
+  assert.match(guard.slice(0, 400), /const poItem = resolvePoItem\(item\)/);
 });
 
 test("every PO the lines name is loaded, not just the header", () => {

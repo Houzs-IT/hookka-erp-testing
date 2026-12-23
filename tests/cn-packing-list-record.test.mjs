@@ -347,8 +347,11 @@ test("createCnPackingListCore: CNs free of any list create cleanly alongside an 
   // takes no injectable `now` in production — see packing-list-shared.ts), so the
   // seeded existing list must be dated THIS month, not a hardcoded one, or the
   // fixture rots the moment the wall clock crosses a month boundary.
-  const now = new Date();
-  const yymm = `${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, "0")}`;
+  // Malaysia time, like genNextPackingNo (mytYymm) — the runner's UTC clock
+  // is still in the previous month for 8 hours after MYT midnight on the 1st
+  // (failed CI at 2026-12-01 00:39 MYT: got CPL-2612-001, expected 2611-002).
+  const { mytYymm } = await import(pathToFileURL(resolve(process.cwd(), "src/lib/doc-number.ts")).href);
+  const yymm = mytYymm(new Date());
   seed.existingLists = [{ packingNo: `CPL-${yymm}-001`, cnIds: ["cn-other"] }];
   const { db, inserted } = makeDb(seed);
   const res = await createCnPackingListCore(makeCtx(db), "hookka", {

@@ -88,6 +88,8 @@ export const NAV_RESOURCE: Record<string, string> = {
   "/inventory/fabrics": "fabrics",
   "/inventory/stock-value": "stock-value",
   "/inventory/adjustments": "stock-movements",
+  // Warehouse › Stock Take — quantity-only count + usage (WORK-TRACKER 133).
+  "/inventory/stock-take": "inventory",
   "/inventory": "inventory",
   "/warehouse": "warehouse",
 
@@ -110,6 +112,9 @@ export const NAV_RESOURCE: Record<string, string> = {
   // Forecasting.
   "/finance-dashboard": "forecasts",
   "/forecast": "forecasts",
+  // Owner 2026-11-10: the Board Report is for accounting:read (the same gate
+  // as GET /api/reports/board), though it sits under Forecasting.
+  "/board-report": "accounting",
 
   // HR & operations. `/maintenance/sofa-combos` is longer, so it still wins.
   "/employees": "workers",
@@ -230,8 +235,12 @@ const NAV_HIDE_BY_ROLE: Record<string, string[]> = {
     "/customers", "/leads",
     // Products & BOM.
     "/products", "/cnc-templates", "/bom", "/maintenance/sofa-combos",
-    // Warehouse / Inventory.
-    "/inventory", "/warehouse",
+    // Warehouse. "/inventory" is NOT listed (owner 2026-12-10, Stock Take for
+    // one QA account): the QA role holds no `inventory` permission, so
+    // hiddenNavPrefixes already hides Inventory and Stock Take for every QA
+    // account. Listing it here as well would hide them even from a QA account a
+    // Super Admin has explicitly given Inventory in Settings → Permissions.
+    "/warehouse",
     // Production stays — "Production 是还好".
   ],
 };

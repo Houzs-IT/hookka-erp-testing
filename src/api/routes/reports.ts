@@ -22,7 +22,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission, requireSuperAdmin } from "../lib/rbac";
+import { requirePermission, requireSuperAdmin, hasPermission } from "../lib/rbac";
+import { emitAudit } from "../lib/audit";
 import { sendMail } from "../lib/email";
 import {
   collectEfficiencyData,
@@ -53,8 +54,7 @@ import {
   collectOperationsReport,
   type OperationsPeriodKind,
 } from "../lib/operations-report";
-import { getOrgId, DEFAULT_ORG_ID } from "../lib/tenant";
-import { productionRevenueByDay } from "../lib/production-revenue";
+import { getOrgId } from "../lib/tenant";
 import {
   REPORT_KINDS,
   invalidEmailsIn,
@@ -389,6 +389,130 @@ app.get("/operations.json", async (c) => {
     console.error("[reports/operations.json] failed:", err);
     return c.json({ success: false, error: "report generation failed" }, 500);
   }
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/reports/board?month=YYYY-MM — the monthly Board Report (owner
+// 2026-11-10: "every figure from live ERP data"). One read-only payload for
+// the Forecasting › Board Report page. It calls the existing report endpoints
+// in-process with the caller's own session (src/api/lib/board-report-sources.ts)
+// — each keeps its permission gate and snapshot cache — and only arranges
+// their figures (src/lib/board-report.ts). Default month = the last closed
+// month (Malaysia time); a future month falls back to it.
+//
+// PUT /api/reports/board/notes  body = { month, text } — Finance's notes for
+// page 13, stored in kv_config `board_report_notes:<YYYY-MM>`.
+// ---------------------------------------------------------------------------
+// Built once and kept (src/api/lib/board-report-cache.ts, owner 2026-11-10):
+// ?rebuild=1 builds again. One build per month at a time; a request that
+// finds a build running answers { building: true } and the page polls. The
+// build runs under waitUntil, so closing the page does not stop it.
+app.get("/board", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  try {
+    const { resolveBoardMonth, shapeBoardReport, notesKey, parseNotes } = await import("../../lib/board-report");
+    const { loadBoardSources } = await import("../lib/board-report-sources");
+    const cache = await import("../lib/board-report-cache");
+    const today = todayYmdSgt();
+    const month = resolveBoardMonth(c.req.query("month"), today);
+    const rebuild = c.req.query("rebuild") === "1";
+    const db = c.var.DB;
+    const canEditNotes = await hasPermission(c, "accounting", "update");
+    type Report = ReturnType<typeof shapeBoardReport>;
+
+    // Finance's notes change without a rebuild — always the latest.
+    const withFreshNotes = async (r: Report) => {
+      const row = await db.prepare("SELECT value FROM kv_config WHERE key = ?").bind(notesKey(month)).first<{ value: string }>();
+      const n = parseNotes(row?.value ?? null);
+      return { ...r, notes: { ...r.notes, text: n.text, updatedAt: n.updatedAt, updatedBy: n.updatedBy } };
+    };
+
+    // A poll after Refresh must wait for the NEW build: while that build's
+    // lock is fresh, answer "building" instead of the old copy — before this,
+    // the first poll got the previous report straight back and the page showed
+    // stale figures as if Refresh did nothing (owner 2026-11-13: October net
+    // profit RM 136,673 on the board vs RM 93,618 live; the copy predated the
+    // month's payroll posting).
+    if (!rebuild && c.req.query("poll") === "1") {
+      const started = await cache.buildStartedAt(db, month);
+      if (started && Date.now() - Date.parse(started) < cache.LOCK_STALE_MS) {
+        return c.json({ success: true, building: true, startedAt: started }, 202);
+      }
+    }
+
+    if (!rebuild) {
+      const kept = await cache.readBoardCache<Report>(db, month);
+      // On the 1st, 7th, 10th and 15th the first open renews the last closed
+      // month's copy (owner 2026-11-17), the same way Refresh does — the
+      // scheduled pre-build cannot finish a build on its own (BUG-2026-11-17-531).
+      // A poll never triggers it, so a failed build cannot loop.
+      const { boardKeptIsStale } = await import("../../lib/board-report");
+      const renew = !!kept && c.req.query("poll") !== "1" && boardKeptIsStale(month, today, (kept as { generatedAt?: string }).generatedAt);
+      if (kept && !renew) return c.json({ success: true, data: { ...(await withFreshNotes(kept)), canEditNotes, cached: true } });
+    }
+
+    if (!(await cache.takeBuildLock(db, month))) {
+      // Another build of this month is running — do not start a second one.
+      return c.json({ success: true, building: true, startedAt: await cache.buildStartedAt(db, month) }, 202);
+    }
+
+    const build = (async () => {
+      try {
+        const sources = await loadBoardSources(c, month, today);
+        const report = shapeBoardReport(sources, month, today, new Date().toISOString());
+        await cache.writeBoardCache(db, month, report);
+        return report;
+      } finally {
+        await cache.releaseBuildLock(db, month).catch(() => {});
+      }
+    })();
+    // Keep building if the page is closed (executionCtx throws outside Workers).
+    try {
+      c.executionCtx.waitUntil(build.catch((e) => console.error("[reports/board] background build failed:", e)));
+    } catch {
+      void build.catch(() => {});
+    }
+    const done = await cache.within(build, cache.BUILD_WAIT_MS);
+    if (!done) return c.json({ success: true, building: true, startedAt: new Date().toISOString() }, 202);
+    return c.json({ success: true, data: { ...(await withFreshNotes(done)), canEditNotes, cached: false } });
+  } catch (err) {
+    console.error("[reports/board] failed:", err);
+    return c.json({ success: false, error: "The board report could not be built" }, 500);
+  }
+});
+
+// Finance's note for one month, without building the report, so an AI edit can show it before the change.
+app.get("/board/notes", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const { resolveBoardMonth, notesKey, parseNotes } = await import("../../lib/board-report");
+  const month = resolveBoardMonth(c.req.query("month"), todayYmdSgt());
+  const row = await c.var.DB.prepare("SELECT value FROM kv_config WHERE key = ?").bind(notesKey(month)).first<{ value: string }>().catch(() => null);
+  return c.json({ success: true, data: { month, ...parseNotes(row?.value) } });
+});
+
+app.put("/board/notes", async (c) => {
+  const denied = await requirePermission(c, "accounting", "update");
+  if (denied) return denied;
+  const { cleanNotesInput, notesKey, parseNotes } = await import("../../lib/board-report");
+  const parsed = cleanNotesInput(await c.req.json().catch(() => null));
+  if (!parsed.ok) return c.json({ success: false, error: parsed.error }, 400);
+  const key = notesKey(parsed.month);
+  const beforeRow = await c.var.DB.prepare("SELECT value FROM kv_config WHERE key = ?").bind(key).first<{ value: string }>();
+  const userId = (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
+  let updatedBy: string | null = userId;
+  if (userId) {
+    const u = await c.var.DB.prepare("SELECT displayName, email FROM users WHERE id = ? LIMIT 1").bind(userId).first<Record<string, unknown>>().catch(() => null);
+    updatedBy = String(u?.displayName ?? u?.display_name ?? u?.email ?? userId);
+  }
+  const next = { text: parsed.text, updatedAt: new Date().toISOString(), updatedBy };
+  await c.var.DB.prepare(
+    `INSERT INTO kv_config (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  ).bind(key, JSON.stringify(next), next.updatedAt).run();
+  await emitAudit(c, { resource: "accounting", resourceId: key, action: "update", before: parseNotes(beforeRow?.value ?? null), after: next });
+  return c.json({ success: true, data: next });
 });
 
 // ---------------------------------------------------------------------------
@@ -799,15 +923,20 @@ export async function dispatchReport(
     body = {};
   }
   // Date resolution:
-  //   - every kind: today. The efficiency email used to cover the previous
-  //     working day at 12:00; BUG-36 moved it to the evening covering TODAY
-  //     (with production revenue). The cron only fires on working days, so
-  //     today is by construction a working day — see cronGate.
+  //   - efficiency: previous working day (skip Sun + PH walking back from today).
+  //     Monday 12pm → Saturday's report (not Sunday's empty one).
+  //   - schedule / overdue: today (the cron only fires on working days, so
+  //     today is by construction a working day — see cronGate).
   //   - body.date always wins as override (manual backfill).
-  const date =
-    typeof body.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date)
-      ? body.date
-      : todayYmdSgt();
+  let date: string;
+  if (typeof body.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date)) {
+    date = body.date;
+  } else if (kind === "efficiency") {
+    const holidays = await loadPublicHolidays(c);
+    date = previousWorkingDay(todayYmdSgt(), holidays);
+  } else {
+    date = todayYmdSgt();
+  }
   const overrideTo = Array.isArray(body.to)
     ? body.to
     : typeof body.to === "string"
@@ -1031,26 +1160,9 @@ async function runAndSendReport(
     subject = `[Hookka] Production Morning Brief — ${date} (${data.overdue.totals.salesOrders} overdue)`;
   } else if (kind === "efficiency") {
     const data = await collectEfficiencyData(c.var.DB, date);
-    // Email only (the in-app /efficiency page is HR-readable; revenue is not
-    // theirs). Same query as the dashboard's Daily (Lim) tab.
-    try {
-      const orgId = (c.var as { orgId?: string }).orgId || DEFAULT_ORG_ID;
-      const [r] = await productionRevenueByDay(c.var.DB, orgId, date);
-      data.revenue = {
-        revenueSen: Number(r?.revenueSen) || 0,
-        orders: Number(r?.orders) || 0,
-        unpricedOrders: Number(r?.unpricedOrders) || 0,
-      };
-    } catch (err) {
-      console.error("[reports/efficiency] production revenue failed:", err);
-      data.revenue = null;
-    }
     html = renderEfficiencyHtml(data, { email: true });
     text = renderEfficiencyEmailText(data);
-    const rev = data.revenue
-      ? ` · RM ${(data.revenue.revenueSen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-      : "";
-    subject = `[Hookka] Production Efficiency & Revenue — ${date} (${data.totals.efficiencyPct}% overall${rev})`;
+    subject = `[Hookka] Daily Efficiency Report — ${date} (${data.totals.efficiencyPct}% overall)`;
   } else if (kind === "schedule") {
     const data = await collectScheduleData(c.var.DB, date);
     html = renderScheduleHtml(data, {

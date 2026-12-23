@@ -236,6 +236,7 @@ test("lists: tracking rows carry the live work status, the worker list splits In
   const workers = await Issue.listOutsourceWorkers(db, ORG);
   assert.deepEqual(workers.map((w) => [w.name, w.incompleteCount, w.departmentNames]), [["Ali", 1, ["Fabric Sewing"]], ["Bala", 0, ["Fabric Sewing"]]]);
 
+
   const open = state.issues.find((i) => i.status === "INCOMPLETE");
   await Issue.submitIssuesForApproval(db, { issueIds: [open.id], scan });
   const afterSubmit = await Issue.countIssuesByStatus(db, { orgId: ORG, filter: {} });
@@ -254,7 +255,7 @@ test("every handler that completes cards for a worker checks before the first wr
     assert.ok(body.indexOf("checkIssueHandover(") < body.indexOf("finishIssueHandover("), route);
     assert.doesNotMatch(body, /departmentCode === "FAB_SEW"\)\s*\{\s*(cardSewingScope|sewingHandover)/, route);
     const check = body.indexOf("checkIssueHandover(");
-    const firstWrite = route === "scan-complete" ? body.indexOf("// Fill the piece slot(s).") : body.search(/UPDATE piece_pics SET (pic1Id|pic2Id)/);
+    const firstWrite = route === "scan-complete" ? body.indexOf("// Fill the piece slot(s).") : body.search(/claimPieceSlot\(/);
     assert.ok(check < firstWrite, `${route} checks before the first piece write`);
     const pending = body.indexOf('issueHandover.kind === "awaiting-approval"');
     assert.ok(pending > check && pending < firstWrite, `${route} parks a worker scan for approval before the first piece write`);
@@ -479,7 +480,6 @@ test("the runtime setup SQL translates to snake_case columns and the migration q
   assert.match(migration, /jc\.wip_key/);
 });
 
-const Pay = await import(pathToFileURL(resolve(process.cwd(), "src/api/lib/outsource-issue-pay.ts")).href);
 const headboardQr = stickerUrl(`po=${BED_PO.poNo}&c=HEADBOARD`);
 const bedTarget = { cardIds: ["jc-divan", "jc-headboard"], pieceNo: null };
 
@@ -549,6 +549,20 @@ test("approval: an already-done item scanned by the worker waits; scanned by the
   assert.equal(state.issues[0].status, "COMPLETED");
 });
 
+test("delete: a pending-approval item is refused and kept; after send back it deletes", async () => {
+  const { db, state } = makeFakeDb();
+  const issued = await issue(db, ALI, divanQr(1));
+  await Issue.submitIssuesForApproval(db, { issueIds: [issued.issue.id], scan });
+  const refused = await Issue.undoIssue(db, { orgId: ORG, id: issued.issue.id });
+  assert.equal(refused.kind, "pending-approval");
+  assert.equal(state.issues.length, 1);
+  assert.ok(state.issueCards.length > 0);
+  await Issue.sendBackIssue(db, { orgId: ORG, id: issued.issue.id });
+  assert.equal((await Issue.undoIssue(db, { orgId: ORG, id: issued.issue.id })).kind, "undone");
+  assert.equal(state.issues.length, 0);
+  assert.equal(state.issueCards.length, 0);
+});
+
 test("send back: a pending item returns to Incomplete; anything else is refused", async () => {
   const { db, state } = makeFakeDb();
   const issued = await issue(db, ALI, divanQr(1));
@@ -561,80 +575,16 @@ test("send back: a pending item returns to Incomplete; anything else is refused"
   assert.equal((await Issue.sendBackIssue(db, { orgId: ORG, id: "missing" })).kind, "not-found");
 });
 
-test("payroll: the approval that finishes the order's sewing records the worker's wage in the approval month", async () => {
+test("payroll on main: approval completes the order but writes no wage itself; the Payroll column shows the synced record", async () => {
   const { db, state } = makeFakeDb({ rates: { osc: { "1013": 4550 } } });
   await issueWholeBed(db);
   await approveBed(db, state);
-  assert.equal(state.pieceRecords.length, 1);
-  const [record] = state.pieceRecords;
-  assert.equal(record.worker_id, "osc");
-  assert.equal(record.production_order_id, BED_PO.id);
-  assert.equal(record.quantity, 2);
-  assert.equal(record.rate_sen, 4550);
-  assert.equal(record.amount_sen, 9100);
-  assert.equal(record.payroll_period, Pay.payrollMonthOf(new Date()));
-  assert.equal(record.created_by, OFFICE_USER.id);
-  const rows = await Issue.listIssues(db, { orgId: ORG, filter: {} });
-  assert.ok(rows.every((row) => row.payrollPeriod === record.payroll_period));
-});
-
-test("payroll: nothing is recorded while part of the order's sewing is still open", async () => {
-  const { db, state } = makeFakeDb({ rates: { osc: { "1013": 4550 } } });
-  await issueWholeBed(db);
-  signPiece(state, "jc-divan", 1);
-  signPiece(state, "jc-divan", 2);
-  finishCard(state, "jc-divan");
-  await Issue.finishIssueHandover(db, await check(db, "osc", bedTarget), context);
+  assert.ok(state.issues.every((row) => row.status === "COMPLETED"));
   assert.equal(state.pieceRecords.length, 0);
-});
 
-test("payroll: an order sewn partly by another worker or with no rate is left for the manual import", async () => {
-  const shared = makeFakeDb({ rates: { osc: { "1013": 4550 } } });
-  await issue(shared.db, ALI, divanQr(1));
-  await issue(shared.db, BALA, divanQr(2));
-  await issue(shared.db, ALI, headboardQr);
-  await approveBed(shared.db, shared.state);
-  await Issue.finishIssueHandover(shared.db, await check(shared.db, "osc2", divan(2)), { ...context, workerId: "osc2" });
-  assert.equal(shared.state.pieceRecords.length, 0);
-
-  const unpriced = makeFakeDb();
-  await issueWholeBed(unpriced.db);
-  const original = console.warn;
-  const warned = [];
-  console.warn = (...args) => warned.push(args);
-  try {
-    await approveBed(unpriced.db, unpriced.state);
-  } finally {
-    console.warn = original;
-  }
-  assert.equal(unpriced.state.pieceRecords.length, 0);
-  assert.equal(warned.length, 1);
-  assert.equal(unpriced.state.issues.every((row) => row.status === "COMPLETED"), true);
-});
-
-test("payroll: a locked month or an existing record writes nothing", async () => {
-  const locked = makeFakeDb({ rates: { osc: { "1013": 4550 } }, lockedPeriods: [Pay.payrollMonthOf(new Date())] });
-  await issueWholeBed(locked.db);
-  const original = console.warn;
-  console.warn = () => {};
-  try {
-    await approveBed(locked.db, locked.state);
-  } finally {
-    console.warn = original;
-  }
-  assert.equal(locked.state.pieceRecords.length, 0);
-
-  const recorded = makeFakeDb({ rates: { osc: { "1013": 4550 } } });
-  recorded.state.pieceRecords.push({ id: "opc-old", production_order_id: BED_PO.id, payroll_period: "2026-10" });
-  await issueWholeBed(recorded.db);
-  await approveBed(recorded.db, recorded.state);
-  assert.equal(recorded.state.pieceRecords.length, 1);
-  assert.equal(recorded.state.pieceRecords[0].id, "opc-old");
-});
-
-test("payroll month is the Malaysia calendar month of the approval", () => {
-  assert.equal(Pay.payrollMonthOf(new Date("2026-11-30T16:30:00Z")), "2026-12");
-  assert.equal(Pay.payrollMonthOf(new Date("2026-11-30T15:59:00Z")), "2026-11");
+  state.pieceRecords.push({ id: "opc-sync", production_order_id: BED_PO.id, payroll_period: "2026-11" });
+  const rows = await Issue.listIssues(db, { orgId: ORG, filter: {} });
+  assert.ok(rows.every((row) => row.payrollPeriod === "2026-11"));
 });
 
 test("the approval migration matches the runtime setup", () => {

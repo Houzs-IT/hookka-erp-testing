@@ -52,8 +52,8 @@ test("the share of the month: working days logged so far over the month's workin
 });
 
 test("the card sits after Total Labor Cost and only when a whole, un-filtered month can be read", () => {
-  assert.match(UI, /<p className="text-xs text-\[#6B7280\]">Total Labor Cost<\/p>[\s\S]{0,300}?\{fullCostCard && \(/);
-  assert.match(UI, />Labor Cost incl\. EPF &amp; Allowances</);
+  assert.match(UI, /<p className="text-xs text-\[#6B7280\]">Logged Hours Value<\/p>[\s\S]{0,300}?\{fullCostCard && \(/);
+  assert.match(UI, />Total Labor Cost \(Payroll\)</);
   assert.match(UI, /if \(categoryFilter \|\| !isFullSingleMonth\(from, to\)\) return null;/);
   assert.match(UI, /laborCostInclPayroll\(\{/);
 });
@@ -65,8 +65,9 @@ test("a running month without generated payslips reads the same live estimate th
 
 test("the original cards are untouched", () => {
   assert.match(UI, /<p className="text-lg font-bold text-\[#1F1D1B\]">\{formatCurrency\(totalLaborCostSen\)\}<\/p>/);
-  assert.match(UI, /<p className="text-lg font-bold text-\[#1F1D1B\]">\{formatCurrency\(totalLaborCostSen - productionLaborCostSen\)\}<\/p>/);
-  assert.match(UI, /formatCurrency\(totalRevenueSen - productionLaborCostSen\)/);
+  // Owner 2026-11-20: the production / non-production cards and Remain are on the payroll basis (the dashboard's figure).
+  assert.match(UI, /<p className="text-lg font-bold text-\[#1F1D1B\]">\{formatCurrency\(paidTotalSen - paidProductionSen\)\}<\/p>/);
+  assert.match(UI, /formatCurrency\(totalRevenueSen - paidProductionSen\)/);
   // Six across only when all six are there; otherwise the strip keeps its five columns.
   assert.match(UI, /\$\{fullCostCard && canSeeRevenue \? "md:grid-cols-6" : "md:grid-cols-5"\}/);
   // The print mirrors the original strip — the new card is not printed.

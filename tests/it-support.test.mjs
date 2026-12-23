@@ -153,6 +153,7 @@ test("report an issue: reporter fields come from the users table, not the form",
   form.set("type", "bug");
   form.set("priority", "high");
   form.set("page_url", "https://erp.hookka.com/sales");
+  form.set("module", " Sales & Customers ");
   form.set("reporter_name", "The Boss");
   form.set("reporter_email", "boss@hookka.test");
   form.set("reporter_department", "Board");
@@ -174,6 +175,7 @@ test("report an issue: reporter fields come from the users table, not the form",
   assert.equal(sent.get("title"), "Sales order page is blank");
   assert.equal(sent.get("priority"), "high");
   assert.equal(sent.get("page_url"), "https://erp.hookka.com/sales");
+  assert.equal(sent.get("module"), "Sales & Customers");
   assert.equal(sent.get("reporter_name"), "Aina");
   assert.equal(sent.get("reporter_email"), "aina@hookka.test");
   assert.equal(sent.get("reporter_department"), "Sales");
@@ -279,6 +281,15 @@ test("attachment: bytes and type pass through, a hub failure does not", async (t
   assert.equal((await app.request("/api/it-support/attachments/12")).status, 404);
   mode = "badkey";
   assert.equal((await app.request("/api/it-support/attachments/12")).status, 502);
+});
+
+// R&D 2026-11-27 (Carres #3 sibling): the hub keeps the uploader's declared type.
+test("attachment: an HTML file is served as a download, never inline", async (t) => {
+  fakeHub(t, () => new Response("<script>1</script>", { headers: { "Content-Type": "text/html; charset=utf-8", "Content-Disposition": 'inline; filename="x.html"' } }));
+  const res = await appAs("user-aina").request("/api/it-support/attachments/12");
+  assert.equal(res.headers.get("Content-Type"), "application/octet-stream");
+  assert.equal(res.headers.get("Content-Disposition"), 'attachment; filename="x.html"');
+  assert.equal(res.headers.get("X-Content-Type-Options"), "nosniff");
 });
 
 test("the hub key is read from the environment and appears in no response", async (t) => {

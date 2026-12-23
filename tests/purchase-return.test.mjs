@@ -35,7 +35,7 @@ test("tables are runtime self-applied (header + items)", () => {
 
 test("PR numbering is PR-YYMM-NNN, sequential", () => {
   const f = flat(CREATE);
-  assert.match(f, /`PR-\$\{yy\}\$\{mm\}-`/);
+  assert.match(f, /`PR-\$\{mytYymm\(\)\}-`/); // the Malaysia month (P2)
   assert.match(f, /FROM purchase_returns WHERE return_no LIKE \? ORDER BY return_no DESC/);
 });
 
@@ -186,7 +186,7 @@ test("issue-DN reduces the supplier AP subledger + writes the DN document", () =
   const f = flat(CREATE);
   assert.match(f, /UPDATE suppliers SET outstandingSen = outstandingSen - \? WHERE id = \?/);
   assert.match(f, /CREATE TABLE IF NOT EXISTS supplier_debit_notes/);
-  assert.match(f, /`SDN-\$\{yy\}\$\{mm\}-`/);
+  assert.match(f, /`SDN-\$\{mytYymm\(\)\}-`/); // the Malaysia month (P2)
   assert.match(f, /INSERT INTO supplier_debit_notes/);
 });
 
@@ -211,7 +211,7 @@ test("routes accept a GRN source; GRN detail + page deep-link it", () => {
   assert.match(f, /loadGrnItemsForReturn\(c\.var\.DB, grnId\)/);
   const page = flat(PAGE);
   assert.match(page, /q\.get\("grn"\)/, "page reads ?grn=");
-  assert.match(page, /grnMode \? \{ grnId \} : \{ purchaseInvoiceId: piId \}/, "submit posts the right source");
+  assert.match(page, /grnMode \? \{ grnId \} : manual \? \{ manual: true, supplierId, oldDocRef \} : \{ purchaseInvoiceId: piId \}/, "submit posts the right source");
   const grn = readFileSync(resolve(process.cwd(), "src/pages/procurement/grn-detail.tsx"), "utf8").replace(/\s+/g, " ");
   assert.match(grn, /navigate\(`\/purchase-returns\?grn=\$\{encodeURIComponent\(grn\.id\)\}`\)/);
 });
@@ -224,4 +224,11 @@ test("issue-DN route + UI action exist, RBAC-gated", () => {
   const page = flat(PAGE);
   assert.match(page, /\/api\/purchase-returns\/\$\{r\.id\}\/issue-dn/);
   assert.match(page, /Issue Debit Note/);
+});
+
+test("a GRN return is capped at the unbilled part (accepted - invoiced), counting GRN-only returns", () => {
+  const f = flat(CREATE);
+  assert.match(f, /SELECT acceptedQty - COALESCE\(invoiced_qty, 0\) AS cap FROM grn_items WHERE id = \?/);
+  assert.match(f, /COALESCE\(purchase_invoice_id, ''\) = ''\)/);
+  assert.match(f, /return billed goods from the invoice/);
 });

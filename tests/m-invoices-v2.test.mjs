@@ -470,15 +470,16 @@ test("summary tile: 'PAST DUE' label, amount only (count kept for a11y + filter)
   assert.match(parts, /aria-label="Remove Past Due filter"/);
 });
 
-test("search bar: Invoices keeps Scan QR, Filter & sort is gone; list stays newest-first", () => {
+test("search bar: Invoices keeps Scan QR and (Phase 7, owner D6) has Filter & sort; list defaults newest-first", () => {
   const src = read("src/pages/m/screens/invoices/InvoicesScreen.tsx");
   const parts = read("src/pages/m/screens/invoices/parts.tsx");
   assert.match(src, /placeholder="Search invoice, customer, DO, SO"\s*onScan=\{\(\) => setScanOpen\(true\)\}\s*\/>/);
   assert.match(src, /<ScanSheet/);
-  assert.doesNotMatch(src, /FilterSheet|onFilter|filterCount|applyFilters|setFilterOpen/);
-  assert.doesNotMatch(parts, /onFilter|filterCount|SlidersHorizontal|Filter and sort/);
-  assert.match(src, /const sort = INVOICE_DEFAULT_SORT;/);
-  assert.match(src, /const INVOICE_DEFAULT_SORT: Sort = \{ key: "invoiceDate", dir: "desc" \};/);
+  assert.match(src, /<SalesFilterSheet/);
+  assert.match(src, /FilterButton/);
+  assert.match(src, /<CountLine text=\{countText\} trailing=\{isInv \? <FilterButton/);
+  assert.match(src, /useState<Sort>\(INVOICE_DEFAULT_SORT\)/);
+  assert.match(read("src/pages/m/screens/invoices/invoice-columns.ts"), /export const INVOICE_DEFAULT_SORT: \{ key: string; dir: "asc" \| "desc" \} \| null = \{ key: "invoiceDate", dir: "desc" \};/);
 });
 
 test("meRole: only a successful /api/auth/me user body confirms a role", () => {
@@ -552,7 +553,7 @@ test("generic DocumentDetailScreen carries no invoice PDF plumbing; shared maps 
   // The shared map itself is untouched (other modules rely on it).
   const helpers = read("src/pages/m/config/helpers.ts");
   assert.match(helpers, /OVERDUE: DANGER,/);
-  assert.doesNotMatch(helpers, /PARTIAL_PAID/);
+  // (main's own shared map now carries PARTIAL_PAID for Procurement, so it is no longer asserted absent.)
 });
 
 test("Invoice Detail: Record Payment guarded in the button AND the handler; PDF card gated; no demo data", () => {
@@ -563,21 +564,19 @@ test("Invoice Detail: Record Payment guarded in the button AND the handler; PDF 
   assert.match(handler, /recordPaymentSpec\(doc, id\)/, "the existing payment form + API");
   assert.match(src, /hasPermission\("invoices", "update"\)/);
   assert.match(src, /canRead \? \(\s*<InvoicePdfCard/);
-  assert.match(src, /editSpec = canUpdate \?/, "Edit only with invoices:update");
+  assert.match(src, /editSpec = canUpdate && !editBlocked \?/, "Edit only with invoices:update and when the server would accept it");
   assert.doesNotMatch(src, /Illustrative sample data|desktop-only|runs in the desktop app/);
   // Only a 404 may say "not found" (class C15).
   assert.match(src, /failure\?\.kind === "notFound"/);
 });
 
-test("Invoice PDF: window pre-opened in the tap, closed on every failure, read-only", () => {
+test("Invoice PDF: opens in main's in-app preview (no pop-up window), failure returns a toast message, read-only", () => {
   const pdf = read("src/pages/m/lib/invoice-pdf.ts");
-  // Opened before the first await.
-  const open = pdf.indexOf('window.open("", "_blank")');
-  assert.ok(open > 0);
-  assert.ok(open < pdf.indexOf("await"), "window.open must run before any await");
-  assert.match(pdf, /\.close\(\)/);
+  // main #1250: viewUnifiedInvoicePdf(doc, extras) shows the PDF in-app, so no window is opened in the tap.
+  assert.doesNotMatch(pdf, /window\.open\(/);
+  assert.match(pdf, /viewUnifiedInvoicePdf\(doc, extras\)/);
+  assert.match(pdf, /ok: false, error: VIEW_FAILED/);
   assert.match(pdf, /print-extras/);
-  assert.match(pdf, /viewUnifiedInvoicePdf/);
   assert.match(pdf, /downloadUnifiedInvoicePdf/);
   assert.doesNotMatch(pdf, /method:\s*["'](PUT|POST|PATCH|DELETE)["']/);
 });

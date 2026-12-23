@@ -18,19 +18,20 @@
 // Phase 1: Home + More + placeholders. Phase 2 (this): every module's L1 list
 // is wired to <ModuleListScreen> driven by its ModuleConfig (config-driven —
 // see src/pages/m/config/modules.ts). L2 detail routes (/m/<slug>/:id) land on
-// a ComingSoon detail until Phase 3 supplies the real detail screen.
+// a Not Found screen (with a way back to the list) unless the module has a detail.
 // ===========================================================================
+import { MissedTargetAlert } from "../dashboards/MissedTargetAlert";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
-import { ToastProvider } from "@/components/ui/toast";
-import { BottomTabBar, LeftRail, MobileHeader, NavDrawer } from "./components";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { BottomTabBar, LeftRail, NavDrawer } from "./components";
 import { NavDrawerProvider } from "./lib/nav-drawer";
-import { M, M_FONT, M_MAX_WIDTH } from "./theme";
+import { M, M_FONT, M_MAX_WIDTH, aboveTabBar } from "./theme";
 import MobileMore from "./screens/More";
-import { ComingSoon } from "./screens/ComingSoon";
+import { NotFoundScreen } from "./screens/NotFoundScreen";
 import { ModuleListScreen } from "./screens/ModuleListScreen";
 import { DocumentDetailScreen } from "./screens/DocumentDetailScreen";
 import { LineItemDetailScreen } from "./screens/LineItemDetailScreen";
+const InvoiceLineItemScreen = lazy(() => import("./screens/invoices/InvoiceLineItemScreen"));
 import { WarehouseScreen } from "./screens/WarehouseScreen";
 import { ProductionScreen } from "./screens/ProductionScreen";
 import { SalesScreen } from "./screens/SalesScreen";
@@ -44,10 +45,14 @@ import { SvOrderDetail } from "./screens/orders/SvOrderDetail";
 import { SvOrderForm } from "./screens/orders/SvOrderForm";
 import { SalesDetailGate } from "./screens/orders/SalesDetailGate";
 import { CaseDetailScreen } from "./screens/cases/CaseDetailScreen";
-import { AnnouncementsScreen } from "./screens/AnnouncementsScreen";
+// Announcements v3 (Batch 2, Claude Design "Announcements (standalone)"): list + composer, and its detail.
+import { AnnouncementsScreen } from "./screens/comms/announcements/AnnouncementsScreen";
+import { AnnouncementDetail } from "./screens/comms/announcements/AnnouncementDetail";
 import { UpdatesScreen } from "./screens/UpdatesScreen";
 import { OutsourceIssueScreen } from "./screens/OutsourceIssueScreen";
-import { MailCenterScreen, MailThreadScreen } from "./screens/MailCenterScreen";
+import { AiApprovalsScreen } from "./screens/AiApprovalsScreen";
+// Mail Centre v3 (Batch 2, Claude Design "Mail Centre (standalone)"): list (CUSTOM_L1) + thread (CUSTOM_L2).
+import { MailCenterScreen, MailThreadScreen } from "./screens/comms/mail/MailScreens";
 import { MODULE_CONFIGS } from "./config/modules";
 import { preloadMobileCritical } from "./lib/preload";
 import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
@@ -68,6 +73,9 @@ import {
   writeRailExpandedPreference,
 } from "./lib/responsive-layout";
 import "./theme-vars.css";
+import "./touch-targets.css";
+import { HighlightFromUrl } from "@/components/HighlightFromUrl";
+import { RouteGuard } from "./components/RouteGuard";
 
 // The Home dashboard (Home v10) is code-split; its Sales view draws the charts.
 const HomeDashboard = lazy(() =>
@@ -80,21 +88,27 @@ const LegacyDashboardRedirect = lazy(() =>
 // The Finance app (finance v2 mobile) is code-split too: its report screens
 // pull in recharts and most phone sessions never open them.
 const FinanceRoute = lazy(() => import("./screens/finance/FinanceRoute"));
+// Receivable (Batch 3): the hub and its six read-only views, code-split like Finance.
+const ReceivableRoute = lazy(() => import("./screens/receivable/ReceivableRoute"));
 // Claude Design `Employees 3.dc.html` (HK-0125): header + nine-section tab bar around the existing Employees lists.
 const EmployeesRoute = lazy(() => import("./screens/employees/EmployeesRoute"));
-// IT Support reuses the desktop page (lazy: it pulls in DataGrid). /m has no
-// ToastProvider, so it brings its own; the light panel keeps the page readable in /m dark mode.
-const ItSupportPage = lazy(() => import("@/pages/it-support"));
+// Meetings v3 (Batch 2, Claude Design "Meetings (standalone)"): its own phone / tablet screens (lazy).
+const MeetingsScreen = lazy(() => import("./screens/comms/meetings/MeetingsScreen"));
+function MeetingsRoute() {
+  return (
+    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+      <MeetingsScreen />
+    </Suspense>
+  );
+}
+// IT Support v3 (Batch 2, Claude Design "IT Support (standalone)"): its own phone / tablet
+// screens, light and dark (lazy: the report form reads the desktop sidebar's module list).
+const ItSupportScreen = lazy(() => import("./screens/comms/it-support/ItSupportScreen"));
 function ItSupportRoute() {
   return (
-    <ToastProvider>
-      <MobileHeader title="IT Support" menu />
-      <div className="bg-[#FAF8F4] p-4">
-        <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
-          <ItSupportPage />
-        </Suspense>
-      </div>
-    </ToastProvider>
+    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+      <ItSupportScreen />
+    </Suspense>
   );
 }
 
@@ -102,6 +116,14 @@ function FinanceRouteShell() {
   return (
     <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <FinanceRoute />
+    </Suspense>
+  );
+}
+
+function ReceivableRouteShell() {
+  return (
+    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+      <ReceivableRoute />
     </Suspense>
   );
 }
@@ -130,19 +152,47 @@ function DeliveryDetailRoute() {
   );
 }
 
-// Planning v2 (Claude Design `Planning v2.dc.html`, 2026-10-30), code-split like
-// Delivery: Schedule · Capacity · Tracker plus the view-only Lead Times and
-// Proposals screens.
+// Final Batch 5 screens, code-split like Delivery. Planning v2 is ported from
+// staging (Schedule · Capacity · Tracker + view-only Lead Times / Proposals; a
+// card opens /m/production/:id, so it has no L2). Inventory, R&D Projects and
+// User Management follow their Claude Design "(standalone)" prototypes.
 const PlanningScreenLazy = lazy(() =>
   import("./screens/planning/PlanningScreen").then((m) => ({ default: m.PlanningScreen })),
 );
-function PlanningRoute() {
-  return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
-      <PlanningScreenLazy />
-    </Suspense>
-  );
+const InventoryScreenLazy = lazy(() =>
+  import("./screens/inventory/InventoryScreen").then((m) => ({ default: m.InventoryScreen })),
+);
+const InventoryDetailLazy = lazy(() =>
+  import("./screens/inventory/InventoryDetailScreen").then((m) => ({ default: m.InventoryDetailScreen })),
+);
+const RdScreenLazy = lazy(() =>
+  import("./screens/rd/RdScreen").then((m) => ({ default: m.RdScreen })),
+);
+const RdDetailLazy = lazy(() =>
+  import("./screens/rd/RdDetailScreen").then((m) => ({ default: m.RdDetailScreen })),
+);
+const UserMgmtScreenLazy = lazy(() =>
+  import("./screens/usermgmt/UserMgmtScreen").then((m) => ({ default: m.UserMgmtScreen })),
+);
+const AccountDetailLazy = lazy(() =>
+  import("./screens/usermgmt/AccountDetailScreen").then((m) => ({ default: m.AccountDetailScreen })),
+);
+function lazyRoute(Screen: ComponentType): ComponentType {
+  return function Batch5Route() {
+    return (
+      <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+        <Screen />
+      </Suspense>
+    );
+  };
 }
+const PlanningRoute = lazyRoute(PlanningScreenLazy);
+const InventoryRoute = lazyRoute(InventoryScreenLazy);
+const InventoryDetailRoute = lazyRoute(InventoryDetailLazy);
+const RdRoute = lazyRoute(RdScreenLazy);
+const RdDetailRoute = lazyRoute(RdDetailLazy);
+const UserMgmtRoute = lazyRoute(UserMgmtScreenLazy);
+const AccountDetailRoute = lazyRoute(AccountDetailLazy);
 
 // Procurement core (Orders · Receipts · Invoices) from Claude Design
 // `Procurement.dc.html` (2026-10-21), code-split like Delivery. The detail keeps
@@ -214,6 +264,51 @@ function CustomerDetailRoute() {
   );
 }
 
+// Batch 4 (Claude Design "Suppliers (standalone)"): list + four-tab detail, code-split.
+const SuppliersScreenLazy = lazy(() =>
+  import("./screens/suppliers/SuppliersScreen").then((m) => ({ default: m.SuppliersScreen })),
+);
+const SupplierDetailLazy = lazy(() =>
+  import("./screens/suppliers/SupplierDetailScreen").then((m) => ({ default: m.SupplierDetailScreen })),
+);
+function SuppliersRoute() {
+  return (
+    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+      <SuppliersScreenLazy />
+    </Suspense>
+  );
+}
+function SupplierDetailRoute() {
+  return (
+    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+      <SupplierDetailLazy />
+    </Suspense>
+  );
+}
+
+// Batch 4 (Claude Design "3PL Providers (standalone)"): /m/logistics is the provider list
+// (also shown as Delivery's "3PL Providers" tab) and /m/logistics/:id the provider detail.
+const ThreePlScreenLazy = lazy(() =>
+  import("./screens/threepl/ThreePlScreen").then((m) => ({ default: m.ThreePlScreen })),
+);
+const ProviderDetailLazy = lazy(() =>
+  import("./screens/threepl/ProviderDetailScreen").then((m) => ({ default: m.ProviderDetailScreen })),
+);
+function LogisticsRoute() {
+  return (
+    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+      <ThreePlScreenLazy />
+    </Suspense>
+  );
+}
+function LogisticsDetailRoute() {
+  return (
+    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+      <ProviderDetailLazy />
+    </Suspense>
+  );
+}
+
 function DashboardRoute({ legacy = false }: { legacy?: boolean }) {
   return (
     <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
@@ -240,9 +335,11 @@ const CUSTOM_L1: Record<string, ComponentType> = {
   // design v12) — the generic list flattens that signal. Detail route stays
   // generic via productionConfig.detail.
   production: ProductionScreen,
-  // Claude Design `Planning v2.dc.html`: Schedule · Capacity · Tracker + view-only
-  // Lead Times / Proposals, phone and tablet. No L2 (a card opens /m/production/:id).
+  // Final Batch 5: Planning v2 (from staging; no L2), Inventory, R&D Projects, User Management.
   planning: PlanningRoute,
+  inventory: InventoryRoute,
+  rd: RdRoute,
+  usermgmt: UserMgmtRoute,
   // SKU Master | Catalog hub (Products Hub v2) on phone AND tablet; in the
   // tablet split pane it renders one column beside /m/products/:id.
   products: ProductsScreen,
@@ -259,6 +356,9 @@ const CUSTOM_L1: Record<string, ComponentType> = {
   employees: EmployeesRoute,
   // Claude Design `Customers v3.dc.html` (design-only handoff).
   customers: CustomersRoute,
+  // Batch 4 (Claude Design "Suppliers" / "3PL Providers").
+  suppliers: SuppliersRoute,
+  logistics: LogisticsRoute,
 };
 
 // Modules whose L2 detail is a bespoke screen (v20 alignment) instead of the
@@ -270,7 +370,13 @@ const CUSTOM_L2: Record<string, ComponentType> = {
   // /m/serviceorders/:id is a LEGACY repair order (SV orders live under /m/serviceorders/sv/:id).
   serviceorders: LegacyOrderDetail,
   production: ProductionDetailScreen,
+  // Final Batch 5 detail pages.
+  inventory: InventoryDetailRoute,
+  rd: RdDetailRoute,
+  usermgmt: AccountDetailRoute,
   "mail-center": MailThreadScreen,
+  // Announcements v3 detail (Batch 2); on a tablet it sits beside the list.
+  announcements: AnnouncementDetail,
   // The DO detail with desktop's per-status actions, phone and tablet.
   delivery: DeliveryDetailRoute,
   // Products Hub v2 SKU detail, phone AND tablet (owner 2026-10-21).
@@ -284,6 +390,9 @@ const CUSTOM_L2: Record<string, ComponentType> = {
   customers: CustomerDetailRoute,
   // Service Cases Phase 4 detail (six pages + relationship map + edit sheets).
   servicecases: CaseDetailScreen,
+  // Batch 4 detail pages (Suppliers: Info · Pricing · History · POs; 3PL: provider detail).
+  suppliers: SupplierDetailRoute,
+  logistics: LogisticsDetailRoute,
 };
 
 /** True on /m/<module>/<id>[/…] when that module has a detail screen, i.e. when the split view
@@ -403,11 +512,16 @@ export default function MobileLayout() {
       <NavDrawerProvider value={drawer}>
       {/* Safe-area left/right (landscape notch / home indicator). The padding sits
           on this outer box so the measured shell below sees only the usable width,
-          which keeps the layout mode and canSplitDetail honest. Zero on iPad/SE. */}
+          which keeps the layout mode and canSplitDetail honest. Zero on iPad/SE.
+          This box is the ONE paper background, and `isolation` makes it a stacking
+          context, so a screen's full-screen backdrop (zIndex -1, e.g. the Home glow)
+          paints above this paper but below the rail, header and content. The shell
+          below has no background of its own, or it would hide that backdrop. */}
       <div
         style={{
           minHeight: "100dvh",
           backgroundColor: M.paper,
+          isolation: "isolate",
           paddingLeft: "env(safe-area-inset-left)",
           paddingRight: "env(safe-area-inset-right)",
         }}
@@ -416,7 +530,9 @@ export default function MobileLayout() {
         ref={shellRef}
         style={{
           minHeight: "100dvh",
-          backgroundColor: M.paper,
+          // The narrowest real phone screen is ~280px (older Z Fold cover). Below that
+          // (a squeezed desktop window) the page scrolls sideways instead of clipping.
+          minWidth: 280,
           fontFamily: M_FONT,
           color: M.raisin,
           display: "flex",
@@ -436,29 +552,41 @@ export default function MobileLayout() {
             minWidth: 0,
             minHeight: "100dvh",
             paddingBottom: layout.hasBottomNavigation
-              ? "calc(72px + env(safe-area-inset-bottom))"
+              ? aboveTabBar(22)
               : "calc(24px + env(safe-area-inset-bottom))",
             position: "relative",
             overflowX: "hidden",
           }}
         >
+          <HighlightFromUrl />
+          <RouteGuard>
           <Routes>
-          <Route path="/" element={<DashboardRoute />} />
+          {/* The daily-target dialog belongs to Home only (Phase 12 D12-1): a shared deep link opens the page it names. */}
+          <Route path="/" element={<><DashboardRoute /><MissedTargetAlert /></>} />
           <Route path="/more" element={<MobileMore />} />
 
           {/* Old dashboard links: the view moves into ?view=, everything else is kept. */}
           <Route path="dashboard" element={<DashboardRoute legacy />} />
           <Route path="dashboard/:tab" element={<DashboardRoute legacy />} />
+          <Route path="meetings" element={<MeetingsRoute />} />
           <Route path="it-support" element={<ItSupportRoute />} />
           {/* Updates: Notifications | Announcements (?view=). Not a module
               config, so it sits beside the module routes, not inside them. */}
           <Route path="updates" element={<UpdatesScreen />} />
           <Route path="outsource-issue" element={<OutsourceIssueScreen />} />
-          {/* Finance (finance v2 mobile): the menu and its read-only screens,
-              each gated like its desktop page. */}
+          {/* AI changes waiting for this person's Approve (owner 2026-12-16): every login, own rows only. */}
+          <Route path="ai-approvals" element={<AiApprovalsScreen />} />
+          {/* Finance (Batch 3): the menu, its report screens and Payment
+              Vouchers, each gated like its desktop page. */}
           <Route path="finance" element={<FinanceRouteShell />} />
           <Route path="finance/:screen" element={<FinanceRouteShell />} />
           <Route path="finance/:screen/:id" element={<FinanceRouteShell />} />
+          {/* Receivable (Batch 3): the hub, its views and their detail pages,
+              each gated like its desktop page. Replaces the generic
+              receivables list (receivablesConfig stays for its tests). */}
+          <Route path="receivables" element={<ReceivableRouteShell />} />
+          <Route path="receivables/:view" element={<ReceivableRouteShell />} />
+          <Route path="receivables/:view/:id" element={<ReceivableRouteShell />} />
 
           {/* Config-driven L1 lists + L2 document detail.
               When `detail` is supplied + we're on fold, the L2 route renders
@@ -471,12 +599,12 @@ export default function MobileLayout() {
           <Route path="serviceorders/sv/:id/edit" element={<SvOrderForm />} />
           <Route path="serviceorders/sv/:id" element={layout.canSplitDetail ? <TwoPane left={<ServiceOrdersScreen />} right={<SvOrderDetail />} /> : <SvOrderDetail />} />
 
-          {MODULE_CONFIGS.map((cfg) => {
+          {MODULE_CONFIGS.filter((cfg) => cfg.slug !== "receivables").map((cfg) => {
             const CustomL1 = CUSTOM_L1[cfg.slug];
             const L1 = CustomL1 ? <CustomL1 /> : <ModuleListScreen config={cfg} />;
             const CustomL2 = CUSTOM_L2[cfg.slug];
             // The L2 detail: a bespoke screen (CUSTOM_L2) wins; else the generic
-            // config-driven detail; else a ComingSoon placeholder.
+            // config-driven detail; else Not Found with a way back to the module list.
             const L2 = CustomL2 ? (
               <CustomL2 />
             ) : cfg.detail ? (
@@ -484,7 +612,9 @@ export default function MobileLayout() {
             ) : null;
             return (
             <Route key={cfg.slug}>
-              <Route path={cfg.slug} element={L1} />
+              {/* /m/payslips was a stub list (no menu row). Payroll lives in Employees; the target route keeps its own RouteGuard rule.
+                  /m/payslips/:id (the payslip detail) is unchanged. */}
+              <Route path={cfg.slug} element={cfg.slug === "payslips" ? <Navigate to="/m/employees?section=payroll" replace /> : L1} />
               <Route
                 path={`${cfg.slug}/:id`}
                 element={
@@ -495,7 +625,7 @@ export default function MobileLayout() {
                       L2
                     )
                   ) : (
-                    <ComingSoon title={`${cfg.title} detail`} />
+                    <NotFoundScreen returnTo={`/m/${cfg.slug}`} returnLabel={`Back to ${cfg.title}`} />
                   )
                 }
               />
@@ -509,10 +639,10 @@ export default function MobileLayout() {
                         // detail (owner 2026-10-22); every other module keeps the
                         // generic detail. The right pane is unchanged.
                         left={cfg.slug === "invoices" && CustomL2 ? <CustomL2 /> : <DocumentDetailScreen config={cfg} />}
-                        right={<LineItemDetailScreen config={cfg} />}
+                        right={cfg.slug === "invoices" ? <Suspense fallback={null}><InvoiceLineItemScreen config={cfg} /></Suspense> : <LineItemDetailScreen config={cfg} />}
                       />
                     ) : (
-                      <LineItemDetailScreen config={cfg} />
+                      cfg.slug === "invoices" ? <Suspense fallback={null}><InvoiceLineItemScreen config={cfg} /></Suspense> : <LineItemDetailScreen config={cfg} />
                     )
                   }
                 />
@@ -521,9 +651,10 @@ export default function MobileLayout() {
             );
           })}
 
-          {/* Unknown /m/* → Home. */}
-          <Route path="*" element={<DashboardRoute />} />
+          {/* Unknown /m/* → Not Found (was: Home under the wrong URL, B12-2). */}
+          <Route path="*" element={<NotFoundScreen />} />
           </Routes>
+          </RouteGuard>
         </div>
         {layout.hasBottomNavigation ? <BottomTabBar /> : null}
         {phone ? <NavDrawer open={drawerOpen} onClose={closeDrawer} /> : null}

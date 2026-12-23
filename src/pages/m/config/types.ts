@@ -76,6 +76,8 @@ export type SubTabDef = {
   label: string;
   /** Return true to KEEP the row under this tab. "All" tabs return true. */
   match: (row: RawRow) => boolean;
+  /** The tab is only the module's topPanel: no search bar, no list. */
+  panelOnly?: boolean;
 };
 
 /**
@@ -107,6 +109,13 @@ export type DataSource = {
    * are searched only when their own tab is active.
    */
   crossSearch?: boolean;
+  /**
+   * Amount of one row in sen, for the total line above the cards (review G4
+   * on the phone, item 121). Cancelled rows are left out and the line says
+   * when it covers only the loaded rows — src/pages/m/lib/list-total.ts.
+   * Document lists with an amount set it (SO, PO, GRN, PI, Invoices).
+   */
+  amountSen?: (row: RawRow) => number;
 };
 
 // ===========================================================================
@@ -121,7 +130,7 @@ export type DataSource = {
 //
 // A module supplies a `detail: DetailConfig` to make its rows open a real L2
 // screen. The generic <DocumentDetailScreen> consumes it. Modules whose
-// rows have no per-id endpoint omit `detail` (rows fall back to ComingSoon).
+// rows have no per-id endpoint omit `detail` (their rows are not opened).
 // ===========================================================================
 
 /** One label/value cell in the detail field grid. */
@@ -374,6 +383,11 @@ export type DetailConfig = {
   lineItems?: (doc: RawRow) => LineItemVM[];
   /** Map the response (doc + envelope extras) → related documents. */
   relatedDocs?: (doc: RawRow, resp: unknown) => RelatedDocVM[];
+  /**
+   * Builds and opens the document's PDF (the same generator the desktop prints
+   * with). When absent, the bottom-bar Print shows the "use the desktop" note.
+   */
+  print?: (doc: RawRow, id: string) => Promise<void>;
   /** Label for the bottom-bar primary CTA (e.g. "Confirm"). Defaults none. */
   primaryCta?: (doc: RawRow) => string | undefined;
   /**
@@ -392,13 +406,13 @@ export type ModuleConfig = {
   /**
    * L2 detail route builder. Returns the route a list row navigates to, or
    * null to make rows non-tappable. When `detail` is also supplied, this route
-   * resolves to <DocumentDetailScreen>; otherwise to a ComingSoon placeholder.
+   * resolves to <DocumentDetailScreen>; otherwise the route is not mounted (NotFound).
    */
   detailPath?: (vm: RowVM, row: RawRow) => string | null;
   /**
    * L2 detail spec. When present, /m/<slug>/:id renders the generic
    * <DocumentDetailScreen> driven by this config. When absent, /m/<slug>/:id
-   * falls back to a ComingSoon detail (list types with no per-id endpoint).
+   * is not a mounted route (list types with no per-id endpoint).
    */
   detail?: DetailConfig;
   /** One or more data sources (see DataSource). */

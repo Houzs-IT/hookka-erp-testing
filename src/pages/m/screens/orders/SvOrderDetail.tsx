@@ -15,7 +15,9 @@ import {
 import { isUnknownOutcome, useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { parseRepairScope, REPAIR_DEPT_LABELS, REPAIR_SCOPE_PRESET_LABELS } from "@/lib/repair-scope";
+import { getCurrentUser } from "@/lib/auth";
 import { Sheet } from "../../components";
+import { componentName } from "../cases/repair-components";
 import { useContainerLayout, useResponsiveLayout } from "../../lib/responsive-layout";
 import { M } from "../../theme";
 import { money, num, str } from "../../config/helpers";
@@ -31,8 +33,9 @@ import { Btn, Card, EmptyCard, IconBtn, IconTile, Msg, Pill, RefChip, Tag } from
 import { CC, SH_CARD, SH_CTRL } from "../cases/case-style";
 import type { ServiceCaseApi } from "../cases/case-model";
 import { ORDERS_LIST, SV_NEW_PATH, SV_STATUS_LABEL, casePath, fmtDMY, svEditPath, svTone } from "./order-model";
-import { SV_CANCEL_COPY, svActionPlan, svRestoreTarget, svTapOutcome, type SvAction, type SvEligibility } from "./sv-actions";
+import { SV_CANCEL_COPY, isCustomerScopedRole, svActionPlan, svRestoreTarget, svTapOutcome, type SvAction, type SvEligibility } from "./sv-actions";
 import { SV_PATH, svChain, svCurrentDept, svProduction, svStageInfo } from "./sv-detail-model";
+import { useBack } from "../../lib/use-back";
 
 type Row = Record<string, unknown>;
 type Envelope = { success?: boolean; data?: Row; lockReason?: string | null } & Record<string, unknown>;
@@ -116,11 +119,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
     afterDelete: () => navigate(ORDERS_LIST, { replace: true }),
   });
 
-  const back = () => {
-    const idx = (window.history.state as { idx?: number } | null)?.idx;
-    if (typeof idx === "number" && idx > 0) navigate(-1);
-    else navigate(ORDERS_LIST);
-  };
+  const back = useBack(ORDERS_LIST);
   const topBar = (title: string) => (
     <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "env(safe-area-inset-top, 0px)" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, height: HEADER_H, padding: "0 14px 0 12px", boxSizing: "border-box" }}>
@@ -174,8 +173,9 @@ function SvOrderDetailInner({ id }: { id: string }) {
     deliveryCreate: hasPermission("delivery-orders", "create"),
     invoiceCreate: hasPermission("invoices", "create"),
     caseCreate: hasPermission("service-cases", "create"),
+    customerScoped: isCustomerScopedRole(getCurrentUser()?.role),
   };
-  const plan = svActionPlan({ status, perms, eligibility: eligibility.data ?? null, lockReason: env.lockReason ?? null, locks });
+  const plan = svActionPlan({ status, perms, eligibility: eligibility.data ?? null, eligibilityLoading: eligibility.loading && !eligibility.data, lockReason: env.lockReason ?? null, locks });
   const jcByPo: Record<string, Row[]> = {};
   for (const p of jcRes.data?.data ?? []) jcByPo[str(p, "id")] = rows(p.jobCards);
   const prod = svProduction(pos, jcByPo);
@@ -427,8 +427,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
                           {comps.map((c) => (
                             <div key={c.key} style={{ display: "flex", alignItems: "baseline", gap: 8, marginTop: 6, minWidth: 0 }}>
                               <span style={{ flex: 1, minWidth: 0 }}>
-                                <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, color: M.raisin }}>{c.label || c.key}</span>
-                                <span style={{ display: "block", fontSize: 11, color: CC.hint, overflowWrap: "anywhere" }}>{c.key}</span>
+                                <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, color: M.raisin, overflowWrap: "anywhere" }}>{componentName(c)}</span>
                               </span>
                               <span style={{ flex: "none", fontSize: 12.5, fontWeight: 700, color: M.raisin, fontVariantNumeric: "tabular-nums" }}>× {c.qty}</span>
                             </div>

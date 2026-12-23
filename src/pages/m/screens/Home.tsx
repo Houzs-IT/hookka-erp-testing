@@ -1,5 +1,5 @@
 // ===========================================================================
-// Mobile Home / Dashboard
+// Mobile Home / Dashboard — NOT MOUNTED (the live Home is dashboard/HomeDashboard; kept only because source-reading tests use it)
 //
 // Owner 2026-06-28 ("把我们的 Home 换成 Dashboard 里的资料"): the /m Home KPI cards
 // now mirror the DESKTOP Command Center (src/pages/dashboard-b/index.tsx) so a
@@ -36,6 +36,7 @@
 // Delivery + Outstanding are point-in-time "live" figures (no prior-period
 // source on the dashboard either), so no delta — matching the dashboard.
 // ===========================================================================
+import { soNumber } from "../lib/so-number";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -61,7 +62,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, todayYmdMY } from "@/lib/utils";
 import { stateKpiTile, type StateKpis } from "@/pages/dashboards/dashboard-widgets-lib";
 import { getCurrentUser } from "@/lib/auth";
 import {
@@ -251,7 +252,7 @@ function buildPeriodOptions(): { ym: string; label: string }[] {
 }
 
 function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
+  return todayYmdMY();
 }
 
 // ---- Worker Efficiency (ported 1:1 from src/pages/dashboard-b/index.tsx) ----
@@ -716,7 +717,7 @@ export default function MobileHome() {
       loadPct,
       workforce: overview?.employee?.activeHeadcount ?? null,
       rows: [
-        { label: "Daily Capacity", sub: period === CUR_YM ? "14-day avg" : `${period} avg`, value: dailyCap ? hrs(dailyCap) : "—", icon: Calendar },
+        { label: "Daily Capacity", sub: period === CUR_YM ? "12-day avg" : `${period} avg`, value: dailyCap ? hrs(dailyCap) : "—", icon: Calendar },
         {
           label: "Total Backlog",
           sub: "per dept",
@@ -983,7 +984,7 @@ export default function MobileHome() {
   })();
   const phonePlantTiles = plant
     ? [
-        { ...plant.rows[0], sub: isCurrentPeriod ? "14-day avg" : `${periodLabel(period)} avg` },
+        { ...plant.rows[0], sub: isCurrentPeriod ? "12-day avg" : `${periodLabel(period)} avg` },
         { ...plant.rows[1], sub: "days · hours queued" },
         { ...plant.rows[2], sub: "pending · bedframe / sofa" },
         { ...plant.rows[3], sub: `${isCurrentPeriod ? "yesterday" : lastDayLabel} · bedframe / sofa` },
@@ -1441,7 +1442,7 @@ export default function MobileHome() {
       onSeeAll={() => navigate("/m/sales")}
       rows={ordersDue.map(({ so, overdue }) => ({
         id: so.id,
-        so: so.companySO || so.companySOId,
+        so: soNumber(so),
         customer: so.customerName,
         status: so.status,
         dd: (so.hookkaExpectedDD || "").slice(0, 10),
@@ -2834,7 +2835,7 @@ function OrderDueCard({
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {so.companySO || so.companySOId}
+          {soNumber(so)}
         </span>
         <StatusPill style={sem} label={so.status} size="sm" />
       </div>

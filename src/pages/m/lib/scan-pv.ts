@@ -79,7 +79,7 @@ export function buildPvCard(doc: FinanceDoc, memory: ScanMemory, coa: CoaAccount
   const dup = findDuplicate(memory.known, doc.docNo, payee);
   return {
     date: opts.today, payee, description: [doc.docType, doc.docNo].filter(Boolean).join(" · ") || opts.fileName,
-    billNo: doc.docNo ?? "", billDate: doc.docDate ?? "", notes: "", accrued: false,
+    billNo: doc.docNo ?? "", billDate: doc.docDate ?? "", notes: "", reference: "", accrued: false,
     payFrom: defaultBankCode(bankAccounts(coa).map((a) => ({ code: a.code, name: a.name }))), accrualAccount: "", lines,
     docType: doc.docType ?? "", duplicateOf: dup ? knownRefLabel(dup.ref) : null, meta, totalSen: lines.reduce((s, l) => s + (moneyFieldToSen(l.amount) ?? 0), 0),
   };

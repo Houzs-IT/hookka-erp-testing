@@ -17,15 +17,14 @@
 // The payslips are the stored ones (drafts included), else the live estimate
 // (labour-projection) — the card's own rule.
 //
-// The DB loader is src/api/lib/labour-to-date.ts. The card computes in the browser (src/pages/employees.tsx — left untouched:
-// the Employees module isn't this work's). This file mirrors its rules line for
+// The DB loader is src/api/lib/labour-to-date.ts. The card computes in the browser (src/pages/employees.tsx,
+// which takes isOutsourceWorker and sumOutsourceOffProduction from here). This file mirrors its rules line for
 // line; the total goes through the same laborCostInclPayroll, and the split is
 // trued up to that total, so the P&L carries the card's figure to the sen.
 // ---------------------------------------------------------------------------
 import {
   countElapsedWorkingDays,
   isDailyPaidWorker,
-  dailyPaidEntryCostSen,
 } from "./labor-engine";
 import {
   resolvePayRulesAsOf,
@@ -33,6 +32,7 @@ import {
   payrollHourRateSen,
   type PayRuleVersion,
 } from "./pay-rules";
+import { dailyPaidDayEntryCostsSen, dayTypedOt, payslipOtCostSen, premiumDayMults } from "./labor-day-cost";
 import { laborCostInclPayroll, loggedDayShare } from "./labor-cost-incl-payroll";
 
 export type TdWorker = {
@@ -66,6 +66,8 @@ export type TdPayslip = {
   epfEmployerSen: number;
   socsoEmployerSen: number;
   eisEmployerSen: number;
+  /** DRAFT / APPROVED / PAID; absent on a live estimate. */
+  status?: string | null;
 };
 
 export type TdDeptCost = {
@@ -88,28 +90,79 @@ export type LabourToDate = {
   byDept: TdDeptCost[];
   /** Each worker's cost to date (rounded), keyed by worker id. */
   byWorker: Map<string, number>;
+  /** Direct vs non-production, the Payroll Reconciliation's lines. */
+  split: LabourSplit;
+  /** The same split per person; adds up to the split above, to the sen. */
+  workerSplit: LabourWorker[];
+  /** Outsource cost by home department. */
+  outsourceByDept: Map<string, number>;
+  payroll: { slips: number; approved: number; draft: number };
 };
 
-const pad2 = (n: number) => String(n).padStart(2, "0");
+/**
+ * Total labour = direct + non-production (owner 2026-11-06). These are the
+ * Labor Cost page's Payroll Reconciliation lines: direct = Production Labor
+ * (incl. EPF), outsource included; non-production = the other four.
+ */
+export type LabourSplit = {
+  directSen: number;
+  nonProductionSen: number;
+  /** Part of direct: outsourced workers' cost, piece wages included. */
+  outsourceSen: number;
+  warehousingSen: number;
+  shortfallSen: number;
+  overheadSen: number;
+  underRecordedSen: number;
+  /** Non-production by department (Warehousing, Repair, R&D, Shortfall …), largest first. */
+  nonProductionLines: { departmentCode: string; sen: number }[];
+};
+export type LabourWorker = { id: string; costSen: number; directSen: number; nonProductionSen: number };
 
-// The card's day classification (employees.tsx dayTypedOt): Sunday → every
-// hour is OT at the Sunday multiplier; a public holiday → every hour at the
-// holiday multiplier; a weekday → hours above the standard day at the worker's.
-function dayTypedOt(
-  date: string,
-  holidays: readonly string[],
-  totalH: number,
-  stdHours: number,
-  weekdayMult: number,
-  payRuleVersions?: PayRuleVersion[],
-): { otHours: number; mult: number } {
-  const [yy, mm, dd] = date.split("-").map(Number);
-  const dow = new Date(yy, (mm || 1) - 1, dd || 1).getDay();
-  const cfg = resolvePayRulesAsOf(payRuleVersions, date);
-  if (dow === 0) return { otHours: totalH, mult: cfg.sundayOtMultiplier };
-  if (holidays.includes(date)) return { otHours: totalH, mult: cfg.holidayOtMultiplier };
-  return { otHours: Math.max(0, totalH - stdHours), mult: weekdayMult };
+/** One month of labour as the dashboard reads it (GET /api/dashboard/prototype/labour). */
+export type LabourMonth = {
+  ym: string;
+  finished: boolean;
+  totalSen: number;
+  asOf: string;
+  split: LabourSplit;
+  payroll: { slips: number; approved: number; draft: number };
+  byDept: { departmentCode: string; workers: number; costSen: number; outsourceSen: number }[];
+  workers: LabourWorker[];
+};
+
+export interface OutsourceIdentity {
+  empNo: unknown;
+  name: unknown;
 }
+
+export function isOutsourceWorker({ empNo, name }: OutsourceIdentity): boolean {
+  return /^OSC/i.test(String(empNo ?? "")) || /^OUTSOURCE/i.test(String(name ?? "").trim());
+}
+
+export interface LaborLineRow {
+  isProduction: boolean;
+  isShortfall: boolean;
+  isWarehousing: boolean;
+  outsourceSen: number;
+}
+
+export interface OutsourceOffProductionSen {
+  warehousing: number;
+  shortfall: number;
+  overhead: number;
+}
+
+export function sumOutsourceOffProduction(rows: readonly LaborLineRow[]): OutsourceOffProductionSen {
+  const moved: OutsourceOffProductionSen = { warehousing: 0, shortfall: 0, overhead: 0 };
+  for (const { isProduction, isShortfall, isWarehousing, outsourceSen } of rows) {
+    if (isProduction || !outsourceSen) continue;
+    const line = isShortfall ? "shortfall" : isWarehousing ? "warehousing" : "overhead";
+    moved[line] += outsourceSen;
+  }
+  return moved;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
 
 // Pure — every input already loaded. null when the month has no logged hours
 // yet (nothing has been worked to value).
@@ -122,8 +175,16 @@ export function computeLabourToDate(input: {
   holidays: string[];
   payRuleVersions: PayRuleVersion[];
   factoryDeptCodes: Set<string>;
+  /** Departments that make product; the rest of the factory is non-production. */
+  productionDeptCodes?: Set<string>;
+  outsourceWorkerIds?: Set<string>;
+  /** A finished month: the payroll itself, not a share of it. */
+  finished?: boolean;
 }): LabourToDate | null {
   const { ym, entries, workers, payslips, deductions, holidays, payRuleVersions, factoryDeptCodes } = input;
+  const finished = input.finished ?? false;
+  const productionCodes = input.productionDeptCodes ?? new Set<string>();
+  const outsourceIds = input.outsourceWorkerIds ?? new Set<string>();
   const [y, mo] = ym.split("-").map(Number);
   if (!y || !mo) return null;
   const calDays = new Date(y, mo, 0).getDate();
@@ -138,7 +199,7 @@ export function computeLabourToDate(input: {
   }
   if (!lastLogged) return null;
   const loggedDays = countElapsedWorkingDays(y, mo, Number(lastLogged.slice(8, 10)), holidays);
-  const share = loggedDayShare(loggedDays, monthDays);
+  const share = finished ? 1 : loggedDayShare(loggedDays, monthDays);
 
   // 1. Logged hours at the production-cost rate — per (department, category)
   //    bucket like the card's table (each bucket rounded), and per worker.
@@ -151,19 +212,31 @@ export function computeLabourToDate(input: {
   }
   const buckets = new Map<string, number>();
   const loggedByWorker = new Map<string, number>();
+  const directLoggedByWorker = new Map<string, number>();
+  // worker → department → logged cost: the shape step 5 spreads pay over.
+  const loggedByWorkerDept = new Map<string, Map<string, number>>();
+  // Outsource is direct labour wherever the hours were logged (owner
+  // 2026-11-06), so its non-production hours move across at step 5.
+  const outsourceElsewhere = new Map<string, number>();
   const book = (e: TdEntry, workerId: string, cost: number) => {
     const cat = typeof e.category === "string" ? e.category.trim().toUpperCase() : "";
     const key = `${e.departmentCode}|${cat}`;
     buckets.set(key, (buckets.get(key) ?? 0) + cost);
     loggedByWorker.set(workerId, (loggedByWorker.get(workerId) ?? 0) + cost);
+    const byDeptOfWorker = loggedByWorkerDept.get(workerId) ?? new Map<string, number>();
+    byDeptOfWorker.set(e.departmentCode, (byDeptOfWorker.get(e.departmentCode) ?? 0) + cost);
+    loggedByWorkerDept.set(workerId, byDeptOfWorker);
+    const outsource = outsourceIds.has(workerId);
+    if (productionCodes.has(e.departmentCode) || outsource) directLoggedByWorker.set(workerId, (directLoggedByWorker.get(workerId) ?? 0) + cost);
+    if (outsource && !productionCodes.has(e.departmentCode)) outsourceElsewhere.set(e.departmentCode, (outsourceElsewhere.get(e.departmentCode) ?? 0) + cost);
   };
   for (const [k, list] of segs) {
     const [workerId, date] = k.split("|");
     const w = workers.get(workerId);
     if (!w) continue;
     if (isDailyPaidWorker(w)) {
-      const dayHours = list.reduce((s, e) => s + (Number(e.hours) || 0), 0);
-      for (const e of list) book(e, workerId, dailyPaidEntryCostSen(w, Number(e.hours) || 0, dayHours));
+      const costs = dailyPaidDayEntryCostsSen({ worker: w, date, entryHours: list.map((e) => Number(e.hours) || 0), holidays, payRuleVersions });
+      list.forEach((e, i) => book(e, workerId, costs[i]));
       continue;
     }
     if (!w.basicSalarySen) continue;
@@ -187,6 +260,7 @@ export function computeLabourToDate(input: {
   // 2. The per-payslip pay-vs-cost bridges (the card's three maps).
   const endYmd = `${ym}-${pad2(calDays)}`;
   const cfgEnd = resolvePayRulesAsOf(payRuleVersions, endYmd);
+  const otMults = premiumDayMults(entries, holidays, payRuleVersions);
   const dockHours = new Map<string, number>();
   for (const r of deductions) dockHours.set(r.workerId, (dockHours.get(r.workerId) ?? 0) + (Number(r.hours) || 0));
   const bridge = new Map<string, number>();
@@ -201,11 +275,10 @@ export function computeLabourToDate(input: {
     const sunH = Number(p.otSundayHours) || 0;
     const phH = Number(p.otPhHours) || 0;
     if (wkH + sunH + phH > 0) {
-      const mult = w && w.otMultiplier && w.otMultiplier > 0 ? w.otMultiplier : 1.5;
-      const std = w && w.workingHoursPerDay > 0 ? w.workingHoursPerDay : 9;
-      const perMonth = w && w.workingDaysPerMonth > 0 ? w.workingDaysPerMonth : 26;
-      const otBaseSen = (Number(p.basicSalarySen) || 0) / perMonth / std;
-      const costOtSen = Math.round((wkH * mult + sunH * cfgEnd.sundayOtMultiplier + phH * cfgEnd.holidayOtMultiplier) * otBaseSen);
+      const costOtSen = payslipOtCostSen({
+        worker: w, basicSalarySen: Number(p.basicSalarySen) || 0, weekdayHours: wkH, sundayHours: sunH, holidayHours: phH,
+        monthEndRules: cfgEnd, mults: otMults.get(`${p.employeeId}|${ym}`),
+      });
       addBridge(p.id, (Number(p.totalOtSen) || 0) - costOtSen);
     }
     // Docked late / short hours: the costing rate above the dock rate only.
@@ -227,7 +300,7 @@ export function computeLabourToDate(input: {
   const statOf = (p: TdPayslip) =>
     (Number(p.epfEmployerSen) || 0) + (Number(p.socsoEmployerSen) || 0) + (Number(p.eisEmployerSen) || 0);
   const totalSen = laborCostInclPayroll({
-    monthFinished: false,
+    monthFinished: finished,
     loggedSen,
     payslips: payslips.map((p) => ({
       id: p.id,
@@ -258,18 +331,23 @@ export function computeLabourToDate(input: {
     const logged = covered.has(p.employeeId) ? 0 : (loggedByWorker.get(p.employeeId) ?? 0);
     covered.add(p.employeeId);
     const factory = isFactoryDept(p.departmentCode || "UNASSIGNED");
-    const nonStat = factory
-      ? logged + (Number(p.allowancesSen) || 0) * share + (bridge.get(p.id) ?? 0)
-      : logged + (Number(p.grossPaySen) || 0) * share;
+    const nonStat = finished
+      ? Number(p.grossPaySen) || 0
+      : factory
+        ? logged + (Number(p.allowancesSen) || 0) * share + (bridge.get(p.id) ?? 0)
+        : logged + (Number(p.grossPaySen) || 0) * share;
     put(p.departmentCode, p.employeeId, nonStat,
       (Number(p.epfEmployerSen) || 0) * share,
       (Number(p.socsoEmployerSen) || 0) * share,
       (Number(p.eisEmployerSen) || 0) * share);
   }
   // Hours logged by anyone with no payslip this month: their own department.
-  for (const [workerId, logged] of loggedByWorker) {
-    if (covered.has(workerId)) continue;
-    put(workers.get(workerId)?.departmentCode, workerId, logged, 0, 0, 0);
+  // A finished month is the payroll: hours with no payslip cost nothing in it.
+  if (!finished) {
+    for (const [workerId, logged] of loggedByWorker) {
+      if (covered.has(workerId)) continue;
+      put(workers.get(workerId)?.departmentCode, workerId, logged, 0, 0, 0);
+    }
   }
 
   const byDept: TdDeptCost[] = [...depts.entries()]
@@ -291,7 +369,105 @@ export function computeLabourToDate(input: {
   }
   const byWorker = new Map<string, number>();
   for (const [id, v] of perWorker) byWorker.set(id, Math.round(v));
-  return { totalSen, asOf: lastLogged, loggedDays, monthDays, byDept, byWorker };
+  // Same true-up per person, so the people add up to the total to the sen.
+  const peopleDiff = totalSen - [...byWorker.values()].reduce((a, v) => a + v, 0);
+  if (peopleDiff !== 0 && byWorker.size) {
+    const top = [...byWorker.entries()].reduce((m, e) => (e[1] > m[1] ? e : m));
+    byWorker.set(top[0], top[1] + peopleDiff);
+  }
+
+  // 5. Direct vs non-production — ONE basis with the dashboard's department
+  //    table and Employees > Labor Cost (owner 2026-11-20: 「b」, was the
+  //    Payroll Reconciliation's lines). Each person's month (byWorker, which
+  //    adds up to the card's total) is spread over the departments they
+  //    logged hours in, in proportion to the logged cost; someone with no
+  //    logged hours sits wholly in their home department. Outsource is direct
+  //    labour wherever it was logged (owner 2026-11-06). The spread places
+  //    every sen, so nothing is left "paid, hours not logged".
+  type Line = "direct" | "warehousing" | "shortfall" | "overhead";
+  const lineOf = (code: string): Line =>
+    code === "PRODUCTION_SHORTFALL" ? "shortfall" : code === "WAREHOUSING" ? "warehousing" : productionCodes.has(code) ? "direct" : "overhead";
+  const lines: Record<Line, number> = { direct: 0, warehousing: 0, shortfall: 0, overhead: 0 };
+  const nonProdByDept = new Map<string, number>();
+  const directByWorker = new Map<string, number>();
+  for (const [id, costSen] of byWorker) {
+    const outsource = outsourceIds.has(id);
+    const perDept = loggedByWorkerDept.get(id);
+    const loggedTotal = perDept ? [...perDept.values()].reduce((a, v) => a + v, 0) : 0;
+    const home = String(workers.get(id)?.departmentCode ?? "").trim() || "UNASSIGNED";
+    const parts: [string, number][] =
+      perDept && loggedTotal > 0
+        ? [...perDept.entries()].map(([code, v]) => [code, (costSen * v) / loggedTotal])
+        : [[home, costSen]];
+    let direct = 0;
+    for (const [code, sen] of parts) {
+      if (outsource || productionCodes.has(code)) {
+        direct += sen;
+        continue;
+      }
+      lines[lineOf(code)] += sen;
+      nonProdByDept.set(code, (nonProdByDept.get(code) ?? 0) + sen);
+    }
+    lines.direct += direct;
+    directByWorker.set(id, direct);
+  }
+  const directSen = Math.round(lines.direct);
+  const warehousingSen = Math.round(lines.warehousing);
+  const shortfallSen = Math.round(lines.shortfall);
+  const underRecordedSen = 0;
+  const overheadSen = totalSen - directSen - warehousingSen - shortfallSen;
+  const nonProductionSen = totalSen - directSen;
+
+  // Per person, rounded; the rounding left over is settled on the people with
+  // room, largest first, so the rows add up to the direct line.
+  const workerSplit: LabourWorker[] = [...byWorker.entries()].map(([id, costSen]) => {
+    const direct = Math.min(Math.max(costSen, 0), Math.max(0, Math.round(directByWorker.get(id) ?? 0)));
+    return { id, costSen, directSen: direct, nonProductionSen: costSen - direct };
+  });
+  let directLeft = directSen - workerSplit.reduce((a, w) => a + w.directSen, 0);
+  for (const w of [...workerSplit].sort((x, y) => y.nonProductionSen - x.nonProductionSen)) {
+    if (directLeft <= 0) break;
+    const move = Math.min(directLeft, w.nonProductionSen);
+    w.directSen += move;
+    w.nonProductionSen -= move;
+    directLeft -= move;
+  }
+  for (const w of [...workerSplit].sort((x, y) => y.directSen - x.directSen)) {
+    if (directLeft >= 0) break;
+    const move = Math.min(-directLeft, w.directSen);
+    w.directSen -= move;
+    w.nonProductionSen += move;
+    directLeft += move;
+  }
+
+  // The non-production lines add up to the non-production total; rounding
+  // (and anyone outside every department) lands on OTHER.
+  const nonProductionLines = [...nonProdByDept.entries()]
+    .map(([departmentCode, v]) => ({ departmentCode, sen: Math.round(v) }))
+    .filter((l) => l.sen !== 0)
+    .sort((x, y) => y.sen - x.sen);
+  const otherSen = nonProductionSen - nonProductionLines.reduce((a, l) => a + l.sen, 0);
+  if (otherSen !== 0) nonProductionLines.push({ departmentCode: "OTHER", sen: otherSen });
+
+  const outsourceByDept = new Map<string, number>();
+  for (const w of workerSplit) {
+    if (!outsourceIds.has(w.id)) continue;
+    const code = String(workers.get(w.id)?.departmentCode ?? "").trim() || "(unassigned)";
+    outsourceByDept.set(code, (outsourceByDept.get(code) ?? 0) + w.costSen);
+  }
+  const split: LabourSplit = {
+    directSen,
+    nonProductionSen,
+    outsourceSen: workerSplit.filter((w) => outsourceIds.has(w.id)).reduce((a, w) => a + w.costSen, 0),
+    warehousingSen,
+    shortfallSen,
+    overheadSen,
+    underRecordedSen,
+    nonProductionLines,
+  };
+  const approved = payslips.filter((p) => p.status === "APPROVED" || p.status === "PAID").length;
+  const draft = payslips.filter((p) => p.status === "DRAFT").length;
+  return { totalSen, asOf: lastLogged, loggedDays, monthDays, byDept, byWorker, split, workerSplit, outsourceByDept, payroll: { slips: payslips.length, approved, draft } };
 }
 
 // The month still running, in Malaysia time — the clock the Labor Cost page

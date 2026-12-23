@@ -12,7 +12,11 @@
 // fg_units when the operator reopens the DO. The header used to flag
 // these as deferred but the work landed; only the comment was stale.
 // ---------------------------------------------------------------------------
+import { groupSoDos } from "../../lib/so-sent-dos";
+import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
+import { loadOverdueLocks, overdueLockBody } from "../lib/overdue-lock";
 import { Hono } from "hono";
+import { allWordsClause } from "../lib/search-words-sql";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import {
@@ -24,27 +28,17 @@ import {
   loadPoValueMap,
 } from "../lib/do-value";
 import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
-import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
+import { idempotent } from "../lib/idempotency";
 import { customerScopeSql, salesOrderScopeSql, isCustomerScoped } from "../lib/customer-scope";
-import { saveStateKpisLater } from "../lib/dashboard-state-snapshot";
-
-// Today's dispatch-chain money for the dashboard's daily Pending Delivery save
-// (the same DRAFT / LOADED + IN_TRANSIT fold the tile does).
-function dispatchKpis(v: Record<string, number> | undefined) {
-  return {
-    pendingDispatchSen: v?.DRAFT ?? 0,
-    inTransitSen: (v?.LOADED ?? 0) + (v?.IN_TRANSIT ?? 0),
-  };
-}
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import { checkDeliveryOrderLocked, issuedNotesOnInvoice } from "../lib/lock-helpers";
-import { nextInvoiceNo, buildInvoiceLedgerLegs } from "./invoices";
-import { readGstRatePct } from "../lib/note-ledger";
 import {
-  ledgerHasSource,
-  buildJournalEntryStatements,
-} from "../lib/journal-hash";
+  nextInvoiceNo,
+  buildInvoiceVoidStatements,
+  type InvoiceRow,
+} from "./invoices";
+import { actorFromUserId } from "../lib/fg-stock-events";
 import { createPackingListCore } from "./packing-lists";
 import { fetchFilteredPOs, attachCustomerSO } from "./production-orders";
 import {
@@ -52,8 +46,10 @@ import {
   type ReadyPlanningPO,
   type ReadyPORow,
 } from "../../lib/delivery-pipeline";
-import { groupPosByCustomerHub } from "../lib/pl-first-grouping";
-import { checkCustomerCredit, gateCredit } from "../lib/customer-credit";
+import {
+  groupPosByCustomerHub,
+  projectCreditFailure,
+} from "../lib/pl-first-grouping";
 import {
   ensureDoPartialInvoiceColumns,
   loadDoBillingState,
@@ -65,7 +61,12 @@ import {
 // of the simplified branded fallback. buildSimpleTablePdf stays the ULTIMATE
 // fallback if the unified render ever throws on Workers.
 import { getOrCreateQrToken, qrScanUrl } from "../lib/do-qr-token";
-import { freshReads } from "../lib/worker-perf";
+import {
+  ensurePodPhotosTable,
+  listPodPhotos,
+  MAX_POD_PHOTOS,
+  podPhotoProblem,
+} from "../lib/pod-photos";
 import { parseStatusList, startOfMonthMYT } from "../../lib/delivery-list-filters";
 // Company office number — the driver-contact fallback on dispatch notices
 // (owner rule: no driver phone on file → give the company's number).
@@ -77,9 +78,6 @@ import {
   loadProductM3Map,
   loadRepairScopeByPo,
   rowToOrderList,
-  genInvoiceId,
-  resolveDoSalesOrderIds,
-  computeDoInvoiceLines,
   buildDoDeliveredSoAndInvoice,
   fetchOrderWithItems,
   loadServiceOrderHubMeta,
@@ -89,6 +87,8 @@ import {
   ensureDeliveryIncompleteColumn,
   queueDoCustomerNotice,
   applyDeliveryOrderUpdate,
+  buildDoUndeliverStatements,
+  SO_DO_STAMP_HANDBACK_SQL,
 } from "./delivery-orders/_helpers";
 import type {
   DeliveryOrderRow,
@@ -113,6 +113,8 @@ export {
   // module via the existing call-time `import("./delivery-orders")` cycle-break.
   buildInvoiceDeathReleaseStatements,
   resolveSalesOrderDoIds,
+  reclaimVoidedInvoiceNo,
+  cancelledInvoiceDateForDo,
 } from "./delivery-orders/_helpers";
 
 const app = new Hono<Env>();
@@ -286,17 +288,21 @@ app.get("/", async (c) => {
   // term is present, so the unsearched list path is byte-identical to before.
   let dWhere = "";
   let dBinds: string[] = [];
+  // Multi-word (2026-11-08, ../lib/search-words-sql): every word must match
+  // one of these keys; a one-word term binds exactly as before.
   if (dq) {
-    const like = `%${dq}%`;
-    dWhere =
-      " AND (do_no ILIKE ? OR customer_name ILIKE ? OR company_so ILIKE ?" +
-      " OR company_so_id ILIKE ? OR customer_po_id ILIKE ? OR vehicle_no ILIKE ?" +
-      " OR EXISTS (SELECT 1 FROM delivery_order_items di" +
-      " LEFT JOIN sales_orders so2 ON so2.company_so_id = di.sales_order_no" +
-      " WHERE di.delivery_order_id = delivery_orders.id" +
-      " AND (di.sales_order_no ILIKE ? OR so2.customer_po_id ILIKE ?" +
-      " OR so2.customer_so_id ILIKE ? OR so2.reference ILIKE ?)))";
-    dBinds = [like, like, like, like, like, like, like, like, like, like];
+    const s = allWordsClause(
+      dq,
+      "(do_no ILIKE ? OR customer_name ILIKE ? OR company_so ILIKE ?" +
+        " OR company_so_id ILIKE ? OR customer_po_id ILIKE ? OR vehicle_no ILIKE ?" +
+        " OR EXISTS (SELECT 1 FROM delivery_order_items di" +
+        " LEFT JOIN sales_orders so2 ON so2.company_so_id = di.sales_order_no" +
+        " WHERE di.delivery_order_id = delivery_orders.id" +
+        " AND (di.sales_order_no ILIKE ? OR so2.customer_po_id ILIKE ?" +
+        " OR so2.customer_so_id ILIKE ? OR so2.reference ILIKE ?)))",
+    );
+    dWhere = ` AND ${s.clause}`;
+    dBinds = s.binds;
   }
   // ?status=DRAFT,LOADED — the delivery page's stage tabs fetch ONLY their own
   // statuses (2026-09-22). Before this, every tab paged through the newest 200
@@ -309,6 +315,9 @@ app.get("/", async (c) => {
     dWhere += ` AND status IN (${statusList.map(() => "?").join(", ")})`;
     dBinds.push(...statusList);
   }
+  // Same customer scope as the unpaginated path above (doClause).
+  dWhere += doClause;
+  dBinds.push(...doScope.binds);
 
   const [countRes, pageRes] = await Promise.all([
     db
@@ -317,7 +326,7 @@ app.get("/", async (c) => {
       .first<{ n: number }>(),
     db
       .prepare(
-        `SELECT * FROM delivery_orders WHERE orgId = ?${dWhere} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+        `SELECT * FROM delivery_orders WHERE orgId = ?${dWhere} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
       )
       .bind(orgId, ...dBinds, limit, offset)
       .all<DeliveryOrderRow>(),
@@ -411,7 +420,6 @@ app.get("/stats", async (c) => {
       getDeliveryStatsSignature(c.var.DB),
     ]);
     if (isSnapshotFresh(snap, sig.maxUpdatedAt, sig.rowCount) && snap) {
-      saveStateKpisLater(c, orgId, dispatchKpis(snap.data.valueByStatus as Record<string, number>));
       return c.json({ success: true, ...snap.data, deliveredMtd });
     }
   }
@@ -461,7 +469,6 @@ app.get("/stats", async (c) => {
   } catch (e) {
     console.warn("[delivery-stats-snapshot] write-back failed:", e);
   }
-  if (!statsScope.clause) saveStateKpisLater(c, orgId, dispatchKpis(valueByStatus));
 
   return c.json({ success: true, ...payload, deliveredMtd });
 });
@@ -544,7 +551,26 @@ app.get("/linked-po-ids", async (c) => {
   const poIds = (res.results ?? [])
     .map((r) => r.poId)
     .filter((x): x is string => !!x);
-  return c.json({ success: true, poIds });
+  // Which DOs already carry part of each sales order (owner 2026-12-21): Pending Delivery shows them on the
+  // lines still waiting. A failed read only loses that hint, never the list above.
+  let soDos = {};
+  try {
+    const rows = await c.var.DB.prepare(
+      `SELECT DISTINCT doi.salesOrderNo AS "salesOrderNo", d.doNo AS "doNo", d.status AS "status"
+         FROM delivery_order_items doi
+         JOIN delivery_orders d ON d.id = doi.deliveryOrderId
+        WHERE doi.orgId = ?
+          AND doi.salesOrderNo IS NOT NULL
+          AND doi.salesOrderNo <> ''
+          AND d.status <> 'CANCELLED'`,
+    )
+      .bind(orgId)
+      .all<{ salesOrderNo: string | null; doNo: string | null; status: string | null }>();
+    soDos = groupSoDos(rows.results ?? []);
+  } catch {
+    /* the hint is optional */
+  }
+  return c.json({ success: true, poIds, soDos });
 });
 
 // ---------------------------------------------------------------------------
@@ -565,15 +591,9 @@ app.get("/linked-po-ids", async (c) => {
 // ---------------------------------------------------------------------------
 async function loadDeliveryReadyPlanning(
   c: Context<Env>,
-  // fresh: a caller about to act on one order (the Sales "Transfer to Delivery
-  // Order" box) must not get the serve-stale copy, which still showed a
-  // just-finished order as not ready. It skips serve-stale and reads past
-  // Hyperdrive's query cache (freshReads), so a stale snapshot is rebuilt
-  // before the answer. The Delivery page keeps serve-stale for its speed.
-  fresh = false,
 ): Promise<{ ready: ReadyPORow[]; planning: ReadyPORow[] }> {
   const orgId = getOrgId(c);
-  const db = fresh ? freshReads(c.var.DB) : c.var.DB;
+  const db = c.var.DB;
 
   // Runtime self-apply — migration files are inert on deploy, so the snapshot
   // table must be created here (awaited) before withSnapshot reads/writes it.
@@ -744,9 +764,9 @@ async function loadDeliveryReadyPlanning(
     },
     orgId,
     compute,
-    "",
+    "v2", // 2026-12-21: pillow rows carry the set count; rows cached under the old key lack it
     c,
-    { staleWhileRevalidate: !fresh },
+    { staleWhileRevalidate: true },
   );
   return data;
 }
@@ -754,8 +774,7 @@ async function loadDeliveryReadyPlanning(
 app.get("/ready-planning", async (c) => {
   const denied = await requirePermission(c, "delivery-orders", "read");
   if (denied) return denied;
-  const fresh = c.req.query("fresh") === "1";
-  return c.json({ success: true, ...(await loadDeliveryReadyPlanning(c, fresh)) });
+  return c.json({ success: true, ...(await loadDeliveryReadyPlanning(c)) });
 });
 
 // ---------------------------------------------------------------------------
@@ -792,15 +811,6 @@ app.get("/pending-value", async (c) => {
   const { ready } = await loadDeliveryReadyPlanning(c);
   let pendingDeliveryValueSen = 0;
   for (const r of ready) pendingDeliveryValueSen += r.valueSen || 0;
-  // Daily save for a finished month's Pending Delivery, whole-company only:
-  // loadDeliveryReadyPlanning narrows by both scopes for a scoped caller.
-  const [pvPoScope, pvSoScope] = await Promise.all([
-    salesOrderScopeSql(c, "salesOrderId"),
-    customerScopeSql(c, "customerId"),
-  ]);
-  if (!pvPoScope.clause && !pvSoScope.clause) {
-    saveStateKpisLater(c, getOrgId(c), { pendingDeliveryValueSen });
-  }
   return c.json({
     success: true,
     pendingDeliveryValueSen,
@@ -862,1237 +872,12 @@ app.get("/pending-sos", async (c) => {
   return c.json({ success: true, data });
 });
 
-// ---------------------------------------------------------------------------
-// POST /api/delivery-orders/backfill-customer-po
-//
-// One-shot historical repair (Wei Siang 2026-06-03). Old DOs never snapshotted
-// their Sales Order's Customer PO, so ~41% of DOs show a blank Customer PO and
-// the operator can't find orders by it. Every Sales Order DOES carry a
-// customerPOId; this copies it onto each DO that is missing one — preferring the
-// DO's own primary salesOrderId, then falling back to the most common non-empty
-// customerPOId across the DO's items' sales orders (joined by SO number).
-//
-//   ?dry=1  → preview only: counts + samples, no writes.
-//   (default) → execute: one batched UPDATE.
-//
-// Idempotent: only touches DOs whose customerPOId is NULL/empty; re-running is a
-// no-op once filled. Temporary migration endpoint; delete once backfilled.
-// Registered BEFORE /:id (Hono static-before-wildcard ordering).
-// ---------------------------------------------------------------------------
-app.post("/backfill-customer-po", async (c) => {
-  const denied = await requirePermission(c, "delivery-orders", "update");
-  if (denied) return denied;
-  const orgId = getOrgId(c);
-  const dry = c.req.query("dry") === "1" || c.req.query("dry") === "true";
-
-  const dosRes = await c.var.DB.prepare(
-    "SELECT id, doNo, salesOrderId FROM delivery_orders WHERE orgId = ? AND (customerPOId IS NULL OR customerPOId = '')",
-  )
-    .bind(orgId)
-    .all<{ id: string; doNo: string; salesOrderId: string | null }>();
-  const dos = dosRes.results ?? [];
-
-  let scanned = 0;
-  let filled = 0;
-  let stillEmpty = 0;
-  const samples: { doNo: string; po: string }[] = [];
-  const updates: D1PreparedStatement[] = [];
-
-  for (const d of dos) {
-    scanned++;
-    let po: string | null = null;
-    // 1) Prefer the DO's own primary sales order.
-    if (d.salesOrderId) {
-      const so = await c.var.DB.prepare(
-        "SELECT customerPOId FROM sales_orders WHERE id = ?",
-      )
-        .bind(d.salesOrderId)
-        .first<{ customerPOId: string | null }>();
-      if (so?.customerPOId && so.customerPOId.trim()) po = so.customerPOId.trim();
-    }
-    // 2) Fall back to the most common non-empty PO across the DO's items' SOs.
-    if (!po) {
-      const r = await c.var.DB.prepare(
-        `SELECT so.customerPOId AS po, COUNT(*) AS n
-           FROM delivery_order_items di
-           JOIN sales_orders so ON so.companySOId = di.salesOrderNo
-          WHERE di.deliveryOrderId = ?
-            AND so.customerPOId IS NOT NULL AND so.customerPOId <> ''
-          GROUP BY so.customerPOId
-          ORDER BY n DESC
-          LIMIT 1`,
-      )
-        .bind(d.id)
-        .first<{ po: string }>();
-      if (r?.po && r.po.trim()) po = r.po.trim();
-    }
-    if (po) {
-      filled++;
-      if (samples.length < 10) samples.push({ doNo: d.doNo, po });
-      if (!dry) {
-        updates.push(
-          c.var.DB.prepare(
-            "UPDATE delivery_orders SET customerPOId = ? WHERE id = ?",
-          ).bind(po, d.id),
-        );
-      }
-    } else {
-      stillEmpty++;
-    }
-  }
-
-  if (!dry && updates.length > 0) {
-    await c.var.DB.batch(updates);
-  }
-
-  return c.json({
-    success: true,
-    dry,
-    scanned,
-    filled,
-    stillEmpty,
-    samples,
-  });
-});
-
-// ---------------------------------------------------------------------------
-// POST /api/delivery-orders/backfill-customer-so
-//
-// One-shot historical repair (Wei Siang 2026-06-03). Sibling of
-// backfill-customer-po. Migration 0146 added delivery_orders.customerSOId /
-// customerSO / reference (the customer's own SO number + reference, shown as
-// the "Customer SO" / "Customer Ref" columns) with NO backfill, so every DO
-// has them blank even though the linked sales orders carry the values. This
-// copies each missing field from the DO's primary salesOrderId, else from the
-// most-common non-empty value across the DO's items' sales orders (joined by
-// the INTERNAL SO number: delivery_order_items.salesOrderNo = sales_orders.
-// companySOId).
-//
-//   ?dry=1  → preview only: counts + samples, no writes.
-//   (default) → execute: one batched UPDATE.
-//
-// Idempotent: only touches DOs whose customerSOId AND customerSO AND reference
-// are all NULL/empty; re-running is a no-op once filled. Each field is filled
-// independently via COALESCE so a partially-filled DO keeps what it has.
-// Temporary migration endpoint; delete once backfilled.
-// Registered BEFORE /:id (Hono static-before-wildcard ordering).
-// ---------------------------------------------------------------------------
-app.post("/backfill-customer-so", async (c) => {
-  const denied = await requirePermission(c, "delivery-orders", "update");
-  if (denied) return denied;
-  const orgId = getOrgId(c);
-  const dry = c.req.query("dry") === "1" || c.req.query("dry") === "true";
-
-  const dosRes = await c.var.DB.prepare(
-    `SELECT id, doNo, salesOrderId, customerSOId, customerSO, reference
-       FROM delivery_orders
-      WHERE orgId = ?
-        AND (customerSOId IS NULL OR customerSOId = '')
-        AND (customerSO IS NULL OR customerSO = '')
-        AND (reference IS NULL OR reference = '')`,
-  )
-    .bind(orgId)
-    .all<{
-      id: string;
-      doNo: string;
-      salesOrderId: string | null;
-      customerSOId: string | null;
-      customerSO: string | null;
-      reference: string | null;
-    }>();
-  const dos = dosRes.results ?? [];
-
-  let scanned = 0;
-  let filled = 0;
-  let stillEmpty = 0;
-  const fieldsFilled = { customerSOId: 0, customerSO: 0, reference: 0 };
-  const samples: {
-    doNo: string;
-    customerSOId: string;
-    customerSO: string;
-    reference: string;
-  }[] = [];
-  const updates: D1PreparedStatement[] = [];
-
-  for (const d of dos) {
-    scanned++;
-    let ref: {
-      customerSOId: string | null;
-      customerSO: string | null;
-      reference: string | null;
-    } | null = null;
-
-    // 1) Prefer the DO's own primary sales order.
-    if (d.salesOrderId) {
-      ref = await c.var.DB.prepare(
-        "SELECT customerSOId, customerSO, reference FROM sales_orders WHERE id = ?",
-      )
-        .bind(d.salesOrderId)
-        .first<{
-          customerSOId: string | null;
-          customerSO: string | null;
-          reference: string | null;
-        }>();
-    }
-
-    // 2) Fall back, PER FIELD, to the most common non-empty value across the
-    //    DO's items' sales orders (joined by internal SO number companySOId).
-    const pickMostCommon = async (col: string): Promise<string | null> => {
-      const r = await c.var.DB.prepare(
-        `SELECT so.${col} AS v, COUNT(*) AS n
-           FROM delivery_order_items di
-           JOIN sales_orders so ON so.companySOId = di.salesOrderNo
-          WHERE di.deliveryOrderId = ?
-            AND so.${col} IS NOT NULL AND so.${col} <> ''
-          GROUP BY so.${col}
-          ORDER BY n DESC
-          LIMIT 1`,
-      )
-        .bind(d.id)
-        .first<{ v: string }>();
-      return r?.v && r.v.trim() ? r.v.trim() : null;
-    };
-
-    let soId = ref?.customerSOId && ref.customerSOId.trim() ? ref.customerSOId.trim() : null;
-    let so = ref?.customerSO && ref.customerSO.trim() ? ref.customerSO.trim() : null;
-    let refn = ref?.reference && ref.reference.trim() ? ref.reference.trim() : null;
-    if (!soId) soId = await pickMostCommon("customerSOId");
-    if (!so) so = await pickMostCommon("customerSO");
-    if (!refn) refn = await pickMostCommon("reference");
-
-    if (!soId && !so && !refn) {
-      stillEmpty++;
-      continue;
-    }
-    filled++;
-    if (soId) fieldsFilled.customerSOId++;
-    if (so) fieldsFilled.customerSO++;
-    if (refn) fieldsFilled.reference++;
-    if (samples.length < 10) {
-      samples.push({
-        doNo: d.doNo,
-        customerSOId: soId ?? "",
-        customerSO: so ?? "",
-        reference: refn ?? "",
-      });
-    }
-    if (!dry) {
-      updates.push(
-        c.var.DB.prepare(
-          `UPDATE delivery_orders
-              SET customerSOId = COALESCE(NULLIF(?, ''), customerSOId),
-                  customerSO   = COALESCE(NULLIF(?, ''), customerSO),
-                  reference    = COALESCE(NULLIF(?, ''), reference)
-            WHERE id = ?`,
-        ).bind(soId ?? "", so ?? "", refn ?? "", d.id),
-      );
-    }
-  }
-
-  if (!dry && updates.length > 0) {
-    await c.var.DB.batch(updates);
-  }
-
-  return c.json({
-    success: true,
-    dry,
-    scanned,
-    filled,
-    stillEmpty,
-    fieldsFilled,
-    samples,
-  });
-});
-
-// POST /api/delivery-orders/backfill-delivered-cascade
-//
-// One-shot historical repair (Wei Siang 2026-05-16). Every DO that is
-// physically DELIVERED/INVOICED but whose sales orders were never advanced
-// (multi-SO DOs the old gate skipped, or DOs delivered before the cascade
-// existed) and whose combined invoice was never created. Walks each such
-// DO through the EXACT same buildDoDeliveredSoAndInvoice helper the live
-// transition now uses, so the repair and the live path can never drift.
-//
-//   ?dry=1  → preview only: counts + estimated invoice value, no writes.
-//   (default) → execute: one atomic batch per DO, sequential (a shared SO
-//                across DOs would deadlock if parallel — BUG-2026-05-16-002),
-//                with the same invoice-number retry the PUT path uses.
-//
-// Idempotent: the helper skips SOs already at/past DELIVERED and skips the
-// invoice if one already references the DO — safe to run repeatedly.
-// Temporary migration endpoint; delete once the book is repaired.
-// Registered BEFORE /:id (Hono static-before-wildcard ordering).
-// ---------------------------------------------------------------------------
-app.post("/backfill-delivered-cascade", async (c) => {
-  const denied = await requirePermission(c, "delivery-orders", "update");
-  if (denied) return denied;
-
-  const orgId = getOrgId(c);
-  const dry = c.req.query("dry") === "1" || c.req.query("dry") === "true";
-  const now = new Date().toISOString();
-
-  const dosRes = await c.var.DB.prepare(
-    "SELECT * FROM delivery_orders WHERE orgId = ? AND status IN ('DELIVERED','INVOICED') ORDER BY created_at ASC",
-  )
-    .bind(orgId)
-    .all<DeliveryOrderRow>();
-  const dos = dosRes.results ?? [];
-
-  let dosScanned = 0;
-  let invoicesCreated = 0;
-  let sosAdvanced = 0;
-  let totalInvoicedSen = 0;
-  // Dedupe SO counting across DOs: in dry-run nothing is written so a
-  // shared SO would be counted by every DO that touches it; the real
-  // run self-dedupes via DB state but the Set keeps both consistent.
-  const advancedSoSet = new Set<string>();
-  const errors: { doId: string; doNo: string; error: string }[] = [];
-  const actorUserId =
-    (c as unknown as { get: (k: string) => string | undefined }).get(
-      "userId",
-    ) ?? null;
-
-  for (const doRow of dos) {
-    dosScanned++;
-    try {
-      const dc = await buildDoDeliveredSoAndInvoice(
-        c.var.DB,
-        doRow,
-        now,
-        orgId,
-        actorUserId,
-      );
-      if (dc.statements.length === 0) continue;
-      if (dc.createdInvoice) {
-        invoicesCreated++;
-        totalInvoicedSen += dc.invoiceTotalSen;
-      }
-      for (const soId of dc.soAdvanced) {
-        if (!advancedSoSet.has(soId)) {
-          advancedSoSet.add(soId);
-          sosAdvanced++;
-        }
-      }
-      if (dry) continue;
-
-      // Execute this DO's repair as its own atomic batch, with the
-      // same invoice-number-collision retry as the live PUT path.
-      let attempt = 0;
-      // eslint-disable-next-line no-constant-condition
-      while (true) {
-        try {
-          await c.var.DB.batch(dc.statements);
-          break;
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          const isInvoiceDup =
-            /ux_invoices_invoice_no|invoices_invoice_no|duplicate key/i.test(
-              msg,
-            );
-          if (
-            isInvoiceDup &&
-            dc.rebuildInvoiceInsert &&
-            dc.invoiceStmtIdx >= 0 &&
-            attempt < 5
-          ) {
-            attempt++;
-            dc.statements[dc.invoiceStmtIdx] = dc.rebuildInvoiceInsert(
-              await nextInvoiceNo(c.var.DB),
-            );
-            continue;
-          }
-          throw e;
-        }
-      }
-    } catch (e) {
-      errors.push({
-        doId: doRow.id,
-        doNo: doRow.doNo,
-        error: e instanceof Error ? e.message : String(e),
-      });
-    }
-  }
-
-  return c.json({
-    success: true,
-    mode: dry ? "dry-run" : "executed",
-    deliveredDosFound: dos.length,
-    dosScanned,
-    sosAdvanced,
-    invoicesCreated,
-    totalInvoicedSen,
-    errors,
-  });
-});
-
-// ---------------------------------------------------------------------------
-// POST /api/delivery-orders/backfill-fix-underbilled-invoices
-//
-// One-shot finance repair (Wei Siang 2026-05-16). Multi-SO delivery notes
-// carry an OLD invoice the pre-fix single-SO auto-invoice created — it
-// billed only ONE sales order's slice of a note that delivered several
-// (under-billed); a few are over-billed. Every delivered DO's invoice must
-// EXACTLY equal the delivered goods value (computeDoInvoiceLines — same
-// basis as live creation). ZERO tolerance: any cent of mismatch, up OR
-// down, is corrected; the invoice id + number are kept; the customer's
-// outstanding A/R is adjusted by the exact signed delta.
-//
-// SAFETY: only rewrites a DO whose single non-cancelled invoice is DRAFT
-// (never sent, never paid, not in accounting). Anything that can't be
-// safely auto-fixed — non-DRAFT (SENT/PARTIAL/PAID/OVERDUE), several
-// invoices on one DO, no invoice at all, or a computed value of 0 (SO
-// resolution failed — never zero out a real invoice on a failed compute)
-// — is NOT touched but its exact discrepancy is still tallied so the
-// manual backlog is quantified to the cent, not hand-waved. Every scanned
-// DO lands in exactly one bucket and the buckets reconcile.
-//
-//   ?dry=1  → preview only, no writes.
-// Temporary migration endpoint; delete once the book is corrected.
-// Registered BEFORE /:id (Hono static-before-wildcard ordering).
-// ---------------------------------------------------------------------------
-app.post("/backfill-fix-underbilled-invoices", async (c) => {
-  const denied = await requirePermission(c, "delivery-orders", "update");
-  if (denied) return denied;
-
-  const orgId = getOrgId(c);
-  const dry = c.req.query("dry") === "1" || c.req.query("dry") === "true";
-  const now = new Date().toISOString();
-
-  const dosRes = await c.var.DB.prepare(
-    "SELECT * FROM delivery_orders WHERE orgId = ? AND status IN ('DELIVERED','INVOICED') ORDER BY created_at ASC",
-  )
-    .bind(orgId)
-    .all<DeliveryOrderRow>();
-  const dos = dosRes.results ?? [];
-
-  let scanned = 0;
-  // Auto-fixed (DRAFT, single invoice)
-  let upN = 0,
-    upSen = 0; // under-billed → topped up (sen added)
-  let downN = 0,
-    downSen = 0; // over-billed → reduced (sen removed, positive)
-  let exactN = 0; // already exactly right
-  // Not auto-fixed — tallied for manual handling, exact discrepancy kept
-  let lockedN = 0,
-    lockedUnderSen = 0,
-    lockedOverSen = 0; // non-DRAFT invoice
-  let multiN = 0,
-    multiUnderSen = 0,
-    multiOverSen = 0; // >1 invoice on the DO
-  let noInvN = 0,
-    noInvMissingSen = 0; // delivered, zero invoice
-  let noComputeN = 0; // SO resolution gave 0 — left untouched
-  // Grand reconciliation
-  let totalGoodsSen = 0; // Σ correct delivered value over ALL scanned
-  let totalInvoicedNowSen = 0; // Σ current non-cancelled invoice value
-  let netOutstandingChangeSen = 0; // signed Σ of deltas actually applied
-  const errors: { doId: string; doNo: string; error: string }[] = [];
-
-  for (const doRow of dos) {
-    scanned++;
-    try {
-      const invs =
-        (
-          await c.var.DB.prepare(
-            "SELECT id, status, totalSen FROM invoices WHERE deliveryOrderId = ? AND status != 'CANCELLED'",
-          )
-            .bind(doRow.id)
-            .all<{ id: string; status: string; totalSen: number }>()
-        ).results ?? [];
-      const curInvoiced = invs.reduce(
-        (s, v) => s + (Number(v.totalSen) || 0),
-        0,
-      );
-      totalInvoicedNowSen += curInvoiced;
-
-      const soIds = await resolveDoSalesOrderIds(
-        c.var.DB,
-        doRow.id,
-        doRow.salesOrderId,
-      );
-      const { invItems, computedTotal } = await computeDoInvoiceLines(
-        c.var.DB,
-        doRow.id,
-        soIds,
-      );
-      totalGoodsSen += computedTotal;
-      const diff = computedTotal - curInvoiced; // + = under, - = over
-
-      // --- Cannot safely auto-fix: tally exact discrepancy, do not touch ---
-      if (invs.length === 0) {
-        noInvN++;
-        noInvMissingSen += computedTotal;
-        continue;
-      }
-      if (computedTotal === 0) {
-        noComputeN++;
-        continue;
-      }
-      if (invs.length > 1) {
-        multiN++;
-        if (diff > 0) multiUnderSen += diff;
-        else if (diff < 0) multiOverSen += -diff;
-        continue;
-      }
-      const inv = invs[0];
-      if (inv.status !== "DRAFT") {
-        lockedN++;
-        if (diff > 0) lockedUnderSen += diff;
-        else if (diff < 0) lockedOverSen += -diff;
-        continue;
-      }
-
-      const oldTotal = Number(inv.totalSen) || 0;
-      if (computedTotal === oldTotal) {
-        exactN++;
-        continue;
-      }
-
-      // --- Auto-fix this DRAFT invoice to EXACTLY the delivered value ---
-      if (computedTotal > oldTotal) {
-        upN++;
-        upSen += computedTotal - oldTotal;
-      } else {
-        downN++;
-        downSen += oldTotal - computedTotal;
-      }
-      netOutstandingChangeSen += computedTotal - oldTotal;
-      if (dry) continue;
-
-      const stmts: D1PreparedStatement[] = [
-        c.var.DB.prepare(
-          "DELETE FROM invoice_items WHERE invoiceId = ?",
-        ).bind(inv.id),
-      ];
-      for (const it of invItems) {
-        stmts.push(
-          c.var.DB.prepare(
-            `INSERT INTO invoice_items (
-               id, invoiceId, productCode, productName, sizeLabel, fabricCode,
-               quantity, unitPriceSen, totalSen, production_order_id, so_item_id
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).bind(
-            it.id,
-            inv.id,
-            it.productCode,
-            it.productName,
-            it.sizeLabel,
-            it.fabricCode,
-            it.quantity,
-            it.unitPriceSen,
-            it.totalSen,
-            // BUG-2026-07-17-001 — carry the DO's per-line link (see InvItem).
-            it.productionOrderId,
-            // BUG-2026-08-13-096 — and the SO LINE it bills, so this rebuilt
-            // invoice is auditable against its sales order. null unless the SO
-            // line resolved uniquely (invoice-so-item-link.ts).
-            it.soItemId,
-          ),
-        );
-      }
-      stmts.push(
-        c.var.DB.prepare(
-          "UPDATE invoices SET subtotalSen = ?, totalSen = ?, updated_at = ? WHERE id = ?",
-        ).bind(computedTotal, computedTotal, now, inv.id),
-        c.var.DB.prepare(
-          "UPDATE customers SET outstandingSen = outstandingSen + ? WHERE id = ?",
-        ).bind(computedTotal - oldTotal, doRow.customerId),
-      );
-      await c.var.DB.batch(stmts);
-    } catch (e) {
-      errors.push({
-        doId: doRow.id,
-        doNo: doRow.doNo,
-        error: e instanceof Error ? e.message : String(e),
-      });
-    }
-  }
-
-  const bucketSum =
-    upN +
-    downN +
-    exactN +
-    lockedN +
-    multiN +
-    noInvN +
-    noComputeN +
-    errors.length;
-
-  return c.json({
-    success: true,
-    mode: dry ? "dry-run" : "executed",
-    deliveredDosScanned: scanned,
-    bucketsReconcile: bucketSum === scanned,
-    autoFixed: {
-      underBilled: { n: upN, addedSen: upSen },
-      overBilled: { n: downN, removedSen: downSen },
-      exactAlready: { n: exactN },
-      netOutstandingChangeSen,
-    },
-    needsManual: {
-      lockedNonDraft: {
-        n: lockedN,
-        underSen: lockedUnderSen,
-        overSen: lockedOverSen,
-      },
-      multipleInvoices: {
-        n: multiN,
-        underSen: multiUnderSen,
-        overSen: multiOverSen,
-      },
-      noInvoice: { n: noInvN, missingSen: noInvMissingSen },
-      computeReturnedZero: { n: noComputeN },
-    },
-    reconciliation: {
-      totalDeliveredGoodsSen: totalGoodsSen,
-      totalInvoicedBeforeSen: totalInvoicedNowSen,
-      gapBeforeSen: totalGoodsSen - totalInvoicedNowSen,
-    },
-    errors,
-  });
-});
-
-// ---------------------------------------------------------------------------
-// POST /api/delivery-orders/backfill-void-reissue-underbilled
-//
-// One-shot finance repair (Wei Siang 2026-05-18, BUG-2026-05-18-004).
-// Sibling of /backfill-fix-underbilled-invoices, but for the invoices that
-// one CANNOT safely touch: a single non-cancelled SENT/OVERDUE invoice that
-// is already posted to the ledger and is mis-billed vs the delivered goods
-// value (the pricing bug billed unmatched items at 0). Those can't be
-// rewritten in place — the ledger model only supports post + reverse, not
-// in-place adjust. So per qualifying DO we VOID + RE-ISSUE:
-//
-//   batch 1 (atomic): reverse the old invoice's ledger posting (idempotent
-//     invoice_void legs, exact mirror — old items left intact), set the old
-//     invoice CANCELLED, INSERT a new SENT invoice + items at the CORRECT
-//     value, net the customer's A/R by EXACTLY (correct - old) [the void
-//     path itself never touches A/R — this is the one explicit gap we close
-//     here], flip the DO to INVOICED.
-//   batch 2: post the new invoice's ledger (reads the now-committed new
-//     items for the category split, same as the live DRAFT->SENT path).
-//
-// SAFETY: only DOs whose single non-cancelled invoice is SENT/OVERDUE with
-// paidAmount = 0 are auto-fixed. PAID / partially-paid (money received),
-// DRAFT (use the other backfill), >1 invoice, no invoice, or computed value
-// 0 are NEVER touched — each is tallied with its exact discrepancy so the
-// manual backlog is quantified. Idempotent: a re-run sees the old invoice
-// CANCELLED (excluded) and the new one already correct (exact) -> no-op;
-// ledgerHasSource guards prevent double reverse / double post.
-//
-//   ?dry=1 → preview only, no writes; returns the full per-invoice table
-//            (old no, old total, correct total, delta) — this IS the
-//            reconciliation/audit artifact.
-// Temporary migration endpoint; delete once the book is corrected.
-// Registered BEFORE /:id (Hono static-before-wildcard ordering).
-// ---------------------------------------------------------------------------
-app.post("/backfill-void-reissue-underbilled", async (c) => {
-  const denied = await requirePermission(c, "delivery-orders", "update");
-  if (denied) return denied;
-
-  const orgId = getOrgId(c);
-  const dry = c.req.query("dry") === "1" || c.req.query("dry") === "true";
-  const now = new Date().toISOString();
-  const invoiceDate = now.split("T")[0];
-  const due = new Date();
-  due.setDate(due.getDate() + 30);
-  const dueDate = due.toISOString().split("T")[0];
-  const actorUserId =
-    (c as unknown as { get: (k: string) => string | undefined }).get(
-      "userId",
-    ) ?? null;
-
-  const dosRes = await c.var.DB.prepare(
-    "SELECT * FROM delivery_orders WHERE orgId = ? AND status IN ('DELIVERED','INVOICED') ORDER BY created_at ASC",
-  )
-    .bind(orgId)
-    .all<DeliveryOrderRow>();
-  const dos = dosRes.results ?? [];
-
-  let scanned = 0;
-  let fixedN = 0,
-    fixedDeltaSen = 0; // net signed A/R change applied
-  let exactN = 0;
-  let paidN = 0,
-    paidDiffSen = 0; // money received — never touched
-  let draftN = 0; // belongs to the other backfill
-  let noInvN = 0;
-  let noComputeN = 0;
-  const rows: Array<{
-    doNo: string;
-    customer: string;
-    oldInvoiceNo: string;
-    oldStatus: string;
-    oldTotalSen: number;
-    correctTotalSen: number;
-    deltaSen: number;
-    action: string;
-  }> = [];
-  const errors: { doId: string; doNo: string; error: string }[] = [];
-
-  for (const doRow of dos) {
-    scanned++;
-    try {
-      // Self-heal: an earlier build of this migration wrongly flipped
-      // fixed DOs to INVOICED, which crashed the Delivered total and hid
-      // them (the Invoice tab was removed). Nothing was INVOICED before
-      // this migration and the system keeps auto-invoiced DOs at
-      // DELIVERED — so normalise any INVOICED DO back to DELIVERED.
-      // Idempotent; runs regardless of which bucket the DO lands in.
-      if (!dry && doRow.status === "INVOICED") {
-        await c.var.DB.prepare(
-          "UPDATE delivery_orders SET status = 'DELIVERED', updated_at = ? WHERE id = ?",
-        )
-          .bind(now, doRow.id)
-          .run();
-        doRow.status = "DELIVERED";
-      }
-      const invs =
-        (
-          await c.var.DB.prepare(
-            "SELECT id, invoiceNo, status, subtotalSen, totalSen, paidAmount FROM invoices WHERE deliveryOrderId = ? AND status != 'CANCELLED'",
-          )
-            .bind(doRow.id)
-            .all<{
-              id: string;
-              invoiceNo: string;
-              status: string;
-              subtotalSen: number;
-              totalSen: number;
-              paidAmount: number;
-            }>()
-        ).results ?? [];
-
-      const soIds = await resolveDoSalesOrderIds(
-        c.var.DB,
-        doRow.id,
-        doRow.salesOrderId,
-      );
-      const { invItems, computedTotal } = await computeDoInvoiceLines(
-        c.var.DB,
-        doRow.id,
-        soIds,
-      );
-
-      if (invs.length === 0) {
-        noInvN++;
-        continue;
-      }
-      if (computedTotal === 0) {
-        noComputeN++;
-        continue;
-      }
-      const oldTotal = invs.reduce(
-        (s, v) => s + (Number(v.totalSen) || 0),
-        0,
-      );
-      if (computedTotal === oldTotal) {
-        exactN++;
-        continue;
-      }
-      if (invs.some((v) => v.status === "DRAFT")) {
-        draftN++; // /backfill-fix-underbilled-invoices owns DRAFT
-        continue;
-      }
-      // A credit / debit note issued on the invoice locks it like a payment
-      // does: its total has already moved by the note, so a void-and-reissue
-      // would count the note twice (owner 2026-10-17, notes can be posted).
-      const noteLocked = (
-        await Promise.all(invs.map((v) => issuedNotesOnInvoice(c.var.DB, v.id)))
-      ).some((n) => n.length > 0);
-      if (
-        noteLocked ||
-        invs.some(
-          (v) =>
-            (Number(v.paidAmount) || 0) > 0 ||
-            v.status === "PAID" ||
-            v.status === "PARTIAL_PAID",
-        )
-      ) {
-        paidN++;
-        paidDiffSen += computedTotal - oldTotal;
-        continue;
-      }
-      // Every non-cancelled invoice on this DO is SENT/OVERDUE & unpaid →
-      // void ALL of them + re-issue ONE correct invoice. One safe path for
-      // both the single-invoice case (the 40) and the merged multi-invoice
-      // case (e.g. DO-2604-001's two RM 616 invoices).
-      // Phase 2 — the reissued invoice carries tax decided NOW (gross
-      // basis); the A/R delta therefore compares new GROSS vs old total.
-      const reissueRatePct = await readGstRatePct(c.var.DB);
-      const reissueTaxSen = Math.max(
-        0,
-        Math.round((computedTotal * reissueRatePct) / 100),
-      );
-      const reissueGrossSen = computedTotal + reissueTaxSen;
-      const deltaSen = reissueGrossSen - oldTotal;
-      const oldNos = invs.map((v) => v.invoiceNo).join(", ");
-      rows.push({
-        doNo: doRow.doNo,
-        customer: doRow.customerName ?? "",
-        oldInvoiceNo: oldNos,
-        oldStatus:
-          invs.length > 1
-            ? `${invs.length}x${invs[0].status}`
-            : invs[0].status,
-        oldTotalSen: oldTotal,
-        correctTotalSen: computedTotal,
-        deltaSen,
-        action: dry ? "would-void-reissue" : "voided-reissued",
-      });
-      fixedN++;
-      fixedDeltaSen += deltaSen;
-      if (dry) continue;
-
-      const newId = genInvoiceId();
-      const newNo = await nextInvoiceNo(c.var.DB);
-
-      // ---- batch 1: reverse old GL + cancel old + create new + A/R + DO ----
-      const b1: D1PreparedStatement[] = [];
-      for (const oldInv of invs) {
-        const posted = await ledgerHasSource(
-          c.var.DB,
-          orgId,
-          "invoice",
-          oldInv.id,
-        );
-        const reversed = await ledgerHasSource(
-          c.var.DB,
-          orgId,
-          "invoice_void",
-          oldInv.id,
-        );
-        if (posted && !reversed) {
-          const { legs } = await buildInvoiceLedgerLegs(
-            c.var.DB,
-            orgId,
-            {
-              id: oldInv.id,
-              invoiceNo: oldInv.invoiceNo,
-              customerId: doRow.customerId,
-              subtotalSen:
-                Number(oldInv.subtotalSen) ||
-                Number(oldInv.totalSen) ||
-                0,
-            },
-            actorUserId,
-            true,
-            // Phase 2 — reverse EXACTLY what the old invoice posted.
-            Number((oldInv as { taxSen?: number }).taxSen) || 0,
-          );
-          const { statements } = await buildJournalEntryStatements(
-            c.var.DB,
-            orgId,
-            legs,
-            { docDate: String((oldInv as { invoiceDate?: string | null }).invoiceDate ?? "").slice(0, 10) || null },
-          );
-          b1.push(...statements);
-        }
-        b1.push(
-          c.var.DB.prepare(
-            "UPDATE invoices SET status = 'CANCELLED', updated_at = ? WHERE id = ?",
-          ).bind(now, oldInv.id),
-        );
-        // Hide the superseded invoice's GL legs (original + reversal) so the
-        // void doesn't linger in the GL.
-        b1.push(
-          c.var.DB.prepare(
-            "UPDATE ledger_journal_entries SET hidden = 1 WHERE sourceType IN ('invoice','invoice_void') AND sourceId = ? AND orgId = ?",
-          ).bind(oldInv.id, orgId),
-        );
-      }
-      b1.push(
-        c.var.DB.prepare(
-          `INSERT INTO invoices (
-             id, invoiceNo, deliveryOrderId, doNo, salesOrderId, companySOId,
-             customerId, customerName, customerState, hubId, hubName,
-             subtotalSen, taxSen, totalSen, status, invoiceDate, dueDate, paidAmount,
-             paymentDate, paymentMethod, notes, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).bind(
-          newId,
-          newNo,
-          doRow.id,
-          doRow.doNo,
-          doRow.salesOrderId || soIds[0] || null,
-          doRow.companySOId ?? "",
-          doRow.customerId,
-          doRow.customerName,
-          doRow.customerState,
-          doRow.hubId,
-          doRow.hubName,
-          computedTotal,
-          reissueTaxSen,
-          reissueGrossSen,
-          "SENT",
-          invoiceDate,
-          dueDate,
-          0,
-          null,
-          "",
-          `Reissue of ${oldNos} — under-billed fix (BUG-2026-05-18-004)`,
-          now,
-          now,
-        ),
-      );
-      for (const it of invItems) {
-        b1.push(
-          c.var.DB.prepare(
-            `INSERT INTO invoice_items (
-               id, invoiceId, productCode, productName, sizeLabel, fabricCode,
-               quantity, unitPriceSen, totalSen, production_order_id, so_item_id
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).bind(
-            it.id,
-            newId,
-            it.productCode,
-            it.productName,
-            it.sizeLabel,
-            it.fabricCode,
-            it.quantity,
-            it.unitPriceSen,
-            it.totalSen,
-            // BUG-2026-07-17-001 — carry the DO's per-line link (see InvItem).
-            it.productionOrderId,
-            // BUG-2026-08-13-096 — and the SO LINE it bills, so this rebuilt
-            // invoice is auditable against its sales order. null unless the SO
-            // line resolved uniquely (invoice-so-item-link.ts).
-            it.soItemId,
-          ),
-        );
-      }
-      // Net A/R by EXACTLY the delta: original creation added +old; the
-      // void path never subtracts; the new INSERT above doesn't touch A/R.
-      // So the single correct adjustment is (correct - old).
-      // Deliberately do NOT flip the DO to INVOICED — the system keeps
-      // auto-invoiced DOs at DELIVERED (the Invoice tab was removed for
-      // that reason). Flipping only these crashed the Delivered total and
-      // hid them. Invoice/ledger/A/R correctness is independent of
-      // DO.status; the loop-top self-heal restores any stragglers.
-      b1.push(
-        c.var.DB.prepare(
-          "UPDATE customers SET outstandingSen = outstandingSen + ? WHERE id = ?",
-        ).bind(deltaSen, doRow.customerId),
-      );
-      await c.var.DB.batch(b1);
-
-      // ---- batch 2: post the NEW invoice's ledger (items now committed) --
-      if (!(await ledgerHasSource(c.var.DB, orgId, "invoice", newId))) {
-        const { legs } = await buildInvoiceLedgerLegs(
-          c.var.DB,
-          orgId,
-          {
-            id: newId,
-            invoiceNo: newNo,
-            customerId: doRow.customerId,
-            subtotalSen: computedTotal,
-          },
-          actorUserId,
-          false,
-          // Phase 2 — post the tax decided at re-issue (stored on the row).
-          reissueTaxSen,
-        );
-        const { statements } = await buildJournalEntryStatements(
-          c.var.DB,
-          orgId,
-          legs,
-          { docDate: invoiceDate },
-        );
-        await c.var.DB.batch(statements);
-      }
-    } catch (e) {
-      errors.push({
-        doId: doRow.id,
-        doNo: doRow.doNo,
-        error: e instanceof Error ? e.message : String(e),
-      });
-    }
-  }
-
-  const bucketSum =
-    fixedN +
-    exactN +
-    paidN +
-    draftN +
-    noInvN +
-    noComputeN +
-    errors.length;
-
-  return c.json({
-    success: true,
-    mode: dry ? "dry-run" : "executed",
-    deliveredDosScanned: scanned,
-    bucketsReconcile: bucketSum === scanned,
-    voidReissued: { n: fixedN, netARChangeSen: fixedDeltaSen },
-    exactAlready: { n: exactN },
-    needsManual: {
-      paidOrPartPaid: { n: paidN, diffSen: paidDiffSen },
-      draftUseOtherBackfill: { n: draftN },
-      noInvoice: { n: noInvN },
-      computeReturnedZero: { n: noComputeN },
-    },
-    rows,
-    errors,
-  });
-});
-
-// ---------------------------------------------------------------------------
-// POST /api/delivery-orders/backfill-normalize-invoiced-to-delivered
-//
-// One-shot status normaliser (Wei Siang 2026-06-09). The invoice-creation
-// path flips a DO to status='INVOICED' (see the createInvoiceForDO statement
-// that sets status='INVOICED', overdue='INVOICED'), but the system
-// DELIBERATELY keeps auto-invoiced DOs at 'DELIVERED' so they stay in the
-// searchable Delivered list — that's why the live self-heal in
-// /backfill-void-reissue-underbilled normalises stragglers back, and why
-// that backfill's re-issue path deliberately does NOT flip the DO to
-// INVOICED. Between manual runs, recently-invoiced DOs sit at INVOICED and
-// fall OUT of the Delivered list. This endpoint flips ONLY those back.
-//
-// STATUS ONLY. Selects DOs at status='INVOICED' that genuinely have a
-// non-cancelled invoice (the safe equivalent of "has an invoice number" —
-// the invoice number lives on the invoices table, joined by
-// deliveryOrderId, not as a column on delivery_orders), and sets each to
-// 'DELIVERED'. Invoice / ledger / A-R / overdue / fg_units correctness is
-// independent of DO.status (per the comments on the sibling backfills), so
-// nothing else is touched and no cascade is triggered. Idempotent: a re-run
-// finds nothing at INVOICED → no-op.
-//
-//   ?dry=1 → preview only, no writes; returns the matching rows
-//            (doNo, invoiceNo, status). This IS the audit artifact.
-// Temporary migration endpoint; delete once the book is corrected.
-// Registered BEFORE /:id (Hono static-before-wildcard ordering).
-// ---------------------------------------------------------------------------
-app.post("/backfill-normalize-invoiced-to-delivered", async (c) => {
-  const denied = await requirePermission(c, "delivery-orders", "update");
-  if (denied) return denied;
-
-  const orgId = getOrgId(c);
-  const dry = c.req.query("dry") === "1" || c.req.query("dry") === "true";
-  const now = new Date().toISOString();
-
-  // Column names copied verbatim from the sibling backfills above:
-  // delivery_orders uses camelCase (status, doNo) but snake_case timestamps
-  // (created_at / updated_at) — see /backfill-fix-underbilled-invoices.
-  const dosRes = await c.var.DB.prepare(
-    "SELECT * FROM delivery_orders WHERE orgId = ? AND status = 'INVOICED' ORDER BY created_at ASC",
-  )
-    .bind(orgId)
-    .all<DeliveryOrderRow>();
-  const dos = dosRes.results ?? [];
-
-  let scanned = 0;
-  let normalisedN = 0;
-  let noInvN = 0; // INVOICED status but no live invoice — left untouched
-  const rows: Array<{ doNo: string; invoiceNo: string; status: string }> = [];
-  const errors: { doId: string; doNo: string; error: string }[] = [];
-
-  for (const doRow of dos) {
-    scanned++;
-    try {
-      // The invoice number lives on the invoices table (joined by
-      // deliveryOrderId) — there is NO invoiceNo column on delivery_orders.
-      // Query shape copied verbatim from /backfill-void-reissue-underbilled.
-      const invs =
-        (
-          await c.var.DB.prepare(
-            "SELECT invoiceNo FROM invoices WHERE deliveryOrderId = ? AND status != 'CANCELLED'",
-          )
-            .bind(doRow.id)
-            .all<{ invoiceNo: string }>()
-        ).results ?? [];
-
-      // Safe gate: only flip a DO that genuinely has a live invoice. An
-      // INVOICED-status DO with zero non-cancelled invoices is an anomaly
-      // this status-only normaliser deliberately does NOT touch.
-      if (invs.length === 0) {
-        noInvN++;
-        continue;
-      }
-
-      rows.push({
-        doNo: doRow.doNo,
-        invoiceNo: invs.map((v) => v.invoiceNo).join(", "),
-        status: doRow.status,
-      });
-      if (dry) continue;
-
-      // STATUS ONLY — no cascade, no invoice/ledger/A-R/overdue/fg_units.
-      // UPDATE copied verbatim from the sibling backfills' self-heal.
-      await c.var.DB.prepare(
-        "UPDATE delivery_orders SET status = 'DELIVERED', updated_at = ? WHERE id = ?",
-      )
-        .bind(now, doRow.id)
-        .run();
-      normalisedN++;
-    } catch (e) {
-      errors.push({
-        doId: doRow.id,
-        doNo: doRow.doNo,
-        error: e instanceof Error ? e.message : String(e),
-      });
-    }
-  }
-
-  return c.json({
-    success: true,
-    mode: dry ? "dry-run" : "executed",
-    dry,
-    scanned,
-    deliveredDosScanned: scanned,
-    normalisedToDelivered: { n: dry ? 0 : normalisedN, wouldNormalise: rows.length },
-    skippedNoLiveInvoice: { n: noInvN },
-    rows,
-    list: rows,
-    errors,
-  });
-});
-
-// ---------------------------------------------------------------------------
-// POST /api/delivery-orders/backfill-dedupe-delivered
-//
-// One-shot cleanup (Wei Siang 2026-05-16): a production order can only be
-// delivered once. Where the SAME production order's items sit on >1
-// non-cancelled DO (the historical duplicates — root cause now blocked at
-// POST), keep the items on the EARLIEST DO and DELETE the duplicate
-// delivery_order_items rows from the later DO(s). Deliberately does NOT
-// touch cost_ledger / fg_batches / fg_units / invoices — per operator,
-// the cost step isn't in use yet; this only removes the duplicate
-// delivery lines so Delivered value (derived from the remaining items)
-// recomputes correctly and reconciles.
-//
-// Only the duplicate PO's lines are removed — a mixed DO keeps its other
-// (legitimate) orders' lines. Idempotent (re-run: each PO on 1 DO → 0).
-//   ?dry=1 → preview only, no writes.
-// Temporary migration endpoint; delete once the book is clean.
-// Registered BEFORE /:id (Hono static-before-wildcard ordering).
-// ---------------------------------------------------------------------------
-app.post("/backfill-dedupe-delivered", async (c) => {
-  const denied = await requirePermission(c, "delivery-orders", "update");
-  if (denied) return denied;
-
-  const orgId = getOrgId(c);
-  const dry = c.req.query("dry") === "1" || c.req.query("dry") === "true";
-
-  const [doRes, itemRes] = await Promise.all([
-    c.var.DB.prepare(
-      "SELECT id, doNo, deliveredAt, dispatchedAt, created_at FROM delivery_orders WHERE orgId = ? AND status != 'CANCELLED'",
-    )
-      .bind(orgId)
-      .all<{
-        id: string;
-        doNo: string;
-        deliveredAt: string | null;
-        dispatchedAt: string | null;
-        created_at: string | null;
-      }>(),
-    c.var.DB.prepare(
-      "SELECT id, deliveryOrderId, productionOrderId FROM delivery_order_items WHERE orgId = ? AND productionOrderId IS NOT NULL AND productionOrderId != ''",
-    )
-      .bind(orgId)
-      .all<{
-        id: string;
-        deliveryOrderId: string;
-        productionOrderId: string;
-      }>(),
-  ]);
-
-  const doDate = new Map<string, string>();
-  const doNo = new Map<string, string>();
-  for (const d of doRes.results ?? []) {
-    doDate.set(d.id, d.deliveredAt || d.dispatchedAt || d.created_at || "");
-    doNo.set(d.id, d.doNo);
-  }
-  const allItems = (itemRes.results ?? []).filter((i) =>
-    doDate.has(i.deliveryOrderId),
-  );
-
-  // Total live item count per DO (to flag any DO emptied by the cleanup).
-  const doItemCount = new Map<string, number>();
-  for (const it of allItems)
-    doItemCount.set(
-      it.deliveryOrderId,
-      (doItemCount.get(it.deliveryOrderId) ?? 0) + 1,
-    );
-
-  // Group item rows by production order.
-  const byPO = new Map<
-    string,
-    { itemId: string; doId: string }[]
-  >();
-  for (const it of allItems) {
-    const arr = byPO.get(it.productionOrderId) ?? [];
-    arr.push({ itemId: it.id, doId: it.deliveryOrderId });
-    byPO.set(it.productionOrderId, arr);
-  }
-
-  const deleteItemIds: string[] = [];
-  const dupDOs = new Set<string>();
-  const keeperDOs = new Set<string>();
-  let duplicatedPOs = 0;
-  const removedPerDO = new Map<string, number>();
-
-  for (const [, rows] of byPO) {
-    const dosForPO = new Set(rows.map((r) => r.doId));
-    if (dosForPO.size < 2) continue; // PO on a single DO — fine
-    duplicatedPOs++;
-    // Keeper = earliest DO (by date, then id) carrying this PO.
-    const ordered = [...dosForPO].sort((a, b) => {
-      const da = doDate.get(a) ?? "";
-      const db = doDate.get(b) ?? "";
-      if (da !== db) return da < db ? -1 : 1;
-      return a < b ? -1 : 1;
-    });
-    const keeper = ordered[0];
-    keeperDOs.add(keeper);
-    for (const r of rows) {
-      if (r.doId === keeper) continue;
-      deleteItemIds.push(r.itemId);
-      dupDOs.add(r.doId);
-      removedPerDO.set(r.doId, (removedPerDO.get(r.doId) ?? 0) + 1);
-    }
-  }
-
-  // Any DO that loses ALL its items? (Forensic said none — flag if so.)
-  const emptiedDOs: string[] = [];
-  for (const [doId, removed] of removedPerDO) {
-    if (removed >= (doItemCount.get(doId) ?? 0))
-      emptiedDOs.push(doNo.get(doId) ?? doId);
-  }
-
-  if (!dry && deleteItemIds.length > 0) {
-    for (let i = 0; i < deleteItemIds.length; i += 100) {
-      const chunk = deleteItemIds.slice(i, i + 100);
-      const ph = chunk.map(() => "?").join(",");
-      await c.var.DB.prepare(
-        `DELETE FROM delivery_order_items WHERE id IN (${ph})`,
-      )
-        .bind(...chunk)
-        .run();
-    }
-  }
-
-  return c.json({
-    success: true,
-    mode: dry ? "dry-run" : "executed",
-    duplicatedProductionOrders: duplicatedPOs,
-    duplicateItemRowsRemoved: deleteItemIds.length,
-    duplicateDOsTouched: dupDOs.size,
-    keeperDOs: keeperDOs.size,
-    dosEmptiedByCleanup: emptiedDOs,
-  });
-});
-
 // POST /api/delivery-orders — create
-app.post("/", async (c) => {
+app.post("/", idempotent(), async (c) => {
   // RBAC gate — only roles with delivery-orders:create may insert a new DO.
   const denied = await requirePermission(c, "delivery-orders", "create");
   if (denied) return denied;
 
-  // T-006 R10 — a retried create (network blip on the round-trip) must not
-  // mint a second DO. No-op when the client sends no Idempotency-Key.
-  const idemKey = readIdempotencyKey(c);
-  return withIdempotency(c, "delivery-orders", idemKey, async () => {
   try {
     const body = await c.req.json();
     // The whole former inline body lives in createDeliveryOrderForPOs —
@@ -2109,7 +894,6 @@ app.post("/", async (c) => {
     }
     return c.json({ success: false, error: msg || "Internal error creating delivery order" }, 500);
   }
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -2120,7 +904,7 @@ app.post("/", async (c) => {
 // driver / delivery date ONCE, and this endpoint:
 //   1. Groups the POs by (customerId, hubId) — one DO per customer per hub.
 //   2. PRE-VALIDATES everything (CO guard, once-only-delivery, customer
-//      resolution, customer credit summed ACROSS each customer's groups)
+//      resolution, credit limit summed ACROSS each customer's groups)
 //      BEFORE creating anything — any failure creates NOTHING.
 //   3. Creates one DRAFT DO per group SEQUENTIALLY through the same
 //      createDeliveryOrderForPOs core as POST / (genNextDoNo is read-MAX+1,
@@ -2153,7 +937,6 @@ app.post("/packing-list-first", async (c) => {
       deliveryDate?: string | null;
       remarks?: string | null;
       preview?: boolean;
-      creditOverride?: unknown;
     }>();
     const productionOrderIds = Array.isArray(body.productionOrderIds)
       ? [
@@ -2328,12 +1111,14 @@ app.post("/packing-list-first", async (c) => {
     const customerIds = [...new Set(groups.map((g) => g.customerId))];
     const cph = customerIds.map(() => "?").join(",");
     const custRes = await c.var.DB.prepare(
-      `SELECT id, name FROM customers WHERE id IN (${cph})`,
+      `SELECT id, name, creditLimitSen, outstandingSen FROM customers WHERE id IN (${cph})`,
     )
       .bind(...customerIds)
       .all<{
         id: string;
         name: string;
+        creditLimitSen: number;
+        outstandingSen: number;
       }>();
     const customerById = new Map((custRes.results ?? []).map((r) => [r.id, r]));
     for (const g of groups) {
@@ -2349,44 +1134,91 @@ app.post("/packing-list-first", async (c) => {
       }
     }
 
-    // ---- Step 4: customer credit per customer ACROSS groups ---------------
-    // The same shared gate the core runs (customer-credit.ts: overdue term +
-    // limit), fed ALL of a customer's groups at once. The core only sees one
-    // group, so N same-customer groups would each pass while their SUM blows
-    // the limit. An allowed body.creditOverride passes here and in the core.
-    // A preview for a user who MAY override reports the block as a warning
-    // (so the dialog stays usable) instead of refusing.
-    const creditWarnings: string[] = [];
-    for (const customerId of customerIds) {
-      const items = groups
-        .filter((g) => g.customerId === customerId)
-        .flatMap((g) =>
-          g.poIds.map((poId) => {
-            const po = poById.get(poId);
-            return {
-              productionOrderId: poId,
-              productCode: po?.productCode ?? null,
-              quantity: Number(po?.quantity) || 0,
-              salesOrderId: po?.salesOrderId ?? null,
-            };
-          }),
-        );
-      const gate = await gateCredit(
-        c,
-        await checkCustomerCredit(c.var.DB, customerId, items),
-        body.creditOverride,
-        { resource: "customers", resourceId: customerId },
-      );
-      if (!gate.ok) {
-        if (body.preview === true && gate.body.overrideAllowed === true) {
-          creditWarnings.push(String(gate.body.error));
-          continue;
-        }
+    // ---- Step 3b: overdue lock (owner 2026-12-04, src/lib/overdue-lock.ts) --
+    // Any customer with an invoice still owed past its term + grace to the
+    // 7th blocks the whole batch, like a credit-limit failure.
+    {
+      const locks = await loadOverdueLocks(c.var.DB, customerIds);
+      for (const cid of customerIds) {
+        const locked = locks.get(cid);
+        if (!locked) continue;
         return c.json(
-          { ...gate.body, error: `${String(gate.body.error)} Nothing was created.` },
-          gate.status,
+          overdueLockBody(customerById.get(cid)?.name ?? cid, locked),
+          409,
         );
       }
+    }
+
+    // ---- Step 4: credit pre-validation per customer ACROSS groups ---------
+    // The per-DO gate inside the core only sees one group at a time and
+    // outstandingSen doesn't move at DO create, so N same-customer groups
+    // would each pass individually even when their SUM blows the limit.
+    // projectCreditFailure (pl-first-grouping.ts) checks the sum up front.
+    const creditGroups = groups.map((g) => {
+      const soSet = new Set<string>();
+      const items: { productCode: string; quantity: number }[] = [];
+      for (const poId of g.poIds) {
+        const po = poById.get(poId);
+        if (!po) continue;
+        if (po.salesOrderId) soSet.add(po.salesOrderId);
+        items.push({
+          productCode: po.productCode ?? "",
+          quantity: Number(po.quantity) || 0,
+        });
+      }
+      return { customerId: g.customerId, soIds: [...soSet], items };
+    });
+    let priceRows: {
+      salesOrderId: string;
+      productCode: string | null;
+      unitPriceSen: number;
+    }[] = [];
+    if (soIds.length > 0) {
+      const ph = soIds.map(() => "?").join(",");
+      const priceRes = await c.var.DB.prepare(
+        `SELECT salesOrderId, productCode, unitPriceSen
+           FROM sales_order_items
+          WHERE salesOrderId IN (${ph})`,
+      )
+        .bind(...soIds)
+        .all<{
+          salesOrderId: string;
+          productCode: string | null;
+          unitPriceSen: number;
+        }>();
+      priceRows = priceRes.results ?? [];
+    }
+    // Net of unapplied receipt advances — the Customers page / Debtor Aging
+    // figure (owner 2026-12-04 「DO 的信用额度检查也改成一样的算法」).
+    const advByCustomer = await loadUnappliedCustomerAdvancesUntimed(c.var.DB, "");
+    const creditFail = projectCreditFailure(
+      creditGroups,
+      priceRows,
+      [...customerById.values()].map((r) => ({
+        id: r.id,
+        creditLimitSen: Number(r.creditLimitSen) || 0,
+        outstandingSen: (Number(r.outstandingSen) || 0) - (advByCustomer.get(r.id)?.sen ?? 0),
+      })),
+    );
+    if (creditFail) {
+      const failName =
+        customerById.get(creditFail.customerId)?.name ?? creditFail.customerId;
+      return c.json(
+        {
+          success: false,
+          error: `Credit limit exceeded for ${failName}. The selected orders together exceed the remaining credit — nothing was created.`,
+          code: "CREDIT_LIMIT_EXCEEDED",
+          details: {
+            customerId: creditFail.customerId,
+            customerName: failName,
+            limit: creditFail.limitSen,
+            outstanding: creditFail.outstandingSen,
+            doTotal: creditFail.doTotalSen,
+            projected: creditFail.projectedSen,
+          },
+        },
+        409,
+      );
     }
 
     // ---- Step 5: packing_lists storage pre-flight -------------------------
@@ -2438,7 +1270,6 @@ app.post("/packing-list-first", async (c) => {
         preview: true,
         doCount: groups.length,
         groups: groupMeta,
-        creditWarnings,
       });
     }
 
@@ -2538,7 +1369,6 @@ app.post("/packing-list-first", async (c) => {
             deliveryDate:
               typeof body.deliveryDate === "string" ? body.deliveryDate : "",
             remarks: typeof body.remarks === "string" ? body.remarks : "",
-            creditOverride: body.creditOverride,
           },
           (info) => createdDos.push(info),
         );
@@ -2931,6 +1761,179 @@ app.post("/:id/resolve-incomplete", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// POST /api/delivery-orders/:id/reverse-to-dispatched — HK-0111. A DO marked
+// delivered when some pieces never reached the customer goes back to LOADED
+// (Dispatched), keeping its DO number, so the office can reverse it on to
+// Pending Dispatch, remove the lines that were not sent and deliver again.
+//
+// Delivering auto-posts an invoice, so the reversal voids that invoice in the
+// SAME batch (buildInvoiceVoidStatements — the exact void the invoice page
+// runs: GL reversal, A/R, per-line release) and then undoes the delivery
+// (buildDoUndeliverStatements). It refuses, writing nothing, when that cannot
+// be complete: a payment or an issued credit / debit note on the invoice
+// (the money is real — that is a credit note), an e-invoice already sent to
+// LHDN, or a Delivery Return that already took goods back from this DO.
+// ---------------------------------------------------------------------------
+app.post("/:id/reverse-to-dispatched", async (c) => {
+  const denied = await requirePermission(c, "delivery-orders", "update");
+  if (denied) return denied;
+
+  const id = c.req.param("id");
+  try {
+    await ensureDeliveryIncompleteColumn(c.var.DB);
+    await ensureNotifyEmailColumns(c.var.DB);
+    const existing = await c.var.DB.prepare(
+      "SELECT * FROM delivery_orders WHERE id = ?",
+    )
+      .bind(id)
+      .first<DeliveryOrderRow>();
+    if (!existing) {
+      return c.json({ success: false, error: "Delivery order not found" }, 404);
+    }
+    if (existing.status !== "DELIVERED" && existing.status !== "INVOICED") {
+      return c.json(
+        {
+          success: false,
+          error: `Only a delivered DO can be reversed to dispatched — ${existing.doNo} is ${existing.status}.`,
+        },
+        409,
+      );
+    }
+
+    // Same best-effort read as the cancel: no tables means no return.
+    try {
+      const ret = await c.var.DB.prepare(
+        `SELECT id AS "id", status AS "status"
+           FROM delivery_returns WHERE delivery_order_id = ? LIMIT 1`,
+      )
+        .bind(id)
+        .first<{ id: string; status: string }>();
+      if (ret) {
+        return c.json(
+          {
+            success: false,
+            error: `Cannot reverse ${existing.doNo}: a Delivery Return (${ret.id}, ${ret.status}) has already taken goods back from it. Handle the remaining lines through the return instead.`,
+          },
+          409,
+        );
+      }
+    } catch {
+      /* delivery_return tables not present — no return can exist */
+    }
+
+    const invoices =
+      (
+        await c.var.DB.prepare(
+          "SELECT * FROM invoices WHERE deliveryOrderId = ? AND status != 'CANCELLED'",
+        )
+          .bind(id)
+          .all<InvoiceRow>()
+      ).results ?? [];
+    for (const inv of invoices) {
+      if (inv.status === "PAID" || inv.status === "PARTIAL_PAID" || (Number(inv.paidAmount) || 0) > 0) {
+        return c.json(
+          {
+            success: false,
+            error: `Cannot reverse ${existing.doNo}: invoice ${inv.invoiceNo} already has a payment recorded. Use a Delivery Return and credit note for the pieces that were not sent.`,
+          },
+          409,
+        );
+      }
+      const notes = await issuedNotesOnInvoice(c.var.DB, inv.id);
+      if (notes.length) {
+        return c.json(
+          {
+            success: false,
+            error: `Cannot reverse ${existing.doNo}: invoice ${inv.invoiceNo} has issued note(s) ${notes.join(", ")}. Put them back to Draft first.`,
+          },
+          409,
+        );
+      }
+      try {
+        const einv = await c.var.DB.prepare(
+          "SELECT status FROM e_invoices WHERE invoiceId = ? AND status IN ('SUBMITTED','VALID') LIMIT 1",
+        )
+          .bind(inv.id)
+          .first<{ status: string }>();
+        if (einv) {
+          return c.json(
+            {
+              success: false,
+              error: `Cannot reverse ${existing.doNo}: invoice ${inv.invoiceNo} has an e-invoice already ${einv.status} at LHDN. Cancel the e-invoice first.`,
+            },
+            409,
+          );
+        }
+      } catch {
+        /* e_invoices table not present — nothing was submitted */
+      }
+    }
+    if (invoices.length > 0) {
+      const voidDenied = await requirePermission(c, "invoices", "void");
+      if (voidDenied) return voidDenied;
+    }
+
+    const now = new Date().toISOString();
+    const statements: D1PreparedStatement[] = [];
+    for (const inv of invoices) {
+      statements.push(
+        c.var.DB.prepare(
+          "UPDATE invoices SET status = 'CANCELLED', updated_at = ? WHERE id = ?",
+        ).bind(now, inv.id),
+      );
+      const voided = await buildInvoiceVoidStatements(
+        c,
+        inv,
+        { ...inv, status: "CANCELLED", updatedAt: now },
+        now,
+      );
+      if (!voided.ok) {
+        return c.json({ success: false, error: voided.error }, 500);
+      }
+      statements.push(...voided.statements);
+    }
+
+    const userId = (c as unknown as { get: (k: string) => unknown }).get("userId");
+    const undo = await buildDoUndeliverStatements(
+      c.var.DB,
+      { id, doNo: existing.doNo, salesOrderId: existing.salesOrderId },
+      invoices.map((inv) => inv.id),
+      actorFromUserId(typeof userId === "string" ? userId : null),
+      now,
+    );
+    statements.push(...undo.statements);
+
+    await c.var.DB.batch(statements);
+
+    await emitAudit(c, {
+      resource: "delivery-orders",
+      resourceId: id,
+      action: "update",
+      before: { status: existing.status },
+      after: {
+        status: "LOADED",
+        reversedToDispatched: true,
+        voidedInvoices: invoices.map((inv) => inv.invoiceNo),
+      },
+    });
+
+    const updated = await fetchOrderWithItems(c.var.DB, id);
+    return c.json({
+      success: true,
+      data: updated,
+      voidedInvoices: invoices.map((inv) => inv.invoiceNo),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[POST /api/delivery-orders/:id/reverse-to-dispatched] failed:", msg);
+    return c.json(
+      { success: false, error: msg || "Failed to reverse delivery order" },
+      500,
+    );
+  }
+});
+
+// ---------------------------------------------------------------------------
 // GET /api/delivery-orders/:id/qr-token — authed QR endpoint for the driver
 // scan flow. Lazily mints the DO's unguessable qrtoken (migration 0167,
 // runtime self-applied) on first use and returns the public scan URL.
@@ -2965,6 +1968,80 @@ app.get("/:id/qr-token", async (c) => {
       doNo: exists.doNo,
     },
   });
+});
+
+// ---------------------------------------------------------------------------
+// Delivery photos, uploaded the moment they are taken (review H3-4, C2-3).
+//   GET    /:id/pod-photos            — the DO's photos not yet in a POD, plus
+//                                       the server's clock (`serverNow`), which
+//                                       the page burns into each new photo
+//   POST   /:id/pod-photos {dataUrl}  — store one (compressed + stamped) photo
+//   DELETE /:id/pod-photos/:photoId   — drop one before the POD is confirmed
+// The POD write (PUT /:id, proofOfDelivery.photoIds) copies them into the POD
+// and deletes the drafts in the same batch. Registered BEFORE /:id.
+// ---------------------------------------------------------------------------
+app.get("/:id/pod-photos", async (c) => {
+  const denied = await requirePermission(c, "delivery-orders", "read");
+  if (denied) return denied;
+  const id = c.req.param("id");
+  const exists = await c.var.DB.prepare("SELECT id FROM delivery_orders WHERE id = ?")
+    .bind(id)
+    .first<{ id: string }>();
+  if (!exists) return c.json({ success: false, error: "Delivery order not found" }, 404);
+  const photos = await listPodPhotos(c.var.DB, id);
+  return c.json({ success: true, data: photos, serverNow: new Date().toISOString() });
+});
+
+app.post("/:id/pod-photos", async (c) => {
+  const denied = await requirePermission(c, "delivery-orders", "update");
+  if (denied) return denied;
+  const id = c.req.param("id");
+  let body: { dataUrl?: unknown };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ success: false, error: "Invalid JSON in request body" }, 400);
+  }
+  const problem = podPhotoProblem(body.dataUrl);
+  if (problem) return c.json({ success: false, error: problem }, 400);
+  const dataUrl = String(body.dataUrl);
+  const existing = await c.var.DB.prepare("SELECT id, status FROM delivery_orders WHERE id = ?")
+    .bind(id)
+    .first<{ id: string; status: string }>();
+  if (!existing) return c.json({ success: false, error: "Delivery order not found" }, 404);
+  if (existing.status === "CANCELLED") {
+    return c.json({ success: false, error: "This delivery order is cancelled." }, 409);
+  }
+  await ensurePodPhotosTable(c.var.DB);
+  const photoId = `podph-${crypto.randomUUID().slice(0, 12)}`;
+  const serverAt = new Date().toISOString();
+  const userId = (c.get as unknown as (k: string) => string | undefined)("userId") ?? null;
+  // The cap is IN the insert, so two photos sent at once cannot both land
+  // past the fifth (refuse-only race guard).
+  const res = await c.var.DB.prepare(
+    `INSERT INTO delivery_pod_photos (id, org_id, do_id, data_url, server_at, created_by, size_chars)
+     SELECT ?, ?, ?, ?, ?, ?, CAST(? AS INTEGER)
+      WHERE (SELECT COUNT(*) FROM delivery_pod_photos WHERE do_id = ?) < CAST(? AS INTEGER)`,
+  )
+    .bind(photoId, getOrgId(c), id, dataUrl, serverAt, userId, dataUrl.length, id, MAX_POD_PHOTOS)
+    .run();
+  if (Number(res?.meta?.changes ?? 1) === 0) {
+    return c.json(
+      { success: false, error: `Up to ${MAX_POD_PHOTOS} photos per delivery. Remove one to add another.` },
+      409,
+    );
+  }
+  return c.json({ success: true, data: { id: photoId, serverAt }, serverNow: serverAt });
+});
+
+app.delete("/:id/pod-photos/:photoId", async (c) => {
+  const denied = await requirePermission(c, "delivery-orders", "update");
+  if (denied) return denied;
+  await ensurePodPhotosTable(c.var.DB);
+  await c.var.DB.prepare("DELETE FROM delivery_pod_photos WHERE id = ? AND do_id = ?")
+    .bind(c.req.param("photoId"), c.req.param("id"))
+    .run();
+  return c.json({ success: true });
 });
 
 // GET /api/delivery-orders/:id/billable-lines — what is still un-invoiced.
@@ -3101,10 +2178,15 @@ app.delete("/:id", async (c) => {
 
   const id = c.req.param("id");
   const existing = await c.var.DB.prepare(
-    "SELECT id, status FROM delivery_orders WHERE id = ?",
+    "SELECT id, status, doNo, salesOrderId FROM delivery_orders WHERE id = ?",
   )
     .bind(id)
-    .first<{ id: string; status: string }>();
+    .first<{
+      id: string;
+      status: string;
+      doNo: string | null;
+      salesOrderId: string | null;
+    }>();
   if (!existing) {
     return c.json({ success: false, error: "Delivery order not found" }, 404);
   }
@@ -3117,12 +2199,24 @@ app.delete("/:id", async (c) => {
       400,
     );
   }
-  await c.var.DB.batch([
+  const statements = [
     c.var.DB.prepare(
       "DELETE FROM delivery_order_items WHERE deliveryOrderId = ?",
     ).bind(id),
     c.var.DB.prepare("DELETE FROM delivery_orders WHERE id = ?").bind(id),
-  ]);
+  ];
+  if (existing.salesOrderId && existing.doNo) {
+    statements.push(
+      c.var.DB.prepare(SO_DO_STAMP_HANDBACK_SQL).bind(
+        existing.salesOrderId,
+        id,
+        new Date().toISOString(),
+        existing.salesOrderId,
+        existing.doNo,
+      ),
+    );
+  }
+  await c.var.DB.batch(statements);
 
   // Audit emit (P3.4) — DO deletion. before-snapshot captures the status so
   // we know what was destroyed.
@@ -3130,7 +2224,11 @@ app.delete("/:id", async (c) => {
     resource: "delivery-orders",
     resourceId: id,
     action: "delete",
-    before: { status: existing.status },
+    before: {
+      status: existing.status,
+      doNo: existing.doNo,
+      salesOrderId: existing.salesOrderId,
+    },
   });
 
   return c.json({ success: true });

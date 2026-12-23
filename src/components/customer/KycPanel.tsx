@@ -7,6 +7,11 @@
 // ---------------------------------------------------------------------------
 import { useCallback, useEffect, useState } from "react";
 import { ShieldCheck, Send, Check } from "lucide-react";
+import { useToast } from "@/components/ui/toast";
+import { FlowFilesCard } from "@/components/flow-files";
+import { responseErrorMessage } from "@/lib/response-error";
+import { CUSTOMER_CONSENT_TYPE } from "@/lib/customer-consent";
+import { ConsentFormDownloads } from "@/components/customer/ConsentFormDownloads";
 
 // The driver camelCases every column, so the row arrives as tinNumber etc.;
 // reading only the snake_case keys left the panel blank after every reload, and
@@ -26,6 +31,7 @@ export function KycPanel({ customerId }: { customerId: string }) {
   const [requestedAt, setRequestedAt] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedTick, setSavedTick] = useState(false);
+  const { toast } = useToast();
 
   const reload = useCallback(async () => {
     try {
@@ -57,13 +63,18 @@ export function KycPanel({ customerId }: { customerId: string }) {
   const save = async (extra?: { docsRequestedAt?: string }) => {
     setSaving(true);
     try {
-      await fetch("/api/customer-crm/onboarding", {
+      const res = await fetch("/api/customer-crm/onboarding", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         // The stored "docs requested" date rides along — a plain Save used to
         // send none and the upsert wrote null over it (BUG-2026-10-17-313).
         body: JSON.stringify({ customerId, ...form, docsRequestedAt: requestedAt, ...extra }),
       });
+      // A refused save used to flash the green "Saved" tick anyway.
+      if (!res.ok) {
+        toast.error(await responseErrorMessage(res, "Couldn't save the KYC details"));
+        return;
+      }
       if (extra?.docsRequestedAt) setRequestedAt(extra.docsRequestedAt);
       setSavedTick(true);
       // eslint-disable-next-line no-restricted-syntax -- transient "Saved" tick, not timing-critical
@@ -129,6 +140,23 @@ export function KycPanel({ customerId }: { customerId: string }) {
         >
           <Send className="w-3.5 h-3.5" /> Mark docs requested
         </button>
+      </div>
+
+      {/* Consent form (owner 2026-11-11, WORK-TRACKER 134): the blank CTOS /
+          CCRIS form to give the customer, and the signed copy kept here. */}
+      <div className="mt-4 space-y-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-[#6B7280]">
+          <span>
+            <span className="text-sm font-medium text-[#1F1D1B]">Consent form (CTOS credit check)</span> — blank form to sign:
+          </span>
+          <ConsentFormDownloads />
+        </div>
+        <FlowFilesCard
+          resourceType={CUSTOMER_CONSENT_TYPE}
+          resourceId={customerId}
+          title="Signed consent form"
+          hint="A photo or PDF of the form the customer signed. Then tick “Consent letter received” above and Save."
+        />
       </div>
     </div>
   );

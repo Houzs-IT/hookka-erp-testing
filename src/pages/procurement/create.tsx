@@ -23,8 +23,12 @@
 // change. Backend endpoint POST /api/purchase-orders is reused unchanged.
 // ---------------------------------------------------------------------------
 
+import { bindingIdForLine, cheapestBinding, sortCheapestFirst, uniqueSkuOptions } from "@/lib/cheapest-binding";
+import { SaveBlockers, reportSaveBlockers } from "@/lib/save-blockers";
+import { todayYmdMY } from "@/lib/utils";
 import React, { useState, useCallback, useEffect, useMemo, Suspense } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { buildPoCopySeed, poCopyNotice } from "@/lib/po-copy";
 import { useToast } from "@/components/ui/toast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -34,6 +38,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useEscapeClose } from "@/lib/escape-stack";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { formatCurrency, formatRM } from "@/lib/utils";
 import {
   roundUnitPriceSen,
@@ -41,6 +46,9 @@ import {
 } from "@/lib/unit-price";
 import type { Supplier, SupplierMaterialBinding, RawMaterial } from "@/types";
 import { ArrowLeft, Check, Plus, Save, Trash2, X } from "lucide-react";
+import { useNavGuard } from "@/lib/use-nav-guard";
+import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
+import { PoLineUnitSelect } from "@/components/po-line-unit-select";
 
 // Same shape used by the modal in procurement/index.tsx — kept identical
 // so the POST payload matches what the existing /api/purchase-orders
@@ -79,6 +87,9 @@ export default function CreatePurchaseOrderPageWrapper() {
 function CreatePurchaseOrderPage() {
   const navigate = useNavigate();
   const { toast } = useToast();
+  // One key per PO being created: a retry after a lost response replays that PO
+  // instead of creating a second one (the per-supplier split makes several).
+  const poIdem = useIdempotencyKeys();
   const { confirm } = useConfirm();
 
   // Data fetches — same endpoints procurement/index.tsx uses, so
@@ -120,6 +131,19 @@ function CreatePurchaseOrderPage() {
   // Purchase company (HOOKKA / OHANA / sister co) that buys on this PO.
   // Prefilled from the picked supplier's default; always overridable.
   const [purchaseOrgCode, setPurchaseOrgCode] = useState<string>("HOOKKA");
+  // Leaving a half-filled PO by menu, link, Back or phone swipe asks first
+  // (review pass 2 H3-1 / C2-2). A supplier pick counts as a change.
+  const isDirty = !saving && (!!expectedDate || !!notes || items.length > 0 || !!selectedSupplierId);
+  const navGuard = useNavGuard(isDirty, "This purchase order is not saved. Leave without saving?");
+
+  // Review H2-2 / C2-5: "Copy as new" from a PO opens here with ?copyFrom=<poId>.
+  // Supplier, purchase company, notes and lines (qty + price) are copied; the
+  // number, status, dates, received qty and SO link are not. Deactivated /
+  // unknown / one-off promo lines are left out and named in a toast.
+  const [searchParams] = useSearchParams();
+  const copyFromId = searchParams.get("copyFrom") ?? "";
+  const [copiedFromNo, setCopiedFromNo] = useState("");
+  const copySeededRef = React.useRef(false);
 
   // Active Purchase Company options for the dropdown.
   const activeOrgs = useMemo(
@@ -156,8 +180,7 @@ function CreatePurchaseOrderPage() {
 
   const getMainBinding = useCallback(
     (materialCode: string): SupplierMaterialBinding | undefined => {
-      const bindings = getBindingsForRM(materialCode);
-      return bindings.find((b) => b.isMainSupplier) ?? bindings[0];
+      return cheapestBinding(getBindingsForRM(materialCode), todayYmdMY());
     },
     [getBindingsForRM],
   );
@@ -170,21 +193,13 @@ function CreatePurchaseOrderPage() {
     [allSuppliers],
   );
 
-  // Returns bindings for a material sorted main-first, then by supplier name.
-  // Used in the per-line supplier dropdown so the main supplier appears first
-  // and the owner can compare prices at a glance.
+  // Returns bindings for a material cheapest first. Used in the per-line
+  // supplier dropdown, so the top row is the one the line defaulted to.
   const getSortedBindingsForRM = useCallback(
     (materialCode: string): SupplierMaterialBinding[] => {
-      const bindings = getBindingsForRM(materialCode);
-      return [...bindings].sort((a, b) => {
-        if (a.isMainSupplier && !b.isMainSupplier) return -1;
-        if (!a.isMainSupplier && b.isMainSupplier) return 1;
-        return resolveSupplierName(a.supplierId).localeCompare(
-          resolveSupplierName(b.supplierId),
-        );
-      });
+      return sortCheapestFirst(getBindingsForRM(materialCode), todayYmdMY());
     },
-    [getBindingsForRM, resolveSupplierName],
+    [getBindingsForRM],
   );
 
   // Label shown in the per-line supplier dropdown: "CLM ETERNAL — RM 68.00"
@@ -193,10 +208,56 @@ function CreatePurchaseOrderPage() {
     (b: SupplierMaterialBinding): string => {
       const name = resolveSupplierName(b.supplierId);
       const price = b.unitPrice > 0 ? ` — ${formatRM(b.unitPrice)}` : "";
-      return `${name}${price}`;
+      const sku = b.supplierSku ? ` · ${b.supplierSku}` : "";
+      return `${name}${sku}${price}`;
     },
     [resolveSupplierName],
   );
+
+  useEffect(() => {
+    if (!copyFromId || copySeededRef.current) return;
+    // Wait for the catalogue: the copy re-checks every line against it.
+    if (rawMaterials.length === 0 || !bindingsResp || !supResp) return;
+    copySeededRef.current = true;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/purchase-orders/${encodeURIComponent(copyFromId)}`);
+        const body = (await res.json().catch(() => ({}))) as { success?: boolean; data?: Parameters<typeof buildPoCopySeed>[0]; error?: string };
+        if (cancelled) return;
+        if (!res.ok || !body.data) {
+          toast.error(body.error || `Couldn't load the PO to copy (HTTP ${res.status})`);
+          return;
+        }
+        const seed = buildPoCopySeed(body.data, rawMaterials);
+        const supplierName = resolveSupplierName(seed.supplierId);
+        setSelectedSupplierId(seed.supplierId);
+        setPurchaseOrgCode(seed.purchaseOrgCode);
+        setNotes(seed.notes);
+        setExpectedDate("");
+        setItems(
+          seed.lines.map((l) => {
+            const binding = getBindingsForRM(l.rmCode).find((b) => b.supplierId === seed.supplierId);
+            return {
+              ...l,
+              supplierId: seed.supplierId,
+              supplierName,
+              leadTimeDays: binding?.leadTimeDays ?? 0,
+              moq: binding?.moq ?? 0,
+            };
+          }),
+        );
+        setCopiedFromNo(String(body.data.poNo ?? ""));
+        const notice = poCopyNotice(seed);
+        if (notice) toast.warning(notice);
+      } catch {
+        if (!cancelled) toast.error("Couldn't load the PO to copy");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [copyFromId, rawMaterials, bindingsResp, supResp, resolveSupplierName, getBindingsForRM, toast]);
 
   // ── Derived: RM picker (category chips + search) ──────────────
   const activeRMs = useMemo(
@@ -233,17 +294,17 @@ function CreatePurchaseOrderPage() {
       : undefined) ?? getMainBinding(rmItemCode);
 
   const addedKeys = useMemo(
-    () => new Set(items.map((it) => `${it.rmId}|${it.supplierId}`)),
+    () => new Set(items.map((it) => `${it.rmId}|${it.supplierId}|${it.supplierSku}`)),
     [items],
   );
 
   // ── Line-item mutators ─────────────────────────────────────────
   // Takes the clicked row, not its code: one code can be several RMs (ROLL and MTR).
-  const addItemFromRM = (rm: RawMaterial, supplierId?: string) => {
+  const addItemFromRM = (rm: RawMaterial, bindingId?: string) => {
     const rmItemCode = rm.itemCode;
     const mainBinding =
-      (supplierId
-        ? getSortedBindingsForRM(rmItemCode).find((b) => b.supplierId === supplierId)
+      (bindingId
+        ? getSortedBindingsForRM(rmItemCode).find((b) => b.id === bindingId)
         : undefined) ?? bindingForPick(rmItemCode);
     const seedQty = mainBinding?.moq ?? 1;
     const newItem: POLineItem = {
@@ -301,13 +362,9 @@ function CreatePurchaseOrderPage() {
     });
   };
 
-  const switchSupplier = (idx: number, supplierId: string) => {
+  const switchSupplier = (idx: number, bindingId: string) => {
     setItems((prev) => {
-      const item = prev[idx];
-      const wantCode = normMatCode(item.rmCode);
-      const binding = supplierMaterialBindings.find(
-        (b) => normMatCode(b.materialCode) === wantCode && b.supplierId === supplierId,
-      );
+      const binding = supplierMaterialBindings.find((b) => b.id === bindingId);
       if (!binding) return prev;
       const next = [...prev];
       next[idx] = {
@@ -329,6 +386,10 @@ function CreatePurchaseOrderPage() {
       next[idx] = { ...next[idx], quantity: qty };
       return next;
     });
+  };
+
+  const updateItemUnit = (idx: number, unit: string) => {
+    setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, unit } : it)));
   };
 
   const updateItemPrice = (idx: number, priceSen: number) => {
@@ -417,29 +478,30 @@ function CreatePurchaseOrderPage() {
 
   const handleSave = async () => {
     if (saving) return;
-    if (items.length === 0) {
-      toast.error("Add at least one item");
-      return;
-    }
+    // Same four checks, collected into one toast (src/lib/save-blockers.ts,
+    // 2026-11-08). "Mixed suppliers" is only listed when every line is bound
+    // (an unbound line also reads as "mixed" until it gets a supplier), and
+    // "Supplier missing" only when nothing else explains it — it can only
+    // fail via no items / an unbound first line, already named above.
+    const blockers = new SaveBlockers();
+    if (items.length === 0) blockers.error("Add at least one item");
     if (hasUnboundLines) {
-      toast.error(`Pick supplier for unbound material${unboundCount === 1 ? "" : "s"}`);
-      return;
+      blockers.error(`Pick supplier for unbound material${unboundCount === 1 ? "" : "s"}`);
     }
-    if (hasMixedSuppliers) {
-      toast.error("Lines belong to multiple suppliers — use Split by Supplier");
-      return;
+    if (hasMixedSuppliers && !hasUnboundLines) {
+      blockers.error("Lines belong to multiple suppliers — use Split by Supplier");
     }
-    if (!headerSupplierId) {
-      toast.error("Supplier missing");
-      return;
-    }
+    if (!headerSupplierId && blockers.size === 0) blockers.error("Supplier missing");
+    if (reportSaveBlockers(toast, blockers)) return;
     setSaving(true);
     try {
-      const res = await fetch("/api/purchase-orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildPayload()),
-      });
+      const res = await poIdem.withKey("single", (key) =>
+        fetch("/api/purchase-orders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+          body: JSON.stringify(buildPayload()),
+        }),
+      );
       const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { id?: string } };
       if (!res.ok || !body.success) {
         toast.error(body.error || `Failed to create PO (HTTP ${res.status})`);
@@ -453,6 +515,7 @@ function CreatePurchaseOrderPage() {
       // count from the SPA cache until the next manual refresh.
       invalidateCachePrefix("/api/fabric-tracking");
       toast.success("Purchase order created");
+      navGuard.allowNext();
       navigate("/procurement");
     } catch (err) {
       console.error("Failed to create PO:", err);
@@ -510,11 +573,13 @@ function CreatePurchaseOrderPage() {
       for (let i = 0; i < groups.length; i++) {
         const g = groups[i];
         try {
-          const res = await fetch("/api/purchase-orders", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(g),
-          });
+          const res = await poIdem.withKey(`supplier:${g.supplierId ?? g.supplierName}`, (key) =>
+            fetch("/api/purchase-orders", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+              body: JSON.stringify(g),
+            }),
+          );
           const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
           if (!res.ok || !body.success) {
             failures.push({
@@ -544,6 +609,7 @@ function CreatePurchaseOrderPage() {
 
     if (failures.length === 0) {
       toast.success(`Created ${okCount} POs across ${groups.length} suppliers`);
+      navGuard.allowNext();
       navigate("/procurement");
     } else {
       for (const f of failures) toast.error(`${f.supplierName}: ${f.error}`);
@@ -572,7 +638,9 @@ function CreatePurchaseOrderPage() {
         </Button>
         <div className="flex-1">
           <h1 className="text-xl font-bold text-[#1F1D1B]">New Purchase Order</h1>
-          <p className="text-xs text-[#6B7280]">Procurement &rarr; New PO</p>
+          <p className="text-xs text-[#6B7280]">
+            Procurement &rarr; New PO{copiedFromNo ? ` · copy of ${copiedFromNo}` : ""}
+          </p>
         </div>
         <Button variant="outline" onClick={() => navigate("/procurement")} disabled={saving}>
           Cancel
@@ -711,6 +779,7 @@ function CreatePurchaseOrderPage() {
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 rows={3}
+                maxLength={5000}
                 className="w-full rounded-md border border-[#E2DDD8] bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#6B5C32]/20 focus:border-[#6B5C32]"
                 placeholder="Order notes (delivery instructions, payment terms, special handling)..."
               />
@@ -770,7 +839,7 @@ function CreatePurchaseOrderPage() {
               wrapping (10 numeric columns at min-width totals ~1200px). */}
           {items.length > 0 ? (
             <div className="overflow-x-auto rounded-md border border-[#E2DDD8]">
-              <table className="w-full text-sm">
+              <table className="w-full text-sm" {...LINE_GRID_PROPS}>
                 <thead className="bg-[#F0ECE9] border-b border-[#E2DDD8]">
                   <tr className="text-xs uppercase tracking-wide text-[#6B7280]">
                     <th className="text-left px-3 py-2 font-medium" style={{ minWidth: 140 }}>RM Code</th>
@@ -788,7 +857,7 @@ function CreatePurchaseOrderPage() {
                 </thead>
                 <tbody>
                   {items.map((item, idx) => {
-                    const bindings = getSortedBindingsForRM(item.rmCode);
+                    const bindings = uniqueSkuOptions(getSortedBindingsForRM(item.rmCode));
                     const prevCategory = idx > 0 ? items[idx - 1].materialCategory : null;
                     const showCategoryHeader = idx === 0 || prevCategory !== item.materialCategory;
                     return (
@@ -851,11 +920,11 @@ function CreatePurchaseOrderPage() {
                             {bindings.length > 0 ? (
                               <select
                                 className="flex h-8 w-full rounded border border-[#E2DDD8] bg-white px-2 text-xs"
-                                value={item.supplierId}
+                                value={bindingIdForLine(bindings, item)}
                                 onChange={(e) => switchSupplier(idx, e.target.value)}
                               >
                                 {bindings.map((b) => (
-                                  <option key={b.id} value={b.supplierId}>
+                                  <option key={b.id} value={b.id}>
                                     {supplierOptionLabel(b)}{b.isMainSupplier ? " ★" : ""}
                                   </option>
                                 ))}
@@ -889,7 +958,7 @@ function CreatePurchaseOrderPage() {
                           <td className="px-3 py-2 text-right">
                             <Input
                               className="h-8 text-sm text-right"
-                              type="number"
+                              type="number" inputMode="decimal"
                               onFocus={(e) => e.currentTarget.select()}
                               min={1}
                               value={item.quantity === 0 ? "" : item.quantity}
@@ -913,7 +982,9 @@ function CreatePurchaseOrderPage() {
                             />
                           </td>
                           {/* Unit */}
-                          <td className="px-3 py-2 text-sm text-[#374151]">{item.unit}</td>
+                          <td className="px-3 py-2">
+                            <PoLineUnitSelect value={item.unit} onChange={(u) => updateItemUnit(idx, u)} />
+                          </td>
                           {/* Lead */}
                           <td className="px-3 py-2 text-right text-sm text-[#374151]">
                             {item.leadTimeDays}d
@@ -979,13 +1050,13 @@ function CreatePurchaseOrderPage() {
           materials={pickerRMs}
           supplierLabel={selectedSupplierId ? resolveSupplierName(selectedSupplierId) : ""}
           optionsFor={(code) =>
-            // One row per supplier: some suppliers carry the same material twice,
-            // and a repeated row key froze the list (BUG-2026-10-12-276).
-            (selectedSupplierId ? [bindingForPick(code)] : getSortedBindingsForRM(code))
-              .filter((b, i, all): b is SupplierMaterialBinding =>
-                !!b && all.findIndex((x) => x?.supplierId === b.supplierId) === i)
+            // One row per supplier + SKU: a pair stored twice with one SKU is a
+            // repeat, and a repeated row key froze the list (BUG-2026-10-12-276).
+            uniqueSkuOptions(getSortedBindingsForRM(code).filter((b) => !selectedSupplierId || b.supplierId === selectedSupplierId))
               .map((b) => ({
+                bindingId: b.id,
                 supplierId: b.supplierId,
+                supplierSku: b.supplierSku,
                 supplierName: resolveSupplierName(b.supplierId),
                 priceSen: b.unitPrice,
                 isMain: !!b.isMainSupplier,
@@ -1000,7 +1071,7 @@ function CreatePurchaseOrderPage() {
   );
 }
 
-type PickOption = { supplierId: string; supplierName: string; priceSen: number; isMain: boolean };
+type PickOption = { bindingId: string; supplierId: string; supplierSku: string; supplierName: string; priceSen: number; isMain: boolean };
 
 // Select Materials popup. Category + search run over the materials the page
 // passes in (already narrowed to the picked supplier); filters reset on each open.
@@ -1014,11 +1085,11 @@ function MaterialPickerModal({
 }: {
   materials: RawMaterial[];
   supplierLabel: string;
-  /** One entry per supplier that sells this material (main first); each becomes its own row. */
+  /** One entry per supplier + SKU that sells this material, cheapest first; each becomes its own row. */
   optionsFor: (rmCode: string) => PickOption[];
-  /** `${rmId}|${supplierId}` of lines already in the table. */
+  /** `${rmId}|${supplierId}|${supplierSku}` of lines already in the table. */
   addedKeys: Set<string>;
-  onAdd: (rm: RawMaterial, supplierId?: string) => void;
+  onAdd: (rm: RawMaterial, bindingId?: string) => void;
   onClose: () => void;
 }) {
   const [search, setSearch] = useState("");
@@ -1141,11 +1212,11 @@ function MaterialPickerModal({
                 const options = optionsFor(rm.itemCode);
                 const rows: (PickOption | null)[] = options.length > 0 ? options : [null];
                 return rows.map((opt) => {
-                  const added = addedKeys.has(`${rm.id}|${opt?.supplierId ?? ""}`);
+                  const added = addedKeys.has(`${rm.id}|${opt?.supplierId ?? ""}|${opt?.supplierSku ?? ""}`);
                   const priceSen = opt?.priceSen ?? 0;
                   return (
                     <div
-                      key={`${rm.id}|${opt?.supplierId ?? ""}`}
+                      key={`${rm.id}|${opt?.bindingId ?? ""}`}
                       className="flex items-center gap-3 border-b border-[#E2DDD8] px-4 py-2.5 last:border-b-0"
                     >
                       <div className="min-w-0 flex-1">
@@ -1153,7 +1224,10 @@ function MaterialPickerModal({
                         <div className="truncate text-xs text-[#6B7280]" title={rm.description}>
                           {rm.description}
                         </div>
-                        {/* No supplier picked above: one row per supplier, Add uses that row's supplier. */}
+                        {opt?.supplierSku && (
+                          <div className="truncate text-xs text-[#6B5C32]" title={opt.supplierSku}>{opt.supplierSku}</div>
+                        )}
+                        {/* No supplier picked above: one row per supplier + SKU, Add uses that row's binding. */}
                         {!supplierLabel && (
                           opt ? (
                             <div className="truncate text-xs text-[#6B5C32]" title={opt.supplierName}>
@@ -1186,7 +1260,7 @@ function MaterialPickerModal({
                           size="sm"
                           variant="outline"
                           className="w-24 flex-shrink-0"
-                          onClick={() => onAdd(rm, opt?.supplierId)}
+                          onClick={() => onAdd(rm, opt?.bindingId)}
                         >
                           <Plus className="h-3.5 w-3.5" /> Add
                         </Button>

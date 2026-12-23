@@ -5,6 +5,8 @@ import WorkerLayout from './layouts/WorkerLayout'
 import { ErrorBoundary, ErrorFallback } from './components/ui/error-boundary'
 import RequireAuth from './components/RequireAuth'
 import { PageSkeleton } from './components/ui/skeleton'
+import { closePdfPreview } from './lib/pdf-preview'
+import { historyIdx, recordEntry } from './lib/nav-trail'
 
 // ── Standalone / non-dashboard lazy pages ─────────────────────────────────
 
@@ -41,6 +43,8 @@ const InviteAccept = lazy(() => import('./pages/InviteAccept'))
 // run before the user has any session. The token in the URL is the only
 // credential needed for /reset-password.
 const ForgotPassword = lazy(() => import('./pages/forgot-password'))
+// A guest's booking link: no login (routes/meetings.ts publicMeetings).
+const MeetingBook = lazy(() => import('./pages/meeting-book').then((m) => ({ default: m.MeetingBook })))
 const ResetPassword = lazy(() => import('./pages/reset-password'))
 
 // Mobile (phone) app — NEW additive UI shell mounted at /m. Reuses the SAME
@@ -84,6 +88,25 @@ function S({ children }: { children: React.ReactNode }) {
   )
 }
 
+// The phone app's own fallback: a plain page, not the desktop table skeleton,
+// which flashed a desktop layout on every phone load (mobile QA SO polish 6,
+// BUG-2026-12-01-657).
+function MobileLoading() {
+  return (
+    <div style={{ minHeight: '100dvh', background: 'var(--m-paper, #F6F3EE)' }}>
+      <span className="sr-only" role="status">Loading...</span>
+    </div>
+  )
+}
+
+function SM({ children }: { children: React.ReactNode }) {
+  return (
+    <ErrorBoundary>
+      <Suspense fallback={<MobileLoading />}>{children}</Suspense>
+    </ErrorBoundary>
+  )
+}
+
 // ── Router ────────────────────────────────────────────────────────────────
 
 export const router = createBrowserRouter([
@@ -94,6 +117,7 @@ export const router = createBrowserRouter([
   { path: '/login', element: <S><Login /></S> },
   // Self-service password reset — PUBLIC (no session required, token is in URL)
   { path: '/forgot-password', element: <S><ForgotPassword /></S> },
+  { path: '/book/:code', element: <S><MeetingBook /></S> },
   { path: '/reset-password', element: <S><ResetPassword /></S> },
 
   // Invite acceptance (standalone, no auth — the token IS the credential)
@@ -130,7 +154,7 @@ export const router = createBrowserRouter([
     path: '/m',
     element: (
       <RequireAuth>
-        <S><MobileLayout /></S>
+        <SM><MobileLayout /></SM>
       </RequireAuth>
     ),
     errorElement: <ErrorFallback error={null} />,
@@ -176,3 +200,21 @@ export const router = createBrowserRouter([
     ],
   },
 ])
+
+// A PDF preview belongs to the page it was opened on: any route change closes
+// it, so it never stays over the next page (review B7, Houzs#5402). Back is
+// handled inside the preview itself (its own history entry).
+let lastPreviewPath = router.state.location.pathname
+router.subscribe((state) => {
+  const path = state.location.pathname
+  if (path === lastPreviewPath) return
+  lastPreviewPath = path
+  closePdfPreview('route')
+})
+
+// Remember which path each history entry showed, so a phone "Back" button can tell a real in-app previous page
+// from a cold start, a shared link or a desktop path that bounced here (Phase 12 B12-10, src/lib/nav-trail.ts).
+recordEntry(historyIdx(window.history.state), router.state.location.pathname)
+router.subscribe((state) => {
+  recordEntry(historyIdx(window.history.state), state.location.pathname)
+})

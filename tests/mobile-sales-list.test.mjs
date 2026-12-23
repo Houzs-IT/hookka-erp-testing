@@ -111,8 +111,8 @@ test("phone: page order is search, chips, summary, sort/filter bar, cards", () =
   assert.ok(at("<PhoneListBar") < at("{cards}") || at("<PhoneListBar") < at("<Msg"));
 });
 
-test("summary: no 'By status' control; revenue still excludes Cancelled", () => {
-  assert.match(screen, /if \(str\(r, "status"\) === "CANCELLED"\) continue;/);
+test("summary: no 'By status' control; revenue is Confirmed Sales (BUG-2026-12-01-646)", () => {
+  assert.match(screen, /rev: soSummaryRevenueSen\(rows, chip\)/);
   assert.ok(!screen.includes("By status"));
   assert.ok(!screen.includes("summaryOpen"));
 });
@@ -206,12 +206,14 @@ test("v4 phone card: shared shell, status colours, both refs, dimmed Cancelled, 
   assert.ok(!screen.includes("A89F8D"));
 });
 
-test("v4 card: stage bar is lifecycle position, hidden outside the seven stages; no late wording", () => {
+test("v4 card: stage bar is lifecycle position, hidden outside the seven stages; late = red Expected DD box", () => {
   assert.ok(phoneCard.includes("stage ? ("));
   assert.match(phoneCard, /Stage \{stage\.n\} of \{stage\.total\}/);
   assert.ok(!phoneCard.includes("past"));
   assert.ok(!phoneCard.includes("CalendarX"));
-  assert.doesNotMatch(phoneCard, /\blate\b/i);
+  // The only "late" on the card is the Expected DD countdown (BUG-2026-12-01-648).
+  assert.match(phoneCard, /const late = cd\.tone === "late";/);
+  assert.match(phoneCard, /bg: late \? DATE_LATE\.bg : soon \? DATE_SOON\.bg : M\.paper,/);
   // The date always shows; a missing date is a dash.
   assert.ok(phoneCard.includes('soShortDate(expected) || "—"'));
   assert.ok(phoneCard.includes("cd.text ?"));
@@ -273,7 +275,8 @@ test("reference chips: PO then Cust SO, empty parts omitted", () => {
 });
 
 // Countdown (owner 2026-10-27, display only): Expected DD 0–7 days away, and only
-// for Confirmed / In Production / Ready to Ship. Never "late", never red.
+// for Confirmed / In Production / Ready to Ship. Past it: "N days late", red (owner 2026-12-01,
+// BUG-2026-12-01-648 — judged on Hookka Expected DD, the date the card shows).
 const T = "2026-10-15";
 
 test("countdown: Due today / In 1 day / In N days for 0–7 days ahead, amber", () => {
@@ -283,11 +286,13 @@ test("countdown: Due today / In 1 day / In N days for 0–7 days ahead, amber", 
   assert.deepEqual(soCountdown("2026-10-22", "CONFIRMED", T), { text: "In 7 days", tone: "soon", days: 7 });
 });
 
-test("countdown: nothing beyond 7 days and nothing for a past Expected DD", () => {
+test("countdown: nothing beyond 7 days; a past Expected DD reads N days late, red", () => {
   assert.deepEqual(soCountdown("2026-10-23", "CONFIRMED", T), { text: "", tone: "normal", days: 8 });
   assert.deepEqual(soCountdown("2026-12-31", "CONFIRMED", T), { text: "", tone: "normal", days: 77 });
-  assert.deepEqual(soCountdown("2026-10-14", "CONFIRMED", T), { text: "", tone: "normal", days: -1 });
-  assert.deepEqual(soCountdown("2025-01-01", "IN_PRODUCTION", T), { text: "", tone: "normal", days: -652 });
+  assert.deepEqual(soCountdown("2026-10-14", "CONFIRMED", T), { text: "1 day late", tone: "late", days: -1 });
+  assert.deepEqual(soCountdown("2025-01-01", "IN_PRODUCTION", T), { text: "652 days late", tone: "late", days: -652 });
+  // Delivered / invoiced orders are never late, however old the date.
+  assert.deepEqual(soCountdown("2025-01-01", "DELIVERED", T), { text: "", tone: "normal", days: -652 });
 });
 
 test("countdown: only Confirmed, In Production, Ready to Ship; every other status is silent", () => {

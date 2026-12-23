@@ -13,7 +13,11 @@
 // migrations-postgres/0207_delivery_returns.sql for the record copy).
 // ---------------------------------------------------------------------------
 
+import { docNoGuardStatements, withDocNoRetry } from "./doc-no-guard";
+import { mytYymm } from "../../lib/doc-number";
 export type DRCreateItem = {
+  /** The source delivery_order_items.id (picker only; not stored). */
+  doItemId?: string;
   productionOrderId?: string;
   poNo?: string;
   productCode?: string;
@@ -119,10 +123,8 @@ function genItemId(): string {
 
 // DR-YYMM-NNN, sequential within the current year-month.
 export async function nextReturnNo(db: D1Database): Promise<string> {
-  const now = new Date();
-  const yy = String(now.getUTCFullYear()).slice(2);
-  const mm = String(now.getUTCMonth() + 1).padStart(2, "0");
-  const prefix = `DR-${yy}${mm}-`;
+  // The Malaysia month, like every other document number (#1247, P2).
+  const prefix = `DR-${mytYymm()}-`;
   const row = await db
     .prepare(
       `SELECT return_no AS "returnNo" FROM delivery_returns
@@ -148,7 +150,7 @@ export async function loadDoItemsForReturn(
 ): Promise<DRCreateItem[]> {
   const res = await db
     .prepare(
-      `SELECT productionOrderId AS "productionOrderId", poNo AS "poNo",
+      `SELECT id AS "doItemId", productionOrderId AS "productionOrderId", poNo AS "poNo",
               productCode AS "productCode", productName AS "productName",
               sizeLabel AS "sizeLabel", fabricCode AS "fabricCode",
               specialOrder AS "specialOrder", salesOrderNo AS "salesOrderNo",
@@ -157,6 +159,7 @@ export async function loadDoItemsForReturn(
     )
     .bind(doId)
     .all<{
+      doItemId: string;
       productionOrderId: string | null;
       poNo: string | null;
       productCode: string | null;
@@ -175,6 +178,7 @@ export async function loadDoItemsForReturn(
           onlyProductionOrderIds.has(r.productionOrderId)),
     )
     .map((r) => ({
+      doItemId: r.doItemId,
       productionOrderId: r.productionOrderId ?? "",
       poNo: r.poNo ?? "",
       productCode: r.productCode ?? "",
@@ -247,15 +251,41 @@ export async function enrichItemsWithRefs(db: D1Database, items: DRCreateItem[])
   }
 }
 
-export type CreateDeliveryReturnResult =
-  | { ok: true; id: string; returnNo: string }
-  | { ok: false; error: string; status?: 400 };
+// Quantity already returned per production order on a DO, across every
+// non-cancelled return. The one query the cap, the "New return" picker and the
+// invoice all read (HK-0110).
+export async function loadReturnedQtyByPo(
+  db: D1Database,
+  doId: string,
+): Promise<Map<string, number>> {
+  const res = await db
+    .prepare(
+      `SELECT dri.production_order_id AS "poId", COALESCE(SUM(dri.quantity),0) AS qty
+         FROM delivery_return_items dri
+         JOIN delivery_returns dr ON dr.id = dri.delivery_return_id
+        WHERE dr.delivery_order_id = ? AND dr.status <> 'CANCELLED'
+        GROUP BY dri.production_order_id`,
+    )
+    .bind(doId)
+    .all<{ poId: string | null; qty: number }>();
+  const m = new Map<string, number>();
+  for (const r of res.results ?? []) {
+    if (r.poId) m.set(r.poId, (m.get(r.poId) ?? 0) + (Number(r.qty) || 0));
+  }
+  return m;
+}
 
 // Create a Delivery Return document from a DO + a set of returned lines.
 // Header (SO / customer) is snapshotted from the source DO. BOTH lookups are
 // best-effort (a missing/renamed column or an un-rewritten JOIN alias must NOT
 // fail the create — the DR header + items still get written). Returns the new
-// DR id + number, or an error on hard failure / cap violation.
+// DR id + number, or an error on hard failure / bad quantity / over-return.
+export type CreateDeliveryReturnResult =
+  | { ok: true; id: string; returnNo: string }
+  | { ok: false; error: string; status?: 400 | 500 };
+
+const OVER_RETURN_ERROR = "Return exceeds what was delivered on this line";
+
 export async function createDeliveryReturnRecord(
   db: D1Database,
   orgId: string,
@@ -269,10 +299,8 @@ export async function createDeliveryReturnRecord(
   await ensureDeliveryReturnTables(db);
   const doId = String(input.doId ?? "").trim();
   const rawItems = Array.isArray(input.items) ? input.items : [];
-  // Read each line's quantity ONCE; the cap and the insert both use this value.
-  // They used to read it apart: the cap counted a missing quantity as 0 while
-  // the insert wrote 1, and a negative quantity lowered the "already returned"
-  // sum and made room for an over-return (BUG-2026-09-30-224).
+  // HK-0110: a missing quantity was saved as 1 and zero / negative went
+  // through. Read each line's quantity ONCE so the cap and the insert agree.
   const badQty = rawItems.find((it) => {
     const q = Number(it.quantity);
     return !(Number.isFinite(q) && q > 0);
@@ -298,9 +326,9 @@ export async function createDeliveryReturnRecord(
     return { ok: false, status: 400, error: "A delivery order id and at least one item are required" };
   }
 
-  // The cap below is keyed by production order, so a line without one would
-  // skip it. Refuse such a line when the DO's own lines carry production
-  // orders; a legacy DO with none has nothing to key a cap on.
+  // The cap is keyed by production order, so a line without one would skip
+  // it. Refuse such a line when the DO's own lines carry production orders; a
+  // legacy DO with none has nothing to key a cap on.
   if (items.some((it) => !it.productionOrderId)) {
     const poLines = await db
       .prepare(
@@ -318,16 +346,15 @@ export async function createDeliveryReturnRecord(
     }
   }
 
-  // T-006 R7 — cap each line at the DO's own delivered quantity, cumulative
-  // across every non-cancelled return already raised against it. Was
-  // unchecked: the same line could be returned twice (or returned more than
-  // was ever delivered) with nothing rejecting it.
+  // HK-0110 — cap each production order at what the DO delivered (summed over
+  // every DO line carrying it), cumulative across non-cancelled returns.
+  // Without it one delivered item could be returned (and restocked) twice.
   const poIds = [
     ...new Set(items.map((it) => it.productionOrderId).filter((v): v is string => !!v)),
   ];
+  const ph = poIds.map(() => "?").join(",");
   if (poIds.length) {
-    const ph = poIds.map(() => "?").join(",");
-    const [doLinesRes, priorReturnsRes] = await Promise.all([
+    const [doLinesRes, prior] = await Promise.all([
       db
         .prepare(
           `SELECT productionOrderId AS "poId", quantity
@@ -336,34 +363,23 @@ export async function createDeliveryReturnRecord(
         )
         .bind(doId, ...poIds)
         .all<{ poId: string; quantity: number }>(),
-      db
-        .prepare(
-          `SELECT dri.production_order_id AS "poId", COALESCE(SUM(dri.quantity),0) AS qty
-             FROM delivery_return_items dri
-             JOIN delivery_returns dr ON dr.id = dri.delivery_return_id
-            WHERE dr.delivery_order_id = ? AND dr.status <> 'CANCELLED'
-              AND dri.production_order_id IN (${ph})
-            GROUP BY dri.production_order_id`,
-        )
-        .bind(doId, ...poIds)
-        .all<{ poId: string; qty: number }>(),
+      loadReturnedQtyByPo(db, doId),
     ]);
-    const doLineQtyByPoId = new Map(
-      (doLinesRes.results ?? []).map((r) => [r.poId, Number(r.quantity) || 0]),
-    );
-    const priorReturnedByPoId = new Map(
-      (priorReturnsRes.results ?? []).map((r) => [r.poId, Number(r.qty) || 0]),
-    );
+    // Summed, not last-wins: a DO can carry the same production order on two lines.
+    const delivered = new Map<string, number>();
+    for (const r of doLinesRes.results ?? []) {
+      delivered.set(r.poId, (delivered.get(r.poId) ?? 0) + (Number(r.quantity) || 0));
+    }
     for (const poId of poIds) {
-      const doLineQty = doLineQtyByPoId.get(poId) ?? 0;
-      const priorReturned = priorReturnedByPoId.get(poId) ?? 0;
+      const doLineQty = delivered.get(poId) ?? 0;
+      const priorReturned = prior.get(poId) ?? 0;
       const thisReturn = items
         .filter((it) => it.productionOrderId === poId)
         .reduce((s, it) => s + it.quantity, 0);
       if (priorReturned + thisReturn > doLineQty) {
         return {
           ok: false,
-          error: `Return exceeds what was delivered on this line: already returned ${priorReturned} + this return ${thisReturn} > delivered ${doLineQty}.`,
+          error: `${OVER_RETURN_ERROR}: already returned ${priorReturned} + this return ${thisReturn} > delivered ${doLineQty}.`,
         };
       }
     }
@@ -425,10 +441,12 @@ export async function createDeliveryReturnRecord(
     }
 
     const id = genDeliveryReturnId();
-    const returnNo = await nextReturnNo(db);
+    // H3 B2: the number is re-read on each try; the batch opens with the
+    // numbering lock + "still free" check (doc-no-guard.ts).
+    let returnNo = await nextReturnNo(db);
     const now = new Date().toISOString();
 
-    const statements: D1PreparedStatement[] = [
+    const rebindHeader = (no: string): D1PreparedStatement =>
       db
         .prepare(
           `INSERT INTO delivery_returns
@@ -439,7 +457,7 @@ export async function createDeliveryReturnRecord(
         )
         .bind(
           id,
-          returnNo,
+          no,
           doId,
           doNo,
           salesOrderId,
@@ -453,7 +471,17 @@ export async function createDeliveryReturnRecord(
           now,
           now,
           orgId,
-        ),
+        );
+
+    const statements: D1PreparedStatement[] = [
+      ...docNoGuardStatements(db, "delivery_returns", returnNo),
+      // Serialise returns against the same DO (released at COMMIT) so the
+      // over-return guard at the end of this batch sees any return that
+      // committed while this one was being checked above.
+      db
+        .prepare(`SELECT pg_advisory_xact_lock(hashtext('delivery_return:' || ?)::bigint)`)
+        .bind(doId),
+      rebindHeader(returnNo),
     ];
     for (const it of items) {
       statements.push(
@@ -493,10 +521,43 @@ export async function createDeliveryReturnRecord(
           ),
       );
     }
-    await db.batch(statements);
+    if (poIds.length) {
+      // Race backstop for the cap above, re-checked inside the transaction
+      // after this return's own rows are in: over the cap -> division by zero
+      // -> the whole batch rolls back.
+      statements.push(
+        db
+          .prepare(
+            `SELECT 1 / CASE WHEN EXISTS (
+               SELECT 1 FROM delivery_return_items dri
+                 JOIN delivery_returns dr ON dr.id = dri.delivery_return_id
+                WHERE dr.delivery_order_id = ? AND dr.status <> 'CANCELLED'
+                  AND dri.production_order_id IN (${ph})
+                GROUP BY dri.production_order_id
+               HAVING SUM(dri.quantity) > (
+                 SELECT COALESCE(SUM(doi.quantity),0) FROM delivery_order_items doi
+                  WHERE doi.deliveryOrderId = ? AND doi.productionOrderId = dri.production_order_id)
+             ) THEN 0 ELSE 1 END AS "capOk"`,
+          )
+          .bind(doId, ...poIds, doId),
+      );
+    }
+    // statements[1] is the "number still free" check and statements[3] the
+    // header INSERT (both carry the number); swap them on a retry.
+    await withDocNoRetry(async (tryNo) => {
+      if (tryNo > 0) {
+        returnNo = await nextReturnNo(db);
+        statements.splice(0, 2, ...docNoGuardStatements(db, "delivery_returns", returnNo));
+        statements[3] = rebindHeader(returnNo);
+      }
+      await db.batch(statements);
+    });
     return { ok: true, id, returnNo };
   } catch (err) {
     console.error("[delivery-return-create] create failed:", err);
-    return { ok: false, error: "Failed to create delivery return" };
+    if (/division by zero/i.test(err instanceof Error ? err.message : String(err))) {
+      return { ok: false, error: `${OVER_RETURN_ERROR} (another return was raised at the same time).` };
+    }
+    return { ok: false, status: 500, error: "Failed to create delivery return" };
   }
 }

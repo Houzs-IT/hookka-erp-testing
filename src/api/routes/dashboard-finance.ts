@@ -106,6 +106,15 @@ app.get("/", async (c) => {
   }
 });
 
+// The saved company valuation, RM (null = none), so an AI edit can show it before the change.
+app.get("/valuation", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const row = await c.var.DB.prepare("SELECT value FROM kv_config WHERE key = ?").bind(VALUATION_KV_KEY).first<{ value: string }>().catch(() => null);
+  const sen = Math.round(Number(row?.value));
+  return c.json({ success: true, data: { valuationRm: Number.isFinite(sen) && sen > 0 ? sen / 100 : null } });
+});
+
 // Owner-entered company valuation, RM. null / 0 clears it.
 app.put("/valuation", async (c) => {
   const denied = await requirePermission(c, "accounting", "update");

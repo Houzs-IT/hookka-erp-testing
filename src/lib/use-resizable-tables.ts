@@ -2,8 +2,9 @@
 // use-resizable-tables.ts — finance tables (owner 2026-10-01, plan batch 4):
 //   · no text wrapping in any finance table;
 //   · drag a column's right edge in the header to set its width — ONLY that
-//     column changes, everything to its right moves with it (the table is
-//     exactly as wide as its columns, left-aligned, never stretched);
+//     column changes, everything to its right moves with it (a report is
+//     exactly as wide as its columns, left-aligned, never stretched; a list
+//     never ends short of its box — owner 2026-10-21);
 //   · widths remembered per table in this browser; double-click an edge to
 //     go back to the automatic widths;
 //   · reports (a table marked data-col-resize="first") resize the
@@ -66,6 +67,17 @@ function keyOf(scope: string, t: HTMLTableElement, firstOnly: boolean): string {
   return colWidthKey(scope, t.dataset.colKey ?? "", topCells(t).map(cellText), firstOnly);
 }
 
+// What the pinned widths were measured for: the width key plus every top
+// header cell and the columns it spans. A report's width key names its
+// description column only, so on its own it cannot see columns come or go —
+// Cash Flow's Forecast toggle turned 5 columns into 35 under the same key,
+// the colgroup stayed at 5 and the other 30 shrank to nothing (prod
+// 2026-11-10, BUG-2026-11-10-462). Any change here lays the table out again,
+// the dragged width put back.
+export function colLayoutSig(widthKey: string, headers: string[], spans: number[]): string {
+  return `${widthKey}#${headers.map((h, i) => `${h}~${spans[i] > 0 ? spans[i] : 1}`).join("|")}`;
+}
+
 function readWidths(key: string): number[] | null {
   try {
     const raw = localStorage.getItem(STORE + key);
@@ -81,7 +93,11 @@ function writeWidths(key: string, widths: number[] | null) {
 }
 
 // Pin every column at a width; the table is their sum (so a narrower column
-// pulls the rest left instead of stretching a neighbour). Measured widths are
+// pulls the rest left instead of stretching a neighbour). A list is at least
+// as wide as its box (owner 2026-10-21 「为什么这个没有做满？」: a dragged
+// Creditor Aging stopped short of its card) — the fixed layout shares what is
+// left over between the columns, so the dragged widths act as minimums. A
+// report keeps to its columns (2026-10-01: the month reports stop stretching). Measured widths are
 // fractional (85.3px) — rounding DOWN cut the last letter off a column that
 // fitted exactly (prod check 2026-10-01: dates showed "2026-10-…"), so up.
 export function sumWidths(widths: number[]): number {
@@ -99,7 +115,7 @@ function freeze(t: HTMLTableElement, widths: number[]) {
   widths.forEach((w, i) => { (cg!.children[i] as HTMLElement).style.width = `${Math.ceil(w)}px`; });
   t.style.tableLayout = "fixed";
   t.style.width = `${sumWidths(widths)}px`;
-  t.style.minWidth = "0";
+  t.style.minWidth = t.hasAttribute("data-fin-report") ? "0" : "100%";
   t.style.maxWidth = "none";
   t.dataset.colw = "1";
 }
@@ -127,25 +143,27 @@ function enhance(t: HTMLTableElement, scope: string) {
   const cells = topCells(t);
   if (!cells.length) return;
   const firstOnly = mode === "first";
-  const n = columnCount(cells.map((c) => c.colSpan));
+  const spans = cells.map((c) => c.colSpan);
+  const n = columnCount(spans);
   const key = keyOf(scope, t, firstOnly);
-  if (t.dataset.colSig !== key) {
+  const sig = colLayoutSig(key, cells.map(cellText), spans);
+  if (t.dataset.colSig !== sig) {
     // A new table, or its header changed (columns came or went): start over.
     if (t.dataset.colSig) { unfreeze(t); delete t.dataset.colSig; }
     const saved = readWidths(key);
     const natural = saved && firstOnly ? measureColumns(t, n) : null;
     if (saved && !firstOnly && saved.length === n) {
       freeze(t, saved);
-      t.dataset.colSig = key;
+      t.dataset.colSig = sig;
     } else if (saved && firstOnly && natural) {
       natural[0] = saved[0];
       freeze(t, natural);
-      t.dataset.colSig = key;
+      t.dataset.colSig = sig;
     } else if (!saved || !firstOnly) {
-      t.dataset.colSig = key;
+      t.dataset.colSig = sig;
     } // else: not laid out yet — the next pass restores it
   }
-  const edges = edgeColumns(cells.map((c) => c.colSpan));
+  const edges = edgeColumns(spans);
   cells.forEach((cell, i) => {
     if (firstOnly && i > 0) return;
     if (cell.querySelector(":scope > [data-fin-col-handle]")) return;

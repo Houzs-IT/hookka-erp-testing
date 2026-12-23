@@ -16,7 +16,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useT } from "@/lib/worker-i18n";
 import { workerFetch } from "@/layouts/WorkerLayout";
-import PayCard, { liveMonthCard, payslipCard } from "./pay-card";
+import PayCard, { liveMonthCard, payslipCard, type PieceLine, type PiecePending } from "./pay-card";
 
 // ---------- helpers ----------
 function rm(sen: number | undefined): string {
@@ -56,6 +56,7 @@ type PayData = {
     otSen: number;
     efficiencyAllowanceSen: number;
     leadershipAllowanceSen: number;
+    kpiAllowanceSen?: number;
     estimatedGrossSen: number;
     // Per-day detail behind the Absent / OT figures (optional — older backend
     // responses omit them; the UI then falls back to a plain, non-tappable row).
@@ -68,6 +69,9 @@ type PayData = {
     dailyRateSen?: number;
     advanceSen?: number;
     advanceDays?: Array<{ date: string; amountSen: number; note: string }>;
+    pieceWagesSen?: number;
+    pieceLines?: PieceLine[];
+    piecePending?: PiecePending[];
   };
   history: Array<{
     absentDays?: number;
@@ -88,6 +92,8 @@ type PayData = {
     taxSen?: number;
     advanceDeductionSen?: number;
     advanceDays?: Array<{ date: string; amountSen: number; note: string }>;
+    pieceWagesSen?: number;
+    kpiAllowanceSen?: number;
     status?: string;
   }>;
 };
@@ -146,6 +152,8 @@ function asPayslipRow(v: unknown): PayslipRow | null {
           }))
           .filter((d) => d.date)
       : [],
+    pieceWagesSen: asNumber(v.pieceWagesSen) ?? 0,
+    kpiAllowanceSen: asNumber(v.kpiAllowanceSen) ?? 0,
     status: asString(v.status) ?? undefined,
   };
 }
@@ -165,6 +173,7 @@ function asPayData(v: unknown): PayData | null {
   const otSen = asNumber(v.current.otSen);
   const efficiencyAllowanceSen = asNumber(v.current.efficiencyAllowanceSen) ?? 0;
   const leadershipAllowanceSen = asNumber(v.current.leadershipAllowanceSen) ?? 0;
+  const kpiAllowanceSen = asNumber(v.current.kpiAllowanceSen) ?? 0;
   const estimatedGrossSen = asNumber(v.current.estimatedGrossSen);
   const absentDates = Array.isArray(v.current.absentDates)
     ? v.current.absentDates.filter((x): x is string => typeof x === "string")
@@ -209,6 +218,7 @@ function asPayData(v: unknown): PayData | null {
       otSen,
       efficiencyAllowanceSen,
       leadershipAllowanceSen,
+      kpiAllowanceSen,
       estimatedGrossSen,
       absentDates,
       otDays,
@@ -217,6 +227,26 @@ function asPayData(v: unknown): PayData | null {
       payMode: v.current.payMode === "DAILY" ? "DAILY" : "MONTHLY",
       dailyRateSen: asNumber(v.current.dailyRateSen) ?? 0,
       advanceSen: asNumber(v.current.advanceSen) ?? 0,
+      pieceWagesSen: asNumber(v.current.pieceWagesSen) ?? 0,
+      pieceLines: Array.isArray(v.current.pieceLines)
+        ? v.current.pieceLines.filter(isRecord).map((l) => ({
+            completedDate: asString(l.completedDate) ?? "",
+            poNo: asString(l.poNo) ?? "",
+            itemCode: asString(l.itemCode) ?? "",
+            quantity: asNumber(l.quantity) ?? 0,
+            rateSen: asNumber(l.rateSen) ?? 0,
+            shareBp: asNumber(l.shareBp) ?? 10000,
+            amountSen: asNumber(l.amountSen) ?? 0,
+          }))
+        : [],
+      piecePending: Array.isArray(v.current.piecePending)
+        ? v.current.piecePending.filter(isRecord).map((l) => ({
+            completedDate: asString(l.completedDate) ?? "",
+            poNo: asString(l.poNo) ?? "",
+            itemCode: asString(l.itemCode) ?? "",
+            quantity: asNumber(l.quantity) ?? 0,
+          }))
+        : [],
       advanceDays: Array.isArray(v.current.advanceDays)
         ? v.current.advanceDays
             .filter(isRecord)
@@ -354,7 +384,11 @@ export default function WorkerPayPage() {
   const penaltySen = penalties
     .filter((p) => p.payrollPeriod === selected && p.status === "DEDUCTED")
     .reduce((s, p) => s + p.deductedSen, 0);
-  const card = isCurrent
+  // Owner 2026-12-04: My Pay and the admin Payroll screen must show the same
+  // number. Once the nightly refresh (or payroll) has stored this month's
+  // payslip, the stored row IS the figure on both screens; the live estimate
+  // is only the fallback before the first one exists.
+  const card = isCurrent && !slip
     ? liveMonthCard({ ...pay.current, periodLabel: monthLabel(selected) }, t)
     : slip
       ? payslipCard(
@@ -562,7 +596,9 @@ function CurrentMonthBreakdown({
       {finalised && <SavePayslipButton period={c.period} />}
 
       <div className="mt-4 pt-4 border-t border-white/10 space-y-2 text-sm">
-        <Row label={t("pay.fullSalary")} value={rm(c.fullSalarySen)} />
+        {!(c.fullSalarySen === 0 && (c.pieceWagesSen ?? 0) > 0) && (
+          <Row label={t("pay.fullSalary")} value={rm(c.fullSalarySen)} />
+        )}
         {c.absentDays > 0 && (
           <DetailRow
             label={t("pay.absentDeduction").replace("{n}", String(c.absentDays))}
@@ -585,6 +621,17 @@ function CurrentMonthBreakdown({
           />
         )}
         <Row label={t("pay.basicEarned")} value={rm(c.basicEarnedSen)} />
+        {(c.pieceWagesSen ?? 0) > 0 && (
+          <DetailRow
+            label={t("pay.pieceWages")}
+            value={rm(c.pieceWagesSen ?? 0)}
+            chips={(c.pieceLines ?? []).map((l, i) => ({
+              key: `${l.poNo}-${i}`,
+              text: `${l.poNo} · ${l.itemCode} · ${l.quantity} × ${rm(l.rateSen)}${l.shareBp < 10000 ? ` · ${l.shareBp === 5000 ? "½" : `${l.shareBp / 100}%`}` : ""} · ${rm(l.amountSen)}`,
+            }))}
+            tone="amber"
+          />
+        )}
         <DetailRow
           label={`${t("pay.ot")} · ${otHours}h`}
           value={rm(c.otSen)}
@@ -602,6 +649,11 @@ function CurrentMonthBreakdown({
           label={t("pay.leadershipAllowance")}
           value={rm(c.leadershipAllowanceSen)}
         />
+        {/* KPI allowance (2026-12-02) — listed for a worker who earns one, like
+            the efficiency allowance above; nobody else's breakdown changes. */}
+        {(c.kpiAllowanceSen ?? 0) > 0 && (
+          <Row label={t("pay.kpiAllowance")} value={rm(c.kpiAllowanceSen ?? 0)} />
+        )}
         <div className="pt-2 mt-2 border-t border-white/10">
           <Row label={t("pay.gross")} value={rm(c.estimatedGrossSen)} bold />
         </div>
@@ -609,6 +661,12 @@ function CurrentMonthBreakdown({
     </div>
   );
 }
+
+/** The KPI share of a stored allowance, trusted only when it fits inside it. */
+const kpiShareSen = (slip: { allowancesSen?: number; kpiAllowanceSen?: number }) =>
+  (slip.kpiAllowanceSen ?? 0) > 0 && (slip.kpiAllowanceSen ?? 0) <= (slip.allowancesSen ?? 0)
+    ? (slip.kpiAllowanceSen ?? 0)
+    : 0;
 
 // A finalised (generated) payslip for a past month — the locked-in figures.
 function FinalisedBreakdown({ slip, t }: { slip: PayslipRow; t: Translate }) {
@@ -645,11 +703,15 @@ function FinalisedBreakdown({ slip, t }: { slip: PayslipRow; t: Translate }) {
           />
         ) : null}
         <Row label={t("pay.basicEarned")} value={rm(slip.basicSen)} />
-        {slip.allowancesSen ? (
+        {kpiShareSen(slip) > 0 ? (
+          <Row label={t("pay.kpiAllowance")} value={rm(kpiShareSen(slip))} />
+        ) : null}
+        {(slip.allowancesSen ?? 0) - kpiShareSen(slip) > 0 ? (
           // Combined efficiency + leadership allowance (payslip's single
           // allowancesSen bucket — see generate-payslip-pdf.ts), so this row
-          // uses the generic label, not the efficiency-only one above.
-          <Row label={t("pay.allowance")} value={rm(slip.allowancesSen)} />
+          // uses the generic label, not the efficiency-only one above. The KPI
+          // allowance inside the bucket has its own row just above.
+          <Row label={t("pay.allowance")} value={rm((slip.allowancesSen ?? 0) - kpiShareSen(slip))} />
         ) : null}
         {slip.overtimeSen ? (
           <Row

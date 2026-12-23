@@ -6,14 +6,17 @@
 // sign-out reuses the SAME POST /api/auth/logout + clearAuth flow as the
 // desktop top bar. No fabricated profile data. Which rows show is decided by
 // visibleModuleGroups (nav.ts) — the existing navGate / isNavAllowed filter.
-import { ChevronRight, LogOut, Moon, Sun } from "lucide-react";
+import { useCallback, useState } from "react";
+import { ChevronRight, LogOut, MonitorSmartphone, Moon, Sun } from "lucide-react";
 import { MobileCard } from "./MobileCard";
 import type { ModuleGroup } from "../nav";
 import { M } from "../theme";
 import { useMobileThemeMode } from "../lib/theme-mode";
 import { getCurrentUser } from "@/lib/auth";
 import { setPreferDesktop } from "@/lib/prefer-desktop";
-import { handleSignOut, initialsOf, prettyRole } from "./module-menu-data";
+import { SignedInDevicesDialog } from "@/components/layout/signed-in-devices-dialog";
+import { initialsOf, prettyRole } from "./module-menu-data";
+import { useSignOut } from "./SignOutSheet";
 
 /** Profile header card — avatar + name + role·company + sign-out. */
 export function ProfileCard({ marginBottom = 18 }: { marginBottom?: number }) {
@@ -25,8 +28,10 @@ export function ProfileCard({ marginBottom = 18 }: { marginBottom?: number }) {
   // here if a multi-org session field becomes available on the office session.
   const company = "HOOKKA INDUSTRIES";
   const initials = initialsOf(user?.displayName || "", user?.email || "");
+  const signOut = useSignOut();
 
   return (
+    <>
     <MobileCard
       radius={18}
       style={{
@@ -81,7 +86,7 @@ export function ProfileCard({ marginBottom = 18 }: { marginBottom?: number }) {
         </div>
       </div>
       <button
-        onClick={handleSignOut}
+        onClick={signOut.request}
         aria-label="Sign out"
         style={{
           background: "none",
@@ -100,6 +105,8 @@ export function ProfileCard({ marginBottom = 18 }: { marginBottom?: number }) {
         <LogOut size={20} strokeWidth={1.9} color="#C0463A" />
       </button>
     </MobileCard>
+    {signOut.sheet}
+    </>
   );
 }
 
@@ -311,5 +318,59 @@ export function DesktopAppLink() {
     >
       Open the full desktop app
     </a>
+  );
+}
+
+/** Signed-in devices (hardening batch 2026-11-08, ported from main's More.tsx) — same
+ * dialog as the desktop top-bar user menu; lists and ends this account's sessions. */
+export function SignedInDevicesCard() {
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const closeDevices = useCallback(() => setDevicesOpen(false), []);
+  return (
+    <>
+    <MobileCard radius={14} style={{ padding: 0, marginBottom: 18, overflow: "hidden" }}>
+              <button
+                onClick={() => setDevicesOpen(true)}
+                aria-label="Signed-in devices"
+                style={{
+                  width: "100%",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: "13px 16px",
+                  background: "none",
+                  border: "none",
+                  cursor: "pointer",
+                  fontFamily: "inherit",
+                  color: M.raisin,
+                  textAlign: "left",
+                  WebkitTapHighlightColor: "transparent",
+                }}
+              >
+                <span
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 10,
+                    background: "#F0ECE9",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flex: "none",
+                  }}
+                >
+                  <MonitorSmartphone size={18} color="#6B5C32" strokeWidth={1.9} />
+                </span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: M.raisin }}>Signed-in devices</div>
+                  <div style={{ fontSize: 12, color: M.muted, marginTop: 1 }}>
+                    See where you are signed in and sign out other devices
+                  </div>
+                </div>
+                <ChevronRight size={18} color={M.muted} />
+              </button>
+            </MobileCard>
+      {devicesOpen && <SignedInDevicesDialog onClose={closeDevices} />}
+    </>
   );
 }

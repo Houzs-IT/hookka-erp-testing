@@ -1,21 +1,25 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { fetchAllPages } from "@/lib/fetch-all-pages";
+import { ColumnResizer } from "@/components/ui/resizable-columns";
+import { useColumnWidths } from "@/lib/use-column-widths";
+import { splitSoDos, type SoDo } from "@/lib/so-sent-dos";
+import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useUrlState, useUrlStateNumber, useUrlBatch } from "@/lib/use-url-state";
 import { pageSlice } from "@/lib/delivery-list-filters";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { askCreditOverride, isCreditBlock } from "./credit-override";
-import { renderDeliveredInvoicePdf, sendCustomerNotice } from "@/lib/delivery-customer-notice";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { RepairPartsBadge } from "@/components/sales/repair-scope-picker";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
+import { isCancelledStatusRow } from "@/lib/grid-layout";
+import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabValueSen, type StatusTabSpec } from "@/lib/status-tab-strip";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { buildDoDetailListingAoa } from "@/lib/doc-detail-listings";
+import { DocImportDialog } from "@/components/doc-import-dialog";
 import { useNavigate } from "react-router-dom";
 import {
   Truck,
@@ -40,23 +44,26 @@ import {
   Mail,
   Bot,
   Undo2,
+  RotateCcw,
   XCircle,
+  Upload,
 } from "lucide-react";
 import DeliveryAgentTab from "./agent-tab";
-import type { DeliveryOrder, ProofOfDelivery, ThreePLProvider, Customer } from "@/types";
-import PODDialog from "@/components/delivery/POD-dialog";
+import type { DeliveryOrder, ThreePLProvider, Customer } from "@/types";
 import DoQrDialog from "@/components/delivery/do-qr-dialog";
 import { fetchDoQrDataUrl } from "@/lib/do-qr";
 import PrintDO from "@/components/delivery/print-do";
 import type { PrintDOData, PrintMode } from "@/components/delivery/print-do";
 import { compareDoLinesByCustomerPO } from "@/lib/do-item-order";
 import { fetchJson, FetchJsonError } from "@/lib/fetch-json";
+import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { mutationWithData, MutationResultSchema } from "@/lib/schemas/common";
 import { DeliveryOrderSchema } from "@/lib/schemas/delivery-order";
 import { SalesOrderSchema } from "@/lib/schemas/sales-order";
 import {
+  incompleteSetHint,
   isHbOnlySpecial,
   pickRelevantUphCards,
   poInPlanning,
@@ -72,6 +79,8 @@ import {
   drawerLineSpec,
   isPrimaryDrawerAction,
 } from "@/lib/document-drawer";
+import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
+import { useDiscardGuard, useFormDiscardGuard } from "@/lib/use-discard-guard";
 
 const DOMutationSchema = mutationWithData(DeliveryOrderSchema);
 const SOMutationSchema = mutationWithData(SalesOrderSchema);
@@ -392,6 +401,9 @@ function withAutoCap<
 // Map real DeliveryOrder from API to one row per DO
 // ---------------------------------------------------------------------------
 
+// Starting widths (px) of the DO line table's columns, in order.
+const DO_LINE_WIDTHS: Record<string, number> = { no: 36, soId: 110, custPo: 140, custSo: 100, custRef: 130, code: 110, name: 280, spec: 320, qty: 56, m3: 64, rack: 90, action: 96 };
+
 function mapDOToRow(
   d: DeliveryOrder,
   // SO id -> { customerSO, reference }. Built once from the already-loaded
@@ -617,6 +629,7 @@ const TAB_FOR_STATUS: Partial<Record<DOStatus, string>> = (() => {
 // Production order row (used for Planning + Pending Delivery tabs)
 // ---------------------------------------------------------------------------
 type ReadyPORow = {
+  soDos?: { doNo: string; status: string }[];
   id: string;
   poNo: string;
   salesOrderId: string;
@@ -666,6 +679,7 @@ type ReadyPORow = {
   // default to total=1, ready=1, complete=true.
   setTotalSiblings: number;
   setReadySiblings: number;
+  setPendingItems?: string[];
   setComplete: boolean;
 };
 
@@ -740,9 +754,166 @@ type ProductionOrderApiShape = {
 // dashboard's "Pending Delivery" card and this page's "Pending Delivery"
 // tab share ONE gate and can never drift apart.
 
-// Customer goods-movement notices (renderDeliveredInvoicePdf / sendCustomerNotice)
-// live in src/lib/delivery-customer-notice.ts, shared with the phone Delivery
-// screens (2026-10-20).
+// ---------------------------------------------------------------------------
+// Customer goods-movement notices (2026-06-11). After a SUCCESSFUL status
+// transition, the page fires POST /api/delivery-orders/:id/notify-customer:
+//   * → LOADED:    dispatch notice with the REAL branded DO PDF attached
+//     (same generateDOPdf path the Print buttons use).
+//   * → DELIVERED: invoice notice with the REAL branded Invoice PDF attached
+//     (same generateInvoicePdf path the Invoice page uses); when the client
+//     PDF can't be produced, the backend attaches a server-rendered simple
+//     invoice PDF instead.
+// Strictly fire-and-forget: every failure here is swallowed — an email must
+// NEVER block, slow, or roll back the delivery flow. The backend owns the
+// recipient rules (hub/customer email chains), the idempotency stamps, and
+// every number (doNo / dates / invoice row); this side only contributes the
+// PDF plus display fields derived from ONE fetched print-extras object — the
+// same object that feeds the attached PDF, so email and PDF cannot diverge.
+// ---------------------------------------------------------------------------
+// Render the DELIVERED invoice notice PDF (the SAME unified generator the
+// Invoice page downloads) for a delivered DO — find its live invoice, pull the
+// invoice + print-extras, render to base64. Returns {} on any failure so the
+// caller falls back to the backend's own server-rendered invoice. Shared by
+// the auto-notice (sendCustomerNotice) AND the manual Re-send so both attach
+// the exact same document.
+async function renderDeliveredInvoicePdf(
+  doId: string,
+  customerId: string,
+): Promise<{ pdfBase64?: string; pdfFilename?: string }> {
+  try {
+    const lr = await fetch(
+      `/api/invoices?customerId=${encodeURIComponent(customerId)}&_v=${Date.now()}`,
+      { cache: "no-store" },
+    );
+    const lj = (await lr.json()) as {
+      success?: boolean;
+      data?: Array<{
+        id: string;
+        invoiceNo: string;
+        deliveryOrderId?: string;
+        status?: string;
+        createdAt?: string;
+      }>;
+    };
+    const slim = (lj?.success ? (lj.data ?? []) : [])
+      .filter((inv) => inv.deliveryOrderId === doId && inv.status !== "CANCELLED")
+      .sort((a, b) =>
+        String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")),
+      )[0];
+    if (!slim) return {};
+    const [ir, er] = await Promise.all([
+      fetch(`/api/invoices/${encodeURIComponent(slim.id)}`),
+      fetch(`/api/invoices/${encodeURIComponent(slim.id)}/print-extras`),
+    ]);
+    const ij = (await ir.json()) as {
+      success?: boolean;
+      data?: import("@/types").Invoice;
+    };
+    const ej = (await er.json().catch(() => ({}))) as {
+      success?: boolean;
+      data?: import("@/lib/generate-invoice-pdf").InvoicePrintExtras;
+    };
+    const invoice = ij?.success ? ij.data : undefined;
+    if (!invoice) return {};
+    // Unify on ONE template (owner 2026-07-13): the customer email uses the
+    // SAME unified generator the download/print button uses (its earlier "歪"
+    // alignment + dashed-line issues are now fixed). renderUnifiedInvoiceBase64
+    // is exactly what downloadUnifiedInvoicePdf produces — one code path, so
+    // the emailed invoice is byte-identical to the download.
+    const { renderUnifiedInvoiceBase64 } = await import(
+      "@/lib/unified-doc-download"
+    );
+    return {
+      pdfBase64: await renderUnifiedInvoiceBase64(
+        invoice,
+        ej?.success ? ej.data : undefined,
+      ),
+      pdfFilename: `${/^INV/i.test(invoice.invoiceNo) ? invoice.invoiceNo : `INV-${invoice.invoiceNo}`}.pdf`,
+    };
+  } catch {
+    return {};
+  }
+}
+
+async function sendCustomerNotice(
+  row: DeliveryOrderRow,
+  kind: "DISPATCHED" | "DELIVERED",
+): Promise<"queued" | "skipped" | "failed"> {
+  try {
+    let pdfBase64: string | undefined;
+    let pdfFilename: string | undefined;
+    let itemsBreakdown: string | undefined;
+    let customerPOIds: string[] | undefined;
+
+    if (kind === "DISPATCHED") {
+      let extras: import("@/lib/generate-do-pdf").DOPrintExtras = {};
+      try {
+        const r = await fetch(
+          `/api/delivery-orders/${encodeURIComponent(row.id)}/print-extras`,
+        );
+        const j = (await r.json()) as {
+          success?: boolean;
+          data?: import("@/lib/generate-do-pdf").DOPrintExtras;
+        };
+        if (j?.success && j.data) extras = j.data;
+      } catch {
+        /* graceful — the notice still goes out without the breakdown */
+      }
+      const { buildDoComponentBreakdown, collectCustomerPOIds } = await import(
+        "@/lib/do-component-breakdown"
+      );
+      itemsBreakdown = buildDoComponentBreakdown(row.items, extras);
+      customerPOIds = collectCustomerPOIds(row.items, extras, row.customerPOId);
+      try {
+        // Unify on ONE template (owner 2026-07-13): the customer email uses the
+        // SAME unified generator the download-DO button uses (now that its
+        // alignment / dashed-line issues are fixed). renderUnifiedDoBase64 is
+        // exactly what downloadUnifiedDoPdf produces — no delivery QR on the
+        // customer copy; refs/category/pieces come from the DO print-extras.
+        const { renderUnifiedDoBase64 } = await import("@/lib/unified-doc-download");
+        pdfBase64 = await renderUnifiedDoBase64(
+          row as unknown as Record<string, unknown> & { doNo?: string },
+          extras,
+        );
+        pdfFilename = `${row.doNo.startsWith("DO-") ? row.doNo : `DO-${row.doNo}`}.pdf`;
+      } catch {
+        /* graceful — backend sends the notice without the attachment */
+      }
+    } else {
+      // DELIVERED — find the DO's live invoice (auto-created by the DELIVERED
+      // cascade, committed before this runs) and render the real unified
+      // invoice PDF. Any failure → {} → POST without pdfBase64 and let the
+      // backend attach its server-rendered fallback.
+      const rendered = await renderDeliveredInvoicePdf(row.id, row.customerId);
+      pdfBase64 = rendered.pdfBase64;
+      pdfFilename = rendered.pdfFilename;
+    }
+
+    const r = await fetch(
+      `/api/delivery-orders/${encodeURIComponent(row.id)}/notify-customer`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind,
+          pdfBase64,
+          pdfFilename,
+          itemsBreakdown,
+          customerPOIds,
+        }),
+      },
+    );
+    const j = (await r.json().catch(() => ({}))) as {
+      queued?: boolean;
+      skipped?: boolean;
+    };
+    if (r.ok && j?.queued) return "queued";
+    if (r.ok && j?.skipped) return "skipped";
+    return "failed";
+  } catch {
+    return "failed";
+  }
+}
 
 export default function DeliveryPage() {
   const { toast } = useToast();
@@ -751,6 +922,7 @@ export default function DeliveryPage() {
   // Top-level "Orders" / "3PL" / "Agent" tab — URL-synced so refresh and
   // back/forward both keep the user where they were.
   const [pageTab, setPageTab] = useUrlState<"orders" | "3pl" | "agent">("section", "orders");
+  const [showImport, setShowImport] = useState(false);
   const [deliveryOrders, setDeliveryOrders] = useState<DeliveryOrderRow[]>([]);
   // Whole-table search matches (across every status), populated only while a
   // search is active. Separate from deliveryOrders so the browse-derived
@@ -800,6 +972,10 @@ export default function DeliveryPage() {
   const [manualCustomerId, setManualCustomerId] = useState<string>("");
   // Each drop point = one customer hub destination
   const [createDODrops, setCreateDODrops] = useState<{ customerId: string; customerName: string; hubId: string; address: string; contactName: string; contactPhone: string; poIds: string[] }[]>([]);
+  // Esc or a backdrop click on a half-filled Create DO asks "Discard your
+  // changes?" (review pass 2 C2-1); a 3PL / lorry / date pick counts.
+  const [createDODirty] = useFormDirty({ createDOForm, manualCustomerId, createDODrops }, !!createDODialog);
+  const createDOGuard = useDiscardGuard({ open: !!createDODialog, dirty: createDODirty, onClose: () => setCreateDODialog(null) });
   const [printDialog, setPrintDialog] = useState<DeliveryOrderRow[] | null>(null);
   const [plRemarks, setPlRemarks] = useState("");
   const [plCreating, setPlCreating] = useState(false);
@@ -816,8 +992,6 @@ export default function DeliveryPage() {
   // with a non-empty selection).
   const [plFirstGroups, setPlFirstGroups] = useState<PlFirstPreviewGroup[] | null>(null);
   const [plFirstPreviewError, setPlFirstPreviewError] = useState<string | null>(null);
-  // Credit blocks this user may override (BUG-34) — shown, not blocking.
-  const [plFirstCreditWarnings, setPlFirstCreditWarnings] = useState<string[]>([]);
   const [plFirstCreating, setPlFirstCreating] = useState(false);
   // When set, the packing-list dialog is in EDIT mode (re-assign driver/lorry/
   // provider on an existing list) rather than CREATE mode. pendingDriverName
@@ -835,7 +1009,6 @@ export default function DeliveryPage() {
   const [plDialogVehicles, setPlDialogVehicles] = useState<ThreePLVehicle[]>([]);
   const [plDialogDrivers, setPlDialogDrivers] = useState<ThreePLDriverPerson[]>([]);
   const [invoiceDialog, setInvoiceDialog] = useState<DeliveryOrderRow | null>(null);
-  const [podDialog, setPodDialog] = useState<DeliveryOrderRow | null>(null);
   const [invoiceLoading, setInvoiceLoading] = useState(false);
   // Partial billing (2026-08-07). One delivery order can be billed by several
   // invoices, so "Transfer to Invoice" is no longer a yes/no — the operator
@@ -850,7 +1023,14 @@ export default function DeliveryPage() {
   // per-DO Resend). Drives the spinner + disables the Resend button.
   const [resendingId, setResendingId] = useState<string | null>(null);
   const [selectedReadyPOs, setSelectedReadyPOs] = useState<Set<string>>(new Set());
+  // HK-0153: why a ticked row did not count (its set is incomplete).
+  const [setHint, setSetHint] = useState("");
   const [creatingDOFromPO, setCreatingDOFromPO] = useState(false);
+  const justConvertedRef = useRef<Set<string>>(new Set());
+  const dropConverted = (ids: string[]) => {
+    for (const id of ids) justConvertedRef.current.add(id);
+    setReadyPOs((prev) => prev.filter((p) => !justConvertedRef.current.has(p.id)));
+  };
   // T-006 R10 — the DO create route is wrapped in withIdempotency server-side;
   // without this header that wrapper is a no-op. A create that times out at
   // fetchJson's 15s mark may already have shipped the goods on paper.
@@ -877,6 +1057,12 @@ export default function DeliveryPage() {
   const [editSaving, setEditSaving] = useState(false);
   const [addItemSearch, setAddItemSearch] = useState("");
   const [showAddItemPanel, setShowAddItemPanel] = useState(false);
+  // Tick many, act once (owner 2026-12-21: line by line is too slow): POs ticked in the Add Items panel,
+  // and lines ticked in the DO's table for removal.
+  const [pickedAdd, setPickedAdd] = useState<ReadonlySet<string>>(() => new Set());
+  const [pickedRemove, setPickedRemove] = useState<ReadonlySet<string>>(() => new Set());
+  // The DO's line table: every column can be dragged wider or narrower, and stays that way.
+  const lineWidths = useColumnWidths("hookka.do-lines.widths", DO_LINE_WIDTHS);
 
   // ----- Print state -----
   const [printData, setPrintData] = useState<{ data: PrintDOData; mode: PrintMode } | null>(null);
@@ -947,6 +1133,37 @@ export default function DeliveryPage() {
   // in saveProvider.
   type ProviderDialogTab = "info" | "rates" | "fleet" | "drivers";
   const [providerDialogTab, setProviderDialogTab] = useState<ProviderDialogTab>("info");
+  // Esc or a backdrop click on a half-filled Packing List, Transfer to
+  // Invoice line pick or 3PL provider form asks "Discard your changes?"
+  // first (review pass 2 C2-1 follow-up). Each baseline waits for the
+  // values the dialog seeds itself (an edited list's driver, the default
+  // "bill everything left" pick), so opening alone never asks.
+  const printGuard = useFormDiscardGuard(
+    { plProviderId, plVehicleId, plDriverPersonId, plRemarks },
+    {
+      open: !!printDialog,
+      ready: pendingDriverName === "",
+      busy: plCreating,
+      onClose: () => { setPrintDialog(null); setEditingPL(null); },
+    },
+  );
+  const invoiceGuard = useFormDiscardGuard(invoicePick, {
+    open: !!invoiceDialog,
+    ready: invoiceLines !== null && !invoiceLinesLoading,
+    busy: invoiceLoading,
+    onClose: () => setInvoiceDialog(null),
+  });
+  const providerGuard = useFormDiscardGuard(providerForm, {
+    open: providerDialog !== null,
+    busy: providerSaving,
+    onClose: () => setProviderDialog(null),
+  });
+  // Menu, link, Back or phone swipe ask "Leave without saving?" while any of
+  // these, or Create DO, is half-filled (review pass 2 H3-1 follow-up).
+  useNavGuard(
+    createDODirty || printGuard.dirty || invoiceGuard.dirty || providerGuard.dirty,
+    "You have an unsaved delivery form. Leave without saving?",
+  );
   const emptyRateGrid = () =>
     Object.fromEntries(
       MALAYSIA_STATES.map((s) => [s.code, { trip: "", drop: "" }]),
@@ -973,8 +1190,6 @@ export default function DeliveryPage() {
   // editDialogDrivers can finish the resolve. Cleared when match found or
   // when the user closes the edit dialog.
   const pendingDriverNameToResolveRef = useRef<string>("");
-  // The SO lookup the effect below builds, kept for the all-pages Export.
-  const soRefMapRef = useRef<Map<string, { customerSO: string; reference: string; customerPO: string }>>(new Map());
 
   // ----- Customer hub lookup -----
   const [customersData, setCustomersData] = useState<Customer[]>([]);
@@ -982,6 +1197,9 @@ export default function DeliveryPage() {
   // from a memoized closure (the row context menu is built via
   // useCallback([fetchData]) and would otherwise capture a stale/empty list).
   const customersDataRef = useRef<Customer[]>([]);
+  // Last SO ref map built by the load effect — reused by the export's
+  // fetchAllRows so its rows get the same Customer SO / Ref / PO as the grid.
+  const soRefMapRef = useRef<Map<string, { customerSO: string; reference: string; customerPO: string }>>(new Map());
   useEffect(() => {
     customersDataRef.current = customersData;
   }, [customersData]);
@@ -1026,7 +1244,7 @@ export default function DeliveryPage() {
   // Nothing whole-table is derived from this page of rows any more — counts,
   // tab money and Delivered (MTD) come from /stats, the already-on-a-DO set
   // from /linked-po-ids.
-  const { data: doRaw, loading: doLoading, refresh: refreshDOs } = useCachedJson<{
+  const { data: doRaw, loading: doLoading, error: doError, refresh: refreshDOs } = useCachedJson<{
     success?: boolean;
     data?: DeliveryOrder[];
     page?: number;
@@ -1060,6 +1278,36 @@ export default function DeliveryPage() {
   }>("/api/delivery-orders/stats");
   // Per-tab: the server counts only the statuses this tab fetches.
   const totalDOsServer = doRaw?.total ?? (doRaw?.data?.length ?? 0);
+
+  // Review G3 follow-up (BUG-2026-11-10-443): the header sort, funnels and
+  // Group By judge the grid's rows, and a stage tab holds ONE 50-row page of
+  // its DOs. A whole-tab fetch on every header click would be heavy (the
+  // unpaged list is the slow one), so — as on Invoices — the grid says
+  // "cover the 50 loaded rows of N" and offers "Load all", which pages
+  // through every DO of this tab (same query as Export). Only in the browse
+  // view: while searching, the grid already holds the server's whole-table
+  // matches, so the notice would misfire. The loaded set belongs to the
+  // response + tab it was loaded for, so a refresh / page / tab change drops
+  // back to the paged view without an effect.
+  const [allTabDOs, setAllTabDOs] = useState<{ resp: unknown; tab: string; rows: DeliveryOrderRow[] } | null>(null);
+  const [loadingAllDOs, setLoadingAllDOs] = useState(false);
+  const loadedAllDOs =
+    allTabDOs && allTabDOs.resp === doRaw && allTabDOs.tab === activeTab ? allTabDOs.rows : null;
+  const loadAllTabDOs = async () => {
+    const statuses = TAB_DO_STATUSES[activeTab];
+    if (!statuses) return;
+    setLoadingAllDOs(true);
+    try {
+      const rows = (await fetchAllPages<DeliveryOrder>(`/api/delivery-orders?status=${statuses.join(",")}`))
+        .filter((d) => !d.id.startsWith("virt-"))
+        .map((d) => mapDOToRow(d, soRefMapRef.current));
+      setAllTabDOs({ resp: doRaw, tab: activeTab, rows });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't load every delivery order");
+    } finally {
+      setLoadingAllDOs(false);
+    }
+  };
 
   // Scroll position restoration — keyed per active tab so each tab remembers
   // its own scroll position independently. sessionStorage directly, NOT React
@@ -1123,7 +1371,12 @@ export default function DeliveryPage() {
   // 335 records" read as "loads everything every time"). Same 50-row page and
   // the same footer as the DO tabs; bypassed while searching, so a term always
   // spans the whole list (search-safe rule).
-  const searching = !!search.trim();
+  // HK-0174: a column filter / sort (e.g. Expected DO = overdue) is bypassed
+  // the same way — it only filters the rows it is handed, so on a 50-row page
+  // it found 32 overdue rows on page 1 and 5 on page 2, and one DO for all of
+  // them meant selecting page by page.
+  const [poColumnView, setPoColumnView] = useState(false);
+  const searching = !!search.trim() || poColumnView;
   const planningPage = useMemo(
     () => pageSlice(planningPOs, page, LIST_PAGE_SIZE, searching),
     [planningPOs, page, searching],
@@ -1148,7 +1401,7 @@ export default function DeliveryPage() {
   // current 200-row browse page. The paginated doRaw missed POs delivered on
   // older off-page DOs, so they wrongly resurfaced as Pending Delivery
   // (BUG-2026-06-27, e.g. SO-2603-157 delivered on March DOs).
-  const { data: linkedRaw } = useCachedJson<{ success?: boolean; poIds?: string[] }>("/api/delivery-orders/linked-po-ids");
+  const { data: linkedRaw } = useCachedJson<{ success?: boolean; poIds?: string[]; soDos?: Record<string, SoDo[]> }>("/api/delivery-orders/linked-po-ids");
   const { data: custRaw, refresh: refreshCustomers } = useCachedJson<{ success?: boolean; data?: Customer[] }>("/api/customers");
   // Pull product master data so each Planning / Pending Delivery row can
   // surface its per-unit m³ next to the qty. Source-of-truth is the
@@ -1231,7 +1484,17 @@ export default function DeliveryPage() {
     // buildReadyPlanning was extracted from, left as a reference for one release.
     if (rpRaw?.success) {
       setPlanningPOs(rpRaw.planning ?? []);
-      setReadyPOs(rpRaw.ready ?? []);
+      // The server list is served from a snapshot that can be a moment old (stale-while-revalidate), so a PO
+      // just put on a DO came back onto Pending Delivery. linked-po-ids is read live, and justConvertedRef
+      // covers the seconds before it is refetched. Each row also carries the DOs that already took other
+      // lines of its sales order (owner 2026-12-21), shown under Set Status.
+      for (const id of linkedRaw?.poIds ?? []) justConvertedRef.current.delete(id);
+      const gone = new Set([...(linkedRaw?.poIds ?? []), ...justConvertedRef.current]);
+      setReadyPOs(
+        (rpRaw.ready ?? [])
+          .filter((r) => !gone.has(r.id))
+          .map((r) => ({ ...r, soDos: linkedRaw?.soDos?.[r.salesOrderNo] })),
+      );
     }
     const poRes: { success?: boolean; data?: ProductionOrderApiShape[] } = {
       success: false,
@@ -1354,7 +1617,10 @@ export default function DeliveryPage() {
           // (/api/delivery-orders/linked-po-ids) instead of buildLinkedPOIds
           // over the capped 200-row browse page — older off-page DOs were
           // missed, so already-delivered POs wrongly resurfaced as pending.
-          const linkedPOIds = new Set(linkedRaw?.poIds ?? []);
+          // Plus the POs converted a moment ago (owner 2026-12-21: they stayed on Pending Delivery until every
+          // list had been fetched again). An id leaves the ref once the server's own list carries it.
+          for (const id of linkedRaw?.poIds ?? []) justConvertedRef.current.delete(id);
+          const linkedPOIds = new Set([...(linkedRaw?.poIds ?? []), ...justConvertedRef.current]);
 
           const allPOs = poRes.data as ProductionOrderApiShape[];
 
@@ -2064,9 +2330,13 @@ export default function DeliveryPage() {
     // While searching, show the server's whole-table matches across every
     // status (searchResults is a separate set so the browse-derived counts/
     // lists above stay correct). Empty search = normal tab-scoped view.
-    if (search.trim()) return searchResults;
-    return deliveryOrders.filter((d) => statuses.includes(d.status));
-  }, [deliveryOrders, searchResults, activeTab, search]);
+    // Owner 2026-11-20 「没有分层？」: the search still reads the WHOLE table,
+    // but each tab shows only its own stage. The "Matches for" bar above the
+    // grid gives every other tab's count and jumps there, so nothing is hidden.
+    if (search.trim()) return searchResults.filter((d) => statuses.includes(d.status));
+    // "Load all" (review G3) swaps the 50-row page for every DO of the tab.
+    return (loadedAllDOs ?? deliveryOrders).filter((d) => statuses.includes(d.status));
+  }, [loadedAllDOs, deliveryOrders, searchResults, activeTab, search]);
 
   // Unified search index (Wei Siang 2026-06-02): one record-type-agnostic
   // index so the auto-jump below works for all 4 delivery tabs, not just the
@@ -2361,35 +2631,30 @@ export default function DeliveryPage() {
     }
 
     setCreatingDOFromPO(true);
-    const postDo = (b: Record<string, unknown>) =>
-      createDoIdem.withKey((key) =>
+    try {
+      const data = await createDoIdem.withKey((key) =>
         fetchJson("/api/delivery-orders", DOMutationSchema, {
           method: "POST",
           headers: { "Idempotency-Key": key },
-          body: b,
+          body,
         }),
       );
-    try {
-      let data: Awaited<ReturnType<typeof postDo>> | null;
-      try {
-        data = await postDo(body);
-      } catch (e) {
-        // Customer credit block (BUG-34): explain it, and re-send with the
-        // override reason when the server allows one.
-        const eb = e instanceof FetchJsonError ? e.body : null;
-        if (!isCreditBlock(eb)) throw e;
-        const reason = await askCreditOverride(confirm, toast, eb);
-        data = reason ? await postDo({ ...body, creditOverride: { reason } }) : null;
-      }
-      if (data && !data.success) {
+      if (!data.success) {
+        // Keep the dialog and the ticks, so the user can fix the problem and press Create again.
         toast.error(data.error || "Failed to create delivery order");
+        setCreatingDOFromPO(false);
+        return;
       }
+      toast.success(`${(data as { data?: { doNo?: string } }).data?.doNo ?? "Delivery order"} created`);
+      dropConverted((body as { productionOrderIds?: string[] }).productionOrderIds ?? []);
     } catch (e) {
       if (e instanceof FetchJsonError) {
         toast.error((e.body as { error?: string } | undefined)?.error || e.message);
       } else {
         toast.error("Failed to create delivery order");
       }
+      setCreatingDOFromPO(false);
+      return;
     }
     setCreatingDOFromPO(false);
     setCreateDODialog(null);
@@ -2411,7 +2676,6 @@ export default function DeliveryPage() {
     setCreateDOForm({ driverId: "", vehicleId: "", driverPersonId: "", remarks: "", deliveryDate: "" });
     setPlFirstGroups(null);
     setPlFirstPreviewError(null);
-    setPlFirstCreditWarnings([]);
     setPlFirstDialogOpen(true);
     try {
       const r = await fetch("/api/delivery-orders/packing-list-first", {
@@ -2422,7 +2686,6 @@ export default function DeliveryPage() {
       const j = (await r.json().catch(() => ({}))) as {
         success?: boolean;
         groups?: PlFirstPreviewGroup[];
-        creditWarnings?: string[];
         error?: string;
       };
       if (!r.ok || !j.success) {
@@ -2430,7 +2693,6 @@ export default function DeliveryPage() {
         return;
       }
       setPlFirstGroups(j.groups ?? []);
-      setPlFirstCreditWarnings(j.creditWarnings ?? []);
     } catch (e) {
       setPlFirstPreviewError(
         e instanceof Error ? e.message : "Could not load the grouping preview.",
@@ -2457,31 +2719,18 @@ export default function DeliveryPage() {
     }
     setPlFirstCreating(true);
     try {
-      const plBody: Record<string, unknown> = {
-        productionOrderIds: poIds,
-        providerId: createDOForm.driverId || null,
-        vehicleId: createDOForm.vehicleId || null,
-        driverId: createDOForm.driverPersonId || null,
-        deliveryDate: createDOForm.deliveryDate || "",
-        remarks: createDOForm.remarks,
-      };
-      const postPl = () =>
-        fetch("/api/delivery-orders/packing-list-first", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(plBody),
-        });
-      let r = await postPl();
-      if (r.status === 409 || r.status === 403) {
-        // Customer credit block (BUG-34) — ask for the override reason.
-        const eb: unknown = await r.clone().json().catch(() => null);
-        if (isCreditBlock(eb)) {
-          const reason = await askCreditOverride(confirm, toast, eb);
-          if (!reason) return;
-          plBody.creditOverride = { reason };
-          r = await postPl();
-        }
-      }
+      const r = await fetch("/api/delivery-orders/packing-list-first", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productionOrderIds: poIds,
+          providerId: createDOForm.driverId || null,
+          vehicleId: createDOForm.vehicleId || null,
+          driverId: createDOForm.driverPersonId || null,
+          deliveryDate: createDOForm.deliveryDate || "",
+          remarks: createDOForm.remarks,
+        }),
+      });
       const j = (await r.json().catch(() => ({}))) as {
         success?: boolean;
         data?: {
@@ -2500,6 +2749,7 @@ export default function DeliveryPage() {
       );
       setPlFirstDialogOpen(false);
       setSelectedReadyPOs(new Set());
+      dropConverted(poIds);
       fetchData();
       goTab("packing_list");
     } catch (e) {
@@ -2750,24 +3000,43 @@ export default function DeliveryPage() {
     }
     setPlCreating(true);
     try {
+      // Which DOs are on the list first (owner 2026-12-21: add / remove them here). The server refuses a DO
+      // that already left, one that is on another list, or an empty list.
+      const ids = dos.map((d) => d.id);
+      const before = pl.doIds ?? [];
+      if (ids.length !== before.length || ids.some((x) => !before.includes(x))) {
+        const lr = await fetch(`/api/packing-lists/${pl.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ doIds: ids }),
+        });
+        const lj = (await lr.json().catch(() => ({}))) as { success?: boolean; error?: string };
+        if (!lr.ok || !lj.success) {
+          toast.error(lj.error || "Couldn't change the delivery orders on this list");
+          return;
+        }
+      }
       const truckBody = {
         providerId: plProviderId || null,
         vehicleId: plVehicleId || null,
         driverId: plDriverPersonId || null,
       };
       const failed: string[] = [];
-      for (const d of dos) {
-        try {
-          const tr = await fetch(`/api/delivery-orders/${d.id}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(truckBody),
-          });
-          if (!tr.ok) failed.push(d.doNo);
-        } catch {
-          failed.push(d.doNo);
-        }
-      }
+      // All at once: one after another made "Saving..." sit for as long as the list is long.
+      await Promise.all(
+        dos.map(async (d) => {
+          try {
+            const tr = await fetch(`/api/delivery-orders/${d.id}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(truckBody),
+            });
+            if (!tr.ok) failed.push(d.doNo);
+          } catch {
+            failed.push(d.doNo);
+          }
+        }),
+      );
       if (failed.length) {
         toast.error(
           `Saved, but driver/lorry didn't update on ${failed.length} DO(s): ${failed.slice(0, 3).join(", ")}`,
@@ -2944,21 +3213,11 @@ export default function DeliveryPage() {
     const succeededIds: string[] = [];
     for (const id of doIds) {
       try {
-        const put = (extra: Record<string, unknown> = {}) =>
-          fetch(`/api/delivery-orders/${id}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ status: nextStatus, ...extra }),
-          });
-        let r = await put();
-        if (r.status === 409 || r.status === 403) {
-          // Customer credit block at dispatch (BUG-34) — asked per DO.
-          const eb: unknown = await r.clone().json().catch(() => null);
-          if (isCreditBlock(eb)) {
-            const reason = await askCreditOverride(confirm, toast, eb);
-            if (reason) r = await put({ creditOverride: { reason } });
-          }
-        }
+        const r = await fetch(`/api/delivery-orders/${id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: nextStatus }),
+        });
         if (!r.ok) {
           const body = (await r.json().catch(() => ({}))) as { error?: string };
           failures.push(body?.error || `HTTP ${r.status}`);
@@ -3113,18 +3372,19 @@ export default function DeliveryPage() {
     }
   };
 
-  const handleSubmitPOD = async (pod: ProofOfDelivery) => {
-    if (!podDialog) return;
+  // Owner 2026-11-11: Mark Delivered goes straight to DELIVERED — no Proof of
+  // Delivery form (POD can still be captured on the DO page).
+  const handleMarkDeliveredOne = async (row: DeliveryOrderRow) => {
     try {
-      // 2026-05-27 verifiedSave migration. POD submit transitions DO to
+      // 2026-05-27 verifiedSave migration. Marking delivered transitions DO to
       // DELIVERED which cascades to SO + auto-invoice. Read back so a
       // stale-snapshot 200 doesn't show green when the row didn't move.
       const result = await verifiedSave<DeliveryOrder>({
-        endpoint: `/api/delivery-orders/${podDialog.id}`,
+        endpoint: `/api/delivery-orders/${row.id}`,
         method: "PUT",
-        body: { status: "DELIVERED", proofOfDelivery: pod },
+        body: { status: "DELIVERED" },
         readback: async () => {
-          const r = await fetch(`/api/delivery-orders/${podDialog.id}?_v=${Date.now()}`, {
+          const r = await fetch(`/api/delivery-orders/${row.id}?_v=${Date.now()}`, {
             credentials: "include",
             cache: "no-store",
           });
@@ -3139,12 +3399,11 @@ export default function DeliveryPage() {
       if (result.ok) {
         // Invoice notice (fire-and-forget) — the DELIVERED cascade just
         // auto-created the invoice; email it with the invoice PDF attached.
-        notifyCustomersAfterTransition([podDialog], "DELIVERED");
+        notifyCustomersAfterTransition([row], "DELIVERED");
         // Feature B — surface the silent skip: if the customer has no email
         // on file, nothing was emailed. Warn (non-blocking) so the operator
         // knows to add the email + Resend.
-        warnIfNoCustomerEmail(podDialog, "DELIVERED");
-        setPodDialog(null);
+        warnIfNoCustomerEmail(row, "DELIVERED");
         fetchData();
       } else if (result.reason === "mismatch") {
         toast.error(formatMismatchError(result.diffs));
@@ -3306,12 +3565,50 @@ export default function DeliveryPage() {
       deliveryDate: row.deliveryDate ? row.deliveryDate.split("T")[0] : "",
     });
     setEditItems([...row.items]);
+    setPickedAdd(new Set());
+    setPickedRemove(new Set());
     setEditMode(true);
     setShowAddItemPanel(false);
     setAddItemSearch("");
   };
 
+  // Set when the editor was opened from the full DO page: Save and Cancel go back there.
+  const returnToDoRef = useRef<string>("");
+  const leaveEditorToPage = () => {
+    const came = returnToDoRef.current;
+    returnToDoRef.current = "";
+    // Back to where Edit DO was pressed: that DO's full page.
+    if (came) navigate(-1);
+  };
+
+  const lineCols = [...Object.keys(DO_LINE_WIDTHS)].filter((k) => editMode || k !== "action");
+  const resizer = (column: string) => <ColumnResizer column={column} onStart={lineWidths.startResize} onReset={lineWidths.resetColumn} />;
+
+  // "Edit DO" on the full DO page lands here as /delivery?editDO=<id>: open that DO's editor.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("editDO");
+    if (!id) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    void (async () => {
+      const r = await fetch(`/api/delivery-orders/${encodeURIComponent(id)}?_v=${Date.now()}`, { cache: "no-store" });
+      const j = (await r.json().catch(() => null)) as { data?: DeliveryOrder } | null;
+      if (!j?.data) {
+        toast.error("Couldn't open that delivery order");
+        return;
+      }
+      const row = mapDOToRow(j.data);
+      setDetailDO(row);
+      if (row.status === "DRAFT") {
+        returnToDoRef.current = row.id;
+        enterEditMode(row);
+      }
+    })();
+    // Runs once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const cancelEditMode = () => {
+    leaveEditorToPage();
     setEditMode(false);
     setShowAddItemPanel(false);
     setAddItemSearch("");
@@ -3459,6 +3756,7 @@ export default function DeliveryPage() {
         const updated = mapDOToRow(result.data);
         setDetailDO(updated);
         fetchData();
+        leaveEditorToPage();
       } else if (result.reason === "mismatch") {
         toast.error(formatMismatchError(result.diffs));
       } else if (result.reason === "http") {
@@ -3733,6 +4031,8 @@ export default function DeliveryPage() {
           </span>
         ),
       },
+      // Filter by SOFA / BEDFRAME / ACCESSORY with the funnel on this header (owner 2026-12-21).
+      { key: "itemCategory", label: "Category", type: "text", width: "110px", sortable: true },
       { key: "sizeLabel", label: "Size", type: "text", width: "80px", sortable: true },
       { key: "fabricCode", label: "Fabric", type: "text", width: "80px", sortable: true },
       { key: "customerName", label: "Customer", type: "text", width: "120px", sortable: true },
@@ -3861,6 +4161,8 @@ export default function DeliveryPage() {
           </span>
         ),
       },
+      // Filter by SOFA / BEDFRAME / ACCESSORY with the funnel on this header (owner 2026-12-21).
+      { key: "itemCategory", label: "Category", type: "text", width: "110px", sortable: true },
       { key: "sizeLabel", label: "Size", type: "text", width: "80px", sortable: true },
       { key: "fabricCode", label: "Fabric", type: "text", width: "80px", sortable: true },
       { key: "customerName", label: "Customer", type: "text", width: "120px", sortable: true },
@@ -3926,12 +4228,22 @@ export default function DeliveryPage() {
         key: "setStatus" as keyof ReadyPORow,
         label: "Set Status",
         type: "text",
-        width: "160px",
+        width: "190px",
         align: "left",
         sortable: false,
         render: (_v, row) => {
-          if ((row.itemCategory || "").toUpperCase() !== "SOFA") {
-            return <span className="text-[#9CA3AF]">{"\u2014"}</span>;
+          // The DOs that already took other lines of this sales order (owner 2026-12-21), under the set badge.
+          const { sent, draft } = splitSoDos(row.soDos);
+          const dos = (sent.length > 0 || draft.length > 0) && (
+            <span className="flex flex-col text-xs leading-tight">
+              {sent.length > 0 && <span className="text-[#3E6570]" title={`Other items of ${row.salesOrderNo} left on ${sent.join(", ")}`}>Sent: {sent.join(", ")}</span>}
+              {draft.length > 0 && <span className="text-[#9CA3AF]" title={`Other items of ${row.salesOrderNo} are on a DO that has not left yet`}>On DO (not sent): {draft.join(", ")}</span>}
+            </span>
+          );
+          const badge = (() => {
+          // HK-0153: an accessory of a sofa SO carries the sofa's set (total > 1).
+          if ((row.itemCategory || "").toUpperCase() !== "SOFA" && row.setTotalSiblings <= 1) {
+            return dos ? null : <span className="text-[#9CA3AF]">{"\u2014"}</span>;
           }
           if (row.setComplete) {
             return (
@@ -3944,9 +4256,16 @@ export default function DeliveryPage() {
           return (
             <span
               className="inline-flex items-center rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-200 tabular-nums"
-              title={`Set incomplete \u2014 ${remaining} sibling PO${remaining === 1 ? "" : "s"} still in production. Selection disabled.`}
+              title={`Set incomplete \u2014 ${remaining} still in production. Selection disabled.${(row.setPendingItems ?? []).length ? `\nWaiting for:\n${row.setPendingItems!.join("\n")}` : ""}`}
             >
               {row.setReadySiblings}/{row.setTotalSiblings} {"\u2014"} {remaining} pending
+            </span>
+          );
+          })();
+          return (
+            <span className="flex flex-col items-start gap-0.5">
+              {badge}
+              {dos}
             </span>
           );
         },
@@ -4034,7 +4353,6 @@ export default function DeliveryPage() {
         label: "Packing List",
         width: "110px",
         align: "center",
-        exportValue: (row) => doPackingMap.get(row.id) ?? "",
         render: (_value, row) => {
           const inPL = doPackingMap.get(row.id);
           return inPL ? (
@@ -4080,12 +4398,6 @@ export default function DeliveryPage() {
         // the planned deliveryDate (set at SO/DO creation) with a small
         // "(planned)" tag so operators see SOMETHING to plan against instead
         // of a "-" placeholder.
-        exportValue: (row) =>
-          row.dispatchDate
-            ? row.dispatchDate.slice(0, 10)
-            : row.deliveryDate
-              ? `${row.deliveryDate.slice(0, 10)} (planned)`
-              : "",
         render: (_value, row) => {
           if (row.dispatchDate) {
             return <span>{formatDate(row.dispatchDate)}</span>;
@@ -4101,7 +4413,7 @@ export default function DeliveryPage() {
           return <span>-</span>;
         },
       },
-      { key: "doNo", label: "DO No.", type: "docno", width: "120px", sortable: true },
+      { key: "doNo", label: "DO No.", type: "docno", width: "120px", sortable: true, cellClassName: (r) => cancelledDocNoClass(r.status) },
       {
         key: "customerCount",
         label: "Customers",
@@ -4113,10 +4425,6 @@ export default function DeliveryPage() {
         // customerName as the primary, and bump the count if dropPoints
         // carries multi-drop info). Shows "Houzs Century +1 more" style
         // when the DO is multi-customer.
-        exportValue: (row) => {
-          const drops = (row as DeliveryOrderRow & { dropPoints?: number }).dropPoints ?? 1;
-          return drops > 1 ? `${row.customerName || "-"} +${drops - 1} more` : row.customerName || "";
-        },
         render: (_value, row) => {
           const drops = (row as DeliveryOrderRow & { dropPoints?: number }).dropPoints ?? 1;
           if (drops > 1) {
@@ -4143,16 +4451,6 @@ export default function DeliveryPage() {
         // row.hubState (resolved server-side via delivery_hubs.state on hubId)
         // over the legacy hubBranch (which mirrors customerState — frequently
         // NULL on production rows even when hubId is set).
-        exportValue: (row) => {
-          const states = Array.from(
-            new Set(
-              (row.items || [])
-                .map((it) => (it as DOItem & { hubState?: string }).hubState)
-                .filter((s): s is string => Boolean(s))
-            )
-          );
-          return states.length > 0 ? states.join(", ") : row.hubState || row.hubBranch || "";
-        },
         render: (_value, row) => {
           const states = Array.from(
             new Set(
@@ -4175,12 +4473,6 @@ export default function DeliveryPage() {
         // Distinct SO numbers from items[]. A DO can span multiple SOs
         // (e.g. one truck trip consolidating SO-2604-326 + SO-2604-328);
         // shown comma-separated.
-        exportValue: (row) => {
-          const sos = Array.from(
-            new Set((row.items || []).map((it) => it.salesOrderNo).filter((s): s is string => Boolean(s)))
-          );
-          return sos.length > 0 ? sos.join(", ") : row.salesOrderId || "";
-        },
         render: (_value, row, _index, highlight) => {
           const sos = Array.from(
             new Set(
@@ -4243,7 +4535,6 @@ export default function DeliveryPage() {
         type: "text",
         width: "120px",
         sortable: true,
-        exportValue: (row) => (row.valueSen ?? 0) / 100,
         render: (_value, row) => (
           <span className="font-medium text-[#1F1D1B] tabular-nums">
             {formatCurrency(row.valueSen ?? 0)}
@@ -4256,7 +4547,6 @@ export default function DeliveryPage() {
         type: "status",
         width: "180px",
         sortable: true,
-        exportValue: (row) => STATUS_LABEL[row.status] ?? row.status,
         render: (_value, row) => (
           <div className="flex flex-col gap-0.5 text-xs leading-tight">
             <span className="font-medium">{STATUS_LABEL[row.status] ?? row.status}</span>
@@ -4304,7 +4594,6 @@ export default function DeliveryPage() {
         type: "text",
         width: "180px",
         sortable: true,
-        exportValue: (row) => providers.find((p) => p.id === row.driverId)?.name ?? row.driverId ?? "",
         render: (_value, row) => {
           const company = providers.find((p) => p.id === row.driverId)?.name ?? row.driverId;
           return (
@@ -4374,10 +4663,10 @@ export default function DeliveryPage() {
         action: async () => {
           // 2026-05-27 verifiedSave migration — confirms the status flip
           // landed before reporting success.
-          const dispatch = (extra: Record<string, unknown> = {}) => verifiedSave<DeliveryOrder>({
+          const result = await verifiedSave<DeliveryOrder>({
             endpoint: `/api/delivery-orders/${row.id}`,
             method: "PUT",
-            body: { status: "LOADED", ...extra },
+            body: { status: "LOADED" },
             readback: async () => {
               const r = await fetch(`/api/delivery-orders/${row.id}?_v=${Date.now()}`, {
                 credentials: "include",
@@ -4389,21 +4678,6 @@ export default function DeliveryPage() {
             },
             expect: { status: "LOADED" },
           });
-          let result = await dispatch();
-          // Customer credit block (BUG-34): explain it; re-send with the
-          // override reason when the server allows one.
-          if (!result.ok && result.reason === "http") {
-            let eb: unknown = null;
-            try { eb = JSON.parse(result.body); } catch { /* not JSON */ }
-            if (isCreditBlock(eb)) {
-              const reason = await askCreditOverride(confirm, toast, eb);
-              if (!reason) {
-                fetchData();
-                return;
-              }
-              result = await dispatch({ creditOverride: { reason } });
-            }
-          }
           if (!result.ok) {
             if (result.reason === "mismatch") toast.error(formatMismatchError(result.diffs));
             else if (result.reason === "http") {
@@ -4501,9 +4775,10 @@ export default function DeliveryPage() {
         disabled: row.status !== "LOADED",
       },
       {
-        label: "Mark Delivered (DO Signed)",
+        // Owner 2026-11-11: no Proof of Delivery form — straight to DELIVERED
+        label: "Mark Delivered",
         icon: <CheckCircle2 className="h-3.5 w-3.5" />,
-        action: () => setPodDialog(row),
+        action: () => void handleMarkDeliveredOne(row),
         disabled: row.status !== "LOADED" && row.status !== "IN_TRANSIT",
       },
       {
@@ -4530,6 +4805,56 @@ export default function DeliveryPage() {
         label: "Convert to Delivery Return",
         icon: <Undo2 className="h-3.5 w-3.5" />,
         action: () => navigate(`/delivery-returns?createFrom=${row.id}`),
+        disabled:
+          row.status !== "DELIVERED" && row.status !== "INVOICED",
+      },
+      {
+        // HK-0111: marked delivered by mistake (pieces not sent). The backend
+        // voids the unpaid invoice and undoes the delivery in one batch, and
+        // refuses with a readable reason when it cannot (payment, note,
+        // Delivery Return) — surface that reason verbatim.
+        label: "Reverse to Dispatched",
+        icon: <RotateCcw className="h-3.5 w-3.5" />,
+        action: async () => {
+          if (
+            !(await confirm({
+              title: `Reverse ${row.doNo} to Dispatched?`,
+              message:
+                "Use this when the DO was marked delivered but some items were not sent. Its invoice is voided (only while unpaid), the delivery is undone and the DO goes back to Dispatched with the same DO number. Then use Reverse to Pending Dispatch to remove the items that were not sent, and deliver it again.",
+              danger: true,
+            }))
+          )
+            return;
+          const result = await verifiedSave<DeliveryOrder>({
+            endpoint: `/api/delivery-orders/${row.id}/reverse-to-dispatched`,
+            method: "POST",
+            body: {},
+            readback: async () => {
+              const r = await fetch(`/api/delivery-orders/${row.id}?_v=${Date.now()}`, {
+                credentials: "include",
+                cache: "no-store",
+              });
+              if (!r.ok) return null;
+              const j = (await r.json()) as { success?: boolean; data?: DeliveryOrder } | DeliveryOrder;
+              return (j as { data?: DeliveryOrder })?.data ?? (j as DeliveryOrder) ?? null;
+            },
+            expect: { status: "LOADED" },
+          });
+          if (!result.ok) {
+            if (result.reason === "mismatch") toast.error(formatMismatchError(result.diffs));
+            else if (result.reason === "http") {
+              let parsedErr = result.body;
+              try {
+                const j = JSON.parse(result.body) as { error?: string };
+                if (j.error) parsedErr = j.error;
+              } catch { /* keep raw body */ }
+              toast.error(parsedErr || `Failed to reverse (HTTP ${result.status})`);
+            } else toast.error(`Save failed: ${result.details}`);
+          } else {
+            toast.success(`${row.doNo} is back in Dispatched`);
+          }
+          fetchData();
+        },
         disabled:
           row.status !== "DELIVERED" && row.status !== "INVOICED",
       },
@@ -4710,7 +5035,20 @@ export default function DeliveryPage() {
         {/* Selection actions (Create as Packing List / Mark Dispatched /
             Mark Delivered) all live in the grid card header now, right next
             to the row selection, so they're easy to find. */}
+        {/* The grid's Detail Listing export IS the import template. */}
+        <Button variant="outline" size="sm" onClick={() => setShowImport(true)}>
+          <Upload className="h-3.5 w-3.5" /> Import
+        </Button>
       </div>
+
+      <DocImportDialog
+        docType="do"
+        title="Import delivery orders from a Detail Listing"
+        hint="Edit: Delivery Date / Remarks (keep Line IDs as exported). Create: one row per production order — Item Code plus PO No. (or Ref Doc No. = its SO); leave Doc No. blank or NEW-1."
+        open={showImport}
+        onClose={() => setShowImport(false)}
+        onApplied={fetchData}
+      />
 
       {/* Summary Cards */}
       <div className="grid gap-4 grid-cols-1 sm:grid-cols-4">
@@ -4767,6 +5105,7 @@ export default function DeliveryPage() {
           (src/components/ui/status-tab-strip.tsx), so the page it came from
           can no longer drift away from the pages that followed it. */}
       <StatusTabStrip
+        loading={doLoading && !doRaw}
         variant="underline"
         value={activeTab}
         onChange={(key) => {
@@ -4824,6 +5163,7 @@ export default function DeliveryPage() {
             <DataGrid<ReadyPORow>
               columns={planningColumns}
               data={planningPage}
+              filterValuesData={planningPOs}
               keyField="id"
               // Its own id: a different row type and a different column set
               // from the DO list, so it cannot share that layout.
@@ -4837,9 +5177,10 @@ export default function DeliveryPage() {
               autoGroup={false}
               initialSearch={search}
               onSearchChange={setSearch}
+              onColumnViewChange={setPoColumnView}
               alwaysSearchKeys={PO_SEARCH_KEYS}
             />
-            {!search.trim() && (
+            {!searching && (
               <PagerFooter
                 total={planningPOs.length}
                 noun="production order"
@@ -4896,9 +5237,15 @@ export default function DeliveryPage() {
             </div>
           </CardHeader>
           <CardContent>
+            {setHint && (
+              <p role="status" className="mb-2 text-xs text-amber-700">
+                {setHint}
+              </p>
+            )}
             <DataGrid<ReadyPORow>
               columns={pendingDeliveryColumns}
               data={readyPage}
+              filterValuesData={readyPOs}
               keyField="id"
               gridId="delivery-pending-delivery-pos"
               loading={loading}
@@ -4909,21 +5256,27 @@ export default function DeliveryPage() {
               groupBy="customerState"
               autoGroup={false}
               selectable
+              onDoubleClick={(row) => { if (row.salesOrderId) navigate(`/sales/${row.salesOrderId}`); }}
               initialSearch={search}
               onSearchChange={setSearch}
+              onColumnViewChange={setPoColumnView}
               alwaysSearchKeys={PO_SEARCH_KEYS}
               onSelectionChange={(rows) =>
                 // Drop incomplete SOFA sets defensively — even if the user
                 // clicks the row's checkbox, an incomplete set can't make
                 // it into selectedReadyPOs and therefore can't reach the
                 // Create DO POST. setComplete is true for BF/ACC and for
-                // ready SOFA sets, false only for partial SOFA sets.
-                setSelectedReadyPOs(
-                  new Set(rows.filter((r) => r.setComplete).map((r) => r.id)),
-                )
+                // ready SOFA sets, false only for partial SOFA sets (incl.
+                // their accessories, HK-0153).
+                {
+                  setSelectedReadyPOs(
+                    new Set(rows.filter((r) => r.setComplete).map((r) => r.id)),
+                  );
+                  setSetHint(incompleteSetHint(rows));
+                }
               }
             />
-            {!search.trim() && (
+            {!searching && (
               <PagerFooter
                 total={readyPOs.length}
                 noun="production order"
@@ -4986,6 +5339,7 @@ export default function DeliveryPage() {
               columns={columns}
               data={filteredOrders}
               keyField="id"
+              rowClassName={(r) => cancelledRowClass(r.status)}
               // Column visibility / order / width persist under this id — one
               // layout for the DO list, shared by its four stage tabs, because
               // it is one list. The per-column VALUE filters must NOT be
@@ -4994,8 +5348,18 @@ export default function DeliveryPage() {
               // grid rather than as a filter (BUG-CLASSES C7). Hence the tab in
               // valueFilterKey and not in gridId.
               gridId="delivery-orders-list"
+              // Review G5: a cancelled document is faded, its number struck through.
+              cancelledRow={isCancelledStatusRow}
+              // Review G7: a failed load says so, with Retry, instead of an empty list.
+              error={listLoadError(doRaw, doError)}
+              onRetry={refreshDOs}
               valueFilterKey={activeTab}
-              loading={loading}
+              loading={loading || loadingAllDOs}
+              // Review G3: a header sort / funnel / grouping on a one-page tab
+              // says it covers the loaded rows of N, with "Load all" (browse
+              // view only — the search view already holds every match).
+              totalRows={search.trim() || loadedAllDOs ? undefined : totalDOsServer}
+              onLoadAll={() => { void loadAllTabDOs(); }}
               stickyHeader
               virtualize
               maxHeight="calc(100vh - 280px)"
@@ -5007,17 +5371,21 @@ export default function DeliveryPage() {
               contextMenuItems={getContextMenuItems}
               exportName="delivery-orders"
               exportSheetLabel="Delivery Orders"
-              // One 50-row page per tab is loaded; Export walks the tab's
-              // statuses page by page. Search already loads every match.
-              exportAllRows={search.trim() || !TAB_DO_STATUSES[activeTab] ? undefined : () => {
-                const statuses = TAB_DO_STATUSES[activeTab];
-                return fetchAllPages<DeliveryOrder>((p, l) => `/api/delivery-orders?page=${p}&limit=${l}&status=${statuses.join(",")}`)
-                  .then((rows) => rows
-                    .filter((d) => !d.id.startsWith("virt-"))
-                    .map((d) => mapDOToRow(d, soRefMapRef.current))
-                    .filter((d) => statuses.includes(d.status)));
+              detailExport={{
+                label: "Detail Listing",
+                build: (rows) => buildDoDetailListingAoa(rows, new Map(customersData.map((cu) => [cu.id, cu.code]))),
               }}
-              detailExport={{ label: "Detail Listing", build: (rows) => buildDoDetailListingAoa(rows) }}
+              // The grid holds one 50-row page of this tab (or the search
+              // matches); export every DO of the tab / every search match.
+              fetchAllRows={async () => {
+                const q = search.trim();
+                const url = q
+                  ? `/api/delivery-orders?search=${encodeURIComponent(q)}`
+                  : `/api/delivery-orders?status=${(TAB_DO_STATUSES[activeTab] ?? []).join(",")}`;
+                return (await fetchAllPages<DeliveryOrder>(url))
+                  .filter((d) => !d.id.startsWith("virt-"))
+                  .map((d) => mapDOToRow(d, soRefMapRef.current));
+              }}
             />
 
             {/* Pagination footer — per-tab: total = this tab's statuses only */}
@@ -5241,7 +5609,7 @@ export default function DeliveryPage() {
       {/* ---------- Create DO Dialog ---------- */}
       {createDODialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setCreateDODialog(null)} />
+          <div className="absolute inset-0 bg-black/40" onMouseDown={createDOGuard.onBackdrop} />
           <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto border border-[#E2DDD8]">
             <div className="px-6 py-4 border-b border-[#E2DDD8]">
               <h2 className="text-lg font-bold text-[#1F1D1B]">Create Delivery Order</h2>
@@ -5541,14 +5909,6 @@ export default function DeliveryPage() {
                     ? ` — will create ${plFirstGroups.length} delivery order${plFirstGroups.length === 1 ? "" : "s"}`
                     : ""}
                 </label>
-                {plFirstCreditWarnings.length > 0 && (
-                  <div className="mb-2 bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-800 space-y-1">
-                    {plFirstCreditWarnings.map((w) => (
-                      <p key={w}>{w}</p>
-                    ))}
-                    <p className="font-medium">Creating will ask for an override reason.</p>
-                  </div>
-                )}
                 {plFirstPreviewError ? (
                   <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-xs text-rose-700">
                     {plFirstPreviewError}
@@ -5738,7 +6098,7 @@ export default function DeliveryPage() {
       {/* ---------- Create Packing List Dialog ---------- */}
       {printDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="absolute inset-0 bg-black/40" onClick={() => { if (!plCreating) { setPrintDialog(null); setEditingPL(null); } }} />
+          <div className="absolute inset-0 bg-black/40" onMouseDown={printGuard.onBackdrop} />
           <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-lg mx-4 border border-[#E2DDD8]">
             <div className="px-6 py-4 border-b border-[#E2DDD8]">
               <h2 className="text-lg font-bold text-[#1F1D1B]">
@@ -5746,19 +6106,38 @@ export default function DeliveryPage() {
               </h2>
               <p className="text-xs text-[#6B7280]">
                 {editingPL
-                  ? `Re-assign the driver, lorry & 3PL provider for these ${printDialog.length} delivery order${printDialog.length === 1 ? "" : "s"}. The change is saved onto every DO in the list.`
+                  ? `Add or remove delivery orders, or change the driver, lorry & 3PL provider, for these ${printDialog.length} delivery order${printDialog.length === 1 ? "" : "s"}. The change is saved onto every DO in the list.`
                   : `Groups these ${printDialog.length} delivery order${printDialog.length === 1 ? "" : "s"} into one saved packing list. Print it from the Packing List tab.`}
               </p>
             </div>
             <div className="px-6 py-5 space-y-3">
               <div className="space-y-1 max-h-40 overflow-y-auto">
                 {printDialog.map((d) => (
-                  <div key={d.id} className="flex items-center justify-between text-sm bg-[#FAF9F7] rounded-lg px-3 py-2">
+                  <div key={d.id} className="flex items-center justify-between gap-2 text-sm bg-[#FAF9F7] rounded-lg px-3 py-2">
                     <span className="font-mono font-medium text-[#1F1D1B]">{d.doNo}</span>
-                    <span className="text-[#6B7280]">{d.customerName}{d.hubName ? ` · ${d.hubName}` : ""}</span>
+                    <span className="ml-auto text-right text-[#6B7280]">{d.customerName}{d.hubName ? ` · ${d.hubName}` : ""}</span>
+                    {editingPL && (
+                      <button
+                        type="button"
+                        disabled={plCreating || printDialog.length === 1}
+                        onClick={() => setPrintDialog(printDialog.filter((x) => x.id !== d.id))}
+                        title={printDialog.length === 1 ? "A list needs one DO; delete the list to remove it" : "Take this DO off the list"}
+                        aria-label={`Remove ${d.doNo} from the list`}
+                        className="shrink-0 rounded px-1.5 text-base leading-none text-[#9A3A2D] hover:bg-[#F0ECE9] disabled:opacity-30"
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
+              {editingPL && (
+                <AddDosPicker
+                  disabled={plCreating}
+                  options={deliveryOrders.filter((x) => x.status === "DRAFT" && !printDialog.some((p) => p.id === x.id) && (!doPackingMap.has(x.id) || doPackingMap.get(x.id) === editingPL.packingNo))}
+                  onAdd={(ids) => setPrintDialog([...printDialog, ...deliveryOrders.filter((x) => ids.includes(x.id))])}
+                />
+              )}
 
               {/* Assign the truck for this run — written onto every DO above. */}
               <div className="border-t border-[#E2DDD8] pt-3 space-y-3">
@@ -5798,7 +6177,7 @@ export default function DeliveryPage() {
                       disabled={!plProviderId}
                       className="mt-1 w-full h-9 px-3 rounded-md border border-[#E2DDD8] text-sm focus:outline-none focus:border-[#6B5C32] disabled:bg-[#F9F7F5] disabled:text-[#999]"
                     >
-                      <option value="">{plProviderId ? "— Select —" : "Pick provider first"}</option>
+                      <option value="">{plProviderId ? (plDialogVehicles.some((v) => v.status === "ACTIVE") ? "— Select —" : "No lorry set up for this 3PL") : "Pick provider first"}</option>
                       {plDialogVehicles
                         .filter((v) => v.status === "ACTIVE")
                         .map((v) => (
@@ -5870,7 +6249,7 @@ export default function DeliveryPage() {
       {/* ---------- Transfer to Invoice Dialog ---------- */}
       {invoiceDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="absolute inset-0 bg-black/40" onClick={() => !invoiceLoading && setInvoiceDialog(null)} />
+          <div className="absolute inset-0 bg-black/40" onMouseDown={invoiceGuard.onBackdrop} />
           <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-2xl mx-4 border border-[#E2DDD8] max-h-[90vh] overflow-y-auto">
             <div className="px-6 py-4 border-b border-[#E2DDD8]">
               <h2 className="text-lg font-bold text-[#1F1D1B]">Transfer to Sales Invoice</h2>
@@ -5980,7 +6359,7 @@ export default function DeliveryPage() {
                             </p>
                           </div>
                           <input
-                            type="number"
+                            type="number" inputMode="numeric"
                             min={0}
                             max={l.remainingQty}
                             step={1}
@@ -6050,6 +6429,7 @@ export default function DeliveryPage() {
       {detailDO && (
         <DocumentDetailDrawer
           docNo={detailDO.doNo}
+          wide={editMode}
           docType={editMode ? "Edit Delivery Order" : drawerDocLabel("DELIVERY_ORDER")}
           status={
             <Badge variant="status" status={(detailLive ?? detailDO).status}>
@@ -6233,7 +6613,7 @@ export default function DeliveryPage() {
                     <div>
                       <label className="text-xs text-[#6B7280] font-medium">Drop Points</label>
                       <input
-                        type="number" onFocus={(e) => e.currentTarget.select()}
+                        type="number" inputMode="decimal" onFocus={(e) => e.currentTarget.select()}
                         min={1}
                         value={editForm.dropPoints}
                         onChange={(e) => setEditForm((f) => ({ ...f, dropPoints: e.target.value }))}
@@ -6594,7 +6974,31 @@ export default function DeliveryPage() {
                         />
                       </div>
                     </div>
-                    <div className="max-h-40 overflow-y-auto space-y-1">
+                    {addablePOs.length > 0 && (
+                      <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+                        <label className="flex cursor-pointer items-center gap-2 text-[#3E6570]">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-[#6B5C32]"
+                            checked={addablePOs.every((p) => pickedAdd.has(p.id))}
+                            onChange={(e) => setPickedAdd(e.target.checked ? new Set(addablePOs.map((p) => p.id)) : new Set())}
+                          />
+                          Select all ({addablePOs.length})
+                        </label>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={!addablePOs.some((p) => pickedAdd.has(p.id))}
+                          onClick={() => {
+                            addablePOs.filter((p) => pickedAdd.has(p.id)).forEach(addReadyPOToEdit);
+                            setPickedAdd(new Set());
+                          }}
+                        >
+                          Add selected ({addablePOs.filter((p) => pickedAdd.has(p.id)).length})
+                        </Button>
+                      </div>
+                    )}
+                    <div className="max-h-72 overflow-y-auto space-y-1">
                       {addablePOs.length === 0 ? (
                         <p className="text-xs text-[#6B7280] text-center py-3">No available production orders</p>
                       ) : (
@@ -6602,9 +7006,17 @@ export default function DeliveryPage() {
                           <div
                             key={po.id}
                             className="flex items-center justify-between text-xs bg-white rounded px-2 py-1.5 border border-[#A8CAD2] hover:border-[#A8CAD2] cursor-pointer"
-                            onClick={() => addReadyPOToEdit(po)}
+                            onClick={() =>
+                              setPickedAdd((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(po.id)) next.delete(po.id);
+                                else next.add(po.id);
+                                return next;
+                              })
+                            }
                           >
                             <div className="flex items-center gap-3 flex-wrap">
+                              <input type="checkbox" readOnly checked={pickedAdd.has(po.id)} aria-label={`Select ${po.poNo}`} className="h-4 w-4 accent-[#6B5C32]" />
                               <span className="text-[#3E6570]">{po.poNo}</span>
                               <span className="text-[#6B7280]">{po.salesOrderNo}</span>
                               {/* Customer-side refs so the packer can match the
@@ -6632,27 +7044,55 @@ export default function DeliveryPage() {
                 )}
 
                 <div className="overflow-x-auto border border-[#E2DDD8] rounded-lg">
-                  <table className="w-full text-sm">
+                  <table className="table-fixed text-sm" style={{ width: lineCols.reduce((w, k) => w + lineWidths.widths[k], 0) }}>
+                    <colgroup>
+                      {lineCols.map((k) => (
+                        <col key={k} style={{ width: lineWidths.widths[k] }} />
+                      ))}
+                    </colgroup>
                     <thead className="bg-[#FAF9F7] text-[#6B7280]">
                       <tr>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs">#</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">SO ID</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Customer PO</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Customer SO</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Customer Ref</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Product Code</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Product Name</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs">#{resizer("no")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">SO ID{resizer("soId")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Customer PO{resizer("custPo")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Customer SO{resizer("custSo")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Customer Ref{resizer("custRef")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Product Code{resizer("code")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Product Name{resizer("name")}</th>
                         {/* ONE spec line — fabric / DIVAN + LEG / GAP /
                             T.Heights / special order — replacing the separate
                             Size + Fabric columns and the old "Variant" column,
                             which sliced the product code at the first dash and
                             was not the variant at all. Built by the shared
                             formatter the printed DO uses (see lineSpec). */}
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs">Spec</th>
-                        <th className="text-right px-2.5 py-1.5 font-medium text-xs">Qty</th>
-                        <th className="text-right px-2.5 py-1.5 font-medium text-xs">M³</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs">Rack</th>
-                        {editMode && <th className="text-center px-2.5 py-1.5 font-medium text-xs w-[40px]"></th>}
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs">Spec{resizer("spec")}</th>
+                        <th className="relative text-right px-2.5 py-1.5 font-medium text-xs">Qty{resizer("qty")}</th>
+                        <th className="relative text-right px-2.5 py-1.5 font-medium text-xs">M³{resizer("m3")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs">Rack{resizer("rack")}</th>
+                        {editMode && (
+                          <th className="text-center px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">
+                            {pickedRemove.size > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  pickedRemove.forEach(removeEditItem);
+                                  setPickedRemove(new Set());
+                                }}
+                                className="rounded bg-[#9A3A2D] px-1.5 py-0.5 text-[11px] font-semibold text-white"
+                              >
+                                Remove {pickedRemove.size}
+                              </button>
+                            ) : (
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 accent-[#6B5C32]"
+                                aria-label="Select all lines"
+                                checked={false}
+                                onChange={() => setPickedRemove(new Set(editItems.map((i) => i.id)))}
+                              />
+                            )}
+                          </th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
@@ -6675,24 +7115,38 @@ export default function DeliveryPage() {
                         const refs = lineRefs(item);
                         return (
                         <tr key={item.id} className="border-t border-[#E2DDD8]">
-                          <td className="px-2.5 py-1 text-[#9CA3AF] text-xs whitespace-nowrap">{idx + 1}</td>
-                          <td className="px-2.5 py-1 text-xs text-[#6B7280] whitespace-nowrap">{refs.salesOrderNo || item.poNo || "—"}</td>
-                          <td className="px-2.5 py-1 text-xs text-[#1F1D1B] whitespace-nowrap">{refs.customerPOId || "—"}</td>
-                          <td className="px-2.5 py-1 text-xs text-[#1F1D1B] whitespace-nowrap">{refs.customerSO || "—"}</td>
-                          <td className="px-2.5 py-1 text-xs text-[#6B7280] whitespace-nowrap">{refs.customerRef || "—"}</td>
-                          <td className="px-2.5 py-1 text-xs text-[#6B5C32] whitespace-nowrap">{item.productCode}</td>
-                          <td className="px-2.5 py-1 whitespace-nowrap">
+                          <td className="px-2.5 py-1 text-[#9CA3AF] text-xs overflow-hidden text-ellipsis whitespace-nowrap">{idx + 1}</td>
+                          <td className="px-2.5 py-1 text-xs text-[#6B7280] overflow-hidden text-ellipsis whitespace-nowrap">{refs.salesOrderNo || item.poNo || "—"}</td>
+                          <td className="px-2.5 py-1 text-xs text-[#1F1D1B] overflow-hidden text-ellipsis whitespace-nowrap">{refs.customerPOId || "—"}</td>
+                          <td className="px-2.5 py-1 text-xs text-[#1F1D1B] overflow-hidden text-ellipsis whitespace-nowrap">{refs.customerSO || "—"}</td>
+                          <td className="px-2.5 py-1 text-xs text-[#6B7280] overflow-hidden text-ellipsis whitespace-nowrap">{refs.customerRef || "—"}</td>
+                          <td className="px-2.5 py-1 text-xs text-[#6B5C32] overflow-hidden text-ellipsis whitespace-nowrap">{item.productCode}</td>
+                          <td className="px-2.5 py-1 break-words">
                             <span className="inline-flex flex-col items-start gap-0.5">
                               <span>{item.productName}</span>
                               <RepairPartsBadge repairScope={item.repairScope} productCode={item.productCode} />
                             </span>
                           </td>
-                          <td className="px-2.5 py-1 text-xs text-[#6B7280]">{lineSpec(item) || "—"}</td>
+                          <td className="px-2.5 py-1 text-xs text-[#6B7280] whitespace-normal break-words">{lineSpec(item) || "—"}</td>
                           <td className="px-2.5 py-1 text-right tabular-nums">{item.quantity}</td>
                           <td className="px-2.5 py-1 text-right tabular-nums">{(item.itemM3 * item.quantity).toFixed(2)}</td>
                           <td className="px-2.5 py-1 text-xs text-[#6B7280]">{item.rackingNumber || "—"}</td>
                           {editMode && (
-                            <td className="px-2.5 py-1 text-center">
+                            <td className="px-2.5 py-1 text-center whitespace-nowrap">
+                              <input
+                                type="checkbox"
+                                className="mr-1 h-4 w-4 align-middle accent-[#6B5C32]"
+                                aria-label={`Select line ${item.poNo}`}
+                                checked={pickedRemove.has(item.id)}
+                                onChange={() =>
+                                  setPickedRemove((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(item.id)) next.delete(item.id);
+                                    else next.add(item.id);
+                                    return next;
+                                  })
+                                }
+                              />
                               <button
                                 onClick={() => removeEditItem(item.id)}
                                 className="p-1 rounded hover:bg-[#F9E1DA] text-[#9CA3AF] hover:text-[#7A2E24] transition-colors"
@@ -6804,16 +7258,6 @@ export default function DeliveryPage() {
         </DocumentDetailDrawer>
       )}
 
-      {/* POD Capture Dialog */}
-      {podDialog && (
-        <PODDialog
-          open={!!podDialog}
-          doNo={podDialog.doNo}
-          customerName={podDialog.customerName}
-          onClose={() => setPodDialog(null)}
-          onSubmit={handleSubmitPOD}
-        />
-      )}
       </>}
 
       {/* ================================================================ */}
@@ -6931,7 +7375,7 @@ export default function DeliveryPage() {
           {/* 3PL Create/Edit Dialog */}
           {providerDialog !== null && (
             <div className="fixed inset-0 z-50 flex items-center justify-center">
-              <div className="absolute inset-0 bg-black/40" onClick={() => !providerSaving && setProviderDialog(null)} />
+              <div className="absolute inset-0 bg-black/40" onMouseDown={providerGuard.onBackdrop} />
               <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-5xl mx-4 max-h-[90vh] overflow-y-auto border border-[#E2DDD8]">
                 {/* Sticky header + section pills (house big-dialog style) */}
                 <div className="sticky top-0 bg-white border-b border-[#E2DDD8] rounded-t-xl z-10">
@@ -7089,7 +7533,7 @@ export default function DeliveryPage() {
                                   </td>
                                   <td className="px-3 py-1.5 text-right">
                                     <input
-                                      type="number" min="0" step="0.01"
+                                      type="number" inputMode="decimal" min="0" step="0.01"
                                       onFocus={(e) => e.currentTarget.select()}
                                       value={row.trip}
                                       onChange={(e) => {
@@ -7106,7 +7550,7 @@ export default function DeliveryPage() {
                                   </td>
                                   <td className="px-3 py-1.5 text-right">
                                     <input
-                                      type="number" min="0" step="0.01"
+                                      type="number" inputMode="decimal" min="0" step="0.01"
                                       onFocus={(e) => e.currentTarget.select()}
                                       value={row.drop}
                                       onChange={(e) => {
@@ -7249,7 +7693,7 @@ export default function DeliveryPage() {
                           <div>
                             <label className="text-[10px] text-[#6B7280] font-medium">Cap (m³)</label>
                             <input
-                              type="number" onFocus={(e) => e.currentTarget.select()}
+                              type="number" inputMode="decimal" min={0} onFocus={(e) => e.currentTarget.select()}
                               value={vehicleForm.capacityM3}
                               onChange={(e) => setVehicleForm((f) => ({ ...f, capacityM3: e.target.value }))}
                               className="mt-1 w-full h-8 px-2 rounded border border-[#E2DDD8] text-xs focus:outline-none focus:border-[#6B5C32]"
@@ -7261,7 +7705,7 @@ export default function DeliveryPage() {
                           <div>
                             <label className="text-[10px] text-[#6B7280] font-medium">Override Rate/Trip (RM, legacy)</label>
                             <input
-                              type="number" onFocus={(e) => e.currentTarget.select()}
+                              type="number" inputMode="decimal" min={0} onFocus={(e) => e.currentTarget.select()}
                               step="0.01"
                               value={vehicleForm.ratePerTripRM}
                               onChange={(e) => setVehicleForm((f) => ({ ...f, ratePerTripRM: e.target.value }))}
@@ -7271,7 +7715,7 @@ export default function DeliveryPage() {
                           <div>
                             <label className="text-[10px] text-[#6B7280] font-medium">Override +Drop (RM, legacy)</label>
                             <input
-                              type="number" onFocus={(e) => e.currentTarget.select()}
+                              type="number" inputMode="decimal" min={0} onFocus={(e) => e.currentTarget.select()}
                               step="0.01"
                               value={vehicleForm.ratePerExtraDropRM}
                               onChange={(e) => setVehicleForm((f) => ({ ...f, ratePerExtraDropRM: e.target.value }))}
@@ -7293,7 +7737,7 @@ export default function DeliveryPage() {
                           <div>
                             <label className="text-[10px] text-[#6B7280] font-medium">Length (ft)</label>
                             <input
-                              type="number" onFocus={(e) => e.currentTarget.select()}
+                              type="number" inputMode="decimal" min={0} onFocus={(e) => e.currentTarget.select()}
                               step="0.01"
                               value={vehicleForm.boxLengthFt}
                               onChange={(e) => setVehicleForm((f) => withAutoCap({ ...f, boxLengthFt: e.target.value }))}
@@ -7303,7 +7747,7 @@ export default function DeliveryPage() {
                           <div>
                             <label className="text-[10px] text-[#6B7280] font-medium">Width (ft)</label>
                             <input
-                              type="number" onFocus={(e) => e.currentTarget.select()}
+                              type="number" inputMode="decimal" min={0} onFocus={(e) => e.currentTarget.select()}
                               step="0.01"
                               value={vehicleForm.boxWidthFt}
                               onChange={(e) => setVehicleForm((f) => withAutoCap({ ...f, boxWidthFt: e.target.value }))}
@@ -7313,7 +7757,7 @@ export default function DeliveryPage() {
                           <div>
                             <label className="text-[10px] text-[#6B7280] font-medium">Height (ft)</label>
                             <input
-                              type="number" onFocus={(e) => e.currentTarget.select()}
+                              type="number" inputMode="decimal" min={0} onFocus={(e) => e.currentTarget.select()}
                               step="0.01"
                               value={vehicleForm.boxHeightFt}
                               onChange={(e) => setVehicleForm((f) => withAutoCap({ ...f, boxHeightFt: e.target.value }))}
@@ -7536,6 +7980,72 @@ function PagerFooter({
           Next →
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** Tick several delivery orders and add them to a packing list in one go (owner 2026-12-21). */
+function AddDosPicker({ options, onAdd, disabled }: { options: DeliveryOrderRow[]; onAdd: (ids: string[]) => void; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const chosen = options.filter((o) => picked.has(o.id));
+  if (!open) {
+    return (
+      <button type="button" disabled={disabled} onClick={() => setOpen(true)} className="w-full h-9 rounded-md border border-dashed border-[#6B5C32] text-sm text-[#6B5C32]">
+        + Add delivery orders…
+      </button>
+    );
+  }
+  return (
+    <div className="rounded-md border border-[#A8CAD2] p-2 text-sm">
+      {options.length === 0 ? (
+        <p className="py-2 text-center text-xs text-[#6B7280]">No other delivery order is waiting to be put on a list.</p>
+      ) : (
+        <>
+          <div className="mb-1 flex items-center justify-between gap-2 text-xs">
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" className="h-4 w-4 accent-[#6B5C32]" checked={chosen.length === options.length} onChange={(e) => setPicked(e.target.checked ? new Set(options.map((o) => o.id)) : new Set())} />
+              Select all ({options.length})
+            </label>
+            <button
+              type="button"
+              disabled={disabled || chosen.length === 0}
+              onClick={() => {
+                onAdd(chosen.map((c) => c.id));
+                setPicked(new Set());
+                setOpen(false);
+              }}
+              className="rounded bg-[#6B5C32] px-2.5 py-1 font-semibold text-white disabled:opacity-40"
+            >
+              Add selected ({chosen.length})
+            </button>
+          </div>
+          <div className="max-h-40 space-y-1 overflow-y-auto">
+            {options.map((o) => (
+              <label key={o.id} className="flex cursor-pointer items-center gap-2 rounded bg-[#FAF9F7] px-2 py-1.5">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-[#6B5C32]"
+                  checked={picked.has(o.id)}
+                  onChange={() =>
+                    setPicked((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(o.id)) next.delete(o.id);
+                      else next.add(o.id);
+                      return next;
+                    })
+                  }
+                />
+                <span className="font-mono">{o.doNo}</span>
+                <span className="ml-auto text-right text-xs text-[#6B7280]">
+                  {o.customerName}
+                  {o.hubName ? ` · ${o.hubName}` : ""}
+                </span>
+              </label>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }

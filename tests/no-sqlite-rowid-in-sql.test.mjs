@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 
 const root = new URL("../src/api/", import.meta.url);
-// Known open instance, logged in BUG-CLASSES C32: needs a line order invoice_items does not have.
+// Known open instance, logged in BUG-CLASSES C30: needs a line order invoice_items does not have.
 const KNOWN_OPEN = new Set(["routes/admin.ts"]);
 
 test("no API query names the SQLite-only rowid column", () => {

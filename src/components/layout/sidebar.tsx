@@ -17,7 +17,9 @@ import {
   ChevronLeft,
   ChevronRight,
   BarChart3,
+  Presentation,
   Wrench,
+  CalendarDays,
   PackageOpen,
   Bell,
   Mail,
@@ -54,7 +56,6 @@ import {
   Box,
   Receipt,
   List,
-  ScrollText,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -62,6 +63,8 @@ import { getCurrentUser } from "@/lib/auth";
 import { usePermissions } from "@/lib/use-permission";
 import { prefetchRoute } from "@/dashboard-routes";
 import { markWorkspaceOpenIntent } from "@/lib/workspaceTabs";
+import { useMeetingsUnread } from "@/lib/meetings-unread";
+import { useMailWaiting } from "@/lib/mail-waiting";
 
 interface NavItem {
   name: string;
@@ -76,11 +79,9 @@ interface NavGroup {
   items: NavItem[];
 }
 
-const navigationGroups: NavGroup[] = [
-  // STAGING ONLY (never PR'd into main): latest PRs merged into staging.
-  ...(window.location.hostname.startsWith("staging.")
-    ? [{ label: "PATCH NOTES", items: [{ name: "Patch Notes", href: "/staging-notes", icon: ScrollText }, { name: "Schema Check", href: "/staging-schema", icon: Grid3x3 }, { name: "Mail Outbox", href: "/staging-mail", icon: Mail }] }]
-    : []),
+// Exported for IT Support, which names a request's module after these groups.
+// eslint-disable-next-line react-refresh/only-export-components -- plain data; IT Support reads the group names, and moving it would churn every nav edit
+export const navigationGroups: NavGroup[] = [
   {
     label: "OVERVIEW",
     items: [
@@ -89,10 +90,6 @@ const navigationGroups: NavGroup[] = [
       // dashboard-experimental:read (role-policy withDashboardAccess), so no
       // viewer loses it; /dashboard now redirects here.
       { name: "Dashboard", href: "/dashboard-experimental", icon: LayoutDashboard },
-      // STAGING ONLY (never PR'd into main): 7-day vs 14-day Plant Load.
-      ...(window.location.hostname.startsWith("staging.")
-        ? [{ name: "Dashboard Compare", href: "/dashboard/compare", icon: LayoutDashboard }]
-        : []),
       { name: "Hookka Report", href: "/daily-report", icon: ClipboardCheck },
       { name: "Notifications", href: "/notifications", icon: Bell },
       { name: "Announcements", href: "/announcements", icon: Megaphone },
@@ -106,6 +103,7 @@ const navigationGroups: NavGroup[] = [
       { name: "Delivery Order", href: "/delivery", icon: Truck },
       { name: "Delivery Return", href: "/delivery-returns", icon: Truck },
       { name: "Invoices", href: "/invoices", icon: Receipt },
+      { name: "Invoice Price Summary", href: "/invoices/price-summary", icon: Receipt },
       { name: "Consignment", href: "/consignment", icon: Package, children: [
         { name: "Consignment Order", href: "/consignment", icon: Package },
         { name: "Consignment Note", href: "/consignment/note", icon: ClipboardList },
@@ -171,6 +169,9 @@ const navigationGroups: NavGroup[] = [
       { name: "Fabrics", href: "/inventory/fabrics", icon: Shirt },
       { name: "Stock Value", href: "/inventory/stock-value", icon: Calculator },
       { name: "Stock Adjustments", href: "/inventory/adjustments", icon: Scale },
+      // Quantity-only month-end count: count sheet by type, the filled sheet
+      // read back, usage per item (owner 2026-11-11, WORK-TRACKER 133).
+      { name: "Stock Take", href: "/inventory/stock-take", icon: ClipboardCheck },
       { name: "Warehouse", href: "/warehouse", icon: Warehouse },
     ],
   },
@@ -183,6 +184,8 @@ const navigationGroups: NavGroup[] = [
       { name: "Purchase Return", href: "/purchase-returns", icon: Undo2 },
       { name: "MRP", href: "/planning/mrp", icon: Layers },
       { name: "Suppliers", href: "/procurement/maintenance", icon: Building2 },
+      // Supplier delay score + outstanding PO lines (review pass 2, H2-5 / H2-6).
+      { name: "Procurement Reports", href: "/procurement/reports", icon: BarChart3 },
     ],
   },
   {
@@ -245,7 +248,7 @@ const navigationGroups: NavGroup[] = [
           // Fund Transfer left the menu 2026-10-01: a transfer is now a voucher
           // (Payment Vouchers → New Payment Voucher → Transfer); ?tab=transfer
           // still opens the old page and its entries are listed on the hub.
-          { name: "Cash Position", href: "/accounting?tab=dailycash", icon: Wallet },
+          { name: "Daily Cash Position", href: "/accounting?tab=dailycash", icon: Wallet },
         ],
       },
       {
@@ -255,6 +258,7 @@ const navigationGroups: NavGroup[] = [
           { name: "Stock Take", href: "/accounting?tab=stocktake", icon: Scale },
           { name: "Labour", href: "/accounting?tab=labor", icon: Users },
           { name: "Fixed Assets", href: "/accounting?tab=assets", icon: Building2 },
+          { name: "Contra", href: "/accounting?tab=contra", icon: Scale },
           { name: "Self-check", href: "/accounting?tab=selfcheck", icon: Calculator },
           { name: "Corrections", href: "/accounting?tab=corrections", icon: BookOpen },
         ],
@@ -263,7 +267,9 @@ const navigationGroups: NavGroup[] = [
         name: "Debtors", href: "/accounting?tab=ar", icon: Users, children: [
           { name: "Debtor Aging", href: "/accounting?tab=ar", icon: Users },
           { name: "Debtor List", href: "/accounting?tab=debtors", icon: List },
-          { name: "Other Debtor Bills", href: "/accounting?tab=odebtorbills", icon: BookOpen },
+          // AR Invoices (owner 2026-10-21): sales invoices + other debtor bills in
+          // one list, like AP Invoices; ?tab=odebtorbills lands there too.
+          { name: "AR Invoices", href: "/accounting?tab=arinvoices", icon: BookOpen },
           { name: "Credit Notes", href: "/invoices/credit-notes", icon: FileX },
           { name: "Debit Notes", href: "/invoices/debit-notes", icon: FilePlus },
         ],
@@ -273,9 +279,9 @@ const navigationGroups: NavGroup[] = [
           { name: "Creditor Aging", href: "/accounting?tab=ap", icon: Building2 },
           { name: "Creditor List", href: "/accounting?tab=creditors", icon: List },
           { name: "AP Invoices", href: "/accounting?tab=apinvoices", icon: BookOpen },
-          // Back in the menu (owner 2026-09-29 「other creditor maintenance 放 sidebar
-          // 旁边」): the creditor register, no longer folded under AP Invoices.
-          { name: "Other Creditors", href: "/accounting?tab=ocreditor", icon: Users },
+          // Other Creditors left the menu (owner 2026-10-21 「只留 Creditor List
+          // 一个入口」): the Creditor List adds and edits them in a popup;
+          // ?tab=ocreditor still opens the register page.
           { name: "Supplier Discount", href: "/accounting?tab=supplier-discount", icon: CreditCard },
         ],
       },
@@ -283,6 +289,7 @@ const navigationGroups: NavGroup[] = [
       {
         name: "Setup", href: "/accounting?tab=coa", icon: Settings, children: [
           { name: "Chart of Accounts", href: "/accounting?tab=coa", icon: List },
+          { name: "Currency & FX", href: "/accounting?tab=fx", icon: Wallet },
           { name: "Stock Mapping", href: "/accounting?tab=stockmap", icon: Boxes },
           { name: "Opening Stock", href: "/accounting?tab=openstock", icon: Scale },
           { name: "Opening Balance", href: "/accounting?tab=opening", icon: Scale },
@@ -302,6 +309,9 @@ const navigationGroups: NavGroup[] = [
     items: [
       { name: "Dashboard", href: "/finance-dashboard", icon: BarChart3 },
       { name: "Forecast P&L", href: "/forecast", icon: TrendingUp },
+      // Owner 2026-11-10: the monthly board report, live from the ERP. Gated by
+      // accounting:read (nav-permissions.ts), not forecasts.
+      { name: "Board Report", href: "/board-report", icon: Presentation },
     ],
   },
   {
@@ -315,6 +325,9 @@ const navigationGroups: NavGroup[] = [
     label: "SYSTEM",
     items: [
       { name: "Organisations", href: "/settings/organisations", icon: Building2 },
+      // Ask Claude / ChatGPT about the ERP (MCP connector, owner 2026-11-25).
+      // Every login: their own connections; Super Admin also approves here.
+      { name: "AI Connector", href: "/settings/ai-connector", icon: Bot },
       // "User Management" is injected below (SUPER_ADMIN only) at render time
       { name: "Settings", href: "/settings", icon: Settings },
     ],
@@ -356,6 +369,12 @@ const AGENTS_LINK: NavItem = {
 };
 // IT Support: every login, own tickets only (the Houzs IT Hub holds them).
 // The badge counts tickets IT has answered that this person has not opened.
+// Meetings: every login; rooms shared with every company (the Houzs IT Hub).
+const MEETINGS_LINK: NavItem = {
+  name: "Meetings",
+  href: "/meetings",
+  icon: CalendarDays,
+};
 const IT_SUPPORT_LINK: NavItem = {
   name: "IT Support",
   href: "/it-support",
@@ -417,6 +436,7 @@ export function Sidebar({
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [unreadCount, setUnreadCount] = useState(0);
   const [itUnread, setItUnread] = useState(0);
+  const meetingsUnread = useMeetingsUnread();
   const [orgs, setOrgs] = useState<OrgInfo[]>([]);
   const [activeOrgId, setActiveOrgId] = useState("");
   const [orgDropdownOpen, setOrgDropdownOpen] = useState(false);
@@ -444,6 +464,7 @@ export function Sidebar({
     if (ric) {
       ric(() => prefetchRoute("/dashboard"));
     } else {
+      // eslint-disable-next-line no-restricted-syntax -- inside an effect that clears it in its cleanup
       const t = window.setTimeout(() => prefetchRoute("/dashboard"), 1500);
       return () => window.clearTimeout(t);
     }
@@ -542,12 +563,17 @@ export function Sidebar({
   // that would otherwise lead to a redirect or 403. SUPER_ADMIN gets ["*"]
   // from the backend so hasPermission always returns true for them.
   const { isNavAllowed } = usePermissions();
+  // Mail Center badge: emails waiting on me; no requests without access.
+  const mailWaiting = useMailWaiting(isNavAllowed("/mail-center"));
 
   // Which links to hide is decided by the API and handed over as a list of
   // path prefixes (owner 2026-08-05: "直接从 backend 就挡掉嘛"). The browser
   // never learns which resource guards which page, so the menu cannot drift
   // from the gate that enforces it.
-  const isNavItemAllowed = (href: string): boolean => isNavAllowed(href);
+  // AI Connector is every person's own page (their connections and the AI
+  // changes waiting for their Approve), so it stays in the menu even for an
+  // account whose Settings link is hidden; its API decides what each one sees.
+  const isNavItemAllowed = (href: string): boolean => href === "/settings/ai-connector" || isNavAllowed(href);
 
 
 
@@ -577,6 +603,8 @@ export function Sidebar({
   const groupsWithBadge = navigationGroups.map((group) => {
     let items = group.items.map((item) => {
       if (item.name === "Notifications") return { ...item, badge: unreadCount };
+      // Emails waiting on me (Mail Center parity row 13).
+      if (item.name === "Mail Center") return { ...item, badge: mailWaiting };
       return item;
     });
     if (group.label === "SYSTEM" && isSuperAdmin) {
@@ -604,6 +632,7 @@ export function Sidebar({
         ...items.slice(0, at),
         KPI_LINK,
         AGENTS_LINK,
+        { ...MEETINGS_LINK, badge: meetingsUnread },
         { ...IT_SUPPORT_LINK, badge: itUnread },
         ...items.slice(at),
       ];
@@ -690,8 +719,11 @@ export function Sidebar({
     if (href === "/inventory/adjustments") {
       return pathname === "/inventory/adjustments" || pathname.startsWith("/inventory/adjustments/");
     }
+    if (href === "/inventory/stock-take") {
+      return pathname === "/inventory/stock-take" || pathname.startsWith("/inventory/stock-take/");
+    }
     if (href === "/inventory") {
-      return pathname === "/inventory" || (pathname.startsWith("/inventory/") && !pathname.startsWith("/inventory/stock-value") && !pathname.startsWith("/inventory/fabrics") && !pathname.startsWith("/inventory/adjustments"));
+      return pathname === "/inventory" || (pathname.startsWith("/inventory/") && !pathname.startsWith("/inventory/stock-value") && !pathname.startsWith("/inventory/fabrics") && !pathname.startsWith("/inventory/adjustments") && !pathname.startsWith("/inventory/stock-take"));
     }
     if (href === "/accounting/cash-flow") {
       return pathname === "/accounting/cash-flow" || pathname.startsWith("/accounting/cash-flow/");
@@ -705,6 +737,9 @@ export function Sidebar({
     if (href === "/procurement/pi") {
       return pathname === "/procurement/pi" || pathname.startsWith("/procurement/pi/");
     }
+    if (href === "/procurement/reports") {
+      return pathname === "/procurement/reports" || pathname.startsWith("/procurement/reports/");
+    }
     if (href === "/procurement/maintenance") {
       return pathname === "/procurement/maintenance" || pathname.startsWith("/procurement/maintenance/");
     }
@@ -714,7 +749,7 @@ export function Sidebar({
     // pathname exclusion below stays: the URL IS that path for the one render
     // before the redirect fires, and "Purchase Order" must not flash active.
     if (href === "/procurement") {
-      return pathname === "/procurement" || (pathname.startsWith("/procurement/") && !pathname.startsWith("/procurement/grn") && !pathname.startsWith("/procurement/pi") && !pathname.startsWith("/procurement/maintenance") && !pathname.startsWith("/procurement/in-transit"));
+      return pathname === "/procurement" || (pathname.startsWith("/procurement/") && !pathname.startsWith("/procurement/grn") && !pathname.startsWith("/procurement/pi") && !pathname.startsWith("/procurement/maintenance") && !pathname.startsWith("/procurement/reports") && !pathname.startsWith("/procurement/in-transit"));
     }
     if (href === "/consignment/note") {
       return pathname === "/consignment/note" || pathname.startsWith("/consignment/note/");
@@ -738,7 +773,7 @@ export function Sidebar({
       return pathname === "/invoices/e-invoice" || pathname.startsWith("/invoices/e-invoice/");
     }
     if (href === "/invoices") {
-      return pathname === "/invoices" || (pathname.startsWith("/invoices/") && !pathname.startsWith("/invoices/credit-notes") && !pathname.startsWith("/invoices/debit-notes") && !pathname.startsWith("/invoices/payments") && !pathname.startsWith("/invoices/e-invoice"));
+      return pathname === "/invoices" || (pathname.startsWith("/invoices/") && !pathname.startsWith("/invoices/credit-notes") && !pathname.startsWith("/invoices/debit-notes") && !pathname.startsWith("/invoices/payments") && !pathname.startsWith("/invoices/e-invoice") && !pathname.startsWith("/invoices/price-summary"));
     }
     if (href === "/settings/organisations") {
       return pathname === "/settings/organisations" || pathname.startsWith("/settings/organisations/");
@@ -760,6 +795,8 @@ export function Sidebar({
         />
       )}
       <aside
+        // Already dark in light mode: dark mode leaves it exactly as it is.
+        data-theme="light"
         className={cn(
           "fixed left-0 top-0 z-50 h-screen bg-[#1F1D1B] text-white flex flex-col",
           "transition-transform duration-300 md:transition-all",

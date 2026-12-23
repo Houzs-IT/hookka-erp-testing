@@ -36,7 +36,7 @@ test("the hub: view and product line on the title row, the line shared by the th
 });
 
 test("the statement: same data call, the server's figures, drag-to-reclassify kept", () => {
-  assert.match(st, /fetch\(`\/api\/accounting\/pl-statement\?period=\$\{period\}&line=\$\{line\}\$\{edit \? "&editable=1" : ""\}`\)/);
+  assert.match(st, /fetch\(`\/api\/accounting\/pl-statement\?period=\$\{period\}&line=\$\{line\}\$\{edit \? "&editable=1" : ""\}\$\{basis === "received" \? "&basis=received" : ""\}`\)/);
   assert.match(st, /const shown = foldStatementRows\(rows, collapsed\);/);
   assert.match(st, /const pct = \(v: number \| undefined\) => fmtPctOfSales\(v, net\);/);
   assert.match(st, /const amt = \(v: number \| undefined\) => \(v === undefined \? "" : v === 0 \? "-" : fmtAmt\(v\)\);/);

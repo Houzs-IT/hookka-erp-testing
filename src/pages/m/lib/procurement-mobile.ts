@@ -21,15 +21,17 @@ import { allocateDiscountSen, roundUnitPriceSen } from "../../../lib/unit-price"
 import { isPiEditable } from "../../../lib/purchase-edit-rules";
 import { poItemsSearchText } from "../../../lib/po-items-search";
 import { fmtDate, n, rows, s, type RawRow } from "./do-mobile";
+import { isPoEditable } from "../../../lib/po-editable";
 
 export { n, rows, s, type RawRow };
 
 export type Tone = "neutral" | "info" | "success" | "warning" | "danger";
 export type Section = "po" | "grn" | "pi";
 
-/** Desktop's own date stamp (`new Date().toISOString().split("T")[0]`). */
+/** Desktop's own date stamp: today in Malaysia time (UTC+8, todayYmdMY — main #1217). A UTC date is
+ * yesterday between 00:00 and 08:00 here, and this value is SAVED (received date, cancel note). */
 export function todayIso(now: Date = new Date()): string {
-  return now.toISOString().split("T")[0];
+  return new Date(now.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 export function dateOnly(v: string): string {
   return (v || "").slice(0, 10);
@@ -267,17 +269,24 @@ export type PoSummary = {
   /** null = /stats unavailable, so the desktop rule cannot be applied. */
   overdue: number | null;
   bands: { yellow: number; orange: number; red: number };
-  outstandingLines: number;
+  /** Desktop's "Outstanding Qty": Σ max(0, ordered − received) over every PO that is not RECEIVED or CANCELLED. */
+  outstandingQty: number;
 };
-/** The four summary tiles over the (already supplier-scoped) POs. Search / status / date never change them. */
+/** Desktop index.tsx totalOutstandingQty, whole-dataset: DRAFT, SUBMITTED, CONFIRMED, PARTIAL_RECEIVED and CLOSED all count. */
+export function poOutstandingQtyTotal(list: RawRow[]): number {
+  const raw = list
+    .filter((po) => !["RECEIVED", "CANCELLED"].includes(s(po, "status")))
+    .reduce((sum, po) => sum + rows(po.items).reduce((a, i) => a + Math.max(0, n(i, "quantity") - n(i, "receivedQty")), 0), 0);
+  // Quantities carry 4 decimals at most; rounding drops only the float noise of adding them.
+  return Math.round(raw * 10000) / 10000;
+}
+/** The four summary tiles over every PO, as desktop: search / status / date / supplier never change them. */
 export function poSummary(list: RawRow[], today: string, delivered: ReadonlySet<string> | null): PoSummary {
   const bands = { yellow: 0, orange: 0, red: 0 };
   let overdue = 0;
   let pending = 0;
-  let outstandingLines = 0;
   for (const po of list) {
     if (["SUBMITTED", "CONFIRMED"].includes(s(po, "status"))) pending++;
-    if (poIsOutstanding(po)) outstandingLines += rows(po.items).filter((i) => n(i, "quantity") - n(i, "receivedQty") > 0).length;
     if (delivered && poIsOverdue(po, today, delivered)) {
       overdue++;
       const d = poDaysLate(po, today);
@@ -286,7 +295,7 @@ export function poSummary(list: RawRow[], today: string, delivered: ReadonlySet<
       else if (d >= 1) bands.yellow++;
     }
   }
-  return { total: list.length, pending, overdue: delivered ? overdue : null, bands, outstandingLines };
+  return { total: list.length, pending, overdue: delivered ? overdue : null, bands, outstandingQty: poOutstandingQtyTotal(list) };
 }
 
 // ---- Date filter -----------------------------------------------------------
@@ -392,10 +401,69 @@ export const PO_FLOW: [string, string][] = [
 export const GRN_FLOW: [string, string][] = [["DRAFT", "Draft"], ["CONFIRMED", "Approved"], ["POSTED", "Posted"]];
 export const PI_FLOW: [string, string][] = [["DRAFT", "Draft"], ["CONFIRMED", "Confirmed"], ["PAID", "Paid"]];
 
-export type FlowStep = { label: string; state: "done" | "current" | "pending" };
+/**
+ * A purchase invoice's amount breakdown, with the same arithmetic as desktop PurchaseInvoiceDetail.tsx:
+ * Subtotal = the header subtotal, else the goods lines; SST = the header tax, else per-line tax + any legacy
+ * TAX line; Discount = the lines' shares of the invoice discount; Gross = what the supplier printed before it.
+ */
+export function piBreakdown(pi: RawRow): { gross: number; discount: number; subtotal: number; tax: number; total: number } {
+  const items = rows(pi.items);
+  const goods = items.filter((i) => s(i, "lineType") !== "TAX").reduce((a, i) => a + n(i, "lineTotalSen"), 0);
+  const perLineTax = items.reduce((a, i) => a + n(i, "taxSen"), 0);
+  const legacyTax = items.filter((i) => s(i, "lineType") === "TAX").reduce((a, i) => a + n(i, "lineTotalSen"), 0);
+  const subtotal = n(pi, "subtotalSen") || goods;
+  const tax = n(pi, "taxSen") || perLineTax + legacyTax;
+  const discount = items.reduce((a, i) => a + n(i, "discountSen"), 0);
+  return { gross: subtotal + discount, discount, subtotal, tax, total: subtotal + tax };
+}
+/** An invoice line's unit, as desktop: `uom || poUnit`, and "for N <PO unit>" when billed in another unit than the PO line. */
+export function piLineUnit(it: RawRow): { unit: string; forText: string } {
+  const uom = s(it, "uom");
+  const poUnit = s(it, "poUnit");
+  return { unit: uom || poUnit, forText: uom && poUnit ? `for ${n(it, "poQty")} ${poUnit}` : "" };
+}
+
+/**
+ * One GRN line's quantities, as desktop grn-detail.tsx's Ordered / Received / Accepted / Rejected columns
+ * (+ the rejection reason under a rejected line). `priceText` is the formatted unit price.
+ */
+export function grnLineSpec(it: RawRow, priceText: string): string {
+  const rej = n(it, "rejectedQty");
+  const reason = s(it, "rejectionReason", "rejection_reason");
+  return [
+    `Ordered ${n(it, "orderedQty")}`,
+    `Received ${n(it, "receivedQty")}`,
+    `Accepted ${n(it, "acceptedQty")}`,
+    `Rejected ${rej}`,
+    `${priceText} / unit`,
+    n(it, "invoicedQty") ? `Invoiced ${n(it, "invoicedQty")}` : "",
+    rej > 0 && reason ? `Reason: ${reason}` : "",
+  ].filter(Boolean).join(" · ");
+}
+
+export type FlowStep = { label: string; state: "done" | "current" | "pending" | "skipped" };
 export function flowSteps(flow: [string, string][], status: string): FlowStep[] {
   const idx = flow.findIndex(([k]) => k === status);
   return flow.map(([, label], i) => ({ label, state: idx >= 0 && i < idx ? "done" : i === idx ? "current" : "pending" }));
+}
+/**
+ * The PO timeline from the PO's own data. A PO that was Closed short never reached "Fully Received" (and
+ * one closed with nothing received never reached "Partially Received" either), so those steps read as
+ * skipped, not done. Every other status is the plain flow, as desktop.
+ */
+export function poFlowSteps(po: RawRow): FlowStep[] {
+  const status = s(po, "status");
+  const steps = flowSteps(PO_FLOW, status);
+  if (status !== "CLOSED") return steps;
+  const it = rows(po.items);
+  const received = it.reduce((a, i) => a + n(i, "receivedQty"), 0);
+  const full = it.length > 0 && it.every((i) => n(i, "receivedQty") >= n(i, "quantity"));
+  return steps.map((st, i) => {
+    const key = PO_FLOW[i][0];
+    if (key === "RECEIVED" && !full) return { ...st, state: "skipped" as const };
+    if (key === "PARTIAL_RECEIVED" && received <= 0) return { ...st, state: "skipped" as const };
+    return st;
+  });
 }
 /** PARTIAL_PAID sits on Confirmed (paid in part, not yet Paid). */
 export function piFlowStatus(raw: string): string {
@@ -423,9 +491,11 @@ export function poActions(po: RawRow, linkedGrns: RawRow[], linkedPis: RawRow[])
   const st = s(po, "status");
   const posted = hasPostedGrn(linkedGrns);
   const received = poQtyTotals(po).received;
-  const editable = st !== "CANCELLED" && st !== "RECEIVED" && st !== "CLOSED" && !posted && received === 0;
+  // The one PO edit rule (src/lib/po-editable.ts) — same as desktop list + detail.
+  const editable = isPoEditable({ status: st, items: [{ receivedQty: received }] }, posted);
   const canEmail = ["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED", "RECEIVED"].includes(st);
-  const canCancel = OPEN_PO.includes(st);
+  // Not once a GRN is posted: the server refuses it; Close PO instead.
+  const canCancel = OPEN_PO.includes(st) && !posted;
   const receivable = st === "CONFIRMED" || st === "PARTIAL_RECEIVED";
   let primary: PoActionKey | null = null;
   let secondary: PoActionKey | null = null;
@@ -438,8 +508,12 @@ export function poActions(po: RawRow, linkedGrns: RawRow[], linkedPis: RawRow[])
   } else if (receivable) {
     primary = posted ? "RECEIVE_GOODS" : "CREATE_GRN";
     if (posted) secondary = "MARK_RECEIVED";
-    else if (st === "CONFIRMED") secondary = "MARK_PARTIAL";
+    // BUG-2026-11-28-611: never offered before a GRN is posted (it flipped the
+    // status with nothing received); the server refuses it too.
     if (posted && st === "CONFIRMED") menu.push("MARK_PARTIAL");
+    // Desktop detail.tsx canCloseShort: CONFIRMED / PARTIAL_RECEIVED, with or without a posted GRN (the
+    // office may bill from the PO). It replaces Cancel once a GRN is posted.
+    menu.push("CLOSE");
     if (editable) menu.push("EDIT");
   } else if (st === "RECEIVED") primary = "CLOSE";
 
@@ -506,6 +580,16 @@ export function cancelReasonError(reason: string): string | null {
 export function poCancelBody(notes: string, reason: string, today: string): { status: "CANCELLED"; notes: string } {
   const annotation = `[CANCELLED ${today}: ${reason.trim()}]`;
   return { status: "CANCELLED", notes: notes ? `${notes}\n${annotation}` : annotation };
+}
+/** detail.tsx submitCancel with closeShort: same reason rule, "[CLOSED date: reason]" appended to the notes. */
+export function poCloseBody(notes: string, reason: string, today: string): { status: "CLOSED"; notes: string } {
+  const annotation = `[CLOSED ${today}: ${reason.trim()}]`;
+  return { status: "CLOSED", notes: notes ? `${notes}\n${annotation}` : annotation };
+}
+/** The last "[CLOSED date: reason]" / "[CANCELLED date: reason]" a PO's notes carry ("" when none). */
+export function poStatusReason(notes: string, kind: "CLOSED" | "CANCELLED"): string {
+  const all = [...(notes || "").matchAll(new RegExp(`\\[${kind} [^:\\]]+: ([^\\]]*)\\]`, "g"))];
+  return all.length ? all[all.length - 1][1].trim() : "";
 }
 export const PARTIAL_CANCEL_WARNING =
   "Inventory already received from posted GRNs will NOT be reverted. Run reverse-GRN manually if needed.";
@@ -625,8 +709,11 @@ export function splitResultToast(ok: number, groups: number): string {
 }
 
 /** detail.tsx saveEdits payload. */
-export function poEditBody(lines: PoLine[], h: { expectedDate: string; notes: string }): Record<string, unknown> {
+export function poEditBody(lines: PoLine[], h: { expectedDate: string; notes: string; expectedUpdatedAt?: string }): Record<string, unknown> {
   return {
+    // detail.tsx saveEdits: the version this edit started from. The server answers 409 if someone saved
+    // since, instead of this save silently overwriting theirs.
+    ...(h.expectedUpdatedAt ? { expectedUpdatedAt: h.expectedUpdatedAt } : {}),
     supplierId: lines[0]?.supplierId ?? "",
     supplierName: lines[0]?.supplierName ?? "",
     expectedDate: h.expectedDate,
@@ -773,9 +860,9 @@ export function grnReceiveBody(
 ): { ok: true; body: Record<string, unknown> } | { ok: false; error: string } {
   if (!receivedBy.trim()) return { ok: false, error: RECEIVED_BY_ERROR };
   const lines = rows(po.items)
-    .map((_it, i) => ({ poItemIndex: i, q: qtyByIndex(i) }))
+    .map((it, i) => ({ poItemIndex: i, poItemId: it.id ? String(it.id) : null, q: qtyByIndex(i) }))
     .filter((x) => x.q > 0)
-    .map(({ poItemIndex, q }) => ({ poItemIndex, receivedQty: q, acceptedQty: q, rejectedQty: 0, rejectionReason: "" }));
+    .map(({ poItemIndex, poItemId, q }) => ({ poItemIndex, poItemId, receivedQty: q, acceptedQty: q, rejectedQty: 0, rejectionReason: "" }));
   if (lines.length === 0) return { ok: false, error: RECEIVE_QTY_ERROR };
   return {
     ok: true,
@@ -805,7 +892,67 @@ export function grnActions(g: RawRow): GrnActions {
   if (!cancelled) menu.push("CANCEL");
   if (cancelled) return { primary: null, postBlocked: false, menu };
   if (st !== "POSTED") return { primary: "POST", postBlocked: arrivalOf(g) !== "ARRIVED", menu };
+  // BUG-2026-12-01-711: nothing left to bill on THIS receipt → no Create
+  // Invoice (it invited a duplicate). Judged per receipt, from its own lines,
+  // so a fully billed receipt never hides the button on another receipt of
+  // the same PO.
+  if (grnFullyInvoiced(g)) return { primary: null, postBlocked: false, menu };
   return { primary: "CREATE_INVOICE", postBlocked: false, menu };
+}
+
+/**
+ * BUG-2026-12-01-711: every accepted line of this receipt is billed
+ * (invoicedQty ≥ acceptedQty). A receipt with nothing accepted is not
+ * "fully invoiced" — there is nothing to judge.
+ */
+export function grnFullyInvoiced(g: RawRow): boolean {
+  const lines = rows(g.items).filter((it) => n(it, "acceptedQty") > 0);
+  return lines.length > 0 && lines.every((it) => n(it, "invoicedQty", "invoiced_qty") >= n(it, "acceptedQty"));
+}
+/** Some, not all, of this receipt is billed. */
+export function grnPartlyInvoiced(g: RawRow): boolean {
+  return !grnFullyInvoiced(g) && rows(g.items).some((it) => n(it, "invoicedQty", "invoiced_qty") > 0);
+}
+
+/** The id of the GRN a purchase invoice's auto stock-in makes (api/lib/pi-auto-grn.ts autoGrnIdForPi). */
+export const autoGrnIdForPi = (piId: string): string => `grn-pi-${piId}`;
+
+/**
+ * BUG-2026-12-01-711 (list card): the GRN an invoice card names. The card
+ * looked up only the header `grnId`, which an invoice's own auto stock-in
+ * never sets — so PI-2611-154's card said "No GRN" though it made
+ * GRN-2611-039. Header link first, else the invoice's auto stock-in GRN
+ * (unless that was cancelled). Lines billed against other GRNs are on the
+ * detail page (server linkedGRNs); the list has no line data.
+ */
+export function piListGrn(pi: RawRow, grnById: Map<string, RawRow>): RawRow | null {
+  const hdr = grnById.get(s(pi, "grnId", "grn_id"));
+  if (hdr) return hdr;
+  const auto = grnById.get(autoGrnIdForPi(s(pi, "id")));
+  return auto && s(auto, "status") !== "CANCELLED" ? auto : null;
+}
+
+/**
+ * BUG-2026-12-01-711: which invoices belong on a GRN's lineage. Mobile used
+ * to match only `pi.grnId === grn.id`, but grn_id is set only when the PI is
+ * raised FROM a GRN — a GRN the invoice created (auto stock-in,
+ * "grn-pi-<piId>") never matched, so every such receipt said "Not created".
+ *   • "grn"  — raised from this receipt, or this receipt is its auto stock-in;
+ *   • "po"   — another invoice on the same PO (desktop grn-detail.tsx's rule),
+ *              shown as context, never as "this receipt is billed".
+ * Cancelled / void invoices are left out.
+ */
+export function grnLinkedInvoices(grn: RawRow, invoices: RawRow[]): Array<{ pi: RawRow; via: "grn" | "po" }> {
+  const id = s(grn, "id");
+  const poId = s(grn, "poId", "po_id");
+  const out: Array<{ pi: RawRow; via: "grn" | "po" }> = [];
+  for (const p of invoices) {
+    const st = s(p, "status");
+    if (st === "CANCELLED" || st === "VOID") continue;
+    if ((id && s(p, "grnId", "grn_id") === id) || (id && autoGrnIdForPi(s(p, "id")) === id)) out.push({ pi: p, via: "grn" });
+    else if (poId && s(p, "purchaseOrderId", "purchase_order_id") === poId) out.push({ pi: p, via: "po" });
+  }
+  return out;
 }
 export const GRN_ACTION_PERMS: Record<GrnActionKey, [string, string][]> = {
   POST: [["grn", "update"]],
@@ -906,6 +1053,14 @@ export type PiLine = {
   unitPriceSen: number;
   grnItemId: string | null;
   poId: string | null;
+  /**
+   * The PO LINE this bills (BUG-2026-12-01-710) — as desktop pi/create.tsx
+   * sends it, so the server's per-line ceiling and the auto stock-in do not
+   * have to guess the line from a material code two lines may share.
+   */
+  poItemId?: string | null;
+  /** SST for this line, sen (desktop's per-line SST). */
+  taxSen?: number;
   /** Client-only React key (lineUid); not part of any request body. */
   uid?: string;
   /** Import ceiling (availableQty), when the line came from a GRN / PO. */
@@ -915,6 +1070,35 @@ export type PiLine = {
 /** Qty × unit price (sen), desktop lineGrossSen. */
 export function piLineSen(l: { qty: number; unitPriceSen: number }): number {
   return Math.round((Number(l.qty) || 0) * roundUnitPriceSen(Number(l.unitPriceSen) || 0));
+}
+
+/**
+ * pi/create.tsx totals, as SAVED: the invoice discount is spread over the named lines by gross, and an SST override
+ * above zero replaces the per-line SST, spread by net amount with the last line taking the rounding. All sen.
+ * Returns one discount / tax per line passed in (unnamed lines are not saved, so they get 0).
+ */
+export function piCreateTotals(lines: PiLine[], invoiceDiscountSen = 0, sstOverrideSen = 0) {
+  const named = lines.map((l) => l.materialName.trim() !== "");
+  const gross = lines.map((l, i) => (named[i] ? piLineSen(l) : 0));
+  const discounts = allocateDiscountSen(gross, invoiceDiscountSen);
+  const net = gross.map((g, i) => g - discounts[i]);
+  const sum = (a: number[]) => a.reduce((t, v) => t + v, 0);
+  const grossSen = sum(gross);
+  const discountSen = sum(discounts);
+  const netSen = grossSen - discountSen;
+  const lastNamed = named.lastIndexOf(true);
+  let allocated = 0;
+  const taxes = lines.map((l, i) => {
+    if (!named[i]) return 0;
+    if (!(sstOverrideSen > 0)) return Math.max(0, Math.round(l.taxSen ?? 0));
+    if (netSen <= 0) return 0;
+    if (i === lastNamed) return Math.max(0, sstOverrideSen - allocated);
+    const t = Math.round((sstOverrideSen * net[i]) / netSen);
+    allocated += t;
+    return t;
+  });
+  const taxSen = sum(taxes);
+  return { grossSen, discountSen, taxSen, totalSen: netSen + taxSen, discounts, taxes };
 }
 
 /** pi/create.tsx handleSave, in its order. */
@@ -975,6 +1159,7 @@ export function importLines(source: "grn" | "po", doc: RawRow, qty: Record<strin
             unitPriceSen: n(l, "unitPriceSen"),
             grnItemId: null,
             poId: s(doc, "id"),
+            poItemId: s(l, "id") || null,
             max: n(l, "availableQty"),
           },
     );
@@ -991,6 +1176,7 @@ export function poDeepLinkLines(po: RawRow): PiLine[] {
     unitPriceSen: n(it, "unitPriceSen"),
     grnItemId: null,
     poId: s(po, "id"),
+    poItemId: s(it, "id") || null,
   }));
 }
 /** pi/create.tsx ?grnId= deep-link (GRN "Create Invoice"): lines with something left to invoice. */
@@ -1024,15 +1210,17 @@ export function mergeImport(
   const append = kept.length > 0 && opts.source === "po" && !opts.hasGrnSource;
   const label = opts.source === "grn" ? `From GRN ${opts.docLabel}` : `Created from PO ${opts.docLabel}`;
   if (!append) return { lines: incoming, remarks: label, appended: false };
-  const seen = new Set(kept.map((l) => `${l.poId ?? ""}:${l.materialCode}`));
+  // Keyed by the PO LINE when known (desktop's lineKey): two blank-code lines are not one line.
+  const key = (l: PiLine) => (l.poItemId ? `item:${l.poItemId}` : `${l.poId ?? ""}:${l.materialCode}`);
+  const seen = new Set(kept.map(key));
   return {
-    lines: [...kept, ...incoming.filter((l) => !seen.has(`${l.poId ?? ""}:${l.materialCode}`))],
+    lines: [...kept, ...incoming.filter((l) => !seen.has(key(l)))],
     remarks: opts.prevRemarks ? `${opts.prevRemarks} + PO ${opts.docLabel}` : label,
     appended: true,
   };
 }
 
-/** pi/create.tsx handleSave payload (no per-line tax / discount entry on mobile → 0). */
+/** pi/create.tsx handleSave payload. */
 export function piCreateBody(h: {
   supplierId: string;
   supplierName: string;
@@ -1044,8 +1232,11 @@ export function piCreateBody(h: {
   purchaseOrderId: string | null;
   grnId: string | null;
   lines: PiLine[];
+  invoiceDiscountSen?: number;
+  sstOverrideSen?: number;
 }): Record<string, unknown> {
   const valid = h.lines.filter((l) => l.materialName.trim() !== "");
+  const totals = piCreateTotals(valid, h.invoiceDiscountSen, h.sstOverrideSen);
   const body: Record<string, unknown> = {
     supplierId: h.supplierId,
     supplierName: h.supplierName,
@@ -1055,17 +1246,24 @@ export function piCreateBody(h: {
     purchaseOrgCode: h.purchaseOrgCode,
     supplierInvoiceNo: h.supplierInvoiceNo.trim() || null,
     supplierDoNo: h.supplierDoNo.trim() || null,
-    items: valid.map((l) => ({
+    items: valid.map((l, i) => ({
       materialCode: l.materialCode.trim() || null,
       materialName: l.materialName.trim(),
       supplierSku: l.supplierSku.trim() || null,
       qty: Number(l.qty) || 0,
       unitPriceSen: roundUnitPriceSen(Number(l.unitPriceSen) || 0),
-      taxSen: 0,
-      discountSen: 0,
+      taxSen: totals.taxes[i],
+      discountSen: totals.discounts[i],
       lineType: "STOCKED",
       grnItemId: l.grnItemId ?? null,
-      poId: l.poId ?? h.purchaseOrderId ?? null,
+      // BUG-2026-12-01-710: only a line that really came off a PO says so
+      // (desktop sends `l.poId ?? null`). Stamping the header PO on a
+      // hand-added line made the server measure it against that PO's
+      // ceiling — a valid extra line was refused, or ate the PO's room.
+      poId: l.poId ?? null,
+      poItemId: l.poItemId ?? null,
+      // No `uom`: mobile cannot bill in another unit, and a uom without its
+      // poQty would make the server's ceiling count this line as 0 (HK-0149).
     })),
   };
   if (h.purchaseOrderId) body.purchaseOrderId = h.purchaseOrderId;
@@ -1088,13 +1286,15 @@ export type PiEditLine = {
   /** Line notes round-trip untouched: a PUT replaces every line, so an omitted field would erase it. */
   notes?: string | null;
   /**
-   * The PO this line is billed against, echoed back untouched. The PUT already stores a line's own `poId` (and otherwise
-   * falls back to the HEADER PO), so a client that cannot send it moves every line of a multi-PO invoice onto the header
-   * PO. The GET does not return it yet (proposed backend change, docs/WORK-TRACKER.md item 21), so today this is empty
-   * and nothing changes; the moment the GET returns it, an edit keeps each line where it was.
+   * The PO this line is billed against, echoed back untouched (the GET returns it). The PUT stores a line's own `poId`, and
+   * otherwise falls back to the line's OLD `poId`, then the HEADER PO; sending it keeps every line of a multi-PO invoice where it was.
    */
   poId?: string | null;
-  /** The stored line this is; sent back so the server keeps its id and its PO / GRN link. Null on a line added in the sheet. */
+  /**
+   * The stored line this is. main's PUT mints new line ids on every save, but uses this id to hand the new line its OLD line's
+   * `poItemId`, `uom` and `poQty` (HK-0107, T-006 R8, HK-0149) when the request omits them; without it those are stored empty
+   * (pinned in tests/pi-source-document.test.mjs). Null on a line added in the sheet.
+   */
   id?: string | null;
 };
 export function piEditLines(p: RawRow): PiEditLine[] {
@@ -1158,7 +1358,7 @@ export function piEditBody(
       notes: l.notes ?? null,
       // only when the GET told us: an invented null would be read as "the header PO" and move the line
       ...(l.poId ? { poId: l.poId } : {}),
-      // the line's own id: the server pairs lines by id and keeps the id and the links; a new line has none
+      // the line's own id: main hands the new line its old line's PO line and unit through it; a new line has none
       ...(l.id ? { id: l.id } : {}),
     })),
   };

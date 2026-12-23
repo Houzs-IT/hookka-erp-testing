@@ -1,0 +1,178 @@
+/* Board Report — every .brp-page is exactly one A4 portrait page, on screen and
+   in print. The page body is a flex column: fixed blocks take their height,
+   the one .brp-elastic chart (or .brp-fill block) takes what is left, and
+   overflow is clipped so a page can never spill onto the next sheet. */
+.brp-root {
+  --brp-navy: #13294b;
+  --brp-gold: #b7862c;
+  --brp-green: #1b7f5a;
+  --brp-red: #b4233c;
+  --brp-ink: #1f2430;
+  --brp-muted: #6b7280;
+  --brp-rule: #e2e5ea;
+  --brp-paper: #ffffff;
+  counter-reset: brpage;
+}
+.brp-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.brp-toolbar select { border: 1px solid #d8d2cc; border-radius: 6px; padding: 5px 8px; background: #fff; }
+.brp-btn {
+  display: inline-flex; align-items: center; gap: 6px; border-radius: 6px; padding: 6px 12px;
+  background: var(--brp-navy); color: #fff; font-size: 13px; font-weight: 600; border: 1px solid var(--brp-navy);
+}
+.brp-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.brp-btn.ghost { background: #fff; color: var(--brp-navy); }
+.brp-banner { margin: 8px 0 0; padding: 6px 10px; border-radius: 6px; background: #fbf3e2; color: #6b5c32; font-size: 13px; }
+.brp-hint { margin: 6px 0 12px; color: var(--brp-muted); font-size: 12px; }
+.brp-state { margin: 24px auto; max-width: 640px; padding: 16px; border: 1px solid var(--brp-rule); border-radius: 8px; background: #fff; font-size: 14px; }
+.brp-state.error { border-color: #f1c4cc; background: #fdf3f5; }
+.brp-state .brp-btn { margin-top: 10px; }
+
+.brp-pages { display: flex; flex-direction: column; align-items: center; gap: 18px; overflow-x: auto; padding-bottom: 24px; }
+.brp-page {
+  counter-increment: brpage;
+  width: 210mm; height: 297mm; flex: 0 0 auto;
+  padding: 11mm 13mm 9mm; box-sizing: border-box;
+  background: var(--brp-paper); color: var(--brp-ink);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 6px 18px rgba(0, 0, 0, 0.06);
+  display: flex; flex-direction: column; overflow: hidden;
+  /* Typography (owner 2026-11-18 「字体 字体大小」): ONE sans, IBM Plex Sans — already
+     bundled by finance-v2.css, so every machine and the PDF render the same face
+     (the old Inter / Source Serif 4 were never loaded and fell back per machine).
+     Tabular lining figures so columns of money align digit for digit. */
+  font-family: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 8.5pt; line-height: 1.4;
+  font-variant-numeric: tabular-nums lining-nums; -webkit-font-smoothing: antialiased;
+}
+.brp-head { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid var(--brp-navy); padding-bottom: 5px; margin-bottom: 8px; flex: 0 0 auto; }
+.brp-head h2 { margin: 0; font-size: 17pt; font-weight: 600; letter-spacing: -0.01em; color: var(--brp-navy); }
+.brp-kicker { color: var(--brp-gold); font-size: 7pt; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; }
+.brp-head-month { color: var(--brp-muted); font-size: 9pt; }
+.brp-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
+.brp-foot { flex: 0 0 auto; display: flex; justify-content: space-between; border-top: 1px solid var(--brp-rule); margin-top: 6px; padding-top: 4px; color: var(--brp-muted); font-size: 7pt; }
+.brp-pageno::after { content: "Page " counter(brpage); }
+.brp-body h3 { margin: 6px 0 0; font-size: 9pt; font-weight: 600; color: var(--brp-ink); flex: 0 0 auto; }
+.brp-lead { margin: 0; font-size: 9pt; flex: 0 0 auto; }
+.brp-small { margin: 0; font-size: 6.75pt; line-height: 1.35; color: var(--brp-muted); flex: 0 0 auto; }
+.brp-muted { color: var(--brp-muted); }
+.brp-bullets { margin: 0; padding-left: 16px; flex: 0 0 auto; }
+.brp-bullets li { margin: 2px 0; font-size: 9pt; }
+
+.brp-elastic { flex: 1 1 0; min-height: 120px; position: relative; overflow: hidden; }
+.brp-elastic > svg { position: absolute; inset: 0; }
+.brp-fill { flex: 1 1 0; min-height: 0; overflow: hidden; }
+.brp-charts2 { flex: 1 1 0; min-height: 0; display: grid; grid-template-rows: 1fr 1fr; gap: 6px; }
+.brp-chartcol { display: flex; flex-direction: column; min-height: 0; }
+.brp-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; flex: 0 0 auto; }
+.brp-grid2.brp-fill { flex: 1 1 0; }
+
+.brp-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; flex: 0 0 auto; }
+.brp-tiles.three { grid-template-columns: repeat(3, 1fr); }
+.brp-tiles.five { grid-template-columns: repeat(5, 1fr); }
+.brp-tile { border: 0; border-top: 2px solid var(--brp-navy); border-radius: 0; padding: 5px 2px 4px; background: #fafbfc; }
+.brp-tile.tone-gold { border-top-color: var(--brp-gold); }
+.brp-tile.tone-green { border-top-color: var(--brp-green); }
+.brp-tile.tone-red { border-top-color: var(--brp-red); }
+.brp-tile .lb { font-size: 6.5pt; font-weight: 500; color: var(--brp-muted); text-transform: uppercase; letter-spacing: 0.06em; padding: 0 5px; }
+.brp-tile .vl { font-size: 14pt; font-weight: 600; letter-spacing: -0.01em; color: var(--brp-ink); white-space: nowrap; padding: 0 5px; }
+.brp-cover .brp-tile .vl { font-size: 16pt; }
+.brp-tile .sb { font-size: 7pt; color: var(--brp-muted); padding: 0 5px; }
+
+.brp-table { width: 100%; border-collapse: collapse; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.brp-table { font-size: 8pt; }
+.brp-table th { text-align: right; font-size: 6.5pt; font-weight: 600; color: var(--brp-muted); text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--brp-ink); padding: 2px 4px 3px; white-space: nowrap; }
+.brp-table th:first-child, .brp-table td:first-child { text-align: left; }
+.brp-table td { text-align: right; padding: 2px 4px; border-bottom: 1px solid #f0f1f4; white-space: nowrap; }
+.brp-table td:first-child { white-space: normal; }
+.brp-table tr.strong td { font-weight: 600; border-top: 1px solid var(--brp-ink); border-bottom: 0; }
+.brp-table tr.depth-1 td:first-child { padding-left: 14px; color: #4b5563; }
+.brp-table tr.muted td { color: var(--brp-muted); }
+.brp-table.compact td, .brp-table.compact th { padding: 1.5px 4px; }
+.brp-table.statement { font-size: 7.5pt; }
+.brp-table.statement td { padding: 1px 4px; }
+
+.brp-donut { display: flex; align-items: center; gap: 10px; }
+.brp-donut ul { list-style: none; margin: 0; padding: 0; font-size: 8pt; flex: 1; }
+.brp-donut li { display: flex; align-items: center; gap: 6px; padding: 1px 0; }
+.brp-donut .sw { width: 9px; height: 9px; border-radius: 2px; flex: 0 0 auto; }
+.brp-donut .lb { flex: 1; }
+/* A forecast column beside actual ones (owner review 2026-11-15). */
+.brp-table .brp-fc { font-style: italic; background: #f6f7fa; }
+/* Page 2: the revenue donut with GP / NP stated beside it (owner review 2026-11-15). */
+.brp-split { display: flex; flex-direction: column; gap: 6px; }
+.brp-split-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.brp-split-facts > div { border: 1px solid var(--brp-rule); border-radius: 4px; padding: 4px 6px; display: flex; flex-direction: column; }
+.brp-split-facts span { font-size: 7.5pt; color: var(--brp-muted); text-transform: uppercase; letter-spacing: 0.03em; }
+.brp-split-facts b { font-size: 11pt; }
+.brp-split-facts em { font-style: normal; font-size: 8pt; color: var(--brp-muted); }
+.brp-split-facts p { grid-column: 1 / -1; margin: 0; }
+.brp-sharebars .row { display: grid; grid-template-columns: 34% 1fr 52px; align-items: center; gap: 8px; padding: 2px 0; font-size: 8.5pt; }
+.brp-sharebars .bar { height: 10px; background: #f0f1f4; border-radius: 2px; overflow: hidden; }
+.brp-sharebars .bar > span { display: block; height: 100%; }
+.brp-sharebars .vl { text-align: right; font-variant-numeric: tabular-nums; }
+
+.brp-models { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; gap: 8px; }
+.brp-model { border: 1px solid var(--brp-rule); border-radius: 4px; padding: 5px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.brp-model .ph { flex: 1 1 0; min-height: 40px; display: flex; align-items: center; justify-content: center; background: #f7f7f8; overflow: hidden; }
+.brp-model .ph img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.brp-model .ph span { color: var(--brp-muted); font-size: 8pt; }
+.brp-model .nm { font-weight: 700; color: var(--brp-navy); font-size: 9pt; margin-top: 3px; }
+.brp-model .cd, .brp-model .sz { font-size: 7pt; color: var(--brp-muted); }
+.brp-model .pr { font-size: 8pt; font-weight: 600; }
+.brp-model .pr2 { font-size: 7pt; color: #4b5563; }
+
+.brp-unavailable { border: 1px dashed #e0a3ae; background: #fdf3f5; border-radius: 4px; padding: 8px 10px; color: #7a2232; font-size: 9pt; flex: 0 0 auto; }
+.brp-flags { list-style: none; margin: 0; padding: 0; flex: 0 0 auto; }
+.brp-flags li { padding: 4px 0; border-bottom: 1px solid #f0f1f4; font-size: 9pt; }
+.brp-flags .tag { display: inline-block; min-width: 68px; margin-right: 8px; padding: 0 5px; border-radius: 3px; font-size: 7pt; font-weight: 700; text-align: center; text-transform: uppercase; }
+.brp-flags .lvl-alert .tag { background: #fbe4e8; color: var(--brp-red); }
+.brp-flags .lvl-check .tag { background: #fbf3e2; color: #8a6420; }
+.brp-flags .lvl-info .tag { background: #e8eef7; color: var(--brp-navy); }
+.brp-notes { border: 1px solid var(--brp-rule); border-radius: 4px; padding: 8px 10px; }
+.brp-notes-text { white-space: pre-wrap; font-size: 9.5pt; }
+.brp-notes-edit { width: 210mm; max-width: 100%; box-sizing: border-box; background: #fff; border: 1px solid #d8d2cc; border-radius: 8px; padding: 12px; font-size: 13px; }
+.brp-notes-edit label { display: block; font-weight: 600; margin-bottom: 6px; }
+.brp-notes-edit textarea { width: 100%; box-sizing: border-box; border: 1px solid #d8d2cc; border-radius: 6px; padding: 8px; font: inherit; }
+.brp-notes-edit .row { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+
+@media print {
+  @page { size: A4 portrait; margin: 0; }
+  .brp-root { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .brp-pages { display: block; gap: 0; padding: 0; overflow: visible; }
+  .brp-page { box-shadow: none; margin: 0; break-after: page; page-break-after: always; break-inside: avoid; }
+  .brp-page:last-child { break-after: auto; page-break-after: auto; }
+}
+
+/* Cover letterhead + ranked lists (owner review 2026-11-10) */
+.brp-letterhead { display: flex; align-items: center; gap: 14px; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid #E6E8EC; }
+.brp-letterhead img { height: 40px; width: auto; }
+.brp-letterhead .co { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; color: #13294B; }
+.brp-letterhead .sub { font-size: 10.5px; color: #6B7280; letter-spacing: 0.02em; }
+.brp-rank { list-style: decimal; margin: 4px 0 0; padding-left: 18px; font-size: 11px; }
+.brp-rank li { display: list-item; }
+.brp-rank li > span { display: inline-block; min-width: 70%; }
+.brp-rank li > b { color: #1B7F5A; }
+.brp-rank.low li > b { color: #B4233C; }
+.brp-table tr.brp-subhead td { padding-top: 8px; font-weight: 700; color: #1D4E89; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; }
+
+/* Action titles (owner 2026-11-19, batch 2): the conclusion as the headline,
+   the descriptive title as a small label beneath. */
+.brp-ctitle { flex: 0 0 auto; margin-top: 6px; }
+.brp-body h3.brp-action { margin: 0; font-size: 9.5pt; font-weight: 600; color: var(--brp-ink); letter-spacing: -0.005em; }
+.brp-clabel { font-size: 6.5pt; font-weight: 500; color: var(--brp-muted); text-transform: uppercase; letter-spacing: 0.06em; margin-top: 1px; }
+/* Two charts side by side (waterfall + monthly trend). */
+.brp-charts2.cols { grid-template-rows: none; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+/* Executive summary on the cover (owner 2026-11-19, batch 3). */
+.brp-summary { flex: 0 0 auto; border-left: 3px solid var(--brp-navy); background: #f6f7f9; padding: 7px 12px 8px; margin-top: 4px; }
+.brp-summary-h { font-size: 6.5pt; font-weight: 600; color: var(--brp-gold); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 3px; }
+.brp-summary ul { margin: 0; padding-left: 14px; }
+.brp-summary li { font-size: 9pt; line-height: 1.45; margin: 1px 0; }
+.brp-summary li.watch { color: #7a2232; }
+/* Variance bars (used vs forecast by category). */
+.brp-varbars { display: flex; flex-direction: column; gap: 3px; padding-top: 6px; }
+.brp-varbars .row { display: grid; grid-template-columns: 30% 1fr 62px; align-items: center; gap: 6px; font-size: 7.5pt; }
+.brp-varbars .lb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brp-varbars .track { position: relative; height: 10px; }
+.brp-varbars .mid { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--brp-rule); }
+.brp-varbars .bar { position: absolute; top: 1px; height: 8px; border-radius: 2px; }
+.brp-varbars .vl { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.brp-varbars .vl em { font-style: normal; font-weight: 400; color: var(--brp-muted); }

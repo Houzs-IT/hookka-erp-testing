@@ -2,6 +2,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { COMPANY } from "@/lib/constants";
 import { fmtRM as fmtCurrency, fmtDate, amountInWords, drawLetterhead } from "@/lib/pdf-utils";
+import { pdfFileName } from "./pdf-preview";
 
 // Company name for the signature / footer lines (header now via drawLetterhead).
 const COMPANY_NAME = COMPANY.HOOKKA.name;
@@ -12,7 +13,7 @@ const COMPANY_NAME = COMPANY.HOOKKA.name;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function generateDebitNotePdf(data: any) {
-  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
   const margin = 15;
@@ -208,5 +209,5 @@ export function generateDebitNotePdf(data: any) {
   doc.text(`${COMPANY_NAME}  |  This is a computer-generated document.`, margin, footerY);
   doc.text(`Generated: ${fmtDate(new Date().toISOString())}`, pageW - margin, footerY, { align: "right" });
 
-  doc.save(`${data.dnNo ?? data.noteNumber ?? "DebitNote"}.pdf`);
+  doc.save(pdfFileName(data.dnNo ?? data.noteNumber, data.customerName, "DebitNote"));
 }

@@ -109,6 +109,16 @@ export function todayYmdMY(): string {
   return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+/**
+ * The Malaysia wall clock as a Date whose UTC fields read Malaysian time.
+ * Read it ONLY through getUTC* / setUTC* / toISOString — the local getters
+ * would add the machine's own offset on top. For "today + N days" style maths:
+ * `const d = mytWallClock(); d.setUTCDate(d.getUTCDate() + 14); d.toISOString().slice(0, 10)`.
+ */
+export function mytWallClock(): Date {
+  return new Date(Date.now() + 8 * 60 * 60 * 1000);
+}
+
 export function formatDateTime(date: Date | string): string {
   return new Date(date).toLocaleDateString("en-MY", {
     day: "2-digit",
@@ -292,6 +302,10 @@ export function roundSen(amountSen: number): number {
   return Math.round(amountSen);
 }
 
+export function bedframePrice3Sen(price2Sen: number | null | undefined): number | null {
+  return price2Sen != null && price2Sen > 0 ? roundSen((price2Sen * 11) / 10) : null;
+}
+
 /**
  * Round a sen amount UP to a whole ringgit (a multiple of 100 sen).
  *
@@ -378,8 +392,9 @@ export function distributeRoundSen(parts: number[], totalSen: number): number[] 
  */
 export function formatHours(minutes: number): string {
   if (minutes <= 0) return "-";
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
+  const wholeMinutes = Math.round(minutes);
+  const h = Math.floor(wholeMinutes / 60);
+  const m = wholeMinutes % 60;
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 

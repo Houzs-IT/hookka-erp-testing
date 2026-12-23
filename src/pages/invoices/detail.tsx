@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, todayYmdMY } from "@/lib/utils";
 import { useCachedJson, invalidateCache, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { LockBanner } from "@/components/ui/lock-banner";
@@ -45,6 +45,10 @@ import {
 } from "@/lib/invoice-line-price";
 import { useToast } from "@/components/ui/toast";
 import { moneyFieldToSen, firstMoneyFieldError } from "@/lib/money-field";
+// Review C1-5: photos / videos / PDFs on the invoice and on each line (a line
+// also shows its DO line's and SO line's files, read-only).
+import { DeliveryQualityPhotos, FlowFilesCard, LineFilesButton } from "@/components/flow-files";
+import { useFlowLineFiles } from "@/lib/use-flow-line-files";
 
 const PAYMENT_METHODS = [
   { value: "BANK_TRANSFER", label: "Bank Transfer" },
@@ -93,6 +97,8 @@ export default function InvoiceDetailPage() {
     if (invResp.success && invResp.data) return invResp.data;
     return (invResp as unknown as Invoice) ?? null;
   }, [invResp]);
+  // Review C1-5: every line's files in one request (rights: the component).
+  const lineFiles = useFlowLineFiles("INVOICE", invoice?.id);
   const { data: allInvResp, refresh: refreshAllInvoices } = useCachedJson<{ success?: boolean; data?: Invoice[] }>(invoice ? "/api/invoices" : null);
   const customerInvoices: Invoice[] = useMemo(() => {
     if (!invoice) return [];
@@ -265,7 +271,7 @@ export default function InvoiceDetailPage() {
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("BANK_TRANSFER");
   const [paymentDate, setPaymentDate] = useState(
-    new Date().toISOString().split("T")[0]
+    todayYmdMY()
   );
   const [paymentReference, setPaymentReference] = useState("");
 
@@ -276,16 +282,10 @@ export default function InvoiceDetailPage() {
   useTimeout(() => setToast(null), toast ? 3000 : null);
 
   // Pull the read-only price build-up / customer refs, then render the
-  // A4 invoice. "download" saves the file; "view" opens it on screen.
+  // A4 invoice. "download" saves the file; "view" opens the in-app preview
+  // (Print / Download / Open in new tab) — no popup, so nothing to block.
   const printInvoicePdf = async (mode: "download" | "view" = "download") => {
     if (!invoice) return;
-    // Open the tab now, inside the click — after the awaits below the browser
-    // would treat it as an unsolicited popup and block it.
-    const viewWin = mode === "view" ? window.open("", "_blank") : null;
-    if (mode === "view" && !viewWin) {
-      setToast("Please allow pop-ups to view the invoice.");
-      return;
-    }
     let extras: import("@/lib/generate-invoice-pdf").InvoicePrintExtras = {};
     try {
       const r = await fetch(
@@ -299,17 +299,8 @@ export default function InvoiceDetailPage() {
     } catch {
       /* graceful — PDF still renders without extras */
     }
-    const { downloadUnifiedInvoicePdf, viewUnifiedInvoicePdf } = await import("@/lib/unified-doc-download");
-    if (viewWin) {
-      try {
-        await viewUnifiedInvoicePdf(invoice, extras, viewWin);
-      } catch (e) {
-        viewWin.close();
-        throw e;
-      }
-    } else {
-      await downloadUnifiedInvoicePdf(invoice, extras);
-    }
+    const { downloadUnifiedInvoicePdf } = await import("@/lib/unified-doc-download");
+    await downloadUnifiedInvoicePdf(invoice, extras, mode);
   };
 
   const sendInvoice = async () => {
@@ -610,7 +601,7 @@ export default function InvoiceDetailPage() {
                 size="sm"
                 onClick={() => {
                   setPaymentAmount(String(balanceSen / 100));
-                  setPaymentDate(new Date().toISOString().split("T")[0]);
+                  setPaymentDate(todayYmdMY());
                   setPaymentReference("");
                   setShowPayment(true);
                 }}
@@ -727,9 +718,17 @@ export default function InvoiceDetailPage() {
                     <Calendar className="h-3.5 w-3.5 text-[#9CA3AF]" />
                     <p className="text-xs text-[#9CA3AF] uppercase">Invoice Date</p>
                   </div>
-                  <p className="font-medium text-[#1F1D1B]">
-                    {formatDate(invoice.invoiceDate)}
-                  </p>
+                  {canChangeInvoiceDate(invoice, invResp?.lockReason ?? null) ? (
+                    <InvoiceDateField
+                      invoiceId={invoice.id}
+                      value={String(invoice.invoiceDate ?? "").slice(0, 10)}
+                      onSaved={() => { invalidateCachePrefix("/api/invoices"); refreshInvoice(); refreshAllInvoices(); }}
+                    />
+                  ) : (
+                    <p className="font-medium text-[#1F1D1B]">
+                      {formatDate(invoice.invoiceDate)}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <div className="flex items-center gap-1.5 mb-2">
@@ -947,7 +946,7 @@ export default function InvoiceDetailPage() {
                             {label}
                           </span>
                           <input
-                            type="number"
+                            type="number" inputMode="decimal"
                             min="0"
                             step="0.01"
                             value={shownDraft[k]}
@@ -963,6 +962,15 @@ export default function InvoiceDetailPage() {
                         >
                           <td className="py-3.5 px-4 text-[#9CA3AF] align-top">
                             {idx + 1}
+                            {/* Review C1-5: this line's files + the DO / SO line's. */}
+                            <div className="mt-1">
+                              <LineFilesButton
+                                lineType="INVOICE_LINE"
+                                lineId={item.id}
+                                files={lineFiles}
+                                lineLabel={`Line ${idx + 1} — ${item.productCode || item.productName || ""}`}
+                              />
+                            </div>
                           </td>
                           <td className="py-3.5 px-4 align-top doc-number font-medium text-[#1F1D1B] whitespace-nowrap">
                             {companySO}
@@ -1315,7 +1323,7 @@ export default function InvoiceDetailPage() {
                   className="w-full"
                   onClick={() => {
                     setPaymentAmount(String(balanceSen / 100));
-                    setPaymentDate(new Date().toISOString().split("T")[0]);
+                    setPaymentDate(todayYmdMY());
                     setPaymentReference("");
                     setShowPayment(true);
                   }}
@@ -1450,7 +1458,7 @@ export default function InvoiceDetailPage() {
                   Payment Amount (RM)
                 </label>
                 <input
-                  type="number" onFocus={(e) => e.currentTarget.select()}
+                  type="number" inputMode="decimal" onFocus={(e) => e.currentTarget.select()}
                   step="0.01"
                   min="0"
                   className="w-full border border-[#E2DDD8] rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#6B5C32]/30"
@@ -1603,8 +1611,67 @@ export default function InvoiceDetailPage() {
         />
       )}
 
+      {/* Review C1-5: photos, videos and PDFs on this invoice (resourceType
+          "INVOICE", the phone app's type). */}
+      {invoice && <FlowFilesCard resourceType="INVOICE" resourceId={invoice.id} />}
+
+      {/* DI only: the DO's pre/post-delivery quality photos, read-only (owner YH 2026-11-30). */}
+      {invoice?.deliveryOrderId && <DeliveryQualityPhotos doId={invoice.deliveryOrderId} readOnly />}
+
       {/* Audit trail for this invoice */}
       {invoice && <AuditHistoryPanel resource="invoices" resourceId={invoice.id} />}
     </div>
+  );
+}
+
+// Finance re-dates an unpaid issued invoice (owner 2026-12-07). The server
+// (PUT /api/invoices/:id/invoice-date) holds the rules; this only hides the
+// control where it would certainly be refused.
+function canChangeInvoiceDate(inv: Invoice, lockReason: string | null): boolean {
+  const st = String(inv.status ?? "").toUpperCase();
+  if (st === "CANCELLED" || st === "PAID" || st === "PARTIAL_PAID") return false;
+  if (Number(inv.paidAmount ?? 0) > 0) return false;
+  return !lockReason;
+}
+
+function InvoiceDateField({ invoiceId, value, onSaved }: { invoiceId: string; value: string; onSaved: () => void }) {
+  const { toast } = useToast();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/invoices/${encodeURIComponent(invoiceId)}/invoice-date`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invoiceDate: draft }),
+      });
+      const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+      if (!res.ok || !j.success) { toast.error(j.error || "Could not change the invoice date"); return; }
+      toast.success("Invoice date changed");
+      setEditing(false);
+      onSaved();
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!editing) {
+    return (
+      <p data-invoice-date-edit className="font-medium text-[#1F1D1B]">
+        {formatDate(value)}
+        <button type="button" onClick={() => { setDraft(value); setEditing(true); }} className="ml-2 text-xs font-medium text-[#6B5C32] hover:underline">
+          Change
+        </button>
+      </p>
+    );
+  }
+  return (
+    <span data-invoice-date-edit className="inline-flex flex-wrap items-center gap-2">
+      <input type="date" value={draft} onChange={(e) => setDraft(e.target.value)} className="h-7 rounded border border-[#E2DDD8] px-1.5 text-sm" disabled={busy} />
+      <button type="button" disabled={busy || !draft || draft === value} onClick={() => void save()} className="text-xs font-semibold text-[#6B5C32] hover:underline disabled:opacity-50">Save</button>
+      <button type="button" disabled={busy} onClick={() => setEditing(false)} className="text-xs text-[#6B7280] hover:underline">Cancel</button>
+      <span className="w-full text-xs text-[#9CA3AF]">The due date moves to the end of the next month.</span>
+    </span>
   );
 }

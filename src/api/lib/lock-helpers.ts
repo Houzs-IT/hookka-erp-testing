@@ -1,3 +1,4 @@
+import { CN_PER_INVOICE_SQL, ensureCnAllocations } from "./cn-allocations";
 // ---------------------------------------------------------------------------
 // Cascade lock helpers — prevent upstream document edits when a downstream
 // document already exists.
@@ -54,15 +55,15 @@ export async function checkSalesOrderLocked(
 /**
  * Consignment Order lock — TWO triggers:
  *   1. Any of its production orders has reached COMPLETED.
- *   2. A Consignment Note has been created against the parent customer
+ *   2. A Consignment Note has been created against THIS CO
  *      (parallel to "DO created → SO locks" on the SO side; CN is the
  *      shipment doc for CO).
  *
- * NOTE: The CN check below uses the legacy `consignment_notes` table by
- * customerId because there is no consignment_notes.consignmentOrderId FK
- * yet (PR 5 will add it when the proper CN shipment shape lands). For
- * now the customerId proxy is conservative — it locks the CO if ANY CN
- * exists for the same customer, which is the safer error.
+ * The CN check keys on consignment_notes.consignmentOrderId (mig 0066).
+ * It used to key on customerId, from before that column existed, so one CN
+ * for Houzs Century locked every later Houzs Century CO (HK-0123:
+ * CO-2610-022 refused because of CGN-2610-001, which belongs to
+ * CO-2610-002).
  */
 export async function checkConsignmentOrderLocked(
   db: D1Database,
@@ -80,11 +81,10 @@ export async function checkConsignmentOrderLocked(
     return `Cannot edit Consignment Order — Production Order ${poRow.poNo} is already COMPLETED. Cancel the production order first to unlock the CO.`;
   }
 
-  // 2. CN exists check (proxy via customerId until PR 5 adds the FK).
+  // 2. CN exists check.
   const cnRow = await db
     .prepare(
-      `SELECT noteNumber FROM consignment_notes WHERE customerId IN
-         (SELECT customerId FROM consignment_orders WHERE id = ?) LIMIT 1`,
+      `SELECT noteNumber FROM consignment_notes WHERE consignmentOrderId = ? LIMIT 1`,
     )
     .bind(consignmentOrderId)
     .first<{ noteNumber: string }>();
@@ -129,13 +129,11 @@ export async function checkProductionOrderLocked(
       return `Cannot edit Production Order — Delivery Order ${doRow.doNo} already exists for the parent Sales Order. Delete or cancel the DO first to unlock the PO.`;
     }
   }
-  // Check consignment_notes for the CO side (legacy table for now —
-  // will be repurposed as the proper CN shipment table in PR 5).
+  // Check consignment_notes for the CO side.
   if (po.consignmentOrderId) {
     const cnRow = await db
       .prepare(
-        `SELECT noteNumber FROM consignment_notes WHERE customerId IN
-           (SELECT customerId FROM consignment_orders WHERE id = ?) LIMIT 1`,
+        `SELECT noteNumber FROM consignment_notes WHERE consignmentOrderId = ? LIMIT 1`,
       )
       .bind(po.consignmentOrderId)
       .first<{ noteNumber: string }>();
@@ -221,9 +219,11 @@ export async function issuedNotesOnInvoice(
   invoiceId: string,
 ): Promise<string[]> {
   type R = { noteNumber?: string | null; note_number?: string | null };
+  // A note may credit several invoices (credit_note_allocations, 2026-12-07).
+  await ensureCnAllocations(db);
   const [cn, dn] = await Promise.all([
     db
-      .prepare("SELECT noteNumber FROM credit_notes WHERE invoiceId = ? AND status IN ('APPROVED','POSTED')")
+      .prepare(`SELECT noteNumber FROM ${CN_PER_INVOICE_SQL} credit_notes WHERE invoiceId = ? AND status IN ('APPROVED','POSTED')`)
       .bind(invoiceId)
       .all<R>(),
     db
@@ -367,7 +367,7 @@ export async function checkRawMaterialDeleteLocked(
  */
 export async function checkRawMaterialUomLocked(
   db: D1Database,
-  rm: { id: string; itemCode: string; balanceQty: number | null },
+  rm: { id: string; itemCode: string; balanceQty: number | null; orgId: string },
 ): Promise<string | null> {
   const parts: string[] = [];
   const bal = Number(rm.balanceQty) || 0;
@@ -378,11 +378,11 @@ export async function checkRawMaterialUomLocked(
          (SELECT COUNT(*) FROM rm_batches WHERE rmId = ? AND remainingQty > 0) AS batches,
          (SELECT COUNT(*) FROM purchase_order_items poi
             JOIN purchase_orders po ON po.id = poi.purchaseOrderId
-           WHERE po.status NOT IN ('RECEIVED', 'CLOSED', 'CANCELLED')
+           WHERE po.orgId = ? AND po.status NOT IN ('RECEIVED', 'CLOSED', 'CANCELLED')
              AND COALESCE(NULLIF(TRIM(poi.material_code), ''),
                           TRIM(SPLIT_PART(poi.materialName, ' - ', 1))) = ?) AS pos`,
     )
-    .bind(rm.id, rm.itemCode)
+    .bind(rm.id, rm.orgId, rm.itemCode)
     // Lowercase single-word aliases: Postgres folds unquoted aliases, and
     // COUNT(*) can arrive as a string (bigint).
     .first<{ batches: number | string; pos: number | string }>();
@@ -392,6 +392,19 @@ export async function checkRawMaterialUomLocked(
   if (poLines) parts.push(`${poLines} open purchase order line(s)`);
   if (parts.length === 0) return null;
   return `Cannot change the UOM of ${rm.itemCode}: it has ${parts.join(", ")}, all counted in the current unit. Clear those first.`;
+}
+
+/**
+ * How a raw material's unit change is gated. A plain change runs the stock lock
+ * above (quantities are counted in the current unit). A relabel says the
+ * quantities are already in the new unit — the unit label was wrong, as with
+ * PC151-01 / 02 / 17 after a merge kept ROLL on metre stock (owner 2026-11-11
+ * 「用mtr」) — so it skips the lock, but only a Super Admin may do it.
+ */
+export function uomChangeGate(p: { uomChanged: boolean; relabel: boolean; role: string | undefined }): "none" | "lock-check" | "relabel" | "forbidden" {
+  if (!p.uomChanged) return "none";
+  if (!p.relabel) return "lock-check";
+  return (p.role ?? "").toUpperCase() === "SUPER_ADMIN" ? "relabel" : "forbidden";
 }
 
 /**

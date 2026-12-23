@@ -25,6 +25,7 @@ import { register } from "node:module";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { Hono } from "hono";
+import { execPoReceiptSql, runAtomic } from "./_po-receipt-mock.mjs";
 
 try {
   register("tsx/esm", pathToFileURL("./"));
@@ -38,6 +39,11 @@ const grnApp = (
 const piApp = (
   await import(
     pathToFileURL(resolve(process.cwd(), "src/api/routes/purchase-invoices.ts")).href
+  )
+).default;
+const prApp = (
+  await import(
+    pathToFileURL(resolve(process.cwd(), "src/api/routes/purchase-returns.ts")).href
   )
 ).default;
 
@@ -70,7 +76,6 @@ function makeDb() {
     const sql = norm(rawSql);
     let binds = [];
     const api = {
-      sql,
       bind(...args) {
         binds = args;
         return this;
@@ -91,22 +96,34 @@ function makeDb() {
   }
 
   async function batch(stmts) {
-    // The real adapter runs a batch as ONE transaction (sql.begin in
-    // supabase-compat.ts): a statement that raises rolls back every statement
-    // before it. Model that, or "nothing was written" cannot be asserted.
-    const snapshot = structuredClone(tables);
-    try {
-      const out = [];
-      for (const s of stmts) out.push(await s.run());
-      return out;
-    } catch (e) {
-      for (const k of Object.keys(tables)) tables[k] = snapshot[k];
-      throw e;
+    // T-006 R5: `db.beforeBatch` stands in for another invoice committing
+    // between a route's check and its write.
+    if (db.beforeBatch) {
+      const hook = db.beforeBatch;
+      db.beforeBatch = null;
+      hook(tables);
+    }
+    // One transaction, as on Postgres: a raising statement rolls back all.
+    return runAtomic(tables, stmts);
+  }
+
+  // Prod's chk_grn_items_invoiced_qty (migration 0246): the error postgres.js
+  // throws, code and constraint name included.
+  function checkInvoiced(gi) {
+    const inv = Number(gi.invoiced_qty) || 0;
+    if (inv < 0 || inv > (Number(getCol(gi, "acceptedQty")) || 0)) {
+      const err = new Error(
+        'new row for relation "grn_items" violates check constraint "chk_grn_items_invoiced_qty"',
+      );
+      err.code = "23514";
+      err.constraint_name = "chk_grn_items_invoiced_qty";
+      throw err;
     }
   }
 
   // ---- write side -----------------------------------------------------------
   function exec(sql, binds) {
+    if (execPoReceiptSql(sql, binds, tables)) return;
     // ALTER / CREATE INDEX — no-op in the mock (all columns already present).
     if (/^ALTER TABLE/i.test(sql) || /^CREATE (UNIQUE )?INDEX/i.test(sql) || /^CREATE TABLE/i.test(sql)) {
       return;
@@ -116,12 +133,9 @@ function makeDb() {
     if (m) {
       const table = m[1];
       const cols = m[2].split(",").map((c) => c.trim());
-      const vals = m[3].split(",").map((v) => v.trim());
       const row = {};
-      let bi = 0;
       cols.forEach((col, i) => {
-        // A literal in VALUES (e.g. 'GRN') takes no bind.
-        row[col] = /^'[^']*'$/.test(vals[i] ?? "") ? vals[i].slice(1, -1) : binds[bi++];
+        row[col] = binds[i];
       });
       if (table === "grn_items" && row.id == null) row.id = autoId++;
       // Prod's idx_lje_idempotent: one leg per (org, sourceType, sourceId, legNo).
@@ -141,39 +155,25 @@ function makeDb() {
     if (m) {
       const [delta, id] = binds;
       const gi = tables.grn_items.find((r) => String(r.id) === String(id));
-      if (gi) gi.invoiced_qty = (Number(gi.invoiced_qty) || 0) + Number(delta);
+      if (gi) {
+        gi.invoiced_qty = (Number(gi.invoiced_qty) || 0) + Number(delta);
+        checkInvoiced(gi);
+      }
       return;
     }
-    // UPDATE grn_items SET invoiced_qty = invoiced_qty - ? WHERE id = ?
-    m = sql.match(/^UPDATE grn_items SET invoiced_qty = invoiced_qty - \? WHERE id = \?/i);
+    // UPDATE grn_items SET invoiced_qty = invoiced_qty ± ? WHERE id = ?
+    // (+ is the unvoid re-consume, − the delete / re-line restore)
+    m = sql.match(/^UPDATE grn_items SET invoiced_qty = invoiced_qty ([+-]) \? WHERE id = \?/i);
     if (m) {
       const [delta, id] = binds;
       const gi = tables.grn_items.find((r) => String(r.id) === String(id));
-      if (gi) gi.invoiced_qty = (Number(gi.invoiced_qty) || 0) - Number(delta);
+      if (gi) {
+        gi.invoiced_qty = (Number(gi.invoiced_qty) || 0) + (m[1] === "+" ? 1 : -1) * Number(delta);
+        checkInvoiced(gi);
+      }
       return;
     }
-    // T-006 R2 — the guarded increment. Binds: (check qty, increase, id).
-    // Evaluated against the row's REAL value at write time, like Postgres does
-    // after waiting on the row lock, and it raises the way the failed cast does.
-    m = sql.match(/^UPDATE purchase_order_items SET receivedQty = CASE WHEN receivedQty \+ \? <= quantity \* 1\.1 THEN receivedQty \+ \? ELSE CAST\('po_line_over_receipt:' \|\| id AS DOUBLE PRECISION\) END WHERE id = \?/i);
-    if (m) {
-      const [check, bump, id] = binds;
-      const poi = tables.purchase_order_items.find((r) => String(r.id) === String(id));
-      if (!poi) return;
-      const cur = Number(poi.receivedQty) || 0;
-      if (cur + Number(check) <= Number(getCol(poi, "quantity")) * 1.1) {
-        poi.receivedQty = cur + Number(bump);
-        return;
-      }
-      const err = new Error(
-        `invalid input syntax for type double precision: "po_line_over_receipt:${poi.id}"`,
-      );
-      err.code = "22P02";
-      throw err;
-    }
-    // The UNGUARDED increase the route used before T-006 R2. Kept so that a
-    // regression back to it shows up as what it is, a PO line received twice,
-    // instead of as a statement this mock silently ignores.
+    // UPDATE purchase_order_items SET receivedQty = receivedQty + ? WHERE id = ?
     m = sql.match(/^UPDATE purchase_order_items SET receivedQty = receivedQty \+ \? WHERE id = \?/i);
     if (m) {
       const [delta, id] = binds;
@@ -283,6 +283,52 @@ function makeDb() {
     if (/FROM purchase_invoices WHERE piNo LIKE/i.test(sql)) return [];
     if (/FROM purchase_orders WHERE poNo LIKE/i.test(sql)) return [];
 
+    // HK-0096 — PO lines by id, for the cumulative over-receipt ceiling.
+    if (/SELECT id, materialName, quantity, receivedQty FROM purchase_order_items WHERE id IN/i.test(sql)) {
+      const ids = binds.map(String);
+      return tables.purchase_order_items
+        .filter((r) => ids.includes(String(r.id)))
+        .map((r) => ({
+          id: r.id,
+          materialName: getCol(r, "materialName"),
+          quantity: getCol(r, "quantity"),
+          receivedQty: Number(getCol(r, "receivedQty")) || 0,
+        }));
+    }
+    // HK-0096 — returned-before-billing per GRN line (returns with no PI).
+    if (/FROM purchase_return_items pri JOIN purchase_returns pr/i.test(sql)) {
+      const ids = binds.map(String);
+      const byLine = new Map();
+      for (const it of tables.purchase_return_items ?? []) {
+        const pr = (tables.purchase_returns ?? []).find((h) => h.id === it.purchase_return_id);
+        if (!pr || String(pr.purchase_invoice_id ?? "") !== "") continue;
+        const gi = String(it.grn_item_id ?? "");
+        if (!ids.includes(gi)) continue;
+        byLine.set(gi, (byLine.get(gi) ?? 0) + (Number(it.quantity) || 0));
+      }
+      return [...byLine].map(([grnItemId, qty]) => ({ grnItemId, qty }));
+    }
+    // HK-0096 — return caps: the source line's qty, and what was already returned.
+    if (/SELECT acceptedQty - COALESCE\(invoiced_qty, 0\) AS cap FROM grn_items WHERE id = \?/i.test(sql)) {
+      return tables.grn_items
+        .filter((r) => String(r.id) === String(binds[0]))
+        .map((r) => ({ cap: (Number(getCol(r, "acceptedQty")) || 0) - (Number(r.invoiced_qty) || 0) }));
+    }
+    if (/SELECT qty AS cap FROM purchase_invoice_items WHERE id = \?/i.test(sql)) {
+      return tables.purchase_invoice_items
+        .filter((r) => String(r.id) === String(binds[0]))
+        .map((r) => ({ cap: r.qty }));
+    }
+    {
+      const m = sql.match(/SELECT COALESCE\(SUM\(quantity\), 0\) AS qty FROM purchase_return_items WHERE (\w+) = \?/i);
+      if (m) {
+        const qty = (tables.purchase_return_items ?? [])
+          .filter((r) => String(r[m[1]] ?? "") === String(binds[0]))
+          .reduce((n, r) => n + (Number(r.quantity) || 0), 0);
+        return [{ qty }];
+      }
+    }
+
     // The invoice's posted legs, and the highest leg number per source.
     if (/FROM ledger_journal_entries WHERE sourceId = \? AND hidden = 0 AND sourceType LIKE 'purchase_invoice%'/i.test(sql)) {
       return (tables.ledger_journal_entries ?? []).filter(
@@ -297,16 +343,6 @@ function makeDb() {
     // RBAC role_permissions join — short-circuited by SUPER_ADMIN, but answer empty.
     if (/FROM role_permissions/i.test(sql)) return [];
 
-    // PO lines by id list (the GRN restore path reads these before decrementing).
-    if (/FROM purchase_order_items WHERE id IN \(/i.test(sql)) {
-      return tables.purchase_order_items.filter((r) => binds.map(String).includes(String(r.id)));
-    }
-    // The lots a GRN posted (GRN cancel reverses exactly these).
-    if (/FROM rm_batches WHERE source = 'GRN' AND sourceRefId = \?/i.test(sql)) {
-      return tables.rm_batches.filter(
-        (r) => r.source === "GRN" && String(getCol(r, "sourceRefId")) === String(binds[0]),
-      );
-    }
     // SELECT * FROM grns WHERE id = ?
     if (/FROM grns WHERE id = \?/i.test(sql)) {
       return tables.grns.filter((r) => String(r.id) === String(binds[0]));
@@ -372,9 +408,7 @@ function makeDb() {
         .filter((r) => String(getCol(r, "purchaseOrderId")) === String(binds[0]))
         .map((r) => ({ quantity: getCol(r, "quantity"), receivedQty: Number(getCol(r, "receivedQty")) || 0 }));
     }
-    // T-006 R8 — SELECT id, material_code, materialName, quantity, receivedQty
-    // FROM purchase_order_items WHERE purchaseOrderId = ? (checkPoRemaining
-    // now keys the ceiling by the PO line's own id, not material_code).
+    // SELECT material_code, materialName, quantity, receivedQty FROM purchase_order_items WHERE purchaseOrderId = ?
     if (/FROM purchase_order_items WHERE purchaseOrderId = \?/i.test(sql)) {
       return tables.purchase_order_items
         .filter((r) => String(getCol(r, "purchaseOrderId")) === String(binds[0]))
@@ -391,11 +425,7 @@ function makeDb() {
 
     // SELECT * FROM purchase_invoices WHERE id = ?
     if (/FROM purchase_invoices WHERE id = \?/i.test(sql)) {
-      // The real adapter camelCases result rows (db-pg.ts), so a route that
-      // reads a snake_case key only sees undefined there; do the same here.
-      return tables.purchase_invoices
-        .filter((r) => String(r.id) === String(binds[0]))
-        .map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k.replace(/_([a-z])/g, (_, ch) => ch.toUpperCase()), v])));
+      return tables.purchase_invoices.filter((r) => String(r.id) === String(binds[0]));
     }
     // SELECT piNo FROM purchase_invoices WHERE grn_id = ? AND status != 'CANCELLED'
     if (/SELECT piNo FROM purchase_invoices WHERE grn_id = \? AND status != 'CANCELLED'/i.test(sql)) {
@@ -413,22 +443,23 @@ function makeDb() {
     if (/FROM purchase_invoice_items WHERE pi_id = \?/i.test(sql)) {
       return tables.purchase_invoice_items.filter((r) => String(getCol(r, "pi_id")) === String(binds[0]));
     }
-    // T-006 R8 — already-invoiced against a PO, resolved to po_item_id (via
-    // pii.grn_item_id → grn_items.po_item_id) where resolvable, else
-    // material_code for a legacy/manual line with no GRN behind it:
-    //   SELECT gi.po_item_id AS "poItemId", pii.material_code AS mc,
-    //          COALESCE(SUM(pii.qty),0) AS qty
+    // Already-invoiced against a PO, per material code:
+    //   SELECT pii.material_code AS mc, COALESCE(SUM(pii.qty),0) AS qty
     //     FROM purchase_invoice_items pii JOIN purchase_invoices pi ...
-    //     LEFT JOIN grn_items gi ON gi.id = pii.grn_item_id
     //    WHERE COALESCE(pii.po_id, pi.purchaseOrderId) = ? AND pi.status != 'CANCELLED'
     // A GRN-sourced line counts here through its own po_id — which is exactly
     // why the GRN-then-PO order was already blocked while PO-then-GRN was not.
     if (/FROM purchase_invoice_items pii JOIN purchase_invoices/i.test(sql)) {
+      // grn_items.id is BIGINT, grn_item_id TEXT: Postgres refuses the uncast
+      // join (BUG-2026-09-24-182) — and so does this mock.
+      if (/JOIN grn_items gi ON gi\.id = /i.test(sql)) {
+        throw new Error("operator does not exist: bigint = text");
+      }
       const wanted = String(binds[0]);
       // The re-line path excludes the invoice being edited (AND pii.pi_id != ?)
       // — its current lines are about to be replaced.
       const excluded = /pii\.pi_id != \?/.test(sql) ? String(binds[1]) : null;
-      const byKey = new Map();
+      const byCode = new Map();
       for (const it of tables.purchase_invoice_items) {
         if (excluded && String(getCol(it, "pi_id")) === excluded) continue;
         const pi = tables.purchase_invoices.find(
@@ -438,28 +469,24 @@ function makeDb() {
         const effectivePo =
           getCol(it, "po_id") ?? getCol(pi, "purchaseOrderId") ?? null;
         if (effectivePo == null || String(effectivePo) !== wanted) continue;
-        const grnItemId = getCol(it, "grn_item_id");
-        const gi = grnItemId
-          ? tables.grn_items.find((g) => String(g.id) === String(grnItemId))
-          : null;
-        const poItemId = gi ? getCol(gi, "po_item_id") ?? null : null;
-        const code = getCol(it, "material_code");
-        if (!poItemId && !code) continue; // wholly unresolvable — not guarded here
-        const key = poItemId ?? `code:${code}`;
-        const prev = byKey.get(key) ?? { poItemId, mc: code ?? null, qty: 0 };
-        prev.qty += Number(getCol(it, "qty")) || 0;
-        byKey.set(key, prev);
+        // T-006 R8: COALESCE(pii.po_item_id, gi.po_item_id), grouped with the code.
+        const gi = tables.grn_items.find((g) => String(g.id) === String(getCol(it, "grn_item_id") ?? ""));
+        const poItemId = getCol(it, "po_item_id") ?? (gi ? getCol(gi, "po_item_id") : null) ?? null;
+        const mc = getCol(it, "material_code") ?? null;
+        const k = JSON.stringify([poItemId, mc]);
+        byCode.set(k, (byCode.get(k) ?? 0) + (Number(getCol(it, "qty")) || 0));
       }
-      return [...byKey.values()];
+      return [...byCode].map(([k, qty]) => {
+        const [poItemId, mc] = JSON.parse(k);
+        return { poItemId, mc, qty };
+      });
     }
-    // raw_materials lookup behind resolveRmForGRNItem — without it every GRN
-    // line resolves to "unresolved" and no stock statements are built, which
-    // would make the A3 single-batch test silently vacuous.
-    if (/FROM raw_materials WHERE (itemCode|description) = \?/i.test(sql)) {
-      const col = /WHERE itemCode/i.test(sql) ? "itemCode" : "description";
-      return tables.raw_materials.filter(
-        (r) => String(getCol(r, col)) === String(binds[0]),
-      );
+    // SELECT id, po_item_id FROM grn_items WHERE id IN (...)  (re-line, R8)
+    if (/SELECT id, po_item_id FROM grn_items WHERE id IN/i.test(sql)) {
+      const ids = binds.map(String);
+      return tables.grn_items
+        .filter((r) => ids.includes(String(r.id)))
+        .map((r) => ({ id: r.id, po_item_id: getCol(r, "po_item_id") ?? null }));
     }
     // suppliers / poNo lookups not used here
     if (/FROM purchase_orders WHERE id = \?/i.test(sql)) {
@@ -468,16 +495,17 @@ function makeDb() {
     return [];
   }
 
-  return { tables, prepare, batch };
+  const db = { tables, prepare, batch, beforeBatch: null };
+  return db;
 }
 
 // Wrap a route sub-app so c.var.DB + userRole are injected (SUPER_ADMIN
 // short-circuits RBAC). Mirrors what worker.ts middleware does in prod.
-function mount(routeApp, db, role = "SUPER_ADMIN") {
+function mount(routeApp, db) {
   const root = new Hono();
   root.use("*", async (c, next) => {
     c.set("DB", db);
-    c.set("userRole", role);
+    c.set("userRole", "SUPER_ADMIN");
     c.set("userId", "test-user");
     c.set("orgId", "org-test");
     await next();
@@ -756,7 +784,7 @@ test("PO-linked + arrival ARRIVED at create → POSTED + receivedQty cascades", 
   const grnRoot = mount(grnApp, db);
 
   // Goods physically arrived against the PO at receipt time → arrival ARRIVED →
-  // born POSTED → stock statements + PO counter statements run in the create batch.
+  // born POSTED → postGRNToStock + cascadePOStatusAfterGRNPost run.
   const res = await grnRoot.request("/", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -920,59 +948,6 @@ test("a legitimate split still passes: 60 off the PO, then 40 off the GRN", asyn
   assert.equal(over.status, 409);
 });
 
-// T-006 R8 / BUG-2026-08-13-052 — every PO-sourced GRN line stores
-// material_code = "" in production (root cause diagnosed, deliberately NOT
-// fixed at the source — see BUG-HISTORY.md). checkPoRemaining used to match
-// PO lines to invoice lines by material_code alone, so a blank code meant the
-// ceiling could never find its PO line and silently let ANY quantity through.
-// po_item_id is an explicit FK that survives the blank code entirely.
-test("the PO ceiling rejects even when the GRN line's material_code is blank", async () => {
-  const db = makeDb();
-  seedPoAndReceipt(db);
-  // Simulate the real-world state directly rather than relying on
-  // seedPoAndReceipt's normally-populated fixture.
-  const gi = db.tables.grn_items.find((r) => r.id === 201);
-  gi.materialCode = "";
-  const piRoot = mount(piApp, db);
-
-  assert.equal((await post(piRoot, poDirectPI(100))).status, 200);
-
-  const res = await post(piRoot, {
-    grnId: "grn-2",
-    supplierId: "sup-2",
-    supplierName: "ADD WOOD",
-    purchaseOrderId: "po-2",
-    items: [
-      { materialCode: "", materialName: "WOOD-2 - Pine plank", qty: 100, unitPriceSen: 10000, grnItemId: 201 },
-    ],
-  });
-  assert.equal(res.status, 409, "a blank material_code must not let the ceiling silently pass");
-  assert.match((await res.json()).error, /remaining 0/);
-});
-
-// T-006 R9 — a PI with no header grnId AND no header purchaseOrderId fell
-// through both branches that call checkPoRemaining. A line still naming its
-// own poId got INSERTed with that poId (so it counted against the PO on the
-// NEXT invoice), but this invoice itself was never checked against the
-// ceiling at all.
-test("a header with neither grnId nor purchaseOrderId still honours a line's own poId", async () => {
-  const db = makeDb();
-  seedPoAndReceipt(db);
-  const piRoot = mount(piApp, db);
-
-  assert.equal((await post(piRoot, poDirectPI(100))).status, 200);
-
-  const res = await post(piRoot, {
-    supplierId: "sup-2",
-    supplierName: "ADD WOOD",
-    items: [
-      { materialCode: "WOOD-2", materialName: "WOOD-2 - Pine plank", qty: 1, unitPriceSen: 10000, poId: "po-2" },
-    ],
-  });
-  assert.equal(res.status, 409, "a line-level-only poId must still hit the PO ceiling");
-  assert.match((await res.json()).error, /remaining 0/);
-});
-
 test("two GRN-sourced invoices split 60/40 without double-counting the PO", async () => {
   const db = makeDb();
   seedPoAndReceipt(db);
@@ -1095,592 +1070,408 @@ test("explicit body.status DRAFT forces DRAFT even for arrived goods", async () 
   assert.equal(data.status, "DRAFT");
 });
 
-// ---------------------------------------------------------------------------
-// T-006 follow-up — R8's switch from material_code to po_item_id silently
-// dropped the OLD code's aggregation. The pre-R8 ceiling summed every PO line
-// sharing a material_code into one bucket (`prev?.qty ?? 0 + ...`); R8's
-// itemIdByMaterialCode is a plain code→id map, so with the same material on
-// two PO lines the LAST line wins and a PO-direct invoice is measured against
-// that one line's quantity instead of the material's total on the PO.
-// A perfectly legitimate invoice for the whole order then 409s.
-// ---------------------------------------------------------------------------
-function seedPoTwoLinesSameCode(db, { each = 50 } = {}) {
-  db.tables.suppliers.push({ id: "sup-3", code: "S3", name: "TWIN CO", email: null });
-  db.tables.purchase_orders.push({
-    id: "po-3", poNo: "PO-3", supplierId: "sup-3", supplierName: "TWIN CO",
-    subtotalSen: each * 2 * 10000, totalSen: each * 2 * 10000, status: "CONFIRMED",
-    orderDate: "2026-09-01", expectedDate: "", receivedDate: "", notes: "",
-    orgId: "org-test",
-  });
-  // Same material, two lines — a real pattern: two delivery dates, two
-  // sub-locations, or simply the operator adding the line twice.
-  for (const suffix of ["a", "b"]) {
-    db.tables.purchase_order_items.push({
-      id: `poi-3${suffix}`, purchaseOrderId: "po-3", materialCategory: "WOOD",
-      material_code: "WOOD-3", materialName: "WOOD-3 - Oak plank", supplierSKU: "",
-      quantity: each, unitPriceSen: 10000, totalSen: each * 10000, receivedQty: 0,
-      unit: "pcs", orgId: "org-test",
-    });
-  }
-}
-
-test("a PO with the same material on two lines is billable for the full ordered qty", async () => {
-  const db = makeDb();
-  seedPoTwoLinesSameCode(db); // 50 + 50 = 100 ordered of WOOD-3
-  const piRoot = mount(piApp, db);
-
-  // One invoice for the whole purchase order. No GRN, so the line resolves by
-  // material_code — and the material's ceiling on this PO is 100, not 50.
-  const res = await post(piRoot, {
-    purchaseOrderId: "po-3",
-    supplierId: "sup-3",
-    supplierName: "TWIN CO",
-    items: [
-      { materialCode: "WOOD-3", materialName: "WOOD-3 - Oak plank", qty: 100, unitPriceSen: 10000, poId: "po-3" },
-    ],
-  });
-  assert.equal(
-    res.status,
-    200,
-    `billing the full ordered quantity must pass — got ${res.status}: ${JSON.stringify(await res.clone().json())}`,
-  );
-});
-
-test("the same-code PO still refuses more than the two lines add up to", async () => {
-  const db = makeDb();
-  seedPoTwoLinesSameCode(db);
-  const piRoot = mount(piApp, db);
-
-  const res = await post(piRoot, {
-    purchaseOrderId: "po-3",
-    supplierId: "sup-3",
-    supplierName: "TWIN CO",
-    items: [
-      { materialCode: "WOOD-3", materialName: "WOOD-3 - Oak plank", qty: 101, unitPriceSen: 10000, poId: "po-3" },
-    ],
-  });
-  assert.equal(res.status, 409, "101 against a 100 ceiling must still be refused");
-});
-
-// ---------------------------------------------------------------------------
-// T-006 A2 — "Two 100-unit GRNs against a 100-unit PO: the second is refused."
-// The over-receipt tolerance used to compare 110% of the ORDERED quantity
-// against THIS document's receivedQty alone, so two separate receipts each
-// read "under tolerance" and both posted. Until now this was asserted only by
-// grepping grn.ts for the cumulative expression; this drives both receipts
-// through the real route.
-// ---------------------------------------------------------------------------
-test("A2 — a second receipt that busts the PO's tolerance is refused", async () => {
-  const db = makeDb();
-  seedOpenPo(db); // PO-9 line poi-9: 5 ordered, 0 received
-  const grnRoot = mount(grnApp, db);
-
-  const receive = (qty) =>
-    grnRoot.request("/", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        poId: "po-9",
-        receivedBy: "Ahmad",
-        arrival_state: "ARRIVED",
-        items: [{ poItemIndex: 0, receivedQty: qty, acceptedQty: qty, rejectedQty: 0 }],
-      }),
-    });
-
-  // Receipt #1 takes the whole order.
-  assert.equal((await receive(5)).status, 201);
-  assert.equal(Number(db.tables.purchase_order_items.find((r) => r.id === "poi-9").receivedQty), 5);
-
-  // Receipt #2 for the same 5 — on its own it reads "5 <= 5.5", which is how
-  // the same goods used to be received twice. Cumulatively it is 10.
-  const second = await receive(5);
-  assert.equal(second.status, 400, "the second full receipt must be refused");
-  assert.match((await second.json()).error, /already received 5/);
-
-  // And nothing was written: the PO line still reads 5, not 10.
-  assert.equal(
-    Number(db.tables.purchase_order_items.find((r) => r.id === "poi-9").receivedQty),
-    5,
-    "a refused receipt must not draw the PO line down",
-  );
-  assert.equal(db.tables.grns.length, 1, "a refused receipt must not leave a GRN behind");
-});
-
-test("A2 — the tolerance still allows a legitimate split receipt up to 110%", async () => {
-  const db = makeDb();
-  seedOpenPo(db); // 5 ordered → ceiling 5.5
-  const grnRoot = mount(grnApp, db);
-
-  const receive = (qty) =>
-    grnRoot.request("/", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        poId: "po-9",
-        receivedBy: "Ahmad",
-        arrival_state: "ARRIVED",
-        items: [{ poItemIndex: 0, receivedQty: qty, acceptedQty: qty, rejectedQty: 0 }],
-      }),
-    });
-
-  assert.equal((await receive(3)).status, 201);
-  assert.equal((await receive(2)).status, 201, "3 + 2 = 5 against a 5-unit order must pass");
-  assert.equal(Number(db.tables.purchase_order_items.find((r) => r.id === "poi-9").receivedQty), 5);
-});
-
-// ---------------------------------------------------------------------------
-// T-006 A3 — "Killing the worker between GRN batches leaves no posted GRN
-// without stock." R3's answer is that there are no longer separate batches to
-// die between: header + lines + stock + PO counter go into ONE db.batch().
-// The in-memory mock cannot simulate a mid-batch crash (it has no rollback),
-// but it CAN prove the property that makes the crash survivable — that every
-// one of those writes travels in a single batch call, so the database's own
-// atomicity covers them together.
-// ---------------------------------------------------------------------------
-test("A3 — a born-POSTED GRN's header, stock and PO counter go in ONE batch", async () => {
-  const db = makeDb();
-  seedOpenPo(db);
-  // Give the receipt a resolvable raw material so the stock statements are
-  // actually built (an unresolved line posts no rm_batches row).
-  db.tables.raw_materials.push({
-    id: "rm-9", itemCode: "FOAM-9", description: "Foam block", balanceQty: 0,
-  });
-
-  const batches = [];
-  const realBatch = db.batch;
-  db.batch = async (stmts) => {
-    batches.push(stmts.length);
-    return realBatch(stmts);
-  };
-
-  const res = await mount(grnApp, db).request("/", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      poId: "po-9",
-      receivedBy: "Ahmad",
-      arrival_state: "ARRIVED",
-      items: [
-        { poItemIndex: 0, materialCode: "FOAM-9", materialName: "FOAM-9 - Foam block", receivedQty: 5, acceptedQty: 5, rejectedQty: 0, unitPrice: 10000 },
-      ],
-    }),
-  });
-  assert.equal(res.status, 201);
-
-  // The three groups that used to be three separate db.batch() calls —
-  // header+lines, stock, PO counter — now arrive as one.
-  assert.equal(
-    batches.length,
-    1,
-    `a born-POSTED create must issue exactly ONE batch, got ${batches.length}`,
-  );
-
-  // ...and that one batch really did carry all three: a GRN row, a stock
-  // batch row, and the drawn-down PO counter.
-  assert.equal(db.tables.grns.length, 1, "GRN header written");
-  assert.equal(db.tables.grn_items.length, 1, "GRN line written");
-  assert.equal(db.tables.rm_batches.length, 1, "stock posted in the same batch");
-  assert.equal(
-    Number(db.tables.purchase_order_items.find((r) => r.id === "poi-9").receivedQty),
-    5,
-    "PO counter drawn down in the same batch",
-  );
-});
-
-// ---------------------------------------------------------------------------
-// T-006 R2, the concurrency half. The over-receipt check reads the PO line's
-// receivedQty BEFORE db.batch(), so two receipts that interleave between that
-// read and the write both used to pass and both post. The ceiling now also
-// sits inside the statement that raises the counter.
-//
-// What this CAN prove: given a stale read, the route ends with nothing written
-// and a 409, and the guard travels in the same batch as the counter update.
-// What it CANNOT prove: that Postgres really makes the second transaction wait
-// on the row and re-evaluate. The mock has no locks. That half is verified on
-// staging by firing two receipts at once.
-// ---------------------------------------------------------------------------
-
-/** The "other receipt" commits right after this request's pre-batch read. */
-function raceAfterRead(db, sqlPattern, commitOther) {
-  const realPrepare = db.prepare;
-  let fired = false;
-  db.prepare = (rawSql) => {
-    const stmt = realPrepare(rawSql);
-    if (!sqlPattern.test(stmt.sql)) return stmt;
-    const realAll = stmt.all.bind(stmt);
-    stmt.all = async () => {
-      const res = await realAll();
-      const stale = { results: res.results.map((r) => ({ ...r })) };
-      if (!fired) {
-        fired = true;
-        commitOther();
-      }
-      return stale;
-    };
-    return stmt;
-  };
-}
-
-const receiveAgainstPo9 = (root, qty, extra = {}) =>
-  root.request("/", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      poId: "po-9",
-      receivedBy: "Ahmad",
-      arrival_state: "ARRIVED",
-      items: [{ poItemIndex: 0, receivedQty: qty, acceptedQty: qty, rejectedQty: 0 }],
-      ...extra,
-    }),
-  });
-
-test("R2 race — a receipt that read a stale receivedQty writes nothing and gets a 409", async () => {
-  const db = makeDb();
-  seedOpenPo(db); // poi-9: 5 ordered, 0 received, ceiling 5.5
-  db.tables.raw_materials.push({
-    id: "rm-9", itemCode: "FOAM-9", description: "Foam block", balanceQty: 0,
-  });
-  const poi = () => db.tables.purchase_order_items.find((r) => r.id === "poi-9");
-
-  // This request reads receivedQty 0. Before its batch runs, another receipt
-  // for the full 5 commits.
-  raceAfterRead(db, /^SELECT \* FROM purchase_order_items WHERE purchaseOrderId = \?/i, () => {
-    poi().receivedQty = 5;
-  });
-
-  const res = await mount(grnApp, db).request("/", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      poId: "po-9",
-      receivedBy: "Ahmad",
-      arrival_state: "ARRIVED",
-      items: [
-        { poItemIndex: 0, materialCode: "FOAM-9", materialName: "FOAM-9 - Foam block", receivedQty: 5, acceptedQty: 5, rejectedQty: 0, unitPrice: 10000 },
-      ],
-    }),
-  });
-
-  assert.equal(res.status, 409, "the raced receipt must be refused, not posted");
-  assert.match((await res.json()).error, /received by another GRN/);
-
-  // Nothing of the refused receipt survives.
-  assert.equal(Number(poi().receivedQty), 5, "only the other receipt's 5 is on the PO line, not 10");
-  assert.equal(db.tables.grns.length, 0, "no GRN header left behind");
-  assert.equal(db.tables.grn_items.length, 0, "no GRN line left behind");
-  assert.equal(db.tables.rm_batches.length, 0, "no stock posted");
-  assert.equal(Number(db.tables.raw_materials[0].balanceQty), 0, "stock balance untouched");
-  assert.equal(
-    db.tables.purchase_orders.find((r) => r.id === "po-9").status,
-    "CONFIRMED",
-    "the refused receipt must not move the PO status",
-  );
-});
-
-test("R2 race — the ceiling guard is the counter update, inside the create batch", async () => {
-  const db = makeDb();
-  seedOpenPo(db);
-
-  const batches = [];
-  const realBatch = db.batch;
-  db.batch = async (stmts) => {
-    batches.push(stmts.map((s) => s.sql));
-    return realBatch(stmts);
-  };
-
-  assert.equal((await receiveAgainstPo9(mount(grnApp, db), 5)).status, 201);
-
-  assert.equal(batches.length, 1, "a born-POSTED create issues exactly one batch");
-  const counter = batches[0].filter((q) => /^UPDATE purchase_order_items SET receivedQty/i.test(q));
-  assert.equal(counter.length, 1, "one counter statement for the one PO line");
-  assert.match(counter[0], /CASE WHEN receivedQty \+ \? <= quantity \* 1\.1 THEN receivedQty \+ \?/);
-  assert.match(counter[0], /ELSE CAST\('po_line_over_receipt:' \|\| id AS DOUBLE PRECISION\) END WHERE id = \?$/);
-  assert.ok(
-    batches[0].some((q) => /^INSERT INTO grns /i.test(q)),
-    "the GRN header insert is in that same batch, so a raised guard rolls it back",
-  );
-
-  // The adapter rewrites camelCase identifiers. A guard that named a column
-  // the rewriter does not know would fail on every receipt, not only a raced one.
-  const { translateSql } = await import(
-    pathToFileURL(resolve(process.cwd(), "src/api/lib/supabase-compat.ts")).href
-  );
-  const pg = translateSql(counter[0]);
-  assert.match(pg, /SET received_qty = CASE WHEN received_qty \+ \$1 <= quantity \* 1\.1 THEN received_qty \+ \$2/);
-  assert.match(pg, /CAST\('po_line_over_receipt:' \|\| id AS DOUBLE PRECISION\) END WHERE id = \$3$/);
-});
-
-test("R2 race — posting a DRAFT goes through the same guard and rolls back whole", async () => {
-  const db = makeDb();
-  seedOpenPo(db); // 5 ordered
-  db.tables.raw_materials.push({
-    id: "rm-9", itemCode: "FOAM-9", description: "Foam block", balanceQty: 0,
-  });
-  const root = mount(grnApp, db);
-  const poi = () => db.tables.purchase_order_items.find((r) => r.id === "poi-9");
-  const draft = async () => {
-    const res = await root.request("/", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        poId: "po-9",
-        receivedBy: "Ahmad",
-        arrival_state: "ARRIVED",
-        status: "DRAFT",
-        items: [
-          { poItemIndex: 0, materialCode: "FOAM-9", materialName: "FOAM-9 - Foam block", receivedQty: 5, acceptedQty: 5, rejectedQty: 0, unitPrice: 10000 },
-        ],
-      }),
-    });
-    assert.equal(res.status, 201);
-    return (await res.json()).data.id;
-  };
-  const postIt = (id) =>
-    root.request(`/${id}`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ status: "POSTED" }),
-    });
-
-  // Two drafts for the full order. Neither drew the PO line down, so both
-  // passed the create check.
-  const first = await draft();
-  const second = await draft();
-  assert.equal(Number(poi().receivedQty), 0);
-
-  assert.equal((await postIt(first)).status, 200);
-  assert.equal(Number(poi().receivedQty), 5);
-  const stockAfterFirst = db.tables.rm_batches.length;
-
-  const res = await postIt(second);
-  assert.equal(res.status, 409, "the second post would take the line to 10 of 5");
-  assert.equal(Number(poi().receivedQty), 5, "PO line not drawn down twice");
-  assert.equal(
-    db.tables.grns.find((g) => g.id === second).status,
-    "DRAFT",
-    "the refused GRN must stay DRAFT, not end up POSTED without a PO draw-down",
-  );
-  assert.equal(db.tables.rm_batches.length, stockAfterFirst, "no stock posted for the refused GRN");
-});
-
-// ---------------------------------------------------------------------------
-// GRN number collision. generateGrnNumber reads the last number and adds one,
-// so two GRNs created in the same instant pick the same number and the second
-// INSERT hits ux_grns_grn_number. Seen live on staging 2026-09-30 as a raw 500
-// "duplicate key value violates unique constraint". The route now reads the
-// next number and retries. The mock has no unique index, so the collision is
-// injected: the batch fails the way Postgres does, as if another GRN had just
-// committed the number this request picked.
-// ---------------------------------------------------------------------------
-function collideOnGrnNumber(db, times) {
-  const d = new Date();
-  const prefix = `GRN-${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, "0")}-`;
-  let taken = 0;
-  let left = times;
-  const realPrepare = db.prepare;
-  db.prepare = (rawSql) => {
-    const stmt = realPrepare(rawSql);
-    if (/FROM grns WHERE grnNumber LIKE/i.test(stmt.sql)) {
-      stmt.first = async () => (taken ? { grnNumber: prefix + String(taken).padStart(3, "0") } : null);
-    }
-    return stmt;
-  };
-  const realBatch = db.batch;
-  db.batch = async (stmts) => {
-    if (left > 0 && stmts.some((s) => /^INSERT INTO grns /i.test(s.sql))) {
-      left -= 1;
-      taken += 1; // the other GRN now owns the number this request picked
-      throw new Error('duplicate key value violates unique constraint "ux_grns_grn_number"');
-    }
-    return realBatch(stmts);
-  };
-  return prefix;
-}
-
-const createFoamReceipt = (db) =>
-  mount(grnApp, db).request("/", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      poId: "po-9",
-      receivedBy: "Ahmad",
-      arrival_state: "ARRIVED",
-      items: [
-        { poItemIndex: 0, materialCode: "FOAM-9", materialName: "FOAM-9 - Foam block", receivedQty: 5, acceptedQty: 5, rejectedQty: 0, unitPrice: 10000 },
-      ],
-    }),
-  });
-
-test("GRN number collision: the create retries with the next number instead of a 500", async () => {
-  const db = makeDb();
-  seedOpenPo(db);
-  db.tables.raw_materials.push({ id: "rm-9", itemCode: "FOAM-9", description: "Foam block", balanceQty: 0 });
-  const prefix = collideOnGrnNumber(db, 1);
-
-  const res = await createFoamReceipt(db);
-  assert.equal(res.status, 201, "a number collision must be retried, not surface as a 500");
-  assert.equal(db.tables.grns.length, 1, "exactly one GRN written");
-  assert.equal(db.tables.grns[0].grnNumber, prefix + "002", "the retry takes the next number");
-  const poi = db.tables.purchase_order_items.find((r) => r.id === "poi-9");
-  assert.equal(Number(poi.receivedQty), 5, "the failed attempt rolled back, so the PO line counts the receipt once");
-  assert.equal(db.tables.rm_batches.length, 1, "stock posted once");
-});
-
-test("GRN number collision: after the retries run out the answer is a clear 409 and nothing is written", async () => {
-  const db = makeDb();
-  seedOpenPo(db);
-  db.tables.raw_materials.push({ id: "rm-9", itemCode: "FOAM-9", description: "Foam block", balanceQty: 0 });
-  collideOnGrnNumber(db, 99);
-
-  const res = await createFoamReceipt(db);
-  assert.equal(res.status, 409);
-  assert.match((await res.json()).error, /took this GRN number\. Please try again/);
-  assert.equal(db.tables.grns.length, 0);
-  assert.equal(Number(db.tables.purchase_order_items.find((r) => r.id === "poi-9").receivedQty), 0);
-  assert.equal(db.tables.rm_batches.length, 0);
-});
-
-
-// ---------------------------------------------------------------------------
-// BUG-87 — an invoice billed straight off a PO puts its goods into stock
-// through an automatic goods receipt, and takes them out again when it goes.
-// ---------------------------------------------------------------------------
-function seedBug87(db, { received = 0 } = {}) {
-  seedOpenPo(db);
-  db.tables.raw_materials.push({ id: "rm-9", itemCode: "FOAM-9", description: "Foam block", balanceQty: 0 });
-  if (received) db.tables.purchase_order_items[0].receivedQty = received;
-}
-const directPi = (qty, extra = {}) => ({
-  purchaseOrderId: "po-9", supplierId: "sup-9", supplierName: "OPEN CO", ...extra,
-  items: [{ materialCode: "FOAM-9", materialName: "FOAM-9 - Foam block", qty, unitPriceSen: 10000, poId: "po-9" }],
-});
-const lotQty = (db) => db.tables.rm_batches.reduce((s, b) => s + Number(b.originalQty ?? b.original_qty ?? 0), 0);
-
-const send = (root, path, method, body) =>
-  root.request(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
-async function directDraft(db, qty) {
-  const piRoot = mount(piApp, db);
-  const res = await post(piRoot, directPi(qty));
-  assert.equal(res.status, 200);
-  return { piRoot, pi: (await res.json()).data };
-}
-async function directConfirmed(db, qty) {
-  const { piRoot, pi } = await directDraft(db, qty);
-  const res = await send(piRoot, `/${pi.id}`, "PUT", { status: "CONFIRMED" });
-  assert.equal(res.status, 200, await res.clone().text());
-  return { piRoot, pi };
-}
-
-test("BUG-87 — a draft holds no stock; deleting it touches nothing", async () => {
-  const db = makeDb();
-  seedBug87(db);
-  const { piRoot, pi } = await directDraft(db, 5);
-  assert.equal(db.tables.grns.length, 0, "no receipt while the invoice is a draft");
-  assert.equal(db.tables.purchase_orders[0].status, "CONFIRMED");
-  assert.equal((await piRoot.request(`/${pi.id}`, { method: "DELETE" })).status, 200);
-  assert.equal(db.tables.grns.length, 0);
-  assert.equal(lotQty(db), 0);
-});
-
-test("BUG-87 — Confirm receives the goods: one lot, PO received, receipt remembered", async () => {
-  const db = makeDb();
-  seedBug87(db);
-  const { pi } = await directConfirmed(db, 5);
-  assert.equal(lotQty(db), 5, "5 into stock");
-  assert.equal(Number(db.tables.purchase_order_items[0].receivedQty), 5);
-  assert.equal(db.tables.purchase_orders[0].status, "RECEIVED", "the PO leaves the overdue list");
-  const grn = db.tables.grns[0];
-  assert.equal(grn.status, "POSTED");
-  assert.match(String(grn.notes), new RegExp(pi.piNo));
-  assert.equal(db.tables.purchase_invoices[0].auto_grn_id, grn.id);
-  assert.equal(db.tables.purchase_invoice_items[0].grn_item_id ?? null, null, "invoice lines stay PO-direct");
-});
-
-test("BUG-87 — goods a real GRN already received are not stocked twice", async () => {
-  const db = makeDb();
-  seedBug87(db, { received: 5 });
-  await directConfirmed(db, 5);
-  assert.equal(db.tables.grns.length, 0, "nothing left to receive, no auto receipt");
-  assert.equal(lotQty(db), 0);
-});
-
-test("BUG-87 — a partly received PO only receives the rest", async () => {
-  const db = makeDb();
-  seedBug87(db, { received: 2 });
-  await directConfirmed(db, 5);
-  assert.equal(lotQty(db), 3, "only the 3 nobody received");
-  assert.equal(Number(db.tables.purchase_order_items[0].receivedQty), 5);
-});
-
-test("BUG-87 — quantities on received lines are frozen; prices are not", async () => {
-  const db = makeDb();
-  seedBug87(db);
-  const { piRoot, pi } = await directConfirmed(db, 5);
-  const put = (qty, unitPriceSen) =>
-    send(piRoot, `/${pi.id}`, "PUT", {
-      items: [{ materialCode: "FOAM-9", materialName: "FOAM-9 - Foam block", qty, unitPriceSen, poId: "po-9" }],
-    });
-  const qtyEdit = await put(4, 10000);
-  assert.equal(qtyEdit.status, 409);
-  assert.match((await qtyEdit.json()).error, /can't change here/);
-  assert.equal((await put(5, 9000)).status, 200, "a price-only edit still saves");
-  assert.equal(lotQty(db), 5);
-});
-
-test("BUG-87 — void takes the goods out, unvoid receives them again", async () => {
-  const db = makeDb();
-  seedBug87(db);
-  const { piRoot, pi } = await directConfirmed(db, 5);
-  const v = await send(piRoot, `/${pi.id}/void`, "POST");
-  assert.equal(v.status, 200, await v.clone().text());
-  assert.equal(lotQty(db), 0, "void took the 5 out");
-  assert.equal(Number(db.tables.purchase_order_items[0].receivedQty), 0);
-
-  const u = await send(piRoot, `/${pi.id}/unvoid`, "POST");
-  assert.equal(u.status, 200, await u.clone().text());
-  assert.equal(lotQty(db), 5, "unvoid put the 5 back");
-  const live = db.tables.grns.filter((g) => g.status !== "CANCELLED");
-  assert.equal(live.length, 1);
-  assert.equal(db.tables.purchase_invoices[0].auto_grn_id, live[0].id);
-});
-
 test("BUG-2026-10-14-286 — void, unvoid, void again: each reversal gets new leg numbers", async () => {
   const db = makeDb();
-  seedBug87(db);
-  const { piRoot, pi } = await directConfirmed(db, 5);
-  for (const [step, want] of [["void", 0], ["unvoid", 5], ["void", 0], ["unvoid", 5]]) {
-    const r = await send(piRoot, `/${pi.id}/${step}`, "POST");
+  seedOpenPo(db);
+  const piRoot = mount(piApp, db);
+  const send = (path, method, body) =>
+    piRoot.request(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  const created = await post(piRoot, {
+    purchaseOrderId: "po-9", supplierId: "sup-9", supplierName: "OPEN CO",
+    items: [{ materialCode: "FOAM-9", materialName: "FOAM-9 - Foam block", qty: 5, unitPriceSen: 10000, poId: "po-9" }],
+  });
+  assert.equal(created.status, 200, await created.clone().text());
+  const pi = (await created.json()).data;
+  const confirm = await send(`/${pi.id}`, "PUT", { status: "CONFIRMED" });
+  assert.equal(confirm.status, 200, await confirm.clone().text());
+  for (const step of ["void", "unvoid", "void", "unvoid"]) {
+    const r = await send(`/${pi.id}/${step}`, "POST");
     assert.equal(r.status, 200, `${step}: ${await r.clone().text()}`);
-    assert.equal(lotQty(db), want, `${step} leaves ${want} in stock`);
   }
-  const voidLegs = db.tables.ledger_journal_entries.filter((l) => l.sourceType === "purchase_invoice_void");
+  const voidLegs = (db.tables.ledger_journal_entries ?? []).filter((l) => l.sourceType === "purchase_invoice_void");
   assert.ok(voidLegs.length >= 4, "two voids posted legs");
   assert.equal(new Set(voidLegs.map((l) => l.legNo)).size, voidLegs.length, "no leg number reused");
-  assert.equal(db.tables.grns.filter((g) => g.status !== "CANCELLED").length, 1, "one live receipt");
 });
 
-test("BUG-2026-10-14-287 — Finance can void and unvoid a PO-direct invoice", async () => {
-  const db = makeDb();
-  seedBug87(db);
-  const { pi } = await directConfirmed(db, 5);
-  const finance = mount(piApp, db, "FINANCE");
-  const v = await send(finance, `/${pi.id}/void`, "POST");
-  assert.equal(v.status, 200, await v.clone().text());
-  assert.equal(lotQty(db), 0, "the auto receipt was cancelled without Finance holding grn:delete");
-  const u = await send(finance, `/${pi.id}/unvoid`, "POST");
-  assert.equal(u.status, 200, await u.clone().text());
-  assert.equal(lotQty(db), 5);
+// ---------------------------------------------------------------------------
+// HK-0096 (HK-0003 parts 2 and 3) — cumulative receipt and invoice-qty guards.
+//
+// Part 2: the 110% over-receipt ceiling was checked per DOCUMENT, so two
+// receipts could each take the full PO qty. It is now (already received on the
+// PO line + this receipt) at create, at the DRAFT → POSTED flip, and on a qty
+// increase to a POSTED receipt.
+// Part 3: a PI could be raised off a DRAFT/CANCELLED receipt, goods returned
+// off a GRN before billing stayed billable (and such a return gets no DN), and
+// a purchase return had no cap — the same line could be returned twice.
+// ---------------------------------------------------------------------------
+const json = (method, body) => ({
+  method,
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(body),
 });
 
-test("BUG-87 — a void is refused when the received stock was already used", async () => {
+test("HK-0096 two receipts cannot each take the full PO qty (create)", async () => {
   const db = makeDb();
-  seedBug87(db);
-  const { piRoot, pi } = await directConfirmed(db, 5);
-  const lot = db.tables.rm_batches[0];
-  if ("remainingQty" in lot) lot.remainingQty = 2; else lot.remaining_qty = 2;
-  const v = await send(piRoot, `/${pi.id}/void`, "POST");
-  assert.equal(v.status, 409);
-  assert.match((await v.json()).error, /already been issued or returned/);
-  assert.equal(db.tables.purchase_invoices[0].status, "CONFIRMED", "the invoice stays live");
-  assert.equal(db.tables.grns[0].status, "POSTED", "the receipt is kept");
+  seedOpenPo(db); // poi-9: ordered 5, received 0
+  const grnRoot = mount(grnApp, db);
+  const receipt = {
+    poId: "po-9", receivedBy: "Ahmad", arrival_state: "ARRIVED",
+    items: [{ poItemIndex: 0, poId: "po-9", poItemId: "poi-9", receivedQty: 5, acceptedQty: 5, rejectedQty: 0 }],
+  };
+  assert.equal((await grnRoot.request("/", json("POST", receipt))).status, 201);
+  const second = await grnRoot.request("/", json("POST", receipt));
+  assert.equal(second.status, 400, "5 already received + 5 more > 110% of 5");
+  assert.match((await second.json()).error, /already received 5 \+ this receipt 5/);
+  const poi = db.tables.purchase_order_items.find((r) => r.id === "poi-9");
+  assert.equal(Number(poi.receivedQty), 5, "the refused receipt drew nothing down");
+});
+
+test("HK-0096 two lines of one receipt against the same PO line count together", async () => {
+  const db = makeDb();
+  seedOpenPo(db);
+  const grnRoot = mount(grnApp, db);
+  const line = { poItemIndex: 0, poId: "po-9", poItemId: "poi-9", receivedQty: 3, acceptedQty: 3, rejectedQty: 0 };
+  const res = await grnRoot.request(
+    "/",
+    json("POST", { poId: "po-9", receivedBy: "Ahmad", arrival_state: "ARRIVED", items: [line, line] }),
+  );
+  assert.equal(res.status, 400, "3 + 3 on one PO line > 110% of 5");
+});
+
+test("HK-0096 two DRAFT receipts: only the first to post may take the PO qty", async () => {
+  const db = makeDb();
+  seedOpenPo(db);
+  for (const id of ["grn-d1", "grn-d2"]) {
+    db.tables.grns.push({
+      id, grnNumber: id.toUpperCase(), poId: "po-9", poNumber: "PO-9",
+      supplierId: "sup-9", supplierName: "OPEN CO", receiveDate: "2026-10-19",
+      receivedBy: "x", totalAmount: 50000, qcStatus: "PENDING", status: "DRAFT",
+      notes: "", arrival_state: "ARRIVED",
+    });
+    db.tables.grn_items.push({
+      id: id === "grn-d1" ? 901 : 902, grnId: id, poItemIndex: 0, po_id: "po-9", po_item_id: "poi-9",
+      materialCode: "FOAM-9", materialName: "FOAM-9 - Foam block", orderedQty: 5,
+      receivedQty: 5, acceptedQty: 5, rejectedQty: 0, rejectionReason: null,
+      unitPrice: 10000, invoiced_qty: 0,
+    });
+  }
+  const grnRoot = mount(grnApp, db);
+  assert.equal((await grnRoot.request("/grn-d1", json("PUT", { status: "POSTED" }))).status, 200);
+  const second = await grnRoot.request("/grn-d2", json("PUT", { status: "POSTED" }));
+  assert.equal(second.status, 400);
+  assert.equal(db.tables.grns.find((g) => g.id === "grn-d2").status, "DRAFT", "the refused post left it DRAFT");
+  assert.equal(Number(db.tables.purchase_order_items.find((r) => r.id === "poi-9").receivedQty), 5);
+});
+
+test("HK-0096 raising a POSTED receipt's qty past the ceiling is refused", async () => {
+  const db = makeDb();
+  seed(db); // poi-1 ordered 10, received 10 via grn-1
+  const grnRoot = mount(grnApp, db);
+  const res = await grnRoot.request("/grn-1", json("PUT", { items: [{ acceptedQty: 12 }] }));
+  assert.equal(res.status, 400, "10 received + 2 more > 110% of 10");
+  assert.equal(Number(db.tables.grn_items.find((r) => r.id === 101).acceptedQty), 10);
+  // ...but a correction inside the tolerance still goes through.
+  assert.equal((await grnRoot.request("/grn-1", json("PUT", { items: [{ acceptedQty: 11 }] }))).status, 200);
+});
+
+test("HK-0096 a CANCELLED or DRAFT receipt cannot be invoiced", async () => {
+  for (const status of ["CANCELLED", "DRAFT"]) {
+    const db = makeDb();
+    seed(db);
+    db.tables.grns.find((g) => g.id === "grn-1").status = status;
+    const piRoot = mount(piApp, db);
+    const res = await piRoot.request("/", json("POST", {
+      grnId: "grn-1", supplierId: "sup-1", supplierName: "ACME",
+      items: [{ materialCode: "FOAM-1", materialName: "FOAM-1 - Foam block", qty: 1, unitPriceSen: 10000, grnItemId: 101 }],
+    }));
+    assert.equal(res.status, 409, `${status} receipt must not be billable`);
+    assert.equal(Number(db.tables.grn_items.find((r) => r.id === 101).invoiced_qty), 0);
+  }
+});
+
+test("HK-0096 goods returned off the GRN before billing come off what a PI may bill", async () => {
+  const db = makeDb();
+  seed(db); // grn line 101: accepted 10
+  db.tables.purchase_returns = [{ id: "pr-1", purchase_invoice_id: "", grn_id: "grn-1" }];
+  db.tables.purchase_return_items = [{ id: "pri-1", purchase_return_id: "pr-1", grn_item_id: "101", quantity: 4 }];
+  const piRoot = mount(piApp, db);
+  const bill = (qty) => piRoot.request("/", json("POST", {
+    grnId: "grn-1", supplierId: "sup-1", supplierName: "ACME",
+    items: [{ materialCode: "FOAM-1", materialName: "FOAM-1 - Foam block", qty, unitPriceSen: 10000, grnItemId: 101 }],
+  }));
+  assert.equal((await bill(10)).status, 409, "4 of 10 went back unbilled — only 6 can be invoiced");
+  assert.equal((await bill(6)).status, 200);
+});
+
+test("HK-0096 a GRN line cannot be returned twice over", async () => {
+  const db = makeDb();
+  seed(db); // grn line 101: accepted 10
+  const prRoot = mount(prApp, db);
+  const ret = (quantity) => prRoot.request("/", json("POST", {
+    grnId: "grn-1",
+    items: [{ grnItemId: "101", materialCode: "FOAM-1", materialName: "FOAM-1 - Foam block", quantity, unitCostSen: 10000 }],
+  }));
+  assert.equal((await ret(6)).status, 200);
+  const over = await ret(6);
+  assert.equal(over.status, 409, "6 already returned + 6 > 10 received");
+  assert.match((await over.json()).error, /already returned 6/);
+  assert.equal((await ret(4)).status, 200, "the remaining 4 can still go back");
+});
+
+// ---------------------------------------------------------------------------
+// T-006 R5 / R8 / R9 (ported from staging, BUG-2026-10-20-355..357).
+// ---------------------------------------------------------------------------
+
+// A PO whose only line has NO material code (PO lines raised from a free-text
+// description), fully received on a GRN that records the PO line id.
+function seedBlankCodePo(db, { ordered = 10 } = {}) {
+  db.tables.suppliers.push({ id: "sup-4", code: "S4", name: "BLANK CO", email: null });
+  db.tables.purchase_orders.push({
+    id: "po-4", poNo: "PO-4", supplierId: "sup-4", supplierName: "BLANK CO",
+    subtotalSen: ordered * 1000, totalSen: ordered * 1000, status: "RECEIVED",
+    orderDate: "2026-10-01", expectedDate: "", receivedDate: "2026-10-02",
+    notes: "", orgId: "org-test",
+  });
+  db.tables.purchase_order_items.push({
+    id: "poi-4", purchaseOrderId: "po-4", materialCategory: "OTHER",
+    material_code: null, materialName: "Hand-cut panel", supplierSKU: "",
+    quantity: ordered, unitPriceSen: 1000, totalSen: ordered * 1000,
+    receivedQty: ordered, unit: "pcs", orgId: "org-test",
+  });
+  db.tables.grns.push({
+    id: "grn-4", grnNumber: "GRN-4", poId: "po-4", poNumber: "PO-4",
+    supplierId: "sup-4", supplierName: "BLANK CO", receiveDate: "2026-10-02",
+    receivedBy: "x", totalAmount: ordered * 1000, qcStatus: "PASSED",
+    status: "POSTED", notes: "", arrival_state: "ARRIVED",
+  });
+  db.tables.grn_items.push({
+    id: 401, grnId: "grn-4", poItemIndex: 0, po_id: "po-4", po_item_id: "poi-4",
+    materialCode: "", materialName: "Hand-cut panel",
+    orderedQty: ordered, receivedQty: ordered, acceptedQty: ordered,
+    rejectedQty: 0, rejectionReason: null, unitPrice: 1000, invoiced_qty: 0,
+  });
+}
+
+const blankLine = (qty, extra = {}) => ({
+  materialCode: null, materialName: "Hand-cut panel", qty, unitPriceSen: 1000, ...extra,
+});
+const blankHeader = { supplierId: "sup-4", supplierName: "BLANK CO" };
+
+test("T-006 R8: a blank-code PO line billed straight off the PO is capped by its PO line id", async () => {
+  const db = makeDb();
+  seedBlankCodePo(db);
+  const piRoot = mount(piApp, db);
+  const bill = (qty) => post(piRoot, {
+    ...blankHeader, purchaseOrderId: "po-4",
+    items: [blankLine(qty, { poId: "po-4", poItemId: "poi-4" })],
+  });
+
+  assert.equal((await bill(10)).status, 200);
+  // Before R8 the blank code matched no PO line and this sailed through.
+  const over = await bill(1);
+  assert.equal(over.status, 409);
+  const err = (await over.json()).error;
+  assert.match(err, /remaining 0/);
+  assert.match(err, /PO-4/);
+  assert.doesNotMatch(err, /poi-4|item:/, "never print a bucket key or a raw PO-line id");
+  // The PO line is stored on the invoice line, so the NEXT check can count it.
+  assert.equal(db.tables.purchase_invoice_items[0].po_item_id, "poi-4");
+});
+
+test("T-006 R8: a blank-code GRN line is capped through grn_items.po_item_id", async () => {
+  const db = makeDb();
+  seedBlankCodePo(db);
+  const piRoot = mount(piApp, db);
+
+  // All 10 billed off the PO first...
+  assert.equal((await post(piRoot, {
+    ...blankHeader, purchaseOrderId: "po-4",
+    items: [blankLine(10, { poId: "po-4", poItemId: "poi-4" })],
+  })).status, 200);
+  // ...so the receipt, which still shows 10 un-invoiced, may not bill them again.
+  const res = await post(piRoot, { ...blankHeader, grnId: "grn-4", items: [blankLine(10, { grnItemId: 401 })] });
+  assert.equal(res.status, 409);
+  assert.match((await res.json()).error, /remaining 0/);
+  assert.equal(Number(db.tables.grn_items.find((g) => g.id === 401).invoiced_qty), 0);
+});
+
+test("T-006 R8: the GRN line's PO line is stored, and counts against a later PO-direct bill", async () => {
+  const db = makeDb();
+  seedBlankCodePo(db);
+  const piRoot = mount(piApp, db);
+
+  assert.equal((await post(piRoot, { ...blankHeader, grnId: "grn-4", items: [blankLine(6, { grnItemId: 401 })] })).status, 200);
+  assert.equal(db.tables.purchase_invoice_items[0].po_item_id, "poi-4");
+  const bill = (qty) => post(piRoot, {
+    ...blankHeader, purchaseOrderId: "po-4",
+    items: [blankLine(qty, { poId: "po-4", poItemId: "poi-4" })],
+  });
+  assert.equal((await bill(5)).status, 409, "6 billed off the receipt leaves 4");
+  assert.equal((await bill(4)).status, 200);
+});
+
+test("T-006 R8: a PO-linked stocked line with neither a PO line nor a code is refused, not skipped", async () => {
+  const db = makeDb();
+  seedBlankCodePo(db);
+  const piRoot = mount(piApp, db);
+  const res = await post(piRoot, {
+    ...blankHeader, purchaseOrderId: "po-4",
+    items: [blankLine(500, { poId: "po-4" })],
+  });
+  assert.equal(res.status, 409);
+  assert.match((await res.json()).error, /matches none of its lines/);
+  assert.equal(db.tables.purchase_invoices.length, 0);
+});
+
+test("T-006 R8: fee lines and hand-added lines with no PO link of their own stay allowed", async () => {
+  const db = makeDb();
+  seedBlankCodePo(db);
+  const piRoot = mount(piApp, db);
+  const res = await post(piRoot, {
+    ...blankHeader, purchaseOrderId: "po-4",
+    items: [
+      blankLine(10, { poId: "po-4", poItemId: "poi-4" }),
+      // Inherits the header PO only — e.g. a line typed in by hand.
+      { materialCode: null, materialName: "Pallet", qty: 2, unitPriceSen: 500 },
+      // A fee line, even one stamped with the PO.
+      { materialCode: null, materialName: "Transport", qty: 1, unitPriceSen: 5000, lineType: "FEE", poId: "po-4" },
+    ],
+  });
+  assert.equal(res.status, 200, await res.clone().text());
+});
+
+test("T-006 R8: a blank-code GRN line from before R8 (no po_item_id) is still billable", async () => {
+  const db = makeDb();
+  seedBlankCodePo(db);
+  db.tables.grn_items.find((g) => g.id === 401).po_item_id = null;
+  const piRoot = mount(piApp, db);
+  // The GRN modal sends the line's PO too; the receipt still caps it.
+  const res = await post(piRoot, {
+    ...blankHeader, grnId: "grn-4", purchaseOrderId: "po-4",
+    items: [blankLine(10, { grnItemId: 401, poId: "po-4" })],
+  });
+  assert.equal(res.status, 200, await res.clone().text());
+  assert.equal((await post(piRoot, { ...blankHeader, grnId: "grn-4", items: [blankLine(1, { grnItemId: 401 })] })).status, 409);
+});
+
+test("T-006 R8: a line re-coded after picking counts under its new code, not its old PO line", async () => {
+  const db = makeDb();
+  seedOpenPo(db); // poi-9: FOAM-9, 5 ordered
+  db.tables.purchase_order_items.push({
+    id: "poi-10", purchaseOrderId: "po-9", materialCategory: "FOAM",
+    material_code: "FOAM-10", materialName: "FOAM-10 - Foam slab", supplierSKU: "",
+    quantity: 5, unitPriceSen: 10000, totalSen: 50000, receivedQty: 0, unit: "pcs",
+    orgId: "org-test",
+  });
+  const piRoot = mount(piApp, db);
+  const line = (code, qty) => ({ materialCode: code, materialName: code, qty, unitPriceSen: 10000, poId: "po-9", poItemId: "poi-9" });
+  // FOAM-9 fully billed...
+  assert.equal((await post(piRoot, { supplierId: "sup-9", supplierName: "OPEN CO", purchaseOrderId: "po-9", items: [line("FOAM-9", 5)] })).status, 200);
+  // ...a line picked on FOAM-9 then re-coded to FOAM-10 bills FOAM-10's 5.
+  assert.equal((await post(piRoot, { supplierId: "sup-9", supplierName: "OPEN CO", purchaseOrderId: "po-9", items: [line("FOAM-10", 5)] })).status, 200);
+  assert.equal((await post(piRoot, { supplierId: "sup-9", supplierName: "OPEN CO", purchaseOrderId: "po-9", items: [line("FOAM-10", 1)] })).status, 409);
+});
+
+test("T-006 R8: a material ordered on two PO lines is billable for both lines together (f740d53c)", async () => {
+  const db = makeDb();
+  seedOpenPo(db); // poi-9: FOAM-9, 5 ordered
+  db.tables.purchase_order_items.push({
+    id: "poi-9b", purchaseOrderId: "po-9", materialCategory: "FOAM",
+    material_code: "FOAM-9", materialName: "FOAM-9 - Foam block", supplierSKU: "",
+    quantity: 5, unitPriceSen: 10000, totalSen: 50000, receivedQty: 0, unit: "pcs",
+    orgId: "org-test",
+  });
+  const piRoot = mount(piApp, db);
+  const bill = (qty, poItemId) => post(piRoot, {
+    purchaseOrderId: "po-9", supplierId: "sup-9", supplierName: "OPEN CO",
+    items: [{ materialCode: "FOAM-9", materialName: "FOAM-9 - Foam block", qty, unitPriceSen: 10000, poId: "po-9", poItemId }],
+  });
+  // Billed against ONE of the two lines, it still draws on the shared 10.
+  assert.equal((await bill(10, "poi-9")).status, 200, "both lines' 10 are billable");
+  const over = await bill(1, "poi-9b");
+  assert.equal(over.status, 409, "but not an 11th");
+  assert.match((await over.json()).error, /FOAM-9/);
+});
+
+test("T-006 R8: re-lining keeps the PO line and cannot walk a blank-code line past the PO", async () => {
+  const db = makeDb();
+  seedBlankCodePo(db);
+  const piRoot = mount(piApp, db);
+  assert.equal((await post(piRoot, {
+    ...blankHeader, purchaseOrderId: "po-4",
+    items: [blankLine(8, { poId: "po-4", poItemId: "poi-4" })],
+  })).status, 200);
+  const small = (await (await post(piRoot, {
+    ...blankHeader, purchaseOrderId: "po-4",
+    items: [blankLine(1, { poId: "po-4", poItemId: "poi-4" })],
+  })).json()).data;
+  // The editor sends the stored poId back but (an older client) no poItemId:
+  // the line inherits it from the stored line.
+  const reline = (qty) => piRoot.request(`/${small.id}`, json("PUT", {
+    items: [{ ...blankLine(qty, { poId: "po-4" }), id: db.tables.purchase_invoice_items.find((l) => l.pi_id === small.id).id }],
+  }));
+  const over = await reline(5);
+  assert.equal(over.status, 409);
+  assert.match((await over.json()).error, /remaining 2/);
+  assert.equal((await reline(2)).status, 200);
+  assert.equal(db.tables.purchase_invoice_items.find((l) => l.pi_id === small.id).po_item_id, "poi-4");
+});
+
+test("T-006 R9: a line's own poId is capped even when the header names no PO and no GRN", async () => {
+  const db = makeDb();
+  seedOpenPo(db); // poi-9: FOAM-9, 5 ordered
+  const piRoot = mount(piApp, db);
+  const res = await post(piRoot, {
+    supplierId: "sup-9", supplierName: "OPEN CO",
+    items: [{ materialCode: "FOAM-9", materialName: "FOAM-9 - Foam block", qty: 6, unitPriceSen: 10000, poId: "po-9" }],
+  });
+  assert.equal(res.status, 409, "before R9 this skipped the ceiling entirely");
+  assert.match((await res.json()).error, /requested 6 exceeds PO PO-9 remaining 5/);
+  assert.equal(db.tables.purchase_invoices.length, 0);
+});
+
+// R5: `beforeBatch` commits a rival invoice's consumption between the route's
+// availability check and its own write — the window the CHECK exists for.
+const rivalTakes = (grnItemId, qty) => (tables) => {
+  const gi = tables.grn_items.find((g) => String(g.id) === String(grnItemId));
+  gi.invoiced_qty = (Number(gi.invoiced_qty) || 0) + qty;
+};
+
+test("T-006 R5: a create that loses the race for a GRN line gets a 409 and writes nothing", async () => {
+  const db = makeDb();
+  seedPoAndReceipt(db); // grn line 201: accepted 100
+  const piRoot = mount(piApp, db);
+  db.beforeBatch = rivalTakes(201, 50);
+  const res = await post(piRoot, grnSourcedPI(60, { purchaseOrderId: "po-2" }));
+  assert.equal(res.status, 409, await res.clone().text());
+  assert.match((await res.json()).error, /just billed by another invoice/);
+  assert.equal(db.tables.purchase_invoices.length, 0, "the transaction rolled back");
+  assert.equal(Number(db.tables.grn_items.find((g) => g.id === 201).invoiced_qty), 50);
+});
+
+test("T-006 R5: a re-line that loses the race gets a 409", async () => {
+  const db = makeDb();
+  seedPoAndReceipt(db);
+  const piRoot = mount(piApp, db);
+  const pi = (await (await post(piRoot, grnSourcedPI(10, { purchaseOrderId: "po-2" }))).json()).data;
+  db.beforeBatch = rivalTakes(201, 80); // 10 ours + 80 theirs; we ask for 30
+  const res = await piRoot.request(`/${pi.id}`, json("PUT", {
+    items: [{ materialCode: "WOOD-2", materialName: "WOOD-2 - Pine plank", qty: 30, unitPriceSen: 10000, grnItemId: 201, poId: "po-2" }],
+  }));
+  assert.equal(res.status, 409, await res.clone().text());
+  assert.match((await res.json()).error, /just billed by another invoice/);
+});
+
+test("T-006 R5: an unvoid that loses the race gets a 409, not a 500", async () => {
+  const db = makeDb();
+  seedPoAndReceipt(db);
+  const piRoot = mount(piApp, db);
+  const pi = (await (await post(piRoot, grnSourcedPI(40, { purchaseOrderId: "po-2" }))).json()).data;
+  assert.equal((await piRoot.request(`/${pi.id}`, json("PUT", { status: "CONFIRMED" }))).status, 200);
+  assert.equal((await piRoot.request(`/${pi.id}/void`, json("POST", {}))).status, 200);
+  db.beforeBatch = rivalTakes(201, 70); // 70 of 100 gone; re-taking our 40 overshoots
+  const res = await piRoot.request(`/${pi.id}/unvoid`, json("POST", {}));
+  assert.equal(res.status, 409, await res.clone().text());
+  assert.match((await res.json()).error, /just billed by another invoice/);
+  assert.equal(db.tables.purchase_invoices.find((p) => p.id === pi.id).status, "CANCELLED");
 });

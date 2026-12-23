@@ -1,8 +1,7 @@
-// m-pi-links-and-documents.test.mjs — the two PI gaps, as far as the EXISTING APIs allow (client side only; the backend parts are a
-// proposal awaiting approval, docs/WORK-TRACKER.md item 21).
-//   1. Per-line PO links through GET → edit → PUT. The PUT already stores a line's own `poId` (else it falls back to the header PO),
-//      so the phone echoes each line's `poId` back untouched when the GET provides it; it never invents one. The GET does not provide
-//      it yet, so today this changes nothing — and the day it does, an edit keeps every line where it was.
+// m-pi-links-and-documents.test.mjs — the two PI gaps, client side (the server halves are tests/pi-source-document.test.mjs).
+//   1. Per-line PO links through GET → edit → PUT. The GET returns each line's `poId` (and `id`, `grnItemId`); the phone echoes them
+//      back untouched and never invents one, so a multi-PO invoice keeps every line on its own PO. main's PUT hands the new line its
+//      old line's PO line and unit through the line `id` (pi-source-document.test.mjs runs the real handler).
 //   2. Documents on a saved invoice: the source file linked at create PLUS files attached later through the generic file API,
 //      attached at most once, behind the right permissions.
 // Fixture data only; nothing here touches a server.

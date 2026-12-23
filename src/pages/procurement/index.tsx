@@ -1,3 +1,6 @@
+import { bindingIdForLine, cheapestBinding, uniqueSkuOptions } from "@/lib/cheapest-binding";
+import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
+import { todayYmdMY } from "@/lib/utils";
 import { useState, useCallback, useEffect, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useToast } from "@/components/ui/toast";
@@ -9,23 +12,29 @@ import { MoneyInput } from "@/components/ui/money-input";
 import { PageSkeleton } from "@/components/ui/skeleton";
 import { DataGrid } from "@/components/ui/data-grid";
 import type { Column, ContextMenuItem } from "@/components/ui/data-grid";
+import { isCancelledStatusRow } from "@/lib/grid-layout";
+import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabTotals } from "@/lib/status-tab-strip";
 import { formatCurrency, cn } from "@/lib/utils";
 import { roundUnitPriceSen, lineTotalSen } from "@/lib/unit-price";
-import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { fetchAllPages } from "@/lib/fetch-all-pages";
 import type { Supplier, PurchaseOrder, SupplierMaterialBinding, RawMaterial } from "@/types";
+import { isPoEditable, hasReceivingGrn } from "@/lib/po-editable";
+import { buildBulkGrnPlan, bulkGrnItems, bulkGrnCreateBody } from "@/lib/po-bulk-grn";
+import { BulkGrnConfirmBody } from "@/components/procurement/bulk-grn-confirm-body";
 import { useUrlState, useUrlBatch } from "@/lib/use-url-state";
 import { useSessionState } from "@/lib/use-session-state";
 import { matchesCompanyFilter } from "@/lib/company-dimension";
 import { buildPoDetailListingAoa } from "@/lib/doc-detail-listings";
 import { poItemsSearchText } from "@/lib/po-items-search";
+import { DocImportDialog } from "@/components/doc-import-dialog";
 import {
   Plus, ShoppingBag, Truck, Trash2, X, Package,
   FileText, Download, Filter, AlertTriangle,
   Eye, Pencil, Printer, RefreshCw, TrendingDown, ChevronDown, ChevronUp,
-  ClipboardCheck,
+  ClipboardCheck, Upload, Copy,
 } from "lucide-react";
 
 // PO statuses that the bulk Convert-to-GRN action accepts. Mirrors the
@@ -108,13 +117,12 @@ function POFormDialog({
     [supplierMaterialBindings, activeSupplierIds],
   );
 
-  /** For a given RM code, return the main-supplier binding (or first available).
+  /** For a given RM code, return the cheapest supplier's binding (or Main).
    *  Both candidates are already filtered to ACTIVE suppliers via
    *  getBindingsForRM, so we never auto-pick a deactivated vendor. */
   const getMainBinding = useCallback(
     (materialCode: string): SupplierMaterialBinding | undefined => {
-      const bindings = getBindingsForRM(materialCode);
-      return bindings.find((b) => b.isMainSupplier) ?? bindings[0];
+      return cheapestBinding(getBindingsForRM(materialCode), todayYmdMY());
     },
     [getBindingsForRM],
   );
@@ -254,11 +262,8 @@ function POFormDialog({
     setItems(updated);
   };
 
-  const switchSupplier = (idx: number, supplierId: string) => {
-    const item = items[idx];
-    const binding = supplierMaterialBindings.find(
-      (b) => b.materialCode === item.rmCode && b.supplierId === supplierId
-    );
+  const switchSupplier = (idx: number, bindingId: string) => {
+    const binding = supplierMaterialBindings.find((b) => b.id === bindingId);
     if (!binding) return;
 
     const updated = [...items];
@@ -634,12 +639,12 @@ function POFormDialog({
                           {bindings.length > 0 ? (
                             <select
                               className="flex h-8 w-full rounded border border-[#E2DDD8] bg-white px-2 text-xs"
-                              value={item.supplierId}
+                              value={bindingIdForLine(uniqueSkuOptions(bindings), item)}
                               onChange={(e) => switchSupplier(idx, e.target.value)}
                             >
-                              {bindings.map((b) => (
-                                <option key={b.id} value={b.supplierId}>
-                                  {resolveSupplierName(b.supplierId)}{b.isMainSupplier ? " (main)" : ""}
+                              {uniqueSkuOptions(bindings).map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  {resolveSupplierName(b.supplierId)}{b.supplierSku ? ` · ${b.supplierSku}` : ""}{b.isMainSupplier ? " (main)" : ""}
                                 </option>
                               ))}
                             </select>
@@ -686,7 +691,7 @@ function POFormDialog({
                               UI shows blank instead of "0" so the operator can type freely. */}
                           <Input
                             className="h-8 text-xs"
-                            type="number"
+                            type="number" inputMode="decimal"
                             onFocus={(e) => e.currentTarget.select()}
                             min={0}
                             value={item.quantity === 0 ? "" : item.quantity}
@@ -815,6 +820,7 @@ export default function ProcurementPage() {
 
   // Dialog
   const [showPOForm, setShowPOForm] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   // 2.5 — when the operator clicks the low-stock banner we open the
   // same modal pre-populated with low-stock RMs. Cleared on close so
   // a regular "+ New PO" click doesn't inherit the prefill.
@@ -842,6 +848,11 @@ export default function ProcurementPage() {
   // cancelled. Toggles off when the user clicks the widget again.
   const [filterOverdueOnly, setFilterOverdueOnly] = useState(false);
   const [gridSearch, setGridSearch] = useState("");
+  // Review G3 (2026-11-10): a header sort / funnel / Group By on the grid
+  // judges the grid's rows — one 200-row page in the browse view. While one is
+  // on, the fetch widens to every record exactly as for the search box, so it
+  // covers the whole list (Houzs#4753). DataGrid fires `onColumnViewChange`.
+  const [gridColumnView, setGridColumnView] = useState(false);
 
   // Server-side pagination for the PO list. The grid shows one 200-row page at
   // a time UNLESS a filter/search is active — then we drop pagination and pull
@@ -858,14 +869,15 @@ export default function ProcurementPage() {
     filterDateFrom ||
     filterDateTo ||
     filterOverdueOnly ||
-    gridSearch.trim()
+    gridSearch.trim() ||
+    gridColumnView
   );
 
   const { data: supResp, loading: supLoading, refresh: refreshSuppliers } = useCachedJson<{ success?: boolean; data?: Supplier[] }>("/api/suppliers");
   // Purchase Company letterhead registry — print each PO under its supplier's
   // buying company (HOOKKA / OHANA / any sister co); accounting stays HOOKKA.
   const { data: orgsResp } = useCachedJson<{ organisations?: Array<{ code?: string; name?: string; regNo?: string; tin?: string; address?: string; phone?: string; email?: string }> }>("/api/organisations");
-  const { data: poResp, loading: poLoading, refresh: refreshPOs } = useCachedJson<{ success?: boolean; data?: PurchaseOrder[]; total?: number; page?: number; limit?: number }>(
+  const { data: poResp, loading: poLoading, error: poError, refresh: refreshPOs } = useCachedJson<{ success?: boolean; data?: PurchaseOrder[]; total?: number; page?: number; limit?: number }>(
     poFiltersActive
       ? // Any filter/search active → whole dataset (no page params), so the
         // client-side filter/search below sees every PO.
@@ -1039,8 +1051,7 @@ export default function ProcurementPage() {
     const bindings = supplierMaterialBindings.filter(
       (b) => b.materialCode === prefillRm,
     );
-    const mainBinding =
-      bindings.find((b) => b.isMainSupplier) ?? bindings[0];
+    const mainBinding = cheapestBinding(bindings, todayYmdMY());
     const qty = qtyStr ? Math.max(1, Math.ceil(Number(qtyStr) || 0)) : 1;
     const seedQty = mainBinding?.moq
       ? Math.max(qty, mainBinding.moq)
@@ -1253,46 +1264,39 @@ export default function ProcurementPage() {
       toast.error(ineligibleReason);
       return;
     }
-    if (!(await confirm({ title: "Create GRN?", message: `Create GRN for ${selectedPOs.length} PO${selectedPOs.length === 1 ? "" : "s"} and clear In Transit?`, danger: false }))) {
+    // Show every PO, line and quantity that will be received AND posted to
+    // stock before anything is sent (BUG-2026-11-27-592). The same plan
+    // builds the request bodies below, so what is shown is what is posted.
+    const plan = buildBulkGrnPlan(selectedPOs);
+    if (plan.length === 0) return;
+    if (
+      !(await confirm({
+        title: `Receive and post ${plan.length} GRN${plan.length === 1 ? "" : "s"} to stock?`,
+        message: <BulkGrnConfirmBody plan={plan} />,
+        confirmLabel: "Confirm",
+        cancelLabel: "Cancel",
+        danger: false,
+      }))
+    ) {
       return;
     }
     setBulkGrnRunning(true);
     let grnsCreated = 0;
     let itemsReceived = 0;
     try {
-      for (const po of selectedPOs) {
-        // Build full-receipt items from outstanding qty per line. Skip
-        // already-fully-received lines so we don't violate the 110%
-        // over-receipt guard on PARTIAL_RECEIVED top-ups.
-        const items = po.items
-          .map((it, idx) => {
-            const outstanding = Math.max(
-              0,
-              it.quantity - (it.receivedQty || 0),
-            );
-            return outstanding > 0
-              ? {
-                  poItemIndex: idx,
-                  receivedQty: outstanding,
-                  acceptedQty: outstanding,
-                  rejectedQty: 0,
-                  rejectionReason: null,
-                }
-              : null;
-          })
-          .filter((x): x is NonNullable<typeof x> => x !== null);
-        if (items.length === 0) continue;
+      for (const planned of plan) {
+        const po = { id: planned.poId, poNo: planned.poNo };
+        // Full receipt of each line's outstanding qty (fully received lines
+        // are already left out, so PARTIAL_RECEIVED top-ups stay inside the
+        // 110% over-receipt guard).
+        const items = bulkGrnItems(planned);
 
+        // Created ARRIVED, so this one request posts to stock and runs the PO
+        // cascade (receivedQty, PO status, goods_in_transit) — BUG-2026-12-02-701.
         const createRes = await fetch("/api/grn", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            poId: po.id,
-            items,
-            receivedBy: "Bulk Convert",
-            notes: `Auto-created from bulk Convert to GRN (${po.poNo})`,
-            qcStatus: "PENDING",
-          }),
+          body: JSON.stringify(bulkGrnCreateBody(planned, `Auto-created from bulk Convert to GRN (${po.poNo})`)),
         });
         const createBody = (await createRes.json().catch(() => ({}))) as {
           success?: boolean;
@@ -1301,23 +1305,6 @@ export default function ProcurementPage() {
         };
         if (!createRes.ok || !createBody.success || !createBody.data?.id) {
           toast.error(`PO ${po.poNo}: ${createBody.error || `Failed to create GRN (HTTP ${createRes.status})`}`);
-          break;
-        }
-
-        // Flip to POSTED so the cascade runs. cascadePOStatusAfterGRNPost
-        // bumps purchase_order_items.receivedQty, transitions the PO, and
-        // deletes the goods_in_transit row.
-        const postRes = await fetch(`/api/grn/${createBody.data.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: "POSTED" }),
-        });
-        const postBody = (await postRes.json().catch(() => ({}))) as {
-          success?: boolean;
-          error?: string;
-        };
-        if (!postRes.ok || !postBody.success) {
-          toast.error(`PO ${po.poNo}: ${postBody.error || `Failed to post GRN (HTTP ${postRes.status})`}`);
           break;
         }
 
@@ -1386,15 +1373,23 @@ export default function ProcurementPage() {
   // 4.2 — overdue predicate. Reused both by the widget aggregation below
   // and the filter pipeline so "click widget to filter" matches the widget
   // count exactly.
-  const todayStr = useMemo(() => new Date().toISOString().split("T")[0], []);
+  const todayStr = useMemo(() => todayYmdMY(), []);
+  // HK-0114 — POs billed in full straight from the PO (no GRN) never leave
+  // CONFIRMED. /stats flags them; the list rows don't carry the flag, so the
+  // filter reads it from here by id.
+  const deliveredPoIds = useMemo(
+    () => new Set(poStatsRows.filter((po) => po.deliveredInFull).map((po) => po.id)),
+    [poStatsRows],
+  );
   const isOverdue = useCallback(
     (po: PurchaseOrder): boolean => {
       if (!po.expectedDate) return false;
       const exp = po.expectedDate.split("T")[0];
       if (exp >= todayStr) return false;
+      if (deliveredPoIds.has(po.id)) return false;
       return !["RECEIVED", "CLOSED", "CANCELLED"].includes(po.status);
     },
-    [todayStr],
+    [todayStr, deliveredPoIds],
   );
   const daysLate = useCallback(
     (po: PurchaseOrder): number => {
@@ -1543,7 +1538,7 @@ export default function ProcurementPage() {
       const bindings = supplierMaterialBindings.filter(
         (b) => b.materialCode === rm.itemCode,
       );
-      const main = bindings.find((b) => b.isMainSupplier) ?? bindings[0];
+      const main = cheapestBinding(bindings, todayYmdMY());
       const moq = main?.moq ?? 1;
       const refill = Math.max((rm.maxStock ?? 0) - (rm.balanceQty ?? 0), moq);
       const sid = main?.supplierId ?? "";
@@ -1598,7 +1593,7 @@ export default function ProcurementPage() {
 
   // ---- Columns ----
   const poGridColumns: Column<PurchaseOrder>[] = useMemo(() => [
-    { key: "poNo", label: "PO No", type: "docno", width: "120px", sortable: true },
+    { key: "poNo", label: "PO No", type: "docno", width: "120px", sortable: true, cellClassName: (r) => cancelledDocNoClass(r.status) },
     { key: "supplierName", label: "Supplier", type: "text", sortable: true },
     {
       key: "purchaseOrgCode",
@@ -1606,10 +1601,6 @@ export default function ProcurementPage() {
       type: "text",
       width: "120px",
       sortable: true,
-      exportValue: (row: PurchaseOrder) => {
-        const code = row.purchaseOrgCode || "HOOKKA";
-        return orgNameByCode[code] || code;
-      },
       render: (_v: unknown, row: PurchaseOrder) => {
         const code = row.purchaseOrgCode || "HOOKKA";
         const label = orgNameByCode[code] || code;
@@ -1630,10 +1621,6 @@ export default function ProcurementPage() {
       width: "110px",
       align: "right" as const,
       sortable: false,
-      exportValue: (row: PurchaseOrder) => {
-        const stat = otrMap[row.supplierId];
-        return !stat || stat.totalPOs === 0 ? null : Math.round(stat.onTimeRate);
-      },
       render: (_v: unknown, row: PurchaseOrder) => {
         const stat = otrMap[row.supplierId];
         if (!stat || stat.totalPOs === 0) {
@@ -1655,6 +1642,29 @@ export default function ProcurementPage() {
     },
     { key: "orderDate", label: "Order Date", type: "date", width: "110px", sortable: true },
     { key: "expectedDate", label: "Expected Date", type: "date", width: "110px", sortable: true },
+    // Review H2-3 / C2-7: which GRN(s) received this PO, and when the goods
+    // actually arrived (latest GRN receive date). Cancelled GRNs left out.
+    { key: "grnNumbers", label: "GRN No.", type: "text", width: "140px", sortable: true,
+      render: (_v: unknown, row: PurchaseOrder) => {
+        const refs = row.grnRefs ?? [];
+        if (refs.length === 0) return <span className="text-[#9CA3AF]">—</span>;
+        return (
+          <span className="flex flex-wrap gap-x-1" title={row.grnNumbers}>
+            {refs.map((g, i) => (
+              <a
+                key={g.id}
+                href={`/procurement/grn/${g.id}`}
+                onClick={(e) => { e.preventDefault(); e.stopPropagation(); navigate(`/procurement/grn/${g.id}`); }}
+                className="text-[#6B5C32] hover:underline"
+              >
+                {g.grnNumber}{i < refs.length - 1 ? "," : ""}
+              </a>
+            ))}
+          </span>
+        );
+      },
+    },
+    { key: "grnDate", label: "GRN Date", type: "date", width: "110px", sortable: true },
     { key: "items.length", label: "Items", type: "number", width: "70px", align: "right", sortable: true,
       render: (_v: unknown, row: PurchaseOrder) => <span>{row.items.length}</span>,
     },
@@ -1665,7 +1675,6 @@ export default function ProcurementPage() {
       width: "80px",
       align: "right" as const,
       sortable: true,
-      exportValue: (row: PurchaseOrder) => row.items.reduce((s, it) => s + it.quantity, 0),
       render: (_v: unknown, row: PurchaseOrder) => {
         const total = row.items.reduce((s, it) => s + it.quantity, 0);
         return <span>{total}</span>;
@@ -1678,10 +1687,6 @@ export default function ProcurementPage() {
       width: "95px",
       align: "right" as const,
       sortable: true,
-      exportValue: (row: PurchaseOrder) =>
-        row.status === "RECEIVED" || row.status === "CANCELLED"
-          ? null
-          : row.items.reduce((s, it) => s + Math.max(0, it.quantity - (it.receivedQty || 0)), 0),
       render: (_v: unknown, row: PurchaseOrder) => {
         if (row.status === "RECEIVED" || row.status === "CANCELLED") {
           return <span className="text-[#9CA3AF]">—</span>;
@@ -1693,9 +1698,9 @@ export default function ProcurementPage() {
         return <span className="text-[#4F7C3A]">0</span>;
       },
     },
-    { key: "totalSen", label: "Total", type: "currency", width: "120px", sortable: true },
+    { key: "totalSen", label: "Total", type: "currency", width: "120px", sortable: true, total: "sum" },
     { key: "status", label: "Status", type: "status", width: "120px", sortable: true },
-  ], [otrMap, orgNameByCode]);
+  ], [otrMap, orgNameByCode, navigate]);
 
   const poGridContextMenu = useCallback((row: PurchaseOrder): ContextMenuItem[] => {
     return [
@@ -1708,7 +1713,15 @@ export default function ProcurementPage() {
         label: "Edit",
         icon: <Pencil className="h-3.5 w-3.5" />,
         action: () => navigate(`/procurement/${row.id}`),
-        disabled: row.status !== "DRAFT",
+        // Same rule as the PO page's Edit button (BUG-2026-11-27-593): it
+        // used to allow DRAFT only, but manual POs are saved CONFIRMED.
+        disabled: !isPoEditable(row, hasReceivingGrn(row.grnRefs)),
+      },
+      // Review H2-2 / C2-5: New PO pre-filled from this one (any status).
+      {
+        label: "Copy as new",
+        icon: <Copy className="h-3.5 w-3.5" />,
+        action: () => navigate(`/procurement/create?copyFrom=${encodeURIComponent(row.id)}`),
       },
       { label: "", separator: true, action: () => {} },
       {
@@ -1754,10 +1767,28 @@ export default function ProcurementPage() {
             both of which open with seeded line items where the compact
             modal still feels right. Plain "New PO" gets the breathing
             room of the full page. */}
-        <Button variant="primary" onClick={() => navigate("/procurement/create")}>
-          <Plus className="h-4 w-4" /> New Purchase Order
-        </Button>
+        <div className="flex items-center gap-2">
+          {/* Next to New PO: the Detail Listing export is the import template. */}
+          <Button variant="outline" onClick={() => setShowImport(true)}>
+            <Upload className="h-4 w-4" /> Import
+          </Button>
+          <Button variant="primary" onClick={() => navigate("/procurement/create")}>
+            <Plus className="h-4 w-4" /> New Purchase Order
+          </Button>
+        </div>
       </div>
+
+      <DocImportDialog
+        docType="po"
+        title="Import purchase orders from a Detail Listing"
+        hint="Edit: Doc Date, Qty and Unit Price on POs with nothing received; a row with a blank Line ID adds a line. Create: blank Doc No. (or NEW-1, NEW-2…), Party Code = supplier, one row per line with Item Code, Qty and Unit Price. UOM comes from the raw material."
+        open={showImport}
+        onClose={() => setShowImport(false)}
+        onApplied={() => {
+          invalidateCachePrefix("/api/purchase-orders");
+          refreshPOs();
+        }}
+      />
 
       {/* Summary Cards — gold card style: colored icon-box LEFT + text-2xl number */}
       <div className="grid gap-4 grid-cols-1 sm:grid-cols-4">
@@ -2092,6 +2123,7 @@ export default function ProcurementPage() {
                 POs are all Confirmed (no DRAFT workflow); the Draft tab shows
                 the real count so if any slip through they're visible. */}
             <StatusTabStrip
+              loading={poLoading && !poResp}
               value={tab}
               onChange={(k) => { setTab(k as "DRAFT" | "CONFIRMED"); setSelectedPOs([]); }}
               moneyLabel="Ordered value"
@@ -2138,6 +2170,7 @@ export default function ProcurementPage() {
             columns={poGridColumns}
             data={filteredOrders}
             keyField="id"
+            rowClassName={(r) => cancelledRowClass(r.status)}
             loading={loading}
             stickyHeader={true}
             virtualize
@@ -2148,18 +2181,28 @@ export default function ProcurementPage() {
             maxHeight="calc(100vh - 300px)"
             emptyMessage={tab === "DRAFT" ? "No draft purchase orders." : "No purchase orders found."}
             onSearchChange={setGridSearch}
+            onColumnViewChange={setGridColumnView}
             alwaysSearchKeys={PO_ALWAYS_SEARCH_KEYS}
             gridId="purchase-orders-list"
+            // Review G5: a cancelled document is faded, its number struck through.
+            cancelledRow={isCancelledStatusRow}
+            // Review G4: the Total row leaves cancelled rows out (still listed).
+            totalsSkipRow={isCancelledStatusRow}
+            totalRows={!poFiltersActive && poTotalPages > 1 ? poTotalCount : undefined}
+            // Review G7: a failed load says so, with Retry, instead of an empty list.
+            error={listLoadError(poResp, poError)}
+            onRetry={refreshPOs}
             exportName="purchase-orders"
-            // Unfiltered, the grid holds one 200-row page; Export walks them
-            // all, mapped and tab-filtered like purchaseOrders / filteredOrders.
-            exportAllRows={poFiltersActive ? undefined : () =>
-              fetchAllPages<PurchaseOrder>((p, l) => `/api/purchase-orders?page=${p}&limit=${l}`)
-                .then((rows) => rows
-                  .map((po) => ({ ...po, itemsSearchText: poItemsSearchText(po.items) }))
-                  .filter((po) => !(tab === "DRAFT" && po.status !== "DRAFT") && !(tab === "CONFIRMED" && po.status === "DRAFT")))}
             exportSheetLabel="Purchase Orders"
-            detailExport={{ label: "Detail Listing", build: (rows) => buildPoDetailListingAoa(rows) }}
+            detailExport={{
+              label: "Detail Listing",
+              build: (rows) => buildPoDetailListingAoa(rows, new Map(allSuppliers.map((x) => [x.id, x.code]))),
+            }}
+            // Unfiltered = one server page; export every PO on the current tab.
+            fetchAllRows={poFiltersActive ? undefined : async () =>
+              (await fetchAllPages<PurchaseOrder>("/api/purchase-orders"))
+                .filter((po) => (tab === "DRAFT") === (po.status === "DRAFT"))
+                .map((po) => ({ ...po, itemsSearchText: poItemsSearchText(po.items) }))}
           />
           {/* Server-side page controls — only in the default (unfiltered) view.
               When a filter/search is active the whole dataset is loaded and the

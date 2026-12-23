@@ -107,7 +107,7 @@ export default function EfficiencySection() {
 
   const rows =
     ready && data.workers.rows && data.hours.rows && data.depts.rows
-      ? buildEfficiencyRows({ workers: data.workers.rows, hours: data.hours.rows, earned: earnedMissing ? null : data.earned.rows, depts: data.depts.rows })
+      ? buildEfficiencyRows({ workers: data.workers.rows, hours: data.hours.rows, earned: earnedMissing ? null : data.earned.rows, depts: data.depts.rows, helperScan: data.helperScan })
       : null;
   const found = rows ? filterEfficiencyRows(rows, q) : [];
   const shown = all ? found : found.slice(0, EFF_PREVIEW);

@@ -33,6 +33,8 @@ function fakeDb(answers) {
       const st = {
         sql, args: [],
         bind(...a) { st.args = a; return st; },
+        // Self-applied DDL (credit_note_allocations, 2026-12-07) runs and is not logged.
+        async run() { return { success: true }; },
         async all() {
           calls.push({ sql, args: st.args });
           const hit = answers.find(([re]) => re.test(sql));
@@ -54,44 +56,48 @@ test("an item owed at the date = owed now + settled after; ages are measured at 
 
 test("receipts after the date: live receipts' allocations per invoice; a bounced one counts for nothing", async () => {
   const db = fakeDb([[/FROM payment_records p/, () => [
-    { allocations: JSON.stringify([{ invoiceId: "i-1", amount: 30000 }, { invoiceId: "i-2", amount: 5000 }]), status: "CLEARED" },
-    { allocations: JSON.stringify([{ invoiceId: "i-1", amount: 1000 }]), status: "BOUNCED" },
-    { allocations: "not json", status: "CLEARED" },
+    { allocations: JSON.stringify([{ invoiceId: "i-1", amount: 30000 }, { invoiceId: "i-2", amount: 5000 }]), status: "CLEARED", date: "2026-10-05" },
+    { allocations: JSON.stringify([{ invoiceId: "i-1", amount: 70000 }]), status: "CLEARED", date: "2026-09-30" },
+    { allocations: JSON.stringify([{ invoiceId: "i-1", amount: 1000 }]), status: "BOUNCED", date: "2026-10-05" },
+    { allocations: "not json", status: "CLEARED", date: "2026-10-05" },
   ]]]);
   const m = await receiptsAfter(db, "2026-09-30");
   assert.deepEqual([...m], [["i-1", 30000], ["i-2", 5000]]);
-  assert.match(db.calls[0].sql, /WHERE p\.date > \?/);
+  assert.match(db.calls[0].sql, /p\.date AS date/, "the date is kept in code, so every month-end shares one read");
   assert.match(db.calls[0].sql, /dl\.source_type = 'payment' AND dl\.source_id = p\.id AND dl\.state <> 'ACTIVE'/);
-  assert.deepEqual(db.calls[0].args, ["2026-09-30"]);
+  assert.deepEqual(db.calls[0].args, []);
 });
 
 test("notes after the date: a credit note goes back on (+), a debit note comes off (−)", async () => {
   const db = fakeDb([
-    [/FROM credit_notes/, () => [{ invoiceId: "i-1", totalAmount: 20000 }]],
-    [/FROM debit_notes/, () => [{ invoice_id: "i-1", total_amount: 5000 }, { invoiceId: "i-2", totalAmount: 700 }]],
+    [/FROM credit_notes/, () => [{ invoiceId: "i-1", totalAmount: 20000, date: "2026-10-01" }, { invoiceId: "i-1", totalAmount: 900, date: "2026-09-30" }]],
+    [/FROM debit_notes/, () => [{ invoice_id: "i-1", total_amount: 5000, date: "2026-10-01" }, { invoiceId: "i-2", totalAmount: 700, date: "2026-10-02" }, { invoiceId: "i-2", totalAmount: 60, date: "2026-09-01" }]],
   ]);
   const m = await notesAfter(db, "2026-09-30");
   assert.deepEqual([...m], [["i-1", 15000], ["i-2", -700]]);
-  assert.match(db.calls[0].sql, /status IN \('APPROVED','POSTED'\) AND date > \?/);
-  assert.match(db.calls[1].sql, /status = 'POSTED' AND date > \?/);
+  const notes = db.calls.filter((c) => /_notes/.test(c.sql));
+  // One row per invoice a credit note credits (CN_PER_INVOICE_SQL, 2026-12-07).
+  assert.match(notes[0].sql, /credit_note_allocations[\s\S]*status IN \('APPROVED','POSTED'\)/);
+  assert.match(notes[1].sql, /date FROM debit_notes WHERE status = 'POSTED'/);
 });
 
 test("supplier payments after the date: the booked amount per bill (a credit-note knock-off books with no bank amount)", async () => {
   const db = fakeDb([[/FROM supplier_payments sp/, () => [
-    { purchase_invoice_id: "p-1", booked_sen: 13678, amount_sen: 13678 },
-    { purchase_invoice_id: "p-1", booked_sen: 8414, amount_sen: 0 },   // CREDIT_NOTE marker
-    { purchase_invoice_id: "p-2", booked_sen: 9000, amount_sen: 9100 }, // foreign: bank differs
-    { purchase_invoice_id: "p-3", booked_sen: null, amount_sen: 400 },  // legacy row
+    { purchase_invoice_id: "p-1", booked_sen: 13678, amount_sen: 13678, date: "2026-10-04" },
+    { purchase_invoice_id: "p-1", booked_sen: 8414, amount_sen: 0, date: "2026-10-04" },   // CREDIT_NOTE marker
+    { purchase_invoice_id: "p-2", booked_sen: 9000, amount_sen: 9100, date: "2026-10-04" }, // foreign: bank differs
+    { purchase_invoice_id: "p-3", booked_sen: null, amount_sen: 400, date: "2026-10-04" },  // legacy row
+    { purchase_invoice_id: "p-1", booked_sen: 77, amount_sen: 77, date: "2026-09-30" }, // by the date: not after it
   ]]]);
   const m = await supplierPaymentsAfter(db, "org", "2026-09-30");
   assert.deepEqual([...m], [["p-1", 22092], ["p-2", 9000], ["p-3", 400]]);
   assert.match(db.calls[0].sql, /LEFT JOIN purchase_credit_notes pcn ON sp\.method = 'CREDIT_NOTE' AND pcn\.note_number = sp\.payment_no/);
-  assert.match(db.calls[0].sql, /sp\.purchase_invoice_id IS NOT NULL AND COALESCE\(pcn\.date, sp\.date\) > \?/, "a credit note's knock-off is dated by the note");
+  assert.match(db.calls[0].sql, /COALESCE\(pcn\.date, sp\.date\) AS date/, "a credit note's knock-off is dated by the note");
   assert.match(db.calls[0].sql, /dl\.source_type = 'supplier_payment' AND dl\.source_id = sp\.payment_no AND dl\.state <> 'ACTIVE'/);
 });
 
 test("other-party payments after the date, per bill", async () => {
-  const db = fakeDb([[/FROM other_party_payments pp/, () => [{ bill_id: "b-1", amount_sen: 600 }, { billId: "b-1", amountSen: 400 }]]]);
+  const db = fakeDb([[/FROM other_party_payments pp/, () => [{ bill_id: "b-1", amount_sen: 600, date: "2026-10-01" }, { billId: "b-1", amountSen: 400, date: "2026-10-09" }, { billId: "b-1", amountSen: 50, date: "2026-09-30" }]]]);
   const m = await otherPartyPaymentsAfter(db, "org", "2026-09-30");
   assert.deepEqual([...m], [["b-1", 1000]]);
   assert.match(db.calls[0].sql, /dl\.sourceType = 'other_party_payment' AND dl\.sourceId = pp\.paymentNo/);
@@ -137,9 +143,11 @@ test("trade finance as at the date: the draws rebuilt from the ledger lines date
 
 test("/aging: a past asOf builds fresh; PAID items count, later items don't; ages measured at the date", () => {
   const api = read("src/api/routes/accounting.ts");
-  const at = api.indexOf('app.get("/aging"');
+  // The aging is computed in computeAgingData (2026-11-08, shared with the Cash
+  // Flow forecast), right above the route that serves it.
+  const at = api.indexOf("async function computeAgingData(");
   const block = api.slice(at, api.indexOf('app.post("/aging"', at));
-  assert.match(block, /const asOf = \/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(asOfQ\) && asOfQ < new Date\(\)\.toISOString\(\)\.slice\(0, 10\) \? asOfQ : null;/);
+  assert.match(block, /const asOf = \/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(asOfQ\) && asOfQ < todayYmdMY\(\) \? asOfQ : null;/);
   assert.match(block, /const data = asOf\n\s*\? await buildAging\(\)\n\s*: await withSnapshot\(c\.var\.DB, snapshotConfig, orgId, buildAging, cacheKey\);/);
   assert.equal((block.match(/\["DRAFT", "CANCELLED", \.\.\.\(asOf \? \[\] : \["PAID"\]\)\]\.includes/g) ?? []).length, 2, "invoices and purchase invoices");
   assert.match(block, /\(arBack\?\.get\(i\.id\) \?\? 0\) \+ \(notesBack\?\.get\(i\.id\) \?\? 0\)/);
@@ -148,12 +156,12 @@ test("/aging: a past asOf builds fresh; PAID items count, later items don't; age
   assert.match(block, /monthsOverdue\(i\.invoiceDate \?\? i\.dueDate, nowRef\)/);
   assert.match(block, /monthsOverdue\(p\.invoiceDate \?\? p\.dueDate, nowRef\)/);
   assert.match(block, /if \(asOf && String\(n\.date \?\? ""\)\.slice\(0, 10\) > asOf\) continue;/);
-  assert.match(block, /const derived = asOf \? await loadTfDrawsAt\(c\.var\.DB, s, asOf\) : await loadTfDraws\(c\.var\.DB, s\);/);
+  assert.match(block, /const derived = asOf \? await loadTfDrawsAt\(db, s, asOf\) : await loadTfDraws\(db, s\);/);
   // The other two reads the aging page makes take the date too.
   assert.match(api, /owedAt\(pre \? 0 : r\.amt, paidBack\?\.get\(r\.id\) \?\? 0\)/, "a pre-opening bill counts for what was paid after the date");
   assert.match(api, /\.filter\(\(r\) => asOf \|\| !rowBeforeOpening\(r\.billDate, obDateOpa, r\.isOpening \?\? r\.is_opening\)\)/);
-  assert.match(api, /b\.billDate <= \?/);
-  assert.equal((api.match(/const derived = asOf \? await loadTfDrawsAt\(c\.var\.DB, s, asOf\) : await loadTfDraws\(c\.var\.DB, s\);/g) ?? []).length, 2, "/aging and /trade-finance");
+  assert.match(api, /\.filter\(\(r\) => !asOf \|\| r\.billDate <= asOf\)/);
+  assert.equal((api.match(/const derived = asOf \? await loadTfDrawsAt\((?:c\.var\.DB|db), s, asOf\) : await loadTfDraws\((?:c\.var\.DB|db), s\);/g) ?? []).length, 2, "/aging and /trade-finance");
 });
 
 test("the pages: a month stepper; a past month reads ?asOf= and the trial balance as at then", () => {
@@ -182,7 +190,7 @@ test("money received / paid by the date but knocked off a document dated after i
   const invDate = new Map([["i-late", "2026-10-02"], ["i-early", "2026-09-01"]]);
   const a = await receiptsAheadOf(ar, "2026-09-30", invDate);
   assert.deepEqual(a.get("c-1"), { name: "A", items: [{ no: "OR-1", date: "2026-09-25", sen: 7000 }] });
-  assert.match(ar.calls[0].sql, /WHERE p\.date <= \?/);
+  assert.equal((await receiptsAheadOf(ar, "2026-09-24", invDate)).size, 0, "received after the date");
 
   const ap = fakeDb([[/FROM supplier_payments sp/, () => [
     { supplier_id: "s-1", supplier_name: "S", payment_no: "PV-1", date: "2026-09-28", purchase_invoice_id: "p-late", booked_sen: 4000, amount_sen: 4000 },
@@ -194,8 +202,8 @@ test("money received / paid by the date but knocked off a document dated after i
   assert.deepEqual(b.get("s-1"), { name: "S", items: [{ no: "PV-1", date: "2026-09-28", sen: 5000 }] }, "one advance per payment");
   // The aging merges them into the advance lines.
   const api = read("src/api/routes/accounting.ts");
-  assert.match(api, /for \(const \[id, a\] of await supplierPaymentsAheadOf\(c\.var\.DB, orgId, asOf, piDate\)\)/);
-  assert.match(api, /for \(const \[id, a\] of await receiptsAheadOf\(c\.var\.DB, asOf, invDate\)\)/);
+  assert.match(api, /for \(const \[id, a\] of await supplierPaymentsAheadOf\(db, orgId, asOf, piDate\)\)/);
+  assert.match(api, /for \(const \[id, a\] of await receiptsAheadOf\(db, asOf, invDate\)\)/);
   assert.match(api, /for \(const \[supplierId, adv\] of supAdv\) \{/);
   assert.match(api, /for \(const \[customerId, adv\] of custAdv\) \{/);
 });

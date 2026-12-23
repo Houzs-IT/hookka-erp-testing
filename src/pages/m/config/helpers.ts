@@ -130,6 +130,8 @@ export const PAYMENT_STATUS_MAP: StyleMap = {
   // Procurement / GRN / 3-way (spec): Draft/Awaiting/Partial/Received/Matched/Mismatch.
   DRAFT: NEUTRAL,
   AWAITING: NEUTRAL,
+  PARTIAL_RECEIVED: WARNING,
+  PARTIAL_PAID: WARNING,
   RECEIVED: SUCCESS,
   MATCHED: SUCCESS,
   MISMATCH: DANGER,
@@ -144,6 +146,17 @@ export const PAYMENT_STATUS_MAP: StyleMap = {
   VOID: DANGER,
   ACTIVE: SUCCESS,
   INACTIVE: NEUTRAL,
+};
+
+/** e-Invoice record (src/lib/e-invoice.ts): not sent yet, waiting for LHDN,
+ *  validated, failed our check / rejected by LHDN, cancelled. */
+export const E_INVOICE_STATUS_MAP: StyleMap = {
+  PENDING: WARNING,
+  SUBMITTED: INFO,
+  VALID: SUCCESS,
+  INVALID: DANGER,
+  REJECTED: DANGER,
+  CANCELLED: NEUTRAL,
 };
 
 /**

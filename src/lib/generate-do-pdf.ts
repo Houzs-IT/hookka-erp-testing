@@ -1,12 +1,17 @@
 import jsPDF from "jspdf";
 import autoTable, { type RowInput } from "jspdf-autotable";
+import { docPageLabel } from "./pdf-page-label";
 import type { DeliveryOrder } from "@/lib/mock-data";
 import { COMPANY } from "@/lib/constants";
 import { fmtDate, drawLetterhead } from "@/lib/pdf-utils";
 // Shared DO line ordering (customer PO ascending, blanks last, then SO).
 // Lives in its own dependency-free module so the page can import the same
 // comparator without pulling jsPDF into the page bundle.
-import { compareDoLinesByCustomerPO } from "@/lib/do-item-order";
+import { orderDoLineKeys } from "@/lib/doc-line-format";
+import { todayYmdMY } from "./utils";
+import { deliverJsPdf, pdfFileName } from "./pdf-preview";
+import { isCancelledStatus, stampCancelledJsPdf } from "./pdf-cancelled-stamp";
+import { warehousePrintName } from "./pdf-warehouse";
 // DO-document rack line: per-component rack groups, NO label prefix, joined by
 // " · " (owner's spec). Shares formatRacksCompact's dedup + numeric sort.
 
@@ -211,16 +216,6 @@ function formatComponents(map: Map<string, number>): string {
   );
 }
 
-// Print order: bedframes first, then the sofa block, then accessories
-// (always travel WITH the sofas), then service items grouped at the end.
-const catRank = (cat?: string | null): number => {
-  const c = (cat || "").toUpperCase();
-  if (c === "BEDFRAME") return 0;
-  if (c === "SOFA") return 1;
-  if (c === "ACCESSORY") return 2;
-  if (c === "SERVICE") return 3;
-  return 4;
-};
 const catLabel = (cat?: string | null): string => {
   const c = (cat || "").toUpperCase();
   if (c === "BEDFRAME") return "BEDFRAME";
@@ -229,6 +224,11 @@ const catLabel = (cat?: string | null): string => {
   if (c === "SERVICE") return "SERVICE";
   return "ITEMS";
 };
+/** A DO's lines in print order with the section each prints in (doc-line-format orderDoLineKeys). Display order only. */
+export function orderDoLines<T extends { id?: string }>(items: readonly T[], extras?: DOPrintExtras): { it: T; category: string }[] {
+  return orderDoLineKeys(items.map((it) => extras?.items?.[it.id ?? ""])).map(({ i, category }) => ({ it: items[i], category }));
+}
+
 const uomOf = (cat?: string | null) =>
   (cat || "").toUpperCase() === "ACCESSORY" ? "UNIT" : "SET";
 
@@ -297,8 +297,9 @@ export function describe(
 // Draws ONE delivery order into an EXISTING jsPDF doc, starting on the
 // current page (the table paginates itself; the header reprints per page).
 // Footers + "Page X of Y" are NOT applied here — the caller runs
-// stampDoFooters() once after all DOs are drawn (so a multi-DO run numbers
-// the whole document, not each DO separately). The single-DO entry point
+// stampDoFooters() once after all DOs are drawn, passing where each DO
+// starts, so every DO in a multi-DO run numbers its own pages (review H3-10;
+// stamping here would restamp earlier DOs' pages). The single-DO entry point
 // generateDOPdf() below wraps this.
 export function renderDoInto(
   doc: jsPDF,
@@ -320,6 +321,7 @@ export function renderDoInto(
     driverPhone?: string;
     vehicleType?: string;
     lorryName?: string;
+    warehouseName?: string | null;
   };
 
   const docDate = fmtDate(order.deliveryDate);
@@ -411,7 +413,9 @@ export function renderDoInto(
     ry = lblVal(rightX, ry, "DO No.", order.doNo, rightMaxW);
     ry = lblVal(rightX, ry, "Date", docDate, rightMaxW);
     ry = lblVal(rightX, ry, "Driver", driverLine, rightMaxW);
-    lblVal(rightX, ry, "Lorry Plate", lorryLine, rightMaxW);
+    ry = lblVal(rightX, ry, "Lorry Plate", lorryLine, rightMaxW);
+    // D6: the paper names the warehouse the goods leave from.
+    lblVal(rightX, ry, "Ship From", warehousePrintName(o.warehouseName), rightMaxW);
 
     doc.setDrawColor(...RULE);
     doc.setLineWidth(0.5);
@@ -457,33 +461,12 @@ export function renderDoInto(
       .map((lab) => `${grand.get(lab)} ${lab}`)
       .join("  +  ") || "-";
 
-  // Keep the deliberate category banding (BEDFRAME / SOFA / ACCESSORY /
-  // SERVICE — the loader's physical-stacking order) as the OUTERMOST key,
-  // then sort WITHIN each band by customer PO ascending (blanks last), then
-  // our SO, so identical Customer PO / SO group together on the printed DO.
-  // (Display order only — order.items itself is untouched.)
-  const ordered = order.items
-    .map((it, i) => ({ it, i }))
-    .sort((a, b) => {
-      const cr =
-        catRank(extras?.items?.[a.it.id]?.itemCategory) -
-        catRank(extras?.items?.[b.it.id]?.itemCategory);
-      if (cr !== 0) return cr;
-      const exA = extras?.items?.[a.it.id];
-      const exB = extras?.items?.[b.it.id];
-      const pc = compareDoLinesByCustomerPO(
-        { customerPOId: exA?.customerPOId, salesOrderNo: exA?.salesOrderNo },
-        { customerPOId: exB?.customerPOId, salesOrderNo: exB?.salesOrderNo },
-      );
-      return pc !== 0 ? pc : a.i - b.i;
-    })
-    .map((x) => x.it);
+  const ordered = orderDoLines(order.items, extras);
 
   const body: RowInput[] = [];
   let lastCat: string | null = null;
-  for (const it of ordered) {
+  for (const { it, category: cat } of ordered) {
     const ex = extras?.items?.[it.id];
-    const cat = (ex?.itemCategory || "").toUpperCase();
     if (cat !== lastCat && extras?.items) {
       body.push([
         {
@@ -709,13 +692,17 @@ export function renderDoInto(
   doc.text("Name / Date / Stamp", pageW - m - halfW, sy + 23.5);
 
   // Footers + page numbering are applied once by stampDoFooters() after
-  // every DO is drawn — not here — so a multi-DO run numbers the whole
-  // document instead of restamping earlier DOs' pages.
+  // every DO is drawn — not here — so earlier DOs' pages are not restamped;
+  // the caller passes each DO's first page so each DO counts its own pages.
 }
 
-// Stamps the per-page footer + "Page X of Y" across the WHOLE document.
+// Stamps the per-page footer + "Page X of Y" on every page.
 // Run exactly once, after all DO(s) have been rendered.
-export function stampDoFooters(doc: jsPDF) {
+//
+// `starts` (batch prints): the first page of each document in the file. Each
+// document then numbers its own pages — "Page 1 of 2" — instead of the whole
+// file (review H3-10). Omitted = one document = the whole file.
+export function stampDoFooters(doc: jsPDF, starts?: number[]) {
   const m = 14;
   const co = COMPANY.HOOKKA;
   const pageW = doc.internal.pageSize.getWidth();
@@ -735,7 +722,7 @@ export function stampDoFooters(doc: jsPDF) {
       m,
       fy,
     );
-    doc.text(`Page ${p} of ${pages}`, pageW - m, fy, { align: "right" });
+    doc.text(docPageLabel(p, pages, starts), pageW - m, fy, { align: "right" });
   }
 }
 
@@ -749,25 +736,19 @@ export function generateDOPdf(
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
   renderDoInto(doc, order, extras);
   stampDoFooters(doc);
+  // A cancelled DO prints a red CANCELLED stamp on every page (review D2).
+  if (isCancelledStatus(order.status)) stampCancelledJsPdf(doc);
 
   // order.doNo already carries the "DO-" prefix (e.g. "DO-2605-094"), so
   // prepending another "DO-" produced "DO-DO-2605-094.pdf". Use it verbatim;
   // only add the prefix for any legacy doNo that lacks it.
-  const fileName = `${(order.doNo || "").startsWith("DO-") ? order.doNo : `DO-${order.doNo}`}.pdf`;
+  const fileName = pdfFileName(
+    (order.doNo || "").startsWith("DO-") ? order.doNo : `DO-${order.doNo}`,
+    order.customerName,
+  );
 
-  if (mode === "view") {
-    // Open to read on screen — no download. Fall back to save() if the
-    // browser blocks the blob window (popup blocker).
-    try {
-      const url = doc.output("bloburl");
-      const w = window.open(String(url), "_blank");
-      if (!w) doc.save(fileName);
-    } catch {
-      doc.save(fileName);
-    }
-    return;
-  }
-  doc.save(fileName);
+  // "view" opens the in-app preview (no popup to block); "download" saves.
+  deliverJsPdf(doc, fileName, mode);
 }
 
 // Same branded single-DO document as generateDOPdf, returned as a base64
@@ -792,7 +773,7 @@ export function generateDoPdfBase64(
 // loader sees the whole run at a glance — how many DOs, which hubs +
 // customers, how many drop points, and the DO numbers (with line/unit
 // counts). The per-DO details follow on their own pages.
-function renderPackingSummary(
+export function renderPackingSummary(
   doc: jsPDF,
   orders: DeliveryOrder[],
   packingNo?: string,
@@ -800,6 +781,8 @@ function renderPackingSummary(
   // Delivery-status QR for the WHOLE run (the PL's public scan token) —
   // one scan marks every member DO Dispatched / Delivered. Print-only.
   qrDataUrl?: string,
+  // Only then does the "full DO follows" note hold: the packing list is normally printed on its own.
+  doPagesFollow = false,
 ) {
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -966,6 +949,9 @@ function renderPackingSummary(
 
   // --- Per-DROP (location) sections. One drop = one delivery location; the
   // DOs going there are listed under it, with a single drop total. ---
+  // Line numbers run 1..n through the whole list; a new DO does not restart
+  // them (owner 2026-12-23).
+  let lineNo = 0;
   dropGroups.forEach((g, gi) => {
     // Component total across every DO at this location.
     const gMap = new Map<string, number>();
@@ -1005,16 +991,22 @@ function renderPackingSummary(
     // Each DO at this drop, with its own deliver-to address.
     g.dos.forEach((o) => {
       const exDo = extrasById?.[o.id];
-      // Sort a COPY by customer PO ascending (blanks last), then SO, so the
-      // manifest lines match the printed DO order. Source array untouched.
-      const items = [...(o.items || [])].sort((ia, ib) => {
-        const exA = exDo?.items?.[ia.id ?? ""];
-        const exB = exDo?.items?.[ib.id ?? ""];
-        return compareDoLinesByCustomerPO(
-          { customerPOId: exA?.customerPOId, salesOrderNo: exA?.salesOrderNo },
-          { customerPOId: exB?.customerPOId, salesOrderNo: exB?.salesOrderNo },
-        );
+      // Same order as the printed DO: category, then customer PO.
+      const ordered = orderDoLines(o.items || [], exDo);
+      const items = ordered.map((x) => x.it);
+      // Table rows: a category band where the category changes, then its lines. Parallel to `items` by
+      // `rowItem` (null = a band row), so the rack sub-line below still finds its line.
+      const rowItem: (number | null)[] = [];
+      let lastCat: string | null = null;
+      ordered.forEach(({ category: cat }, k) => {
+        if (exDo?.items && cat !== lastCat) {
+          rowItem.push(null);
+          lastCat = cat;
+        }
+        rowItem.push(k);
       });
+      const firstLineNo = lineNo + 1;
+      lineNo += items.length;
 
       if (y > pageH - 34) {
         doc.addPage();
@@ -1080,7 +1072,17 @@ function renderPackingSummary(
             { content: "Total", styles: { halign: "right" } },
           ],
         ],
-        body: items.map((it, k) => {
+        body: rowItem.map((k, r) => {
+          if (k === null) {
+            return [
+              {
+                content: catLabel(ordered[rowItem[r + 1] as number]?.category),
+                colSpan: 6,
+                styles: { fontStyle: "bold", fontSize: 8, fillColor: BAND, textColor: INK, halign: "left" },
+              },
+            ];
+          }
+          const it = items[k];
           const ex = exDo?.items?.[it.id];
           const ourSO = (ex?.salesOrderNo || "").trim();
           const po = (ex?.customerPOId || "").trim();
@@ -1100,7 +1102,7 @@ function renderPackingSummary(
             ex,
           );
           return [
-            String(k + 1),
+            String(firstLineNo + k),
             `Our SO: ${ourSO || "-"}\nPO: ${po || "-"}\nSO: ${so || "-"}\nREF: ${ref || "-"}`,
             desc,
             fp.text || String(it.quantity ?? 0),
@@ -1142,7 +1144,8 @@ function renderPackingSummary(
         didParseCell: (data) => {
           // Reserve room under the pieces text for the small rack line.
           if (data.section !== "body" || data.column.index !== 3) return;
-          const rx = rowExtras[data.row.index];
+          const k = rowItem[data.row.index];
+          const rx = k === null || k === undefined ? null : rowExtras[k];
           if (rx) {
             data.cell.styles.minCellHeight = Math.max(
               data.cell.styles.minCellHeight || 0,
@@ -1154,7 +1157,8 @@ function renderPackingSummary(
           // Rack location line, small + grey, bottom-anchored in the
           // Quantity cell so it never collides with the pieces text above.
           if (data.section !== "body" || data.column.index !== 3) return;
-          const rx = rowExtras[data.row.index];
+          const k = rowItem[data.row.index];
+          const rx = k === null || k === undefined ? null : rowExtras[k];
           if (!rx || rx.rackLines.length === 0) return;
           const x = data.cell.x + 1.8;
           const yLast = data.cell.y + data.cell.height - 1.8;
@@ -1213,7 +1217,7 @@ function renderPackingSummary(
     y += qrSize + 8;
   }
 
-  if (y < pageH - 12) {
+  if (doPagesFollow && y < pageH - 12) {
     doc.setFont("helvetica", "italic");
     doc.setFontSize(7);
     doc.setTextColor(...FAINT);
@@ -1246,29 +1250,23 @@ export function generateConsolidatedDoPdf(
 ) {
   if (!orders || orders.length === 0) return;
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
-  renderPackingSummary(doc, orders, packingNo, extrasById, plQrDataUrl);
+  renderPackingSummary(doc, orders, packingNo, extrasById, plQrDataUrl, includeDoPages);
+  // First page of each document in the file: the manifest, then every DO —
+  // so each DO numbers its own pages "Page 1 of 2" (review H3-10). The owner's
+  // ask (84109429d) was every DO in one file, split STOP 1, 2, 3 — kept.
+  const starts = [1];
   if (includeDoPages) {
     orders.forEach((o, i) => {
       doc.addPage();
+      starts.push(doc.getNumberOfPages());
       renderDoInto(doc, o, extrasById?.[o.id], { seq: i + 1, total: orders.length });
     });
   }
-  stampDoFooters(doc);
-  const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  stampDoFooters(doc, starts);
+  const stamp = todayYmdMY().replace(/-/g, "");
   const fileName = packingNo
     ? `PackingList-${packingNo}.pdf`
     : `PackingList-Run-${stamp}-${orders.length}DO.pdf`;
-  if (mode === "view") {
-    // Open to read on screen — no download. Fall back to save() if the
-    // browser blocks the blob window (popup blocker).
-    try {
-      const url = doc.output("bloburl");
-      const w = window.open(String(url), "_blank");
-      if (!w) doc.save(fileName);
-    } catch {
-      doc.save(fileName);
-    }
-    return;
-  }
-  doc.save(fileName);
+  // "view" opens the in-app preview (no popup to block); "download" saves.
+  deliverJsPdf(doc, fileName, mode);
 }

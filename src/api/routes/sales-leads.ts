@@ -174,7 +174,7 @@ app.get("/", async (c) => {
     .first<{ n: number }>();
 
   const res = await c.var.DB.prepare(
-    `SELECT * FROM sales_leads WHERE ${clause} ORDER BY updated_at DESC LIMIT ? OFFSET ?`,
+    `SELECT * FROM sales_leads WHERE ${clause} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
   )
     .bind(...args, limit, offset)
     .all<LeadRow>();
@@ -256,6 +256,24 @@ async function createPotentialCustomerForLead(
 }
 
 // POST /api/sales-leads — creates the lead AND its POTENTIAL customer account.
+// A phone already on a lead is a duplicate unless the caller says otherwise
+// (Houzs review, owner 2026-11-08). Numbers compare in their 60… form, so
+// "012-345 6789", "+60 12 345 6789" and "0060123456789" are one person — the
+// same key the bulk import already dedupes on.
+async function findLeadByPhone(db: D1Database, orgId: string, phone: string) {
+  const { normalizePhone } = await import("../../lib/lead-import");
+  const key = normalizePhone(phone);
+  if (!key) return null;
+  // Narrow by the last four digits in order (any separators between them),
+  // then confirm on the normalised key.
+  const like = `%${key.slice(-4).split("").join("%")}%`;
+  const rows = (await db
+    .prepare("SELECT id, name, company, phone, stage FROM sales_leads WHERE org_id = ? AND phone LIKE ?")
+    .bind(orgId, like)
+    .all<{ id: string; name: string | null; company: string | null; phone: string | null; stage: string | null }>()).results ?? [];
+  return rows.find((r) => normalizePhone(r.phone) === key) ?? null;
+}
+
 app.post("/", async (c) => {
   const denied = await requirePermission(c, "customers", "update");
   if (denied) return denied;
@@ -263,6 +281,20 @@ app.post("/", async (c) => {
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   if (!String(b.name ?? "").trim() && !String(b.company ?? "").trim()) {
     return c.json({ success: false, error: "name or company required" }, 400);
+  }
+  if (b.allowDuplicatePhone !== true && String(b.phone ?? "").trim()) {
+    const dup = await findLeadByPhone(c.var.DB, getOrgId(c), String(b.phone));
+    if (dup) {
+      const who = [dup.name, dup.company].filter(Boolean).join(" / ") || "a lead";
+      return c.json(
+        {
+          success: false,
+          error: `Phone ${dup.phone} is already on ${who} (${dup.stage ?? "NEW"}).`,
+          duplicateOf: dup.id,
+        },
+        409,
+      );
+    }
   }
   const id = genId();
   const now = new Date().toISOString();
@@ -554,7 +586,17 @@ app.put("/:id", async (c) => {
   if (denied) return denied;
   await ensureTable(c.var.DB);
   const id = c.req.param("id");
-  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const sent = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  // A field the body does not carry keeps its stored value (2026-12-22: an edit of one field used to clear the
+  // others — the screen always sends every field, a smaller edit did not).
+  const was = ((await c.var.DB.prepare("SELECT * FROM sales_leads WHERE id = ? AND org_id = ?").bind(id, getOrgId(c)).first<Record<string, unknown>>()) ?? {}) as Record<string, unknown>;
+  const b: Record<string, unknown> = {
+    name: was.name, company: was.company, phone: was.phone, email: was.email, source: was.source, notes: was.notes,
+    estValueSen: was.estValueSen ?? was.est_value_sen, nextFollowUp: was.nextFollowUp ?? was.next_follow_up,
+    ...Object.fromEntries(Object.entries(sent).filter(([, v]) => v !== undefined)),
+  };
+  if (sent.est_value_sen !== undefined && sent.estValueSen === undefined) b.estValueSen = sent.est_value_sen;
+  if (sent.next_follow_up !== undefined && sent.nextFollowUp === undefined) b.nextFollowUp = sent.next_follow_up;
   await c.var.DB.prepare(
     `UPDATE sales_leads
         SET name = ?, company = ?, phone = ?, email = ?, source = ?,
@@ -567,9 +609,9 @@ app.put("/:id", async (c) => {
       (b.phone as string) ?? null,
       (b.email as string) ?? null,
       (b.source as string) ?? null,
-      Number(b.estValueSen ?? b.est_value_sen ?? 0) || 0,
+      Number(b.estValueSen ?? 0) || 0,
       (b.notes as string) ?? null,
-      (b.nextFollowUp as string) ?? (b.next_follow_up as string) ?? null,
+      (b.nextFollowUp as string) ?? null,
       new Date().toISOString(),
       id,
       getOrgId(c),
@@ -756,6 +798,17 @@ app.delete("/lead-products/:id", async (c) => {
     .bind(c.req.param("id"), getOrgId(c))
     .run();
   return c.json({ success: true });
+});
+
+// GET /:id — one record as it is stored now: the AI connector shows it as "before" and checks it again
+// just before the change runs (owner 2026-12-22: every change shows its before value).
+app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "customers", "read");
+  if (denied) return denied;
+  await ensureTable(c.var.DB);
+  const row = await c.var.DB.prepare("SELECT * FROM sales_leads WHERE id = ? AND org_id = ?").bind(c.req.param("id"), getOrgId(c)).first<LeadRow>();
+  if (!row) return c.json({ success: false, error: "Lead not found" }, 404);
+  return c.json({ success: true, data: row });
 });
 
 export default app;

@@ -119,36 +119,42 @@ const CONSUMERS = [
   ["src/pages/rd/detail.tsx", "isUnknownOutcome", '"Project not found."'],
   ["src/pages/products/bom.tsx", "isUnknownOutcome", '"Product not found" (cachedFetchJson path)'],
   ["src/pages/products/documents.tsx", "isUnknownOutcome", '"Product not found." (cachedFetchJson path)'],
+  ["src/pages/products/customers.tsx", "isUnknownOutcome", '"Product not found" (Customers tab, 2026-11-22)'],
   ["src/pages/track/index.tsx", "fetchFailure", 'public QR page headlined "Unit not found"'],
   // --- hung on Loading, never said anything -------------------------------
   ["src/pages/service-cases/detail.tsx", "isUnknownOutcome", "eternal Loading…"],
   ["src/pages/service-orders/detail.tsx", "isUnknownOutcome", "eternal Loading…"],
-  ["src/pages/m/screens/cases/CaseDetailScreen.tsx", "isUnknownOutcome", '"Case not found" (mobile Service Case detail)'],
   ["src/pages/m/screens/LineItemDetailScreen.tsx", "failure", '"Line item not found."'],
-  // Phone DO detail (2026-10-20): "not found" only on failure.kind === "notFound".
-  ["src/pages/m/screens/delivery/DeliveryDetailPhone.tsx", "failure", '"Delivery order not found."'],
-  // Phone / tablet SKU detail (2026-10-21): "not found" only on failure.kind === "notFound".
-  ["src/pages/m/screens/ProductDetailScreen.tsx", "failure", '"Product not found."'],
-  // Phone / tablet Invoice detail (2026-10-21): "not found" only on failure.kind === "notFound".
-  ["src/pages/m/screens/invoices/InvoiceDetailScreen.tsx", "failure", '"Invoice not found."'],
-  // Phone / tablet Customer detail (Customers v3): "not found" only on failure.kind === "notFound".
-  ["src/pages/m/screens/customers/CustomerDetailScreen.tsx", "failure", '"Customer not found."'],
-  // Phone voucher detail (2026-11-04): reads the voucher LIST, so "not found" only after a read that did not fail.
-  ["src/pages/m/screens/finance/VoucherScreens.tsx", "failure", "\"This voucher was not found\""],
+  ["src/pages/m/screens/invoices/InvoiceLineItemScreen.tsx", "failure", '"Line item not found."'],
   // --- asserted an empty child set ----------------------------------------
   ["src/components/ui/document-chain-map.tsx", "failure", '"No job cards on this production order yet."'],
   // --- already gated on the hook's error; correct the moment the primitive
   //     stopped swallowing the abort. Tracked, not exempt.
   // Mobile Service Orders (2026-11): SV detail + legacy repair-order detail. "not found" only on failure.kind === "notFound".
   ["src/pages/m/screens/orders/SvOrderDetail.tsx", "failure", "\"Order not found\" (mobile SV order detail)"],
+  // Batch 4: "not found" only on failure.kind === "notFound" (a real 404); any other failure shows "Couldn't load" + Try again.
+  ["src/pages/m/screens/suppliers/SupplierDetailScreen.tsx", "failure", "\"Supplier not found\" (mobile supplier detail)"],
+  ["src/pages/m/screens/threepl/ProviderDetailScreen.tsx", "failure", "\"Provider not found\" (mobile 3PL provider detail)"],
   ["src/pages/m/screens/orders/LegacyOrderDetail.tsx", "isUnknownOutcome", "\"Repair order not found\" (mobile legacy detail)"],
   ["src/pages/m/screens/SalesDetailScreen.tsx", "hook-error-gate", '"Order not found."'],
-  ["src/pages/m/screens/SalesOrderDetail.tsx", "hook-error-gate", "Order not found."],
   ["src/pages/m/screens/ProductionDetailScreen.tsx", "hook-error-gate", '"Production order not found."'],
+  // Batch 2 Announcements v3 detail: "not found" only when the list loaded with no error.
+  ["src/pages/m/screens/comms/announcements/AnnouncementDetail.tsx", "hook-error-gate", '"Announcement not found"'],
   ["src/pages/m/screens/MailCenterScreen.tsx", "hook-error-gate", '"Thread not found."'],
   ["src/pages/m/screens/DocumentDetailScreen.tsx", "hook-error-gate", '"Document not found."'],
   ["src/pages/mail-center/detail.tsx", "hook-error-gate", '"Thread not found."'],
   ["src/pages/mail-center/index.tsx", "hook-error-gate", '"Email not found."'],
+  // --- phone / tablet detail screens (mobile redesign): "not found" only after a read that did not fail ---
+  ["src/pages/m/screens/cases/CaseDetailScreen.tsx", "isUnknownOutcome", '"Case not found" (mobile Service Case detail)'],
+  ["src/pages/m/screens/delivery/DeliveryDetailPhone.tsx", "failure", '"Delivery order not found." ("not found" only on failure.kind === "notFound")'],
+  ["src/pages/m/screens/ProductDetailScreen.tsx", "failure", '"Product not found." ("not found" only on failure.kind === "notFound")'],
+  ["src/pages/m/screens/invoices/InvoiceDetailScreen.tsx", "failure", '"Invoice not found." ("not found" only on failure.kind === "notFound")'],
+  ["src/pages/m/screens/customers/CustomerDetailScreen.tsx", "failure", '"Customer not found." ("not found" only on failure.kind === "notFound")'],
+  ["src/pages/m/screens/SalesOrderDetail.tsx", "hook-error-gate", "Order not found."],
+  ["src/pages/m/screens/finance/VoucherScreens.tsx", "failure", "\"This voucher was not found\" (reads the voucher LIST; \"not found\" only after a read that did not fail)"],
+  // Final Batch 5: "not found" only on failure.kind === "notFound"; any other failure shows "Couldn't load" + Try again.
+  ["src/pages/m/screens/usermgmt/AccountDetailScreen.tsx", "failure", "\"User not found\" (mobile account detail)"],
+  ["src/pages/m/screens/rd/RdDetailScreen.tsx", "failure", "\"Project not found\" (mobile R&D workspace; \"not found\" only on failure.kind === \"notFound\")"],
 ];
 
 for (const [file, guard, symptom] of CONSUMERS) {

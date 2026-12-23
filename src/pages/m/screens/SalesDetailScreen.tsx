@@ -17,6 +17,7 @@
 // ADDITIVE: reached via a sales special-case in MobileLayout; the generic
 // DocumentDetailScreen is untouched for every other module.
 // ===========================================================================
+import { soNumber } from "../lib/so-number";
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -35,7 +36,12 @@ import {
   num,
   dateOnly,
   money,
+  shortDate,
 } from "../config/helpers";
+import { todayYmdMY } from "@/lib/utils";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { PRODUCTION_DEPTS } from "../config/departments";
+import { useBack } from "../lib/use-back";
 
 type RawRow = Record<string, unknown>;
 type Envelope = { success?: boolean; data?: RawRow } & Record<string, unknown>;
@@ -60,6 +66,8 @@ export function SalesDetailScreen() {
 
 export function SalesDetailTablet() {
   const navigate = useNavigate();
+  const goBack = useBack();
+  const { confirm } = useConfirm();
   const phone = useResponsiveLayout().mode === "phone";
   const { id = "" } = useParams();
   const url = `/api/sales-orders/${encodeURIComponent(id)}`;
@@ -97,7 +105,7 @@ export function SalesDetailTablet() {
   };
   const onCancel = async () => {
     if (busy) return;
-    if (!window.confirm(`Cancel ${str(doc ?? {}, "companySO") || "this order"}? You can undo this from the order page.`)) return;
+    if (!(await confirm({ title: "Cancel order", danger: true, confirmLabel: "Cancel order", cancelLabel: "Keep order", message: `Cancel ${soNumber(doc) || "this order"}? You can undo this from the order page.` }))) return;
     setBusy(true);
     const r = await mutateJson(url, "PUT", { status: "CANCELLED" });
     setBusy(false);
@@ -114,7 +122,7 @@ export function SalesDetailTablet() {
   const onUndoCancel = async () => {
     if (busy) return;
     const target = str(doc ?? {}, "preCancelStatus") || "IN_PRODUCTION";
-    if (!window.confirm(`Restore this order to ${target}? Cancelled production orders and job cards will be restored too.`)) return;
+    if (!(await confirm({ title: "Undo cancel", confirmLabel: "Restore", message: `Restore this order to ${target}? Cancelled production orders and job cards will be restored too.` }))) return;
     setBusy(true);
     const r = await mutateJson(url, "PUT", { status: target });
     setBusy(false);
@@ -129,7 +137,7 @@ export function SalesDetailTablet() {
   const withHeader = (node: ReactNode) =>
     phone ? (
       <>
-        <MobileHeader title="Sales Order" onBack={() => navigate(-1)} />
+        <MobileHeader title="Sales Order" onBack={() => goBack()} />
         {node}
       </>
     ) : (
@@ -153,7 +161,7 @@ export function SalesDetailTablet() {
   const balance = total - paid;
 
   const info: [string, string][] = [
-    ["Company SO", str(doc, "companySO", "companySOId") || "—"],
+    ["Company SO", soNumber(doc) || "—"],
     ["Customer PO", str(doc, "customerPO", "customerPOId") || "—"],
     ["Customer PO Date", dateOnly(doc, "customerPODate") || "—"],
     ["Customer SO", str(doc, "customerSO", "customerSOId") || "—"],
@@ -176,7 +184,7 @@ export function SalesDetailTablet() {
       {phone ? (
         <MobileHeader
           title="Sales Order"
-          onBack={() => navigate(-1)}
+          onBack={() => goBack()}
           trailing={<StatusPill style={pill.style} label={pill.label} size="sm" />}
         />
       ) : null}
@@ -191,7 +199,7 @@ export function SalesDetailTablet() {
         {phone ? null : (
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <button
-              onClick={() => navigate(-1)}
+              onClick={() => goBack()}
               style={{ background: "none", border: "none", color: M.taupe, fontWeight: 600, fontSize: 12.5, cursor: "pointer" }}
             >
               ‹ Sales Orders
@@ -209,7 +217,7 @@ export function SalesDetailTablet() {
             marginTop: phone ? 0 : 7,
           }}
         >
-          {str(doc, "companySO", "companySOId")}
+          {soNumber(doc)}
           {str(doc, "customerSO", "customerSOId") ? ` · Cust SO ${str(doc, "customerSO", "customerSOId")}` : ""}
         </div>
         <div style={{ fontSize: 18, fontWeight: 700, color: M.ink, letterSpacing: "-0.3px", marginTop: 1 }}>
@@ -342,6 +350,19 @@ export function SalesDetailTablet() {
           )}
         </Card>
 
+        {pos.length > 0 ? (
+          <Card title="Production Progress" count={`${pos.length} order${pos.length === 1 ? "" : "s"}`}>
+            {pos.map((p, i) => (
+              <ProductionProgressRow
+                key={str(p, "id") || i}
+                po={p}
+                first={i === 0}
+                onOpen={() => navigate(`/m/production/${encodeURIComponent(str(p, "id"))}`)}
+              />
+            ))}
+          </Card>
+        ) : null}
+
         {/* Payments */}
         <Card title="Payments" count={String(payments.length)}>
           {payments.length === 0 ? (
@@ -465,7 +486,7 @@ export function SalesDetailTablet() {
           </div>
         ) : (
           <div style={{ display: "flex", gap: 8, width: "100%" }}>
-            <Btn ghost flex={1} onClick={() => navigate(-1)}>Back</Btn>
+            <Btn ghost flex={1} onClick={() => goBack()}>Back</Btn>
             <Btn danger flex={1} busy={busy} onClick={onCancel}>Cancel Order</Btn>
           </div>
         )}
@@ -534,6 +555,119 @@ function Card({ title, count, children }: { title: string; count?: string; child
       {children}
     </div>
   );
+}
+
+// One linked production order: which departments are done, which are still
+// open (with their due dates), and when the last open one is due.
+function ProductionProgressRow({ po, first, onOpen }: { po: RawRow; first: boolean; onOpen: () => void }) {
+  const today = todayYmdMY();
+  const stages = arr(po.stages)
+    .map((s) => ({
+      code: str(s, "departmentCode"),
+      done: s.done === true,
+      due: dateOnly(s, "dueDate"),
+      completed: dateOnly(s, "completedDate"),
+    }))
+    .sort((a, b) => deptIndex(a.code) - deptIndex(b.code));
+  const open = stages.filter((s) => !s.done);
+  const doneCount = stages.length - open.length;
+  const status = str(po, "status");
+  const finished = status === "COMPLETED" || (stages.length > 0 && open.length === 0);
+  const eta = open.reduce((m, s) => (s.due > m ? s.due : m), "");
+  const late = open.some((s) => s.due && s.due < today);
+  const current = deptLabel(str(po, "currentDepartment"));
+  const finishedOn = dateOnly(po, "completedDate") || stages.reduce((m, s) => (s.completed > m ? s.completed : m), "");
+  const pct = stages.length ? Math.round((doneCount / stages.length) * 100) : num(po, "progress");
+
+  return (
+    <button
+      onClick={onOpen}
+      style={{
+        display: "block",
+        width: "100%",
+        textAlign: "left",
+        padding: "12px 15px",
+        borderTop: first ? "none" : `1px solid ${M.divider}`,
+        background: "none",
+        border: "none",
+        cursor: "pointer",
+        fontFamily: "inherit",
+      }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "baseline" }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: M.taupe, fontVariantNumeric: "tabular-nums" }}>
+            {str(po, "poNo") || "—"} ›
+          </div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: M.ink, marginTop: 2 }}>
+            {str(po, "productName", "productCode") || "—"}
+            <span style={{ fontWeight: 500, color: M.muted }}> ×{num(po, "quantity")}</span>
+          </div>
+        </div>
+        <div style={{ textAlign: "right", flex: "none" }}>
+          <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: ".5px", textTransform: "uppercase", color: M.faint }}>
+            {finished ? "Completed" : "Est. complete"}
+          </div>
+          <div style={{ fontSize: 13, fontWeight: 800, color: finished ? "#4F7C3A" : late ? "#9A3A2D" : M.ink, marginTop: 2 }}>
+            {finished ? shortDate(finishedOn) || "Done" : shortDate(eta) || "—"}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ height: 6, borderRadius: 3, background: "#EAE3D6", marginTop: 9, overflow: "hidden" }}>
+        <div style={{ width: `${Math.max(0, Math.min(100, pct))}%`, height: "100%", background: finished ? "#4F7C3A" : M.taupe }} />
+      </div>
+      <div style={{ fontSize: 11, color: M.muted, marginTop: 6 }}>
+        {finished
+          ? stages.length ? `All ${stages.length} departments done` : "Production completed"
+          : `${doneCount} of ${stages.length} departments done${current ? ` · now at ${current}` : ""}${late ? " · behind schedule" : ""}`}
+      </div>
+
+      {open.length > 0 ? (
+        <div style={{ marginTop: 8 }}>
+          <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: ".5px", textTransform: "uppercase", color: M.faint, marginBottom: 5 }}>
+            Not done yet
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+            {open.map((s) => {
+              const overdue = !!s.due && s.due < today;
+              return (
+                <span
+                  key={s.code}
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    color: overdue ? "#9A3A2D" : M.ink,
+                    background: overdue ? "#F7E6E2" : M.paper,
+                    border: `1px solid ${overdue ? "#E7C2BA" : M.border}`,
+                    borderRadius: 6,
+                    padding: "3px 7px",
+                  }}
+                >
+                  {deptLabel(s.code)}
+                  {s.due ? <span style={{ fontWeight: 500, color: overdue ? "#9A3A2D" : M.muted }}> · due {shortDate(s.due)}</span> : null}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+      {doneCount > 0 && !finished ? (
+        <div style={{ fontSize: 10.5, color: M.faint, marginTop: 7 }}>
+          Done: {stages.filter((s) => s.done).map((s) => deptLabel(s.code)).join(", ")}
+        </div>
+      ) : null}
+    </button>
+  );
+}
+
+function deptIndex(code: string): number {
+  const i = PRODUCTION_DEPTS.findIndex((d) => d.code === code);
+  return i < 0 ? 99 : i;
+}
+
+function deptLabel(code: string): string {
+  return PRODUCTION_DEPTS.find((d) => d.code === code)?.label || code;
 }
 
 function LinkedRow({ label, code, onClick }: { label: string; code: string; onClick: () => void }) {

@@ -48,7 +48,7 @@ test("the dashboard's lines are the desktop card's tabs, in order", () => {
 test("Daily Cash: the desktop read, the shared image through the share sheet, read-only", () => {
   const cash = read(dir + "CashScreen.tsx");
   assert.match(cash, /`\/api\/accounting\/cash-position\?date=\$\{date\}`/);
-  assert.match(cash, /const totals = cur \? cashAfterRepayReceive\(cur, date\.slice\(0, 7\)\) : null;/);
+  assert.match(cash, /const totals = cur \? cashScopedTotals\(cur, date\.slice\(0, 7\), \{ repayAll, recvAll, tfAll \}\) : null;/, "the desktop's three scopes");
   assert.match(cash, /const blob = await drawCashPositionImage\(cur, totals\);/);
   assert.match(cash, /if \(nav\.share && nav\.canShare\?\.\(\{ files: \[file\] \}\)\)/);
   assert.match(cash, /a\.download = file\.name;/, "saved where file sharing is not offered");
@@ -60,12 +60,13 @@ test("Daily Cash: the desktop read, the shared image through the share sheet, re
 
 test("Finance Dashboard: the desktop read; both screens in the menu; the rail's Finance entry", () => {
   const dash = read(dir + "DashScreen.tsx");
-  assert.match(dash, /"\/api\/accounting\/dashboard\?granularity=month&periods=12"/);
+  assert.match(read(dir + "dash-data.ts"), /"\/api\/accounting\/dashboard\?granularity=month&periods=12"/);
   assert.match(dash, /const gap = dashGap\(line, actual, forecast\);/);
   const route = read(dir + "FinanceRoute.tsx");
-  assert.match(route, /\n  dashboard: \(\) => <DashScreen \/>,/);
+  assert.match(route, /\n  dashboard: \(\) => <FinanceTabsScreen initial="dash" \/>,/);
   assert.match(route, /\n  cash: \(\) => <CashScreen \/>,/);
   const rail = read("src/pages/m/components/LeftRail.tsx");
-  assert.match(rail, /\{ kind: "item", key: "finance", label: "Finance", icon: Landmark, path: "\/m\/finance", navGateAny: FINANCE_NAV_GATES \}/);
-  assert.match(rail, /if \(e\.kind === "item" && e\.navGateAny && !e\.navGateAny\.some\(isNavAllowed\)\) return null;/);
+  // The rail lists the phone drawer's own groups through the same gates (P13), so the Finance row and its navGateAny come from nav.ts.
+  assert.match(rail, /visibleModuleGroups\(isNavAllowed\)/);
+  assert.match(read("src/pages/m/nav.ts"), /\{ label: "Finance", icon: Landmark, path: "\/m\/finance", navGateAny: FINANCE_NAV_GATES \}/);
 });

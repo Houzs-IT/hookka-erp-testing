@@ -11,13 +11,15 @@
 // statuses are backfilled to CONFIRMED by ensurePiMigrations() below.
 // DELETE is gated to DRAFT only — once confirmed we keep the row for audit.
 // ---------------------------------------------------------------------------
-import { Hono, type Context } from "hono";
-import { runSelfApply } from "../lib/self-apply";
+import { Hono } from "hono";
+import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import { ensureUnitPricePrecision } from "../lib/unit-price-precision";
 import type { Env } from "../worker";
 import { requirePermission, requireFinance } from "../lib/rbac";
-import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
+import { textCapError, PI_HEADER_CAPS, PI_ITEM_CAPS } from "../lib/text-caps";
+import { idempotent } from "../lib/idempotency";
 import { emitAudit } from "../lib/audit";
+import { ensurePiReceivedDate, normReceivedDate } from "../lib/pi-received-date";
 import { learnSupplierBindings } from "../lib/supplier-binding-learn";
 import { getOrgId } from "../lib/tenant";
 import {
@@ -27,10 +29,13 @@ import {
 import { ClosedYearError } from "../lib/fiscal";
 import { nextMonthDueDate } from "../../lib/terms";
 import { roundUnitPriceSen, discountedLineSen } from "../../lib/unit-price";
-import { issueDocNumber } from "../lib/doc-number-service";
+import { issueDocNumber, nextSelfNumber } from "../lib/doc-number-service";
 import {
   checkConvertAvailability,
   clampDecrement,
+  GRN_INVOICED_QTY_CHECK,
+  GRN_INVOICED_QTY_CONFLICT,
+  isGrnInvoicedQtyViolation,
   poCeilingError,
   poInvoiceCeiling,
   type ConvertLineRequest,
@@ -38,9 +43,13 @@ import {
 import { PI_STATUS_CHECK_SQL } from "../lib/ensure-partial-payment";
 import { buildPiApprovalLegs } from "../../lib/pi-posting";
 import { isPiEditable, piEditBlockedError } from "../../lib/purchase-edit-rules";
-import { loadGrnReturnedQty, loadPoReturnedQty } from "../lib/purchase-return-create";
-import grnApp from "./grn";
-import { planPiLines, validateNewPiLinks, type GrnItemRow, type PoRow } from "../lib/pi-line-edit";
+import { loadGrnReturnedBeforeBilling } from "../lib/purchase-return-create";
+import { autoReceivePiStock, backfillAutoGrnLinks, previewPiAutoGrn } from "../lib/pi-auto-grn";
+import { resolvePiLineUoms } from "../lib/pi-line-uom";
+import { autoReceiptItemIds, resolveUomsWithAutoReceipt } from "../lib/pi-auto-grn-redo";
+import { rmUnitMap } from "../../lib/material-variants";
+import { todayYmdMY } from "../../lib/utils";
+import { buildSupplierPaymentCreate } from "./supplier-payments";
 
 // ---------------------------------------------------------------------------
 // Runtime schema self-apply — convert-chain columns (PO→GRN→PI). All
@@ -54,8 +63,7 @@ import { planPiLines, validateNewPiLinks, type GrnItemRow, type PoRow } from "..
 // ---------------------------------------------------------------------------
 let piMigrationPromise: Promise<void> | null = null;
 function ensurePiMigrations(db: D1Database): Promise<void> {
-  if (piMigrationPromise) return piMigrationPromise;
-  piMigrationPromise = (async () => {
+  return memoizeSelfApply(() => piMigrationPromise, (p) => { piMigrationPromise = p; }, async () => {
     // A unit price is a RATE with four decimals of sen. Shared with the PO and
     // GRN routes so the three cannot drift apart again.
     await ensureUnitPricePrecision(db);
@@ -70,25 +78,6 @@ function ensurePiMigrations(db: D1Database): Promise<void> {
       // for lines invoiced straight off a PO with no receipt in between.
       "ALTER TABLE purchase_invoice_items ADD COLUMN IF NOT EXISTS po_id TEXT",
       "ALTER TABLE grn_items ADD COLUMN IF NOT EXISTS invoiced_qty NUMERIC DEFAULT 0",
-      // T-006 R8 — checkPoRemaining below matches a GRN-sourced line to its PO
-      // line via grn_items.po_item_id instead of material_code (which is
-      // ALWAYS blank on a PO-sourced GRN line, BUG-2026-08-13-052 — filling it
-      // was investigated and explicitly rejected). grn.ts self-applies this
-      // column too, but this module writes/reads it without assuming that has
-      // already run in this isolate.
-      "ALTER TABLE grn_items ADD COLUMN IF NOT EXISTS po_item_id TEXT",
-      // T-006 R5 — DB backstop mirroring the sales-side chk_doi_invoiced_qty:
-      // two concurrent PI creates against the same GRN line can no longer
-      // both commit even if the app-level checkPoRemaining/checkConvertAvailability
-      // race. "already exists" on retry is benign (runSelfApply treats it so).
-      // NOT VALID — this repo has already measured real over-invoicing
-      // history (that's WHY this constraint exists), so a validating ADD
-      // CONSTRAINT could hit an existing bad row and fail to install, which
-      // would then throw here and block every PI create/edit, not just
-      // future races. NOT VALID enforces the rule for every write from now
-      // on without checking history first. Nobody has queried whether
-      // existing rows are clean — this does not claim they are.
-      "ALTER TABLE grn_items ADD CONSTRAINT chk_grn_items_invoiced_qty CHECK (invoiced_qty >= 0 AND invoiced_qty <= accepted_qty) NOT VALID",
       // Sub-cent unit prices are NOT here. They used to be — one ALTER in each
       // of three route files, each awaited on WRITES only, so the column stayed
       // INTEGER until somebody happened to save a document. It is one
@@ -138,22 +127,38 @@ function ensurePiMigrations(db: D1Database): Promise<void> {
       // source supplier document straight from the PI detail page. snake_case
       // → no column-rename-map.json entry needed.
       "ALTER TABLE purchase_invoices ADD COLUMN IF NOT EXISTS source_document_file_id TEXT",
-      // BUG-87: the goods receipt this invoice posted for lines billed straight off a PO.
-      "ALTER TABLE purchase_invoices ADD COLUMN IF NOT EXISTS auto_grn_id TEXT",
+      // T-006 R8 (migration 0247): the PO LINE an invoice line bills, so the
+      // PO ceiling can match a line whose material code is blank. grn.ts adds
+      // grn_items.po_item_id too, but only once a GRN route has run.
+      "ALTER TABLE purchase_invoice_items ADD COLUMN IF NOT EXISTS po_item_id TEXT",
+      "ALTER TABLE grn_items ADD COLUMN IF NOT EXISTS po_item_id TEXT",
+      // HK-0149 (migration 0254): the unit a line was billed in, stored only
+      // when it differs from its PO line's unit (src/api/lib/pi-line-uom.ts).
+      "ALTER TABLE purchase_invoice_items ADD COLUMN IF NOT EXISTS uom TEXT",
+      // HK-0149 (migration 0255): with uom set, how much of the PO line the
+      // line covers in the PO line's unit (e.g. 2 of 3 ROLL for 100 MTR).
+      "ALTER TABLE purchase_invoice_items ADD COLUMN IF NOT EXISTS po_qty NUMERIC",
     ];
     await runSelfApply(db, "purchase-invoices", stmts);
-  })().catch((err) => {
-    // A FAILED round must not be remembered as done — otherwise one
-    // transient blip leaves the column unapplied for the life of this
-    // isolate. Dropping the memo lets the next request retry.
-    piMigrationPromise = null;
-    throw err;
+    // T-006 R5 (migration 0246): the DB backstop under the app-level
+    // invoiced-vs-accepted check. Looked up first, because ADD CONSTRAINT takes
+    // an exclusive lock on grn_items even when it then fails as a duplicate.
+    const has = await db
+      .prepare(`SELECT 1 AS x FROM pg_constraint WHERE conname = '${GRN_INVOICED_QTY_CHECK}' LIMIT 1`)
+      .first()
+      .catch(() => null);
+    if (!has) {
+      await runSelfApply(db, "purchase-invoices", [
+        `ALTER TABLE grn_items ADD CONSTRAINT ${GRN_INVOICED_QTY_CHECK} CHECK (invoiced_qty >= 0 AND invoiced_qty <= accepted_qty) NOT VALID`,
+      ]);
+    }
   });
-  return piMigrationPromise;
 }
 
 const AP_CONTROL = "400-0000"; // Trade Creditors
-const FX_GAIN_ACCT = "530-0000"; // GAIN ON FOREIGN EXCHANGE (realised; debit = loss)
+// Realised FX on Mark Paid posts to the accounts Setup › Currency & FX names
+// (owner 2026-10-20; both 530-0000 GAIN ON FOREIGN EXCHANGE until he splits
+// them): a gain credits the gain account, a loss debits the loss one.
 export const DEFAULT_PURCHASE_ACCT = "704-0010";
 // Fallback raw-material item_group → purchase account. The owner's
 // editable kv_config `coa_stock_map` (rm[<group>].purchase /
@@ -312,8 +317,21 @@ export type PurchaseInvoiceItem = {
   lineType: PurchaseInvoiceItemLineType;
   notes: string | null;
   grnItemId: string | null;
-  /** The purchase order this line is billed against (null = the invoice's header PO, or none). Read back so an edit can keep it. */
+  /** The PO this line bills (HK-0107: the editor sends it back on save). */
   poId: string | null;
+  /** The PO LINE this line bills (T-006 R8); null for fee / manual lines. */
+  poItemId: string | null;
+  /** HK-0149: billed unit when it differs from the PO line's; null = the PO line's unit. */
+  uom: string | null;
+  /** HK-0149: with uom set, how much of the PO line it covers, in the PO line's unit. */
+  poQty: number | null;
+  /** The PO line's unit, read live with poUnitPriceSen (display only). */
+  poUnit?: string | null;
+  /** The raw material's baseUOM, read live (display/export only). */
+  materialUnit?: string | null;
+  /** The PO line's unit price, read live on the detail view only (Houzs
+   *  review 2026-11-08) so the operator sees billed vs ordered price. */
+  poUnitPriceSen?: number | null;
   created_at: string | null;
   updated_at: string | null;
 };
@@ -344,6 +362,11 @@ type PurchaseInvoiceItemRow = {
   grnItemId?: string | null;
   po_id?: string | null;
   poId?: string | null;
+  po_item_id?: string | null;
+  poItemId?: string | null;
+  uom?: string | null;
+  po_qty?: number | string | null;
+  poQty?: number | string | null;
   created_at: string | null;
   updated_at: string | null;
 };
@@ -395,6 +418,8 @@ function rowToPI(r: PurchaseInvoiceRow) {
     tax_sen?: number | null;
     sourceDocumentFileId?: string | null;
     source_document_file_id?: string | null;
+    receivedDate?: string | null;
+    received_date?: string | null;
   };
   return {
     id: r.id,
@@ -420,6 +445,9 @@ function rowToPI(r: PurchaseInvoiceRow) {
     // read in workers, but raw Postgres/mock rows stay snake_case; dual-key.
     supplierInvoiceNo: fx.supplierInvoiceNo ?? fx.supplier_invoice_no ?? "",
     supplierDoNo: fx.supplierDoNo ?? fx.supplier_do_no ?? "",
+    // When the goods arrived, only where it differs from the invoice date
+    // (PUT /:id/received-date; the P&L "By goods received" view).
+    receivedDate: fx.receivedDate ?? fx.received_date ?? null,
     // Per-document purchase company override (HOOKKA default).
     purchaseOrgCode: fx.purchaseOrgCode ?? fx.purchase_org_code ?? "HOOKKA",
     currency: fx.currency ?? "MYR",
@@ -454,7 +482,10 @@ function rowToItem(r: PurchaseInvoiceItemRow): PurchaseInvoiceItem {
     lineType: VALID_LINE_TYPES.includes(lineType) ? lineType : "OTHER",
     notes: r.notes ?? null,
     grnItemId: r.grnItemId ?? r.grn_item_id ?? null,
-    poId: ((r.poId ?? r.po_id) ?? "") || null,
+    poId: r.poId ?? r.po_id ?? null,
+    poItemId: r.poItemId ?? r.po_item_id ?? null,
+    uom: r.uom ?? null,
+    poQty: r.uom && (r.poQty ?? r.po_qty) != null ? Number(r.poQty ?? r.po_qty) || 0 : null,
     created_at: r.created_at ?? null,
     updated_at: r.updated_at ?? null,
   };
@@ -480,6 +511,13 @@ type PurchaseInvoiceItemInput = {
   // row id (BIGSERIAL → number, but accepted as string too). Drives the
   // grn_items.invoiced_qty increment + the restore on delete/cancel.
   grnItemId?: string | number | null;
+  /** The PO this line bills, and the PO LINE it bills (T-006 R8). */
+  poId?: string | null;
+  poItemId?: string | null;
+  /** HK-0149: the unit billed in; resolved by resolvePiLineUoms. */
+  uom?: string | null;
+  /** HK-0149: with uom set, how much of the PO line it covers (PO line's unit). */
+  poQty?: number | null;
 };
 
 // Validate + normalize an items[] payload. Returns either an array of
@@ -501,6 +539,10 @@ function normalizeItems(
     grnItemId: string | null;
     /** The PO this LINE bills — one invoice may cover several. */
     poId: string | null;
+    poItemId: string | null;
+    /** undefined = not sent (PUT keeps the old line's). */
+    uom?: string | null;
+    poQty?: number | null;
   }> } | { ok: false; error: string } {
   if (!Array.isArray(items)) {
     return { ok: false, error: "items must be an array" };
@@ -519,6 +561,9 @@ function normalizeItems(
     notes: string | null;
     grnItemId: string | null;
     poId: string | null;
+    poItemId: string | null;
+    uom?: string | null;
+    poQty?: number | null;
   }> = [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i] as PurchaseInvoiceItemInput;
@@ -575,7 +620,10 @@ function normalizeItems(
       lineType,
       notes: it.notes == null ? null : String(it.notes),
       grnItemId,
-      poId: (it as { poId?: unknown }).poId == null ? null : String((it as { poId?: unknown }).poId).trim() || null,
+      poId: it.poId == null ? null : String(it.poId).trim() || null,
+      poItemId: it.poItemId == null ? null : String(it.poItemId).trim() || null,
+      uom: it.uom === undefined ? undefined : it.uom == null ? null : String(it.uom),
+      poQty: it.poQty === undefined ? undefined : it.poQty == null ? null : Number(it.poQty),
     });
   }
   return { ok: true, rows };
@@ -585,6 +633,45 @@ function normalizeItems(
 function supplierPairKey(materialCode: string | null, supplierSku: string | null): string {
   return `${(materialCode ?? "").trim().toUpperCase()}\u0000${(supplierSku ?? "").trim().toUpperCase()}`;
 }
+
+// Duplicate supplier document (owner 2026-07; widened 2026-11-08 from the Houzs
+// review). The same supplier invoice / DO number on two live PIs of one
+// supplier is a re-scan or double entry — paying it twice is the risk. The
+// numbers compare with case and spaces ignored ("INV 001" = "inv001"), and
+// BOTH fields are searched because OCR sometimes files one under the other.
+// `excludeId` leaves the invoice being edited out of its own check.
+export const normSupplierDocNo = (v: string | null | undefined) =>
+  (v ?? "").toUpperCase().replace(/\s+/g, "");
+
+export async function findDuplicateSupplierDoc(
+  db: D1Database,
+  supplierId: string,
+  nums: readonly (string | null | undefined)[],
+  excludeId: string | null = null,
+): Promise<{ piNo: string; matched: string } | null> {
+  const wanted = [...new Set(nums.map(normSupplierDocNo).filter(Boolean))];
+  if (!supplierId || wanted.length === 0) return null;
+  const ph = wanted.map(() => "?").join(", ");
+  const N = (col: string) => `REPLACE(UPPER(TRIM(COALESCE(${col}, ''))), ' ', '')`;
+  const row = await db
+    .prepare(
+      `SELECT piNo, supplier_invoice_no AS "supplierInvoiceNo", supplier_do_no AS "supplierDoNo"
+         FROM purchase_invoices
+        WHERE supplierId = ?
+          AND status <> 'CANCELLED'
+          ${excludeId ? "AND id <> ?" : ""}
+          AND (${N("supplier_invoice_no")} IN (${ph}) OR ${N("supplier_do_no")} IN (${ph}))
+        LIMIT 1`,
+    )
+    .bind(supplierId, ...(excludeId ? [excludeId] : []), ...wanted, ...wanted)
+    .first<{ piNo: string; supplierInvoiceNo: string | null; supplierDoNo: string | null }>();
+  if (!row) return null;
+  const hit = [row.supplierInvoiceNo, row.supplierDoNo].find((n) => n && wanted.includes(normSupplierDocNo(n)));
+  return { piNo: row.piNo, matched: hit ?? String(nums.find(Boolean) ?? "") };
+}
+
+export const duplicateSupplierDocMessage = (d: { piNo: string; matched: string }) =>
+  `Supplier document "${d.matched}" is already on ${d.piNo} for this supplier — looks like a duplicate. Void that PI first, or change the number if it's genuinely a different document.`;
 
 async function loadItemsForPI(
   db: D1Database,
@@ -597,6 +684,71 @@ async function loadItemsForPI(
     .bind(piId)
     .all<PurchaseInvoiceItemRow>();
   return (res.results ?? []).map(rowToItem);
+}
+
+// The ordered price next to the billed price (Houzs review, owner 2026-11-08).
+// Read live from the PO line the PI line names (po_item_id); a line without
+// one falls back to the PO's line with the same material code when exactly
+// one such line exists. Stock is valued at the PI price either way (owner:
+// "入库应该根据PI 的价格") — this is display only.
+export async function attachPoPrices(db: D1Database, items: PurchaseInvoiceItem[]): Promise<PurchaseInvoiceItem[]> {
+  const poIds = [...new Set(items.map((i) => i.poId).filter((x): x is string => !!x))];
+  if (poIds.length === 0) return items;
+  try {
+    const ph = poIds.map(() => "?").join(",");
+    const res = await db
+      .prepare(
+        `SELECT poi.id, poi.purchaseOrderId AS "poId", poi.material_code AS "mc", poi.unitPriceSen AS "price", poi.unit AS "unit"
+           FROM purchase_order_items poi WHERE poi.purchaseOrderId IN (${ph})`,
+      )
+      .bind(...poIds)
+      .all<{ id: string | number; poId: string; mc: string | null; price: number | null; unit: string | null }>();
+    const rows = res.results ?? [];
+    const byId = new Map(rows.map((r) => [String(r.id), r]));
+    const norm = (s: string | null | undefined) => (s ?? "").trim().toUpperCase();
+    return items.map((it) => {
+      if (!it.poId) return it;
+      const own = it.poItemId ? byId.get(String(it.poItemId)) : undefined;
+      if (own) return { ...it, poUnitPriceSen: Number(own.price) || 0, poUnit: own.unit ?? null };
+      const code = norm(it.materialCode);
+      const same = code ? rows.filter((r) => r.poId === it.poId && norm(r.mc) === code) : [];
+      return same.length === 1 ? { ...it, poUnitPriceSen: Number(same[0].price) || 0, poUnit: same[0].unit ?? null } : it;
+    });
+  } catch (e) {
+    console.warn("[purchase-invoices] PO price lookup failed:", e instanceof Error ? e.message : e);
+    return items;
+  }
+}
+
+// The material's base unit, for lines with no billed unit and no PO line unit
+// (the PI detail export's last UOM fallback). Display only.
+export async function attachMaterialUnits(
+  db: D1Database,
+  orgId: string,
+  items: PurchaseInvoiceItem[],
+): Promise<PurchaseInvoiceItem[]> {
+  const codes = [...new Set(items.map((i) => (i.materialCode ?? "").trim().toUpperCase()).filter(Boolean))];
+  if (codes.length === 0) return items;
+  try {
+    // D1 caps bound parameters at 100 per statement: orgId + 90 codes per query.
+    const chunks: string[][] = [];
+    for (let i = 0; i < codes.length; i += 90) chunks.push(codes.slice(i, i + 90));
+    const results = await Promise.all(
+      chunks.map((chunk) =>
+        db
+          .prepare(
+            `SELECT itemCode, baseUOM FROM raw_materials WHERE orgId = ? AND UPPER(TRIM(itemCode)) IN (${chunk.map(() => "?").join(",")})`,
+          )
+          .bind(orgId, ...chunk)
+          .all<{ itemCode: string | null; baseUOM: string | null }>(),
+      ),
+    );
+    const units = rmUnitMap(results.flatMap((r) => r.results ?? []));
+    return items.map((it) => ({ ...it, materialUnit: units.get((it.materialCode ?? "").trim().toUpperCase()) ?? null }));
+  } catch (e) {
+    console.warn("[purchase-invoices] material unit lookup failed:", e instanceof Error ? e.message : e);
+    return items;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -698,8 +850,6 @@ async function buildGrnReconsumeStatements(
   if (wantByGrnItem.size === 0) return { ok: true, statements: [] };
 
   const statements: D1PreparedStatement[] = [];
-  // Goods sent back off the GRN before billing are not billable (BUG-2026-09-24-206).
-  const returnedByGi = await loadGrnReturnedQty(db, [...wantByGrnItem.keys()]);
   for (const [giId, { qty, name }] of wantByGrnItem) {
     const gi = await db
       .prepare("SELECT acceptedQty, invoiced_qty FROM grn_items WHERE id = ?")
@@ -718,11 +868,10 @@ async function buildGrnReconsumeStatements(
     }
     const accepted = Number(gi.acceptedQty ?? gi.accepted_qty ?? 0) || 0;
     const invoiced = Number(gi.invoicedQty ?? gi.invoiced_qty ?? 0) || 0;
-    const returned = returnedByGi.get(giId) ?? 0;
-    if (invoiced + returned + qty > accepted) {
+    if (invoiced + qty > accepted) {
       return {
         ok: false,
-        error: `Line "${name}": ${returned ? "this goods receipt has been billed or returned to the supplier" : "another invoice has billed this goods receipt"} since the void — only ${Math.max(0, accepted - invoiced - returned)} of the ${qty} needed is still available (received ${accepted}, already billed ${invoiced}${returned ? `, returned to supplier ${returned}` : ""}).`,
+        error: `Line "${name}": another invoice has billed this goods receipt since the void — only ${accepted - invoiced} of the ${qty} needed is still available (received ${accepted}, already billed ${invoiced}).`,
       };
     }
     statements.push(
@@ -735,11 +884,56 @@ async function buildGrnReconsumeStatements(
 }
 
 // ---------------------------------------------------------------------------
+// A PI line drawn off a GRN line must bill the SAME material (Houzs review,
+// owner 2026-11-08). Otherwise "10 m of PC151-01" received could be billed as
+// 10 m of a dearer fabric and still pass the quantity ceiling. Codes compare
+// trimmed and case-blind; a PO line's code may live in the name as
+// "CODE - DESCRIPTION", so that prefix counts. When either side has no code
+// at all there is nothing to compare and the line passes.
+export function piGrnMaterialMismatch(
+  pi: { materialCode?: string | null; materialName?: string | null },
+  grn: { materialCode?: string | null; material_code?: string | null; materialName?: string | null },
+): string | null {
+  const codeOf = (code: string | null | undefined, name: string | null | undefined) => {
+    const c = (code ?? "").trim();
+    if (c) return c.toUpperCase();
+    const n = name ?? "";
+    const i = n.indexOf(" - ");
+    return i > 0 ? n.slice(0, i).trim().toUpperCase() : "";
+  };
+  const a = codeOf(pi.materialCode, pi.materialName);
+  const b = codeOf(grn.materialCode ?? grn.material_code, grn.materialName);
+  if (!a || !b || a === b) return null;
+  return `Line "${pi.materialName || a}" bills ${a}, but the goods-receipt line it draws from received ${b}. Pick the matching GRN line or correct the material.`;
+}
+
+// ---------------------------------------------------------------------------
 async function checkInvoicedQtyCeilingAfterEdit(
   db: D1Database,
   piId: string,
-  newRows: Array<{ grnItemId: string | null; qty: number; materialName: string }>,
+  newRows: Array<{ grnItemId: string | null; qty: number; materialName: string; materialCode?: string | null }>,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  // Same material as the GRN line, checked per row before the qty ceiling.
+  // A row the edit leaves as it was (same GRN line, same code) is not
+  // re-judged, so an older invoice saved before this rule stays editable.
+  const kept = new Set(
+    ((await db
+      .prepare("SELECT grn_item_id, material_code FROM purchase_invoice_items WHERE pi_id = ?")
+      .bind(piId)
+      .all<{ grn_item_id?: string | null; grnItemId?: string | null; material_code?: string | null; materialCode?: string | null }>())
+      .results ?? []
+    ).map((l) => `${l.grnItemId ?? l.grn_item_id ?? ""}|${(l.materialCode ?? l.material_code ?? "").trim().toUpperCase()}`),
+  );
+  for (const r of newRows) {
+    if (!r.grnItemId) continue;
+    if (kept.has(`${r.grnItemId}|${(r.materialCode ?? "").trim().toUpperCase()}`)) continue;
+    const g = await db
+      .prepare("SELECT materialCode, materialName FROM grn_items WHERE id = ?")
+      .bind(r.grnItemId)
+      .first<{ materialCode?: string | null; material_code?: string | null; materialName?: string | null }>();
+    const bad = g ? piGrnMaterialMismatch(r, g) : null;
+    if (bad) return { ok: false, error: bad };
+  }
   // New requested qty per GRN line.
   const newByGrnItem = new Map<string, { qty: number; name: string }>();
   for (const r of newRows) {
@@ -767,7 +961,6 @@ async function checkInvoicedQtyCeilingAfterEdit(
     oldByGrnItem.set(String(giId), (oldByGrnItem.get(String(giId)) ?? 0) + (Number(ln.qty) || 0));
   }
 
-  const returnedByGi = await loadGrnReturnedQty(db, [...newByGrnItem.keys()]);
   for (const [giId, { qty: newQty, name }] of newByGrnItem) {
     const gi = await db
       .prepare("SELECT acceptedQty, invoiced_qty FROM grn_items WHERE id = ?")
@@ -784,38 +977,29 @@ async function checkInvoicedQtyCeilingAfterEdit(
         error: `Line "${name}" references a goods-receipt line (${giId}) that no longer exists.`,
       };
     }
-    const accepted = Number(gi.acceptedQty ?? gi.accepted_qty ?? 0) || 0;
+    // HK-0096 — goods returned off the GRN before billing are not billable.
+    const accepted =
+      (Number(gi.acceptedQty ?? gi.accepted_qty ?? 0) || 0) -
+      ((await loadGrnReturnedBeforeBilling(db, [giId])).get(giId) ?? 0);
     const currentInvoiced = Number(gi.invoicedQty ?? gi.invoiced_qty ?? 0) || 0;
     const oldThisPi = oldByGrnItem.get(giId) ?? 0;
-    const returned = returnedByGi.get(giId) ?? 0;
-    const projected = currentInvoiced - oldThisPi + newQty + returned;
+    const projected = currentInvoiced - oldThisPi + newQty;
     if (projected > accepted) {
       const otherPIs = currentInvoiced - oldThisPi;
-      const remaining = Math.max(0, accepted - otherPIs - returned);
+      const remaining = accepted - otherPIs;
       return {
         ok: false,
-        error: `Line "${name}": invoicing ${newQty} would exceed the ${remaining} still available on its goods receipt (received ${accepted}, billed elsewhere ${otherPIs}${returned ? `, returned to supplier ${returned}` : ""}).`,
+        error: `Line "${name}": invoicing ${newQty} would exceed the ${remaining} still available on its goods receipt (received ${accepted}, billed elsewhere ${otherPIs}).`,
       };
     }
   }
   return { ok: true };
 }
 
-// Generate next PI number for the current YYMM. Pattern: PI-YYMM-NNN.
+// Generate next PI number for the current YYMM. Pattern: PI-YYMM-NNN — the
+// prefix is Finance Settings' (Document Numbering, 2026-10-20).
 async function generatePiNo(db: D1Database): Promise<string> {
-  const now = new Date();
-  const yymm = `${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, "0")}`;
-  const prefix = `PI-${yymm}-`;
-  const res = await db
-    .prepare(
-      "SELECT piNo FROM purchase_invoices WHERE piNo LIKE ? ORDER BY piNo DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ piNo: string }>();
-  if (!res) return `${prefix}001`;
-  const seq = parseInt(res.piNo.replace(prefix, ""), 10);
-  if (!Number.isFinite(seq)) return `${prefix}001`;
-  return `${prefix}${String(seq + 1).padStart(3, "0")}`;
+  return nextSelfNumber(db, "PI");
 }
 
 // ---------------------------------------------------------------------------
@@ -874,9 +1058,47 @@ app.get("/", async (c) => {
 //     already exists (0119), so this is one index seek.
 //   • linkedGRNs — the PI stores grn_id (the GRN it was raised from), which is
 //     a FORWARD key, but the PI page had no way to resolve it to a document, so
-//     it downloaded the ENTIRE /api/grn list and matched client-side.
+//     it downloaded the ENTIRE /api/grn list and matched client-side. It also
+//     lists GRNs reached through the lines' grn_item_id and the PI's own
+//     auto-receipt ("grn-pi-<piId>"), which never set grn_id.
 // Same `Promise.all` + `linkedX` shape as sales-orders.ts GET /:id.
 // ---------------------------------------------------------------------------
+// GET /api/purchase-invoices/auto-grn-preview?from=YYYY-MM-DD — read-only:
+// what auto stock-in would receive for confirmed invoices since `from` that
+// have no receipt yet (the April-October 2026 gap, for the owner to approve).
+// GET  /api/purchase-invoices/auto-grn-link-backfill — read-only preview.
+// POST /api/purchase-invoices/auto-grn-link-backfill?confirm=LINK_AUTO_GRNS —
+// writes it. Links system GRNs made before #1218 back to their invoice
+// (owner approved 2026-11-10): untouched GRN lines get invoiced_qty = their
+// received qty; an unambiguous PI line gets its grn_item_id. Lines another
+// invoice already billed are never touched and are listed for the owner.
+app.get("/auto-grn-link-backfill", async (c) => {
+  const denied = await requirePermission(c, "purchase-invoices", "read");
+  if (denied) return denied;
+  await ensurePiMigrations(c.var.DB);
+  return c.json({ success: true, data: await backfillAutoGrnLinks(c.var.DB, getOrgId(c), false) });
+});
+app.post("/auto-grn-link-backfill", async (c) => {
+  const denied = await requirePermission(c, "purchase-invoices", "update");
+  if (denied) return denied;
+  if (c.req.query("confirm") !== "LINK_AUTO_GRNS") {
+    return c.json({ success: false, error: "Preview with GET first, then POST with ?confirm=LINK_AUTO_GRNS" }, 400);
+  }
+  await ensurePiMigrations(c.var.DB);
+  return c.json({ success: true, data: await backfillAutoGrnLinks(c.var.DB, getOrgId(c), true) });
+});
+
+app.get("/auto-grn-preview", async (c) => {
+  const denied = await requirePermission(c, "purchase-invoices", "read");
+  if (denied) return denied;
+  const from = (c.req.query("from") ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+    return c.json({ success: false, error: "from=YYYY-MM-DD is required" }, 400);
+  }
+  await ensurePiMigrations(c.var.DB);
+  return c.json({ success: true, data: await previewPiAutoGrn(c.var.DB, getOrgId(c), from) });
+});
+
 app.get("/:id", async (c) => {
   const id = c.req.param("id");
   const db = c.var.DB;
@@ -887,44 +1109,57 @@ app.get("/:id", async (c) => {
   if (!row) return c.json({ success: false, error: "PI not found" }, 404);
   const projected = rowToPI(row);
   const [items, linkedPayments, linkedGRNs] = await Promise.all([
-    loadItemsForPI(db, id),
+    loadItemsForPI(db, id)
+      .then((its) => attachPoPrices(db, its))
+      .then((its) => attachMaterialUnits(db, getOrgId(c), its))
+      .then(async (its) => {
+        const auto = row.status === "CONFIRMED" ? await autoReceiptItemIds(db, id) : new Set<string>();
+        return its.map((i) => ({ ...i, autoReceived: !!i.grnItemId && auto.has(String(i.grnItemId)) }));
+      }),
     (async () => {
+      // BUG-2026-12-02-695: a voided payment's row is kept (unvoid re-reads it), so
+      // the page added it to "Paid to date". Return its state, drop DELETED like
+      // GET /api/supplier-payments does, and let the page count ACTIVE only.
       const res = await db
         .prepare(
-          `SELECT id, paymentNo, date, amountSen, method, reference
-             FROM supplier_payments
-            WHERE purchaseInvoiceId = ?
-            ORDER BY date`,
+          `SELECT sp.id AS id, sp.payment_no AS payment_no, sp.date AS date,
+                  sp.amount_sen AS amount_sen, sp.method AS method, sp.reference AS reference,
+                  dl.state AS lifecycleState
+             FROM supplier_payments sp
+             LEFT JOIN document_lifecycle dl
+                    ON dl.sourceType = 'supplier_payment'
+                   AND dl.sourceId = sp.payment_no
+                   AND dl.orgId = sp.org_id
+            WHERE sp.purchase_invoice_id = ? AND (dl.state IS NULL OR dl.state <> 'DELETED')
+            ORDER BY sp.date`,
         )
         .bind(id)
-        .all<{
-          id: string;
-          paymentNo: string | null;
-          date: string | null;
-          amountSen: number | null;
-          method: string | null;
-          reference: string | null;
-        }>();
+        .all<Record<string, string | number | null>>();
       return (res.results ?? []).map((p) => ({
-        id: p.id,
-        paymentNo: p.paymentNo ?? "",
-        date: p.date ?? "",
-        amountSen: p.amountSen ?? 0,
-        method: p.method ?? "",
-        reference: p.reference ?? "",
+        id: String(p.id),
+        paymentNo: String(p.paymentNo ?? p.payment_no ?? ""),
+        date: String(p.date ?? ""),
+        amountSen: Number(p.amountSen ?? p.amount_sen ?? 0),
+        method: String(p.method ?? ""),
+        reference: String(p.reference ?? ""),
+        lifecycleState: String(p.lifecycleState ?? "ACTIVE"),
       }));
     })(),
     (async () => {
-      // grn_id is nullable + only set on GRN-sourced PIs. Skip the query
-      // entirely when absent rather than scanning for a NULL match.
-      if (!projected.grnId) return [];
+      // grn_id is set only on PIs raised from a GRN. A PI-first receipt
+      // ("grn-pi-<piId>", pi-auto-grn.ts) never sets it; that link lives on the
+      // lines (grn_item_id) or in the id itself, so read all three.
       const res = await db
         .prepare(
           `SELECT id, grnNumber, status, receiveDate, totalAmount
              FROM grns
-            WHERE id = ?`,
+            WHERE id = ? OR id = 'grn-pi-' || CAST(? AS TEXT)
+               OR id IN (SELECT gi.grnId FROM grn_items gi
+                           JOIN purchase_invoice_items pii ON pii.grn_item_id = CAST(gi.id AS TEXT)
+                          WHERE pii.pi_id = ?)
+            ORDER BY grnNumber`,
         )
-        .bind(projected.grnId)
+        .bind(projected.grnId || "", id, id)
         .all<{
           id: string;
           grnNumber: string | null;
@@ -1021,10 +1256,54 @@ function futureInvoiceDate(date: string | undefined | null): string | null {
  * Nothing double-counts the invoice being created: it is not in the database
  * yet, so the already-invoiced sum covers only OTHER live invoices.
  */
-async function checkPoRemaining(
+type PoGuardRow = {
+  materialCode: string | null;
+  qty: number;
+  /** The PO line this row bills, when known (T-006 R8). */
+  poItemId?: string | null;
+  /**
+   * The row is a stocked line that names this PO itself (its own poId, or a
+   * GRN line received against it) — not a fee line, and not a manual line that
+   * only inherits the header PO. Such a row MUST land on a PO line.
+   */
+  linked?: boolean;
+  name?: string | null;
+};
+
+/** A normalized invoice line, as the PO ceiling sees it. */
+function poGuardRow(
+  r: {
+    materialCode: string | null;
+    materialName: string;
+    qty: number;
+    lineType: PurchaseInvoiceItemLineType;
+    poId: string | null;
+    poItemId: string | null;
+    grnItemId: string | null;
+    uom?: string | null;
+    poQty?: number | null;
+  },
+  /** The PO line the row's GRN line was received on. */
+  grnPoItemId?: string | null,
+  /** False where a poId alone says nothing: the re-line path (inherited, see
+   *  PUT) and the GRN branch (capped by the receipt; pre-R8 GRN lines carry
+   *  no po_item_id, so a blank-code one must not be refused). */
+  ownPoIdCounts = true,
+): PoGuardRow {
+  return {
+    materialCode: r.materialCode,
+    // HK-0149: billed in another unit — counts the PO line's share it covers.
+    qty: r.uom ? Number(r.poQty) || 0 : r.qty,
+    poItemId: r.poItemId ?? grnPoItemId ?? null,
+    linked: r.lineType === "STOCKED" && ownPoIdCounts && !!r.poId,
+    name: r.materialName,
+  };
+}
+
+export async function checkPoRemaining(
   db: D1Database,
   poId: string,
-  rows: Array<{ materialCode: string | null; qty: number; poItemId?: string | null }>,
+  rows: PoGuardRow[],
   /**
    * A PI whose OWN lines must not count toward already-invoiced. Set by the
    * re-line path (PUT): those lines are about to be replaced by `rows`, so
@@ -1039,7 +1318,7 @@ async function checkPoRemaining(
     )
     .bind(poId)
     .all<{
-      id: string;
+      id: string | number;
       material_code?: string | null;
       materialCode?: string | null;
       materialName: string | null;
@@ -1047,120 +1326,109 @@ async function checkPoRemaining(
       receivedQty?: number | null;
       received_qty?: number | null;
     }>();
-  // T-006 R8 — match by po_item_id, not material_code. A PO-sourced GRN
-  // line's material_code is ALWAYS blank (BUG-2026-08-13-052, deliberately
-  // not fixed — filling it risks posting stock to the wrong raw material).
-  // Matching by material_code meant the ceiling silently skipped every such
-  // line. po_item_id is an explicit FK, already how cascadePOStatusAfterGRNPost
-  // draws down purchase_order_items.receivedQty correctly — same match, reused
-  // here. material_code stays as the fallback for manual/legacy rows that
-  // never carried a po_item_id.
-  //
-  // The ceiling is measured per BUCKET, not per PO row. A bucket is the
-  // material code when the PO line carries one — which restores the
-  // pre-R8 behaviour of summing every PO line that shares a code into one
-  // ceiling — and the PO line's own id when it does not. Without the
-  // code bucket, a PO listing the same material on two lines (two delivery
-  // dates, or just the operator adding it twice) measured a PO-direct
-  // invoice against ONE of those lines, so billing the full ordered
-  // quantity 409'd. See the two-lines-same-code tests in
-  // tests/purchasing-convert-flow.test.mjs.
-  const bucketKeyForItemId = new Map<string, string>();
-  const bucketKeyForCode = new Map<string, string>();
-  const orderedByBucket = new Map<
-    string,
-    { code: string; name: string; qty: number }
-  >();
-  // Returned off a GRN before billing (BUG-2026-09-24-206): those units left,
-  // so they no longer count as ordered-and-billable. The return already took
-  // them off receivedQty; without this the ceiling fell back to the full
-  // ordered qty and the returned goods stayed billable. A replacement receipt
-  // raises receivedQty again, and the max() below lets it be billed.
-  const returnedByPoItem = await loadPoReturnedQty(db, poId);
+  // One ceiling per BUCKET (T-006 R8, staging f740d53c): the material code
+  // when the PO line has one — so a material ordered on two lines shares one
+  // ceiling, as before — and the PO line's own id when it has none. A blank
+  // code used to match nothing, and the line skipped the ceiling entirely.
+  const bucketForItemId = new Map<string, string>();
+  const bucketForCode = new Map<string, string>();
+  const ordered = new Map<string, { code: string; name: string; qty: number }>();
   for (const po of poItemsRes.results ?? []) {
     const itemId = String(po.id);
     const code = String(po.material_code ?? po.materialCode ?? "");
     const key = code ? `code:${code}` : `item:${itemId}`;
-    bucketKeyForItemId.set(itemId, key);
-    if (code) bucketKeyForCode.set(code, key);
-    const prev = orderedByBucket.get(key);
-    orderedByBucket.set(key, {
+    bucketForItemId.set(itemId, key);
+    if (code) bucketForCode.set(code, key);
+    const prev = ordered.get(key);
+    ordered.set(key, {
       code,
-      name: prev?.name ?? po.materialName ?? code ?? itemId,
+      name: po.materialName ?? code,
       // Ceiling = ordered, or what was actually received when the receipt ran
-      // over the order (accepted goods must stay invoiceable). Summed across
-      // every PO line in the bucket.
+      // over the order (accepted goods must stay invoiceable).
       qty:
         (prev?.qty ?? 0) +
         poInvoiceCeiling(
-          Math.max(0, (Number(po.quantity) || 0) - (returnedByPoItem.get(itemId) ?? 0)),
+          Number(po.quantity) || 0,
           Number(po.receivedQty ?? po.received_qty ?? 0) || 0,
         ),
     });
   }
-  // Already-invoiced, resolved to po_item_id via the GRN line it drew from
-  // (pii.grn_item_id → grn_items.po_item_id) where resolvable; falls back to
-  // material_code for a PI line invoiced straight off the PO with no GRN in
-  // between. Counts lines by their own po_id as well as PIs whose header
-  // points here, so a multi-PO invoice still contributes to the right ceiling.
-  // gi.id is BIGINT, pii.grn_item_id is TEXT — Postgres has no bigint = text
-  // operator, so the join must cast (without it every PO-linked PI create 500'd).
+  // Material code first when it is on this PO, PO line second — for invoiced
+  // and requested alike. Code first, because a line re-coded after it was
+  // picked keeps its old poItemId and must count under the code it now bills.
+  const bucketFor = (poItemId: string | null | undefined, code: string | null | undefined) =>
+    (code ? bucketForCode.get(String(code)) : undefined) ??
+    (poItemId ? bucketForItemId.get(String(poItemId)) : undefined);
+
+  // Already-invoiced against THIS PO. Counts lines by their own po_id as well
+  // as PIs whose header points here, so a multi-PO invoice still contributes
+  // to the right ceiling. A line's PO line is its own po_item_id, or the one
+  // its GRN line was received on. grn_items.id is BIGINT and grn_item_id is
+  // TEXT: without the cast Postgres refuses the join (BUG-2026-09-24-182).
   const invRes = await db
     .prepare(
-      `SELECT gi.po_item_id AS "poItemId", pii.material_code AS mc, COALESCE(SUM(pii.qty), 0) AS qty
+      `SELECT COALESCE(pii.po_item_id, gi.po_item_id) AS "poItemId", pii.material_code AS mc,
+              COALESCE(SUM(CASE WHEN pii.uom IS NULL THEN pii.qty ELSE COALESCE(pii.po_qty, 0) END), 0) AS qty
          FROM purchase_invoice_items pii
          JOIN purchase_invoices pi ON pi.id = pii.pi_id
          LEFT JOIN grn_items gi ON gi.id::text = pii.grn_item_id
         WHERE COALESCE(pii.po_id, pi.purchaseOrderId) = ? AND pi.status != 'CANCELLED'${
           excludePiId ? " AND pii.pi_id != ?" : ""
         }
-        GROUP BY gi.po_item_id, pii.material_code`,
+        GROUP BY COALESCE(pii.po_item_id, gi.po_item_id), pii.material_code`,
     )
     .bind(...(excludePiId ? [poId, excludePiId] : [poId]))
-    .all<{ poItemId?: string | null; mc?: string | null; material_code?: string | null; qty: number }>();
-  // Resolve a row to its bucket: the GRN line's po_item_id first (survives a
-  // blank material_code, which is R8's whole point), the code second.
-  const bucketFor = (
-    poItemId: string | null | undefined,
-    materialCode: string | null | undefined,
-  ): string | undefined =>
-    (poItemId ? bucketKeyForItemId.get(String(poItemId)) : undefined) ??
-    bucketKeyForCode.get(String(materialCode ?? ""));
-
-  const invByBucket = new Map<string, number>();
+    .all<{
+      poItemId?: string | null;
+      po_item_id?: string | null;
+      mc?: string | null;
+      material_code?: string | null;
+      qty: number;
+    }>();
+  const invoiced = new Map<string, number>();
   for (const row of invRes.results ?? []) {
-    const qty = Number(row.qty) || 0;
-    const key = bucketFor(row.poItemId, row.mc ?? row.material_code);
-    if (!key) continue; // unmatched legacy row — not guarded here, same as before
-    invByBucket.set(key, (invByBucket.get(key) ?? 0) + qty);
+    const key = bucketFor(row.poItemId ?? row.po_item_id, row.mc ?? row.material_code);
+    if (key) invoiced.set(key, (invoiced.get(key) ?? 0) + (Number(row.qty) || 0));
   }
+
   // Aggregate the REQUESTED quantity per bucket before measuring.
-  const reqByBucket = new Map<string, number>();
+  const requested = new Map<string, number>();
   for (const r of rows) {
+    const qty = Number(r.qty) || 0;
+    if (qty <= 0) continue;
     const key = bucketFor(r.poItemId, r.materialCode);
-    if (!key) continue; // fee / tax / unmatched lines don't draw a PO line down
-    reqByBucket.set(key, (reqByBucket.get(key) ?? 0) + (Number(r.qty) || 0));
+    if (!key) {
+      // A row with a material code that is simply not on this PO stays
+      // unguarded, as before. A row that claims this PO but carries neither a
+      // PO line nor a code cannot be measured at all — refuse it rather than
+      // let it through uncapped (T-006 R8).
+      if (!r.materialCode && r.linked) {
+        const po = await db
+          .prepare("SELECT poNo FROM purchase_orders WHERE id = ?")
+          .bind(poId)
+          .first<{ poNo?: string | null }>();
+        return {
+          ok: false,
+          error: `Line "${r.name || "this line"}" is billed against ${po?.poNo ? `PO ${po.poNo}` : "a purchase order"} but matches none of its lines (no PO line and no material code), so the PO's remaining quantity cannot be checked. Pick the line from the purchase order, or set its material code.`,
+        };
+      }
+      continue; // fee / tax / unmatched lines don't draw a PO line down
+    }
+    requested.set(key, (requested.get(key) ?? 0) + qty);
   }
   const lines: ConvertLineRequest[] = [];
-  for (const [key, requestedQty] of reqByBucket) {
-    const ordered = orderedByBucket.get(key);
-    if (!ordered) continue; // line not matched to a PO line → not guarded here
+  for (const [key, requestedQty] of requested) {
     lines.push({
       ref: key,
-      orderedQty: ordered.qty,
-      consumedQty: invByBucket.get(key) ?? 0,
+      orderedQty: ordered.get(key)?.qty ?? 0,
+      consumedQty: invoiced.get(key) ?? 0,
       requestedQty,
     });
   }
   const guard = checkConvertAvailability(lines);
   if (guard.ok) return { ok: true };
   // Only on a block: name the purchase order the operator has to act on.
-  // guard.ref is the internal bucket key ("code:FOAM-1" / "item:<uuid>"),
-  // never a display label — resolve it back to something an operator can
-  // find on the document. A blank-code line has no code to show, so its
-  // name carries the label and materialName stays null (printing the raw
-  // PO-line id would be worse than useless).
-  const ordered = orderedByBucket.get(guard.ref);
+  const line = ordered.get(guard.ref);
   const po = await db
     .prepare("SELECT poNo FROM purchase_orders WHERE id = ?")
     .bind(poId)
@@ -1168,238 +1436,19 @@ async function checkPoRemaining(
   return {
     ok: false,
     error: poCeilingError({
-      materialCode: ordered?.code || ordered?.name || "this line",
-      materialName: ordered?.code ? ordered.name : null,
+      // Never print a bucket key or a raw PO-line id.
+      materialCode: line?.code || line?.name || "this line",
+      materialName: line?.code ? line.name : null,
       poNo: po?.poNo ?? null,
       requested: guard.requested,
       remaining: guard.available,
-      ceiling: ordered?.qty ?? 0,
-      invoiced: invByBucket.get(guard.ref) ?? 0,
+      ceiling: line?.qty ?? 0,
+      invoiced: invoiced.get(guard.ref) ?? 0,
     }),
   };
 }
 
-// ---------------------------------------------------------------------------
-// BUG-87 — an invoice billed straight off a PO puts its goods into stock when
-// it is confirmed (a draft holds no stock), and takes them out when voided.
-//
-// It does so through an ordinary posted goods receipt (the "auto receipt"),
-// created by the GRN route itself, so stock lots, the PO counter, the PO status
-// and the cancel reversal are the same code a store-keeper's receipt runs.
-// purchase_invoices.auto_grn_id remembers it; the invoice lines are NOT linked
-// to it (grn_item_id stays null), so the PO ceiling above still governs billing.
-//
-// Only the part of the order no receipt covers yet is received:
-//   need = clamp(invoiced by others + this − (received + returned), 0, this)
-// so a PO that already had a real GRN is never stocked twice.
-// ---------------------------------------------------------------------------
-type AutoReceiptRow = { poId: string; materialCode: string; qty: number };
-
-/** The adapter camelCases result rows, so read both spellings. */
-function autoGrnIdOf(pi: PurchaseInvoiceRow): string | null {
-  const r = pi as unknown as { autoGrnId?: string | null; auto_grn_id?: string | null };
-  return r.autoGrnId ?? r.auto_grn_id ?? null;
-}
-type AutoReceiptLine = { poId: string; poItemId: string; qty: number };
-
-/** Invoice lines that bill a PO with no receipt behind them. */
-function autoReceiptRows(
-  rows: Array<{ materialCode: string | null; qty: number; lineType: string; grnItemId: string | null; poId?: string | null }>,
-  headerPoId: string | null | undefined,
-): AutoReceiptRow[] {
-  const out: AutoReceiptRow[] = [];
-  for (const r of rows) {
-    const poId = r.poId || headerPoId;
-    const code = (r.materialCode ?? "").trim();
-    if (!poId || !code || r.grnItemId || r.lineType !== "STOCKED" || !(r.qty > 0)) continue;
-    out.push({ poId: String(poId), materialCode: code, qty: r.qty });
-  }
-  return out;
-}
-
-async function loadAutoReceiptRows(
-  db: D1Database,
-  piId: string,
-  headerPoId: string | null | undefined,
-): Promise<AutoReceiptRow[]> {
-  const res = await db
-    .prepare("SELECT * FROM purchase_invoice_items WHERE pi_id = ? ORDER BY created_at ASC, id ASC")
-    .bind(piId)
-    .all<PurchaseInvoiceItemRow & { po_id?: string | null; poId?: string | null }>();
-  return autoReceiptRows(
-    (res.results ?? []).map((r) => ({ ...rowToItem(r), poId: r.po_id ?? r.poId ?? null })),
-    headerPoId,
-  );
-}
-
-/** Same lines, same quantities? Keyed by PO + material. */
-function sameAutoReceiptRows(a: AutoReceiptRow[], b: AutoReceiptRow[]): boolean {
-  const sum = (rows: AutoReceiptRow[]) => {
-    const m = new Map<string, number>();
-    for (const r of rows) m.set(`${r.poId}|${r.materialCode}`, (m.get(`${r.poId}|${r.materialCode}`) ?? 0) + r.qty);
-    return m;
-  };
-  const ma = sum(a);
-  const mb = sum(b);
-  return ma.size === mb.size && [...ma].every(([k, q]) => Math.abs((mb.get(k) ?? NaN) - q) < 1e-9);
-}
-
-async function planAutoReceipt(
-  db: D1Database,
-  rows: AutoReceiptRow[],
-  excludePiId: string | null,
-): Promise<AutoReceiptLine[]> {
-  const byPo = new Map<string, Map<string, number>>();
-  for (const r of rows) {
-    const m = byPo.get(r.poId) ?? new Map<string, number>();
-    m.set(r.materialCode, (m.get(r.materialCode) ?? 0) + r.qty);
-    byPo.set(r.poId, m);
-  }
-  const out: AutoReceiptLine[] = [];
-  for (const [poId, thisByCode] of byPo) {
-    const poItems =
-      (
-        await db
-          .prepare(
-            "SELECT id, material_code, materialName, quantity, receivedQty FROM purchase_order_items WHERE purchaseOrderId = ?",
-          )
-          .bind(poId)
-          .all<{ id: string; material_code?: string | null; materialCode?: string | null; quantity: number; receivedQty?: number | null; received_qty?: number | null }>()
-      ).results ?? [];
-    const returned = await loadPoReturnedQty(db, poId);
-    const codeOfItem = new Map(poItems.map((p) => [String(p.id), String(p.material_code ?? p.materialCode ?? "")]));
-    // Same query checkPoRemaining measures the ceiling with.
-    const invRes = await db
-      .prepare(
-        `SELECT gi.po_item_id AS "poItemId", pii.material_code AS mc, COALESCE(SUM(pii.qty), 0) AS qty
-           FROM purchase_invoice_items pii
-           JOIN purchase_invoices pi ON pi.id = pii.pi_id
-           LEFT JOIN grn_items gi ON gi.id::text = pii.grn_item_id
-          WHERE COALESCE(pii.po_id, pi.purchaseOrderId) = ? AND pi.status != 'CANCELLED'${
-            excludePiId ? " AND pii.pi_id != ?" : ""
-          }
-          GROUP BY gi.po_item_id, pii.material_code`,
-      )
-      .bind(...(excludePiId ? [poId, excludePiId] : [poId]))
-      .all<{ poItemId?: string | null; mc?: string | null; material_code?: string | null; qty: number }>();
-    const invByCode = new Map<string, number>();
-    for (const row of invRes.results ?? []) {
-      const code = (row.poItemId ? codeOfItem.get(String(row.poItemId)) : undefined) || String(row.mc ?? row.material_code ?? "");
-      invByCode.set(code, (invByCode.get(code) ?? 0) + (Number(row.qty) || 0));
-    }
-    for (const [code, thisQty] of thisByCode) {
-      const lines = poItems.filter((p) => codeOfItem.get(String(p.id)) === code);
-      if (lines.length === 0) continue; // not a line of this PO: nothing to receive against
-      const held = (p: (typeof lines)[number]) =>
-        (Number(p.receivedQty ?? p.received_qty ?? 0) || 0) + (returned.get(String(p.id)) ?? 0);
-      const covered = lines.reduce((s, p) => s + held(p), 0);
-      const need = Math.min(thisQty, Math.max(0, (invByCode.get(code) ?? 0) + thisQty - covered));
-      let left = need;
-      lines.forEach((p, i) => {
-        const room = Math.max(0, (Number(p.quantity) || 0) - held(p));
-        const take = i === lines.length - 1 ? left : Math.min(left, room);
-        if (take > 0) out.push({ poId, poItemId: String(p.id), qty: take });
-        left -= take;
-      });
-    }
-  }
-  return out;
-}
-
-/** Calls the GRN route as the current user, so the receipt runs the same code as a manual one. */
-async function grnRoute(c: Context<Env>, path: string, body: unknown) {
-  const sub = new Hono<Env>();
-  sub.use("*", async (cc, next) => {
-    for (const [k, v] of Object.entries(c.var)) cc.set(k as never, v as never);
-    // BUG-2026-10-14-287: the invoice route already gated this user; the GRN
-    // route skips its own grn permission for the auto receipt.
-    cc.set("autoReceipt" as never, true as never);
-    await next();
-  });
-  sub.route("/", grnApp);
-  const res = await sub.request(
-    path,
-    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
-    c.env,
-  );
-  const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { id?: string; grnNumber?: string } } | null;
-  return { ok: res.ok && !!j?.success, status: res.status, error: j?.error ?? `HTTP ${res.status}`, data: j?.data };
-}
-
-async function createAutoReceipt(
-  c: Context<Env>,
-  lines: AutoReceiptLine[],
-  pi: { piNo: string; invoiceDate: string; purchaseOrgCode: string },
-): Promise<{ ok: true; grnId: string | null } | { ok: false; status: number; error: string }> {
-  if (lines.length === 0) return { ok: true, grnId: null };
-  const res = await grnRoute(c, "/", {
-    poId: lines[0].poId,
-    receivedBy: `Auto (${pi.piNo})`,
-    notes: `Received automatically with purchase invoice ${pi.piNo}`,
-    receiveDate: pi.invoiceDate,
-    arrival_state: "ARRIVED",
-    purchaseOrgCode: pi.purchaseOrgCode,
-    items: lines.map((l) => ({
-      poId: l.poId,
-      poItemId: l.poItemId,
-      poItemIndex: null,
-      receivedQty: l.qty,
-      acceptedQty: l.qty,
-      rejectedQty: 0,
-    })),
-  });
-  if (!res.ok || !res.data?.id) {
-    return {
-      ok: false,
-      status: res.status >= 400 && res.status < 500 ? 409 : 500,
-      error: `The goods could not be received into stock: ${res.error}`,
-    };
-  }
-  return { ok: true, grnId: res.data.id };
-}
-
-/** Cancels an auto receipt (stock goes back out). Already-cancelled counts as done. */
-async function cancelAutoReceipt(
-  c: Context<Env>,
-  grnId: string,
-  piNo: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  const grn = await c.var.DB
-    .prepare("SELECT grnNumber, status FROM grns WHERE id = ?")
-    .bind(grnId)
-    .first<{ grnNumber?: string; status?: string }>();
-  if (!grn || String(grn.status).toUpperCase() === "CANCELLED") return { ok: true };
-  const res = await grnRoute(c, `/${grnId}/cancel`, { reason: `Purchase invoice ${piNo} removed` });
-  if (res.ok) return { ok: true };
-  return {
-    ok: false,
-    error: `This invoice put its goods into stock through ${grn.grnNumber ?? grnId}, and that receipt can't be cancelled: ${res.error}`,
-  };
-}
-
-/** A delete/void failed after its receipt was cancelled: put the goods back. */
-async function receiveAfterFailedRemoval(c: Context<Env>, pi: PurchaseInvoiceRow) {
-  const again = await receiveAgain(c, pi);
-  if (again.ok && again.grnId) {
-    await c.var.DB.prepare("UPDATE purchase_invoices SET auto_grn_id = ? WHERE id = ?").bind(again.grnId, pi.id).run();
-  } else if (!again.ok) {
-    console.error(`[pi] ${pi.id} was not removed and its goods could not be received again:`, again.error);
-  }
-}
-
-/** Receives an invoice's PO-direct goods again, replacing its cancelled auto receipt. */
-async function receiveAgain(c: Context<Env>, pi: PurchaseInvoiceRow) {
-  const db = c.var.DB;
-  const rows = await loadAutoReceiptRows(db, pi.id, pi.purchaseOrderId);
-  const org = pi as unknown as { purchase_org_code?: string | null; purchaseOrgCode?: string | null };
-  return createAutoReceipt(c, await planAutoReceipt(db, rows, pi.id), {
-    piNo: pi.piNo,
-    invoiceDate: String(pi.invoiceDate ?? "").split("T")[0],
-    purchaseOrgCode: org.purchaseOrgCode ?? org.purchase_org_code ?? "HOOKKA",
-  });
-}
-
-app.post("/", async (c) => {
+app.post("/", idempotent(), async (c) => {
   const denied = await requirePermission(c, "purchase-invoices", "create");
   if (denied) return denied;
 
@@ -1423,11 +1472,6 @@ app.post("/", async (c) => {
       400,
     );
   }
-  // T-006 R10 — a retried create (network blip on the round-trip) must not
-  // raise the same invoice twice. No-op when the client sends no
-  // Idempotency-Key.
-  const idemKey = readIdempotencyKey(c);
-  return withIdempotency(c, "purchase-invoices", idemKey, async () => {
   const body = await c.req.json().catch(() => ({})) as {
     purchaseOrderId?: string;
     grnId?: string;
@@ -1451,6 +1495,9 @@ app.post("/", async (c) => {
     // status is now ALWAYS DRAFT on create regardless of OCR vs manual.
     ocrUsed?: boolean;
   };
+  // Free-text length caps (hardening batch 2026-11-08) — see lib/text-caps.ts.
+  const tooLong = textCapError(body, PI_HEADER_CAPS, PI_ITEM_CAPS);
+  if (tooLong) return c.json({ success: false, error: tooLong }, 400);
 
   if (!body.supplierId || !body.supplierName) {
     return c.json(
@@ -1513,35 +1560,10 @@ app.post("/", async (c) => {
     const isHistoricalImport =
       typeof (body as { piNo?: unknown }).piNo === "string";
     if (dupNums.length > 0 && !isHistoricalImport) {
-      const ph = dupNums.map(() => "?").join(", ");
-      const dup = await db
-        .prepare(
-          `SELECT piNo,
-                  supplier_invoice_no AS "supplierInvoiceNo",
-                  supplier_do_no AS "supplierDoNo"
-             FROM purchase_invoices
-            WHERE supplierId = ?
-              AND status <> 'CANCELLED'
-              AND (supplier_invoice_no IN (${ph}) OR supplier_do_no IN (${ph}))
-            LIMIT 1`,
-        )
-        .bind(body.supplierId, ...dupNums, ...dupNums)
-        .first<{
-          piNo: string;
-          supplierInvoiceNo: string | null;
-          supplierDoNo: string | null;
-        }>();
+      const dup = await findDuplicateSupplierDoc(db, String(body.supplierId ?? ""), dupNums);
       if (dup) {
-        const matched =
-          dupNums.find(
-            (n) => n === dup.supplierInvoiceNo || n === dup.supplierDoNo,
-          ) ?? dupNums[0];
         return c.json(
-          {
-            success: false,
-            error: `Supplier document "${matched}" is already on ${dup.piNo} for this supplier — looks like a duplicate. Void that PI first, or change the number if it's genuinely a different document.`,
-            duplicateOf: dup.piNo,
-          },
+          { success: false, error: duplicateSupplierDocMessage(dup), duplicateOf: dup.piNo },
           409,
         );
       }
@@ -1555,6 +1577,8 @@ app.post("/", async (c) => {
     if (!normalizedItems.ok) {
       return c.json({ success: false, error: normalizedItems.error }, 400);
     }
+    const uomCheck = await resolvePiLineUoms(db, normalizedItems.rows);
+    if (!uomCheck.ok) return c.json({ success: false, error: uomCheck.error }, 400);
   }
 
   // Resolve poRef + the source PO's purchase company override if given.
@@ -1591,9 +1615,12 @@ app.post("/", async (c) => {
   // Populated by the GRN branch; read again by the INSERT so the po_id stored
   // on a GRN-sourced line is the SAME order this guard measured it against.
   const grnLinePoId = new Map<string, string>();
+  // grn_items.id → the PO LINE it was received on (T-006 R8). Same reuse: the
+  // INSERT stores it as purchase_invoice_items.po_item_id.
+  const grnLinePoItemId = new Map<string, string>();
   if (body.grnId) {
     const grn = await db
-      .prepare("SELECT id, poId, poNumber, purchase_org_code FROM grns WHERE id = ?")
+      .prepare("SELECT id, poId, poNumber, purchase_org_code, status FROM grns WHERE id = ?")
       .bind(body.grnId)
       .first<{
         id: string;
@@ -1601,9 +1628,24 @@ app.post("/", async (c) => {
         poNumber: string | null;
         purchase_org_code?: string | null;
         purchaseOrgCode?: string | null;
+        status?: string | null;
       }>();
     if (!grn) {
       return c.json({ success: false, error: "Source GRN not found" }, 404);
+    }
+    // HK-0096 — only goods actually received can be billed off a receipt. A
+    // DRAFT (OCR-parked / in transit) or CANCELLED receipt has nothing in
+    // stock behind its accepted qty; the UI already hides "Convert to PI"
+    // unless POSTED, this is the server-side backstop.
+    const grnStatus = String(grn.status ?? "DRAFT").toUpperCase();
+    if (grnStatus !== "POSTED" && grnStatus !== "CONFIRMED") {
+      return c.json(
+        {
+          success: false,
+          error: `Goods receipt is ${grnStatus} — only a received (POSTED) receipt can be invoiced.`,
+        },
+        409,
+      );
     }
     sourceGrnId = grn.id;
     sourceGrnOrgCode =
@@ -1636,12 +1678,13 @@ app.post("/", async (c) => {
         giById.set(String(gi.id), gi);
         const linePo = gi.po_id ?? gi.poId ?? null;
         if (linePo) grnLinePoId.set(String(gi.id), String(linePo));
+        const linePoItem = gi.po_item_id ?? gi.poItemId ?? null;
+        if (linePoItem) grnLinePoItemId.set(String(gi.id), String(linePoItem));
       }
 
+      // Returned off the GRN before billing — no DN will ever credit these.
+      const returnedBeforeBilling = await loadGrnReturnedBeforeBilling(db, [...giById.keys()]);
       const lines: ConvertLineRequest[] = [];
-      // Goods sent back off this GRN before billing are not billable
-      // (BUG-2026-09-24-206): available = accepted − invoiced − returned.
-      const returnedByGi = await loadGrnReturnedQty(db, [...giById.keys()]);
       for (const r of normalizedItems.rows) {
         if (!r.grnItemId) continue; // fee/tax/non-stocked lines don't draw down
         const gi = giById.get(String(r.grnItemId));
@@ -1654,12 +1697,14 @@ app.post("/", async (c) => {
             400,
           );
         }
-        const returned = returnedByGi.get(String(gi.id)) ?? 0;
-        const name = gi.materialName ?? r.materialName;
+        const wrongMaterial = piGrnMaterialMismatch(r, gi);
+        if (wrongMaterial) return c.json({ success: false, error: wrongMaterial }, 400);
         lines.push({
-          ref: returned ? `${name} (${returned} returned to supplier)` : name,
+          ref: gi.materialName ?? r.materialName,
           orderedQty: Number(gi.acceptedQty) || 0,
-          consumedQty: (Number(gi.invoicedQty ?? gi.invoiced_qty ?? 0) || 0) + returned,
+          consumedQty:
+            (Number(gi.invoicedQty ?? gi.invoiced_qty ?? 0) || 0) +
+            (returnedBeforeBilling.get(String(r.grnItemId)) ?? 0),
           requestedQty: r.qty,
         });
       }
@@ -1676,7 +1721,7 @@ app.post("/", async (c) => {
       // line to its purchase order and measure it against the SAME ceiling
       // the PO-source branch below uses. A GRN line with no purchase order (a
       // direct receipt) resolves to nothing and stays invoiceable.
-      const byPo = new Map<string, Array<{ materialCode: string | null; qty: number; poItemId: string | null }>>();
+      const byPo = new Map<string, PoGuardRow[]>();
       for (const r of normalizedItems.rows) {
         const gi = r.grnItemId ? giById.get(String(r.grnItemId)) : undefined;
         // Same resolution the INSERT uses for purchase_invoice_items.po_id, so
@@ -1689,14 +1734,13 @@ app.post("/", async (c) => {
           sourceGrnPoId;
         if (!linePoId) continue; // no purchase order behind this line
         const bucket = byPo.get(String(linePoId)) ?? [];
-        bucket.push({
-          materialCode: r.materialCode ?? gi?.materialCode ?? gi?.material_code ?? null,
-          qty: r.qty,
-          // T-006 R8 — the GRN line's own po_item_id, an exact FK match. Blank
-          // material_code (BUG-2026-08-13-052) would otherwise skip this line's
-          // ceiling entirely.
-          poItemId: gi?.po_item_id ?? gi?.poItemId ?? null,
-        });
+        bucket.push(
+          poGuardRow(
+            { ...r, materialCode: r.materialCode ?? gi?.materialCode ?? gi?.material_code ?? null },
+            r.grnItemId ? grnLinePoItemId.get(String(r.grnItemId)) : undefined,
+            false,
+          ),
+        );
         byPo.set(String(linePoId), bucket);
       }
       for (const [poId, rows] of byPo) {
@@ -1706,46 +1750,32 @@ app.post("/", async (c) => {
         }
       }
     }
-  } else if (body.purchaseOrderId && normalizedItems && normalizedItems.ok) {
+  } else if (normalizedItems && normalizedItems.ok) {
     // PO source without a GRN: cap each requested qty at the PO line's
     // remaining (quantity − already-invoiced across live PIs). Match lines to
-    // PO lines by materialCode (the stable per-line key on both sides).
+    // PO lines by po_item_id, then materialCode (T-006 R8).
     //
     // Grouped BY PURCHASE ORDER (owner 2026-08-04): one supplier invoice
     // routinely covers several POs. Pooling them would measure every line
     // against the header PO's ceiling — over-invoicing one PO while wrongly
     // rejecting a line that is perfectly in budget on its own.
-    const byPo = new Map<string, typeof normalizedItems.rows>();
+    //
+    // No header PO is needed (T-006 R9): a line naming its own poId is capped
+    // even when the body carries neither purchaseOrderId nor grnId. That used
+    // to skip the ceiling entirely.
+    const byPo = new Map<string, PoGuardRow[]>();
     for (const r of normalizedItems.rows) {
-      const poId = r.poId || String(body.purchaseOrderId);
-      const bucket = byPo.get(poId) ?? [];
-      bucket.push(r);
-      byPo.set(poId, bucket);
+      const poId = r.poId || body.purchaseOrderId;
+      if (!poId) continue; // no purchase order behind this line
+      const bucket = byPo.get(String(poId)) ?? [];
+      bucket.push(poGuardRow(r));
+      byPo.set(String(poId), bucket);
     }
 
     for (const [poId, rows] of byPo) {
       // Same ceiling the GRN-sourced branch above applies — deliberately ONE
       // implementation. Two ceilings that can disagree is how a PO came to be
       // invoiceable twice for the same goods (BUG-2026-08-07-003).
-      const guard = await checkPoRemaining(db, poId, rows);
-      if (!guard.ok) {
-        return c.json({ success: false, error: guard.error }, 409);
-      }
-    }
-  } else if (normalizedItems && normalizedItems.ok && normalizedItems.rows.some((r) => r.poId)) {
-    // T-006 R9 — no body.grnId, no body.purchaseOrderId, but individual lines
-    // still name their own poId (e.g. a hand-built multi-PO invoice). The two
-    // branches above never fired for this shape, so the PO ceiling was never
-    // checked at all — the INSERT still stores r.poId regardless, so it was
-    // silently counted against the PO on the NEXT invoice's ceiling instead.
-    const byPo = new Map<string, typeof normalizedItems.rows>();
-    for (const r of normalizedItems.rows) {
-      if (!r.poId) continue; // no PO named on this line — nothing to check
-      const bucket = byPo.get(r.poId) ?? [];
-      bucket.push(r);
-      byPo.set(r.poId, bucket);
-    }
-    for (const [poId, rows] of byPo) {
       const guard = await checkPoRemaining(db, poId, rows);
       if (!guard.ok) {
         return c.json({ success: false, error: guard.error }, 409);
@@ -1886,8 +1916,8 @@ app.post("/", async (c) => {
             `INSERT INTO purchase_invoice_items (
                id, pi_id, material_code, material_name, supplier_sku,
                qty, unit_price_sen, line_total_sen, discount_sen, tax_sen, line_type, notes,
-               grn_item_id, po_id, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               grn_item_id, po_id, po_item_id, uom, po_qty, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(
             r.id,
@@ -1913,6 +1943,13 @@ app.post("/", async (c) => {
               (r.grnItemId ? grnLinePoId.get(String(r.grnItemId)) : undefined) ??
               sourceGrnPoId ??
               null,
+            // The PO LINE it bills (T-006 R8) — the picker's, else the one its
+            // GRN line was received on. The ceiling buckets by this first.
+            r.poItemId ??
+              (r.grnItemId ? grnLinePoItemId.get(String(r.grnItemId)) : undefined) ??
+              null,
+            r.uom ?? null,
+            r.uom ? r.poQty ?? 0 : null,
             now,
             null,
           ),
@@ -2002,23 +2039,10 @@ app.post("/", async (c) => {
     // was thrown away at runtime.
     const firstErr = e instanceof Error ? e.message : String(e);
     console.error(`[pi] ${id} first insert attempt failed:`, firstErr);
-
-    // T-006 R5 — the chk_grn_items_invoiced_qty CHECK constraint (Postgres
-    // code 23514) is the DB-level backstop for a raced ceiling check: two
-    // concurrent creates against the same GRN line, the app-level guard
-    // above let both through, the constraint catches the second commit. This
-    // is the intended, expected outcome of that race — return the SAME 409
-    // the app-level check itself would give, and stop here. Falling through
-    // to the legacy-column retry below would re-run the identical statements
-    // and hit the same violation again, or worse: some retry paths drop the
-    // grn_items increment, which would let the PI finish WITHOUT ever
-    // consuming the line it billed against.
-    const errCode = (e as { code?: string } | null)?.code ?? "";
-    if (errCode === "23514" || /chk_grn_items_invoiced_qty/.test(firstErr)) {
-      return c.json(
-        { success: false, error: "This GRN line's available quantity was just consumed by another invoice. Refresh and try again." },
-        409,
-      );
+    // T-006 R5: another invoice took the GRN quantity between our check and
+    // this write. Not a missing column — the legacy retry would only hit it again.
+    if (isGrnInvoicedQtyViolation(e)) {
+      return c.json({ success: false, error: GRN_INVOICED_QTY_CONFLICT }, 409);
     }
 
     // Pre-migration-0162 DB (currency columns absent): a plain MYR PI must
@@ -2104,6 +2128,8 @@ app.post("/", async (c) => {
     ).catch(() => undefined);
   }
 
+  const stockIn = status === "CONFIRMED" ? await autoReceivePiStock(db, id) : undefined;
+
   await emitAudit(c, {
     resource: "purchase-invoices",
     resourceId: id,
@@ -2125,7 +2151,7 @@ app.post("/", async (c) => {
   return c.json({
     success: true,
     data: created ? { ...rowToPI(created), items } : null,
-  });
+    stockIn,
   });
 });
 
@@ -2322,7 +2348,6 @@ app.put("/:id", async (c) => {
     .bind(id)
     .first<PurchaseInvoiceRow>();
   if (!existing) return c.json({ success: false, error: "PI not found" }, 404);
-  const existingAutoGrnId = autoGrnIdOf(existing);
 
   const body = await c.req.json().catch(() => ({})) as {
     status?: string;
@@ -2335,6 +2360,9 @@ app.put("/:id", async (c) => {
     purchaseOrgCode?: string;
     items?: PurchaseInvoiceItemInput[];
   };
+  // Free-text length caps (hardening batch 2026-11-08) — see lib/text-caps.ts.
+  const tooLong = textCapError(body, PI_HEADER_CAPS, PI_ITEM_CAPS);
+  if (tooLong) return c.json({ success: false, error: tooLong }, 400);
 
   // Same guard as on create — an edit is exactly where a month digit gets
   // fixed, and exactly where a new one gets introduced.
@@ -2366,8 +2394,7 @@ app.put("/:id", async (c) => {
   // If items[] is given, validate and use it to recompute amountSen.
   // If items[] is omitted, leave existing items + amountSen logic untouched.
   let normalizedItems: ReturnType<typeof normalizeItems> | null = null;
-  // created_at of each kept line, so a re-save keeps the order the lines were first written in.
-  let keptCreatedAt: (string | null)[] = [];
+  let redoUndo: D1PreparedStatement[] | null = null;
   if (body.items !== undefined) {
     // Line-item edits are allowed while DRAFT or CONFIRMED (owner ruling
     // 2026-06-22 / re-confirmed 2026-06-29 — "editable, with stock/ledger
@@ -2405,60 +2432,68 @@ app.put("/:id", async (c) => {
     if (!normalizedItems.ok) {
       return c.json({ success: false, error: normalizedItems.error }, 400);
     }
-    // Which stored line is each edited line? By its id (see lib/pi-line-edit.ts): a kept line keeps its id, its PO and its
-    // goods-receipt link, a changed link is refused, a new line's links are validated, and an id-less line that could be
-    // several stored lines is refused instead of guessed. Done BEFORE the ceiling checks so they see the real links.
-    const storedLines = await db
-      .prepare("SELECT * FROM purchase_invoice_items WHERE pi_id = ? ORDER BY created_at ASC, id ASC")
-      .bind(id)
-      .all<Record<string, unknown>>();
-    const linePlan = planPiLines(
-      (storedLines.results ?? []) as never,
-      body.items as never,
-      (existing as unknown as { purchaseOrderId?: string | null }).purchaseOrderId ?? null,
-    );
-    if (!linePlan.ok) {
-      return c.json({ success: false, error: linePlan.error }, linePlan.status);
-    }
-    const claimedPos = [...new Set(linePlan.lines.filter((l) => l.claimed && l.poId).map((l) => l.poId as string))];
-    const claimedGrnItems = [...new Set(linePlan.lines.filter((l) => l.claimed && l.grnItemId).map((l) => l.grnItemId as string))];
-    const poMap = new Map<string, PoRow>();
-    const grnItemMap = new Map<string, GrnItemRow>();
-    if (claimedPos.length) {
-      const r = await db
-        .prepare(`SELECT id, supplierId FROM purchase_orders WHERE id IN (${claimedPos.map(() => "?").join(",")})`)
-        .bind(...claimedPos)
-        .all<PoRow>();
-      for (const row of r.results ?? []) poMap.set(String(row.id), { id: String(row.id), supplierId: row.supplierId });
-    }
-    if (claimedGrnItems.length) {
-      const r = await db
-        .prepare(`SELECT id, grnId FROM grn_items WHERE id IN (${claimedGrnItems.map(() => "?").join(",")})`)
-        .bind(...claimedGrnItems)
-        .all<GrnItemRow>();
-      for (const row of r.results ?? []) grnItemMap.set(String(row.id), { id: String(row.id), grnId: row.grnId });
-    }
-    for (let i = 0; i < linePlan.lines.length; i++) {
-      if (!linePlan.lines[i].claimed) continue;
-      const v = validateNewPiLinks(
-        linePlan.lines[i],
-        {
-          supplierId: (existing as unknown as { supplierId?: string | null }).supplierId ?? null,
-          grnId: (existing as unknown as { grnId?: string | null; grn_id?: string | null }).grnId ?? (existing as unknown as { grn_id?: string | null }).grn_id ?? null,
-        },
-        poMap,
-        grnItemMap,
-        i,
-      );
-      if (!v.ok) return c.json({ success: false, error: v.error }, v.status);
-    }
+    // HK-0107: a line whose body omits poId keeps its OLD line's PO (matched
+    // by line id, then grn_item_id) — only then the header PO below. Without
+    // this a multi-PO invoice collapsed every line onto the header PO on edit.
+    const oldPiLines = (
+      await db
+        .prepare("SELECT * FROM purchase_invoice_items WHERE pi_id = ?")
+        .bind(id)
+        .all<PurchaseInvoiceItemRow>()
+    ).results ?? [];
+    // The PO LINE (T-006 R8) is inherited the same way.
     normalizedItems.rows.forEach((r, i) => {
-      const pl = linePlan.lines[i];
-      if (pl.id) r.id = pl.id; // stable line id across saves
-      r.poId = pl.poId;
-      r.grnItemId = pl.grnItemId;
+      if (r.poId && r.poItemId) return;
+      const bodyId = (body.items?.[i] as { id?: unknown } | undefined)?.id;
+      const old =
+        (bodyId != null && oldPiLines.find((l) => String(l.id) === String(bodyId))) ||
+        (r.grnItemId && oldPiLines.find((l) => String(l.grnItemId ?? l.grn_item_id ?? "") === r.grnItemId)) ||
+        null;
+      if (!r.poId) r.poId = old ? (old.poId ?? old.po_id ?? null) : null;
+      if (!r.poItemId) r.poItemId = old ? (old.poItemId ?? old.po_item_id ?? null) : null;
     });
-    keptCreatedAt = linePlan.lines.map((l) => l.createdAt);
+    // HK-0149: a client that does not send `uom` / `poQty` keeps the old line's.
+    normalizedItems.rows.forEach((r, i) => {
+      if (r.uom !== undefined && r.poQty !== undefined) return;
+      const bodyId = (body.items?.[i] as { id?: unknown } | undefined)?.id;
+      const old =
+        (bodyId != null && oldPiLines.find((l) => String(l.id) === String(bodyId))) ||
+        (r.poItemId && oldPiLines.find((l) => String(l.poItemId ?? l.po_item_id ?? "") === r.poItemId)) ||
+        null;
+      if (r.uom === undefined) r.uom = old?.uom ?? null;
+      if (r.poQty === undefined) {
+        const q = old ? old.poQty ?? old.po_qty : null;
+        r.poQty = q == null ? null : Number(q);
+      }
+    });
+    const uomCheck = await resolveUomsWithAutoReceipt(
+      db,
+      id,
+      normalizedItems.rows,
+      oldPiLines,
+      existing.status === "CONFIRMED" && (body.status ?? existing.status) === "CONFIRMED",
+    );
+    if (!uomCheck.ok) return c.json({ success: false, error: uomCheck.error }, uomCheck.status);
+    redoUndo = uomCheck.undo;
+    // A GRN-sourced line with no stored PO line yet (saved before R8): take
+    // the PO line its GRN line was received on.
+    const grnIdsNeedingPoLine = normalizedItems.rows
+      .filter((r) => r.grnItemId && !r.poItemId)
+      .map((r) => String(r.grnItemId));
+    if (grnIdsNeedingPoLine.length > 0) {
+      const res = await db
+        .prepare(
+          `SELECT id, po_item_id FROM grn_items WHERE id IN (${grnIdsNeedingPoLine.map(() => "?").join(", ")})`,
+        )
+        .bind(...grnIdsNeedingPoLine)
+        .all<{ id: string | number; po_item_id?: string | null; poItemId?: string | null }>();
+      const byGrnItem = new Map(
+        (res.results ?? []).map((g) => [String(g.id), g.poItemId ?? g.po_item_id ?? null]),
+      );
+      for (const r of normalizedItems.rows) {
+        if (r.grnItemId && !r.poItemId) r.poItemId = byGrnItem.get(String(r.grnItemId)) ?? null;
+      }
+    }
     // GRN-sourced lines drive grn_items.invoiced_qty. When this PI is being
     // re-lined, the OLD consumption is decremented (buildGrnRestoreStatements)
     // and the NEW lines re-increment. Before we commit, verify the NEW qty per
@@ -2483,33 +2518,15 @@ app.put("/:id", async (c) => {
     const editPoId =
       (existing as unknown as { purchaseOrderId?: string | null })
         .purchaseOrderId ?? null;
-    // T-006 R8 — same resolution as the create path: a GRN-sourced line's
-    // material_code is always blank (BUG-2026-08-13-052), so checkPoRemaining
-    // needs the line's own po_item_id to measure it at all.
-    const editGrnItemIds = [
-      ...new Set(normalizedItems.rows.map((r) => r.grnItemId).filter((v): v is string => !!v)),
-    ];
-    const poItemIdByGrnItemId = new Map<string, string | null>();
-    if (editGrnItemIds.length) {
-      const ph = editGrnItemIds.map(() => "?").join(",");
-      const giRes = await db
-        .prepare(`SELECT id, po_item_id FROM grn_items WHERE id IN (${ph})`)
-        .bind(...editGrnItemIds)
-        .all<{ id: string; po_item_id?: string | null; poItemId?: string | null }>();
-      for (const gi of giRes.results ?? []) {
-        poItemIdByGrnItemId.set(String(gi.id), gi.po_item_id ?? gi.poItemId ?? null);
-      }
-    }
-    const byPo = new Map<string, Array<{ materialCode: string | null; qty: number; poItemId: string | null }>>();
+    const byPo = new Map<string, PoGuardRow[]>();
     for (const r of normalizedItems.rows) {
       const linePoId = r.poId ?? editPoId;
       if (!linePoId) continue; // no purchase order behind this line
       const bucket = byPo.get(String(linePoId)) ?? [];
-      bucket.push({
-        materialCode: r.materialCode,
-        qty: r.qty,
-        poItemId: r.grnItemId ? poItemIdByGrnItemId.get(String(r.grnItemId)) ?? null : null,
-      });
+      // ownPoIdCounts=false: on edit every stored line comes back with a poId
+      // (a manual line was stored with the header PO), so a poId alone cannot
+      // mean "billed off a PO line". A PO line id or a GRN line still does.
+      bucket.push(poGuardRow(r, null, false));
       byPo.set(String(linePoId), bucket);
     }
     for (const [poId, rows] of byPo) {
@@ -2517,30 +2534,6 @@ app.put("/:id", async (c) => {
       if (!poGuard.ok) {
         return c.json({ success: false, error: poGuard.error }, 409);
       }
-    }
-    // BUG-87 — while this invoice's auto receipt holds its goods in stock, the
-    // quantity and material of those lines are frozen. Prices may still change.
-    const autoGrn = existingAutoGrnId
-      ? await db
-          .prepare("SELECT grnNumber, status FROM grns WHERE id = ?")
-          .bind(existingAutoGrnId)
-          .first<{ grnNumber?: string; status?: string }>()
-      : null;
-    if (
-      autoGrn &&
-      String(autoGrn.status).toUpperCase() !== "CANCELLED" &&
-      !sameAutoReceiptRows(
-        await loadAutoReceiptRows(db, id, existing.purchaseOrderId),
-        autoReceiptRows(normalizedItems.rows, existing.purchaseOrderId),
-      )
-    ) {
-      return c.json(
-        {
-          success: false,
-          error: `This invoice put its goods into stock through ${autoGrn.grnNumber ?? existingAutoGrnId}, so the quantity and material of those lines can't change here. Delete or void the invoice and raise it again.`,
-        },
-        409,
-      );
     }
   }
 
@@ -2608,6 +2601,20 @@ app.put("/:id", async (c) => {
         ? body.purchaseOrgCode.trim()
         : existingOrgCode || "HOOKKA",
   };
+  // An edit that CHANGES the supplier invoice / DO number is held to the same
+  // duplicate rule as a new invoice; an untouched number is not re-judged.
+  {
+    const before = [existingRefs.supplierInvoiceNo ?? existingRefs.supplier_invoice_no, existingRefs.supplierDoNo ?? existingRefs.supplier_do_no].map(normSupplierDocNo);
+    const changed = [merged.supplierInvoiceNo, merged.supplierDoNo].filter(
+      (n): n is string => !!n && !before.includes(normSupplierDocNo(n)),
+    );
+    if (changed.length > 0 && merged.status !== "CANCELLED") {
+      const dup = await findDuplicateSupplierDoc(db, String(existing.supplierId ?? ""), changed, id);
+      if (dup) {
+        return c.json({ success: false, error: duplicateSupplierDocMessage(dup), duplicateOf: dup.piNo }, 409);
+      }
+    }
+  }
   const now = new Date().toISOString();
 
   const statements: D1PreparedStatement[] = [
@@ -2649,18 +2656,19 @@ app.put("/:id", async (c) => {
   if (normalizedItems && normalizedItems.ok) {
     const restoreOld = await buildGrnRestoreStatements(db, id);
     statements.push(...restoreOld);
+    if (redoUndo) statements.push(...redoUndo);
     statements.push(
       db.prepare("DELETE FROM purchase_invoice_items WHERE pi_id = ?").bind(id),
     );
-    for (const [lineIdx, r] of normalizedItems.rows.entries()) {
+    for (const r of normalizedItems.rows) {
       statements.push(
         db
           .prepare(
             `INSERT INTO purchase_invoice_items (
                id, pi_id, material_code, material_name, supplier_sku,
                qty, unit_price_sen, line_total_sen, discount_sen, tax_sen, line_type, notes,
-               grn_item_id, po_id, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               grn_item_id, po_id, po_item_id, uom, po_qty, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(
             r.id,
@@ -2681,7 +2689,10 @@ app.put("/:id", async (c) => {
             r.poId ??
               (existing as unknown as { purchaseOrderId?: string | null }).purchaseOrderId ??
               null,
-            keptCreatedAt[lineIdx] ?? now,
+            r.poItemId,
+            r.uom ?? null,
+            r.uom ? r.poQty ?? 0 : null,
+            now,
             null,
           ),
       );
@@ -2782,116 +2793,83 @@ app.put("/:id", async (c) => {
           { docDate: [existing.invoiceDate ?? null, body.invoiceDate ?? null] },
         );
         statements.push(...ls);
-      } else if (
-        merged.status === "PAID" &&
-        !(await ledgerHasSource(db, orgId, "supplier_payment", id))
-      ) {
+      } else if (merged.status === "PAID") {
+        // Mark Paid = a one-allocation, full-settlement supplier payment from
+        // the ONE shared builder, so its rows and GL legs are keyed by the
+        // payment no. exactly like Supplier Payments (whose Void reverses by
+        // payment no.). BUG-2026-12-01-679: the old inline copy keyed
+        // the legs by the PI id, so a Void reversed nothing.
+        // Phase 3.6 / #1646 — a FOREIGN PI needs the payment-day rate: AP
+        // clears at the BOOKED MYR, the bank pays foreign × payFxRate, the
+        // difference posts as realised FX (all inside the builder).
         const bookedSen = Math.round(Number(merged.amountSen) || 0);
-        // Phase 3.6 — realised FX on settling a FOREIGN PI: the payment-day
-        // rate may differ from the booking rate. AP is cleared at the
-        // BOOKED MYR, the bank pays the ACTUAL MYR, and the difference
-        // posts to 530-0000 GAIN ON FOREIGN EXCHANGE (debit when a loss).
         const piCurrency = String(
           (existing as unknown as { currency?: string | null }).currency ?? "MYR",
         ).toUpperCase();
         const foreignSen =
           Number((existing as unknown as { foreignAmountSen?: number | null }).foreignAmountSen) || 0;
-        let paidSen = bookedSen;
-        if (piCurrency !== "MYR" && foreignSen > 0) {
-          const payRate = Number((body as { payFxRate?: number }).payFxRate) || 0;
+        // Same test as the builder: any non-MYR currency is foreign.
+        const isForeign = piCurrency !== "MYR";
+        const payRate = Number((body as { payFxRate?: number }).payFxRate) || 0;
+        if (isForeign) {
+          if (!(foreignSen > 0)) {
+            return c.json(
+              { success: false, error: `This ${piCurrency} invoice has no ${piCurrency} amount recorded, so it cannot be marked PAID. Pay it from Supplier Payments instead.` },
+              400,
+            );
+          }
           if (!(payRate > 0)) {
             return c.json(
               { success: false, error: `This is a ${piCurrency} invoice — provide payFxRate (MYR per 1 ${piCurrency}, the payment-day rate) when marking it PAID` },
               400,
             );
           }
-          paidSen = Math.round(foreignSen * payRate);
           statements.push(
             db.prepare("UPDATE purchase_invoices SET payFxRate = ? WHERE id = ?").bind(payRate, id),
           );
         }
-        const spId = `sp-${crypto.randomUUID().slice(0, 8)}`;
-        const today = new Date().toISOString().slice(0, 10);
-        const payNo = await issueDocNumber(db, {
-          bankAccountCode: apBankAcct("BANK_TRANSFER"),
-          direction: "out",
-          dateIso: today,
-        });
-        statements.push(
-          db
-            .prepare(
-              `INSERT INTO supplier_payments (
-                 id, paymentNo, supplierId, supplierName, purchaseInvoiceId,
-                 date, amountSen, bookedSen, method, reference, notes, orgId
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            )
-            .bind(
-              spId,
-              payNo,
-              existing.supplierId,
-              existing.supplierName ?? "",
-              id,
-              today,
-              paidSen,
-              bookedSen,
-              "BANK_TRANSFER",
-              piNo,
-              `Auto on PI ${piNo} PAID`,
-              orgId,
-            ),
-        );
-        statements.push(
-          db.prepare("UPDATE purchase_invoices SET paid_amount_sen = amount_sen WHERE id = ?").bind(id),
-        );
-        if (bookedSen > 0) {
-          const legs: Parameters<typeof buildJournalEntryStatements>[2] = [
-            {
-              id: `lje-${crypto.randomUUID().slice(0, 12)}`,
-              sourceType: "supplier_payment",
-              sourceId: id,
-              legNo: 1,
-              accountCode: AP_CONTROL,
-              debitSen: bookedSen,
-              creditSen: 0,
-              description: `AP settle · PI ${piNo}`,
-              actorUserId,
-              orgId,
-            },
-            {
-              id: `lje-${crypto.randomUUID().slice(0, 12)}`,
-              sourceType: "supplier_payment",
-              sourceId: id,
-              legNo: 2,
-              accountCode: apBankAcct("BANK_TRANSFER"),
-              debitSen: 0,
-              creditSen: paidSen,
-              description: `AP settle · PI ${piNo}${paidSen !== bookedSen ? ` · paid ${piCurrency} at payment-day rate` : ""}`,
-              actorUserId,
-              orgId,
-            },
-          ];
-          const fxDiff = bookedSen - paidSen; // +ve → paid less → GAIN
-          if (fxDiff !== 0) {
-            legs.push({
-              id: `lje-${crypto.randomUUID().slice(0, 12)}`,
-              sourceType: "supplier_payment",
-              sourceId: id,
-              legNo: 3,
-              accountCode: FX_GAIN_ACCT,
-              debitSen: fxDiff < 0 ? -fxDiff : 0,
-              creditSen: fxDiff > 0 ? fxDiff : 0,
-              description: `Realised FX ${fxDiff > 0 ? "gain" : "loss"} · PI ${piNo}`,
-              actorUserId,
-              orgId,
-            });
-          }
-          const { statements: ls } = await buildJournalEntryStatements(
-            db,
-            orgId,
-            legs,
-            { docDate: [existing.invoiceDate ?? null, body.invoiceDate ?? null] },
+        // A PI paid by the old Mark Paid and then voided still has live
+        // settle legs keyed by its own id (the void could not find them).
+        // Paying it again would post AP + bank a second time.
+        // Net of the LIVE AP legs, so a repair (hiding or reversing them) clears it.
+        const legacyAp = await db
+          .prepare(
+            `SELECT COALESCE(SUM(debitSen - creditSen), 0) AS s FROM ledger_journal_entries
+              WHERE orgId = ? AND sourceType = 'supplier_payment' AND sourceId = ? AND hidden = 0 AND accountCode = ?`,
+          )
+          .bind(orgId, id, AP_CONTROL)
+          .first<{ s: number | null }>();
+        if ((Number(legacyAp?.s) || 0) !== 0) {
+          return c.json(
+            { success: false, error: "This invoice still has settlement entries from an earlier Mark Paid that were not reversed. Ask an admin to repair the ledger before marking it paid again." },
+            409,
           );
-          statements.push(...ls);
+        }
+        if (bookedSen > 0) {
+          const payFrom = apBankAcct("BANK_TRANSFER");
+          const today = todayYmdMY();
+          const payNo = await issueDocNumber(db, {
+            bankAccountCode: payFrom,
+            direction: "out",
+            dateIso: today,
+          });
+          const built = await buildSupplierPaymentCreate(db, {
+            orgId,
+            actorUserId,
+            supplierId: String(existing.supplierId ?? ""),
+            payFrom,
+            date: today,
+            reference: piNo,
+            allocations: [
+              isForeign
+                ? { piId: id, foreignSen, payRate, full: true }
+                : { piId: id, payMyrSen: bookedSen, full: true },
+            ],
+            advanceSen: 0,
+            paymentNo: payNo,
+          });
+          if (!built.ok) return c.json({ success: false, error: built.error }, 400);
+          statements.push(...built.statements);
         }
       }
     } catch (e) {
@@ -3037,44 +3015,12 @@ app.put("/:id", async (c) => {
     ? new Set((await loadItemsForPI(db, id)).map((it) => supplierPairKey(it.materialCode, it.supplierSku)))
     : new Set<string>();
 
-  // BUG-87 — on Confirm, lines billed straight off a PO receive their goods.
-  // Not for an invoice raised from a GRN (that receipt already put them in).
-  let confirmGrnId: string | null = null;
-  if (
-    existing.status === "DRAFT" &&
-    merged.status === "CONFIRMED" &&
-    !existingAutoGrnId &&
-    !((existing as unknown as { grnId?: string | null }).grnId ?? (existing as unknown as { grn_id?: string | null }).grn_id)
-  ) {
-    const rows = normalizedItems?.ok
-      ? autoReceiptRows(normalizedItems.rows, existing.purchaseOrderId)
-      : await loadAutoReceiptRows(db, id, existing.purchaseOrderId);
-    const made = await createAutoReceipt(c, await planAutoReceipt(db, rows, id), {
-      piNo: existing.piNo,
-      invoiceDate: String(merged.invoiceDate ?? "").split("T")[0] || now.split("T")[0],
-      purchaseOrgCode: merged.purchaseOrgCode,
-    });
-    if (!made.ok) return c.json({ success: false, error: `${made.error} The invoice was not confirmed.` }, made.status as 409 | 500);
-    confirmGrnId = made.grnId;
-    if (confirmGrnId) {
-      statements.push(db.prepare("UPDATE purchase_invoices SET auto_grn_id = ? WHERE id = ?").bind(confirmGrnId, id));
-    }
-  }
-
   try {
     await db.batch(statements);
   } catch (e) {
-    if (confirmGrnId) await cancelAutoReceipt(c, confirmGrnId, existing.piNo);
-    // T-006 R5 — same DB backstop as the create path (chk_grn_items_invoiced_qty,
-    // Postgres 23514): an edit that adds/increases GRN-sourced lines can race
-    // a concurrent create/edit against the same GRN line the same way.
-    const msg = e instanceof Error ? e.message : String(e);
-    const errCode = (e as { code?: string } | null)?.code ?? "";
-    if (errCode === "23514" || /chk_grn_items_invoiced_qty/.test(msg)) {
-      return c.json(
-        { success: false, error: "This GRN line's available quantity was just consumed by another invoice. Refresh and try again." },
-        409,
-      );
+    // T-006 R5: the re-lined quantity lost a race for a GRN line.
+    if (isGrnInvoicedQtyViolation(e)) {
+      return c.json({ success: false, error: GRN_INVOICED_QTY_CONFLICT }, 409);
     }
     throw e;
   }
@@ -3101,6 +3047,9 @@ app.put("/:id", async (c) => {
     ).catch(() => undefined);
   }
 
+  const restock = (merged.status === "CONFIRMED" && existing.status !== "CONFIRMED") || !!redoUndo;
+  const stockIn = restock ? await autoReceivePiStock(db, id) : undefined;
+
   await emitAudit(c, {
     resource: "purchase-invoices",
     resourceId: id,
@@ -3122,6 +3071,7 @@ app.put("/:id", async (c) => {
   return c.json({
     success: true,
     data: updated ? { ...rowToPI(updated), items } : null,
+    stockIn,
   });
 });
 
@@ -3146,6 +3096,48 @@ app.put("/:id", async (c) => {
 //   · linking the file that is already the source is a no-op (safe to retry); replacing a DIFFERENT source needs
 //     `replace: true` (an explicit action), otherwise 409.
 // ---------------------------------------------------------------------------
+// When the goods on this invoice actually arrived (owner 2026-12-02). Set only
+// for the invoices dated in a later month than their goods (e.g. delivered and
+// counted 31 Oct, invoiced 2 Nov). Feeds ONLY the P&L's "By goods received"
+// view; the ledger, AP and the invoice date are untouched. Empty clears it.
+app.put("/:id/received-date", async (c) => {
+  // It moves the invoice's ledger purchase to another P&L month (#1693): a
+  // finance decision, gated like void / unvoid, not by purchase-invoices:update.
+  const denied = requireFinance(c);
+  if (denied?.status === 403) {
+    return c.json({ success: false, error: "Only Finance or a Super Admin can change an invoice's received date." }, 403);
+  }
+  if (denied) return denied;
+  const db = c.var.DB;
+  const id = c.req.param("id");
+  await ensurePiReceivedDate(db);
+  const body = (await c.req.json().catch(() => ({}))) as { receivedDate?: unknown };
+  const norm = normReceivedDate(body.receivedDate);
+  if (!norm.ok) return c.json({ success: false, error: "receivedDate must be YYYY-MM-DD, or empty to clear it" }, 400);
+  const pi = await db
+    .prepare(`SELECT id, piNo, invoiceDate, (to_jsonb(purchase_invoices) ->> 'received_date') AS "receivedDate"
+                FROM purchase_invoices WHERE id = ? AND orgId = ?`)
+    .bind(id, getOrgId(c))
+    .first<{ id: string; piNo: string; invoiceDate: string | null; receivedDate: string | null }>();
+  if (!pi) return c.json({ success: false, error: "PI not found" }, 404);
+  const before = pi.receivedDate ?? null;
+  // The same day as the invoice is no move at all — store nothing.
+  const value = norm.value && norm.value === String(pi.invoiceDate ?? "").slice(0, 10) ? null : norm.value;
+  if (before === value) return c.json({ success: true, data: { receivedDate: value, unchanged: true } });
+  await db
+    .prepare("UPDATE purchase_invoices SET received_date = ?, updated_at = ? WHERE id = ?")
+    .bind(value, new Date().toISOString(), id)
+    .run();
+  await emitAudit(c, {
+    resource: "purchase-invoices",
+    resourceId: id,
+    action: "set-received-date",
+    before: { receivedDate: before },
+    after: { receivedDate: value },
+  });
+  return c.json({ success: true, data: { receivedDate: value } });
+});
+
 app.post("/:id/source-document", async (c) => {
   const denied = await requirePermission(c, "purchase-invoices", "update");
   if (denied) return denied;
@@ -3376,15 +3368,6 @@ app.post("/:id/void", async (c) => {
     );
   }
 
-  // BUG-87 — the goods this invoice put into stock come back out first; a
-  // refusal (stock already used) stops here with nothing voided. auto_grn_id
-  // stays on the row so an unvoid knows to receive them again.
-  const autoGrnId = autoGrnIdOf(pi);
-  if (autoGrnId) {
-    const undone = await cancelAutoReceipt(c, autoGrnId, pi.piNo);
-    if (!undone.ok) return c.json({ success: false, error: undone.error }, 409);
-  }
-
   const statements: D1PreparedStatement[] = [];
   const actorUserId =
     (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
@@ -3415,12 +3398,7 @@ app.post("/:id/void", async (c) => {
       .bind(status, new Date().toISOString(), id),
   );
 
-  try {
-    await db.batch(statements);
-  } catch (e) {
-    if (autoGrnId) await receiveAfterFailedRemoval(c, pi);
-    throw e;
-  }
+  await db.batch(statements);
 
   await emitAudit(c, {
     resource: "purchase-invoices",
@@ -3499,17 +3477,6 @@ app.post("/:id/unvoid", async (c) => {
 
   statements.push(...reconsume.statements);
 
-  // BUG-87 — an invoice whose void took its goods out of stock receives them again.
-  let newAutoGrnId: string | null = null;
-  if (autoGrnIdOf(pi)) {
-    const made = await receiveAgain(c, pi);
-    if (!made.ok) return c.json({ success: false, error: `${made.error} The invoice was not unvoided.` }, made.status as 409 | 500);
-    newAutoGrnId = made.grnId;
-    if (newAutoGrnId) {
-      statements.push(db.prepare("UPDATE purchase_invoices SET auto_grn_id = ? WHERE id = ?").bind(newAutoGrnId, id));
-    }
-  }
-
   const restored =
     String(
       (pi as unknown as { pre_void_status?: string | null; preVoidStatus?: string | null })
@@ -3528,7 +3495,10 @@ app.post("/:id/unvoid", async (c) => {
   try {
     await db.batch(statements);
   } catch (e) {
-    if (newAutoGrnId) await cancelAutoReceipt(c, newAutoGrnId, pi.piNo);
+    // T-006 R5: another invoice took the GRN quantity after the check above.
+    if (isGrnInvoicedQtyViolation(e)) {
+      return c.json({ success: false, error: GRN_INVOICED_QTY_CONFLICT }, 409);
+    }
     throw e;
   }
 

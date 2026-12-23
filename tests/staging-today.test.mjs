@@ -9,7 +9,7 @@ const { stagingTodayFromRequest } = await import("../src/api/lib/staging-today.t
 const { overdueTodayUtc } = await import("../src/api/routes/production-orders.ts");
 const { todayYmdMY } = await import("../src/lib/utils.ts");
 
-const realToday = () => new Date().toISOString().slice(0, 10);
+const realToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10); // Malaysia day
 
 function fakeWindow(hostname, stored) {
   const store = new Map(stored ? [[client.STAGING_TODAY_KEY, stored]] : []);

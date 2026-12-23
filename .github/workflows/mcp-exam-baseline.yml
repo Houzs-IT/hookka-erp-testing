@@ -1,0 +1,43 @@
+name: MCP exam baseline guard
+
+# The golden exam (tests/mcp-exam.test.mjs, run by `npm test` in deploy.yml)
+# fails when the score drops below mcp/golden/baseline.json. This guard stops
+# the yardstick from being bent without review (scripts/check-exam-baseline.mjs):
+# lowering the baseline, changing or deleting an existing case, or changing a
+# seed.json value needs a reviewed PR with the exam-baseline-lowered label.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - "mcp/golden/**"
+      - "scripts/check-exam-baseline.mjs"
+      - ".github/workflows/mcp-exam-baseline.yml"
+      - "tests/_mcp-golden.mjs"
+      - "tests/mcp-exam.test.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Exam yardstick unchanged, or the exam-baseline-lowered label
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          LOWER_OK: ${{ contains(github.event.pull_request.labels.*.name, 'exam-baseline-lowered') }}
+        # The base branch's copy of the guard judges the PR (a PR cannot relax it); the PR's copy only when the base has none yet.
+        run: |
+          set -eu
+          if git show "origin/${BASE_REF}:scripts/check-exam-baseline.mjs" > "${RUNNER_TEMP}/check-exam-baseline.mjs" 2>/dev/null; then
+            node "${RUNNER_TEMP}/check-exam-baseline.mjs"
+          else
+            node scripts/check-exam-baseline.mjs
+          fi

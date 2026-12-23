@@ -255,7 +255,7 @@ test("days late and the aging bands match desktop (1-7 yellow, 8-30 orange, 31+ 
   assert.deepEqual(poSummary(list, TODAY, delivered()).bands, { yellow: 1, orange: 2, red: 1 });
 });
 
-test("summary tiles: Total, Pending Delivery (SUBMITTED + CONFIRMED only), Overdue, Outstanding lines (chip-eligible POs only)", () => {
+test("summary tiles: Total, Pending Delivery (SUBMITTED + CONFIRMED only), Overdue, Outstanding Qty (desktop maths)", () => {
   const list = [
     ovPo("a", "DRAFT", "2026-11-30", { items: [line("A", 10, 0)] }),
     ovPo("b", "SUBMITTED", "2026-11-30", { items: [line("A", 10, 0), line("B", 5, 5)] }),
@@ -269,7 +269,9 @@ test("summary tiles: Total, Pending Delivery (SUBMITTED + CONFIRMED only), Overd
   assert.equal(sm.total, 7);
   assert.equal(sm.pending, 2, "b and c; PARTIAL_RECEIVED is not Pending Delivery (desktop)");
   assert.equal(sm.overdue, 1, "only c is past due and open");
-  assert.equal(sm.outstandingLines, 1 + 2 + 1, "b:1, c:2, d:1 (draft / received / closed / cancelled excluded)");
+  // Desktop totalOutstandingQty: every PO that is not RECEIVED / CANCELLED, quantity not lines:
+  // a 10 (draft) + b 10 + c (6 + 2) + d 1 + f 10 (closed counts, as desktop) = 39.
+  assert.equal(sm.outstandingQty, 39);
   assert.equal(list.filter((p) => chipMatches("po", "OUTSTANDING", p)).length, 3, "the chip stays a PO count");
 });
 
@@ -277,7 +279,7 @@ test("a PO billed without a GRN keeps its receipt-based Outstanding, but is not 
   const billed = ovPo("p", "CONFIRMED", "2026-11-01", { items: [line("A", 10, 0)] });
   const sm = poSummary([billed], TODAY, delivered("p"));
   assert.equal(sm.overdue, 0);
-  assert.equal(sm.outstandingLines, 1);
+  assert.equal(sm.outstandingQty, 10);
   assert.equal(poIsOutstanding(billed), true);
 });
 
@@ -403,8 +405,8 @@ test("/stats failure: Overdue unavailable and disabled, the rest of the list sti
   assert.match(PARTS, /Overdue unavailable/);
 });
 
-test("summary follows the selected supplier only (not search, status, date or Overdue)", () => {
-  assert.match(SCREEN, /poSummary\(sec === "po" \? all\.filter\(\(r\) => !supplier \|\| poSupplierKey\(r\) === supplier\) : \[\], today, delivered\)/);
+test("summary is over every PO, as desktop (not supplier, search, status, date or Overdue)", () => {
+  assert.match(SCREEN, /poSummary\(sec === "po" \? all : \[\], today, delivered\)/);
 });
 
 test("filter state lives in the URL and the count row has the filter button + removable pills", () => {

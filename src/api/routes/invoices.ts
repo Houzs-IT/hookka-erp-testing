@@ -18,17 +18,17 @@
 // payments.ts imports the same helper so both paths stay in lock-step.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
-import { runSelfApply } from "../lib/self-apply";
+import { allWordsClause } from "../lib/search-words-sql";
+import type { Context } from "hono";
+import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { customerScopeSql } from "../lib/customer-scope";
 import { computeInvoicePrintExtras } from "../lib/invoice-print-extras";
+import { INVOICEABLE_DO_STATUS } from "../../lib/invoiceable-do";
 import { invoiceLineUnitSen } from "../../lib/invoice-line-price";
-import {
-  buildInvoiceDeathCnReleaseStatements,
-  consignmentOrderForInvoice,
-  reopenConsignmentOrderAfterRelease,
-} from "../lib/consignment-note-shared";
+import { siEditFeedsRevenue } from "../lib/so-price-edit";
+import { soBackfillFromInvoicePrices } from "../lib/so-price-writeback";
 // Rollup: S3 won the audit/journal-hash signature change (batched into the
 // invoice txn via buildAuditStatement + buildJournalEntryStatements). S4's
 // pre-S3 emitAudit/appendJournalEntries variants are superseded. S4's
@@ -43,20 +43,17 @@ import {
   ledgerHasSource,
   type LedgerEntryInput,
 } from "../lib/journal-hash";
-import { ClosedYearError } from "../lib/fiscal";
+import { ClosedYearError, closedYearError } from "../lib/fiscal";
+import { invoiceDateEditBlock, normInvoiceDate } from "../../lib/invoice-date-edit";
+import { nextSelfNumber } from "../lib/doc-number-service";
 import { getOpeningDate } from "./accounting";
 import { getOrgId } from "../lib/tenant";
 import { loadSoLinePriceIndex } from "../lib/do-value";
 import { checkInvoiceLocked, issuedNotesLockMessage, issuedNotesOnInvoice, lockedResponse } from "../lib/lock-helpers";
 import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
 import { parseDebtorCode } from "../../lib/debtor";
-import { dueDateForTerms } from "../../lib/terms";
+import { nextMonthDueDate } from "../../lib/terms";
 import { readGstRatePct } from "../lib/note-ledger";
-import {
-  planInvoicePriceImport,
-  type ImportRow,
-  type CurrentLine,
-} from "../../lib/invoice-price-import";
 import { ensureInvoicePoLinkColumn, readInvoiceItemPoLink } from "../lib/invoice-po-link";
 // BUG-2026-08-13-096 — the per-line link back to the SALES ORDER line, which is
 // what an SO<->invoice audit needs and what 98.5% of the book was missing.
@@ -81,6 +78,8 @@ import {
   buildDoStatusSyncStatement,
 } from "../lib/do-partial-invoice";
 import type { DoDraw } from "../lib/do-partial-invoice";
+import { notDeletedSql } from "../lib/note-edit";
+import { CN_PER_INVOICE_SQL, ensureCnAllocations } from "../lib/cn-allocations";
 
 const app = new Hono<Env>();
 
@@ -262,7 +261,7 @@ export async function buildInvoiceLedgerLegs(
   return { legs, taxSen };
 }
 
-type InvoiceRow = {
+export type InvoiceRow = {
   id: string;
   invoiceNo: string;
   deliveryOrderId: string | null;
@@ -313,6 +312,7 @@ type InvoiceItemRow = {
   divanPriceSen: number | null;
   legPriceSen: number | null;
   specialOrderPriceSen: number | null;
+  totalHeightPriceSen?: number | null;
   priceEdited: number | null;
   // Per-line discount (migration 0179). snake_case DB col `discount_sen`
   // mapped via column-rename-map.json → reads back as `discountSen`.
@@ -353,6 +353,9 @@ function rowToItem(row: InvoiceItemRow) {
     divanPriceSen: Number(row.divanPriceSen) || 0,
     legPriceSen: Number(row.legPriceSen) || 0,
     specialOrderPriceSen: Number(row.specialOrderPriceSen) || 0,
+    // HK-0002: the 4th editable component (0209) was missing here, so the
+    // Detail Listing exported T.Height as 0 for every line.
+    totalHeightPriceSen: Number(row.totalHeightPriceSen) || 0,
     priceEdited: Number(row.priceEdited) || 0,
   };
 }
@@ -459,23 +462,10 @@ function genInvoicePaymentId(): string {
 // not monotonic and could collide. Pulls max-existing-suffix+1 in the
 // (year, month) bucket so new invoices always increment.
 // Exported so delivery-orders.ts can share the same source of truth.
+// The prefix stays INV (Settings shows it, does not change it — the
+// customer's reference); the run is the shared nextSelfNumber.
 export async function nextInvoiceNo(db: D1Database): Promise<string> {
-  const now = new Date();
-  const yymm = `${String(now.getFullYear()).slice(2)}${String(
-    now.getMonth() + 1,
-  ).padStart(2, "0")}`;
-  const prefix = `INV-${yymm}-`;
-  const res = await db
-    .prepare(
-      "SELECT invoiceNo FROM invoices WHERE invoiceNo LIKE ? ORDER BY invoiceNo DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ invoiceNo: string }>();
-  if (!res) return `${prefix}001`;
-  const tail = res.invoiceNo.replace(prefix, "");
-  const seq = parseInt(tail, 10);
-  if (!Number.isFinite(seq)) return `${prefix}001`;
-  return `${prefix}${String(seq + 1).padStart(3, "0")}`;
+  return nextSelfNumber(db, "INV");
 }
 
 function genStatusChangeId(): string {
@@ -691,11 +681,12 @@ async function orderInvoiceItemsLikeDo(
     .map((x) => x.it);
 }
 
-async function fetchInvoiceWithChildren(db: D1Database, id: string) {
+// The header read carries the org; the child reads key off it and are dropped when it misses.
+async function fetchInvoiceWithChildren(db: D1Database, id: string, orgId: string) {
   const [inv, itemsRes, paymentsRes] = await Promise.all([
     db
-      .prepare("SELECT * FROM invoices WHERE id = ?")
-      .bind(id)
+      .prepare("SELECT * FROM invoices WHERE id = ? AND orgId = ?")
+      .bind(id, orgId)
       .first<InvoiceRow>(),
     db
       .prepare("SELECT * FROM invoice_items WHERE invoiceId = ?")
@@ -1290,10 +1281,13 @@ app.get("/", async (c) => {
     // Match the operator's real lookup keys: invoice no, customer name, the
     // linked DO no, our company SO, and the customer's PO. All live on the
     // invoices row (camelCase columns). Fires only when a term is present.
-    where.push(
+    // Multi-word (2026-11-08): every word must match one of these keys.
+    const s = allWordsClause(
+      q,
       "(invoiceNo ILIKE ? OR COALESCE(customerName, '') ILIKE ? OR COALESCE(doNo, '') ILIKE ? OR COALESCE(companySOId, '') ILIKE ? OR COALESCE(customerPOId, '') ILIKE ?)",
     );
-    params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+    where.push(s.clause);
+    params.push(...s.binds);
   }
   const clause = `WHERE ${where.join(" AND ")}`;
 
@@ -1306,7 +1300,7 @@ app.get("/", async (c) => {
     // []`. This also retires the 2026-04-26 ROWS_HARD_CAP workaround whose
     // sole purpose was capping those two unbounded child fetches.
     const invs = await db
-      .prepare(`SELECT * FROM invoices ${clause} ORDER BY created_at DESC`)
+      .prepare(`SELECT * FROM invoices ${clause} ORDER BY created_at DESC, id DESC`)
       .bind(...params)
       .all<InvoiceRow>();
 
@@ -1338,7 +1332,7 @@ app.get("/", async (c) => {
       .first<{ n: number }>(),
     db
       .prepare(
-        `SELECT * FROM invoices ${clause} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+        `SELECT * FROM invoices ${clause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
       )
       .bind(...params, limit, offset)
       .all<InvoiceRow>(),
@@ -1643,22 +1637,13 @@ async function ensureDiscountColumn(db: D1Database): Promise<void> {
 // invoice detail page down with it.
 let _invNoteIndexMig: Promise<void> | null = null;
 function ensureInvoiceNoteIndexes(db: D1Database): Promise<void> {
-  if (!_invNoteIndexMig) {
-    _invNoteIndexMig = (async () => {
-      const stmts = [
-        `CREATE INDEX IF NOT EXISTS idx_credit_notes_invoice_id ON credit_notes (invoice_id)`,
-        `CREATE INDEX IF NOT EXISTS idx_debit_notes_invoice_id ON debit_notes (invoice_id)`,
-      ];
-      await runSelfApply(db, "invoices", stmts);
-    })().catch((err) => {
-    // A FAILED round must not be remembered as done — otherwise one
-    // transient blip leaves the column unapplied for the life of this
-    // isolate. Dropping the memo lets the next request retry.
-    _invNoteIndexMig = null;
-    throw err;
+  return memoizeSelfApply(() => _invNoteIndexMig, (p) => { _invNoteIndexMig = p; }, async () => {
+    const stmts = [
+      `CREATE INDEX IF NOT EXISTS idx_credit_notes_invoice_id ON credit_notes (invoice_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_debit_notes_invoice_id ON debit_notes (invoice_id)`,
+    ];
+    await runSelfApply(db, "invoices", stmts);
   });
-  }
-  return _invNoteIndexMig;
 }
 
 // Shared row shape for both note tables — identical columns in 0001_init.
@@ -1692,217 +1677,103 @@ function rowToNoteLink(r: NoteLinkRow) {
 // and the CHECK live in ensureDoPartialInvoiceColumns
 // (src/api/lib/do-partial-invoice.ts) so they can never be applied apart.
 
-// POST /api/invoices/import-line-prices        → DRY RUN, writes nothing
-// POST /api/invoices/import-line-prices?execute=1 → applies the plan
-//
-// The round trip for the per-line Detail Listing export: the operator edits the
-// price components in Excel and posts the rows back. The DECISION is made here,
-// never by the client — the same file posted twice must be judged against the
-// database as it stands each time.
-//
-// Dry-run is the default and there is no way to write without asking for it,
-// which is the shape SAP's LTMC ("Simulate Import"), NetSuite's CSV jobs and
-// Dynamics' staging tables all use. It is also the step whose absence let the
-// price editor zero 112 lines on 2026-08-20: it wrote the moment the button was
-// pressed, and nobody saw the plan.
-app.post("/import-line-prices", async (c) => {
-  const denied = await requirePermission(c, "invoices", "update");
+// The Detail Listing price round trip that lived here (POST
+// /import-line-prices) moved to the shared importer, /api/doc-import/si
+// (HK-0002): it now writes through PUT /:id priceEdits, which — unlike the old
+// direct UPDATE — restates the GL for a SENT invoice.
+
+// GET /api/invoices/line-summary?from=YYYY-MM-DD&to=YYYY-MM-DD — Invoice Price
+// Summary (HK-0158): every line of every non-cancelled invoice dated in the
+// range, one row per line, with the variant read off the line's production
+// order. Read-only; the page saves through PUT /:id { priceEdits }, so the
+// edit, recalculation, GL restatement and lock rules stay in ONE place.
+// `editable` mirrors that PUT's refusals (status, payment, issued notes) so the
+// page can grey a locked line out instead of failing on Save.
+app.get("/line-summary", async (c) => {
+  const denied = await requirePermission(c, "invoices", "read");
   if (denied) return denied;
-
-  const execute = c.req.query("execute") === "1";
-  const body = (await c.req.json().catch(() => null)) as { rows?: ImportRow[] } | null;
-  const rows = Array.isArray(body?.rows) ? (body!.rows as ImportRow[]) : null;
-  if (!rows) {
-    return c.json({ success: false, error: "Body must be { rows: [...] }." }, 400);
+  const from = c.req.query("from") ?? "";
+  const to = c.req.query("to") ?? "";
+  const ymd = /^\d{4}-\d{2}-\d{2}$/;
+  if (!ymd.test(from) || !ymd.test(to)) {
+    return c.json({ success: false, error: "from and to are required (YYYY-MM-DD)." }, 400);
   }
-  if (rows.length === 0) {
-    return c.json({ success: false, error: "The file has no rows." }, 400);
+  const db = c.var.DB;
+  await Promise.all([ensureDiscountColumn(db), ensureInvoicePoLinkColumn(db), ensureCnAllocations(db)]);
+  const where = ["i.orgId = ?", "i.invoiceDate >= ?", "i.invoiceDate <= ?", "i.status <> 'CANCELLED'"];
+  const params: unknown[] = [getOrgId(c), from, to];
+  const scope = await customerScopeSql(c, "i.customerId");
+  if (scope.clause) {
+    where.push(scope.clause);
+    params.push(...scope.binds);
   }
-  // A ceiling, so a mis-selected file cannot become a 10,000-row batch.
-  if (rows.length > 5000) {
-    return c.json(
-      { success: false, error: `${rows.length} rows is more than this import accepts (5000).` },
-      400,
-    );
-  }
-
-  // Load ONLY the lines the file mentions, with the invoice state each needs.
-  const ids = [...new Set(rows.map((r) => String(r.lineId ?? "").trim()).filter(Boolean))];
-  const current = new Map<string, CurrentLine>();
-  for (let i = 0; i < ids.length; i += 100) {
-    const chunk = ids.slice(i, i + 100);
-    const ph = chunk.map(() => "?").join(",");
-    const res = await c.var.DB.prepare(
-      `SELECT ii.id, ii.invoiceId, ii.quantity, ii.unitPriceSen, ii.discountSen,
+  const res = await db
+    .prepare(
+      `SELECT ii.id, ii.invoiceId, i.invoiceNo, i.invoiceDate, i.status, i.paidAmount,
+              i.customerName, i.doNo,
+              ii.productCode, ii.productName, ii.sizeLabel, ii.fabricCode,
+              ii.quantity, ii.unitPriceSen, ii.discountSen, ii.totalSen,
               ii.basePriceSen, ii.divanPriceSen, ii.legPriceSen,
-              ii.totalHeightPriceSen, ii.specialOrderPriceSen,
-              i.invoiceNo, i.status, i.paidAmount, i.customerId
+              ii.specialOrderPriceSen, ii.totalHeightPriceSen,
+              po.itemCategory, po.gapInches, po.divanHeightInches,
+              po.legHeightInches, po.specialOrder,
+              EXISTS (SELECT 1 FROM ${CN_PER_INVOICE_SQL} cnpi WHERE cnpi.invoiceId = i.id AND cnpi.status IN ('APPROVED','POSTED'))
+                OR EXISTS (SELECT 1 FROM debit_notes dn WHERE dn.invoiceId = i.id AND dn.status = 'POSTED') AS has_notes
          FROM invoice_items ii
          JOIN invoices i ON i.id = ii.invoiceId
-        WHERE ii.id IN (${ph})`,
+         LEFT JOIN production_orders po ON po.id = ii.production_order_id
+        WHERE ${where.join(" AND ")}
+        ORDER BY i.invoiceDate, i.invoiceNo, ii.id`,
     )
-      .bind(...chunk)
-      .all<Record<string, unknown>>();
-    for (const r of res.results ?? []) {
-      const n = (v: unknown) => Number(v) || 0;
-      current.set(String(r.id), {
-        id: String(r.id),
-        invoiceId: String(r.invoiceId ?? ""),
-        invoiceNo: String(r.invoiceNo ?? ""),
-        invoiceStatus: String(r.status ?? ""),
-        invoicePaidSen: n(r.paidAmount),
-        quantity: n(r.quantity),
-        unitPriceSen: n(r.unitPriceSen),
-        basePriceSen: n(r.basePriceSen),
-        divanPriceSen: n(r.divanPriceSen),
-        legPriceSen: n(r.legPriceSen),
-        totalHeightPriceSen: n(r.totalHeightPriceSen),
-        specialOrderPriceSen: n(r.specialOrderPriceSen),
-        discountSen: n(r.discountSen),
-      });
-    }
-  }
-
-  // Issued credit / debit notes lock their invoice's prices (owner 2026-10-17).
-  const noteInvIds = [...new Set([...current.values()].map((l) => l.invoiceId).filter(Boolean))];
-  for (let i = 0; i < noteInvIds.length; i += 100) {
-    const chunk = noteInvIds.slice(i, i + 100);
-    const ph = chunk.map(() => "?").join(",");
-    const res = await c.var.DB.prepare(
-      `SELECT invoiceId, noteNumber FROM credit_notes WHERE status IN ('APPROVED','POSTED') AND invoiceId IN (${ph})
-       UNION ALL
-       SELECT invoiceId, noteNumber FROM debit_notes WHERE status = 'POSTED' AND invoiceId IN (${ph})`,
-    )
-      .bind(...chunk, ...chunk)
-      .all<Record<string, unknown>>();
-    const byInv = new Map<string, string[]>();
-    for (const r of res.results ?? []) {
-      const inv = String(r.invoiceId ?? r.invoice_id ?? "");
-      byInv.set(inv, [...(byInv.get(inv) ?? []), String(r.noteNumber ?? r.note_number ?? "")]);
-    }
-    for (const l of current.values()) {
-      const notes = byInv.get(l.invoiceId);
-      if (notes) l.invoiceNotes = notes;
-    }
-  }
-
-  const plan = planInvoicePriceImport(rows, current);
-
-  if (!execute) {
-    return c.json({
-      success: true,
-      mode: "dry-run",
-      rows: rows.length,
-      willChange: plan.changes.length,
-      unchanged: plan.untouched,
-      refused: plan.rejections.length,
-      makesFree: plan.changes.filter((ch) => ch.makesFree).length,
-      invoices: [...new Set(plan.changes.map((ch) => ch.invoiceNo))],
-      changes: plan.changes,
-      rejections: plan.rejections,
-    });
-  }
-
-  // ---- execute -----------------------------------------------------------
-  // Refuse the whole file if ANY row was refused. A half-applied import leaves
-  // an operator holding a spreadsheet that no longer describes anything, with
-  // no way to tell which half landed.
-  if (plan.rejections.length > 0) {
-    return c.json(
-      {
-        success: false,
-        error:
-          `${plan.rejections.length} row(s) cannot be applied, so none were. ` +
-          `Fix them (or delete those rows) and import again.`,
-        rejections: plan.rejections,
-      },
-      409,
-    );
-  }
-  if (plan.changes.length === 0) {
-    return c.json({ success: true, mode: "executed", applied: 0, invoices: [] });
-  }
-
-  const stmts: import("@cloudflare/workers-types").D1PreparedStatement[] = [];
-  for (const ch of plan.changes) {
-    const lineTotal = Math.max(0, ch.after.unit * (current.get(ch.lineId)?.quantity ?? 0) - ch.after.discount);
-    stmts.push(
-      c.var.DB.prepare(
-        `UPDATE invoice_items SET
-           basePriceSen = ?, divanPriceSen = ?, legPriceSen = ?,
-           totalHeightPriceSen = ?, specialOrderPriceSen = ?,
-           unitPriceSen = ?, discountSen = ?, totalSen = ?, priceEdited = 1
-         WHERE id = ?`,
-      ).bind(
-        ch.after.base,
-        ch.after.divan,
-        ch.after.leg,
-        ch.after.totalHeight,
-        ch.after.special,
-        ch.after.unit,
-        ch.after.discount,
-        lineTotal,
-        ch.lineId,
-      ),
-    );
-  }
-  for (let i = 0; i < stmts.length; i += 50) {
-    await c.var.DB.batch(stmts.slice(i, i + 50));
-  }
-
-  // Re-derive each touched invoice's totals FROM ITS OWN LINES rather than by
-  // adding deltas. A delta is a second source of truth and drifts; a re-read
-  // cannot.
-  const ratePct = await readGstRatePct(c.var.DB);
-  const touchedInvoices = [...new Set(plan.changes.map((ch) => ch.invoiceId))];
-  const after: Array<{ invoiceNo: string; subtotalSen: number; totalSen: number }> = [];
-  for (const invId of touchedInvoices) {
-    const sumRes = await c.var.DB.prepare(
-      `SELECT COALESCE(SUM(totalSen), 0) AS s FROM invoice_items WHERE invoiceId = ?`,
-    )
-      .bind(invId)
-      .first<{ s: number }>();
-    const subtotal = Number(sumRes?.s) || 0;
-    const tax = Math.max(0, Math.round((subtotal * ratePct) / 100));
-    const gross = subtotal + tax;
-
-    const prev = await c.var.DB.prepare(
-      `SELECT invoiceNo, totalSen, customerId FROM invoices WHERE id = ?`,
-    )
-      .bind(invId)
-      .first<{ invoiceNo: string; totalSen: number; customerId: string }>();
-    const grossDelta = gross - (Number(prev?.totalSen) || 0);
-
-    const post: import("@cloudflare/workers-types").D1PreparedStatement[] = [
-      c.var.DB.prepare(
-        "UPDATE invoices SET subtotalSen = ?, taxSen = ?, totalSen = ? WHERE id = ?",
-      ).bind(subtotal, tax, gross, invId),
-    ];
-    if (grossDelta !== 0 && prev?.customerId) {
-      post.push(
-        c.var.DB.prepare(
-          "UPDATE customers SET outstandingSen = GREATEST(0, outstandingSen + ?) WHERE id = ?",
-        ).bind(grossDelta, prev.customerId),
-      );
-    }
-    const audit = await buildAuditStatement(c, {
-      resource: "invoices",
-      resourceId: invId,
-      action: "price-import",
-      before: { totalSen: Number(prev?.totalSen) || 0 },
-      after: { totalSen: gross, lines: plan.changes.filter((ch) => ch.invoiceId === invId).length },
-    });
-    if (audit) post.push(audit);
-    await c.var.DB.batch(post);
-    after.push({ invoiceNo: String(prev?.invoiceNo ?? ""), subtotalSen: subtotal, totalSen: gross });
-  }
-
-  return c.json({
-    success: true,
-    mode: "executed",
-    applied: plan.changes.length,
-    invoices: after,
+    .bind(...params)
+    .all<Record<string, unknown>>();
+  const num = (v: unknown) => Number(v) || 0;
+  const data = (res.results ?? []).map((r) => {
+    const status = String(r.status ?? "");
+    const paid = num(r.paidAmount ?? r.paid_amount);
+    const hasNotes = r.has_notes === true || r.has_notes === 1 || r.has_notes === "t";
+    // Same three refusals as PUT /:id priceEdits (checkInvoiceLocked + its status guard).
+    const lockReason =
+      status === "PAID" || paid > 0
+        ? "Payment recorded"
+        : hasNotes
+          ? "Credit/debit note issued"
+          : status !== "DRAFT" && status !== "SENT"
+            ? `Status ${status}`
+            : null;
+    return {
+      id: r.id,
+      invoiceId: r.invoiceId ?? r.invoice_id,
+      invoiceNo: r.invoiceNo ?? r.invoice_no,
+      invoiceDate: r.invoiceDate ?? r.invoice_date,
+      status,
+      customerName: r.customerName ?? r.customer_name ?? "",
+      doNo: r.doNo ?? r.do_no ?? "",
+      productCode: r.productCode ?? r.product_code ?? "",
+      productName: r.productName ?? r.product_name ?? "",
+      sizeLabel: r.sizeLabel ?? r.size_label ?? "",
+      fabricCode: r.fabricCode ?? r.fabric_code ?? "",
+      itemCategory: r.itemCategory ?? r.item_category ?? null,
+      gapInches: r.gapInches ?? r.gap_inches ?? null,
+      divanHeightInches: r.divanHeightInches ?? r.divan_height_inches ?? null,
+      legHeightInches: r.legHeightInches ?? r.leg_height_inches ?? null,
+      specialOrder: r.specialOrder ?? r.special_order ?? null,
+      quantity: num(r.quantity),
+      unitPriceSen: num(r.unitPriceSen ?? r.unit_price_sen),
+      discountSen: num(r.discountSen ?? r.discount_sen),
+      totalSen: num(r.totalSen ?? r.total_sen),
+      basePriceSen: num(r.basePriceSen ?? r.base_price_sen),
+      divanPriceSen: num(r.divanPriceSen ?? r.divan_price_sen),
+      legPriceSen: num(r.legPriceSen ?? r.leg_price_sen),
+      specialOrderPriceSen: num(r.specialOrderPriceSen ?? r.special_order_price_sen),
+      totalHeightPriceSen: num(r.totalHeightPriceSen ?? r.total_height_price_sen),
+      editable: lockReason === null,
+      lockReason,
+      // For the page's Payment filter (HK-0158 follow-up): paid in full, part, or not.
+      payment: status === "PAID" ? "Paid" : paid > 0 ? "Part paid" : "Unpaid",
+    };
   });
+  return c.json({ success: true, data });
 });
 
 app.post("/", async (c) => {
@@ -1936,6 +1807,7 @@ app.post("/", async (c) => {
     // uses; delivery-orders already imports nextInvoiceNo from here).
     const { ensureDeliveryIncompleteColumn, fireCustomerNoticeBestEffort } =
       await import("./delivery-orders");
+    const { reclaimVoidedInvoiceNo, cancelledInvoiceDateForDo } = await import("./delivery-orders");
     await ensureDeliveryIncompleteColumn(c.var.DB);
     const doRow = await c.var.DB.prepare(
       `SELECT id, doNo, salesOrderId, companySOId, customerId, customerName,
@@ -1971,7 +1843,9 @@ app.post("/", async (c) => {
         404,
       );
     }
-    if (doRow.status !== "DELIVERED") {
+    // The shared rule (src/lib/invoiceable-do.ts) — the New Invoice dialog
+    // lists exactly the DOs this accepts (BUG-2026-11-27-591).
+    if (doRow.status !== INVOICEABLE_DO_STATUS) {
       return c.json(
         {
           success: false,
@@ -2079,7 +1953,7 @@ app.post("/", async (c) => {
       return c.json(
         {
           success: false,
-          error: `Nothing to invoice on ${doRow.doNo} — the lines you picked are already billed or were returned. Reload the delivery order to see what is left.`,
+          error: `Nothing to invoice on ${doRow.doNo} — the lines you picked are already billed. Reload the delivery order to see what is left.`,
         },
         409,
       );
@@ -2106,17 +1980,22 @@ app.post("/", async (c) => {
     const taxSen = Math.max(0, Math.round((subtotalSen * ratePct) / 100));
     const totalSen = subtotalSen + taxSen;
     const now = new Date().toISOString();
-    const invoiceDate = now.split("T")[0];
+    // A re-issue (this DO's earlier invoice was cancelled) keeps the first
+    // issue's date instead of today's (owner 2026-12-07).
+    const invoiceDate =
+      (await cancelledInvoiceDateForDo(c.var.DB, doRow.id)) || now.split("T")[0];
     // Owner term: fixed 1 month, by calendar month — due = end of next
     // month (src/lib/terms.ts). Enforced server-side, not client-supplied.
-    const termsRow = await c.var.DB.prepare("SELECT creditTerms FROM customers WHERE id = ?")
-      .bind(doRow.customerId)
-      .first<{ creditTerms: string | null }>();
-    const dueDate = dueDateForTerms(invoiceDate, termsRow?.creditTerms);
+    const dueDate = nextMonthDueDate(invoiceDate);
     const id = genInvoiceId();
-    const invoiceNo = body.invoiceNo || (await nextInvoiceNo(c.var.DB));
+    const reclaimed = body.invoiceNo
+      ? null
+      : await reclaimVoidedInvoiceNo(c.var.DB, doRow, now);
+    const invoiceNo =
+      body.invoiceNo || reclaimed?.invoiceNo || (await nextInvoiceNo(c.var.DB));
 
     const statements: D1PreparedStatement[] = [
+      ...(reclaimed ? [reclaimed.release] : []),
       c.var.DB.prepare(
         // PR 5 — INSERT also captures customerAddress / attention /
         // customerPhone / customerPOId from the DO. These columns were
@@ -2126,8 +2005,8 @@ app.post("/", async (c) => {
            customerId, customerName, customerState, customerAddress,
            attention, customerPhone, customerPOId, hubId, hubName,
            subtotalSen, taxSen, totalSen, status, invoiceDate, dueDate, paidAmount,
-           paymentDate, paymentMethod, notes, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           paymentDate, paymentMethod, notes, created_at, updated_at, orgId
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         id,
         invoiceNo,
@@ -2156,6 +2035,7 @@ app.post("/", async (c) => {
         body.notes ?? "",
         now,
         now,
+        getOrgId(c),
       ),
       ...items.map((item) =>
         c.var.DB.prepare(
@@ -2271,7 +2151,7 @@ app.post("/", async (c) => {
     // invoice row is now committed, so queueDoCustomerNotice resolves it.
     fireCustomerNoticeBestEffort(c, doRow.id, "DELIVERED");
 
-    const created = await fetchInvoiceWithChildren(c.var.DB, id);
+    const created = await fetchInvoiceWithChildren(c.var.DB, id, getOrgId(c));
     if (!created) {
       return c.json(
         { success: false, error: "Failed to create invoice" },
@@ -2312,7 +2192,7 @@ app.get("/:id/print-extras", async (c) => {
   const denied = await requirePermission(c, "invoices", "read");
   if (denied) return denied;
   const id = c.req.param("id");
-  const extras = await computeInvoicePrintExtras(c.var.DB, id);
+  const extras = await computeInvoicePrintExtras(c.var.DB, id, getOrgId(c));
   if (!extras) {
     return c.json({ success: false, error: "Invoice not found" }, 404);
   }
@@ -2336,15 +2216,17 @@ app.get("/:id", async (c) => {
   // detail read on a fresh isolate does not run the two note queries against
   // an unindexed column. Memoised, so it costs one round trip per isolate.
   await ensureInvoiceNoteIndexes(c.var.DB);
+  await ensureCnAllocations(c.var.DB);
   const [inv, lockReason, cnRes, dnRes] = await Promise.all([
-    fetchInvoiceWithChildren(c.var.DB, id),
+    fetchInvoiceWithChildren(c.var.DB, id, getOrgId(c)),
     // Lock status (payment recorded / status=PAID?) — surfaced to the
     // detail page so it can render a "credit note required" banner.
     checkInvoiceLocked(c.var.DB, id),
     c.var.DB.prepare(
+      // totalAmount = this invoice's part of a note that credits several.
       `SELECT id, noteNumber, date, reason, totalAmount, status
-         FROM credit_notes
-        WHERE invoiceId = ?
+         FROM ${CN_PER_INVOICE_SQL} credit_notes
+        WHERE invoiceId = ? AND ${notDeletedSql("credit_note", "credit_notes")}
         ORDER BY date DESC`,
     )
       .bind(id)
@@ -2352,7 +2234,7 @@ app.get("/:id", async (c) => {
     c.var.DB.prepare(
       `SELECT id, noteNumber, date, reason, totalAmount, status
          FROM debit_notes
-        WHERE invoiceId = ?
+        WHERE invoiceId = ? AND ${notDeletedSql("debit_note", "debit_notes")}
         ORDER BY date DESC`,
     )
       .bind(id)
@@ -2404,7 +2286,227 @@ app.get("/:id", async (c) => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// buildInvoiceVoidStatements — everything a void writes besides the invoice's
+// own status flip: audit row, GL reversal, A/R and the DO / SO release (the
+// consignment-note release stays in the PUT, which reads it up front).
+// Shared by PUT /:id (the void action) and the DO's Reverse to Dispatched
+// (HK-0111), which voids the delivery's unpaid invoice in the same batch as
+// the un-delivery so the two land or roll back together.
+// ---------------------------------------------------------------------------
+export async function buildInvoiceVoidStatements(
+  c: Context<Env>,
+  existing: InvoiceRow,
+  afterSnapshot: Record<string, unknown>,
+  now: string,
+): Promise<
+  | { ok: true; statements: D1PreparedStatement[] }
+  | { ok: false; error: string }
+> {
+  const id = existing.id;
+  const statements: D1PreparedStatement[] = [];
+  const auditStmt = await buildAuditStatement(c, {
+    resource: "invoices",
+    resourceId: id,
+    action: "void",
+    before: existing,
+    after: afterSnapshot,
+  });
+  if (auditStmt) statements.push(auditStmt);
+
+  // Reverse the original posting (idempotent): only when it was
+  // posted and not already reversed. Recomputed from the current
+  // invoice subtotal + GST rate — accurate because a SENT invoice's
+  // items are locked from edits, so post and void mirror exactly.
+  try {
+    const orgId =
+      (existing as unknown as { orgId?: string | null }).orgId ??
+      "hookka";
+    const actorUserId =
+      (
+        c as unknown as { get: (k: string) => string | undefined }
+      ).get("userId") ?? null;
+    // BUG-2026-07-23-002 — mirror-reverse whatever the invoice's doc
+    // family VISIBLY nets, per account, org-agnostic. The old
+    // posted/reversed gate + recompute skipped the reversal whenever
+    // the legs sat under a different orgId than the fallback (five
+    // Carress cancels left +31,677.52 live on 300-0000), and a
+    // recompute could drift from edited invoices' actual legs.
+    const { statements: revStmts } = await buildCancelReversalStatements(
+      c.var.DB,
+      id,
+      actorUserId,
+      orgId,
+    );
+    statements.push(...revStmts);
+  } catch (e) {
+    // Phase 1 (2026-06) — abort: a void must reverse the original
+    // posting or the ledger keeps revenue/AR for a cancelled invoice.
+    console.error(
+      `[ledger] failed to BUILD reversal for invoice ${id} void — aborting:`,
+      e,
+    );
+    return {
+      ok: false,
+      error:
+        "Failed to build the GL reversal for this void — the status change was NOT saved. Retry, and report if it persists.",
+    };
+  }
+
+  // PR 0 (2026-05-20, owner-confirmed) — reverse the customer's
+  // outstanding A/R for the unpaid portion of the cancelled invoice.
+  // Previously a CANCELLED transition wrote only the audit row, so
+  // customers.outstandingSen kept carrying the cancelled amount —
+  // AR drifted up forever (every cancelled SENT/PARTIAL_PAID/OVERDUE
+  // invoice padded the balance with money the customer no longer owed).
+  //
+  // unpaidSen = totalSen - paidAmount = the portion that was still on
+  // the customer's tab at cancel time. Already-paid portion stays out
+  // of the reversal — the cash is real, it just needs a refund / CN
+  // path which is a separate decision.
+  //
+  // GREATEST(0, ...) clamps in case the original create path didn't bump
+  // outstandingSen for this invoice (the manual POST /api/invoices
+  // path doesn't, only the auto-create-from-DO path does). Matches
+  // the guard pattern used in credit-notes.ts:256 and payments.ts:389.
+  const unpaidSen = existing.totalSen - existing.paidAmount;
+  if (unpaidSen > 0 && existing.customerId) {
+    statements.push(
+      c.var.DB.prepare(
+        `UPDATE customers SET outstandingSen = GREATEST(0, outstandingSen - ?) WHERE id = ?`,
+      ).bind(unpaidSen, existing.customerId),
+    );
+  }
+
+  // Release the source (2026-08-07). The void above reverses the GL and
+  // the customer's A/R, but until now it wrote NOTHING back to
+  // delivery_orders — so the DO stayed at INVOICED forever and the
+  // delivered goods could never be billed again. Step the DO (and any SO
+  // this invoice family bumped) back to DELIVERED, but ONLY when no other
+  // live invoice still bills them. Same batch as the void, so the release
+  // and the reversal land or roll back together.
+  {
+    const { buildInvoiceDeathReleaseStatements } = await import(
+      "./delivery-orders"
+    );
+    statements.push(
+      ...(await buildInvoiceDeathReleaseStatements(c.var.DB, {
+        invoiceId: id,
+        deliveryOrderId: existing.deliveryOrderId,
+        salesOrderId: existing.salesOrderId,
+        now,
+        reason: "void",
+      })),
+    );
+  }
+  // Hide the cancelled invoice's GL legs (original + reversal) so the void
+  // doesn't show in the GL — the same effect applyLifecycle gives the
+  // lifecycle-managed doc types. Pushed AFTER the reversal INSERTs.
+  //
+  // The WHOLE family, not IN ('invoice','invoice_void'): an EDITED
+  // invoice's live legs are `invoice_restate_post:<stamp>`, which the
+  // exact-match list left visible while hiding the just-written reversal —
+  // the cancelled invoice kept its full DR on 300-0000 (BUG-2026-08-06-005;
+  // the two Carress error invoices sat live at 12,802.76 after their void).
+  // Same class as BUG-2026-07-08-002: a void must cover every leg the
+  // document family ever posted. Org-agnostic like the reversal itself —
+  // sourceId is globally unique, and an orgId bind is exactly how
+  // BUG-2026-07-23-002 skipped five Carress cancels.
+  statements.push(
+    c.var.DB.prepare(
+      "UPDATE ledger_journal_entries SET hidden = 1 WHERE sourceType LIKE 'invoice%' AND sourceId = ?",
+    ).bind(id),
+  );
+
+  return { ok: true, statements };
+}
+
 // PUT /api/invoices/:id — update (status transitions, payments, fields)
+// The in-batch guard in buildInvoiceDeathCnReleaseStatements fails with
+// CN_RELEASE_CONFLICT when the consignment note moved on between its read and
+// the write; the whole batch has rolled back by the time this is returned.
+const CN_MOVED_ON_MSG =
+  "The source consignment note changed while this invoice was being voided/deleted — nothing was saved. Reload and try again.";
+
+// T-006 R4 — the CN release's statements, plus the consignment note's History
+// row (audit_events, resource consignment-notes) when it could only be
+// unlinked, not restored (owner YH, 2026-10-20: void anyway, unlink, record why).
+type CnRelease = Awaited<
+  ReturnType<typeof import("../lib/consignment-note-shared").buildInvoiceDeathCnReleaseStatements>
+>;
+async function cnReleaseStatements(
+  c: Parameters<typeof buildAuditStatement>[0],
+  release: CnRelease,
+  invoiceId: string,
+  invoiceNo: string,
+  how: "voided" | "deleted",
+): Promise<D1PreparedStatement[]> {
+  const u = release.unlinked;
+  if (!u) return release.statements;
+  const audit = await buildAuditStatement(c, {
+    resource: "consignment-notes",
+    resourceId: u.cnId,
+    action: "unlink-invoice",
+    before: { status: u.status, convertedInvoiceId: invoiceId },
+    after: {
+      status: u.status,
+      convertedInvoiceId: null,
+      note: `Invoice ${invoiceNo} ${how}: consignment note ${u.noteNo} unlinked, status left as ${u.status ?? "none"} — not restored because ${u.reason}.`,
+    },
+  });
+  return audit ? [...release.statements, audit] : release.statements;
+}
+
+// PUT /api/invoices/:id/invoice-date { invoiceDate } — Finance re-dates an
+// issued invoice (owner 2026-12-07). Unpaid, un-noted, not e-invoiced only;
+// both the old and the new date must sit in an open financial year. The due
+// date follows the owner's term (end of the next month). No ledger re-post:
+// every report dates invoice legs by invoices.invoice_date (doc-date.ts).
+app.put("/:id/invoice-date", async (c) => {
+  const denied = await requirePermission(c, "invoices", "update");
+  if (denied) return denied;
+  const db = c.var.DB;
+  const id = c.req.param("id");
+  const body = (await c.req.json().catch(() => ({}))) as { invoiceDate?: unknown };
+  const newDate = normInvoiceDate(body.invoiceDate);
+  if (!newDate) return c.json({ success: false, error: "invoiceDate must be a date in YYYY-MM-DD" }, 400);
+  const inv = await db
+    .prepare("SELECT id, invoiceNo, status, paidAmount, invoiceDate, dueDate FROM invoices WHERE id = ? AND orgId = ?")
+    .bind(id, getOrgId(c))
+    .first<{ id: string; invoiceNo: string; status: string; paidAmount: number | null; invoiceDate: string | null; dueDate: string | null }>();
+  if (!inv) return c.json({ success: false, error: "Invoice not found" }, 404);
+  const oldDate = String(inv.invoiceDate ?? "").slice(0, 10);
+  if (oldDate === newDate) return c.json({ success: true, data: { invoiceDate: newDate, dueDate: inv.dueDate, unchanged: true } });
+  let hasEInvoice = false;
+  try {
+    hasEInvoice = !!(await db.prepare("SELECT id FROM e_invoices WHERE invoiceId = ? LIMIT 1").bind(id).first());
+  } catch {
+    /* e_invoices table not present — nothing was submitted */
+  }
+  const blocked = invoiceDateEditBlock({
+    status: inv.status,
+    paidAmountSen: Number(inv.paidAmount ?? 0),
+    hasIssuedNotes: (await issuedNotesOnInvoice(db, id)).length > 0,
+    hasEInvoice,
+  });
+  if (blocked) return c.json({ success: false, error: blocked }, 409);
+  const closed = await closedYearError(db, [oldDate || null, newDate]);
+  if (closed) return c.json({ success: false, error: closed }, 409);
+  const dueDate = nextMonthDueDate(newDate);
+  await db
+    .prepare("UPDATE invoices SET invoiceDate = ?, dueDate = ?, updated_at = ? WHERE id = ?")
+    .bind(newDate, dueDate, new Date().toISOString(), id)
+    .run();
+  await emitAudit(c, {
+    resource: "invoices",
+    resourceId: id,
+    action: "set-invoice-date",
+    before: { invoiceDate: oldDate || null, dueDate: inv.dueDate ?? null },
+    after: { invoiceDate: newDate, dueDate },
+  });
+  return c.json({ success: true, data: { invoiceDate: newDate, dueDate } });
+});
+
 app.put("/:id", async (c) => {
   // RBAC gate (P3.3-followup) — base permission is invoices:update.
   // Sensitive transitions get additional row-level checks below:
@@ -2416,9 +2518,9 @@ app.put("/:id", async (c) => {
   const id = c.req.param("id");
   try {
     const existing = await c.var.DB.prepare(
-      "SELECT * FROM invoices WHERE id = ?",
+      "SELECT * FROM invoices WHERE id = ? AND orgId = ?",
     )
-      .bind(id)
+      .bind(id, getOrgId(c))
       .first<InvoiceRow>();
     if (!existing) {
       return c.json({ success: false, error: "Invoice not found" }, 404);
@@ -2444,6 +2546,8 @@ app.put("/:id", async (c) => {
 
     // --- validate status transition (same rules as mock-data) ---
     let nextStatus: string = existing.status;
+    // T-006 R4 — set on a void when this invoice came from a consignment note.
+    let cnRelease: CnRelease | null = null;
     if (body.status && body.status !== existing.status) {
       const allowed = INV_VALID_TRANSITIONS[existing.status] || [];
       if (!allowed.includes(body.status)) {
@@ -2472,6 +2576,10 @@ app.put("/:id", async (c) => {
         if (notes.length) {
           return c.json({ success: false, error: issuedNotesLockMessage("cancel", existing.invoiceNo, notes) }, 409);
         }
+        // T-006 R4 — a CN-sourced invoice hands its consignment note back in
+        // the void's own batch (restored, or only unlinked when it cannot be).
+        const { buildInvoiceDeathCnReleaseStatements } = await import("../lib/consignment-note-shared");
+        cnRelease = await buildInvoiceDeathCnReleaseStatements(c.var.DB, id);
       }
     }
 
@@ -2500,6 +2608,31 @@ app.put("/:id", async (c) => {
         nextStatus = "PAID";
       } else if (nextPaidAmount > 0) {
         nextStatus = "PARTIAL_PAID";
+      }
+    }
+
+    // BUG-2026-11-28-613: a bare { status: "PAID" } (or PARTIAL_PAID) set the
+    // status with no money: no invoice_payments row, no ledger entry, no
+    // change to the customer balance, yet the invoice left the receivables
+    // and aging lists. A paid status must be backed by payments.
+    if (nextStatus !== existing.status) {
+      if (nextStatus === "PAID" && nextPaidAmount < existing.totalSen) {
+        return c.json(
+          {
+            success: false,
+            error: `Payments cover ${(nextPaidAmount / 100).toFixed(2)} of ${(existing.totalSen / 100).toFixed(2)} on this invoice, so it cannot be marked PAID. Record the payment instead (Payments, or send paidAmount).`,
+          },
+          409,
+        );
+      }
+      if (nextStatus === "PARTIAL_PAID" && !(nextPaidAmount > 0)) {
+        return c.json(
+          {
+            success: false,
+            error: "No payment is recorded on this invoice, so it cannot be marked PARTIAL_PAID. Record the payment instead (Payments, or send paidAmount).",
+          },
+          409,
+        );
       }
     }
 
@@ -2549,6 +2682,9 @@ app.put("/:id", async (c) => {
         ),
       );
     }
+
+    // HK-0221: invoice lines whose price could not be written back to the SO.
+    let soPriceSkipped: string[] = [];
 
     // --- items replacement (optional) ---
     if (Array.isArray(body.items)) {
@@ -2847,6 +2983,7 @@ app.put("/:id", async (c) => {
         .all<{ id: string; quantity: number; unitPriceSen: number; discountSen: number | null }>();
       let newSubtotal = 0;
       let touched = 0;
+      const linesAfterEdit: { invoiceItemId: string; unitPriceSen: number; edited: boolean }[] = [];
       for (const r of allRes.results ?? []) {
         const q = Number(r.quantity) || 0;
         const ed = editById.get(r.id);
@@ -2884,6 +3021,7 @@ app.put("/:id", async (c) => {
           // Line total = max(0, unit × qty − discount).
           const lineTotal = Math.max(0, unit * q - ed.discount);
           newSubtotal += lineTotal;
+          linesAfterEdit.push({ invoiceItemId: r.id, unitPriceSen: unit, edited: true });
           statements.push(
             c.var.DB.prepare(
               `UPDATE invoice_items SET
@@ -2908,9 +3046,22 @@ app.put("/:id", async (c) => {
           const existingDiscount = Number(r.discountSen) || 0;
           const existingUnit = Number(r.unitPriceSen) || 0;
           newSubtotal += Math.max(0, existingUnit * q - existingDiscount);
+          linesAfterEdit.push({ invoiceItemId: r.id, unitPriceSen: existingUnit, edited: false });
         }
       }
       if (touched > 0) {
+        // HK-0221 (Mr Lim, 14 Dec): the invoice price is written back onto the
+        // SO line on days 1-15 MYT only. Production revenue reads the invoice
+        // price itself on any day (HK-0222).
+        if (siEditFeedsRevenue(new Date())) {
+          const actor =
+            (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? "Invoice edit";
+          const back = await soBackfillFromInvoicePrices(
+            c.var.DB, linesAfterEdit, `Invoice ${existing.invoiceNo} price edit`, actor, now,
+          );
+          statements.push(...back.statements);
+          soPriceSkipped = back.skipped;
+        }
         // Phase 2 — an item edit re-derives the subtotal, so it re-derives
         // tax too (same rule as creation); totalSen stays GROSS. The
         // customer's outstanding moves by the gross delta in the same
@@ -3114,8 +3265,6 @@ app.put("/:id", async (c) => {
       existing.status === "DRAFT" && nextStatus === "SENT";
     const isVoidTransition =
       nextStatus === "CANCELLED" && existing.status !== "CANCELLED";
-    // Set by the void branch when this invoice came from a consignment note.
-    let releasedCoId: string | null = null;
 
     const afterSnapshot =
       isPostTransition || isVoidTransition
@@ -3200,141 +3349,22 @@ app.put("/:id", async (c) => {
         );
       }
     } else if (isVoidTransition && afterSnapshot) {
-      const auditStmt = await buildAuditStatement(c, {
-        resource: "invoices",
-        resourceId: id,
-        action: "void",
-        before: existing,
-        after: afterSnapshot,
-      });
-      if (auditStmt) statements.push(auditStmt);
-
-      // Reverse the original posting (idempotent): only when it was
-      // posted and not already reversed. Recomputed from the current
-      // invoice subtotal + GST rate — accurate because a SENT invoice's
-      // items are locked from edits, so post and void mirror exactly.
-      try {
-        const orgId =
-          (existing as unknown as { orgId?: string | null }).orgId ??
-          "hookka";
-        const actorUserId =
-          (
-            c as unknown as { get: (k: string) => string | undefined }
-          ).get("userId") ?? null;
-        // BUG-2026-07-23-002 — mirror-reverse whatever the invoice's doc
-        // family VISIBLY nets, per account, org-agnostic. The old
-        // posted/reversed gate + recompute skipped the reversal whenever
-        // the legs sat under a different orgId than the fallback (five
-        // Carress cancels left +31,677.52 live on 300-0000), and a
-        // recompute could drift from edited invoices' actual legs.
-        const { statements: revStmts } = await buildCancelReversalStatements(
-          c.var.DB,
-          id,
-          actorUserId,
-          orgId,
-        );
-        statements.push(...revStmts);
-      } catch (e) {
-        // Phase 1 (2026-06) — abort: a void must reverse the original
-        // posting or the ledger keeps revenue/AR for a cancelled invoice.
-        console.error(
-          `[ledger] failed to BUILD reversal for invoice ${id} void — aborting:`,
-          e,
-        );
-        return c.json(
-          {
-            success: false,
-            error:
-              "Failed to build the GL reversal for this void — the status change was NOT saved. Retry, and report if it persists.",
-          },
-          500,
-        );
-      }
-
-      // PR 0 (2026-05-20, owner-confirmed) — reverse the customer's
-      // outstanding A/R for the unpaid portion of the cancelled invoice.
-      // Previously a CANCELLED transition wrote only the audit row, so
-      // customers.outstandingSen kept carrying the cancelled amount —
-      // AR drifted up forever (every cancelled SENT/PARTIAL_PAID/OVERDUE
-      // invoice padded the balance with money the customer no longer owed).
-      //
-      // unpaidSen = totalSen - paidAmount = the portion that was still on
-      // the customer's tab at cancel time. Already-paid portion stays out
-      // of the reversal — the cash is real, it just needs a refund / CN
-      // path which is a separate decision.
-      //
-      // GREATEST(0, ...) clamps in case the original create path didn't bump
-      // outstandingSen for this invoice (the manual POST /api/invoices
-      // path doesn't, only the auto-create-from-DO path does). Matches
-      // the guard pattern used in credit-notes.ts:256 and payments.ts:389.
-      const unpaidSen = existing.totalSen - existing.paidAmount;
-      if (unpaidSen > 0 && existing.customerId) {
+      const voided = await buildInvoiceVoidStatements(c, existing, afterSnapshot, now);
+      if (!voided.ok) return c.json({ success: false, error: voided.error }, 500);
+      statements.push(...voided.statements);
+      // …and a CN-sourced invoice's consignment note (T-006 R4), built above.
+      if (cnRelease) {
         statements.push(
-          c.var.DB.prepare(
-            `UPDATE customers SET outstandingSen = GREATEST(0, outstandingSen - ?) WHERE id = ?`,
-          ).bind(unpaidSen, existing.customerId),
+          ...(await cnReleaseStatements(c, cnRelease, id, existing.invoiceNo, "voided")),
         );
       }
-
-      // Release the source (2026-08-07). The void above reverses the GL and
-      // the customer's A/R, but until now it wrote NOTHING back to
-      // delivery_orders — so the DO stayed at INVOICED forever and the
-      // delivered goods could never be billed again. Step the DO (and any SO
-      // this invoice family bumped) back to DELIVERED, but ONLY when no other
-      // live invoice still bills them. Same batch as the void, so the release
-      // and the reversal land or roll back together.
-      {
-        const { buildInvoiceDeathReleaseStatements } = await import(
-          "./delivery-orders"
-        );
-        statements.push(
-          ...(await buildInvoiceDeathReleaseStatements(c.var.DB, {
-            invoiceId: id,
-            deliveryOrderId: existing.deliveryOrderId,
-            salesOrderId: existing.salesOrderId,
-            now,
-            reason: "void",
-          })),
-        );
-      }
-
-      // T-006 R4 — a CN-sourced invoice (deliveryOrderId null, linked the
-      // other way via consignment_notes.convertedInvoiceId) got no release at
-      // all above: buildInvoiceDeathReleaseStatements bails out when
-      // deliveryOrderId is falsy. Without this the CN stayed at FULLY_SOLD
-      // forever, unable to convert again. No-ops (returns []) for a
-      // non-CN invoice. Its consignment order is read now — the release
-      // clears convertedInvoiceId — and reopened after the batch lands.
-      releasedCoId = await consignmentOrderForInvoice(c.var.DB, id);
-      statements.push(
-        ...(await buildInvoiceDeathCnReleaseStatements(c.var.DB, {
-          invoiceId: id,
-        })),
-      );
-
-      // Hide the cancelled invoice's GL legs (original + reversal) so the void
-      // doesn't show in the GL — the same effect applyLifecycle gives the
-      // lifecycle-managed doc types. Pushed AFTER the reversal INSERTs.
-      //
-      // The WHOLE family, not IN ('invoice','invoice_void'): an EDITED
-      // invoice's live legs are `invoice_restate_post:<stamp>`, which the
-      // exact-match list left visible while hiding the just-written reversal —
-      // the cancelled invoice kept its full DR on 300-0000 (BUG-2026-08-06-005;
-      // the two Carress error invoices sat live at 12,802.76 after their void).
-      // Same class as BUG-2026-07-08-002: a void must cover every leg the
-      // document family ever posted. Org-agnostic like the reversal itself —
-      // sourceId is globally unique, and an orgId bind is exactly how
-      // BUG-2026-07-23-002 skipped five Carress cancels.
-      statements.push(
-        c.var.DB.prepare(
-          "UPDATE ledger_journal_entries SET hidden = 1 WHERE sourceType LIKE 'invoice%' AND sourceId = ?",
-        ).bind(id),
-      );
     }
 
     await c.var.DB.batch(statements);
-    // A voided CN invoice's consignment order is no longer fully sold.
-    await reopenConsignmentOrderAfterRelease(c.var.DB, releasedCoId);
+    if (cnRelease?.consignmentOrderId) {
+      const { reopenConsignmentOrderAfterRelease } = await import("../lib/consignment-note-shared");
+      await reopenConsignmentOrderAfterRelease(c.var.DB, cnRelease.consignmentOrderId);
+    }
 
     // Post-batch: success metrics for the audit / ledger writes that
     // landed atomically with the business mutation. Failures swallowed.
@@ -3344,12 +3374,15 @@ app.put("/:id", async (c) => {
       recordAuditCreatedMetric(c, { resource: "invoices", action: "void" });
     }
 
-    const updated = await fetchInvoiceWithChildren(c.var.DB, id);
+    const updated = await fetchInvoiceWithChildren(c.var.DB, id, getOrgId(c));
 
-    return c.json({ success: true, data: updated });
+    return c.json({ success: true, data: updated, ...(soPriceSkipped.length ? { soPriceSkipped } : {}) });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[PUT /api/invoices/:id] failed:", msg, err);
+    if (msg.includes("CN_RELEASE_CONFLICT")) {
+      return c.json({ success: false, error: CN_MOVED_ON_MSG }, 409);
+    }
     if (err instanceof SyntaxError) {
       return c.json({ success: false, error: "Invalid JSON in request body" }, 400);
     }
@@ -3371,11 +3404,12 @@ app.delete("/:id", async (c) => {
   // also hand its source DO back for re-invoicing, so we need to know what it
   // was billing. See buildInvoiceDeathReleaseStatements below.
   const existing = await c.var.DB.prepare(
-    "SELECT id, status, customerId, totalSen, paidAmount, deliveryOrderId, salesOrderId FROM invoices WHERE id = ?",
+    "SELECT id, invoiceNo, status, customerId, totalSen, paidAmount, deliveryOrderId, salesOrderId FROM invoices WHERE id = ? AND orgId = ?",
   )
-    .bind(id)
+    .bind(id, getOrgId(c))
     .first<{
       id: string;
+      invoiceNo: string | null;
       status: string;
       customerId: string;
       totalSen: number;
@@ -3396,7 +3430,15 @@ app.delete("/:id", async (c) => {
   // isVoidTransition branch in this file). Done as a batch so DELETE +
   // customer adjustment either both land or both roll back.
   const unpaidSen = existing.totalSen - existing.paidAmount;
+  // T-006 R4 — convert-to-invoice creates a DRAFT, so deleting it must hand
+  // the consignment note back too. Its statements go FIRST: the CN's
+  // convertedInvoiceId FK is ON DELETE SET NULL, so after the DELETE the
+  // release's `convertedInvoiceId = ?` guard would no longer match.
+  const { buildInvoiceDeathCnReleaseStatements, reopenConsignmentOrderAfterRelease } =
+    await import("../lib/consignment-note-shared");
+  const cnRelease = await buildInvoiceDeathCnReleaseStatements(c.var.DB, id);
   const stmts: D1PreparedStatement[] = [
+    ...(await cnReleaseStatements(c, cnRelease, id, existing.invoiceNo ?? id, "deleted")),
     c.var.DB.prepare("DELETE FROM invoices WHERE id = ?").bind(id),
   ];
   if (unpaidSen > 0 && existing.customerId) {
@@ -3424,15 +3466,16 @@ app.delete("/:id", async (c) => {
       })),
     );
   }
-  // T-006 R4 — and a CN-sourced draft (convert-to-invoice creates DRAFT) must
-  // hand its consignment note back too. Only the void path did this, so a
-  // deleted draft left the CN stuck at FULLY_SOLD. Built before the batch
-  // runs, so the lookup by convertedInvoiceId still finds the CN.
-  const releasedCoId = await consignmentOrderForInvoice(c.var.DB, id);
-  stmts.push(...(await buildInvoiceDeathCnReleaseStatements(c.var.DB, { invoiceId: id })));
-  await c.var.DB.batch(stmts);
-  // …and its consignment order is no longer fully sold (BUG-2026-09-24-207).
-  await reopenConsignmentOrderAfterRelease(c.var.DB, releasedCoId);
+  try {
+    await c.var.DB.batch(stmts);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("CN_RELEASE_CONFLICT")) {
+      return c.json({ success: false, error: CN_MOVED_ON_MSG }, 409);
+    }
+    throw err;
+  }
+  await reopenConsignmentOrderAfterRelease(c.var.DB, cnRelease.consignmentOrderId);
 
   // Deleting an invoice also reverses the customer's outstanding balance, so
   // without this the money moved with no record of who moved it or what the

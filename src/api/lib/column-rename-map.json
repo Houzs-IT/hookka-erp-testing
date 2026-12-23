@@ -56,6 +56,7 @@
   "baseUom": "base_uom",
   "customerStage": "customer_stage",
   "isOutsource": "is_outsource",
+  "isHelper": "is_helper",
   "payMode": "pay_mode",
   "dailyRateSen": "daily_rate_sen",
   "balanceSen": "balance_sen",
@@ -923,5 +924,7 @@
   "payoutAmountSen": "payout_amount_sen",
   "payoutFloorPct": "payout_floor_pct",
   "updatedBy": "updated_by",
-  "payoutBands": "payout_bands"
+  "payoutBands": "payout_bands",
+  "payoutSen": "payout_sen",
+  "settledBy": "settled_by"
 }

@@ -412,6 +412,115 @@ const dict: Dict = {
     zh: '打卡下班时，工时会按部门保存。',
     my: 'အလုပ်ထွက်ကတ်နှိပ်သောအခါ သင့်နာရီများကို ဌာနအလိုက် သိမ်းမည်။',
   },
+  // Department completed today — Scan screen (owner 2026-11-12).
+  'deptDone.title': {
+    en: 'Department completed today',
+    ms: 'Siap jabatan hari ini',
+    zh: '部门今日完成',
+    my: 'ယနေ့ ဌာန ပြီးစီးမှု',
+  },
+  'deptDone.lastWorkDay': {
+    en: 'Last working day',
+    ms: 'Hari bekerja terakhir',
+    zh: '上一个工作日',
+    my: 'နောက်ဆုံး အလုပ်ရက်',
+  },
+  'deptDone.history': {
+    en: 'History',
+    ms: 'Sejarah',
+    zh: '历史',
+    my: 'မှတ်တမ်း',
+  },
+  'deptDone.historyTitle': {
+    en: 'Department history',
+    ms: 'Sejarah jabatan',
+    zh: '部门历史记录',
+    my: 'ဌာန မှတ်တမ်း',
+  },
+  'deptDone.bedframe': {
+    en: 'Bedframe',
+    ms: 'Katil',
+    zh: '床架',
+    my: 'ကုတင်ဘောင်',
+  },
+  'deptDone.sofa': {
+    en: 'Sofa',
+    ms: 'Sofa',
+    zh: '沙发',
+    my: 'ဆိုဖာ',
+  },
+  'deptDone.bedShort': {
+    en: 'Bed',
+    ms: 'Katil',
+    zh: '床',
+    my: 'ကုတင်',
+  },
+  'deptDone.sofaShort': {
+    en: 'Sofa',
+    ms: 'Sofa',
+    zh: '沙发',
+    my: 'ဆိုဖာ',
+  },
+  'deptDone.now': {
+    en: 'NOW',
+    ms: 'KINI',
+    zh: '现在',
+    my: 'ယခု',
+  },
+  'deptDone.bedMonth': {
+    en: 'Bedframe · month',
+    ms: 'Katil · bulan',
+    zh: '床架 · 本月',
+    my: 'ကုတင်ဘောင် · လ',
+  },
+  'deptDone.sofaMonth': {
+    en: 'Sofa · month',
+    ms: 'Sofa · bulan',
+    zh: '沙发 · 本月',
+    my: 'ဆိုဖာ · လ',
+  },
+  'deptDone.usual': {
+    en: '12-day average',
+    ms: 'purata 12 hari',
+    zh: '12天平均',
+    my: '၁၂ ရက် ပျမ်းမျှ',
+  },
+  'deptDone.day': {
+    en: 'Day',
+    ms: 'Hari',
+    zh: '日期',
+    my: 'ရက်',
+  },
+  'deptDone.today': {
+    en: 'today',
+    ms: 'hari ini',
+    zh: '今天',
+    my: 'ယနေ့',
+  },
+  'deptDone.prevMonth': {
+    en: 'Previous month',
+    ms: 'Bulan sebelum',
+    zh: '上个月',
+    my: 'ယခင်လ',
+  },
+  'deptDone.nextMonth': {
+    en: 'Next month',
+    ms: 'Bulan seterusnya',
+    zh: '下个月',
+    my: 'နောက်လ',
+  },
+  'deptDone.nothing': {
+    en: 'Nothing completed in this month.',
+    ms: 'Tiada yang siap bulan ini.',
+    zh: '这个月没有完成记录。',
+    my: 'ဤလတွင် ပြီးစီးမှု မရှိပါ။',
+  },
+  'deptDone.note': {
+    en: 'The department’s count, not yours alone. “/ 26” = its average over the last 12 working days.',
+    ms: 'Kiraan jabatan, bukan anda seorang. “/ 26” = purata 12 hari bekerja terakhir.',
+    zh: '这是部门的数量，不是你个人的。“/ 26” = 最近12个工作天的平均。',
+    my: 'ဤသည်မှာ ဌာန၏ အရေအတွက်ဖြစ်ပြီး သင်တစ်ဦးတည်း၏ မဟုတ်ပါ။ “/ 26” = နောက်ဆုံး အလုပ်ရက် ၁၂ ရက် ပျမ်းမျှ။',
+  },
   'dept.savedTitle': {
     en: 'Hours by department (saved)',
     ms: 'Jam mengikut jabatan (disimpan)',
@@ -565,10 +674,10 @@ const dict: Dict = {
     my: 'အရင်ပြီးအောင်လုပ်ပါ -',
   },
   'scan.unlockConfirm': {
-    en: 'Unlock and complete this step anyway? This will be recorded.',
-    ms: 'Buka kunci dan siapkan langkah ini juga? Ini akan direkodkan.',
-    zh: '仍要解锁并完成此步骤吗？此操作会被记录。',
-    my: 'ဤအဆင့်ကို သော့ဖွင့်ပြီး ပြီးစီးအောင်လုပ်မလား။ ဤအရာကို မှတ်တမ်းတင်ပါမည်။',
+    en: 'Tap again to unlock and complete. This will be recorded.',
+    ms: 'Tekan sekali lagi untuk buka kunci dan siapkan. Ini akan direkodkan.',
+    zh: '再按一次即解锁并完成，此操作会被记录。',
+    my: 'သော့ဖွင့်ပြီး ပြီးစီးရန် ထပ်နှိပ်ပါ။ ဤအရာကို မှတ်တမ်းတင်ပါမည်။',
   },
   'scan.unlockAndComplete': {
     en: 'Unlock and complete',
@@ -576,11 +685,37 @@ const dict: Dict = {
     zh: '解锁并完成',
     my: 'သော့ဖွင့်ပြီး ပြီးစီးပါ',
   },
-  'scan.unlockLaterSupervisor': {
-    en: 'Later this will need a supervisor.',
-    ms: 'Kelak ini memerlukan penyelia.',
-    zh: '以后此操作需要主管批准。',
-    my: 'နောင်တွင် ကြီးကြပ်ရေးမှူး လိုအပ်ပါမည်။',
+  'scan.blockedAskSupervisor': {
+    en: 'Ask a supervisor or the office if the earlier step is already done.',
+    ms: 'Minta penyelia atau pejabat jika langkah sebelumnya sudah siap.',
+    zh: '如果上一步其实已经做好，请找主管或办公室处理。',
+    my: 'အရင်အဆင့် ပြီးပြီဆိုလျှင် ကြီးကြပ်ရေးမှူး သို့မဟုတ် ရုံးကို ပြောပါ။',
+  },
+  'scan.unlockWhy': { en: 'Why?', ms: 'Kenapa?', zh: '原因？', my: 'ဘာကြောင့်လဲ။' },
+  'scan.unlockReasonNotRecorded': {
+    en: 'Earlier step was finished but not recorded',
+    ms: 'Langkah sebelumnya sudah siap tetapi tidak direkodkan',
+    zh: '上一步已做好，但没有扫码记录',
+    my: 'အရင်အဆင့် ပြီးပြီ၊ သို့သော် မှတ်တမ်းမတင်ရသေးပါ',
+  },
+  'scan.unlockReasonNotApplicable': {
+    en: 'Earlier step does not apply to this order',
+    ms: 'Langkah sebelumnya tidak berkaitan dengan pesanan ini',
+    zh: '这张单不需要上一步',
+    my: 'ဤအော်ဒါအတွက် အရင်အဆင့် မလိုအပ်ပါ',
+  },
+  'scan.unlockReasonUrgent': {
+    en: 'Urgent — will record the earlier step later',
+    ms: 'Segera — langkah sebelumnya akan direkodkan kemudian',
+    zh: '赶货，之后补扫上一步',
+    my: 'အရေးပေါ် — အရင်အဆင့်ကို နောက်မှ မှတ်တမ်းတင်မည်',
+  },
+  'scan.unlockReasonOther': { en: 'Other', ms: 'Lain-lain', zh: '其他', my: 'အခြား' },
+  'scan.unlockSayWhat': {
+    en: 'Say what happened',
+    ms: 'Nyatakan apa yang berlaku',
+    zh: '请写明原因',
+    my: 'ဘာဖြစ်ခဲ့သလဲ ရေးပါ',
   },
   'scan.wrongDeptTitle': {
     en: 'Wrong department',
@@ -895,6 +1030,16 @@ const dict: Dict = {
   // (efficiency + leadership summed into one allowancesSen figure) — see
   // generate-payslip-pdf.ts's matching generic "Allowance" fallback.
   'pay.allowance': { en: 'Allowance', ms: 'Elaun', zh: '津贴', my: 'ကြေး' },
+  // The settled KPI payout, its own payslip line (2026-12-01).
+  'pay.kpiAllowance': { en: 'KPI allowance', ms: 'Elaun KPI', zh: 'KPI 津贴', my: 'KPI ကြေး' },
+  // Outsource workers paid per finished order (HK-0162).
+  'pay.pieceWages': { en: 'Piece wages', ms: 'Upah kerja sepotong', zh: '计件工资', my: 'အပိုင်းလိုက်လုပ်ခ' },
+  'pay.rateNotSet': {
+    en: 'Rate not set, not paid yet',
+    ms: 'Kadar belum ditetapkan, belum dibayar',
+    zh: '未设定单价，暂未计入',
+    my: 'နှုန်းထား မသတ်မှတ်ရသေးပါ',
+  },
   // Late clock-in (>10 min) + owner-flagged short/under-recorded hours docked
   // this month. Shown as a deduction line so the worker sees why Basic dropped.
   'pay.lateShortDeduction': {
@@ -1517,6 +1662,13 @@ const dict: Dict = {
     zh: '知道了',
     my: 'သဘောပေါက်ပါပြီ',
   },
+  // Tag on a home notice the worker already tapped "Got it" on (HK-0155).
+  'home.announcementAcknowledged': {
+    en: 'Acknowledged',
+    ms: 'Telah diakui',
+    zh: '已确认',
+    my: 'အသိအမှတ်ပြုပြီး',
+  },
   // Collapsed archive header + empty state for expired/hidden notices.
   'home.pastAnnouncements': {
     en: 'Past announcements',
@@ -1539,10 +1691,16 @@ const dict: Dict = {
     my: 'တည်နေရာ ဖွင့်ပါ',
   },
   'home.locationNeededBody': {
-    en: 'Please allow location so your clock-in records you At factory.',
-    ms: 'Sila benarkan lokasi supaya daftar masuk anda direkod Di kilang.',
-    zh: '请允许定位，这样您的打卡才能记录为「在工厂」。',
-    my: 'အလုပ်ဝင်ချိန် "စက်ရုံတွင်" မှတ်တမ်းတင်နိုင်ရန် တည်နေရာကို ခွင့်ပြုပါ။',
+    en: 'Location is required to clock in and out. Please allow location.',
+    ms: 'Lokasi diperlukan untuk daftar masuk dan keluar. Sila benarkan lokasi.',
+    zh: '打卡上下班必须开启定位，请允许定位。',
+    my: 'အလုပ်ဝင်/ထွက် မှတ်ရန် တည်နေရာ လိုအပ်ပါသည်။ တည်နေရာကို ခွင့်ပြုပါ။',
+  },
+  'home.locationRequired': {
+    en: 'Turn on location to clock in. Your location is needed for every punch.',
+    ms: 'Hidupkan lokasi untuk daftar masuk. Lokasi anda diperlukan untuk setiap daftar.',
+    zh: '请开启定位才能打卡，每次打卡都需要定位。',
+    my: 'အလုပ်ဝင်မှတ်ရန် တည်နေရာ ဖွင့်ပါ။ မှတ်တိုင်း တည်နေရာ လိုအပ်ပါသည်။',
   },
   'home.locationHowTo': {
     en: 'Tap the lock icon in your browser address bar → Location → Allow.',
@@ -1573,12 +1731,6 @@ const dict: Dict = {
     ms: 'menunggu pejabat',
     zh: '项等待办公室批准',
     my: 'waiting for office',
-  },
-  'tasks.sentToOffice': {
-    en: 'Sent to the office:',
-    ms: 'Dihantar ke pejabat:',
-    zh: '已提交给办公室：',
-    my: 'Sent to the office:',
   },
   'tasks.empty': {
     en: 'You have nothing to finish. Ask the office to issue work to you.',

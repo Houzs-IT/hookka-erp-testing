@@ -61,6 +61,8 @@ import {
   getPdfPageCount,
   ocrModelFor,
 } from "../lib/scan-engine";
+import { MISSING_ANTHROPIC_KEY_ERROR } from "../lib/claude-fetch";
+import { isReusableRead } from "../lib/scan-reuse";
 
 const app = new Hono<Env>();
 
@@ -263,6 +265,16 @@ type ScanQueueRow = {
   consumedDocIdxs: number[];
 };
 
+// H3 B5 (review pass 2; sister Houzs#5457): a JSON value bound to `?::jsonb`
+// (or a bare `?` into a jsonb column) through postgres.js `unsafe` is encoded
+// a second time and stored as a jsonb STRING, so SQL `->` reads NULL. Every
+// jsonb write here binds TEXT and casts `?::text::jsonb`; this turns what a
+// read handed back (parsed value or JSON text) into that text.
+export function jsonbText(v: unknown): string | null {
+  if (v == null) return null;
+  return typeof v === "string" ? v : JSON.stringify(v);
+}
+
 // Hydrate a DB row (camelCase via the adapter's projection) into our typed
 // ScanQueueRow shape. Tolerates raw_json arriving as a JSON string vs already
 // parsed JSONB object — postgres.js sometimes hands JSONB back as a string
@@ -403,6 +415,7 @@ async function processOneRow(
     // counter; `next` was read pre-bump, so add 1. Drives the retry-vs-fail
     // decision in the result writer below.
     const attemptNo = (next.attempts ?? 0) + 1;
+    console.log(`[scan-queue] ${next.id} claimed attempt=${attemptNo} file=${next.fileName} bytes=${next.fileSize}`);
 
     // `sampleId` rides along so the completion UPDATE can persist it — the
     // wizards need a REAL scan-sample id to confirm against (see the sample_id
@@ -508,7 +521,7 @@ async function processOneRow(
                         );
                       }
                       const childFileName = `${next.fileName.replace(/\.pdf$/i, "")}-pi-${child.startPage}-${child.endPage}.pdf`;
-                      if (cacheSource && cacheSource.rawJson != null) {
+                      if (cacheSource && isReusableRead(next.kind, cacheSource.rawJson)) {
                         // Cache HIT — insert as 'cached'; keep child bytes
                         // so the PI link-to-source-doc upload step can grab
                         // them later via /api/scan-queue/:id/bytes.
@@ -519,7 +532,7 @@ async function processOneRow(
                                (id, batch_id, kind, file_hash, file_name, mime_type, file_size,
                                 file_bytes_b64, file_key, supplier_id, po_context, status, raw_json,
                                 cache_source_id, created_by, created_at, completed_at, org_id)
-                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cached', ?, ?, ?, ?, ?, ?)`,
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cached', ?::text::jsonb, ?, ?, ?, ?, ?)`,
                           )
                           .bind(
                             childId,
@@ -533,7 +546,7 @@ async function processOneRow(
                             stored.fileKey,
                             next.supplierId,
                             next.poContext,
-                            cacheSource.rawJson,
+                            jsonbText(cacheSource.rawJson),
                             cacheSource.id,
                             next.createdBy,
                             nowChildIso,
@@ -619,6 +632,7 @@ async function processOneRow(
     } catch (e) {
       result = { ok: false, error: (e as Error).message };
     }
+    console.log(`[scan-queue] ${next.id} extract returned ok=${result.ok} split=${!!splitMarker}`);
 
     const completedAt = new Date().toISOString();
     try {
@@ -658,7 +672,7 @@ async function processOneRow(
           .prepare(
             `UPDATE scan_queue
                 SET status = 'done',
-                    raw_json = ?,
+                    raw_json = ?::text::jsonb,
                     sample_id = ?,
                     ocr_model = ?,
                     completed_at = ?,
@@ -673,7 +687,11 @@ async function processOneRow(
             next.id,
           )
           .run();
-      } else if (attemptNo < MAX_OCR_ATTEMPTS) {
+      } else if (
+        attemptNo < MAX_OCR_ATTEMPTS &&
+        // A missing key fails the same way every time; retrying only delays the hint.
+        !result.error.startsWith(MISSING_ANTHROPIC_KEY_ERROR)
+      ) {
         // Transient miss (AI call timed out, bad page, isolate hiccup) — put
         // the row back in the queue for another automatic go instead of
         // failing it on the first try. started_at=NULL so a sweeper never
@@ -706,7 +724,7 @@ async function processOneRow(
               WHERE id = ?`,
           )
           .bind(
-            `failed after ${MAX_OCR_ATTEMPTS} attempts: ${result.error.slice(0, 1900)}`,
+            `failed after ${attemptNo} attempt${attemptNo === 1 ? "" : "s"}: ${result.error.slice(0, 1900)}`,
             ocrModelFor(next.kind),
             completedAt,
             next.id,
@@ -717,6 +735,7 @@ async function processOneRow(
       console.error("[scan-queue] result write failed:", (e as Error).message);
       return { kind: "error", error: `Result write failed: ${(e as Error).message}` };
     }
+    console.log(`[scan-queue] ${next.id} row written`);
     return { kind: "processed", id: next.id };
   }
 }
@@ -816,7 +835,7 @@ app.post("/upload", async (c) => {
     }
 
     const id = genItemId();
-    if (cacheSource && cacheSource.rawJson != null) {
+    if (cacheSource && isReusableRead(kind, cacheSource.rawJson)) {
       // Cache HIT — store the prior raw_json on this row directly so the
       // queue page renders it without an extra hop. Also keep the bytes
       // (owner 2026-06-30) so the source-doc upload at PI creation time
@@ -828,7 +847,7 @@ app.post("/upload", async (c) => {
              (id, batch_id, kind, file_hash, file_name, mime_type, file_size,
               file_bytes_b64, file_key, supplier_id, po_context, status, raw_json,
               cache_source_id, created_by, created_at, completed_at, org_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cached', ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cached', ?::text::jsonb, ?, ?, ?, ?, ?)`,
         )
           .bind(
             id,
@@ -842,9 +861,9 @@ app.post("/upload", async (c) => {
             stored.fileKey,
             supplierId,
             poContext,
-            // raw_json comes back as a string from postgres.js when JSONB
-            // — pass through verbatim so we don't double-stringify.
-            cacheSource.rawJson,
+            // raw_json comes back parsed or as a string; either way it goes
+            // in as text cast to jsonb, so it is stored as an object (H3 B5).
+            jsonbText(cacheSource.rawJson),
             cacheSource.id,
             createdBy,
             nowIso,
@@ -1491,7 +1510,7 @@ app.post("/:id/consume", async (c) => {
       // past 'done' so the create-PI step could upload to /api/files).
       await c.var.DB.prepare(
         `UPDATE scan_queue
-            SET consumed_doc_idxs = ?::jsonb,
+            SET consumed_doc_idxs = ?::text::jsonb,
                 consumed_at = ?,
                 file_bytes_b64 = CASE WHEN file_key IS NULL THEN NULL ELSE file_bytes_b64 END
           WHERE id = ?
@@ -1502,7 +1521,7 @@ app.post("/:id/consume", async (c) => {
     } else {
       await c.var.DB.prepare(
         `UPDATE scan_queue
-            SET consumed_doc_idxs = ?::jsonb
+            SET consumed_doc_idxs = ?::text::jsonb
           WHERE id = ?
             AND (org_id = ? OR org_id IS NULL)`,
       )

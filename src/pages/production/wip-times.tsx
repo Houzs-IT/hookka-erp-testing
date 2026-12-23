@@ -20,9 +20,17 @@ import { Clock, Download, Upload, AlertTriangle, Pencil, X, CheckCircle } from "
 import { Button } from "@/components/ui/button";
 import { csrfHeaders } from "@/lib/csrf";
 import { DEPARTMENTS } from "./utils";
-import { ConfirmJobCardChanges, JobCardChangesList, mergePreviews, type CardPreview } from "./job-card-changes";
 import { useUrlState, useUrlStateBool } from "@/lib/use-url-state";
+import { findHeaderIndex } from "@/lib/table-import";
 import type * as XlsxNs from "xlsx";
+import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import {
+  confirmJobCardImpact,
+  previewWipTimeEdits,
+  readJobCardImpact,
+} from "@/lib/job-card-impact";
+import { JobCardImpactNotice } from "./components/JobCardImpactNotice";
 type XLSXModule = typeof XlsxNs;
 
 type WipTimeRow = {
@@ -58,32 +66,6 @@ type WipTimeResponse = {
     deptFilterApplied?: boolean;
   };
 };
-
-// Saving a time also updates the unfinished job cards on the server; this is
-// what each save response says about them.
-type CardSync = {
-  jobCards?: { updated: number; leftAlone: number; skipped: number; outOfDate?: number; details?: CardPreview };
-};
-const OPEN_CARDS_NOTE =
-  "Unfinished job cards (waiting, in progress, paused or blocked), and cards finished this month, still at the old time also get the new time. Cards finished in an earlier month, and cards that already had a different time, keep theirs.";
-
-function cardsNoticeFrom(results: CardSync[]): string | null {
-  if (!results.some((r) => r.jobCards)) return null;
-  const updated = results.reduce((s, r) => s + (r.jobCards?.updated ?? 0), 0);
-  const skipped = results.reduce((s, r) => s + (r.jobCards?.skipped ?? 0), 0);
-  const outOfDate = results.reduce((s, r) => s + (r.jobCards?.outOfDate ?? 0), 0);
-  let text =
-    updated === 0
-      ? "Saved. No job cards needed a change."
-      : `Saved. ${updated} job card${updated === 1 ? " now uses" : "s now use"} the new time.`;
-  if (outOfDate > 0) {
-    text += ` ${outOfDate} card${outOfDate === 1 ? " already had" : "s already had"} a different time from the old BOM and ${outOfDate === 1 ? "was" : "were"} left as ${outOfDate === 1 ? "it was" : "they were"}.`;
-  }
-  if (skipped > 0) {
-    text += ` ${skipped} card${skipped === 1 ? " keeps its" : "s keep their"} old time because ${skipped === 1 ? "it" : "they"} can't be recalculated automatically (a blank BOM step, sofa fabric cutting shared by several lines, or a step no longer in the BOM).`;
-  }
-  return text;
-}
 
 function rowKey(r: WipTimeRow): string {
   return `${r.wipLabel}::${r.departmentCode}`;
@@ -193,15 +175,10 @@ export default function WipTimesPage() {
   // edit each row in place. URL-stateful so the filter survives reloads.
   const [missingOnly, setMissingOnly] = useUrlStateBool("missing", false);
   const [exporting, setExporting] = useState(false);
+  const { confirm } = useConfirm();
   const [editing, setEditing] = useState<EditState | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  // What saving did to the unfinished job cards (the server updates them).
-  const [cardsNotice, setCardsNotice] = useState<string | null>(null);
-  // Confirm pop-up: the job cards a save would change, and the save to run.
-  const [confirm, setConfirm] = useState<{ preview: CardPreview; run: () => Promise<void> } | null>(null);
-  const [confirmSaving, setConfirmSaving] = useState(false);
-  const [confirmError, setConfirmError] = useState<string | null>(null);
 
   // Multi-select batch edit. The grid's tick boxes feed `selectedRows`;
   // when one or more rows are ticked a toolbar appears that opens a batch
@@ -220,13 +197,14 @@ export default function WipTimesPage() {
   //   2. Operator clicks "Apply N changes" → we POST dryRun:false → toast result
   // `importItems` holds the parsed rows so step 2 doesn't re-parse the file.
   type ImportItem = { wipLabel: string; deptCode: string; minutes: number };
-  type ImportPreview = CardSync & {
+  type ImportPreview = {
     totalItems: number;
     validItems: number;
     applied: number;
     skipped: number;
     appliedBomCount: number;
     itemErrors: { rowIdx: number; error: string }[];
+    jobCardPreview?: unknown;
     perItem: Array<{
       wipLabel: string;
       deptCode: string;
@@ -240,6 +218,22 @@ export default function WipTimesPage() {
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importResult, setImportResult] = useState<ImportPreview | null>(null);
+  const importCardImpact = useMemo(
+    () => (importPreview ? readJobCardImpact(importPreview) : null),
+    [importPreview],
+  );
+  // Esc or a backdrop click on a half-typed minutes edit asks "Discard your
+  // changes?" first; nothing happens mid-save (review pass 2 C2-1 follow-up).
+  const editGuard = useFormDiscardGuard({ draftMinutes: editing?.draftMinutes ?? "" }, {
+    open: !!editing,
+    busy: saving,
+    onClose: () => setEditing(null),
+  });
+  const batchGuard = useFormDiscardGuard({ batchMinutes }, {
+    open: batchOpen,
+    busy: batchSaving,
+    onClose: () => setBatchOpen(false),
+  });
 
   const url = useMemo(() => {
     const params = new URLSearchParams();
@@ -318,20 +312,6 @@ export default function WipTimesPage() {
     };
   }, [rows]);
 
-  // One WIP time save. dryRun = nothing is written; the reply lists the job
-  // cards the save would change (jobCards.details), for the confirm pop-up.
-  const putWipTime = async (wipLabel: string, deptCode: string, minutes: number, dryRun: boolean) => {
-    const res = await fetch("/api/wip-times", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ wipLabel, deptCode, minutes, dryRun }),
-    });
-    const body = (await res.json().catch(() => ({}))) as { error?: string } & CardSync;
-    if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-    return body;
-  };
-
   // -- Inline edit save -----------------------------------------------------
   // PUTs the new minutes value to /api/wip-times, which finds every ACTIVE
   // BOM template containing this (wipLabel × deptCode) and overwrites the
@@ -345,46 +325,31 @@ export default function WipTimesPage() {
       setSaveError("Enter a number between 0 and 1440 (24h cap).");
       return;
     }
-    const { wipLabel, departmentCode } = editing;
-    const saveNow = async () => {
-      const body = await putWipTime(wipLabel, departmentCode, m, false);
-      setCardsNotice(cardsNoticeFrom([body]));
+    setSaving(true);
+    try {
+      const edit = { wipLabel: editing.wipLabel, deptCode: editing.departmentCode, minutes: m };
+      if (!(await confirmJobCardImpact(confirm, await previewWipTimeEdits([edit])))) return;
+      const res = await fetch("/api/wip-times", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(edit),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `HTTP ${res.status}`);
+      }
       // Invalidate every /api/wip-times cache key — filter combos differ
       // so a prefix invalidation catches them all (with-dept, with-cat etc).
       invalidateCachePrefix("/api/wip-times");
       setEditing(null);
-    };
-    setSaving(true);
-    try {
-      // Ask first which job cards would change; confirm only if any would.
-      const preview = (await putWipTime(wipLabel, departmentCode, m, true)).jobCards?.details;
-      if (preview && preview.willChange.length > 0) {
-        openConfirm(preview, saveNow);
-        return;
-      }
-      await saveNow();
+      // Force the page-bound useCachedJson to refetch by mutating url state
+      // not strictly needed — invalidateCachePrefix already flips the cache
+      // entry; the next render's useCachedJson will see the fresh fetch.
     } catch (err) {
       setSaveError(humanizeError(err, "Couldn't save. Please try again."));
     } finally {
       setSaving(false);
-    }
-  };
-
-  const openConfirm = (preview: CardPreview, run: () => Promise<void>) => {
-    setConfirmError(null);
-    setConfirm({ preview, run });
-  };
-  const handleConfirm = async () => {
-    if (!confirm || confirmSaving) return;
-    setConfirmSaving(true);
-    setConfirmError(null);
-    try {
-      await confirm.run();
-      setConfirm(null);
-    } catch (err) {
-      setConfirmError(humanizeError(err, "Couldn't save. Please try again."));
-    } finally {
-      setConfirmSaving(false);
     }
   };
 
@@ -418,49 +383,39 @@ export default function WipTimesPage() {
       setBatchError("Enter a number between 0 and 1440 (24h cap).");
       return;
     }
-    const rowsToSave = selectedRows;
     setBatchSaving(true);
-    try {
-      // Ask first which job cards the rows would change; confirm only if any would.
-      const previews: CardPreview[] = [];
-      for (const r of rowsToSave) {
-        const details = (await putWipTime(r.wipLabel, r.departmentCode, m, true)).jobCards?.details;
-        if (details) previews.push(details);
-      }
-      const preview = mergePreviews(previews);
-      if (preview.willChange.length > 0) {
-        openConfirm(preview, () => runBatchSave(rowsToSave, m));
-        return;
-      }
-      await runBatchSave(rowsToSave, m);
-    } catch (err) {
-      setBatchError(humanizeError(err, "Couldn't check the job cards. Please try again."));
-    } finally {
-      setBatchSaving(false);
-    }
-  };
-
-  const runBatchSave = async (rowsToSave: WipTimeRow[], m: number) => {
-    setBatchSaving(true);
-    setBatchProgress({ done: 0, total: rowsToSave.length });
     const failed: string[] = [];
-    const synced: CardSync[] = [];
     try {
+      const edits = selectedRows.map((r) => ({ wipLabel: r.wipLabel, deptCode: r.departmentCode, minutes: m }));
+      if (!(await confirmJobCardImpact(confirm, await previewWipTimeEdits(edits)))) return;
+      setBatchProgress({ done: 0, total: selectedRows.length });
       let done = 0;
-      for (const r of rowsToSave) {
+      for (const r of selectedRows) {
         try {
-          synced.push(await putWipTime(r.wipLabel, r.departmentCode, m, false));
+          const res = await fetch("/api/wip-times", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({
+              wipLabel: r.wipLabel,
+              deptCode: r.departmentCode,
+              minutes: m,
+            }),
+          });
+          if (!res.ok) {
+            const body = (await res.json().catch(() => ({}))) as { error?: string };
+            failed.push(`${r.wipLabel}: ${body.error || `HTTP ${res.status}`}`);
+          }
         } catch (err) {
           failed.push(`${r.wipLabel}: ${err instanceof Error ? err.message : "failed"}`);
         }
         done += 1;
-        setBatchProgress({ done, total: rowsToSave.length });
+        setBatchProgress({ done, total: selectedRows.length });
       }
       invalidateCachePrefix("/api/wip-times");
-      setCardsNotice(cardsNoticeFrom(synced));
       if (failed.length > 0) {
         setBatchError(
-          `${failed.length} of ${rowsToSave.length} did not save:\n${failed.slice(0, 5).join("\n")}`,
+          `${failed.length} of ${selectedRows.length} did not save:\n${failed.slice(0, 5).join("\n")}`,
         );
         return;
       }
@@ -597,13 +552,9 @@ export default function WipTimesPage() {
       const headers = headerRow.map((h) =>
         typeof h === "string" ? h.trim().toLowerCase() : "",
       );
-      const findCol = (...names: string[]): number => {
-        for (const n of names) {
-          const i = headers.indexOf(n.toLowerCase());
-          if (i >= 0) return i;
-        }
-        return -1;
-      };
+      // The shared table-import header rule (O6): case, spaces, `_` and a
+      // trailing "*" never decide whether a column is found.
+      const findCol = (...names: string[]): number => findHeaderIndex(headerRow, ...names);
       const colWip = findCol("WIP");
       const colDept = findCol("Department");
       const colMinutes = findCol("BOM Avg Minutes", "BOM Minutes", "Minutes");
@@ -737,7 +688,6 @@ export default function WipTimesPage() {
         return;
       }
       setImportResult(json);
-      setCardsNotice(cardsNoticeFrom([json]));
       setImportPreview(null);
       setImportItems(null);
       // Invalidate the wip-times cache so the page reflects the new
@@ -917,7 +867,7 @@ export default function WipTimesPage() {
             WIPs where BOM hasn't set a time yet.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 mt-1">
+        <div className="flex items-center gap-2 shrink-0 mt-1">
           <Button
             variant="outline"
             size="sm"
@@ -952,28 +902,6 @@ export default function WipTimesPage() {
           </label>
         </div>
       </div>
-
-      {confirm && (
-        <ConfirmJobCardChanges
-          preview={confirm.preview}
-          saving={confirmSaving}
-          error={confirmError}
-          onConfirm={handleConfirm}
-          onCancel={() => setConfirm(null)}
-        />
-      )}
-
-      {cardsNotice && (
-        <div className="flex items-start justify-between gap-2 rounded-md p-3 text-sm bg-[#EEF3E4] text-[#4F7C3A]">
-          <span className="flex items-start gap-2 min-w-0">
-            <CheckCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            {cardsNotice}
-          </span>
-          <button type="button" onClick={() => setCardsNotice(null)} aria-label="Dismiss" className="shrink-0">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
 
       {/* Filter bar */}
       <Card>
@@ -1170,7 +1098,7 @@ export default function WipTimesPage() {
       {editing && (
         <div
           className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
-          onClick={() => !saving && setEditing(null)}
+          onMouseDown={editGuard.onBackdrop}
         >
           <div
             className="bg-white rounded-lg shadow-xl max-w-md w-full"
@@ -1278,7 +1206,6 @@ export default function WipTimesPage() {
                   {editing.productCount} matching BOM
                   {editing.productCount === 1 ? "" : "s"}.
                 </p>
-                <p className="text-xs text-[#6B7280] mt-1">{OPEN_CARDS_NOTE}</p>
               </div>
 
               {saveError && (
@@ -1357,7 +1284,7 @@ export default function WipTimesPage() {
       {batchOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
-          onClick={() => !batchSaving && setBatchOpen(false)}
+          onMouseDown={batchGuard.onBackdrop}
         >
           <div
             className="bg-white rounded-lg shadow-xl max-w-md w-full"
@@ -1444,7 +1371,6 @@ export default function WipTimesPage() {
                 <p className="text-xs text-[#6B7280] mt-1">
                   0 – 1440 minutes (24h cap). Applied to every selected WIP.
                 </p>
-                <p className="text-xs text-[#6B7280] mt-1">{OPEN_CARDS_NOTE}</p>
               </div>
 
               {batchProgress && (
@@ -1523,7 +1449,7 @@ export default function WipTimesPage() {
           onClick={cancelImport}
         >
           <div
-            className={`w-full ${importPreview?.jobCards?.details?.willChange.length ? "max-w-5xl" : "max-w-2xl"} max-h-[92vh] flex flex-col bg-white rounded-lg shadow-xl`}
+            className="w-full max-w-2xl bg-white rounded-lg shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between p-4 border-b border-[#E2DDD8]">
@@ -1538,7 +1464,7 @@ export default function WipTimesPage() {
                 <X className="h-4 w-4" />
               </Button>
             </div>
-            <div className="p-4 space-y-3 text-sm overflow-y-auto min-h-0">
+            <div className="p-4 space-y-3 text-sm">
               {importError && (
                 <p className="text-[#9A3A2D] bg-[#F9E1DA] p-3 rounded">
                   {importError}
@@ -1549,10 +1475,6 @@ export default function WipTimesPage() {
                   <p className="text-[#374151]">
                     Reviewing your changes — nothing has been written yet.
                   </p>
-                  <p className="text-xs text-[#6B7280]">{OPEN_CARDS_NOTE}</p>
-                  {importPreview.jobCards?.details && (
-                    <JobCardChangesList preview={importPreview.jobCards.details} />
-                  )}
                   <div className="grid grid-cols-2 gap-3">
                     <div className="bg-[#FAF8F5] p-3 rounded">
                       <div className="text-xs text-[#6B7280]">Rows in file</div>
@@ -1588,6 +1510,7 @@ export default function WipTimesPage() {
                       )}
                     </div>
                   )}
+                  {importCardImpact && <JobCardImpactNotice impact={importCardImpact} />}
                 </>
               )}
               {importResult && (
@@ -1597,11 +1520,6 @@ export default function WipTimesPage() {
                     Imported {importResult.applied} WIP change(s) into{" "}
                     {importResult.appliedBomCount} BOM template(s).
                   </p>
-                  {cardsNoticeFrom([importResult]) && (
-                    <p className="p-3 rounded text-[#374151] bg-[#FAF8F5]">
-                      {cardsNoticeFrom([importResult])}
-                    </p>
-                  )}
                   {importResult.itemErrors.length > 0 && (
                     <div className="bg-[#FAEFCB] p-3 rounded text-xs text-[#9C6F1E]">
                       {importResult.itemErrors.length} row(s) reported errors — see browser console.

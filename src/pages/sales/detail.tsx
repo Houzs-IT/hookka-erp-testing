@@ -2,11 +2,12 @@ import { useState, useMemo, useCallback, useEffect } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useNavigate, useParams } from "react-router-dom";
+import { productionOverviewHref } from "@/pages/production/utils";
 import { useSOMode, soBasePath } from "@/lib/so-mode";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
+import { formatCurrency, formatDate, formatDateTime, todayYmdMY } from "@/lib/utils";
 import {
   Trash2, Download, Edit, Copy,
   CheckCircle2, Truck, FileText, XCircle, PauseCircle, PlayCircle, X,
@@ -21,6 +22,10 @@ import {
 import { CreateServiceCaseModal } from "@/pages/service-cases";
 import { HubEditModal } from "@/components/orders/HubEditModal";
 import { CustomerEditModal } from "@/components/orders/CustomerEditModal";
+import { DatesEditModal } from "@/components/orders/DatesEditModal";
+import { PoNumberEditModal } from "@/components/orders/PoNumberEditModal";
+import { PricesEditModal } from "@/components/orders/PricesEditModal";
+import { FabricSwapModal } from "@/components/orders/FabricSwapModal";
 // generateSOPdf is dynamic-imported at the click handler so the 1MB jspdf
 // vendor chunk only ships when the user actually prints.
 import { DocumentChainMap } from "@/components/ui/document-chain-map";
@@ -29,10 +34,10 @@ import { LockBanner } from "@/components/ui/lock-banner";
 import { ObjectPageHeader } from "@/components/ui/object-page-header";
 import { useCachedJson, invalidateCache, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
-import { StagingStageSkipCard } from "@/components/staging-stage-skip";
-import { StagingDeliverySkipCard } from "@/components/staging-delivery-skip";
+import { StockMatchDialog, type StockMatch, type StockPicks } from "./StockMatchDialog";
 import { getCurrentUser } from "@/lib/auth";
 import type { SalesOrder, SOStatus, Customer } from "@/types";
+import { useDiscardGuard } from "@/lib/use-discard-guard";
 
 type LinkedPO = {
   id: string;
@@ -595,6 +600,8 @@ export default function SalesOrderDetailPage() {
     success?: boolean;
     data?: SalesOrder;
     lockReason?: string | null;
+    datesLockReason?: string;
+    pricesLockReason?: string;
     linkedPOs?: LinkedPO[];
     statusHistory?: StatusChange[];
     priceOverrides?: PriceOverrideRecord[];
@@ -624,6 +631,9 @@ export default function SalesOrderDetailPage() {
     open: boolean;
     incompleteProducts: Array<{ productCode: string; productName: string; reason: string }>;
   }>({ open: false, incompleteProducts: [] });
+
+  // Confirm-time stock match modal (owner 2026-11-30). Non-null = open.
+  const [stockMatches, setStockMatches] = useState<StockMatch[] | null>(null);
 
   // Blocked-cancel modal — shown when PUT /:id (status=CANCELLED) returns 409
   // because some job_card under this SO has a completedDate stamped. The
@@ -726,9 +736,12 @@ export default function SalesOrderDetailPage() {
   // backend 409 still hard-blocks on click as a defense-in-depth.
   const { data: eligibilityResp, refresh: refreshEligibility } = useCachedJson<{
     editable: boolean;
-    reason?: "status" | "production_window" | "dept_completed";
+    reason?: "status" | "production_window" | "dept_completed" | "production_started";
     completedDept?: string;
     completedAt?: string;
+    // reason="production_started": the first job card that left WAITING.
+    startedDept?: string;
+    jcStatus?: string;
     // Rule-3 fields: only present when reason="production_window".
     earliestJcDueDate?: string;
     cutoffDate?: string;
@@ -738,6 +751,13 @@ export default function SalesOrderDetailPage() {
     ? `Cannot cancel — ${eligibilityResp?.completedDept || "A department"} completed on ${formatDate(eligibilityResp?.completedAt || "")}`
     : "";
   const productionWindowLocked = eligibilityResp?.reason === "production_window";
+  // The server locks an IN_PRODUCTION SO once any job card has left WAITING.
+  // The Edit button used to vanish with no explanation (owner 2026-11-09:
+  // "production 还没开始 edit 不到"), so say which department holds it.
+  const productionStartedLocked = eligibilityResp?.reason === "production_started";
+  const productionStartedReason = productionStartedLocked
+    ? `Locked — ${eligibilityResp?.startedDept || "a department"} job card is ${(eligibilityResp?.jcStatus || "started").replace(/_/g, " ").toLowerCase()}${eligibilityResp?.completedAt ? ` (completed ${formatDate(eligibilityResp.completedAt)})` : ""}. Editing would rebuild production orders over that work.`
+    : "";
 
   // Override-Lock modal state. Only ADMIN / SUPER_ADMIN see the trigger
   // button — the role gate is below near `canOverride`. The modal collects a
@@ -755,6 +775,20 @@ export default function SalesOrderDetailPage() {
     submitting: boolean;
     error: string | null;
   }>({ open: false, reason: "", submitting: false, error: null });
+  // Esc or a backdrop click on the Put On Hold / Override Lock reason asks
+  // "Discard your changes?" once a reason is typed (review pass 2 C2-1
+  // follow-up); ✕ / Cancel still close at once.
+  const holdGuard = useDiscardGuard({
+    open: holdModal.open,
+    dirty: holdModal.reason.trim() !== "",
+    onClose: () => setHoldModal({ open: false, reason: "", error: "" }),
+  });
+  const overrideGuard = useDiscardGuard({
+    open: overrideModal.open,
+    dirty: overrideModal.reason.trim() !== "",
+    busy: overrideModal.submitting,
+    onClose: () => setOverrideModal({ open: false, reason: "", submitting: false, error: null }),
+  });
 
   // Hub-edit modal state. Wei Siang's rule: hub is editable until any
   // linked DO has been LOADED (or beyond). Operators (e.g. Violet) often
@@ -787,6 +821,20 @@ export default function SalesOrderDetailPage() {
       ),
     [orderResp],
   );
+  // Delivery-date pencil (HK-0121): the server decides (HK-0215, same check as PATCH /:id/dates).
+  const [datesModalOpen, setDatesModalOpen] = useState(false);
+  const datesLockReason = orderResp?.success ? orderResp.datesLockReason ?? "" : "";
+
+  // Customer PO pencil (HK-0210) — header-only PUT, so the HK-0207 item lock
+  // does not apply; the PUT still refuses once production has started.
+  const [poModalOpen, setPoModalOpen] = useState(false);
+
+  // Price-only edit (HK-0156): the server decides (soPriceEditBlock, HK-0221).
+  const [pricesModalOpen, setPricesModalOpen] = useState(false);
+  // Fabric swap (HK-0211) — must match PATCH /:id/fabric; the server checks the rest.
+  const [fabricModalOpen, setFabricModalOpen] = useState(false);
+  const canEditPrices = !!order && orderResp?.success === true && !orderResp.pricesLockReason;
+
   const customerLockReason = shippedDo
     ? `Customer locked: DO ${shippedDo.doNo} already ${shippedDo.status}.`
     : issuedInvoice
@@ -1002,9 +1050,25 @@ export default function SalesOrderDetailPage() {
     setModal(prev => ({ ...prev, open: false }));
   }, [order, id, fetchOrder, toast]);
 
-  const confirmOrder = useCallback(async () => {
+  const confirmOrder = useCallback(async (picks?: StockPicks) => {
     if (!order) return;
     setUpdating(true);
+    // First pass: is there exact-spec stock for any line? Then ask first.
+    if (!picks) {
+      const m = await fetch(
+        `/api/stock-allocations/matches?salesOrderId=${encodeURIComponent(id ?? "")}`,
+      )
+        .then((r) => (r.ok ? (r.json() as Promise<{ data?: StockMatch[] }>) : null))
+        .catch(() => null);
+      if (!m) toast.warning("Could not check existing stock — confirming without it.");
+      if (m?.data?.length) {
+        setUpdating(false);
+        setModal(prev => ({ ...prev, open: false }));
+        setStockMatches(m.data);
+        return;
+      }
+    }
+    setStockMatches(null);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let res: Response; let data: any;
     try {
@@ -1014,7 +1078,7 @@ export default function SalesOrderDetailPage() {
           "Content-Type": "application/json",
           "Idempotency-Key": crypto.randomUUID(),
         },
-        body: JSON.stringify({ changedBy: "Admin" }),
+        body: JSON.stringify({ changedBy: "Admin", stockPicks: picks ?? {} }),
       });
       data = await res.json().catch(() => ({}));
     } catch (e) {
@@ -1091,7 +1155,7 @@ export default function SalesOrderDetailPage() {
       customerPOId: "",
       customerSOId: "",
       reference: `Clone of ${order.companySOId}`,
-      companySODate: new Date().toISOString().split("T")[0],
+      companySODate: todayYmdMY(),
       customerDeliveryDate: order.customerDeliveryDate ? order.customerDeliveryDate.split("T")[0] : "",
       hookkaExpectedDD: order.hookkaExpectedDD ? order.hookkaExpectedDD.split("T")[0] : "",
       notes: order.notes || "",
@@ -1164,7 +1228,7 @@ export default function SalesOrderDetailPage() {
 
   return (
     <div className="space-y-6 max-md:space-y-4">
-      <LockBanner reason={lockReason} />
+      <LockBanner reason={lockReason ?? (productionStartedLocked ? productionStartedReason.replace(/^Locked — /, "") : null)} />
 
       {/* Confirmation Modal */}
       <ConfirmModal
@@ -1182,7 +1246,7 @@ export default function SalesOrderDetailPage() {
           enforced on the backend. The reason flows to the production grid. */}
       {holdModal.open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="fixed inset-0 bg-black/40" onClick={() => setHoldModal({ open: false, reason: "", error: "" })} />
+          <div className="fixed inset-0 bg-black/40" onMouseDown={holdGuard.onBackdrop} />
           <div className="relative bg-white rounded-lg shadow-xl border border-[#E2DDD8] w-full max-w-md mx-4 p-6 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -1204,6 +1268,7 @@ export default function SalesOrderDetailPage() {
                 autoFocus
                 rows={3}
                 value={holdModal.reason}
+                maxLength={5000}
                 onChange={(e) => setHoldModal(prev => ({ ...prev, reason: e.target.value, error: "" }))}
                 placeholder="e.g. Waiting on customer fabric confirmation"
                 className="w-full rounded-md border border-[#D9D4CE] px-3 py-2 text-sm text-[#1F1D1B] focus:outline-none focus:ring-2 focus:ring-[#E2C66B] resize-none"
@@ -1232,6 +1297,15 @@ export default function SalesOrderDetailPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {stockMatches && (
+        <StockMatchDialog
+          matches={stockMatches}
+          busy={updating}
+          onCancel={() => setStockMatches(null)}
+          onConfirm={(picks) => { void confirmOrder(picks); }}
+        />
       )}
 
       {/* BOM Incomplete Modal — shown on 422 from /confirm. */}
@@ -1321,7 +1395,7 @@ export default function SalesOrderDetailPage() {
                 size="sm"
                 onClick={() => {
                   setCancelBlocked({ open: false, items: [] });
-                  navigate(`/production?soId=${encodeURIComponent(id || "")}`);
+                  navigate(productionOverviewHref(order.companySOId));
                 }}
               >
                 Open Production Page
@@ -1366,6 +1440,12 @@ export default function SalesOrderDetailPage() {
             <Button variant="outline" size="sm" onClick={async () => {
               if (!order) return;
               const { generateSOPdf } = await import("@/lib/generate-so-pdf");
+              // In-app preview: Print / Download / Open in new tab (review D1).
+              await generateSOPdf(order, customer, "view");
+            }}><FileText className="h-4 w-4" /> Preview</Button>
+            <Button variant="outline" size="sm" onClick={async () => {
+              if (!order) return;
+              const { generateSOPdf } = await import("@/lib/generate-so-pdf");
               generateSOPdf(order, customer);
             }}><Download className="h-4 w-4" /> PDF</Button>
             <Button variant="outline" size="sm" onClick={handleClone}><Copy className="h-4 w-4" /> Clone</Button>
@@ -1376,6 +1456,21 @@ export default function SalesOrderDetailPage() {
                 disabled "Edit (locked)" with a tooltip explaining the cutoff;
                 ADMIN / SUPER_ADMIN see the same disabled chip PLUS an amber
                 "Override Lock" button that opens the reason-capture modal. */}
+            {!canEdit && productionStartedLocked && (
+              <Button variant="outline" size="sm" disabled title={productionStartedReason}>
+                <Edit className="h-4 w-4" /> Edit (locked)
+              </Button>
+            )}
+            {!canEdit && canEditPrices && (
+              <Button variant="outline" size="sm" onClick={() => setPricesModalOpen(true)} title="Change line prices only">
+                <Edit className="h-4 w-4" /> Edit Prices
+              </Button>
+            )}
+            {order && (order.status === "CONFIRMED" || order.status === "IN_PRODUCTION") && (
+              <Button variant="outline" size="sm" onClick={() => setFabricModalOpen(true)} title="Change a fabric before it is cut">
+                <Edit className="h-4 w-4" /> Change Fabric
+              </Button>
+            )}
             {!canEdit && productionWindowLocked && (
               <>
                 <Button
@@ -1424,11 +1519,7 @@ export default function SalesOrderDetailPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <div
             className="fixed inset-0 bg-black/40"
-            onClick={() => {
-              if (!overrideModal.submitting) {
-                setOverrideModal({ open: false, reason: "", submitting: false, error: null });
-              }
-            }}
+            onMouseDown={overrideGuard.onBackdrop}
           />
           <div className="relative bg-white rounded-lg shadow-xl border border-[#E2DDD8] w-full max-w-lg mx-4 p-6 space-y-4">
             <div className="flex items-center justify-between">
@@ -1511,7 +1602,7 @@ export default function SalesOrderDetailPage() {
                   "Confirm Sales Order",
                   "This will create Production Orders for all line items and change the status to CONFIRMED. Proceed?",
                   "Confirm & Create POs",
-                  confirmOrder,
+                  () => { void confirmOrder(); },
                 )}
               >
                 <CheckCircle2 className="h-4 w-4" /> Confirm Order
@@ -1665,6 +1756,72 @@ export default function SalesOrderDetailPage() {
         }}
       />
 
+      {pricesModalOpen && (
+        <PricesEditModal
+          open={pricesModalOpen}
+          endpoint={`/api/sales-orders/${order.id}/prices`}
+          lines={order.items}
+          onClose={() => setPricesModalOpen(false)}
+          onSaved={(changed) => {
+            setPricesModalOpen(false);
+            toast.success(`Updated ${changed} price${changed === 1 ? "" : "s"}.`);
+            invalidateCachePrefix("/api/sales-orders");
+            fetchOrder();
+          }}
+        />
+      )}
+
+      {fabricModalOpen && (
+        <FabricSwapModal
+          endpoint={`/api/sales-orders/${order.id}/fabric`}
+          currentFabrics={[...new Set(order.items.map((i) => i.fabricCode).filter(Boolean))]}
+          onClose={() => setFabricModalOpen(false)}
+          onSaved={(lines) => {
+            setFabricModalOpen(false);
+            toast.success(`Fabric changed on ${lines} line${lines === 1 ? "" : "s"}.`);
+            invalidateCachePrefix("/api/sales-orders");
+            invalidateCachePrefix("/api/production-orders");
+            fetchOrder();
+          }}
+        />
+      )}
+
+      {poModalOpen && (
+        <PoNumberEditModal
+          open={poModalOpen}
+          endpoint={`/api/sales-orders/${order.id}`}
+          currentPoNumber={order.customerPOId}
+          onClose={() => setPoModalOpen(false)}
+          onSaved={() => {
+            setPoModalOpen(false);
+            toast.success("Customer PO number updated.");
+            invalidateCachePrefix("/api/sales-orders");
+            fetchOrder();
+          }}
+        />
+      )}
+
+      {datesModalOpen && (
+        <DatesEditModal
+          open={datesModalOpen}
+          endpoint={`/api/sales-orders/${order.id}/dates`}
+          currentCustomerDD={order.customerDeliveryDate}
+          currentHookkaDD={order.hookkaExpectedDD}
+          onClose={() => setDatesModalOpen(false)}
+          onSaved={(cascade) => {
+            setDatesModalOpen(false);
+            let msg = "Delivery dates updated.";
+            if (cascade && (cascade.productionOrders > 0 || cascade.jobCards > 0)) {
+              msg += ` Re-dated ${cascade.productionOrders} production order${cascade.productionOrders === 1 ? "" : "s"} and ${cascade.jobCards} job card${cascade.jobCards === 1 ? "" : "s"}.`;
+            }
+            toast.success(msg);
+            invalidateCachePrefix("/api/sales-orders");
+            invalidateCachePrefix("/api/production-orders");
+            fetchOrder();
+          }}
+        />
+      )}
+
       <HubEditModal
         open={hubModalOpen}
         endpoint={`/api/sales-orders/${order.id}/hub`}
@@ -1720,10 +1877,6 @@ export default function SalesOrderDetailPage() {
       {/* Order Progress — production + delivery glance card, mobile-first */}
       <OrderProgressCard linkedPOs={linkedPOs} linkedDOs={linkedDOs} />
 
-      {/* Staging-only: renders nothing off the staging host. */}
-      <StagingStageSkipCard linkedPOs={linkedPOs} onChanged={fetchOrder} />
-      <StagingDeliverySkipCard soId={order.id} onChanged={fetchOrder} />
-
       {/* R15 — hands finished stock to this order, and takes it back. Renders
           nothing when there is neither stock nor a holding to show. */}
       <StockAllocationCard order={order} onChanged={refreshOrder} />
@@ -1777,6 +1930,7 @@ export default function SalesOrderDetailPage() {
               </div>
               <div>
                 <p className="text-xs text-[#9CA3AF]">Customer PO</p>
+                <div className="flex items-center gap-2">
                 <p className="font-medium doc-number">
                   {order.customerPOImageB64 || poOriginalUrl ? (
                     <button
@@ -1805,12 +1959,50 @@ export default function SalesOrderDetailPage() {
                     order.customerPOId || "-"
                   )}
                 </p>
+                  <button
+                    type="button"
+                    onClick={() => setPoModalOpen(true)}
+                    disabled={isLocked || productionStartedLocked}
+                    title={lockReason || productionStartedReason || "Change customer PO number"}
+                    className="text-[#9CA3AF] hover:text-[#6B5C32] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
               <div><p className="text-xs text-[#9CA3AF]">Customer SO</p><p className="font-medium doc-number">{order.customerSOId || "-"}</p></div>
               <div><p className="text-xs text-[#9CA3AF]">Reference</p><p className="font-medium">{order.reference || "-"}</p></div>
               <div><p className="text-xs text-[#9CA3AF]">Company SO Date</p><p className="font-medium">{formatDate(order.companySODate)}</p></div>
-              <div><p className="text-xs text-[#9CA3AF]">Customer DD</p><p className="font-medium">{order.customerDeliveryDate ? formatDate(order.customerDeliveryDate) : "-"}</p></div>
-              <div><p className="text-xs text-[#9CA3AF]">Hookka Expected DD</p><p className="font-medium">{order.hookkaExpectedDD ? formatDate(order.hookkaExpectedDD) : "-"}</p></div>
+              <div>
+                <p className="text-xs text-[#9CA3AF]">Customer DD</p>
+                <div className="flex items-center gap-2">
+                  <p className="font-medium">{order.customerDeliveryDate ? formatDate(order.customerDeliveryDate) : "-"}</p>
+                  <button
+                    type="button"
+                    onClick={() => setDatesModalOpen(true)}
+                    disabled={!!datesLockReason}
+                    title={datesLockReason || "Change delivery dates"}
+                    className="text-[#9CA3AF] hover:text-[#6B5C32] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div>
+                <p className="text-xs text-[#9CA3AF]">Hookka Expected DD</p>
+                <div className="flex items-center gap-2">
+                  <p className="font-medium">{order.hookkaExpectedDD ? formatDate(order.hookkaExpectedDD) : "-"}</p>
+                  <button
+                    type="button"
+                    onClick={() => setDatesModalOpen(true)}
+                    disabled={!!datesLockReason}
+                    title={datesLockReason || "Change delivery dates"}
+                    className="text-[#9CA3AF] hover:text-[#6B5C32] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
               <div><p className="text-xs text-[#9CA3AF]">Delivery Order</p><p className="font-medium doc-number">{order.hookkaDeliveryOrder || "-"}</p></div>
             </div>
             {order.notes && (
@@ -1975,7 +2167,6 @@ export default function SalesOrderDetailPage() {
               </thead>
               <tbody>
                 {order.items.map((item) => {
-                  const hasOverride = overrideHistory.some(o => o.lineIndex === item.lineNo - 1);
                   return (
                     <tr key={item.id} className="border-b border-[#E2DDD8] hover:bg-[#FAF9F7]">
                       <td className="px-3 py-3 text-[#9CA3AF]">{item.lineNo}</td>
@@ -2019,7 +2210,6 @@ export default function SalesOrderDetailPage() {
                       </td>
                       <td className="px-3 py-3 text-right amount">
                         <div className="flex items-center justify-end gap-1">
-                          {hasOverride && <AlertTriangle className="h-3 w-3 text-[#9C6F1E]" />}
                           {formatCurrency(item.unitPriceSen)}
                         </div>
                       </td>

@@ -1,8 +1,7 @@
 # RBAC Remediation — current state and the way through
 
-> **Last verified: 2026-10-21** (branch `design/mobile-procurement`, to `staging`): batch item 3's `purchase-invoices` ×2 re-read in `src/api/routes/purchase-invoices.ts` — still ungated (BUG-2026-10-21-345). Nothing else re-checked.
-> **Last verified: 2026-10-12** (branch `feat/it-support`, to `staging`): finding 2b below (`it-support.ts` is self-scoped, not a hole). Nothing else re-checked.
-> **Last verified: 2026-09-30** (branch `feat/account-permissions-tab`) — added the per-account layer above the role lookup ("Where a role's permissions actually come from"). Nothing else re-checked.
+> **Last verified: 2026-11-10** (branch `feat/flow-attachments`, to `main`): finding 1 — `files.ts` now maps the FLOW document types to their resource (`src/lib/flow-files.ts` `flowFileResource`, review C1-5); re-read `src/api/routes/files.ts`. Nothing else re-checked.
+> **Last verified: 2026-11-09** (branch `fix/security-batch`, to `main`): re-read `src/api/lib/rbac.ts` — every unresolved path still denies; added `tests/rbac-default-deny.test.mjs` (see the line under "Two fail-open paths"). Nothing else re-checked.
 > **Last verified: 2026-10-13** (branch `feat/it-support-to-main`, staging to `main`): finding 2b below (`it-support.ts` is self-scoped, not a hole). Nothing else re-checked.
 > **Last verified: 2026-10-05** (branch `feat/permissions-tab-main`, ported from staging): added the per-account layer above the role lookup ("Where a role's permissions actually come from"). Nothing else re-checked.
 >
@@ -38,6 +37,11 @@ account, and let every gate elsewhere be walked around. Verified closed by readi
 
 `/me/permissions` returns `[]` for this case too, so the menu and the gate now agree. The fix
 for a role that holds nothing is to seed its grants — never to widen these two lines again.
+
+**Default-deny regression test (2026-11-08 hardening batch).** `tests/rbac-default-deny.test.mjs` pins the
+plain "nothing configured" cases: an unknown resource (DB-backed role with other grants, and every
+code-defined role), a role with no grant / no grants at all / the legacy `USER` role, and a request with no
+role or an empty role (401 from the gate, `false` from `hasPermission`, no dashboard-tab escape).
 
 **One thing this changes that the tests cannot see.** In the sandbox no account rides the old
 fallback, so the suite passes either way. On staging or production an account on an
@@ -153,6 +157,15 @@ Recommend deny. Note also that `GET /:id/download` issues a **presigned Supabase
 for 300 seconds**, so once the link exists the object is outside the permission system
 entirely.
 
+**Partly done (2026-11-10, review C1-5).** The flow-document types now inherit their
+document's gate: `PO`/`PO_LINE`, `GRN`/`grn`/`GRN_LINE`, `PI`/`PI_LINE`, `DO`/`DO_LINE`,
+`INVOICE`/`INVOICE_LINE`, `DR`/`DR_LINE` → `purchase-orders` / `grn` / `purchase-invoices` /
+`delivery-orders` / `invoices` / `delivery-returns`. List-by-type, metadata, download and
+stream need `read`; upload needs `update`; delete needs `files:delete` and `update`; the
+unfiltered list drops rows the reader may not read. Every OTHER type is unchanged (open read,
+`files:create` / `files:delete`) — the deny-by-default for unmapped types is still open, and
+the 300-second presigned URL still escapes the gate once issued.
+
 **2. `sessions.ts` is not a hole — do not "fix" it.** `audit-rbac.mjs` flags `GET /` and
 `DELETE /:id` as ungated. Reading them: both bind every query to `ctxUserId(c)`
 (`WHERE id = ? AND userId = ?`) and the delete emits an audit row with `scope: "self"`.
@@ -261,7 +274,7 @@ R_AND_D through the app if needed.
    routes with no mapping at all (see below).**
 1. `files.ts` — needs the `resourceType` design first.
 2. `working-hour-entries.ts` ×4, `rd-projects/:id/labour-hours`.
-3. `cash-flow`, `stock-value` ×2, `forecasts`, `purchase-invoices` ×2 (re-confirmed open 2026-10-21 by the mobile Procurement audit, BUG-2026-10-21-345: `GET /` L821 and `GET /:id` L874 still ungated; `/m/procurement` hides its Invoices segment without `purchase-invoices:read`, a screen-level hide until this lands).
+3. `cash-flow`, `stock-value` ×2, `forecasts`, `purchase-invoices` ×2.
 4. Pricing, `customers`, `suppliers`, `supplier-materials`.
 5. `dashboard-overview`, `organisations`, `departments`, `kv-config/:key`.
 6. Operational bulk (BOM, production orders, QC, scheduling, warehouse, 3PL) + the

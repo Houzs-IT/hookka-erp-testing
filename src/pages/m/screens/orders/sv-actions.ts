@@ -20,7 +20,16 @@ export type SvPerms = {
   deliveryCreate: boolean; // delivery-orders:create
   invoiceCreate: boolean; // invoices:create
   caseCreate: boolean; // service-cases:create
+  /**
+   * The signed-in role is row-scoped (server customer-scope.ts SCOPED_ROLES). PATCH /:id/customer answers 403 to it
+   * whatever its permissions, so the action is not offered. Unknown role = not scoped: the server still decides.
+   */
+  customerScoped?: boolean;
 };
+
+/** Mirror of the server's SCOPED_ROLES (src/api/lib/customer-scope.ts) — pinned by tests/m-service-orders-phase9.test.mjs. */
+export const CUSTOMER_SCOPED_ROLES: ReadonlySet<string> = new Set(["SALES"]);
+export const isCustomerScopedRole = (role: string | null | undefined): boolean => CUSTOMER_SCOPED_ROLES.has(String(role ?? "").trim().toUpperCase());
 
 /** GET /api/sales-orders/:id/edit-eligibility */
 export type SvEligibility = {
@@ -36,6 +45,8 @@ export type SvActionCtx = {
   status: string;
   perms: SvPerms;
   eligibility?: SvEligibility;
+  /** The edit-eligibility read is still in flight (CONFIRMED / IN_PRODUCTION): Edit is held disabled instead of showing unlocked. */
+  eligibilityLoading?: boolean;
   /** The order's `lockReason` (a downstream PO already COMPLETED): item / header edits blocked. */
   lockReason?: string | null;
   /** From soEditLocks(): "" = open. */
@@ -97,13 +108,16 @@ export function svActionPlan(ctx: SvActionCtx): SvActionPlan {
   const lockMsg = SV_EDITABLE_STATUSES.includes(s) ? svEditLockMessage(s === "DRAFT" ? null : ctx.eligibility ?? null, ctx.lockReason) : "";
 
   const menu: SvAction[] = [];
-  if (SV_EDITABLE_STATUSES.includes(s) && p.update) menu.push(A("edit", "Edit order", lockMsg ? { lockedReason: lockMsg, reason: "Locked" } : undefined));
+  const checkingEdit = !lockMsg && !!ctx.eligibilityLoading && s !== "DRAFT";
+  if (SV_EDITABLE_STATUSES.includes(s) && p.update) {
+    menu.push(A("edit", "Edit order", lockMsg ? { lockedReason: lockMsg, reason: "Locked" } : checkingEdit ? { disabled: true, reason: "Checking whether this order can still be edited…" } : undefined));
+  }
   if (SV_HOLD_STATUSES.includes(s) && p.update) menu.push(A("hold", "Put on hold"));
   if (s === "ON_HOLD" && p.update) menu.push(A("resume", "Resume order"));
   if (SV_CANCEL_STATUSES.includes(s) && p.update) menu.push(A("cancel", "Cancel order", { danger: true }));
   if (s === "CANCELLED" && p.update) menu.push(A("undo-cancel", "Undo cancel"));
   if (p.update && s !== "CANCELLED") {
-    menu.push(A("change-customer", "Change customer", locks.customer ? { disabled: true, reason: locks.customer } : undefined));
+    if (!p.customerScoped) menu.push(A("change-customer", "Change customer", locks.customer ? { disabled: true, reason: locks.customer } : undefined));
     menu.push(A("change-hub", "Change delivery hub", locks.hub ? { disabled: true, reason: locks.hub } : undefined));
   }
   if (p.create) menu.push(A("clone", "Clone"));

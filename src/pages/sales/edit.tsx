@@ -1,5 +1,6 @@
 ﻿import { useState, useEffect, useMemo, useRef } from "react";
 import { useToast } from "@/components/ui/toast";
+import { SaveBlockers, reportSaveBlockers } from "@/lib/save-blockers";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { useSOMode, soBasePath, soSingularNoun } from "@/lib/so-mode";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,6 +11,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency } from "@/lib/utils";
 import { calculateUnitPrice, formatOrderLineUnit } from "@/lib/pricing";
+import { tieredLineBasePriceSen } from "@/lib/order-line-tier-price";
 import { deriveTotalHeightSurchargeSen } from "@/lib/total-height-surcharge";
 import type { CfgHeight } from "@/lib/height-surcharge";
 import {
@@ -35,7 +37,8 @@ import { LockBanner } from "@/components/ui/lock-banner";
 import { RepairScopePicker, RepairScopeBadge } from "@/components/sales/repair-scope-picker";
 import { usePresence } from "@/lib/use-presence";
 import { PresenceBanner } from "@/components/presence-banner";
-import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
+import { useNavGuard } from "@/lib/use-nav-guard";
+import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
 
 // Free-text custom special order on a SO line (migration 0074). Operator-typed
 // description + surcharge for edge cases not in the master Specials config.
@@ -208,7 +211,7 @@ export default function EditSalesOrderPage() {
   // POs with orphan fabricCodes. We map the tracking shape back to the
   // legacy FabricItem at the boundary so downstream picker logic is
   // unchanged.
-  const { data: fabricsTrackingForPickerResp } = useCachedJson<{ data?: { id: string; fabricCode: string; fabricDescription?: string; fabricCategory?: string }[] }>("/api/fabric-tracking", 300, CAT_OPTS);
+  const { data: fabricsTrackingForPickerResp } = useCachedJson<{ data?: { id: string; fabricCode: string; fabricDescription?: string; fabricCategory?: string; priceTier?: string | null; sofaPriceTier?: string | null; bedframePriceTier?: string | null }[] }>("/api/fabric-tracking", 300, CAT_OPTS);
   // Same CONFIRMED-only rule as sales/create.tsx - an edit must not be able to
   // re-point an order at an unbillable account either.
   const customers: Customer[] = useMemo(
@@ -283,7 +286,8 @@ export default function EditSalesOrderPage() {
   /* eslint-enable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
   const isDirty =
     !saving && !loading && initialSig !== null && initialSig !== formSig;
-  useUnsavedChanges(isDirty);
+  // In-app leave asks too (review pass 2 H3-1 / C2-2).
+  const navGuard = useNavGuard(isDirty, "Your changes to this sales order are not saved. Leave without saving?");
 
   // Customer-aware variants-config — read-time merge (added 2026-05-06,
   // same fix as sales/create.tsx):
@@ -384,12 +388,28 @@ export default function EditSalesOrderPage() {
   // customer price whenever one exists (BUG-35), so the screen seeds from it
   // too; the master product is only the fallback for unassigned SKUs.
   const { data: customerProductsResp } = useCachedJson<{
-    data?: { productId: string; basePriceSen: number | null; seatHeightPrices: { height: string; priceSen: number }[] | null }[];
+    data?: { productId: string; basePriceSen: number | null; price1Sen?: number | null; seatHeightPrices: { height: string; priceSen: number; tier?: string | null }[] | null }[];
   }>(customerId ? `/api/customer-products?customerId=${encodeURIComponent(customerId)}` : null);
   const customerPriceByProduct = useMemo(
     () => new Map((customerProductsResp?.data ?? []).map((cp) => [cp.productId, cp])),
     [customerProductsResp],
   );
+
+  // Tier-aware base price for a line (BUG-2026-11-30-648) — the same rule the
+  // PUT bills with: fabric tier picks the (height, tier) seat cell / bedframe
+  // Price 1/2/3; customer price first, master product as fallback. null =
+  // nothing to seed (keep the line's current price).
+  const tierBaseFor = (productId: string, fabricCode: string, seatHeight: string): number | null => {
+    const prod = products.find((p) => p.id === productId);
+    if (!prod) return null;
+    return tieredLineBasePriceSen({
+      category: prod.category,
+      fabric: (fabricsTrackingForPickerResp?.data ?? []).find((t) => t.fabricCode === fabricCode) ?? null,
+      seatHeight,
+      customer: customerPriceByProduct.get(prod.id) ?? null,
+      master: prod,
+    });
+  };
 
   // Surcharge lookup from maintenance config
   const getConfigSurcharge = (key: string, value: string, fallback: number): number => {
@@ -756,7 +776,7 @@ export default function EditSalesOrderPage() {
       // product after a price was carried in via clone / draft restore.
       basePriceSen: isServiceOrderMode
         ? 0
-        : (customerPriceByProduct.get(prod.id)?.basePriceSen || prod.costPriceSen || 0),
+        : (customerPriceByProduct.get(prod.id)?.basePriceSen || prod.basePriceSen || 0), // never cost (BUG-2026-11-30-648)
       seatHeight: "",
       gapInches: isSofa ? null : items[idx].gapInches,
       divanHeightInches: isSofa ? null : items[idx].divanHeightInches,
@@ -776,9 +796,15 @@ export default function EditSalesOrderPage() {
   // fabricId is a UI-only artifact deprecated 2026-05-09.
   const selectFabric = (idx: number, fabricCode: string) => {
     const fab = fabrics.find(f => f.code === fabricCode);
-    if (fab) {
-      updateItem(idx, { fabricCode: fab.code });
-    }
+    if (!fab) return;
+    const item = items[idx];
+    // Re-price on fabric change (BUG-2026-11-30-648): the fabric's tier
+    // decides the price the PUT bills, so the screen must follow it. Service
+    // Orders keep the operator's typed price.
+    const next = !isServiceOrderMode && item?.productId
+      ? tierBaseFor(item.productId, fab.code, item.seatHeight || item.sizeCode || "")
+      : null;
+    updateItem(idx, { fabricCode: fab.code, ...(next ? { basePriceSen: next } : {}) });
   };
 
   // For sofa, propagate seat-height into sizeLabel + sizeCode so the "Size"
@@ -801,7 +827,8 @@ export default function EditSalesOrderPage() {
       updateItem(idx, { seatHeight: value, sizeLabel: value, sizeCode });
       return;
     }
-    const tier = seats.find(t => t.height === value);
+    // Tier-aware (BUG-2026-11-30-648) — was the height's first cell.
+    const seatPriceSen = tierBaseFor(item.productId, item.fabricCode, value);
     const sizeCode = value.replace(/"/g, "").trim();
     updateItem(idx, {
       seatHeight: value,
@@ -809,7 +836,7 @@ export default function EditSalesOrderPage() {
       sizeCode,
       // 0134 — Service Order mode: don't seed basePriceSen from the tier
       // matrix on size change; operator types Base Price directly.
-      basePriceSen: isServiceOrderMode ? 0 : (tier?.priceSen || 0),
+      basePriceSen: isServiceOrderMode ? 0 : (seatPriceSen || 0),
     });
   };
 
@@ -834,21 +861,24 @@ export default function EditSalesOrderPage() {
   const totalQty = items.reduce((sum, item) => sum + item.quantity, 0);
 
   const handleSubmit = async () => {
-    if (!customerId) { toast.warning("Please select a customer"); return; }
-    if (items.some(l => !l.productId)) { toast.warning("Please select a product for all line items"); return; }
-    if (items.some(l => !l.fabricCode)) { toast.warning("Please select a fabric for all line items"); return; }
+    // Every check below still blocks the save; they are COLLECTED and shown in
+    // one toast (src/lib/save-blockers.ts, 2026-11-08) instead of stopping at
+    // the first, so the operator fixes everything in one pass.
+    const blockers = new SaveBlockers();
+    if (!customerId) blockers.warn("Please select a customer");
+    if (items.some(l => !l.productId)) blockers.warn("Please select a product for all line items");
+    if (items.some(l => !l.fabricCode)) blockers.warn("Please select a fabric for all line items");
     // Sofa lines require model + seat size from dropdown — no free text / blanks
     if (items.some(l => l.itemCategory === "SOFA" && !l.baseModel)) {
-      toast.warning("Please select a model for all sofa items"); return;
+      blockers.warn("Please select a model for all sofa items");
     }
     if (items.some(l => l.itemCategory === "SOFA" && !l.seatHeight)) {
-      toast.warning("Please select a seat size for all sofa items"); return;
+      blockers.warn("Please select a seat size for all sofa items");
     }
     // Hard restriction: SOFA + BEDFRAME may NOT coexist on a single SO.
     // Server enforces this too — client check just gives instant feedback.
     if (hasMixedSofaBedframe(items)) {
-      toast.error(SO_MIXED_CATEGORY_ERROR);
-      return;
+      blockers.error(SO_MIXED_CATEGORY_ERROR);
     }
     // Sofa qty>1 — must use 1 unit per line. Server enforces too.
     {
@@ -861,10 +891,10 @@ export default function EditSalesOrderPage() {
         })),
       );
       if (offending) {
-        toast.error(formatSofaQtyError(offending));
-        return;
+        blockers.error(formatSofaQtyError(offending));
       }
     }
+    if (reportSaveBlockers(toast, blockers)) return;
 
     setSaving(true);
     try {
@@ -886,6 +916,8 @@ export default function EditSalesOrderPage() {
         companySODate, customerDeliveryDate, hookkaExpectedDD, notes,
         items: itemsForServer,
         ...(overrideTokenFromState ? { overrideToken: overrideTokenFromState } : {}),
+        // Refused (409) if someone else saved this SO after it was opened.
+        ...(order?.updatedAt ? { expectedUpdatedAt: order.updatedAt } : {}),
       };
       const result = await verifiedSave<SalesOrder>({
         endpoint: `/api/sales-orders/${id}`,
@@ -935,6 +967,7 @@ export default function EditSalesOrderPage() {
       // cascade to regenerating linked POs on the server.
       if (id) invalidateCache(`/api/sales-orders/${id}`);
       invalidateCachePrefix("/api/production-orders");
+      navGuard.allowNext();
       navigate(`${basePath}/${id}`);
     } catch (e) {
       setSaving(false);
@@ -1121,6 +1154,7 @@ export default function EditSalesOrderPage() {
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 rows={2}
+                maxLength={5000}
                 className="w-full rounded-md border border-[#E2DDD8] bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#6B5C32]/20 focus:border-[#6B5C32]"
                 placeholder="Internal notes..."
               />
@@ -1151,12 +1185,13 @@ export default function EditSalesOrderPage() {
             </Button>
           </div>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-4" {...LINE_GRID_PROPS}>
           {items.map((item, idx) => {
             return (
               <div
                 key={item.id ?? item._uid ?? idx}
                 id={`line-item-card-${idx}`}
+                data-line-row=""
                 className="rounded-md border border-[#E2DDD8] p-4 space-y-3"
               >
                 <div className="flex items-center justify-between">
@@ -1268,7 +1303,7 @@ export default function EditSalesOrderPage() {
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div>
                       <label className="block text-xs text-[#9CA3AF] mb-1">Qty</label>
-                      <Input type="number" onFocus={(e) => e.currentTarget.select()} min={1} value={item.quantity} onChange={(e) => updateItem(idx, { quantity: parseInt(e.target.value) || 1 })} className="h-8" />
+                      <Input type="number" inputMode="numeric" onFocus={(e) => e.currentTarget.select()} min={1} value={item.quantity} onChange={(e) => updateItem(idx, { quantity: parseInt(e.target.value) || 1 })} className="h-8" />
                     </div>
                     <div>
                       <label className="block text-xs text-[#9CA3AF] mb-1">Seat Size *</label>
@@ -1361,7 +1396,7 @@ export default function EditSalesOrderPage() {
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                       <div>
                         <label className="block text-xs text-[#9CA3AF] mb-1">Qty</label>
-                        <Input type="number" onFocus={(e) => e.currentTarget.select()} min={1} value={item.quantity} onChange={(e) => updateItem(idx, { quantity: parseInt(e.target.value) || 1 })} className="h-8" />
+                        <Input type="number" inputMode="numeric" onFocus={(e) => e.currentTarget.select()} min={1} value={item.quantity} onChange={(e) => updateItem(idx, { quantity: parseInt(e.target.value) || 1 })} className="h-8" />
                       </div>
                       <div>
                         <label className="block text-xs text-[#9CA3AF] mb-1">Base Price (RM)</label>
@@ -1369,15 +1404,15 @@ export default function EditSalesOrderPage() {
                       </div>
                       <div>
                         <label className="block text-xs text-[#9CA3AF] mb-1">Gap (&quot;)</label>
-                        <Input type="number" onFocus={(e) => e.currentTarget.select()} min={0} value={item.gapInches ?? ""} onChange={(e) => updateItem(idx, { gapInches: e.target.value ? parseFloat(e.target.value) : null })} className="h-8" placeholder="-" />
+                        <Input type="number" inputMode="decimal" onFocus={(e) => e.currentTarget.select()} min={0} value={item.gapInches ?? ""} onChange={(e) => updateItem(idx, { gapInches: e.target.value ? parseFloat(e.target.value) : null })} className="h-8" placeholder="-" />
                       </div>
                       <div>
                         <label className="block text-xs text-[#9CA3AF] mb-1">Divan H (&quot;)</label>
-                        <Input type="number" onFocus={(e) => e.currentTarget.select()} min={0} value={item.divanHeightInches ?? ""} onChange={(e) => updateItem(idx, { divanHeightInches: e.target.value ? parseFloat(e.target.value) : null })} className="h-8" placeholder="-" />
+                        <Input type="number" inputMode="decimal" onFocus={(e) => e.currentTarget.select()} min={0} value={item.divanHeightInches ?? ""} onChange={(e) => updateItem(idx, { divanHeightInches: e.target.value ? parseFloat(e.target.value) : null })} className="h-8" placeholder="-" />
                       </div>
                       <div>
                         <label className="block text-xs text-[#9CA3AF] mb-1">Leg H (&quot;)</label>
-                        <Input type="number" onFocus={(e) => e.currentTarget.select()} min={0} value={item.legHeightInches ?? ""} onChange={(e) => updateItem(idx, { legHeightInches: e.target.value ? parseFloat(e.target.value) : null })} className="h-8" placeholder="-" />
+                        <Input type="number" inputMode="decimal" onFocus={(e) => e.currentTarget.select()} min={0} value={item.legHeightInches ?? ""} onChange={(e) => updateItem(idx, { legHeightInches: e.target.value ? parseFloat(e.target.value) : null })} className="h-8" placeholder="-" />
                       </div>
                     </div>
 

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -8,13 +9,18 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DataGrid } from "@/components/ui/data-grid";
 import type { Column, ContextMenuItem } from "@/components/ui/data-grid";
+import { isCancelledStatusRow } from "@/lib/grid-layout";
+import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabTotals } from "@/lib/status-tab-strip";
 import { formatCurrency, getStatusColor } from "@/lib/utils";
-import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { useUrlState } from "@/lib/use-url-state";
 import { buildGrnDetailListingAoa } from "@/lib/doc-detail-listings";
+import { grnPoRefs } from "@/lib/grn-line-po";
+import { DocImportDialog } from "@/components/doc-import-dialog";
+import { useBatchConfirm } from "@/components/batch-confirm";
 import type { GoodsReceiptNote, PurchaseOrder, ArrivalState } from "@/types";
 import { Ship } from "lucide-react";
 import {
@@ -33,11 +39,13 @@ import {
   ScanLine,
   FolderInput,
   Ban,
+  Upload,
 } from "lucide-react";
 import {
   ScanSupplierModal,
   type SupplierExtraction,
 } from "@/components/scan-supplier-modal";
+import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 
 // ============================================================
 // GRN FORM DIALOG (Transfer from PO)
@@ -68,6 +76,7 @@ export function GRNFormDialog({
   const [itemEntries, setItemEntries] = useState<
     {
       poItemIndex: number;
+      poItemId: string | null;
       receivedQty: number;
       acceptedQty: number;
       rejectedQty: number;
@@ -77,6 +86,13 @@ export function GRNFormDialog({
   const [scanOpen, setScanOpen] = useState(false);
 
   const po = purchaseOrders.find((p) => p.id === selectedPO);
+  // Esc or a backdrop click asks "Discard your changes?" once a PO is picked
+  // or a quantity / name / note changed (review pass 2 C2-1 follow-up). A
+  // PO opened from its own page waits for its seeded lines as the baseline.
+  const guard = useFormDiscardGuard(
+    { selectedPO, receivedBy, notes, itemEntries },
+    { onClose, ready: lockedPoId ? itemEntries.length > 0 : true },
+  );
 
   // When launched from the header "Scan supplier document" button (autoScan),
   // auto-open the scan modal ONLY ONCE A PO IS SELECTED — never before. A GRN
@@ -105,6 +121,7 @@ export function GRNFormDialog({
           const remaining = Math.max(0, item.quantity - (item.receivedQty || 0));
           return {
             poItemIndex: idx,
+            poItemId: item.id ?? null,
             receivedQty: remaining,
             acceptedQty: remaining,
             rejectedQty: 0,
@@ -186,7 +203,7 @@ export function GRNFormDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/40" onMouseDown={guard.onBackdrop} />
       <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-3xl mx-4 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between p-6 border-b border-[#E2DDD8]">
           <h2 className="text-lg font-semibold text-[#1F1D1B]">Create Goods Receipt Note</h2>
@@ -358,7 +375,6 @@ export default function GRNPage() {
   // shows everything that ISN'T DRAFT (CONFIRMED + POSTED + CANCELLED);
   // DRAFT tab is only DRAFT rows. URL-synced.
   const [tab, setTab] = useUrlState<"DRAFT" | "CONFIRMED">("tab", "CONFIRMED");
-  const [bulkConverting, setBulkConverting] = useState(false);
 
   // Filters
   const [filterStatus, setFilterStatus] = useState("");
@@ -374,13 +390,19 @@ export default function GRNPage() {
   const GRN_PAGE_SIZE = 200;
   const [grnPage, setGrnPage] = useState(1);
   const [gridSearch, setGridSearch] = useState("");
+  // Review G3 (2026-11-10): a header sort / funnel / Group By on the grid
+  // judges the grid's rows — one 200-row page in the browse view. While one is
+  // on, the fetch widens to every record exactly as for the search box, so it
+  // covers the whole list (Houzs#4753). DataGrid fires `onColumnViewChange`.
+  const [gridColumnView, setGridColumnView] = useState(false);
   const grnFiltersActive = !!(
     filterStatus ||
     filterSupplier ||
     filterDateFrom ||
     filterDateTo ||
     filterArrivalState ||
-    gridSearch.trim()
+    gridSearch.trim() ||
+    gridColumnView
   );
 
   // Bulk "Download PDF" — merge every selected GRN into one file. Rows come
@@ -388,8 +410,9 @@ export default function GRNPage() {
   const [selectedGrns, setSelectedGrns] = useState<GoodsReceiptNote[]>([]);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [bulkArrivalBusy, setBulkArrivalBusy] = useState(false);
+  const [showImport, setShowImport] = useState(false);
 
-  const { data: grnResp, loading: grnLoading, refresh: refreshGrns } = useCachedJson<{ success?: boolean; data?: GoodsReceiptNote[]; total?: number } | GoodsReceiptNote[]>(
+  const { data: grnResp, loading: grnLoading, error: grnError, refresh: refreshGrns } = useCachedJson<{ success?: boolean; data?: GoodsReceiptNote[]; total?: number } | GoodsReceiptNote[]>(
     grnFiltersActive
       ? "/api/grn"
       : `/api/grn?page=${grnPage}&limit=${GRN_PAGE_SIZE}`,
@@ -402,7 +425,7 @@ export default function GRNPage() {
   const { loading: poLoading, refresh: refreshPOs } = useCachedJson<{ success?: boolean; data?: PurchaseOrder[] } | PurchaseOrder[]>("/api/purchase-orders");
   // Purchase Company letterhead — print each GRN under its supplier's buying
   // company (HOOKKA / OHANA / any sister co); accounting stays HOOKKA.
-  const { data: supResp } = useCachedJson<{ data?: Array<{ id: string; purchaseOrgCode?: string }> }>("/api/suppliers");
+  const { data: supResp } = useCachedJson<{ data?: Array<{ id: string; code?: string; purchaseOrgCode?: string }> }>("/api/suppliers");
   const { data: orgsResp } = useCachedJson<{ organisations?: Array<{ code?: string; name?: string; regNo?: string; tin?: string; address?: string; phone?: string; email?: string }> }>("/api/organisations");
 
   const grns: GoodsReceiptNote[] = useMemo(
@@ -522,6 +545,7 @@ export default function GRNPage() {
             poRef: grn.poNumber,
             supplierName: grn.supplierName,
             remarks: grn.notes,
+            status: grn.status, // CANCELLED → red stamp on the PDF
             items: grn.items.map((it) => ({
               itemCode: it.materialCode,
               supplierSKU: it.supplierSKU,
@@ -621,52 +645,28 @@ export default function GRNPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGrns, bulkArrivalBusy, toast, fetchData]);
 
-  // Bulk DRAFT → CONFIRMED — mirrors the Sales Order bulk-confirm UX. GRNs
-  // transition DRAFT → CONFIRMED via PUT /api/grn/:id; the move to POSTED
-  // (which actually commits stock) stays on the per-row context menu.
-  const bulkConvertDrafts = useCallback(async () => {
-    const drafts = selectedGrns.filter(g => g.status === "DRAFT");
-    if (drafts.length === 0) return;
-    if (
-      !(await confirm({
-        title: "Convert drafts",
-        message: `Confirm ${drafts.length} draft GRN(s)? They will move to CONFIRMED (Post to Stock stays per-row).`,
-        danger: false,
-      }))
-    )
-      return;
-    setBulkConverting(true);
-    const results = await Promise.all(
-      drafts.map(async (g) => {
-        try {
-          const res = await fetch(`/api/grn/${g.id}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ status: "CONFIRMED" }),
-          });
-          const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-          if (!res.ok || !j?.success) {
-            return { ok: false, id: g.grnNumber, err: j?.error || `HTTP ${res.status}` };
-          }
-          return { ok: true, id: g.grnNumber };
-        } catch (e) {
-          return { ok: false, id: g.grnNumber, err: (e as Error).message };
-        }
-      }),
-    );
-    setBulkConverting(false);
-    const failed = results.filter(r => !r.ok);
-    invalidateCachePrefix("/api/grn");
-    fetchData();
-    setSelectedGrns([]);
-    if (failed.length > 0) {
-      const sample = failed.slice(0, 3).map(f => f.id).join(", ");
-      toast.error(`Confirmed ${results.length - failed.length} · Failed ${failed.length} (${sample})`);
-    } else {
-      toast.success(`Confirmed ${results.length} GRN${results.length !== 1 ? "s" : ""} successfully.`);
-    }
-    if (results.length - failed.length > 0) setTab("CONFIRMED");
-  }, [selectedGrns, confirm, toast, fetchData, setTab]);
+  // Review G11: bulk DRAFT → CONFIRMED, one GRN at a time through the same
+  // PUT /api/grn/:id the row menu's / detail page's "Approve" makes. Post to
+  // Stock (the move that commits inventory) stays per-row. Refusals are
+  // listed at the end with the server's reason (src/components/batch-confirm.tsx).
+  const [clearSelectionToken, setClearSelectionToken] = useState(0);
+  const batchConfirm = useBatchConfirm<GoodsReceiptNote>({
+    noun: "GRN",
+    effect: "Each moves from DRAFT to CONFIRMED, exactly as its own Approve does. No stock is posted — Post to Stock stays per GRN.",
+    canConfirm: (g) => g.status === "DRAFT",
+    label: (g) => g.grnNumber,
+    amountSen: (g) => g.totalAmount,
+    url: (g) => `/api/grn/${g.id}`,
+    onFinished: (res) => {
+      invalidateCachePrefix("/api/grn");
+      invalidateCachePrefix("/api/purchase-orders");
+      fetchData();
+      setSelectedGrns([]);
+      setClearSelectionToken((t) => t + 1);
+      if (res.succeeded.length > 0 && res.failed.length === 0) setTab("CONFIRMED");
+    },
+  });
+  const selectedDraftGrnCount = selectedGrns.filter((g) => g.status === "DRAFT").length;
 
   // Purchase company display map: org code → legal name. Falls back to
   // the code when no name is registered.
@@ -680,8 +680,15 @@ export default function GRNPage() {
 
   // ---- Columns ----
   const grnGridColumns: Column<GoodsReceiptNote>[] = useMemo(() => [
-    { key: "grnNumber", label: "GRN No.", type: "docno", width: "130px", sortable: true },
-    { key: "poNumber", label: "PO No.", type: "docno", width: "130px", sortable: true },
+    { key: "grnNumber", label: "GRN No.", type: "docno", width: "130px", sortable: true, cellClassName: (r) => cancelledDocNoClass(r.status) },
+    // Review H1-5: a receipt covering several POs lists every PO it draws from.
+    { key: "poNumber", label: "PO No.", type: "docno", width: "130px", sortable: true,
+      render: (_v: unknown, row: GoodsReceiptNote) => {
+        const refs = grnPoRefs(row);
+        if (refs.length <= 1) return <span>{row.poNumber || refs[0]?.poNumber || ""}</span>;
+        return <span title={refs.map((r) => r.poNumber).join(", ")}>{refs.map((r) => r.poNumber).join(", ")}</span>;
+      },
+    },
     { key: "supplierName", label: "Supplier", type: "text", sortable: true },
     // Supplier's own DO number (their delivery-order ref). First-class
     // column per owner ruling 2026-06-29 evening — AP team matches on it.
@@ -698,10 +705,6 @@ export default function GRNPage() {
       type: "text",
       width: "120px",
       sortable: true,
-      exportValue: (row: GoodsReceiptNote) => {
-        const code = row.purchaseOrgCode || "HOOKKA";
-        return orgNameByCode[code] || code;
-      },
       render: (_v: unknown, row: GoodsReceiptNote) => {
         const code = row.purchaseOrgCode || "HOOKKA";
         const label = orgNameByCode[code] || code;
@@ -719,10 +722,8 @@ export default function GRNPage() {
     { key: "items.length", label: "Items", type: "number", width: "70px", align: "right", sortable: true,
       render: (_v: unknown, row: GoodsReceiptNote) => <span>{row.items.length}</span>,
     },
-    { key: "totalAmount", label: "Total", type: "currency", width: "120px", sortable: true },
+    { key: "totalAmount", label: "Total", type: "currency", width: "120px", sortable: true, total: "sum" },
     { key: "arrival_state", label: "Arrival", type: "status", width: "130px", sortable: true,
-      exportValue: (row: GoodsReceiptNote) =>
-        ARRIVAL_LABELS[row.arrival_state as ArrivalState] ?? row.arrival_state.replace(/_/g, " "),
       render: (_v: unknown, row: GoodsReceiptNote) => (
         <Badge variant="status" status={row.arrival_state}>
           {ARRIVAL_LABELS[row.arrival_state as ArrivalState] ?? row.arrival_state.replace(/_/g, " ")}
@@ -759,6 +760,7 @@ export default function GRNPage() {
               poRef: row.poNumber,
               supplierName: row.supplierName,
               remarks: row.notes,
+              status: row.status, // CANCELLED → red stamp on the PDF
               items: row.items.map((it) => ({
                 itemCode: it.materialCode,
                 supplierSKU: it.supplierSKU,
@@ -953,8 +955,24 @@ export default function GRNPage() {
           >
             <ScanLine className="h-4 w-4" /> Scan GRN
           </Button>
+          <Button variant="outline" onClick={() => setShowImport(true)}>
+            <Upload className="h-4 w-4" /> Import
+          </Button>
         </div>
       </div>
+
+      <DocImportDialog
+        docType="grn"
+        title="Import GRNs from a Detail Listing"
+        hint="Edit: Qty (accepted) on existing lines. Create: leave Doc No. blank, Ref Doc No. = the PO, one row per PO line with Item Code + Qty (Rejected Qty / Rejection Reason optional)."
+        open={showImport}
+        onClose={() => setShowImport(false)}
+        onApplied={() => {
+          invalidateCachePrefix("/api/grn");
+          invalidateCachePrefix("/api/purchase-orders");
+          fetchData();
+        }}
+      />
 
       {/* Summary Cards */}
       <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
@@ -1169,6 +1187,7 @@ export default function GRNPage() {
             </CardTitle>
             {/* Draft / Confirmed toggle — mirrors SO list shell. */}
             <StatusTabStrip
+              loading={grnLoading && !grnResp}
               value={tab}
               onChange={(k) => { setTab(k as "DRAFT" | "CONFIRMED"); setSelectedGrns([]); }}
               moneyLabel="Received value at cost"
@@ -1193,21 +1212,20 @@ export default function GRNPage() {
           </div>
         </CardHeader>
         <CardContent>
-          {tab === "DRAFT" && selectedGrns.length > 0 && (
+          {selectedDraftGrnCount > 0 && (
             <div className="mb-3 flex items-center justify-between rounded-md border border-[#E8D597] bg-[#FAEFCB] px-3 py-2 text-sm">
               <span className="text-[#9C6F1E]">
-                {selectedGrns.filter(g => g.status === "DRAFT").length} draft GRN(s) selected
+                {selectedDraftGrnCount} draft GRN(s) selected
+                {selectedGrns.length > selectedDraftGrnCount && ` · ${selectedGrns.length - selectedDraftGrnCount} non-draft left out`}
               </span>
               <Button
                 variant="primary"
                 size="sm"
-                disabled={bulkConverting}
-                onClick={bulkConvertDrafts}
+                disabled={batchConfirm.busy}
+                onClick={() => batchConfirm.run(selectedGrns)}
               >
                 <CheckCircle2 className="h-4 w-4" />{" "}
-                {bulkConverting
-                  ? "Converting..."
-                  : `Convert ${selectedGrns.filter(g => g.status === "DRAFT").length} drafts`}
+                {batchConfirm.progress ?? `Confirm selected (${selectedDraftGrnCount})`}
               </Button>
             </div>
           )}
@@ -1215,27 +1233,39 @@ export default function GRNPage() {
             columns={grnGridColumns}
             data={filteredGRNs}
             keyField="id"
+            rowClassName={(r) => cancelledRowClass(r.status)}
             virtualize
             // Stable id — the column picker / drag / resize state persists
             // under it. Renaming it silently discards saved layouts.
             gridId="goods-receipts-list"
+            // Review G5: a cancelled document is faded, its number struck through.
+            cancelledRow={isCancelledStatusRow}
+            // Review G4: the Total row leaves cancelled rows out (still listed).
+            totalsSkipRow={isCancelledStatusRow}
+            totalRows={!grnFiltersActive && grnTotalPages > 1 ? grnTotalCount : undefined}
+            // Review G7: a failed load says so, with Retry, instead of an empty list.
+            error={listLoadError(grnResp, grnError)}
+            onRetry={refreshGrns}
             loading={loading}
             stickyHeader={true}
             selectable
             onSelectionChange={setSelectedGrns}
+            clearSelectionToken={clearSelectionToken}
             onDoubleClick={(row) => navigate(`/procurement/grn/${row.id}`)}
             contextMenuItems={grnGridContextMenu}
             maxHeight="calc(100vh - 300px)"
             emptyMessage={tab === "DRAFT" ? "No draft GRNs." : "No GRNs found."}
             onSearchChange={setGridSearch}
+            onColumnViewChange={setGridColumnView}
             exportName="goods-receipts"
-            // Unfiltered, the grid holds one 200-row page; Export walks them
-            // all with the same tab rule as filteredGRNs.
-            exportAllRows={grnFiltersActive ? undefined : () =>
-              fetchAllPages<GoodsReceiptNote>((p, l) => `/api/grn?page=${p}&limit=${l}`)
-                .then((rows) => rows.filter((g) => !(tab === "DRAFT" && g.status !== "DRAFT") && !(tab === "CONFIRMED" && g.status === "DRAFT")))}
             exportSheetLabel="Goods Receipts"
-            detailExport={{ label: "Detail Listing", build: (rows) => buildGrnDetailListingAoa(rows) }}
+            detailExport={{
+              label: "Detail Listing",
+              build: (rows) => buildGrnDetailListingAoa(rows, new Map((supResp?.data ?? []).map((x) => [x.id, x.code ?? ""]))),
+            }}
+            // Unfiltered = one server page; export every GRN on the current tab.
+            fetchAllRows={grnFiltersActive ? undefined : async () =>
+              (await fetchAllPages<GoodsReceiptNote>("/api/grn")).filter((g) => (tab === "DRAFT") === (g.status === "DRAFT"))}
           />
           {/* Server-side page controls — only in the default (unfiltered) view.
               A filter/search loads the whole dataset, so paging is hidden. */}
@@ -1265,6 +1295,7 @@ export default function GRNPage() {
         </CardContent>
       </Card>
 
+      {batchConfirm.resultDialog}
     </div>
   );
 }

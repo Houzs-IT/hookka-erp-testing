@@ -7,6 +7,8 @@
 // Logic is the desktop's: tabs/chips from src/lib/so-status.ts, bulk actions = the desktop Drafts bar (confirm / delete,
 // each order reported on its own), no invented pricing gate (totals are shown as on desktop).
 // ===========================================================================
+import { todayYmdMY } from "@/lib/utils";
+import { prettyDept } from "@/lib/job-card-stations";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowDownUp, Archive, ChevronRight, CloudOff, Copy, Ellipsis, EllipsisVertical, Factory, Download, FileCheck, ListChecks, RefreshCw, FilePlus2, Info, LifeBuoy, Lock, Package, Plus, SearchX, Inbox, Wrench, X, Check } from "lucide-react";
@@ -26,6 +28,7 @@ import { useConfirmSheet, useMobileToast } from "../delivery/ui-hooks";
 import { SV_NEW_PATH, SV_STATUS_LABEL, casePath, fmtDM, svDetailPath, svRail, svTone } from "./order-model";
 import {
   SV_CHIPS,
+  SV_CATEGORY_LABEL,
   SV_SORT_LABEL,
   caseCoverage,
   caseLinkNote,
@@ -41,6 +44,7 @@ import {
   toSvRow,
   type PoLite,
   type SvCaseFilter,
+  type SvCategory,
   type SvChip,
   type SvFilters,
   type SvRow,
@@ -48,12 +52,13 @@ import {
   type SvTab,
 } from "./sv-list-model";
 import { LegacyOrderList } from "./LegacyOrderList";
+import { useBack } from "../../lib/use-back";
 
 type Row = Record<string, unknown>;
 const SV_URL = "/api/sales-orders?isServiceOrder=true";
 
 export function ServiceOrdersScreen() {
-  const navigate = useNavigate();
+  const goBack = useBack();
   const [sp, setSp] = useSearchParams();
   const family = sp.get("fam") === "legacy" ? "legacy" : "sv";
   const setFamily = (f: "sv" | "legacy") => {
@@ -66,7 +71,7 @@ export function ServiceOrdersScreen() {
     <>
       {family === "sv" ? <SvList sp={sp} setSp={setSp} family={family} setFamily={setFamily} /> : (
         <>
-          <MobileHeader title="Service Orders" menu onBack={() => navigate(-1)} />
+          <MobileHeader title="Service Orders" menu onBack={() => goBack()} />
           <div style={{ maxWidth: 1100, margin: "0 auto" }}>
             <FamilySwitch family={family} setFamily={setFamily} />
             <LegacyOrderList />
@@ -74,6 +79,16 @@ export function ServiceOrdersScreen() {
         </>
       )}
     </>
+  );
+}
+
+const DATE_INPUT: React.CSSProperties = { flex: 1, minWidth: 0, height: 44, boxSizing: "border-box", padding: "0 10px", borderRadius: 12, border: "none", background: M.card, color: M.raisin, fontFamily: "inherit", fontSize: 14, boxShadow: SH_FIELD };
+function DateRange({ from, to, onFrom, onTo, label }: { from: string; to: string; onFrom: (v: string | null) => void; onTo: (v: string | null) => void; label: string }) {
+  return (
+    <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+      <input type="date" aria-label={`${label} from`} value={from} max={to || undefined} onChange={(e) => onFrom(e.target.value || null)} style={DATE_INPUT} />
+      <input type="date" aria-label={`${label} to`} value={to} min={from || undefined} onChange={(e) => onTo(e.target.value || null)} style={DATE_INPUT} />
+    </div>
   );
 }
 
@@ -94,8 +109,12 @@ function FamilySwitch({ family, setFamily }: { family: "sv" | "legacy"; setFamil
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+const ymd = (v: string | null): string => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "");
+const FILTER_KEYS = ["sort", "link", "from", "to", "cat", "ddf", "ddt"];
+
 function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: (p: URLSearchParams, o?: { replace?: boolean }) => void; family: "sv" | "legacy"; setFamily: (f: "sv" | "legacy") => void }) {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { mode } = useResponsiveLayout();
   const { hasPermission } = usePermissions();
   const canCreate = hasPermission("sales-orders", "create");
@@ -113,6 +132,9 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
   const filters: SvFilters = {
     sort: (Object.keys(SV_SORT_LABEL).includes(sp.get("sort") ?? "") ? sp.get("sort") : "newest") as SvSort,
     caseLink: (["linked", "standalone"].includes(sp.get("link") ?? "") ? sp.get("link") : "any") as SvCaseFilter,
+    dateFrom: ymd(sp.get("from")), dateTo: ymd(sp.get("to")),
+    category: (["SOFA", "BEDFRAME", "ACCESSORY"].includes(sp.get("cat") ?? "") ? sp.get("cat") : "") as SvCategory,
+    ddFrom: ymd(sp.get("ddf")), ddTo: ymd(sp.get("ddt")),
   };
   const put = (k: string, v: string | null) => {
     const next = new URLSearchParams(sp);
@@ -182,7 +204,7 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
   const shown = useMemo(
     () => sortSv(tabRows.filter((r) => (tab === "drafts" || inChip(r.status, chip)) && matchesSv(r, dq, filters, parentCase(r)?.no ?? "", linkOf(r))), filters.sort),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tabRows, tab, chip, dq, filters.sort, filters.caseLink, caseOf, caseNoById, coverage],
+    [tabRows, tab, chip, dq, filters.sort, filters.caseLink, filters.dateFrom, filters.dateTo, filters.category, filters.ddFrom, filters.ddTo, caseOf, caseNoById, coverage],
   );
   const fCount = svFilterCount(filters);
   const narrowed = !!dq.trim() || fCount > 0;
@@ -194,7 +216,7 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
 
   const exportCsv = (list: SvRow[]) => {
     exportToCsv<SvRow>({
-      filename: `service-orders-${new Date().toISOString().slice(0, 10)}`,
+      filename: `service-orders-${todayYmdMY()}`,
       columns: [
         { header: "SV No", accessor: (r) => r.no },
         { header: "Status", accessor: (r) => SV_STATUS_LABEL[r.status] ?? r.status },
@@ -261,7 +283,7 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
       <MobileHeader
         title="Service Orders"
         menu
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         trailing={
           <div style={{ display: "flex", gap: 8 }}>
             <IconBtn label="More actions" onClick={() => setMoreOpen(true)} disabled={loading || !!error}><Ellipsis size={20} strokeWidth={2} /></IconBtn>
@@ -322,10 +344,13 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
                 {([
                   filters.sort !== "newest" ? [`Sort: ${SV_SORT_LABEL[filters.sort]}`, "sort"] : null,
                   filters.caseLink !== "any" ? [filters.caseLink === "linked" ? "Linked to a case" : "Standalone", "link"] : null,
+                  filters.dateFrom || filters.dateTo ? [`Order date: ${filters.dateFrom || "…"} – ${filters.dateTo || "…"}`, "date"] : null,
+                  filters.category ? [SV_CATEGORY_LABEL[filters.category], "cat"] : null,
+                  filters.ddFrom || filters.ddTo ? [`Customer DD: ${filters.ddFrom || "…"} – ${filters.ddTo || "…"}`, "dd"] : null,
                 ].filter(Boolean) as [string, string][]).map(([label, key]) => (
-                  <button key={key} type="button" aria-label={`Remove ${label}`} onClick={() => put(key, null)} style={{ height: 30, boxSizing: "border-box", display: "inline-flex", alignItems: "center", gap: 5, padding: "0 10px 0 12px", borderRadius: 999, border: "none", background: CC.tileWarm, color: CC.brown, fontFamily: "inherit", fontSize: 12, fontWeight: 600, whiteSpace: "nowrap", cursor: "pointer", boxShadow: "0 4px 12px -6px rgba(107,92,50,.45)" }}>{label}<X size={13} strokeWidth={2.2} /></button>
+                  <button key={key} type="button" aria-label={`Remove ${label}`} onClick={() => { const n = new URLSearchParams(sp); (key === "date" ? ["from", "to"] : key === "dd" ? ["ddf", "ddt"] : [key]).forEach((k) => n.delete(k)); setSp(n, { replace: true }); }} style={{ height: 30, boxSizing: "border-box", display: "inline-flex", alignItems: "center", gap: 5, padding: "0 10px 0 12px", borderRadius: 999, border: "none", background: CC.tileWarm, color: CC.brown, fontFamily: "inherit", fontSize: 12, fontWeight: 600, whiteSpace: "nowrap", cursor: "pointer", boxShadow: "0 4px 12px -6px rgba(107,92,50,.45)" }}>{label}<X size={13} strokeWidth={2.2} /></button>
                 ))}
-                <button type="button" onClick={() => { const n = new URLSearchParams(sp); ["sort", "link"].forEach((k) => n.delete(k)); setSp(n, { replace: true }); }} style={{ height: 30, padding: "0 6px", border: "none", background: "transparent", color: CC.brown, fontFamily: "inherit", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>Clear all</button>
+                <button type="button" onClick={() => { const n = new URLSearchParams(sp); FILTER_KEYS.forEach((k) => n.delete(k)); setSp(n, { replace: true }); }} style={{ height: 30, padding: "0 6px", border: "none", background: "transparent", color: CC.brown, fontFamily: "inherit", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>Clear all</button>
               </div>
             ) : null}
 
@@ -388,8 +413,16 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
           {([["any", "Any"], ["linked", "Linked to a case"], ["standalone", "Standalone"]] as [SvCaseFilter, string][]).map(([k, l]) => <Chip key={k} role="radio" label={l} on={filters.caseLink === k} onClick={() => put("link", k === "any" ? null : k)} />)}
         </div>
+        <SectionLabel>Category</SectionLabel>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+          {(["", "SOFA", "BEDFRAME", "ACCESSORY"] as SvCategory[]).map((k) => <Chip key={k || "any"} role="radio" label={k ? SV_CATEGORY_LABEL[k] : "Any"} on={filters.category === k} onClick={() => put("cat", k || null)} />)}
+        </div>
+        <SectionLabel>Order date</SectionLabel>
+        <DateRange from={filters.dateFrom} to={filters.dateTo} onFrom={(v) => put("from", v)} onTo={(v) => put("to", v)} label="Order date" />
+        <SectionLabel>Customer delivery date</SectionLabel>
+        <DateRange from={filters.ddFrom} to={filters.ddTo} onFrom={(v) => put("ddf", v)} onTo={(v) => put("ddt", v)} label="Customer delivery date" />
         <div style={{ display: "flex", gap: 8 }}>
-          {fCount > 0 ? <Btn kind="secondary" full onClick={() => { const n = new URLSearchParams(sp); ["sort", "link"].forEach((k) => n.delete(k)); setSp(n, { replace: true }); }}>Reset</Btn> : null}
+          {fCount > 0 ? <Btn kind="secondary" full onClick={() => { const n = new URLSearchParams(sp); FILTER_KEYS.forEach((k) => n.delete(k)); setSp(n, { replace: true }); }}>Reset</Btn> : null}
           <Btn full onClick={() => setFilterOpen(false)}>Show {shown.length} order{shown.length === 1 ? "" : "s"}</Btn>
         </div>
       </Sheet>
@@ -501,7 +534,7 @@ function SvCard({ r, pc, prod, selecting, selected, onOpen, onMenu }: { r: SvRow
           <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: M.ink, minWidth: 0 }}>
             <Factory size={12} strokeWidth={2} color={CC.brownSoft} style={{ flex: "none" }} />
             <span style={{ flex: "none" }}>Production</span>
-            <span style={{ flex: 1, minWidth: 0, fontWeight: 700, color: done ? "#3A6B3A" : M.raisin, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{prod.kind === "none" ? "Not started" : done ? "Done" : prod.dept || "In progress"}</span>
+            <span style={{ flex: 1, minWidth: 0, fontWeight: 700, color: done ? "#3A6B3A" : M.raisin, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{prod.kind === "none" ? "Not started" : done ? "Done" : prod.dept ? prettyDept(prod.dept) : "In progress"}</span>
             {prod.kind === "progress" ? <span style={{ flex: "none", fontWeight: 700, color: M.raisin, fontVariantNumeric: "tabular-nums" }}>{prod.pct}%</span> : null}
           </div>
           <div aria-hidden style={{ height: 5, borderRadius: 999, background: CC.trackMap, marginTop: 5, overflow: "hidden" }}>

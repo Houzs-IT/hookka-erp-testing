@@ -5,6 +5,8 @@ import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { formatCurrency } from "@/lib/utils";
 import { useLabourCost } from "./use-labour-cost";
+import { LabourSplitCard } from "./LabourSplitCard";
+import { keepDaysWithin, labourMonthsWithin } from "@/lib/labour-to-payroll";
 import { monthsOf, useProductionRevenue } from "./use-production-revenue";
 import { dropIdleSundays } from "@/lib/idle-sundays";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,7 +17,8 @@ import { DEPT_FLOOR, deptName } from "./ops-floor-lib";
 import type { EmployeeSlice } from "./EmployeesInsights";
 import {
   BORDER, CARD_BG, CARD_BORDER, CHART_AXIS, CHART_GOLD, CHART_INK, GREEN, MUTED, RED, TEAL,
-  fmtN, inPeriod, isOutsourced, periodLabel, shiftMonth, ymd, type Period, CC_TICK, CC_AXIS_LINE } from "./dashboard-shared-lib";
+  fmtN, hasKeyedHours, inFocus, inPeriod, isOutsourced, countsOn, countsDuring, periodLabel, prodEffOfDay, shiftMonth, ymd, type Period, CC_TICK, CC_AXIS_LINE } from "./dashboard-shared-lib";
+import { HelperOverallLine } from "./HelperOverallLine";
 
 // ---------------------------------------------------------------------------
 // Employees, merged dashboard (owner 2026-10-17). One page, no sub-tabs: "a
@@ -35,7 +38,7 @@ import {
 // average down.
 // ---------------------------------------------------------------------------
 
-type FeedWorker = { id: string; empNo: string | null; name: string | null; dept: string | null; role: string | null; countsToHeadcount: boolean };
+type FeedWorker = { id: string; empNo: string | null; name: string | null; dept: string | null; role: string | null; countsToHeadcount: boolean; isHelper?: boolean; status?: string | null; joinDate?: string | null; resignedAt?: string | null; isOutsource?: boolean };
 type Feed = {
   success?: boolean;
   meta?: { config?: { efficiencyTargetPct?: number } };
@@ -48,6 +51,15 @@ const MIN_RANK_MIN = 60; // under an hour clocked in the window has no meaningfu
 const hrs = (min: number) => `${(min / 60).toLocaleString("en-MY", { maximumFractionDigits: 1 })} h`;
 const pct = (v: number | null) => (v == null ? "—" : `${v.toFixed(1)}%`);
 const eff = (prod: number, work: number) => (work > 0 ? (prod / work) * 100 : null);
+// Helpers / 杂工 (owner 2026-11-11): production efficiency leaves their minutes
+// out; a helper's own row shows "—" (no personal efficiency).
+// Overall everywhere (owner 2026-12-09 「全场都show overall helper 也要有output的」): helpers count on both sides.
+const peff = (prod: number, work: number, _hp = 0, _hw = 0) => eff(prod, work);
+// A helper's efficiency comes from the days he scanned (owner 2026-11-18 「当他们
+// scan了 就代表那天不是helper了」): `ew` / `ep` are the minutes of the days he
+// was a worker; a row that has them uses them.
+// Owner 2026-12-09: a helper's efficiency is over every day he clocked.
+const weff = (r: { prod: number; work: number; isHelper?: boolean; ew?: number; ep?: number }) => eff(r.prod, r.work);
 const ratio = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : null);
 const effColor = (v: number | null, target: number) => (v == null ? MUTED : v >= target ? GREEN : v >= target * 0.85 ? "#9C6F1E" : RED);
 // Non-production cost centres in the hour log, shown in words.
@@ -112,7 +124,13 @@ export function EmployeesDashboard({ period }: { period: Period }) {
   // at least once — a login kept only for viewing (owner 2026-10-17: Chee "只是
   // 账号提供观看") never clocks and is not a worker who is absent.
   const clockers = useMemo(() => new Set((employee?.attendance ?? []).filter((r) => r.clockIn || r.clockOut).map((r) => r.employeeId)), [employee]);
-  const roster = useMemo(() => workers.filter((w) => w.countsToHeadcount && !isOutsourced(w) && clockers.has(w.id)), [workers, clockers]);
+  // Everyone employed at some point of the feed window; each day narrows it
+  // with countsOn (one employment rule, owner 2026-11-21).
+  const feedFrom = (employee?.performance.byDay ?? []).reduce((m, d) => (!m || d.date < m ? d.date : m), "");
+  const roster = useMemo(
+    () => workers.filter((w) => (feedFrom ? countsDuring(w, feedFrom, today) : w.countsToHeadcount) && !isOutsourced(w) && clockers.has(w.id)),
+    [workers, clockers, feedFrom, today],
+  );
   const outsourced = useMemo(() => new Set(workers.filter(isOutsourced).map((w) => w.id)), [workers]);
 
   // Per worker per day, the period's working / production minutes.
@@ -143,44 +161,44 @@ export function EmployeesDashboard({ period }: { period: Period }) {
   const winLabel = effWin === "day" ? anchor : effWin === "7d" ? `7 days to ${anchor.slice(5)}` : `${periodLabel(period)}${period.mode === "monthly" && range.to ? ` · to ${range.to.slice(5)}` : ""}`;
 
   // ---- Salary + production revenue -------------------------------------------
-  const { byWorkerDay: costByWorkerDay, byWorkerDayDept: costByDept, entries: hourEntries, ready: salaryReady } = useLabourCost(range.from, range.to, canSalary);
+  const { byWorkerDay: costByWorkerDay, byWorkerDayDept: costByDept, entries: hourEntries, months: labourMonths, ready: salaryReady } = useLabourCost(range.from, range.to, canSalary);
+  const focus = useMemo(() => (period.day ? { from: period.day, to: period.day } : range), [period.day, range]);
+  const periodLabourMonths = useMemo(() => labourMonthsWithin(labourMonths, keepDaysWithin(costByWorkerDay, focus.from, focus.to)), [labourMonths, costByWorkerDay, focus]);
   const prevYm = anchor ? shiftMonth(anchor.slice(0, 7), -1) : "";
   const prevTo = prevYm ? ymd(new Date(Number(prevYm.slice(0, 4)), Number(prevYm.slice(5, 7)), 0)) : "";
   const { byWorkerDay: prevCost } = useLabourCost(prevYm ? `${prevYm}-01` : "", prevTo, canSalary);
   const revMonths = useMemo(() => [...new Set([...(prevYm ? [prevYm] : []), ...monthsOf(period, today)])].sort(), [prevYm, period, today]);
   const prodRev = useProductionRevenue(revMonths);
-  // Department PROGRESSIVE revenue (owner 2026-10-17): each department earns
-  // its minute-weighted slice of an order's price when its own job card
-  // completes — the Labor Cost report's Category Revenue
-  // (GET /api/working-hour-entries/production-revenue). Slices add up to the
-  // order, so salary ÷ slice is that department's real labour share.
-  // (Department Revenue — every department booking the full order — stays the
-  // supply / demand balance view on Operations.)
+  // Department output = DEPARTMENT REVENUE (owner 2026-11-20 「全部部门都跟
+  // upholstery 一样 … employee那边 全部都要一样」): a department books an
+  // order's full value when its last card for that order closes — the same
+  // figure as Department Revenue and Floor Live (served by the Floor Live
+  // completed feed, which reads loadDeptRevenue). Accessory has its own column.
+  // It replaced the minute-weighted "progressive" slice that used to sit here.
   const winFrom = useMemo(() => [...winDates].sort()[0] ?? "", [winDates]);
   const winTo = useMemo(() => [...winDates].sort().pop() ?? "", [winDates]);
-  const { data: progResp } = useCachedJson<{ data?: { byDeptCategory?: Record<string, number> } }>(
-    winFrom ? `/api/working-hour-entries/production-revenue?from=${winFrom}&to=${winTo}` : null,
+  const { data: progResp } = useCachedJson<{ departments?: { dept: string; bedframeSen?: number; sofaSen?: number; accessorySen?: number }[] }>(
+    winFrom ? `/api/dashboard/floor-live/completed?from=${winFrom}&to=${winTo}&month=${winTo.slice(0, 7)}` : null,
   );
   const progByDept = useMemo(() => {
     const m = new Map<string, { bf: number; sofa: number; other: number }>();
-    for (const [k, v] of Object.entries(progResp?.data?.byDeptCategory ?? {})) {
-      const [dept, cat] = k.split("|");
-      const r = m.get(dept) ?? { bf: 0, sofa: 0, other: 0 };
-      if (cat === "BEDFRAME") r.bf += v;
-      else if (cat === "SOFA") r.sofa += v;
-      else r.other += v;
-      m.set(dept, r);
+    for (const d of progResp?.departments ?? []) {
+      m.set(d.dept, { bf: d.bedframeSen ?? 0, sofa: d.sofaSen ?? 0, other: d.accessorySen ?? 0 });
     }
     return m;
   }, [progResp]);
 
   // ---- Headline numbers over the window -------------------------------------
   const sumWindow = (has: (d: string) => boolean, cost: Map<string, number>) => {
-    let work = 0, prod = 0, sen = 0, workerDays = 0, workingDays = 0, revenue = 0;
+    let work = 0, prod = 0, hw = 0, hp = 0, sen = 0, workerDays = 0, workingDays = 0, revenue = 0;
     for (const d of allDays) {
       if (!has(d.date)) continue;
-      work += d.workingMinutes;
-      prod += d.productionMinutes;
+      if (hasKeyedHours(d)) {
+        work += d.workingMinutes;
+        prod += d.productionMinutes;
+        hw += d.helperWorkingMinutes ?? 0;
+        hp += d.helperProductionMinutes ?? 0;
+      }
       let any = false;
       for (const x of d.workers ?? []) {
         sen += cost.get(`${x.workerId}|${d.date}`) ?? 0;
@@ -190,7 +208,7 @@ export function EmployeesDashboard({ period }: { period: Period }) {
     }
     for (const [d, v] of prodRev?.byDay ?? []) if (has(d)) revenue += v.total;
     const fte = workingDays ? workerDays / workingDays : 0;
-    return { work, prod, sen, workerDays, workingDays, fte, revenue };
+    return { work, prod, hw, hp, sen, workerDays, workingDays, fte, revenue };
   };
   const totals = useMemo(() => sumWindow((d) => winDates.has(d), costByWorkerDay), [allDays, winDates, costByWorkerDay, prodRev]); // eslint-disable-line react-hooks/exhaustive-deps
   const prev = useMemo(() => (prevYm ? sumWindow((d) => d.startsWith(prevYm), prevCost) : null), [allDays, prevYm, prevCost, prodRev]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -202,7 +220,11 @@ export function EmployeesDashboard({ period }: { period: Period }) {
     return t;
   }, [costByDept, winDates, totals.sen]);
   const labourPct = ratio(winSalary, totals.revenue);
-  const prevLabourPct = prev && prev.sen > 0 ? ratio(prev.sen, prev.revenue) : null;
+  const prevSalary = useMemo(() => [...prevCost.values()].reduce((a, v) => a + v, 0), [prevCost]);
+  const prevLabourPct = prev && prevSalary > 0 ? ratio(prevSalary, prev.revenue) : null;
+  // The Labour cost card covers the whole period (or the picked day), whatever
+  // day window the tiles are on, so its per-person and % figures do too.
+  const periodTotals = useMemo(() => sumWindow((d) => inFocus(period, d), costByWorkerDay), [allDays, period, costByWorkerDay, prodRev]); // eslint-disable-line react-hooks/exhaustive-deps
   const revPerFte = prodRev && totals.fte ? totals.revenue / totals.fte : null;
   // Compared per WORKER-DAY: a month to date against a whole last month is
   // only fair per day worked (half a month is half the revenue per person).
@@ -214,34 +236,43 @@ export function EmployeesDashboard({ period }: { period: Period }) {
   // same source as the attendance log below — headcount workers only.
   const presence = useMemo(() => {
     const att = new Set((employee?.attendance ?? []).filter((r) => r.date === anchor).map((r) => r.employeeId));
-    const absent = roster.filter((w) => !att.has(w.id));
-    return { present: roster.length - absent.length, absent };
+    // Only people employed ON that day (a joiner is not absent before they
+    // joined; a leaver still counts on the days they worked).
+    const onDay = roster.filter((w) => countsOn(w, anchor));
+    const absent = onDay.filter((w) => !att.has(w.id));
+    return { present: onDay.length - absent.length, absent, headcount: onDay.length };
   }, [employee, anchor, roster]);
 
   // ---- Worker rows ------------------------------------------------------------
-  type Row = { id: string; name: string; dept: string; work: number; prod: number; cost: number; daysWorked: number; byDay: { date: string; work: number; prod: number; cost: number }[] };
+  type Row = { id: string; name: string; dept: string; isHelper?: boolean; work: number; prod: number; ew: number; ep: number; cost: number; daysWorked: number; byDay: { date: string; work: number; prod: number; cost: number; helper?: boolean }[] };
   const rows = useMemo<Row[]>(() => {
     const m = new Map<string, Row>();
     for (const d of days) {
       if (!winDates.has(d.date)) continue;
       for (const x of d.workers ?? []) {
+        const earnedMinutes = hasKeyedHours(d) ? x.productionMinutes : 0;
         const w = workerById.get(x.workerId);
         const wDept = w?.dept ?? "—";
         if (dept !== "ALL" && wDept !== dept) continue;
         const cost = costByWorkerDay.get(`${x.workerId}|${d.date}`) ?? 0;
-        const r = m.get(x.workerId) ?? { id: x.workerId, name: w?.name ?? x.workerId, dept: wDept, work: 0, prod: 0, cost: 0, daysWorked: 0, byDay: [] };
+        const r = m.get(x.workerId) ?? { id: x.workerId, name: w?.name ?? x.workerId, dept: wDept, work: 0, prod: 0, ew: 0, ep: 0, cost: 0, daysWorked: 0, byDay: [] };
         r.work += x.workingMinutes;
-        r.prod += x.productionMinutes;
+        r.prod += earnedMinutes;
+        // The day's own helper flag (a helper who scanned that day is a worker).
+        if (!x.isHelper) { r.ew += x.workingMinutes; r.ep += earnedMinutes; }
         r.cost += cost;
         if (x.workingMinutes > 0) r.daysWorked += 1;
-        r.byDay.push({ date: d.date, work: x.workingMinutes, prod: x.productionMinutes, cost });
+        r.byDay.push({ date: d.date, work: x.workingMinutes, prod: earnedMinutes, cost, ...(x.isHelper ? { helper: true } : {}) });
         m.set(x.workerId, r);
       }
     }
-    return [...m.values()].filter((r) => r.work > 0).sort((a, b) => (eff(b.prod, b.work) ?? -1) - (eff(a.prod, a.work) ?? -1));
+    // A helper only when he never scanned in the window.
+    for (const r of m.values()) r.isHelper = r.work > 0 && r.ew <= 0 && r.byDay.some((d) => d.helper);
+    return [...m.values()].filter((r) => r.work > 0).sort((a, b) => (weff(b) ?? -1) - (weff(a) ?? -1));
   }, [days, winDates, workerById, dept, costByWorkerDay]);
   // One ranking, split in halves (owner 2026-10-17: top 10 / bottom 10 /
   // every worker were the same people three times — "从上面 list 下来分一半").
+  // Helpers are ranked too (owner 2026-12-09 「helper 也要有output的」).
   const ranked = rows.filter((r) => r.work >= MIN_RANK_MIN && !outsourced.has(r.id));
   const outsourcedRows = rows.filter((r) => outsourced.has(r.id));
   const half = Math.ceil(ranked.length / 2);
@@ -264,11 +295,11 @@ export function EmployeesDashboard({ period }: { period: Period }) {
   // Without payroll access there are no entries to split by, so the home
   // department is used throughout.
   const floorSet = useMemo(() => new Set<string>(DEPT_FLOOR.map(([c]) => c as string)), []);
-  type DeptRow = { dept: string; people: Set<string>; work: number; prod: number; cost: number; bf: number; sofa: number };
+  type DeptRow = { dept: string; people: Set<string>; work: number; prod: number; hw: number; hp: number; cost: number; bf: number; sofa: number; acc: number };
   const deptRows = useMemo(() => {
     const m = new Map<string, DeptRow>();
     const row = (k: string) => {
-      const r = m.get(k) ?? { dept: k, people: new Set<string>(), work: 0, prod: 0, cost: 0, bf: 0, sofa: 0 };
+      const r = m.get(k) ?? { dept: k, people: new Set<string>(), work: 0, prod: 0, hw: 0, hp: 0, cost: 0, bf: 0, sofa: 0, acc: 0 };
       m.set(k, r);
       return r;
     };
@@ -284,6 +315,7 @@ export function EmployeesDashboard({ period }: { period: Period }) {
     for (const d of days) {
       if (!winDates.has(d.date)) continue;
       for (const x of d.workers ?? []) {
+        const earnedMinutes = hasKeyedHours(d) ? x.productionMinutes : 0;
         const k = `${x.workerId}|${d.date}`;
         const shares = split.get(k);
         const total = shares ? [...shares.values()].reduce((a, v) => a + v, 0) : 0;
@@ -292,7 +324,8 @@ export function EmployeesDashboard({ period }: { period: Period }) {
           const r = row(dep);
           if (x.workingMinutes > 0 && !outsourced.has(x.workerId)) r.people.add(x.workerId);
           r.work += x.workingMinutes * f;
-          r.prod += x.productionMinutes * f;
+          r.prod += earnedMinutes * f;
+          if (x.isHelper) { r.hw += x.workingMinutes * f; r.hp += earnedMinutes * f; }
         }
         if (costByDept.size === 0) row(parts[0][0]).cost += costByWorkerDay.get(k) ?? 0;
       }
@@ -302,7 +335,7 @@ export function EmployeesDashboard({ period }: { period: Period }) {
     // row, so the column total equals the efficiency tile.
     let unlinked = 0;
     for (const d of days) {
-      if (!winDates.has(d.date)) continue;
+      if (!winDates.has(d.date) || !hasKeyedHours(d)) continue;
       unlinked += d.productionMinutes - (d.workers ?? []).reduce((a, x) => a + x.productionMinutes, 0);
     }
     if (unlinked > 0.5) row("UNLINKED").prod += unlinked;
@@ -314,18 +347,26 @@ export function EmployeesDashboard({ period }: { period: Period }) {
     for (const [dep, pr] of progByDept) {
       const r = row(dep);
       r.bf = pr.bf;
-      r.sofa = pr.sofa + pr.other;
+      r.sofa = pr.sofa;
+      r.acc = pr.other;
     }
     return [...m.values()]
-      .filter((r) => r.work > 0 || r.prod > 0 || r.cost > 0 || r.bf + r.sofa > 0)
+      .filter((r) => r.work > 0 || r.prod > 0 || r.cost > 0 || r.bf + r.sofa + r.acc > 0)
       // Production departments by efficiency first; non-production cost
       // centres (warehousing, R&D, repair …) after them.
-      .sort((a, b) => Number(!floorSet.has(a.dept)) - Number(!floorSet.has(b.dept)) || (eff(b.prod, b.work) ?? -1) - (eff(a.prod, a.work) ?? -1));
+      .sort((a, b) => Number(!floorSet.has(a.dept)) - Number(!floorSet.has(b.dept)) || (peff(b.prod, b.work, b.hp, b.hw) ?? -1) - (peff(a.prod, a.work, a.hp, a.hw) ?? -1));
   }, [days, winDates, workerById, costByWorkerDay, costByDept, hourEntries, progByDept, outsourced, floorSet]);
-  const deptTotal = useMemo(() => deptRows.reduce(
-    (t, r) => ({ work: t.work + r.work, prod: t.prod + r.prod, cost: t.cost + r.cost, bf: t.bf + r.bf, sofa: t.sofa + r.sofa, people: new Set([...t.people, ...r.people]) }),
-    { work: 0, prod: 0, cost: 0, bf: 0, sofa: 0, people: new Set<string>() },
-  ), [deptRows]);
+  // Total output = the company's production revenue = the Upholstery row (each
+  // department books the full order, so adding departments would count an
+  // order once per department).
+  const deptTotal = useMemo(() => {
+    const t = deptRows.reduce(
+      (t, r) => ({ work: t.work + r.work, prod: t.prod + r.prod, hw: t.hw + r.hw, hp: t.hp + r.hp, cost: t.cost + r.cost, bf: 0, sofa: 0, acc: 0, people: new Set([...t.people, ...r.people]) }),
+      { work: 0, prod: 0, hw: 0, hp: 0, cost: 0, bf: 0, sofa: 0, acc: 0, people: new Set<string>() },
+    );
+    const up = progByDept.get("UPHOLSTERY");
+    return { ...t, bf: up?.bf ?? 0, sofa: up?.sofa ?? 0, acc: up?.other ?? 0 };
+  }, [deptRows, progByDept]);
 
   const chart = useMemo(
     () =>
@@ -333,7 +374,7 @@ export function EmployeesDashboard({ period }: { period: Period }) {
         days.map((d) => {
           let cost = 0;
           for (const x of d.workers ?? []) cost += costByWorkerDay.get(`${x.workerId}|${d.date}`) ?? 0;
-          return { date: d.date, Working: Math.round((d.workingMinutes / 60) * 10) / 10, Production: Math.round((d.productionMinutes / 60) * 10) / 10, Efficiency: eff(d.productionMinutes, d.workingMinutes), cost };
+          return { date: d.date, Working: Math.round((d.workingMinutes / 60) * 10) / 10, Production: Math.round((d.productionMinutes / 60) * 10) / 10, Efficiency: prodEffOfDay(d), cost };
         }),
         (r) => r.date,
         (r) => [r.Working, r.Production],
@@ -354,13 +395,13 @@ export function EmployeesDashboard({ period }: { period: Period }) {
       <CardHeader className="pb-2"><CardTitle>{title}</CardTitle></CardHeader>
       <CardContent className="p-0">
         <div className="overflow-x-auto">
-          <table className="w-full text-[12.5px]">
+          <table className="w-full whitespace-nowrap text-[12.5px]">
             <thead><tr className="border-b border-[#E2DDD8] text-left text-[10.5px] uppercase tracking-wide text-[#6B7280]">
-              <th className="px-3 py-1.5">#</th><th className="px-3 py-1.5">Worker</th><th className="px-3 py-1.5">Dept</th><th className="px-3 py-1.5 text-right">Days</th><th className="px-3 py-1.5 text-right">Prod / Working</th><th className="px-3 py-1.5 text-right">Efficiency</th>{canSalary && <th className="px-3 py-1.5 text-right">Salary</th>}
+              <th className="px-3 py-1.5">#</th><th className="px-3 py-1.5">Worker</th><th className="px-3 py-1.5">Dept</th><th className="px-3 py-1.5 text-right">Days</th><th className="px-3 py-1.5 text-right">Prod / Working</th><th className="px-3 py-1.5 text-right">Efficiency</th>{canSalary && <th className="px-3 py-1.5 text-right">Labour</th>}
             </tr></thead>
             <tbody>
               {list.map((r, i) => {
-                const v = eff(r.prod, r.work);
+                const v = weff(r);
                 return (
                   <tr key={r.id} className="cursor-pointer border-b border-[#F0ECE6] hover:bg-[#FAF8F4]" onClick={() => setOpen(r.id)} title="Open this worker's days">
                     <td className="px-3 py-1.5 tabular-nums text-[#6B7280]">{start + i + 1}</td>
@@ -386,12 +427,18 @@ export function EmployeesDashboard({ period }: { period: Period }) {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Tile
           label={`Present on ${anchor || "—"}`}
-          value={`${fmtN(presence.present)} / ${fmtN(roster.length)}`}
+          value={`${fmtN(presence.present)} / ${fmtN(presence.headcount)}`}
           sub={presence.absent.length ? `${presence.absent.length} not in: ${presence.absent.map((w) => w.name).slice(0, 3).join(", ")}${presence.absent.length > 3 ? "…" : ""}` : "everyone clocked in"}
           color={presence.absent.length ? "#9A3A2D" : "#1F1D1B"}
           onClick={() => document.getElementById("emp-attendance")?.scrollIntoView({ behavior: "smooth", block: "start" })}
         />
-        <Tile label={`Salary · ${winLabel}`} value={money(winSalary)} sub="logged hours at the Labor Cost rate · click for each worker" color={CHART_INK} onClick={canSalary ? () => setTileDrill("salary") : undefined} />
+        <Tile
+          label={`Labour · ${winLabel}`}
+          value={money(winSalary)}
+          sub="from payroll · click for each worker"
+          color={CHART_INK}
+          onClick={canSalary ? () => setTileDrill("salary") : undefined}
+        />
         <Tile
           label="Avg labour cost / person"
           value={money(totals.fte ? winSalary / totals.fte : 0)}
@@ -407,8 +454,9 @@ export function EmployeesDashboard({ period }: { period: Period }) {
           sub={`Upholstery output ÷ ${fteTxt} full-time people · ${revPerDay == null ? "…" : formatCurrency(Math.round(revPerDay))} per worker-day${prevRevPerDay ? ` (last month ${formatCurrency(Math.round(prevRevPerDay))})` : ""}`}
           color={GREEN}
         />
-        <Tile label="Overall efficiency" value={pct(eff(totals.prod, totals.work))} sub={`${hrs(totals.prod)} prod / ${hrs(totals.work)} working · click for each worker`} color={effColor(eff(totals.prod, totals.work), target)} onClick={() => setTileDrill("eff")} />
+        <Tile label="Efficiency" value={pct(peff(totals.prod, totals.work, totals.hp, totals.hw))} sub={`${hrs(totals.prod)} earned / ${hrs(totals.work)} worked${totals.hw > 0 ? ` · incl. helpers ${hrs(totals.hw)}` : ""} · click for each worker`} color={effColor(peff(totals.prod, totals.work, totals.hp, totals.hw), target)} onClick={() => setTileDrill("eff")} />
       </div>
+      {canSalary && <LabourSplitCard months={periodLabourMonths} label={periodLabel(period)} people={workers} revenueSen={prodRev ? periodTotals.revenue : null} fullTimePeople={periodTotals.fte} />}
       <p className="-mt-1 text-[11px] text-[#9CA3AF]">
         {winLabel} · full-time people = worker-days ÷ working days ({fmtN(totals.workerDays)} ÷ {fmtN(totals.workingDays)}), so a joiner, a leaver or a day off counts by the days actually worked.
       </p>
@@ -416,7 +464,7 @@ export function EmployeesDashboard({ period }: { period: Period }) {
       <Card>
         <CardHeader className="pb-2">
           <CardTitle>Working vs production hours · efficiency · {periodLabel(period)}</CardTitle>
-          <p className="text-xs text-[#9CA3AF]">Shaded = hours clocked · bar = production hours earned · line = efficiency (dots green at target, amber close, red well under) · hover a day for its salary · idle Sundays left out</p>
+          <p className="text-xs text-[#9CA3AF]">Shaded = hours clocked · bar = production hours earned · line = efficiency (dots green at target, amber close, red well under) · hover a day for its labour · idle Sundays left out</p>
         </CardHeader>
         <CardContent>
           <div className="select-none [&_*]:outline-none" style={{ width: "100%", height: 280 }}>
@@ -434,7 +482,7 @@ export function EmployeesDashboard({ period }: { period: Period }) {
                     formatter={(v, n) => (n === "Efficiency" ? [`${v}%`, n] : [`${v} h`, n])}
                     labelFormatter={(l, p) => {
                       const c = (p?.[0]?.payload as { cost?: number } | undefined)?.cost ?? 0;
-                      return canSalary && salaryReady ? `${l} · salary ${formatCurrency(Math.round(c))}` : String(l);
+                      return canSalary && salaryReady ? `${l} · labour ${formatCurrency(Math.round(c))}` : String(l);
                     }}
                   />
                   <Legend {...tHours.legend} />
@@ -486,29 +534,30 @@ export function EmployeesDashboard({ period }: { period: Period }) {
       <Card>
         <CardHeader className="pb-2">
           <CardTitle>Department efficiency · {winLabel}</CardTitle>
-          <p className="mt-0.5 text-xs text-[#9CA3AF]">Output = the department's progressive revenue: its minute-weighted share of each order's price, earned when its own job card completes (Labor Cost report's Category Revenue){canSalary ? " · labour % = salary ÷ that share" : ""}</p>
+          <p className="mt-0.5 text-xs text-[#9CA3AF]">Output = Department Revenue: an order's full value when this department's last card for it closes (same as Floor Live and Department Revenue). Total = production revenue (the Upholstery row){canSalary ? " · labour % = labour ÷ output" : ""}</p>
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
             <table className="w-full text-[12.5px]">
               <thead><tr className="border-b border-[#E2DDD8] text-left text-[10.5px] uppercase tracking-wide text-[#6B7280]">
                 <th className="px-3 py-1.5">Department</th><th className="px-3 py-1.5 text-right">People</th><th className="px-3 py-1.5 text-right">Working</th><th className="px-3 py-1.5 text-right">Production</th><th className="px-3 py-1.5 text-right">Efficiency</th>
-                <th className="px-3 py-1.5 text-right">Output · Bedframe</th><th className="px-3 py-1.5 text-right">Output · Sofa</th>
-                {canSalary && <><th className="px-3 py-1.5 text-right">Salary</th><th className="px-3 py-1.5 text-right">Labour %</th></>}
+                <th className="px-3 py-1.5 text-right">Output · Bedframe</th><th className="px-3 py-1.5 text-right">Output · Sofa</th><th className="px-3 py-1.5 text-right">Output · Accessory</th>
+                {canSalary && <><th className="px-3 py-1.5 text-right">Labour</th><th className="px-3 py-1.5 text-right">Labour %</th></>}
               </tr></thead>
               <tbody>
                 {deptRows.map((r) => {
-                  const v = eff(r.prod, r.work);
-                  const lp = ratio(r.cost, r.bf + r.sofa);
+                  const v = peff(r.prod, r.work, r.hp, r.hw);
+                  const lp = ratio(r.cost, r.bf + r.sofa + r.acc);
                   return (
                     <tr key={r.dept} className="cursor-pointer border-b border-[#F0ECE6] hover:bg-[#FAF8F4]" onClick={() => setDeptDrill(r.dept)} title="Click for the workers">
                       <td className={`px-3 py-1.5 ${floorSet.has(r.dept) ? "text-[#1F1D1B]" : "text-[#9CA3AF]"}`}>{costCentreName(r.dept)}</td>
                       <td className="px-3 py-1.5 text-right tabular-nums">{fmtN(r.people.size)}</td>
                       <td className="px-3 py-1.5 text-right tabular-nums text-[#6B7280]">{hrs(r.work)}</td>
                       <td className="px-3 py-1.5 text-right tabular-nums text-[#6B7280]">{hrs(r.prod)}</td>
-                      <td className="px-3 py-1.5 text-right font-semibold tabular-nums" style={{ color: effColor(v, target) }}>{pct(v)}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums" style={{ color: CHART_INK }}>{progResp ? formatCurrency(Math.round(r.bf / 100) * 100) : "…"}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums" style={{ color: TEAL }}>{progResp ? formatCurrency(Math.round(r.sofa / 100) * 100) : "…"}</td>
+                      <td className="px-3 py-1.5 text-right font-semibold tabular-nums" style={{ color: effColor(v, target) }}>{pct(v)}<HelperOverallLine overallPct={eff(r.prod, r.work)} helperMinutes={r.hw} className="font-normal" /></td>
+                      <td className="px-3 py-1.5 text-right tabular-nums" style={{ color: CHART_INK }}>{progResp ? formatCurrency(Math.round(r.bf)) : "…"}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums" style={{ color: TEAL }}>{progResp ? formatCurrency(Math.round(r.sofa)) : "…"}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums text-[#6B7280]">{progResp ? formatCurrency(Math.round(r.acc)) : "…"}</td>
                       {canSalary && <>
                         <td className="px-3 py-1.5 text-right tabular-nums">{money(r.cost)}</td>
                         <td className="px-3 py-1.5 text-right tabular-nums text-[#6B5C32]">{salaryReady && progResp ? pct(lp) : "…"}</td>
@@ -516,7 +565,7 @@ export function EmployeesDashboard({ period }: { period: Period }) {
                     </tr>
                   );
                 })}
-                {deptRows.length === 0 && <tr><td colSpan={canSalary ? 9 : 7} className="px-3 py-5 text-center text-[#6B7280]">No hours in this window.</td></tr>}
+                {deptRows.length === 0 && <tr><td colSpan={canSalary ? 10 : 8} className="px-3 py-5 text-center text-[#6B7280]">No hours in this window.</td></tr>}
               </tbody>
               {deptRows.length > 0 && (
                 <tfoot>
@@ -525,12 +574,13 @@ export function EmployeesDashboard({ period }: { period: Period }) {
                     <td className="px-3 py-1.5 text-right tabular-nums">{fmtN(deptTotal.people.size)}</td>
                     <td className="px-3 py-1.5 text-right tabular-nums">{hrs(deptTotal.work)}</td>
                     <td className="px-3 py-1.5 text-right tabular-nums">{hrs(deptTotal.prod)}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums" style={{ color: effColor(eff(deptTotal.prod, deptTotal.work), target) }}>{pct(eff(deptTotal.prod, deptTotal.work))}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums" style={{ color: CHART_INK }}>{progResp ? formatCurrency(Math.round(deptTotal.bf / 100) * 100) : "…"}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums" style={{ color: TEAL }}>{progResp ? formatCurrency(Math.round(deptTotal.sofa / 100) * 100) : "…"}</td>
+                    <td className="px-3 py-1.5 text-right tabular-nums" style={{ color: effColor(peff(deptTotal.prod, deptTotal.work, deptTotal.hp, deptTotal.hw), target) }}>{pct(peff(deptTotal.prod, deptTotal.work, deptTotal.hp, deptTotal.hw))}<HelperOverallLine overallPct={eff(deptTotal.prod, deptTotal.work)} helperMinutes={deptTotal.hw} className="font-normal" /></td>
+                    <td className="px-3 py-1.5 text-right tabular-nums" style={{ color: CHART_INK }}>{progResp ? formatCurrency(Math.round(deptTotal.bf)) : "…"}</td>
+                    <td className="px-3 py-1.5 text-right tabular-nums" style={{ color: TEAL }}>{progResp ? formatCurrency(Math.round(deptTotal.sofa)) : "…"}</td>
+                    <td className="px-3 py-1.5 text-right tabular-nums text-[#6B7280]">{progResp ? formatCurrency(Math.round(deptTotal.acc)) : "…"}</td>
                     {canSalary && <>
                       <td className="px-3 py-1.5 text-right tabular-nums">{money(deptTotal.cost)}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums text-[#6B5C32]">{salaryReady && progResp ? pct(ratio(deptTotal.cost, deptTotal.bf + deptTotal.sofa)) : "…"}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums text-[#6B5C32]">{salaryReady && progResp ? pct(ratio(deptTotal.cost, deptTotal.bf + deptTotal.sofa + deptTotal.acc)) : "…"}</td>
                     </>}
                   </tr>
                 </tfoot>
@@ -558,7 +608,7 @@ export function EmployeesDashboard({ period }: { period: Period }) {
         <AttendanceLogCard employee={employee} period={anchor ? { ...period, day: anchor } : period} />
       </div>
       <p className="text-[11px]" style={{ color: MUTED, borderColor: BORDER }}>
-        Salary = logged hours priced by the Labor Cost rule (regular hours at salary ÷ the month's working days ÷ hours per day; OT by day type), so it matches the Labor Cost tab. <span style={{ color: TEAL }}>Efficiency</span> = production minutes ÷ working minutes.
+        Labour = what payroll cost: gross pay plus employer EPF, SOCSO and EIS, outsource included. Each person's month is spread over their days by logged hours. <span style={{ color: TEAL }}>Efficiency</span> = production minutes ÷ working minutes.
       </p>
 
       {deptDrill && (() => {
@@ -572,11 +622,11 @@ export function EmployeesDashboard({ period }: { period: Period }) {
             <div className="max-h-[60vh] overflow-y-auto">
               <table className="w-full text-[12.5px]">
                 <thead><tr className="sticky top-0 bg-white text-left text-[10.5px] uppercase tracking-wide text-[#9CA3AF] shadow-[inset_0_-1px_0_#E2DDD8]">
-                  <th className="py-1.5">Worker</th><th className="py-1.5">Home dept</th><th className="py-1.5 text-right">Hours logged here</th><th className="py-1.5 text-right">Working</th><th className="py-1.5 text-right">Production</th><th className="py-1.5 text-right">Efficiency</th>{canSalary && <th className="py-1.5 text-right">Salary</th>}
+                  <th className="py-1.5">Worker</th><th className="py-1.5">Home dept</th><th className="py-1.5 text-right">Hours logged here</th><th className="py-1.5 text-right">Working</th><th className="py-1.5 text-right">Production</th><th className="py-1.5 text-right">Efficiency</th>{canSalary && <th className="py-1.5 text-right">Labour</th>}
                 </tr></thead>
                 <tbody>
                   {list.sort((a, b) => (hoursHere.get(b.id) ?? 0) - (hoursHere.get(a.id) ?? 0)).map((r) => {
-                    const v = eff(r.prod, r.work);
+                    const v = weff(r);
                     return (
                       <tr key={r.id} className="cursor-pointer border-b border-[#F0ECE6] hover:bg-[#FAF8F4]" onClick={() => { setDeptDrill(null); setOpen(r.id); }}>
                         <td className="py-1.5">{r.name}</td>
@@ -600,18 +650,18 @@ export function EmployeesDashboard({ period }: { period: Period }) {
       {tileDrill && (
         <DashModal
           wide
-          title={tileDrill === "salary" ? `Salary by worker · ${winLabel}` : `Efficiency by worker · ${winLabel}`}
-          subtitle={tileDrill === "salary" ? `Total ${money(winSalary)} · Labor Cost rate` : `Overall ${pct(eff(totals.prod, totals.work))} · production ÷ working hours`}
+          title={tileDrill === "salary" ? `Labour by worker · ${winLabel}` : `Efficiency by worker · ${winLabel}`}
+          subtitle={tileDrill === "salary" ? `Total ${money(winSalary)} · from payroll` : `Efficiency ${pct(peff(totals.prod, totals.work, totals.hp, totals.hw))} · earned time Ã· hours worked${totals.hw > 0 ? ` · incl. helpers` : ""}`}
           onClose={() => setTileDrill(null)}
         >
           <div className="max-h-[60vh] overflow-y-auto">
             <table className="w-full text-[12.5px]">
               <thead><tr className="sticky top-0 bg-white text-left text-[10.5px] uppercase tracking-wide text-[#9CA3AF] shadow-[inset_0_-1px_0_#E2DDD8]">
-                <th className="py-1.5">Worker</th><th className="py-1.5">Dept</th><th className="py-1.5 text-right">Days</th><th className="py-1.5 text-right">Working</th><th className="py-1.5 text-right">Production</th><th className="py-1.5 text-right">Efficiency</th>{canSalary && <th className="py-1.5 text-right">Salary</th>}
+                <th className="py-1.5">Worker</th><th className="py-1.5">Dept</th><th className="py-1.5 text-right">Days</th><th className="py-1.5 text-right">Working</th><th className="py-1.5 text-right">Production</th><th className="py-1.5 text-right">Efficiency</th>{canSalary && <th className="py-1.5 text-right">Labour</th>}
               </tr></thead>
               <tbody>
-                {[...rows].sort((a, b) => (tileDrill === "salary" ? b.cost - a.cost : (eff(a.prod, a.work) ?? 0) - (eff(b.prod, b.work) ?? 0))).map((r) => {
-                  const v = eff(r.prod, r.work);
+                {[...rows].sort((a, b) => (tileDrill === "salary" ? b.cost - a.cost : (weff(a) ?? 0) - (weff(b) ?? 0))).map((r) => {
+                  const v = weff(r);
                   return (
                     <tr key={r.id} className="cursor-pointer border-b border-[#F0ECE6] hover:bg-[#FAF8F4]" onClick={() => { setTileDrill(null); setOpen(r.id); }}>
                       <td className="py-1.5 text-[#1F1D1B]">{r.name}</td>
@@ -632,15 +682,15 @@ export function EmployeesDashboard({ period }: { period: Period }) {
       )}
 
       {openWorker && (
-        <DashModal title={`${openWorker.name} · ${deptName(openWorker.dept)}`} subtitle={`${winLabel} · ${fmtN(openWorker.daysWorked)} days · efficiency ${pct(eff(openWorker.prod, openWorker.work))}`} onClose={() => setOpen(null)}>
+        <DashModal title={`${openWorker.name} · ${deptName(openWorker.dept)}`} subtitle={`${winLabel} · ${fmtN(openWorker.daysWorked)} days · efficiency ${pct(weff(openWorker))}`} onClose={() => setOpen(null)}>
           <div className="max-h-[60vh] overflow-y-auto">
             <table className="w-full text-[12.5px]">
               <thead><tr className="sticky top-0 bg-white text-left text-[10.5px] uppercase tracking-wide text-[#9CA3AF] shadow-[inset_0_-1px_0_#E2DDD8]">
-                <th className="py-1.5">Date</th><th className="py-1.5 text-right">Working</th><th className="py-1.5 text-right">Production</th><th className="py-1.5 text-right">Efficiency</th>{canSalary && <th className="py-1.5 text-right">Salary</th>}
+                <th className="py-1.5">Date</th><th className="py-1.5 text-right">Working</th><th className="py-1.5 text-right">Production</th><th className="py-1.5 text-right">Efficiency</th>{canSalary && <th className="py-1.5 text-right">Labour</th>}
               </tr></thead>
               <tbody>
                 {openWorker.byDay.filter((d) => d.work > 0).map((d) => {
-                  const dv = eff(d.prod, d.work);
+                  const dv = d.helper ? null : eff(d.prod, d.work);
                   return (
                     <tr key={d.date} className="border-b border-[#F0ECE6]">
                       <td className="py-1.5 text-[#1F1D1B]">{d.date}</td>

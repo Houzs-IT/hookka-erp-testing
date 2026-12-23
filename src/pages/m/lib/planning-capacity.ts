@@ -13,9 +13,30 @@
 // pins every rule here against hand-computed fixtures AND greps the desktop
 // source for the constants and filters, so a desktop change fails the test.
 //
+// Deliberate differences from desktop (Batch 5, owner-approved):
+//   • ROLLING_WINDOW_DAYS = 12 working days (desktop Planning still uses 7) —
+//     the same N as the dashboard's CAPACITY_WORKING_DAYS (owner 2026-11-12:
+//     "every capacity figure uses 12 working days"). A test pins the two equal.
+//   • "Now" defaults to the Malaysia wall clock (nowMY), not the device clock,
+//     so "yesterday", "today" and "overdue" roll over at MY midnight.
+// Still NOT identical to the dashboard figure: the dashboard is server-side,
+// uses actual ?? est minutes and also counts a WORKED Sunday / holiday; this
+// port uses the jobCards-lite est minutes and skips every Sunday / holiday.
+//
 // Pure functions, `now` injectable, no React.
 // ===========================================================================
 import { jcMinutesTotal } from "../../../lib/job-card-minutes";
+import { mytWallClock } from "../../../lib/utils";
+
+/**
+ * "Now" on the Malaysia wall clock, as a LOCAL Date (its getFullYear / getDate /
+ * getDay / getHours read Malaysian time on any device). Every default `now` in
+ * the planning libs uses it, so the day rolls over at MY midnight.
+ */
+export function nowMY(): Date {
+  const w = mytWallClock();
+  return new Date(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate(), w.getUTCHours(), w.getUTCMinutes(), w.getUTCSeconds());
+}
 
 export type PlanJobCard = {
   id?: string;
@@ -45,6 +66,8 @@ export type PlanOrder = {
   currentDepartment?: string | null;
   targetEndDate?: string | null;
   customerDeliveryDate?: string | null;
+  /** The order's own Hookka Expected DD (sales_orders.hookkaExpectedDD, joined onto the list payload). */
+  hookkaExpectedDD?: string | null;
   jobCards: PlanJobCard[];
 };
 
@@ -62,7 +85,14 @@ export const PLAN_DEPARTMENTS = [
   { code: "PACKING", name: "Packing", shortName: "Packing" },
 ] as const;
 
-export const ROLLING_WINDOW_DAYS = 14;
+/**
+ * Rolling capacity window: the average of the last N working days (Mon–Sat,
+ * not a public holiday, ending yesterday, Malaysia time). Owner 2026-11-12:
+ * 12 working days — equal to dashboard-overview.ts CAPACITY_WORKING_DAYS.
+ * Every label derives from this constant.
+ */
+export const ROLLING_WINDOW_DAYS = 12;
+/** Capacity Loading chart history / horizon (same as desktop index.tsx). */
 export const LOADING_PAST_DAYS = 14;
 export const LOADING_FUTURE_DAYS = 21;
 
@@ -77,7 +107,7 @@ export function fmtISO(d: Date): string {
 }
 
 /** A working day = Mon-Sat and not a public holiday. Walks back from YESTERDAY. */
-export function recentWorkingDays(count: number, holidays: Set<string>, now: Date = new Date()): string[] {
+export function recentWorkingDays(count: number, holidays: Set<string>, now: Date = nowMY()): string[] {
   const days: string[] = [];
   const cursor = new Date(now);
   cursor.setHours(0, 0, 0, 0);
@@ -93,7 +123,7 @@ export function recentWorkingDays(count: number, holidays: Set<string>, now: Dat
 }
 
 /** Working days starting TODAY (today included). */
-export function upcomingWorkingDays(count: number, holidays: Set<string>, now: Date = new Date()): string[] {
+export function upcomingWorkingDays(count: number, holidays: Set<string>, now: Date = nowMY()): string[] {
   const days: string[] = [];
   const cursor = new Date(now);
   cursor.setHours(0, 0, 0, 0);
@@ -122,7 +152,7 @@ export function countWorkingDays(from: Date, to: Date, holidays: Set<string>): n
 
 export type ScopeRange = { from: string; to: string; workingDays: number; label: string };
 
-export function scopeRange(scope: CapacityScope, holidays: Set<string>, now: Date = new Date()): ScopeRange {
+export function scopeRange(scope: CapacityScope, holidays: Set<string>, now: Date = nowMY()): ScopeRange {
   const today = fmtISO(now);
   if (scope === "today") return { from: today, to: today, workingDays: 1, label: "Today" };
   if (scope === "week") {
@@ -153,7 +183,7 @@ const isDoneStatus = (s: string) => s === "COMPLETED" || s === "TRANSFERRED";
 const isOpenOrder = (o: PlanOrder) => o.status === "IN_PROGRESS" || o.status === "PENDING";
 
 /** Rolling daily capacity of one department (desktop capacityData, L981-995). */
-export function dailyCapacityOf(orders: PlanOrder[], deptCode: string, holidays: Set<string>, now: Date = new Date()): number {
+export function dailyCapacityOf(orders: PlanOrder[], deptCode: string, holidays: Set<string>, now: Date = nowMY()): number {
   const windowSet = new Set(recentWorkingDays(ROLLING_WINDOW_DAYS, holidays, now));
   let total = 0;
   for (const order of orders) {
@@ -209,7 +239,7 @@ export function buildCapacity(
   orders: PlanOrder[],
   scope: CapacityScope,
   holidays: Set<string>,
-  now: Date = new Date(),
+  now: Date = nowMY(),
 ): CapacitySummary {
   const range = scopeRange(scope, holidays, now);
   const today = fmtISO(now);
@@ -337,7 +367,7 @@ export function buildLoading(
   deptCode: string,
   category: LoadingCategory,
   holidays: Set<string>,
-  now: Date = new Date(),
+  now: Date = nowMY(),
 ): DeptLoading {
   const pastDays = recentWorkingDays(LOADING_PAST_DAYS, holidays, now);
   const pastIndex = new Set(pastDays);

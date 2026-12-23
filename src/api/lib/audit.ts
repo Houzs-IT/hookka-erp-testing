@@ -29,6 +29,7 @@
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { emitCounter } from "./observability";
+import { changedFields } from "./audit-diff";
 
 export type AuditAction =
   | "create"
@@ -47,7 +48,17 @@ export type AuditAction =
   | "role-change"
   | string; // open-ended for module-specific actions
 
-export type AuditSource = "ui" | "api" | "scan" | "admin" | "cron" | "system";
+/** A write that came in through the AI connector: an MCP token (mcpTokenId), or the person's in-app Approve of one (mcpApprovedWrite) — both set by auth-middleware.ts. */
+export function viaConnector(c: { get?: unknown }): boolean {
+  try {
+    const get = (c as { get: (k: string) => unknown }).get.bind(c);
+    return !!get("mcpTokenId") || get("mcpApprovedWrite") === true;
+  } catch {
+    return false;
+  }
+}
+
+export type AuditSource = "ui" | "api" | "scan" | "admin" | "cron" | "system" | "ai-connector";
 
 export interface AuditEvent {
   resource: string;     // "sales-orders" | "invoices" | "job-cards" | ...
@@ -56,6 +67,19 @@ export interface AuditEvent {
   before?: unknown;     // pre-state snapshot (null for create/action)
   after?: unknown;      // post-state snapshot (null for delete/action)
   source?: AuditSource; // default 'ui'
+}
+
+/**
+ * An "update" keeps the changed fields only, old -> new (owner 2026-12-13
+ * audit trail): two full snapshots become `{field: old}` / `{field: new}`.
+ * Every other action is stored as given.
+ */
+export function storedSnapshots(event: AuditEvent): { before: unknown; after: unknown } {
+  const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  if (event.action === "update" && isObj(event.before) && isObj(event.after)) {
+    return changedFields(event.before, event.after);
+  }
+  return { before: event.before, after: event.after };
 }
 
 /**
@@ -104,9 +128,10 @@ export async function buildAuditStatement(
     const ua = (c.req.header("user-agent") ?? "").slice(0, 256) || null;
 
     const id = `aud-${crypto.randomUUID().slice(0, 12)}`;
-    const beforeJson = event.before == null ? null : JSON.stringify(event.before);
-    const afterJson = event.after == null ? null : JSON.stringify(event.after);
-    const source: AuditSource = event.source ?? "ui";
+    const snap = storedSnapshots(event);
+    const beforeJson = snap.before == null ? null : JSON.stringify(snap.before);
+    const afterJson = snap.after == null ? null : JSON.stringify(snap.after);
+    const source: AuditSource = event.source ?? (viaConnector(c) ? "ai-connector" : "ui");
 
     // Sub-SELECT against users for the snapshot of actor displayName. If
     // the lookup misses (deleted user, race) we fall back to NULL — the
@@ -190,9 +215,10 @@ export async function emitAudit(
     const ua = (c.req.header("user-agent") ?? "").slice(0, 256) || null;
 
     const id = `aud-${crypto.randomUUID().slice(0, 12)}`;
-    const beforeJson = event.before == null ? null : JSON.stringify(event.before);
-    const afterJson = event.after == null ? null : JSON.stringify(event.after);
-    const source: AuditSource = event.source ?? "ui";
+    const snap = storedSnapshots(event);
+    const beforeJson = snap.before == null ? null : JSON.stringify(snap.before);
+    const afterJson = snap.after == null ? null : JSON.stringify(snap.after);
+    const source: AuditSource = event.source ?? (viaConnector(c) ? "ai-connector" : "ui");
 
     await c.var.DB
       .prepare(

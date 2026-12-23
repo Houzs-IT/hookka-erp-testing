@@ -10,6 +10,11 @@ import {
   splitCodeName,
 } from "@/lib/pdf-utils";
 import type { LetterheadInfo } from "@/lib/generate-purchase-order-pdf";
+import { deliverJsPdf, pdfFileName, type PdfOutputMode } from "./pdf-preview";
+import { isCancelledStatus, stampCancelledJsPdf } from "./pdf-cancelled-stamp";
+import { fitCodeColumn } from "./pdf-code-column";
+import { warehousePrintName } from "./pdf-warehouse";
+import { fitPhoto, grnPhotoCaption } from "./grn-photos";
 
 // ---------------------------------------------------------------------------
 // Main
@@ -24,7 +29,8 @@ export function generateGRNPdf(
   letterheadOverride?: LetterheadInfo,
   // returnDoc: hand back the built jsPDF instead of saving — lets the bulk
   // "Download PDF" action merge several GRNs into one file (see merge-pdf.ts).
-  opts?: { returnDoc?: boolean },
+  // mode: "view" opens the in-app preview instead of saving (review D1).
+  opts?: { returnDoc?: boolean; mode?: PdfOutputMode },
 ): jsPDF | void {
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
   const pageW = doc.internal.pageSize.getWidth();
@@ -90,7 +96,9 @@ export function generateGRNPdf(
   ry = lblVal(rightX, ry, "Date", fmtDate(data.date), rightMaxW);
   ry = lblVal(rightX, ry, "PO Ref", data.poRef ?? "-", rightMaxW);
   ry = lblVal(rightX, ry, "Supplier DO No.", data.doRef ?? data.supplierDoNo ?? "-", rightMaxW);
-  lblVal(rightX, ry, "Warehouse", data.warehouse ?? "-", rightMaxW);
+  // D6: the paper names the warehouse the goods were received at (was an
+  // always-"-" Warehouse row: no caller passed one).
+  lblVal(rightX, ry, "Received At", warehousePrintName(data.warehouse), rightMaxW);
 
   let y = Math.max(ly, ry) + 2;
 
@@ -121,6 +129,13 @@ export function generateGRNPdf(
       String(item.rejectedQty ?? 0),
       String(item.acceptedQty ?? 0),
     ];
+  });
+  // D5: the item code stays on one line — the column fits the longest code
+  // (22 mm floor, 40 mm cap; Description absorbs it), font shrinks last.
+  const codeCol = fitCodeColumn(doc, tableBody.map((r) => r[1]), {
+    minWidth: 22,
+    maxWidth: 40,
+    fontStyle: "normal",
   });
 
   autoTable(doc, {
@@ -160,7 +175,7 @@ export function generateGRNPdf(
     },
     columnStyles: {
       0: { cellWidth: 9, halign: "center" },
-      1: { cellWidth: 22 },
+      1: { cellWidth: codeCol.cellWidth, fontSize: codeCol.fontSize },
       2: { cellWidth: 28 },
       3: { cellWidth: "auto" },
       4: { cellWidth: 19, halign: "right" },
@@ -222,6 +237,34 @@ export function generateGRNPdf(
     doc.text("Name / Date / Stamp", sigPositions[i], y + 23.5);
   }
 
+  // --- Receipt photos (review C2-4): two per page after the GRN itself. ---
+  // `data.photos` = JPEG data URLs, already downscaled by loadGrnPhotoDataUrls.
+  const photos: string[] = Array.isArray(data.photos) ? data.photos.filter((p: unknown) => typeof p === "string" && p) : [];
+  if (photos.length > 0) {
+    const top = 36;
+    const bottom = pageH - 24;
+    const slotH = (bottom - top - 8) / 2;
+    for (let i = 0; i < photos.length; i++) {
+      const slot = i % 2;
+      if (slot === 0) {
+        doc.addPage();
+        drawSectionLabel(doc, `Receipt photos — ${data.grnNo ?? ""}`, top - 10);
+      }
+      const y0 = top + slot * (slotH + 8);
+      try {
+        const props = doc.getImageProperties(photos[i]);
+        const fit = fitPhoto(props.width, props.height, cw, slotH - 8);
+        doc.addImage(photos[i], "JPEG", margin + (cw - fit.width) / 2, y0, fit.width, fit.height);
+      } catch {
+        /* unreadable image — caption only */
+      }
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7);
+      doc.setTextColor(...PDF.faint);
+      doc.text(grnPhotoCaption(i, photos.length), margin, y0 + slotH - 2);
+    }
+  }
+
   // --- Footer (all pages — shared DO/SI footer) ---
   // HOOKKA prints via the shared drawDocFooter; sister-company letterheads
   // keep their OWN name in the footer line, drawn in the same hairline style.
@@ -256,8 +299,10 @@ export function generateGRNPdf(
     doc.text(`Page ${p} of ${totalPages}`, pageW - margin, pageH - 16, { align: "right" });
   }
 
+  // A cancelled GRN prints a red CANCELLED stamp on every page (review D2).
+  if (isCancelledStatus(data.status)) stampCancelledJsPdf(doc);
   if (opts?.returnDoc) return doc;
-  doc.save(`${data.grnNo ?? "GRN"}.pdf`);
+  deliverJsPdf(doc, pdfFileName(data.grnNo, data.supplierName, "GRN"), opts?.mode);
 }
 
 // Merge several Goods Received Notes into ONE downloadable PDF (GRN list →

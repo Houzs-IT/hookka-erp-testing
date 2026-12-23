@@ -1,3 +1,4 @@
+import { isPickableWorker } from "@/lib/worker";
 import { useEffect, useState, useCallback, useMemo, startTransition } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { useNavigate } from "react-router-dom";
@@ -180,10 +181,7 @@ const HOURS_PER_DAY = 9;
 // days, Mon-Sat); shortened to 7 so the average reflects more
 // recent production reality. Pull out as a single constant so a
 // future "make this configurable per-dept" lands in one place.
-// Back to 14 on 2026-10-08 (owner), together with the dashboard's Plant
-// Load card (ROLLING_DAYS in api/routes/dashboard-overview.ts) so both
-// pages show the same capacity.
-const ROLLING_WINDOW_DAYS = 14;
+const ROLLING_WINDOW_DAYS = 7;
 
 // Wei Siang 2026-05-15: Capacity Loading chart window. Operator
 // asked for ~21 days total split as "past production" + "future
@@ -468,7 +466,9 @@ export default function PlanningPage() {
   // POs don't need scheduling. Cuts wire payload ~60% + parse cost on
   // the page-load spinner. Mirrors the Phase 4 fix on the Production
   // dept page. Server-side snapshot cache (Phase 6) also applies for
-  // free since this hits the same /api/production-orders endpoint.
+  // free since this hits the same /api/production-orders endpoint; the
+  // excludeCompleted=true + jobCards-lite variant is warmed by the
+  // warm-lists cron (warmPoListPlanningVariant) so it never cold-blocks.
   const { data: ordersResp, loading: ordersLoading, refresh: refreshOrders } = useCachedJson<{ data?: ProductionOrder[] }>("/api/production-orders?fields=minimal&include=jobCards-lite&excludeCompleted=true");
   const { data: workersResp, loading: workersLoading, refresh: refreshWorkers } = useCachedJson<{ data?: Worker[] }>("/api/workers");
   const { data: schedResp, refresh: refreshSched } = useCachedJson<{ data?: ScheduleEntry[] }>("/api/scheduling");
@@ -959,8 +959,8 @@ export default function PlanningPage() {
       const deptWorkers = workers.filter(
         (w) =>
           w.departmentCode === dept.code &&
-          w.status === "ACTIVE" &&
-          !/^TEST/i.test(w.empNo || ""),
+          // Employed today by the one rule (owner 2026-11-21).
+          isPickableWorker(w),
       );
       const workerCount = deptWorkers.length;
       // Average working hours per day across this dept's active
@@ -2556,7 +2556,7 @@ export default function PlanningPage() {
                                 style={{ height: `${barHeightPct}%` }}
                               />
                               {/* 100% reference: a tick at the height
-                                  that = 14-day capacity on this dept's
+                                  that = 7-day capacity on this dept's
                                   own scale. Adjacent ticks line up into
                                   a continuous dashed rule across the
                                   whole chart. */}

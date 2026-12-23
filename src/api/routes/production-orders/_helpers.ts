@@ -4,21 +4,28 @@
 // declarations (types, mappers, cascades, cache + id helpers). All route
 // handlers remain in production-orders.ts, which imports/re-exports from here.
 // ---------------------------------------------------------------------------
+import { combineSofaGroupSpecials, sofaGroupKey } from "../../../lib/sofa-group-specials";
+import { buildPoSearchClause, SEARCH_ROW_CAP } from "./po-search";
 import type { Context } from "hono";
 import { canAdvanceToReadyToShip, READY_TO_SHIP_FROM_SQL } from "../../lib/ready-to-ship-guard";
 import { cardsBeforePackingDone, isPillow } from "../../../lib/delivery-pipeline";
-import { runSelfApply } from "../../lib/self-apply";
+import { runSelfApply, memoizeSelfApply } from "../../lib/self-apply";
 import {
-  sequenceBlockers,
   transitionConsumesUpstream,
   blockerMessage,
   type SequenceBlocker,
+  type SequenceCard,
 } from "../../lib/sequence-lock";
+import { coveringFabCut, enforcedSequenceBlockers, SEQUENCE_UNLOCK_ROLES } from "../../lib/sequence-lock-scope";
+import {
+  validateUnlockReason,
+  type UnlockReasonCode,
+} from "../../lib/sequence-unlock-reasons";
 import type { Env } from "../../worker";
 import { postProductionOrderCompletion } from "../../lib/fg-completion";
 import { archiveUnionSource } from "../../lib/archive-union";
 import {
-  consumeRawMaterialsForPO,
+  consumeRawMaterialsForJobCard,
   postJobCardLabor,
 } from "../../lib/po-cost-cascade";
 import {
@@ -39,6 +46,8 @@ import {
   reconcileCompletedAt,
 } from "../../lib/job-card-completed-at";
 import { emitAudit } from "../../lib/audit";
+import { actorName as requestActorName } from "../../lib/actor-name";
+import { sentTransition } from "../../lib/job-card-sent";
 import { applyPackingRack } from "../../lib/packing-rack-write";
 import { getOrgId, tryGetOrgId, DEFAULT_ORG_ID } from "../../lib/tenant";
 import {
@@ -50,8 +59,8 @@ import {
 // before we narrate what changed; a write failure here does NOT roll the
 // UPDATE back (events are audit-only, not the transactional source).
 import {
-  buildJobCardEventStatement,
   diffJobCardEvents,
+  recordJobCardEvents,
 } from "../../lib/job-card-events";
 // Google Sheets sync (fire-and-forget). Helper silently no-ops when
 // GOOGLE_SHEETS_SA_KEY is missing — see docs/SHEETS-SYNC.md.
@@ -66,9 +75,9 @@ import {
   loadLeadTimes,
   leadDaysFor,
   addDays,
-  DEPT_ORDER,
   type LeadTimeMap,
 } from "../../lib/lead-times";
+import { refreshCurrentDepartment } from "../../lib/po-current-department";
 // HB-only completion gate (commit 9086352 + this commit). When a BEDFRAME PO
 // carries specialOrder "Headboard Only", the SO/CO line really is HB-only —
 // any DIVAN job_cards are either (a) filtered out at PO creation by the
@@ -103,6 +112,10 @@ import {
   poOrphanedUpstream,
   wipTerminalCards,
 } from "../../lib/wip-expected";
+import { branchEndsBelow, directUpstreamInBranch, isSideStart } from "../../lib/branch-upstream";
+import { wipItemType } from "../../lib/wip-reset";
+import { todayYmdMY } from "../../../lib/utils";
+import { mytYymm } from "../../../lib/doc-number";
 
 // Self-applying migrations for the production-orders / job-cards space.
 // Mirrors the pattern in src/api/routes/sales-orders.ts:1492 — each ALTER
@@ -114,10 +127,19 @@ import {
 // stop double-printing the same sheet.
 export let pendingMigrations: Promise<void> | null = null;
 export function ensurePendingMigrations(db: D1Database): Promise<void> {
-  if (pendingMigrations) return pendingMigrations;
-  pendingMigrations = (async () => {
+  return memoizeSelfApply(() => pendingMigrations, (p) => { pendingMigrations = p; }, async () => {
     const stmts = [
       "ALTER TABLE job_cards ADD COLUMN IF NOT EXISTS distributedAt TEXT",
+      // Who ticked "Sent" (display name), set by the server on the PATCH.
+      "ALTER TABLE job_cards ADD COLUMN IF NOT EXISTS distributed_by TEXT",
+      // Sequence-unlock audit (PRD T-013 R10/R12, 2026-09-17). The weekly
+      // review groups by these; `reason` stays the human sentence. Mirrored in
+      // migrations-postgres/0262_scan_override_audit_reason_code.sql for the record
+      // — this ensure is what reaches prod.
+      "ALTER TABLE scan_override_audit ADD COLUMN IF NOT EXISTS reason_code TEXT",
+      "ALTER TABLE scan_override_audit ADD COLUMN IF NOT EXISTS department_code TEXT",
+      "ALTER TABLE scan_override_audit ADD COLUMN IF NOT EXISTS blocked_by TEXT",
+      "ALTER TABLE scan_override_audit ADD COLUMN IF NOT EXISTS actor_kind TEXT",
       // ON HOLD reason columns (BUG-2026-06-24-008). The production list READ
       // joins sales_orders / consignment_orders and SELECTs
       // hold_reason/held_by/held_at (attachCustomerSO). Those columns are added
@@ -206,14 +228,7 @@ export function ensurePendingMigrations(db: D1Database): Promise<void> {
          ON wip_cascade_log (org_id, job_card_id, applied_at DESC)`,
     ];
     await runSelfApply(db, "production-orders", stmts);
-  })().catch((err) => {
-    // A FAILED round must not be remembered as done — otherwise one
-    // transient blip leaves the column unapplied for the life of this
-    // isolate. Dropping the memo lets the next request retry.
-    pendingMigrations = null;
-    throw err;
   });
-  return pendingMigrations;
 }
 
 // Local helper — push one JC row to the matching dept tab on the live
@@ -379,6 +394,9 @@ export type JobCardRow = {
   // Toggled via PATCH /api/production-orders/:id with `{ jobCardId,
   // distributedAt }`. Migration: see ensurePendingMigrations above.
   distributedAt: string | null;
+  // Who ticked Sent. postgres.js camelCases the key; snake kept as fallback.
+  distributedBy?: string | null;
+  distributed_by?: string | null;
 };
 
 export type PiecePicRow = {
@@ -489,6 +507,7 @@ export function rowToJobCard(
     overdue: r.overdue ?? "",
     rackingNumber: r.rackingNumber ?? undefined,
     distributedAt: r.distributedAt ?? null,
+    distributedBy: r.distributedBy ?? r.distributed_by ?? null,
     piecePics: myPics.length > 0 ? myPics : undefined,
   };
 }
@@ -535,6 +554,8 @@ export type MinimalJobCardOut = {
   // or null if it hasn't been sent yet. Drives the dept sheet's "Sent"
   // checkbox.
   distributedAt: string | null;
+  // Display name of who ticked Sent; null for rows sent before it was recorded.
+  distributedBy: string | null;
   // Predicted fabric usage in meters for this JC. Populated only for
   // FAB_CUT JCs; 0 / undefined for every other dept (they don't consume
   // fabric — they transform WIP). Computed from bom_templates.wipComponents
@@ -688,7 +709,7 @@ export function rowToMinimalJobCard(
     !!bomByProductCode;
   // Slim path: non-active, non-FC JC on a dept-filtered request only
   // renders as a date pill in the row's `sched_<DEPT>.sortKey` column.
-  // Drop fields the renderer never reads (wipCode, wipType, wipLabel,
+  // Drop fields the renderer never reads (wipCode, wipLabel,
   // wipQty, pic1Id/pic1Name/pic2Id/pic2Name, productionTimeMinutes,
   // estMinutes, category, rackingNumber, piecesTotal/piecesDone,
   // distributedAt, fabricUsageMeters). Saves ~70% per JC on the wire,
@@ -724,6 +745,8 @@ export function rowToMinimalJobCard(
         leadTimeMap,
       ),
       wipKey: r.wipKey ?? undefined,
+      // The padlock reads it: a divan's frame does not hold its Upholstery.
+      wipType: r.wipType ?? undefined,
       branchKey: r.branchKey ?? undefined,
       prerequisiteMet: Boolean(r.prerequisiteMet),
       completedDate: r.completedDate,
@@ -740,6 +763,7 @@ export function rowToMinimalJobCard(
       piecesTotal: undefined as unknown as number,
       piecesDone: undefined as unknown as number,
       distributedAt: undefined as unknown as null,
+      distributedBy: undefined as unknown as null,
     };
   }
   const fabricUsageMeters =
@@ -786,6 +810,7 @@ export function rowToMinimalJobCard(
     piecesTotal,
     piecesDone,
     distributedAt: r.distributedAt ?? null,
+    distributedBy: r.distributedBy ?? r.distributed_by ?? null,
     fabricUsageMeters,
   };
 }
@@ -1135,6 +1160,7 @@ export function rowsToPOsBatch(
         overdue: j.overdue ?? "",
         rackingNumber: j.rackingNumber ?? undefined,
         distributedAt: j.distributedAt ?? null,
+        distributedBy: j.distributedBy ?? j.distributed_by ?? null,
         piecePics: myPics.length > 0 ? myPics : undefined,
       };
     });
@@ -1515,6 +1541,68 @@ export async function attachCustomerSO(
     p.heldBy = hold?.heldBy || "";
     p.heldAt = hold?.heldAt || "";
   }
+  await attachSofaGroupSpecials(db, pos as unknown as SofaGroupPo[]);
+}
+
+type SofaGroupPo = {
+  salesOrderId: string;
+  consignmentOrderId: string;
+  itemCategory?: string;
+  productCode?: string;
+  fabricCode?: string;
+  specialOrder?: string | null;
+  groupSpecialOrder?: string;
+};
+
+/**
+ * Owner 2026-12-08 (SO-2611-442): a sofa set's fabric is cut on ONE merged Fab
+ * Cut job card on the first module's PO, so the Fab Cut row / print / sticker
+ * read only that PO's special. Attach `groupSpecialOrder` = every module's
+ * special in the same SO/CO + model + fabric. Siblings are read from the DB, not
+ * from `pos`: the Fab Cut list only carries POs that own a Fab Cut card.
+ */
+export async function attachSofaGroupSpecials(db: D1Database, pos: SofaGroupPo[]): Promise<void> {
+  const sofa = pos.filter((p) => (p.itemCategory || "").toUpperCase() === "SOFA" && (p.salesOrderId || p.consignmentOrderId));
+  if (sofa.length === 0) return;
+  const soIds = Array.from(new Set(sofa.map((p) => p.salesOrderId).filter(Boolean)));
+  const coIds = Array.from(new Set(sofa.filter((p) => !p.salesOrderId).map((p) => p.consignmentOrderId).filter(Boolean)));
+  const CHUNK = 200;
+  const queries: Promise<{ results?: Array<{ salesOrderId: string | null; consignmentOrderId: string | null; productCode: string | null; fabricCode: string | null; specialOrder: string | null; lineNo: number | null }> }>[] = [];
+  const read = (col: "salesOrderId" | "consignmentOrderId", ids: string[]) => {
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const slice = ids.slice(i, i + CHUNK);
+      queries.push(
+        db
+          .prepare(
+            `SELECT salesOrderId, consignmentOrderId, productCode, fabricCode, specialOrder, lineNo FROM production_orders WHERE itemCategory = 'SOFA' AND status <> 'CANCELLED' AND ${col} IN (${slice.map(() => "?").join(",")})`,
+          )
+          .bind(...slice)
+          .all(),
+      );
+    }
+  };
+  read("salesOrderId", soIds);
+  read("consignmentOrderId", coIds);
+  const groups = new Map<string, Array<{ productCode: string; specialOrder: string; lineNo: number }>>();
+  for (const res of await Promise.all(queries)) {
+    for (const r of res.results ?? []) {
+      const key = sofaGroupKey(r.salesOrderId || r.consignmentOrderId, r.productCode, r.fabricCode);
+      if (!key) continue;
+      const list = groups.get(key) ?? [];
+      list.push({ productCode: r.productCode || "", specialOrder: r.specialOrder || "", lineNo: Number(r.lineNo) || 0 });
+      groups.set(key, list);
+    }
+  }
+  const combined = new Map<string, string>();
+  for (const [key, list] of groups) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => a.lineNo - b.lineNo);
+    combined.set(key, combineSofaGroupSpecials(list));
+  }
+  for (const p of sofa) {
+    const g = combined.get(sofaGroupKey(p.salesOrderId || p.consignmentOrderId, p.productCode, p.fabricCode));
+    if (g !== undefined) p.groupSpecialOrder = g;
+  }
 }
 
 export async function fetchFilteredPOs(
@@ -1542,6 +1630,9 @@ export async function fetchFilteredPOs(
   // customers' production orders). Passed in rather than resolved here because
   // this helper takes a db handle, not a request context. Null = unscoped.
   customerScope: { clause: string; binds: string[] } | null = null,
+  // Top-bar search (HK-0225): match the nine searchable fields in SQL. Null = no search.
+  searchTerm: string | null = null,
+  searchLimit: number = SEARCH_ROW_CAP,
 ): Promise<ProductionOrderOut[] | MinimalPOOut[]> {
   // Load the (category, deptCode) → days map once per request. Drives the
   // derived `expectedDueDate` field on each JC — the FE compares it
@@ -1716,17 +1807,25 @@ export async function fetchFilteredPOs(
   // sit at the end of every bind list below.
   const custWhere = customerScope?.clause ? ` AND ${customerScope.clause}` : "";
   const custBinds = customerScope?.binds ?? [];
+  // Search is ANDed before the customer scope and carries no status test, so a
+  // COMPLETED order is found by its customer name (HK-0225).
+  const search = searchTerm !== null ? buildPoSearchClause(searchTerm) : null;
+  const searchWhere = search ? ` AND ${search.sql}` : "";
+  const searchBinds = search?.binds ?? [];
   // The PO row-selection predicate, factored out so the job-card fetch can
   // reuse it verbatim as a sub-select (see jcNarrowWhere below). Keeping ONE
   // definition is what guarantees the two stay in lockstep — a JC fetch scoped
   // to a DIFFERENT PO set than the PO fetch would silently drop job cards.
   const poWhereSql = hasFilter
-    ? `orgId = ? AND status IN (${placeholders})${excludeCompletedWhere}${deptScopeWhere}${dueWhere}${catWhere}${scopeWhere}${custWhere}`
-    : `orgId = ?${excludeCompletedWhere}${deptScopeWhere}${dueWhere}${catWhere}${scopeWhere}${custWhere}`;
+    ? `orgId = ? AND status IN (${placeholders})${excludeCompletedWhere}${deptScopeWhere}${dueWhere}${catWhere}${scopeWhere}${searchWhere}${custWhere}`
+    : `orgId = ?${excludeCompletedWhere}${deptScopeWhere}${dueWhere}${catWhere}${scopeWhere}${searchWhere}${custWhere}`;
   const poWhereBinds: unknown[] = hasFilter
-    ? [orgId, ...(statuses as string[]), ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...custBinds]
-    : [orgId, ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...custBinds];
-  const poSql = `SELECT * FROM ${poSource} WHERE ${poWhereSql} ORDER BY created_at DESC, id DESC`;
+    ? [orgId, ...(statuses as string[]), ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...searchBinds, ...custBinds]
+    : [orgId, ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...searchBinds, ...custBinds];
+  // A search keeps only the newest searchLimit + 1 matches (the extra row
+  // proves a cut). Same ORDER BY in the job-card sub-select, so both name the same orders.
+  const searchLimitSql = search ? ` LIMIT ${searchLimit + 1}` : "";
+  const poSql = `SELECT * FROM ${poSource} WHERE ${poWhereSql} ORDER BY created_at DESC, id DESC${searchLimitSql}`;
   const poStmt = db.prepare(poSql).bind(...poWhereBinds);
   // Scope the full-org job-card fetch to the POs this request actually returns.
   //
@@ -1741,7 +1840,7 @@ export async function fetchFilteredPOs(
   // Rows dropped here are exactly the rows rowToMinimalPO already discarded —
   // a job card whose productionOrderId matches no returned PO can never be
   // attached to one — so the response is unchanged, not merely similar.
-  const jcNarrowWhere = ` WHERE orgId = ? AND productionOrderId IN (SELECT id FROM ${poSource} WHERE ${poWhereSql})`;
+  const jcNarrowWhere = ` WHERE orgId = ? AND productionOrderId IN (SELECT id FROM ${poSource} WHERE ${poWhereSql} ORDER BY created_at DESC, id DESC${searchLimitSql})`;
   const jcNarrowBinds: unknown[] = [orgId, ...poWhereBinds];
 
   // Dept-narrowing: when caller passes ?dept=FOAM (etc.), return JCs
@@ -1855,18 +1954,16 @@ export async function fetchFilteredPOs(
                 WHERE jcfg.productionOrderId = jc.productionOrderId
                   AND jcfg.departmentCode = ?
                   AND jcfg.wipKey = 'FG')
-        )`) +
-      // Only the listed POs' cards: cards of any other PO are never attached to a row.
-      ` AND jc.productionOrderId IN (SELECT id FROM ${poSource} WHERE ${poWhereSql})`
+        )`)
     : "";
   // Positional binds for jcWhereDept, kept in lockstep with the SQL above
   // so the two call sites below can't drift. 8 binds for the PO-set
   // membership filter; +3 deptFilter binds for the row-level wipKey narrow
-  // when it's present (every dept except FAB_CUT); then the PO list's own binds.
-  const jcWhereBinds: unknown[] = deptFilter
+  // when it's present (every dept except FAB_CUT).
+  const jcWhereBinds: string[] = deptFilter
     ? skipRowNarrow
-      ? [orgId, orgId, orgId, deptFilter, orgId, deptFilter, orgId, deptFilter, ...poWhereBinds]
-      : [orgId, orgId, orgId, deptFilter, orgId, deptFilter, orgId, deptFilter, deptFilter, deptFilter, deptFilter, ...poWhereBinds]
+      ? [orgId, orgId, orgId, deptFilter, orgId, deptFilter, orgId, deptFilter]
+      : [orgId, orgId, orgId, deptFilter, orgId, deptFilter, orgId, deptFilter, deptFilter, deptFilter, deptFilter]
     : [];
 
   // Pre-load BOM templates ONCE for this request so the per-FAB_CUT-JC
@@ -2504,26 +2601,37 @@ export async function ensurePiecePicsForJc(
           `INSERT INTO piece_pics
              (jobCardId, pieceNo, pic1Id, pic1Name, pic2Id, pic2Name,
               completedAt, lastScanAt, boundStickerKey)
-           VALUES (?, ?, NULL, '', NULL, '', NULL, NULL, NULL)`,
+           VALUES (?, ?, NULL, '', NULL, '', NULL, NULL, NULL)
+           ON CONFLICT DO NOTHING`,
         )
         .bind(jc.id, i),
     );
   }
   if (inserts.length > 0) {
+    // Two first scans of a card both see no slots and both insert. The loser
+    // hits piece_pics_jc_piece_uniq; DO NOTHING lets it read the winner's rows
+    // instead of a 500 (BUG-2026-12-02-704).
     await db.batch(inserts);
   }
   const refreshed = await db
     .prepare("SELECT * FROM piece_pics WHERE jobCardId = ? ORDER BY pieceNo")
     .bind(jc.id)
     .all<PiecePicRow>();
-  return refreshed.results ?? [];
+  const rows2 = refreshed.results ?? [];
+  // DO NOTHING has no target, so it also swallows a primary-key clash (a
+  // stale id sequence). Fail loudly then, instead of scanning against no slots.
+  if (rows2.length === 0) {
+    throw new Error(`piece_pics slots were not created for job card ${jc.id}`);
+  }
+  return rows2;
 }
 
 // Month-based SOH counter.
 export async function nextSOHNumber(db: D1Database): Promise<string> {
   const now = new Date();
-  const yy = String(now.getFullYear()).slice(-2);
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const yymmMy = mytYymm(now);
+  const yy = yymmMy.slice(0, 2);
+  const mm = yymmMy.slice(2);
   const prefix = `SOH-${yy}${mm}-`;
   const res = await db
     .prepare(
@@ -2686,7 +2794,7 @@ async function resolveUpstreamWip(
   allJcRows: JobCardRow[],
   deptUpper: string,
   wipKey: string | null | undefined,
-): Promise<{ label: string | null; wipQty: number | null }> {
+): Promise<{ label: string | null; wipQty: number | null; side: { label: string; qty: number }[] }> {
   let upstreamLabel: string | null = null;
   // What the UPSTREAM card put into that row. The producer-add below binds
   // the producing card's own `wipQty`, so a set-level consume has to take
@@ -2695,19 +2803,19 @@ async function resolveUpstreamWip(
   // more than one piece. Always read off the same card the label came from,
   // so the two can never describe different cards.
   let upstreamWipQty: number | null = null;
+  // A side-start step feeding this card next to its main-line upstream: Foam
+  // Bonding takes the webbed frame AND the cut foam (branch-upstream.ts). Each
+  // gives up exactly what its own completion put in.
+  const side: { label: string; qty: number }[] = [];
   if (wipKey) {
-    const myBranch = jcRow.branchKey ?? "";
-    const children = allJcRows
-      .filter(
-        (j) =>
-          j.wipKey === wipKey &&
-          (j.branchKey ?? "") === myBranch &&
-          j.sequence < jcRow.sequence,
-      )
-      .sort((a, b) => b.sequence - a.sequence);
-    if (children[0]?.wipLabel) {
-      upstreamLabel = children[0].wipLabel;
-      upstreamWipQty = children[0].wipQty ?? null;
+    for (const up of directUpstreamInBranch(jcRow, allJcRows)) {
+      if (!up.wipLabel) continue;
+      if (isSideStart(up)) {
+        side.push({ label: up.wipLabel, qty: up.wipQty || poRow.quantity || 1 });
+      } else {
+        upstreamLabel = up.wipLabel;
+        upstreamWipQty = up.wipQty ?? null;
+      }
     }
   }
   // Option C fallback: FAB_SEW's upstream FC is no longer per-piece on
@@ -2808,7 +2916,7 @@ async function resolveUpstreamWip(
       }
     }
   }
-  return { label: upstreamLabel, wipQty: upstreamWipQty };
+  return { label: upstreamLabel, wipQty: upstreamWipQty, side };
 }
 
 // ---------------------------------------------------------------------------
@@ -2995,14 +3103,7 @@ export async function applyWipInventoryChange(
 
   const isUpholstery = deptCodeRaw === "UPHOLSTERY";
 
-  const shortType = (() => {
-    const t = (wipType || "").toUpperCase();
-    if (t === "HEADBOARD") return "HB";
-    if (t === "SOFA_BASE") return "BASE";
-    if (t === "SOFA_CUSHION") return "CUSHION";
-    if (t === "SOFA_ARMREST") return "ARMREST";
-    return t || "WIP";
-  })();
+  const shortType = wipItemType(wipType);
 
   // Generic upstream-consume gate — fires on IN_PROGRESS OR COMPLETED for
   // every non-UPH, non-FAB_CUT, non-WOOD_CUT dept. (PACKING is already
@@ -3106,20 +3207,11 @@ export async function applyWipInventoryChange(
       // TERMINAL of each branch — the deepest card below UPH within each
       // branchKey. Every revert therefore handed back stock to cards that were
       // never decremented, on top of `settlePoTerminalWip`'s own mirror. The
-      // refund now walks the identical `byBranch` map the forward path builds,
+      // refund now walks the identical `branchEndsBelow` set the forward path does,
       // so the two are exact inverses and a revert cannot inflate a row.
       if (wipKey) {
-        const byBranch = new Map<string, JobCardRow>();
-        for (const j of allJcRows) {
-          if (j.wipKey !== wipKey) continue;
-          if (j.sequence >= jcRow.sequence) continue;
-          if (!j.wipLabel) continue;
-          const bk = j.branchKey ?? "";
-          const cur = byBranch.get(bk);
-          if (!cur || j.sequence > cur.sequence) byBranch.set(bk, j);
-        }
         const upstreamLabels = new Set<string>();
-        for (const [, terminal] of byBranch) {
+        for (const terminal of branchEndsBelow(jcRow, allJcRows.filter((j) => j.wipLabel))) {
           if (terminal.wipLabel) upstreamLabels.add(terminal.wipLabel);
         }
         for (const label of upstreamLabels) {
@@ -3166,6 +3258,12 @@ export async function applyWipInventoryChange(
       const up = await resolveUpstreamWip(db, poRow, jcRow, allJcRows, deptUpper, wipKey);
       const refundLabel = up.label;
       const refundUpstreamWipQty = up.wipQty;
+      for (const s of up.side) {
+        await db
+          .prepare("UPDATE wip_items SET stockQty = stockQty + ? WHERE code = ?")
+          .bind(s.qty, s.label)
+          .run();
+      }
       if (refundLabel) {
         // Option C dedup-aware refund: forward consume only fired ONCE
         // per merge group (first DONE sibling). Refund must mirror that:
@@ -3270,6 +3368,24 @@ export async function applyWipInventoryChange(
       const up = await resolveUpstreamWip(db, poRow, jcRow, allJcRows, deptUpper, wipKey);
       upstreamLabel = up.label;
       upstreamWipQty = up.wipQty;
+      for (const s of up.side) {
+        await db
+          .prepare(
+            `INSERT INTO wip_items (id, code, type, relatedProduct, deptStatus, stockQty, status)
+             VALUES (?, ?, ?, ?, ?, ?, 'PENDING')
+             ON CONFLICT (org_id, code) DO UPDATE SET
+               stockQty = wip_items.stockQty + EXCLUDED.stockQty`,
+          )
+          .bind(
+            `wip-dyn-${crypto.randomUUID().slice(0, 8)}`,
+            s.label,
+            shortType,
+            poRow.productCode ?? "",
+            "PENDING",
+            -s.qty,
+          )
+          .run();
+      }
     }
     if (!wasActive && upstreamLabel) {
       // Option C — when the upstream is a MERGED FC ("X | (FC)" label),
@@ -3423,18 +3539,7 @@ export async function applyWipInventoryChange(
         // upstream wipKey sibling into a Set and decremented all of them,
         // which for a sofa Base BOM (6 upstream JCs) wrote 6 separate
         // -consumeQty entries instead of 2 (one per branch terminal).
-        const byBranch = new Map<string, JobCardRow>();
-        for (const j of allJcRows) {
-          if (j.wipKey !== wipKey) continue;
-          if (j.sequence >= jcRow.sequence) continue;
-          if (!j.wipLabel) continue;
-          const bk = j.branchKey ?? "";
-          const cur = byBranch.get(bk);
-          if (!cur || j.sequence > cur.sequence) {
-            byBranch.set(bk, j);
-          }
-        }
-        for (const [, terminal] of byBranch) {
+        for (const terminal of branchEndsBelow(jcRow, allJcRows.filter((j) => j.wipLabel))) {
           const label = terminal.wipLabel!;
           // BUG-2026-04-27-013: cascade consume always decrements (no
           // MAX clamp). If the upstream wip_items row doesn't exist
@@ -3706,7 +3811,10 @@ export async function cascadeUpholsteryToSO(
     .bind(...sibIds)
     .all<JobCardRow>();
   const preJcs = jcRes.results ?? [];
-  if (preJcs.length === 0) return;
+  // HK-0118: an SO with no card before PACKING still runs the rollback half,
+  // or un-completing its cards leaves it READY_TO_SHIP with nothing finished.
+  // Pillow-only SOs reach READY_TO_SHIP here, before PACKING (isPillow).
+  if (preJcs.length === 0 && so.status !== "READY_TO_SHIP") return;
   const uphJcs = preJcs.filter((j) => j.departmentCode === "UPHOLSTERY");
 
   // HB-only sibling POs: drop their DIVAN UPHOLSTERY JCs so the readiness
@@ -3815,7 +3923,8 @@ export async function cascadeUpholsteryToCO(
     .bind(...sibIds)
     .all<JobCardRow>();
   const preJcs = jcRes.results ?? [];
-  if (preJcs.length === 0) return;
+  // HK-0118: see the SO twin.
+  if (preJcs.length === 0 && co.status !== "READY_TO_SHIP") return;
   const uphJcs = preJcs.filter((j) => j.departmentCode === "UPHOLSTERY");
 
   // HB-only sibling POs: drop their DIVAN UPHOLSTERY JCs (see SO twin above
@@ -4371,7 +4480,7 @@ export async function recomputePoStatusAndProgress(
     newCompletedDate =
       dates.length > 0
         ? dates[dates.length - 1]
-        : (poRow.completedDate ?? new Date().toISOString().slice(0, 10));
+        : (poRow.completedDate ?? todayYmdMY());
   }
 
   const statusChanged = poRow.status !== derivedStatus;
@@ -4466,7 +4575,7 @@ export async function applyPoUpdate(
   // `today` still feeds completed_date, which is date-only BY DESIGN and stays
   // that way. What was missing is the instant beside it — `nowIso` is now also
   // stored, in job_cards.completed_at.
-  const today = nowIso.split("T")[0];
+  const today = todayYmdMY();
   // Migrations are inert on deploy (CLAUDE.md) — job_cards.completed_at reaches
   // prod only through this awaited self-apply, and it must land before the
   // first statement below that mentions the column.
@@ -4479,12 +4588,6 @@ export async function applyPoUpdate(
     .all<JobCardRow>();
   const allJcRows = jcRes.results ?? [];
 
-  // currentDepartment is the only PO scalar derived inline — it doesn't
-  // belong in recomputePoStatusAndProgress (that helper is shared with
-  // the backfill endpoint where currentDepartment isn't on the rewrite
-  // surface). status / progress / completedDate are derived off the JC
-  // view by the helper.
-  let updatedCurrentDept = existing.currentDepartment ?? "";
   // BUG-2026-04-27-020: track when this PATCH rolls a UPHOLSTERY JC out of
   // a DONE state so the SO-rollback companion to cascadeUpholsteryToSO
   // fires after the JC + PO UPDATEs commit. Set inside the body.jobCardId
@@ -4529,34 +4632,21 @@ export async function applyPoUpdate(
     //     thing that waits for all of them.
     //   · 2026-06-08 — `prerequisiteMet` was stale. It is not read at all.
     //
-    // Two further things the earlier version got wrong and this does not:
-    // a PURE DATE EDIT is never blocked (only a transition that actually
-    // consumes upstream WIP is), and the block is escapable — see the unlock
-    // below. A lock with no way out is one the floor routes around.
+    // A PURE DATE EDIT is never blocked (only a transition that actually
+    // consumes upstream WIP is), and the block is escapable — see
+    // gateJobCardSequence. A lock with no way out is one the floor routes
+    // around. One helper for every path (PRD T-013 R5), not a copy per screen.
+    let sequenceGuardIds: string[] = [];
     if (transitionConsumesUpstream(body.status)) {
-      const blockers = sequenceBlockers(jcRow, allJcRows);
-      if (blockers.length > 0) {
-        const unlock = (body as { unlock?: { reason?: string } }).unlock;
-        if (!unlock) {
-          return c.json(
-            {
-              success: false,
-              code: "UPSTREAM_INCOMPLETE",
-              error: blockerMessage(blockers),
-              blockedBy: blockers,
-              // Shadow-unlock (owner 2026-09-06): the lock is real and visible
-              // from day one, but anyone may release it themselves so nobody is
-              // stopped while the floor learns the rule. Tighten to supervisors
-              // by making this a permission check — the client must never
-              // decide it, or changing the policy means changing three screens
-              // and a worker can bypass it by calling the API directly.
-              canSelfUnlock: true,
-            },
-            409,
-          );
-        }
-        await recordSequenceUnlock(db, c, jcRow, blockers, unlock.reason);
-      }
+      const gate = await gateJobCardSequence(db, c, {
+        productionOrderId: id,
+        cards: [jcRow],
+        siblings: allJcRows,
+        body,
+        actor: await resolveSequenceActor(db, c),
+      });
+      if (gate.response) return gate.response;
+      sequenceGuardIds = gate.guardIds;
     }
 
     // Mutate a shallow copy — final UPDATE statement below writes it.
@@ -4588,7 +4678,7 @@ export async function applyPoUpdate(
           updated.completedDate = today;
           // The card is being observed to complete RIGHT NOW, so this is the
           // one place on the office path where a real instant exists. `today`
-          // is the same `nowIso` with its time thrown away — keep the whole
+          // is the Malaysia date of that same `nowIso` — keep the whole
           // thing here. (Only stamped when we also stamp the date: if the card
           // already carried a date, this transition is a status re-label of an
           // earlier completion, not an observation of one.)
@@ -4677,31 +4767,10 @@ export async function applyPoUpdate(
     if (body.actualMinutes !== undefined) {
       updated.actualMinutes = body.actualMinutes;
     }
-    // SENT-LOCK (owner 2026-08-03): once "Sent" is ticked the card has been
-    // handed to the production department — "你再换的话，他们会混乱的". The
-    // automated writers all refuse to move it; the manual edit refuses too, so
-    // the rule holds no matter which door the change comes through.
-    //
-    // The deliberate escape hatch is to UNTICK Sent in the same request (or
-    // first): pulling the card back from the floor is an explicit act, and the
-    // date is free again once it is no longer out there.
-    if (body.dueDate !== undefined) {
-      const alreadySent = String(jcRow.distributedAt ?? "").trim() !== "";
-      const unsendingNow =
-        body.distributedAt !== undefined && !String(body.distributedAt ?? "").trim();
-      const changesDate = String(body.dueDate ?? "") !== String(jcRow.dueDate ?? "");
-      if (alreadySent && changesDate && !unsendingNow) {
-        return c.json(
-          {
-            success: false,
-            error:
-              'This job card has already been sent to production — its due date is locked. Untick "Sent" first if the date really must change.',
-          },
-          409,
-        );
-      }
-      updated.dueDate = body.dueDate;
-    }
+    // A hand-typed due date always saves, Sent or not (owner 2026-12-23:
+    // 「sent了还是可以改duedate」, replacing the 2026-08-03 refusal). Automatic
+    // re-dating still leaves Sent cards alone: sales-orders.ts, production-leadtimes.ts.
+    if (body.dueDate !== undefined) updated.dueDate = body.dueDate;
     if (body.rackingNumber !== undefined) {
       updated.rackingNumber = body.rackingNumber;
     }
@@ -4712,8 +4781,14 @@ export async function applyPoUpdate(
     if (body.distributedAt !== undefined) {
       updated.distributedAt = body.distributedAt;
     }
+    // Who ticked Sent: the server stamps the signed-in user on a tick and clears
+    // it on an untick. Never taken from the body.
+    const sentMove = sentTransition(jcRow.distributedAt, updated.distributedAt);
+    let distributedBy = jcRow.distributedBy ?? jcRow.distributed_by ?? null;
+    if (sentMove === "sent") distributedBy = await requestActorName(c);
+    else if (sentMove === "unsent") distributedBy = null;
 
-    await db
+    const jcWrite = await db
       .prepare(
         // 2026-05-25: explicit `updated_at = NOW()` on every JC mutation
         // so the Phase 6 snapshot cache's MAX(job_cards.updated_at)
@@ -4728,12 +4803,18 @@ export async function applyPoUpdate(
         // the date — the two must never be able to disagree. See
         // tests/job-card-completed-at.test.mjs, which fails a completedDate
         // write that leaves completedAt out of the same statement.
+        // The sequence gate above read the upstream cards a moment ago; this
+        // re-checks them INSIDE the write (PRD T-013 R13). If QC reopened an
+        // upstream card in between, the predicate is false, no row changes, and
+        // the 409 below is returned instead of a card that passed a lock that
+        // no longer holds. Empty guard = nothing to re-check (not a consuming
+        // transition, or the operator released the lock and that is audited).
         `UPDATE job_cards SET
            status = ?, completedDate = ?, completedAt = ?, pic1Id = ?, pic1Name = ?,
            pic2Id = ?, pic2Name = ?, actualMinutes = ?, dueDate = ?,
-           rackingNumber = ?, overdue = ?, distributedAt = ?,
+           rackingNumber = ?, overdue = ?, distributedAt = ?, distributed_by = ?,
            updated_at = NOW()
-         WHERE id = ?`,
+         WHERE id = ?${sequenceGuardSql(sequenceGuardIds)}`,
       )
       .bind(
         // Coerce every nullable column to `null` because the Postgres
@@ -4757,9 +4838,32 @@ export async function applyPoUpdate(
         updated.rackingNumber ?? null,
         updated.overdue ?? null,
         updated.distributedAt ?? null,
+        distributedBy,
         updated.id,
+        ...sequenceGuardIds,
       )
       .run();
+    if (sequenceGuardIds.length > 0 && (jcWrite.meta?.changes ?? 1) === 0) {
+      return sequenceRaceRefusal(db, c, jcRow);
+    }
+    updated.distributedBy = distributedBy;
+
+    // Each Sent / Unsent click goes to the audit log, so the full history of
+    // who sent a line survives an untick. emitAudit never throws.
+    if (sentMove) {
+      await emitAudit(c, {
+        resource: "job-cards",
+        resourceId: updated.id,
+        action: sentMove,
+        before: { distributedAt: jcRow.distributedAt ?? null },
+        after: {
+          distributedAt: updated.distributedAt ?? null,
+          distributedBy,
+          productionOrderId: id,
+          departmentCode: jcRow.departmentCode ?? null,
+        },
+      });
+    }
 
     // Mirror the rack assignment through the shared writer so the Warehouse
     // rack_items occupancy is populated — the office dropdown now shows the
@@ -4953,60 +5057,16 @@ export async function applyPoUpdate(
     // stashed on the Hono ctx by authMiddleware; for worker-portal calls
     // it's absent (the PIN flow mounts under /api/worker/* which bypasses
     // the dashboard auth gate), so actorUserId may legitimately be null.
-    // Source is 'ui' here — the shop-floor scan path lives in its own
-    // handler (scan-complete) and will wire its own 'scan' source later.
-    const actorUserId = (c.get as unknown as (k: string) => string | undefined)(
-      "userId",
-    ) ?? null;
-    const events = diffJobCardEvents(jcRow, updated, {
-      actorUserId,
-      actorName: null,
-      source: "ui",
-    });
-    if (events.length > 0) {
-      // Batch the event INSERTs so we pay one round-trip regardless of
-      // how many fields changed. Event-write failures do NOT roll back the
-      // JC UPDATE (already run()), so a batch reject here just means we
-      // lose audit rows for this one mutation — acceptable for a v1
-      // parallel write path. Any failure will surface in wrangler tail.
-      const stmts = events.map((e) => buildJobCardEventStatement(db, e));
-      try {
-        await db.batch(stmts);
-      } catch (err) {
-        // Sprint 2 task 6 — instead of silently losing the audit batch,
-        // dead-letter the original payload so a replay sweeper can pick
-        // it up once the underlying issue is fixed (schema drift, D1
-        // transient, etc.). console.error is kept so wrangler tail still
-        // surfaces the issue in real time.
-        console.error("[jc-events] append failed — DLQ-ing", err);
-        try {
-          const dlqId = `dlq_${crypto.randomUUID().slice(0, 12)}`;
-          const errMsg =
-            (err instanceof Error ? err.message : String(err)).slice(0, 1024);
-          await db
-            .prepare(
-              `INSERT INTO audit_dlq
-                 (id, original_payload, error_message, error_kind, attempted_at)
-               VALUES (?, ?, ?, ?, ?)`,
-            )
-            .bind(
-              dlqId,
-              JSON.stringify(events),
-              errMsg,
-              "job_card_events.batch_failed",
-              new Date().toISOString(),
-            )
-            .run();
-        } catch (dlqErr) {
-          // If even the DLQ write fails, we've exhausted graceful options.
-          // Log loudly so ops can pull the values out of wrangler tail.
-          console.error(
-            "[jc-events] DLQ write also failed — events dropped on the floor",
-            { events, originalErr: err, dlqErr },
-          );
-        }
-      }
-    }
+    // Source is 'ui' here; the shop-floor scan handlers write 'scan'.
+    await recordJobCardEvents(
+      db,
+      diffJobCardEvents(jcRow, updated, {
+        actorUserId:
+          (c.get as unknown as (k: string) => string | undefined)("userId") ?? null,
+        actorName: null,
+        source: "ui",
+      }),
+    );
 
     // Update WIP inventory if status changed.
     //
@@ -5065,21 +5125,25 @@ export async function applyPoUpdate(
         });
       }
 
-      // F1 — RM consumption at FAB_CUT JC completion (moved here from PO
-      // completion on 2026-05-07). Fabric (and any other raw material the
-      // BOM authors on FC nodes) is deducted from raw_materials.balanceQty
-      // the moment ANY FAB_CUT JC of this PO flips done — matches physical
-      // reality (meters leave the roll when cutting happens, not weeks
-      // later). The consume is keyed on PO + BOM template (productCode):
-      // first FAB_CUT JC trips the consume for the whole PO, subsequent
-      // FAB_CUT JCs (e.g. STOOL with split Cushion / Base FCs) see the
-      // existing RM_ISSUE row and short-circuit via idempotency check
-      // inside consumeRawMaterialsForPO (refType='PRODUCTION_ORDER').
-      // Other JC dept completions (FAB_SEW, WOOD_CUT, etc.) are pure WIP
-      // transformations — no RM consume.
-      if (updated.departmentCode === "FAB_CUT") {
+      // F1 — RM consumption, PER WIP (owner 2026-11-23: 「完成了就扣 每个wip
+      // 完成的就扣」). Every JC completion deducts only the BOM lines owned by
+      // ITS top-level WIP (wipKey) in ITS department — fabric at FAB_CUT, fibre
+      // at FOAM / FIBRE, wood at WOOD_CUT, as the BOM authors them. Idempotent
+      // per (PO, wipKey, dept) via rm_consume_marks; POs already deducted under
+      // the old whole-PO-at-first-FAB_CUT rule are left alone. History: whole PO
+      // at PO completion → whole PO at first FAB_CUT (2026-05-07) → per WIP.
+      {
         try {
-          const rm = await consumeRawMaterialsForPO(db, existing.id);
+          const wipKey = String(
+            (updated as { wipKey?: unknown; wipkey?: unknown }).wipKey ??
+              (updated as { wipkey?: unknown }).wipkey ??
+              "",
+          );
+          const rm = await consumeRawMaterialsForJobCard(db, existing.id, {
+            id: updated.id,
+            wipKey,
+            departmentCode: updated.departmentCode,
+          });
           // A SHORTAGE is not an exception — the consume succeeds and returns
           // the lines it could not satisfy, and every caller was throwing that
           // list away. Those metres were cut but never left the roll in the
@@ -5093,7 +5157,7 @@ export async function applyPoUpdate(
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          console.error("[consumeRawMaterialsForPO@FAB_CUT] cascade failed", {
+          console.error("[consumeRawMaterialsForJobCard] cascade failed", {
             poId: id,
             jobCardId: updated.id,
             dept: updated.departmentCode,
@@ -5108,35 +5172,6 @@ export async function applyPoUpdate(
         }
       }
     }
-
-    // currentDepartment is the production frontier: the EARLIEST department
-    // in the chain (DEPT_ORDER) that still has a not-yet-done job card. The
-    // old code did a plain `find` of the first IN_PROGRESS/WAITING JC in raw
-    // DB order — `SELECT * FROM job_cards` has no ORDER BY, so the row order
-    // is arbitrary (rowid/insertion), and the reported dept could jump around
-    // and not reflect how far down the chain the order actually is (e.g. a
-    // line whose true frontier is WEBBING showing PACKING, or vice versa).
-    // Ranking the incomplete JCs by DEPT_ORDER index makes currentDepartment
-    // monotonically advance down the chain. Falls back to PACKING when every
-    // JC is done (the recompute below flips status to COMPLETED in that case).
-    // PO.status / progress / completedDate are recomputed by
-    // recomputePoStatusAndProgress() below — no longer derived here.
-    const refreshedJcs = allJcRows.map((j) => (j.id === updated.id ? updated : j));
-    const deptRank = (code: string | null | undefined): number => {
-      const idx = DEPT_ORDER.indexOf(
-        (code ?? "") as (typeof DEPT_ORDER)[number],
-      );
-      return idx >= 0 ? idx : DEPT_ORDER.length; // unknown depts sort last
-    };
-    const frontier = refreshedJcs
-      .filter((j) => j.status !== "COMPLETED" && j.status !== "TRANSFERRED")
-      .reduce<JobCardRow | null>((earliest, j) => {
-        if (!earliest) return j;
-        return deptRank(j.departmentCode) < deptRank(earliest.departmentCode)
-          ? j
-          : earliest;
-      }, null);
-    updatedCurrentDept = frontier?.departmentCode ?? "PACKING";
   }
 
   // PO-level scalar fields.
@@ -5153,20 +5188,18 @@ export async function applyPoUpdate(
         : 0
       : existing.stockedIn;
 
-  // Write the operator-supplied scalar fields (currentDepartment, target
-  // dates, racking, stocked-in flag). status / progress / completedDate
-  // are NOT touched here — those are derived by
-  // recomputePoStatusAndProgress() below off the fresh JC view, which is
-  // the single source of truth for the roll-up.
+  // Write the operator-supplied scalar fields (target dates, racking,
+  // stocked-in flag). status / progress / completedDate are NOT touched
+  // here — those are derived by recomputePoStatusAndProgress() below off
+  // the fresh JC view, which is the single source of truth for the roll-up.
   await db
     .prepare(
       `UPDATE production_orders SET
-         currentDepartment = ?, targetEndDate = ?, rackingNumber = ?,
+         targetEndDate = ?, rackingNumber = ?,
          stockedIn = ?, updated_at = ?
        WHERE id = ?`,
     )
     .bind(
-      updatedCurrentDept,
       newTargetEnd,
       newRackingNumber,
       newStockedIn,
@@ -5174,6 +5207,8 @@ export async function applyPoUpdate(
       id,
     )
     .run();
+
+  if (body.jobCardId) await refreshCurrentDepartment(db, id, nowIso);
 
   // Roll-up: derive PO.status + PO.progress + PO.completedDate off the
   // post-UPDATE JC view. Skips ON_HOLD / CANCELLED. Only writes when
@@ -5581,6 +5616,236 @@ export function slimJobCardsToPlanningLite(pos: unknown[]): void {
   }
 }
 
+// ── Pre-warm the delivery page's heavy PO-list snapshot (perf 2026-07-13) ─────
+// The delivery page fetches `/api/production-orders?fields=minimal&include=jobCards`.
+// When its snapshot row is EMPTY (right after a deploy busts the caches, or the
+// very first read of the day) the handler cold-computes fetchFilteredPOs over
+// every PO + job card — ~20MB, ~25s — as a BLOCKING request. Once a stale
+// snapshot exists the read is instant (serve-stale + background refresh), so the
+// only 25s hit is the empty-snapshot case. A cron calls this every few minutes
+// so a snapshot always exists and users never hit the empty-blocking recompute.
+//
+// The stored payload is BYTE-IDENTICAL to the live handler: same fetchFilteredPOs
+// with the delivery variant's exact params, same attachCustomerSO, same snapshot
+// table + cache key. No figure changes — only the timing of the recompute moves
+// off the request path (owner red line: input/output figures must stay exact).
+// withSnapshot with
+// no SWR option = compute-fresh-and-store when stale/empty, return cached when
+// already fresh, so a warm tick is a cheap no-op when nothing changed.
+export async function warmPoListDeliveryVariant(
+  c: Context<Env>,
+  orgId: string,
+): Promise<{ rows: number }> {
+  const { withSnapshot } = await import("../../lib/snapshot");
+  // Must equal the delivery page's request key. snapshotCacheKey is the sorted
+  // "&"-joined query string of `?fields=minimal&include=jobCards`.
+  const snapshotCacheKey = "fields=minimal&include=jobCards";
+  const result = await withSnapshot<{
+    success: true;
+    data: unknown[];
+    total: number;
+  }>(
+    c.var.DB,
+    {
+      tableName: "production_orders_list_snapshot",
+      sourceTables: ["production_orders", "job_cards", "sales_orders", "consignment_orders"],
+    },
+    orgId,
+    async () => {
+      const data = await fetchFilteredPOs(
+        c.var.DB,
+        orgId,
+        null, // statuses
+        true, // includeJobCards
+        false, // includeArchive
+        true, // minimal
+        null, // deptFilter
+        null, // dueFrom
+        null, // dueTo
+        null, // catFilter
+        false, // excludeCompleted
+      );
+      await attachCustomerSO(
+        c.var.DB,
+        data as Array<{
+          salesOrderId: string;
+          consignmentOrderId: string;
+          customerSO: string;
+        }>,
+      );
+      return { success: true, data, total: data.length };
+    },
+    snapshotCacheKey,
+    c,
+    // No SWR: force the compute+store on the cron (this IS the off-request path).
+    undefined,
+  );
+  return { rows: result?.total ?? 0 };
+}
+
+// ── Pre-warm the PLANNING page's PO-list snapshot (perf 2026-07-14) ───────────
+// Planning fetches `?fields=minimal&include=jobCards&excludeCompleted=true` — a
+// DIFFERENT snapshot key from the delivery variant above (excludeCompleted flips
+// it), so warmPoListDeliveryVariant does NOT keep it warm. Its snapshot went
+// empty/stale between production writes → the first planning load of the window
+// cold-computed ~10MB / ~8s as a BLOCKING request (measured on prod 2026-07-14).
+// Warming this exact variant every cron tick means planning always finds a
+// snapshot → serve-stale (instant) + background refresh, never the 8s block.
+//
+// BYTE-IDENTICAL to the live handler: same fetchFilteredPOs params planning's
+// request drives (excludeCompleted=true) + same attachCustomerSO + same snapshot
+// table + the exact sorted request key. No figure changes — only the timing of
+// the recompute moves off the request path.
+export async function warmPoListPlanningVariant(
+  c: Context<Env>,
+  orgId: string,
+): Promise<{ rows: number }> {
+  const { withSnapshot } = await import("../../lib/snapshot");
+  // Must equal the planning page's request key: the sorted "&"-joined query
+  // string of `?fields=minimal&include=jobCards-lite&excludeCompleted=true`.
+  const snapshotCacheKey =
+    "excludeCompleted=true&fields=minimal&include=jobCards-lite";
+  const result = await withSnapshot<{
+    success: true;
+    data: unknown[];
+    total: number;
+  }>(
+    c.var.DB,
+    {
+      tableName: "production_orders_list_snapshot",
+      sourceTables: ["production_orders", "job_cards", "sales_orders", "consignment_orders"],
+    },
+    orgId,
+    async () => {
+      const data = await fetchFilteredPOs(
+        c.var.DB,
+        orgId,
+        null, // statuses
+        true, // includeJobCards
+        false, // includeArchive
+        true, // minimal
+        null, // deptFilter
+        null, // dueFrom
+        null, // dueTo
+        null, // catFilter
+        true, // excludeCompleted — the planning variant
+      );
+      await attachCustomerSO(
+        c.var.DB,
+        data as Array<{
+          salesOrderId: string;
+          consignmentOrderId: string;
+          customerSO: string;
+        }>,
+      );
+      // Slim jobCards to the Planning board's 12 read fields — the warmed
+      // snapshot must match the live jobCards-lite request byte-for-byte.
+      slimJobCardsToPlanningLite(data);
+      return { success: true, data, total: data.length };
+    },
+    snapshotCacheKey,
+    c,
+    // No SWR: force the compute+store on the cron (this IS the off-request path).
+    undefined,
+  );
+  return { rows: result?.total ?? 0 };
+}
+
+// Today's date in Malaysia (UTC+8, no DST) — mirrors todayISO() in
+// src/pages/production/utils.ts. The dept page seeds its cold-start date
+// window from that exact function, so the warmer must agree on the day or the
+// key drifts by one at the UTC boundary.
+export function todayMytISO(): string {
+  return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+// The snapshot key for a dept sheet's cold open. Built the same way the
+// handler builds it: sorted, "&"-joined query params. Exported so the
+// regression test can compare it against the FE's URL construction.
+export function deptWarmCacheKey(dept: string, today: string): string {
+  return [
+    `fields=minimal`,
+    `dept=${encodeURIComponent(dept)}`,
+    `excludeCompleted=true`,
+    `dueFrom=${encodeURIComponent(today)}`,
+    `dueTo=${encodeURIComponent(today)}`,
+  ]
+    .sort()
+    .join("&");
+}
+
+// Warm ONE per-DEPT sheet snapshot (Fab Cut / Fab Sew / … / Packing), so the
+// first operator to open a dept sheet doesn't pay the ~5-8s cold recompute
+// (owner-reported "打开卡很久" on Fab Cut; health 2026-08-01 measured
+// /api/production-orders at P50 8s / P95 30s).
+//
+// ATTEMPT 1 (be17d4b4) SHIPPED A KEY THAT NEVER MATCHED and was reverted in
+// 071fcee7. It assumed the dept page sends no date window. It does: on a cold
+// open `useColdStartTodayFallback` seeds dueFrom=dueTo=todayISO() (MYT), so the
+// live request is
+//   fields=minimal&dept=<D>&excludeCompleted=true&dueFrom=<today>&dueTo=<today>
+// while the warmer stored `dept=<D>&excludeCompleted=true&fields=minimal`.
+// Result: a snapshot nobody ever read, plus wasted cron time per dept.
+//
+// The key here is now built by the SAME rule the handler uses — the request's
+// query string, sorted and "&"-joined (see production-orders.ts:
+// `new URL(c.req.url).searchParams.toString().split("&").sort().join("&")`) —
+// with the same today-MYT window the page seeds. deptWarmCacheKey() below is
+// the single place that shape is defined, and the test asserts it against the
+// FE's own construction so this cannot silently drift a third time.
+//
+// The rows we compute MUST also be filtered by that same window, or the
+// snapshot would hold more rows than the key promises.
+export async function warmPoListDeptVariant(
+  c: Context<Env>,
+  orgId: string,
+  dept: string,
+): Promise<{ rows: number }> {
+  const { withSnapshot } = await import("../../lib/snapshot");
+  const today = todayMytISO();
+  const snapshotCacheKey = deptWarmCacheKey(dept, today);
+  const result = await withSnapshot<{
+    success: true;
+    data: unknown[];
+    total: number;
+  }>(
+    c.var.DB,
+    {
+      tableName: "production_orders_list_snapshot",
+      sourceTables: ["production_orders", "job_cards", "sales_orders", "consignment_orders"],
+    },
+    orgId,
+    async () => {
+      const data = await fetchFilteredPOs(
+        c.var.DB,
+        orgId,
+        null, // statuses
+        true, // includeJobCards — the dept sheet inlines full jobCards
+        false, // includeArchive
+        true, // minimal
+        dept, // deptFilter
+        today, // dueFrom — MUST mirror the key's window (cold open seeds today)
+        today, // dueTo
+        null, // catFilter
+        true, // excludeCompleted — dept pages always send it
+      );
+      await attachCustomerSO(
+        c.var.DB,
+        data as Array<{
+          salesOrderId: string;
+          consignmentOrderId: string;
+          customerSO: string;
+        }>,
+      );
+      return { success: true, data, total: data.length };
+    },
+    snapshotCacheKey,
+    c,
+    undefined, // no SWR — force compute+store on the cron
+  );
+  return { rows: result?.total ?? 0 };
+}
+
 // After a worker QR scan completes job cards, the operator-facing production
 // dept sheets read from a cache-aside snapshot (production_orders_list_snapshot)
 // plus the KV list cache. The snapshot freshness probe compares MAX(updated_at)
@@ -5847,26 +6112,335 @@ export async function applyPoStatusChange(
   });
 }
 
+// ---------------------------------------------------------------------------
+// Upstream sequence lock — the ONE gate every everyday completion path calls.
+//
+// PRD T-013 (2026-09-17). Before this there were three copies of the check
+// (the grid PATCH, the sticker scan, the fan-out scans) and each had its own
+// `canSelfUnlock: true`, its own optional reason, and its own idea of who the
+// actor was. Now: one permission check (R8), one reason validation (R9), one
+// audit writer that records the real person (R10), and one place a future
+// endpoint can be made to call (R5). tests/sequence-lock-side-doors.test.mjs
+// enumerates every job_cards status write and fails the build for a new one
+// that does not come through here.
+// ---------------------------------------------------------------------------
+
+export type SequenceActor = {
+  kind: "USER" | "WORKER" | "SYSTEM";
+  id: string;
+  name: string | null;
+};
+
+/**
+ * Who is acting. Desktop = the signed-in user (name looked up so the review
+ * does not read a uuid); shop floor = the worker whose token signed the scan;
+ * SYSTEM is passed explicitly by automated paths and never inferred.
+ */
+export async function resolveSequenceActor(
+  db: D1Database,
+  c: Context<Env>,
+  worker?: { id: string; name?: string | null } | null,
+): Promise<SequenceActor> {
+  const userId = (c as unknown as { get: (k: string) => string | undefined }).get("userId");
+  if (userId) {
+    let name: string | null = null;
+    try {
+      const u = await db
+        .prepare("SELECT displayName, email FROM users WHERE id = ? LIMIT 1")
+        .bind(userId)
+        .first<{ displayName?: string | null; display_name?: string | null; email?: string | null }>();
+      name = u?.displayName ?? u?.display_name ?? u?.email ?? null;
+    } catch {
+      // The id is the record; the name is a courtesy to whoever reads it.
+    }
+    return { kind: "USER", id: userId, name };
+  }
+  if (worker?.id) {
+    return { kind: "WORKER", id: worker.id, name: worker.name ?? null };
+  }
+  return { kind: "SYSTEM", id: "unknown", name: null };
+}
+
+/**
+ * Who may release the lock (owner 2026-12-15, option 1 of three offered):
+ * Super Admin, Admin, Office and Production — signed-in ERP accounts only.
+ * Workers and operator leaders on the worker portal may NOT: the person who
+ * releases a skip must be someone other than the bench that wants to skip.
+ * This is the ONE place that decides (R8); every refusal carries the server's
+ * answer as `canSelfUnlock`, so no client infers it.
+ */
+export function canSequenceUnlock(c: Context<Env>, actor: SequenceActor): boolean {
+  if (actor.kind !== "USER") return false;
+  const role = (c as unknown as { get: (k: string) => string | undefined })
+    .get("userRole")
+    ?.toUpperCase();
+  return !!role && SEQUENCE_UNLOCK_ROLES.has(role);
+}
+
+const SEQUENCE_DONE: ReadonlySet<string> = new Set(["COMPLETED", "TRANSFERRED"]);
+
+type SequenceGateInput = {
+  productionOrderId: string;
+  /** The cards about to move. Cards already COMPLETED/TRANSFERRED are skipped:
+   *  they are not moving, so a re-scan of a finished department is never
+   *  "not your turn" (R14). */
+  cards: SequenceCard[];
+  /** Every card on the order, if the caller already has them; else fetched. */
+  siblings?: SequenceCard[];
+  /** The request body — `unlock: { reason }` is read from it. */
+  body: unknown;
+  actor: SequenceActor;
+  /** An automated path that may not ask anyone: release and record it as such
+   *  (the Google Sheets sync, R3). */
+  autoUnlock?: { reason: string; code: UnlockReasonCode };
+};
+
+export type SequenceGateResult = {
+  /** A 409 / 400 / 403 to return, or null to proceed. */
+  response: Response | null;
+  /** Ids of the structurally-upstream cards of the first gated card, for the
+   *  caller to re-check inside its own UPDATE (R13). Empty when the lock was
+   *  released (audited) or nothing was gated. */
+  guardIds: string[];
+};
+
+export async function gateJobCardSequence(
+  db: D1Database,
+  c: Context<Env>,
+  input: SequenceGateInput,
+): Promise<SequenceGateResult> {
+  const { productionOrderId, body, actor } = input;
+  const moving = input.cards.filter(
+    (jc) => !SEQUENCE_DONE.has(String(jc.status ?? "").toUpperCase()),
+  );
+  if (moving.length === 0) return { response: null, guardIds: [] };
+
+  let all = input.siblings;
+  if (!all) {
+    const res = await db
+      .prepare(
+        "SELECT id, departmentCode, status, sequence, wipKey, branchKey, wipType FROM job_cards WHERE productionOrderId = ?",
+      )
+      .bind(productionOrderId)
+      .all<SequenceCard>();
+    all = res.results ?? [];
+  }
+  all = await withCoveringFabCut(db, productionOrderId, all);
+
+  const blocked = moving
+    .map((jc) => ({ jc, blockers: enforcedSequenceBlockers(jc, all as SequenceCard[]) }))
+    .filter((x) => x.blockers.length > 0);
+  if (blocked.length === 0) {
+    return { response: null, guardIds: sequenceGuardIdsFor(moving[0], all) };
+  }
+
+  const canUnlock = canSequenceUnlock(c, actor);
+  const unlock = (body as { unlock?: { reason?: unknown } } | null | undefined)?.unlock;
+
+  if (!unlock && !input.autoUnlock) {
+    const merged = [
+      ...new Map(blocked.flatMap((b) => b.blockers).map((b) => [b.id, b])).values(),
+    ];
+    return {
+      response: c.json(
+        {
+          success: false,
+          code: "UPSTREAM_INCOMPLETE",
+          error: blockerMessage(merged),
+          blockedBy: merged,
+          blockedCards: blocked.map((b) => b.jc.id),
+          canSelfUnlock: canUnlock,
+        },
+        409,
+      ),
+      guardIds: [],
+    };
+  }
+
+  let reason: string;
+  let code: UnlockReasonCode;
+  if (input.autoUnlock && !unlock) {
+    reason = input.autoUnlock.reason;
+    code = input.autoUnlock.code;
+  } else {
+    if (!canUnlock) {
+      return {
+        response: c.json(
+          {
+            success: false,
+            code: "UNLOCK_FORBIDDEN",
+            error: "Only a supervisor or the office can release this lock.",
+          },
+          403,
+        ),
+        guardIds: [],
+      };
+    }
+    const check = validateUnlockReason(unlock?.reason);
+    if (!check.ok) {
+      return {
+        response: c.json(
+          { success: false, code: "UNLOCK_REASON_REQUIRED", error: check.error },
+          400,
+        ),
+        guardIds: [],
+      };
+    }
+    reason = check.reason;
+    code = check.code;
+  }
+
+  for (const b of blocked) {
+    await recordSequenceUnlock(db, {
+      jobCard: {
+        id: b.jc.id,
+        productionOrderId,
+        departmentCode: b.jc.departmentCode ?? null,
+      },
+      blockers: b.blockers,
+      reason,
+      code,
+      actor,
+    });
+  }
+  return { response: null, guardIds: [] };
+}
+
+/**
+ * The cards structurally upstream of `card` — the ones whose status the write
+ * must re-check — computed by the SAME rule with every status treated as open,
+ * so nothing here re-derives the order (R13 without a second rule).
+ */
+export function sequenceGuardIdsFor(
+  card: SequenceCard,
+  all: SequenceCard[],
+): string[] {
+  const asOpen = all.map((x) => ({ ...x, status: "WAITING" }));
+  return enforcedSequenceBlockers({ ...card, status: "WAITING" }, asOpen).map((b) => b.id);
+}
+
+/**
+ * The order's cards plus the merged Fab Cut card(s) that cut its fabric when
+ * that card lives on ANOTHER order (a sofa set's Fab Cut sits on its first
+ * order only). Only orders with a Fab Sew card need it. See
+ * sequence-lock-scope.ts "Fabric Cutting -> Fabric Sewing across the Option C
+ * merge".
+ */
+export async function withCoveringFabCut(
+  db: D1Database,
+  productionOrderId: string,
+  cards: SequenceCard[],
+): Promise<SequenceCard[]> {
+  if (!productionOrderId) return cards;
+  if (!cards.some((x) => String(x.departmentCode ?? "").toUpperCase() === "FAB_SEW")) return cards;
+  const po = await db
+    .prepare(
+      `SELECT po.*,
+              (SELECT bt.baseModel FROM bom_templates bt
+                WHERE bt.productCode = po.productCode
+                ORDER BY CASE WHEN bt.versionStatus = 'ACTIVE' THEN 0 ELSE 1 END, bt.effectiveFrom DESC
+                LIMIT 1) AS "bomBaseModel"
+         FROM production_orders po WHERE po.id = ?`,
+    )
+    .bind(productionOrderId)
+    .first<Record<string, unknown>>();
+  if (!po) return cards;
+  const pick = (a: string, b: string) => {
+    const v = po[a] ?? po[b];
+    return v == null ? null : String(v);
+  };
+  const order = {
+    id: productionOrderId,
+    itemCategory: pick("itemCategory", "item_category"),
+    companySOId: pick("companySOId", "company_so_id"),
+    salesOrderId: pick("salesOrderId", "sales_order_id"),
+    companyCOId: pick("companyCOId", "company_co_id"),
+    consignmentOrderId: pick("consignmentOrderId", "consignment_order_id"),
+    fabricCode: pick("fabricCode", "fabric_code"),
+    productCode: pick("productCode", "product_code"),
+    baseModel: pick("bomBaseModel", "bombasemodel"),
+  };
+  const groupId = order.salesOrderId || order.consignmentOrderId || "";
+  const res = await db
+    .prepare(
+      `SELECT jc.id, jc.departmentCode, jc.status, jc.sequence, jc.wipKey, jc.branchKey
+         FROM job_cards jc
+         JOIN production_orders p ON p.id = jc.productionOrderId
+        WHERE jc.departmentCode = 'FAB_CUT'
+          AND (p.id = ? OR (? <> '' AND (p.salesOrderId = ? OR p.consignmentOrderId = ?)))`,
+    )
+    .bind(productionOrderId, groupId, groupId, groupId)
+    .all<SequenceCard>();
+  const have = new Set(cards.map((x) => x.id));
+  const extra = coveringFabCut(order, res.results ?? []).filter((x) => !have.has(x.id));
+  return extra.length ? [...cards, ...extra] : cards;
+}
+
+/** `AND NOT EXISTS (...)` for the guard ids, bound after the statement's own
+ *  parameters. Empty ids = empty string. */
+export function sequenceGuardSql(guardIds: string[]): string {
+  if (guardIds.length === 0) return "";
+  const marks = guardIds.map(() => "?").join(", ");
+  return ` AND NOT EXISTS (SELECT 1 FROM job_cards b WHERE b.id IN (${marks}) AND b.status NOT IN ('COMPLETED','TRANSFERRED','CANCELLED'))`;
+}
+
+/** The write's guard held it back: the upstream moved between check and
+ *  write. Re-read so the refusal names what is open NOW. */
+export async function sequenceRaceRefusal(
+  db: D1Database,
+  c: Context<Env>,
+  jc: SequenceCard & { productionOrderId?: string | null },
+): Promise<Response> {
+  const res = await db
+    .prepare(
+      "SELECT id, departmentCode, status, sequence, wipKey, branchKey, wipType FROM job_cards WHERE productionOrderId = ?",
+    )
+    .bind(jc.productionOrderId ?? "")
+    .all<SequenceCard>();
+  const all = await withCoveringFabCut(db, jc.productionOrderId ?? "", res.results ?? []);
+  const blockers = enforcedSequenceBlockers(jc, all);
+  return c.json(
+    {
+      success: false,
+      code: "UPSTREAM_INCOMPLETE",
+      error: blockers.length
+        ? `${blockerMessage(blockers)} (an earlier step was reopened while you saved)`
+        : "An earlier step was reopened while you saved. Reload and try again.",
+      blockedBy: blockers,
+      blockedCards: [jc.id],
+      canSelfUnlock: false,
+    },
+    409,
+  );
+}
+
 /**
  * Record that someone released a sequence lock, and against what.
  *
  * Reuses `scan_override_audit` — the table the 2026-06-08 force-scan path
  * already wrote to — rather than adding one. The point of the shadow phase is
  * this row: a skip stops being invisible and becomes a question somebody can
- * ask on Monday.
+ * ask on Monday. `workerId`/`workerName` carry whoever acted — a worker on the
+ * floor or a user at a desk (R10) — and `actor_kind` says which.
  *
  * Deliberately non-fatal. If the audit INSERT fails the work still goes
  * through: refusing a completion because a log line could not be written would
- * stop the factory for the sake of the record.
+ * stop the factory for the sake of the record. One real execution proved the
+ * insert (BUG-2026-09-07-179); the columns below are self-applied in
+ * ensurePendingMigrations, awaited here before the INSERT that names them.
  */
 export async function recordSequenceUnlock(
   db: D1Database,
-  c: Context<Env>,
-  jcRow: JobCardRow,
-  blockers: SequenceBlocker[],
-  reason: string | null | undefined,
+  entry: {
+    jobCard: { id: string; productionOrderId: string; departmentCode: string | null };
+    blockers: SequenceBlocker[];
+    reason: string;
+    code: UnlockReasonCode;
+    actor: SequenceActor;
+  },
 ): Promise<void> {
   try {
+    await ensurePendingMigrations(db);
     // 'UPSTREAM_LOCKED', not the refusal code the client sees. The column
     // carries a CHECK from migration 0022 that allows exactly
     // PREREQUISITE_NOT_MET / UPSTREAM_LOCKED, so 'UPSTREAM_INCOMPLETE' throws —
@@ -5874,24 +6448,25 @@ export async function recordSequenceUnlock(
     // SILENTLY on every unlock and left the weekly review permanently empty.
     // Measured on production 2026-09-07 by an insert that actually ran
     // (BUG-2026-09-07-179). The reason text below says which override it was.
-    const actor =
-      (c as unknown as { get: (k: string) => string | undefined }).get("userId") ??
-      "unknown";
-    const waiting = [...new Set(blockers.map((b) => b.departmentCode))].join(", ");
+    const waiting = [...new Set(entry.blockers.map((b) => b.departmentCode))].join(", ");
     await db
       .prepare(
         `INSERT INTO scan_override_audit
            (id, workerId, workerName, jobCardId, productionOrderId,
-            overrideCode, reason, created_at)
-         VALUES (?, ?, ?, ?, ?, 'UPSTREAM_LOCKED', ?, ?)`,
+            overrideCode, reason, reason_code, department_code, blocked_by, actor_kind, created_at)
+         VALUES (?, ?, ?, ?, ?, 'UPSTREAM_LOCKED', ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         `soa-${crypto.randomUUID().slice(0, 8)}`,
-        actor,
-        actor,
-        jcRow.id,
-        jcRow.productionOrderId,
-        `${jcRow.departmentCode ?? ""} unlocked past ${waiting}${reason ? ` — ${reason}` : ""}`,
+        entry.actor.id,
+        entry.actor.name ?? entry.actor.id,
+        entry.jobCard.id,
+        entry.jobCard.productionOrderId,
+        `${entry.jobCard.departmentCode ?? ""} unlocked past ${waiting} — ${entry.reason}`,
+        entry.code,
+        entry.jobCard.departmentCode ?? null,
+        waiting,
+        entry.actor.kind,
         new Date().toISOString(),
       )
       .run();

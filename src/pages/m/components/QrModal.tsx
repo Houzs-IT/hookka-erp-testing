@@ -130,6 +130,7 @@ export function QrModal({ open, onClose, title, choices, downloadName }: Props) 
             {title}
           </span>
           <button
+            className="m-hit"
             onClick={onClose}
             aria-label="Close"
             style={{

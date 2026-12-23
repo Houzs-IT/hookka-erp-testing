@@ -172,7 +172,8 @@ const NO_PARSEFLOAT = [
   ["src/pages/customers.tsx", "customer price list — base / P1 / seat-height"],
   ["src/components/scan-po-modal.tsx", "custom-special surcharge"],
   ["src/components/ui/money-input.tsx", "the shared money input"],
-  ["src/components/ui/batch-import-dialog.tsx", "the money import column"],
+  // The BatchImportDialog money column is parsed in the shared table-import parser (O6).
+  ["src/lib/table-import.ts", "the money import column"],
 ];
 
 for (const [file, what] of NO_PARSEFLOAT) {
@@ -186,7 +187,7 @@ for (const [file, what] of NO_PARSEFLOAT) {
     assert.ok(
       // MoneyInput routes every commit through parseMoneyInput, so a page that
       // imports it is on the shared parser too (PO create / detail, 2026-09-22).
-      /from "@\/lib\/(money-field|parse-money)"|from "@\/components\/ui\/money-input"/.test(src),
+      /from "@\/lib\/(money-field|parse-money)"|from "\.\/parse-money"|from "@\/components\/ui\/money-input"/.test(src),
       `${file} must import the shared parser`,
     );
   });
@@ -200,7 +201,8 @@ const NON_MONEY_PARSEFLOAT = [
   ["src/pages/procurement/PurchaseInvoiceDetail.tsx", ["l.qty"], "line quantity"],
   ["src/components/employee-drawer.tsx", ["e.target.value"], "hours/day, OT multiplier, efficiency threshold % — all non-money, all on `e.target.value`"],
   ["src/pages/purchase-returns/index.tsx", ["l.retQty"], "return quantity"],
-  ["src/pages/forecast.tsx", ["s"], "strToBp — a PERCENTAGE to basis points"],
+  // strToBp moved here from src/pages/forecast.tsx on 2026-11-10 (the shared sheet model).
+  ["src/lib/forecast-sheet.ts", ["s"], "strToBp — a PERCENTAGE to basis points"],
 ];
 
 for (const [file, allowed, why] of NON_MONEY_PARSEFLOAT) {
@@ -311,7 +313,10 @@ test("a form with an unreadable amount does not STATE a total", () => {
 test("every `?? 0` on a money parse is a listed display fallback, not a payload", () => {
   const ALLOWED = new Map([
     ["src/pages/accounting/index.tsx", 8],   // 5 form `toSen` helpers + bank-CSV parseAmt + opening-balance toSen + AP-payment `apSen` (handleSaveAp refuses on apMoneyError first)
-    ["src/pages/forecast.tsx", 3],           // calc() sales + amt(), and the derived-% hint
+    // The sheet model shared with the Monthly P&L's Edit forecast (2026-11-10): toFcMonth's sales + line amount
+    // (the screen's calc) and partySen (the customer cells' on-screen total). Save refuses on sheetMoneyFields
+    // first, and sheetPayload never uses `?? 0`.
+    ["src/lib/forecast-sheet.ts", 3],
     ["src/pages/invoices/payments.tsx", 1],  // receivedSen preview; `canSubmit` blocks the post
     ["src/pages/invoices/index.tsx", 1],     // the Record Payment button predicate
     ["src/pages/invoices/detail.tsx", 1],    // the Record Payment button predicate
@@ -322,7 +327,7 @@ test("every `?? 0` on a money parse is a listed display fallback, not a payload"
   const FILES = [...new Set([...NO_PARSEFLOAT.map((r) => r[0]), ...NON_MONEY_PARSEFLOAT.map((r) => r[0]),
     "src/pages/invoices/index.tsx", "src/pages/invoices/detail.tsx", "src/pages/rd/detail.tsx",
     "src/pages/procurement/PurchaseInvoiceDetail.tsx", "src/pages/products/index.tsx",
-    "src/pages/inventory/index.tsx", "src/pages/employees.tsx"])];
+    "src/pages/inventory/index.tsx", "src/pages/employees.tsx", "src/pages/forecast.tsx"])];
 
   for (const file of FILES) {
     const src = code(file);

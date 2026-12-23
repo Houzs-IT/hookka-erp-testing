@@ -8,8 +8,10 @@ import { useRowMenu, lifecycleMenuItems, type RowMenuGroups } from "@/components
 import { useEscapeClose } from "@/lib/escape-stack";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { defaultBankCode } from "@/lib/default-bank";
-import { formatCurrency, formatDateDMY, formatRM } from "@/lib/utils";
+import { formatCurrency, formatDateDMY, formatRM, todayYmdMY } from "@/lib/utils";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { useIdempotencyKeys } from "@/lib/idempotency-key";
+import { fmtFxRate, fxMonthOf, fxRateFor, type FxSettings } from "@/lib/fx";
 import { printVouchers } from "@/lib/print-voucher";
 import { buildSupplierPaymentVoucher } from "@/lib/supplier-payment-voucher";
 import { fetchApPrintDetail } from "@/lib/ap-payment-print-fetch";
@@ -20,6 +22,7 @@ import { useResizableTables } from "@/lib/use-resizable-tables";
 // One money parser. NOTE: `rateStr` on this page is an FX RATE, not money, and
 // deliberately keeps `parseFloat` - see the comment at `rowBankSenWith`.
 import { moneyFieldToRinggit, moneyFieldToSen, firstMoneyFieldError, isUnreadableMoney } from "@/lib/money-field";
+import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
 
 // ───────────────────────────────────────────────────────────────────────────
 // Supplier Payment — the AP twin of the customer Payment page
@@ -27,7 +30,7 @@ import { moneyFieldToRinggit, moneyFieldToSen, firstMoneyFieldError, isUnreadabl
 // purchase invoices (APPROVED / PARTIAL_PAID), pay one or many — MYR PIs in
 // RM, foreign PIs in their own currency + an FX rate — and post. The POST is
 // the highest-risk write in the module, so it carries an Idempotency-Key
-// header (a fresh crypto.randomUUID() per submit) to stop a network-retry
+// header (held across a lost response, see useIdempotencyKeys) to stop a network-retry
 // from double-posting.  Mirrors payments.tsx idioms throughout, including the
 // raw-string amount inputs (store what the operator typed; parse to sen only
 // at submit — the old toFixed(2) round-trip made values impossible to type).
@@ -49,6 +52,8 @@ type OpenPI = {
   status: string;
   currency: string;
   fxRate: number;
+  // The invoice total in its own currency (sen of that currency).
+  foreignAmountSen?: number | null;
   supplierName: string;
   invoiceDate: string;
 };
@@ -123,6 +128,8 @@ type TfSourceRow = {
 // payments too).
 
 export default function SupplierPaymentsPage() {
+  // Repayment, payment and restate are separate attempts, so separate key slots.
+  const payIdem = useIdempotencyKeys();
   const { toast } = useToast();
   const { confirm } = useConfirm();
 
@@ -149,8 +156,19 @@ export default function SupplierPaymentsPage() {
   const [selectedSupplierId, setSelectedSupplierId] = useState(
     () => new URLSearchParams(window.location.search).get("supplier") ?? "",
   );
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmdMY();
   const [date, setDate] = useState(today);
+  // Currency & FX (owner 2026-10-20): the payment month's rate from Setup is
+  // the default a foreign row's rate box takes — it can be changed, and the
+  // payment keeps whatever rate it posts with.
+  const { data: fxResp } = useCachedJson<{ success?: boolean; data?: FxSettings }>("/api/fx");
+  const fxSettings = fxResp?.success ? fxResp.data ?? null : null;
+  const setupRate = (ccy: string): number | null => (fxSettings ? fxRateFor(fxSettings, ccy, date) : null);
+  const rateDefault = (pi: OpenPI, row: RowState): Partial<RowState> => {
+    if (row.rateStr.trim()) return {};
+    const r = setupRate(pi.currency);
+    return r === null ? {} : { rateStr: fmtFxRate(r) };
+  };
   const [reference, setReference] = useState("");
   // Supplier advance / prepayment (RM string). Pay a supplier BEFORE any invoice;
   // posts to Trade Creditors (400-0000) as a prepayment to knock off later.
@@ -195,6 +213,23 @@ export default function SupplierPaymentsPage() {
   // form is allocations-only), surfaced here so the operator sees the full
   // voucher total and knows the advance is untouched.
   const [editAdvanceKeptSen, setEditAdvanceKeptSen] = useState(0);
+
+  // Leave guard (review pass 2 H3-1 / C2-2): a new payment counts as started
+  // once a supplier is picked (other than the one a deep link opened with) or
+  // anything is keyed; an edit counts once it differs from the payment as it
+  // opened. Saving resets the form, so it never asks after a save.
+  const [initialSupplierId] = useState(selectedSupplierId);
+  const keyedRows =
+    Object.values(rows).some((r) => !!r.amountStr.trim() || !!r.foreignStr.trim() || r.full) ||
+    Object.values(tfRows).some((r) => !!r.amountStr.trim() || r.full);
+  const [editChanged] = useFormDirty({ date, reference, advanceStr, payFrom, rows, tfRows }, editingNo !== null && !loadingPIs);
+  const newPaymentStarted =
+    editingNo === null &&
+    ((!!selectedSupplierId && selectedSupplierId !== initialSupplierId) || !!reference.trim() || !!advanceStr.trim() || keyedRows);
+  useNavGuard(
+    !posting && (newPaymentStarted || (editingNo !== null && editChanged)),
+    "This supplier payment is not saved. Leave without saving?",
+  );
 
   const loadOpenPIs = (
     supplierId: string,
@@ -364,7 +399,7 @@ export default function SupplierPaymentsPage() {
     const next = !row.full;
     if (next) {
       const foreignSen = pi.fxRate ? Math.round(outstandingOf(pi) / pi.fxRate) : 0;
-      setRow(pi.id, { full: true, foreignStr: (foreignSen / 100).toFixed(2) });
+      setRow(pi.id, { full: true, foreignStr: (foreignSen / 100).toFixed(2), ...rateDefault(pi, row) });
     } else {
       setRow(pi.id, { full: false });
     }
@@ -427,11 +462,11 @@ export default function SupplierPaymentsPage() {
       }
       setPosting(true);
       try {
-        const res = await fetch("/api/supplier-payments", {
+        const res = await payIdem.withKey("tf", (key) => fetch("/api/supplier-payments", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+          headers: { "Content-Type": "application/json", "Idempotency-Key": key },
           body: JSON.stringify({ supplierId: selectedSupplierId, payFrom, date, reference: reference || undefined, tfAllocations }),
-        });
+        }));
         const j = (await res.json()) as { success?: boolean; error?: string; data?: { paymentNo?: string } };
         if (res.ok && j.success) {
           toast.success(j.data?.paymentNo ? `Repayment ${j.data.paymentNo} recorded` : "Repayment recorded");
@@ -488,16 +523,15 @@ export default function SupplierPaymentsPage() {
 
     setPosting(true);
     try {
-      const res = await fetch(
+      const res = await payIdem.withKey(editingNo ? "restate" : "pay", (key) => fetch(
         editingNo ? `/api/supplier-payments/${encodeURIComponent(editingNo)}/restate` : "/api/supplier-payments",
         {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          // CRITICAL (money-safety): a fresh idempotency key per submit so a
-          // retry under a network blip can't double-pay the supplier. Mirrors
-          // payments.tsx's crypto.randomUUID() approach.
-          "Idempotency-Key": crypto.randomUUID(),
+          // CRITICAL (money-safety): the key is held across a lost response so a
+          // retry under a network blip can't double-pay the supplier.
+          "Idempotency-Key": key,
         },
         body: JSON.stringify({
           supplierId: selectedSupplierId,
@@ -509,7 +543,7 @@ export default function SupplierPaymentsPage() {
           // advance was fully allocated to invoices in this edit).
           ...(editingNo ? { advanceSen } : (advanceSen > 0 ? { advanceSen } : {})),
         }),
-      });
+      }));
       const j = (await res.json()) as { success?: boolean; error?: string; data?: { paymentNo?: string; totalBankSen?: number } };
       if (res.ok && j.success) {
         toast.success(editingNo ? "Payment updated" : j.data?.paymentNo ? `Payment ${j.data.paymentNo} recorded` : "Payment recorded");
@@ -987,9 +1021,9 @@ export default function SupplierPaymentsPage() {
                         <th className="text-left px-3 py-2 font-medium text-gray-600">Supplier Inv No</th>
                         <th className="text-left px-3 py-2 font-medium text-gray-600">Date</th>
                         <th className="text-left px-3 py-2 font-medium text-gray-600">Ccy</th>
-                        <th className="text-right px-3 py-2 font-medium text-gray-600">Amount</th>
-                        <th className="text-right px-3 py-2 font-medium text-gray-600">Paid</th>
-                        <th className="text-right px-3 py-2 font-medium text-gray-600">Outstanding</th>
+                        <th className="text-right px-3 py-2 font-medium text-gray-600">Amount (RM)</th>
+                        <th className="text-right px-3 py-2 font-medium text-gray-600">Paid (RM)</th>
+                        <th className="text-right px-3 py-2 font-medium text-gray-600">Outstanding (RM)</th>
                         <th className="text-left px-3 py-2 font-medium text-gray-600">Payment</th>
                         <th className="text-center px-3 py-2 font-medium text-gray-600">Full</th>
                       </tr>
@@ -1011,10 +1045,12 @@ export default function SupplierPaymentsPage() {
                             <td className="px-3 py-2 font-mono">{pi.piNo}</td>
                             <td className="px-3 py-2 font-mono text-gray-600">{pi.supplierInvoiceNo || "—"}</td>
                             <td className="px-3 py-2 text-gray-600">{formatDateDMY(pi.invoiceDate)}</td>
-                            <td className="px-3 py-2">{ccy}</td>
-                            <td className="px-3 py-2 text-right">{formatCurrency(pi.amountSen, ccy)}</td>
-                            <td className="px-3 py-2 text-right text-gray-500">{formatCurrency(pi.paidAmountSen, ccy)}</td>
-                            <td className="px-3 py-2 text-right font-medium">{formatCurrency(outstanding, ccy)}</td>
+                            {/* The amounts are the booked RM (they used to print under the
+                                foreign code); a foreign invoice adds its own total and rate. */}
+                            <td className="px-3 py-2">{ccy}{!myr && pi.fxRate ? <div className="text-[11px] text-gray-400 tabular-nums">@{fmtFxRate(pi.fxRate)}</div> : null}</td>
+                            <td className="px-3 py-2 text-right">{formatCurrency(pi.amountSen)}{!myr && pi.foreignAmountSen ? <div className="text-[11px] text-gray-400">{formatCurrency(pi.foreignAmountSen, ccy)}</div> : null}</td>
+                            <td className="px-3 py-2 text-right text-gray-500">{formatCurrency(pi.paidAmountSen)}</td>
+                            <td className="px-3 py-2 text-right font-medium">{formatCurrency(outstanding)}{!myr && pi.fxRate ? <div className="text-[11px] font-normal text-gray-400">≈ {formatCurrency(Math.round(outstanding / pi.fxRate), ccy)}</div> : null}</td>
                             <td className="px-3 py-2">
                               {myr ? (
                                 <div className="flex items-center gap-1">
@@ -1041,7 +1077,7 @@ export default function SupplierPaymentsPage() {
                                       disabled={row.full}
                                       className={`w-24 border rounded px-2 py-1 text-sm text-right tabular-nums disabled:bg-gray-100 ${isUnreadableMoney(row.foreignStr) ? "border-[#9A3A2D] text-[#9A3A2D]" : "border-[#E2DDD8]"}`}
                                       value={row.foreignStr}
-                                      onChange={(e) => setRow(pi.id, { foreignStr: e.target.value })}
+                                      onChange={(e) => setRow(pi.id, { foreignStr: e.target.value, ...rateDefault(pi, row) })}
                                       placeholder="0.00"
                                     />
                                   </div>
@@ -1054,10 +1090,16 @@ export default function SupplierPaymentsPage() {
                                       className="w-24 border border-[#E2DDD8] rounded px-2 py-1 text-sm text-right tabular-nums"
                                       value={row.rateStr}
                                       onChange={(e) => setRow(pi.id, { rateStr: e.target.value })}
-                                      placeholder={pi.fxRate ? String(pi.fxRate) : "0.0000"}
+                                      placeholder={setupRate(ccy) !== null ? fmtFxRate(setupRate(ccy) as number) : pi.fxRate ? String(pi.fxRate) : "0.0000"}
                                     />
                                   </div>
                                   <p className="text-xs text-[#4F7C3A]">= {formatRM(Math.round(previewRm * 100))}</p>
+                                  {(() => {
+                                    const sr = setupRate(ccy);
+                                    const ym = fxMonthOf(date);
+                                    if (sr === null) return <p className="text-[11px] text-[#9CA3AF]" data-fx-hint="">No {ym} rate in Setup › Currency &amp; FX</p>;
+                                    return <p className="text-[11px] text-[#9CA3AF]" data-fx-hint="">{parseFloat(row.rateStr) === sr ? "from Setup" : "edited"} · Setup {ym}: {fmtFxRate(sr)}</p>;
+                                  })()}
                                 </div>
                               )}
                             </td>

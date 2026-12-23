@@ -45,10 +45,29 @@ export type DeptBacklog = {
   bedframeMin: number;
   totalMin: number;
   dailyCapMin: number;
+  /** Per-category capacity + days (owner 2026-11-12): Sofa queue ÷ the dept's
+   *  Sofa output, Bedframe ÷ Bedframe output. null = stalled. Optional: a cached
+   *  older feed lacks them and the row falls back to the shared capacity. */
+  sofaCapMin?: number;
+  bedframeCapMin?: number;
+  sofaDays?: number | null;
+  bedframeDays?: number | null;
   // null = "stalled" (zero completions in the rolling window — no honest way
   // to express the queue in days).
   backlogDays: number | null;
 };
+
+/** Days when ONE category is shown: that category's queue over that
+ *  department's own capacity for it (owner 2026-11-12). Both shown → null, so
+ *  the caller keeps total / total (「两个都显示时候就拿total 除total」); also null
+ *  for an older feed without the per-category fields. */
+export function categoryDays(d: DeptBacklog, sofaOn: boolean, bedOn: boolean): { showDays: number | null; sofaDays: number; bedDays: number } | null {
+  if (sofaOn === bedOn) return null;
+  if (d.sofaDays === undefined && d.bedframeDays === undefined) return null;
+  const days = sofaOn ? (d.sofaDays ?? null) : (d.bedframeDays ?? null);
+  if (days === null) return { showDays: null, sofaDays: 0, bedDays: 0 };
+  return { showDays: days, sofaDays: sofaOn ? days : 0, bedDays: bedOn ? days : 0 };
+}
 export type StateSnapshot = {
   source: "live" | "snapshot" | "reconstructed";
   isHistorical: boolean; // true → past-month value (snapshot-less): live or reconstructed
@@ -148,11 +167,10 @@ export type Overview = {
         meters: number;
         past30Meters: number;
         next30Meters: number;
-        buyAvgSen: number;
-        buyMinSen: number;
-        buyMaxSen: number;
+        costSen: number;
+        fifoPerMeterSen: number;
       }[];
-      monthly: { month: string; meters: number; lateMeters?: number }[];
+      monthly: { month: string; meters: number; pricedMeters?: number; costSen?: number }[];
     };
     SOFA: {
       list: {
@@ -160,11 +178,10 @@ export type Overview = {
         meters: number;
         past30Meters: number;
         next30Meters: number;
-        buyAvgSen: number;
-        buyMinSen: number;
-        buyMaxSen: number;
+        costSen: number;
+        fifoPerMeterSen: number;
       }[];
-      monthly: { month: string; meters: number; lateMeters?: number }[];
+      monthly: { month: string; meters: number; pricedMeters?: number; costSen?: number }[];
     };
   };
   monthlyRevenue?: {
@@ -185,7 +202,6 @@ export type Overview = {
   // historical snapshot, the current live value, or a live value shown for
   // a past month with NO stored history (→ show a muted "live" tag).
   stateSnapshot?: StateSnapshot;
-  stateKpis?: StateKpis | null;
 };
 // Σ valueSen of every PO that is made-but-not-yet-on-a-DO, computed server-side
 // by GET /api/delivery-orders/pending-value off the SAME buildReadyPlanning rows
@@ -268,33 +284,6 @@ export function dispatchChain(doStats: DoStatsResp | null | undefined) {
  * dispatched / in transit. A live as-of-now figure (not period-scoped).
  * Owner 2026-06-12.
  */
-/** A finished month's saved Pending Delivery / Outstanding (overview.stateKpis). */
-export type StateKpis = {
-  pendingDeliverySen: number | null;
-  outstandingSen: number | null;
-  asOf: string | null;
-};
-
-/**
- * Pending Delivery / Outstanding tile for the picked period (owner 2026-10-09:
- * a finished month keeps that month's figure). A finished month shows its last
- * saved day, or "no record" when nothing was saved; never today's live figure.
- * All-time and the current month stay live. Used by /dashboard, the
- * experimental dashboard and the mobile home so all three agree.
- */
-export function stateKpiTile(
-  period: string,
-  saved: number | null | undefined,
-  asOf: string | null | undefined,
-  liveSen: number,
-  curYm = new Date().toISOString().slice(0, 7),
-): { sen: number | null; tag: string; past: boolean } {
-  if (period === "all" || period >= curYm) return { sen: liveSen, tag: "live", past: false };
-  return saved == null
-    ? { sen: null, tag: "no record", past: true }
-    : { sen: saved, tag: `as of ${asOf}`, past: true };
-}
-
 export function pendingDeliveryTotalSen(
   pending: PendingValueResp | null | undefined,
   doStats: DoStatsResp | null | undefined,
@@ -407,6 +396,8 @@ export function deptBacklogRows(
   unrounded = false,
 ) {
   const rows = depts.map((d) => {
+    const cat = categoryDays(d, sofaOn, bedOn);
+    if (cat) return { d, ...cat };
     const stalled = !(d.dailyCapMin > 0);
     const cap = stalled ? 1 : d.dailyCapMin;
     const sofaDays = sofaOn && !stalled ? d.sofaMin / cap : 0;
@@ -495,22 +486,23 @@ export function capacityPerWorkerMin(
   return avgWorkers > 0 ? dailyCapacityMin / avgWorkers : null;
 }
 
-type FabricMonth = { month: string; meters: number; lateMeters?: number };
+type FabricMonth = { month: string; meters: number; pricedMeters?: number; costSen?: number };
 type FabricBlock = NonNullable<Overview["fabric"]>["BEDFRAME"];
 
 // Roll the last-12 monthly fabric series up into the last 8 quarters, newest
 // first. The late share rolls up too.
 export function toQuarterly(
   monthly: FabricMonth[],
-): { label: string; meters: number; lateMeters: number }[] {
-  const q = new Map<string, { meters: number; lateMeters: number }>();
+): { label: string; meters: number; pricedMeters: number; costSen: number }[] {
+  const q = new Map<string, { meters: number; pricedMeters: number; costSen: number }>();
   for (const m of monthly) {
     const [y, mm] = m.month.split("-");
     const qn = Math.ceil((Number(mm) || 1) / 3);
     const key = `${y}-Q${qn}`;
-    const e = q.get(key) ?? { meters: 0, lateMeters: 0 };
+    const e = q.get(key) ?? { meters: 0, pricedMeters: 0, costSen: 0 };
     e.meters += m.meters;
-    e.lateMeters += m.lateMeters ?? 0;
+    e.pricedMeters += m.pricedMeters ?? 0;
+    e.costSen += m.costSen ?? 0;
     q.set(key, e);
   }
   return [...q.entries()]
@@ -538,7 +530,7 @@ export function fabricView(
     gran === "quarter"
       ? toQuarterly(blk?.monthly ?? [])
       : (blk?.monthly ?? [])
-          .map((m) => ({ label: m.month, meters: m.meters, lateMeters: m.lateMeters ?? 0 }))
+          .map((m) => ({ label: m.month, meters: m.meters, pricedMeters: m.pricedMeters ?? 0, costSen: m.costSen ?? 0 }))
           .reverse();
   const max = Math.max(1, ...trend.map((t) => t.meters));
   return { rows, trend, max };
@@ -627,4 +619,30 @@ export function financeRatios(rows: FinanceDashRow[]) {
     currentRatio: bs && cl > 0 ? bs.currentAssets / cl : null,
     quickRatio: bs && cl > 0 ? (bs.currentAssets - bs.inventory) / cl : null,
   };
+}
+
+/** A finished month's saved Pending Delivery / Outstanding (overview.stateKpis). */
+export type StateKpis = {
+  pendingDeliverySen: number | null;
+  outstandingSen: number | null;
+  asOf: string | null;
+};
+
+/**
+ * Pending Delivery / Outstanding tile for the picked period (owner 2026-10-09: a finished month
+ * keeps that month's figure). All-time and the current month stay live. Used by the mobile Home.
+ * NOTE: the server field overview.stateKpis is not on main yet, so until it is, a finished month
+ * reads "no record" on the phone Home.
+ */
+export function stateKpiTile(
+  period: string,
+  saved: number | null | undefined,
+  asOf: string | null | undefined,
+  liveSen: number,
+  curYm = new Date().toISOString().slice(0, 7),
+): { sen: number | null; tag: string; past: boolean } {
+  if (period === "all" || period >= curYm) return { sen: liveSen, tag: "live", past: false };
+  return saved == null
+    ? { sen: null, tag: "no record", past: true }
+    : { sen: saved, tag: `as of ${asOf}`, past: true };
 }

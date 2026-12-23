@@ -1,17 +1,19 @@
 // ===========================================================================
 // Planning v2 — Capacity Loading sheet (CHANGES.md §2, "Loading sheet").
-// One department: the past 14 working days (produced, by completion date) and
-// the next 21 (planned, by job-card due date), against the rolling daily
-// capacity. Same data and colours as the desktop Capacity Loading tab. A future
-// day lists its jobs (each opens its production order); a past day shows the
-// produced hours only — the per-worker breakdown stays on desktop.
+// One department: the past LOADING_PAST_DAYS (14) working days (produced, by
+// completion date) and the next LOADING_FUTURE_DAYS (21) (planned, by job-card
+// due date), against the rolling daily capacity (the last ROLLING_WINDOW_DAYS
+// working days — a different window from the chart history). Same data and
+// colours as the desktop Capacity Loading tab. A future day lists its jobs
+// (each opens its production order); a past day shows the produced hours
+// only — the per-worker breakdown stays on desktop.
 // ===========================================================================
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, X } from "lucide-react";
 import { Sheet } from "../../components";
 import { M } from "../../theme";
 import { segmentTrack, segmentButton } from "../../lib/control-styles";
-import { buildLoading, futureBarTone, hoursLabel, pastBarTone, PLAN_DEPARTMENTS, type LoadingCategory, type PlanOrder } from "../../lib/planning-capacity";
+import { buildLoading, futureBarTone, hoursLabel, pastBarTone, PLAN_DEPARTMENTS, ROLLING_WINDOW_DAYS, type LoadingCategory, type PlanOrder } from "../../lib/planning-capacity";
 import { longDate } from "../../lib/planning-schedule";
 import { SHADOW_MENU, SHADOW_SECTION, DL, sem, type Tone } from "../delivery/ui-tokens";
 import { laneTone } from "./tones";
@@ -93,7 +95,7 @@ export function LoadingSheet({
       </div>
 
       <div style={{ padding: "4px 16px 28px" }}>
-        <div role="group" aria-label="Category" style={{ ...segmentTrack(3), height: 40, borderRadius: 12 }}>
+        <div role="group" aria-label="Category" className="m-hit-seg" style={{ ...segmentTrack(3), height: 44, borderRadius: 12 }}>
           {CATS.map((c) => (
             <button key={c.key} type="button" aria-pressed={cat === c.key} onClick={() => setCat(c.key)} style={{ ...segmentButton(cat === c.key), borderRadius: 9, fontSize: 12.5 }}>
               {c.label}
@@ -139,7 +141,7 @@ export function LoadingSheet({
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8, fontSize: 11.5, color: M.ink }}>
             <span aria-hidden="true" style={{ width: 14, borderTop: "1.5px dashed var(--pl-ref-line)" }} />
-            {hasCap ? `100% = rolling daily capacity (${hoursLabel(data.dailyCapacityMinutes)}/day)` : "No completed work in the last 14 working days — no capacity to compare against"}
+            {hasCap ? `100% = rolling daily capacity (${hoursLabel(data.dailyCapacityMinutes)}/day)` : `No completed work in the last ${ROLLING_WINDOW_DAYS} working days — no capacity to compare against`}
           </div>
         </div>
 

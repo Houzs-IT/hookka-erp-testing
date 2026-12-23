@@ -18,6 +18,102 @@
 // October 2026 agree to the sen both ways.
 // ---------------------------------------------------------------------------
 import type { Env } from "../worker";
+import { timedFn } from "./step-timing";
+import { ensureInvoicePoLinkColumn } from "./invoice-po-link";
+import { ensureInvoiceSoItemLinkColumn } from "./invoice-so-item-link";
+import { ensureProductionOrderSourceLine, PRODUCTION_ORDER_LINE_SQL } from "./production-order-line";
+
+// ONE RULE (owner 2026-11-20 「帮我统一全套系统的 这类型算法」): this is
+// Department Revenue's rule (dept-revenue.ts loadDeptRevenue) for UPHOLSTERY,
+// including its COMBINED-card step — a PO with no Upholstery card of its own is
+// finished when the combined Upholstery card(s) of the same order + category
+// are all done (label joins pieces with '+', or the card's qty is above its own
+// PO's). Before, this CTE skipped that step, so the chart's "All" line, Labour
+// Cost, Finance, Board Report and Lim's daily page could read below the
+// Department Revenue Upholstery row.
+export const FINISHED_PRODUCTION_ORDERS_CTE = `per_po AS (
+         SELECT productionOrderId,
+                MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
+                              AND completedDate IS NOT NULL
+                         THEN completedDate END) AS unit_completed_at
+           FROM job_cards
+          WHERE departmentCode = 'UPHOLSTERY'
+          GROUP BY productionOrderId
+         HAVING COUNT(*) > 0
+            AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
+                              AND completedDate IS NOT NULL
+                         THEN 1 ELSE 0 END) = COUNT(*)
+         UNION ALL
+         SELECT spo.id AS productionOrderId, od.done_at AS unit_completed_at
+           FROM production_orders spo
+           JOIN (
+             SELECT COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) AS order_id,
+                    cpo.itemCategory AS category,
+                    MAX(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
+                                  AND cj.completedDate IS NOT NULL
+                             THEN cj.completedDate END) AS done_at
+               FROM job_cards cj
+               JOIN production_orders cpo ON cpo.id = cj.productionOrderId
+              WHERE cj.departmentCode = 'UPHOLSTERY'
+                AND COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) IS NOT NULL
+              GROUP BY COALESCE(cpo.salesOrderId, cpo.consignmentOrderId), cpo.itemCategory
+             HAVING SUM(CASE WHEN cj.wipLabel LIKE '%+%' OR cj.wipQty > cpo.quantity THEN 1 ELSE 0 END) > 0
+                AND SUM(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
+                                  AND cj.completedDate IS NOT NULL
+                             THEN 1 ELSE 0 END) = COUNT(*)
+           ) od ON od.order_id = COALESCE(spo.salesOrderId, spo.consignmentOrderId)
+               AND od.category = spo.itemCategory
+          WHERE spo.status <> 'CANCELLED'
+            AND NOT EXISTS (SELECT 1 FROM job_cards sj
+                             WHERE sj.productionOrderId = spo.id AND sj.departmentCode = 'UPHOLSTERY')
+       )`;
+
+// HK-0222 (Violet 2026-12-15): a billed order books its invoice price. A 0-sen
+// invoice line is a price-lookup miss (do-value.ts priceForItem ?? 0), not a
+// sale at 0, so it falls through to the SO line.
+export const PRODUCTION_ORDER_UNIT_PRICE_SQL = `COALESCE(
+                NULLIF(sip.si_unit_sen, 0),
+                NULLIF(sis.si_unit_sen, 0),
+                soi.unitPriceSen,
+                coi.unitPriceSen,
+                (SELECT COALESCE(p.basePriceSen, p.price1Sen)
+                   FROM products p
+                  WHERE p.code = po.productCode
+                  ORDER BY p.basePriceSen DESC NULLS LAST, p.id
+                  LIMIT 1),
+                0
+              )`;
+
+export const PRODUCTION_ORDER_PRICE_JOINS_SQL = `LEFT JOIN sales_order_items soi
+                ON soi.salesOrderId = po.salesOrderId
+               AND soi.lineNo = ${PRODUCTION_ORDER_LINE_SQL}
+         LEFT JOIN consignment_order_items coi
+                ON coi.consignmentOrderId = po.consignmentOrderId
+               AND coi.lineNo = ${PRODUCTION_ORDER_LINE_SQL}
+         LEFT JOIN (${newestLiveInvoicePrice("production_order_id", "")}) sip
+                ON sip.link_id = po.id
+         LEFT JOIN (${newestLiveInvoicePrice("so_item_id", "AND COALESCE(ii.production_order_id, '') = ''")}) sis
+                ON sis.link_id = soi.id`;
+
+// sis only takes lines with no PO link: a line billing PO-1 also carries its SO
+// line, and must not price PO-2 of the same line before PO-2 is billed.
+function newestLiveInvoicePrice(link: "production_order_id" | "so_item_id", only: string): string {
+  return `SELECT DISTINCT ON (ii.${link}) ii.${link} AS link_id, ii.unitPriceSen AS si_unit_sen
+                  FROM invoice_items ii
+                  JOIN invoices inv ON inv.id = ii.invoiceId
+                 WHERE inv.status NOT IN ('CANCELLED', 'DRAFT')
+                   AND ii.${link} IS NOT NULL AND ii.${link} <> '' ${only}
+                 ORDER BY ii.${link}, inv.created_at DESC NULLS LAST, inv.invoiceDate DESC NULLS LAST, inv.id DESC, ii.id DESC`;
+}
+
+// The price joins read three self-applied columns; every reader awaits this.
+export async function ensureProductionOrderPriceColumns(db: D1Database): Promise<void> {
+  await Promise.all([
+    ensureProductionOrderSourceLine(db),
+    ensureInvoicePoLinkColumn(db),
+    ensureInvoiceSoItemLinkColumn(db),
+  ]);
+}
 
 export type ProductionCategory = "SOFA" | "BEDFRAME" | "ACCESSORY";
 
@@ -36,10 +132,12 @@ export type RecognizedProductionOrder = {
 };
 
 // Newest first, so the Labor Cost tab's raw-data table needs no sort.
-export async function loadProductionRevenue(
+async function loadProductionRevenueUntimed(
   db: Env["Variables"]["DB"],
   from: string,
   to: string,
+  /** Tenant filter, like every other production-revenue read (owner 2026-11-20). */
+  orgId?: string,
 ): Promise<RecognizedProductionOrder[]> {
   // Single SQL: per_po CTE collapses UPHOLSTERY job_cards to one row per PO
   // (recognition date = MAX completedDate of done JCs), then we join out to
@@ -52,35 +150,14 @@ export async function loadProductionRevenue(
   // when only the Divan was done.
   //
   // Fix: GROUP BY across the PO's full upholstery JC set (no status
-  // filter in WHERE), then HAVING requires done_uph = total_uph - i.e.
+  // filter in WHERE), then HAVING requires done JCs = all JCs - i.e.
   // every upholstery JC must be COMPLETED or TRANSFERRED with a non-null
   // completedDate. Recognition date is the MAX completedDate of the
   // done JCs (which equals MAX overall once they are all done).
+  await ensureProductionOrderPriceColumns(db);
   const rowsRes = await db
     .prepare(
-      `WITH per_po AS (
-         SELECT productionOrderId,
-                COUNT(*) AS total_uph,
-                SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN 1 ELSE 0 END) AS done_uph,
-                MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN completedDate END) AS unit_completed_at
-           FROM job_cards
-          WHERE departmentCode = 'UPHOLSTERY'
-          GROUP BY productionOrderId
-         HAVING COUNT(*) > 0
-            AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN 1 ELSE 0 END) = COUNT(*)
-            AND MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN completedDate END) >= ?
-            AND MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN completedDate END) <= ?
-       )
+      `WITH ${FINISHED_PRODUCTION_ORDERS_CTE}
        SELECT po.id                AS poId,
               per_po.unit_completed_at AS completedAt,
               po.productCode       AS productCode,
@@ -89,31 +166,19 @@ export async function loadProductionRevenue(
               COALESCE(po.salesOrderNo, po.companyCOId) AS soNo,
               po.quantity          AS qty,
               po.itemCategory      AS category,
-              -- CO-aware unit price: SO line item OR CO line item OR
-              -- product master fallback. Without the CO branch, every CO
-              -- PO got 0 revenue contribution.
-              COALESCE(
-                soi.unitPriceSen,
-                coi.unitPriceSen,
-                (SELECT COALESCE(p.basePriceSen, p.price1Sen)
-                   FROM products p
-                  WHERE p.code = po.productCode
-                  ORDER BY p.basePriceSen DESC NULLS LAST, p.id
-                  LIMIT 1),
-                0
-              ) AS unitPriceSen
+              ${PRODUCTION_ORDER_UNIT_PRICE_SQL} AS unitPriceSen
          FROM per_po
          JOIN production_orders po ON po.id = per_po.productionOrderId
-         LEFT JOIN sales_order_items soi
-                ON soi.salesOrderId = po.salesOrderId
-               AND soi.lineNo = po.lineNo
-         LEFT JOIN consignment_order_items coi
-                ON coi.consignmentOrderId = po.consignmentOrderId
-               AND coi.lineNo = po.lineNo
+         ${PRODUCTION_ORDER_PRICE_JOINS_SQL}
         WHERE po.itemCategory IN ('SOFA','BEDFRAME','ACCESSORY')
+          ${orgId ? "AND po.orgId = ?" : ""}
+          AND per_po.unit_completed_at >= ?
+          AND per_po.unit_completed_at <= ?
         ORDER BY per_po.unit_completed_at DESC`,
     )
-    .bind(from, to)
+    // No untyped-null tenant test — Postgres cannot type an untyped null parameter and the
+    // whole query fails (BUG-2026-11-20: Labour Cost / Finance 500 after #1490).
+    .bind(...(orgId ? [orgId] : []), from, to)
     .all<{
       poId: string;
       completedAt: string;
@@ -131,7 +196,9 @@ export async function loadProductionRevenue(
     if (r.category !== "SOFA" && r.category !== "BEDFRAME" && r.category !== "ACCESSORY") continue;
     const unitPriceSen = Math.round(typeof r.unitPriceSen === "number" ? r.unitPriceSen : Number(r.unitPriceSen) || 0);
     // One row per PO: qty = production_orders.quantity, total = unit × qty.
-    const qty = Math.max(1, Math.round(typeof r.qty === "number" ? r.qty : Number(r.qty) || 1));
+    // Quantity as stored — a 0-quantity order books 0, as Department Revenue
+    // does (it used to be floored to 1, booking one unit's price).
+    const qty = Math.max(0, Math.round(typeof r.qty === "number" ? r.qty : Number(r.qty) || 0));
     out.push({
       poId: r.poId,
       // completedAt may include time-of-day; the date is all anyone reads.
@@ -148,6 +215,7 @@ export async function loadProductionRevenue(
   }
   return out;
 }
+export const loadProductionRevenue = timedFn("production-revenue", loadProductionRevenueUntimed);
 
 export type ProductionRevenueSplit = { bedframe: number; sofa: number; accessory: number; total: number };
 
@@ -192,90 +260,4 @@ export function sumProductionRevenue(
     acc.total += s.total;
   }
   return acc;
-}
-// ---------------------------------------------------------------------------
-// Production revenue per day — ONE query, shared by the dashboard's Daily
-// (Lim) tab (routes/dashboard-prototype.ts) and the evening efficiency email
-// (routes/reports.ts, BUG-36), so the two can never disagree.
-//
-// Definition (same as the main dashboard's Production line and the Employee
-// page's /production-revenue): a PO books on the day its LAST upholstery job
-// card completes, priced SO line → CO line → product master × qty,
-// SOFA/BEDFRAME/ACCESSORY only. It is the value of what production finished,
-// NOT invoiced or delivered revenue. Orders whose price resolves to 0 are
-// counted in `unpricedOrders`, not hidden.
-//
-// Owner-confirmed 2026-09-29: 28 Sep 2026 = RM 12,002.50 (24 orders, 1
-// unpriced) on the dashboard, which is this query.
-// ---------------------------------------------------------------------------
-
-export type ProductionRevenueDay = {
-  date: string;
-  orders: number | string;
-  unpricedOrders: number | string;
-  revenueSen: number | string;
-};
-
-type Db = {
-  prepare(sql: string): {
-    bind(...v: unknown[]): { all<T>(): Promise<{ results?: T[] }> };
-  };
-};
-
-/** Every day with production revenue for the org, or just `day` when given. */
-export async function productionRevenueByDay(
-  db: Db,
-  orgId: string,
-  day?: string,
-): Promise<ProductionRevenueDay[]> {
-  const r = await db
-    .prepare(
-      `WITH per_po AS (
-         SELECT production_order_id,
-                MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completed_date IS NOT NULL
-                         THEN completed_date END) AS unit_completed_at
-           FROM job_cards
-          WHERE department_code = 'UPHOLSTERY'
-          GROUP BY production_order_id
-         HAVING COUNT(*) > 0
-            AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completed_date IS NOT NULL
-                         THEN 1 ELSE 0 END) = COUNT(*)
-       ), priced AS (
-         SELECT to_char(per_po.unit_completed_at::date, 'YYYY-MM-DD') AS day,
-                COALESCE(
-                  soi.unit_price_sen,
-                  coi.unit_price_sen,
-                  (SELECT COALESCE(p.base_price_sen, p.price1_sen)
-                     FROM products p
-                    WHERE p.code = po.product_code
-                    ORDER BY p.base_price_sen DESC NULLS LAST, p.id
-                    LIMIT 1),
-                  0
-                ) * po.quantity AS sen
-           FROM per_po
-           JOIN production_orders po ON po.id = per_po.production_order_id
-           LEFT JOIN sales_order_items soi
-                  ON soi.sales_order_id = po.sales_order_id AND soi.line_no = po.line_no
-           LEFT JOIN consignment_order_items coi
-                  ON coi.consignment_order_id = po.consignment_order_id AND coi.line_no = po.line_no
-          WHERE po.org_id = ?
-            AND po.item_category IN ('SOFA','BEDFRAME','ACCESSORY')
-            AND per_po.unit_completed_at IS NOT NULL
-       )
-       SELECT day AS "date",
-              COUNT(*) AS "orders",
-              SUM(CASE WHEN sen > 0 THEN 0 ELSE 1 END) AS "unpricedOrders",
-              COALESCE(SUM(sen), 0) AS "revenueSen"
-         FROM priced
-        GROUP BY day`,
-    )
-    .bind(orgId)
-    .all<ProductionRevenueDay>();
-  // Day filter in JS so the SQL stays exactly what the dashboard has run in
-  // production. It scans every day for a one-day email; push the filter
-  // into SQL if this ever gets slow (the dashboard pays the same scan).
-  const rows = r.results ?? [];
-  return day ? rows.filter((x) => x.date === day) : rows;
 }

@@ -8,7 +8,7 @@
 //
 // Data sources mirror /api/department-performance:
 //   - working_hour_entries  → worker × dept × date work minutes
-//   - job_cards (COMPLETED/TRANSFERRED) + production_orders + piece_pics
+//   - job_cards (COMPLETED/TRANSFERRED) + production_orders
 //                          → production minutes per JC, pro-rated per worker
 //   - workers + departments → names, dept rollup
 //
@@ -16,8 +16,11 @@
 // (actualMinutes ?? estMinutes) × wipQty is credited once per its
 // completedDate; per-worker share = total / |distinct workers credited|.
 // ---------------------------------------------------------------------------
+import { employedOnParams, employedOnSql } from "../../lib/employment";
 import { DEFAULT_FACTORY_GEOFENCE, evalPunchLocation } from "./geofence";
-import { jcMinutesTotal } from "../../lib/job-card-minutes";
+import { creditCardToPics, jcMinutesTotal } from "../../lib/job-card-minutes";
+import { helperWorkerIds, loadApprovedExtraTime } from "./efficiency-allowance";
+import { loadClosedDayPerf } from "./floor-live-data";
 
 export interface EfficiencyEnv {
   RESEND_API_KEY?: string;
@@ -45,8 +48,15 @@ export interface WorkerSummary {
   clockOut: string | null;
   status: string;
   workingMinutes: number;
+  productionWorkingMinutes: number;
   productionMinutes: number;
   efficiencyPct: number;
+  /**
+   * Helper / 杂工 (owner 2026-11-11): assists others — efficiencyPct is 0 and
+   * means nothing; never listed as low efficiency; left out of the department
+   * and total efficiency (hours still printed).
+   */
+  isHelper?: boolean;
   jobsCompleted: number;
   // Soft geofence: a clock in or out was recorded OUTSIDE the factory radius.
   punchOutOfArea: boolean;
@@ -58,6 +68,7 @@ export interface DepartmentSummary {
   shortName: string;
   workerCount: number;
   workingMinutes: number;
+  productionWorkingMinutes: number;
   productionMinutes: number;
   efficiencyPct: number;
   flagged: boolean; // efficiencyPct < LOW_EFFICIENCY_THRESHOLD
@@ -70,19 +81,13 @@ export interface EfficiencyData {
     presentCount: number;
     workerCount: number;
     workingMinutes: number;
+    productionWorkingMinutes: number;
     productionMinutes: number;
     efficiencyPct: number;
     jobsCompleted: number;
   };
   departments: DepartmentSummary[];
   workers: WorkerSummary[]; // sorted by department code, then by name
-  /**
-   * Production revenue for the day (lib/production-revenue.ts), attached by
-   * the EMAIL path only (BUG-36). undefined = not part of this render (the
-   * in-app page is readable by HR, who must not see revenue); null = the
-   * query failed, shown as "unavailable", never as RM 0.
-   */
-  revenue?: { revenueSen: number; orders: number; unpricedOrders: number } | null;
 }
 
 const LOW_EFFICIENCY_THRESHOLD = 60; // <60% flagged as red on the report
@@ -116,7 +121,6 @@ type JcRow = {
   wipQty: number | null;
 };
 
-type PicRow = { jobCardId: string; pic1Id: string | null; pic2Id: string | null };
 
 type WorkerRow = {
   id: string;
@@ -155,12 +159,15 @@ export async function collectEfficiencyData(
 
   // 2. Active workers — every active worker is a row in the report, even
   //    if they had zero hours yesterday (absent / leave shows clearly).
+  // Everyone EMPLOYED on the report day (one employment rule, owner
+  // 2026-11-21): a joiner from their join date, a leaver through their last
+  // day, never a test account ("of 44 active workers" counted 4 test logins).
   const wRes = await db
     .prepare(
       `SELECT id, empNo, name, departmentCode, status
-         FROM workers WHERE status = 'ACTIVE'`,
+         FROM workers WHERE ${employedOnSql("")}`,
     )
-    .bind()
+    .bind(...employedOnParams(dateYmd))
     .all<WorkerRow>();
   const allWorkers = wRes.results ?? [];
 
@@ -213,12 +220,31 @@ export async function collectEfficiencyData(
     )
     .bind(dateYmd)
     .all<WheRow>();
+  const productionDeptCodes = new Set(
+    departments.filter((d) => d.isProduction).map((d) => d.code),
+  );
   const workingMinsByWorker = new Map<string, number>();
+  const productionWorkingMinsByWorker = new Map<string, number>();
   for (const r of wheRes.results ?? []) {
     const mins = Math.round((Number(r.hours) || 0) * 60);
     workingMinsByWorker.set(
       r.workerId,
       (workingMinsByWorker.get(r.workerId) ?? 0) + mins,
+    );
+    if (!productionDeptCodes.has(r.departmentCode)) continue;
+    productionWorkingMinsByWorker.set(
+      r.workerId,
+      (productionWorkingMinsByWorker.get(r.workerId) ?? 0) + mins,
+    );
+  }
+
+  const extraTimeMinsByWorker = new Map<string, number>();
+  for (const extra of await loadApprovedExtraTime(db, dateYmd, dateYmd)) {
+    if (!extra.workerId) continue;
+    const mins = Math.round((Number(extra.hours) || 0) * 60);
+    extraTimeMinsByWorker.set(
+      extra.workerId,
+      (extraTimeMinsByWorker.get(extra.workerId) ?? 0) + mins,
     );
   }
 
@@ -235,26 +261,7 @@ export async function collectEfficiencyData(
     .all<JcRow>();
   const jcs = jcRes.results ?? [];
 
-  // 6. piece_pics for those JCs — adds the workers credited per piece.
-  let pics: PicRow[] = [];
-  if (jcs.length > 0) {
-    const ph = jcs.map(() => "?").join(",");
-    const r = await db
-      .prepare(
-        `SELECT jobCardId, pic1Id, pic2Id FROM piece_pics WHERE jobCardId IN (${ph})`,
-      )
-      .bind(...jcs.map((j) => j.id))
-      .all<PicRow>();
-    pics = r.results ?? [];
-  }
-  const picsByJc = new Map<string, PicRow[]>();
-  for (const p of pics) {
-    const arr = picsByJc.get(p.jobCardId) ?? [];
-    arr.push(p);
-    picsByJc.set(p.jobCardId, arr);
-  }
-
-  // 7. Pro-rate per JC: minutes / |distinct worker ids credited|.
+  // 7. Per JC: the payslip rule, the card's two PIC slots half each.
   const productionMinsByWorker = new Map<string, number>();
   const jcsCompletedByWorker = new Map<string, number>();
   for (const jc of jcs) {
@@ -264,17 +271,7 @@ export async function collectEfficiencyData(
     const totalMins = jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc);
     if (totalMins <= 0) continue;
 
-    const workerIds = new Set<string>();
-    if (jc.pic1Id) workerIds.add(jc.pic1Id);
-    if (jc.pic2Id) workerIds.add(jc.pic2Id);
-    for (const p of picsByJc.get(jc.id) ?? []) {
-      if (p.pic1Id) workerIds.add(p.pic1Id);
-      if (p.pic2Id) workerIds.add(p.pic2Id);
-    }
-    if (workerIds.size === 0) continue;
-
-    const share = totalMins / workerIds.size;
-    for (const wid of workerIds) {
+    for (const [wid, share] of creditCardToPics(jc.actualMinutes ?? jc.estMinutes ?? 0, jc)) {
       productionMinsByWorker.set(
         wid,
         (productionMinsByWorker.get(wid) ?? 0) + share,
@@ -287,18 +284,39 @@ export async function collectEfficiencyData(
   }
 
   // 8. Build per-worker rows. Include every active worker.
+  const helpers = await helperWorkerIds(db);
+  // Owner 2026-11-13 (「1要一样」): efficiency = the shared rule Floor Live and
+  // the Employees dashboard use, so the three never disagree. Measured before:
+  // 20 of 35 workers on 12 Nov differed (KHIN MAUNG LIN 81% here vs 74% on
+  // Floor Live). The report's own sums stay only as a fallback.
+  let shared: Awaited<ReturnType<typeof loadClosedDayPerf>> | null = null;
+  try {
+    shared = await loadClosedDayPerf(db as unknown as D1Database, null, dateYmd);
+  } catch (err) {
+    console.error("[efficiency-report] shared perf failed, using the report's own sums:", err);
+  }
   const workerRows: WorkerSummary[] = [];
   for (const w of allWorkers) {
     const att = attByWorker.get(w.id);
     const deptCode = w.departmentCode ?? "";
     const dept = deptByCode.get(deptCode);
     const workingMinutes = workingMinsByWorker.get(w.id) ?? 0;
-    const productionMinutes = Math.round(
-      productionMinsByWorker.get(w.id) ?? 0,
-    );
+    const sp = shared?.get(w.id);
+    const productionWorkingMinutes = shared
+      ? Math.round(sp?.workingMinutes ?? 0)
+      : productionWorkingMinsByWorker.get(w.id) ?? 0;
+    const productionMinutes = shared
+      ? Math.round(sp?.productionMinutes ?? 0)
+      : Math.round(
+          (productionMinsByWorker.get(w.id) ?? 0) +
+            (extraTimeMinsByWorker.get(w.id) ?? 0),
+        );
+    // A helper who scanned today is a worker today (owner 2026-11-18).
+    const isHelper = helpers.has(w.id) && productionMinutes <= 0;
+    // Owner 2026-12-09: helpers have their own efficiency too.
     const efficiencyPct =
-      workingMinutes > 0
-        ? Math.round((productionMinutes / workingMinutes) * 100)
+      productionWorkingMinutes > 0
+        ? Math.round((productionMinutes / productionWorkingMinutes) * 100)
         : 0;
     workerRows.push({
       workerId: w.id,
@@ -310,8 +328,10 @@ export async function collectEfficiencyData(
       clockOut: att?.clockOut ?? null,
       status: att?.status ?? (workingMinutes > 0 ? "PRESENT" : "ABSENT"),
       workingMinutes,
+      productionWorkingMinutes,
       productionMinutes,
       efficiencyPct,
+      ...(isHelper ? { isHelper: true } : {}),
       jobsCompleted: jcsCompletedByWorker.get(w.id) ?? 0,
       punchOutOfArea:
         evalPunchLocation(
@@ -337,17 +357,32 @@ export async function collectEfficiencyData(
   //    first; admin/non-prod (if any) follow at the bottom.
   const deptRollup = new Map<
     string,
-    { workerCount: number; workingMinutes: number; productionMinutes: number }
+    {
+      workerCount: number;
+      workingMinutes: number;
+      productionWorkingMinutes: number;
+      productionMinutes: number;
+      helperProductionWorkingMinutes: number;
+      helperProductionMinutes: number;
+    }
   >();
   for (const w of workerRows) {
     if (!w.departmentCode) continue;
     const cur = deptRollup.get(w.departmentCode) ?? {
       workerCount: 0,
       workingMinutes: 0,
+      productionWorkingMinutes: 0,
       productionMinutes: 0,
+      helperProductionWorkingMinutes: 0,
+      helperProductionMinutes: 0,
     };
     cur.workerCount += 1;
+    if (w.isHelper) {
+      cur.helperProductionWorkingMinutes += w.productionWorkingMinutes;
+      cur.helperProductionMinutes += w.productionMinutes;
+    }
     cur.workingMinutes += w.workingMinutes;
+    cur.productionWorkingMinutes += w.productionWorkingMinutes;
     cur.productionMinutes += w.productionMinutes;
     deptRollup.set(w.departmentCode, cur);
   }
@@ -355,19 +390,19 @@ export async function collectEfficiencyData(
   for (const d of departments) {
     const r = deptRollup.get(d.code);
     if (!r || r.workerCount === 0) continue; // skip empty depts
-    const eff =
-      r.workingMinutes > 0
-        ? Math.round((r.productionMinutes / r.workingMinutes) * 100)
-        : 0;
+    // Overall — helpers in (owner 2026-12-09 「全场都show overall」).
+    const pw = r.productionWorkingMinutes;
+    const eff = pw > 0 ? Math.round((r.productionMinutes / pw) * 100) : 0;
     departmentSummaries.push({
       code: d.code,
       name: d.name,
       shortName: d.shortName ?? d.code,
       workerCount: r.workerCount,
       workingMinutes: r.workingMinutes,
+      productionWorkingMinutes: r.productionWorkingMinutes,
       productionMinutes: r.productionMinutes,
       efficiencyPct: eff,
-      flagged: r.workingMinutes > 0 && eff < LOW_EFFICIENCY_THRESHOLD,
+      flagged: pw > 0 && eff < LOW_EFFICIENCY_THRESHOLD,
     });
   }
   // Production depts on top (highest worker count first), then non-prod.
@@ -379,8 +414,13 @@ export async function collectEfficiencyData(
   });
 
   const totalWork = workerRows.reduce((s, w) => s + w.workingMinutes, 0);
+  const totalProductionWork = workerRows.reduce((s, w) => s + w.productionWorkingMinutes, 0);
   const totalProd = workerRows.reduce((s, w) => s + w.productionMinutes, 0);
   const totalJobs = workerRows.reduce((s, w) => s + w.jobsCompleted, 0);
+  // Overall — helpers in (owner 2026-12-09).
+  const producers = workerRows;
+  const producerWork = producers.reduce((s, w) => s + w.productionWorkingMinutes, 0);
+  const producerProd = producers.reduce((s, w) => s + w.productionMinutes, 0);
   const presentCount = workerRows.filter((w) => w.workingMinutes > 0).length;
 
   return {
@@ -390,9 +430,11 @@ export async function collectEfficiencyData(
       presentCount,
       workerCount: workerRows.length,
       workingMinutes: totalWork,
+      productionWorkingMinutes: totalProductionWork,
       productionMinutes: totalProd,
+      // Overall — helpers in (owner 2026-12-09).
       efficiencyPct:
-        totalWork > 0 ? Math.round((totalProd / totalWork) * 100) : 0,
+        producerWork > 0 ? Math.round((producerProd / producerWork) * 100) : 0,
       jobsCompleted: totalJobs,
     },
     departments: departmentSummaries,
@@ -484,8 +526,10 @@ export function renderEfficiencyHtml(
       curDept = w.departmentName;
     }
     const present = w.workingMinutes > 0;
+    // Helpers have their own efficiency too (owner 2026-12-09).
+    const hasProductionHours = w.productionWorkingMinutes > 0;
     const statusColor = present ? "#15803D" : "#9CA3AF";
-    const effC = present ? effColor(w.efficiencyPct) : "#9CA3AF";
+    const effC = hasProductionHours ? effColor(w.efficiencyPct) : "#9CA3AF";
     const clockStr =
       w.clockIn && w.clockOut
         ? `${w.clockIn} – ${w.clockOut}`
@@ -503,7 +547,7 @@ export function renderEfficiencyHtml(
       }</td>
       <td class="m-inline" style="padding:5px 8px;border-bottom:1px solid #F0ECE9;font-size:9.5pt;text-align:right;"><span class="m-lbl">Work </span>${formatHours(w.workingMinutes)}</td>
       <td class="m-inline" style="padding:5px 8px;border-bottom:1px solid #F0ECE9;font-size:9.5pt;text-align:right;"><span class="m-lbl">Prod </span>${formatHours(w.productionMinutes)}</td>
-      <td class="m-inline" style="padding:5px 8px;border-bottom:1px solid #F0ECE9;font-size:9.5pt;text-align:right;font-weight:700;color:${effC};"><span class="m-lbl">Efficiency </span>${present ? w.efficiencyPct + "%" : "—"}</td>
+      <td class="m-inline" style="padding:5px 8px;border-bottom:1px solid #F0ECE9;font-size:9.5pt;text-align:right;font-weight:700;color:${effC};"><span class="m-lbl">Efficiency </span>${hasProductionHours ? w.efficiencyPct + "%" : "—"}</td>
     </tr>`);
   }
   flushDept();
@@ -609,7 +653,7 @@ ${opts.email ? "" : `<div class="print-bar no-print">
       <div class="lbl">Overall Efficiency</div>
       <div class="val" style="color:${overallColor};">${totals.efficiencyPct}%</div>
       <div class="sub">production / work</div>
-    </div>${revenueCell(data.revenue)}
+    </div>
   </div>
 
   <h2>Department Efficiency</h2>
@@ -651,24 +695,6 @@ ${opts.email ? "" : `<div class="print-bar no-print">
 </html>`;
 }
 
-function formatRM(sen: number): string {
-  return "RM " + (sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-function revenueSub(r: NonNullable<EfficiencyData["revenue"]>): string {
-  return `${r.orders} orders upholstered` + (r.unpricedOrders > 0 ? ` · ${r.unpricedOrders} with no price (RM 0)` : "");
-}
-
-function revenueCell(r: EfficiencyData["revenue"]): string {
-  if (r === undefined) return "";
-  return `
-    <div class="cell">
-      <div class="lbl">Production Revenue</div>
-      <div class="val">${r ? formatRM(r.revenueSen) : "—"}</div>
-      <div class="sub">${r ? escapeHtml(revenueSub(r)) : "unavailable (could not be loaded)"}</div>
-    </div>`;
-}
-
 export function renderEfficiencyEmailText(data: EfficiencyData): string {
   const lines: string[] = [];
   lines.push(`Daily Efficiency Report — ${formatDateLong(data.date)}`);
@@ -678,13 +704,6 @@ export function renderEfficiencyEmailText(data: EfficiencyData): string {
   lines.push(`Production hours: ${formatHours(data.totals.productionMinutes)}`);
   lines.push(`Overall efficiency: ${data.totals.efficiencyPct}%`);
   lines.push(`Job cards completed: ${data.totals.jobsCompleted}`);
-  if (data.revenue !== undefined) {
-    lines.push(
-      data.revenue
-        ? `Production revenue: ${formatRM(data.revenue.revenueSen)} (${revenueSub(data.revenue)})`
-        : "Production revenue: unavailable (could not be loaded)",
-    );
-  }
   lines.push("");
   lines.push("Department efficiency:");
   for (const d of data.departments) {

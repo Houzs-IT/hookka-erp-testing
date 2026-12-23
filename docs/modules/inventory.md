@@ -1,8 +1,6 @@
 # Inventory — Module Guide
 
-> **Last verified: 2026-10-16** (branch `fix/po-list-cache-staging`, to `staging`): only the `src/api/worker.ts` / `production-orders.ts` line refs, shifted by the list ETag change and re-read at their new lines. Nothing else re-checked.
-> **Last verified: 2026-09-29** (branch `chore/sync-main-into-staging`, staging<-main merge): `InventoryPage` anchor re-derived (:1048). Nothing else re-checked.
-
+> **Last verified: 2026-10-16** (branch `fix/po-list-cache-main`, to `main`): only the `src/api/worker.ts` / `production-orders.ts` line refs, shifted by the list ETag change and re-read at their new lines. Nothing else re-checked.
 > **Last verified: 2026-09-29** (branch `feat/rm-uom-options-main`, DEV-20): re-derived the `index.tsx` line anchors for `InventoryPage`, `deriveWIPFromPO`, `mergeSofaWIPSets` and the three column defs; nothing else re-checked.
 
 > **Last verified: 2026-08-14** (branch `docs/docs-vs-code-audit`) — corrected against the
@@ -20,7 +18,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 
 ## Entry points
 - **Pages**
-  - `/inventory` → `src/pages/inventory/index.tsx:1048` (`InventoryPage` — 3 tabs FG/WIP/RM off one `activeTab` state)
+  - `/inventory` → `src/pages/inventory/index.tsx:1050` (`InventoryPage` — 3 tabs FG/WIP/RM off one `activeTab` state)
   - `/inventory/fabrics` → `src/pages/inventory/fabrics.tsx` (`FabricsPage` — fabric tracking)
   - `/inventory/stock-value` → `src/pages/inventory/stock-value.tsx` (`StockValuePage` — valuation snapshots)
   - `/inventory/adjustments` → `src/pages/inventory/adjustments.tsx` (`StockAdjustmentsPage`)
@@ -59,7 +57,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `InventoryPage` | `src/pages/inventory/index.tsx:1048` | 3-tab grid host |
+| `InventoryPage` | `src/pages/inventory/index.tsx:1050` | 3-tab grid host |
 | `StockBreakdownDrawer` | `src/pages/inventory/StockBreakdownDrawer.tsx` | The per-item panel — opened by a ROW CLICK on any tab |
 | `mergeRmReceipts` / `fgProductDetails` | `src/lib/stock-breakdown.ts` | RM lots+inbound-movements merge; the FG product-details field list |
 | `deriveWIPFromPO` | `src/pages/inventory/index.tsx:333` | Client WIP derivation across dept stages |
@@ -94,6 +92,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 - **camelCase columns need a `column-rename-map.json` entry** or they 400; prefer snake_case for new inventory columns.
 - **ONE row click = ONE panel (owner 2026-08-08).** The Stock Breakdown drawer now also carries a finished good's own catalogue details, read-only, with an **Edit product** button that opens the existing dialog and reopens the drawer afterwards. The dialog's duplicate "Source Production Orders" table is deleted (the panel's inbound movements are the same production orders, from the cost ledger instead of `/api/inventory/fg-source` — which lost its last consumer and has since been deleted). The kebab lost "Stock breakdown" on all three tabs and "View" on FG/RM (it called the same handler as "Edit"); Edit / Delete / Refresh stay, and WIP keeps "View" because its dialog shows the GRID's own derivation, not the panel's server-side job cards.
 - **The three item types are NOT the same panel.** RM merges its FIFO lots with its inbound movements into one "Receipts & stock lots" table (`mergeRmReceipts`, pure + tested — nothing is dropped from either side) and keeps a deliberately empty Movements out; FG has NO lots section and NO COGS, just Movements in / Movements out plus a collapsed "Pieces on hand" per-serial list; WIP is unchanged. Full column lists and the reasoning are in [[CODEBASE-MAP]] under Inventory.
+- **Stock Value posting and month initialise report failures (BUG-2026-11-09-435).** `stock-value.tsx` `handlePostAll` used to fire one PUT per DRAFT row and ignore every response; it now counts the refused ones and toasts the first server reason. `handleInitializeMonth` checks `res.ok` too. The SKU delete on `inventory/index.tsx` shows the server's reason instead of "Delete failed (HTTP n)". Test: `tests/fe-quality-batch-a.test.mjs`.
 
 ## Common tasks (mini-playbook)
 - **Add an RM field** → snake_case column (+ rename-map if camelCase); persist in `raw-materials.ts` POST (`:250`)/PUT (`:355`); surface in `rowToApi` (`:108`) and `rmColumns` (`index.tsx:976`).
@@ -104,3 +103,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 
 ## Related modules
 [[production]] [[procurement]] [[accounting]] [[sales]] [[delivery]]
+
+## Merging duplicate raw material codes
+
+`POST /api/import-completion/merge-raw-material-codes` (dry run by default) folds rows whose codes match after dropping a HOK- or FABRIC prefix, spaces, dashes and leading zeros (`src/lib/rm-merge.ts`). The code used most on PIs, POs and orders stays, then the row with stock. Batches, cost ledger rows and bindings move to it. Retired rows stay inactive with `~MERGED~` in the code, and past PO and PI lines keep theirs. Rows in different item groups are never merged.

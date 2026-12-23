@@ -6,7 +6,7 @@
 //   useCreditOverride — `await ask(body)` → override reason, or null
 // ===========================================================================
 import { useCallback, useRef, useState, type ReactNode } from "react";
-import type { CreditBlockBody } from "@/pages/delivery/credit-override";
+import type { CreditBlockBody } from "./credit-block";
 import { ConfirmView, CreditView, ToastView, type ConfirmSpec, type ToastTone } from "./ui";
 
 export function useMobileToast(): { show: (text: string, tone?: ToastTone) => void; node: ReactNode } {

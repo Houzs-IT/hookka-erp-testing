@@ -36,6 +36,8 @@ import { RecipientsInput } from "./recipients-input";
 import { AckRequestRow } from "./ack-request-row";
 import { RecipientPicker } from "./recipient-picker";
 import { parseAddressList, recipientsValid } from "@/api/lib/mail-threading";
+import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { sentToast } from "./mail-delivery";
 
 // One picked file held in memory for the compose POST. contentBase64 is the
 // RAW base64 (the `data:...;base64,` prefix is stripped on read) so it maps
@@ -77,6 +79,8 @@ type ComposeResponse = {
   threadId?: string;
   messageId?: string;
   error?: string;
+  // The first try failed and the outbox will retry it (parity row 19).
+  queued?: boolean;
 };
 
 export type ComposeDialogProps = {
@@ -101,6 +105,7 @@ export type ComposeDialogProps = {
 
 export type ComposePrefill = {
   to: string[];
+  cc?: string[];
   subject: string;
   body: string;
   attachments?: ComposeAttachment[];
@@ -177,6 +182,8 @@ export function ComposeDialog({
   // Id of the local draft being edited, if this dialog was opened by resuming a
   // draft (so Send / re-save can clear or update the right one).
   const [draftId, setDraftId] = useState<string | null>(null);
+  // True once this opening's fields are seeded (the discard guard's baseline).
+  const [seeded, setSeeded] = useState(false);
 
   // Reset the form each time the dialog is freshly opened. The From override is
   // intentionally preserved across opens (operator's last chosen mailbox). When
@@ -188,9 +195,10 @@ export function ComposeDialog({
       const draftBcc = parseAddressList(initialDraft?.bcc ?? "");
       const seed = initialDraft ? null : prefill;
       setTo(seed ? seed.to : parseAddressList(initialDraft?.to ?? ""));
-      setCc(draftCc);
+      const seedCc = seed ? seed.cc ?? [] : draftCc;
+      setCc(seedCc);
       setBcc(draftBcc);
-      setShowCc(draftCc.length > 0);
+      setShowCc(seedCc.length > 0);
       setShowBcc(draftBcc.length > 0);
       setSubject(seed ? seed.subject : initialDraft?.subject ?? "");
       setBody(seed ? seed.body : initialDraft?.body ?? "");
@@ -201,9 +209,22 @@ export function ComposeDialog({
       // so a freshly-opened dialog — even one resuming a draft — starts empty.
       setFiles(seed?.attachments ?? []);
       setAttachError(null);
+      setSeeded(true);
+    } else if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- falling-edge reset, same as the rising-edge seed above
+      setSeeded(false);
     }
     wasOpen.current = open;
   }, [open, initialDraft, prefill]);
+
+  // Esc or a backdrop click asks "Discard your changes?" once the message
+  // differs from how it opened (blank, a reply prefill or a resumed draft);
+  // nothing happens mid-send (review pass 2 C2-1 follow-up). The baseline
+  // waits for the seeding above, so a prefilled reply alone never asks.
+  const guard = useFormDiscardGuard(
+    { to, cc, bcc, subject, body, ackRequired, files: files.length },
+    { open, ready: seeded, busy: sending, onClose },
+  );
 
   if (!open) return null;
 
@@ -387,7 +408,10 @@ export function ComposeDialog({
         toast.error(payload.error || "Failed to send email. Please try again.");
         return;
       }
-      toast.success("Email sent.");
+      // Parity row 19: a provider blip queues the email for retry; say so
+      // instead of "sent" (or "failed", which would make them send it twice).
+      if (payload.queued) toast.info(sentToast(true, "Email sent."));
+      else toast.success("Email sent.");
       // If this came from a saved draft, drop it now that it's been sent.
       if (draftId) deleteDraft(draftId);
       invalidateCachePrefix("/api/mail-center/threads");
@@ -408,9 +432,7 @@ export function ComposeDialog({
       {/* Backdrop click = close (only while idle, so a send isn't dropped). */}
       <div
         className="fixed inset-0 bg-black/40"
-        onClick={() => {
-          if (!sending) onClose();
-        }}
+        onMouseDown={guard.onBackdrop}
       />
       <div
         role="dialog"

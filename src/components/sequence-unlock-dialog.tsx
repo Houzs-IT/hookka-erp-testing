@@ -23,7 +23,10 @@ import { Button } from "@/components/ui/button";
 import { Lock } from "lucide-react";
 import {
   UNLOCK_REASONS,
+  OTHER_PREFIX,
+  UNLOCK_REASON_MIN,
   blockingDepartments,
+  departmentName,
   type SequenceLockRefusal,
 } from "@/lib/sequence-unlock";
 
@@ -38,16 +41,26 @@ export function SequenceUnlockDialog({
   onCancel,
   onChoose,
   busy = false,
+  allowCompleteUpstream = true,
 }: {
   refusal: SequenceLockRefusal | null;
   subject?: string;
   onCancel: () => void;
   onChoose: (choice: SequenceUnlockChoice) => void;
   busy?: boolean;
+  /** Off where completing the earlier step from here makes no sense (a
+   *  single sticker scan): only the audited unlock is offered. */
+  allowCompleteUpstream?: boolean;
 }) {
   const [reason, setReason] = useState<string>(UNLOCK_REASONS[0]);
+  const [otherText, setOtherText] = useState("");
   if (!refusal) return null;
   const depts = blockingDepartments(refusal);
+  // "Other" on its own explains nothing and the server refuses it (R9); the
+  // text is sent behind the same prefix the server classifies by.
+  const isOther = reason === "Other";
+  const finalReason = isOther ? `${OTHER_PREFIX}${otherText.trim()}` : reason;
+  const reasonOk = !isOther || otherText.trim().length >= UNLOCK_REASON_MIN;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
@@ -72,7 +85,7 @@ export function SequenceUnlockDialog({
             <ul className="mt-1 space-y-1">
               {refusal.blockedBy.map((b) => (
                 <li key={b.id} className="text-sm font-medium text-[#1F1D1B]">
-                  {b.departmentCode}
+                  {departmentName(b.departmentCode)}
                   <span className="ml-2 text-xs font-normal text-[#8A8680]">
                     {b.status.toLowerCase()}
                   </span>
@@ -83,11 +96,8 @@ export function SequenceUnlockDialog({
 
           {refusal.canSelfUnlock ? (
             <>
-              {/* Say plainly that this is temporary. The whole point of the
-                  shadow phase is that nobody is surprised when it tightens. */}
               <p className="rounded border border-[#E2DDD8] bg-[#FAF9F7] px-3 py-2 text-xs text-[#6B7280]">
-                You can release this yourself for now. Once this is switched on
-                fully, releasing it will need a supervisor.
+                Releasing the lock is recorded with your name and the reason.
               </p>
               <div>
                 <label className="block text-xs text-[#6B7280]">Reason</label>
@@ -102,11 +112,23 @@ export function SequenceUnlockDialog({
                     </option>
                   ))}
                 </select>
+                {isOther ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    maxLength={200}
+                    placeholder="Say what happened"
+                    className="mt-2 h-8 w-full rounded border border-[#E2DDD8] bg-white px-2 text-xs"
+                    value={otherText}
+                    onChange={(e) => setOtherText(e.target.value)}
+                  />
+                ) : null}
               </div>
             </>
           ) : (
             <p className="rounded border border-[#E8D7D2] bg-[#FBF2F0] px-3 py-2 text-xs text-[#9A3A2D]">
-              A supervisor has to release this.
+              Only a supervisor or the office can release this lock. Complete
+              the earlier step first.
             </p>
           )}
         </div>
@@ -116,18 +138,20 @@ export function SequenceUnlockDialog({
             <>
               {/* Listed FIRST and given the solid button: it is the action that
                   fixes the cause rather than stepping over it. */}
+              {allowCompleteUpstream ? (
+                <Button
+                  className="w-full"
+                  disabled={busy || !reasonOk}
+                  onClick={() => onChoose({ action: "completeUpstream", reason: finalReason })}
+                >
+                  Complete {depts.join(" + ")} too, then this
+                </Button>
+              ) : null}
               <Button
+                variant={allowCompleteUpstream ? "outline" : "default"}
                 className="w-full"
-                disabled={busy}
-                onClick={() => onChoose({ action: "completeUpstream", reason })}
-              >
-                Complete {depts.join(" + ")} too, then this
-              </Button>
-              <Button
-                variant="outline"
-                className="w-full"
-                disabled={busy}
-                onClick={() => onChoose({ action: "unlock", reason })}
+                disabled={busy || !reasonOk}
+                onClick={() => onChoose({ action: "unlock", reason: finalReason })}
               >
                 Unlock and complete this only
               </Button>

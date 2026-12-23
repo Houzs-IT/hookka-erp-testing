@@ -50,20 +50,27 @@
 // completions before 2026-08-14, so any "units produced" series built from it
 // would read as a factory that made nothing for three months.
 // ---------------------------------------------------------------------------
+import { todayYmdMY } from "../../lib/utils";
+import { employedOn } from "../../lib/employment";
+import { loadLabourMonth } from "../lib/labour-to-date";
+import { loadServiceSla } from "../lib/dashboard-service-sla";
+import { liveOpenPunchRows } from "../lib/punch-autofill";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
-import { productionRevenueByDay } from "../lib/production-revenue";
-import { requirePermission, hasPermission, dashboardReadsFor } from "../lib/rbac";
+import { requireReadOrDashboardTab, requirePermission, hasPermission, dashboardReadsFor } from "../lib/rbac";
 import { buildServiceSlice } from "../lib/dashboard-service-slice";
-import { isCustomerScoped } from "../lib/customer-scope";
+import { isCustomerScoped, foreignCustomerIds, filterPayload } from "../lib/customer-scope";
 import { collectOnTimeDelivery, EMPTY_ON_TIME } from "../lib/on-time-delivery";
-import { collectOverdueSetsRows, summarizeOverdueSets, todayInMalaysia } from "../lib/customer-overdue-sets";
+import { dashboardPrototypeKvKey, PROTOTYPE_FEED_V } from "../lib/dashboard-prototype-key";
+import type { StaleCopy } from "../../lib/stale-refresh";
+import { collectOverdueSetsRows, summarizeOverdueSets, summarizeUpcomingDue, todayInMalaysia } from "../lib/customer-overdue-sets";
 import { poInPlanning, poReadyForDelivery, type PipelinePO } from "../../lib/delivery-pipeline";
 import { loadPoValueMap, loadDoValueMap } from "../lib/do-value";
 import { buildDailySlice } from "../lib/dashboard-daily-slice";
-import { countsToHeadcount } from "../lib/headcount-rule";
 import { buildPerfDays, num, dayKey } from "../lib/workforce-perf";
+import { ensureProductionOrderPriceColumns, FINISHED_PRODUCTION_ORDERS_CTE, PRODUCTION_ORDER_PRICE_JOINS_SQL, PRODUCTION_ORDER_UNIT_PRICE_SQL } from "../lib/production-revenue";
+import { helperWorkerIds, loadApprovedExtraTime } from "../lib/efficiency-allowance";
 import { withSnapshot } from "../lib/snapshot";
 import { ensureFeedSnapshotTable, FEED_SNAPSHOT_TABLE, pruneFeedSnapshots } from "../lib/dashboard-snapshot";
 
@@ -75,8 +82,11 @@ const PROTOTYPE_SOURCE_TABLES = [
   "delivery_order_items",
   "delivery_orders",
   "departments",
+  "dept_scan_events",
   "fg_batches",
   "fg_units",
+  "invoice_items",
+  "invoices",
   "job_cards",
   "packing_lists",
   "piece_pics",
@@ -112,6 +122,7 @@ const SO_PIPELINE_ORDER = [
 
 type SoRow = {
   id: string;
+  customerId: string | null;
   // The OFFICIAL SO date. The house Command Center buckets its monthly revenue
   // on this, while created_at is when the row was entered — the two disagree
   // whenever an order is back-dated, which is why the two surfaces can report
@@ -164,6 +175,9 @@ type WorkerRow = {
   status: string | null;
   efficiencyThresholdPct: number | string | null;
   workingHoursPerDay: number | string | null;
+  joinDate?: string | null;
+  resignedAt?: string | null;
+  isOutsource?: boolean | number | null;
 };
 
 // The commonest non-zero value across the workforce. A zero in either column
@@ -311,6 +325,31 @@ async function section<T>(
 // and column type; both collapse to YYYY-MM-DD here so the day key is one
 // thing everywhere downstream.
 
+// GET /api/dashboard/prototype/service-sla — the Service tab's Overdue cases by
+// stage board. Readable by whoever may open that tab; a customer-scoped role
+// sees no service section, so it gets no board either.
+// GET /api/dashboard/prototype/labour?months=2026-09,2026-10 — the one labour
+// figure per month for every dashboard card (api/lib/labour-to-date.ts). Salary
+// figures, so payroll:read only.
+app.get("/labour", async (c) => {
+  const denied = await requirePermission(c, "payroll", "read");
+  if (denied) return denied;
+  const months = [...new Set((c.req.query("months") ?? "").split(",").filter((m) => /^\d{4}-\d{2}$/.test(m)))].slice(0, 18);
+  const orgId = getOrgId(c);
+  const { cached } = await import("../lib/kv-cache");
+  const data = await Promise.all(
+    months.map((ym) => cached(c, `dashboard:labour:${orgId}:v2:${ym}`, 60, () => loadLabourMonth(c.var.DB, orgId, ym))),
+  );
+  return c.json({ success: true, data: data.filter(Boolean) });
+});
+
+app.get("/service-sla", async (c) => {
+  const denied = await requireReadOrDashboardTab(c, "service-cases", "service");
+  if (denied) return denied;
+  if (isCustomerScoped(c)) return c.json({ success: true, data: [] });
+  return c.json({ success: true, data: await loadServiceSla(c.var.DB, Date.now()) });
+});
+
 app.get("/", async (c) => {
   // sales-orders:read remains the front-door gate — Sales Orders is the tab
   // that opens by default and every viewer of this dashboard needs it. Now
@@ -324,15 +363,16 @@ app.get("/", async (c) => {
   // A TAB-RESTRICTED role (DASHBOARD_TABS_BY_ROLE in role-policy.ts, e.g.
   // PRODUCTION) is decided by its tab map instead: it receives exactly the
   // sections its tabs draw on, whatever its module grants say, and nothing
-  // else. Its front door opens only if one of its tabs reads Sales.
+  // else, Sales included: a role without the Sales tab gets `sales: null`.
   const tabReads = dashboardReadsFor(c);
   const canRead = (resource: string) =>
     tabReads ? Promise.resolve(tabReads.has(resource)) : hasPermission(c, resource, "read");
 
-  if (!tabReads?.has("sales-orders")) {
+  if (!tabReads) {
     const denied = await requirePermission(c, "sales-orders", "read");
     if (denied) return denied;
   }
+  const canSales = tabReads ? tabReads.has("sales-orders") : true;
 
   const [canDelivery, canPurchase, canInventory, canWorkers, canProduction] = await Promise.all([
     canRead("delivery-orders"),
@@ -357,8 +397,17 @@ app.get("/", async (c) => {
   // body has no such key — exactly what crashed SitiOpsView.tsx on a stale
   // cache hit — bumping makes that window zero instead of waiting out the
   // 60s TTL.
-  const protoV = "v5";
-  const kvKey = `dashboard:prototype:${orgId}:${protoV}`;
+  // v9 (2026-11-11): efficiency counts approved extra production time.
+  // v10 (2026-11-17): a shared card is credited to its two PIC slots, half each (payslip rule).
+  // v11 (2026-11-17): shared-card halves kept, not rounded per card.
+  // v12 (2026-11-17): a day counts earned minutes only for people with logged hours.
+  // v13 (2026-11-21): workers carry joinDate / resignedAt / isOutsource (one employment rule).
+  // v14 (2026-11-30): order rows carry customerId (customer-scope filter).
+  // v15 (2026-12-02): sales.upcomingDue, orders due in the next 7 days (HK-0180).
+  // v16 (2026-12-03): upcomingDue window widened to 21 days.
+  // v17 (2026-12-04): overdue / upcoming orders carry a Bedframe / Sofa split (byCategory).
+  // The version and key live in ../lib/dashboard-prototype-key.ts (HK-0212).
+  const kvKey = dashboardPrototypeKvKey(orgId);
   const computePrototype = async () => {
   // ---- Sales ------------------------------------------------------------
   // Whole book, not a window: the prototype owns the month picker, so it
@@ -376,7 +425,7 @@ app.get("/", async (c) => {
   // happens below, on `salesTabRows`, a derived subset.
   const salesSec = await section("sales", () =>
     c.var.DB.prepare(
-      `SELECT id, company_so, company_so_id, customer_name, status, total_sen,
+      `SELECT id, company_so, company_so_id, customer_id, customer_name, status, total_sen,
               created_at, company_so_date, customer_delivery_date,
               hookka_expected_dd, is_service_order, customer_state
          FROM sales_orders
@@ -411,6 +460,7 @@ app.get("/", async (c) => {
     .filter((r) => r.isServiceOrder)
     .map((r) => ({
       no: r.companySOId ?? r.companySO,
+      customerId: r.customerId,
       customer: r.customerName,
       status: r.status,
       totalSen: num(r.totalSen),
@@ -528,7 +578,8 @@ app.get("/", async (c) => {
   const workersSec = await section("workers", () =>
     c.var.DB.prepare(
       `SELECT id, emp_no, name, department_code, position, status,
-              efficiency_threshold_pct, working_hours_per_day
+              efficiency_threshold_pct, working_hours_per_day,
+              join_date, resigned_at, is_outsource
          FROM workers
         ORDER BY name ASC`,
     ).all<WorkerRow>().then((r) => r.results ?? []),
@@ -608,12 +659,12 @@ app.get("/", async (c) => {
 
   const wheSec = await section("working hours", () =>
     c.var.DB.prepare(
-      `SELECT worker_id, date, department_code, hours
+      `SELECT worker_id, date, department_code, hours, notes
          FROM working_hour_entries
         WHERE org_id = ?`,
     )
       .bind(orgId)
-      .all<{ workerId: string | null; date: string | null; departmentCode: string | null; hours: number | string | null }>()
+      .all<{ workerId: string | null; date: string | null; departmentCode: string | null; hours: number | string | null; notes: string | null }>()
       .then((r) => r.results ?? []),
   );
 
@@ -644,7 +695,7 @@ app.get("/", async (c) => {
   const jcAllSec = await section("job cards (all)", () =>
     c.var.DB.prepare(
       `SELECT production_order_id, department_code, status, sequence, due_date,
-              wip_type, completed_date, est_minutes, actual_minutes, wip_qty
+              wip_type, completed_date
          FROM job_cards
         WHERE org_id = ?`,
     )
@@ -657,29 +708,49 @@ app.get("/", async (c) => {
         dueDate: string | null;
         wipType: string | null;
         completedDate: string | null;
-        estMinutes: number | string | null;
-        actualMinutes: number | string | null;
-        wipQty: number | string | null;
       }>()
       .then((r) => r.results ?? []),
   );
 
-  const picsSec = await section("piece pics", () =>
-    c.var.DB.prepare(
-      `SELECT job_card_id, pic1_id, pic2_id FROM piece_pics WHERE org_id = ?`,
-    )
-      .bind(orgId)
-      .all<{ jobCardId: string; pic1Id: string | null; pic2Id: string | null }>()
-      .then((r) => r.results ?? []),
+  const extraTimeSec = await section("approved extra time", () =>
+    loadApprovedExtraTime(c.var.DB, "0001-01-01", "9999-12-31"),
   );
 
   // Per-day production vs working minutes, overall and per worker. Lives in
   // lib/workforce-perf.ts so the Department efficiency KPI runs the same code.
+  // Today, live (owner 2026-10-19): working_hour_entries only land at
+  // punch-out, so by 10am the day had all its job-card credit over almost no
+  // working time (efficiency 4,000%+). Every punch still open today gets its
+  // hours so far — clock-in to now, lunch off, split by dept scans, the same
+  // figure as the worker's phone. "Now" steps every 30 minutes (owner: refresh
+  // half-hourly), so the figure is stable inside a half hour.
+  const myNow = new Date(Date.now() + 8 * 3600_000);
+  const todayMY = myNow.toISOString().slice(0, 10);
+  const nowSlotMin = Math.floor((myNow.getUTCHours() * 60 + myNow.getUTCMinutes()) / 30) * 30;
+  const liveWheSec = await section("working hours (live today)", async () => {
+    const isNonProd = (n: string | null) => String(n ?? "").startsWith("Non-production (approved)");
+    const keyedToday = new Set<string>();
+    const nonProdByWorker = new Map<string, number>();
+    for (const r of wheSec.rows) {
+      if (dayKey(r.date) !== todayMY || !r.workerId) continue;
+      if (isNonProd(r.notes)) nonProdByWorker.set(r.workerId, (nonProdByWorker.get(r.workerId) ?? 0) + num(r.hours));
+      else keyedToday.add(r.workerId);
+    }
+    const homeDept = new Map(workersSec.rows.map((w) => [w.id, w.departmentCode]));
+    const punches = attSec.rows
+      .filter((r) => dayKey(r.date) === todayMY && r.employeeId && r.clockIn && !r.clockOut && !keyedToday.has(r.employeeId))
+      .map((r) => ({ workerId: r.employeeId!, clockIn: r.clockIn!, homeDeptCode: homeDept.get(r.employeeId!) ?? r.departmentCode }));
+    return liveOpenPunchRows(c.var.DB, { date: todayMY, nowMin: nowSlotMin, punches, nonProdHoursByWorker: nonProdByWorker });
+  });
+  // Helpers / 杂工 (owner 2026-11-11): no personal efficiency; production
+  // efficiency leaves them out, Production Hours keep them.
+  const helperIds = await helperWorkerIds(c.var.DB);
   const { perfDays, perfCards, perfMeasuredCards } = buildPerfDays({
-    whe: wheSec.rows,
+    whe: [...wheSec.rows, ...liveWheSec.rows],
     jobCards: jcSec.rows,
-    pics: picsSec.rows,
+    approvedExtraTime: extraTimeSec.rows,
     productionDepts,
+    helperIds,
   });
 
   // ---- Delivery ---------------------------------------------------------
@@ -1073,6 +1144,7 @@ app.get("/", async (c) => {
       poNo: r.poNo,
       stages,
       soNo: so?.companySOId ?? so?.companySO ?? r.salesOrderId ?? null,
+      customerId: so?.customerId ?? null,
       customer: r.customerName ?? so?.customerName ?? null,
       productCode: r.productCode,
       productName: r.productName,
@@ -1307,17 +1379,37 @@ app.get("/", async (c) => {
     doValueError = e instanceof Error ? e.message : String(e);
   }
 
-  // Production revenue per day for the Daily (Lim) tab (query shared with the
-  // evening efficiency email in lib/production-revenue.ts) — the SAME definition
+  // Production revenue per day for the Daily (Lim) tab — the SAME definition
   // and SQL as the main dashboard's Production line (dashboard-overview.ts
   // prodWeekRes) and the Employee page's /production-revenue: a PO books on
-  // the day its LAST upholstery job card completes, priced SO line → CO line
-  // → product master × qty, SOFA/BEDFRAME/ACCESSORY only. It used to use PO
+  // the day its LAST upholstery job card completes, priced by
+  // PRODUCTION_ORDER_UNIT_PRICE_SQL × qty, SOFA/BEDFRAME/ACCESSORY only. It used to use PO
   // status COMPLETED + PO completed_date, which lands days later (after
   // packing) and drifted ~RM 6k/day from the main dashboard.
-  const prodRevSec = await section("production revenue", () =>
-    productionRevenueByDay(c.var.DB, orgId),
-  );
+  const prodRevSec = await section("production revenue", async () => {
+    await ensureProductionOrderPriceColumns(c.var.DB);
+    return c.var.DB.prepare(
+      `WITH ${FINISHED_PRODUCTION_ORDERS_CTE}, priced AS (
+         SELECT to_char(per_po.unit_completed_at::date, 'YYYY-MM-DD') AS day,
+                ${PRODUCTION_ORDER_UNIT_PRICE_SQL} * po.quantity AS sen
+           FROM per_po
+           JOIN production_orders po ON po.id = per_po.production_order_id
+           ${PRODUCTION_ORDER_PRICE_JOINS_SQL}
+          WHERE po.org_id = ?
+            AND po.item_category IN ('SOFA','BEDFRAME','ACCESSORY')
+            AND per_po.unit_completed_at IS NOT NULL
+       )
+       SELECT day AS "date",
+              COUNT(*) AS "orders",
+              SUM(CASE WHEN sen > 0 THEN 0 ELSE 1 END) AS "unpricedOrders",
+              COALESCE(SUM(sen), 0) AS "revenueSen"
+         FROM priced
+        GROUP BY day`,
+    )
+      .bind(orgId)
+      .all<{ date: string; orders: number | string; unpricedOrders: number | string; revenueSen: number | string }>()
+      .then((r) => r.results ?? []);
+  });
 
   // Bucketed by day so the frontend can slice "Aug 2026 only" the SAME way
   // it already does for every Sales metric (sum matching day rows; sum ALL
@@ -1598,9 +1690,8 @@ app.get("/", async (c) => {
       overdueSets: { live: !overdueSetsSec.error, reason: overdueSetsSec.error ?? undefined },
       service: { live: !serviceSec.error, reason: serviceSec.error ?? undefined },
       employee: {
-        live: !attSec.error && !workersSec.error && !wheSec.error && !jcSec.error,
-        reason: attSec.error ?? workersSec.error ?? wheSec.error ?? jcSec.error
-          ?? picsSec.error ?? deptSec.error ?? undefined,
+        live: !attSec.error && !workersSec.error && !wheSec.error && !jcSec.error && !extraTimeSec.error,
+        reason: attSec.error ?? workersSec.error ?? wheSec.error ?? jcSec.error ?? deptSec.error ?? extraTimeSec.error ?? undefined,
         workers: workerRows.length,
         attendanceRows: attendance.length,
         // Named so the page can render a dash instead of a fabricated figure.
@@ -1659,6 +1750,7 @@ app.get("/", async (c) => {
       orders: salesTabRows.map((r) => ({
         id: r.id,
         no: r.companySOId ?? r.companySO,
+        customerId: r.customerId,
         customer: r.customerName,
         status: r.status,
         totalSen: num(r.totalSen),
@@ -1670,6 +1762,7 @@ app.get("/", async (c) => {
       byStateCategory: [...stateCategorySkuMap.values()],
       excludedServiceOrders,
       overdueSets: overdueSetsSec.error ? null : summarizeOverdueSets(overdueSetsSec.rows, overdueSetsToday),
+      upcomingDue: overdueSetsSec.error ? null : summarizeUpcomingDue(overdueSetsSec.rows, overdueSetsToday),
     },
     delivery: {
       otif,
@@ -1807,10 +1900,14 @@ app.get("/", async (c) => {
         status: w.status,
         targetPct: num(w.efficiencyThresholdPct) || null,
         hoursPerDay: num(w.workingHoursPerDay) || null,
-        // Headcount rule copied from the real Employees page: ACTIVE only,
-        // and TEST* accounts excluded (owner 2026-07-11, same rule Payroll
-        // uses so headcount tallies system-wide).
-        countsToHeadcount: countsToHeadcount(w.status, w.empNo),
+        // The one employment rule (owner 2026-11-21): today's flag, plus the
+        // dates so each screen counts a joiner from their join date and a
+        // leaver through their last day (countsOn / countsDuring).
+        countsToHeadcount: employedOn(w, todayYmdMY()),
+        joinDate: w.joinDate ?? null,
+        resignedAt: w.resignedAt ?? null,
+        isOutsource: w.isOutsource === true || w.isOutsource === 1,
+        isHelper: helperIds.has(w.id),
       })),
       attendance,
       // The house workforce metric. `attendance` above is kept for clock-in /
@@ -1833,11 +1930,20 @@ app.get("/", async (c) => {
   // Behind the 60s KV copy, a saved copy in the database that is reused until
   // one of the source tables changes, so a cold KV no longer means the full
   // ~2.8s rebuild (measured on staging 2026-10-22). Keyed by day because the
-  // payload carries "today" figures. A copy with a failed section is not saved.
+  // payload carries "today" figures, and rebuilt each half hour for the live
+  // hours. A copy with a failed section is not saved.
   const db = c.var.DB;
+  // Asked before the feed so it never queues behind a slow freshness probe on
+  // the request's one socket (HK-0225).
+  const customerScoped = isCustomerScoped(c);
+  const scopeRead = customerScoped ? foreignCustomerIds(c) : null;
   const rawPayload = await cached(c, kvKey, 60, async () => {
     await ensureFeedSnapshotTable(db);
-    return withSnapshot(
+    // HK-0212: a copy served while the rebuild runs carries `stale`, so the page
+    // asks again (src/lib/stale-refresh.ts). It rides in the KV copy too, which
+    // onRevalidated drops once the rebuild lands.
+    let servedStale: StaleCopy | undefined;
+    const feed = await withSnapshot(
       db,
       { tableName: FEED_SNAPSHOT_TABLE, sourceTables: PROTOTYPE_SOURCE_TABLES },
       orgId,
@@ -1845,14 +1951,22 @@ app.get("/", async (c) => {
         await pruneFeedSnapshots(db, orgId);
         return computePrototype();
       },
-      `prototype:${protoV}:${dayKey(new Date().toISOString())}`,
+      `prototype:${PROTOTYPE_FEED_V}:${dayKey(new Date().toISOString())}`,
       c,
       {
         staleWhileRevalidate: true,
+        // Today's live hours step every 30 minutes (nowSlotMin above), so a copy
+        // built before the current half hour began is stale. MYT is UTC+8, so
+        // the half hours line up with UTC ones.
+        maxAgeMs: Date.now() % 1_800_000,
         onRevalidated: () => invalidate(c, kvKey),
         shouldStore: (p) => Object.values(p.availability).every((s) => s.live !== false),
+        onServedStale: (copy) => {
+          servedStale = copy;
+        },
       },
     );
+    return servedStale ? { ...feed, stale: servedStale } : feed;
   });
 
   // Redact at the response boundary, not by skipping the queries above — the
@@ -1863,22 +1977,44 @@ app.get("/", async (c) => {
   // reports `live: false` with a reason, same shape a genuine query failure
   // already uses, so the frontend needs no special case for "no permission"
   // vs "query broke."
-  const customerScoped = isCustomerScoped(c);
+  // The feed is cached org-wide, so a salesperson's narrowing happens here, on
+  // the per-order lists: another salesperson's customer's orders are dropped
+  // (owner 2026-08-04: "只能看到自己顾客的单据"). Totals stay whole-book — the
+  // documented scope of customer-scope.ts leaves dashboard aggregates out.
+  const scope = await scopeRead;
+  const mine = <T,>(rows: T[]): T[] =>
+    scope ? (filterPayload(rows, scope, false).value as T[]) : rows;
   const payload = {
     ...rawPayload,
-    sales: { ...rawPayload.sales, overdueSets: customerScoped ? null : rawPayload.sales.overdueSets },
+    sales: canSales
+      ? {
+          ...rawPayload.sales,
+          orders: mine(rawPayload.sales.orders),
+          excludedServiceOrders: mine(rawPayload.sales.excludedServiceOrders),
+          overdueSets: customerScoped ? null : rawPayload.sales.overdueSets,
+          upcomingDue: customerScoped ? null : rawPayload.sales.upcomingDue,
+        }
+      : null,
     delivery: canDelivery ? rawPayload.delivery : null,
     purchase: canPurchase ? rawPayload.purchase : null,
     inventory: canInventory ? rawPayload.inventory : null,
     employee: canWorkers ? rawPayload.employee : null,
     service: canService ? rawPayload.service : null,
-    production: canProduction ? rawPayload.production : null,
+    production: canProduction
+      ? {
+          ...rawPayload.production,
+          orders: mine(rawPayload.production.orders),
+          dueSoon3Days: mine(rawPayload.production.dueSoon3Days),
+        }
+      : null,
     lim: canProduction ? rawPayload.lim : null,
     availability: {
       ...rawPayload.availability,
-      overdueSets: customerScoped
-        ? { live: false, reason: "customer-scoped role: the per-customer list covers every customer" }
-        : rawPayload.availability.overdueSets,
+      overdueSets: !canSales
+        ? { live: false, reason: "insufficient permission: sales-orders:read" }
+        : customerScoped
+          ? { live: false, reason: "customer-scoped role: the per-customer list covers every customer" }
+          : rawPayload.availability.overdueSets,
       delivery: canDelivery
         ? rawPayload.availability.delivery
         : { live: false, rows: 0, reason: "insufficient permission: delivery-orders:read" },

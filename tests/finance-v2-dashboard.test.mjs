@@ -44,28 +44,30 @@ test("the tooltip: three aligned columns, the Total in bold, lines under a rule"
   assert.match(tip, /border-dashed/);
   // Which series are lines, which charts stack.
   assert.match(src, /<ChartTip shares stackTotal lineKeys=\{\["__cardfc__", "perHead", "perUnit"\]\} \/>/);
-  assert.match(src, /<ChartTip lineKeys=\{line \? \[line\.key\] : \[\]\} \/>/);
+  assert.match(src, /<ChartTip lineKeys=\{allLines\.map\(\(l\) => l\.key\)\} dashKeys=\{allLines\.filter\(\(l\) => l\.dashed\)\.map\(\(l\) => l\.key\)\} \/>/ /* since 2026-11-23 the card's extra forecast lines are lines too */);
   assert.match(src, /<ChartTip shares stackTotal lineKeys=\{\["__fctotal__"\]\} \/>/);
 });
 
 test("axes: the y-axis line shows; labels 12px", () => {
   assert.doesNotMatch(src, /<YAxis[^>]*axisLine=\{false\}/, "every y-axis draws its line");
-  assert.equal((src.match(/axisLine=\{\{ stroke: "#CBD5E1" \}\}/g) ?? []).length, 5);
+  // Since 2026-10-20 every axis takes the design's props (src/components/finance/chart-look.tsx).
+  assert.equal((src.match(/<YAxis [^>]*\{\.\.\.yAxisProps\}/g) ?? []).length, 5);
   assert.doesNotMatch(src, /fontSize: 11, fill: "#6B7280"/);
 });
 
 test("chart tabs are the v2 switch", () => {
-  assert.match(src, /<SegmentedSwitch label=\{title\} options=\{tabs\} value=\{active\} onChange=\{onTab\} \/>/);
+  // The owner's design draws the dashboard's tabs as white pills on a grey track (2026-10-20).
+  assert.match(src, /<SegmentedSwitch tone="pill" label=\{title\} options=\{tabs\} value=\{active\} onChange=\{onTab\} \/>/);
 });
 
 test("the tables: v2 list look, the period header in the head, the first column pinned", () => {
-  assert.equal((src.match(/<table data-fin-list data-fin-stick className="w-full">/g) ?? []).length, 7);
+  assert.equal((src.match(/<table data-fin-list data-fin-stick className="w-full">/g) ?? []).length, 8); // +1 Cash Flow Detail (Actual | Forecast), 2026-11-23
   assert.doesNotMatch(src, /<table className="w-full">/);
-  assert.equal((src.match(/<thead>\{periodHead(Split)?\(/g) ?? []).length, 6);
+  assert.equal((src.match(/<thead>\{periodHead(Split)?\(/g) ?? []).length, 7);
   assert.doesNotMatch(src, /<tbody>\s*\{periodHead/);
   const heads = src.slice(src.indexOf("const periodHead = "), src.indexOf("\n  return (", src.indexOf("const periodHead = ")));
   assert.doesNotMatch(heads, /<td /, "the period header is header cells");
-  assert.match(heads, /style=\{\{ color: "#9A3A2D" \}\}>Forecast<\/th>/, "the forecast column keeps its red cue");
+  assert.match(heads, /style=\{\{ color: "#5B6270" \}\}>Forecast<\/th>/, "the forecast column is the house forecast grey (owner 2026-11-19: red means worse-than-forecast only)");
   assert.match(css, /\[data-fin-ui\] table\[data-fin-list\]\[data-fin-stick\] > tbody > tr > td:first-child \{\n  position: sticky;\n  left: 0;/);
   assert.match(css, /tr:not\(\[class\*="bg-"\]\) > td:first-child \{\n  background-color: #FFFFFF;/);
 });

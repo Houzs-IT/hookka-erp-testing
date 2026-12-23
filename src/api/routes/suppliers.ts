@@ -23,12 +23,14 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { textCapError, SUPPLIER_CAPS } from "../lib/text-caps";
 import { getOrgId } from "../lib/tenant";
 import {
   propagateSupplierName,
   backfillSupplierNames,
 } from "../lib/party-name-propagate";
 import { partyText } from "../../lib/party-finance";
+import { supplierExtraEmailError } from "../../lib/supplier-emails";
 
 const app = new Hono<Env>();
 
@@ -85,6 +87,17 @@ type SupplierRow = {
   sst_reg_no?: string | null;
   bankAccount?: string | null;
   bank_account?: string | null;
+  // Email 2 / Email 3 (cross-system review P6, Houzs#5435): Cc'd on the PO
+  // email. snake_case, self-applied; dual-keyed read.
+  email2?: string | null;
+  email_2?: string | null;
+  email3?: string | null;
+  email_3?: string | null;
+  // Can use trade finance (owner 2026-11-23): the Cash Flow forecast's trade
+  // finance block lists and ticks only these suppliers. snake_case,
+  // self-applied; dual-keyed read.
+  tfEligible?: number | boolean | null;
+  tf_eligible?: number | boolean | null;
 };
 
 // Finance v2 party fields (owner 2026-10-17): the supplier's SST Reg. No. and
@@ -101,6 +114,54 @@ async function ensureSupplierFinanceColumns(db: D1Database): Promise<void> {
   } catch (err) {
     console.warn("[suppliers] ensureSupplierFinanceColumns:", err instanceof Error ? err.message : err);
   }
+}
+
+// Email 2 / Email 3 (P6): the supplier's 2nd and 3rd addresses, Cc'd on the PO
+// email (To stays the main Email). Same self-apply rule as the finance fields.
+let supplierEmailColsEnsured = false;
+async function ensureSupplierEmailColumns(db: D1Database): Promise<void> {
+  if (supplierEmailColsEnsured) return;
+  try {
+    await db.prepare("ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS email_2 TEXT NOT NULL DEFAULT ''").run();
+    await db.prepare("ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS email_3 TEXT NOT NULL DEFAULT ''").run();
+    supplierEmailColsEnsured = true;
+  } catch (err) {
+    console.warn("[suppliers] ensureSupplierEmailColumns:", err instanceof Error ? err.message : err);
+  }
+}
+
+// "Can use trade finance" (owner 2026-11-23 「在 Supplier maintenance 打勾的
+// 供应商…自动帮你勾好每个月份」). Same self-apply rule as the fields above.
+let supplierTfColEnsured = false;
+export async function ensureSupplierTfColumn(db: D1Database): Promise<void> {
+  if (supplierTfColEnsured) return;
+  try {
+    await db.prepare("ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS tf_eligible INTEGER NOT NULL DEFAULT 0").run();
+    supplierTfColEnsured = true;
+  } catch (err) {
+    console.warn("[suppliers] ensureSupplierTfColumn:", err instanceof Error ? err.message : err);
+  }
+}
+
+// The trade-finance tick's write, in the same batch; not sent = kept.
+function supplierTfStatement(db: D1Database, id: string, body: Record<string, unknown>): D1PreparedStatement | null {
+  if (body.tfEligible === undefined) return null;
+  return db.prepare("UPDATE suppliers SET tf_eligible = ? WHERE id = ?").bind(body.tfEligible === true || body.tfEligible === 1 ? 1 : 0, id);
+}
+
+// Email 2 / 3 write, in the same batch as the supplier's insert / update. On an
+// edit a field the body does not send keeps its value; null = nothing to write.
+function supplierEmailStatement(
+  db: D1Database,
+  id: string,
+  body: Record<string, unknown>,
+  existing: SupplierRow | null,
+): D1PreparedStatement | null {
+  if (existing && body.email2 === undefined && body.email3 === undefined) return null;
+  if (!existing && !body.email2 && !body.email3) return null;
+  const e2 = body.email2 !== undefined ? partyText(body.email2) : (existing?.email2 ?? existing?.email_2 ?? "");
+  const e3 = body.email3 !== undefined ? partyText(body.email3) : (existing?.email3 ?? existing?.email_3 ?? "");
+  return db.prepare("UPDATE suppliers SET email_2 = ?, email_3 = ? WHERE id = ?").bind(e2, e3, id);
 }
 
 // The finance fields' write, in the same batch as the supplier's own insert /
@@ -160,6 +221,8 @@ function rowToSupplier(
     contactPerson: row.contactPerson ?? "",
     phone: row.phone ?? "",
     email: row.email ?? "",
+    email2: (row.email2 ?? row.email_2 ?? "").trim(),
+    email3: (row.email3 ?? row.email_3 ?? "").trim(),
     address: row.address ?? "",
     state: row.state ?? "",
     paymentTerms: row.paymentTerms ?? "NET30",
@@ -183,6 +246,7 @@ function rowToSupplier(
     currency: row.currency ?? "MYR",
     sstRegNo: (row.sstRegNo ?? row.sst_reg_no ?? "").trim(),
     bankAccount: (row.bankAccount ?? row.bank_account ?? "").trim(),
+    tfEligible: Number(row.tfEligible ?? row.tf_eligible ?? 0) === 1 || (row.tfEligible ?? row.tf_eligible) === true,
     statementType: row.statementType ?? "OPEN_ITEM",
     agingOn: row.agingOn ?? "INVOICE_DATE",
     creditTerm: row.creditTerm ?? "C.O.D.",
@@ -333,8 +397,15 @@ app.post("/", async (c) => {
   const denied = await requirePermission(c, "suppliers", "create");
   if (denied) return denied;
   await ensureSupplierFinanceColumns(c.var.DB);
+  await ensureSupplierEmailColumns(c.var.DB);
+  await ensureSupplierTfColumn(c.var.DB);
   try {
     const body = await c.req.json();
+    // Free-text length caps (hardening batch 2026-11-08) — see lib/text-caps.ts.
+    const tooLong = textCapError(body, SUPPLIER_CAPS);
+    if (tooLong) return c.json({ success: false, error: tooLong }, 400);
+    const badEmail = supplierExtraEmailError(body);
+    if (badEmail) return c.json({ success: false, error: badEmail }, 400);
     const { code, name } = body;
     if (!code || !name) {
       return c.json(
@@ -424,7 +495,9 @@ app.post("/", async (c) => {
       );
     }
     const financeStmt = supplierFinanceStatement(c.var.DB, id, body, null);
-    const finance = financeStmt ? [financeStmt] : [];
+    const emailStmt = supplierEmailStatement(c.var.DB, id, body, null);
+    const tfStmt = supplierTfStatement(c.var.DB, id, body);
+    const finance = [financeStmt, emailStmt, tfStmt].filter((x): x is D1PreparedStatement => x !== null);
     try {
       await c.var.DB.batch([buildInsert(true), ...finance, ...matStmts]);
     } catch (e) {
@@ -518,6 +591,8 @@ app.put("/:id", async (c) => {
   const denied = await requirePermission(c, "suppliers", "update");
   if (denied) return denied;
   await ensureSupplierFinanceColumns(c.var.DB);
+  await ensureSupplierEmailColumns(c.var.DB);
+  await ensureSupplierTfColumn(c.var.DB);
   const id = c.req.param("id");
   const existing = await c.var.DB.prepare("SELECT * FROM suppliers WHERE id = ?")
     .bind(id)
@@ -527,6 +602,11 @@ app.put("/:id", async (c) => {
   }
   try {
     const body = await c.req.json();
+    // Free-text length caps (hardening batch 2026-11-08) — see lib/text-caps.ts.
+    const tooLong = textCapError(body, SUPPLIER_CAPS);
+    if (tooLong) return c.json({ success: false, error: tooLong }, 400);
+    const badEmail = supplierExtraEmailError(body);
+    if (badEmail) return c.json({ success: false, error: badEmail }, 400);
     const pick = <T>(fresh: T, current: T): T =>
       fresh === undefined ? current : fresh;
 
@@ -659,6 +739,10 @@ app.put("/:id", async (c) => {
     const statements: D1PreparedStatement[] = [buildUpdate(true)];
     const financeStmt = supplierFinanceStatement(c.var.DB, id, body, existing);
     if (financeStmt) statements.push(financeStmt);
+    const emailStmt = supplierEmailStatement(c.var.DB, id, body, existing);
+    if (emailStmt) statements.push(emailStmt);
+    const tfStmt = supplierTfStatement(c.var.DB, id, body);
+    if (tfStmt) statements.push(tfStmt);
 
     if (body.materials !== undefined) {
       const materials = sanitizeMaterials(body.materials);

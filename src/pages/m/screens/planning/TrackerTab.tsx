@@ -9,12 +9,13 @@ import { Calendar, CalendarX, Search, X } from "lucide-react";
 import { M, titleCaseStatus } from "../../theme";
 import { CHIP_COUNT, CHIP_ROW, CHIP_ROW_CLASS, chip as chipStyle, chipDot } from "../../lib/control-styles";
 import { useDebounced } from "../../lib/use-debounced";
-import { useHookkaDd, usePlanningOrders } from "../../lib/planning-data";
+import { usePlanningOrders } from "../../lib/planning-data";
 import { shortDate } from "../../lib/planning-schedule";
 import type { PlanOrder } from "../../lib/planning-capacity";
 import { deptLabel, filterTracker, progressOf, segments, targetState, trackerCount, type SegState, type TrackerCategory } from "../../lib/planning-tracker";
 import { INPUT, SHADOW_FIELD, sem, type Tone } from "../delivery/ui-tokens";
-import { Cell, CardTitleRow, EmptyState, ErrorState, InlineSpinner, Pill, ProductLine, RailCard, RefChip, RefRow, SectionRow, SkeletonCards } from "./ui";
+import { ResponsiveGrid } from "../../components";
+import { Cell, CardTitleRow, EmptyState, ErrorState, InlineSpinner, NoAccessState, Pill, ProductLine, RailCard, RefChip, RefRow, SectionRow, SkeletonCards } from "./ui";
 
 const CHIPS: { key: TrackerCategory; label: string; dot?: Tone }[] = [
   { key: "ALL", label: "All" },
@@ -37,14 +38,31 @@ const SEG_BG: Record<SegState, string> = {
   pending: "var(--pl-seg-pending)",
 };
 
-export function TrackerTab({ onOpenOrder }: { onOpenOrder: (orderId: string) => void }) {
+export function TrackerTab({
+  canRead,
+  gridMaxColumns,
+  onOpenOrder,
+}: {
+  /** production-orders:read — the API gate of the list this tab reads. */
+  canRead: boolean;
+  /** undefined = as many columns as fit (tablet / foldable); 1 on the phone. */
+  gridMaxColumns?: number;
+  onOpenOrder: (orderId: string) => void;
+}) {
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<TrackerCategory>("ALL");
   const dq = useDebounced(q);
-  const { orders, loading, error, hasData, refresh } = usePlanningOrders();
-  const hookkaDd = useHookkaDd();
+  const { orders, loading, error, hasData, refresh } = usePlanningOrders(canRead);
 
   const rows = useMemo(() => filterTracker(orders, dq, cat), [orders, dq, cat]);
+
+  if (!canRead) {
+    return (
+      <div style={{ padding: "12px 18px 24px" }}>
+        <NoAccessState text="The Master Tracker reads production orders, which needs the production orders read permission." />
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -59,7 +77,7 @@ export function TrackerTab({ onOpenOrder }: { onOpenOrder: (orderId: string) => 
             style={{ flex: 1, minWidth: 0, border: "none", outline: "none", background: "transparent", fontSize: 16, fontFamily: "inherit", color: M.raisin, padding: 0 }}
           />
           {q ? (
-            <button type="button" onClick={() => setQ("")} aria-label="Clear search" style={{ width: 32, height: 32, marginRight: -6, border: "none", background: "none", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "var(--dl-icon)" }}>
+            <button type="button" onClick={() => setQ("")} aria-label="Clear search" style={{ width: 44, height: 44, flex: "none", marginRight: -12, border: "none", background: "none", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "var(--dl-icon)" }}>
               <X size={16} strokeWidth={2} />
             </button>
           ) : null}
@@ -89,11 +107,11 @@ export function TrackerTab({ onOpenOrder }: { onOpenOrder: (orderId: string) => 
         ) : rows.length === 0 ? (
           <EmptyState title={cat === "LATE" && !dq.trim() ? "No late orders" : "No production orders match."} text={cat === "LATE" && !dq.trim() ? "Every open order is on or ahead of its Target End." : undefined} />
         ) : (
-          <div style={{ display: "grid", gap: 10 }}>
+          <ResponsiveGrid maxColumns={gridMaxColumns} gap={10}>
             {rows.map((o) => (
-              <TrackerCard key={o.id} o={o} hookkaDd={hookkaDd.get(o.id)} onOpen={() => onOpenOrder(o.id)} />
+              <TrackerCard key={o.id} o={o} onOpen={() => onOpenOrder(o.id)} />
             ))}
-          </div>
+          </ResponsiveGrid>
         )}
         {loading && hasData ? <InlineSpinner label="Refreshing…" /> : null}
       </div>
@@ -101,7 +119,7 @@ export function TrackerTab({ onOpenOrder }: { onOpenOrder: (orderId: string) => 
   );
 }
 
-function TrackerCard({ o, hookkaDd, onOpen }: { o: PlanOrder; hookkaDd?: string; onOpen: () => void }) {
+function TrackerCard({ o, onOpen }: { o: PlanOrder; onOpen: () => void }) {
   const tone = STATUS_TONE[o.status] ?? "neutral";
   const segs = segments(o);
   const prog = progressOf(o);
@@ -144,7 +162,7 @@ function TrackerCard({ o, hookkaDd, onOpen }: { o: PlanOrder; hookkaDd?: string;
           icon={t.kind === "late" ? <CalendarX size={12} strokeWidth={2} aria-hidden /> : <Calendar size={12} strokeWidth={2} aria-hidden />}
         />
         <div style={{ flex: "none" }}>
-          <Cell label="HOOKKA DD" value={hookkaDd ? shortDate(hookkaDd) : "—"} qty align="right" />
+          <Cell label="HOOKKA DD" value={o.hookkaExpectedDD ? shortDate(o.hookkaExpectedDD) : "—"} qty align="right" />
         </div>
       </div>
     </RailCard>

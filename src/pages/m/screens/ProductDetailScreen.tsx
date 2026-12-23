@@ -63,6 +63,9 @@ import {
   fmtMinutes,
   legacyMaterials,
   priceDisplay,
+  productDisplay,
+  showModelLine,
+  descriptionAddsInfo,
   templateDeptRows,
   templateMaterials,
   toHubProduct,
@@ -72,7 +75,8 @@ import {
   type MaterialTone,
 } from "../lib/products-hub";
 import { PHOTOS_URL, PRODUCTS_URL, toneOf, usePressed, useSofaTier } from "../lib/products-ui";
-import { CatIcon, FamilySheet, PhotoPill, PriceSheet } from "./ProductsScreen";
+import { CatIcon, FamilySheet, PhotoPill, PriceSheet, SizeChip } from "./ProductsScreen";
+import { useBack } from "../lib/use-back";
 
 // Handoff card shadow (same as the Products list v2 cards).
 const SHADOW_V2 = "0 1px 2px rgba(31,29,27,.05),0 12px 28px -16px rgba(31,29,27,.28)";
@@ -102,6 +106,7 @@ type FileRow = { id: string; filename: string; contentType?: string; sizeBytes?:
 export function ProductDetailScreen() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
+  const goBack = useBack();
   const layout = useResponsiveLayout();
   const tablet = layout.mode !== "phone";
   const bottomPad = layout.hasBottomNavigation ? 120 : 32;
@@ -157,7 +162,7 @@ export function ProductDetailScreen() {
     const notFound = failure?.kind === "notFound";
     return (
       <>
-        <MobileHeader title="Product" onBack={() => navigate(-1)} />
+        <MobileHeader title="Product" onBack={() => goBack()} />
         {notFound ? (
           <Msg text="Product not found." />
         ) : error ? (
@@ -202,7 +207,7 @@ export function ProductDetailScreen() {
 
   return (
     <>
-      <MobileHeader title={p.code || "Product"} onBack={() => navigate(-1)} />
+      <MobileHeader title={p.code || "Product"} onBack={() => goBack()} />
       <div
         style={{
           display: "grid",
@@ -228,7 +233,7 @@ export function ProductDetailScreen() {
         <ProductionSection src={src} legacy={legacyDwt} onRetry={() => tpl.refresh()} />
         <BomSection src={src} legacy={legacyBom} onRetry={() => tpl.refresh()} />
         <FilesSection filesUrl={filesUrl} productId={id} files={filesData?.data ?? []} />
-        {description ? (
+        {descriptionAddsInfo(description, p.name) ? (
           <section aria-label="Description">
             <Heading icon={FileText} title="Description" />
             <div style={{ ...card, padding: "14px 16px", fontSize: 13.5, lineHeight: 1.5, color: M.ink, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
@@ -286,7 +291,9 @@ function HeroCard({
 }) {
   const tone = toneOf(p.category);
   const photo = useCoverFailed(coverId);
-  const sub = [p.baseModel ? `Model ${p.baseModel}` : "", size].filter(Boolean).join(" · ");
+  // Phase 11: clean title; trailing size groups are chips (dimensions are not in the Size tile).
+  const disp = productDisplay(p);
+  const sub = showModelLine(p) ? `Model ${p.baseModel}` : "";
   const tiles: { k: string; icon: LucideIcon; v: string | null }[] = [
     { k: "Volume", icon: Box, v: fmtM3(p.unitM3) },
     { k: "Prod. time", icon: Timer, v: fmtMinutes(p.productionTimeMinutes) },
@@ -324,12 +331,10 @@ function HeroCard({
         <PhotoPill category={p.category} />
       </div>
       <div style={{ padding: "15px 16px 16px" }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: M.taupe, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" }}>
-          {p.code || "—"}
-        </div>
+        {/* The code is already in the header bar above; it is not repeated here. */}
         <h1
           style={{
-            margin: "4px 0 0",
+            margin: 0,
             fontSize: 20,
             lineHeight: 1.3,
             fontWeight: 700,
@@ -338,9 +343,22 @@ function HeroCard({
             overflowWrap: "anywhere",
           }}
         >
-          {p.name || "—"}
+          {disp.title}
         </h1>
         {sub ? <div style={{ fontSize: 13, color: M.ink, marginTop: 3 }}>{sub}</div> : null}
+        {disp.chips.length ? (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}>
+            {disp.chips.map((c) => (
+              <SizeChip key={c} text={c} />
+            ))}
+          </div>
+        ) : null}
+        {disp.trimmed || disp.fallback ? (
+          <div style={{ fontSize: 12, color: M.ink, marginTop: 8, overflowWrap: "anywhere" }}>
+            <span style={{ fontWeight: 700, color: LABEL }}>Full name </span>
+            {disp.fullName || "—"}
+          </div>
+        ) : null}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginTop: 14 }}>
           {tiles.map(({ k, icon: Icon, v }) => (
             <div key={k} style={{ padding: "10px 10px 9px", borderRadius: 12, backgroundColor: "var(--m-spec-chip-bg)", minWidth: 0 }}>

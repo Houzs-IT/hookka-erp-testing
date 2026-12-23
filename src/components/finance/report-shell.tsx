@@ -7,7 +7,7 @@
 // data-row / data-cell, so each report keeps its own rows and engine.
 // ---------------------------------------------------------------------------
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Download } from "lucide-react";
+import { Download, Maximize2, Minimize2 } from "lucide-react";
 import { useEscapeClose } from "@/lib/escape-stack";
 import { todayYmdMY } from "@/lib/utils";
 import { codesInRange, periodGroup, periodKind, periodLabel, periodShort, stepPeriod, type PeriodKind } from "@/lib/finance-reports";
@@ -28,7 +28,14 @@ function usePopover() {
   return { open, setOpen, boxRef };
 }
 
-const CTRL = "h-8 rounded-lg border border-[#D9D3CA] bg-white text-[12.5px] font-semibold text-[#1F1D1B]";
+// A toolbar control: its shape, and its resting colours. A control that
+// changes colour takes the shape and ONE colour set. CTRL's white beside a
+// pressed colour left the stylesheet to choose, and bg-white / text-white are
+// written last there: the pressed Forecast and Edit Layout buttons read white
+// on white (owner 2026-11-09 screenshot, BUG-2026-11-09-430).
+const CTRL_SHAPE = "h-8 rounded-lg border text-[12.5px] font-semibold";
+const CTRL_IDLE = "border-[#D9D3CA] bg-white text-[#1F1D1B]";
+const CTRL = `${CTRL_SHAPE} ${CTRL_IDLE}`;
 
 /** A 1×22px divider between toolbar groups. */
 export function ToolbarDivider() {
@@ -204,9 +211,43 @@ export function EditLayoutToggle({ on, onToggle }: { on: boolean; onToggle: () =
       type="button"
       aria-pressed={on}
       onClick={onToggle}
-      className={`${CTRL} px-3 ${on ? "border-[#1F1D1B] bg-[#1F1D1B] text-white hover:bg-black" : "hover:bg-[#F4F6F8]"}`}
+      className={`${CTRL_SHAPE} px-3 ${on ? "border-[#1F1D1B] bg-[#1F1D1B] text-white hover:bg-black" : `${CTRL_IDLE} hover:bg-[#F4F6F8]`}`}
     >
       {on ? "Done" : "Edit Layout"}
+    </button>
+  );
+}
+
+/** The Cash Flow forecast switch (owner 2026-11-08): off on every load;
+ *  pressed, it takes the forecast blue (2026-11-09: red read as a negative). */
+export function ForecastToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onToggle}
+      title={on ? "Hide the forecast" : "Show the forecast beside each month's actual figures"}
+      className={`${CTRL_SHAPE} px-3 ${on ? "border-[#2F5F9E] bg-[#2F5F9E] text-white hover:bg-[#264D80]" : `${CTRL_IDLE} hover:bg-[#F4F6F8]`}`}
+    >
+      Forecast
+    </button>
+  );
+}
+
+/** The forecast's second step (owner 2026-11-10 「先按 forecasting，然后再按不显示
+ *  past month」, then 「是把 docs forecast 和 P&L forecast hide 起来，actual 要
+ *  remain」): hides the forecast columns of the months before the statement's
+ *  own; their Actual stays. */
+export function HidePastMonthsToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onToggle}
+      title={on ? "Show the past months' forecasts again" : "Hide the Docs and P&L forecast columns of the months before this one (their Actual stays)"}
+      className={`${CTRL_SHAPE} px-3 ${on ? "border-[#2F5F9E] bg-[#2F5F9E] text-white hover:bg-[#264D80]" : `${CTRL_IDLE} hover:bg-[#F4F6F8]`}`}
+    >
+      Hide past months
     </button>
   );
 }
@@ -223,7 +264,7 @@ export function DownloadMenu({ items }: { items: { label: string; onSelect: () =
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex w-8 items-center justify-center text-[#4B5563] hover:bg-[#F4F6F8] hover:text-[#1F1D1B] ${CTRL}`}
+        className={`inline-flex w-8 items-center justify-center hover:bg-[#F4F6F8] hover:text-[#1F1D1B] ${CTRL_SHAPE} border-[#D9D3CA] bg-white text-[#4B5563]`}
       >
         <Download className="h-4 w-4" />
       </button>
@@ -246,9 +287,56 @@ export function DownloadMenu({ items }: { items: { label: string; onSelect: () =
   );
 }
 
-/** The toolbar on a report's title row; groups split by ToolbarDivider. */
+/** Full screen (owner 2026-11-17 「这个我要能scroll fullpages的 / 空间太小了」,
+ *  then 「cashflow 和PNL 也是」): lays the report — its toolbar and its framed
+ *  table — over the whole window, and the table's scroll box grows to fill it
+ *  (finance-v2.css, [data-report-full]). It marks the nearest ancestor of the
+ *  toolbar that holds a ReportFrame, so every report gets it with no page edit,
+ *  and shows only where such a frame exists. Esc or the button returns.
+ *  A page scroll was not used: the table also scrolls sideways, and a
+ *  sideways-scrolling box cannot keep its header stuck to the page. */
+function FullScreenToggle() {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [target, setTarget] = useState<HTMLElement | null>(null);
+  const [full, setFull] = useState(false);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- runs after every render on purpose, to find the frame once it mounts; setTarget is guarded by el !== target
+  useEffect(() => {
+    let el = ref.current?.parentElement ?? null;
+    while (el && !el.querySelector("[data-fin-frame]")) el = el.parentElement;
+    if (el !== target) setTarget(el);
+  });
+  useEffect(() => {
+    if (!target) return;
+    if (full) target.setAttribute("data-report-full", "");
+    else target.removeAttribute("data-report-full");
+    return () => { target.removeAttribute("data-report-full"); };
+  }, [full, target]);
+  useEscapeClose(() => setFull(false), full);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      aria-pressed={full}
+      onClick={() => setFull((v) => !v)}
+      hidden={!target}
+      title={full ? "Back to the normal page (Esc)" : "Show the report on the whole screen"}
+      className={`${CTRL_SHAPE} inline-flex items-center gap-1.5 px-3 ${full ? "border-[#1F1D1B] bg-[#1F1D1B] text-white hover:bg-black" : `${CTRL_IDLE} hover:bg-[#F4F6F8]`}`}
+    >
+      {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+      {full ? "Exit full screen" : "Full screen"}
+    </button>
+  );
+}
+
+/** The toolbar on a report's title row; groups split by ToolbarDivider.
+ *  It ends with the Full screen switch wherever the report has a frame. */
 export function ReportToolbar({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap items-center justify-end gap-2.5">{children}</div>;
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2.5">
+      {children}
+      <FullScreenToggle />
+    </div>
+  );
 }
 
 /** The strip under the title: what was checked on the left, the verdict on
@@ -288,7 +376,7 @@ export function ReportFrame({
         <div className="mt-0.5 text-[13px] text-[#4B5563]">{title}</div>
         {note && <div className="mt-0.5 text-[12px] text-[#9CA3AF]">{note}</div>}
       </div>
-      <div data-fin-report-scroll className="overflow-auto" style={maxHeight ? { maxHeight } : undefined}>
+      <div data-fin-report-scroll className="overflow-auto" style={maxHeight ? { maxHeight: `var(--fin-full-h, ${maxHeight})` } : undefined}>
         {children}
       </div>
     </div>
@@ -394,12 +482,42 @@ export function SegmentedSwitch<K extends string>({
   value,
   onChange,
   label,
+  tone = "dark",
 }: {
   options: { key: K; label: string; hint?: string }[];
   value: K;
   onChange: (k: K) => void;
   label: string;
+  /** "pill" = the Financial Dashboard's tabs in the owner's design: a grey
+   *  track, the chosen one a white pill (owner 2026-10-20). */
+  tone?: "dark" | "pill";
 }) {
+  if (tone === "pill") {
+    return (
+      <span className="inline-flex gap-0.5 rounded-[9px] border border-[#E5E7EB] bg-[#F3F4F6] p-[3px]" role="tablist" aria-label={label}>
+        {options.map((o) => {
+          const on = value === o.key;
+          return (
+            <button
+              key={o.key}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              title={o.hint}
+              onClick={() => onChange(o.key)}
+              className={`whitespace-nowrap rounded-md px-2.5 py-[5px] text-[12px] transition-[background-color,color,box-shadow] duration-150 ${
+                on
+                  ? "bg-white font-semibold text-[#111827] shadow-[0_1px_2px_rgba(17,24,39,.10),0_0_0_1px_rgba(17,24,39,.06)]"
+                  : "font-medium text-[#6B7280] hover:bg-[#E9EBEF]"
+              }`}
+            >
+              {o.label}
+            </button>
+          );
+        })}
+      </span>
+    );
+  }
   return (
     <span className={`inline-flex overflow-hidden ${CTRL}`} role="tablist" aria-label={label}>
       {options.map((o, i) => (

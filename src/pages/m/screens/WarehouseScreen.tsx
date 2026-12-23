@@ -3,11 +3,12 @@
 // owner 2026-10-26). Three views behind one switch:
 //   • Racks        — search (+ scan-rack icon → the existing /r/:id flow), the
 //                    occupancy card, All/Occupied/Empty/Reserved chips, 2-column
-//                    rack tiles and the rack bottom sheet. (Find is merged into
-//                    the search; it still calls GET /api/warehouse/locate.)
+//                    rack tiles and the rack bottom sheet. (The search
+//                    finds racks by name; the piece search through GET /api/warehouse/locate
+//                    is not in this change, that route is not on main yet.)
 //   • Stock In/Out — desktop fields behind picker sheets + a sticky confirm bar.
-//                    UI ONLY: Stock In/Out saving is NOT enabled, see
-//                    docs/WAREHOUSE-STOCK-LIMITATIONS.md.
+//                    UI ONLY: Stock In/Out saving is NOT enabled (owner 2026-10-26);
+//                    see the header of warehouse/StockInOutTab.tsx.
 //   • History      — type chips + From/To date filter over /api/warehouse/movements.
 // The ⋯ menu carries the desktop header actions: Create Rack, Create Item QR,
 // Download all rack QRs, Refresh.
@@ -17,7 +18,7 @@
 // resolve, move-aware stock-in). /m does NOT re-implement it: the scan icon
 // decodes the rack QR and navigates there, so the movement records the user.
 //
-// READS: GET /api/warehouse · /api/warehouse/:id/details · /locate · /movements
+// READS: GET /api/warehouse · /api/warehouse/:id/details · /movements
 //        · /api/production-orders?fields=minimal&include= (Stock In picker).
 // WRITES here: POST /api/warehouse/racks (Create Rack) only. No API, permission,
 // status rule or movement logic changes — the screen files live in ./warehouse/.
@@ -41,6 +42,7 @@ import { RacksTab } from "./warehouse/RacksTab";
 import { StockInOutTab, type StockPrefill } from "./warehouse/StockInOutTab";
 import { HistoryTab } from "./warehouse/HistoryTab";
 import { MenuSheet, CreateRackSheet, ItemQrSheet } from "./warehouse/ActionSheets";
+import { useBack } from "../lib/use-back";
 
 type View = "racks" | "io" | "history";
 const VIEWS: { key: View; label: string }[] = [
@@ -65,6 +67,7 @@ function rackIdFromScan(value: string): string | null {
 
 export function WarehouseScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const [view, setView] = useState<View>("racks");
   const [prefill, setPrefill] = useState<StockPrefill | null>(null);
 
@@ -198,7 +201,7 @@ export function WarehouseScreen() {
     <>
       <MobileHeader
         title="Warehouse"
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         menu
         trailing={
           <button

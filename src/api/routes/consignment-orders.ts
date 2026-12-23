@@ -19,19 +19,25 @@
 // CO) — see PR 3.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
-import { runSelfApply } from "../lib/self-apply";
+import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
-import { createProductionOrdersForOrder } from "./_shared/production-builder";
+import {
+  buildProductionRebuild,
+  createProductionOrdersForOrder,
+} from "./_shared/production-builder";
+import { soProductionLinesChanged } from "../lib/so-production-fields";
 import {
   snapItemToCatalog,
   loadProductCatalog,
 } from "./_shared/item-catalog-snap";
-import {
-  runSofaComboPass,
-  resolveLineBasePriceSen,
-  seatHeightOf,
-} from "../lib/sofa-combo-pass";
+import { runSofaComboPass, seatHeightOf } from "../lib/sofa-combo-pass";
+import { createLinePricer } from "../lib/line-pricer";
 import { checkConsignmentOrderLocked, lockedResponse } from "../lib/lock-helpers";
+import {
+  parseCustomSpecials,
+  sanitizeCustomSpecials,
+  serializeCustomSpecials,
+} from "./sales-orders/_helpers";
 import { emitAudit, buildAuditStatement } from "../lib/audit";
 import { requirePermission } from "../lib/rbac";
 import { customerScopeSql } from "../lib/customer-scope";
@@ -44,7 +50,6 @@ import {
 import { bumpPoListCacheVersion } from "../lib/po-list-cache";
 import { ensureCoStatusChangesTable } from "./production-orders/_helpers";
 import {
-  consumeEditLockOverrideToken,
   createEditLockOverride,
   lookupActorDisplayName,
   MIN_OVERRIDE_REASON_LEN,
@@ -72,6 +77,8 @@ import { resolveSpecialOrderPriceSen } from "../../lib/special-order-surcharge";
 import { resolveTotalHeightPriceSen } from "../../lib/total-height-surcharge";
 import { loadHeightsConfig, loadSpecialsConfig } from "../lib/specials-config";
 import { calculateUnitPrice, calculateLineTotalWithDiscount } from "../../lib/pricing";
+import { todayYmdMY, mytWallClock } from "../../lib/utils";
+import { mytYymm } from "../../lib/doc-number";
 
 const app = new Hono<Env>();
 
@@ -184,6 +191,9 @@ export type ConsignmentOrderItemRow = {
   legPriceSen: number;
   specialOrder: string | null;
   specialOrderPriceSen: number;
+  // Free-text "Other (custom)" specials, JSON like sales_order_items (HK-0123).
+  customSpecials?: string | null;
+  custom_specials?: string | null;
   // The FIFTH price component (migration 0209 created
   // `consignment_order_items.total_height_price_sen`; it is present in prod).
   // The CO create screen has always computed, displayed and POSTed a
@@ -334,6 +344,7 @@ function rowToItem(it: ConsignmentOrderItemRow) {
     // line's OWN stored value instead of re-deriving it on load, and so the
     // CO PDF prints the T.Height it was charged.
     totalHeightPriceSen: totalHeightSenOf(it),
+    customSpecials: parseCustomSpecials(it.customSpecials ?? it.custom_specials ?? null),
     basePriceSen: it.basePriceSen,
     unitPriceSen: it.unitPriceSen,
     // Per-line discount (migration 0179). Default 0 for rows predating the column.
@@ -363,8 +374,9 @@ async function nextCompanyCOId(db: D1Database, now: Date): Promise<string> {
   // is a worse outcome than a tenant learning how many COs exist this month,
   // and this query returns no customer, money, or content. Revisit only
   // alongside a per-org number series.
-  const yy = String(now.getFullYear()).slice(-2);
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const yymmMy = mytYymm(now);
+  const yy = yymmMy.slice(0, 2);
+  const mm = yymmMy.slice(2);
   const prefix = `CO-${yy}${mm}-`;
   const res = await db
     .prepare(
@@ -616,38 +628,31 @@ app.get("/", async (c) => {
 // reason / who / when triple; snake_case so no column-rename-map entry needed.
 let _coDiscountColMig: Promise<void> | null = null;
 function ensureDiscountColumn(db: D1Database): Promise<void> {
-  if (!_coDiscountColMig) {
-    _coDiscountColMig = (async () => {
-      const stmts = [
-        "ALTER TABLE consignment_order_items ADD COLUMN IF NOT EXISTS discount_sen INTEGER NOT NULL DEFAULT 0",
-        "ALTER TABLE consignment_orders ADD COLUMN IF NOT EXISTS hold_reason TEXT",
-        "ALTER TABLE consignment_orders ADD COLUMN IF NOT EXISTS held_by TEXT",
-        "ALTER TABLE consignment_orders ADD COLUMN IF NOT EXISTS held_at TEXT",
-        // 0209 — the fifth price component. The column is already present in
-        // prod (self-applied by the SO helper, which this route never awaits),
-        // so this ALTER is a no-op there. It is here because THIS is the
-        // handler that writes it, and "a migration file alone is inert" cuts
-        // both ways: a column you write must be ensured on the path that
-        // writes it, not on a neighbour's path that happens to run first.
-        "ALTER TABLE consignment_order_items ADD COLUMN IF NOT EXISTS total_height_price_sen INTEGER NOT NULL DEFAULT 0",
-        // Where a hold came FROM (BUG-2026-08-13-041). NEW column — the CO PUT
-        // below is the only writer of ON_HOLD on this table, and it names this
-        // column in its UPDATE, so the ALTER must land before that statement
-        // runs or the whole save 500s. It does: this is awaited at the top of
-        // both the POST and the PUT. Migration files are inert on deploy here;
-        // this line is the thing that actually creates the column in prod.
-        "ALTER TABLE consignment_orders ADD COLUMN IF NOT EXISTS pre_hold_status TEXT",
-      ];
-      await runSelfApply(db, "consignment-orders", stmts);
-    })().catch((err) => {
-    // A FAILED round must not be remembered as done — otherwise one
-    // transient blip leaves the column unapplied for the life of this
-    // isolate. Dropping the memo lets the next request retry.
-    _coDiscountColMig = null;
-    throw err;
+  return memoizeSelfApply(() => _coDiscountColMig, (p) => { _coDiscountColMig = p; }, async () => {
+    const stmts = [
+      "ALTER TABLE consignment_order_items ADD COLUMN IF NOT EXISTS discount_sen INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE consignment_orders ADD COLUMN IF NOT EXISTS hold_reason TEXT",
+      "ALTER TABLE consignment_orders ADD COLUMN IF NOT EXISTS held_by TEXT",
+      "ALTER TABLE consignment_orders ADD COLUMN IF NOT EXISTS held_at TEXT",
+      // 0209 — the fifth price component. The column is already present in
+      // prod (self-applied by the SO helper, which this route never awaits),
+      // so this ALTER is a no-op there. It is here because THIS is the
+      // handler that writes it, and "a migration file alone is inert" cuts
+      // both ways: a column you write must be ensured on the path that
+      // writes it, not on a neighbour's path that happens to run first.
+      "ALTER TABLE consignment_order_items ADD COLUMN IF NOT EXISTS total_height_price_sen INTEGER NOT NULL DEFAULT 0",
+      // Where a hold came FROM (BUG-2026-08-13-041). NEW column — the CO PUT
+      // below is the only writer of ON_HOLD on this table, and it names this
+      // column in its UPDATE, so the ALTER must land before that statement
+      // runs or the whole save 500s. It does: this is awaited at the top of
+      // both the POST and the PUT. Migration files are inert on deploy here;
+      // this line is the thing that actually creates the column in prod.
+      "ALTER TABLE consignment_orders ADD COLUMN IF NOT EXISTS pre_hold_status TEXT",
+      // HK-0123 "Other (custom)" specials — written by the POST and PUT.
+      "ALTER TABLE consignment_order_items ADD COLUMN IF NOT EXISTS custom_specials TEXT",
+    ];
+    await runSelfApply(db, "consignment-orders", stmts);
   });
-  }
-  return _coDiscountColMig;
 }
 
 app.post("/", async (c) => {
@@ -786,13 +791,15 @@ app.post("/", async (c) => {
     // matched sofa sets exactly like SO.
     const coPostAsOf =
       (typeof body.companyCODate === "string" && body.companyCODate) ||
-      new Date().toISOString().slice(0, 10);
+      todayYmdMY();
     // BUG-CLASS C1 — the owner's own price lists, so a component the client
     // omits is DERIVED here rather than stored as 0. Same two loaders the SO
     // POST uses; both degrade to null without throwing.
-    const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB);
-    const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials");
-    const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB);
+    // Customer's own Maintenance prices merged over master (BUG-2026-11-30-643).
+    const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "specials", customer.id);
+    const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials", customer.id);
+    const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB, customer.id);
+    const coLinePricer = createLinePricer(c.var.DB, customer.id, coPostAsOf.slice(0, 10));
     const itemRows: ConsignmentOrderItemRow[] = await Promise.all(
       rawItems.map(
       async (it: Record<string, unknown>, idx: number) => {
@@ -809,7 +816,10 @@ app.post("/", async (c) => {
         const legPrice = resolveHeightPriceSen(
           it.legPriceSen as number | string | null | undefined,
           it.legHeightInches as number | string | null | undefined,
-          cfgHeightsForPricing.legHeights,
+          // SOFA legs price from the sofa list (BUG-2026-11-30-643).
+          String(it.itemCategory ?? "") === "SOFA"
+            ? (cfgHeightsForPricing.sofaLegHeights ?? cfgHeightsForPricing.legHeights)
+            : cfgHeightsForPricing.legHeights,
         );
         const specialPrice = resolveSpecialOrderPriceSen(
           it as {
@@ -841,21 +851,18 @@ app.post("/", async (c) => {
           },
           productByCodeForCoPost,
         );
+        // BUG-2026-11-30-641: the customer price is AUTHORITATIVE here exactly
+        // as on SO POST (it used to apply only when the line arrived at 0, so
+        // the CO screen's master price was billed), and tier-aware
+        // (BUG-2026-11-30-640) via the same pricer.
         const incomingBase = Number(it.basePriceSen) || 0;
-        const basePrice =
-          incomingBase === 0
-            ? await resolveLineBasePriceSen(c.var.DB, {
-                productId: snapped.productId || null,
-                customerId: customer.id,
-                asOf: coPostAsOf,
-                seatHeight: seatHeightOf(
-                  it,
-                  snapped.sizeCode || null,
-                  snapped.sizeLabel || null,
-                ),
-                fallbackSen: 0,
-              })
-            : incomingBase;
+        const basePrice = await coLinePricer.price({
+          productId: snapped.productId || null,
+          category: snapped.itemCategory || String(it.itemCategory ?? ""),
+          fabricCode: String(it.fabricCode ?? ""),
+          seatHeight: seatHeightOf(it, snapped.sizeCode || null, snapped.sizeLabel || null),
+          incomingSen: incomingBase,
+        });
         // THE sum — the shared one, naming all five components. It was a local
         // four-term addition, which is how the fifth went missing.
         const unitPrice = calculateUnitPrice({
@@ -889,6 +896,7 @@ app.post("/", async (c) => {
           legPriceSen: legPrice,
           specialOrder: (it.specialOrder as string) ?? null,
           specialOrderPriceSen: specialPrice,
+          customSpecials: serializeCustomSpecials(sanitizeCustomSpecials(it.customSpecials)),
           totalHeightPriceSen: totalHeightPrice,
           basePriceSen: basePrice,
           unitPriceSen: unitPrice,
@@ -900,7 +908,7 @@ app.post("/", async (c) => {
       ),
     );
     // Sofa combo renegotiation — same engine as Sales Orders.
-    await runSofaComboPass(c.var.DB, customer.id, itemRows, rawItems);
+    await runSofaComboPass(c.var.DB, customer.id, itemRows, rawItems, coPostAsOf.slice(0, 10));
 
     const subtotalSen = itemRows.reduce((s, it) => s + it.lineTotalSen, 0);
     const totalSen = subtotalSen; // No tax/discount in v1
@@ -946,9 +954,9 @@ app.post("/", async (c) => {
           `INSERT INTO consignment_order_items (id, consignmentOrderId, lineNo, lineSuffix,
              productId, productCode, productName, itemCategory, sizeCode, sizeLabel,
              fabricCode, quantity, gapInches, divanHeightInches, divanPriceSen,
-             legHeightInches, legPriceSen, specialOrder, specialOrderPriceSen,
+             legHeightInches, legPriceSen, specialOrder, specialOrderPriceSen, customSpecials,
              totalHeightPriceSen, basePriceSen, unitPriceSen, discountSen, lineTotalSen, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).bind(
           it.id,
           it.consignmentOrderId,
@@ -969,6 +977,7 @@ app.post("/", async (c) => {
           it.legPriceSen,
           it.specialOrder,
           it.specialOrderPriceSen,
+          it.customSpecials,
           it.totalHeightPriceSen,
           it.basePriceSen,
           it.unitPriceSen,
@@ -1235,8 +1244,10 @@ app.get("/:id/edit-eligibility", async (c) => {
     });
   }
 
-  // DRAFT/CONFIRMED short-circuit — no production to inspect.
-  if (co.status === "DRAFT" || co.status === "CONFIRMED") {
+  // DRAFT short-circuit — no production yet. CONFIRMED is NOT: a CO stays
+  // CONFIRMED while its job cards run (HK-0208: CO-2611-002 read "editable"
+  // with fabric already cut), and the PUT gates CONFIRMED the same way.
+  if (co.status === "DRAFT") {
     return c.json({
       success: true,
       editable: true,
@@ -1244,71 +1255,43 @@ app.get("/:id/edit-eligibility", async (c) => {
     });
   }
 
-  // IN_PRODUCTION — pull earliest completed + earliest scheduled JC dueDate.
-  const [completedRes, earliestDueRes] = await Promise.all([
-    c.var.DB
-      .prepare(
-        `SELECT jc.departmentName, jc.departmentCode, jc.completedDate
-           FROM job_cards jc
-           JOIN production_orders po ON po.id = jc.productionOrderId
-          WHERE po.consignmentOrderId = ?
-            AND jc.completedDate IS NOT NULL
-            AND jc.completedDate <> ''
-          ORDER BY jc.completedDate ASC
-          LIMIT 1`,
-      )
-      .bind(id)
-      .first<{
-        departmentName: string | null;
-        departmentCode: string | null;
-        completedDate: string | null;
-      }>(),
-    c.var.DB
-      .prepare(
-        `SELECT jc.dueDate
-           FROM job_cards jc
-           JOIN production_orders po ON po.id = jc.productionOrderId
-          WHERE po.consignmentOrderId = ?
-            AND jc.dueDate IS NOT NULL
-            AND jc.dueDate <> ''
-          ORDER BY jc.dueDate ASC
-          LIMIT 1`,
-      )
-      .bind(id)
-      .first<{ dueDate: string | null }>(),
-  ]);
+  // CONFIRMED / IN_PRODUCTION — Option D: editable only while
+  // every JC under the CO's POs is still WAITING or CANCELLED (HK-0123).
+  const productionStartedRes = await c.var.DB
+    .prepare(
+      `SELECT jc.departmentName, jc.departmentCode, jc.status, jc.completedDate
+         FROM job_cards jc
+         JOIN production_orders po ON po.id = jc.productionOrderId
+        WHERE po.consignmentOrderId = ?
+          AND jc.status NOT IN ('WAITING', 'CANCELLED')
+        ORDER BY jc.sequence ASC, jc.id ASC
+        LIMIT 1`,
+    )
+    .bind(id)
+    .first<{
+      departmentName: string | null;
+      departmentCode: string | null;
+      status: string | null;
+      completedDate: string | null;
+    }>();
 
-  // Rule 2: any dept stamped a completion → fully locked.
-  if (completedRes && completedRes.completedDate) {
+  if (productionStartedRes && productionStartedRes.status) {
     return c.json({
       success: true,
       editable: false,
-      reason: "dept_completed",
+      reason: "production_started",
       status: co.status,
-      completedDept: completedRes.departmentName || completedRes.departmentCode || "A department",
-      completedAt: completedRes.completedDate,
+      startedDept:
+        productionStartedRes.departmentName ||
+        productionStartedRes.departmentCode ||
+        "A department",
+      startedDeptCode: productionStartedRes.departmentCode || "",
+      jcStatus: productionStartedRes.status,
+      completedAt: productionStartedRes.completedDate || null,
     });
   }
 
-  // Rule 3: earliest JC dueDate > today + 2 days.
-  const earliestDue = earliestDueRes?.dueDate?.slice(0, 10) ?? "";
-  if (earliestDue.length === 10) {
-    const cutoff = new Date();
-    cutoff.setUTCDate(cutoff.getUTCDate() + 2);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
-    if (earliestDue <= cutoffStr) {
-      return c.json({
-        success: true,
-        editable: false,
-        reason: "production_window",
-        status: co.status,
-        earliestJcDueDate: earliestDue,
-        cutoffDate: cutoffStr,
-      });
-    }
-  }
-
-  // IN_PRODUCTION, no JC done, first step > 2 days away — editable.
+  // IN_PRODUCTION + every JC still WAITING/CANCELLED — editable.
   return c.json({
     success: true,
     editable: true,
@@ -1446,7 +1429,7 @@ app.post("/:id/override-edit-lock", async (c) => {
   const earliestDue = earliestDueRes?.dueDate?.slice(0, 10) ?? "";
   let productionWindowActive = false;
   if (earliestDue.length === 10) {
-    const cutoff = new Date();
+    const cutoff = mytWallClock(); // Malaysia day + 2 (P2)
     cutoff.setUTCDate(cutoff.getUTCDate() + 2);
     const cutoffStr = cutoff.toISOString().slice(0, 10);
     if (earliestDue <= cutoffStr) productionWindowActive = true;
@@ -1855,111 +1838,53 @@ app.put("/:id", async (c) => {
 
       // ---------------------------------------------------------------
       // Edit-eligibility re-check (defense-in-depth, mirrors the GET
-      // /:id/edit-eligibility logic). Same model as sales-orders.ts:
-      // Rule 2 (dept_completed) is hard — override cannot bypass; Rule
-      // 3 (production_window) is bypassable via a one-shot
-      // overrideToken minted by SUPER_ADMIN/ADMIN. See SO PUT block
-      // for the full rationale comment.
+      // /:id/edit-eligibility logic). Same Option D rule as the SO PUT
+      // (sales-orders.ts): structural edits are allowed while every JC under
+      // the CO is still WAITING (or CANCELLED); once any JC has moved on, a
+      // teardown+rebuild would orphan that work, so the CO is hard-locked.
+      // The CO side kept the older 2-day due-date soft lock after
+      // the SO dropped it, and applied it to CONFIRMED orders the GET called
+      // editable, so no one could reach the override (HK-0123).
       // ---------------------------------------------------------------
       if (
         existing.status === "IN_PRODUCTION" ||
         existing.status === "CONFIRMED"
       ) {
-        const [completedRes, earliestDueRes] = await Promise.all([
-          c.var.DB
-            .prepare(
-              `SELECT jc.completedDate, jc.departmentName, jc.departmentCode
-                 FROM job_cards jc
-                 JOIN production_orders po ON po.id = jc.productionOrderId
-                WHERE po.consignmentOrderId = ?
-                  AND jc.completedDate IS NOT NULL
-                  AND jc.completedDate <> ''
-                LIMIT 1`,
-            )
-            .bind(id)
-            .first<{
-              completedDate: string | null;
-              departmentName: string | null;
-              departmentCode: string | null;
-            }>(),
-          c.var.DB
-            .prepare(
-              `SELECT jc.dueDate
-                 FROM job_cards jc
-                 JOIN production_orders po ON po.id = jc.productionOrderId
-                WHERE po.consignmentOrderId = ?
-                  AND jc.dueDate IS NOT NULL
-                  AND jc.dueDate <> ''
-                ORDER BY jc.dueDate ASC
-                LIMIT 1`,
-            )
-            .bind(id)
-            .first<{ dueDate: string | null }>(),
-        ]);
+        const productionStartedRes = await c.var.DB
+          .prepare(
+            `SELECT jc.status, jc.departmentName, jc.departmentCode, jc.completedDate
+               FROM job_cards jc
+               JOIN production_orders po ON po.id = jc.productionOrderId
+              WHERE po.consignmentOrderId = ?
+                AND jc.status NOT IN ('WAITING', 'CANCELLED')
+              ORDER BY jc.sequence ASC, jc.id ASC
+              LIMIT 1`,
+          )
+          .bind(id)
+          .first<{
+            status: string | null;
+            departmentName: string | null;
+            departmentCode: string | null;
+            completedDate: string | null;
+          }>();
 
-        if (completedRes && completedRes.completedDate) {
+        if (productionStartedRes && productionStartedRes.status) {
           const dept =
-            completedRes.departmentName ||
-            completedRes.departmentCode ||
+            productionStartedRes.departmentName ||
+            productionStartedRes.departmentCode ||
             "A department";
           return c.json(
             {
               success: false,
-              error: `Cannot edit — ${dept} has completed work on this order. Editing items would orphan finished WIP.`,
-              reason: "dept_completed",
+              error: `Cannot edit — ${dept} has started production (job card status: ${productionStartedRes.status}). Editing items would orphan in-flight work.`,
+              reason: "production_started",
+              startedDept: dept,
+              startedDeptCode: productionStartedRes.departmentCode || "",
+              jcStatus: productionStartedRes.status,
+              completedAt: productionStartedRes.completedDate || null,
             },
             403,
           );
-        }
-
-        const earliestDue = earliestDueRes?.dueDate?.slice(0, 10) ?? "";
-        if (earliestDue.length === 10) {
-          const cutoff = new Date();
-          cutoff.setUTCDate(cutoff.getUTCDate() + 2);
-          const cutoffStr = cutoff.toISOString().slice(0, 10);
-          if (earliestDue <= cutoffStr) {
-            const overrideToken =
-              typeof body.overrideToken === "string"
-                ? body.overrideToken
-                : "";
-            if (!overrideToken) {
-              return c.json(
-                {
-                  success: false,
-                  error: `Cannot edit — first production step is due ${earliestDue} (within the 2-day cutoff ${cutoffStr}). An ADMIN override is required.`,
-                  reason: "production_window",
-                  earliestJcDueDate: earliestDue,
-                  cutoffDate: cutoffStr,
-                },
-                403,
-              );
-            }
-            const consumed = await consumeEditLockOverrideToken(
-              c.var.DB,
-              overrideToken,
-              "CO",
-              id,
-            );
-            if (!consumed.ok) {
-              const detail =
-                consumed.reason === "expired"
-                  ? "Override token has expired (60 min TTL). Request a new override."
-                  : consumed.reason === "already_used"
-                    ? "Override token has already been used. Request a new override."
-                    : consumed.reason === "wrong_order"
-                      ? "Override token does not match this order."
-                      : "Override token not found.";
-              return c.json(
-                {
-                  success: false,
-                  error: detail,
-                  reason: "override_invalid",
-                },
-                403,
-              );
-            }
-            // Token consumed — fall through to the normal PUT flow.
-          }
         }
       }
     }
@@ -2085,6 +2010,7 @@ app.put("/:id", async (c) => {
     // If items are provided, replace them (and recompute totals)
     let subtotalSen = existing.subtotalSen;
     let totalSen = existing.totalSen;
+    let productionRebuild: Awaited<ReturnType<typeof buildProductionRebuild>> | null = null;
     if (Array.isArray(body.items)) {
       const itemsArr = body.items as Array<Record<string, unknown>>;
 
@@ -2177,13 +2103,20 @@ app.put("/:id", async (c) => {
         (typeof body.customerId === "string" && body.customerId) ||
         existing.customerId ||
         "";
-      const coPutAsOf = new Date().toISOString().slice(0, 10);
+      // Order date, like SO PUT's companySODate (was today, so editing an old
+      // CO re-priced it at today's list — BUG-2026-11-30-641).
+      const coPutAsOf =
+        typeof merged.companyCODate === "string" && merged.companyCODate
+          ? merged.companyCODate.slice(0, 10)
+          : todayYmdMY();
       const rawPutItems = body.items as Array<Record<string, unknown>>;
       // BUG-CLASS C1 — see the POST. A fix applied only to create leaves every
       // EDIT of an already-correct order re-storing the short price.
-      const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB);
-      const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials");
-      const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB);
+      // Customer's own Maintenance prices merged over master (BUG-2026-11-30-643).
+      const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "specials", coPutCustomerId);
+      const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials", coPutCustomerId);
+      const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB, coPutCustomerId);
+      const coPutLinePricer = createLinePricer(c.var.DB, coPutCustomerId, coPutAsOf);
       const newRows = await Promise.all(
         rawPutItems.map(async (it, idx) => {
           const qty = Number(it.quantity) || 1;
@@ -2195,7 +2128,10 @@ app.put("/:id", async (c) => {
           const legPrice = resolveHeightPriceSen(
             it.legPriceSen as number | string | null | undefined,
             it.legHeightInches as number | string | null | undefined,
-            cfgHeightsForPricing.legHeights,
+            // SOFA legs price from the sofa list (BUG-2026-11-30-643).
+            String(it.itemCategory ?? "") === "SOFA"
+              ? (cfgHeightsForPricing.sofaLegHeights ?? cfgHeightsForPricing.legHeights)
+              : cfgHeightsForPricing.legHeights,
           );
           const specialPrice = resolveSpecialOrderPriceSen(
             it as {
@@ -2224,22 +2160,19 @@ app.put("/:id", async (c) => {
             },
             productByCodeForCoPut,
           );
+          // BUG-2026-11-30-641: every line re-prices like SO PUT — customer
+          // price authoritative, tier-aware; SOFA lines pass incoming 0 so they
+          // always re-derive (combo pass below). Was: only SOFA lines and
+          // lines that arrived at 0 were re-priced, at TODAY's prices.
           const incomingBase = Number(it.basePriceSen) || 0;
-          const isSofa = (snapped.itemCategory || "") === "SOFA";
-          const basePrice =
-            isSofa || incomingBase === 0
-              ? await resolveLineBasePriceSen(c.var.DB, {
-                  productId: snapped.productId || null,
-                  customerId: coPutCustomerId,
-                  asOf: coPutAsOf,
-                  seatHeight: seatHeightOf(
-                    it,
-                    snapped.sizeCode || null,
-                    snapped.sizeLabel || null,
-                  ),
-                  fallbackSen: isSofa ? 0 : incomingBase,
-                })
-              : incomingBase;
+          const isSofa = (snapped.itemCategory || String(it.itemCategory ?? "")) === "SOFA";
+          const basePrice = await coPutLinePricer.price({
+            productId: snapped.productId || null,
+            category: snapped.itemCategory || String(it.itemCategory ?? ""),
+            fabricCode: String(it.fabricCode ?? ""),
+            seatHeight: seatHeightOf(it, snapped.sizeCode || null, snapped.sizeLabel || null),
+            incomingSen: isSofa ? 0 : incomingBase,
+          });
           const unitPrice = calculateUnitPrice({
             basePriceSen: basePrice,
             divanPriceSen: divanPrice,
@@ -2271,6 +2204,7 @@ app.put("/:id", async (c) => {
             legPriceSen: legPrice,
             specialOrder: (it.specialOrder as string) ?? null,
             specialOrderPriceSen: specialPrice,
+            customSpecials: serializeCustomSpecials(sanitizeCustomSpecials(it.customSpecials)),
             totalHeightPriceSen: totalHeightPrice,
             basePriceSen: basePrice,
             unitPriceSen: unitPrice,
@@ -2281,7 +2215,7 @@ app.put("/:id", async (c) => {
         }),
       );
       // Sofa combo renegotiation — same engine as Sales Orders.
-      await runSofaComboPass(c.var.DB, coPutCustomerId, newRows, rawPutItems);
+      await runSofaComboPass(c.var.DB, coPutCustomerId, newRows, rawPutItems, coPutAsOf);
       let runningSubtotal = 0;
       for (const r of newRows) {
         runningSubtotal += r.lineTotalSen;
@@ -2290,9 +2224,9 @@ app.put("/:id", async (c) => {
             `INSERT INTO consignment_order_items (id, consignmentOrderId, lineNo, lineSuffix,
                productId, productCode, productName, itemCategory, sizeCode, sizeLabel,
                fabricCode, quantity, gapInches, divanHeightInches, divanPriceSen,
-               legHeightInches, legPriceSen, specialOrder, specialOrderPriceSen,
+               legHeightInches, legPriceSen, specialOrder, specialOrderPriceSen, customSpecials,
                totalHeightPriceSen, basePriceSen, unitPriceSen, discountSen, lineTotalSen, notes)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           ).bind(
             r.id,
             r.consignmentOrderId,
@@ -2313,6 +2247,7 @@ app.put("/:id", async (c) => {
             r.legPriceSen,
             r.specialOrder,
             r.specialOrderPriceSen,
+            r.customSpecials,
             r.totalHeightPriceSen,
             r.basePriceSen,
             r.unitPriceSen,
@@ -2324,6 +2259,59 @@ app.put("/:id", async (c) => {
       }
       subtotalSen = runningSubtotal;
       totalSen = runningSubtotal;
+
+      // HK-0208 — Option D rebuild, the SO PUT's twin. The gate above proved
+      // every job card is still WAITING, so a change to what production is
+      // built from (qty, product, size, fabric, specials, notes) re-fans the
+      // POs from the new items. Price-only edits leave production alone.
+      if (
+        (existing.status === "CONFIRMED" || existing.status === "IN_PRODUCTION") &&
+        merged.status !== "CANCELLED" &&
+        merged.status !== "ON_HOLD"
+      ) {
+        const oldItems = await c.var.DB.prepare(
+          "SELECT * FROM consignment_order_items WHERE consignmentOrderId = ?",
+        )
+          .bind(id)
+          .all<ConsignmentOrderItemRow>();
+        if (soProductionLinesChanged(oldItems.results ?? [], newRows)) {
+          // HK-0118 twin: finished-goods lots (fg_batches) FK-block the delete.
+          const fgBatch = await c.var.DB.prepare(
+            `SELECT b.id FROM fg_batches b
+               JOIN production_orders po ON po.id = b.productionOrderId
+              WHERE po.consignmentOrderId = ?
+              LIMIT 1`,
+          )
+            .bind(id)
+            .first<{ id: string }>();
+          if (fgBatch) {
+            return c.json(
+              {
+                success: false,
+                error:
+                  "This order already has finished goods from an earlier production run, so its products, quantities, sizes, fabrics, specials and notes can't be changed. Price and discount changes still save.",
+              },
+              409,
+            );
+          }
+          productionRebuild = await buildProductionRebuild(
+            c.var.DB,
+            {
+              id,
+              sourceType: "CO",
+              companyOrderId: existing.companyCOId ?? "",
+              companyOrderDate: merged.companyCODate,
+              customerPOId: null,
+              reference: merged.reference,
+              customerName: existing.customerName,
+              customerState: existing.customerState,
+              hookkaExpectedDD: merged.hookkaExpectedDD,
+              customerDeliveryDate: merged.customerDeliveryDate,
+            },
+            newRows,
+          );
+        }
+      }
     }
 
     stmts.push(
@@ -2422,6 +2410,12 @@ app.put("/:id", async (c) => {
       );
       stmts.push(...cascade.statements);
       cascadedPoCount = cascade.affectedPoCount;
+    }
+    // Same batch as the item rewrite: production can never disagree with
+    // the saved lines (HK-0208).
+    if (productionRebuild) {
+      stmts.push(...productionRebuild.statements);
+      cascadedPoCount += productionRebuild.created.length;
     }
 
     await c.var.DB.batch(stmts);

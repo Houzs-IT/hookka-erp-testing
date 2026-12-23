@@ -14,6 +14,8 @@ import {
   type LedgerEntryInput,
 } from "./journal-hash";
 import { roundUnitPriceSen } from "../../lib/unit-price";
+import { mytYymm } from "../../lib/doc-number";
+import { docNoGuardStatements, withDocNoRetry } from "./doc-no-guard";
 
 export type PRCreateItem = {
   purchaseInvoiceItemId?: string;
@@ -90,18 +92,11 @@ export async function ensurePurchaseReturnTables(db: D1Database): Promise<void> 
         /* column already exists */
       }
     }
-    // T-006 R6 — a return draws down the same counters a GRN/PI receipt built
-    // up (grn_items.invoiced_qty, grn_items.po_id/po_item_id). Those columns
-    // are self-applied by grn.ts/purchase-invoices.ts when THOSE routes run,
-    // but this module writes to them too and cannot assume that has already
-    // happened in this isolate — migrations don't auto-apply on deploy.
-    for (const stmt of [
-      "ALTER TABLE grn_items ADD COLUMN IF NOT EXISTS invoiced_qty NUMERIC DEFAULT 0",
-      "ALTER TABLE grn_items ADD COLUMN IF NOT EXISTS po_id TEXT",
-      "ALTER TABLE grn_items ADD COLUMN IF NOT EXISTS po_item_id TEXT",
-    ]) {
+    // T-006 R6 reads a GRN line's PO link; grn.ts self-applies these too,
+    // but only when its own routes have run in this isolate.
+    for (const col of ["po_id TEXT", "po_item_id TEXT"]) {
       try {
-        await db.prepare(stmt).run();
+        await db.prepare(`ALTER TABLE grn_items ADD COLUMN IF NOT EXISTS ${col}`).run();
       } catch {
         /* column already exists */
       }
@@ -124,10 +119,8 @@ function genItemId(): string {
 
 // PR-YYMM-NNN, sequential within the current year-month (mirrors DR numbering).
 export async function nextPurchaseReturnNo(db: D1Database): Promise<string> {
-  const now = new Date();
-  const yy = String(now.getUTCFullYear()).slice(2);
-  const mm = String(now.getUTCMonth() + 1).padStart(2, "0");
-  const prefix = `PR-${yy}${mm}-`;
+  // The Malaysia month, like every other document number (#1247, P2).
+  const prefix = `PR-${mytYymm()}-`;
   const row = await db
     .prepare(
       `SELECT return_no AS "returnNo" FROM purchase_returns
@@ -194,98 +187,9 @@ export async function loadPiItemsForReturn(
   return out;
 }
 
-// The item code a GRN line was ORDERED as — through the PO line it draws down.
-// A PO-sourced GRN line stores a blank material_code (BUG-2026-08-13-052), so
-// without this a return of it listed nothing and its stock-out moved nothing
-// (measured on staging 2026-09-24). Same resolution grn.ts posts stock with
-// since BUG-2026-09-24-202, so goods leave from the material they arrived on.
-async function orderedCodeForGrnItem(
-  db: D1Database,
-  grnItemId: string | null | undefined,
-): Promise<string | null> {
-  if (!grnItemId) return null;
-  try {
-    const row = await db
-      .prepare(
-        `SELECT poi.materialCode AS "code"
-           FROM grn_items gi JOIN purchase_order_items poi ON poi.id = gi.po_item_id
-          WHERE gi.id::text = ?`,
-      )
-      .bind(String(grnItemId))
-      .first<{ code?: string | null }>();
-    return row?.code?.trim() || null;
-  } catch {
-    // grn_items.po_item_id not self-applied on this DB yet — no PO link to follow.
-    return null;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Returned-before-billing quantities (BUG-2026-09-24-206). A return raised off
-// the GRN itself (no purchase_invoice_id) sends back goods nobody has billed
-// yet, so those units must come off what is still billable: GRN line
-// available = accepted − invoiced − returned. A return raised off a PI is
-// already-billed goods — the debit note is its credit — and never counts here.
-// Both helpers fail soft to "nothing returned" on a DB that has never had a
-// return (the tables are created on first use).
-// ---------------------------------------------------------------------------
-/** grn_items.id → qty returned off the GRN before billing. */
-export async function loadGrnReturnedQty(
-  db: D1Database,
-  grnItemIds: Array<string | number>,
-): Promise<Map<string, number>> {
-  const ids = [...new Set(grnItemIds.map(String).filter(Boolean))];
-  const out = new Map<string, number>();
-  if (ids.length === 0) return out;
-  try {
-    const res = await db
-      .prepare(
-        `SELECT pri.grn_item_id AS "grnItemId", COALESCE(SUM(pri.quantity), 0) AS "qty"
-           FROM purchase_return_items pri
-           JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
-          WHERE COALESCE(pr.purchase_invoice_id, '') = ''
-            AND pri.grn_item_id IN (${ids.map(() => "?").join(", ")})
-          GROUP BY pri.grn_item_id`,
-      )
-      .bind(...ids)
-      .all<{ grnItemId: string; qty: number }>();
-    for (const r of res.results ?? []) out.set(String(r.grnItemId), Number(r.qty) || 0);
-  } catch {
-    /* no purchase_return tables yet — nothing returned */
-  }
-  return out;
-}
-
-/** purchase_order_items.id → qty returned off that PO line's GRNs before billing. */
-export async function loadPoReturnedQty(
-  db: D1Database,
-  poId: string,
-): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
-  try {
-    const res = await db
-      .prepare(
-        `SELECT gi.po_item_id AS "poItemId", COALESCE(SUM(pri.quantity), 0) AS "qty"
-           FROM purchase_return_items pri
-           JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
-           JOIN grn_items gi ON gi.id::text = pri.grn_item_id
-          WHERE COALESCE(pr.purchase_invoice_id, '') = ''
-            AND gi.po_item_id IN (SELECT id FROM purchase_order_items WHERE purchaseOrderId = ?)
-          GROUP BY gi.po_item_id`,
-      )
-      .bind(poId)
-      .all<{ poItemId: string; qty: number }>();
-    for (const r of res.results ?? []) out.set(String(r.poItemId), Number(r.qty) || 0);
-  } catch {
-    /* no purchase_return tables / po_item_id yet — nothing returned */
-  }
-  return out;
-}
-
 // Load a GRN's received lines as return candidates (owner 2026-07-30 — "convert
 // from PI or GR"). SELECT * + dual-keyed read (runtime-added columns). Any line
-// with a material code — its own, or its PO line's — is returnable; qty seeds
-// from the accepted/received qty.
+// with a material code is returnable; qty seeds from the accepted/received qty.
 export async function loadGrnItemsForReturn(
   db: D1Database,
   grnId: string,
@@ -300,9 +204,7 @@ export async function loadGrnItemsForReturn(
   };
   const out: PRCreateItem[] = [];
   for (const r of res.results ?? []) {
-    const materialCode =
-      ((pick(r, "material_code", "materialCode") ?? null) as string | null) ||
-      (await orderedCodeForGrnItem(db, String(r.id ?? "")));
+    const materialCode = (pick(r, "material_code", "materialCode") ?? null) as string | null;
     if (!materialCode) continue;
     out.push({
       grnItemId: String(r.id ?? ""),
@@ -354,17 +256,13 @@ export async function applyPurchaseReturnStockOut(
   let ledgerN = 0;
   let reversedItems = 0;
   for (const it of items) {
+    const materialCode = String((it.material_code ?? it.materialCode) ?? "").trim();
     const qty = Number(it.quantity ?? 0);
-    // A line off a PO-sourced GRN (or a PI raised from one) carries no code of
-    // its own — take the one its GRN line was ordered as.
-    const materialCode =
-      String((it.material_code ?? it.materialCode) ?? "").trim() ||
-      (await orderedCodeForGrnItem(db, (it.grn_item_id ?? it.grnItemId) as string | null)) ||
-      "";
     if (!materialCode || !(qty > 0)) continue;
+    // Item codes are not unique across orgs (the unique index is dropped in raw-materials.ts), so scope by org.
     const rm = await db
-      .prepare("SELECT id FROM raw_materials WHERE itemCode = ? LIMIT 1")
-      .bind(materialCode)
+      .prepare("SELECT id FROM raw_materials WHERE itemCode = ? AND orgId = ? LIMIT 1")
+      .bind(materialCode, orgId)
       .first<{ id: string }>();
     if (!rm) continue; // unresolvable material — skip (never guess which stock to move)
 
@@ -455,10 +353,8 @@ async function ensureSupplierDebitNoteTable(db: D1Database): Promise<void> {
 }
 
 async function nextSupplierDnNo(db: D1Database): Promise<string> {
-  const now = new Date();
-  const yy = String(now.getUTCFullYear()).slice(2);
-  const mm = String(now.getUTCMonth() + 1).padStart(2, "0");
-  const prefix = `SDN-${yy}${mm}-`;
+  // The Malaysia month, like every other document number (#1247, P2).
+  const prefix = `SDN-${mytYymm()}-`;
   const row = await db
     .prepare(
       `SELECT note_number AS "noteNumber" FROM supplier_debit_notes
@@ -495,8 +391,15 @@ export async function issuePurchaseReturnDebitNote(
   if (header.debit_note_id) return { ok: false, error: "a debit note was already issued" };
   // A GRN-sourced return (no PI) was never invoiced — there is no supplier AP to
   // debit, so no Debit Note is issued (the stock reversal already happened).
+  // A no-invoice return (old document not in the ERP) is a stock-only return,
+  // like a GRN one (owner 2026-11-30: "no need PI, standard GR").
   if (!String(header.purchase_invoice_id ?? "").trim()) {
-    return { ok: false, error: "this return is from a Goods Receipt (not invoiced) — no supplier Debit Note to issue" };
+    return {
+      ok: false,
+      error: String(header.grn_id ?? "").trim()
+        ? "this return is from a Goods Receipt (not invoiced) — no supplier Debit Note to issue"
+        : "this return has no purchase invoice in the ERP — no supplier Debit Note to issue",
+    };
   }
 
   const agg = await db
@@ -569,174 +472,278 @@ export async function issuePurchaseReturnDebitNote(
   return { ok: true, noteNumber, amountSen };
 }
 
+// HK-0096 — a return can never send back more than came in. Cumulative across
+// every return already raised on the same source line:
+//   • per GRN line : returns made from the GRN <= its UNBILLED part (accepted -
+//                    invoiced); billed goods go back from the invoice, else
+//                    loadGrnReturnedBeforeBilling would shrink what the PI may bill
+//   • per PI line  : all returns on it <= the qty that invoice line billed
+// Lines with no source id (a free-typed line) have nothing to cap against.
+// Returns the error text, or null when every line fits.
+export async function checkPurchaseReturnQty(
+  db: D1Database,
+  items: PRCreateItem[],
+): Promise<string | null> {
+  const sum = (key: "grnItemId" | "purchaseInvoiceItemId") => {
+    const m = new Map<string, { qty: number; name: string }>();
+    for (const it of items) {
+      const id = it[key];
+      const qty = Number(it.quantity) || 0;
+      if (!id || qty <= 0) continue;
+      const prev = m.get(String(id));
+      m.set(String(id), { qty: (prev?.qty ?? 0) + qty, name: prev?.name ?? (it.materialName || "line") });
+    }
+    return m;
+  };
+  const checks: Array<[Map<string, { qty: number; name: string }>, string, string, string, string]> = [
+    [sum("grnItemId"), "SELECT acceptedQty - COALESCE(invoiced_qty, 0) AS cap FROM grn_items WHERE id = ?", "grn_item_id", "received and not yet billed (return billed goods from the invoice)", " AND purchase_return_id IN (SELECT id FROM purchase_returns WHERE COALESCE(purchase_invoice_id, '') = '')"],
+    [sum("purchaseInvoiceItemId"), "SELECT qty AS cap FROM purchase_invoice_items WHERE id = ?", "purchase_invoice_item_id", "invoiced", ""],
+  ];
+  for (const [want, capSql, col, label, priorFilter] of checks) {
+    for (const [id, { qty, name }] of want) {
+      const src = await db.prepare(capSql).bind(id).first<{ cap: number | null }>();
+      if (!src) continue; // unknown source line — nothing to cap against
+      const prior = await db
+        .prepare(`SELECT COALESCE(SUM(quantity), 0) AS qty FROM purchase_return_items WHERE ${col} = ?${priorFilter}`)
+        .bind(id)
+        .first<{ qty: number | null }>();
+      const cap = Number(src.cap) || 0;
+      const already = Number(prior?.qty) || 0;
+      if (already + qty > cap) {
+        return `Line "${name}": returning ${qty} would exceed what was ${label} (${cap}, already returned ${already}).`;
+      }
+    }
+  }
+  return null;
+}
+
+// A return with no PI / GRN in the ERP (old paper invoice or PO, owner
+// 2026-11-30). Lines are typed by hand, so each must name a real raw material
+// (confirm skips an unknown code without a word) and carry a cost > 0 (owner:
+// typed by hand from the old invoice). Source-line ids are dropped: there is
+// no ERP line to cap against or give receivedQty back to.
+// Returns the error text, or the cleaned lines (name taken from the master).
+export async function resolveManualReturnLines(
+  db: D1Database,
+  orgId: string | null,
+  items: PRCreateItem[],
+): Promise<{ error: string } | { items: PRCreateItem[] }> {
+  const out: PRCreateItem[] = [];
+  for (const it of items) {
+    const code = String(it.materialCode ?? "").trim();
+    if (!code) return { error: "Every line needs a material." };
+    const rm = await db
+      .prepare("SELECT itemCode, description FROM raw_materials WHERE itemCode = ? AND orgId = ? LIMIT 1")
+      .bind(code, orgId)
+      .first<{ itemCode: string; description: string | null }>();
+    if (!rm) return { error: `Material "${code}" is not in the material master.` };
+    if (!(Number(it.unitCostSen) > 0)) return { error: `Line "${code}": type the unit cost from the old invoice (more than 0).` };
+    out.push({
+      materialCode: rm.itemCode,
+      materialName: rm.description || it.materialName || "",
+      supplierSku: it.supplierSku ?? null,
+      quantity: it.quantity,
+      unitCostSen: it.unitCostSen,
+      problem: it.problem ?? "",
+    });
+  }
+  return { items: out };
+}
+
+// HK-0096 — grn_items.id → qty returned off the GRN BEFORE it was billed (a
+// return with no purchase invoice). issuePurchaseReturnDebitNote refuses a DN
+// for such a return ("never invoiced"), so the only place the supplier's
+// credit can land is a smaller invoice: these units come off what a PI may
+// still bill. Fails soft to "nothing returned" before the tables exist.
+export async function loadGrnReturnedBeforeBilling(
+  db: D1Database,
+  grnItemIds: Array<string | number>,
+): Promise<Map<string, number>> {
+  const ids = [...new Set(grnItemIds.map(String).filter(Boolean))];
+  const out = new Map<string, number>();
+  if (ids.length === 0) return out;
+  try {
+    const res = await db
+      .prepare(
+        `SELECT pri.grn_item_id AS "grnItemId", COALESCE(SUM(pri.quantity), 0) AS "qty"
+           FROM purchase_return_items pri
+           JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
+          WHERE COALESCE(pr.purchase_invoice_id, '') = ''
+            AND pri.grn_item_id IN (${ids.map(() => "?").join(", ")})
+          GROUP BY pri.grn_item_id`,
+      )
+      .bind(...ids)
+      .all<{ grnItemId: string; qty: number }>();
+    for (const r of res.results ?? []) out.set(String(r.grnItemId), Number(r.qty) || 0);
+  } catch {
+    /* purchase_return tables not created yet — nothing returned */
+  }
+  return out;
+}
+
+// T-006 R6 — the PO line each GRN line received against (explicit po_item_id;
+// a legacy line without one has no PO link to give back to) and whether its
+// GRN is posted (only a posted receipt added to the PO's receivedQty).
+async function loadGrnLinePoLinks(
+  db: D1Database,
+  grnItemIds: string[],
+): Promise<Map<string, { poId: string | null; poItemId: string | null; posted: boolean }>> {
+  const out = new Map<string, { poId: string | null; poItemId: string | null; posted: boolean }>();
+  if (grnItemIds.length === 0) return out;
+  const res = await db
+    .prepare(
+      `SELECT gi.id AS "id", gi.po_id AS "linePoId", gi.po_item_id AS "poItemId",
+              g.poId AS "grnPoId", g.status AS "status"
+         FROM grn_items gi JOIN grns g ON g.id = gi.grnId
+        WHERE gi.id::text IN (${grnItemIds.map(() => "?").join(", ")})`,
+    )
+    .bind(...grnItemIds)
+    .all<{ id: string | number; linePoId?: string | null; poItemId?: string | null; grnPoId?: string | null; status?: string | null }>();
+  for (const r of res.results ?? []) {
+    out.set(String(r.id), {
+      poId: (r.linePoId || r.grnPoId || "").trim() || null,
+      poItemId: (r.poItemId ?? "").trim() || null,
+      posted: ["POSTED", "CONFIRMED"].includes(String(r.status ?? "").toUpperCase()),
+    });
+  }
+  return out;
+}
+
 export type CreatePurchaseReturnResult =
-  | { ok: true; id: string; returnNo: string }
+  | { ok: true; id: string; returnNo: string; poIds: string[] }
   | { ok: false; error: string };
 
-// Write a Purchase Return header + its item snapshot, and (T-006 R6) give
-// back the counters the original receipt/invoice drew down. No ledger
-// movement here — that's slices 2/3 (applyPurchaseReturnStockOut /
-// issuePurchaseReturnDebitNote).
+// Write a Purchase Return header + its item snapshot, and (T-006 R6) give the
+// PO line back what the return sends out, so replacement goods can be
+// received against it (PO 100, receive 100, return 20 → received 80 → 30
+// more may come in under the 110% ceiling). No ledger movement (slice 1).
+// `poIds` are the purchase orders whose status the caller must recompute.
+//
+// grn_items.invoiced_qty is deliberately NOT written back: the invoice still
+// bills these units and the supplier's credit is the debit note, so lowering
+// it let the same goods be billed twice (BUG-2026-09-24-184, staging).
 export async function createPurchaseReturn(
   db: D1Database,
   input: PRCreateInput,
 ): Promise<CreatePurchaseReturnResult> {
   await ensurePurchaseReturnTables(db);
-  const id = genPurchaseReturnId();
-  const returnNo = await nextPurchaseReturnNo(db);
-  const now = new Date().toISOString();
-
-  const validItems = input.items.filter((it) => {
-    const qty = Number(it.quantity ?? 0);
-    return Number.isFinite(qty) && qty > 0;
+  const items = input.items.filter((it) => {
+    const q = Number(it.quantity);
+    return Number.isFinite(q) && q > 0; // skip zero/blank lines
   });
-
-  // T-006 R6 — cap cumulative returns per GRN line at what was actually
-  // accepted (the physical ceiling on what can ever come back), and reject
-  // a duplicate/over-return BEFORE writing anything. Lines with no
-  // grnItemId (a PI line never linked to a GRN) have no receipt counter to
-  // check against, so they skip this cap — same as they always did.
-  const grnItemIds = [
-    ...new Set(validItems.map((it) => it.grnItemId).filter((v): v is string => !!v)),
-  ];
-  const poItemIdByGrnItemId = new Map<string, string | null>();
-  for (const giId of grnItemIds) {
-    const grnLine = await db
-      .prepare("SELECT accepted_qty, po_item_id FROM grn_items WHERE id = ?")
-      .bind(giId)
-      .first<{
-        acceptedQty?: number | null;
-        accepted_qty?: number | null;
-        poItemId?: string | null;
-        po_item_id?: string | null;
-      }>();
-    if (!grnLine) continue; // unresolvable line — nothing to cap or draw down
-    // Dual-keyed: the Postgres client hands rows back camelCased
-    // (accepted_qty → acceptedQty), so a snake-only read is always undefined.
-    poItemIdByGrnItemId.set(giId, grnLine.poItemId ?? grnLine.po_item_id ?? null);
-    const alreadyReturned = await db
-      .prepare(
-        "SELECT COALESCE(SUM(quantity),0) AS qty FROM purchase_return_items WHERE grn_item_id = ?",
-      )
-      .bind(giId)
-      .first<{ qty: number }>();
-    const already = Number(alreadyReturned?.qty ?? 0) || 0;
-    const accepted = Number(grnLine.acceptedQty ?? grnLine.accepted_qty ?? 0) || 0;
-    const thisReturn = validItems
-      .filter((it) => it.grnItemId === giId)
-      .reduce((s, it) => s + (Number(it.quantity) || 0), 0);
-    if (already + thisReturn > accepted) {
-      return {
-        ok: false,
-        error: `Return exceeds what was received on this line: already returned ${already} + this return ${thisReturn} > accepted ${accepted}.`,
-      };
-    }
+  const links = await loadGrnLinePoLinks(db, [
+    ...new Set(items.map((it) => String(it.grnItemId ?? "")).filter(Boolean)),
+  ]);
+  // A return off a receipt that never posted would take back a receivedQty
+  // that was never added — and goods that never arrived cannot go back.
+  if ([...links.values()].some((l) => !l.posted)) {
+    return { ok: false, error: "Only a received (POSTED) goods receipt can be returned." };
   }
-
-  const stmts: D1PreparedStatement[] = [
+  const id = genPurchaseReturnId();
+  let returnNo = await nextPurchaseReturnNo(db);
+  const now = new Date().toISOString();
+  const stmts: D1PreparedStatement[] = [];
+  const poIds = new Set<string>();
+  // H3 B2: the batch opens with the numbering lock + "still free" check
+  // (doc-no-guard.ts); on a clash the number is re-read and both swapped.
+  const headerInsert = (no: string): D1PreparedStatement =>
     db
+    .prepare(
+      `INSERT INTO purchase_returns
+         (id, return_no, purchase_invoice_id, pi_no, grn_id, grn_no,
+          supplier_id, supplier_name, status, resolution, reason, notes,
+          returned_at, created_by, created_at, updated_at, org_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      id,
+      no,
+      input.purchaseInvoiceId ?? "",
+      input.piNo ?? "",
+      input.grnId ?? "",
+      input.grnNo ?? "",
+      input.supplierId ?? "",
+      input.supplierName ?? "",
+      input.resolution ?? "REFUND",
+      input.reason ?? "",
+      input.notes ?? "",
+      now,
+      input.createdBy ?? null,
+      now,
+      now,
+      input.orgId ?? null,
+    );
+  stmts.push(...docNoGuardStatements(db, "purchase_returns", returnNo), headerInsert(returnNo));
+  for (const it of items) {
+    const qty = Number(it.quantity);
+    const unit = roundUnitPriceSen(Number(it.unitCostSen ?? 0));
+    stmts.push(db
       .prepare(
-        `INSERT INTO purchase_returns
-           (id, return_no, purchase_invoice_id, pi_no, grn_id, grn_no,
-            supplier_id, supplier_name, status, resolution, reason, notes,
-            returned_at, created_by, created_at, updated_at, org_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO purchase_return_items
+           (id, purchase_return_id, purchase_invoice_item_id, material_code,
+            material_name, supplier_sku, grn_item_id, quantity, unit_cost_sen,
+            line_total_sen, problem)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
+        genItemId(),
         id,
-        returnNo,
-        input.purchaseInvoiceId ?? "",
-        input.piNo ?? "",
-        input.grnId ?? "",
-        input.grnNo ?? "",
-        input.supplierId ?? "",
-        input.supplierName ?? "",
-        input.resolution ?? "REFUND",
-        input.reason ?? "",
-        input.notes ?? "",
-        now,
-        input.createdBy ?? null,
-        now,
-        now,
-        input.orgId ?? null,
-      ),
-  ];
-  for (const it of validItems) {
-    const qty = Number(it.quantity) || 0;
-    const unit = roundUnitPriceSen(Number(it.unitCostSen ?? 0));
-    stmts.push(
-      db
-        .prepare(
-          `INSERT INTO purchase_return_items
-             (id, purchase_return_id, purchase_invoice_item_id, material_code,
-              material_name, supplier_sku, grn_item_id, quantity, unit_cost_sen,
-              line_total_sen, problem)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          genItemId(),
-          id,
-          it.purchaseInvoiceItemId ?? null,
-          it.materialCode ?? null,
-          it.materialName ?? "",
-          it.supplierSku ?? null,
-          it.grnItemId ?? null,
-          qty,
-          unit,
-          Math.round(qty * unit),
-          it.problem ?? "",
-        ),
-    );
-    // R6 — give the PO line back what the receipt drew down, so replacement
-    // goods can be received against it. Clamped at 0 so a rounding/race edge
-    // never drives the counter negative.
-    //
-    // grn_items.invoiced_qty is deliberately NOT written back: the purchase
-    // invoice still bills these units (the supplier's credit comes via the
-    // debit note), so lowering it re-opened the GRN line and the returned
-    // goods could be invoiced a second time (measured live on staging
-    // 2026-09-24). Undoing a return is deletePurchaseReturnRestoreStatements.
-    if (it.grnItemId) {
-      const poItemId = poItemIdByGrnItemId.get(it.grnItemId);
-      if (poItemId) {
-        stmts.push(
-          db
-            .prepare(
-              "UPDATE purchase_order_items SET receivedQty = GREATEST(0, receivedQty - ?) WHERE id = ?",
-            )
-            .bind(qty, poItemId),
-        );
-      }
+        it.purchaseInvoiceItemId ?? null,
+        it.materialCode ?? null,
+        it.materialName ?? "",
+        it.supplierSku ?? null,
+        it.grnItemId ?? null,
+        qty,
+        unit,
+        Math.round(qty * unit),
+        it.problem ?? "",
+      ));
+    const link = links.get(String(it.grnItemId ?? ""));
+    if (link?.poItemId) {
+      // Clamped so an edge never drives the counter negative.
+      stmts.push(db
+        .prepare("UPDATE purchase_order_items SET receivedQty = GREATEST(0, receivedQty - ?) WHERE id = ?")
+        .bind(qty, link.poItemId));
+      if (link.poId) poIds.add(link.poId);
     }
   }
-  await db.batch(stmts);
-  return { ok: true, id, returnNo };
+  // One batch: the return and the PO counter it moves land together.
+  await withDocNoRetry(async (tryNo) => {
+    if (tryNo > 0) {
+      returnNo = await nextPurchaseReturnNo(db);
+      stmts.splice(0, 3, ...docNoGuardStatements(db, "purchase_returns", returnNo), headerInsert(returnNo));
+    }
+    await db.batch(stmts);
+  });
+  return { ok: true, id, returnNo, poIds: [...poIds] };
 }
 
 /**
- * The inverse of createPurchaseReturn's PO write-back, for deleting an OPEN
+ * The inverse of createPurchaseReturn's give-back, for deleting an OPEN
  * return: put back the receivedQty each GRN-linked line took off its PO line.
- * Without it a deleted return left the PO line permanently under-received,
- * so the same goods could be received (and stocked) again.
+ * Without it a deleted return left the PO line under-received, so the same
+ * goods could be received (and stocked) again. Append the statements to the
+ * delete's own batch; recompute the status of `poIds` after it.
  */
-export async function deletePurchaseReturnRestoreStatements(
+export async function purchaseReturnRestoreStatements(
   db: D1Database,
   returnId: string,
-): Promise<D1PreparedStatement[]> {
+): Promise<{ statements: D1PreparedStatement[]; poIds: string[] }> {
   const res = await db
-    .prepare(
-      `SELECT gi.po_item_id AS "poItemId", pri.quantity AS qty
-         FROM purchase_return_items pri
-         JOIN grn_items gi ON gi.id::text = pri.grn_item_id
-        WHERE pri.purchase_return_id = ?`,
-    )
+    .prepare("SELECT grn_item_id AS \"grnItemId\", quantity FROM purchase_return_items WHERE purchase_return_id = ?")
     .bind(returnId)
-    .all<{ poItemId?: string | null; po_item_id?: string | null; qty: number }>();
-  return (res.results ?? [])
-    .filter((r) => (r.poItemId ?? r.po_item_id) && Number(r.qty) > 0)
-    .map((r) =>
-      db
-        .prepare("UPDATE purchase_order_items SET receivedQty = receivedQty + ? WHERE id = ?")
-        .bind(Number(r.qty), r.poItemId ?? r.po_item_id),
-    );
+    .all<{ grnItemId: string | null; quantity: number }>();
+  const rows = (res.results ?? []).filter((r) => r.grnItemId && Number(r.quantity) > 0);
+  const links = await loadGrnLinePoLinks(db, [...new Set(rows.map((r) => String(r.grnItemId)))]);
+  const statements: D1PreparedStatement[] = [];
+  const poIds = new Set<string>();
+  for (const r of rows) {
+    const link = links.get(String(r.grnItemId));
+    if (!link?.poItemId) continue;
+    statements.push(db
+      .prepare("UPDATE purchase_order_items SET receivedQty = receivedQty + ? WHERE id = ?")
+      .bind(Number(r.quantity), link.poItemId));
+    if (link.poId) poIds.add(link.poId);
+  }
+  return { statements, poIds: [...poIds] };
 }

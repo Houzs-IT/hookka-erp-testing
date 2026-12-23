@@ -5,7 +5,7 @@
 // filters (L1337-1353). Mobile additions (owner-approved in the design): the
 // "Late only" chip and a Target End sort.
 // ===========================================================================
-import type { PlanOrder } from "./planning-capacity";
+import { nowMY, type PlanOrder } from "./planning-capacity";
 
 export const TRACKER_DEPARTMENTS = [
   { name: "Fab Cut", code: "FAB_CUT" },
@@ -28,13 +28,18 @@ export type TargetState =
   | { kind: "late"; days: number }
   | { kind: "left"; days: number };
 
-/** Desktop getOverdueDisplay: COMPLETED -> done; target before today -> "Nd overdue"; else "Nd left". */
-export function targetState(order: Pick<PlanOrder, "status" | "targetEndDate">, now: Date = new Date()): TargetState {
+/**
+ * Desktop getOverdueDisplay: COMPLETED -> done; target before today -> "Nd overdue"; else "Nd left".
+ * "Today" is the Malaysia day (nowMY); the target is read as a LOCAL Y-M-D (not a
+ * UTC parse of "YYYY-MM-DD"), so the day difference is timezone-proof.
+ */
+export function targetState(order: Pick<PlanOrder, "status" | "targetEndDate">, now: Date = nowMY()): TargetState {
   if (order.status === "COMPLETED") return { kind: "done" };
   const today = new Date(now);
   today.setHours(0, 0, 0, 0);
-  const target = new Date(order.targetEndDate ?? "");
-  target.setHours(0, 0, 0, 0);
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(order.targetEndDate ?? "");
+  if (!m) return { kind: "none" };
+  const target = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   const diff = Math.round((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
   if (!Number.isFinite(diff)) return { kind: "none" };
   return diff < 0 ? { kind: "late", days: Math.abs(diff) } : { kind: "left", days: diff };

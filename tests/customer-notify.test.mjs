@@ -486,13 +486,6 @@ const pageSrc = readFileSync(
   new URL("../src/pages/delivery/index.tsx", import.meta.url),
   "utf8",
 );
-// The one-DO sender + the invoice-PDF renderer moved out of the page,
-// unchanged, so the phone Delivery screens share the same code path
-// (2026-10-20).
-const noticeSrc = readFileSync(
-  new URL("../src/lib/delivery-customer-notice.ts", import.meta.url),
-  "utf8",
-);
 
 function count(haystack, regex) {
   return (haystack.match(regex) ?? []).length;
@@ -607,6 +600,16 @@ test("notify-customer endpoint: RBAC, status guards, no-recipient skip, no-invoi
   assert.match(doRouteSrc, /await buildSimpleTablePdf\(\{/);
 });
 
+test("dispatch notice: Contact No. fallback joins on driverId and can't kill the notice (HK-0157)", () => {
+  // delivery_orders has NO providerId column — the 3PL provider id lives in
+  // driverId. Joining on o.providerId threw for every DO without a driver
+  // phone, so the whole dispatch email silently 500'd (DO-2610-087 onward).
+  assert.doesNotMatch(doRouteSrc, /ON d\.id = o\.providerId/);
+  assert.match(doRouteSrc, /JOIN drivers d ON d\.id = o\.driverId/);
+  // Best-effort lookup: a failure degrades to "no Contact No.", never to no email.
+  assert.match(doRouteSrc, /Contact No\. lookup failed — sending without it/);
+});
+
 test("notify-customer idempotency: runtime columns, dual-key reads, atomic claim", () => {
   // Self-applied stamp columns (unquoted camelCase folds lowercase).
   assert.match(
@@ -643,23 +646,19 @@ test("frontend: bulk + single transition paths fire the notify flow", () => {
   // The one-DO sender posts to the endpoint with the PDF + breakdown built
   // from ONE print-extras object.
   assert.match(
-    noticeSrc,
-    /export async function sendCustomerNotice\(\s*row: NoticeRow,\s*kind: "DISPATCHED" \| "DELIVERED",/,
-  );
-  assert.match(
     pageSrc,
-    /import \{ renderDeliveredInvoicePdf, sendCustomerNotice \} from "@\/lib\/delivery-customer-notice";/,
+    /async function sendCustomerNotice\(\s*row: DeliveryOrderRow,\s*kind: "DISPATCHED" \| "DELIVERED",/,
   );
-  assert.match(noticeSrc, /\/notify-customer`,/);
-  assert.match(noticeSrc, /buildDoComponentBreakdown\(row\.items, extras\)/);
+  assert.match(pageSrc, /\/notify-customer`,/);
+  assert.match(pageSrc, /buildDoComponentBreakdown\(row\.items, extras\)/);
   // The customer email carries the SAME document the operator downloads/prints
   // (owner 2026-07-13: unify on ONE template). The Download/Print button now
   // uses the unified pdf-lib generator (its earlier "歪" alignment + dashed-
   // line issues are fixed), so the email renders via the SAME unified path —
   // renderUnifiedDoBase64 / renderUnifiedInvoiceBase64 — reversing the stale
   // 2026-07-04 "use the jsPDF print generator" note.
-  assert.match(noticeSrc, /renderUnifiedDoBase64\(/);
-  assert.match(noticeSrc, /renderUnifiedInvoiceBase64\(/);
+  assert.match(pageSrc, /renderUnifiedDoBase64\(/);
+  assert.match(pageSrc, /renderUnifiedInvoiceBase64\(/);
   // runBulkDoTransition (bulk buttons + PL-level bulk reuse) notifies every
   // DO that actually transitioned, mapping LOADED→DISPATCHED.
   assert.match(
@@ -689,9 +688,9 @@ test("frontend: bulk + single transition paths fire the notify flow", () => {
     "the drawer must not grow a second Mark Dispatched path",
   );
   assert.equal(
-    count(pageSrc, /notifyCustomersAfterTransition\(\[podDialog\], "DELIVERED"\)/g),
+    count(pageSrc, /notifyCustomersAfterTransition\(\[row\], "DELIVERED"\)/g),
     1,
-    "POD submit (Mark Delivered) must notify",
+    "single-DO Mark Delivered must notify",
   );
   // Summary toast shape from the spec.
   assert.match(pageSrc, /Dispatch notice emailed for \$\{queued\} DO\(s\)/);
@@ -938,7 +937,7 @@ test("backend choke-point: double-send is prevented by the SAME idempotency clai
   );
   // The FE trigger is NOT removed (it delivers the nicer branded PDF when it
   // wins the race); the backend call is the catch-all. Both still present.
-  assert.match(noticeSrc, /\/notify-customer`,/);
+  assert.match(pageSrc, /\/notify-customer`,/);
   assert.match(doRouteSrc, /fireCustomerNoticeBestEffort\(c, id, /);
 });
 
@@ -1070,7 +1069,7 @@ test("frontend: Feature A Resend wiring (detail footer + row menu) + Feature B n
   assert.match(pageSrc, /not emailed —/);
   // Wired into the three success points (POD delivered, generate-invoice,
   // both dispatch paths). At least: delivered + dispatch + invoice.
-  assert.match(pageSrc, /warnIfNoCustomerEmail\(podDialog, "DELIVERED"\)/);
+  assert.match(pageSrc, /warnIfNoCustomerEmail\(row, "DELIVERED"\)/);
   assert.match(pageSrc, /warnIfNoCustomerEmail\(invoiceDialog, "DELIVERED"\)/);
   // ONE dispatch path now — the row action, which the detail drawer's action
   // bar reuses instead of keeping its own copy.

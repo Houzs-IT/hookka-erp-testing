@@ -146,7 +146,7 @@ export function PoForm({
     }
     setBusy(true);
     if (kind === "edit" && mode?.kind === "edit") {
-      const r = await putPo(s(mode.po, "id"), poEditBody(lines, { expectedDate, notes }));
+      const r = await putPo(s(mode.po, "id"), poEditBody(lines, { expectedDate, notes, expectedUpdatedAt: s(mode.po, "updatedAt", "updated_at") }));
       setBusy(false);
       if (!r.ok) return setError(r.error);
       refreshProcurementCaches();

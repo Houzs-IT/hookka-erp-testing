@@ -6,9 +6,9 @@
 //     frozen, a blank is rejected, a POSTED receipt moves stock by the delta
 // NOT here: Approve (BUG-2026-10-21-344: it posts stock without drawing the PO down).
 //
-// A DRAFT receipt's lines are edited by line id (src/api/lib/grn-line-edit.ts): the server updates each line in place and
-// keeps its PO / PO-line link, so Edit Quantities is offered on a PO-linked draft too. (Until 2026-11-04 the server rebuilt
-// a draft's lines without those links, and this action was withheld there.)
+// A DRAFT receipt's lines are sent back with their ids (HK-0107, src/api/routes/grn.ts): the server re-creates the draft's
+// lines carrying each line's own PO / PO-line link, matched by id, so Edit Quantities is offered on a PO-linked draft too.
+// The ids change on every save: reload the receipt after saving (a stale id is refused with 409).
 // Pure — no network.
 // ---------------------------------------------------------------------------
 import { checkGrnLineQtyEdit, describeGrnStockDelta, grnLineInvoicedQty, isGrnFullyLockedByDownstreamPi, isGrnLineEditable, isGrnLineLockedByPi } from "../../../lib/purchase-edit-rules";

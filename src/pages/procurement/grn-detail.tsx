@@ -33,7 +33,13 @@ import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, todayYmdMY } from "@/lib/utils";
+import { fetchFxRate } from "@/lib/fx-client";
+import { fmtFxRate } from "@/lib/fx";
+// Review C1-5: photos / videos / PDFs on the GRN and on each line (a line also
+// shows its PO line's files, read-only).
+import { FlowFilesCard, LineFilesButton } from "@/components/flow-files";
+import { useFlowLineFiles } from "@/lib/use-flow-line-files";
 import {
   isGrnLineEditable,
   isGrnLineLockedByPi,
@@ -44,6 +50,9 @@ import {
   describeGrnStockDelta,
 } from "@/lib/purchase-edit-rules";
 import type { ArrivalState } from "@/types";
+import { grnPoRefs, grnLinePoLabel } from "@/lib/grn-line-po";
+import { ResourceDocuments } from "@/components/resource-documents";
+import { GRN_PHOTO_RESOURCE } from "@/lib/grn-photos";
 
 // Arrival state pipeline sequences for the stepper
 const ARRIVAL_SEQUENCE: ArrivalState[] = ["NOT_ARRIVED", "IN_TRANSIT", "AT_CUSTOMS", "ARRIVED"];
@@ -92,6 +101,9 @@ type GRNItem = {
   rejectedQty: number;
   rejectionReason: string | null;
   unitPrice: number; // sen
+  // Review H1-5: the PO this line receives (server-filled).
+  poId?: string;
+  poNumber?: string;
   // Convert-chain: qty already pulled into a PI off this line (read-only here;
   // a POSTED-line edit can't drop accepted below this).
   invoicedQty?: number;
@@ -189,6 +201,10 @@ export default function GRNDetailPage() {
     fetchError ?? (resp && resp.success === false ? resp.error || "GRN not found" : null);
 
   const items = grn?.items ?? [];
+  // Review H1-5: every PO this receipt draws from (more than one = multi-PO).
+  const grnPoList = grn ? grnPoRefs(grn) : [];
+  // Review C1-5: every line's files in one request (rights: the component).
+  const lineFiles = useFlowLineFiles("GRN", grn?.id);
 
   // PIs that reference the same PO as this GRN — derived client-side from the
   // shared PI list (no extra endpoint needed; list is small).
@@ -422,9 +438,7 @@ export default function GRNDetailPage() {
       // through verbatim (the backend only moves accepted/received on a POSTED
       // GRN and ignores structural changes).
       const payloadItems = items.map((it, i) => ({
-        // The line's own id: the server pairs by id, not by position, and keeps
-        // the line's PO link (a draft's lines used to be re-created without it).
-        id: it.id,
+        id: it.id, // HK-0107: lets a DRAFT replace keep each line's own PO link
         poItemIndex: it.poItemIndex,
         materialCode: it.materialCode,
         materialName: it.materialName,
@@ -543,8 +557,11 @@ export default function GRNDetailPage() {
     if (!currency) return;
     let fxRate: number | undefined;
     if (currency !== "MYR") {
+      // The box opens on this month's rate from Setup › Currency & FX (owner
+      // 2026-10-20: a default only — the invoice keeps what is typed).
+      const setup = await fetchFxRate(currency, todayYmdMY());
       const r = parseFloat(
-        window.prompt(`Booking exchange rate — MYR per 1 ${currency} (invoice-date rate):`, "") || "",
+        window.prompt(`Booking exchange rate — MYR per 1 ${currency} (invoice-date rate):`, setup !== null ? fmtFxRate(setup) : "") || "",
       );
       if (!Number.isFinite(r) || r <= 0) {
         toast.error("A positive exchange rate is required for a foreign invoice");
@@ -554,7 +571,7 @@ export default function GRNDetailPage() {
     }
     setBusy(true);
     try {
-      const today = new Date().toISOString().split("T")[0];
+      const today = todayYmdMY();
       const piItems = items
         .filter((it) => it.acceptedQty > 0)
         .map((it) => ({
@@ -608,12 +625,17 @@ export default function GRNDetailPage() {
       ]);
       const sup = (supResp?.data ?? []).find((s) => s.id === grn.supplierId);
       const lh = letterheadForPurchaseOrg(sup?.purchaseOrgCode || "HOOKKA", orgsResp?.organisations);
+      // Review C2-4: receipt photos print after the GRN (downscaled).
+      const { loadGrnPhotoDataUrls } = await import("@/lib/grn-photos");
+      const photos = await loadGrnPhotoDataUrls(grn.id);
       generateGRNPdf({
+        photos,
         grnNo: grn.grnNumber,
         date: grn.receiveDate,
         poRef: grn.poNumber,
         supplierName: grn.supplierName,
         remarks: grn.notes ?? "",
+        status: grn.status, // CANCELLED → red stamp on the PDF
         items: items.map((it) => ({
           itemCode: it.materialCode,
           supplierSKU: it.supplierSKU,
@@ -623,7 +645,7 @@ export default function GRNDetailPage() {
           rejectedQty: it.rejectedQty,
           acceptedQty: it.acceptedQty,
         })),
-      }, lh);
+      }, lh, { mode: "view" }); // in-app preview: Print / Download (review D1)
     } catch {
       toast.error("Could not generate the PDF.");
     }
@@ -777,9 +799,17 @@ export default function GRNDetailPage() {
               <span className="text-[#6B7280]">Supplier</span>
               <span className="font-medium text-[#1F1D1B]">{grn.supplierName}</span>
 
-              <span className="text-[#6B7280]">Linked PO</span>
+              <span className="text-[#6B7280]">{grnPoList.length > 1 ? "Linked POs" : "Linked PO"}</span>
               <span>
-                {grn.poId ? (
+                {grnPoList.length > 1 ? (
+                  <span className="flex flex-wrap gap-x-2">
+                    {grnPoList.map((ref) => (
+                      <Link key={ref.poId} to={`/procurement/${ref.poId}`} className="text-[#6B5C32] font-medium hover:underline">
+                        {ref.poNumber}
+                      </Link>
+                    ))}
+                  </span>
+                ) : grn.poId ? (
                   <Link to={`/procurement/${grn.poId}`} className="text-[#6B5C32] font-medium hover:underline">
                     {grn.poNumber || grn.poId}
                   </Link>
@@ -956,6 +986,7 @@ export default function GRNDetailPage() {
                       <th className="h-10 px-3 text-right font-medium text-[#374151]">Rejected</th>
                       <th className="h-10 px-3 text-right font-medium text-[#374151]">Unit Price</th>
                       <th className="h-10 px-3 text-right font-medium text-[#374151]">Line Total</th>
+                      <th className="h-10 px-2 text-center font-medium text-[#374151]" title="Files on this line">Files</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -970,6 +1001,14 @@ export default function GRNDetailPage() {
                         <td className="h-12 px-3">
                           <div className="font-medium text-[#1F1D1B]">{it.materialName}</div>
                           <div className="text-xs text-[#6B5C32]">{it.materialCode}</div>
+                          {grnPoList.length > 1 && it.poId ? (
+                            <div className="text-xs text-[#4B5563]">
+                              PO{" "}
+                              <Link to={`/procurement/${it.poId}`} className="text-[#6B5C32] hover:underline">
+                                {grnLinePoLabel(it, grn)}
+                              </Link>
+                            </div>
+                          ) : null}
                           {lineLocked ? (
                             <div className="inline-flex items-center gap-1 text-xs text-amber-700">
                               <Lock className="h-3 w-3" /> Locked — {lineInvoiced} invoiced
@@ -986,7 +1025,7 @@ export default function GRNDetailPage() {
                             it.acceptedQty
                           ) : (
                             <Input
-                              type="number"
+                              type="number" inputMode="decimal"
                               min={0}
                               step="any"
                               className="h-8 w-24 text-right inline-block"
@@ -1010,6 +1049,14 @@ export default function GRNDetailPage() {
                               ? it.acceptedQty
                               : parseFloat(qtyEdit[idx]) || 0) * it.unitPrice,
                           )}
+                        </td>
+                        <td className="h-12 px-2 text-center">
+                          <LineFilesButton
+                            lineType="GRN_LINE"
+                            lineId={it.id}
+                            files={lineFiles}
+                            lineLabel={`Line ${idx + 1} — ${it.materialCode || it.materialName}`}
+                          />
                         </td>
                       </tr>
                       );
@@ -1043,6 +1090,21 @@ export default function GRNDetailPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Review C2-4: receipt photos (delivery note, damaged cartons) — shared
+          /api/files store, resourceType "grn"; they print on the GRN PDF. */}
+      <Card>
+        <CardContent className="pt-4">
+          <ResourceDocuments
+            resourceType={GRN_PHOTO_RESOURCE}
+            resourceId={grn.id}
+            title="Receipt photos"
+            hint="Proof of receipt — the supplier's delivery note, damaged cartons. They print on the GRN PDF."
+            photosOnly
+            emptyText="No photos yet."
+          />
+        </CardContent>
+      </Card>
 
       {/* ── Shipment Card (PO-linked GRNs only) ────────────────────────────── */}
       {grn.poId && (
@@ -1266,7 +1328,7 @@ export default function GRNDetailPage() {
                         className="flex h-10 w-full rounded-md border border-[#E2DDD8] bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#6B5C32]/20 focus:border-[#6B5C32]"
                       >
                         <option value="">MYR (default)</option>
-                        <option value="RMB">RMB</option>
+                        <option value="CNY">CNY</option>
                         <option value="USD">USD</option>
                         <option value="EUR">EUR</option>
                       </select>
@@ -1274,7 +1336,7 @@ export default function GRNDetailPage() {
                     <div>
                       <label className="block text-xs font-medium text-[#6B7280] mb-1">Exchange Rate (to MYR)</label>
                       <Input
-                        type="number"
+                        type="number" inputMode="decimal"
                         step="0.0001"
                         min={0}
                         value={landedEdit.exchange_rate}
@@ -1343,6 +1405,15 @@ export default function GRNDetailPage() {
           />
         </CardContent>
       </Card>
+
+      {/* Review C1-5: photos, videos and PDFs on this GRN (resourceType "GRN",
+          the phone app's type). The receipt photos that print on the GRN PDF
+          stay in their own card (review C2-4). */}
+      <FlowFilesCard
+        resourceType="GRN"
+        resourceId={grn.id}
+        hint="Photos, videos and PDFs for this receipt. These don't print on the GRN PDF."
+      />
 
       <AuditHistoryPanel resource="grn" resourceId={grn.id} />
     </div>

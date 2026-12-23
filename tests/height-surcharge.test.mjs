@@ -108,5 +108,6 @@ test("sales-orders write paths derive both heights server-side", () => {
       "(2 call sites × 2 components). PUT matters too: editing a scanned SO " +
       "would otherwise re-store the surcharge as 0.",
   );
-  assert.match(SRC, /loadHeightsConfig\(c\.var\.DB\)/);
+  // Customer-aware since BUG-2026-11-30-643 (customer id passed through).
+  assert.match(SRC, /loadHeightsConfig\(c\.var\.DB, customer(Id|\.id)\)/);
 });

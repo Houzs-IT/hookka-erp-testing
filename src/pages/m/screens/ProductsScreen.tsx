@@ -78,6 +78,8 @@ import {
   inCategory,
   passesFilters,
   priceDisplay,
+  productDisplay,
+  showModelLine,
   searchHub,
   seatPrice,
   seatRows,
@@ -90,6 +92,7 @@ import {
   type HubProduct,
   type SofaTier,
 } from "../lib/products-hub";
+import { useBack } from "../lib/use-back";
 
 // Prototype shadows (same values as the phone Sales Orders screen).
 const SHADOW_CONTROL = "0 1px 2px rgba(31,29,27,.05),0 8px 22px -10px rgba(31,29,27,.18)";
@@ -136,6 +139,7 @@ const money = (sen: number) => formatCurrency(sen);
 /** One Products Hub for phone and tablet (owner 2026-10-21). */
 export function ProductsScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const layout = useResponsiveLayout();
   const tablet = layout.mode !== "phone";
   // In the tablet split view this list renders beside /m/products/:id.
@@ -253,7 +257,7 @@ export function ProductsScreen() {
 
   return (
     <>
-      <MobileHeader title="Products" onBack={() => navigate(-1)} menu />
+      <MobileHeader title="Products" onBack={() => goBack()} menu />
 
       <ViewSwitch view={view} onChange={(v) => setParam("view", v === "sku" ? null : v)} />
       <SearchField q={q} setQ={setQ} />
@@ -378,7 +382,7 @@ function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => voi
   // Handoff segmented switch (lib/control-styles.ts, owner 2026-10-21).
   return (
     <div style={SEGMENT_WRAP}>
-      <div role="group" aria-label="Products view" style={segmentTrack(opts.length)}>
+      <div role="group" aria-label="Products view" className="m-hit-seg" style={segmentTrack(opts.length)}>
         {opts.map(({ key, label, icon: Icon }) => {
           const on = view === key;
           return (
@@ -673,8 +677,10 @@ function SkuCard({
   const tone = toneOf(p.category);
   const vol = fmtM3(p.unitM3);
   const time = fmtMinutes(p.productionTimeMinutes);
-  // Claude Design list card: "{model} · {size}" (no "Model" prefix — that is the detail's wording).
-  const subParts = [p.baseModel, p.sizeLabel].filter(Boolean);
+  // Phase 11: the title drops trailing size groups; each one is shown as a chip
+  // below, so nothing is lost. The stored name stays in the aria label.
+  const disp = productDisplay(p);
+  const subParts = showModelLine(p) ? [p.baseModel] : [];
   const aria = [p.code, p.name, p.sizeLabel].filter(Boolean).join(", ");
 
   return (
@@ -778,8 +784,15 @@ function SkuCard({
               overflowWrap: "anywhere",
             }}
           >
-            {p.name || "—"}
+            {disp.title}
           </div>
+          {disp.chips.length ? (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 7 }}>
+              {disp.chips.map((c) => (
+                <SizeChip key={c} text={c} />
+              ))}
+            </div>
+          ) : null}
           {subParts.length ? (
             <div
               style={{
@@ -814,6 +827,30 @@ function SkuCard({
         </div>
       </MobileCard>
     </div>
+  );
+}
+
+/** Size / dimension chip (text only, the Spec look): `6FT`, `183×190 cm`. */
+export function SizeChip({ text }: { text: string }) {
+  return (
+    <span
+      style={{
+        height: 26,
+        boxSizing: "border-box",
+        display: "inline-flex",
+        alignItems: "center",
+        padding: "0 8px",
+        borderRadius: 8,
+        backgroundColor: "var(--m-spec-chip-bg)",
+        color: M.raisin,
+        fontSize: 12,
+        fontWeight: 700,
+        fontVariantNumeric: "tabular-nums",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {text}
+    </span>
   );
 }
 
@@ -1435,8 +1472,15 @@ function SearchResults({
                       </span>
                     ) : null}
                   </span>
-                  <span style={rowSub}>{[p.name, p.sizeLabel].filter(Boolean).join(" · ") || "—"}</span>
+                  <span style={rowSub}>{productDisplay(p).title}</span>
                 </span>
+                {productDisplay(p).chips.length ? (
+                  <span style={{ flex: "none", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 3, maxWidth: "42%" }}>
+                    {productDisplay(p).chips.slice(0, 2).map((c) => (
+                      <SizeChip key={c} text={c} />
+                    ))}
+                  </span>
+                ) : null}
                 <ChevronRight size={16} strokeWidth={1.9} color={CHEVRON} style={{ flexShrink: 0 }} />
               </button>
             ))}

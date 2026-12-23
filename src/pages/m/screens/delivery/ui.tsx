@@ -14,7 +14,7 @@ import { ResponsiveActionDock, Sheet } from "../../components";
 import { M, M_MAX_WIDTH } from "../../theme";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { money } from "../../config/helpers";
-import type { CreditBlockBody } from "@/pages/delivery/credit-override";
+import type { CreditBlockBody } from "./credit-block";
 import type { ConfirmIcon } from "../../lib/do-mobile";
 import {
   DL, INPUT, SHADOW_BAR_TOP, SHADOW_CONTROL, SHADOW_FIELD, SHADOW_MENU, SHADOW_PRIMARY, SHADOW_RADIO_ON,
@@ -140,7 +140,7 @@ export function SectionSwitch({ value, onChange }: { value: "deliveries" | "3pl"
     { key: "3pl", label: "3PL Providers", icon: Users },
   ];
   return (
-    <div role="group" aria-label="Delivery section" style={segmentTrack(opts.length)}>
+    <div role="group" aria-label="Delivery section" className="m-hit-seg" style={segmentTrack(opts.length)}>
       {opts.map((o) => {
         const on = o.key === value;
         return (

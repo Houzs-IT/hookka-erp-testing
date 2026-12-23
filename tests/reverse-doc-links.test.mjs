@@ -58,9 +58,9 @@ const INV_GET = getByIdHandler(INV_ROUTE, "invoices");
 // learn that from the PO was to download every GRN and every purchase invoice
 // in the system and filter them in the browser.
 // ---------------------------------------------------------------------------
-test("PO detail returns linkedGRNs from grns.poId", () => {
+test("PO detail returns linkedGRNs by header poId or any GRN line (multi-PO receipts)", () => {
   assert.match(PO_GET, /linkedGRNs:/);
-  assert.match(PO_GET, /FROM grns\s+WHERE poId = \?/);
+  assert.match(PO_GET, /FROM grns\s+WHERE \$\{GRN_OF_PO_SQL\}/);
 });
 
 test("PO detail returns linkedPIs from purchase_invoices.purchaseOrderId", () => {
@@ -80,7 +80,8 @@ test("PO detail resolves both links in one Promise.all with the PO fetch", () =>
 // ---------------------------------------------------------------------------
 test("PI detail returns linkedPayments from supplier_payments.purchaseInvoiceId", () => {
   assert.match(PI_GET, /linkedPayments,?/);
-  assert.match(PI_GET, /FROM supplier_payments\s+WHERE purchaseInvoiceId = \?/);
+  // BUG-2026-12-02-695: joined to document_lifecycle so a voided payment is tagged.
+  assert.match(PI_GET, /FROM supplier_payments sp[\s\S]*?WHERE sp\.purchase_invoice_id = \?/);
 });
 
 test("PI detail returns linkedGRNs resolved from the PI's own grn_id", () => {
@@ -119,7 +120,8 @@ test("DO detail aliases the snake_case return columns it selects", () => {
 // ---------------------------------------------------------------------------
 test("invoice detail returns linkedCreditNotes from credit_notes.invoiceId", () => {
   assert.match(INV_GET, /linkedCreditNotes:/);
-  assert.match(INV_GET, /FROM credit_notes\s+WHERE invoiceId = \?/);
+  // One row per invoice a note credits (CN_PER_INVOICE_SQL, 2026-12-07).
+  assert.match(INV_GET, /FROM (\$\{CN_PER_INVOICE_SQL\} )?credit_notes\s+WHERE invoiceId = \?/);
 });
 
 test("invoice detail returns linkedDebitNotes from debit_notes.invoiceId", () => {
@@ -145,16 +147,17 @@ test("credit/debit note invoice_id indexes are runtime self-applied", () => {
   );
 });
 
-test("the note-index ensure is memoised, and a FAILED round is retried", () => {
+test("the note-index ensure is memoised via memoizeSelfApply (a failed round is retried)", () => {
   // Updated 2026-08-02. This used to assert the ensure "swallows failure with a
   // warn" — which was describing the bug, not the requirement. Swallowing plus
   // memoising means one transient blip leaves the index unbuilt for the life of
   // the isolate, and nothing anywhere says why. runSelfApply logs the exact
-  // statement and memoizeSelfApply-style reset lets the next request retry.
+  // statement and memoizeSelfApply lets the next request retry.
   assert.match(INV_ROUTE, /let _invNoteIndexMig: Promise<void> \| null = null/);
-  assert.match(INV_ROUTE, /if \(!_invNoteIndexMig\)/);
+  // memoizeSelfApply sets the memo only after a round lands, so a failed
+  // round leaves it unset and the next request retries (BUG-2026-11-24-553).
+  assert.match(INV_ROUTE, /memoizeSelfApply\(\s*\(\) => _invNoteIndexMig,/);
   assert.match(INV_ROUTE, /runSelfApply\(/);
-  assert.match(INV_ROUTE, /_invNoteIndexMig = null;/);
 });
 
 test("invoice GET /:id awaits the note-index ensure before querying", () => {

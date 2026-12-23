@@ -159,6 +159,8 @@ type HistoryData = {
     // period, in minutes. 0 when the worker has no approved extra-time claims.
     addProdMinutes?: number;
     efficiencyPct: number;
+    /** Helper / 杂工 (owner 2026-11-11): no personal efficiency, shown as "—". */
+    isHelper?: boolean;
     // Efficiency % = effProductionMinutes ÷ prodDeptMinutes (hours logged in
     // production departments). Optional: an older cached response lacks them.
     prodDeptMinutes?: number;
@@ -194,9 +196,10 @@ function fmtDay(iso: string): string {
   if (isNaN(d.getTime())) return iso;
   return d.toLocaleDateString("en-MY", { day: "2-digit", month: "short" });
 }
-// Best-effort punch location for the soft geofence. Resolves to null when the
-// device has no geolocation, the worker denies permission, or it times out — the
-// punch still goes through (soft: location only flags out-of-area, never blocks).
+// Punch location. Resolves to null when the device has no geolocation, the
+// worker denies permission, or it times out — and since 2026-11-23 a null
+// location STOPS the punch (location is mandatory; off-site is still only
+// flagged, not blocked).
 //
 // Permission-aware (BUG-2026-06-27): the punch used to call getCurrentPosition
 // UNCONDITIONALLY on every punch, which on some phones re-surfaces the OS
@@ -225,8 +228,8 @@ async function getPunchLocation(
   return new Promise((resolve) => {
     // enableHighAccuracy:false → uses wifi/cell, not just GPS satellites, so a
     // fix arrives INDOORS (high-accuracy GPS often times out on a factory floor
-    // and left every punch with null location). ±50-100m is plenty for a 200m
-    // factory fence. Longer timeout so a slow first fix still lands.
+    // and left every punch with null location). ±50-100m is usually enough for the
+    // factory fence (150 m). Longer timeout so a slow first fix still lands.
     // maximumAge:60000 → reuse a fix from the last 60s instead of spinning a
     // fresh GPS request on a rapid second punch.
     navigator.geolocation.getCurrentPosition(
@@ -349,8 +352,8 @@ function writeAckAnnouncements(m: Map<string, number>): void {
 // permission prompt for a worker who hasn't decided yet (so their next punch
 // stamps "At factory" instead of "No GPS"). Browsers REMEMBER a hard deny and
 // won't re-prompt, so the realistic UX is: request on open + a persistent nudge
-// banner when not granted. We NEVER block clock-in — the punch still works
-// unstamped (the existing getPunchLocation handles that).
+// banner when not granted. Since 2026-11-23 a punch without a location is
+// refused, so this banner is the worker's way back to a working clock-in.
 type LocationState = "unknown" | "granted" | "denied" | "unavailable";
 
 // PWA permission re-ask suppression. Before ever calling getCurrentPosition
@@ -491,6 +494,9 @@ export default function WorkerHomePage() {
   const [clocking, setClocking] = useState(false);
   // Inline punch feedback (e.g. "take a photo first"). Cleared on next attempt.
   const [clockErr, setClockErr] = useState<string | null>(null);
+  // Punch refused for having no location → a popup in the worker's language
+  // (owner 2026-11-23: 「打卡不到 记得要有弹窗 并且是跟着语言的」).
+  const [locPopup, setLocPopup] = useState(false);
 
   // Dashboard date range — defaults to THIS MONTH (owner 2026-06-12), so the
   // stat cards read as the month-to-date the worker's pay estimate covers.
@@ -686,16 +692,18 @@ export default function WorkerHomePage() {
         setClockErr(t("home.photoRequired"));
         return;
       }
-      // Soft geofence: attach the worker's location if we can get it. Denied /
-      // unavailable / timeout → null → the punch still goes through unstamped.
-      // Pass the state we already probed on mount so a known-'denied' worker is
-      // never re-prompted and a known-'granted' worker skips a redundant probe.
+      // Location is REQUIRED to punch (owner 2026-11-23). Denied / off / no
+      // fix → no punch: say so and show the turn-on-location banner. The server
+      // refuses a coordinate-less punch too (LOCATION_REQUIRED), so this is the
+      // friendly early stop, not the only guard. Pass the state probed on mount
+      // so a known-'denied' worker is not re-prompted.
       const loc = await getPunchLocation(locState);
-      const payload: Record<string, unknown> = { action, photo };
-      if (loc) {
-        payload.lat = loc.lat;
-        payload.lng = loc.lng;
+      if (!loc) {
+        setLocState((s) => (s === "granted" ? "unavailable" : s === "unknown" ? "denied" : s));
+        setLocPopup(true);
+        return;
       }
+      const payload: Record<string, unknown> = { action, photo, lat: loc.lat, lng: loc.lng };
       // Weak-wifi hardening (2026-07-03): the POST previously had no timeout
       // (a dead connection spun forever) and no catch/status check (a failed
       // punch showed NOTHING — the worker walked away believing they'd
@@ -718,6 +726,10 @@ export default function WorkerHomePage() {
         error?: string;
       } | null;
       if (!res.ok || (j && j.success === false)) {
+        if ((j as { code?: string } | null)?.code === "LOCATION_REQUIRED") {
+          setLocPopup(true);
+          return;
+        }
         setClockErr(j?.error || t("home.punchFailed"));
         return;
       }
@@ -944,6 +956,43 @@ export default function WorkerHomePage() {
         </div>
       )}
 
+      {/* Location-required popup — shown when a punch is refused because the
+          phone gave no location. Every string follows the worker's language. */}
+      {locPopup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="loc-popup-title">
+          <div className="w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-xl">
+            <div className="flex items-center gap-2 bg-[#9C6F1E] px-4 py-3 text-white">
+              <MapPin className="h-5 w-5 shrink-0" />
+              <span id="loc-popup-title" className="text-base font-bold">{t("home.locationNeededTitle")}</span>
+            </div>
+            <div className="px-4 py-3">
+              <p className="text-base font-semibold text-[#1F1D1B]">{t("home.locationRequired")}</p>
+              <p className="mt-2 text-sm text-[#5A5550]">{t("home.locationHowTo")}</p>
+            </div>
+            <div className="flex gap-2 px-4 pb-4 pt-1">
+              <button
+                type="button"
+                onClick={() => setLocPopup(false)}
+                className="h-12 flex-1 rounded-xl border border-[#D8D1C3] bg-white text-base font-semibold text-[#374151]"
+              >
+                {t("common.cancel")}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const st = await requestLocationPermission();
+                  setLocState(st);
+                  if (st === "granted") setLocPopup(false);
+                }}
+                className="h-12 flex-1 rounded-xl bg-[#9C6F1E] text-base font-bold text-white active:translate-y-[1px]"
+              >
+                {t("home.locationRetry")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Greeting */}
       <div>
         <p className="text-sm text-[#5A5550]">{t("home.hello")},</p>
@@ -990,8 +1039,24 @@ export default function WorkerHomePage() {
                 <li key={a.id} className="px-4 py-3">
                   {/* Category badge — always visible (even when collapsed) so
                       the worker can scan notice types at a glance. */}
-                  <div className="mb-1">
+                  <div className="mb-1 flex flex-wrap items-center gap-1.5">
                     <AnnouncementCategoryBadge category={a.category} />
+                    {/* Date always visible, even folded (owner 2026-12-15:
+                        "没有announcement的date"). */}
+                    {a.createdAt && (
+                      <span className="order-last ml-auto text-[11px] text-[#8A8680]">
+                        {fmtDay(a.createdAt)}
+                      </span>
+                    )}
+                    {/* HK-0155: the only ack control is the one-time popup, so
+                        an acked notice must SAY it's acked or it reads as
+                        "no acknowledge button". */}
+                    {!unackedAnnouncements.includes(a) && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#EAF3E5] px-2 py-0.5 text-[11px] font-semibold text-[#3F6B2E]">
+                        <CheckCircle2 className="h-3 w-3" />
+                        {t("home.announcementAcknowledged")}
+                      </span>
+                    )}
                   </div>
                   {/* Header row — tap to fold/unfold (owner 2026-06-26). The
                       click still bubbles to the <ul> so it also marks seen. */}
@@ -1026,11 +1091,6 @@ export default function WorkerHomePage() {
                         </p>
                       )}
                       <AnnouncementMedia attachments={a.attachments} />
-                      {a.createdAt && (
-                        <p className="mt-1 text-[10px] text-[#9CA3AF]">
-                          {fmtDay(a.createdAt)}
-                        </p>
-                      )}
                     </div>
                   )}
                 </li>
@@ -1040,8 +1100,9 @@ export default function WorkerHomePage() {
         </div>
       )}
 
-      {/* Location nudge (Feature B) — shown when location is denied/unavailable
-          so the worker's punch can stamp "At factory". Never blocks clock-in. */}
+      {/* Location nudge (Feature B) — shown when location is denied/unavailable.
+          Location is required to punch (2026-11-23), so this explains how to
+          turn it on. */}
       {showLocNudge && (
         <div className="bg-[#FFF6E9] border border-[#E5C98A] rounded-xl p-3.5">
           <div className="flex items-start gap-2.5">
@@ -1321,9 +1382,11 @@ export default function WorkerHomePage() {
             // Under 30 logged minutes the ratio is meaningless noise (a 1-min
             // test punch against real production minutes printed 16000%) —
             // show a dash until there's a real base.
-            value={(hist.totals.prodDeptMinutes ?? 0) < 30 ? "—" : `${hist.totals.efficiencyPct}%`}
+            value={hist.totals.isHelper || (hist.totals.prodDeptMinutes ?? 0) < 30 ? "—" : `${hist.totals.efficiencyPct}%`}
             tone={
-              (hist.totals.prodDeptMinutes ?? 0) < 30
+              hist.totals.isHelper
+                ? undefined
+                : (hist.totals.prodDeptMinutes ?? 0) < 30
                 ? "warn"
                 : hist.totals.efficiencyPct >= 80
                   ? "good"
@@ -1336,7 +1399,7 @@ export default function WorkerHomePage() {
       )}
 
       {/* How Efficiency % is worked out, with the tiles' own hour figures. */}
-      {hist && (hist.totals.prodDeptMinutes ?? 0) >= 30 && (
+      {hist && !hist.totals.isHelper && (hist.totals.prodDeptMinutes ?? 0) >= 30 && (
         <div className="-mt-1 text-xs text-[#5A5550] text-center break-words">
           <p>
             {t("home.efficiencyPct")} = {t("home.stdProductionDuration")} ÷ {t("home.productionHours")} × 100
@@ -1387,7 +1450,7 @@ export default function WorkerHomePage() {
                 itemCategory: c.itemCategory,
                 sizeLabel: c.sizeLabel,
               });
-              // Two-line row: top has Date | Dept badge | Mins; bottom is the
+              // Two-line row: top has Date | Dept badge | Order no. | Mins; bottom is the
               // product label, allowed to wrap so long WIP names don't get
               // clipped on narrow mobile viewports.
               return (
@@ -1402,8 +1465,10 @@ export default function WorkerHomePage() {
                     <span className="text-[11px] px-1.5 py-0.5 rounded bg-[#F0ECE9] text-[#5A5550] font-semibold whitespace-nowrap">
                       {c.departmentCode}
                     </span>
-                    <span className="flex-1" />
-                    <span className="tabular-nums text-right font-semibold">
+                    <span className="flex-1 min-w-0 truncate tabular-nums text-xs text-[#5A5550]">
+                      {c.orderPoNo}
+                    </span>
+                    <span className="tabular-nums text-right font-semibold whitespace-nowrap">
                       {c.myMinutes} min
                     </span>
                   </div>

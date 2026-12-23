@@ -9,10 +9,12 @@ import { useMemo, useState } from "react";
 import { CalendarClock, ChevronRight, Info } from "lucide-react";
 import { M } from "../../theme";
 import { segmentTrack, segmentButton } from "../../lib/control-styles";
-import { buildCapacity, hoursLabel, pressureBand, type CapacityScope, type DeptCapacity } from "../../lib/planning-capacity";
+import { buildCapacity, hoursLabel, pressureBand, ROLLING_WINDOW_DAYS, type CapacityScope, type DeptCapacity } from "../../lib/planning-capacity";
+import { pendingBanner } from "../../lib/planning-proposals";
 import { useHolidays, usePendingProposalCount, usePlanningOrders, useProductionDepartments } from "../../lib/planning-data";
 import { DL, sem, type Tone } from "../delivery/ui-tokens";
-import { DashLabel, EmptyState, ErrorState, InlineSpinner, Panel, Pill, RailCard, SectionRow, SkeletonCards } from "./ui";
+import { ResponsiveGrid } from "../../components";
+import { DashLabel, EmptyState, ErrorState, InlineSpinner, NoAccessState, Panel, Pill, RailCard, SectionRow, SkeletonCards } from "./ui";
 import { BAND_LABEL, bandTone } from "./tones";
 
 const SCOPES: { key: CapacityScope; label: string }[] = [
@@ -25,20 +27,26 @@ type Row = { d: DeptCapacity; hasCap: boolean; pct: number; tone: Tone; band: st
 
 export function CapacityTab({
   canReadProposals,
+  gridMaxColumns,
   onOpenProposals,
   onOpenLoading,
 }: {
+  /** production-orders:read — gates the orders read AND the proposals read. */
   canReadProposals: boolean;
+  /** undefined = as many columns as fit (tablet / foldable); 1 on the phone. */
+  gridMaxColumns?: number;
   onOpenProposals: () => void;
   onOpenLoading: (deptCode: string) => void;
 }) {
   const [scope, setScope] = useState<CapacityScope>("week");
   const [help, setHelp] = useState(false);
-  const { orders, loading, error, hasData, refresh } = usePlanningOrders();
-  const holidays = useHolidays();
+  const { orders, loading, error, hasData, refresh } = usePlanningOrders(canReadProposals);
+  const holidays = useHolidays(canReadProposals);
   const pendingCount = usePendingProposalCount(canReadProposals);
+  // The Pending list is cut at the server's 1,000-row limit; at the limit the banner says it is incomplete.
+  const pendingText = pendingBanner(pendingCount);
   // Desktop lists a department in Capacity Loading only when it is a live production department.
-  const prodDepts = useProductionDepartments();
+  const prodDepts = useProductionDepartments(canReadProposals);
 
   const summary = useMemo(() => buildCapacity(orders, scope, holidays), [orders, scope, holidays]);
   const rows: Row[] = useMemo(() => {
@@ -52,6 +60,13 @@ export function CapacityTab({
     return out.sort((a, b) => (a.hasCap === b.hasCap ? b.pct - a.pct : a.hasCap ? -1 : 1));
   }, [summary]);
 
+  if (!canReadProposals) {
+    return (
+      <div style={{ padding: "12px 18px 24px" }}>
+        <NoAccessState text="Capacity is calculated from production orders, which needs the production orders read permission." />
+      </div>
+    );
+  }
   if (loading && !hasData) {
     return (
       <div style={{ padding: "12px 18px 24px" }}>
@@ -92,16 +107,16 @@ export function CapacityTab({
           <CalendarClock size={16} strokeWidth={2} color="var(--pl-note-icon)" aria-hidden />
           <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: DL.body }}>
             <b style={{ color: M.raisin }}>
-              {pendingCount} schedule proposal{pendingCount === 1 ? "" : "s"}
+              {pendingText.bold}
             </b>{" "}
-            pending · review on desktop
+            {pendingText.rest}
           </span>
           <ChevronRight size={16} strokeWidth={2} color={DL.icon} aria-hidden />
         </button>
       ) : null}
 
       <div style={{ padding: "12px 18px 0" }}>
-        <div role="group" aria-label="Capacity scope" style={{ ...segmentTrack(3), height: 44, borderRadius: 12 }}>
+        <div role="group" aria-label="Capacity scope" className="m-hit-seg" style={{ ...segmentTrack(3), height: 44, borderRadius: 12 }}>
           {SCOPES.map((s) => (
             <button key={s.key} type="button" aria-pressed={scope === s.key} onClick={() => setScope(s.key)} style={{ ...segmentButton(scope === s.key), borderRadius: 9 }}>
               {s.label}
@@ -131,7 +146,7 @@ export function CapacityTab({
             onClick={() => setHelp((v) => !v)}
             aria-expanded={help}
             aria-label="What backlog pressure means"
-            style={{ flex: "none", width: 34, height: 34, borderRadius: "50%", border: "none", background: M.paper, color: M.taupe, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", padding: 0 }}
+            style={{ flex: "none", width: 44, height: 44, marginTop: -4, marginRight: -4, borderRadius: "50%", border: "none", background: M.paper, color: M.taupe, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", padding: 0 }}
           >
             <Info size={16} strokeWidth={2} />
           </button>
@@ -144,11 +159,12 @@ export function CapacityTab({
         {help ? (
           <div style={{ marginTop: 12, padding: "10px 12px", borderRadius: 12, background: "var(--pl-note)", fontSize: 12.5, lineHeight: 1.5, color: DL.body }}>
             Queued work (overdue included) ÷ one scope of rolling capacity. Over 100% means more than one scope’s worth of work is queued — it is not worker utilisation.
+            {` Rolling capacity = the average of the last ${ROLLING_WINDOW_DAYS} working days (Mon–Sat, public holidays excluded).`}
           </div>
         ) : null}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", marginTop: 14, paddingTop: 12, boxShadow: `inset 0 1px 0 ${DL.track}` }}>
           {[
-            { label: "Daily capacity", value: summary.totalCapacity > 0 ? `${hoursLabel(summary.totalCapacity)}/day` : "—", sub: "14-day actual avg" },
+            { label: "Daily capacity", value: summary.totalCapacity > 0 ? `${hoursLabel(summary.totalCapacity)}/day` : "—", sub: `${ROLLING_WINDOW_DAYS}-day avg` },
             { label: "Queued", value: hoursLabel(summary.totalScopeLoad), sub: "Overdue included" },
             { label: "Working days", value: String(summary.scope.workingDays), sub: "Mon–Sat" },
           ].map((k, i) => (
@@ -162,10 +178,12 @@ export function CapacityTab({
       </Panel>
 
       <SectionRow left={`${rows.length} DEPARTMENTS`} right="Highest pressure first" />
-      <div style={{ display: "grid", gap: 10, padding: "0 18px 24px" }}>
-        {rows.map((r) => (
-          <DeptCard key={r.d.code} r={r} onOpen={!prodDepts || prodDepts.some((d) => d.code === r.d.code) ? () => onOpenLoading(r.d.code) : undefined} />
-        ))}
+      <div style={{ padding: "0 18px 24px" }}>
+        <ResponsiveGrid maxColumns={gridMaxColumns} gap={10}>
+          {rows.map((r) => (
+            <DeptCard key={r.d.code} r={r} onOpen={!prodDepts || prodDepts.some((d) => d.code === r.d.code) ? () => onOpenLoading(r.d.code) : undefined} />
+          ))}
+        </ResponsiveGrid>
         {loading ? <InlineSpinner label="Refreshing…" /> : null}
       </div>
     </div>

@@ -60,7 +60,7 @@ export function ModuleSwitch({
   const top = useStickyBelowHeader();
   return (
     <div style={{ position: "sticky", top, zIndex: 30, padding: "2px 18px 10px", background: "var(--m-header-glass)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)" }}>
-      <div role="tablist" aria-label="Invoices module" style={segmentTrack(tabs.length)}>
+      <div role="tablist" aria-label="Invoices module" className="m-hit-seg" style={segmentTrack(tabs.length)}>
         {tabs.map((t) => {
           const on = t.key === active;
           return (
@@ -321,11 +321,11 @@ export function SearchPill({
   q: string;
   setQ: (v: string) => void;
   placeholder: string;
-  /** Omitted = no Scan QR button (AR Aging tab). No Filter & sort (owner 2026-10-22). */
+  /** Omitted = no Scan QR button (AR Aging tab). */
   onScan?: () => void;
 }) {
   const iconBtn: CSSProperties = {
-    width: 36, height: 44, flexShrink: 0, padding: 0, display: "flex", alignItems: "center", justifyContent: "center",
+    width: 40, height: 44, flexShrink: 0, padding: 0, display: "flex", alignItems: "center", justifyContent: "center",
     background: "none", border: "none", color: M.ink, cursor: "pointer", WebkitTapHighlightColor: "transparent", position: "relative",
   };
   return (

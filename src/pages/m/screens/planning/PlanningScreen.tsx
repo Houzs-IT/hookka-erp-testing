@@ -9,7 +9,7 @@
 //
 //   Schedule  GET /api/planning/schedule/:dept        (scheduler-assigned days)
 //   Capacity  GET /api/production-orders (lite) + public holidays   (computed)
-//   Tracker   GET /api/production-orders (lite) + /api/scheduling
+//   Tracker   GET /api/production-orders (lite); Hookka DD = the order's own hookkaExpectedDD
 //   Lead Times GET /api/production-leadtimes (+ /history)
 //   Proposals GET /api/planning/proposals?status=
 // ===========================================================================
@@ -32,7 +32,7 @@ import { MoreSheet } from "./MoreSheet";
 import { ProposalsScreen, type ProposalFilter } from "./ProposalsScreen";
 import { ScheduleTab } from "./ScheduleTab";
 import { TrackerTab } from "./TrackerTab";
-import { MoreButton } from "./ui";
+import { MoreButton, NoAccessState } from "./ui";
 
 type Tab = "schedule" | "capacity" | "tracker";
 const TABS: { key: Tab; label: string; icon: typeof Gauge }[] = [
@@ -55,8 +55,12 @@ export function PlanningScreen() {
   const navigate = useNavigate();
   const layout = useResponsiveLayout();
   const tablet = layout.mode !== "phone";
-  const { hasPermission, loading: permLoading } = usePermissions();
+  // Tablet / foldable: card lists use as many columns as fit (Delivery / 3PL); the phone stays one column.
+  const gridMaxColumns = tablet ? undefined : 1;
+  const { hasPermission, isNavAllowed, loading: permLoading } = usePermissions();
   const canRead = !permLoading && hasPermission("production-orders", "read");
+  // Same gate as the menu row (nav.ts navGate "/planning" → resource `scheduling`); the API stays the authority.
+  const navAllowed = permLoading || isNavAllowed("/planning");
   const toast = useMobileToast();
   const setUrl = useUrlBatch();
 
@@ -66,7 +70,11 @@ export function PlanningScreen() {
   const [pstatus] = useUrlState<string>("pstatus", "ALL");
   const tab: Tab = TABS.some((t) => t.key === tabRaw) ? (tabRaw as Tab) : "schedule";
 
-  const me = useCachedJson<{ data?: { user?: { department?: string } } }>("/api/auth/me", 300);
+  // Opens on the signed-in user's own department when /api/auth/me names one.
+  // KNOWN LIMITATION: main's /api/auth/me (auth.ts publicUser) has no
+  // `department` yet, so this always falls back to FAB_CUT; `?dept=` still works.
+  // Kept so the feature switches on by itself once /me carries the field.
+  const me = useCachedJson<{ data?: { user?: { department?: string } } }>(navAllowed ? "/api/auth/me" : null, 300);
   const deptCode = useMemo(
     () => (SCHEDULE_DEPTS.some((d) => d.code === deptRaw) ? deptRaw : userDeptCode(me.data?.data?.user?.department) ?? "FAB_CUT"),
     [deptRaw, me.data],
@@ -74,9 +82,9 @@ export function PlanningScreen() {
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [loadingDept, setLoadingDept] = useState<string | null>(null);
-  const { orders } = usePlanningOrders(tab === "capacity");
-  const holidays = useHolidays(tab === "capacity");
-  const prodDepts = useProductionDepartments(tab === "capacity");
+  const { orders } = usePlanningOrders(tab === "capacity" && canRead);
+  const holidays = useHolidays(tab === "capacity" && canRead);
+  const prodDepts = useProductionDepartments(tab === "capacity" && canRead);
   const pendingCount = usePendingProposalCount(canRead && moreOpen);
 
   const openOrder = (id: string) => navigate(`/m/production/${encodeURIComponent(id)}`);
@@ -92,9 +100,22 @@ export function PlanningScreen() {
   };
   const closeScreen = () => setUrl({ screen: null, pstatus: null });
 
+  // Lead Times / Proposals are reading pages: keep them a readable column on tablet.
+  // The three tabs use the full width (their card lists go multi-column instead).
   const column = (children: React.ReactNode) => (
     <div style={{ maxWidth: tablet ? 760 : undefined, margin: "0 auto", boxSizing: "border-box" }}>{children}</div>
   );
+
+  if (!navAllowed) {
+    return (
+      <>
+        <MobileHeader title="Planning" menu />
+        <div style={{ padding: "12px 18px 24px" }}>
+          <NoAccessState text="Your role doesn't have access to Planning. Ask an admin if you need it." />
+        </div>
+      </>
+    );
+  }
 
   if (screen === "lead-times") {
     return (
@@ -110,7 +131,7 @@ export function PlanningScreen() {
     return (
       <>
         <MobileHeader title="Schedule Proposals" onBack={closeScreen} />
-        {column(<ProposalsScreen canRead={canRead} filter={filter} onFilter={(f) => setUrl({ pstatus: f === "ALL" ? null : f })} />)}
+        {column(permLoading ? null : <ProposalsScreen canRead={canRead} filter={filter} onFilter={(f) => setUrl({ pstatus: f === "ALL" ? null : f })} />)}
         {toast.node}
       </>
     );
@@ -119,30 +140,31 @@ export function PlanningScreen() {
   return (
     <>
       <MobileHeader title="Planning" menu trailing={<MoreButton onClick={() => setMoreOpen(true)} />} />
-      {column(
-        <>
-          <div style={SEGMENT_WRAP}>
-            <div role="group" aria-label="Planning view" style={segmentTrack(TABS.length)}>
-              {TABS.map((t) => (
-                <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => setUrl({ tab: t.key === "schedule" ? null : t.key })} style={segmentButton(tab === t.key)}>
-                  <t.icon {...SEGMENT_ICON} aria-hidden />
-                  {t.label}
-                </button>
-              ))}
-            </div>
+      <div>
+        <div style={SEGMENT_WRAP}>
+          <div role="group" aria-label="Planning view" className="m-hit-seg" style={segmentTrack(TABS.length)}>
+            {TABS.map((t) => (
+              <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => setUrl({ tab: t.key === "schedule" ? null : t.key })} style={segmentButton(tab === t.key)}>
+                <t.icon {...SEGMENT_ICON} aria-hidden />
+                {t.label}
+              </button>
+            ))}
           </div>
+        </div>
 
-          {tab === "schedule" ? <ScheduleTab deptCode={deptCode} onDeptChange={(code) => setUrl({ dept: code })} /> : null}
-          {tab === "capacity" ? (
+        {tab === "schedule" ? <ScheduleTab deptCode={deptCode} onDeptChange={(code) => setUrl({ dept: code })} /> : null}
+        {tab === "capacity" ? (
+          permLoading ? null : (
             <CapacityTab
               canReadProposals={canRead}
+              gridMaxColumns={gridMaxColumns}
               onOpenProposals={() => setUrl({ screen: "proposals", pstatus: "PENDING" })}
               onOpenLoading={setLoadingDept}
             />
-          ) : null}
-          {tab === "tracker" ? <TrackerTab onOpenOrder={openOrder} /> : null}
-        </>,
-      )}
+          )
+        ) : null}
+        {tab === "tracker" ? (permLoading ? null : <TrackerTab canRead={canRead} gridMaxColumns={gridMaxColumns} onOpenOrder={openOrder} />) : null}
+      </div>
 
       <MoreSheet
         open={moreOpen}

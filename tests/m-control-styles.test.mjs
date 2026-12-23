@@ -28,7 +28,7 @@ test("segmented switch values match the handoff", () => {
 });
 
 test("filter chip values match the handoff", () => {
-  assert.match(cs, /display: "flex",\s*gap: 8,\s*overflowX: "auto",\s*padding: "12px 18px 4px",\s*scrollbarWidth: "none",/);
+  assert.match(cs, /display: "flex",\s*gap: 8,\s*overflowX: "auto",\s*(?:\/\/[^\n]*\s*)?padding: "12px 18px 5px",\s*scrollbarWidth: "none",/);
   assert.match(cs, /height: 34,\s*padding: "0 13px",\s*borderRadius: 999,\s*border: "none",/);
   assert.match(cs, /background: on \? M\.taupe : M\.card,\s*color: on \? "var\(--m-text-on-accent\)" : "var\(--m-chip-text\)",\s*boxShadow: on \? "var\(--m-shadow-chip-on\)" : "var\(--m-shadow-chip\)",/);
   assert.match(cs, /fontSize: 12\.5,\s*fontWeight: on \? 700 : 600,\s*display: "inline-flex",\s*alignItems: "center",\s*gap: 6,/);

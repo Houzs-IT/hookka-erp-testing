@@ -7,6 +7,9 @@ import { useLabourCost } from "../../../dashboards/use-labour-cost";
 import { shiftMonth, ymd } from "../../../dashboards/dashboard-shared-lib";
 import { slotStatus, sectionStatus, type Avail, type Status } from "./ops-lib";
 import { labourStateOf, type EmpSlice, type LabourState } from "./emp-lib";
+import { usePermissions } from "@/lib/use-permission";
+import { attendanceUrl, punchRows, type AttRow } from "../employees/attendance-model";
+import { rowsOf } from "../employees/time-adjustments-model";
 
 /** What this user may read, from usePermissions (client-side; the server still decides). */
 export type EmpAccess = {
@@ -64,6 +67,20 @@ export function useEmpFeed(access: EmpAccess) {
 }
 
 export type { LabourState } from "./emp-lib";
+
+/**
+ * The punches of one day for the Present sheet: the SAME request and row rule as Employees → Attendance
+ * (attendanceUrl / punchRows), gated by attendance:read on the client and the server. Without the permission nothing
+ * is fetched and the status is DENIED (never an empty list); a 401 / 403 also reads DENIED.
+ */
+export function useDayPunches(day: string) {
+  const { hasPermission, loading: permLoading } = usePermissions();
+  const allowed = !permLoading && hasPermission("attendance", "read");
+  const slot = useCachedJson<unknown>(allowed && day ? attendanceUrl({ kind: "day", date: day }) : null, 60);
+  const status: Status = permLoading || (allowed && !day) ? "loading" : slotStatus(slot as Slot, allowed);
+  const rows = useMemo(() => (status === "ready" ? punchRows(rowsOf<AttRow>(slot.data)) : []), [status, slot.data]);
+  return { allowed, permLoading, status, rows, refresh: slot.refresh };
+}
 
 const monthsOfRange = (from: string, to: string): string[] => {
   if (!from || !to) return [];
@@ -139,10 +156,21 @@ export function useEmpMoney(a: { access: EmpAccess; from: string; to: string; an
 
   const revenue = useDailyRevenue(revMonths, revMonths.length > 0);
 
-  // Department output: each department's progressive revenue (Labor Cost report's Category Revenue).
-  const prog = useCachedJson<{ data?: { byDeptCategory?: Record<string, number> } }>(access.revenueFigures && winFrom ? `/api/working-hour-entries/production-revenue?from=${winFrom}&to=${winTo}` : null);
+  // Department output = Department Revenue (owner 2026-11-20 「employee那边 全部都要一样」):
+  // an order's full value when the department's last card for it closes — the
+  // Floor Live completed feed (loadDeptRevenue), same as the desktop. Folded to
+  // the `DEPT|CATEGORY` shape the model already reads.
+  const prog = useCachedJson<{ departments?: { dept: string; bedframeSen?: number; sofaSen?: number; accessorySen?: number }[] }>(access.revenueFigures && winFrom ? `/api/dashboard/floor-live/completed?from=${winFrom}&to=${winTo}&month=${winTo.slice(0, 7)}` : null);
   const progStatus = slotStatus(prog as Slot, access.revenueFigures);
-  const progByDeptRaw = useMemo(() => prog.data?.data?.byDeptCategory, [prog.data]);
+  const progByDeptRaw = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const d of prog.data?.departments ?? []) {
+      out[`${d.dept}|BEDFRAME`] = d.bedframeSen ?? 0;
+      out[`${d.dept}|SOFA`] = d.sofaSen ?? 0;
+      out[`${d.dept}|ACCESSORY`] = d.accessorySen ?? 0;
+    }
+    return prog.data ? out : undefined;
+  }, [prog.data]);
   return {
     canSalary, labour, prevLabour, labourState, labourWhy,
     revenue,

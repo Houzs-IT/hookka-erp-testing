@@ -13,10 +13,16 @@
 // figure with the SAME engines the reports use, so a card can never disagree
 // with its report. Partial buckets (the running month / a half quarter) are
 // marked so a stub is never read as a trend.
+//
+// The look is the owner's design (2026-10-20 「先把dashboard 那边做好，就是我
+// 设计稿那边的动画，颜色，曲线」): its palette and chart (src/lib/finance-chart-
+// look.ts, src/components/finance/chart-look.tsx), only the periods that have
+// happened, 6 months by default (from July) or 12.
 // ---------------------------------------------------------------------------
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bar,
+  Cell,
   ComposedChart,
   LabelList,
   Line,
@@ -30,7 +36,30 @@ import { Card, CardContent } from "@/components/ui/card";
 import { FinancePageTitle } from "@/components/finance/page-title";
 import { SegmentedSwitch } from "@/components/finance/report-shell";
 import { chartTipRows } from "@/lib/finance-reports";
-import { BarChart3, ChevronDown, ChevronRight } from "lucide-react";
+// The salary and cost-structure figures — shared with the phone's dashboard
+// (owner 2026-10-19 「要」), so both show the same numbers.
+import {
+  pctOf,
+  csCategories,
+  csAmount as csAmountOf,
+  csLineProdRev as csLineProdRevOf,
+  csLineSales as csLineSalesOf,
+  csForecastSales as csForecastSalesOf,
+  csForecastAmt as csForecastAmtOf,
+  salaryDeptSplit,
+} from "@/lib/finance-dashboard-calc";
+import { BarChart3, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
+import { NO_STALE_RUN, planStaleRetry } from "@/lib/stale-refresh";
+import { CH, CS_COLOURS, FORECAST_DASH, dashBucketStartYm, dashPeriodBefore, dashPeriodLabel, dashPeriods, dashRowLabel, periodStartYm, ratioTick, yAxisWidthFor, type DashSpan } from "@/lib/finance-chart-look";
+import { activeDotOf, anim, dotOf, gridProps, liftBar, useChartHover, xAxisProps, yAxisProps } from "@/components/finance/chart-look";
+// Cash Flow and Balance Sheet forecasts on their cards (owner 2026-11-23).
+import {
+  bsForecastByBucket, cashDetailSections, dashForecastRatios, quarterActualPlusForecast, cashForecastByBucket, cashLinesByBucket, dashBsForecast, dashCashForecast, dashCashForecastLines, dashCashLineGroups,
+  type DashBsFigures, type DashCashForecast, type DashCashLines, type DashLineGroups, type DetailCell,
+} from "@/lib/dashboard-forecast";
+import type { BsForecastPayload } from "@/lib/forecast-bs";
+import type { BsMonthEntry } from "@/lib/bs-monthly";
+import type { CfStatementRow } from "@/lib/cashflow-card";
 
 type Slice = {
   sales: number; cogs: number; gross: number; otherIncome: number; expenses: number; net: number;
@@ -90,26 +119,69 @@ type Row = {
   };
 };
 
+const ratioCell = (v: number | null | undefined, isPct: boolean) =>
+  v === null || v === undefined ? "-" : `${v.toFixed(2)}${isPct ? "%" : ""}`;
 const rm = (sen: number | null | undefined) =>
   sen === null || sen === undefined ? "-" : (sen / 100).toLocaleString("en-MY", { maximumFractionDigits: 0 });
 const rm2 = (sen: number | null | undefined) =>
   sen === null || sen === undefined ? "-" : (sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const GOLD = "#6B5C32";
-const RUST = "#9A3A2D";
-// Stack colours for the cost-structure chart, indexed by the material's
-// position. Lifted out of the JSX so the Show chips can paint themselves the
-// same colour as the band they toggle — a chip whose swatch didn't match its
-// band would be worse than no swatch at all.
-const CS_COLOURS = [
-  "#6B5C32", "#9C6F1E", "#C9B98A", "#3E6570", "#7A9EA7", "#9A3A2D",
-  "#C58B7F", "#4F7C3A", "#8FB07A", "#6B7280", "#A9A29B", "#D8CFC4",
-];
-const TEAL = "#3E6570";
+// Stack colours (CS_COLOURS, the design's categorical palette) are indexed by
+// the department's / material's position, so a Show chip paints itself the
+// colour of the band it toggles — a chip whose swatch didn't match its band
+// would be worse than no swatch at all.
 
-// v as a percentage of base, 2 dp; null when either side is missing or the base is 0.
-const pctOf = (v: number | null, base: number | null) =>
-  v !== null && base !== null && base !== 0 ? Math.round((v / base) * 10000) / 100 : null;
+// The Show chips (design): a white pill with its band's colour while drawn, a
+// hollow ring once hidden; Show all / Clear beside them.
+function ShowChips({ names, hidden, onToggle, onShowAll, onClear }: {
+  names: string[];
+  hidden: Set<string>;
+  onToggle: (name: string) => void;
+  onShowAll: () => void;
+  onClear: () => void;
+}) {
+  if (!names.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-[11px] text-[#6B7280] mr-0.5">Show</span>
+      {names.map((name, i) => {
+        const on = !hidden.has(name);
+        return (
+          <button
+            key={name}
+            onClick={() => onToggle(name)}
+            className={`flex items-center gap-1.5 rounded-full border border-[#E5E7EB] px-2.5 py-0.5 text-[11px] cursor-pointer transition-colors duration-200 ${
+              on ? "bg-white text-[#1F1D1B] shadow-[0_1px_2px_rgba(31,42,68,.08)]" : "bg-transparent text-[#9CA3AF]"
+            }`}
+            title={on ? `Hide ${name} from the chart` : `Show ${name} on the chart`}
+          >
+            <span className="h-2 w-2 rounded-sm" style={on ? { backgroundColor: CS_COLOURS[i % CS_COLOURS.length] } : { boxShadow: "inset 0 0 0 1.5px #CBD5E1" }} />
+            {name}
+          </button>
+        );
+      })}
+      {hidden.size > 0 && (
+        <button onClick={onShowAll}
+          className="rounded-full border border-[#E5E7EB] px-2.5 py-0.5 text-[11px] text-[#2F6E7C] cursor-pointer hover:bg-[#F3F4F6]">
+          Show all
+        </button>
+      )}
+      {hidden.size < names.length && (
+        <button onClick={onClear}
+          className="rounded-full border border-[#E5E7EB] px-2.5 py-0.5 text-[11px] text-[#6B7280] cursor-pointer hover:bg-[#F3F4F6]">
+          Clear
+        </button>
+      )}
+    </div>
+  );
+}
+const toggled = (set: Set<string>, name: string) => {
+  const next = new Set(set);
+  if (next.has(name)) next.delete(name);
+  else next.add(name);
+  return next;
+};
+
 
 // "share of sales / share of production revenue" (owner 2026-10-12: 「每个 cost
 // 也要除 production revenue，可以用 "/" 分辨」). The first keeps the card's colour
@@ -142,6 +214,8 @@ function ChartTip(props: {
   lineKeys?: string[];
   /** Stacked bars: list them top band first and add a bold Total of the bars shown. */
   stackTotal?: boolean;
+  /** Dashed series (forecasts): their swatch is a dashed stroke. */
+  dashKeys?: string[];
 }) {
   if (!props.active || !props.payload?.length) return null;
   const point = props.payload[0]?.payload ?? {};
@@ -162,21 +236,29 @@ function ChartTip(props: {
   const showTotal = total !== null;
   const countedShares = counted.map((p) => shareOf(String(p.dataKey)));
   const totalShare = countedShares.every((x) => x !== null) ? countedShares.reduce((sum: number, x) => sum + (x as number), 0) : null;
+  const dashed = new Set(props.dashKeys ?? ["forecast", "__cardfc__", "__fctotal__"]);
+  const swatch = (key: string, color: string | undefined) =>
+    color === undefined ? <span className="w-2" /> : dashed.has(key)
+      ? <span className="w-2.5 shrink-0" style={{ borderTop: `2px dashed ${color}` }} />
+      : <span className="h-2 w-2 shrink-0 rounded-[2px]" style={{ backgroundColor: color }} />;
   const row = (key: string, name: React.ReactNode, color: string | undefined, value: string, pct: number | null, bold = false) => (
     <Fragment key={key}>
-      <span className={bold ? "font-bold text-[#1F1D1B]" : ""} style={bold ? undefined : { color }}>{name}</span>
-      <span className={`text-right ${bold ? "font-bold text-[#1F1D1B]" : ""}`}>{value}</span>
-      <span className="text-right text-[10px] text-[#9CA3AF]">{pct !== null ? `${pct.toFixed(2)}%` : ""}</span>
+      <span className={`inline-flex items-center gap-1.5 whitespace-nowrap text-[#374151] ${bold ? "font-semibold" : ""}`}>{swatch(key, color)}{name}</span>
+      <span className={`text-right text-[#1F1D1B] ${bold ? "font-semibold" : "font-medium"}`}>{value}</span>
+      <span className="text-right text-[11px] text-[#6B7280]">{pct !== null ? `${pct.toFixed(2)}%` : ""}</span>
     </Fragment>
   );
   return (
-    <div className="rounded-lg border border-[#E2DDD8] bg-white px-3 py-2 shadow-md text-xs">
-      <div className="font-semibold text-[#5A5550] mb-1">{props.label}</div>
-      <div className="grid grid-cols-[auto_auto_auto] gap-x-3 gap-y-0.5 tabular-nums">
+    <div className="rounded-[10px] border border-[#E7E2DC] bg-white/95 px-3 py-2.5 text-xs shadow-[0_10px_24px_-8px_rgba(31,42,68,.25)]">
+      <div className="mb-1.5 flex items-baseline justify-between gap-4 border-b border-[#EEE9E3] pb-1.5">
+        <span className="text-[13px] font-bold text-[#1F1D1B]">{props.label}</span>
+        <span className="text-[10px] text-[#9CA3AF]">{props.shares ? "RM · % sales" : "RM"}</span>
+      </div>
+      <div className="grid grid-cols-[auto_auto_auto] gap-x-3.5 gap-y-[3px] tabular-nums items-center">
         {bars.map((p) => row(String(p.dataKey), p.name, p.color, fmt(String(p.name), p.value), shareOf(String(p.dataKey))))}
-        {showTotal && <span className="col-span-3 my-0.5 border-t border-[#E2DDD8]" />}
+        {showTotal && <span className="col-span-3 my-0.5 border-t border-[#EEE9E3]" />}
         {showTotal && row("__total__", "Total", undefined, fmt("Total", total), totalShare, true)}
-        {lines.length > 0 && bars.length > 0 && <span className="col-span-3 my-0.5 border-t border-dashed border-[#E2DDD8]" />}
+        {lines.length > 0 && bars.length > 0 && <span className="col-span-3 my-0.5 border-t border-dashed border-[#EEE9E3]" />}
         {lines.map((p) => row(String(p.dataKey), p.name, p.color, fmt(String(p.name), p.value), shareOf(String(p.dataKey))))}
       </div>
     </div>
@@ -212,6 +294,7 @@ function SalaryDeptCard({
   showDenominators: boolean;
 }) {
   const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const { hover, chartProps } = useChartHover();
   const shownCount = depts.filter((d) => !hidden.has(d)).length;
   const tdc = "px-2 py-1 text-right tabular-nums text-[12px] whitespace-nowrap";
   const rowsData = useMemo(
@@ -222,14 +305,20 @@ function SalaryDeptCard({
         let amt: number | null = null;
         let fc: number | null = null;
         let drawn = 0;
+        const ahead = rec.__ahead__ === 1;
+        const bars: Record<string, number | null> = {};
         for (const d of depts) {
           const v = rec[d];
           if (typeof v === "number") {
             amt = (amt ?? 0) + v;
-            if (!hidden.has(d)) drawn += v;
+            if (!hidden.has(d) && !ahead) drawn += v;
           }
           const f = rec[`__fc__${d}`];
           if (typeof f === "number") fc = (fc ?? 0) + f;
+          // The bar: the actual, or for a period ahead the forecast (faded).
+          const b = ahead ? (typeof f === "number" ? f : null) : typeof v === "number" ? v : null;
+          bars[`__bar__${d}`] = b;
+          if (ahead && b !== null && !hidden.has(d)) drawn += b;
         }
         const b = base[i];
         const amount = amt === null && fc === null ? (b?.amount ?? null) : amt;
@@ -237,6 +326,7 @@ function SalaryDeptCard({
         const prod = (rec.__prod__ as number | null) ?? null;
         return {
           ...rec,
+          ...bars,
           __cardamt__: amount,
           __cardfc__: forecast,
           __cardpct__: pctOf(amount, sales),
@@ -248,6 +338,7 @@ function SalaryDeptCard({
     [data, base, depts, hidden],
   );
   if (!rowsData.length) return null;
+  const amtWidth = yAxisWidthFor(rowsData.flatMap((d) => [d.__cardamt__ as number | null, d.__cardfc__ as number | null]), rm);
   return (
     <Card>
       <CardContent className="p-4 space-y-3">
@@ -256,84 +347,45 @@ function SalaryDeptCard({
           <span className="text-[11px] text-[#9CA3AF]">{subtitle}</span>
           <span className="ml-1 text-[11px] text-[#9CA3AF]">RM · % of sales / % of production</span>
         </div>
-        {depts.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-[#6B7280] mr-0.5">Show</span>
-            {depts.map((dept, i) => {
-              const colour = CS_COLOURS[i % CS_COLOURS.length];
-              const on = !hidden.has(dept);
-              return (
-                <button
-                  key={dept}
-                  onClick={() =>
-                    setHidden((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(dept)) next.delete(dept);
-                      else next.add(dept);
-                      return next;
-                    })
-                  }
-                  className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] cursor-pointer ${
-                    on ? "border-[#E2DDD8] bg-white text-[#1F1D1B]" : "border-[#E2DDD8] bg-[#F0ECE9] text-[#9CA3AF]"
-                  }`}
-                  title={on ? `Hide ${dept} from the chart` : `Show ${dept} on the chart`}
-                >
-                  <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: on ? colour : "#D8D3CE" }} />
-                  {dept}
-                </button>
-              );
-            })}
-            {hidden.size > 0 && (
-              <button onClick={() => setHidden(new Set())}
-                className="rounded-md border border-[#E2DDD8] px-2 py-0.5 text-[11px] text-[#3E6570] cursor-pointer hover:bg-[#F0ECE9]">
-                Show all
-              </button>
-            )}
-            {hidden.size < depts.length && (
-              <button onClick={() => setHidden(new Set(depts))}
-                className="rounded-md border border-[#E2DDD8] px-2 py-0.5 text-[11px] text-[#6B7280] cursor-pointer hover:bg-[#F0ECE9]">
-                Clear
-              </button>
-            )}
-          </div>
-        )}
+        <ShowChips names={depts} hidden={hidden} onToggle={(d) => setHidden((prev) => toggled(prev, d))}
+          onShowAll={() => setHidden(new Set())} onClear={() => setHidden(new Set(depts))} />
         <div className="h-64">
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={rowsData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-              <CartesianGrid stroke="#F0ECE9" vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 12, fill: "#4B5563" }} axisLine={false} tickLine={false} />
-              <YAxis yAxisId="amt" tick={{ fontSize: 12, fill: "#4B5563" }} axisLine={{ stroke: "#CBD5E1" }} tickLine={false}
-                tickFormatter={(v: number) => rm(v)} />
+            <ComposedChart data={rowsData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} {...chartProps}>
+              <CartesianGrid {...gridProps} />
+              <XAxis dataKey="label" {...xAxisProps} />
+              <YAxis yAxisId="amt" {...yAxisProps} width={amtWidth} tickFormatter={(v: number) => rm(v)} />
               {showDenominators && (
-                <YAxis yAxisId="unit" orientation="right" tick={{ fontSize: 12, fill: "#9A3A2D" }} axisLine={{ stroke: "#CBD5E1" }} tickLine={false}
+                <YAxis yAxisId="unit" orientation="right" {...yAxisProps} tick={{ ...yAxisProps.tick, fill: "#6B7280" }}
                   tickFormatter={(v: number) => rm(v)} />
               )}
-              <Tooltip content={<ChartTip shares stackTotal lineKeys={["__cardfc__", "perHead", "perUnit"]} />} />
+              <Tooltip cursor={false} content={<ChartTip shares stackTotal lineKeys={["__cardfc__", "perHead", "perUnit"]} />} />
               {depts.length === 0 ? (
-                <Bar yAxisId="amt" dataKey="__cardamt__" name={title} fill={GOLD} radius={[3, 3, 0, 0]} maxBarSize={38} />
+                <Bar yAxisId="amt" dataKey="__cardamt__" name={title} fill={CH.actual} maxBarSize={38} shape={liftBar(hover)} {...anim} />
               ) : (
                 depts.map((dept, i) =>
                   hidden.has(dept) ? null : (
-                    <Bar key={dept} yAxisId="amt" dataKey={dept} name={dept} stackId="sal" maxBarSize={38}
-                      fill={CS_COLOURS[i % CS_COLOURS.length]}>
+                    <Bar key={dept} yAxisId="amt" dataKey={`__bar__${dept}`} name={dept} stackId="sal" maxBarSize={38}
+                      fill={CS_COLOURS[i % CS_COLOURS.length]} shape={liftBar(hover, { stacked: true })} {...anim}>
+                      {rowsData.map((r, k) => <Cell key={k} fillOpacity={r.__ahead__ === 1 ? 0.4 : 1} />)}
                       {shownCount === 1 && (
                         <LabelList dataKey="__drawnpct__" position="top" offset={6}
                           formatter={(v: unknown) => (typeof v === "number" ? `${v.toFixed(2)}%` : "")}
-                          style={{ fontSize: 10, fill: "#6B5C32" }} />
+                          style={{ fontSize: 10, fill: "#374151" }} />
                       )}
                     </Bar>
                   ),
                 )
               )}
-              <Line yAxisId="amt" type="monotone" dataKey="__cardfc__" name="Forecast" stroke={RUST}
-                strokeWidth={2} strokeDasharray="5 4" dot={false} connectNulls={false} />
+              <Line yAxisId="amt" type="monotone" dataKey="__cardfc__" name="Forecast" stroke={CH.fc}
+                strokeWidth={2} strokeDasharray={FORECAST_DASH} strokeLinecap="round" dot={dotOf(CH.fc)} activeDot={activeDotOf(CH.fc)} connectNulls={false} {...anim} />
               {showDenominators && (
-                <Line yAxisId="unit" type="monotone" dataKey="perHead" name="RM / head" stroke="#3E6570"
-                  strokeWidth={2} dot={{ r: 2 }} connectNulls={false} />
+                <Line yAxisId="unit" type="monotone" dataKey="perHead" name="RM / head" stroke={CH.teal}
+                  strokeWidth={2} strokeLinecap="round" dot={dotOf(CH.teal)} activeDot={activeDotOf(CH.teal)} connectNulls={false} {...anim} />
               )}
               {showDenominators && (
-                <Line yAxisId="unit" type="monotone" dataKey="perUnit" name="RM / unit" stroke="#4F7C3A"
-                  strokeWidth={2} strokeDasharray="2 3" dot={{ r: 2 }} connectNulls={false} />
+                <Line yAxisId="unit" type="monotone" dataKey="perUnit" name="RM / unit" stroke={CH.green}
+                  strokeWidth={2} strokeLinecap="round" dot={dotOf(CH.green)} activeDot={activeDotOf(CH.green)} connectNulls={false} {...anim} />
               )}
             </ComposedChart>
           </ResponsiveContainer>
@@ -342,7 +394,7 @@ function SalaryDeptCard({
           <table data-fin-list data-fin-stick className="w-full">
             <thead>
               <tr className="border-b border-[#E2DDD8] bg-[#F7F4EF]">
-                <th className="px-2 py-1.5 text-left text-[11px] font-bold text-[#6B5C32] tracking-wide">PERIOD</th>
+                <th className="px-2 py-1.5 text-left text-[11px] font-bold text-[#374151] tracking-wide">PERIOD</th>
                 {rowsData.map((d) => (
                   <th key={String(d.label)} colSpan={2}
                     className="px-2 py-1.5 text-center text-[12px] font-bold text-[#1F1D1B] whitespace-nowrap border-l border-[#E2DDD8]">
@@ -354,30 +406,30 @@ function SalaryDeptCard({
                 <th className="px-2 py-1 text-left text-[10px] text-[#9CA3AF]"></th>
                 {rowsData.map((d) => (
                   <Fragment key={String(d.label)}>
-                    <th className="px-2 py-1 text-right text-[10px] font-semibold border-l border-[#E2DDD8]" style={{ color: "#6B5C32" }}>Actual</th>
-                    <th className="px-2 py-1 text-right text-[10px] font-semibold" style={{ color: "#9A3A2D" }}>Forecast</th>
+                    <th className="px-2 py-1 text-right text-[10px] font-semibold border-l border-[#E2DDD8]" style={{ color: "#374151" }}>Actual</th>
+                    <th className="px-2 py-1 text-right text-[10px] font-semibold" style={{ color: "#5B6270" }}>Forecast</th>
                   </Fragment>
                 ))}
               </tr>
             </thead>
             <tbody>
-              <tr className="border-b border-[#E2DDD8] bg-[#F6F1E7]">
+              <tr className="border-b border-[#E2DDD8] bg-[#F2F5F9]">
                 <td className={`${tdc} text-left font-semibold`}>SALES REVENUE</td>
                 {rowsData.map((d) => (
                   <Fragment key={String(d.label)}>
                     <td className={`${tdc} font-semibold border-l border-[#E2DDD8]`}>{rm(d.__sales__ as number | null)}</td>
-                    <td className={`${tdc} font-semibold text-[#9A3A2D]`}>{rm(d.__fcsales__ as number | null)}</td>
+                    <td className={`${tdc} font-semibold text-[#5B6270]`}>{rm(d.__fcsales__ as number | null)}</td>
                   </Fragment>
                 ))}
               </tr>
               {/* Owner 2026-10-12: what production finished in the period, at
                   selling price — no plan exists for it, so its Forecast is "-". */}
-              <tr className="border-b border-[#E2DDD8] bg-[#F6F1E7]">
+              <tr className="border-b border-[#E2DDD8] bg-[#F2F5F9]">
                 <td className={`${tdc} text-left font-semibold`}>PRODUCTION REVENUE</td>
                 {rowsData.map((d) => (
                   <Fragment key={String(d.label)}>
                     <td className={`${tdc} font-semibold border-l border-[#E2DDD8]`}>{rm(d.__prod__ as number | null)}</td>
-                    <td className={`${tdc} font-semibold text-[#9A3A2D]`}>-</td>
+                    <td className={`${tdc} font-semibold text-[#5B6270]`}>-</td>
                   </Fragment>
                 ))}
               </tr>
@@ -397,11 +449,11 @@ function SalaryDeptCard({
                           {amt === null || amt === 0 ? "-" : (
                             <>
                               {rm(amt)}
-                              <PctPair p={p} pp={pp} className={fp === null ? "text-[#6B5C32]" : over ? "text-[#9A3A2D]" : "text-[#27500A]"} />
+                              <PctPair p={p} pp={pp} className={fp === null ? "text-[#374151]" : over ? "text-[#B4452F]" : "text-[#2F7A3B]"} />
                             </>
                           )}
                         </td>
-                        <td className={`${tdc} text-[#9A3A2D]`}>
+                        <td className={`${tdc} text-[#5B6270]`}>
                           {fc === null ? "-" : (
                             <>
                               {rm(fc)}
@@ -414,15 +466,15 @@ function SalaryDeptCard({
                   })}
                 </tr>
               ))}
-              <tr className="border-b border-[#E2DDD8] bg-[#F7F4EF] font-semibold">
+              <tr className="border-b border-[#E2DDD8] bg-[#E9F2F1] font-semibold">
                 <td className={`${tdc} text-left`}>TOTAL</td>
                 {rowsData.map((d) => (
                   <Fragment key={String(d.label)}>
                     <td className={`${tdc} border-l border-[#E2DDD8]`}>
                       {rm(d.__cardamt__ as number | null)}
-                      <PctPair p={d.__cardpct__ as number | null} pp={d.__cardppct__ as number | null} className="text-[#6B5C32]" />
+                      <PctPair p={d.__cardpct__ as number | null} pp={d.__cardppct__ as number | null} className="text-[#374151]" />
                     </td>
-                    <td className={`${tdc} text-[#9A3A2D]`}>
+                    <td className={`${tdc} text-[#5B6270]`}>
                       {rm(d.__cardfc__ as number | null)}
                       {d.__cardfcpct__ !== null && <span className="ml-1.5 text-[10px]">{(d.__cardfcpct__ as number).toFixed(2)}%</span>}
                     </td>
@@ -432,27 +484,27 @@ function SalaryDeptCard({
               {showDenominators && (
                 <>
                   <tr className="border-b border-[#F0ECE9]">
-                    <td className={`${tdc} text-left font-medium text-[#3E6570]`}>Headcount</td>
+                    <td className={`${tdc} text-left font-medium text-[#1F9E89]`}>Headcount</td>
                     {base.map((d) => (
-                      <td key={d.label} colSpan={2} className={`${tdc} text-[#3E6570] border-l border-[#E2DDD8]`}>{d.headcount ?? "-"}</td>
+                      <td key={d.label} colSpan={2} className={`${tdc} text-[#1F9E89] border-l border-[#E2DDD8]`}>{d.headcount ?? "-"}</td>
                     ))}
                   </tr>
                   <tr className="border-b border-[#F0ECE9]">
-                    <td className={`${tdc} text-left font-medium text-[#3E6570]`}>RM / head</td>
+                    <td className={`${tdc} text-left font-medium text-[#1F9E89]`}>RM / head</td>
                     {base.map((d) => (
-                      <td key={d.label} colSpan={2} className={`${tdc} text-[#3E6570] border-l border-[#E2DDD8]`}>{rm(d.perHead)}</td>
+                      <td key={d.label} colSpan={2} className={`${tdc} text-[#1F9E89] border-l border-[#E2DDD8]`}>{rm(d.perHead)}</td>
                     ))}
                   </tr>
                   <tr className="border-b border-[#F0ECE9]">
-                    <td className={`${tdc} text-left font-medium text-[#4F7C3A]`}>Units completed</td>
+                    <td className={`${tdc} text-left font-medium text-[#2F7A3B]`}>Units completed</td>
                     {base.map((d) => (
-                      <td key={d.label} colSpan={2} className={`${tdc} text-[#4F7C3A] border-l border-[#E2DDD8]`}>{d.units ?? "-"}</td>
+                      <td key={d.label} colSpan={2} className={`${tdc} text-[#2F7A3B] border-l border-[#E2DDD8]`}>{d.units ?? "-"}</td>
                     ))}
                   </tr>
                   <tr>
-                    <td className={`${tdc} text-left font-medium text-[#4F7C3A]`}>RM / unit</td>
+                    <td className={`${tdc} text-left font-medium text-[#2F7A3B]`}>RM / unit</td>
                     {base.map((d) => (
-                      <td key={d.label} colSpan={2} className={`${tdc} text-[#4F7C3A] border-l border-[#E2DDD8]`}>{rm(d.perUnit)}</td>
+                      <td key={d.label} colSpan={2} className={`${tdc} text-[#2F7A3B] border-l border-[#E2DDD8]`}>{rm(d.perUnit)}</td>
                     ))}
                   </tr>
                 </>
@@ -461,7 +513,7 @@ function SalaryDeptCard({
           </table>
         </div>
         {showDenominators && (
-          <p className="text-[11px] text-[#9A3A2D]">
+          <p className="text-[11px] text-[#B4452F]">
             ⚠ RM / unit uses completed-batch quantities, which are known to double-count some
             completions — the unit count runs high, so this cost runs low. RM / head is unaffected.
           </p>
@@ -473,6 +525,28 @@ function SalaryDeptCard({
 
 // One card = tab strip + chart + the figures table underneath (the stock-app
 // layout the owner asked for).
+// One period of the Cash Flow Detail table: Actual, then Forecast (muted).
+// null = nothing to show for that side (a period ahead has no actual; a period
+// the forecast does not reach has no forecast).
+function DetailPair({ c, strong }: { c: DetailCell; strong?: boolean }) {
+  const cell = (v: number | null, muted: boolean, first: boolean) => (
+    <td className={`px-2 py-1.5 text-right tabular-nums whitespace-nowrap text-[12px] ${first ? "border-l border-[#F0ECE9]" : ""} ${strong ? "font-medium" : ""} ${
+      v === null || v === 0 ? "text-[#9CA3AF]" : v < 0 ? "text-[#B4452F]" : muted ? "text-[#5B6270]" : "text-[#2F7A3B]"}`}>
+      {v === null || v === 0 ? "-" : rm(v)}
+    </td>
+  );
+  return (
+    <>
+      {cell(c.actual, false, true)}
+      {cell(c.forecast, true, false)}
+    </>
+  );
+}
+
+// The Cash Flow card's tabs by name: the chart's solid line, its two dashed
+// forecast lines and the table's forecast rows all read the tab picked.
+const CF_TAB_LABEL = { operating: "Operating", investing: "Investing", financing: "Financing", freeCashFlow: "Free cash flow" } as const;
+
 function ChartCard({
   title,
   tabs,
@@ -481,7 +555,10 @@ function ChartCard({
   data,
   bars,
   line,
+  extraLines,
+  fadeKey,
   footer,
+  yFormat,
 }: {
   title: string;
   tabs: { key: string; label: string }[];
@@ -490,32 +567,44 @@ function ChartCard({
   data: Record<string, number | string | null>[];
   bars: { key: string; name: string; color: string }[];
   line?: { key: string; name: string; color: string; dashed?: boolean; axis?: "left" | "right" };
+  /** More lines on the left axis (the Cash Flow card's two forecasts). */
+  extraLines?: { key: string; name: string; color: string; dashed?: boolean }[];
+  /** A point whose `fadeKey` is truthy draws its bars faded (a forecast-only period). */
+  fadeKey?: string;
   footer: React.ReactNode;
+  /** The left axis's labels — money (RM, no decimals) unless a card says
+   *  otherwise (Financial Ratios: a percentage or a multiple). */
+  yFormat?: (v: number) => string;
 }) {
+  const { hover, chartProps } = useChartHover();
+  const fmtY = yFormat ?? ((v: number) => rm(v));
+  const leftKeys = [...bars.map((b) => b.key), ...(line && line.axis !== "right" ? [line.key] : []), ...(extraLines ?? []).map((l) => l.key)];
+  const allLines = [...(line ? [line] : []), ...(extraLines ?? [])];
+  const leftWidth = yAxisWidthFor(data.flatMap((d) => leftKeys.map((k) => d[k] as number | null)), fmtY);
   return (
     <Card>
       <CardContent className="p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold text-[#1F1D1B] mr-2">{title}</h3>
-          <SegmentedSwitch label={title} options={tabs} value={active} onChange={onTab} />
+          {/* No tabs (Balance Sheet), no empty track (BUG-2026-10-24-391). */}
+          {tabs.length > 0 && (
+            <SegmentedSwitch tone="pill" label={title} options={tabs} value={active} onChange={onTab} />
+          )}
         </div>
         <div className="h-56">
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-              <CartesianGrid stroke="#F0ECE9" vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 12, fill: "#4B5563" }} axisLine={false} tickLine={false} />
-              <YAxis
-                tick={{ fontSize: 12, fill: "#4B5563" }}
-                axisLine={{ stroke: "#CBD5E1" }}
-                tickLine={false}
-                tickFormatter={(v: number) => rm(v)}
-              />
+            <ComposedChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} {...chartProps}>
+              <CartesianGrid {...gridProps} />
+              <XAxis dataKey="label" {...xAxisProps} />
+              <YAxis {...yAxisProps} width={leftWidth} tickFormatter={fmtY} />
               {line?.axis === "right" && (
-                <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 12, fill: RUST }} axisLine={{ stroke: "#CBD5E1" }} tickLine={false} />
+                <YAxis yAxisId="right" orientation="right" {...yAxisProps} tick={{ ...yAxisProps.tick, fill: "#6B7280" }} />
               )}
-              <Tooltip content={<ChartTip lineKeys={line ? [line.key] : []} />} />
+              <Tooltip cursor={false} content={<ChartTip lineKeys={allLines.map((l) => l.key)} dashKeys={allLines.filter((l) => l.dashed).map((l) => l.key)} />} />
               {bars.map((b) => (
-                <Bar key={b.key} dataKey={b.key} name={b.name} fill={b.color} radius={[3, 3, 0, 0]} maxBarSize={38} />
+                <Bar key={b.key} dataKey={b.key} name={b.name} fill={b.color} maxBarSize={38} shape={liftBar(hover)} {...anim}>
+                  {fadeKey ? data.map((d, i) => <Cell key={i} fill={b.color} fillOpacity={d[fadeKey] ? 0.4 : 1} />) : null}
+                </Bar>
               ))}
               {line && (
                 <Line
@@ -524,12 +613,31 @@ function ChartCard({
                   name={line.name}
                   stroke={line.color}
                   strokeWidth={2}
-                  strokeDasharray={line.dashed ? "5 4" : undefined}
-                  dot={{ r: 3 }}
+                  strokeDasharray={line.dashed ? FORECAST_DASH : undefined}
+                  strokeLinecap="round"
+                  dot={dotOf(line.color)}
+                  activeDot={activeDotOf(line.color)}
                   yAxisId={line.axis === "right" ? "right" : undefined}
                   connectNulls
+                  {...anim}
                 />
               )}
+              {(extraLines ?? []).map((l) => (
+                <Line
+                  key={l.key}
+                  type="monotone"
+                  dataKey={l.key}
+                  name={l.name}
+                  stroke={l.color}
+                  strokeWidth={2}
+                  strokeDasharray={l.dashed ? FORECAST_DASH : undefined}
+                  strokeLinecap="round"
+                  dot={dotOf(l.color)}
+                  activeDot={activeDotOf(l.color)}
+                  connectNulls
+                  {...anim}
+                />
+              ))}
             </ComposedChart>
           </ResponsiveContainer>
         </div>
@@ -542,6 +650,9 @@ function ChartCard({
 export default function FinanceDashboardPage() {
   const [granularity, setGranularity] = useState<"month" | "quarter">("month");
   const [rows, setRows] = useState<Row[] | null>(null);
+  // How many months the rolling view shows (the owner's design: 6 by default,
+  // starting no earlier than July; or 12). An explicit From / To overrides it.
+  const [span, setSpan] = useState<DashSpan>(6);
   const [plTab, setPlTab] = useState<keyof Slice>("sales");
   const [cfTab, setCfTab] = useState<"operating" | "investing" | "financing" | "freeCashFlow">("operating");
   const [cfView, setCfView] = useState<"summary" | "detail">("summary");
@@ -566,23 +677,197 @@ export default function FinanceDashboardPage() {
   // of silently missing from a stack the operator believes is complete.
   // The table below stays complete — it is the record; the chart is the view.
   const [csHidden, setCsHidden] = useState<Set<string>>(new Set());
+  const csHover = useChartHover();
 
   // The loading state is cleared by the toggle handler (a user action), not
   // here — setting state synchronously inside an effect cascades renders.
+  // When the server answers with its older copy (it rebuilds the snapshot
+  // behind; owner 2026-11-10: the first open after a Forecast save showed the
+  // old figures), those stay up with "Updating…" and the page asks again on
+  // the shared schedule until the new figures arrive (src/lib/stale-refresh.ts).
+  const [updating, setUpdating] = useState(false);
   useEffect(() => {
-    let stale = false;
-    const range = fromYm && toYm && fromYm <= toYm ? `&from=${fromYm}&to=${toYm}` : "";
-    fetch(`/api/accounting/dashboard?granularity=${granularity}&periods=${granularity === "quarter" ? 8 : 12}${range}`)
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: { rows: Row[] } }>)
-      .then((j) => { if (!stale && j?.success && j.data) setRows(j.data.rows); })
-      .catch(() => { if (!stale) setRows([]); });
-    return () => { stale = true; };
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let run = NO_STALE_RUN;
+    const range = fromYm && toYm && fromYm <= toYm ? `&from=${dashPeriodBefore(fromYm, granularity)}&to=${toYm}` : "";
+    const url = `/api/accounting/dashboard?granularity=${granularity}&periods=${granularity === "quarter" ? 8 : 12}${range}`;
+    const load = () => {
+      fetch(url)
+        .then((r) => r.json() as Promise<{ success?: boolean; data?: { rows: Row[] }; stale?: unknown }>)
+        .then((j) => {
+          if (cancelled) return;
+          if (j?.success && j.data) setRows(j.data.rows);
+          const next = planStaleRetry(run, j);
+          run = next.run;
+          setUpdating(next.retryInMs !== null);
+          // eslint-disable-next-line no-restricted-syntax -- one-shot retry scheduled from a fetch callback (no hook possible here); cleared in this effect's cleanup
+          if (next.retryInMs !== null) timer = setTimeout(load, next.retryInMs);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          // A failed retry keeps the figures already on screen; only a failed
+          // first load shows the empty state.
+          setRows((prev) => prev ?? []);
+          setUpdating(false);
+        });
+    };
+    load();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [granularity, fromYm, toYm]);
 
+  // Quarterly view: the monthly rows, so the running quarter can read
+  // "actual so far + forecast for the rest" (A+F) (owner 2026-11-24).
+  const [monthRows, setMonthRows] = useState<Row[]>([]);
+  useEffect(() => {
+    if (granularity !== "quarter") return;
+    let cancelled = false;
+    fetch("/api/accounting/dashboard?granularity=month&periods=12")
+      .then((r) => r.json() as Promise<{ success?: boolean; data?: { rows: Row[] } }>)
+      .then((j) => { if (!cancelled && j?.success && j.data) setMonthRows(j.data.rows); })
+      .catch(() => { /* the quarter keeps its actual-to-date figures */ });
+    return () => { cancelled = true; };
+  }, [granularity]);
+  const afOf = useCallback(
+    (r: Row): Slice | null =>
+      granularity === "quarter" && r.actual ? quarterActualPlusForecast<Slice>(r.key, monthRows as never) : null,
+    [granularity, monthRows],
+  );
+
+  // The Cash Flow forecasts and the Forecast Balance Sheet (owner 2026-11-23),
+  // read once: the Cash Flow forecast's statement, and the forecast sheet with
+  // last month-end's sheet under it. A forecast that cannot be read leaves its
+  // card as it was.
+  const [cashFc, setCashFc] = useState<DashCashForecast | null>(null);
+  const [bsFc, setBsFc] = useState<Record<string, DashBsFigures> | null>(null);
+  // The same statement's lines, for the Detail table's Forecast cells.
+  const [cashLines, setCashLines] = useState<DashCashLines | null>(null);
+  // The statement's own groups each line sits in (Raw Materials → PURCHASE -
+  // FABRIC …), so the Detail can show comparable groups before the lines.
+  const [lineGroups, setLineGroups] = useState<DashLineGroups>({});
+  const [cfOpenGroup, setCfOpenGroup] = useState<string | null>(null);
+  const [cfDetailBasis, setCfDetailBasis] = useState<"pnl" | "docs">("pnl");
+  useEffect(() => {
+    let cancelled = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    // Each answer may be the server's older copy while it rebuilds behind
+    // (reportSnapshot): show it, then ask again on the shared schedule until
+    // the new one lands (src/lib/stale-refresh.ts), as the dashboard's own load.
+    const loadCash = (run = NO_STALE_RUN) => {
+      void (async () => {
+        try {
+          const r = await fetch("/api/accounting/cashflow-forecast", { cache: "no-store" });
+          const j = (await r.json()) as { success?: boolean; stale?: unknown; data?: { columns: { key: string }[]; rows: CfStatementRow[] } };
+          if (cancelled) return;
+          if (j?.success && j.data) {
+            setCashFc(dashCashForecast(j.data));
+            setCashLines(dashCashForecastLines(j.data));
+            setLineGroups(dashCashLineGroups(j.data));
+          } else setCashFc((prev) => prev ?? {});
+          const next = planStaleRetry(run, j);
+          // eslint-disable-next-line no-restricted-syntax -- one-shot retry scheduled from a fetch callback (no hook possible here); cleared in this effect's cleanup
+          if (next.retryInMs !== null) timers.push(setTimeout(() => loadCash(next.run), next.retryInMs));
+        } catch {
+          if (!cancelled) setCashFc((prev) => prev ?? {});
+        }
+      })();
+    };
+    const loadBs = (run = NO_STALE_RUN) => {
+      void (async () => {
+        try {
+          const r = await fetch("/api/accounting/bs-forecast", { cache: "no-store" });
+          const j = (await r.json()) as { success?: boolean; stale?: unknown; data?: BsForecastPayload };
+          if (cancelled) return;
+          if (!j?.success || !j.data?.months?.length) { setBsFc((prev) => prev ?? {}); return; }
+          const o = await fetch(`/api/accounting/pl?period=${j.data.startYm}`);
+          const oj = (await o.json()) as { success?: boolean; data?: { balanceSheet?: BsMonthEntry[] } };
+          if (cancelled) return;
+          if (oj?.success && Array.isArray(oj.data?.balanceSheet)) setBsFc(dashBsForecast(j.data, oj.data.balanceSheet));
+          else setBsFc((prev) => prev ?? {});
+          const next = planStaleRetry(run, j);
+          // eslint-disable-next-line no-restricted-syntax -- one-shot retry scheduled from a fetch callback (no hook possible here); cleared in this effect's cleanup
+          if (next.retryInMs !== null) timers.push(setTimeout(() => loadBs(next.run), next.retryInMs));
+        } catch {
+          if (!cancelled) setBsFc((prev) => prev ?? {});
+        }
+      })();
+    };
+    loadCash();
+    loadBs();
+    return () => {
+      cancelled = true;
+      for (const t of timers) clearTimeout(t);
+    };
+  }, []);
+
+  // The periods drawn: only those that have happened, the last 6 / 12 (or the
+  // explicit range). Every card reads these; "vs last period" still compares
+  // with the month before, shown or not.
+  const explicitRange = !!(fromYm && toYm && fromYm <= toYm);
+  const shownRows = useMemo(
+    () =>
+      dashPeriods(rows ?? [], { span, granularity, explicit: explicitRange }).filter(
+        // the period fetched before From only feeds "vs last period"
+        (r) => !explicitRange || periodStartYm(r.key) >= dashBucketStartYm(fromYm, granularity),
+      ),
+    [rows, span, granularity, explicitRange, fromYm],
+  );
+  // The forecasts by the period picked, and the periods ahead each card adds
+  // (forecast only; none with an explicit From / To).
+  const cashFcB = useMemo(() => (cashFc ? cashForecastByBucket(cashFc, granularity) : {}), [cashFc, granularity]);
+  const bsFcB = useMemo(() => (bsFc ? bsForecastByBucket(bsFc, granularity) : {}), [bsFc, granularity]);
+  // Past months beside a forecast (owner 2026-11-24 「要补」): each shown month
+  // that has happened and that the Forecast Balance Sheet does not cover
+  // (before this month) is worked out as it would have been then — from the
+  // month-end before it with that month's Forecast P&L (GET /bs-forecast?start=).
+  // One month at a time, so the database is not asked for them all at once;
+  // the server keeps each as a stored copy.
+  const [pastBs, setPastBs] = useState<Record<string, DashBsFigures>>({});
+  const pastBsKeys = useMemo(
+    () => (granularity === "month" && bsFc ? shownRows.filter((r) => r.balanceSheet && !bsFc[r.key]).map((r) => r.key) : []),
+    [granularity, bsFc, shownRows],
+  );
+  const pastBsKeysJoined = pastBsKeys.join(",");
+  useEffect(() => {
+    let cancelled = false;
+    const want = pastBsKeysJoined ? pastBsKeysJoined.split(",") : [];
+    void (async () => {
+      for (const ym of want) {
+        if (cancelled) return;
+        try {
+          const r = await fetch(`/api/accounting/bs-forecast?start=${ym}`, { cache: "no-store" });
+          const j = (await r.json()) as { success?: boolean; data?: BsForecastPayload };
+          if (!j?.success || !j.data?.months?.includes(ym)) continue;
+          const o = await fetch(`/api/accounting/pl?period=${j.data.startYm}`);
+          const oj = (await o.json()) as { success?: boolean; data?: { balanceSheet?: BsMonthEntry[] } };
+          if (cancelled || !oj?.success || !Array.isArray(oj.data?.balanceSheet)) continue;
+          const fig = dashBsForecast(j.data, oj.data.balanceSheet)[ym];
+          if (fig) setPastBs((prev) => ({ ...prev, [ym]: fig }));
+        } catch { /* that month stays without a forecast */ }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [pastBsKeysJoined]);
+  const cfRows = useMemo(
+    // Owner 2026-11-24: 6 / 12 months = actual only; a future period shows
+    // only when it is picked in From / To (it is then in shownRows).
+    () => shownRows,
+    [shownRows],
+  );
+  const bsRows = useMemo(
+    () => shownRows,
+    [shownRows],
+  );
   const plData = useMemo(
     () =>
-      (rows ?? []).map((r, i, arr) => {
-        const prev = i > 0 ? arr[i - 1].actual : null;
+      shownRows.map((r) => {
+        const all = rows ?? [];
+        const at = all.indexOf(r);
+        const prevRow = at > 0 ? all[at - 1] : null;
+        const prev = prevRow ? prevRow.actual ?? prevRow.forecast ?? null : null;
         const cur = r.actual;
         const pick = (s: Slice | null) => (s ? s[plTab] : null);
         const a = pick(cur);
@@ -593,16 +878,26 @@ export default function FinanceDashboardPage() {
         const fcSales = r.forecast?.sales ?? null;
         const share = (v: number | null, base: number | null) =>
           v !== null && base !== null && base !== 0 ? Math.round((v / base) * 10000) / 100 : null;
+        const ahead = cur === null || cur === undefined;
+        const af = afOf(r);
         return {
-          label: r.label + (r.partial ? " *" : ""),
+          label: af ? `${dashPeriodLabel(r.label, false)} (A+F)` : dashRowLabel(r),
+          ahead: ahead ? 1 : 0,
+          // The bar: actual, the running quarter's actual + rest-of-quarter
+          // forecast (A+F), or the forecast (faded) for a period ahead.
+          bar: ahead ? pick(r.forecast) : af ? pick(af) : a,
+          af: af ? pick(af) : null,
           actual: a,
           forecast: pick(r.forecast),
           pctOfRevenue: share(a, sales),
           forecastPctOfRevenue: share(pick(r.forecast), fcSales),
-          mom: a !== null && p !== null && p !== 0 ? Math.round(((a - p) / Math.abs(p)) * 10000) / 100 : null,
+          mom: (() => {
+            const shownV = ahead ? pick(r.forecast) : a;
+            return shownV !== null && p !== null && p !== 0 ? Math.round(((shownV - p) / Math.abs(p)) * 10000) / 100 : null;
+          })(),
         };
       }),
-    [rows, plTab],
+    [rows, shownRows, plTab, afOf],
   );
 
   // Production Salary card. The wage bill against its two denominators — the
@@ -610,7 +905,7 @@ export default function FinanceDashboardPage() {
   // its OWN revenue.
   const labourData = useMemo(
     () =>
-      (rows ?? []).map((r) => {
+      shownRows.map((r) => {
         const amount = r.actual?.labour ?? null;
         const forecast = r.forecast?.labour ?? null;
         const sales = r.actual?.sales ?? null;
@@ -622,7 +917,7 @@ export default function FinanceDashboardPage() {
         const share = (v: number | null, base: number | null) =>
           v !== null && base !== null && base !== 0 ? Math.round((v / base) * 10000) / 100 : null;
         return {
-          label: r.label + (r.partial ? " *" : ""),
+          label: dashRowLabel(r),
           amount,
           forecast,
           pct: share(amount, sales),
@@ -633,26 +928,21 @@ export default function FinanceDashboardPage() {
           perUnit: per(amount, units),
         };
       }),
-    [rows],
+    [shownRows],
   );
   // Department stacks for the two salary cards (owner 2026-08-11: 「弄到像
   // cost structure 这样」; owner 2026-08-31: 「dashboard 多一个non production
   // 的」). One shared data array carries every department's keys; each card
   // draws only ITS list, split by the master's nonProd flag.
-  const salDeptSplit = useMemo(() => {
-    const flags = new Map<string, boolean>();
-    for (const r of rows ?? [])
-      for (const d of r.salaryByDept ?? []) flags.set(d.dept, (flags.get(d.dept) ?? false) || !!d.nonProd);
-    const all = [...flags.keys()].sort();
-    return { prod: all.filter((d) => !flags.get(d)), non: all.filter((d) => flags.get(d)) };
-  }, [rows]);
+  const salDeptSplit = useMemo(() => salaryDeptSplit(shownRows), [shownRows]);
   const salData = useMemo(
     () =>
-      (rows ?? []).map((r, i) => {
+      shownRows.map((r, i) => {
         const base = labourData[i];
         const sales = r.actual?.sales ?? null;
         const fcSales = r.forecast?.sales ?? null;
         const rec: Record<string, number | string | null> = { ...base };
+        rec.__ahead__ = r.actual === null || r.actual === undefined ? 1 : 0;
         rec.__sales__ = sales;
         rec.__fcsales__ = fcSales;
         const prod = r.productionRevenue?.total ?? null;
@@ -672,7 +962,7 @@ export default function FinanceDashboardPage() {
         if (base?.forecastPct !== null && base?.forecastPct !== undefined) rec.__pct__forecast = base.forecastPct;
         return rec;
       }),
-    [rows, labourData],
+    [shownRows, labourData],
   );
   // Null totals for the non-production card: where it has no dept data at
   // all it must show "-", never borrow the production labour bucket.
@@ -681,71 +971,104 @@ export default function FinanceDashboardPage() {
     [labourData],
   );
 
+  const cashLinesB = useMemo(() => (cashLines ? cashLinesByBucket(cashLines, granularity) : {}), [cashLines, granularity]);
   const cfData = useMemo(
     () =>
-      (rows ?? []).map((r) => ({
-        label: r.label + (r.partial ? " *" : ""),
-        value: r.cashFlow?.[cfTab] ?? null,
-        net: r.cashFlow?.net ?? null,
-        inflow: r.cashFlow?.inflow ?? null,
-        outflow: r.cashFlow?.outflow ?? null,
-      })),
-    [rows, cfTab],
+      cfRows.map((r) => {
+        const ahead = r.actual === null || r.actual === undefined;
+        const fc = cashFcB[r.key];
+        // Money in / out for a period ahead (owner 2026-11-24 「money in out 的
+        // 全部没有？」): the forecast statement's lines, receipts vs payments.
+        const fl = ahead ? cashLinesB[r.key]?.[cfDetailBasis] ?? null : null;
+        let fin: number | null = null;
+        let fout: number | null = null;
+        if (fl) for (const v of Object.values(fl)) { if (v > 0) fin = (fin ?? 0) + v; else if (v < 0) fout = (fout ?? 0) + v; }
+        return {
+          label: ahead ? `${dashPeriodLabel(r.label, false)} (F)` : dashPeriodLabel(r.label, r.partial),
+          ahead: ahead ? 1 : 0,
+          value: ahead ? null : r.cashFlow?.[cfTab] ?? null,
+          net: ahead ? null : r.cashFlow?.net ?? null,
+          inflow: ahead ? fin : r.cashFlow?.inflow ?? null,
+          outflow: ahead ? fout : r.cashFlow?.outflow ?? null,
+          // Money out drawn UPWARDS beside money in (owner 2026-11-24 「bar 不要倒反
+          // 我要两个都一起向上 好对比」); the table keeps the signed figure.
+          outflowUp: (() => { const v = ahead ? fout : r.cashFlow?.outflow ?? null; return v === null ? null : Math.abs(v); })(),
+          // The tab picked, actual and both forecasts — the chart's lines and
+          // the table's rows read the same figures (owner 2026-11-23 「为什么上下
+          // 两边的数据不一样？」 → 「Both follow the tab」).
+          fcPnl: fc?.pnl?.[cfTab] ?? null,
+          fcDocs: fc?.docs?.[cfTab] ?? null,
+        };
+      }),
+    [cfRows, cfTab, cashFcB, cashLinesB, cfDetailBasis],
   );
-  // Detail view: every account line the Cash Flow statement prints, one row
-  // per account across the periods (owner 2026-07-30: 「每个科目一行先」).
-  const cfDetailRows = useMemo(() => {
-    const keys = new Map<string, { label: string; section: string }>();
-    for (const r of rows ?? []) {
-      for (const l of r.cashFlow?.lines ?? []) keys.set(`${l.section}||${l.label}`, { label: l.label, section: l.section });
-    }
-    return [...keys.entries()]
-      .sort((a, b) => a[1].section.localeCompare(b[1].section) || a[1].label.localeCompare(b[1].label))
-      .map(([k, meta]) => ({
-        key: k,
-        ...meta,
-        values: (rows ?? []).map((r) => (r.cashFlow?.lines ?? []).find((l) => `${l.section}||${l.label}` === k)?.value ?? 0),
-      }));
-  }, [rows]);
-  // …grouped by section, each with its own per-period totals, so Detail opens
-  // as a handful of section rows instead of forty account rows at once.
-  const cfSections = useMemo(() => {
-    const bySec = new Map<string, typeof cfDetailRows>();
-    for (const r of cfDetailRows) bySec.set(r.section, [...(bySec.get(r.section) ?? []), r]);
-    return [...bySec.entries()].map(([name, secRows]) => ({
-      name,
-      rows: secRows,
-      totals: (rows ?? []).map((_, i) => secRows.reduce((s, r) => s + (r.values[i] ?? 0), 0)),
-    }));
-  }, [cfDetailRows, rows]);
+  // Detail view (owner 2026-11-23 「这个detail可以整理一下吗？…还是你这样的
+  // table？」 → 「Actual + Forecast」): each section in the Cash Flow
+  // statement's order, each account line under it, every period an Actual and
+  // a Forecast cell — the forecast by the basis picked (P&L or documents).
+  const cfSections = useMemo(
+    () => cashDetailSections(cfRows.map((r) => ({
+      actual: r.actual === null || r.actual === undefined ? null : r.cashFlow?.lines ?? [],
+      forecast: cashLinesB[r.key]?.[cfDetailBasis] ?? null,
+    })), lineGroups),
+    [cfRows, cashLinesB, cfDetailBasis, lineGroups],
+  );
 
   const bsData = useMemo(
     () =>
-      (rows ?? [])
-        .filter((r) => r.balanceSheet)
-        .map((r) => ({
-          label: r.label + (r.partial ? " *" : ""),
-          assets: r.balanceSheet!.assets,
-          liabilities: r.balanceSheet!.liabilities,
-          debtPct: r.ratios.debtToAssetPct,
-        })),
-    [rows],
+      bsRows
+        .filter((r) => r.balanceSheet || bsFcB[r.key])
+        .map((r) => {
+          // A period ahead reads the Forecast Balance Sheet (bars faded, "(F)").
+          const ahead = !r.balanceSheet;
+          const f = bsFcB[r.key];
+          // This month beside its forecast (owner 2026-11-23 「Balance Sheet 这个
+          // 月先做 real 和 forecast 对比」): a month that has happened and that the
+          // Forecast Balance Sheet also covers — by month only (a quarter's
+          // forecast is its last month-end, not the quarter's latest sheet).
+          const vs = !ahead && granularity === "month" ? (f ?? pastBs[r.key] ?? null) : null;
+          return {
+            label: ahead ? `${dashPeriodLabel(r.label, false)} (F)` : dashPeriodLabel(r.label, r.partial),
+            ahead: ahead ? 1 : 0,
+            partial: !ahead && r.partial ? 1 : 0,
+            assets: ahead ? f.assets : r.balanceSheet!.assets,
+            liabilities: ahead ? f.liabilities : r.balanceSheet!.liabilities,
+            debtPct: ahead ? f.debtPct : r.ratios.debtToAssetPct,
+            fcAssets: vs ? vs.assets : null,
+            fcLiabilities: vs ? vs.liabilities : null,
+            fcDebtPct: vs ? vs.debtPct : null,
+          };
+        }),
+    [bsRows, bsFcB, granularity, pastBs],
   );
 
   const ratioIsMoney = false;
   const ratioData = useMemo(
-    () => (rows ?? []).map((r) => ({ label: r.label + (r.partial ? " *" : ""), value: r.ratios[ratioTab] })),
-    [rows, ratioTab],
+    () =>
+      shownRows.map((r) => {
+        const ahead = r.actual === null || r.actual === undefined;
+        // Owner 2026-11-24: future periods get forecast ratios too.
+        const af = afOf(r);
+        const value = ahead
+          ? dashForecastRatios(r.forecast, bsFcB[r.key])[ratioTab]
+          : af
+            ? dashForecastRatios(af, bsFcB[r.key] ?? null)[ratioTab]
+            : r.ratios[ratioTab];
+        // A month that has happened beside its forecast and the gap (owner
+        // 2026-11-24 「financial ratio 也可以放 forecast的进去」 → 「Build it」),
+        // as the Balance Sheet card: this month's Forecast Balance Sheet or the
+        // past month's worked out from the month-end before it. Months only.
+        const fcBs = bsFcB[r.key] ?? pastBs[r.key] ?? null;
+        const fc = !ahead && granularity === "month" ? dashForecastRatios(r.forecast, fcBs)[ratioTab] : null;
+        return { label: af ? `${dashPeriodLabel(r.label, false)} (A+F)` : dashRowLabel(r), ahead: ahead ? 1 : 0, value, fc };
+      }),
+    [shownRows, ratioTab, bsFcB, pastBs, granularity, afOf],
   );
 
   // ---- Cost structure (owner 2026-07-29) --------------------------------
   // Shared materials are apportioned to a line by that period's share of
   // sales — the same rule the Sofa/Bedframe P&L uses.
-  const csCats = useMemo(() => {
-    const set = new Set<string>();
-    for (const r of rows ?? []) for (const cc of r.costStructure?.categories ?? []) set.add(cc.name);
-    return [...set].sort();
-  }, [rows]);
+  const csCats = useMemo(() => csCategories(shownRows), [shownRows]);
   // How many bands the chart is drawing right now — the bar label only appears
   // at exactly one, where there is room for it.
   const csShownCount = useMemo(
@@ -754,33 +1077,12 @@ export default function FinanceDashboardPage() {
   );
   // A category can exist on more than one line (B.M FABRIC and S FABRIC are
   // both FABRIC) — sum every matching entry under the current line filter.
-  const csAmount = (r: Row, cat: string): number => {
-    const s = r.costStructure?.salesSplit;
-    const tot = (s?.bedframe ?? 0) + (s?.sofa ?? 0);
-    let out = 0;
-    for (const cc of r.costStructure?.categories ?? []) {
-      if (cc.name !== cat) continue;
-      const raw = cc[csMeasure];
-      if (csLine === "all" || cc.line === csLine) out += raw;
-      else if (cc.line === "shared" && tot > 0) {
-        out += Math.round(raw * ((csLine === "bedframe" ? s!.bedframe : s!.sofa) / tot));
-      }
-    }
-    return out;
-  };
+  const csAmount = (r: Row, cat: string): number => csAmountOf(r, cat, csMeasure, csLine);
   // Production revenue for the current line view (owner 2026-10-12). Sofa takes
   // the accessories too — the same split as the sales side, where only bedframe
   // sales have an account of their own.
-  const csLineProdRev = (r: Row): number | null => {
-    const p = r.productionRevenue;
-    if (!p) return null;
-    return csLine === "all" ? p.total : csLine === "bedframe" ? p.bedframe : p.sofa + p.accessory;
-  };
-  const csLineSales = (r: Row): number => {
-    const s = r.costStructure?.salesSplit;
-    if (!s) return r.actual?.sales ?? 0;
-    return csLine === "all" ? s.bedframe + s.sofa : csLine === "bedframe" ? s.bedframe : s.sofa;
-  };
+  const csLineProdRev = (r: Row): number | null => csLineProdRevOf(r, csLine);
+  const csLineSales = (r: Row): number => csLineSalesOf(r, csLine);
   // The base a FORECAST percentage divides by is the FORECAST revenue, not the
   // actual (owner 2026-08-06: 「他应该是我 forecast 的 percentage, 而不是出
   // actual 的percentage」). Dividing a plan by an actual mixes two worlds: in a
@@ -792,44 +1094,32 @@ export default function FinanceDashboardPage() {
   // pro-rates the target itself — the plan is keyed whole-company, so that
   // split is the only one there is, and using it on both sides keeps the
   // percentage internally consistent.
-  const csForecastSales = (r: Row): number | null => {
-    const fs = r.forecast?.sales ?? null;
-    if (fs === null) return null;
-    if (csLine === "all") return fs;
-    const s = r.costStructure?.salesSplit;
-    const tot = s ? s.bedframe + s.sofa : 0;
-    if (!s || tot <= 0) return null;
-    return Math.round(fs * ((csLine === "bedframe" ? s.bedframe : s.sofa) / tot));
-  };
+  const csForecastSales = (r: Row): number | null => csForecastSalesOf(r, csLine);
   // Chart plots the amounts; the table under it carries the amount AND its
   // share of sales side by side (owner 2026-07-29: 「把 percentage 和 RM 做在
   // 一起…% 在 spend 旁边」), so the toggle is gone.
   // Forecast for a category in the current line view — the target is keyed
   // whole-company, so a line view pro-rates it by that line's sales share.
-  const csForecastAmt = (r: Row, cat: string): number | null => {
-    const f = r.costStructure?.forecast?.[cat];
-    if (f === undefined) return null;
-    if (csLine === "all") return f;
-    const s = r.costStructure!.salesSplit;
-    const tot = s.bedframe + s.sofa;
-    if (tot <= 0) return null;
-    return Math.round(f * ((csLine === "bedframe" ? s.bedframe : s.sofa) / tot));
-  };
+  const csForecastAmt = (r: Row, cat: string): number | null => csForecastAmtOf(r, cat, csLine);
   const csData = useMemo(
     () =>
-      (rows ?? []).map((r) => {
-        const point: Record<string, number | string | null> = { label: r.label + (r.partial ? " *" : "") };
+      shownRows.map((r) => {
+        const point: Record<string, number | string | null> = { label: dashRowLabel(r) };
+        const csAhead = r.actual === null || r.actual === undefined;
+        point.__ahead__ = csAhead ? 1 : 0;
         const sales = csLineSales(r);
-        point.__sales__ = sales;
+        point.__sales__ = csAhead ? null : sales;
         const prod = csLineProdRev(r);
         point.__prod__ = prod;
         for (const cat of csCats) {
           const amt = csAmount(r, cat);
-          point[cat] = amt;
-          point[`__pct__${cat}`] = sales > 0 ? Math.round((amt / sales) * 10000) / 100 : null;
-          point[`__ppct__${cat}`] = pctOf(amt, prod);
+          point[cat] = csAhead ? null : amt;
+          point[`__pct__${cat}`] = !csAhead && sales > 0 ? Math.round((amt / sales) * 10000) / 100 : null;
+          point[`__ppct__${cat}`] = csAhead ? null : pctOf(amt, prod);
           const fc = csMeasure === "spend" ? csForecastAmt(r, cat) : null; // targets are spend-side
           point[`__fc__${cat}`] = fc;
+          // The bar: actual, or for a period ahead the planned spend (faded).
+          point[`__bar__${cat}`] = csAhead ? fc : amt;
           const fcSales = csForecastSales(r);
           point[`__fcpct__${cat}`] =
             fc !== null && fcSales !== null && fcSales > 0
@@ -863,7 +1153,7 @@ export default function FinanceDashboardPage() {
         let drawn: number | null = null;
         for (const cat of csCats) {
           if (csHidden.has(cat)) continue;
-          const v = point[cat] as number | null;
+          const v = point[`__bar__${cat}`] as number | null;
           if (v !== null) drawn = (drawn ?? 0) + v;
         }
         point.__drawn__ = drawn;
@@ -875,40 +1165,45 @@ export default function FinanceDashboardPage() {
         let sum = 0;
         let fcSum: number | null = null;
         for (const cat of csCats) {
-          sum += point[cat] as number;
+          sum += (point[cat] as number | null) ?? 0;
           const f = point[`__fc__${cat}`] as number | null;
           if (f !== null) fcSum = (fcSum ?? 0) + f;
         }
-        point.__sum__ = sum;
-        point.__sumpct__ = pctOf(sum, sales);
-        point.__sumppct__ = pctOf(sum, prod);
+        point.__sum__ = csAhead ? null : sum;
+        point.__sumpct__ = csAhead ? null : pctOf(sum, sales);
+        point.__sumppct__ = csAhead ? null : pctOf(sum, prod);
         point.__fcsum__ = fcSum;
         point.__fcsumpct__ = pctOf(fcSum, csForecastSales(r));
         return point;
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rows, csCats, csLine, csMeasure, csHidden],
+    [shownRows, csCats, csLine, csMeasure, csHidden],
   );
+  const csAxisWidth = yAxisWidthFor(csData.flatMap((d) => [d.__sum__ as number, d.__fctotal__ as number | null]), (v) => rm(v));
   // The focus falls back to the first category until the operator picks one —
   // the trend read a blank key before this and drew a flat zero line.
   const csFocusEff = csFocus || csCats[0] || "";
   const csTrend = useMemo(
     () =>
-      (rows ?? []).map((r) => {
+      shownRows.map((r) => {
+        const trAhead = r.actual === null || r.actual === undefined;
         const amt = csAmount(r, csFocusEff);
         const sales = csLineSales(r);
         const fc = csMeasure === "spend" ? csForecastAmt(r, csFocusEff) : null;
         const fcSales = csForecastSales(r);
         return {
-          label: r.label + (r.partial ? " *" : ""),
-          amount: amt,
+          label: dashRowLabel(r),
+          ahead: trAhead ? 1 : 0,
+          // A period ahead has no actual: "-", and its bar is the plan (faded).
+          bar: trAhead ? fc : amt,
+          amount: trAhead ? null : amt,
           // The base both percentages divide by (owner 2026-08-06: 「帮我把
           // revenue 显示出来」). Showing it is what let him catch the forecast
           // percentage dividing by the wrong one this morning — a share is only
           // checkable when its denominator is on screen.
-          sales,
+          sales: trAhead ? null : sales,
           forecastSales: csForecastSales(r),
-          pct: sales > 0 ? Math.round((amt / sales) * 10000) / 100 : null,
+          pct: !trAhead && sales > 0 ? Math.round((amt / sales) * 10000) / 100 : null,
           forecast: fc,
           // Same rule as the table above: a forecast share divides by forecast
           // revenue. This row read the same 121.30% for the same reason.
@@ -919,15 +1214,18 @@ export default function FinanceDashboardPage() {
         };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rows, csFocusEff, csLine, csMeasure],
+    [shownRows, csFocusEff, csLine, csMeasure],
   );
 
   const td = "px-2 py-1 text-right tabular-nums text-[12px] whitespace-nowrap";
+  // A row name in the Cash Flow Detail: left-aligned (td's text-right won
+  // over an added text-left, so the names sat ragged on the right).
+  const tdName = "px-2 py-1 text-left text-[12px] whitespace-nowrap";
   // Period header (owner 2026-07-29: 「月份能移上去上面…明显一点」) — the
   // months now open every figures table in bold instead of trailing it in grey.
   const periodHead = (labels: string[]) => (
     <tr className="border-b-2 border-[#E2DDD8] bg-[#F7F4EF]">
-      <th className="px-2 py-1.5 text-left text-[11px] font-bold text-[#6B5C32] tracking-wide">PERIOD</th>
+      <th className="px-2 py-1.5 text-left text-[11px] font-bold text-[#374151] tracking-wide">PERIOD</th>
       {labels.map((l) => (
         <th key={l} className="px-2 py-1.5 text-right text-[12px] font-bold text-[#1F1D1B] whitespace-nowrap">{l}</th>
       ))}
@@ -940,7 +1238,7 @@ export default function FinanceDashboardPage() {
   const periodHeadSplit = (labels: string[]) => (
     <>
       <tr className="border-b border-[#E2DDD8] bg-[#F7F4EF]">
-        <th className="px-2 py-1.5 text-left text-[11px] font-bold text-[#6B5C32] tracking-wide">PERIOD</th>
+        <th className="px-2 py-1.5 text-left text-[11px] font-bold text-[#374151] tracking-wide">PERIOD</th>
         {labels.map((l) => (
           <th key={l} colSpan={2} className="px-2 py-1.5 text-center text-[12px] font-bold text-[#1F1D1B] whitespace-nowrap border-l border-[#E2DDD8]">{l}</th>
         ))}
@@ -949,8 +1247,8 @@ export default function FinanceDashboardPage() {
         <th className="px-2 py-1 text-left text-[10px] text-[#9CA3AF]"></th>
         {labels.map((l) => (
           <Fragment key={l}>
-            <th className="px-2 py-1 text-right text-[10px] font-semibold border-l border-[#E2DDD8]" style={{ color: "#6B5C32" }}>Actual</th>
-            <th className="px-2 py-1 text-right text-[10px] font-semibold" style={{ color: "#9A3A2D" }}>Forecast</th>
+            <th className="px-2 py-1 text-right text-[10px] font-semibold border-l border-[#E2DDD8]" style={{ color: "#374151" }}>Actual</th>
+            <th className="px-2 py-1 text-right text-[10px] font-semibold" style={{ color: "#5B6270" }}>Forecast</th>
           </Fragment>
         ))}
       </tr>
@@ -966,6 +1264,18 @@ export default function FinanceDashboardPage() {
           explain="The books' figures against the Forecast P&L, month by month or by quarter."
         />
         <span className="text-xs text-[#9CA3AF]">* = period still running / not a full quarter</span>
+        {/* Always laid out, shown only while newer figures are on their way,
+            so the header never jumps. */}
+        <span
+          role="status"
+          aria-live="polite"
+          data-testid="dash-updating"
+          title="These are the figures from before the latest change. The new figures are being worked out and will replace them by themselves."
+          className={`inline-flex items-center gap-1 text-xs text-[#6B7280] ${updating && rows !== null ? "" : "invisible"}`}
+        >
+          <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          Updating…
+        </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <span className="text-[11px] text-[#6B7280]">Period</span>
           <input type="month" value={fromYm} onChange={(e) => { setRows(null); setFromYm(e.target.value); }}
@@ -979,6 +1289,22 @@ export default function FinanceDashboardPage() {
               Reset
             </button>
           )}
+          <div className="inline-flex overflow-hidden rounded-md border border-[#E2DDD8]" role="group" aria-label="Months shown">
+            {([6, 12] as const).map((n, i) => {
+              const on = span === n && !explicitRange;
+              return (
+                <button
+                  key={n}
+                  onClick={() => { setSpan(n); if (fromYm || toYm) { setRows(null); setFromYm(""); setToYm(""); } }}
+                  className={`px-3 py-1.5 text-sm cursor-pointer transition-colors duration-200 ${i ? "border-l border-[#E2DDD8]" : ""} ${
+                    on ? "bg-[#6B5C32] text-white" : "bg-white text-[#4B5563] hover:bg-[#F0ECE9]"
+                  }`}
+                >
+                  {n} months
+                </button>
+              );
+            })}
+          </div>
           {(["month", "quarter"] as const).map((g) => (
             <button
               key={g}
@@ -997,18 +1323,46 @@ export default function FinanceDashboardPage() {
 
       {rows === null ? (
         <Card><CardContent className="py-16 text-center text-[#6B7280] text-sm">Loading…</CardContent></Card>
-      ) : rows.length === 0 ? (
+      ) : shownRows.length === 0 ? (
         <Card><CardContent className="py-16 text-center text-[#6B7280] text-sm">No data yet.</CardContent></Card>
       ) : (
         <>
+          {(() => {
+            // What the cards show (owner 2026-11-24 design): actual, forecast, or both.
+            const ahead = shownRows.filter((r) => r.actual === null || r.actual === undefined).length;
+            const mode = ahead === 0 ? "actual" : ahead === shownRows.length ? "forecast" : "mixed";
+            const chip =
+              mode === "actual"
+                ? "bg-[#E3F3EC] text-[#1B7F5A] border border-[#9ED3BC]"
+                : mode === "forecast"
+                  ? "bg-[#EEF0F4] text-[#3D4452] border border-dashed border-[#8A8F98]"
+                  : "bg-[#FFF4DE] text-[#8A6A12] border border-[#E8C77A]";
+            return (
+              <div data-dash-mode={mode} className="flex flex-wrap items-center gap-2.5 rounded-lg border border-[#E6E0D9] bg-white px-3.5 py-2">
+                <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${chip}`}>
+                  {mode === "actual" ? "Actual · live" : mode === "forecast" ? "Forecast" : "Actual + Forecast"}
+                </span>
+                <span className="text-xs text-[#4B5563]">
+                  {mode === "actual"
+                    ? explicitRange
+                      ? "Your range holds no future month, so only live actual figures show."
+                      : "6 / 12 months show live actual figures only. Pick a future month in Period to see the forecast."
+                    : mode === "forecast"
+                      ? "Every card shows the forecast for the months picked (F): Forecast P&L, Cash Flow forecast, Forecast Balance Sheet and the ratios worked out from them."
+                      : "Months that have happened show live actual figures; future months show the forecast, marked (F) with faded bars."}
+                </span>
+              </div>
+            );
+          })()}
           <ChartCard
             title="Income Statement"
             tabs={PL_TABS.map((t) => ({ key: String(t.key), label: t.label }))}
             active={String(plTab)}
             onTab={(k) => setPlTab(k as keyof Slice)}
             data={plData}
-            bars={[{ key: "actual", name: "Actual", color: GOLD }]}
-            line={{ key: "forecast", name: "Forecast", color: RUST, dashed: true }}
+            bars={[{ key: "bar", name: "Actual", color: CH.actual }]}
+            fadeKey="ahead"
+            line={{ key: "forecast", name: "Forecast", color: CH.fc, dashed: true }}
             footer={
               <table data-fin-list data-fin-stick className="w-full">
                 <thead>{periodHead(plData.map((d) => d.label))}</thead>
@@ -1020,40 +1374,48 @@ export default function FinanceDashboardPage() {
                     {plData.map((d) => (
                       <td key={d.label} className={td}>
                         {rm(d.actual as number)}
-                        {d.pctOfRevenue !== null && <span className="ml-1.5 text-[10px] text-[#6B5C32]">{d.pctOfRevenue.toFixed(2)}%</span>}
+                        {d.pctOfRevenue !== null && <span className="ml-1.5 text-[10px] text-[#374151]">{d.pctOfRevenue.toFixed(2)}%</span>}
                       </td>
                     ))}
                   </tr>
+                  {plData.some((d) => d.af !== null) && (
+                    <tr data-dash-af="">
+                      <td className={`${td} text-left font-medium text-[#8A6A12]`}>Actual + Forecast</td>
+                      {plData.map((d) => (
+                        <td key={d.label} className={`${td} text-[#8A6A12]`}>{d.af === null ? "-" : rm(d.af as number)}</td>
+                      ))}
+                    </tr>
+                  )}
                   <tr>
-                    <td className={`${td} text-left font-medium text-[#9A3A2D]`}>Forecast</td>
+                    <td className={`${td} text-left font-medium text-[#5B6270]`}>Forecast</td>
                     {plData.map((d) => (
-                      <td key={d.label} className={`${td} text-[#9A3A2D]`}>
+                      <td key={d.label} className={`${td} text-[#5B6270]`}>
                         {rm(d.forecast as number)}
                         {d.forecastPctOfRevenue !== null && <span className="ml-1.5 text-[10px]">{d.forecastPctOfRevenue.toFixed(2)}%</span>}
                       </td>
                     ))}
                   </tr>
                   {/* Variance row (owner 2026-07-30): money gap + points gap. */}
-                  <tr className="bg-[#F7F4EF]">
+                  <tr className="bg-[#FBF9F6]">
                     <td className={`${td} text-left font-semibold`}>vs Forecast</td>
                     {plData.map((d) => {
                       const gap = d.actual !== null && d.forecast !== null ? (d.actual as number) - (d.forecast as number) : null;
                       const pts = d.pctOfRevenue !== null && d.forecastPctOfRevenue !== null ? d.pctOfRevenue - d.forecastPctOfRevenue : null;
                       return (
-                        <td key={d.label} className={`${td} font-semibold ${(gap ?? 0) < 0 ? "text-[#9A3A2D]" : "text-[#27500A]"}`}>
+                        <td key={d.label} className={`${td} font-semibold ${(gap ?? 0) < 0 ? "text-[#B4452F]" : "text-[#2F7A3B]"}`}>
                           {gap === null ? "-" : `${gap > 0 ? "+" : ""}${rm(gap)}`}
                           {pts !== null && <span className="ml-1 text-[10px]">{`${pts > 0 ? "+" : ""}${pts.toFixed(2)}pt`}</span>}
                         </td>
                       );
                     })}
                   </tr>
-                  <tr><td className={`${td} text-left font-medium`}>vs last period</td>{plData.map((d) => <td key={d.label} className={`${td} ${(d.mom ?? 0) < 0 ? "text-[#9A3A2D]" : "text-[#27500A]"}`}>{d.mom === null ? "-" : `${d.mom > 0 ? "+" : ""}${d.mom.toFixed(1)}%`}</td>)}</tr>
+                  <tr><td className={`${td} text-left font-medium`}>vs last period</td>{plData.map((d) => <td key={d.label} className={`${td} ${(d.mom ?? 0) < 0 ? "text-[#B4452F]" : "text-[#2F7A3B]"}`}>{d.mom === null ? "-" : `${d.mom > 0 ? "+" : ""}${d.mom.toFixed(1)}%`}</td>)}</tr>
                   {/* Running-month estimates (owner 2026-10-13): say which
                       periods carry them and how much. */}
-                  {rows.some((r) => estimatedOf(r.actual) > 0) && (
+                  {shownRows.some((r) => estimatedOf(r.actual) > 0) && (
                     <tr>
                       <td className={`${td} text-left font-medium text-[#9C6F1E]`}>incl. estimates</td>
-                      {rows.map((r) => (
+                      {shownRows.map((r) => (
                         <td key={r.label} className={`${td} text-[#9C6F1E] italic`}>{estimatedOf(r.actual) > 0 ? rm(estimatedOf(r.actual)) : "-"}</td>
                       ))}
                     </tr>
@@ -1097,15 +1459,11 @@ export default function FinanceDashboardPage() {
               <CardContent className="p-4 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-sm font-semibold text-[#1F1D1B] mr-2">Cost Structure</h3>
-                  {([["spend", "Spend"], ["purchase", "Purchase"], ["closing", "Closing Stock"]] as const).map(([k, l]) => (
-                    <button key={k} onClick={() => setCsMeasure(k)}
-                      className={`rounded-md border px-2.5 py-1 text-xs cursor-pointer ${csMeasure === k ? "bg-[#6B5C32] text-white border-[#6B5C32]" : "bg-white text-[#4B5563] border-[#E2DDD8] hover:bg-[#F0ECE9]"}`}>{l}</button>
-                  ))}
-                  <span className="mx-1 text-[#E2DDD8]">|</span>
-                  {([["all", "All"], ["bedframe", "Bedframe"], ["sofa", "Sofa"]] as const).map(([k, l]) => (
-                    <button key={k} onClick={() => setCsLine(k)}
-                      className={`rounded-md border px-2.5 py-1 text-xs cursor-pointer ${csLine === k ? "bg-[#3E6570] text-white border-[#3E6570]" : "bg-white text-[#4B5563] border-[#E2DDD8] hover:bg-[#F0ECE9]"}`}>{l}</button>
-                  ))}
+                  <SegmentedSwitch tone="pill" label="Cost measure" value={csMeasure} onChange={setCsMeasure}
+                    options={[{ key: "spend", label: "Spend" }, { key: "purchase", label: "Purchase" }, { key: "closing", label: "Closing Stock" }]} />
+                  <span className="mx-1 h-5 w-px bg-[#E2DDD8]" />
+                  <SegmentedSwitch tone="pill" label="Product line" value={csLine} onChange={setCsLine}
+                    options={[{ key: "all", label: "All" }, { key: "bedframe", label: "Bedframe" }, { key: "sofa", label: "Sofa" }]} />
                   <span className="ml-1 text-[11px] text-[#9CA3AF]">RM · % of sales / % of production</span>
                 </div>
                 {csLine !== "all" && (
@@ -1116,57 +1474,20 @@ export default function FinanceDashboardPage() {
                 )}
                 {/* Which materials the chart draws. Colours match the stack, so
                     a chip reads as its own band. */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-[#6B7280] mr-0.5">Show</span>
-                  {csCats.map((cat, i) => {
-                    const colour = CS_COLOURS[i % CS_COLOURS.length];
-                    const on = !csHidden.has(cat);
-                    return (
-                      <button
-                        key={cat}
-                        onClick={() =>
-                          setCsHidden((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(cat)) next.delete(cat);
-                            else next.add(cat);
-                            return next;
-                          })
-                        }
-                        className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] cursor-pointer ${
-                          on ? "border-[#E2DDD8] bg-white text-[#1F1D1B]" : "border-[#E2DDD8] bg-[#F0ECE9] text-[#9CA3AF]"
-                        }`}
-                        title={on ? `Hide ${cat} from the chart` : `Show ${cat} on the chart`}
-                      >
-                        <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: on ? colour : "#D8D3CE" }} />
-                        {cat}
-                      </button>
-                    );
-                  })}
-                  {csHidden.size > 0 && (
-                    <button onClick={() => setCsHidden(new Set())}
-                      className="rounded-md border border-[#E2DDD8] px-2 py-0.5 text-[11px] text-[#3E6570] cursor-pointer hover:bg-[#F0ECE9]">
-                      Show all
-                    </button>
-                  )}
-                  {csHidden.size < csCats.length && (
-                    <button onClick={() => setCsHidden(new Set(csCats))}
-                      className="rounded-md border border-[#E2DDD8] px-2 py-0.5 text-[11px] text-[#6B7280] cursor-pointer hover:bg-[#F0ECE9]">
-                      Clear
-                    </button>
-                  )}
-                </div>
+                <ShowChips names={csCats} hidden={csHidden} onToggle={(c) => setCsHidden((prev) => toggled(prev, c))}
+                  onShowAll={() => setCsHidden(new Set())} onClear={() => setCsHidden(new Set(csCats))} />
                 <div className="h-64">
                   <ResponsiveContainer width="100%" height="100%">
-                    <ComposedChart data={csData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                      <CartesianGrid stroke="#F0ECE9" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fontSize: 12, fill: "#4B5563" }} axisLine={false} tickLine={false} />
-                      <YAxis tick={{ fontSize: 12, fill: "#4B5563" }} axisLine={{ stroke: "#CBD5E1" }} tickLine={false}
-                        tickFormatter={(v: number) => rm(v)} />
-                      <Tooltip content={<ChartTip shares stackTotal lineKeys={["__fctotal__"]} />} />
+                    <ComposedChart data={csData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} {...csHover.chartProps}>
+                      <CartesianGrid {...gridProps} />
+                      <XAxis dataKey="label" {...xAxisProps} />
+                      <YAxis {...yAxisProps} width={csAxisWidth} tickFormatter={(v: number) => rm(v)} />
+                      <Tooltip cursor={false} content={<ChartTip shares stackTotal lineKeys={["__fctotal__"]} />} />
                       {csCats.map((cat, i) =>
                         csHidden.has(cat) ? null : (
-                          <Bar key={cat} dataKey={cat} name={cat} stackId="cs" maxBarSize={44}
-                            fill={CS_COLOURS[i % CS_COLOURS.length]}>
+                          <Bar key={cat} dataKey={`__bar__${cat}`} name={cat} stackId="cs" maxBarSize={44}
+                            fill={CS_COLOURS[i % CS_COLOURS.length]} shape={liftBar(csHover.hover, { stacked: true })} {...anim}>
+                            {csData.map((pt, k) => <Cell key={k} fillOpacity={pt.__ahead__ === 1 ? 0.4 : 1} />)}
                             {/* The share printed ON the stack, but only while a
                                 single material is drawn — a dozen labels stacked
                                 inside one bar is unreadable, and the tooltip
@@ -1174,7 +1495,7 @@ export default function FinanceDashboardPage() {
                             {csShownCount === 1 && (
                               <LabelList dataKey="__drawnpct__" position="top" offset={6}
                                 formatter={(v: unknown) => (typeof v === "number" ? `${v.toFixed(2)}%` : "")}
-                                style={{ fontSize: 10, fill: "#6B5C32" }} />
+                                style={{ fontSize: 10, fill: "#374151" }} />
                             )}
                           </Bar>
                         ),
@@ -1184,8 +1505,8 @@ export default function FinanceDashboardPage() {
                           against its target at a glance. connectNulls stays OFF:
                           a month with no plan should leave a gap, not a line
                           drawn straight through it. */}
-                      <Line type="monotone" dataKey="__fctotal__" name="Forecast" stroke={RUST}
-                        strokeWidth={2} strokeDasharray="5 4" dot={false} connectNulls={false} />
+                      <Line type="monotone" dataKey="__fctotal__" name="Forecast" stroke={CH.fc}
+                        strokeWidth={2} strokeDasharray={FORECAST_DASH} strokeLinecap="round" dot={dotOf(CH.fc)} activeDot={activeDotOf(CH.fc)} connectNulls={false} {...anim} />
                     </ComposedChart>
                   </ResponsiveContainer>
                 </div>
@@ -1194,13 +1515,13 @@ export default function FinanceDashboardPage() {
                     <thead>{periodHeadSplit(csData.map((d) => String(d.label)))}</thead>
                     <tbody>
                       {/* The base every percentage divides by (owner 2026-07-30). */}
-                      <tr className="border-b border-[#E2DDD8] bg-[#F6F1E7]">
+                      <tr className="border-b border-[#E2DDD8] bg-[#F2F5F9]">
                         <td className={`${td} text-left font-semibold`}>SALES REVENUE</td>
                         {csData.map((d, i) => (
                           <Fragment key={String(d.label)}>
                             <td className={`${td} font-semibold border-l border-[#E2DDD8]`}>{rm(d.__sales__ as number)}</td>
-                            <td className={`${td} font-semibold text-[#9A3A2D]`}>
-                              {(rows ?? [])[i]?.forecast?.sales != null ? rm((rows ?? [])[i]!.forecast!.sales!) : "-"}
+                            <td className={`${td} font-semibold text-[#5B6270]`}>
+                              {shownRows[i]?.forecast?.sales != null ? rm(shownRows[i]!.forecast!.sales!) : "-"}
                             </td>
                           </Fragment>
                         ))}
@@ -1208,12 +1529,12 @@ export default function FinanceDashboardPage() {
                       {/* The second base every figure divides by (owner 2026-10-12):
                           what production finished in the period, at selling price.
                           No plan exists for it, so its Forecast is "-". */}
-                      <tr className="border-b border-[#E2DDD8] bg-[#F6F1E7]">
+                      <tr className="border-b border-[#E2DDD8] bg-[#F2F5F9]">
                         <td className={`${td} text-left font-semibold`}>PRODUCTION REVENUE</td>
                         {csData.map((d) => (
                           <Fragment key={String(d.label)}>
                             <td className={`${td} font-semibold border-l border-[#E2DDD8]`}>{rm(d.__prod__ as number | null)}</td>
-                            <td className={`${td} font-semibold text-[#9A3A2D]`}>-</td>
+                            <td className={`${td} font-semibold text-[#5B6270]`}>-</td>
                           </Fragment>
                         ))}
                       </tr>
@@ -1238,11 +1559,11 @@ export default function FinanceDashboardPage() {
                                   {amt === null || amt === 0 ? "-" : (
                                     <>
                                       {rm(amt)}
-                                      <PctPair p={p} pp={pp} className={fp === null ? "text-[#9A3A2D]" : over ? "text-[#9A3A2D]" : "text-[#27500A]"} />
+                                      <PctPair p={p} pp={pp} className={fp === null ? "text-[#B4452F]" : over ? "text-[#B4452F]" : "text-[#2F7A3B]"} />
                                     </>
                                   )}
                                 </td>
-                                <td className={`${td} text-[#9A3A2D]`}>
+                                <td className={`${td} text-[#5B6270]`}>
                                   {fc === null ? "-" : (
                                     <>
                                       {rm(fc)}
@@ -1255,7 +1576,7 @@ export default function FinanceDashboardPage() {
                           })}
                         </tr>
                       ))}
-                      <tr className="border-b border-[#E2DDD8] bg-[#F7F4EF] font-semibold">
+                      <tr className="border-b border-[#E2DDD8] bg-[#E9F2F1] font-semibold">
                         <td className={`${td} text-left`}>TOTAL</td>
                         {csData.map((d) => {
                           const sum = d.__sum__ as number;
@@ -1269,11 +1590,11 @@ export default function FinanceDashboardPage() {
                                 {sum === 0 ? "-" : (
                                   <>
                                     {rm(sum)}
-                                    <PctPair p={p} pp={d.__sumppct__ as number | null} className={fp === null ? "text-[#6B5C32]" : over ? "text-[#9A3A2D]" : "text-[#27500A]"} />
+                                    <PctPair p={p} pp={d.__sumppct__ as number | null} className={fp === null ? "text-[#374151]" : over ? "text-[#B4452F]" : "text-[#2F7A3B]"} />
                                   </>
                                 )}
                               </td>
-                              <td className={`${td} text-[#9A3A2D]`}>
+                              <td className={`${td} text-[#5B6270]`}>
                                 {fcSum === null ? "-" : (
                                   <>
                                     {rm(fcSum)}
@@ -1299,8 +1620,9 @@ export default function FinanceDashboardPage() {
               active={csFocusEff}
               onTab={(k) => setCsFocus(k)}
               data={csTrend}
-              bars={[{ key: "amount", name: csMeasure === "spend" ? "Spend" : csMeasure === "purchase" ? "Purchase" : "Closing stock", color: GOLD }]}
-              line={{ key: "forecast", name: "Forecast", color: RUST, dashed: true }}
+              fadeKey="ahead"
+              bars={[{ key: "bar", name: csMeasure === "spend" ? "Spend" : csMeasure === "purchase" ? "Purchase" : "Closing stock", color: CH.actual }]}
+              line={{ key: "forecast", name: "Forecast", color: CH.fc, dashed: true }}
               footer={
                 /* Split per month like the Cost Structure table above (owner
                    2026-08-06: 「material trend 也做成分栏」). Two rows instead
@@ -1310,12 +1632,12 @@ export default function FinanceDashboardPage() {
                 <table data-fin-list data-fin-stick className="w-full">
                   <thead>{periodHeadSplit(csTrend.map((d) => d.label))}</thead>
                   <tbody>
-                    <tr className="border-b border-[#E2DDD8] bg-[#F6F1E7]">
+                    <tr className="border-b border-[#E2DDD8] bg-[#F2F5F9]">
                       <td className={`${td} text-left font-semibold`}>REVENUE</td>
                       {csTrend.map((d) => (
                         <Fragment key={d.label}>
                           <td className={`${td} font-semibold border-l border-[#E2DDD8]`}>{rm(d.sales)}</td>
-                          <td className={`${td} font-semibold text-[#9A3A2D]`}>{d.forecastSales === null ? "-" : rm(d.forecastSales)}</td>
+                          <td className={`${td} font-semibold text-[#5B6270]`}>{d.forecastSales === null ? "-" : rm(d.forecastSales)}</td>
                         </Fragment>
                       ))}
                     </tr>
@@ -1324,12 +1646,12 @@ export default function FinanceDashboardPage() {
                       {csTrend.map((d) => (
                         <Fragment key={d.label}>
                           <td className={`${td} border-l border-[#E2DDD8]`}>{rm(d.amount)}</td>
-                          <td className={`${td} text-[#9A3A2D]`}>{d.forecast === null ? "-" : rm(d.forecast)}</td>
+                          <td className={`${td} text-[#5B6270]`}>{d.forecast === null ? "-" : rm(d.forecast)}</td>
                         </Fragment>
                       ))}
                     </tr>
                     <tr>
-                      <td className={`${td} text-left font-medium text-[#6B5C32]`}>% of sales</td>
+                      <td className={`${td} text-left font-medium text-[#374151]`}>% of sales</td>
                       {csTrend.map((d) => {
                         // Over target reads rust, at or under reads green — the
                         // same signal the Cost Structure table carries, and it
@@ -1337,10 +1659,10 @@ export default function FinanceDashboardPage() {
                         const over = d.pct !== null && d.forecastPct !== null && d.pct > d.forecastPct;
                         return (
                           <Fragment key={d.label}>
-                            <td className={`${td} border-l border-[#E2DDD8] ${d.forecastPct === null ? "text-[#6B5C32]" : over ? "text-[#9A3A2D]" : "text-[#27500A]"}`}>
+                            <td className={`${td} border-l border-[#E2DDD8] ${d.forecastPct === null ? "text-[#374151]" : over ? "text-[#B4452F]" : "text-[#2F7A3B]"}`}>
                               {d.pct === null ? "-" : `${d.pct.toFixed(2)}%`}
                             </td>
-                            <td className={`${td} text-[#9A3A2D]`}>{d.forecastPct === null ? "-" : `${d.forecastPct.toFixed(2)}%`}</td>
+                            <td className={`${td} text-[#5B6270]`}>{d.forecastPct === null ? "-" : `${d.forecastPct.toFixed(2)}%`}</td>
                           </Fragment>
                         );
                       })}
@@ -1362,58 +1684,120 @@ export default function FinanceDashboardPage() {
             active={cfTab}
             onTab={(k) => setCfTab(k as typeof cfTab)}
             data={cfData}
-            bars={[{ key: "inflow", name: "Money in", color: "#4F7C3A" }, { key: "outflow", name: "Money out", color: RUST }]}
-            line={{ key: "net", name: "Net change", color: TEAL }}
+            fadeKey="ahead"
+            bars={[{ key: "inflow", name: "Money in", color: CH.in }, { key: "outflowUp", name: "Money out", color: CH.out }]}
+            line={{ key: "value", name: CF_TAB_LABEL[cfTab], color: CH.net }}
+            extraLines={[
+              { key: "fcPnl", name: `${CF_TAB_LABEL[cfTab]} forecast (P&L)`, color: CH.fc, dashed: true },
+              { key: "fcDocs", name: `${CF_TAB_LABEL[cfTab]} forecast (documents)`, color: CH.teal, dashed: true },
+            ]}
             footer={
               <>
                 <div className="mb-2 flex items-center gap-2">
-                  {([["summary", "Summary"], ["detail", "Detail"]] as const).map(([k, l]) => (
-                    <button key={k} onClick={() => setCfView(k)}
-                      className={`rounded-md border px-2.5 py-1 text-xs cursor-pointer ${cfView === k ? "bg-[#3E6570] text-white border-[#3E6570]" : "bg-white text-[#4B5563] border-[#E2DDD8] hover:bg-[#F0ECE9]"}`}>{l}</button>
-                  ))}
-                  <span className="text-[11px] text-[#9CA3AF]">Detail lists every account that moved cash.</span>
+                  <SegmentedSwitch tone="pill" label="Cash flow view" value={cfView} onChange={setCfView}
+                    options={[{ key: "summary", label: "Summary" }, { key: "detail", label: "Detail" }]} />
+                  <span className="text-[11px] text-[#9CA3AF]">Detail lists every account, actual beside forecast.</span>
+                  {cashFc === null && <span className="text-[11px] text-[#9C6F1E]" data-dash-fc-loading="">Loading forecast…</span>}
                 </div>
                 <table data-fin-list data-fin-stick className="w-full">
                   <thead>{periodHead(cfData.map((d) => d.label))}</thead>
                   <tbody>
-                    <tr><td className={`${td} text-left font-medium text-[#4F7C3A]`}>Money in</td>{cfData.map((d) => <td key={d.label} className={`${td} text-[#4F7C3A]`}>{rm(d.inflow as number)}</td>)}</tr>
-                    <tr><td className={`${td} text-left font-medium text-[#9A3A2D]`}>Money out</td>{cfData.map((d) => <td key={d.label} className={`${td} text-[#9A3A2D]`}>{rm(d.outflow as number)}</td>)}</tr>
-                    <tr><td className={`${td} text-left font-medium`}>{cfTab === "freeCashFlow" ? "Free cash flow" : cfTab[0].toUpperCase() + cfTab.slice(1)}</td>{cfData.map((d) => <td key={d.label} className={`${td} ${(d.value as number) < 0 ? "text-[#9A3A2D]" : ""}`}>{rm(d.value as number)}</td>)}</tr>
-                    <tr className="bg-[#F7F4EF]"><td className={`${td} text-left font-semibold`}>Net change</td>{cfData.map((d) => <td key={d.label} className={`${td} font-semibold ${(d.net as number) < 0 ? "text-[#9A3A2D]" : ""}`}>{rm(d.net as number)}</td>)}</tr>
-                    {cfView === "detail" &&
-                      cfSections.map((sec) => {
-                        const open = cfOpenSection === sec.name;
-                        return (
-                          <Fragment key={sec.name}>
-                            <tr className="border-b border-[#F0ECE9] bg-[#F7F4EF]">
-                              <td className={`${td} text-left`}>
-                                <button
-                                  onClick={() => setCfOpenSection(open ? null : sec.name)}
-                                  className="cursor-pointer font-medium text-[#6B5C32] inline-flex items-center gap-1"
-                                >
-                                  {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                                  {sec.name.replace(/_/g, " ")}
-                                  <span className="text-[10px] font-normal text-[#9CA3AF]">({sec.rows.length})</span>
-                                </button>
-                              </td>
-                              {sec.totals.map((v, i) => (
-                                <td key={i} className={`${td} font-medium ${v < 0 ? "text-[#9A3A2D]" : v > 0 ? "text-[#4F7C3A]" : ""}`}>{v === 0 ? "-" : rm(v)}</td>
-                              ))}
-                            </tr>
-                            {open &&
-                              sec.rows.map((l) => (
-                                <tr key={l.key} className="border-b border-[#F0ECE9]">
-                                  <td className={`${td} text-left pl-8 text-[#4B5563]`}>{l.label}</td>
-                                  {l.values.map((v, i) => (
-                                    <td key={i} className={`${td} ${v < 0 ? "text-[#9A3A2D]" : v > 0 ? "text-[#4F7C3A]" : ""}`}>{v === 0 ? "-" : rm(v)}</td>
-                                  ))}
-                                </tr>
-                              ))}
-                          </Fragment>
-                        );
-                      })}
+                    <tr><td className={`${td} text-left font-medium text-[#2F7A3B]`}>Money in</td>{cfData.map((d) => <td key={d.label} className={`${td} text-[#2F7A3B]`}>{rm(d.inflow as number)}</td>)}</tr>
+                    <tr><td className={`${td} text-left font-medium`}>Money out</td>{cfData.map((d) => <td key={d.label} className={td}>{rm(d.outflow as number)}</td>)}</tr>
+                    <tr><td className={`${td} text-left font-medium`}>{cfTab === "freeCashFlow" ? "Free cash flow" : cfTab[0].toUpperCase() + cfTab.slice(1)}</td>{cfData.map((d) => <td key={d.label} className={`${td} ${(d.value as number) < 0 ? "text-[#B4452F]" : ""}`}>{rm(d.value as number)}</td>)}</tr>
+                    <tr className="bg-[#FBF9F6]"><td className={`${td} text-left font-semibold`}>Net change</td>{cfData.map((d) => <td key={d.label} className={`${td} font-semibold ${(d.net as number) < 0 ? "text-[#B4452F]" : ""}`}>{rm(d.net as number)}</td>)}</tr>
+                    {/* The two Cash Flow forecasts of the tab picked, and how the
+                        actual compares (owner 2026-11-23 「不可以都显示吗？」). */}
+                    <tr data-dash-cf-fc="pnl"><td className={`${td} text-left font-medium text-[#5B6270]`}>{CF_TAB_LABEL[cfTab]} forecast (P&L)</td>{cfData.map((d) => <td key={d.label} className={`${td} text-[#5B6270]`}>{rm(d.fcPnl)}</td>)}</tr>
+                    <tr data-dash-cf-fc="docs"><td className={`${td} text-left font-medium text-[#5B6270]`}>{CF_TAB_LABEL[cfTab]} forecast (documents)</td>{cfData.map((d) => <td key={d.label} className={`${td} text-[#5B6270]`}>{rm(d.fcDocs)}</td>)}</tr>
+                    {(["fcPnl", "fcDocs"] as const).map((k) => (
+                      <tr key={k} className="bg-[#FBF9F6]">
+                        <td className={`${td} text-left font-semibold`}>vs Forecast ({k === "fcPnl" ? "P&L" : "documents"})</td>
+                        {cfData.map((d) => {
+                          const gap = d.value !== null && d[k] !== null ? (d.value as number) - (d[k] as number) : null;
+                          return (
+                            <td key={d.label} className={`${td} font-semibold ${(gap ?? 0) < 0 ? "text-[#B4452F]" : "text-[#2F7A3B]"}`}>
+                              {gap === null ? "-" : `${gap > 0 ? "+" : ""}${rm(gap)}`}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
+                {cfView === "detail" && (
+                  <div className="mt-4 space-y-2" data-dash-cf-detail="">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-semibold text-[#374151]">Forecast from</span>
+                      <SegmentedSwitch tone="pill" label="Detail forecast basis" value={cfDetailBasis} onChange={setCfDetailBasis}
+                        options={[{ key: "pnl", label: "Forecast P&L" }, { key: "docs", label: "Open documents" }]} />
+                      <span className="text-[11px] text-[#9CA3AF]">Sections in the Cash Flow statement's order; open one for its accounts.</span>
+                    </div>
+                    <table data-fin-list data-fin-stick className="w-full">
+                      <thead>{periodHeadSplit(cfData.map((d) => d.label))}</thead>
+                      <tbody>
+                        {cfSections.map((sec) => {
+                          const open = cfOpenSection === sec.section;
+                          return (
+                            <Fragment key={sec.section}>
+                              <tr data-fin-reveal="" className="border-b border-[#F0ECE9] bg-[#F7F7F5]">
+                                <td className={tdName}>
+                                  <button
+                                    onClick={() => setCfOpenSection(open ? null : sec.section)}
+                                    className="cursor-pointer font-medium text-[#6B5C32] inline-flex items-center gap-1 whitespace-nowrap"
+                                  >
+                                    {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                                    {sec.label}
+                                    <span className="text-[10px] font-normal text-[#9CA3AF]">({sec.groups.length || sec.lines.length})</span>
+                                  </button>
+                                </td>
+                                {sec.totals.map((c, i) => <DetailPair key={i} c={c} strong />)}
+                              </tr>
+                              {/* A section with the statement's own groups opens to
+                                  them (comparable Actual | Forecast), each group
+                                  to its lines; otherwise straight to its lines. */}
+                              {open && sec.groups.length > 0 &&
+                                sec.groups.map((g) => {
+                                  const gOpen = cfOpenGroup === g.id;
+                                  return (
+                                    <Fragment key={g.id}>
+                                      <tr data-fin-reveal="" data-dash-cf-group="" className="border-b border-[#F0ECE9]">
+                                        <td className={`${tdName} pl-6`}>
+                                          <button
+                                            onClick={() => setCfOpenGroup(gOpen ? null : g.id)}
+                                            className="cursor-pointer text-[#374151] inline-flex items-center gap-1 whitespace-nowrap"
+                                          >
+                                            {gOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                                            {g.label}
+                                            <span className="text-[10px] font-normal text-[#9CA3AF]">({g.lines.length})</span>
+                                          </button>
+                                        </td>
+                                        {g.totals.map((c, i) => <DetailPair key={i} c={c} />)}
+                                      </tr>
+                                      {gOpen &&
+                                        g.lines.map((l) => (
+                                          <tr key={l.key} data-fin-reveal="" className="border-b border-[#F0ECE9]">
+                                            <td className={`${tdName} pl-12 text-[#6B7280]`}>{l.label}</td>
+                                            {l.cells.map((c, i) => <DetailPair key={i} c={c} />)}
+                                          </tr>
+                                        ))}
+                                    </Fragment>
+                                  );
+                                })}
+                              {open && sec.groups.length === 0 &&
+                                sec.lines.map((l) => (
+                                  <tr key={l.key} data-fin-reveal="" className="border-b border-[#F0ECE9]">
+                                    <td className={`${tdName} pl-8 text-[#4B5563]`}>{l.label}</td>
+                                    {l.cells.map((c, i) => <DetailPair key={i} c={c} />)}
+                                  </tr>
+                                ))}
+                            </Fragment>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </>
             }
           />
@@ -1424,23 +1808,53 @@ export default function FinanceDashboardPage() {
             active=""
             onTab={() => {}}
             data={bsData}
+            fadeKey="ahead"
             bars={[
-              { key: "assets", name: "Total assets", color: GOLD },
-              { key: "liabilities", name: "Total liabilities", color: "#C9B98A" },
+              { key: "assets", name: "Total assets", color: CH.assets },
+              { key: "liabilities", name: "Total liabilities", color: CH.liab },
             ]}
-            line={{ key: "debtPct", name: "Debt to assets %", color: RUST, axis: "right" }}
+            line={{ key: "debtPct", name: "Debt to assets %", color: CH.net, axis: "right" }}
             footer={
               bsData.length === 0 ? (
                 <p className="text-xs text-[#9CA3AF]">Balances start at the opening date — nothing before it.</p>
               ) : (
+                <>
+                {bsFc === null && <p className="mb-1 text-[11px] text-[#9C6F1E]" data-dash-fc-loading="">Loading forecast…</p>}
                 <table data-fin-list data-fin-stick className="w-full">
                   <thead>{periodHead(bsData.map((d) => d.label))}</thead>
                   <tbody>
                     <tr><td className={`${td} text-left font-medium`}>Total assets</td>{bsData.map((d) => <td key={d.label} className={td}>{rm(d.assets)}</td>)}</tr>
                     <tr><td className={`${td} text-left font-medium`}>Total liabilities</td>{bsData.map((d) => <td key={d.label} className={td}>{rm(d.liabilities)}</td>)}</tr>
-                    <tr><td className={`${td} text-left font-medium text-[#9A3A2D]`}>Debt to assets</td>{bsData.map((d) => <td key={d.label} className={`${td} text-[#9A3A2D]`}>{d.debtPct === null ? "-" : `${d.debtPct.toFixed(2)}%`}</td>)}</tr>
+                    <tr><td className={`${td} text-left font-medium`}>Debt to assets</td>{bsData.map((d) => <td key={d.label} className={td}>{d.debtPct === null ? "-" : `${d.debtPct.toFixed(2)}%`}</td>)}</tr>
+                    {/* This month: actual beside the Forecast Balance Sheet, and the gap. */}
+                    {bsData.some((d) => d.fcAssets !== null) && (
+                      <>
+                        <tr data-dash-bs-vs="fc-assets"><td className={`${td} text-left font-medium text-[#5B6270]`}>Forecast total assets</td>{bsData.map((d) => <td key={d.label} className={`${td} text-[#5B6270]`}>{rm(d.fcAssets)}</td>)}</tr>
+                        <tr data-dash-bs-vs="fc-liab"><td className={`${td} text-left font-medium text-[#5B6270]`}>Forecast total liabilities</td>{bsData.map((d) => <td key={d.label} className={`${td} text-[#5B6270]`}>{rm(d.fcLiabilities)}</td>)}</tr>
+                        <tr data-dash-bs-vs="fc-debt"><td className={`${td} text-left font-medium text-[#5B6270]`}>Forecast debt to assets</td>{bsData.map((d) => <td key={d.label} className={`${td} text-[#5B6270]`}>{d.fcDebtPct === null ? "-" : `${d.fcDebtPct.toFixed(2)}%`}</td>)}</tr>
+                        {([["assets", "fcAssets", "vs Forecast (assets)"], ["liabilities", "fcLiabilities", "vs Forecast (liabilities)"]] as const).map(([a, f, name]) => (
+                          <tr key={f} className="bg-[#FBF9F6]" data-dash-bs-vs={`gap-${a}`}>
+                            <td className={`${td} text-left font-semibold`}>{name}</td>
+                            {bsData.map((d) => {
+                              const gap = d[f] === null ? null : d[a] - (d[f] as number);
+                              return <td key={d.label} className={`${td} font-semibold`}>{gap === null ? "-" : `${gap > 0 ? "+" : ""}${rm(gap)}`}</td>;
+                            })}
+                          </tr>
+                        ))}
+                      </>
+                    )}
                   </tbody>
+                  {bsData.some((d) => d.ahead) && (
+                    <tfoot>
+                      <tr><td colSpan={bsData.length + 1} className="px-2 pt-2 text-left text-[11px] text-[#9CA3AF]" data-dash-bs-fc-note="">
+                        (F) = the Forecast Balance Sheet: last month-end's sheet moved by the Forecast P&L and the Cash Flow forecast. Faded bars are forecast.
+                        {bsData.some((d) => d.fcAssets !== null && d.partial) && " A month marked * is to date; its forecast is the month-end, so the gap closes as the month runs."}
+                        {bsData.some((d) => d.fcAssets !== null && !d.partial && !d.ahead) && " A past month's forecast is worked out from the month-end before it with that month's Forecast P&L."}
+                      </td></tr>
+                    </tfoot>
+                  )}
                 </table>
+                </>
               )
             }
           />
@@ -1458,7 +1872,10 @@ export default function FinanceDashboardPage() {
             active={ratioTab}
             onTab={(k) => setRatioTab(k as typeof ratioTab)}
             data={ratioData}
-            bars={[{ key: "value", name: /Pct$/.test(ratioTab) ? "%" : "Ratio", color: TEAL }]}
+            fadeKey="ahead"
+            bars={[{ key: "value", name: /Pct$/.test(ratioTab) ? "%" : "Ratio", color: CH.single }]}
+            extraLines={ratioData.some((d) => d.fc !== null) ? [{ key: "fc", name: "Forecast", color: CH.fc, dashed: true }] : []}
+            yFormat={(v) => ratioTick(v, /Pct$/.test(ratioTab))}
             footer={
               <table data-fin-list data-fin-stick className="w-full">
                 <thead>{periodHead(ratioData.map((d) => d.label))}</thead>
@@ -1466,12 +1883,35 @@ export default function FinanceDashboardPage() {
                   <tr>
                     <td className={`${td} text-left font-medium`}>{/Pct$/.test(ratioTab) ? "Percent" : "Ratio"}</td>
                     {ratioData.map((d) => (
-                      <td key={d.label} className={`${td} ${(d.value ?? 0) < 0 ? "text-[#9A3A2D]" : ""}`}>
-                        {d.value === null ? "-" : `${(d.value as number).toFixed(2)}${/Pct$/.test(ratioTab) ? "%" : ""}`}
+                      <td key={d.label} className={`${td} ${(d.value ?? 0) < 0 ? "text-[#B4452F]" : ""}`}>
+                        {ratioCell(d.value, /Pct$/.test(ratioTab))}
                       </td>
                     ))}
                   </tr>
+                  {/* A period that has happened beside its forecast, and the gap. */}
+                  {ratioData.some((d) => d.fc !== null) && (
+                    <>
+                      <tr data-dash-ratio-vs="fc">
+                        <td className={`${td} text-left font-medium text-[#5B6270]`}>Forecast</td>
+                        {ratioData.map((d) => <td key={d.label} className={`${td} text-[#5B6270]`}>{ratioCell(d.fc, /Pct$/.test(ratioTab))}</td>)}
+                      </tr>
+                      <tr className="bg-[#FBF9F6]" data-dash-ratio-vs="gap">
+                        <td className={`${td} text-left font-semibold`}>vs Forecast</td>
+                        {ratioData.map((d) => {
+                          const gap = d.fc === null || d.value === null ? null : Math.round((d.value - d.fc) * 100) / 100;
+                          return <td key={d.label} className={`${td} font-semibold`}>{gap === null ? "-" : `${gap > 0 ? "+" : ""}${ratioCell(gap, /Pct$/.test(ratioTab))}`}</td>;
+                        })}
+                      </tr>
+                    </>
+                  )}
                 </tbody>
+                {ratioData.some((d) => d.ahead || d.fc !== null) && (
+                  <tfoot>
+                    <tr><td colSpan={ratioData.length + 1} className="px-2 pt-2 text-left text-[11px] text-[#9CA3AF]" data-dash-ratio-fc-note="">
+                      (F) and Forecast = the ratio worked out from the Forecast P&L and the Forecast Balance Sheet. Faded bars are forecast. A month with no Forecast P&L shows "-".
+                    </td></tr>
+                  </tfoot>
+                )}
               </table>
             }
           />

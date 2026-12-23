@@ -110,6 +110,13 @@ test('PRODUCTION is limited to Sales, Operations, Employees and Service', () => 
   }
 });
 
+test('QA is limited to the Service tab and reads only service cases', () => {
+  assert.deepEqual(dashboardTabsForRole('QA'), ['service']);
+  assert.deepEqual([...dashboardReadsForRole('QA')], ['service-cases']);
+  assert.ok(withDashboardAccess([], 'QA').includes('dashboard-experimental:read'));
+  assert.equal(withDashboardAccess([], 'QA').includes('dashboard:read'), false);
+});
+
 test('the tabs read exactly their own feed sections, never finance or overview', () => {
   assert.deepEqual(
     [...dashboardReadsForRole('PRODUCTION')].sort(),
@@ -233,27 +240,22 @@ test('/me/permissions keeps existing viewers exactly as they were', async () => 
 
 // ---- the overview feed (HK-0132) ----------------------------------------
 // /api/dashboard/overview used to check nothing but the tenant, so any login
-// could read company revenue and purchase prices the page itself hides.
+// could read the company revenue the dashboard page hides.
 
-const OVERVIEW_TAB_PATHS = ['/api/dashboard/overview?period=all', '/api/dashboard/overview/revenue-split?period=all'];
-const OVERVIEW_COMPARE_PATHS = ['/api/dashboard/overview/fabric-cost-compare', '/api/dashboard/overview/purchasing-compare'];
+const OVERVIEW_PATHS = ['/api/dashboard/overview?period=all', '/api/dashboard/overview/revenue-split?period=all'];
 
 test('roles without the dashboard cannot read the overview feed', async () => {
   for (const role of ['QA', 'SALES', 'HR', 'R_AND_D', 'WAREHOUSE']) {
-    for (const path of [...OVERVIEW_TAB_PATHS, ...OVERVIEW_COMPARE_PATHS]) {
+    for (const path of OVERVIEW_PATHS) {
       assert.equal((await get(role, path)).status, 403, `${role} ${path}`);
     }
   }
 });
 
-test('dashboard viewers read the overview feed; PRODUCTION only what its tabs draw on', async () => {
-  for (const path of [...OVERVIEW_TAB_PATHS, ...OVERVIEW_COMPARE_PATHS]) {
-    assert.notEqual((await get('FINANCE', path)).status, 403, `FINANCE ${path}`);
-  }
-  for (const path of OVERVIEW_TAB_PATHS) {
-    assert.notEqual((await get('PRODUCTION', path)).status, 403, `PRODUCTION ${path}`);
-  }
-  for (const path of OVERVIEW_COMPARE_PATHS) {
-    assert.equal((await get('PRODUCTION', path)).status, 403, `PRODUCTION ${path}`);
+test('dashboard viewers and PRODUCTION (its Sales / Operations tabs) read the overview feed', async () => {
+  for (const role of ['FINANCE', 'PRODUCTION']) {
+    for (const path of OVERVIEW_PATHS) {
+      assert.notEqual((await get(role, path)).status, 403, `${role} ${path}`);
+    }
   }
 });

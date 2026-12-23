@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { deptName } from "./ops-floor-lib";
-import { isOutsourced } from "./dashboard-shared-lib";
+import { isOutsourced, countsOn } from "./dashboard-shared-lib";
 import type { OverdueSetsSummary } from "@/api/lib/customer-overdue-sets";
 
 // "Today's problems" tiles — shared by the desktop strip (ProblemsStrip.tsx)
@@ -16,12 +16,12 @@ type Feed = {
   employee?: {
     workers?: { id: string; name: string | null; empNo?: string | null; countsToHeadcount: boolean }[];
     attendance?: { employeeId: string | null; date: string | null; clockIn: string | null; clockOut: string | null }[];
-    performance?: { byDay?: { date: string; workers?: { workerId: string; workingMinutes: number; productionMinutes: number }[] }[] };
+    performance?: { byDay?: { date: string; workers?: { workerId: string; workingMinutes: number; productionMinutes: number; isHelper?: boolean }[] }[] };
   } | null;
 };
 
 export type Tone = "bad" | "warn" | "ok" | "info";
-export type Tile = { key: string; tab: string; sub?: string; anchor?: string; value: string; label: string; hint?: string; tone: Tone };
+export type Tile = { key: string; tab: string; sub?: string; anchor?: string; value: string; label: string; hint?: string; tone: Tone; /** The day the tile was computed for (YYYY-MM-DD); "absent" and "eff" only. The phone Home opens the matching Employees drill on it. */ date?: string };
 
 export const TONE: Record<Tone, { bar: string; value: string }> = {
   bad: { bar: "#DC2626", value: "#B91C1C" },
@@ -36,10 +36,10 @@ const LOW_EFF_PCT = 75;
 // Four tiles only (owner 2026-10-17: "show overdue order, 几个人没来, 效率,
 // service case overdue"): production orders overdue, people not in on the
 // latest attendance day, that day's efficiency, service cases overdue. A fifth,
-// customer sets overdue (sets not yet delivered past the customer's date), was
+// customer sets overdue (sets not yet dispatched past the customer's date), was
 // added 2026-11-05.
 export function useProblemTiles(visibleTabs: readonly string[]): Tile[] {
-  const { data } = useCachedJson<Feed>("/api/dashboard/prototype");
+  const { data } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
   return useMemo<Tile[]>(() => {
     if (!data) return [];
     const out: Tile[] = [];
@@ -68,7 +68,7 @@ export function useProblemTiles(visibleTabs: readonly string[]): Tile[] {
       const [worstCustomer] = overdueSets.customers;
       out.push({
         key: "overdueSets", tab: "sales", anchor: "sales-overdue-sets", value: String(overdueSets.totalSets), label: "Customer sets overdue",
-        hint: worstCustomer ? `most: ${worstCustomer.customerName} (${worstCustomer.overdueSets}) · ${overdueSets.totalOrders} orders` : "all delivered",
+        hint: worstCustomer ? `most: ${worstCustomer.customerName} (${worstCustomer.overdueSets}) · ${overdueSets.totalOrders} orders` : "all dispatched",
         tone: overdueSets.totalSets ? "bad" : "ok",
       });
     }
@@ -82,10 +82,10 @@ export function useProblemTiles(visibleTabs: readonly string[]): Tile[] {
       if (day) {
         const ever = new Set(clocked.map((r) => r.employeeId));
         const inDay = new Set(clocked.filter((r) => r.date === day).map((r) => r.employeeId));
-        const roster = emp.workers.filter((w) => w.countsToHeadcount && !isOutsourced(w) && ever.has(w.id));
+        const roster = emp.workers.filter((w) => countsOn(w, day) && !isOutsourced(w) && ever.has(w.id));
         const absent = roster.filter((w) => !inDay.has(w.id));
         out.push({
-          key: "absent", tab: "people", anchor: "emp-attendance", value: `${absent.length}`,
+          key: "absent", tab: "people", anchor: "emp-attendance", date: day, value: `${absent.length}`,
           label: `Not in · ${day.slice(5)}`,
           hint: absent.length ? absent.map((w) => w.name).slice(0, 2).join(", ") + (absent.length > 2 ? ` +${absent.length - 2}` : "") : `all ${roster.length} in`,
           tone: absent.length ? "bad" : "ok",
@@ -96,13 +96,16 @@ export function useProblemTiles(visibleTabs: readonly string[]): Tile[] {
     if (byDay && byDay.length) {
       const latest = [...byDay].filter((d) => (d.workers ?? []).some((w) => w.workingMinutes > 0)).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
       if (latest) {
+        // Helpers / 杂工 (owner 2026-11-11): left out of production efficiency
+        // and never counted as "under" — they have no personal efficiency.
+        // Owner 2026-12-09 「helper 也要有output的」: helpers count too (Overall).
         const ws = latest.workers ?? [];
         const work = ws.reduce((a, w) => a + w.workingMinutes, 0);
         const prodMin = ws.reduce((a, w) => a + w.productionMinutes, 0);
         const eff = work > 0 ? (prodMin / work) * 100 : null;
         const low = ws.filter((w) => w.workingMinutes >= 60 && (w.productionMinutes / w.workingMinutes) * 100 < LOW_EFF_PCT).length;
         out.push({
-          key: "eff", tab: "people", value: eff == null ? "—" : `${eff.toFixed(0)}%`,
+          key: "eff", tab: "people", date: latest.date, value: eff == null ? "—" : `${eff.toFixed(0)}%`,
           label: `Efficiency · ${latest.date.slice(5)}`,
           hint: `${low} worker${low === 1 ? "" : "s"} under ${LOW_EFF_PCT}%`,
           tone: eff == null ? "info" : eff >= 100 ? "ok" : eff >= 85 ? "warn" : "bad",

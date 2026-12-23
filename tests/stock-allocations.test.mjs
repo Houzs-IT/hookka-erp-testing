@@ -473,7 +473,7 @@ test("no code path UPDATEs or DELETEs an allocation row", () => {
 });
 
 test("the migration and the runtime self-apply declare the same table", () => {
-  const mig = read("migrations-postgres/0237_stock_allocations.sql");
+  const mig = read("migrations-postgres/0252_stock_allocations.sql");
   const lib = read("src/api/lib/stock-allocations.ts");
   for (const col of [
     "product_code",

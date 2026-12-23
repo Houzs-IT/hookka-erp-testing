@@ -34,6 +34,8 @@ export type DetailRow = PayslipRow & {
   lateDays?: { date: string; hours: number }[];
   /** Only some servers send it (outsource piece-rate wages). */
   pieceWagesSen?: number | null;
+  /** Settled KPI payout inside `allowances` (worker KPIs, 2026-12-01). */
+  kpiAllowanceSen?: number | null;
 };
 
 const n = (v: unknown) => Number(v) || 0;
@@ -117,7 +119,8 @@ export function summaryRows(p: DetailRow): Kv[] {
   if (partMonthSen(p) > 1) rows.push(kv("Less: Part-month", less(partMonthSen(p)), "#9A3A2D"));
   if (typeof p.pieceWagesSen === "number" && p.pieceWagesSen > 0) rows.push(kv("Piece wages", sen(p.pieceWagesSen)));
   rows.push(kv("Total OT", sen(p.totalOT), "#6B5C32"));
-  if (n(p.allowances) > 0) rows.push(kv("Allowances", sen(p.allowances)));
+  if (n(p.kpiAllowanceSen) > 0) rows.push(kv("KPI allowance", sen(p.kpiAllowanceSen)));
+  if (n(p.allowances) - n(p.kpiAllowanceSen) > 0) rows.push(kv("Allowances", sen(n(p.allowances) - n(p.kpiAllowanceSen))));
   rows.push(kv("Gross Pay", sen(p.grossPay), "#1F1D1B", 700, true));
   rows.push(kv("Less: Deductions", less(p.totalDeductions), "#9A3A2D"));
   if (n(p.advanceDeductionSen) > 0) rows.push(kv("Less: Salary advance already taken", less(p.advanceDeductionSen), "#9A3A2D"));

@@ -38,7 +38,6 @@ function Picker({ active }: { active: ViewAs | null }) {
   const [status, setStatus] = useState<string | null>(LOADING);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    setStatus(LOADING);
     // An empty header beats the tab's pick (see api-client.ts), so the list
     // is always read as you, even while viewing as someone without users:read.
     fetch("/api/users", { headers: { [STAGING_VIEW_AS_HEADER]: "" } })
@@ -81,7 +80,7 @@ function Picker({ active }: { active: ViewAs | null }) {
           apply(u ? { id: u.id, role: u.role, name: u.displayName || u.email } : null);
         }}
         onMouseDown={() => {
-          if (status && status !== LOADING) setAttempt((n) => n + 1);
+          if (status && status !== LOADING) { setStatus(LOADING); setAttempt((n) => n + 1); }
         }}
         aria-label="View as user"
         className="absolute inset-0 cursor-pointer bg-white text-gray-900 opacity-0"

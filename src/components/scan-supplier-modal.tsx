@@ -54,6 +54,10 @@ import {
 import { bestMatch } from "@/lib/party-fuzzy-match";
 import { roundUnitPriceSen, lineTotalSen, allocateDiscountSen } from "@/lib/unit-price";
 import { resolvePoLink, splitPoRefs } from "@/lib/po-ref-match";
+import { PiLineUomCell } from "@/components/pi-line-uom-cell";
+import { scanPiLineUnit } from "@/lib/scan-pi-line-uom";
+import { rmUnitsFrom } from "@/lib/material-variants";
+import { getVariantsConfigSync } from "@/lib/kv-config";
 import {
   allocateLinesToPos,
   allocatedPoIds,
@@ -86,6 +90,8 @@ import {
 } from "@/lib/scan-queue-client";
 import { compressScanFile } from "@/lib/compress-scan-pdf";
 import { useIdempotencyKeys } from "@/lib/idempotency-key";
+import { todayYmdMY } from "@/lib/utils";
+import { useDiscardGuard } from "@/lib/use-discard-guard";
 
 // ─── Shared types (kept exported for callers) ─────────────────────────────
 
@@ -282,6 +288,26 @@ function poOrderedFor(
     found = true;
   }
   return found ? { poNo: po.poNo, ordered } : null;
+}
+
+/** HK-0169: the PO line's unit, and the unit (and PO-unit cover) this scanned line saves. */
+function scanLineUnitFor(
+  line: { uom?: string | null; poQty?: number | null; poId?: string | null; poItemId?: string | null },
+  purchaseOrders: PurchaseOrder[],
+) {
+  const poUnit = line.poItemId
+    ? purchaseOrders.find((p) => p.id === line.poId)?.items?.find((it) => it.id === line.poItemId)?.unit ?? null
+    : null;
+  return { poUnit, ...scanPiLineUnit(line, poUnit, rmUnitsFrom(getVariantsConfigSync())) };
+}
+
+/** What a scanned PI line draws from its PO, in the PO unit: the cover when billed in another unit (HK-0169). */
+function scanLineBilledForPo(
+  line: { qty: number; uom?: string | null; poQty?: number | null; poId?: string | null; poItemId?: string | null },
+  purchaseOrders: PurchaseOrder[],
+): number {
+  const unit = scanLineUnitFor(line, purchaseOrders);
+  return unit.uom ? unit.poQty ?? 0 : Number(line.qty) || 0;
 }
 
 /**
@@ -763,12 +789,17 @@ function ApplyModeModal({
     close();
   };
 
+  // A scanned result under review is work to lose: Esc or a backdrop click
+  // asks "Discard your changes?" first; nothing happens mid-scan / mid-apply
+  // (review pass 2 C2-1 follow-up). ✕ / Cancel still close at once.
+  const guard = useDiscardGuard({ open, dirty: phase === "review", busy: phase === "scanning" || applying, onClose: close });
+
   if (!open) return null;
   const lines = ex?.lines ?? [];
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center">
-      <div className="absolute inset-0 bg-black/40" onClick={close} />
+      <div className="absolute inset-0 bg-black/40" onMouseDown={guard.onBackdrop} />
       <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-3xl mx-4 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between p-5 border-b border-[#E2DDD8]">
           <h2 className="text-lg font-semibold text-[#1F1D1B] flex items-center gap-2">
@@ -1029,6 +1060,10 @@ type PreviewLine = {
    * and the header PO is display only.
    */
   poId?: string | null;
+  /** ...and the PO LINE (T-006 R8), so a line with no material code is still capped. */
+  poItemId?: string | null;
+  /** HK-0169: billed in another unit than the PO line, how much of the PO line it covers (PO unit). */
+  poQty?: number | null;
 };
 
 type PreviewCard = {
@@ -1134,7 +1169,7 @@ function makeBlankLine(): PreviewLine {
 }
 
 function todayISO(): string {
-  return new Date().toISOString().split("T")[0];
+  return todayYmdMY();
 }
 
 function CreatePIWizard({
@@ -1673,6 +1708,7 @@ function CreatePIWizard({
       const allocatedLines = lines.map((l, i) => ({
         ...l,
         poId: allocations[i]?.poId ?? null,
+        poItemId: allocations[i]?.poItemId ?? null,
       }));
       const purchaseOrderId = headerPoId(allocations, namedPoIds);
       const touchedPoIds = allocatedPoIds(allocations);
@@ -1857,6 +1893,10 @@ function CreatePIWizard({
   // document. The key survives a lost response (the retry is the same
   // attempt) and is dropped as soon as the server answers.
   const createPiIdem = useIdempotencyKeys();
+  // The source PDF is uploaded once per card: a fresh upload on retry gives
+  // a new file id, so the retry's body differs and the server answers 422
+  // instead of replaying the PI the lost attempt may have created.
+  const piSourceFileIds = useRef(new Map<string, string>());
 
   const patchLine = (cardId: string, idx: number, patch: Partial<PreviewLine>) =>
     setCards((prev) =>
@@ -2066,6 +2106,17 @@ function CreatePIWizard({
             });
             return;
           }
+          // HK-0169: a line billed in another unit must say how much of its PO line it covers.
+          const noCover = validLines
+            .map((l) => ({ l, u: scanLineUnitFor(l, purchaseOrders) }))
+            .find(({ u }) => u.missingPoQty);
+          if (noCover) {
+            patchCard(card.id, {
+              creating: false,
+              createError: `${noCover.l.materialCode} is billed in ${noCover.u.uom}: fill in how many ${noCover.u.poUnit} of the PO it covers (more than 0)`,
+            });
+            return;
+          }
           // Fix A (owner 2026-06-30): final price-fill sweep before POST.
           // Catches the case where the operator picked / changed the Linked
           // PO after buildCard ran, OR where a price was still missing on
@@ -2111,11 +2162,15 @@ function CreatePIWizard({
                 allocated += lineTaxSen;
               }
             }
+            const unit = scanLineUnitFor(l, purchaseOrders);
             return {
               materialCode: l.materialCode.trim() || null,
               materialName: (l.materialName || l.description).trim(),
               supplierSku: l.supplierSku.trim() || null,
               qty: Number(l.qty) || 0,
+              // HK-0169: the billed unit when it differs from the PO line's, and the PO-unit cover.
+              uom: unit.uom,
+              poQty: unit.poQty,
               // A RATE, not an amount: keep the sub-cent digits. Math.round here
               // turned the supplier's RM 0.055 into RM 0.06 before it ever
               // reached the (now NUMERIC(14,4)) column.
@@ -2129,6 +2184,7 @@ function CreatePIWizard({
               // the header would over-bill one order and wrongly reject a line
               // that is within budget on its own.
               poId: l.poId ?? null,
+              poItemId: l.poItemId ?? null,
               // The catalogue tier is the scanner reading text with nothing to
               // corroborate it — no PO line, no history with this supplier. Now
               // that creating a document teaches a binding, a wrong guess there
@@ -2161,11 +2217,15 @@ function CreatePIWizard({
           // Ungated: a direct upload has no queue row, and gating on one is
           // exactly how the sales side lost a month of originals.
           const sourceOrigin = sourceDocOriginForCard(card);
-          const fileId = await uploadSourceDoc(
-            sourceOrigin,
-            "purchase-invoice-source",
-            card.scanQueueRowId ?? card.id,
-          );
+          let fileId = piSourceFileIds.current.get(card.id);
+          if (!fileId) {
+            fileId = await uploadSourceDoc(
+              sourceOrigin,
+              "purchase-invoice-source",
+              card.scanQueueRowId ?? card.id,
+            ) ?? undefined;
+            if (fileId) piSourceFileIds.current.set(card.id, fileId);
+          }
           if (fileId) payload.sourceDocumentFileId = fileId;
           const res = await createPiIdem.withKey(card.id, (key) =>
             fetch("/api/purchase-invoices", {
@@ -2874,7 +2934,7 @@ function PreviewStep({
       !c.createdPiNo &&
       c.lines.some((l) => {
         const po = poOrderedFor(l, purchaseOrders);
-        return po ? (Number(l.qty) || 0) > po.ordered : false;
+        return po ? scanLineBilledForPo(l, purchaseOrders) > po.ordered : false;
       }),
   );
   // Queue-state split: which uploads are still being read by Claude?
@@ -3199,7 +3259,8 @@ function PICard({
     const byId = new Map(pos.map((p) => [p.id, p]));
     const lines = card.lines.map((l, i) => {
       const poId = allocations[i]?.poId ?? null;
-      return applyPoPriceFill([{ ...l, poId }], byId.get(poId ?? "") ?? null)[0];
+      const poItemId = allocations[i]?.poItemId ?? null;
+      return applyPoPriceFill([{ ...l, poId, poItemId }], byId.get(poId ?? "") ?? null)[0];
     });
     return {
       purchaseOrderIds: nextIds,
@@ -3499,6 +3560,7 @@ function PICard({
                   !!card.supplierId &&
                   !line.supplierSku &&
                   !resolveBindingForMaterial(card.supplierId, line.materialCode);
+                const unit = scanLineUnitFor(line, purchaseOrders);
                 return (
                 <React.Fragment key={i}>
                 <tr className="border-t border-[#EFEAE6] align-top">
@@ -3582,12 +3644,25 @@ function PICard({
                     />
                   </td>
                   <td className="px-1 py-1">
-                    <Input
-                      className="h-8 text-xs"
-                      value={line.uom}
-                      onChange={(e) => onPatchLine(i, { uom: e.target.value })}
-                      disabled={!!card.createdPiNo}
-                    />
+                    {unit.poUnit ? (
+                      // HK-0169: same Unit select + "for __ ROLL" box as the PI form.
+                      <PiLineUomCell
+                        uom={unit.uom ?? unit.poUnit}
+                        poUnit={unit.poUnit}
+                        editable={!card.createdPiNo}
+                        onChange={(u) => onPatchLine(i, { uom: u })}
+                        poQty={unit.poQty}
+                        defaultPoQty={Number(line.qty) || 0}
+                        onPoQtyChange={(q) => onPatchLine(i, { poQty: q })}
+                      />
+                    ) : (
+                      <Input
+                        className="h-8 text-xs"
+                        value={line.uom}
+                        onChange={(e) => onPatchLine(i, { uom: e.target.value })}
+                        disabled={!!card.createdPiNo}
+                      />
+                    )}
                   </td>
                   <td className="px-1 py-1">
                     {/* A RATE, not an amount — suppliers quote piece prices at
@@ -3657,7 +3732,7 @@ function PICard({
                 )}
                 {(() => {
                   const po = poOrderedFor(line, purchaseOrders);
-                  const billed = Number(line.qty) || 0;
+                  const billed = scanLineBilledForPo(line, purchaseOrders);
                   if (!po || billed <= po.ordered) return null;
                   return (
                     <tr className="bg-[#FFF5F0]">

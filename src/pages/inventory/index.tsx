@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef, startTransition } from "react";
-import { cachedFetchJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { cachedFetchJson, invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
 import { type FGItem, type FgDeltas, mergeFgDeltas } from "@/lib/fg-stock";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useToast } from "@/components/ui/toast";
@@ -14,12 +14,14 @@ import {
   Search, Archive, Upload, Download, Trash2, Pencil, Check,
 } from "lucide-react";
 import { BatchImportDialog, type ImportColumn } from "@/components/ui/batch-import-dialog";
+import { FG_IMPORT_COLUMNS, RM_IMPORT_COLUMNS } from "@/lib/import-schemas";
 import { exportImportRows } from "@/components/ui/batch-import-dialog";
 // NOTE: mock arrays were previously imported here and used as the page data
 // source. They are retained only for TYPE imports; all runtime data is now
 // fetched live from D1 via the API. After a D1 clear the UI now correctly
 // renders zero balances instead of baked-in seed values.
-import type { Product, RawMaterial, FGBatch } from "@/types";
+import type { Product, RawMaterial, FGBatch, Supplier } from "@/types";
+import { linkSupplierToRawMaterial, toActiveSupplierOptions } from "./rm-supplier-link";
 import {
   SUCCESS, NEUTRAL,
   INVENTORY_TYPE_COLOR,
@@ -63,6 +65,9 @@ import {
 // One money parser. NOTE: Unit M3 and Fabric Usage on this page are NOT money
 // and deliberately keep `parseFloat`.
 import { moneyFieldToSen } from "@/lib/money-field";
+import { todayYmdMY } from "@/lib/utils";
+import { responseErrorMessage } from "@/lib/response-error";
+import { useDiscardGuard } from "@/lib/use-discard-guard";
 
 // -- FIFO cost column helpers ----------------------------------------------
 // These USED to read from the module-scope `rmBatches`/`fgBatches` mock
@@ -265,7 +270,10 @@ type CreateRMForm = {
   baseUOM: string;
   itemGroup: string;
   balanceQty: number;
+  supplierId: string;
 };
+
+const EMPTY_RM_FORM: CreateRMForm = { itemCode: "", description: "", baseUOM: "PCS", itemGroup: "PLYWOOD", balanceQty: 0, supplierId: "" };
 
 // ============================================================
 // Mock data generation
@@ -1249,7 +1257,7 @@ export default function InventoryPage() {
   // Create RM modal state (declared here so the bulk-generate helpers below can
   // read rmForm / drive showCreateRM).
   const [showCreateRM, setShowCreateRM] = useState(false);
-  const [rmForm, setRmForm] = useState<CreateRMForm>({ itemCode: "", description: "", baseUOM: "PCS", itemGroup: "PLYWOOD", balanceQty: 0 });
+  const [rmForm, setRmForm] = useState<CreateRMForm>(EMPTY_RM_FORM);
   const [rmSaving, setRmSaving] = useState(false);
 
   // ---- Add RM bulk-generate (owner 2026-07-11) -----------------------------
@@ -1318,6 +1326,8 @@ export default function InventoryPage() {
   const rmUnits = useMemo(() => rmUnitsFrom(variantsCfg), [variantsCfg]);
   const rmFormUomChoices = rmUnits;
   const rmFormUom = rmFormUomChoices.includes(rmForm.baseUOM) ? rmForm.baseUOM : rmFormUomChoices[0];
+  const { data: suppliersResponse } = useCachedJson<{ success?: boolean; data?: Supplier[] }>(showCreateRM ? "/api/suppliers" : null);
+  const rmSupplierOptions = useMemo(() => toActiveSupplierOptions(suppliersResponse?.data ?? []), [suppliersResponse]);
   // Units whose balance cannot be typed as a fraction here (all categories).
   const rmWholeUoms = useMemo(() => wholeUomsFrom(variantsCfg?.wholeUoms), [variantsCfg]);
   function toggleWholeUom(uom: string) {
@@ -1875,7 +1885,7 @@ export default function InventoryPage() {
         return;
       }
       if (!res.ok) {
-        toast.error(`Delete failed (HTTP ${res.status}).`);
+        toast.error(await responseErrorMessage(res, "Delete failed"));
         return;
       }
       toast.success(`SKU ${row.code} deleted.`);
@@ -2004,29 +2014,9 @@ export default function InventoryPage() {
   // Template column schemas. ORDER determines column order in the Excel
   // template. The `code` / `itemCode` column is the match key — existing
   // rows with the same key get updated in-place, new keys get created.
-  const fgImportColumns: ImportColumn[] = [
-    { key: "id", label: "ID", hidden: true },
-    { key: "code", label: "Product Code", required: true, example: "2050(A)-(K)", help: "Unique product code" },
-    { key: "name", label: "Product Name", required: true, example: "ROMA BEDFRAME (6FT)" },
-    { key: "category", label: "Category", required: true, enum: ["BEDFRAME", "SOFA", "ACCESSORY"], example: "BEDFRAME" },
-    { key: "baseModel", label: "Base Model", example: "2050(A)", help: "Optional family name grouping" },
-    { key: "sizeCode", label: "Size Code", example: "K", help: "K / Q / S / SS / SK / SP" },
-    { key: "sizeLabel", label: "Size Label", example: "6FT" },
-    { key: "basePriceSen", label: "Base Price (RM)", type: "money", example: 2500, help: "In ringgit, converted to sen internally" },
-    { key: "costPriceSen", label: "Cost Price (RM)", type: "money", example: 1500 },
-    // Metres of fabric, not money - stays a plain number column on purpose.
-    { key: "fabricUsage", label: "Fabric Usage (m)", type: "number", example: 8 },
-  ];
+  const fgImportColumns: ImportColumn[] = FG_IMPORT_COLUMNS;
 
-  const rmImportColumns: ImportColumn[] = [
-    { key: "id", label: "ID", hidden: true },
-    { key: "itemCode", label: "Item Code", required: true, example: "PC151-01", help: "Unique item code" },
-    { key: "description", label: "Description", required: true, example: "Fabric PC151-01 Grey" },
-    { key: "baseUOM", label: "Base UOM", required: true, example: "MTR", help: "One of the units in RM Settings → Units." },
-    { key: "itemGroup", label: "Item Group", required: true, example: "FABRIC", help: "FABRIC / PLYWOOD / FOAM etc." },
-    { key: "balanceQty", label: "Balance Qty", type: "number", example: 0 },
-    { key: "isActive", label: "Active", type: "boolean", example: "TRUE" },
-  ];
+  const rmImportColumns: ImportColumn[] = RM_IMPORT_COLUMNS;
 
   const handleImportFG = async (rows: Record<string, unknown>[]) => {
     const res = await fetch("/api/products/bulk-import", {
@@ -2198,11 +2188,11 @@ export default function InventoryPage() {
                     baseModel: p.baseModel,
                     sizeCode: p.sizeCode,
                     sizeLabel: p.sizeLabel,
-                    basePriceSen: (p.basePriceSen ?? 0) / 100,
-                    costPriceSen: (p.costPriceSen ?? 0) / 100,
+                    basePriceSen: p.basePriceSen == null ? "" : p.basePriceSen / 100, // null = no price; exporting 0 would re-import as a real RM 0
+                    costPriceSen: p.costPriceSen ? p.costPriceSen / 100 : "", // column is NOT NULL DEFAULT 0: 0 = never priced, exported blank
                     fabricUsage: p.fabricUsage,
                   })),
-                  `fg-${new Date().toISOString().slice(0, 10)}.xlsx`,
+                  `fg-${todayYmdMY()}.xlsx`,
                 )
               }
             >
@@ -2660,7 +2650,7 @@ export default function InventoryPage() {
                     balanceQty: r.balanceQty,
                     isActive: r.isActive,
                   })),
-                  `rm-${new Date().toISOString().slice(0, 10)}.xlsx`,
+                  `rm-${todayYmdMY()}.xlsx`,
                 )
               }
             >
@@ -2766,6 +2756,16 @@ export default function InventoryPage() {
                     <label className="block text-xs text-[#6B7280] mb-1">Balance Qty</label>
                     <input type="number" onFocus={(e) => e.currentTarget.select()} value={rmForm.balanceQty || ""} onChange={e => setRmForm(f => ({ ...f, balanceQty: Number(e.target.value) }))} className="w-full border border-[#E2DDD8] rounded px-3 py-1.5 text-sm focus:border-[#6B5C32] focus:outline-none" placeholder="0" />
                   </div>
+                  <div>
+                    <label className="block text-xs text-[#6B7280] mb-1">Supplier (optional)</label>
+                    <SearchableSelect
+                      value={rmForm.supplierId}
+                      onChange={(supplierId) => setRmForm(f => ({ ...f, supplierId }))}
+                      options={rmSupplierOptions}
+                      placeholder="Select supplier"
+                      allowClear
+                    />
+                  </div>
                 </div>
                 )}
                 <div className="flex justify-end gap-2 pt-4">
@@ -2816,8 +2816,17 @@ export default function InventoryPage() {
                         invalidateCachePrefix("/api/fabric-tracking");
                         invalidateCachePrefix("/api/fabrics");
                         toast.success(`Raw material created: ${rmForm.itemCode}`);
+                        if (rmForm.supplierId && json.data) {
+                          try {
+                            await linkSupplierToRawMaterial({ supplierId: rmForm.supplierId, itemCode: json.data.itemCode, description: json.data.description });
+                            invalidateCachePrefix("/api/supplier-materials");
+                          } catch (linkError) {
+                            const reason = linkError instanceof Error ? linkError.message : String(linkError);
+                            toast.error(`${json.data.itemCode} was created, but the supplier was not linked (${reason}). Add it on the supplier's Pricing & SKUs tab.`);
+                          }
+                        }
                         setShowCreateRM(false);
-                        setRmForm({ itemCode: "", description: "", baseUOM: "PCS", itemGroup: "PLYWOOD", balanceQty: 0 });
+                        setRmForm(EMPTY_RM_FORM);
                       } catch (err) {
                         toast.error(err instanceof Error ? err.message : "Failed to create raw material");
                       } finally {
@@ -3495,7 +3504,7 @@ export default function InventoryPage() {
                         },
                       );
                       const j = (await res.json().catch(() => null)) as
-                        | { success?: boolean; error?: string }
+                        | { success?: boolean; error?: string; warning?: string }
                         | null;
                       if (!res.ok || !j?.success) {
                         // Surface the backend message verbatim (e.g. the
@@ -3505,6 +3514,9 @@ export default function InventoryPage() {
                         );
                         return;
                       }
+                      // A rename whose supplier bindings / BOM lines / price
+                      // history could not move with it (rm-rename.ts).
+                      if (j.warning) toast.warning(j.warning);
                       toast.success(
                         renamed
                           ? `Renamed ${editRM.itemCode} -> ${newCode}`
@@ -3573,8 +3585,8 @@ export default function InventoryPage() {
           baseModel: p.baseModel,
           sizeCode: p.sizeCode,
           sizeLabel: p.sizeLabel,
-          basePriceSen: (p.basePriceSen ?? 0) / 100,
-          costPriceSen: (p.costPriceSen ?? 0) / 100,
+          basePriceSen: p.basePriceSen == null ? "" : p.basePriceSen / 100, // null = no price; exporting 0 would re-import as a real RM 0
+          costPriceSen: p.costPriceSen ? p.costPriceSen / 100 : "", // column is NOT NULL DEFAULT 0: 0 = never priced, exported blank
           fabricUsage: p.fabricUsage,
         }))}
       />
@@ -3871,10 +3883,14 @@ function BatchEditRMDialog({
     }
   }
 
+  // Esc or a backdrop click asks "Discard your changes?" while there are
+  // unsaved edits; nothing happens mid-save (review pass 2 C2-1 follow-up).
+  const guard = useDiscardGuard({ open, dirty: pendingByRm.size > 0, busy: saving, onClose });
+
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onMouseDown={guard.onBackdrop}>
       <div
         className="bg-white rounded-xl shadow-2xl w-[1080px] max-w-[97vw] max-h-[92vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}

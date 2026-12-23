@@ -96,7 +96,7 @@ export default function CopySheet({ open, mode, selectedDate, today, nameOf, dep
   const title = mode === "yesterday" ? "Copy yesterday" : "Copy from another date";
 
   return (
-    <Sheet open={open} onClose={saving ? () => undefined : onClose} title={title}>
+    <Sheet backToClose open={open} onClose={saving ? () => undefined : onClose} title={title}>
       {!drafts ? (
         <div style={{ display: "grid", gap: 12 }}>
           {!fixedTarget.fixed ? (

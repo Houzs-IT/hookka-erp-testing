@@ -15,6 +15,8 @@
 //                      minutes skipped.
 // ---------------------------------------------------------------------------
 
+import { creditCardToPics } from "../../lib/job-card-minutes";
+
 export const num = (v: unknown): number => {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
@@ -43,31 +45,30 @@ export type PerfJcRow = {
   actualMinutes: number | string | null;
   wipQty: number | string | null;
 };
-export type PerfPicRow = { jobCardId: string; pic1Id: string | null; pic2Id: string | null };
+export type PerfExtraTimeRow = { workerId: string | null; date: string | null; hours: number | string | null };
 
 type Minutes = { workingMinutes: number; productionMinutes: number; allDeptMinutes: number };
-export type PerfDay = { date: string } & Minutes & { workers: Array<{ workerId: string } & Minutes> };
+/**
+ * Helpers / 杂工 (owner 2026-11-11). `workingMinutes` / `productionMinutes`
+ * stay EVERYONE's (Production Hours include helpers). The helper part of each
+ * is carried separately so a screen can show both figures:
+ *   production efficiency = (production − helperProduction) ÷ (working − helperWorking)
+ *   overall efficiency    =  production ÷ working
+ */
+type HelperMinutes = { helperWorkingMinutes: number; helperProductionMinutes: number };
+export type PerfWorker = { workerId: string; isHelper?: boolean } & Minutes;
+export type PerfDay = { date: string } & Minutes & HelperMinutes & { workers: PerfWorker[] };
 
 export function buildPerfDays(input: {
   whe: readonly PerfWheRow[];
   jobCards: readonly PerfJcRow[];
-  pics: readonly PerfPicRow[];
+  approvedExtraTime: readonly PerfExtraTimeRow[];
   productionDepts: Set<string>;
+  /** Workers flagged as helpers (workers.is_helper). Omitted = nobody. */
+  helperIds?: ReadonlySet<string>;
 }): { perfDays: PerfDay[]; perfCards: number; perfMeasuredCards: number } {
   const { productionDepts } = input;
-
-  // FAB_CUT stores the per-SET total on the card (wipQty = piece count), every
-  // other department stores per-PIECE minutes. Multiplying FAB_CUT by wipQty
-  // triple-counts it. Same rule as src/lib/job-card-minutes.ts.
-  const jcMinutesTotal = (perUnit: number, dept: string | null, wipQty: number): number =>
-    (dept ?? "") === "FAB_CUT" ? perUnit : perUnit * Math.max(1, wipQty || 1);
-
-  const picsByJc = new Map<string, Array<{ pic1: string | null; pic2: string | null }>>();
-  for (const p of input.pics) {
-    const arr = picsByJc.get(p.jobCardId) ?? [];
-    arr.push({ pic1: p.pic1Id, pic2: p.pic2Id });
-    picsByJc.set(p.jobCardId, arr);
-  }
+  const helperIds = input.helperIds ?? new Set<string>();
 
   // date -> { working, production, allDept } and date -> worker -> { same }.
   // `workingMinutes` stays PRODUCTION-DEPARTMENT-ONLY clocked time (unchanged
@@ -120,43 +121,46 @@ export function buildPerfDays(input: {
     if (actual !== null && actual > 0 && actual !== num(jc.estMinutes)) perfMeasuredCards++;
 
     const wipQty = num(jc.wipQty);
-    // Day total credits the card ONCE, regardless of how many workers are on it.
-    perfDay(d).productionMinutes += jcMinutesTotal(
-      actual ?? num(jc.estMinutes), jc.departmentCode, wipQty,
-    );
+    perfDay(d);
 
-    // Per-worker share is keyed on est ?? actual (note the order — it differs
-    // from the day total on purpose; mirrors department-performance.ts).
+    // Per-worker share is keyed on est ?? actual (mirrors department-performance.ts).
     const jcMins = num(jc.estMinutes) || (actual ?? 0);
-    const pieces = picsByJc.get(jc.id) ?? [];
-    const perWorker = new Map<string, number>();
-    if (pieces.length > 0) {
-      const perPiece = (jc.departmentCode ?? "") === "FAB_CUT"
-        ? jcMinutesTotal(jcMins, jc.departmentCode, wipQty) / Math.max(1, pieces.length)
-        : jcMins;
-      for (const s of pieces) {
-        const picCount = (s.pic1 ? 1 : 0) + (s.pic2 ? 1 : 0);
-        const share = perPiece / Math.max(1, picCount);
-        if (s.pic1) perWorker.set(s.pic1, (perWorker.get(s.pic1) ?? 0) + share);
-        if (s.pic2) perWorker.set(s.pic2, (perWorker.get(s.pic2) ?? 0) + share);
-      }
-    } else {
-      const picCount = (jc.pic1Id ? 1 : 0) + (jc.pic2Id ? 1 : 0);
-      const share = jcMinutesTotal(jcMins, jc.departmentCode, wipQty) / Math.max(1, picCount);
-      if (jc.pic1Id) perWorker.set(jc.pic1Id, share);
-      if (jc.pic2Id) perWorker.set(jc.pic2Id, share);
-    }
+    const perWorker = creditCardToPics(jcMins, { ...jc, wipQty });
     for (const [wid, raw] of perWorker) {
-      perfWorker(d, wid).productionMinutes += Math.round(raw);
+      perfWorker(d, wid).productionMinutes += raw;
     }
   }
 
+  // Approved extra production time counts as earned minutes, as on the payslip
+  // (efficiency-allowance.ts) and Department Performance.
+  for (const extra of input.approvedExtraTime) {
+    const d = dayKey(extra.date);
+    const minutes = Math.round(num(extra.hours) * 60);
+    if (!d || !extra.workerId || minutes <= 0) continue;
+    perfDay(d);
+    perfWorker(d, extra.workerId).productionMinutes += minutes;
+  }
+
   const perfDays = [...perfByDay.values()]
-    .map((e) => ({
-      ...e,
-      workers: [...(perfByDayWorker.get(e.date) ?? new Map<string, Minutes>()).entries()]
-        .map(([workerId, v]) => ({ workerId, ...v })),
-    }))
+    .map((e) => {
+      const workers: PerfWorker[] = [...(perfByDayWorker.get(e.date) ?? new Map<string, Minutes>()).entries()]
+        // A helper only on a day he earned nothing (owner 2026-11-18 「当他们scan了
+        // 就代表那天不是helper了」): a day he scanned, he is a worker that day.
+        .map(([workerId, v]) => (helperIds.has(workerId) && v.productionMinutes <= 0 ? { workerId, isHelper: true, ...v } : { workerId, ...v }));
+      // Earned minutes count only for people who logged production hours that
+      // day: outsource (paid by piece), cards with no PIC and work whose hours
+      // land at punch-out stay out (owner 2026-11-17).
+      let productionMinutes = 0;
+      let helperWorkingMinutes = 0;
+      let helperProductionMinutes = 0;
+      for (const w of workers) {
+        if (w.workingMinutes > 0) productionMinutes += w.productionMinutes;
+        if (!w.isHelper) continue;
+        helperWorkingMinutes += w.workingMinutes;
+        if (w.workingMinutes > 0) helperProductionMinutes += w.productionMinutes;
+      }
+      return { ...e, productionMinutes, helperWorkingMinutes, helperProductionMinutes, workers };
+    })
     .sort((a, b) => (a.date < b.date ? -1 : 1));
 
   return { perfDays, perfCards, perfMeasuredCards };
@@ -173,26 +177,48 @@ export function poolEfficiencyPct(
   perfDays: readonly PerfDay[],
   workerIds: ReadonlySet<string> | null,
   inPeriod: (date: string) => boolean,
-): { pct: number | null; workingMinutes: number; productionMinutes: number; days: number } {
+): {
+  /** Production efficiency — helpers left out (owner 2026-11-11). */
+  pct: number | null;
+  /** Everyone, helpers included. Equals `pct` when there are no helpers. */
+  overallPct: number | null;
+  workingMinutes: number;
+  productionMinutes: number;
+  /** Helpers' production-dept clocked minutes inside `workingMinutes`. */
+  helperWorkingMinutes: number;
+  days: number;
+} {
   let w = 0;
   let prod = 0;
+  let hw = 0;
   let days = 0;
   for (const d of perfDays) {
     if (!inPeriod(d.date)) continue;
     let dw = d.workingMinutes;
     let dp = d.productionMinutes;
+    let dhw = d.helperWorkingMinutes ?? 0;
     if (workerIds) {
       const ws = d.workers.filter((x) => workerIds.has(x.workerId));
       if (!ws.length) continue;
       dw = ws.reduce((a, x) => a + x.workingMinutes, 0);
       dp = ws.reduce((a, x) => a + x.productionMinutes, 0);
+      dhw = ws.reduce((a, x) => a + (x.isHelper ? x.workingMinutes : 0), 0);
     }
     if (dw <= 0) continue;
     w += dw;
     prod += dp;
+    hw += dhw;
     days += 1;
   }
-  return { pct: w > 0 ? (prod / w) * 100 : null, workingMinutes: w, productionMinutes: prod, days };
+  return {
+    // Overall (owner 2026-12-09) — helpers in.
+    pct: w > 0 ? (prod / w) * 100 : null,
+    overallPct: w > 0 ? (prod / w) * 100 : null,
+    workingMinutes: w,
+    productionMinutes: prod,
+    helperWorkingMinutes: hw,
+    days,
+  };
 }
 
 /**
@@ -212,4 +238,34 @@ export function dailyEfficiencyPct(
       const p = poolEfficiencyPct(perfDays, workerIds, (d) => d === date).pct;
       return p === null ? [] : [{ date, pct: Math.round(p * 10) / 10 }];
     });
+}
+
+/**
+ * The Employees insights page's per-person figure (useRankedPeople in
+ * src/pages/dashboards/EmployeesInsights.tsx): each worker's production
+ * minutes ÷ working minutes summed over the days `inPeriod` accepts, for
+ * workers `keep` accepts (the page: countsToHeadcount), dropping anyone with
+ * fewer than `minMinutes` working minutes. Unrounded, highest first.
+ */
+export function workerEfficiencyPcts(
+  perfDays: readonly PerfDay[],
+  inPeriod: (date: string) => boolean,
+  keep: (workerId: string) => boolean,
+  minMinutes: number,
+): Array<{ workerId: string; pct: number; workingMinutes: number; productionMinutes: number }> {
+  const m = new Map<string, { w: number; p: number }>();
+  for (const d of perfDays) {
+    if (!inPeriod(d.date)) continue;
+    for (const x of d.workers) {
+      // Helpers have their own efficiency too (owner 2026-12-09).
+      const cur = m.get(x.workerId) ?? { w: 0, p: 0 };
+      cur.w += x.workingMinutes;
+      cur.p += x.productionMinutes;
+      m.set(x.workerId, cur);
+    }
+  }
+  return [...m.entries()]
+    .filter(([id, v]) => keep(id) && v.w >= minMinutes && v.w > 0)
+    .map(([workerId, v]) => ({ workerId, pct: (v.p / v.w) * 100, workingMinutes: v.w, productionMinutes: v.p }))
+    .sort((a, b) => b.pct - a.pct);
 }

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef } from "react";
-import { cachedFetchJson, useCachedJson } from "@/lib/cached-fetch";
+import { cachedFetchJson, invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
+import { useInterval } from "@/lib/scheduler";
 import { PeriodPicker } from "./dashboard-shared";
-import { resolvePeriod, opensOnToday, ymd, quarterOfPeriod, widgetPeriod, type Period, type OpsSub, type ServiceSub, type FinSub } from "./dashboard-shared-lib";
+import { resolvePeriod, opensOnToday, ymd, quarterOfPeriod, widgetPeriod, type Period, type OpsSub, type ServiceSub } from "./dashboard-shared-lib";
 import { TAB_SUBS } from "./dashboard-url-state-lib";
 import { useDashboardUrlState } from "./use-dashboard-url-state";
-import { FinanceView } from "./FinanceView";
 import { SalesOrdersView } from "./SalesOrdersView";
 import { OperationsView } from "./OperationsView";
 import { EmployeesDashboard } from "./EmployeesDashboard";
@@ -25,7 +25,7 @@ import { usePermissions } from "@/lib/use-permission";
 // injected srcdoc document can be a real, navigable, testable React screen.
 //
 // Tabs are named after the FUNCTION, never after the person who reads them:
-// Overview, Sales, Operations, Employees (key `people`), Service, Finance — the same keys the
+// Overview, Sales, Operations, Employees (key `people`), Service — the same keys the
 // /m dashboard uses (OCR is desktop-only: it reads GET /api/ocr-accuracy/models,
 // not the shared feed) (m/screens/dashboard/dashboard-m-lib.ts). A reviewer has
 // no tab of their own: each chart lives in the tab that owns it, approvals
@@ -55,12 +55,11 @@ import { usePermissions } from "@/lib/use-permission";
 // Merged dashboard (owner 2026-10-17): no separate Overview tab — its cards
 // moved into the tab that owns them (sales cards into Sales, production into
 // Operations, people into Employees). Old ?tab=overview links land on Sales.
-const TABS: TabItem<"sales" | "operations" | "people" | "service" | "finance" | "ocr">[] = [
+const TABS: TabItem<"sales" | "operations" | "people" | "service" | "ocr">[] = [
   { key: "sales", label: "Sales" },
   { key: "operations", label: "Operations" },
   { key: "people", label: "Employees" },
   { key: "service", label: "Service" },
-  { key: "finance", label: "Finance" },
   { key: "ocr", label: "OCR" },
 ];
 
@@ -94,10 +93,17 @@ export default function DashboardPrototypePage() {
   // The page reads the feed only for `meta.months` — the months that actually
   // exist in the book, which bound the stepper. Every tab below calls the same
   // cached URL, so this costs no extra request.
-  const { data } = useCachedJson<{
+  const { data, refresh } = useCachedJson<{
     meta?: { months?: string[]; monthsWithSales?: string[] };
     sales?: { byDay?: { date: string }[] };
   }>("/api/dashboard/prototype");
+  // Live figures (today's hours worked so far, efficiency, attendance) step
+  // every 30 minutes on the server (owner 2026-10-19: "刷新半小时"); a page
+  // left open refetches on the same beat instead of going stale.
+  useInterval(() => {
+    invalidateCachePrefix("/api/dashboard/");
+    refresh();
+  }, 30 * 60 * 1000);
 
   // Driven by the months that actually HAVE SALES, not `meta.months` — that is
   // a union with attendance, and this org has three months holding one
@@ -129,13 +135,15 @@ export default function DashboardPrototypePage() {
   // cascading re-render on every load). A bare URL opens on TODAY - see
   // resolvePeriod - except Overview and Sales, which open on the month.
   // Day view: Employees, and Operations since 2026-10-19 (Department Revenue
-  // and Output & Cost show the picked day). Sales / Service / Finance keep the
+  // and Output & Cost show the picked day). Sales / Service keep the
   // owner's 2026-10-17 rule (their figures are the same whichever day you
   // pick): a picked day falls back to its month. Outside Employees a
   // non-quarter range falls back to its month too.
   const dayTab = tab === "people" || tab === "operations";
   const effectivePeriod = useMemo<Period>(() => {
-    const p = resolvePeriod(period, months, ymd(new Date()), opensOnToday(tab));
+    // Floor Live opens on today, live (owner 2026-11-10); Month / Quarter /
+    // Year picked there show its summary instead.
+    const p = resolvePeriod(period, months, ymd(new Date()), opensOnToday(tab) || (tab === "operations" && sub === "floor"));
     if (tab === "people") return p;
     if (p.mode === "range" && !quarterOfPeriod(p)) return { mode: "monthly", month: p.month };
     return p.day && !dayTab ? { ...p, day: undefined } : p;
@@ -146,10 +154,12 @@ export default function DashboardPrototypePage() {
   // feed had finished — ~6s). The tabs' own useCachedJson join these in-flight
   // requests, so nothing is fetched twice.
   const widgetKey = widgetPeriod(effectivePeriod);
+  const hasCommandCenter = visibleTabs.some((t) => t.key === "sales" || t.key === "operations");
   useEffect(() => {
+    if (!hasCommandCenter) return;
     void cachedFetchJson(`/api/dashboard/overview?period=${widgetKey}`);
     void cachedFetchJson(`/api/dashboard/overview/revenue-split?period=${widgetKey}`);
-  }, [widgetKey]);
+  }, [widgetKey, hasCommandCenter]);
 
   // A "Today's problems" tile opens its tab and scrolls to the list behind the
   // number (owner 2026-10-17: "我在上面点一下的时候，它就会跳下来"). The list
@@ -174,7 +184,7 @@ export default function DashboardPrototypePage() {
     const header = headerRef.current;
     if (!header) return;
     const ro = new ResizeObserver(() =>
-      rootRef.current?.style.setProperty("--dash-sticky-top", `calc(var(--app-sticky-h, 0px) + ${header.offsetHeight}px)`),
+      rootRef.current?.style.setProperty("--dash-sticky-top", `${header.offsetHeight}px`),
     );
     ro.observe(header);
     return () => ro.disconnect();
@@ -187,14 +197,12 @@ export default function DashboardPrototypePage() {
     // default Card look. pb-20
     // lets the last card scroll clear of the floating chat button (56px at
     // bottom-6).
-    // [&_.grid>*]:min-w-0: a grid box may shrink below its content (a chart, a
-    // nowrap list), or one wide card pushes the whole page sideways on a phone.
-    <div ref={rootRef} className="space-y-5 max-md:space-y-3 pb-20 [--card-pad:1.25rem] max-md:[--card-pad:1rem] [&_.grid>*]:min-w-0 [&_[data-slot=card]]:rounded-xl [&_[data-slot=card]]:shadow-[0_1px_3px_rgba(0,0,0,0.08)] [&_[data-slot=card]_h3]:text-sm [&_[data-slot=card]_h3]:font-bold [&_[data-slot=card]_h3]:tracking-[-0.2px]">
+    <div ref={rootRef} className="space-y-5 max-md:space-y-3 pb-20 [--card-pad:1.25rem] max-md:[--card-pad:1rem] [&_[data-slot=card]]:rounded-xl [&_[data-slot=card]]:shadow-[0_1px_3px_rgba(0,0,0,0.08)] [&_[data-slot=card]_h3]:text-sm [&_[data-slot=card]_h3]:font-bold [&_[data-slot=card]_h3]:tracking-[-0.2px]">
       {/* Sticky: the title, the tab strip and the period control stay put while
           a long tab scrolls, so you can switch tab or month without scrolling
           back up. -mx/px cancels the page gutter so the backdrop reaches the
           full width; the bottom border separates it from the content beneath. */}
-      <div ref={headerRef} className="sticky top-[var(--app-sticky-h,0px)] z-[25] -mx-4 px-4 md:-mx-6 md:px-6 pt-1 pb-3 max-md:pb-2 bg-[#F7F5F3]/95 backdrop-blur border-b border-[#E2DDD8] space-y-3 max-md:space-y-2">
+      <div ref={headerRef} className="sticky top-0 z-30 -mx-4 px-4 md:-mx-6 md:px-6 pt-1 pb-3 max-md:pb-2 bg-[#F7F5F3]/95 backdrop-blur border-b border-[#E2DDD8] space-y-3 max-md:space-y-2">
         {/* Phones: no big title and no tab strip (keeps the sticky block to two
             short rows) - the tab is a native <select> beside the period button
             below, which opens the OS picker. md+: the PageHeader, unchanged. */}
@@ -202,7 +210,7 @@ export default function DashboardPrototypePage() {
         <PageHeader
           className="max-md:hidden"
           title="Dashboard"
-          subtitle="Sales · Operations · Employees · Service · Finance"
+          subtitle="Sales · Operations · Employees · Service"
           actions={<Tabs tabs={visibleTabs} value={tab} onChange={setTab} variant="pill" />}
         />
 
@@ -239,8 +247,12 @@ export default function DashboardPrototypePage() {
         </div>
       </div>
 
-      {/* Today's problems: on every tab, above its content (owner 2026-10-17). */}
-      <ProblemsStrip visibleTabs={visibleTabs.map((t) => t.key)} onOpen={openProblem} />
+      {/* Today's problems: on every tab, above its content (owner 2026-10-17).
+          Hidden on a phone under Floor Live (owner 2026-11-10: the tiles left
+          the floor cards too little room); desktop keeps it. */}
+      <div className={tab === "operations" && sub === "floor" ? "max-md:hidden" : undefined}>
+        <ProblemsStrip visibleTabs={visibleTabs.map((t) => t.key)} onOpen={openProblem} />
+      </div>
 
       {blocked && (
         <Card>
@@ -252,8 +264,7 @@ export default function DashboardPrototypePage() {
       )}
       {view === "operations" && <OperationsView period={effectivePeriod} sub={sub as OpsSub} onPeriodChange={setPeriod} />}
       {view === "people" && <EmployeesDashboard period={effectivePeriod} />}
-      {view === "service" && <ServiceView period={effectivePeriod} sub={sub as ServiceSub} onPeriodChange={setPeriod} onSubChange={(x) => setSub(x)} />}
-      {view === "finance" && <FinanceView period={effectivePeriod} sub={sub as FinSub} months={months} onPeriodChange={setPeriod} />}
+      {view === "service" && <ServiceView period={effectivePeriod} sub={sub as ServiceSub} onPeriodChange={setPeriod} />}
       {view === "ocr" && <OcrView period={effectivePeriod} />}
     </div>
   );

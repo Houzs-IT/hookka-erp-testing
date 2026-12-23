@@ -5,15 +5,17 @@
 //
 // UI ONLY. The confirm button never calls an endpoint: Stock In/Out writes are
 // NOT enabled in this release (owner 2026-10-26). The desktop chains this would
-// have to reproduce, and the backend limitations they hit, are written up in
-// docs/WAREHOUSE-STOCK-LIMITATIONS.md. Reads only: /api/production-orders?fields=
-// minimal&include= (the same list desktop uses) and the racks from the screen.
+// have to reproduce (production-order update, rack write, movement) and it carries
+// a double stock-in risk (BUG-2026-08-13-050), so the phone only previews it.
+// Reads only: /api/production-orders?fields=minimal&include= (the same list desktop
+// uses, ~7,000 rows, fetched only for Stock In by a role that may stock in) and the
+// racks from the screen.
 import { useMemo, useState } from "react";
 import { ArrowDownToLine, ArrowUpFromLine, ChevronRight, Search } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { Sheet } from "../../components";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
-import { M } from "../../theme";
+import { M, aboveTabBar } from "../../theme";
 import { str } from "../../config/helpers";
 import { segmentTrack, segmentButton } from "../../lib/control-styles";
 import {
@@ -21,6 +23,7 @@ import {
   rackLabel,
   rackStatusOf,
   rackItemDescription,
+  rackItemDisplay,
   rackItemRefs,
   itemsOf,
   pluralItems,
@@ -72,7 +75,11 @@ export function StockInOutTab({
     }
   }
 
-  const { data: poResp, loading: poLoading } = useCachedJson<PoResp>("/api/production-orders?fields=minimal&include=", 30);
+  // The picker is the only reader of this list, and saving is disabled, so it is
+  // fetched only when Stock In is the active mode and the role may stock in
+  // (it is ~7,000 rows). Stock Out and view-only roles download nothing.
+  const wantPos = mode === "in" && canStockIn && !permLoading;
+  const { data: poResp, loading: poLoading } = useCachedJson<PoResp>(wantPos ? "/api/production-orders?fields=minimal&include=" : null, 30);
   // Same rule as desktop: completed and not yet stocked in.
   const pos = useMemo(
     () => (poResp?.data ?? []).filter((p) => str(p, "status") === "COMPLETED" && !p.stockedIn),
@@ -123,12 +130,17 @@ export function StockInOutTab({
               // searchable extras (not shown): every item's SO / customer / PO
             }))
           : picker === "item"
-            ? outItems.map((it, i) => ({ id: String(i), title: rackItemDescription(it), sub: [it.customerName, rackItemRefs(it)].filter(Boolean).join(" · ") }))
+            ? outItems.map((it, i) => ({ id: String(i), title: rackItemDisplay(it).title, sub: [rackItemDisplay(it).identity, it.customerName, rackItemRefs(it)].filter(Boolean).join(" · ") }))
             : [];
   const searchHay = (o: Option): string => {
     if (picker === "outRack") {
       const r = racks.find((x) => x.id === o.id);
       return r ? itemsOf(r).map((it) => [rackItemDescription(it), it.customerName, rackItemRefs(it)].join(" ")).join(" ") : "";
+    }
+    // The stored full name stays searchable even though the row shows the cleaned title.
+    if (picker === "item") {
+      const it = outItems[Number(o.id)];
+      return it ? `${rackItemDescription(it)} ${it.productCode ?? ""}` : "";
     }
     return "";
   };
@@ -144,7 +156,7 @@ export function StockInOutTab({
 
   return (
     <>
-      <div role="group" aria-label="Stock direction" style={segmentTrack(2)}>
+      <div role="group" aria-label="Stock direction" className="m-hit-seg" style={segmentTrack(2)}>
         {(["in", "out"] as Mode[]).map((m) => (
           <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)} style={segmentButton(mode === m)}>
             {m === "in" ? <ArrowDownToLine size={15} strokeWidth={1.9} /> : <ArrowUpFromLine size={15} strokeWidth={1.9} />}
@@ -166,7 +178,7 @@ export function StockInOutTab({
             <PickerField
               value={po ? poTitle(po) : ""}
               sub={po ? [poProduct(po), str(po, "customerName", "customer_name")].filter(Boolean).join(" · ") : ""}
-              placeholder={poLoading ? "Loading orders…" : pos.length ? "Select a completed order" : "No completed orders waiting"}
+              placeholder={poLoading || permLoading ? "Loading orders…" : !wantPos ? "Stock in is not available for your role" : pos.length ? "Select a completed order" : "No completed orders waiting"}
               onClick={() => setPicker("po")}
               disabled={pos.length === 0}
             />
@@ -201,7 +213,7 @@ export function StockInOutTab({
       <div
         style={{
           position: "sticky",
-          bottom: layout.hasBottomNavigation ? "calc(64px + env(safe-area-inset-bottom))" : 12,
+          bottom: layout.hasBottomNavigation ? aboveTabBar(14) : 12,
           zIndex: 5,
           marginTop: 14,
           padding: "10px 12px",

@@ -49,8 +49,67 @@ export type FGDeliveredShortage = {
   shortageQty: number;
 };
 
+// Rows per multi-row statement (at most 9 binds per row here).
+const MULTI_ROW_CHUNK = 200;
+
 function genLedgerId(prefix: string): string {
   return `cl-${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+type DeliveredSlice = {
+  itemId: string;
+  batchId: string | null;
+  qty: number;
+  unitCostSen: number;
+};
+
+// ---------------------------------------------------------------------------
+// The FG_DELIVERED slices this DO still holds, newest first. A DO can be
+// delivered, reversed to Dispatched and delivered again (HK-0111), so its
+// original FG_DELIVERED rows outlive their consumption: each reversal appends
+// DELIVERY_ORDER_UNDELIVER rows that hand those slices back. Every reader that
+// replays a DO's consumption must read it net of them, or a reversed delivery
+// is credited (or skipped) twice.
+// ---------------------------------------------------------------------------
+async function liveDeliveredSlices(
+  db: D1Database,
+  doId: string,
+): Promise<DeliveredSlice[]> {
+  const [deliveredRes, undeliveredRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT itemId AS "itemId", batchId AS "batchId", qty AS "qty",
+                unitCostSen AS "unitCostSen"
+           FROM cost_ledger
+          WHERE refType = 'DELIVERY_ORDER' AND refId = ? AND type = 'FG_DELIVERED'
+          ORDER BY date DESC, id DESC`,
+      )
+      .bind(doId)
+      .all<DeliveredSlice>(),
+    db
+      .prepare(
+        `SELECT itemId AS "itemId", batchId AS "batchId", qty AS "qty"
+           FROM cost_ledger
+          WHERE refType = 'DELIVERY_ORDER_UNDELIVER' AND refId = ?`,
+      )
+      .bind(doId)
+      .all<{ itemId: string; batchId: string | null; qty: number }>(),
+  ]);
+  const key = (itemId: string, batchId: string | null) => `${itemId}|${batchId ?? ""}`;
+  const handedBack = new Map<string, number>();
+  for (const r of undeliveredRes.results ?? []) {
+    const k = key(r.itemId, r.batchId);
+    handedBack.set(k, (handedBack.get(k) ?? 0) + (Number(r.qty) || 0));
+  }
+  const live: DeliveredSlice[] = [];
+  for (const s of deliveredRes.results ?? []) {
+    const k = key(s.itemId, s.batchId);
+    const qty = Number(s.qty) || 0;
+    const offset = Math.min(qty, handedBack.get(k) ?? 0);
+    if (offset > 0) handedBack.set(k, (handedBack.get(k) ?? 0) - offset);
+    if (qty - offset > 0) live.push({ ...s, qty: qty - offset });
+  }
+  return live;
 }
 
 // ---------------------------------------------------------------------------
@@ -71,20 +130,27 @@ export async function consumeFGBatchesForDO(
   totalCogsSen: number;
   shortages: FGDeliveredShortage[];
 }> {
-  // Idempotency — already emitted FG_DELIVERED for this DO?
-  const existing = await db
-    .prepare(
-      "SELECT COUNT(*) AS n FROM cost_ledger WHERE refType = 'DELIVERY_ORDER' AND refId = ? AND type = 'FG_DELIVERED'",
-    )
-    .bind(doId)
-    .first<{ n: number }>();
-  if ((existing?.n ?? 0) > 0) {
+  // Idempotency — this DO already holds FG_DELIVERED consumption? Net of
+  // Reverse to Dispatched (HK-0111): a reversed delivery holds none, so its
+  // re-delivery consumes again for the corrected lines.
+  if ((await liveDeliveredSlices(db, doId)).length > 0) {
     return { skipped: true, statements: [], totalCogsSen: 0, shortages: [] };
   }
 
   const statements: D1PreparedStatement[] = [];
   let totalCogsSen = 0;
   const shortages: FGDeliveredShortage[] = [];
+
+  // One product lookup and one batch read per product, and the batches'
+  // remaining qty tracked here. The writes only land in the caller's batch, so
+  // re-reading per line handed every line of a same-product DO the same oldest
+  // batch (HK-0128: 100 x SQUARE PILLOW RDM would have taken one 1-unit batch
+  // to -99), and 200 sequential reads + 200 writes pushed the request past the
+  // browser's 30 s API timeout.
+  const productIdByCode = new Map<string, string | null>();
+  const batchesByProduct = new Map<string, FgBatchRow[]>();
+  const takeByBatch = new Map<string, number>();
+  const ledgerRows: unknown[][] = [];
 
   for (const item of items) {
     const need = Number(item.quantity) || 0;
@@ -102,27 +168,35 @@ export async function consumeFGBatchesForDO(
     // `products` has no such column → "column product_code does not
     // exist", failing every DO → DELIVERED cascade. Mirrors the
     // working sibling query in lib/fg-completion.ts:77.
-    const product = await db
-      .prepare("SELECT id FROM products WHERE code = ? LIMIT 1")
-      .bind(productCode)
-      .first<{ id: string }>();
-    if (!product) {
+    if (!productIdByCode.has(productCode)) {
+      const product = await db
+        .prepare("SELECT id FROM products WHERE code = ? LIMIT 1")
+        .bind(productCode)
+        .first<{ id: string }>();
+      productIdByCode.set(productCode, product?.id ?? null);
+    }
+    const productId = productIdByCode.get(productCode);
+    if (!productId) {
       shortages.push({ itemId: item.id, productCode, shortageQty: need });
       continue;
     }
 
     // FIFO — oldest completedDate first, then oldest id as tiebreaker.
-    const batchesRes = await db
-      .prepare(
-        `SELECT id, productId, productionOrderId, completedDate, originalQty,
-                remainingQty, unitCostSen
-           FROM fg_batches
-          WHERE productId = ? AND remainingQty > 0
-          ORDER BY completedDate ASC, id ASC`,
-      )
-      .bind(product.id)
-      .all<FgBatchRow>();
-    const batches = batchesRes.results ?? [];
+    let batches = batchesByProduct.get(productId);
+    if (!batches) {
+      const batchesRes = await db
+        .prepare(
+          `SELECT id, productId, productionOrderId, completedDate, originalQty,
+                  remainingQty, unitCostSen
+             FROM fg_batches
+            WHERE productId = ? AND remainingQty > 0
+            ORDER BY completedDate ASC, id ASC`,
+        )
+        .bind(productId)
+        .all<FgBatchRow>();
+      batches = (batchesRes.results ?? []).map((b) => ({ ...b }));
+      batchesByProduct.set(productId, batches);
+    }
 
     let remaining = need;
     for (const batch of batches) {
@@ -132,32 +206,19 @@ export async function consumeFGBatchesForDO(
       const sliceCostSen = batch.unitCostSen * take;
       totalCogsSen += sliceCostSen;
       remaining -= take;
-
-      statements.push(
-        db
-          .prepare(
-            "UPDATE fg_batches SET remainingQty = remainingQty - ? WHERE id = ?",
-          )
-          .bind(take, batch.id),
-        db
-          .prepare(
-            `INSERT INTO cost_ledger
-               (id, date, type, itemType, itemId, batchId, qty, direction,
-                unitCostSen, totalCostSen, refType, refId, notes)
-             VALUES (?, ?, 'FG_DELIVERED', 'FG', ?, ?, ?, 'OUT', ?, ?, 'DELIVERY_ORDER', ?, ?)`,
-          )
-          .bind(
-            genLedgerId("fgd"),
-            deliveredAtIso,
-            batch.productId,
-            batch.id,
-            take,
-            batch.unitCostSen,
-            sliceCostSen,
-            doId,
-            `FG delivered for ${doNo} (${productCode})`,
-          ),
-      );
+      batch.remainingQty -= take;
+      takeByBatch.set(batch.id, (takeByBatch.get(batch.id) ?? 0) + take);
+      ledgerRows.push([
+        genLedgerId("fgd"),
+        deliveredAtIso,
+        batch.productId,
+        batch.id,
+        take,
+        batch.unitCostSen,
+        sliceCostSen,
+        doId,
+        `FG delivered for ${doNo} (${productCode})`,
+      ]);
     }
 
     if (remaining > 0) {
@@ -169,8 +230,37 @@ export async function consumeFGBatchesForDO(
     }
   }
 
+  const takes = [...takeByBatch];
+  for (let i = 0; i < takes.length; i += MULTI_ROW_CHUNK) {
+    const chunk = takes.slice(i, i + MULTI_ROW_CHUNK);
+    statements.push(
+      db
+        .prepare(
+          `UPDATE fg_batches SET remainingQty = remainingQty - v.take_qty
+             FROM (VALUES ${chunk.map(() => "(CAST(? AS TEXT), CAST(? AS INTEGER))").join(", ")})
+                  AS v(batch_id, take_qty)
+            WHERE fg_batches.id = v.batch_id`,
+        )
+        .bind(...chunk.flat()),
+    );
+  }
+  for (let i = 0; i < ledgerRows.length; i += MULTI_ROW_CHUNK) {
+    const chunk = ledgerRows.slice(i, i + MULTI_ROW_CHUNK);
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO cost_ledger
+             (id, date, type, itemType, itemId, batchId, qty, direction,
+              unitCostSen, totalCostSen, refType, refId, notes)
+           VALUES ${chunk.map(() => "(?, ?, 'FG_DELIVERED', 'FG', ?, ?, ?, 'OUT', ?, ?, 'DELIVERY_ORDER', ?, ?)").join(", ")}`,
+        )
+        .bind(...chunk.flat()),
+    );
+  }
+
   return { skipped: false, statements, totalCogsSen, shortages };
 }
+
 
 // ---------------------------------------------------------------------------
 // REVERSE — when goods come back on a Delivery Return, undo the COGS + FG
@@ -219,18 +309,11 @@ export async function reverseFGForDeliveryReturn(
 
     // The FG_DELIVERED slices this DO consumed for this product (newest first
     // so a return unwinds the most recent consumption).
-    const slicesRes = await db
-      .prepare(
-        `SELECT batchId AS "batchId", qty AS "qty", unitCostSen AS "unitCostSen"
-           FROM cost_ledger
-          WHERE refType = 'DELIVERY_ORDER' AND refId = ? AND type = 'FG_DELIVERED'
-            AND itemId = ?
-          ORDER BY date DESC, id DESC`,
-      )
-      .bind(doId, product.id)
-      .all<{ batchId: string; qty: number; unitCostSen: number }>();
+    const slices = (await liveDeliveredSlices(db, doId)).filter(
+      (s) => s.itemId === product.id,
+    );
 
-    for (const s of slicesRes.results ?? []) {
+    for (const s of slices) {
       if (toReverse <= 0) break;
       const take = Math.min(Number(s.qty) || 0, toReverse);
       if (take <= 0) continue;
@@ -265,6 +348,105 @@ export async function reverseFGForDeliveryReturn(
   }
 
   return { skipped: false, statements, reversedCogsSen };
+}
+
+// ---------------------------------------------------------------------------
+// UNDO a return-to-stock (HK-0110) — cancelling a RETURNED_TO_STOCK Delivery
+// Return takes back exactly what reverseFGForDeliveryReturn credited. Driven by
+// that return's OWN ledger rows (refType='DELIVERY_RETURN', refId=drId), the
+// same row-for-row replay reverseFGForDoCancel uses: each row's qty comes back
+// OFF the batch it went onto, with a counter ADJUSTMENT (OUT) at the same unit
+// cost, refType='DELIVERY_RETURN_UNDO'. Refused (nothing written) when it has
+// already run, or when a batch no longer holds what the return put on it (the
+// goods were sold or used since) — it would go negative.
+// ---------------------------------------------------------------------------
+export async function undoFGForDeliveryReturn(
+  db: D1Database,
+  drId: string,
+  undoneAtIso: string,
+): Promise<
+  | { ok: true; statements: D1PreparedStatement[]; batchIds: string[]; undoneCogsSen: number }
+  | { ok: false; error: string }
+> {
+  const done = await db
+    .prepare(
+      "SELECT COUNT(*) AS n FROM cost_ledger WHERE refType = 'DELIVERY_RETURN_UNDO' AND refId = ?",
+    )
+    .bind(drId)
+    .first<{ n: number }>();
+  if ((done?.n ?? 0) > 0) {
+    return { ok: false, error: "This return's stock credit has already been undone." };
+  }
+  const rowsRes = await db
+    .prepare(
+      `SELECT itemId AS "itemId", batchId AS "batchId", qty AS "qty",
+              unitCostSen AS "unitCostSen"
+         FROM cost_ledger
+        WHERE refType = 'DELIVERY_RETURN' AND refId = ?`,
+    )
+    .bind(drId)
+    .all<{ itemId: string; batchId: string | null; qty: number; unitCostSen: number }>();
+  const rows = (rowsRes.results ?? []).filter((r) => (Number(r.qty) || 0) > 0);
+
+  const needByBatch = new Map<string, number>();
+  for (const r of rows) {
+    if (r.batchId) needByBatch.set(r.batchId, (needByBatch.get(r.batchId) ?? 0) + Number(r.qty));
+  }
+  const batchIds = [...needByBatch.keys()];
+  if (batchIds.length) {
+    const ph = batchIds.map(() => "?").join(",");
+    const held = await db
+      .prepare(`SELECT id, remainingQty AS "remainingQty" FROM fg_batches WHERE id IN (${ph})`)
+      .bind(...batchIds)
+      .all<{ id: string; remainingQty: number }>();
+    const heldBy = new Map((held.results ?? []).map((b) => [b.id, Number(b.remainingQty) || 0]));
+    for (const [batchId, need] of needByBatch) {
+      const have = heldBy.get(batchId) ?? 0;
+      if (have < need) {
+        return {
+          ok: false,
+          error: `Cannot undo: FG batch ${batchId} holds ${have} but this return put ${need} on it — the returned goods were sold or used since. Fix the stock with a stock adjustment instead.`,
+        };
+      }
+    }
+  }
+
+  const statements: D1PreparedStatement[] = [];
+  let undoneCogsSen = 0;
+  for (const r of rows) {
+    const qty = Number(r.qty);
+    const unitSen = Number(r.unitCostSen) || 0;
+    const costSen = Math.round(unitSen * qty);
+    undoneCogsSen += costSen;
+    if (r.batchId) {
+      statements.push(
+        db
+          .prepare("UPDATE fg_batches SET remainingQty = remainingQty - ? WHERE id = ?")
+          .bind(qty, r.batchId),
+      );
+    }
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO cost_ledger
+             (id, date, type, itemType, itemId, batchId, qty, direction,
+              unitCostSen, totalCostSen, refType, refId, notes)
+           VALUES (?, ?, 'ADJUSTMENT', 'FG', ?, ?, ?, 'OUT', ?, ?, 'DELIVERY_RETURN_UNDO', ?, ?)`,
+        )
+        .bind(
+          genLedgerId("fgu"),
+          undoneAtIso,
+          r.itemId,
+          r.batchId,
+          qty,
+          unitSen,
+          costSen,
+          drId,
+          `Return to stock undone — ${drId} cancelled`,
+        ),
+    );
+  }
+  return { ok: true, statements, batchIds, undoneCogsSen };
 }
 
 // ---------------------------------------------------------------------------
@@ -308,25 +490,54 @@ export async function reverseFGForDoCancel(
     return { skipped: true, statements: [], reversedCogsSen: 0 };
   }
 
-  const slicesRes = await db
-    .prepare(
-      `SELECT itemId AS "itemId", batchId AS "batchId", qty AS "qty",
-              unitCostSen AS "unitCostSen"
-         FROM cost_ledger
-        WHERE refType = 'DELIVERY_ORDER' AND refId = ? AND type = 'FG_DELIVERED'
-        ORDER BY date DESC, id DESC`,
-    )
-    .bind(doId)
-    .all<{
-      itemId: string;
-      batchId: string | null;
-      qty: number;
-      unitCostSen: number;
-    }>();
+  return {
+    skipped: false,
+    ...(await handBackDeliveredSlices(
+      db,
+      doId,
+      "DELIVERY_ORDER_CANCEL",
+      "fgc",
+      `FG un-delivered — ${doNo} cancelled`,
+      reversedAtIso,
+    )),
+  };
+}
 
+// ---------------------------------------------------------------------------
+// REVERSE TO DISPATCHED (HK-0111) — a delivery marked DELIVERED by mistake (some
+// pieces never reached the customer) steps back to LOADED so its lines can be
+// corrected and delivered again under the same DO number. Same give-back as the
+// cancel above, but repeatable: the DO stays live, may be delivered and
+// reversed again, so there is no once-only marker. liveDeliveredSlices nets
+// earlier reversals off, which also makes a retry a no-op.
+// ---------------------------------------------------------------------------
+export async function reverseFGForDoUndeliver(
+  db: D1Database,
+  doId: string,
+  doNo: string,
+  reversedAtIso: string,
+): Promise<{ statements: D1PreparedStatement[]; reversedCogsSen: number }> {
+  return handBackDeliveredSlices(
+    db,
+    doId,
+    "DELIVERY_ORDER_UNDELIVER",
+    "fgd",
+    `FG un-delivered — ${doNo} reversed to dispatched`,
+    reversedAtIso,
+  );
+}
+
+async function handBackDeliveredSlices(
+  db: D1Database,
+  doId: string,
+  refType: "DELIVERY_ORDER_CANCEL" | "DELIVERY_ORDER_UNDELIVER",
+  idPrefix: string,
+  note: string,
+  reversedAtIso: string,
+): Promise<{ statements: D1PreparedStatement[]; reversedCogsSen: number }> {
   const statements: D1PreparedStatement[] = [];
   let reversedCogsSen = 0;
-  for (const s of slicesRes.results ?? []) {
+  for (const s of await liveDeliveredSlices(db, doId)) {
     const qty = Number(s.qty) || 0;
     if (qty <= 0) continue;
     const unitSen = Number(s.unitCostSen) || 0;
@@ -347,21 +558,21 @@ export async function reverseFGForDoCancel(
           `INSERT INTO cost_ledger
              (id, date, type, itemType, itemId, batchId, qty, direction,
               unitCostSen, totalCostSen, refType, refId, notes)
-           VALUES (?, ?, 'ADJUSTMENT', 'FG', ?, ?, ?, 'IN', ?, ?, 'DELIVERY_ORDER_CANCEL', ?, ?)`,
+           VALUES (?, ?, 'ADJUSTMENT', 'FG', ?, ?, ?, 'IN', ?, ?, ?, ?, ?)`,
         )
         .bind(
-          genLedgerId("fgc"),
+          genLedgerId(idPrefix),
           reversedAtIso,
           s.itemId,
           s.batchId,
           qty,
           unitSen,
           costSen,
+          refType,
           doId,
-          `FG un-delivered — ${doNo} cancelled`,
+          note,
         ),
     );
   }
-
-  return { skipped: false, statements, reversedCogsSen };
+  return { statements, reversedCogsSen };
 }

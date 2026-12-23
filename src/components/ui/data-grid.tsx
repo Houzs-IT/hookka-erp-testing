@@ -16,18 +16,33 @@ import React, {
   useDeferredValue,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { cn, formatDateDMY, formatNumber, formatRM, getStatusColor } from "@/lib/utils";
+import { cn, formatDateDMY, formatNumber, formatRM, getStatusColor, todayYmdMY } from "@/lib/utils";
+import { searchWords, rowMatchesSearch, matchRanges } from "@/lib/grid-search";
 import { getCurrentUser } from "@/lib/auth";
 import { fetchJson, passthrough } from "@/lib/fetch-json";
 import { useToast } from "@/components/ui/toast";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Button } from "@/components/ui/button";
-import { buildListingAoa, exportFilename, listingXlsxFormats, type ExportColumn } from "@/lib/grid-export";
-import { exportReportCsv, exportReportPdf, exportReportXlsx, type Aoa, type XlsxColFormat } from "@/lib/export-report";
+import { buildListingAoa, exportFilename, type ExportColumn } from "@/lib/grid-export";
+import { exportReportCsv, exportReportPdf, exportReportXlsx, type Aoa } from "@/lib/export-report";
 import { bindContextMenuRow } from "@/lib/context-menu-bind";
 import {
-  columnTotals, decodeRange, headerMenuItems, inRange, moveColumn, parseAmount, pickLayoutSource, rangeTerm, RANGE_MODE,
+  columnTotals, columnViewActive, decodeRange, headerMenuItems, splitForTotals, totalFooterText, inRange, moveColumn, parseAmount, pickLayoutSource, rangeTerm, RANGE_MODE,
 } from "@/lib/grid-layout";
+import { buildGroupedListingAoa, columnGroupValue, compareGroupValues, groupRows, groupValueLabel, type GroupColumn } from "@/lib/grid-group";
+import { useLocation, useNavigationType, useSearchParams } from "react-router-dom";
+import { gridReturnKey, recallGridRow, rememberGridRow, rowKeySelector, shouldReturnToRow } from "@/lib/grid-return";
+import { browserOwnsCopy, rangeStats, rangeToTsv, rectCellCount, rectFrom, rowsToTsv, writeClipboardText, type CellPos, type CellRect } from "@/lib/grid-clipboard";
+import { readGridUrlState, sameParams, writeGridUrlState } from "@/lib/grid-url-state";
+import { GridSharedLayouts } from "@/components/ui/grid-shared-layouts";
+import { pageByGroup } from "@/lib/page-by-group";
+import {
+  flattenGroupedRows,
+  flatItemHeight,
+  flatTotalHeight,
+  rowRangeCols,
+  GROUP_ROW_PX,
+  type FlatGroupItem,
+} from "@/lib/grid-virtual-groups";
 
 // Stable identifier for namespacing per-user grid preferences in localStorage.
 // Using email (lowercased) so column visibility / order / saved views are
@@ -147,6 +162,10 @@ export type Column<T> = {
     highlight: (text: string) => React.ReactNode,
   ) => React.ReactNode;
   type?: "text" | "date" | "currency" | "number" | "docno" | "status";
+  // Extra classes on this column's body cell, per row. Keeps the default
+  // render (and its search highlight) — e.g. `cancelledDocNoClass` strikes a
+  // cancelled document's number through (review G5).
+  cellClassName?: (row: T) => string | false | null | undefined;
   // Freeze this column to the left edge so it stays visible during horizontal
   // scroll. Sticky columns must appear contiguously at the start of the
   // visible-column order (after the optional `selectable` checkbox column),
@@ -197,6 +216,10 @@ export type Column<T> = {
   total?: "sum" | ((rows: T[]) => number);
   // How the total is shown. Default: formatRM for currency (sen), else formatNumber.
   totalFormat?: (n: number) => React.ReactNode;
+  // What "Group By This Column" groups this column's rows under, when what it
+  // shows is too fine to group by (a status that carries an amount). Default:
+  // the column's export value (src/lib/grid-group.ts).
+  groupAccessor?: (row: T) => string | number | null;
 };
 
 const STICKY_END_CELL_CLASS = "right-0 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]";
@@ -209,6 +232,8 @@ export type ContextMenuItem = {
   separator?: boolean;
   danger?: boolean;
   disabled?: boolean;
+  // A tick after the label: the choice that is on now.
+  checked?: boolean;
 };
 
 export type DataGridProps<T> = {
@@ -230,6 +255,8 @@ export type DataGridProps<T> = {
   emptyMessage?: string;
   // Shown at the left of the toolbar (e.g. status tabs); search and buttons move to the right.
   toolbarStart?: React.ReactNode;
+  // When set, the toolbar splits in two: toolbarStart + search on row 1, this + the buttons on row 2.
+  toolbarSecondRow?: React.ReactNode;
   loading?: boolean;
   stickyHeader?: boolean;
   maxHeight?: string;
@@ -259,8 +286,7 @@ export type DataGridProps<T> = {
   onFilteredDataChange?: (rows: T[]) => void;
   // Enables the toolbar Export button. `exportName` is the filename base. The
   // built-in "Listing" export is WYSIWYG — the CURRENT visible columns (in
-  // order) over the CURRENT filtered+sorted rows, or only the ticked rows when
-  // any are ticked. `detailExport` adds a second
+  // order) over the CURRENT filtered+sorted rows. `detailExport` adds a second
   // option (e.g. an AutoCount per-line "Detail Listing"); it is handed the same
   // filtered+sorted rows so it honours the on-screen filter too.
   exportName?: string;
@@ -270,11 +296,12 @@ export type DataGridProps<T> = {
   // `GET /api/invoices` ships `items: []` per row, so the builder has to fetch
   // them. That fetch is the whole reason invoices had no detail listing.
   detailExport?: { label: string; build: (rows: T[]) => Aoa | Promise<Aoa> };
-  // A server-paged list holds only the page on screen. Pass a loader for every
-  // row (same scoped route, same shape as `data`) and the Export, when nothing
-  // is ticked, runs the grid's own filter + sort over all of them. Pass it only
-  // while the page is paged; a page that already holds the full set omits it.
-  exportAllRows?: () => Promise<T[]>;
+  // HK-0002: on a server-paged page the grid only holds the loaded page, so
+  // an export of `data` is silently partial. When given, Export calls this for
+  // EVERY row matching the page's server-side filters (the page pages through
+  // its list API — see fetchAllPages), then applies the grid's own search /
+  // column filters / sort on top, exactly as on screen.
+  fetchAllRows?: () => Promise<T[]>;
   // Fires whenever the global search text changes. Lets the parent react
   // to "user is searching" — e.g. switch a server-paginated fetch to a
   // whole-dataset fetch so the search covers every record, not just the
@@ -344,19 +371,27 @@ export type DataGridProps<T> = {
   // cap is purely a rendering optimisation to keep DOM node count bounded on
   // grids with thousands of rows. Omit to disable (no cap, render everything).
   defaultRowCap?: number;
-  // Client-side paging after filter, sort and search, so those still cover every
-  // row. Back to page 1 when any of them or the row count changes. Omit to show all.
+  // Opt-in paging by GROUP: `pageSize` groups a page (rows of one group never
+  // split across pages), counted after filter / sort / search. The header
+  // select-all ticks only the current page. `pageNoun` names the group in the
+  // pager ("invoices"). Omit `pageBy` = no paging (every other grid).
+  pageBy?: (row: T) => string;
   pageSize?: number;
+  pageNoun?: string;
   // The total row's first cell (shown only when a column has `total`).
   // Default: "Total · <shown> shown of <all>".
   footerLabel?: (shown: number, all: number) => React.ReactNode;
   // Header right-click menu (finance v2 "PV table" rule, AutoCount style):
   // sort, filter, hide / choose columns, best fit, save / reset layout, and
-  // Export to Excel / PDF / Print of the current view. Off by default, so other
-  // grids keep the browser's own menu on their headers.
+  // Export to Excel / PDF / Print of the current view. DEFAULT: ON for every
+  // grid with a `gridId` (2026-11-10, review G1 — built for finance, the main
+  // lists never had it); pass `headerMenu={false}` to keep the browser's menu.
+  // Passing `headerMenu` EXPLICITLY (finance) also hides the toolbar Export
+  // button; a default-on grid keeps its toolbar Export (Detail Listing etc.).
   headerMenu?: boolean;
   // Drag a header onto another to move the column there (finance v2). The new
-  // order saves like a Columns-popover reorder. Off by default.
+  // order saves like a Columns-popover reorder. DEFAULT: ON for a grid with a
+  // `gridId` (review G1); `reorderableHeaders={false}` opts out.
   reorderableHeaders?: boolean;
   // Ticks change only through the checkbox column (finance lists, owner
   // 2026-10-01 「我不要点一次打开」): a row click, a right-click and the ⋮
@@ -366,6 +401,63 @@ export type DataGridProps<T> = {
   checkboxSelectOnly?: boolean;
   // The search box's hint (default "Search...").
   searchPlaceholder?: string;
+  // Cell copy + range-sum (2026-11-08, src/lib/grid-clipboard.ts). Click a
+  // cell, Shift+click another → a highlighted cell range; Ctrl/Cmd+C copies it
+  // as tab-separated text (pastes cell-for-cell into Excel) and the status bar
+  // shows Sum / Count / Avg over its numeric cells (money as RM). With no
+  // range, Ctrl/Cmd+C copies the selected rows (header + visible columns).
+  // Default ON; pass `cellCopy={false}` to opt a grid out.
+  cellCopy?: boolean;
+  // Mirror the search text + column TEXT filters into the URL
+  // (`?<gridId>.q=` / `?<gridId>.f.<col>=`, src/lib/grid-url-state.ts) and
+  // read them back on mount, so a filtered view survives reload and can be
+  // shared. Needs `gridId`. Default: ON for every grid with a gridId
+  // (2026-11-10, review G2 — it used to skip grids that manage their own
+  // search, which were exactly the big paged lists); `urlFilters={false}`
+  // opts out. The header sort rides along (`?<gridId>.s=<key>:<dir>`). A
+  // page's non-empty `initialSearch` still wins over the URL.
+  urlFilters?: boolean;
+  // Fires with true while the operator narrows or re-orders the grid's OWN
+  // rows (header sort, column text filter, a value filter they touched, Group
+  // By This Column) — `columnViewActive` in src/lib/grid-layout.ts. A
+  // server-paged page widens its fetch to every matching record while it is
+  // true, exactly as it does for the search box (review G3, Houzs#4753).
+  onColumnViewChange?: (active: boolean) => void;
+  // How many records the page's SERVER query matches (one page may be loaded).
+  // When it exceeds the loaded rows and a column sort / filter / grouping is
+  // on, the grid says so above the rows — "cover the 200 loaded rows of
+  // 1,234" — and offers `onLoadAll` as a button when given. Also marks the
+  // total row "loaded rows only". Omit on a grid that holds the whole list.
+  totalRows?: number;
+  onLoadAll?: () => void;
+  // Rows the column-filter popup lists its values and chip counts from
+  // (default: `data`). A page that hands the grid one client-side page passes
+  // its whole list here, or "Overdue (8)" counts page 1 while the applied
+  // filter finds 18 (HK-0174).
+  filterValuesData?: T[];
+  // Rows the total row leaves out (still listed) — the cancelled documents
+  // on a document list (review G4, Houzs#5415). The footer says "1 cancelled
+  // not counted"; `totalsSkipNoun` swaps the word. Display only.
+  totalsSkipRow?: (row: T) => boolean;
+  totalsSkipNoun?: string;
+  // The list request failed (review G7, Conts#594): with no rows the body
+  // reads "Couldn't load this list" + the reason + Retry instead of the empty
+  // message; with rows still on screen a thin banner says the refresh failed.
+  // `listLoadError(resp, error)` (src/lib/list-load-error.ts) builds it.
+  error?: string | null;
+  onRetry?: () => void;
+  // A cancelled document row (review G5, Houzs#4493): the row is faded and
+  // its document number (`type: "docno"` columns) struck through, so a void
+  // record reads as void at a glance. Display only.
+  cancelledRow?: (row: T) => boolean;
+  // An inline detail panel under ONE row (Products SKU Master: production
+  // config, margin cards, BOM / Docs links, customer assignments). The row
+  // whose keyField equals `expandedRowKey` gets a full-width row below it
+  // holding `renderRowDetail(row)`. While a panel is open the grid stops
+  // windowing (`virtualize`), because the windowed body assumes every row is
+  // one fixed height. Both omitted (the default) = no detail rows, as before.
+  expandedRowKey?: string | null;
+  renderRowDetail?: (row: T) => React.ReactNode;
   // Hide the "X of Y records" text in the toolbar when the page already shows a count.
   hideToolbarCount?: boolean;
 };
@@ -407,6 +499,11 @@ function getNestedValue(obj: any, path: string): any {
 // A sort is not just a header click — `sortedData` re-derives on every
 // `filteredData` change too, so a sorted grid pays it on each search keystroke.
 const COLLATOR = new Intl.Collator(undefined, { numeric: true });
+
+// "Group By This Column": a list longer than this opens with its groups
+// folded (each group's header and subtotal row) — a grouped grid is not
+// virtualised, so unfolded it would paint every row of a long ledger at once.
+const USER_GROUP_OPEN_MAX = 500;
 
 function compareValues(a: any, b: any): number {
   if (a == null && b == null) return 0;
@@ -545,7 +642,8 @@ export function ContextMenu({
             onMouseEnter={() => setFocusIndex(i)}
           >
             {item.icon && <span className="flex h-4 w-4 items-center justify-center text-[#666]">{item.icon}</span>}
-            {item.label}
+            <span className={cn(item.checked && "font-semibold text-[#6B5C32]")}>{item.label}</span>
+            {item.checked && <span className="ml-auto text-[#6B5C32]" aria-label="on">✓</span>}
           </button>
         </React.Fragment>
       ))}
@@ -836,10 +934,13 @@ function ColumnFilterDropdown<T>({
     onApplyValues(new Set(matched));
     onClose();
   };
+  // Review G10 (Houzs#5499): "Today" / "This Week" / Overdue judge by the
+  // MALAYSIAN calendar day, not the device clock — a laptop set to another
+  // timezone used to shift every preset by a day around midnight. The rows'
+  // dates are compared as local y/m/d, so the MY day is built the same way.
   const today0 = () => {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d;
+    const [y, m, d] = todayYmdMY().split("-").map(Number);
+    return new Date(y, m - 1, d);
   };
   const addDays = (d: Date, n: number) => {
     const x = new Date(d);
@@ -1393,6 +1494,7 @@ function ColumnCustomizer<T>({
   printPresetLabel,
   onSaveAsPrintPreset,
   onResetPrintPreset,
+  sharedLayouts,
 }: {
   columns: Column<T>[];
   visibleKeys: Set<string>;
@@ -1412,6 +1514,8 @@ function ColumnCustomizer<T>({
   printPresetLabel?: string;
   onSaveAsPrintPreset?: () => Promise<boolean>;
   onResetPrintPreset?: () => Promise<boolean>;
+  // Team layouts block (review G6) — only for a grid with a gridId.
+  sharedLayouts?: React.ReactNode;
 }) {
   const { toast } = useToast();
   // SUPER_ADMIN is the only role allowed to publish an org-wide default.
@@ -1577,6 +1681,7 @@ function ColumnCustomizer<T>({
           Show All
         </button>
       </div>
+      {sharedLayouts}
       {(onSaveAsOrgDefault || onResetToOrgDefault || onSaveAsPrintPreset) && (
         <div className="border-t border-[#E5E5E5] px-3 py-2 space-y-1.5 bg-[#FAF8F5]">
           {onSaveAsPrintPreset && printPresetLabel && (
@@ -1668,27 +1773,25 @@ function ColumnCustomizer<T>({
 // 2026-06-15: "搜了没 bold 起来,不知道哪个是我要找的"). Mirrors the global
 // command-palette's highlighter; returns the raw text untouched when there's
 // no query, so non-search rendering is byte-identical.
+// Multi-word (2026-11-08): each whitespace-separated word of the query is
+// highlighted on its own, matching the all-words filter in `filterRows`.
 function highlightMatch(text: string, query: string): React.ReactNode {
-  const q = (query || "").trim();
-  if (!q || !text) return text;
-  const lower = text.toLowerCase();
-  const ql = q.toLowerCase();
-  let from = 0;
-  let i = lower.indexOf(ql, from);
-  if (i === -1) return text;
+  if (!text) return text;
+  const ranges = matchRanges(text, searchWords(query));
+  if (ranges.length === 0) return text;
   const parts: React.ReactNode[] = [];
-  while (i !== -1) {
-    if (i > from) parts.push(text.slice(from, i));
+  let from = 0;
+  for (const [s, e] of ranges) {
+    if (s > from) parts.push(text.slice(from, s));
     parts.push(
       <mark
-        key={i}
+        key={s}
         className="rounded-[2px] bg-[#FBEFB8] px-0.5 font-semibold text-inherit"
       >
-        {text.slice(i, i + q.length)}
+        {text.slice(s, e)}
       </mark>,
     );
-    from = i + q.length;
-    i = lower.indexOf(ql, from);
+    from = e;
   }
   if (from < text.length) parts.push(text.slice(from));
   return <>{parts}</>;
@@ -1743,6 +1846,148 @@ function DefaultCellRenderer<T>({
 }
 
 // ---------------------------------------------------------------------------
+// One row's data cells, memoised (review G9; Houzs#4823). A re-render of the
+// grid — a scroll step of the windowed body, a row ticked, the copy range
+// moved, the context menu opened — used to re-run every visible row's cell
+// renderers even when nothing in that row changed. The props below are
+// exactly what the cells read; each is a primitive or an identity the grid
+// already memoises (row object, visibleColumns, colWidths, stickyOffsets),
+// plus `data` (the grid's rows prop) so a page that hands in a new data array
+// repaints every row exactly as before. Same columns identity + same row =>
+// the same column.render closures on the same input => the same cells, so
+// skipping is output-identical. A page whose `columns` prop is a fresh array
+// every render simply gets no skip (as before), never a stale cell.
+// The <tr>, its checkbox and its handlers stay in the grid (they carry the
+// per-row state that changes often).
+// ---------------------------------------------------------------------------
+function cellAlignClass<T>(col: Column<T>): string {
+  if (col.align === "right" || col.type === "currency" || col.type === "number") return "text-right";
+  if (col.align === "center") return "text-center";
+  return "text-left";
+}
+
+type DataRowCellsProps<T> = {
+  row: T;
+  index: number;
+  visibleColumns: Column<T>[];
+  colWidths: Record<string, string>;
+  stickyOffsets: Map<string, number>;
+  isEven: boolean;
+  isSelected: boolean;
+  isCancelled: boolean;
+  rowCls: string | undefined;
+  /** Columns of the copy range on this row; -1 / -1 when outside it. */
+  rangeLo: number;
+  rangeHi: number;
+  search: string;
+  /** Key of the column pinned to the right edge (`stickyEnd`), or null. */
+  stickyEndKey: string | null;
+  /** The grid's `data` prop: a new array repaints every row, as before. */
+  data: readonly T[];
+};
+
+function DataRowCellsImpl<T>({
+  row,
+  index,
+  visibleColumns,
+  colWidths,
+  stickyOffsets,
+  isEven,
+  isSelected,
+  isCancelled,
+  rowCls,
+  rangeLo,
+  rangeHi,
+  search,
+  stickyEndKey,
+}: DataRowCellsProps<T>) {
+  return (
+    <>
+      {visibleColumns.map((col, colIdx) => {
+        const value = getNestedValue(row, col.key);
+        const inRange = colIdx >= rangeLo && colIdx <= rangeHi;
+        const stickyLeft = stickyOffsets.get(col.key);
+        const isSticky = stickyLeft !== undefined;
+        const isPinned = isSticky || col.key === stickyEndKey;
+        // Cell-content sizing ("fit fit", 2026-06-11). For a
+        // column WITH a resolved width (declared `width` or a
+        // user resize) the content div clips via width:0 +
+        // min-width:100%: it contributes ~nothing to the auto
+        // table layout's intrinsic widths (the <col> width
+        // stays the column's floor), then renders at 100% of
+        // the LIVE cell width. When the declared widths sum to
+        // less than the container, the browser flexes every
+        // column proportionally — and the content now USES
+        // that flexed width instead of staying clamped at the
+        // declared px. The previous maxWidth clamp left the
+        // right side of every stretched column as permanent
+        // dead space and kept long values ellipsized even when
+        // the column had room (Wei Siang: the grid never "fit"
+        // the page). Narrow viewports are unchanged: the <col>
+        // width floors the column, the table overflows into
+        // the horizontal scrollbar exactly as before, and the
+        // div truncates at that floor. Columns with NO width
+        // keep the legacy 300px cap — they have no <col> floor,
+        // so the fill trick would let them collapse to header
+        // width. Opt out per column with `noClip` (cells that
+        // must wrap / go multi-line).
+        const resolvedWidth = colWidths[col.key] || col.width;
+        return (
+          <td
+            key={col.key}
+            className={cn(
+              "whitespace-nowrap px-2 py-[3px]",
+              cellAlignClass(col),
+              // Sticky body cells must paint an opaque
+              // background that mirrors the row's bg state
+              // (zebra / rowClassName / selected) — <tr>
+              // backgrounds do not paint into child <td>
+              // boxes, so without this the cells go
+              // transparent and non-sticky cells scroll
+              // visibly underneath. We deliberately skip
+              // hover bg-tint on the sticky cell because
+              // hover styles target the <tr>, not its
+              // children; the static row colors are enough
+              // to keep the column readable during scroll.
+              isPinned && "sticky z-10 bg-white",
+              isPinned && isEven && "bg-[#FAFAFA]",
+              isPinned && rowCls,
+              isPinned && isSelected && "!bg-[#CCE0FF]",
+              col.key === stickyEndKey && STICKY_END_CELL_CLASS,
+              inRange && "!bg-[#B9D3F5]",
+              col.cellClassName?.(row),
+              isCancelled && col.type === "docno" && "line-through",
+            )}
+            data-dg-col={colIdx}
+            style={{
+              height: "26px",
+              lineHeight: "20px",
+              ...(isSticky ? { left: `${stickyLeft}px` } : {}),
+            }}
+          >
+            {col.noClip ? (
+              <DefaultCellRenderer column={col} value={value} row={row} index={index} search={search} />
+            ) : (
+              <div
+                className="truncate"
+                style={
+                  resolvedWidth
+                    ? { width: 0, minWidth: "100%" }
+                    : { maxWidth: "300px" }
+                }
+              >
+                <DefaultCellRenderer column={col} value={value} row={row} index={index} search={search} />
+              </div>
+            )}
+          </td>
+        );
+      })}
+    </>
+  );
+}
+const DataRowCells = React.memo(DataRowCellsImpl) as typeof DataRowCellsImpl;
+
+// ---------------------------------------------------------------------------
 // DataGrid Component
 // ---------------------------------------------------------------------------
 
@@ -1753,127 +1998,6 @@ const EMPTY_SEARCH_KEYS: string[] = [];
 // Shared empty Set so an omitted `forceShowKeys` keeps a stable reference
 // across renders (a fresh `new Set()` would bust the filteredData useMemo).
 const EMPTY_FORCE_SHOW: ReadonlySet<string> = new Set();
-
-// The grid's filter and sort steps as plain functions, so the Export can run
-// them over every page of a server-paged list, not only the page on screen.
-type GridFilterState<T> = {
-  deferredSearch: string;
-  visibleColumns: Column<T>[];
-  alwaysSearchKeys: string[];
-  forceShowKeys: ReadonlySet<string>;
-  keyField: string;
-  columnFilters: Record<string, string>;
-  columnValueFilters: Record<string, Set<string>>;
-  columns: Column<T>[];
-};
-export function filterGridRows<T>(
-  data: T[],
-  { deferredSearch, visibleColumns, alwaysSearchKeys, forceShowKeys, keyField, columnFilters, columnValueFilters, columns }: GridFilterState<T>,
-): T[] {
-  let result = data;
-
-  // Global search (deferred — see deferredSearch above)
-  if (deferredSearch) {
-    const lower = deferredSearch.toLowerCase();
-    // Search visible columns PLUS any alwaysSearchKeys, so an identifier
-    // stays findable even when its column is hidden via the "Columns" menu.
-    const searchKeys = new Set<string>(visibleColumns.map(c => c.key));
-    for (const k of alwaysSearchKeys) searchKeys.add(k);
-    result = result.filter(row => {
-      for (const key of searchKeys) {
-        const val = getNestedValue(row, key);
-        if (String(val ?? "").toLowerCase().includes(lower)) return true;
-      }
-      return false;
-    });
-  }
-
-  // forceShowKeys exemption (see prop doc): a row whose keyField is in the
-  // allowlist bypasses the per-column TEXT and VALUE filters below, so it
-  // stays visible even when its value (e.g. status COMPLETED) would normally
-  // be hidden by the default-hide filter. Global search above is intentionally
-  // NOT exempted — that's an explicit operator narrowing. No-op when empty.
-  const hasForceShow = forceShowKeys.size > 0;
-  const isForceShown = (row: T) =>
-    hasForceShow && forceShowKeys.has(String(getNestedValue(row, keyField)));
-
-  // Per-column text filters
-  const activeFilters = Object.entries(columnFilters).filter(([, v]) => v);
-  if (activeFilters.length > 0) {
-    result = result.filter(row =>
-      isForceShown(row) ||
-      activeFilters.every(([key, val]) => matchesFilter(getNestedValue(row, key), val))
-    );
-  }
-
-  // Per-column value filters (checkbox-based). filterAccessor on the
-  // column wins over the raw key so e.g. dept-status columns can store
-  // a sort number on .key but filter on a "Pending/Overdue/Done" label.
-  const activeValueFilters = Object.entries(columnValueFilters);
-  if (activeValueFilters.length > 0) {
-    result = result.filter(row =>
-      isForceShown(row) ||
-      activeValueFilters.every(([key, allowedValues]) => {
-        const col = columns.find((c) => c.key === key);
-        const v = col?.filterAccessor
-          ? String(col.filterAccessor(row) ?? "")
-          : String(getNestedValue(row, key) ?? "");
-        return allowedValues.has(v);
-      })
-    );
-  }
-
-  return result;
-}
-
-type GridSortState<T> = {
-  groupBy?: string;
-  groupEnabled: boolean;
-  groupFilter: Set<string> | null;
-  sortKey: string | null;
-  sortDir: "asc" | "desc";
-  columns: Column<T>[];
-};
-export function sortGridRows<T>(
-  filteredData: T[],
-  { groupBy, groupEnabled, groupFilter, sortKey, sortDir, columns }: GridSortState<T>,
-): T[] {
-  let result = [...filteredData];
-
-  // Apply group filter (only when grouping is active)
-  if (groupBy && groupEnabled && groupFilter) {
-    result = result.filter(row => {
-      const gv = String(getNestedValue(row, groupBy) ?? "—");
-      return groupFilter.has(gv);
-    });
-  }
-
-  // Primary sort by groupBy column (if grouping enabled), then by user sort.
-  // Look up column.sortAccessor from sortKey so columns whose displayed
-  // value is computed (e.g. via an external Map lookup) sort by that
-  // computed value instead of always returning undefined from
-  // getNestedValue.
-  const sortCol = sortKey ? columns.find((c) => c.key === sortKey) : null;
-  const sortRead = sortCol?.sortAccessor;
-  if ((groupBy && groupEnabled) || sortKey) {
-    result.sort((a, b) => {
-      if (groupBy && groupEnabled) {
-        const ga = getNestedValue(a, groupBy);
-        const gb = getNestedValue(b, groupBy);
-        const gc = compareValues(ga, gb);
-        if (gc !== 0) return gc;
-      }
-      if (sortKey) {
-        const va = sortRead ? sortRead(a) : getNestedValue(a, sortKey);
-        const vb = sortRead ? sortRead(b) : getNestedValue(b, sortKey);
-        const vc = compareValues(va, vb);
-        return sortDir === "desc" ? -vc : vc;
-      }
-      return 0;
-    });
-  }
-  return result;
-}
 
 export function DataGrid<T extends Record<string, any>>({
   columns,
@@ -1888,6 +2012,7 @@ export function DataGrid<T extends Record<string, any>>({
   rowClassName,
   emptyMessage = "No data found.",
   toolbarStart,
+  toolbarSecondRow,
   loading = false,
   stickyHeader = true,
   maxHeight,
@@ -1903,7 +2028,7 @@ export function DataGrid<T extends Record<string, any>>({
   exportName,
   exportSheetLabel,
   detailExport,
-  exportAllRows,
+  fetchAllRows,
   onSearchChange,
   initialSearch,
   alwaysSearchKeys = EMPTY_SEARCH_KEYS,
@@ -1913,14 +2038,34 @@ export function DataGrid<T extends Record<string, any>>({
   ensureColumns,
   forceShowKeys = EMPTY_FORCE_SHOW,
   defaultRowCap,
-  pageSize,
+  pageBy,
+  pageSize = 15,
+  pageNoun = "groups",
   footerLabel,
-  headerMenu,
-  reorderableHeaders,
+  headerMenu: headerMenuProp,
+  reorderableHeaders: reorderableHeadersProp,
   checkboxSelectOnly,
   searchPlaceholder,
+  cellCopy = true,
+  urlFilters,
+  onColumnViewChange,
+  totalRows,
+  onLoadAll,
+  filterValuesData,
+  totalsSkipRow,
+  totalsSkipNoun,
+  error,
+  onRetry,
+  cancelledRow,
+  expandedRowKey,
+  renderRowDetail,
   hideToolbarCount = false,
 }: DataGridProps<T>) {
+  // Review G1 (2026-11-10): the header menu and header drag are ON for every
+  // grid that persists a layout (has a gridId), so new list pages get them
+  // for free. An explicit prop still wins either way.
+  const headerMenu = headerMenuProp ?? !!gridId;
+  const reorderableHeaders = reorderableHeadersProp ?? !!gridId;
   // ── Column visibility & order ──
   // Two-tier persistence per gridId:
   //   1. Personal layout `datagrid-cols-${gridId}-${userKey()}` — written
@@ -2055,7 +2200,6 @@ export function DataGrid<T extends Record<string, any>>({
   const [showCustomizer, setShowCustomizer] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
-  const { toast } = useToast();
 
   const toggleColumn = useCallback((key: string) => {
     setVisibleKeys(prev => {
@@ -2098,6 +2242,23 @@ export function DataGrid<T extends Record<string, any>>({
     // SUPER_ADMIN, or offline) so the toast can warn it stayed local-only.
     return putOrgLayout(gridId, "org-default", cols, columnOrder, colWidths);
   }, [gridId, visibleKeys, columnOrder, colWidths, widthStoreId]);
+
+  // Switch to a layout shared with the team (review G6): it becomes this
+  // user's own layout on this browser, exactly as if they had set the columns
+  // by hand. The shared row itself never changes.
+  const applySharedLayout = useCallback((l: { visibleCols: string[]; colOrder: string[]; colWidths: Record<string, string> | null }) => {
+    if (!gridId) return;
+    const widths = l.colWidths ?? {};
+    setVisibleKeys(new Set(l.visibleCols));
+    setColumnOrder(l.colOrder);
+    setColWidths(widths);
+    try {
+      localStorage.setItem(`datagrid-cols-${gridId}-${userKey()}`, JSON.stringify(l.visibleCols));
+      localStorage.setItem(`datagrid-colorder-${gridId}-${userKey()}`, JSON.stringify(l.colOrder));
+      localStorage.setItem(`datagrid-colw-${widthStoreId}-${userKey()}`, JSON.stringify(widths));
+    } catch { /* ignore */ }
+    markLocalLayout();
+  }, [gridId, widthStoreId, markLocalLayout]);
 
   // Snapshot the CURRENT layout into a dedicated PRINT preset
   // (`datagrid-cols-${gridId}-print`) — a printout reads this instead of the
@@ -2459,7 +2620,17 @@ export function DataGrid<T extends Record<string, any>>({
   // gone"). A visible search term explains its own empty result; an invisible
   // column filter does not.
   const seededFilters = null as typeof seeded;
-  const [searchText, setSearchText] = useState(initialSearch ?? seeded?.searchText ?? "");
+  // URL filters (2026-11-08): read once on mount. A shared / reloaded link
+  // wins over the sessionStorage tab-hop copy; a page's own initialSearch
+  // still wins over both. See src/lib/grid-url-state.ts.
+  const urlSyncOn = !!gridId && (urlFilters ?? true);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [urlSeed] = useState(() => (urlSyncOn && gridId ? readGridUrlState(searchParams, gridId) : null));
+  // A page's NON-EMPTY initialSearch wins; then the URL; then (only for a grid
+  // whose page does not seed its own search) the sessionStorage tab-hop copy.
+  const [searchText, setSearchText] = useState(
+    initialSearch || urlSeed?.search || (initialSearch === undefined ? seeded?.searchText ?? "" : ""),
+  );
   // Deferred copy of the search value. The <input> stays bound to searchText
   // (instant caret/echo), but the heavy filter+sort AND the parent
   // onSearchChange notification read deferredSearch — so a fast typist no
@@ -2468,8 +2639,36 @@ export function DataGrid<T extends Record<string, any>>({
   // Same data shown, just deferred a frame. (Wei Siang 2026-06-04 input-lag fix)
   const deferredSearch = useDeferredValue(searchText);
   const [columnFilters, setColumnFilters] = useState<Record<string, string>>(
-    seededFilters?.columnFilters ?? {},
+    urlSeed && Object.keys(urlSeed.columnFilters).length > 0
+      ? urlSeed.columnFilters
+      : seededFilters?.columnFilters ?? {},
   );
+  // Header sort — seeded from the URL (`?<gridId>.s=`) so a shared or
+  // reloaded link keeps its order (review G2).
+  const [sortKey, setSortKey] = useState<string | null>(urlSeed?.sort?.key ?? null);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">(urlSeed?.sort?.dir ?? "asc");
+  // Write search + text filters + sort back to the URL, replace-style (no history
+  // spam), 400 ms after the last change so typing never navigates per key.
+  // Compared against the live location first, so an unchanged state is a
+  // no-op. Every other query key (the page's ?tab=, another grid) is kept.
+  const setSearchParamsRef = useRef(setSearchParams);
+  useEffect(() => {
+    setSearchParamsRef.current = setSearchParams;
+  }, [setSearchParams]);
+  useEffect(() => {
+    if (!urlSyncOn || !gridId || typeof window === "undefined") return;
+    // eslint-disable-next-line no-restricted-syntax -- debounce of a URL write, cleared in this effect's cleanup
+    const t = window.setTimeout(() => {
+      const cur = new URLSearchParams(window.location.search);
+      const next = writeGridUrlState(cur, gridId, {
+        search: searchText,
+        columnFilters,
+        sort: sortKey ? { key: sortKey, dir: sortDir } : null,
+      });
+      if (!sameParams(cur, next)) setSearchParamsRef.current(next, { replace: true, preventScrollReset: true });
+    }, 400);
+    return () => window.clearTimeout(t);
+  }, [urlSyncOn, gridId, searchText, columnFilters, sortKey, sortDir]);
   const [columnValueFilters, setColumnValueFilters] = useState<Record<string, Set<string>>>(
     () => {
       if (!seededFilters?.columnValueFilters) return {};
@@ -2589,9 +2788,7 @@ export function DataGrid<T extends Record<string, any>>({
     setColumnValueFilters(prev => { const n = { ...prev }; delete n[key]; return n; });
   }, []);
 
-  // ── Sorting ──
-  const [sortKey, setSortKey] = useState<string | null>(null);
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  // ── Sorting ── (state declared above, next to the URL seed it reads)
 
   // ── Selection ──
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
@@ -2620,6 +2817,20 @@ export function DataGrid<T extends Record<string, any>>({
 
   // Sync groupEnabled when groupBy prop changes
   useEffect(() => { setGroupEnabled(!!groupBy && autoGroup); }, [groupBy, autoGroup]);
+
+  // "Group By This Column" (the header menu, finance v2 design; owner
+  // 2026-10-20 「可以」): the column the user grouped the rows by. While set it
+  // wins over the page's own `groupBy`. Its groups open unfolded (a long
+  // list opens folded — see USER_GROUP_OPEN_MAX) and fold on their own, and
+  // each group ends with a subtotal row when the grid has totals.
+  const [userGroupKey, setUserGroupKey] = useState<string | null>(null);
+  const [userFolded, setUserFolded] = useState<Set<string>>(new Set());
+  const userGroupCol = userGroupKey ? columns.find((c) => c.key === userGroupKey) ?? null : null;
+  const groupOn = !!userGroupCol || (!!groupBy && groupEnabled);
+  const userGroupValue = useCallback(
+    (row: T): string | number => (userGroupCol ? columnGroupValue(userGroupCol as unknown as GroupColumn<T>, row) : ""),
+    [userGroupCol],
+  );
 
   // 2026-05-12 perf: groups default collapsed on first paint. See the effect
   // body further down (lives after the allGroupValues useMemo so we can
@@ -2702,6 +2913,8 @@ export function DataGrid<T extends Record<string, any>>({
     setGroupEnabled(!!groupBy && autoGroup);
     setGroupFilter(null);
     setCollapsedGroups(new Set());
+    setUserGroupKey(null);
+    setUserFolded(new Set());
     setShowViewsDropdown(false);
   }, [groupBy, autoGroup]);
 
@@ -2737,11 +2950,69 @@ export function DataGrid<T extends Record<string, any>>({
       return next;
     });
   }, []);
+  const toggleUserFold = useCallback((key: string) => {
+    setUserFolded(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  }, []);
 
   // ── Filtered + Sorted data ──
-  const filteredData = useMemo(() => {
-    return filterGridRows(data, { deferredSearch, visibleColumns, alwaysSearchKeys, forceShowKeys, keyField, columnFilters, columnValueFilters, columns });
-  }, [data, deferredSearch, columnFilters, columnValueFilters, visibleColumns, alwaysSearchKeys, forceShowKeys, keyField, columns]);
+  const filterRows = useCallback((rows: T[]): T[] => {
+    let result = rows;
+
+    // Global search (deferred — see deferredSearch above)
+    // Multi-word (2026-11-08, src/lib/grid-search.ts): the query is split on
+    // whitespace and EVERY word must appear in some searched column, so
+    // "ivory 151" finds "PC151-01 ... IVORY SAND". One word = the old rule.
+    const words = searchWords(deferredSearch);
+    if (words.length > 0) {
+      // Search visible columns PLUS any alwaysSearchKeys, so an identifier
+      // stays findable even when its column is hidden via the "Columns" menu.
+      const searchKeys = new Set<string>(visibleColumns.map(c => c.key));
+      for (const k of alwaysSearchKeys) searchKeys.add(k);
+      result = result.filter(row => rowMatchesSearch(row, searchKeys, words, getNestedValue));
+    }
+
+    // forceShowKeys exemption (see prop doc): a row whose keyField is in the
+    // allowlist bypasses the per-column TEXT and VALUE filters below, so it
+    // stays visible even when its value (e.g. status COMPLETED) would normally
+    // be hidden by the default-hide filter. Global search above is intentionally
+    // NOT exempted — that's an explicit operator narrowing. No-op when empty.
+    const hasForceShow = forceShowKeys.size > 0;
+    const isForceShown = (row: T) =>
+      hasForceShow && forceShowKeys.has(String(getNestedValue(row, keyField)));
+
+    // Per-column text filters
+    const activeFilters = Object.entries(columnFilters).filter(([, v]) => v);
+    if (activeFilters.length > 0) {
+      result = result.filter(row =>
+        isForceShown(row) ||
+        activeFilters.every(([key, val]) => matchesFilter(getNestedValue(row, key), val))
+      );
+    }
+
+    // Per-column value filters (checkbox-based). filterAccessor on the
+    // column wins over the raw key so e.g. dept-status columns can store
+    // a sort number on .key but filter on a "Pending/Overdue/Done" label.
+    const activeValueFilters = Object.entries(columnValueFilters);
+    if (activeValueFilters.length > 0) {
+      result = result.filter(row =>
+        isForceShown(row) ||
+        activeValueFilters.every(([key, allowedValues]) => {
+          const col = columns.find((c) => c.key === key);
+          const v = col?.filterAccessor
+            ? String(col.filterAccessor(row) ?? "")
+            : String(getNestedValue(row, key) ?? "");
+          return allowedValues.has(v);
+        })
+      );
+    }
+
+    return result;
+  }, [deferredSearch, columnFilters, columnValueFilters, visibleColumns, alwaysSearchKeys, forceShowKeys, keyField, columns]);
+  const filteredData = useMemo(() => filterRows(data), [filterRows, data]);
 
   // All unique group values (for group filter dropdown)
   const allGroupValues = useMemo(() => {
@@ -2771,9 +3042,49 @@ export function DataGrid<T extends Record<string, any>>({
     initialCollapseRef.current = groupBy;
   }, [groupBy, groupEnabled, allGroupValues]);
 
-  const sortedData = useMemo(() => {
-    return sortGridRows(filteredData, { groupBy, groupEnabled, groupFilter, sortKey, sortDir, columns });
-  }, [filteredData, sortKey, sortDir, groupBy, groupEnabled, groupFilter, columns]);
+  const sortRows = useCallback((rows: T[]): T[] => {
+    let result = [...rows];
+
+    // Apply group filter (only when the page's grouping is active)
+    if (!userGroupCol && groupBy && groupEnabled && groupFilter) {
+      result = result.filter(row => {
+        const gv = String(getNestedValue(row, groupBy) ?? "—");
+        return groupFilter.has(gv);
+      });
+    }
+
+    // Primary sort by groupBy column (if grouping enabled), then by user sort.
+    // Look up column.sortAccessor from sortKey so columns whose displayed
+    // value is computed (e.g. via an external Map lookup) sort by that
+    // computed value instead of always returning undefined from
+    // getNestedValue.
+    const sortCol = sortKey ? columns.find((c) => c.key === sortKey) : null;
+    const sortRead = sortCol?.sortAccessor;
+    if (groupOn || sortKey) {
+      // The user's group of each row, read once — not per comparison.
+      const ug = userGroupCol ? new Map(result.map((r) => [r, userGroupValue(r)])) : null;
+      result.sort((a, b) => {
+        if (ug) {
+          const gc = compareGroupValues(ug.get(a) ?? "", ug.get(b) ?? "");
+          if (gc !== 0) return gc;
+        } else if (groupBy && groupEnabled) {
+          const ga = getNestedValue(a, groupBy);
+          const gb = getNestedValue(b, groupBy);
+          const gc = compareValues(ga, gb);
+          if (gc !== 0) return gc;
+        }
+        if (sortKey) {
+          const va = sortRead ? sortRead(a) : getNestedValue(a, sortKey);
+          const vb = sortRead ? sortRead(b) : getNestedValue(b, sortKey);
+          const vc = compareValues(va, vb);
+          return sortDir === "desc" ? -vc : vc;
+        }
+        return 0;
+      });
+    }
+    return result;
+  }, [sortKey, sortDir, groupBy, groupEnabled, groupFilter, columns, groupOn, userGroupCol, userGroupValue]);
+  const sortedData = useMemo(() => sortRows(filteredData), [sortRows, filteredData]);
 
   // ── Row cap (render-only) ──
   // Caps the DOM row count to `defaultRowCap` on first paint when the
@@ -2785,20 +3096,21 @@ export function DataGrid<T extends Record<string, any>>({
   const [showAll, setShowAll] = useState(false);
   const rowCapActive =
     !!defaultRowCap && !showAll && sortedData.length > defaultRowCap;
-  const [page, setPage] = useState(1);
-  const pageInputs = [deferredSearch, columnFilters, columnValueFilters, groupFilter, sortKey, sortDir, data.length];
-  const [lastPageInputs, setLastPageInputs] = useState(pageInputs);
-  if (pageInputs.some((v, i) => !Object.is(v, lastPageInputs[i]))) {
-    setLastPageInputs(pageInputs);
-    setPage(1);
-  }
-  const pageCount = pageSize ? Math.max(1, Math.ceil(sortedData.length / pageSize)) : 1;
-  const currentPage = Math.min(page, pageCount);
+  // Group paging (opt-in `pageBy`). Back to page 1 whenever the filtered /
+  // sorted set changes, so a new filter never lands on an empty page.
+  const [pageNo, setPageNo] = useState(1);
+  useEffect(() => { setPageNo(1); }, [sortedData]);
+  const paged = useMemo(
+    () => (pageBy ? pageByGroup(sortedData, pageBy, pageSize, pageNo) : null),
+    [pageBy, sortedData, pageSize, pageNo],
+  );
   const displayedData = useMemo(() => {
-    if (pageSize) return sortedData.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+    if (paged) return paged.rows;
     if (!rowCapActive) return sortedData;
     return sortedData.slice(0, defaultRowCap!);
-  }, [sortedData, rowCapActive, defaultRowCap, pageSize, currentPage]);
+  }, [paged, sortedData, rowCapActive, defaultRowCap]);
+  // What the header select-all ticks: the page when paging, else every match.
+  const selectAllRows = paged ? paged.rows : sortedData;
 
   // ── Virtualization ──
   // Only enable when explicitly opted-in AND no group headers are interleaved
@@ -2807,7 +3119,34 @@ export function DataGrid<T extends Record<string, any>>({
   // virtualizer still mounts but its result is ignored — keeping hook order
   // stable across renders is non-negotiable.
   const scrollRef = useRef<HTMLDivElement>(null);
-  const virtualizationActive = virtualize && !(groupBy && groupEnabled);
+  // An open row-detail panel is taller than ROW_HEIGHT_PX, so windowing is
+  // off while one is shown (the windowed body's arithmetic assumes fixed rows).
+  const detailOpen = !!renderRowDetail && expandedRowKey != null;
+  const windowing = virtualize && !detailOpen;
+  const virtualizationActive = windowing && !groupOn;
+  // Review G8: a grouped grid keeps windowing. Its body (group headers, rows,
+  // subtotals) is flattened in render order and the virtualizer windows that
+  // list instead (src/lib/grid-virtual-groups.ts). null when not grouped or
+  // not opted in to `virtualize`.
+  const groupedFlat = useMemo<FlatGroupItem[] | null>(() => {
+    if (!windowing || !groupOn) return null;
+    if (userGroupCol) {
+      return flattenGroupedRows(
+        displayedData,
+        (row) => String(userGroupValue(row)),
+        userFolded,
+        visibleColumns.some((c) => c.total),
+      );
+    }
+    return flattenGroupedRows(
+      displayedData,
+      (row) => String(getNestedValue(row, groupBy!) ?? "—"),
+      collapsedGroups,
+      false,
+    );
+  }, [windowing, groupOn, userGroupCol, displayedData, userGroupValue, userFolded, visibleColumns, groupBy, collapsedGroups]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- identity follows groupedFlat on purpose (see getItemKey below)
+  const groupedItemKey = useCallback((i: number) => i, [groupedFlat]);
   // Single source of truth for the per-row height. Used by both the
   // virtualizer's estimateSize and the body padding math below — without
   // sharing one constant, the padding calc could fall out of sync with
@@ -2816,11 +3155,56 @@ export function DataGrid<T extends Record<string, any>>({
   // `style={{ height: "26px" }}` on each row's <td>.
   const ROW_HEIGHT_PX = 26;
   const rowVirtualizer = useVirtualizer({
-    count: virtualizationActive ? displayedData.length : 0,
+    count: virtualizationActive ? displayedData.length : groupedFlat ? groupedFlat.length : 0,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT_PX,
+    estimateSize: (i) => (groupedFlat?.[i] ? flatItemHeight(groupedFlat[i], ROW_HEIGHT_PX) : ROW_HEIGHT_PX),
+    // A new identity per flat list makes the virtualizer re-measure in the
+    // same pass when a fold / refresh reshuffles headers and rows without
+    // changing the count. Stable (never changes) for an ungrouped grid.
+    getItemKey: groupedItemKey,
     overscan: 8,
   });
+
+  // ── Back returns to the row you opened (review pass 2 C1-8) ──
+  // The last row clicked / double-clicked is remembered per page + grid; on a
+  // Back / Forward the grid scrolls it into view once the data has it and
+  // marks it for a moment. See src/lib/grid-return.ts.
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const returnStoreKey = gridReturnKey(location.pathname, gridId);
+  const sessionStore = typeof window !== "undefined" ? (() => { try { return window.sessionStorage; } catch { return null; } })() : null;
+  const [returnToKey] = useState<string | null>(() =>
+    shouldReturnToRow(navigationType) ? recallGridRow(sessionStore, returnStoreKey) : null,
+  );
+  const returnDoneRef = useRef(false);
+  const [flashKey, setFlashKey] = useState<string | null>(null);
+  const rememberRow = useCallback((row: T) => {
+    rememberGridRow(sessionStore, returnStoreKey, String(getNestedValue(row, keyField)));
+  }, [sessionStore, returnStoreKey, keyField]);
+  useEffect(() => {
+    if (!returnToKey || returnDoneRef.current) return;
+    const idx = displayedData.findIndex((r) => String(getNestedValue(r, keyField)) === returnToKey);
+    if (idx < 0) return;
+    returnDoneRef.current = true;
+    if (virtualizationActive && displayedData.length >= 30) {
+      rowVirtualizer.scrollToIndex(idx, { align: "center" });
+    }
+    // The windowed row is drawn a frame after scrollToIndex; the plain body
+    // has it already. Either way bring it (and the grid) into view. Not
+    // cancelled by a re-render (a poll landing meanwhile must not stop it);
+    // after an unmount the ref is simply empty.
+    // eslint-disable-next-line no-restricted-syntax -- one-shot, one frame for the windowed row
+    window.setTimeout(() => {
+      scrollRef.current?.querySelector(rowKeySelector(returnToKey))?.scrollIntoView({ block: "center" });
+    }, 60);
+    setFlashKey(returnToKey);
+  }, [returnToKey, displayedData, keyField, virtualizationActive, rowVirtualizer]);
+  useEffect(() => {
+    if (!flashKey) return;
+    // eslint-disable-next-line no-restricted-syntax -- clears the mark; cleared in this effect's cleanup
+    const t = window.setTimeout(() => setFlashKey(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [flashKey]);
 
   // ── Handlers ──
   const handleSort = useCallback((col: Column<T>) => {
@@ -2831,18 +3215,56 @@ export function DataGrid<T extends Record<string, any>>({
     else { setSortKey(null); setSortDir("asc"); }
   }, [sortKey, sortDir]);
 
+  // Cell range for copy / range-sum. Pinned to the displayedData array it
+  // was made against: any filter / sort / refresh produces a new array, and
+  // the stale range simply stops applying (no effect needed to clear it).
+  const [cellSel, setCellSel] = useState<{ anchor: CellPos; rect: CellRect; data: T[] } | null>(null);
+  const activeRect: CellRect | null = cellCopy && cellSel && cellSel.data === displayedData ? cellSel.rect : null;
+  const showRange = rectCellCount(activeRect) >= 2;
+  const rangeSummary = useMemo(
+    () => (showRange && activeRect ? rangeStats(displayedData, visibleColumns, activeRect) : null),
+    [showRange, activeRect, displayedData, visibleColumns],
+  );
+
   const handleRowClick = useCallback((e: React.MouseEvent, row: T, index: number) => {
+    // Cell range (2026-11-08): the clicked <td> carries data-dg-col. Plain
+    // click = new anchor; Shift+click = rectangle from the anchor; Ctrl/Cmd+
+    // click = row multi-select, so the range is dropped and Ctrl+C copies rows.
+    if (cellCopy) {
+      const td = (e.target as HTMLElement | null)?.closest?.("td[data-dg-col]");
+      const colIdx = td ? Number(td.getAttribute("data-dg-col")) : NaN;
+      if (Number.isFinite(colIdx)) {
+        const here: CellPos = { row: index, col: colIdx };
+        if (e.shiftKey && cellSel && cellSel.data === displayedData) {
+          setCellSel({ anchor: cellSel.anchor, rect: rectFrom(cellSel.anchor, here), data: displayedData });
+          // Shift+click also paints a native text selection, which would
+          // make Ctrl+C copy that text instead of the range.
+          window.getSelection()?.removeAllRanges();
+        } else if (e.ctrlKey || e.metaKey) {
+          setCellSel(null);
+        } else {
+          setCellSel({ anchor: here, rect: rectFrom(here, here), data: displayedData });
+        }
+      }
+    }
+    rememberRow(row);
     if (checkboxSelectOnly) {
       lastClickedIndex.current = index;
       onRowClick?.(row);
       return;
     }
     const key = String(getNestedValue(row, keyField));
+    // Read the anchor NOW, not inside the updater: React may run the updater
+    // lazily on the next render (it does whenever another state update is
+    // already queued in this event — e.g. setCellSel above), by which time
+    // `lastClickedIndex.current` below has been moved to `index` and the
+    // Shift+click range collapsed to one row.
+    const anchorIndex = lastClickedIndex.current;
     setSelectedKeys(prev => {
       const next = new Set(prev);
-      if (e.shiftKey && lastClickedIndex.current !== null) {
-        const start = Math.min(lastClickedIndex.current, index);
-        const end = Math.max(lastClickedIndex.current, index);
+      if (e.shiftKey && anchorIndex !== null) {
+        const start = Math.min(anchorIndex, index);
+        const end = Math.max(anchorIndex, index);
         for (let i = start; i <= end; i++) {
           next.add(String(getNestedValue(displayedData[i], keyField)));
         }
@@ -2857,7 +3279,54 @@ export function DataGrid<T extends Record<string, any>>({
     });
     lastClickedIndex.current = index;
     onRowClick?.(row);
-  }, [keyField, sortedData, onRowClick, checkboxSelectOnly]);
+  }, [keyField, displayedData, onRowClick, checkboxSelectOnly, cellCopy, cellSel, rememberRow]);
+
+  // Ctrl/Cmd+C → tab-separated text. Active only after a mousedown inside
+  // this grid's table (so two grids on a page don't both copy), and never
+  // when focus is in an input or the user has highlighted text — the browser
+  // keeps its normal copy then. 2+ cell range → those cells; else selected
+  // rows (header + visible columns); else the single clicked cell.
+  const { toast: copyToast } = useToast();
+  const gridActiveRef = useRef(false);
+  const buildCopyRef = useRef<() => { text: string; what: string } | null>(() => null);
+  useEffect(() => {
+    buildCopyRef.current = () => {
+      if (activeRect && rectCellCount(activeRect) >= 2) {
+        const n = rectCellCount(activeRect);
+        return { text: rangeToTsv(displayedData, visibleColumns, activeRect), what: `${n} cells` };
+      }
+      const rows = sortedData.filter((r) => selectedKeys.has(String(getNestedValue(r, keyField))));
+      if (rows.length > 0) {
+        return { text: rowsToTsv(rows, visibleColumns), what: `${rows.length} row${rows.length === 1 ? "" : "s"}` };
+      }
+      if (activeRect) return { text: rangeToTsv(displayedData, visibleColumns, activeRect), what: "1 cell" };
+      return null;
+    };
+  });
+  useEffect(() => {
+    if (!cellCopy) return;
+    const onDown = (e: MouseEvent) => {
+      gridActiveRef.current = !!scrollRef.current?.contains(e.target as Node);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (!gridActiveRef.current) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "c") return;
+      if (browserOwnsCopy(document.activeElement, window.getSelection()?.toString() ?? "")) return;
+      const payload = buildCopyRef.current();
+      if (!payload) return;
+      e.preventDefault();
+      void writeClipboardText(payload.text).then((ok) => {
+        if (ok) copyToast.success(`Copied ${payload.what} — paste into Excel`);
+        else copyToast.error("Copy failed — your browser blocked clipboard access");
+      });
+    };
+    document.addEventListener("mousedown", onDown, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [cellCopy, copyToast]);
 
   // The rows last handed to onSelectionChange — see the identity guard below.
   const lastEmittedSelection = useRef<T[] | null>(null);
@@ -2920,6 +3389,23 @@ export function DataGrid<T extends Record<string, any>>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deferredSearch]);
 
+  // Review G3: tell a server-paged page that a header sort / column filter /
+  // grouping is on, so it can widen its fetch to every matching record (same
+  // callback-identity rule as onSearchChange above: fires on the boolean only).
+  const colViewActive = columnViewActive({
+    sortKey,
+    columnFilters,
+    valueFilterKeys: Object.keys(columnValueFilters).length,
+    valueFilterTouched,
+    userGroupKey,
+  });
+  useEffect(() => {
+    if (!onColumnViewChange) return;
+    onColumnViewChange(colViewActive);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colViewActive]);
+  const partialView = colViewActive && totalRows !== undefined && totalRows > data.length && !loading;
+
   const handleContextMenu = useCallback((e: React.MouseEvent, row: T) => {
     if (!contextMenuItems) return;
     if (checkboxSelectOnly && e.shiftKey) return; // keep the browser's own menu
@@ -2972,12 +3458,18 @@ export function DataGrid<T extends Record<string, any>>({
   // Sticky total row (finance v2): totals over every row the filter shows —
   // sortedData, not the render-capped displayedData.
   const showFooter = visibleColumns.some((c) => c.total);
+  // `totalsSkipRow` (review G4): cancelled rows stay listed, not added up.
+  const totalsSplit = useMemo(
+    () => (showFooter ? splitForTotals(sortedData, totalsSkipRow) : { counted: sortedData, skipped: 0 }),
+    [showFooter, sortedData, totalsSkipRow],
+  );
   const totals = useMemo(
-    () => (showFooter ? columnTotals(sortedData, visibleColumns, (row, key) => getNestedValue(row, key)) : {}),
-    [showFooter, sortedData, visibleColumns],
+    () => (showFooter ? columnTotals(totalsSplit.counted, visibleColumns, (row, key) => getNestedValue(row, key)) : {}),
+    [showFooter, totalsSplit, visibleColumns],
   );
 
   // ── Header right-click menu (finance v2; opt-in via `headerMenu`) ──
+  const { toast } = useToast();
   const [hdrMenu, setHdrMenu] = useState<{ x: number; y: number; key: string } | null>(null);
   const closeHdrMenu = useCallback(() => setHdrMenu(null), []);
   const openHeaderMenu = (e: React.MouseEvent, key: string) => {
@@ -2986,29 +3478,59 @@ export function DataGrid<T extends Record<string, any>>({
     setHdrMenu({ x: Math.min(e.clientX, window.innerWidth - 248), y: e.clientY, key });
   };
   // The current view as a sheet: visible columns over every filtered row,
-  // plus the total row when the grid shows one (currency in RM).
-  const exportAoa = (): Aoa => {
-    const aoa = buildListingAoa(visibleColumns as unknown as ExportColumn<T>[], sortedData);
+  // plus the total row when the grid shows one (currency in RM). Grouped by
+  // the user ("Group By This Column"): each group's rows, then its subtotal
+  // row, as the design's export; `subtotalRows` marks them for the PDF.
+  // `rows` = the filtered + sorted rows to write: the loaded ones, or — on a
+  // server-paged grid with `fetchAllRows` — every matching record (review G1:
+  // the header menu now runs on the paged lists, so it must not export one
+  // page while the toolbar Export writes them all).
+  const exportSheet = (rows: T[]): { aoa: Aoa; subtotalRows: number[] } => {
+    const sumOf = (rs: T[]) => columnTotals(splitForTotals(rs, totalsSkipRow).counted, visibleColumns, (row, key) => getNestedValue(row, key));
+    const grouped = userGroupCol
+      ? buildGroupedListingAoa(
+          visibleColumns as unknown as ExportColumn<T>[],
+          groupRows(rows, userGroupValue).map((g) => ({ label: groupValueLabel(userGroupCol.type, g.value), rows: g.rows })),
+          sumOf,
+        )
+      : null;
+    const aoa = grouped ? grouped.aoa : buildListingAoa(visibleColumns as unknown as ExportColumn<T>[], rows);
+    const sheetTotals = showFooter ? (rows === sortedData ? totals : sumOf(rows)) : {};
     if (showFooter) aoa.push(visibleColumns.map((c, i) => {
-      const t = totals[c.key];
+      const t = sheetTotals[c.key];
       if (t !== undefined) return c.type === "currency" ? Math.round(t) / 100 : t;
       return i === 0 ? "Total" : "";
     }));
-    return aoa;
+    return { aoa, subtotalRows: grouped?.subtotalRows ?? [] };
   };
   const exportBase = exportName || gridId || "export";
   const exportTitle = exportSheetLabel || exportName || gridId || "Listing";
-  const runExport = (kind: "xlsx" | "pdf" | "print") => {
-    const today = new Date().toISOString().slice(0, 10);
-    const aoa = exportAoa();
+  const runExport = async (kind: "xlsx" | "pdf" | "print") => {
+    const today = todayYmdMY();
+    let rows = sortedData;
+    if (fetchAllRows) {
+      setExportBusy(true);
+      try {
+        rows = sortRows(filterRows(await fetchAllRows()));
+      } catch {
+        toast.error("Could not load every row to export — try again");
+        return;
+      } finally {
+        setExportBusy(false);
+      }
+    }
+    const { aoa, subtotalRows } = exportSheet(rows);
     if (kind === "xlsx") {
       void exportReportXlsx(exportFilename(exportBase, "listing", "xlsx", today), exportTitle, aoa);
       return;
     }
     const lastBody = aoa.length - 2;
+    const subtotal = new Set(subtotalRows);
     void exportReportPdf(exportFilename(exportBase, "listing", "pdf", today), exportTitle, `As at ${formatDateDMY(today)}`, aoa, {
       leftCols: visibleColumns.flatMap((c, i) => (i > 0 && c.type !== "currency" && c.type !== "number" ? [i] : [])),
-      rowKind: showFooter ? (_row, idx) => (idx === lastBody ? "grand" : undefined) : undefined,
+      rowKind: showFooter || subtotal.size > 0
+        ? (_row, idx) => (showFooter && idx === lastBody ? "grand" : subtotal.has(idx) ? "subtotal" : undefined)
+        : undefined,
       print: kind === "print",
     });
   };
@@ -3042,6 +3564,17 @@ export function DataGrid<T extends Record<string, any>>({
     "Sort Ascending": () => { setSortKey(key); setSortDir("asc"); },
     "Sort Descending": () => { setSortKey(key); setSortDir("desc"); },
     "Clear Sorting": () => { setSortKey(null); setSortDir("asc"); },
+    "Group By This Column": () => {
+      const col = columns.find((c) => c.key === key);
+      if (!col) return;
+      setUserGroupKey(key);
+      // A long list opens with its groups folded (one header + subtotal
+      // each) — every row of every group would otherwise be painted at once.
+      setUserFolded(sortedData.length > USER_GROUP_OPEN_MAX
+        ? new Set(groupRows(sortedData, (r) => columnGroupValue(col as unknown as GroupColumn<T>, r)).map((g) => g.key))
+        : new Set());
+    },
+    "Clear Grouping": () => { setUserGroupKey(null); setUserFolded(new Set()); setGroupEnabled(false); },
     "Filter This Column…": () => setFilterDropdown({ key, rect: { left: at.x, top: at.y } }),
     "Clear All Filters": () => { setValueFilterTouched(true); setColumnFilters({}); setColumnValueFilters({}); },
     "Hide This Column": () => {
@@ -3055,15 +3588,17 @@ export function DataGrid<T extends Record<string, any>>({
     "Reset Layout": () => {
       setSortKey(null);
       setSortDir("asc");
+      setUserGroupKey(null);
+      setUserFolded(new Set());
       if (gridId) {
         void deleteOrgLayout(gridId, "user");
         try { localStorage.removeItem(`datagrid-layout-ts-${gridId}-${userKey()}`); } catch { /* ignore */ }
       }
       void resetToOrgDefault();
     },
-    "Export to Excel": () => runExport("xlsx"),
-    "Export to PDF": () => runExport("pdf"),
-    "Print": () => runExport("print"),
+    "Export to Excel": () => { void runExport("xlsx"); },
+    "Export to PDF": () => { void runExport("pdf"); },
+    "Print": () => { void runExport("print"); },
   });
   const hdrMenuEntries: ContextMenuItem[] = (() => {
     if (!hdrMenu) return [];
@@ -3073,12 +3608,13 @@ export function DataGrid<T extends Record<string, any>>({
       sorted: sortKey === hdrMenu.key ? sortDir : null,
       filterable: !!col && !col.noFilter,
       anyFilter: Object.values(columnFilters).some(Boolean) || Object.keys(columnValueFilters).length > 0,
+      grouped: userGroupKey === hdrMenu.key ? "this" : groupOn ? "other" : "none",
     });
     const out: ContextMenuItem[] = [];
     let sep = false;
     for (const label of labels) {
       if (label === "-") { sep = true; continue; }
-      out.push({ label, action: () => actions[label]?.(), separator: sep });
+      out.push({ label, action: () => actions[label]?.(), separator: sep, checked: label === "Group By This Column" && userGroupKey === hdrMenu.key });
       sep = false;
     }
     return out;
@@ -3116,6 +3652,14 @@ export function DataGrid<T extends Record<string, any>>({
           )}
         </div>
 
+        {toolbarSecondRow && (
+          <>
+            <div className="basis-full h-0" aria-hidden />
+            {toolbarSecondRow}
+            <div className="flex-1" />
+          </>
+        )}
+
         {/* Clear filters */}
         {activeFilterCount > 0 && (
           <button
@@ -3129,8 +3673,20 @@ export function DataGrid<T extends Record<string, any>>({
 
         {!toolbarStart && <div className="flex-1" />}
 
+        {/* The user's grouping (header menu): what it groups by, and ✕ to stop. */}
+        {userGroupCol && (
+          <span className="flex items-center gap-1 rounded border border-[#6B5C32] bg-[#6B5C32]/10 h-9 pl-3 pr-1 text-sm font-medium text-[#6B5C32]">
+            Grouped by {userGroupCol.label}
+            <button
+              type="button"
+              className="ml-1 rounded px-1.5 py-0.5 hover:bg-[#6B5C32]/15"
+              title="Clear grouping"
+              onClick={() => { setUserGroupKey(null); setUserFolded(new Set()); }}
+            >✕</button>
+          </span>
+        )}
         {/* Group toggle + filter (only when groupBy prop is set) */}
-        {groupBy && (
+        {groupBy && !userGroupCol && (
           <div className="relative flex items-center gap-1">
             <button
               className={cn(
@@ -3159,7 +3715,7 @@ export function DataGrid<T extends Record<string, any>>({
               </button>
             )}
             {showGroupDropdown && (
-              <div className="absolute right-0 top-full mt-1 z-50 bg-white border border-[#DDD] rounded-lg shadow-lg p-2 min-w-[160px]">
+              <div className="absolute right-0 top-full mt-1 z-50 bg-white border border-[#DDD] rounded-lg shadow-lg p-2 min-w-[160px] max-h-[60vh] overflow-y-auto">
                 <div className="text-[10px] text-[#999] px-1 pb-1 border-b border-[#EEE] mb-1">Filter by group</div>
                 <label className="flex items-center gap-1.5 px-1 py-0.5 text-[11px] text-[#333] hover:bg-[#F5F5F5] rounded cursor-pointer">
                   <input
@@ -3225,7 +3781,7 @@ export function DataGrid<T extends Record<string, any>>({
               )}
             </button>
             {showViewsDropdown && (
-              <div className="absolute right-0 top-full mt-1 z-50 bg-white border border-[#DDD] rounded-lg shadow-lg min-w-[200px]">
+              <div className="absolute right-0 top-full mt-1 z-50 bg-white border border-[#DDD] rounded-lg shadow-lg min-w-[200px] max-h-[60vh] overflow-y-auto">
                 <div className="text-[10px] text-[#999] px-3 py-1.5 border-b border-[#EEE] font-medium uppercase tracking-wide">
                   Saved Views
                 </div>
@@ -3297,11 +3853,10 @@ export function DataGrid<T extends Record<string, any>>({
         )}
 
         {/* Export — WYSIWYG: the CURRENT visible columns over the CURRENT
-            filtered+sorted rows (only the ticked ones when any are ticked).
-            Opt-in per page via the `exportName` prop. A grid with the finance v2
-            header menu exports from there instead (Export to Excel / PDF /
-            Print), so its toolbar stays uncluttered. */}
-        {exportName && !headerMenu && (
+            filtered+sorted rows. Opt-in per page via the `exportName` prop.
+            A grid with the finance v2 header menu exports from there instead
+            (Export to Excel / PDF / Print), so its toolbar stays uncluttered. */}
+        {exportName && !headerMenuProp && (
           <div className="relative">
             <button
               className={cn(
@@ -3315,49 +3870,38 @@ export function DataGrid<T extends Record<string, any>>({
               <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
               </svg>
-              Export
+              {exportBusy ? "Exporting…" : "Export"}
             </button>
             {showExportMenu && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setShowExportMenu(false)} />
                 <div className="absolute right-0 z-50 mt-1 w-64 rounded-md border border-[#E2DDD8] bg-white py-1 shadow-lg text-sm">
                   {(() => {
-                    const today = new Date().toISOString().slice(0, 10);
+                    const today = todayYmdMY();
                     const label = exportSheetLabel || exportName;
-                    // Ticked rows win when any are ticked; otherwise everything on screen.
-                    const ticked = selectable
-                      ? sortedData.filter((r) => selectedKeys.has(String(getNestedValue(r, keyField))))
-                      : [];
-                    // Nothing ticked on a paged list: load every page, then the
-                    // same filter + sort the screen uses.
-                    const allPages = ticked.length === 0 && !!exportAllRows;
-                    const exportRows = async (): Promise<T[]> => {
-                      if (ticked.length > 0) return ticked;
-                      if (!exportAllRows) return sortedData;
-                      const all = await exportAllRows();
-                      return sortGridRows(
-                        filterGridRows(all, { deferredSearch, visibleColumns, alwaysSearchKeys, forceShowKeys, keyField, columnFilters, columnValueFilters, columns }),
-                        { groupBy, groupEnabled, groupFilter, sortKey, sortDir, columns },
-                      );
-                    };
+                    // All matching rows (fetchAllRows) or the loaded ones.
+                    const exportRows = async (): Promise<T[]> =>
+                      fetchAllRows ? sortRows(filterRows(await fetchAllRows())) : sortedData;
                     const listingAoa = (rows: T[]): Aoa =>
                       buildListingAoa(visibleColumns as unknown as ExportColumn<T>[], rows);
                     const run = (
                       build: (rows: T[]) => Aoa | Promise<Aoa>,
                       kind: string,
                       ext: "xlsx" | "csv",
-                      // Listing only: the detail builders own their column sets.
-                      xlsxFormats?: XlsxColFormat[],
                     ) => {
                       setShowExportMenu(false);
-                      const fname = exportFilename(exportName, kind, ext, today);
-                      // Never write a half-built file: await the rows and the
-                      // builder, and say so when either fails.
                       setExportBusy(true);
+                      const fname = exportFilename(exportName, kind, ext, today);
+                      // An async builder must not write a half-built file: await
+                      // it, and let a failure surface rather than silently
+                      // exporting whatever came back.
                       void exportRows()
                         .then(build)
-                        .then((rows) => (ext === "xlsx" ? exportReportXlsx(fname, label, rows, { colFormats: xlsxFormats }) : exportReportCsv(fname, rows)))
-                        .catch((e) => toast.error(e instanceof Error ? e.message : "Export failed. Nothing was downloaded."))
+                        .then((rows) => {
+                          if (ext === "xlsx") return exportReportXlsx(fname, label, rows);
+                          exportReportCsv(fname, rows);
+                        })
+                        .catch((e) => window.alert(`Export failed — ${e instanceof Error ? e.message : String(e)}`))
                         .finally(() => setExportBusy(false));
                     };
                     const Item = ({ onClick, children }: { onClick: () => void; children: React.ReactNode }) => (
@@ -3371,9 +3915,9 @@ export function DataGrid<T extends Record<string, any>>({
                     return (
                       <>
                         <div className="px-3 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#9CA3AF]">
-                          Listing · {ticked.length > 0 ? `${ticked.length} ticked rows` : allPages ? "all pages" : `${sortedData.length} rows`}, {visibleColumns.length} cols
+                          Listing · {fetchAllRows ? "all matching" : sortedData.length} rows, {visibleColumns.length} cols
                         </div>
-                        <Item onClick={() => run(listingAoa, "listing", "xlsx", listingXlsxFormats(visibleColumns as unknown as ExportColumn<T>[]))}>Listing → Excel</Item>
+                        <Item onClick={() => run(listingAoa, "listing", "xlsx")}>Listing → Excel</Item>
                         <Item onClick={() => run(listingAoa, "listing", "csv")}>Listing → CSV</Item>
                         {detailExport && (
                           <>
@@ -3424,6 +3968,13 @@ export function DataGrid<T extends Record<string, any>>({
               printPresetLabel={gridId ? printPresetLabel : undefined}
               onSaveAsPrintPreset={gridId && printPresetLabel ? saveAsPrintPreset : undefined}
               onResetPrintPreset={gridId && printPresetLabel ? resetPrintPreset : undefined}
+              sharedLayouts={gridId ? (
+                <GridSharedLayouts
+                  gridId={gridId}
+                  current={() => ({ visibleCols: [...visibleKeys], colOrder: columnOrder, colWidths })}
+                  onApply={applySharedLayout}
+                />
+              ) : undefined}
             />
           )}
         </div>
@@ -3435,6 +3986,32 @@ export function DataGrid<T extends Record<string, any>>({
           </span>
         )}
       </div>
+
+      {/* Review G3: a column sort / filter / grouping on a grid that holds one
+          server page judges only that page — say so instead of looking whole. */}
+      {partialView && (
+        <div data-dg="partial" className="flex flex-wrap items-center gap-2 border-t border-[#F1D9A8] bg-[#FFF8E6] px-3 py-1.5 text-[12px] text-[#7A5B12]">
+          <span>
+            Column sorting, filters and grouping cover the {data.length.toLocaleString()} loaded rows of{" "}
+            {totalRows!.toLocaleString()}. Use Search or the filters above to narrow on the server
+            {onLoadAll ? ", or load every row." : "."}
+          </span>
+          {onLoadAll && (
+            <button type="button" className="font-semibold underline hover:text-[#4D3A08]" onClick={onLoadAll}>
+              Load all {totalRows!.toLocaleString()}
+            </button>
+          )}
+        </div>
+      )}
+      {/* Review G7: the request failed but rows from before are still shown. */}
+      {error && !loading && data.length > 0 && (
+        <div data-dg="error-banner" role="alert" className="flex flex-wrap items-center gap-2 border-t border-[#F3C5C5] bg-[#FDF2F2] px-3 py-1.5 text-[12px] text-[#9B1C1C]">
+          <span>Couldn&apos;t refresh this list: {error}</span>
+          {onRetry && (
+            <button type="button" className="font-semibold underline" onClick={onRetry}>Retry</button>
+          )}
+        </div>
+      )}
 
       {/* Table — no own border/rounding: the grid is wrapped in a Card on every
           list page, so a border here just drew a second frame inside the Card
@@ -3497,12 +4074,12 @@ export function DataGrid<T extends Record<string, any>>({
                   <input
                     type="checkbox"
                     className="h-4 w-4 accent-[#6B5C32] cursor-pointer"
-                    checked={sortedData.length > 0 && sortedData.every(r => selectedKeys.has(String(getNestedValue(r, keyField))))}
+                    checked={selectAllRows.length > 0 && selectAllRows.every(r => selectedKeys.has(String(getNestedValue(r, keyField))))}
                     onChange={(e) => {
                       e.stopPropagation();
                       setSelectedKeys(prev => {
                         const next = new Set(prev);
-                        const allKeys = sortedData.map(r => String(getNestedValue(r, keyField)));
+                        const allKeys = selectAllRows.map(r => String(getNestedValue(r, keyField)));
                         const allSelected = allKeys.every(k => next.has(k));
                         if (allSelected) {
                           allKeys.forEach(k => next.delete(k));
@@ -3645,6 +4222,25 @@ export function DataGrid<T extends Record<string, any>>({
                   )}
                 </tr>
               ))
+            ) : error && data.length === 0 ? (
+              // Review G7: a failed list request is NOT an empty list.
+              <tr>
+                <td colSpan={visibleColumns.length + (selectable ? 1 : 0) + (hasContextMenu ? 1 : 0)} className="py-8 text-center text-[12px]">
+                  <div data-dg="load-error" role="alert" className="flex flex-col items-center gap-2">
+                    <span className="font-semibold text-[#9B1C1C]">Couldn&apos;t load this list</span>
+                    <span className="text-[#666]">{error}</span>
+                    {onRetry && (
+                      <button
+                        type="button"
+                        className="rounded border border-[#DDD] bg-white px-3 h-8 text-sm font-medium text-[#333] hover:border-[#999]"
+                        onClick={onRetry}
+                      >
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                </td>
+              </tr>
             ) : sortedData.length === 0 ? (
               <tr>
                 <td colSpan={visibleColumns.length + (selectable ? 1 : 0) + (hasContextMenu ? 1 : 0)} className="py-8 text-center text-[12px] text-[#999]">
@@ -3660,10 +4256,19 @@ export function DataGrid<T extends Record<string, any>>({
                   const key = String(getNestedValue(row, keyField));
                   const isSelected = selectedKeys.has(key);
                   const isEven = index % 2 === 1;
-                  return (
+                  const isCancelled = !!cancelledRow?.(row);
+                  const rangeCols = rowRangeCols(activeRect, showRange, index);
+                  const detail =
+                    renderRowDetail && expandedRowKey != null && key === expandedRowKey
+                      ? renderRowDetail(row)
+                      : null;
+                  const dataRow = (
                     <tr
                       key={key}
                       data-dg="row"
+                      data-row-key={key}
+                      data-returned={flashKey === key || undefined}
+                      data-cancelled={isCancelled || undefined}
                       className={cn(
                         // Tablet: min-h-[40px] for finger-friendly row height
                         // when selectable=true; otherwise keep the dense default
@@ -3671,16 +4276,20 @@ export function DataGrid<T extends Record<string, any>>({
                         "border-b border-[#E2DDD8] text-[12px] text-[#111]",
                         selectable && "min-h-[40px]",
                         isEven && "bg-[#FAFAFA]",
+                        // Review G5: a cancelled document reads as void.
+                        isCancelled && "!text-[#9CA3AF]",
                         rowClassName?.(row),
                         isSelected && "!bg-[#CCE0FF] border-l-2 border-l-[#3366CC]",
                         !isSelected && "hover:bg-[#F0ECE9]",
                         // The row whose menu is open, when a right-click no
                         // longer selects it (checkboxSelectOnly).
                         checkboxSelectOnly && ctxMenu?.row === row && "bg-[#F0ECE9]",
-                        (onDoubleClick || onRowClick) && "cursor-pointer"
+                        (onDoubleClick || onRowClick) && "cursor-pointer",
+                        // The row Back returned to (C1-8), marked for a moment.
+                        flashKey === key && !isSelected && "!bg-[#FFF3D6] transition-colors"
                       )}
                       onClick={e => handleRowClick(e, row, index)}
-                      onDoubleClick={() => onDoubleClick?.(row)}
+                      onDoubleClick={() => { rememberRow(row); onDoubleClick?.(row); }}
                       onContextMenu={e => handleContextMenu(e, row)}
                     >
                       {selectable && (
@@ -3701,6 +4310,7 @@ export function DataGrid<T extends Record<string, any>>({
                           onDoubleClick={checkboxSelectOnly ? (e) => e.stopPropagation() : undefined}
                           onClick={(e) => {
                             e.stopPropagation();
+                            setCellSel(null);
                             setSelectedKeys(prev => {
                               const next = new Set(prev);
                               if (next.has(key)) next.delete(key);
@@ -3721,80 +4331,22 @@ export function DataGrid<T extends Record<string, any>>({
                           />
                         </td>
                       )}
-                      {visibleColumns.map(col => {
-                        const value = getNestedValue(row, col.key);
-                        const stickyLeft = stickyOffsets.get(col.key);
-                        const isSticky = stickyLeft !== undefined;
-                        const isPinned = isSticky || col.key === stickyEndKey;
-                        // Cell-content sizing ("fit fit", 2026-06-11). For a
-                        // column WITH a resolved width (declared `width` or a
-                        // user resize) the content div clips via width:0 +
-                        // min-width:100%: it contributes ~nothing to the auto
-                        // table layout's intrinsic widths (the <col> width
-                        // stays the column's floor), then renders at 100% of
-                        // the LIVE cell width. When the declared widths sum to
-                        // less than the container, the browser flexes every
-                        // column proportionally — and the content now USES
-                        // that flexed width instead of staying clamped at the
-                        // declared px. The previous maxWidth clamp left the
-                        // right side of every stretched column as permanent
-                        // dead space and kept long values ellipsized even when
-                        // the column had room (Wei Siang: the grid never "fit"
-                        // the page). Narrow viewports are unchanged: the <col>
-                        // width floors the column, the table overflows into
-                        // the horizontal scrollbar exactly as before, and the
-                        // div truncates at that floor. Columns with NO width
-                        // keep the legacy 300px cap — they have no <col> floor,
-                        // so the fill trick would let them collapse to header
-                        // width. Opt out per column with `noClip` (cells that
-                        // must wrap / go multi-line).
-                        const resolvedWidth = colWidths[col.key] || col.width;
-                        return (
-                          <td
-                            key={col.key}
-                            className={cn(
-                              "whitespace-nowrap px-2 py-[3px]",
-                              alignClass(col),
-                              // Sticky body cells must paint an opaque
-                              // background that mirrors the row's bg state
-                              // (zebra / rowClassName / selected) — <tr>
-                              // backgrounds do not paint into child <td>
-                              // boxes, so without this the cells go
-                              // transparent and non-sticky cells scroll
-                              // visibly underneath. We deliberately skip
-                              // hover bg-tint on the sticky cell because
-                              // hover styles target the <tr>, not its
-                              // children; the static row colors are enough
-                              // to keep the column readable during scroll.
-                              isPinned && "sticky z-10 bg-white",
-                              isPinned && isEven && "bg-[#FAFAFA]",
-                              isPinned && rowClassName?.(row),
-                              isPinned && isSelected && "!bg-[#CCE0FF]",
-                              col.key === stickyEndKey && STICKY_END_CELL_CLASS,
-                            )}
-                            style={{
-                              height: "26px",
-                              lineHeight: "20px",
-                              ...(isSticky ? { left: `${stickyLeft}px` } : {}),
-                            }}
-                          >
-                            {col.noClip ? (
-                              <DefaultCellRenderer column={col} value={value} row={row} index={index} search={deferredSearch} />
-                            ) : (
-                              <div
-                                className="truncate"
-                                style={
-                                  resolvedWidth
-                                    ? { width: 0, minWidth: "100%" }
-                                    : { maxWidth: "300px" }
-                                }
-                              >
-                                <DefaultCellRenderer column={col} value={value} row={row} index={index} search={deferredSearch} />
-                              </div>
-                            )}
-                          </td>
-                        );
-                      })}
+                      <DataRowCells
+                        row={row}
+                        index={index}
+                        visibleColumns={visibleColumns}
+                        colWidths={colWidths}
+                        stickyOffsets={stickyOffsets}
+                        isEven={isEven}
+                        isSelected={isSelected}
+                        isCancelled={isCancelled}
+                        rowCls={rowClassName?.(row)}
+                        rangeLo={rangeCols[0]}
+                        rangeHi={rangeCols[1]}
+                        search={deferredSearch}
+                        stickyEndKey={stickyEndKey}
+                        data={data}
+                      />
                       {hasContextMenu && (
                         <td
                           className="px-1 text-center"
@@ -3817,6 +4369,23 @@ export function DataGrid<T extends Record<string, any>>({
                         </td>
                       )}
                     </tr>
+                  );
+                  if (detail == null) return dataRow;
+                  // The detail row is not a data row: no data-dg="row", no
+                  // row handlers, so a click inside it never re-selects or
+                  // collapses the row, and copy / range-sum ignore it.
+                  return (
+                    <React.Fragment key={key}>
+                      {dataRow}
+                      <tr key={`${key}__detail`} data-dg="detail" className="border-b border-[#E2DDD8] bg-[#FBFAF7]">
+                        <td
+                          colSpan={visibleColumns.length + (selectable ? 1 : 0) + (hasContextMenu ? 1 : 0)}
+                          className="p-0 whitespace-normal text-left align-top"
+                        >
+                          {detail}
+                        </td>
+                      </tr>
+                    </React.Fragment>
                   );
                 };
 
@@ -3919,17 +4488,172 @@ export function DataGrid<T extends Record<string, any>>({
                   return out;
                 }
 
-                // ── Legacy / grouped path (renders every row) ──
-                const rows: React.ReactNode[] = [];
-                let lastGroup: string | null = null;
-                // Pre-compute group counts if groupBy is set and enabled
+                // ── Grouped body ──
+                // Header / subtotal markup lives in these builders so the
+                // render-everything path and the windowed path (review G8)
+                // paint exactly the same rows. `fixed` pins a header to
+                // GROUP_ROW_PX while windowed, so the virtualizer's
+                // arithmetic matches the painted height.
+                const groupSpan = visibleColumns.length + (selectable ? 1 : 0) + (hasContextMenu ? 1 : 0);
+                // "Group By This Column": each group's header (click folds
+                // it), its rows, then its subtotal row when the grid has
+                // totals — shown folded too, so a folded group still says
+                // what it adds up to. The rows come grouped from sortedData.
+                const userGroups = userGroupCol
+                  ? new Map(groupRows(sortedData, userGroupValue).map((g) => [g.key, g]))
+                  : null;
+                const userLabelAt = Math.max(0, visibleColumns.findIndex((c) => !c.total));
+                const userSubtotalRow = (key: string): React.ReactNode => {
+                  const g = userGroups?.get(key);
+                  if (!g || !showFooter || !userGroupCol) return null;
+                  const t = columnTotals(splitForTotals(g.rows, totalsSkipRow).counted, visibleColumns, (row, k) => getNestedValue(row, k));
+                  const name = groupValueLabel(userGroupCol.type, g.value);
+                  return (
+                    <tr key={`__usub__${key}`} data-dg="subtotal" className="bg-[#F1EEE8] text-[12px] font-semibold text-[#1F1D1B]">
+                      {selectable && (
+                        <td className="sticky left-0 z-10 bg-[#F1EEE8]" style={{ width: "32px", minWidth: "32px", maxWidth: "32px" }} />
+                      )}
+                      {(() => {
+                        // The label spans the empty columns after it, so a
+                        // long group name never widens its column (never
+                        // across a sticky column — that one stays put).
+                        const cells: React.ReactNode[] = [];
+                        for (let i = 0; i < visibleColumns.length; i++) {
+                          const col = visibleColumns[i];
+                          const stickyLeft = stickyOffsets.get(col.key);
+                          const isSticky = stickyLeft !== undefined;
+                          const v = t[col.key];
+                          let span = 1;
+                          if (i === userLabelAt && !isSticky) {
+                            while (i + span < visibleColumns.length && t[visibleColumns[i + span].key] === undefined && !stickyOffsets.has(visibleColumns[i + span].key)) span++;
+                          }
+                          cells.push(
+                            <td
+                              key={col.key}
+                              colSpan={span > 1 ? span : undefined}
+                              className={cn("whitespace-nowrap px-2 py-1 bg-[#F1EEE8]", i === userLabelAt ? "text-left" : alignClass(col), isSticky && "sticky z-10")}
+                              style={isSticky ? { left: `${stickyLeft}px` } : undefined}
+                            >
+                              {v !== undefined
+                                ? (col.totalFormat ? col.totalFormat(v) : col.type === "currency" ? formatRM(v) : formatNumber(v))
+                                : i === userLabelAt
+                                  ? <>{name} subtotal <span className="font-normal text-[#6B7280]">· {g.rows.length} {g.rows.length === 1 ? "row" : "rows"}</span></>
+                                  : null}
+                            </td>,
+                          );
+                          i += span - 1;
+                        }
+                        return cells;
+                      })()}
+                      {hasContextMenu && <td className="bg-[#F1EEE8]" />}
+                    </tr>
+                  );
+                };
+                const userGroupHeader = (key: string, fixed: boolean): React.ReactNode => {
+                  const g = userGroups?.get(key);
+                  const folded = userFolded.has(key);
+                  return (
+                    <tr
+                      key={`__ugroup__${key}`}
+                      data-dg="group"
+                      className="bg-[#E8E4DF] border-b border-[#D0CCC7] cursor-pointer hover:bg-[#DDD8D2] select-none"
+                      onClick={() => toggleUserFold(key)}
+                      title={folded ? "Show this group's rows" : "Fold this group"}
+                    >
+                      <td colSpan={groupSpan} className="px-3 py-1.5 text-[11px] font-bold text-[#4A4540]" style={fixed ? { height: `${GROUP_ROW_PX}px` } : undefined}>
+                        <span className="inline-block w-3 text-[9px] mr-1">{folded ? "▶" : "▼"}</span>
+                        {g && userGroupCol ? groupValueLabel(userGroupCol.type, g.value) : key} <span className="font-normal text-[#888] ml-1">({g?.rows.length ?? 0})</span>
+                      </td>
+                    </tr>
+                  );
+                };
+                // The page's own `groupBy` (the toolbar group toggle).
                 const groupCounts = new Map<string, number>();
-                if (groupBy && groupEnabled) {
+                if (!userGroupCol && groupBy && groupEnabled) {
                   for (const row of sortedData) {
                     const gv = String(getNestedValue(row, groupBy) ?? "—");
                     groupCounts.set(gv, (groupCounts.get(gv) ?? 0) + 1);
                   }
                 }
+                const pageGroupHeader = (gv: string, fixed: boolean): React.ReactNode => {
+                  const isCollapsed = collapsedGroups.has(gv);
+                  return (
+                    <tr
+                      key={`__group__${gv}`}
+                      className="bg-[#E8E4DF] border-b border-[#D0CCC7] cursor-pointer hover:bg-[#DDD8D2] select-none"
+                      onClick={() => toggleGroupCollapse(gv)}
+                    >
+                      <td
+                        colSpan={groupSpan}
+                        className="px-3 py-1.5 text-[11px] font-bold text-[#4A4540]"
+                        style={fixed ? { height: `${GROUP_ROW_PX}px` } : undefined}
+                      >
+                        <span className="inline-block w-3 text-[9px] mr-1">{isCollapsed ? "▶" : "▼"}</span>
+                        {gv} <span className="font-normal text-[#888] ml-1">({groupCounts.get(gv) ?? 0})</span>
+                      </td>
+                    </tr>
+                  );
+                };
+
+                // ── Windowed grouped path (review G8) ──
+                // Same items, same order, as the paths below; only the ones
+                // in (or near) the viewport are painted, between two spacer
+                // rows. Heights come from flatItemHeight in the SAME pass
+                // (no stale getTotalSize — see the flat path's notes above).
+                if (groupedFlat && groupedFlat.length >= VIRTUALIZE_MIN_ROWS) {
+                  const virtualItems = rowVirtualizer.getVirtualItems().filter((v) => v.index < groupedFlat.length);
+                  const totalSize = flatTotalHeight(groupedFlat, ROW_HEIGHT_PX);
+                  const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
+                  const paddingBottom =
+                    virtualItems.length > 0 ? Math.max(0, totalSize - virtualItems[virtualItems.length - 1].end) : 0;
+                  const out: React.ReactNode[] = [];
+                  if (paddingTop > 0) {
+                    out.push(
+                      <tr key="__virt_top__" aria-hidden="true">
+                        <td colSpan={groupSpan} style={{ height: `${paddingTop}px`, padding: 0, border: 0 }} />
+                      </tr>,
+                    );
+                  }
+                  for (const v of virtualItems) {
+                    const item = groupedFlat[v.index];
+                    if (item.kind === "row") {
+                      const row = displayedData[item.index];
+                      if (row) out.push(renderDataRow(row, item.index));
+                    } else if (item.kind === "group") {
+                      out.push(userGroupCol ? userGroupHeader(item.key, true) : pageGroupHeader(item.key, true));
+                    } else {
+                      out.push(userSubtotalRow(item.key));
+                    }
+                  }
+                  if (paddingBottom > 0) {
+                    out.push(
+                      <tr key="__virt_bot__" aria-hidden="true">
+                        <td colSpan={groupSpan} style={{ height: `${paddingBottom}px`, padding: 0, border: 0 }} />
+                      </tr>,
+                    );
+                  }
+                  return out;
+                }
+
+                if (userGroupCol) {
+                  const out: React.ReactNode[] = [];
+                  let open: string | null = null;
+                  displayedData.forEach((row, index) => {
+                    const key = String(userGroupValue(row));
+                    if (key !== open) {
+                      if (open !== null) out.push(userSubtotalRow(open));
+                      open = key;
+                      out.push(userGroupHeader(key, false));
+                    }
+                    if (!userFolded.has(key)) out.push(renderDataRow(row, index));
+                  });
+                  if (open !== null) out.push(userSubtotalRow(open));
+                  return out;
+                }
+
+                // ── Legacy / grouped path (renders every row) ──
+                const rows: React.ReactNode[] = [];
+                let lastGroup: string | null = null;
 
                 displayedData.forEach((row, index) => {
                   // Group header
@@ -3937,22 +4661,7 @@ export function DataGrid<T extends Record<string, any>>({
                     const gv = String(getNestedValue(row, groupBy) ?? "—");
                     if (gv !== lastGroup) {
                       lastGroup = gv;
-                      const isCollapsed = collapsedGroups.has(gv);
-                      rows.push(
-                        <tr
-                          key={`__group__${gv}`}
-                          className="bg-[#E8E4DF] border-b border-[#D0CCC7] cursor-pointer hover:bg-[#DDD8D2] select-none"
-                          onClick={() => toggleGroupCollapse(gv)}
-                        >
-                          <td
-                            colSpan={visibleColumns.length + (selectable ? 1 : 0) + (hasContextMenu ? 1 : 0)}
-                            className="px-3 py-1.5 text-[11px] font-bold text-[#4A4540]"
-                          >
-                            <span className="inline-block w-3 text-[9px] mr-1">{isCollapsed ? "▶" : "▼"}</span>
-                            {gv} <span className="font-normal text-[#888] ml-1">({groupCounts.get(gv) ?? 0})</span>
-                          </td>
-                        </tr>
-                      );
+                      rows.push(pageGroupHeader(gv, false));
                     }
                     // Skip rows in collapsed groups
                     if (collapsedGroups.has(gv)) return;
@@ -3990,7 +4699,13 @@ export function DataGrid<T extends Record<string, any>>({
                         : i === 0
                           ? (footerLabel
                             ? footerLabel(sortedData.length, data.length)
-                            : `Total · ${sortedData.length.toLocaleString()} shown of ${data.length.toLocaleString()}`)
+                            : totalFooterText({
+                                shown: sortedData.length,
+                                all: data.length,
+                                skipped: totalsSplit.skipped,
+                                skippedNoun: totalsSkipNoun,
+                                totalRows,
+                              }))
                           : null}
                     </td>
                   );
@@ -4001,12 +4716,6 @@ export function DataGrid<T extends Record<string, any>>({
           )}
         </table>
       </div>
-
-      {pageCount > 1 && (
-        <div className="border-x border-[#E2DDD8]">
-          <GridPager page={currentPage} pages={pageCount} onPage={setPage} />
-        </div>
-      )}
 
       {/* Status bar */}
       <div className="flex items-center justify-between border border-t-0 border-[#E2DDD8] bg-[#F0ECE9] px-3 py-1 rounded-b text-[10px] text-[#777]">
@@ -4026,6 +4735,38 @@ export function DataGrid<T extends Record<string, any>>({
                 : `Record 1 of ${sortedData.length.toLocaleString()}`;
             })()}
           </span>
+          {/* Range-sum readout (2026-11-08): 2+ numeric cells in the
+              Shift+click range. Money columns sum in sen → RM. */}
+          {rangeSummary && (
+            <span data-dg="range-sum" className="rounded bg-white border border-[#D8D2CB] px-2 py-0.5 font-medium text-[#1F1D1B]">
+              Sum {rangeSummary.money ? formatRM(rangeSummary.sum) : formatNumber(rangeSummary.sum)}
+              {" · "}Count {rangeSummary.count}
+              {" · "}Avg {rangeSummary.money ? formatRM(rangeSummary.avg) : formatNumber(rangeSummary.avg)}
+            </span>
+          )}
+          {paged && (
+            <span data-dg="pager" className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setPageNo(paged.page - 1)}
+                disabled={paged.page <= 1}
+                className="rounded border border-[#D8D2CB] bg-white px-2 py-0.5 text-[#1F1D1B] disabled:opacity-40"
+              >
+                ‹ Prev
+              </button>
+              <span className="font-medium text-[#1F1D1B]">
+                Page {paged.page} of {paged.pageCount} · {pageNoun} {paged.firstGroup}–{paged.lastGroup} of {paged.groupCount}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPageNo(paged.page + 1)}
+                disabled={paged.page >= paged.pageCount}
+                className="rounded border border-[#D8D2CB] bg-white px-2 py-0.5 text-[#1F1D1B] disabled:opacity-40"
+              >
+                Next ›
+              </button>
+            </span>
+          )}
           {/* Row cap pill — filter / sort / search still act on the full
               sortedData; this only toggles how many rows are painted. */}
           {rowCapActive && (
@@ -4064,14 +4805,12 @@ export function DataGrid<T extends Record<string, any>>({
       {filterDropdown && (() => {
         const dropdownKey = filterDropdown.key;
         // Apply all filters except the current dropdown's column.
-        let scopedData = data;
-        if (searchText) {
-          const lower = searchText.toLowerCase();
+        let scopedData = filterValuesData ?? data;
+        const scopeWords = searchWords(searchText);
+        if (scopeWords.length > 0) {
+          const scopeKeys = visibleColumns.map((col) => col.key);
           scopedData = scopedData.filter((row) =>
-            visibleColumns.some((col) => {
-              const val = getNestedValue(row, col.key);
-              return String(val ?? "").toLowerCase().includes(lower);
-            }),
+            rowMatchesSearch(row, scopeKeys, scopeWords, getNestedValue),
           );
         }
         const otherTextFilters = Object.entries(columnFilters).filter(
@@ -4132,21 +4871,10 @@ export function DataGrid<T extends Record<string, any>>({
           onClose={closeHdrMenu}
           heading={{
             title: visibleColumns.find((c) => c.key === hdrMenu.key)?.label || "Column",
-            sub: sortKey === hdrMenu.key ? (sortDir === "desc" ? "sorted Z → A" : "sorted A → Z") : "column",
+            sub: userGroupKey === hdrMenu.key ? "grouped" : sortKey === hdrMenu.key ? (sortDir === "desc" ? "sorted Z → A" : "sorted A → Z") : "column",
           }}
         />
       )}
-    </div>
-  );
-}
-
-export function GridPager({ page, pages, onPage }: { page: number; pages: number; onPage: (n: number) => void }) {
-  if (pages <= 1) return null;
-  return (
-    <div className="flex select-none items-center justify-end gap-3 px-3 py-2 text-sm">
-      <Button variant="outline" size="sm" onClick={() => onPage(page - 1)} disabled={page <= 1}>Prev</Button>
-      <span className="tabular-nums text-[#1F1D1B]">Page {page} of {pages}</span>
-      <Button variant="outline" size="sm" onClick={() => onPage(page + 1)} disabled={page >= pages}>Next</Button>
     </div>
   );
 }

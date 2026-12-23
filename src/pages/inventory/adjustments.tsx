@@ -22,11 +22,14 @@ import { humanizeError } from "@/lib/humanize-error";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/ui/money-input";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/ui/toast";
 import { formatCurrency } from "@/lib/utils";
 import { getCurrentUser } from "@/lib/auth";
+import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { Plus, Trash2, History, Save } from "lucide-react";
+import { useNavGuard } from "@/lib/use-nav-guard";
 
 type AdjustmentType = "RM" | "WIP" | "FG";
 type AdjustmentReason =
@@ -60,10 +63,10 @@ type AdjustmentRow = {
 type RawMaterialOpt = {
   id: string;
   itemCode: string;
-  itemName: string;
+  // GET /api/raw-materials returns `description` (no itemName, no cost).
+  description: string;
   balanceQty: number;
   baseUOM?: string;
-  unitCostSen?: number;
   // Bug fix 2026-04-28: surface itemGroup so the Adjustments page can
   // offer a category filter ("show only Wood items"), avoiding a
   // 200-row flat dropdown the user had to scroll through.
@@ -186,13 +189,23 @@ export default function StockAdjustmentsPage() {
 
   const [rows, setRows] = useState<DraftRow[]>([newDraftRow()]);
   const [submitting, setSubmitting] = useState(false);
+  // Leaving by menu, link, Back or phone swipe with a row typed but not
+  // posted asks "Leave without saving?" (review pass 2 H3-1 follow-up). A
+  // post that went through leaves one blank row, which does not count.
+  useNavGuard(
+    rows.some((r) => r.status !== "saved" && Boolean(r.itemId || r.qty.trim() || r.unitCost.trim() || r.notes.trim())),
+    "You have stock adjustments that are not posted. Leave without saving?",
+  );
+  // C1-7 (review pass 2): one key per row, so a retried row replays its own
+  // adjustment instead of making a second one.
+  const adjIdem = useIdempotencyKeys();
 
   // ---- always fetch all 3 lists so any row can switch type freely ----
   // FG comes from /api/inventory's finishedProducts (the product master),
   // not /api/inventory/fg-batches - that endpoint never existed and was
   // returning 404 / empty, leaving the FG dropdown blank. Bug fix
   // 2026-04-28 per user.
-  const { data: rmResp } = useCachedJson<{ data?: RawMaterialOpt[] }>("/api/raw-materials");
+  const { data: rmResp } = useCachedJson<{ data?: RawMaterialOpt[] }>("/api/raw-materials?status=ACTIVE");
   const { data: wipResp } = useCachedJson<{ data?: WipOpt[] }>("/api/inventory/wip");
   // perf 2026-08-13 (BUG-2026-08-13-021): `?buckets=finishedProducts` — the RM
   // and WIP lists on this page come from their OWN endpoints (the two hooks
@@ -205,7 +218,10 @@ export default function StockAdjustmentsPage() {
     data?: AdjustmentRow[];
   }>("/api/stock-adjustments");
 
-  const rmList = useMemo(() => rmResp?.data ?? [], [rmResp]);
+  const rmList = useMemo(
+    () => (rmResp?.data ?? []).filter((r) => !r.itemCode.includes("~MERGED~")),
+    [rmResp],
+  );
   const wipList = useMemo(() => wipResp?.data ?? [], [wipResp]);
   const fgList: FgBatchOpt[] = useMemo(
     () => (invResp?.data?.finishedProducts ?? []).map((p) => ({
@@ -267,10 +283,7 @@ export default function StockAdjustmentsPage() {
     const row = rows.find((r) => r.uid === uid);
     if (!row) return;
     let suggestedCost = "";
-    if (row.type === "RM") {
-      const r = rmList.find((x) => x.id === itemId);
-      if (r?.unitCostSen) suggestedCost = String(r.unitCostSen);
-    } else if (row.type === "FG") {
+    if (row.type === "FG") {
       const f = fgList.find((x) => x.id === itemId);
       if (f?.unitCostSen) suggestedCost = String(f.unitCostSen);
     }
@@ -303,7 +316,7 @@ export default function StockAdjustmentsPage() {
     if (row.type === "RM") {
       const r = rmList.find((x) => x.id === row.itemId);
       return r
-        ? { code: r.itemCode, name: r.itemName, qty: r.balanceQty, uom: r.baseUOM || "PCS" }
+        ? { code: r.itemCode, name: r.description, qty: r.balanceQty, uom: r.baseUOM || "PCS" }
         : null;
     }
     if (row.type === "WIP") {
@@ -327,7 +340,9 @@ export default function StockAdjustmentsPage() {
     return Math.round(Math.abs(n) * (Number(row.unitCost) || 0));
   }
   function rowReady(row: DraftRow): boolean {
-    return !!row.itemId && Number(row.qty) > 0 && !!row.reason;
+    // RM stock-in needs a cost (server refuses 0: it becomes a FIFO layer).
+    const costOk = row.direction !== "IN" || row.type !== "RM" || Number(row.unitCost) > 0;
+    return !!row.itemId && Number(row.qty) > 0 && !!row.reason && costOk;
   }
 
   // ---- aggregate footer ----
@@ -342,7 +357,7 @@ export default function StockAdjustmentsPage() {
   async function handleSubmitAll() {
     const ready = rows.filter(rowReady);
     if (ready.length === 0) {
-      toast.warning("No complete rows to submit. Fill item / qty / reason on at least one row.");
+      toast.warning("No complete rows to submit. Fill item / qty / reason (and unit cost for RM stock-in) on at least one row.");
       return;
     }
     setSubmitting(true);
@@ -353,20 +368,22 @@ export default function StockAdjustmentsPage() {
       ready.map(async (row) => {
         const sel = rowSelected(row);
         try {
-          const res = await fetch("/api/stock-adjustments", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              type: row.type,
-              itemId: row.itemId,
-              qtyDelta: rowSignedDelta(row),
-              unitCostSen: Number(row.unitCost) || 0,
-              reason: row.reason,
-              notes: row.notes || null,
-              adjustedBy: user?.id ?? null,
-              adjustedByName: user?.displayName ?? user?.email ?? null,
+          const res = await adjIdem.withKey(`row:${row.uid}`, (key) =>
+            fetch("/api/stock-adjustments", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+              body: JSON.stringify({
+                type: row.type,
+                itemId: row.itemId,
+                qtyDelta: rowSignedDelta(row),
+                unitCostSen: Number(row.unitCost) || 0,
+                reason: row.reason,
+                notes: row.notes || null,
+                adjustedBy: user?.id ?? null,
+                adjustedByName: user?.displayName ?? user?.email ?? null,
+              }),
             }),
-          });
+          );
           const data = (await res.json()) as { success?: boolean; error?: string };
           if (!res.ok || !data?.success) {
             return { uid: row.uid, ok: false, msg: humanizeError({ status: res.status, message: data?.error }, "Couldn't save. Please try again."), code: sel?.code };
@@ -532,7 +549,7 @@ export default function StockAdjustmentsPage() {
                             .filter((r) => !row.category || r.itemGroup === row.category)
                             .map((r) => (
                               <option key={r.id} value={r.id}>
-                                {r.itemCode} — {r.itemName}
+                                {r.itemCode} — {r.description}
                               </option>
                             ))}
                         {row.type === "WIP" &&
@@ -586,12 +603,11 @@ export default function StockAdjustmentsPage() {
                       />
                     </td>
                     <td className="py-1 px-1">
-                      <Input
-                        type="number" onFocus={(e) => e.currentTarget.select()}
-                        min="0"
-                        value={row.unitCost}
-                        onChange={(e) => patchRow(row.uid, { unitCost: e.target.value })}
-                        placeholder="sen"
+                      {/* row.unitCost stays in sen; MoneyInput speaks RM. */}
+                      <MoneyInput
+                        value={row.unitCost ? Number(row.unitCost) / 100 : null}
+                        onChange={(rm) => patchRow(row.uid, { unitCost: rm == null ? "" : String(Math.round(rm * 100)) })}
+                        placeholder="RM"
                         className="h-7 text-xs px-2"
                         disabled={submitting}
                       />

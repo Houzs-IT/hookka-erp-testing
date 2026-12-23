@@ -15,15 +15,17 @@
 // remain valid.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
-import { runSelfApply } from "../lib/self-apply";
+import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
 import { requirePermission, requireSuperAdmin } from "../lib/rbac";
+import { normaliseEmail, normaliseRole, isUniqueViolation } from "../lib/user-input";
 import { ensureOrgRoles } from "../lib/ensure-org-roles";
 import { ensureDerivedPermissions } from "../lib/ensure-derived-permissions";
 import { hashPassword } from "../lib/password";
-import { hasMailProvider, inviteEmailTemplate, sendMail, type MailEnv } from "../lib/email";
+import { inviteEmailTemplate, sendMail } from "../lib/email";
 import { enqueueEmail } from "../lib/email-outbox";
-import { emitAudit } from "../lib/audit";
+import { emitAudit, viaConnector } from "../lib/audit";
+import { hashResetToken } from "../lib/reset-token";
 import {
   provisionPersonalMailbox,
   preProvisionInviteMailbox,
@@ -60,8 +62,6 @@ type UserRow = {
   position: string | null;
   reportsTo: string | null;
   reports_to?: string | null;
-  totpEnrolledAt?: string | null;
-  totp_enrolled_at?: string | null;
 };
 
 type InviteRow = {
@@ -97,9 +97,6 @@ function publicUser(u: UserRow) {
     department: u.department ?? "",
     position: u.position ?? "",
     reportsTo: u.reportsTo ?? u.reports_to ?? "",
-    // Two-factor sign-in is on — drives the Super Admin "Reset two-step
-    // sign-in" action. A flag only; the secret never leaves the server.
-    twoFactorOn: !!(u.totpEnrolledAt ?? u.totp_enrolled_at),
   };
 }
 
@@ -109,10 +106,11 @@ function genId(): string {
 
 // ---------------------------------------------------------------------------
 // Lazy idempotent schema ensure for the user-level org-chart columns
-// (department / position / reports_to). A module-level BOOLEAN memo, set only
-// after the ALTERs land (payment-columns.ts shape, BUG-CLASSES C9): never the
-// in-flight promise, which holds the socket of the request that started it and
-// hung every other /api/users in the isolate (BUG-2026-10-19-334).
+// (department / position / reports_to). Mirrors the repo pattern used in
+// email-outbox.ts, do-qr-token.ts, mail-center.ts etc.: a module-level
+// memoized promise so the ALTERs run AT MOST once per isolate, and the
+// per-statement try/catch swallows the "duplicate column" error on isolates
+// where they already ran.
 //
 // Columns are snake_case in Postgres (department / position / reports_to) and
 // are intentionally NOT in column-rename-map.json. They do NOT pass through
@@ -122,32 +120,26 @@ function genId(): string {
 // use the snake_case column name, but reads of a SELECT * row use `reportsTo`.
 // All three are plain TEXT (org placement is free-text / id strings, never a
 // toISOString timestamp), so no timestamptz round-trip hazard.
-let orgColumnsEnsured = false;
-export async function ensureUserOrgColumns(db: D1Database): Promise<void> {
-  if (orgColumnsEnsured) return;
-  const stmts = [
-    "ALTER TABLE users ADD COLUMN IF NOT EXISTS department TEXT",
-    "ALTER TABLE users ADD COLUMN IF NOT EXISTS position TEXT",
-    // reports_to holds the user id of this person's upline (manager), so the
-    // org chart can draw a reporting line — mirrors Houzs's parentId.
-    "ALTER TABLE users ADD COLUMN IF NOT EXISTS reports_to TEXT",
-    // An account created by an admin carries a password the ADMIN chose, so
-    // the admin knows it. Until the person changes it, nothing that account
-    // does can be attributed to them — the admin could equally have done it.
-    // Owner 2026-08-02 wants to hand out credentials directly:「我给他们密码、
-    // 账号,他们都可以直接登录进来」— which is a normal way to run an ERP on
-    // company mailboxes, and is safe exactly as long as the first login
-    // forces a change. Defaults FALSE so nothing existing is affected.
-    "ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE",
-  ];
-  // Throws on failure before the flag is set, so the next request retries.
-  await runSelfApply(db, "users", stmts);
-  orgColumnsEnsured = true;
-}
-
-/** For tests — reset the module-level memo between cases. */
-export function _resetUserOrgColumnsMemoForTests(): void {
-  orgColumnsEnsured = false;
+let orgColumnsEnsured: Promise<void> | null = null;
+function ensureUserOrgColumns(db: D1Database): Promise<void> {
+  return memoizeSelfApply(() => orgColumnsEnsured, (p) => { orgColumnsEnsured = p; }, async () => {
+    const stmts = [
+      "ALTER TABLE users ADD COLUMN IF NOT EXISTS department TEXT",
+      "ALTER TABLE users ADD COLUMN IF NOT EXISTS position TEXT",
+      // reports_to holds the user id of this person's upline (manager), so the
+      // org chart can draw a reporting line — mirrors Houzs's parentId.
+      "ALTER TABLE users ADD COLUMN IF NOT EXISTS reports_to TEXT",
+      // An account created by an admin carries a password the ADMIN chose, so
+      // the admin knows it. Until the person changes it, nothing that account
+      // does can be attributed to them — the admin could equally have done it.
+      // Owner 2026-08-02 wants to hand out credentials directly:「我给他们密码、
+      // 账号,他们都可以直接登录进来」— which is a normal way to run an ERP on
+      // company mailboxes, and is safe exactly as long as the first login
+      // forces a change. Defaults FALSE so nothing existing is affected.
+      "ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE",
+    ];
+    await runSelfApply(db, "users", stmts);
+  });
 }
 
 // GET /api/users — list all users
@@ -277,13 +269,19 @@ app.post("/", async (c) => {
         position?: string;
         mustChangePassword?: boolean;
       };
-    if (!email || !password) {
-      return c.json(
-        { success: false, error: "email and password are required" },
-        400,
-      );
-    }
-    if (password.length < 6) {
+    // Lower-case plain-ASCII email, a known role (lib/user-input.ts).
+    const em = normaliseEmail(email);
+    if (!em.ok) return c.json({ success: false, error: em.error }, 400);
+    const ro = await normaliseRole(c.var.DB, role);
+    if (!ro.ok) return c.json({ success: false, error: ro.error }, 400);
+    const newEmail = em.value;
+    // No password (owner 2026-12-15, AI connector user management): nobody
+    // chooses the person's password for them — the account gets a random
+    // password no one knows and the person is emailed a set-password link
+    // (the password-reset flow, SET_PASSWORD_TTL_MS). The AI connector can
+    // never send a password, so this is the only way it creates an account.
+    const setPasswordLink = password === undefined || password === null || password === "";
+    if (!setPasswordLink && (typeof password !== "string" || password.length < 6)) {
       return c.json(
         { success: false, error: "password must be at least 6 characters" },
         400,
@@ -293,7 +291,7 @@ app.post("/", async (c) => {
     const existing = await c.var.DB.prepare(
       "SELECT id FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1",
     )
-      .bind(email.trim())
+      .bind(newEmail)
       .first<{ id: string }>();
     if (existing) {
       return c.json(
@@ -303,32 +301,42 @@ app.post("/", async (c) => {
     }
 
     const id = genId();
-    const passwordHash = await hashPassword(password);
+    const passwordHash = await hashPassword(
+      setPasswordLink ? randomSecret() : (password as string),
+    );
     const createdAt = new Date().toISOString();
 
     // Department / position are set HERE rather than in a second call, so a new
     // person lands on the org chart the moment they exist instead of sitting in
     // Unassigned until someone remembers.
     await ensureUserOrgColumns(c.var.DB);
-    await c.var.DB.prepare(
+    const inserted = await c.var.DB.prepare(
       `INSERT INTO users (id, email, passwordHash, role, isActive, createdAt, lastLoginAt,
                           displayName, department, position, must_change_password)
        VALUES (?, ?, ?, ?, 1, ?, NULL, ?, ?, ?, ?)`,
     )
       .bind(
         id,
-        email.trim(),
+        newEmail,
         passwordHash,
-        role ?? "STAFF",
+        ro.value,
         createdAt,
         displayName ?? "",
         (department ?? "").trim() || null,
         (position ?? "").trim() || null,
         // Default TRUE: an admin-chosen password is a handover credential, not
-        // the person's password. Only an explicit false opts out.
-        mustChangePassword === false ? false : true,
+        // the person's password. Only an explicit false opts out (never for a
+        // set-password-link account).
+        setPasswordLink || mustChangePassword !== false,
       )
-      .run();
+      .run()
+      .then(() => true, (e) => {
+        if (isUniqueViolation(e)) return false;
+        throw e;
+      });
+    if (!inserted) {
+      return c.json({ success: false, error: "Email already registered (an account for it was just created by someone else)" }, 409);
+    }
 
     const created = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
       .bind(id)
@@ -343,7 +351,7 @@ app.post("/", async (c) => {
       await provisionPersonalMailbox(c.var.DB, {
         orgId: tryGetOrgId(c) ?? "hookka",
         userId: id,
-        email: email.trim(),
+        email: newEmail,
         displayName: displayName ?? "",
         department,
         position,
@@ -365,6 +373,13 @@ app.post("/", async (c) => {
       action: "create",
       after: publicUser(created),
     });
+    if (setPasswordLink) {
+      const sent = await sendSetPasswordLink(c, created.email, displayName ?? "");
+      return c.json(
+        { success: true, data: { ...publicUser(created), setPasswordEmailSent: sent.ok, ...(sent.ok ? {} : { setPasswordEmailError: sent.error }) } },
+        201,
+      );
+    }
     return c.json({ success: true, data: publicUser(created) }, 201);
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);
@@ -397,6 +412,15 @@ app.put("/:id", async (c) => {
       return c.json({ success: false, error: "User not found" }, 404);
     }
     const body = await c.req.json();
+    // A role is written upper-case and only if the ERP knows it (lib/user-input.ts).
+    if (body && typeof body === "object" && body.role !== undefined) {
+      if (String(body.role ?? "").trim().toUpperCase() === String(existing.role ?? "").toUpperCase()) body.role = existing.role;
+      else {
+        const r = await normaliseRole(c.var.DB, body.role, existing.role);
+        if (!r.ok) return c.json({ success: false, error: r.error }, 400);
+        body.role = r.value;
+      }
+    }
 
     // Role changes require a separate, narrower permission. Without this
     // gate, anyone with `users:update` (which includes ops staff who set
@@ -479,6 +503,18 @@ app.put("/:id", async (c) => {
     // Save (which omits reportsTo) silently NULLed the user's reporting line.
     // Dual-read camelCase first, then the raw snake_case as a defensive fallback.
     const existingReportsTo = existing.reportsTo ?? existing.reports_to ?? null;
+    // An email edit in the ERP gets the same check as create / invite (lib/user-input.ts).
+    if (body.email !== undefined && body.email !== existing.email) {
+      const em = normaliseEmail(body.email);
+      if (!em.ok) return c.json({ success: false, error: em.error }, 400);
+      if (em.value !== String(existing.email ?? "").toLowerCase()) {
+        const taken = await c.var.DB.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ? LIMIT 1")
+          .bind(em.value, id)
+          .first<{ id: string }>();
+        if (taken) return c.json({ success: false, error: "Email already registered" }, 409);
+      }
+      body.email = em.value === String(existing.email ?? "").toLowerCase() ? existing.email : em.value;
+    }
     const merged = {
       email: body.email ?? existing.email,
       role: body.role ?? existing.role,
@@ -503,20 +539,65 @@ app.put("/:id", async (c) => {
           : (body.reportsTo || null),
     };
 
-    await c.var.DB.prepare(
+    const userUpdate = c.var.DB.prepare(
       `UPDATE users SET email = ?, role = ?, displayName = ?, isActive = ?, department = ?, position = ?, reports_to = ? WHERE id = ?`,
-    )
-      .bind(
-        merged.email,
-        merged.role,
-        merged.displayName,
-        merged.isActive,
-        merged.department,
-        merged.position,
-        merged.reportsTo,
-        id,
-      )
-      .run();
+    ).bind(
+      merged.email,
+      merged.role,
+      merged.displayName,
+      merged.isActive,
+      merged.department,
+      merged.position,
+      merged.reportsTo,
+      id,
+    );
+    const justDisabled = merged.isActive === 0 && existing.isActive === 1;
+    const reenabled = merged.isActive === 1 && existing.isActive === 0;
+    // Mail Center (Houzs parity row 25): disabling closes their mailbox and
+    // removes their grants; re-enabling reopens their own mailbox only.
+    // Through the AI connector the grants are kept as data and come back on a
+    // connector re-enable (#1764 review: deactivate yes, delete never).
+    //
+    // A disable / re-enable writes the account row IN THE SAME BATCH as the
+    // mailbox change (#1764 follow-up): all of it or none of it. A mailbox
+    // failure leaves the account exactly as it was — no field saved, sessions
+    // untouched — and is audited and reported.
+    let mail: { restored: string[]; notRestored: { address: string; why: string }[] } | null = null;
+    if (justDisabled || reenabled) {
+      const r = await syncMailboxWithActive(id, justDisabled, reenabled, c.var.DB, viaConnector(c), [userUpdate]);
+      if (!r.ok && body.email !== undefined && r.error === "sqlstate:23505") {
+        return c.json({ success: false, error: "Email already registered (another account just took it). Nothing was changed." }, 409);
+      }
+      if (!r.ok) {
+        await emitAudit(c, {
+          resource: "users",
+          resourceId: id,
+          action: justDisabled ? "disable-failed" : "enable-failed",
+          before: publicUser(existing),
+          after: { attempted: publicUser({ ...existing, ...merged } as UserRow), errorCode: r.error, mailboxes: r.mailboxes },
+        }).catch(() => undefined);
+        return c.json(
+          {
+            success: false,
+            error: justDisabled
+              ? "Nothing was changed: the account's mailbox access could not be closed, so the account was not disabled and no other field was saved. Try again."
+              : `Nothing was changed: the account was not re-enabled because its mailbox access could not be given back${r.mailboxes.length ? ` (${r.mailboxes.join(", ")})` : ""}. Try again.`,
+          },
+          500,
+        );
+      }
+      mail = r.result;
+    } else {
+      const saved = await userUpdate.run().then(
+        () => true,
+        (e) => {
+          // Two edits to the same email at once: the other one won the UNIQUE email.
+          if (body.email !== undefined && isUniqueViolation(e)) return false;
+          throw e;
+        },
+      );
+      if (!saved) return c.json({ success: false, error: "Email already registered (another account just took it)" }, 409);
+    }
 
     // P3.8 — security-sensitive mutations require explicit KV cache
     // invalidation. The auth-middleware caches the joined user/session row
@@ -526,7 +607,6 @@ app.put("/:id", async (c) => {
     // performance win and invalidate on the few writes that change the
     // cached fields (role flip, deactivation, password reset, delete).
     const roleChanged = existing.role !== merged.role;
-    const justDisabled = merged.isActive === 0 && existing.isActive === 1;
     if (roleChanged || justDisabled) {
       const { purgeUserSessions } = await import("../lib/auth-middleware");
       await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
@@ -567,11 +647,60 @@ app.put("/:id", async (c) => {
       });
     }
 
-    return c.json({ success: true, data: publicUser(updated) });
-  } catch {
-    return c.json({ success: false, error: "Invalid request body" }, 400);
+    return c.json({
+      success: true,
+      data: publicUser(updated),
+      ...(mail && (mail.restored.length || mail.notRestored.length) ? { mailboxesRestored: mail.restored, mailboxesNotRestored: mail.notRestored } : {}),
+    });
+  } catch (e) {
+    if (e instanceof SyntaxError) return c.json({ success: false, error: "Invalid request body" }, 400);
+    console.error("[users] update failed:", e);
+    return c.json({ success: false, error: "The account could not be saved. Nothing was changed." }, 500);
   }
 });
+
+/**
+ * What kind of failure, for an audit row — never the raw DB message (it can
+ * carry SQL, values or internal names): the SQLSTATE code if the driver gave
+ * one (e.g. "23505"), else the error's class name.
+ */
+function errorClass(e: unknown): string {
+  const code = (e as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return `sqlstate:${code}`;
+  return e instanceof Error ? (e.name || "Error").slice(0, 40) : "unknown";
+}
+
+// Close (disable) or reopen (re-enable) the person's Mail Center mailbox, in
+// one batch with `withStmts` (the account's own UPDATE). On failure nothing in
+// the batch is written; `mailboxes` names what a re-enable was giving back.
+async function syncMailboxWithActive(
+  userId: string,
+  disabled: boolean,
+  reenabled: boolean,
+  db: D1Database,
+  keepGrants = false,
+  withStmts: D1PreparedStatement[] = [],
+): Promise<
+  | { ok: true; result: { restored: string[]; notRestored: { address: string; why: string }[] } }
+  | { ok: false; error: string; mailboxes: string[] }
+> {
+  const none = { restored: [], notRestored: [] };
+  if (!disabled && !reenabled) return { ok: true, result: none };
+  let planned: string[] = [];
+  try {
+    const mp = await import("../lib/mail-provision");
+    if (disabled) {
+      const r = await mp.closePersonalMailOnDisable(db, userId, { keepGrants, with: withStmts });
+      console.log(`[users] ${userId} disabled: closed ${r.closed.length} mailbox(es), removed ${r.grantsRemoved} grant(s)`);
+      return { ok: true, result: none };
+    }
+    if (keepGrants) planned = (await mp.archivedGrantsPreview(db, userId).catch(() => [])).filter((g) => g.restore).map((g) => g.address);
+    return { ok: true, result: await mp.reenableMailbox(db, userId, { keepGrants, with: withStmts }) };
+  } catch (e) {
+    console.error(`[users] mailbox ${disabled ? "close" : "reopen"} failed for ${userId}:`, e);
+    return { ok: false, error: errorClass(e), mailboxes: [...new Set(planned)] };
+  }
+}
 
 // DELETE /api/users/:id — soft delete + session purge
 app.delete("/:id", async (c) => {
@@ -625,6 +754,7 @@ app.delete("/:id", async (c) => {
     .bind(id)
     .run();
   await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
+  await syncMailboxWithActive(id, existing.isActive === 1, false, c.var.DB);
 
   const updated = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
     .bind(id)
@@ -694,47 +824,6 @@ app.post("/:id/reset-password", async (c) => {
   return c.json({ success: true });
 });
 
-// POST /api/users/:id/reset-2fa — turn off another user's two-step sign-in.
-//
-// The lost-phone path. The /setup-2fa page issues no backup codes, and the
-// self-service /api/auth/totp/disable needs the user to be signed in — which
-// they cannot be without the code. Without this, a lost phone is a permanent
-// lock-out. Super Admin only, same as resetting a password (account takeover
-// vector). The user signs in with their password afterwards and may set 2FA
-// up again on a new phone.
-app.post("/:id/reset-2fa", async (c) => {
-  const denied = await requirePermission(c, "users", "update");
-  if (denied) return denied;
-  const su = requireSuperAdmin(c);
-  if (su) return su;
-  const id = c.req.param("id");
-  const existing = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
-    .bind(id)
-    .first<UserRow>();
-  if (!existing) {
-    return c.json({ success: false, error: "User not found" }, 404);
-  }
-  if (!(existing.totpEnrolledAt ?? existing.totp_enrolled_at)) {
-    return c.json({ success: false, error: "Two-step sign-in is not on for this account." }, 400);
-  }
-  await c.var.DB
-    .prepare(
-      "UPDATE users SET totpSecret = NULL, totpEnrolledAt = NULL, totpRecoveryHashes = NULL WHERE id = ?",
-    )
-    .bind(id)
-    .run();
-  // A session started with the old code should not outlive the reset.
-  const { purgeUserSessions } = await import("../lib/auth-middleware");
-  await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
-  await emitAudit(c, {
-    resource: "auth-totp",
-    resourceId: id,
-    action: "totp.admin-reset",
-    after: { email: existing.email },
-  });
-  return c.json({ success: true });
-});
-
 // ---------------------------------------------------------------------------
 // Invite routes — admin-side management. The public accept-invite endpoints
 // live in routes/auth.ts because they run without a bearer token.
@@ -769,6 +858,69 @@ function publicInvite(row: InviteWithInviterRow) {
 // retry / durability guarantees, but it gets the invite out the door
 // in environments where the queue infra hasn't shipped yet. The error
 // propagates back to the route so the UI can show a meaningful toast.
+/** A password nobody knows (a set-password-link account until the person sets their own). */
+function randomSecret(): string {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+const SET_PASSWORD_TTL_HOURS = 24;
+const SET_PASSWORD_TTL_MS = SET_PASSWORD_TTL_HOURS * 60 * 60 * 1000;
+const escHtml = (s: string): string =>
+  s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] as string);
+
+/**
+ * Email a new account its set-password link: a password_reset_tokens row (the
+ * same table and /reset-password page as "forgot password"; the table keeps
+ * only the token's SHA-256), valid for SET_PASSWORD_TTL_HOURS. Sent directly;
+ * if that fails, the outbox gets a note WITHOUT the link (the person uses
+ * "Forgot password"), so no working link is ever stored.
+ */
+async function sendSetPasswordLink(
+  c: Parameters<typeof enqueueEmail>[0] & { var: { DB: D1Database } },
+  email: string,
+  displayName: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const token = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, "");
+  await c.var.DB.prepare(
+    "INSERT INTO password_reset_tokens (token, email, expiresAt) VALUES (?, ?, ?)",
+  )
+    .bind(await hashResetToken(token), email, new Date(Date.now() + SET_PASSWORD_TTL_MS).toISOString())
+    .run();
+  const env = c.env as { RESEND_API_KEY?: string; BREVO_API_KEY?: string; RESEND_FROM_EMAIL?: string; APP_URL?: string };
+  const appUrl = (env.APP_URL || "https://erp.hookka.com").replace(/\/$/, "");
+  const url = `${appUrl}/reset-password?token=${encodeURIComponent(token)}`;
+  const name = displayName || email;
+  const subject = "Your Hookka ERP account — set your password";
+  const text =
+    `Hi ${name},\n\nAn account was created for you on Hookka Manufacturing ERP (${email}).\n\n` +
+    `Set your password here — the link expires in ${SET_PASSWORD_TTL_HOURS} hours:\n\n${url}\n\n— Hookka Manufacturing ERP`;
+  const html =
+    `<p>Hi ${escHtml(name)},</p><p>An account was created for you on Hookka Manufacturing ERP (<strong>${escHtml(email)}</strong>).</p>` +
+    `<p><a href="${url}" style="display:inline-block;background:#6B5C32;color:#fff;padding:10px 18px;text-decoration:none;border-radius:6px">Set your password</a></p>` +
+    `<p>Or copy this link into your browser (expires in ${SET_PASSWORD_TTL_HOURS} hours):<br/><code>${url}</code></p>`;
+  const from = env.RESEND_FROM_EMAIL || "Hookka Manufacturing ERP <noreply@hookka.com>";
+  if (env.RESEND_API_KEY || env.BREVO_API_KEY) {
+    const direct = await sendMail(env, from, { to: email, subject, html, text });
+    if (direct.ok) return { ok: true };
+  }
+  // Fallback: no link in the stored email — "Forgot password" issues a fresh one.
+  const forgotUrl = `${appUrl}/forgot-password`;
+  const noLinkText =
+    `Hi ${name},\n\nAn account was created for you on Hookka Manufacturing ERP (${email}).\n\n` +
+    `To set your password, open ${forgotUrl} and enter this email address.\n\n— Hookka Manufacturing ERP`;
+  const noLinkHtml =
+    `<p>Hi ${escHtml(name)},</p><p>An account was created for you on Hookka Manufacturing ERP (<strong>${escHtml(email)}</strong>).</p>` +
+    `<p>To set your password, open <a href="${forgotUrl}">${forgotUrl}</a> and enter this email address.</p>`;
+  try {
+    await enqueueEmail(c, { to: email, subject, html: noLinkHtml, text: noLinkText });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "the email could not be sent" };
+  }
+}
+
 async function sendInviteEmail(
   c: Parameters<typeof enqueueEmail>[0],
   invite: InviteRow,
@@ -791,11 +943,15 @@ async function sendInviteEmail(
   // "afternoon broken" symptom. Send directly so the recipient gets it in
   // seconds; the outbox stays as a durable fallback below if the direct send
   // fails. (2026-06-05 — afternoon-invite-delay fix.)
-  const env = c.env as MailEnv & { RESEND_FROM_EMAIL?: string };
+  const env = c.env as {
+    RESEND_API_KEY?: string;
+    BREVO_API_KEY?: string;
+    RESEND_FROM_EMAIL?: string;
+  };
   const from =
     env.RESEND_FROM_EMAIL ||
     "Hookka Manufacturing ERP <noreply@hookka.com>";
-  if (hasMailProvider(env)) {
+  if (env.RESEND_API_KEY || env.BREVO_API_KEY) {
     const direct = await sendMail(env, from, {
       to: invite.email,
       subject: tpl.subject,
@@ -847,14 +1003,12 @@ app.post("/invite", async (c) => {
       role?: string;
       displayName?: string;
     };
-    if (!email || typeof email !== "string" || !email.includes("@")) {
-      return c.json(
-        { success: false, error: "valid email is required" },
-        400,
-      );
-    }
-
-    const trimmedEmail = email.trim();
+    // Lower-case plain-ASCII email, a known role (lib/user-input.ts).
+    const em = normaliseEmail(email);
+    if (!em.ok) return c.json({ success: false, error: em.error }, 400);
+    const ro = await normaliseRole(c.var.DB, role);
+    if (!ro.ok) return c.json({ success: false, error: ro.error }, 400);
+    const trimmedEmail = em.value;
     const nowIso = new Date().toISOString();
 
     // Collision: existing active user with this email?
@@ -892,11 +1046,13 @@ app.post("/invite", async (c) => {
     }
 
     // Purge any stale (expired or accepted) row on the same email so the
-    // UNIQUE(email) constraint doesn't fight us.
+    // UNIQUE(email) constraint doesn't fight us. One conditional statement
+    // (#1764 review): a pending invite written by a concurrent request is
+    // never removed — the INSERT then fails on UNIQUE(email) instead.
     await c.var.DB.prepare(
-      "DELETE FROM user_invites WHERE LOWER(email) = LOWER(?)",
+      "DELETE FROM user_invites WHERE LOWER(email) = LOWER(?) AND (acceptedAt IS NOT NULL OR expiresAt <= ?)",
     )
-      .bind(trimmedEmail)
+      .bind(trimmedEmail, nowIso)
       .run();
 
     const userId = (c as unknown as { get: (k: string) => unknown }).get(
@@ -909,7 +1065,7 @@ app.post("/invite", async (c) => {
     const token = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
 
-    await c.var.DB.prepare(
+    const inserted = await c.var.DB.prepare(
       `INSERT INTO user_invites
          (token, email, role, displayName, invitedBy, createdAt, expiresAt,
           acceptedAt, emailSentAt, emailResendId)
@@ -918,13 +1074,28 @@ app.post("/invite", async (c) => {
       .bind(
         token,
         trimmedEmail,
-        role ?? "STAFF",
+        ro.value,
         displayName ?? null,
         userId,
         nowIso,
         expiresAt,
       )
-      .run();
+      .run()
+      .then(() => true, (e) => {
+        if (isUniqueViolation(e)) return false;
+        throw e;
+      });
+    if (!inserted) {
+      // Two invites for the same email at once: the other one won.
+      return c.json(
+        {
+          success: false,
+          error:
+            "An invite for this email was just created by someone else. Refresh the invite list, then resend it if needed.",
+        },
+        409,
+      );
+    }
 
     // T-012 R5: reserve the newcomer's @hookka.com address at invite time so
     // mail sent to them before they accept is already captured under their
@@ -954,7 +1125,7 @@ app.post("/invite", async (c) => {
     const invite: InviteRow = {
       token,
       email: trimmedEmail,
-      role: role ?? "STAFF",
+      role: ro.value,
       displayName: displayName ?? null,
       invitedBy: userId,
       createdAt: nowIso,

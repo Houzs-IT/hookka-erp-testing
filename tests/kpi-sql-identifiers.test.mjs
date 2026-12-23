@@ -21,6 +21,8 @@ import { translateSql } from "../src/api/lib/supabase-compat.ts";
 const SOURCES = [
   "src/api/routes/kpi.ts",
   "src/api/lib/kpi-metrics.ts",
+  // Factory-employee KPIs (2026-12-01): same kind of SQL, same trap.
+  "src/api/lib/kpi-worker-metrics.ts",
   "src/api/lib/on-time-delivery.ts",
   "src/api/routes/public-kpi-survey.ts",
 ].map((f) => [f, readFileSync(resolve(process.cwd(), f), "utf8")]);

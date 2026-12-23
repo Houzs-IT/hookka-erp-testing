@@ -86,7 +86,8 @@ export function kpiCells(t: DpTotals | null): Kpi[] {
     { l: "Workers", v: t ? String(t.workerCount) : "—", fg: "#1F1D1B" },
     { l: "Hours worked", v: t ? minutes(t.workingMinutes) : "—", fg: "#1F1D1B" },
     { l: "Earned time", v: t ? minutes(t.productionMinutes) : "—", fg: "#1F1D1B" },
-    { l: "Avg Efficiency", v: has ? `${t.efficiencyPct.toFixed(1)}%` : "—", fg: effColor(t?.efficiencyPct ?? 0, has) },
+    // Overall (helpers in), as on desktop — owner 2026-12-09.
+    { l: "Avg Efficiency", v: has ? `${(t.overallPct ?? t.efficiencyPct).toFixed(1)}%` : "—", fg: effColor(t ? (t.overallPct ?? t.efficiencyPct) : 0, has) },
   ];
 }
 
@@ -97,7 +98,8 @@ export function dayCards(daily: readonly DpDaily[]): DayCard[] {
     .sort((a, b) => b.date.localeCompare(a.date))
     .map((d) => {
       const has = d.workingMinutes > 0;
-      return { date: d.date, label: dmy(d.date), hours: minutes(d.workingMinutes), earned: minutes(d.productionMinutes), eff: has ? `${d.efficiencyPct.toFixed(1)}%` : "—", fg: effColor(d.efficiencyPct, has) };
+      const pct = d.overallPct ?? d.efficiencyPct;
+      return { date: d.date, label: dmy(d.date), hours: minutes(d.workingMinutes), earned: minutes(d.productionMinutes), eff: has ? `${pct.toFixed(1)}%` : "—", fg: effColor(pct, has) };
     });
 }
 
@@ -109,7 +111,8 @@ export function dayWorkers(day: DpDaily | null): WorkerView[] {
   return [...(day?.workers ?? [])]
     .sort((a, b) => b.workingMinutes - a.workingMinutes)
     .map((w) => {
-      const none = w.workingMinutes <= 0 || !!w.isHelper;
+      // Helpers have their own efficiency too (owner 2026-12-09).
+      const none = w.workingMinutes <= 0;
       return {
         id: w.workerId,
         name: w.workerName || w.workerId,

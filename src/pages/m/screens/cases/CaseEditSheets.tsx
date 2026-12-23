@@ -23,7 +23,7 @@ import { Chip, Stepper } from "./case-ui";
 import { CC, SH_CARD, SH_CTRL, fieldStyle } from "./case-style";
 import { ConfirmDialog, Overlay } from "./case-overlay";
 import { CatalogPickerSheet, PartsPickerSheet } from "./case-pickers";
-import type { ComponentPick, ProductVariant } from "./repair-components";
+import { componentName, pickQtyText, type ComponentPick, type ProductVariant } from "./repair-components";
 import { usePhotoQueue } from "./photo-queue";
 
 export type EditKind = "issue" | "photos" | "products" | "causes" | "log";
@@ -206,7 +206,7 @@ function ProductsSheetInner({ onClose, c, onToast }: Common) {
               <Stepper label="Affected quantity" value={p.qty ?? "—"} decDisabled={busy || (p.qty ?? 1) <= 1} incDisabled={busy} onDec={() => void persist(list.map((x) => (x.productId === p.productId ? { ...x, qty: Math.max(1, (x.qty ?? 1) - 1) } : x)), "Quantity saved")} onInc={() => void persist(list.map((x) => (x.productId === p.productId ? { ...x, qty: (x.qty ?? 0) + 1 } : x)), "Quantity saved")} />
               <button type="button" onClick={() => setPartsFor(p.productId)} disabled={busy} style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minHeight: 36, padding: "4px 10px", border: "none", borderRadius: 10, background: M.paper, fontFamily: "inherit", textAlign: "left", cursor: "pointer", boxShadow: SH_CTRL }}>
                 <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".5px", color: CC.brown }}>PARTS</span>
-                {p.components?.length ? p.components.map((x) => <span key={x.key} style={{ height: 20, display: "inline-flex", alignItems: "center", padding: "0 7px", borderRadius: 6, background: CC.sep, color: CC.chipText, fontSize: 11, fontWeight: 600, whiteSpace: "nowrap" }}>{x.label}{x.qty > 1 ? ` ×${x.qty}` : ""}</span>) : <span style={{ height: 20, display: "inline-flex", alignItems: "center", padding: "0 7px", borderRadius: 6, background: CC.sep, color: CC.chipText, fontSize: 11, fontWeight: 600 }}>Whole product</span>}
+                {p.components?.length ? p.components.map((x) => <span key={x.key} style={{ height: 20, display: "inline-flex", alignItems: "center", padding: "0 7px", borderRadius: 6, background: CC.sep, color: CC.chipText, fontSize: 11, fontWeight: 600, whiteSpace: "nowrap" }}>{componentName(x)} {pickQtyText(x.qty)}</span>) : <span style={{ height: 20, display: "inline-flex", alignItems: "center", padding: "0 7px", borderRadius: 6, background: CC.sep, color: CC.chipText, fontSize: 11, fontWeight: 600 }}>Whole product</span>}
               </button>
             </div>
           </div>

@@ -18,6 +18,7 @@
 // Sections are filled incrementally; unfinished ones return `null` behind a
 // stable type so the frontend contract never shifts. See WORK-TRACKER.
 // ---------------------------------------------------------------------------
+import { employedDuringParams, employedDuringSql } from "../../lib/employment";
 import {
   computeMonthlyEfficiencyByWorker,
   resolveEfficiencyAllowanceSen,
@@ -29,6 +30,9 @@ import {
   EMPTY_ON_TIME,
   type OnTimeDelivery,
 } from "./on-time-delivery";
+import { todayYmdMY } from "../../lib/utils";
+import { FINISHED_PRODUCTION_ORDERS_CTE } from "./production-revenue";
+import { loadUpholsterySofaSets } from "./dept-completed";
 
 // Fabric / foam item-group keys (mirror dashboard-overview.ts:43 + the foam
 // split the material section uses). Kept local so this file is self-contained.
@@ -312,19 +316,7 @@ async function collectProduction(
   // the latest completion (finish-month basis). (dashboard-overview.ts:686)
   const unitsRow = await db
     .prepare(
-      `WITH per_po AS (
-         SELECT productionOrderId,
-                MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN completedDate END) AS unit_completed_at
-           FROM job_cards
-          WHERE departmentCode = 'UPHOLSTERY'
-          GROUP BY productionOrderId
-         HAVING COUNT(*) > 0
-            AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN 1 ELSE 0 END) = COUNT(*)
-       )
+      `WITH ${FINISHED_PRODUCTION_ORDERS_CTE}
        SELECT COALESCE(SUM(CASE WHEN po.itemCategory = 'BEDFRAME'
                                 THEN po.quantity ELSE 0 END),0) AS "bfUnits",
               COUNT(DISTINCT CASE WHEN po.itemCategory = 'SOFA'
@@ -356,7 +348,9 @@ async function collectProduction(
 
   return {
     bedframeUnits: Number(unitsRow?.bfUnits ?? 0),
-    sofaSets: Number(unitsRow?.sofaSets ?? 0),
+    // One set rule with Floor Live / the Command Center (owner 2026-11-20):
+    // an order is one set, on the day its last sofa finishes Upholstery.
+    sofaSets: (await loadUpholsterySofaSets(db, orgId, p.startYmd, p.endYmd)).length,
     overdueCount: Number(overdueRow?.n ?? 0),
     onTimePct: null, // derived in the delivery pass
   };
@@ -569,7 +563,7 @@ async function collectMaterial(
   };
 }
 
-async function collectWorkforce(
+export async function collectWorkforce(
   db: Db,
   orgId: string,
   p: ResolvedPeriod,
@@ -586,10 +580,11 @@ async function collectWorkforce(
               efficiencyAllowanceSen AS "allowanceSen",
               efficiencyThresholdPct AS "thresholdPct"
          FROM workers
-        WHERE (status = 'ACTIVE' OR status IS NULL)
-          AND (empNo IS NULL OR empNo NOT LIKE 'TEST%')`,
+        WHERE ${employedDuringSql("")}`,
     )
-    .bind()
+    // Employed in the period by the one rule (owner 2026-11-21), not today's
+    // status — a past month's report keeps the people who worked it.
+    .bind(...employedDuringParams(p.startYmd, p.endYmd))
     .all<{
       id: string;
       name: string;
@@ -599,7 +594,22 @@ async function collectWorkforce(
     }>();
 
   const workers = workerRows.results ?? [];
-  const nameById = new Map(workers.map((w) => [w.id, w.name] as const));
+  // Names for the efficiency ranks come from EVERY worker, not only the active
+  // ones: a worker who resigned mid-month still has efficiency for it, and was
+  // printed as his raw id ("worker-2e73bcfa", owner review 2026-11-15). A
+  // blank name falls back to the employee number; TEST accounts never rank.
+  const allWorkerRows = await db
+    .prepare(`SELECT id, name, empNo FROM workers`)
+    .bind()
+    .all<{ id: string; name: string | null; empNo?: string | null; emp_no?: string | null }>();
+  const nameById = new Map<string, string>();
+  const testIds = new Set<string>();
+  for (const w of allWorkerRows.results ?? []) {
+    const empNo = String(w.empNo ?? w.emp_no ?? "").trim();
+    if (/^TEST/i.test(empNo)) testIds.add(String(w.id));
+    const name = String(w.name ?? "").trim() || empNo;
+    if (name) nameById.set(String(w.id), name);
+  }
 
   let bonusEarned = 0;
   for (const w of workers) {
@@ -613,10 +623,10 @@ async function collectWorkforce(
 
   const ranked: WorkerEff[] = [];
   for (const [workerId, eff] of effMap.entries()) {
-    if (eff.pct === null) continue;
+    if (eff.pct === null || testIds.has(workerId)) continue;
     ranked.push({
       workerId,
-      name: nameById.get(workerId) ?? workerId,
+      name: nameById.get(workerId) ?? "Unknown worker",
       pct: Math.round(eff.pct * 10) / 10,
     });
   }
@@ -665,7 +675,7 @@ function daysBetweenYmd(fromYmd: string, toYmd: string): number {
 async function collectInventory(db: Db, orgId: string): Promise<InventorySection> {
   // Live snapshot — reorder status has no time dimension. Reference "today"
   // (UTC date is close enough for idle-day bucketing).
-  const todayYmd = new Date().toISOString().slice(0, 10);
+  const todayYmd = todayYmdMY();
 
   // Raw-material stock value = Σ remaining FIFO layers × unit cost.
   const valueRow = await db
@@ -780,7 +790,8 @@ async function collectPeople(db: Db, p: ResolvedPeriod): Promise<PeopleSection> 
       joined.push({ name: name(r), department: dept(r) });
     }
     const status = String(pick(r, "status") ?? "");
-    if (status === "RESIGNED" && inWindow(pick(r, "resignedAt", "resigned_at"))) {
+    // INACTIVE is a leaver too (owner 2026-11-21).
+    if ((status === "RESIGNED" || status === "INACTIVE") && inWindow(pick(r, "resignedAt", "resigned_at"))) {
       left.push({ name: name(r), department: dept(r) });
     }
   }

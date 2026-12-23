@@ -213,3 +213,21 @@ test("owner's sums: 4h weekday OT = 9.44 x 1.5 x 4 = RM56.64 (per day) and 8.76 
   const monthly = run({ basicSalarySen: 205_000 });
   assert.equal(monthly.payroll.otWeekdayPaySen, 5_256);
 });
+
+// BUG-2026-12-23-850 — the payslip line printed "x 2.0" for Sundays paid at 1.5x.
+test("sundayOtMultiplierPaid prints the multiplier the Sunday was paid at", () => {
+  const versions = [v("2026-10-01", {}), v("2026-12-11", { sundayOtMultiplier: 1.5 })];
+  assert.equal(pr.sundayOtMultiplierPaid(versions, "2026-12", 18, 23_652, 876), 1.5);
+  assert.equal(pr.sundayOtMultiplierPaid(versions, "2026-12", 10, 12_483, 876), 1.5); // 9.5h stored as 10
+  assert.equal(pr.sundayOtMultiplierPaid(versions, "2026-12", 9, 15_768, 876), 2); // Sunday 6 Dec
+  assert.equal(pr.sundayOtMultiplierPaid(versions, "2026-12", 18, 27_594, 876), 1.75); // one at 2x, one at 1.5x
+  assert.equal(pr.sundayOtMultiplierPaid(versions, "2026-11", 9, 15_768, 876), 2);
+  assert.equal(pr.sundayOtMultiplierPaid(versions, "2026-12", 0, 0, 876), 1.5);
+  assert.equal(pr.sundayOtMultiplierPaid(undefined, "2026-12", 18, 23_652, 876), 1.5); // rules not loaded yet
+});
+
+test("no payroll screen hard-codes the Sunday multiplier", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile("src/pages/employees.tsx", "utf8");
+  assert.doesNotMatch(src, /Sunday OT:.*x 2\.0/);
+});

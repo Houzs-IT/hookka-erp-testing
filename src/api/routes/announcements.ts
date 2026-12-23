@@ -23,6 +23,8 @@
 // handler before the first read/write. Same pattern as ensurePendingMigrations
 // in sales-orders.ts / ensureAttendanceGeo in worker.ts.
 // ============================================================
+import { todayYmdMY } from "../../lib/utils";
+import { employedOnParams, employedOnSql } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
@@ -39,19 +41,36 @@ import {
 import { sendPushToSubscribers } from "./push";
 import {
   MAX_NOTICE_ORDERS,
+  ackAlertLink,
   buildOrderNotice,
+  mytDayStartIso,
   orderNoticeCategory,
+  orderNoticeLink,
+  pruneOrderNotice,
   readOrderPriority,
   type OrderPriority,
 } from "../../lib/order-notification";
+import { capList } from "../lib/list-cap";
+import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
+import { ensureNotificationsUserColumn } from "./it-support";
+import { withCoveringFabCut } from "./production-orders/_helpers";
+import type { SequenceCard } from "../lib/sequence-lock";
 
 // ---- runtime schema self-apply (idempotent, once per isolate) ----
 let _announcementsMig: Promise<void> | null = null;
 function ensureAnnouncementsTable(db: D1Database): Promise<void> {
-  if (_announcementsMig) return _announcementsMig;
-  _announcementsMig = (async () => {
-    await db
-      .prepare(
+  // A best-effort step below that fails sets this, so the round is not
+  // remembered and the next call retries it (the old memo-null self-heal).
+  let retryNextCall = false;
+  return memoizeSelfApply(
+    () => _announcementsMig,
+    (p) => { if (!retryNextCall) _announcementsMig = p; },
+    async () => {
+      // Through runSelfApply so what is already there sends no DDL: every
+      // ALTER TABLE takes an ACCESS EXCLUSIVE lock, even a no-op, and each cold
+      // request runs this round (BUG-2026-11-24-556). The table and its index
+      // are required, so a real failure throws, as before.
+      await runSelfApply(db, "announcements", [
         `CREATE TABLE IF NOT EXISTS announcements (
            id           TEXT PRIMARY KEY,
            org_id       TEXT NOT NULL DEFAULT 'hookka',
@@ -63,167 +82,46 @@ function ensureAnnouncementsTable(db: D1Database): Promise<void> {
            created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
            updated_at   TIMESTAMPTZ
          )`,
-      )
-      .run();
-    await db
-      .prepare(
         `CREATE INDEX IF NOT EXISTS idx_announcements_org_active_created
            ON announcements (org_id, is_active, created_at DESC)`,
-      )
-      .run();
-    // Auto-translation column (added 2026-06-23). Stores ONE JSON blob with the
-    // worker-portal translations: { en:{title,body}, ms:{…}, zh:{…}, my:{…} }.
-    // A single JSONB column (not per-lang columns) keeps the schema stable if a
-    // 5th language is ever added. The migration FILE is inert on prod — this
-    // runtime ALTER is the only way the column reaches prod, awaited before the
-    // first read/write. Wrapped in try/catch like ocr-distill.ensureDistillColumns
-    // so a transient DDL reject can't strand the whole ensure.
-    try {
-      await db
-        .prepare(
+      ]);
+      // The rest is best-effort: a failure does not stop the request, but the
+      // round is not remembered, so the next call retries it. The migration
+      // files are inert on prod; these are the load-bearing copies.
+      try {
+        await runSelfApply(db, "announcements", [
+          // Worker-portal translations, one JSON blob: { en:{title,body}, ms, zh, my } (2026-06-23).
           "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS translations JSONB",
-        )
-        .run();
-    } catch {
-      // best-effort; column may already exist or DDL transiently rejected.
-      // Clear the memo so a transient DDL reject SELF-HEALS on the next call,
-      // instead of caching a "success" that strands every write (the INSERT
-      // would bind a non-existent `translations` column → 500) for the life of
-      // the isolate.
-      _announcementsMig = null;
-    }
-    // Per-worker read-receipt table (added 2026-06-24). ONE row per
-    // (announcement, worker) the moment a worker taps "Got it" on the phone
-    // popup. The popup gate is now SERVER-driven off this table (the worker GET
-    // returns this worker's acked ids), so a fresh device re-pops every active
-    // notice until the server records the ack. The office reads it back as a
-    // read-receipt (acked vs the active roster) and "remind" re-pops the
-    // un-acked. snake_case columns; the PG driver folds them to camelCase on
-    // read so every read is dual-keyed (r.workerId ?? r.worker_id, etc).
-    //
-    // Same load-bearing pattern as the table above: the migration FILE is INERT
-    // on prod — this runtime CREATE TABLE is the only way it reaches prod,
-    // awaited before the first ack read/write. Wrapped in its own try/catch with
-    // the memo-null self-heal so a transient DDL reject can't strand the ensure.
-    try {
-      await db
-        .prepare(
+          // Per-worker read receipt, one row per (announcement, worker) on "Got it"
+          // (2026-06-24). The worker GET reads this worker's acked ids by worker_id.
           `CREATE TABLE IF NOT EXISTS announcement_acks (
              announcement_id TEXT NOT NULL,
              worker_id       TEXT NOT NULL,
              acked_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
              PRIMARY KEY (announcement_id, worker_id)
            )`,
-        )
-        .run();
-      // Index the worker_id side: the worker GET subquery fetches "this
-      // worker's acked ids" by worker_id, and the office remind/acks join keys
-      // off announcement_id (already covered by the PK's leading column).
-      await db
-        .prepare(
           `CREATE INDEX IF NOT EXISTS idx_announcement_acks_worker
              ON announcement_acks (worker_id)`,
-        )
-        .run();
-    } catch {
-      // best-effort; table/index may already exist or DDL transiently rejected.
-      // Null the memo so a transient reject self-heals on the next call instead
-      // of caching a "success" that strands every ack write for the isolate.
-      _announcementsMig = null;
-    }
-    // Reminder marker (added 2026-06-24). When the office taps "Remind", we
-    // delete the un-acked workers' (absent) ack rows is a no-op, so instead we
-    // stamp reminded_at on the announcement and the worker GET treats a notice
-    // reminded AFTER this worker's last ack as un-acked again — re-popping it.
-    // (For a never-acked worker the notice already pops, so remind is mainly a
-    // way to re-pop for someone who acked an EARLIER version.) Best-effort ALTER
-    // with the same self-heal posture.
-    try {
-      await db
-        .prepare(
+          // "Remind": a notice reminded after a worker's last ack pops again (2026-06-24).
           "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS reminded_at TIMESTAMPTZ",
-        )
-        .run();
-    } catch {
-      _announcementsMig = null;
-    }
-    // Media attachments (added 2026-06-26). A lightweight JSON manifest of the
-    // files attached to a notice — tutorial images/videos and SOP PDFs the
-    // worker portal renders inline / as a download link. The bytes live in the
-    // existing /api/files store; this column only holds
-    //   [ { fileId, name, mime }, ... ]
-    // as a TEXT blob (kept TEXT not JSONB so the SQLite test mirror matches).
-    // INERT migration file (0192) — this runtime ALTER is the load-bearing copy,
-    // awaited before the first read/write. Same self-heal posture as above.
-    try {
-      await db
-        .prepare(
+          // Attachments manifest [ { fileId, name, mime } ], TEXT so the SQLite mirror matches (0192).
           "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS attachments TEXT",
-        )
-        .run();
-    } catch {
-      _announcementsMig = null;
-    }
-    // Audience targeting (added 2026-06-26). A notice can go to everyone
-    // (default) or be scoped to specific departments and/or specific workers.
-    //   target_type       : ALL | DEPTS | WORKERS | MIXED  (default ALL)
-    //   target_dept_codes : JSON array of dept codes (e.g. '["PACKING","FOAM"]')
-    //   target_worker_ids : JSON array of workers.id values
-    // The worker GET shows a notice iff target_type='ALL' OR one of the worker's
-    // dept codes is in target_dept_codes OR the worker's id is in
-    // target_worker_ids. Existing rows default to ALL → fully back-compatible.
-    // INERT migration file (0194) — these runtime ALTERs are the load-bearing
-    // copy, awaited before the first read/write. Same self-heal posture as above.
-    try {
-      await db
-        .prepare(
+          // Audience: ALL | DEPTS | WORKERS | MIXED, plus JSON arrays of dept codes / worker ids (0194).
           "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS target_type TEXT NOT NULL DEFAULT 'ALL'",
-        )
-        .run();
-      await db
-        .prepare(
           "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS target_dept_codes TEXT",
-        )
-        .run();
-      await db
-        .prepare(
           "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS target_worker_ids TEXT",
-        )
-        .run();
-    } catch {
-      _announcementsMig = null;
-    }
-    // Category (added 2026-06-27). One of GENERAL | WARNING | SOP | LEARNING —
-    // a single lowercase-word column so NO column-rename-map entry is needed.
-    // Existing rows default to GENERAL → fully back-compatible. INERT migration
-    // file — this runtime ALTER is the load-bearing copy, awaited before the
-    // first read/write. Same best-effort self-heal posture as the columns above.
-    try {
-      await db
-        .prepare(
+          // GENERAL | WARNING | SOP | LEARNING (2026-06-27).
           "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'GENERAL'",
-        )
-        .run();
-    } catch {
-      _announcementsMig = null;
-    }
-    // Order notices (HK-0025, 2026-10-15). priority = URGENT | OVERDUE |
-    // PRIORITY (NULL for an ordinary announcement); order_no / order_id name the
-    // production order the notice is about. Nullable, so existing rows are
-    // untouched. Same self-heal posture as the columns above.
-    try {
-      for (const col of ["priority", "order_no", "order_id"]) {
-        await db
-          .prepare(
-            `ALTER TABLE announcements ADD COLUMN IF NOT EXISTS ${col} TEXT`,
-          )
-          .run();
+          // Order notices (HK-0025): URGENT | OVERDUE | PRIORITY, and the order they name.
+          "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS priority TEXT",
+          "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS order_no TEXT",
+          "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS order_id TEXT",
+        ]);
+      } catch {
+        retryNextCall = true;
       }
-    } catch {
-      _announcementsMig = null;
-    }
-  })();
-  return _announcementsMig;
+    },
+  );
 }
 
 // The four announcement categories. GENERAL is the back-compat default.
@@ -493,12 +391,14 @@ admin.get("/", async (c) => {
   if (denied) return denied;
   await ensureAnnouncementsTable(c.var.DB);
   const orgId = adminOrgId(c);
+  // Capped at the newest 300 (it grows forever); a cut list says so through
+  // X-List-Truncated like every other capped list (list-cap.ts).
   const res = await c.var.DB.prepare(
-    "SELECT * FROM announcements WHERE org_id = ? ORDER BY created_at DESC",
+    "SELECT * FROM announcements WHERE org_id = ? ORDER BY created_at DESC, id DESC LIMIT 301",
   )
     .bind(orgId)
     .all<AnnouncementRow>();
-  const rows = res.results ?? [];
+  const rows = capList(c, res.results, 300);
   // "Sent by" for the notification history: created_by holds a user id.
   const senderIds = [
     ...new Set(
@@ -599,6 +499,64 @@ admin.get("/:id/acks", async (c) => {
   });
 });
 
+// GET /api/announcements/erp-users — the ERP users the Overview "Send
+// Notification" dialog can pick (HK-0154): active users of this org. Gated like
+// the send itself, so a sender needs no users:read to fill the picker.
+admin.get("/erp-users", async (c) => {
+  const denied = await requirePermission(c, "announcements", "create");
+  if (denied) return denied;
+  const res = await c.var.DB.prepare(
+    "SELECT id, email, displayName FROM users WHERE isActive = 1 AND (orgId = ? OR orgId IS NULL)",
+  )
+    .bind(adminOrgId(c))
+    .all<{ id: string; email: string | null; displayName?: string | null; display_name?: string | null }>();
+  const data = (res.results ?? [])
+    .map((u) => ({
+      id: u.id,
+      name: u.displayName ?? u.display_name ?? u.email ?? u.id,
+      email: u.email ?? "",
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return c.json({ success: true, data });
+});
+
+// One bell row per ERP user (HK-0154) — the top-bar bell and the /m Updates
+// tab both read /api/notifications. An order notice gets a per-day id per user,
+// so a retry or double click is a no-op; returns how many users got a NEW row.
+async function notifyErpUsers(
+  c: Context<Env>,
+  orgId: string,
+  userIds: string[],
+  n: { title: string; text: string; priority: OrderPriority | null; orderId: string | null; link?: string | null },
+): Promise<number> {
+  const db = c.var.DB;
+  await ensureNotificationsUserColumn(db);
+  const base = n.priority && n.orderId
+    ? `ordnote-${mytDayStartIso()}-${n.priority}-${n.orderId}`
+    : genId();
+  const ids = userIds.map((u) => `${base}-${u}`);
+  const seen = await db
+    .prepare(`SELECT id FROM notifications WHERE id IN (${ids.map(() => "?").join(",")})`)
+    .bind(...ids)
+    .all<{ id: string }>();
+  const already = new Set((seen.results ?? []).map((r) => String(r.id)));
+  const fresh = userIds.filter((_, i) => !already.has(ids[i]));
+  if (fresh.length === 0) return 0;
+  const severity = n.priority && orderNoticeCategory(n.priority) === "WARNING" ? "WARNING" : "INFO";
+  const nowIso = new Date().toISOString();
+  await db.batch(
+    fresh.map((u) =>
+      db
+        .prepare(
+          `INSERT INTO notifications (id, type, title, message, severity, is_read, link, created_at, org_id, user_id)
+           VALUES (?, 'PRODUCTION', ?, ?, ?, 0, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+        )
+        .bind(`${base}-${u}`, n.title, n.text, severity, n.link ?? null, nowIso, orgId, u),
+    ),
+  );
+  return fresh.length;
+}
+
 // POST /api/announcements — create. Body: { title, body?, expiresAt? }
 admin.post("/", async (c) => {
   const denied = await requirePermission(c, "announcements", "create");
@@ -612,8 +570,19 @@ admin.post("/", async (c) => {
   // server looks the orders up by id AND org and builds the text itself, so a
   // client cannot name an order it does not own or spoof its number.
   const priority = readOrderPriority((body as { priority?: unknown }).priority);
+  // ERP users (HK-0154) get a bell row, not the worker-phone announcement. When
+  // they are the ONLY audience no announcement is written: an empty worker
+  // target would mean ALL workers.
+  const reqUserIds = [
+    ...new Set(readStringArray((body as { targetUserIds?: unknown }).targetUserIds as string[] | undefined)),
+  ];
+  const usersOnly =
+    reqUserIds.length > 0 &&
+    readStringArray((body as { targetDeptCodes?: unknown }).targetDeptCodes as string[] | undefined).length === 0 &&
+    readStringArray((body as { targetWorkerIds?: unknown }).targetWorkerIds as string[] | undefined).length === 0;
   let orderNo: string | null = null;
   let orderId: string | null = null;
+  let orderLink: string | null = null;
   if (priority) {
     const ids = [
       ...new Set(
@@ -635,7 +604,9 @@ admin.post("/", async (c) => {
       `SELECT po.id, po.poNo, po.productName, po.productCode, po.status,
               po.targetEndDate,
               (SELECT so.hookkaExpectedDD FROM sales_orders so
-                WHERE so.id = po.salesOrderId) AS hookkaExpectedDD
+                WHERE so.id = po.salesOrderId) AS hookkaExpectedDD,
+              (SELECT so.customerPOId FROM sales_orders so
+                WHERE so.id = po.salesOrderId) AS customerPOId
          FROM production_orders po
         WHERE po.orgId = ? AND po.id IN (${ids.map(() => "?").join(",")})`,
     )
@@ -656,7 +627,7 @@ admin.post("/", async (c) => {
         poNo: String(r.poNo ?? ""),
         model: String(r.productName || r.productCode || ""),
         requiredDate: String(r.hookkaExpectedDD || r.targetEndDate || ""),
-        status: String(r.status ?? ""),
+        customerPO: String(r.customerPOId ?? r.customerpoid ?? r.customer_po_id ?? ""),
       })),
       note: String((body as { note?: unknown }).note ?? "").slice(0, 300),
     });
@@ -664,14 +635,15 @@ admin.post("/", async (c) => {
     text = built.body;
     orderNo = orders.map((r) => r.poNo).join(", ");
     orderId = ids.slice().sort().join(",");
-    // Dedupe: the same orders + priority already sent today (UTC) -> 409, so a
-    // retry / double click never re-alerts the floor.
-    const dup = await c.var.DB.prepare(
+    orderLink = orderNoticeLink(orders.map((r) => ({ id: String(r.id), poNo: String(r.poNo ?? "") })));
+    // Dedupe: the same orders + priority already sent today (Malaysia day) -> 409, so a
+    // retry / double click never re-alerts the floor. (ERP-user rows dedupe by id.)
+    const dup = usersOnly ? null : await c.var.DB.prepare(
       `SELECT id FROM announcements
         WHERE org_id = ? AND priority = ? AND order_id = ? AND created_at >= ?
         LIMIT 1`,
     )
-      .bind(orgId, priority, orderId, new Date().toISOString().slice(0, 10))
+      .bind(orgId, priority, orderId, mytDayStartIso())
       .first<{ id: string }>();
     if (dup) {
       return c.json(
@@ -685,6 +657,33 @@ admin.post("/", async (c) => {
   }
   if (!title) {
     return c.json({ success: false, error: "Title is required" }, 400);
+  }
+  if (reqUserIds.length > 200) {
+    return c.json({ success: false, error: "Pick at most 200 ERP users" }, 400);
+  }
+  if (reqUserIds.length > 0) {
+    // Only active users of this org — checked before anything is written.
+    const ok = await c.var.DB.prepare(
+      `SELECT id FROM users WHERE isActive = 1 AND (orgId = ? OR orgId IS NULL)
+          AND id IN (${reqUserIds.map(() => "?").join(",")})`,
+    )
+      .bind(orgId, ...reqUserIds)
+      .all<{ id: string }>();
+    const known = new Set((ok.results ?? []).map((r) => String(r.id)));
+    const missing = reqUserIds.filter((u) => !known.has(u));
+    if (missing.length > 0) {
+      return c.json({ success: false, error: `User not found: ${missing.join(", ")}` }, 400);
+    }
+  }
+  if (usersOnly) {
+    const notified = await notifyErpUsers(c, orgId, reqUserIds, { title, text, priority, orderId, link: orderLink });
+    if (notified === 0) {
+      return c.json(
+        { success: false, error: "This notification was already sent today for these orders" },
+        409,
+      );
+    }
+    return c.json({ success: true, data: { notifiedUsers: notified } }, 201);
   }
   // Optional expiry — accept an ISO/date string; store it verbatim when it
   // parses, else reject (reject-don't-normalize). Empty/absent → never expires.
@@ -794,6 +793,14 @@ admin.post("/", async (c) => {
   } catch (err) {
     // Best-effort only — log and move on. The announcement is already created.
     console.error("[announcements] push fan-out failed (non-fatal):", err);
+  }
+  if (reqUserIds.length > 0) {
+    // Best-effort like the push: the announcement already exists.
+    try {
+      await notifyErpUsers(c, orgId, reqUserIds, { title, text, priority, orderId, link: orderLink });
+    } catch (err) {
+      console.error("[announcements] ERP-user bell rows failed (non-fatal):", err);
+    }
   }
   return c.json({ success: true, data: row ? toPublic(row) : null }, 201);
 });
@@ -1126,8 +1133,9 @@ async function audienceRoster(
 ): Promise<Array<{ id: string; empNo?: string | null; name?: string | null }>> {
   const res = await db
     .prepare(
-      "SELECT id, empNo, name, departmentCode, departmentCodes FROM workers WHERE status = 'ACTIVE' ORDER BY name ASC",
-    )
+      // Employed today by the one rule (owner 2026-11-21).
+      `SELECT id, empNo, name, departmentCode, departmentCodes FROM workers WHERE ${employedOnSql("")} ORDER BY name ASC`,
+    ).bind(...employedOnParams(todayYmdMY()))
     .all<{
       id: string;
       empNo?: string | null;
@@ -1160,6 +1168,122 @@ function workerCanSee(
   );
   if (ids.includes(workerId)) return true;
   return false;
+}
+
+// Order notices (URGENT / OVERDUE …) list production orders by id in
+// `order_id` (comma-joined). Owner 2026-12-15: an order leaves a worker's
+// notice once THAT WORKER'S department has finished its cards on it — Fab Sew
+// stops seeing it when Fab Sew is done, Packing still sees it until Packing is
+// done. When every order in the notice is finished for this worker, the notice
+// is hidden for them. Fallback when the worker's departments have no card on
+// the order (office staff, a product with no Foam step …; Fab Cut checks the
+// merged set card first): the order leaves
+// only when the whole production order is COMPLETED / CANCELLED.
+// Worker home only: the office list and the archive keep the notice exactly as
+// sent. An order id that no longer exists is left in (unknown is not "done").
+const ORDER_DONE = new Set(["COMPLETED", "CANCELLED"]);
+const CARD_DONE = new Set(["COMPLETED", "TRANSFERRED", "CANCELLED"]);
+async function pruneFinishedOrderNotices(
+  db: D1Database,
+  rows: ReturnType<typeof toPublic>[],
+  myDeptCodes: Set<string>,
+): Promise<ReturnType<typeof toPublic>[]> {
+  const idsOf = (r: ReturnType<typeof toPublic>) =>
+    r.priority && r.orderId
+      ? String(r.orderId).split(",").map((s) => s.trim()).filter(Boolean)
+      : [];
+  const allIds = [...new Set(rows.flatMap(idsOf))];
+  if (allIds.length === 0) return rows;
+  const byId = new Map<string, { poNo: string; done: boolean }>();
+  try {
+    const marks = allIds.map(() => "?").join(",");
+    const [poRes, jcRes] = await Promise.all([
+      db
+        .prepare(`SELECT id, poNo, status FROM production_orders WHERE id IN (${marks})`)
+        .bind(...allIds)
+        .all<{ id: string; poNo?: string; pono?: string; po_no?: string; status?: string }>(),
+      myDeptCodes.size
+        ? db
+            .prepare(
+              `SELECT productionOrderId, departmentCode, status FROM job_cards WHERE productionOrderId IN (${marks})`,
+            )
+            .bind(...allIds)
+            .all<{
+              productionOrderId?: string; productionorderid?: string; production_order_id?: string;
+              departmentCode?: string; departmentcode?: string; department_code?: string;
+              status?: string;
+            }>()
+        : Promise.resolve({ results: [] as never[] }),
+    ]);
+    // Per order: does this worker's department have cards, and are they all done?
+    const mine = new Map<string, { any: boolean; open: boolean }>();
+    const mark = (po: string, status: unknown) => {
+      const m = mine.get(po) ?? { any: false, open: false };
+      m.any = true;
+      if (!CARD_DONE.has(String(status ?? "").toUpperCase())) m.open = true;
+      mine.set(po, m);
+    };
+    const hasOwnFabCut = new Set<string>();
+    for (const j of jcRes.results ?? []) {
+      const po = String(j.productionOrderId ?? j.productionorderid ?? j.production_order_id ?? "");
+      const dept = String(j.departmentCode ?? j.departmentcode ?? j.department_code ?? "").toUpperCase();
+      if (!po || !myDeptCodes.has(dept)) continue;
+      if (dept === "FAB_CUT") hasOwnFabCut.add(po);
+      mark(po, j.status);
+    }
+    // Fab Cut is merged into ONE card per set + fabric that lives on the set's
+    // first order only (see coveringFabCut), so a Fab Cut worker's sibling
+    // orders carry no Fab Cut card of their own. Judge those by the merged
+    // card that cut their fabric — the same match the sequence lock uses.
+    if (myDeptCodes.has("FAB_CUT")) {
+      for (const id of allIds) {
+        if (hasOwnFabCut.has(id)) continue;
+        const probe = [{ id: "__notice_probe__", departmentCode: "FAB_SEW" }] as SequenceCard[];
+        const withFc = await withCoveringFabCut(db, id, probe);
+        for (const fc of withFc) if (fc.id !== "__notice_probe__") mark(id, fc.status);
+      }
+    }
+    for (const o of poRes.results ?? []) {
+      const id = String(o.id);
+      const m = mine.get(id);
+      const poDone = ORDER_DONE.has(String(o.status ?? "").toUpperCase());
+      byId.set(id, {
+        poNo: String(o.poNo ?? o.pono ?? o.po_no ?? ""),
+        done: poDone || (!!m && m.any && !m.open),
+      });
+    }
+  } catch {
+    return rows; // never let the cleanup break the worker home
+  }
+  const out: ReturnType<typeof toPublic>[] = [];
+  for (const r of rows) {
+    const ids = idsOf(r);
+    if (ids.length === 0) {
+      out.push(r);
+      continue;
+    }
+    const doneNos = ids
+      .map((i) => byId.get(i))
+      .filter((o): o is { poNo: string; done: boolean } => !!o && o.done)
+      .map((o) => o.poNo);
+    if (doneNos.length === 0) {
+      out.push(r);
+      continue;
+    }
+    if (doneNos.length >= ids.length) continue; // every order finished → hide
+    const base = pruneOrderNotice({ title: r.title, body: r.body ?? "" }, doneNos, ids.length);
+    let translations = r.translations;
+    if (translations) {
+      const next = { ...translations };
+      for (const k of Object.keys(next) as (keyof typeof next)[]) {
+        const t = next[k];
+        if (t) next[k] = pruneOrderNotice({ title: t.title ?? "", body: t.body ?? "" }, doneNos, ids.length);
+      }
+      translations = next;
+    }
+    out.push({ ...r, title: base.title, body: base.body, translations });
+  }
+  return out;
 }
 
 worker.get("/", async (c) => {
@@ -1247,7 +1371,7 @@ worker.get("/", async (c) => {
   }
   return c.json({
     success: true,
-    data: active.map(toPublic),
+    data: await pruneFinishedOrderNotices(c.var.DB, active.map(toPublic), myDeptCodes),
     // Server-driven popup gate: the phone seeds its ack set from this, falling
     // back to its localStorage cache only when this field is absent (offline).
     ackedIds,
@@ -1277,13 +1401,35 @@ worker.post("/:id/ack", async (c) => {
   ) {
     return c.json({ success: true, acked: false });
   }
-  await c.var.DB.prepare(
+  const ins = await c.var.DB.prepare(
     `INSERT INTO announcement_acks (announcement_id, worker_id, acked_at)
      VALUES (?, ?, ?)
      ON CONFLICT (announcement_id, worker_id) DO NOTHING`,
   )
     .bind(id, workerId, new Date().toISOString())
     .run();
+  // HK-0154: bell the ERP user who posted it, one row per worker. Only a NEW
+  // ack row notifies, so a double-tap or retry never sends a second alert.
+  const sender = row.createdBy ?? row.created_by ?? null;
+  if (sender && Number((ins as { meta?: { changes?: number } })?.meta?.changes ?? 0) > 0) {
+    try {
+      const w = await c.var.DB.prepare("SELECT name, empNo FROM workers WHERE id = ?")
+        .bind(workerId)
+        .first<{ name?: string | null; empNo?: string | null; emp_no?: string | null }>();
+      const empNo = w?.empNo ?? w?.emp_no ?? null;
+      const who = w?.name ? (empNo ? `${w.name} (${empNo})` : w.name) : (empNo ?? workerId);
+      await notifyErpUsers(c, row.orgId ?? row.org_id ?? DEFAULT_ORG_ID, [sender], {
+        title: `Acknowledged: ${row.title}`,
+        text: `${who} tapped "Got it".`,
+        priority: null,
+        orderId: null,
+        link: ackAlertLink(row.orderNo ?? row.order_no, row.orderId ?? row.order_id),
+      });
+    } catch (e) {
+      // Best-effort: the ack is already saved; a bell failure must not fail it.
+      console.error("[announcements] ack notify failed", e);
+    }
+  }
   return c.json({ success: true, acked: true });
 });
 

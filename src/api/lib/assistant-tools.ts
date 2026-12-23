@@ -1202,7 +1202,7 @@ const getDailyReport: ToolDefinition = {
   execute: async (c, args) => {
     const orgId = getOrgId(c);
     const reportType = String(args.type ?? "").toLowerCase();
-    const date = ymdOrNull(args.date) ?? new Date().toISOString().slice(0, 10);
+    const date = ymdOrNull(args.date) ?? todayYmdMY();
 
     if (reportType === "overdue") {
       const overdueInvs = await c.var.DB
@@ -1799,9 +1799,9 @@ const getCustomer360: ToolDefinition = {
 
     if (!cust) return { error: "Customer not found" };
 
-    const today = new Date();
+    const today = mytWallClock(); // Malaysia day (P2)
     const yearAgo = new Date(today);
-    yearAgo.setFullYear(today.getFullYear() - 1);
+    yearAgo.setUTCFullYear(today.getUTCFullYear() - 1);
     const yearAgoStr = yearAgo.toISOString().slice(0, 10);
     const todayStr = today.toISOString().slice(0, 10);
 
@@ -1990,8 +1990,8 @@ const getProduct360: ToolDefinition = {
       }>();
     if (!p) return { error: `Product not found: ${code}` };
 
-    const sixAgo = new Date();
-    sixAgo.setMonth(sixAgo.getMonth() - 6);
+    const sixAgo = mytWallClock(); // Malaysia day (P2)
+    sixAgo.setUTCMonth(sixAgo.getUTCMonth() - 6);
     const sixAgoStr = sixAgo.toISOString().slice(0, 10);
 
     const [bomTpl, wip, fg, vol, topCust] = await Promise.all([
@@ -2198,15 +2198,11 @@ export function generateLookupPatterns(raw: string, currentYYMM: string): string
 }
 
 /**
- * Current YYMM string for the lookup-pattern generator. Uses UTC; close
- * enough for ERP search heuristics (the model can always retry with an
- * explicit year-month hint).
+ * Current YYMM string for the lookup-pattern generator — the Malaysia month,
+ * the same one document numbers carry (mytYymm, #1247 / P2).
  */
 function currentYYMM(): string {
-  const now = new Date();
-  const yy = String(now.getUTCFullYear() % 100).padStart(2, "0");
-  const mm = String(now.getUTCMonth() + 1).padStart(2, "0");
-  return `${yy}${mm}`;
+  return mytYymm();
 }
 
 const smart_lookup: ToolDefinition = {
@@ -3348,7 +3344,7 @@ const getCapacityLoading: ToolDefinition = {
   },
   execute: async (c, args) => {
     const orgId = getOrgId(c);
-    const date = ymdOrNull(args.date) ?? new Date().toISOString().slice(0, 10);
+    const date = ymdOrNull(args.date) ?? todayYmdMY();
     const dept = strOrNull(args.department);
     const wheres = ["orgId = ?", "dueDate = ?", "UPPER(status) IN ('WAITING','IN_PROGRESS','PAUSED','BLOCKED')"];
     const params: unknown[] = [orgId, date];
@@ -3516,7 +3512,7 @@ const getDispatchSummary: ToolDefinition = {
   },
   execute: async (c, args) => {
     const orgId = getOrgId(c);
-    const date = ymdOrNull(args.date) ?? new Date().toISOString().slice(0, 10);
+    const date = ymdOrNull(args.date) ?? todayYmdMY();
     const hub = strOrNull(args.hubKey);
     const baseWhere = ["orgId = ?"];
     const baseParams: unknown[] = [orgId];
@@ -4045,12 +4041,19 @@ const getEmployeeEfficiency: ToolDefinition = {
         byPerson.set(p.id, o);
       }
     }
+    // Helpers / 杂工 (owner 2026-11-11): no personal efficiency — null + isHelper,
+    // so the assistant never calls a helper "low efficiency".
+    const helpers = await helperWorkerIds(c.var.DB);
     const list = Array.from(byPerson.values()).map((b) => ({
       employeeId: b.id, employeeName: b.name, department: b.department,
       jobsCompleted: b.jobs,
       plannedMinutes: Math.round(b.plannedMin),
       actualMinutes: Math.round(b.actualMin),
-      efficiencyPct: b.actualMin > 0 ? Math.round((b.plannedMin / b.actualMin) * 1000) / 10 : null,
+      // Everyone listed here completed cards in the range, so a helper scanned
+      // and counts as a worker for it (owner 2026-11-18); only a helper with no
+      // planned minutes stays "no personal efficiency".
+      efficiencyPct: !(helpers.has(b.id) && b.plannedMin <= 0) && b.actualMin > 0 ? Math.round((b.plannedMin / b.actualMin) * 1000) / 10 : null,
+      ...(helpers.has(b.id) && b.plannedMin <= 0 ? { isHelper: true, note: "Helper — assists others; no personal efficiency" } : {}),
     })).sort((a, b) => b.jobsCompleted - a.jobsCompleted);
     await emitAudit(c, { resource: "assistant-tool", resourceId: "get_employee_efficiency", action: "get_employee_efficiency", after: filterArgsForAudit(args), source: "ui" });
     return { periodFrom: from, periodTo: to, count: list.length, results: list.slice(0, 100) };
@@ -4223,7 +4226,7 @@ const findEmployee: ToolDefinition = {
     if (!q) return { error: "query is required" };
 
     // Default period = last 7 days (covers "last week" with zero questions).
-    const now = new Date();
+    const now = mytWallClock(); // Malaysia day (P2)
     const todayStr = now.toISOString().slice(0, 10);
     const weekAgoStr = new Date(now.getTime() - 7 * 86400000).toISOString().slice(0, 10);
     const from = ymdOrNull(args.periodFrom) ?? weekAgoStr;
@@ -4331,8 +4334,8 @@ const getDashboardKpis: ToolDefinition = {
   },
   execute: async (c, args) => {
     const orgId = getOrgId(c);
-    const now = new Date();
-    const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+    const now = mytWallClock(); // Malaysia day (P2)
+    const monthStart = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-01`;
     const todayStr = now.toISOString().slice(0, 10);
     const dateFrom = ymdOrNull(args.dateFrom) ?? monthStart;
     const dateTo = ymdOrNull(args.dateTo) ?? todayStr;
@@ -4426,7 +4429,7 @@ const listOverdueOrders: ToolDefinition = {
   execute: async (c, args) => {
     const orgId = getOrgId(c);
     const type = String(args.type ?? "").toUpperCase();
-    const asOf = ymdOrNull(args.dateAsOf) ?? new Date().toISOString().slice(0, 10);
+    const asOf = ymdOrNull(args.dateAsOf) ?? todayYmdMY();
     const limit = clampLimit(args.limit, 50);
     let sql = "";
     if (type === "SO") {
@@ -4487,7 +4490,7 @@ const getAbnormalOrders: ToolDefinition = {
   execute: async (c, args) => {
     const orgId = getOrgId(c);
     const limit = Math.min(50, Math.max(1, Number(args.limit) || 10));
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayYmdMY();
     // Abnormal GP = SO total vs estimated cost (sum of cost × qty for its items).
     const gpRows = await c.var.DB.prepare(
       `SELECT so.id AS soId, so.companySOId AS companySOId, so.customerName AS customerName,
@@ -5402,6 +5405,9 @@ import {
   getReportTemplate,
   listReportTemplates,
 } from "./assistant-skills";
+import { todayYmdMY, mytWallClock } from "../../lib/utils";
+import { mytYymm } from "../../lib/doc-number";
+import { helperWorkerIds } from "./efficiency-allowance";
 
 function asRowArray(v: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(v)) return [];

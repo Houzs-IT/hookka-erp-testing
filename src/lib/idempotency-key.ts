@@ -27,39 +27,56 @@
 // stops the double-click, and it must stay.
 //
 // Known edge: if a request times out and the operator then edits the payload
-// and submits again, the retained key replays the FIRST attempt's response.
-// That is the correct idempotent answer (the first attempt probably
-// committed), but the operator sees the original document rather than their
-// edit. Reloading the page clears the key.
+// and submits again, the server sees the retained key with a different body
+// and answers 422 (BUG-2026-10-20-371). That answer drops the key, so the
+// next submit goes through as a new request. The first attempt may still
+// have committed, so the operator should check for it before resubmitting.
 // ---------------------------------------------------------------------------
 import { useRef } from "react";
 import { FetchJsonError } from "./fetch-json";
 
 /**
- * Exported for tests — this pair IS the rule, and getting it backwards is
- * how a key silently stops protecting anything.
- *
- * True when the failure carries a server response. A FetchJsonError with
- * status 0 means the request never got an answer (network drop, timeout,
- * abort) — the one case where the key must survive. A raw `fetch()` only
- * rejects on network failure, so anything else thrown is also a no-answer.
+ * The attempt is still UNRESOLVED — keep the key so the retry is the same
+ * attempt:
+ *   - status 0: nothing came back (network drop, timeout, abort);
+ *   - 5xx: the server never caches these and clears its marker, so a
+ *     same-key retry simply runs again — and a 502/524 from the edge may
+ *     sit on top of a handler that did commit;
+ *   - the server's in-flight 409 (`inFlight: true` / `idempotency-in-flight`):
+ *     the first attempt is still running. A business-rule 409 is an answer.
+ * Anything else is the server's answer: the next submit is a new intent.
  */
-export function serverAnswered(e: unknown): boolean {
-  return e instanceof FetchJsonError && e.status !== 0;
+function unresolved(status: number, inFlight: boolean): boolean {
+  return status === 0 || status >= 500 || (status === 409 && inFlight);
+}
+
+function bodyInFlight(body: unknown): boolean {
+  return (body as { inFlight?: unknown } | null)?.inFlight === true;
 }
 
 /**
- * Some helpers report a failure by RETURNING it rather than throwing — the
- * mobile `mutateJson` catches everything and hands back `{ ok: false,
- * status: 0 }` for a network drop. Status 0 means the same thing there as it
- * does on FetchJsonError: nothing came back, so the key must survive.
+ * Exported for tests — this pair IS the rule, and getting it backwards is
+ * how a key silently stops protecting anything.
+ *
+ * For a thrown failure. A raw `fetch()` only rejects on network failure, so
+ * anything thrown that is not a FetchJsonError is also a no-answer.
+ */
+export function serverAnswered(e: unknown): boolean {
+  return e instanceof FetchJsonError && !unresolved(e.status, bodyInFlight(e.body));
+}
+
+/**
+ * For a returned value: a raw `Response`, or a helper that RETURNS its
+ * failure — the mobile `mutateJson` hands back `{ ok: false, status, body }`,
+ * with status 0 for a network drop.
  */
 export function resultAnswered(out: unknown): boolean {
-  return !(
-    typeof out === "object" &&
-    out !== null &&
-    (out as { status?: unknown }).status === 0
-  );
+  if (out instanceof Response) {
+    return !unresolved(out.status, out.headers.get("idempotency-in-flight") === "true");
+  }
+  const r = out as { status?: unknown; body?: unknown } | null;
+  if (typeof r !== "object" || r === null || typeof r.status !== "number") return true;
+  return !unresolved(r.status, bodyInFlight(r.body));
 }
 
 /**

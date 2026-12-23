@@ -98,6 +98,9 @@ export type PayslipDocData = PayslipDetail & {
   advanceDeductionSen?: number;
   /** Outsource piece wages, in sen. Part of `allowances`, shown on its own line. */
   pieceWagesSen?: number;
+  /** Settled KPI payout, in sen (worker KPIs, 2026-12-01). Part of `allowances`,
+   *  shown on its own line. Non-statutory, like the efficiency allowance. */
+  kpiAllowanceSen?: number;
   advanceDays?: Array<{ date: string; amountSen: number; note?: string }>;
 };
 
@@ -247,11 +250,18 @@ export function generatePayslipHTML(
   </div>`);
 
   const pieceSen = Number(payslip.pieceWagesSen) || 0;
-  const allowanceOnlySen = (payslip.allowances || 0) - pieceSen;
+  const kpiSen = Number(payslip.kpiAllowanceSen) || 0;
+  const allowanceOnlySen = (payslip.allowances || 0) - pieceSen - kpiSen;
   if (pieceSen > 0) {
     earningRows.push(`<tr>
       <td>Piece wages</td>
       <td class="num">${money(pieceSen)}</td>
+    </tr>`);
+  }
+  if (kpiSen > 0) {
+    earningRows.push(`<tr>
+      <td>${L("KPI allowance", "pay.kpiAllowance")}</td>
+      <td class="num">${money(kpiSen)}</td>
     </tr>`);
   }
   if (allowanceOnlySen > 0) {

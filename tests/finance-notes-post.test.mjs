@@ -154,19 +154,23 @@ test("the routes: Post keeps the issue rules, Back to Draft reverses in one batc
   // A DN the customer already paid can't go back to draft.
   assert.match(dn, /\(Number\(inv\.paidAmount\) \|\| 0\) > \(Number\(inv\.totalSen\) \|\| 0\) - amount/);
   // Notes only move an issued invoice.
-  assert.match(cn, /function noteInvoiceBlock\(invoiceNo: string, status: string \| null \| undefined\)/);
+  // (per invoice since one note may credit several — cn-allocation-plan.ts)
+  assert.match(cn, /checkIssued: isIssuedStatus\(requestedStatus\)/);
+  assert.match(cn, /\{ checkIssued: true \}/);
   assert.match(dn, /inv && \(inv\.status === "DRAFT" \|\| inv\.status === "CANCELLED"\)/);
 });
 
-test("an invoice with an issued note is locked: no edit, no cancel, no price import, no void-and-reissue", () => {
+test("an invoice with an issued note is locked: no edit, no cancel, no price import", () => {
   const lock = read("src/api/lib/lock-helpers.ts");
   assert.match(lock, /const notes = await issuedNotesOnInvoice\(db, invoiceId\);\n\s*if \(notes\.length\) return issuedNotesLockMessage\("edit"/);
-  assert.match(lock, /FROM credit_notes WHERE invoiceId = \? AND status IN \('APPROVED','POSTED'\)/);
+  assert.match(lock, /FROM \$\{CN_PER_INVOICE_SQL\} credit_notes WHERE invoiceId = \? AND status IN \('APPROVED','POSTED'\)/);
   assert.match(lock, /FROM debit_notes WHERE invoiceId = \? AND status = 'POSTED'/);
   const inv = read("src/api/routes/invoices.ts");
   assert.match(inv, /issuedNotesLockMessage\("cancel", existing\.invoiceNo, notes\)/);
-  assert.match(inv, /l\.invoiceNotes = notes;/);
-  assert.match(read("src/api/routes/delivery-orders.ts"), /noteLocked \|\|/);
+  // The price import moved to the shared importer (HK-0002): it reads the notes into the plan.
+  assert.match(read("src/api/lib/doc-import-invoice.ts"), /notes: notesById\.get\(str\(r\.id\)\)/);
+  assert.match(read("src/lib/doc-import/invoice.ts"), /invoiceNotes: meta\.notes,/);
+  // The DO void-and-reissue backfill that also checked noteLocked was deleted (BUG-2026-11-30-690).
   // The price import refuses a line whose invoice carries a note.
   const plan = planInvoicePriceImport(
     [{ lineId: "l-1", invoiceNo: "INV-1", exportedUnit: 100, base: 120 }],
@@ -188,7 +192,7 @@ test("statement, debtor ledger and aging show the invoice as issued and the note
   assert.match(acc, /"credit_notes", "debit_notes",/);
   // The invoice page and its print work the issued amount back the same way.
   assert.match(read("src/pages/invoices/detail.tsx"), /Invoice as issued \{formatCurrency\(invoiceIssuedSen\(invoice\.totalSen,/);
-  assert.match(read("src/api/lib/invoice-print-extras.ts"), /return \{ customerSO, customerRef, priceByCode, items, noteAdjustSen \};/);
+  assert.match(read("src/api/lib/invoice-print-extras.ts"), /return \{ customerSO, customerRef, priceByCode, items, noteAdjustSen(, [^}]*)? \};/);
   const pdf = read("src/lib/generate-invoice-pdf.ts");
   assert.match(pdf, /sumLine\("TOTAL", fmtRM\(\(Number\(invoice\.totalSen\) \|\| 0\) \+ noteAdjustSen\), true, true\);/);
   assert.match(pdf, /amountInWords\(\(Number\(invoice\.totalSen\) \|\| 0\) \+ noteAdjustSen\)/);

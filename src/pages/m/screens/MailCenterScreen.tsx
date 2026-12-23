@@ -26,6 +26,7 @@ import { type FormSpec } from "../config/form-types";
 import { str, num, dateOnly, shortDate } from "../config/helpers";
 import { useDebounced } from "../lib/use-debounced";
 import { useResponsiveLayout } from "../lib/responsive-layout";
+import { useBack } from "../lib/use-back";
 
 const AV = ["#6B5C32", "#3E6570", "#4F7C3A", "#9A3A2D", "#6B4A6D"];
 const avColor = (s: string) => AV[(s || "?").charCodeAt(0) % 5];
@@ -40,6 +41,7 @@ const ini = (s: string) =>
 // ---- LIST ------------------------------------------------------------------
 export function MailCenterScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const source = mailConfig.sources[0];
   const { data, loading, error } = useCachedJson<unknown>(source.url);
   const [folder, setFolder] = useState<"inbox" | "sent">("inbox");
@@ -66,7 +68,7 @@ export function MailCenterScreen() {
     <>
       <MobileHeader
         title="Mail Center"
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         menu
         trailing={
           <button
@@ -160,7 +162,7 @@ export function MailCenterScreen() {
 type ThreadResp = { thread?: Record<string, unknown>; messages?: Record<string, unknown>[] };
 
 export function MailThreadScreen() {
-  const navigate = useNavigate();
+  const goBack = useBack();
   const phone = useResponsiveLayout().mode === "phone";
   const { id = "" } = useParams();
   const { data, loading, error } = useCachedJson<ThreadResp>(
@@ -242,7 +244,7 @@ export function MailThreadScreen() {
   const withHeader = (node: ReactNode) =>
     phone ? (
       <>
-        <MobileHeader title="Mail" onBack={() => navigate(-1)} />
+        <MobileHeader title="Mail" onBack={() => goBack()} />
         {node}
       </>
     ) : (
@@ -256,10 +258,10 @@ export function MailThreadScreen() {
     <div style={{ paddingBottom: 92 }}>
       {/* Phones: shared MobileHeader (back arrow); the subject block scrolls
           with the page. Tablets keep the original sticky block. */}
-      {phone ? <MobileHeader title="Mail" onBack={() => navigate(-1)} /> : null}
+      {phone ? <MobileHeader title="Mail" onBack={() => goBack()} /> : null}
       <div style={{ background: M.card, padding: "14px 16px 12px", borderBottom: `1px solid ${M.divider}`, ...(phone ? null : { position: "sticky", top: 0, zIndex: 5 }) }}>
         {phone ? null : (
-          <button onClick={() => navigate(-1)} style={{ background: "none", border: "none", color: M.taupe, fontWeight: 600, fontSize: 12.5, cursor: "pointer" }}>‹ Mail</button>
+          <button onClick={() => goBack()} style={{ background: "none", border: "none", color: M.taupe, fontWeight: 600, fontSize: 12.5, cursor: "pointer" }}>‹ Mail</button>
         )}
         <div style={{ fontSize: 16, fontWeight: 700, color: M.ink, marginTop: phone ? 0 : 4, letterSpacing: "-0.2px" }}>
           {str(thread, "subject") || "(No subject)"}

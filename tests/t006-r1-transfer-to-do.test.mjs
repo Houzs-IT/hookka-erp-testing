@@ -25,7 +25,7 @@ test('the ready-production-orders list is fetched from the same source the worki
   assert.match(src, /\/api\/delivery-orders\/ready-planning/);
   assert.match(
     src,
-    /forThisSO = \(rp\.ready \?\? \[\]\)\.filter\(\(po\) => po\.salesOrderId === row\.id\)/,
+    /\(rp\.ready \?\? \[\]\)\.filter\(\(po\) => po\.salesOrderId === row\.id\)/,
   );
 });
 

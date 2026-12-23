@@ -70,6 +70,9 @@ export const FINANCE_RESOURCES = [
   "cost-ledger",
   "cash-flow",
   "stock-value",
+  // Product costing page (owner 2026-11-26): finance-side, so Office's
+  // allExcept() does not pick it up; R&D holds it explicitly.
+  "product-costing",
 ];
 export const FORECAST_RESOURCES = ["forecasts"];
 
@@ -103,6 +106,9 @@ export const ALL_RESOURCES = [
   "forecasts",
   // Products & master data
   "products", "product-configs", "sofa-combos", "rd-projects", "cnc-templates",
+  // What a product costs to make (/products/:id/costing). Owner 2026-11-26:
+  // only Super Admin, Admin, Finance (cost-ledger) and R&D.
+  "product-costing",
   // Two figures that travel WITH other data rather than on a page of their own,
   // so they need a gate of their own or they ride in on whoever can read the
   // page. Owner 2026-08-05: "我们卖价不需要给他们知道，我们只需要给他们看到成本
@@ -135,6 +141,11 @@ export const ALL_RESOURCES = [
   "worker-penalties",
   // Comms & system
   "announcements", "mail-center", "notifications", "settings", "users",
+  // Add and change the meeting rooms every company shares (routes/meetings.ts).
+  // Booking a room needs nothing: every login has the Meetings page. Held back
+  // from every wildcard below, so only an admin or someone ticked for it in the
+  // per-user editor can change the rooms (owner 2026-11-23).
+  "meeting-rooms",
   // Attachments. Registered 2026-08-21, and its ABSENCE is the whole story of
   // BUG-2026-08-21-159: `allExcept()` can only grant what is listed here, so a
   // resource missing from this array is DENIED to every coded role no matter
@@ -157,7 +168,7 @@ export const ALL_RESOURCES = [
 // `files` joins it for a different reason than `users`: not because a wildcard
 // there is dangerous to the org chart, but because DELETE is. Everyone gets
 // create+read explicitly below; removal stays with an admin.
-const NEVER_WILDCARD = ["users", "files"];
+const NEVER_WILDCARD = ["users", "files", "meeting-rooms"];
 
 function allExcept(excluded: string[]): RolePolicy {
   const out: RolePolicy = {};
@@ -324,6 +335,8 @@ const R_AND_D: RolePolicy = {
   // products WITHOUT `product-pricing` — the catalogue, the BOM and the cost
   // side, but not what it sells for. Owner 2026-08-05.
   products: OPEN,
+  // The costing page itself (owner 2026-11-26: R&D keeps seeing costs).
+  "product-costing": OPEN,
   // Same as QA — product development is exactly who the cutting templates are
   // for. Only Sales loses them.
   "cnc-templates": OPEN,
@@ -463,6 +476,8 @@ export const AGENTS_BY_ROLE: Record<string, string[]> = {
 // ---------------------------------------------------------------------------
 export const DASHBOARD_TABS_BY_ROLE: Record<string, string[]> = {
   PRODUCTION: ["sales", "operations", "people", "service"],
+  // Owner 2026-11-04: Zamri (QA) sees the Service dashboard and no other.
+  QA: ["service"],
 };
 
 /**

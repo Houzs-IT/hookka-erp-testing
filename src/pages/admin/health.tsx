@@ -13,10 +13,13 @@
 // role check server-side (defense-in-depth).
 // ---------------------------------------------------------------------------
 import { useEffect, useMemo, useState } from "react";
+import { CAT, STATUS } from "@/lib/chart-standard";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { formatTimestampMY } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { computeHealthStatus } from "@/lib/health-status";
+import { keyProblems, type KeyProbeResult } from "@/lib/key-probe";
 import {
   Activity,
   AlertTriangle,
@@ -85,7 +88,7 @@ function Sparkline({ data }: { data: number[] }) {
     >
       <polyline
         fill="none"
-        stroke="#6B5C32"
+        stroke={CAT[0]}
         strokeWidth={2}
         points={points}
       />
@@ -198,12 +201,12 @@ function DailyTrendChart({ data }: { data: DailyTrend }) {
       aria-label="Daily P50 + P95 latency trend"
     >
       {/* P50 line — lighter color, drawn under P95 */}
-      <polyline fill="none" stroke="#8B7A52" strokeWidth={1.5} points={line(p50)} />
+      <polyline fill="none" stroke={CAT[0]} strokeWidth={1.5} points={line(p50)} />
       {/* P95 line — darker / more prominent */}
-      <polyline fill="none" stroke="#9A3A2D" strokeWidth={1.5} points={line(p95)} />
+      <polyline fill="none" stroke={CAT[1]} strokeWidth={1.5} points={line(p95)} />
       {/* Inline legend at the top-right */}
-      <text x={w - 75} y={12} fontSize="9" fill="#8B7A52">— P50</text>
-      <text x={w - 35} y={12} fontSize="9" fill="#9A3A2D">— P95</text>
+      <text x={w - 75} y={12} fontSize="9" fill={CAT[0]}>— P50</text>
+      <text x={w - 35} y={12} fontSize="9" fill={CAT[1]}>— P95</text>
     </svg>
   );
 }
@@ -376,7 +379,7 @@ function HourlyErrorChart({ data }: { data: HourlyErrors }) {
                 y={h - fiveH}
                 width={Math.max(0, barW - 2)}
                 height={fiveH}
-                fill="#9A3A2D"
+                fill={STATUS.bad}
               />
             )}
             {fourH > 0 && (
@@ -481,6 +484,36 @@ function HealthStatusCard({
   );
 }
 
+// C2-11: one line per outside key — refused is red (and turns the banner
+// red), no answer is amber, not configured is grey.
+const KEY_VERDICT_STYLE: Record<KeyProbeResult["verdict"], { dot: string; word: string }> = {
+  ok: { dot: "bg-[#4F8A3A]", word: "Working" },
+  refused: { dot: "bg-[#B3392A]", word: "Refused" },
+  "no-answer": { dot: "bg-[#C9922E]", word: "No answer" },
+  "not-set": { dot: "bg-[#C8C2BC]", word: "Not configured" },
+};
+
+function KeyProbesCard({ results }: { results: KeyProbeResult[] | null }) {
+  if (!results) return null;
+  return (
+    <div className="rounded-md border border-[#E2DDD8] bg-white p-3">
+      <div className="text-xs font-semibold text-[#1F1D1B] mb-2">Outside keys</div>
+      <ul className="grid gap-1.5 sm:grid-cols-2">
+        {results.map((r) => {
+          const st = KEY_VERDICT_STYLE[r.verdict];
+          return (
+            <li key={r.key} className="flex items-center gap-2 text-[12px] text-[#3D3935]">
+              <span className={`inline-block h-2 w-2 rounded-full ${st.dot}`} aria-hidden />
+              <span className="font-medium">{r.label}</span>
+              <span className="text-[#8B8580]">— {st.word}{r.verdict === "ok" || r.verdict === "not-set" ? "" : `: ${r.note}`}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export default function AdminHealthPage() {
   // Active time range. Defaulting to 24h matches the historical
   // "Last 24 hours" copy + is the cheapest scan over AE.
@@ -546,6 +579,12 @@ export default function AdminHealthPage() {
     success: boolean;
     data: FeApiRow[];
   }>(`/api/admin/health/fe-api${rangeQS}`, 60);
+  // C2-11: each outside key checked with a harmless read (server caches 10 min).
+  const { data: keyProbesResp } = useCachedJson<{
+    success: boolean;
+    data: { results: KeyProbeResult[]; checkedAt: string };
+  }>(`/api/admin/health/key-probes`, 300);
+  const keyResults = keyProbesResp?.data?.results ?? null;
   const { data: feStuckResp } = useCachedJson<{
     success: boolean;
     data: FeStuckRow[];
@@ -707,34 +746,20 @@ export default function AdminHealthPage() {
     detail: string;
   }>(() => {
     if (!kpis) return { tone: "loading", label: "Loading…", detail: "" };
-    const issues: string[] = [];
-    if (kpis.p95 >= 1500) issues.push(`P95 latency ${kpis.p95}ms`);
-    if (kpis.longTaskCount > 500) issues.push(`${kpis.longTaskCount} long tasks`);
-    const fiveXX = statusBreakdown
-      .filter((s) => s.status.startsWith("5"))
-      .reduce((a, b) => a + b.count, 0);
-    if (fiveXX > 0) issues.push(`${fiveXX} server errors`);
-    const feErrCount = feErrors.reduce((a, b) => a + b.n, 0);
-    if (feErrCount > 10) issues.push(`${feErrCount} FE errors`);
-    if (issues.length === 0) {
-      return {
-        tone: "green",
-        label: "All systems normal",
-        detail: `P50 ${kpis.p50}ms · P95 ${kpis.p95}ms · Cache ${Math.round(kpis.cacheHitRatio * 100)}% · No 5xx`,
-      };
-    }
-    // Critical thresholds — any of these alone is enough to escalate.
-    const critical =
-      kpis.p95 >= 2000 ||
-      fiveXX > 10 ||
-      feErrCount > 50 ||
-      issues.length >= 3;
-    return {
-      tone: critical ? "red" : "amber",
-      label: critical ? "Critical — investigate now" : "Investigate",
-      detail: issues.join(" · "),
-    };
-  }, [kpis, statusBreakdown, feErrors]);
+    // Same verdict the red-alert email uses (src/lib/health-status.ts, P4).
+    return computeHealthStatus({
+      p50: kpis.p50,
+      p95: kpis.p95,
+      longTaskCount: kpis.longTaskCount,
+      cacheHitRatio: kpis.cacheHitRatio,
+      fiveXX: statusBreakdown
+        .filter((s) => s.status.startsWith("5"))
+        .reduce((a, b) => a + b.count, 0),
+      feErrCount: feErrors.reduce((a, b) => a + b.n, 0),
+      keysRefused: keyProblems(keyResults).refused,
+      keysNoAnswer: keyProblems(keyResults).noAnswer,
+    });
+  }, [kpis, statusBreakdown, feErrors, keyResults]);
 
   return (
     <div className="p-6 space-y-5">
@@ -774,6 +799,8 @@ export default function AdminHealthPage() {
         label={healthStatus.label}
         detail={healthStatus.detail}
       />
+
+      <KeyProbesCard results={keyResults} />
 
       {kpis?._mock && (
         <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">

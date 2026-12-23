@@ -248,6 +248,40 @@ test("the job-card read is narrowed to THIS sales order, read-only, and carries 
   assert.doesNotMatch(getBlock, /INSERT INTO job_cards|UPDATE job_cards|DELETE FROM job_cards/);
 });
 
+test("main's `stages` response is kept and `jobCards` is built from the SAME query (no second job_cards read)", () => {
+  assert.equal((getBlock.match(/SELECT jc\.productionOrderId, jc\.departmentCode/g) ?? []).length, 1, "one stage/job-card query");
+  assert.match(getBlock, /stages: \[\.\.\.\(stagesByPo\.get\(p\.id\)\?\.values\(\) \?\? \[\]\)\]/, "main's stages key is intact");
+  assert.match(getBlock, /jobCards: jobCardsByPo\.get\(p\.id\) \?\? \[\]/);
+  // Both structures are filled inside the one loop over that query's rows.
+  const loop = getBlock.slice(getBlock.indexOf("for (const jc of stagesRes.results"));
+  assert.ok(loop.indexOf("jobCardsByPo.set(") > 0 && loop.indexOf("jobCardsByPo.set(") < loop.indexOf("stagesByPo"), "jobCards pushed in the same loop, before the stage reducer");
+  assert.doesNotMatch(getBlock, /jobCardsRes/, "no separate job-card result set");
+});
+
+test("CANCELLED job cards stay excluded by the SO query (main's rule)", () => {
+  assert.match(getBlock, /AND jc\.status <> 'CANCELLED'/);
+});
+
+test("a department whose only cards are CANCELLED: absent from the SO response, so it reads N/A (documented difference from Production Detail)", () => {
+  // What GET /api/sales-orders/:id sends: the cancelled Webbing card is filtered out in SQL.
+  const fromSoApi = po({ currentDepartment: "PACKING", jobCards: [jc("PACKING", "PENDING", "2999-01-01")] });
+  const so = stages(fromSoApi);
+  assert.equal(row(so, "WEBBING").kind, "skipped", "N/A on the SO");
+  assert.equal(so.applicable, 1);
+  // What Production Detail's data would give for the same order (cancelled cards included):
+  // cellFor counts a cancelled card as not done, so Webbing reads Pending there.
+  const fromProduction = po({ currentDepartment: "PACKING", jobCards: [jc("WEBBING", "CANCELLED", "2999-01-01"), jc("PACKING", "PENDING", "2999-01-01")] });
+  assert.equal(row(stages(fromProduction), "WEBBING").kind, "pending", "Pending on Production Detail's data");
+});
+
+test("a department with a cancelled card AND a live one is judged on the live card only", () => {
+  // SQL has already dropped the cancelled card; the remaining one decides.
+  const p = po({ jobCards: [jc("WEBBING", "COMPLETED", "2026-11-05", "2026-11-05")] });
+  const w = row(stages(p), "WEBBING");
+  assert.equal(w.kind, "done");
+  assert.equal(w.totalCards, 1);
+});
+
 test("customer scope: another salesperson's SO is a 404 for the whole response, new fields included", () => {
   const scope = { forbidden: new Set(["c9"]), forbiddenNames: new Set(), denyAll: false };
   const r = filterPayload({ id: "so-9", customerId: "c9" }, scope, false);

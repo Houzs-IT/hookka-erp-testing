@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
+import { responseErrorMessage } from "@/lib/response-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { formatCurrency } from "@/lib/utils";
 import {
@@ -25,6 +26,7 @@ import {
 } from "lucide-react";
 import type { MonthlyStockValue, StockAccount } from "@/types";
 import { moneyFieldToSen } from "@/lib/money-field";
+import { csvBlob } from "@/lib/csv-cell";
 
 // =============== TYPES ===============
 
@@ -81,12 +83,12 @@ export default function StockValuePage() {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   });
 
-  const { data: accountsResp, loading: accountsLoading, refresh: refreshAccounts } =
-    useCachedJson<{ success?: boolean; data?: StockAccount[] }>("/api/stock-accounts");
-  const { data: stockValuesResp, loading: stockValuesLoading, refresh: refreshStockValues } =
-    useCachedJson<{ success?: boolean; data?: MonthlyStockValue[] }>(`/api/stock-value?period=${selectedPeriod}`);
-  const { data: allStockValuesResp, loading: allStockValuesLoading, refresh: refreshAllStockValues } =
-    useCachedJson<{ success?: boolean; data?: MonthlyStockValue[] }>("/api/stock-value");
+  const { data: accountsResp, loading: accountsLoading, error: accountsError, refresh: refreshAccounts } =
+    useCachedJson<{ success?: boolean; data?: StockAccount[]; error?: string }>("/api/stock-accounts");
+  const { data: stockValuesResp, loading: stockValuesLoading, error: stockValuesError, refresh: refreshStockValues } =
+    useCachedJson<{ success?: boolean; data?: MonthlyStockValue[]; error?: string }>(`/api/stock-value?period=${selectedPeriod}`);
+  const { data: allStockValuesResp, loading: allStockValuesLoading, error: allStockValuesError, refresh: refreshAllStockValues } =
+    useCachedJson<{ success?: boolean; data?: MonthlyStockValue[]; error?: string }>("/api/stock-value");
 
   const accounts: StockAccount[] = useMemo(
     () => (accountsResp?.success ? accountsResp.data ?? [] : Array.isArray(accountsResp) ? accountsResp : []),
@@ -102,6 +104,16 @@ export default function StockValuePage() {
   );
 
   const loading = accountsLoading || stockValuesLoading || allStockValuesLoading;
+  // A failed load used to fall through to an empty list, and every total on
+  // the page then read RM 0.00 — indistinguishable from "no stock". Say it
+  // failed instead (Houzs review, owner 2026-11-08). A body with
+  // success:false is a failure too, not an empty month.
+  const failedOf = (resp: { success?: boolean; error?: string } | null | undefined, err: unknown) =>
+    err ? String(err) : resp && resp.success === false ? resp.error || "the server refused the request" : null;
+  const loadError =
+    failedOf(accountsResp, accountsError) ??
+    failedOf(stockValuesResp, stockValuesError) ??
+    failedOf(allStockValuesResp, allStockValuesError);
 
   const fetchAll = useCallback(() => {
     refreshAccounts();
@@ -146,6 +158,18 @@ export default function StockValuePage() {
       {loading ? (
         <div className="flex items-center justify-center py-20">
           <div className="text-[#6B7280]">Loading stock value data...</div>
+        </div>
+      ) : loadError ? (
+        <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
+          <div className="text-sm font-medium text-[#9A3A2D]">Stock values could not be loaded — the figures are not shown rather than shown as RM 0.</div>
+          <div className="text-xs text-[#6B7280]">{loadError}</div>
+          <button
+            type="button"
+            onClick={fetchAll}
+            className="rounded border border-[#E2DDD8] px-3 py-1.5 text-sm text-[#1F1D1B] hover:bg-[#FAF9F7]"
+          >
+            Retry
+          </button>
         </div>
       ) : (
         <>
@@ -294,7 +318,7 @@ function EntryTab({
     const draftEntries = stockValues.filter((v) => v.status === "DRAFT");
     const now = new Date().toISOString();
 
-    await Promise.all(
+    const results = await Promise.all(
       draftEntries.map((sv) =>
         fetch(`/api/stock-value/${sv.id}`, {
           method: "PUT",
@@ -304,9 +328,19 @@ function EntryTab({
             postedDate: now,
             postedBy: "Current User",
           }),
-        })
+        }).catch(() => null)
       )
     );
+    // Each PUT used to be fired and forgotten — a refused row stayed DRAFT
+    // with no word to the operator. Say how many failed and why (first reason).
+    const failed = results.filter((r) => !r || !r.ok);
+    if (failed.length > 0) {
+      const first = failed.find((r): r is Response => !!r);
+      const reason = first
+        ? await responseErrorMessage(first, "Couldn't post the entry")
+        : "Network problem";
+      toast.error(`${failed.length} of ${draftEntries.length} entries were not posted: ${reason}`);
+    }
     invalidateCachePrefix("/api/stock-value");
     setPosting(false);
     onRefresh();
@@ -314,11 +348,18 @@ function EntryTab({
 
   const handleInitializeMonth = async () => {
     setInitializingMonth(true);
-    await fetch("/api/stock-value", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ period: selectedPeriod }),
-    });
+    try {
+      const res = await fetch("/api/stock-value", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ period: selectedPeriod }),
+      });
+      if (!res.ok) {
+        toast.error(await responseErrorMessage(res, "Couldn't initialise the month"));
+      }
+    } catch {
+      toast.error("Couldn't initialise the month — please check your connection.");
+    }
     invalidateCachePrefix("/api/stock-value");
     setInitializingMonth(false);
     onRefresh();
@@ -861,8 +902,7 @@ function ReportsTab({
       v.status,
     ]);
 
-    const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
+    const blob = csvBlob([headers, ...rows]);
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;

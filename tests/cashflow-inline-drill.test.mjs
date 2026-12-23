@@ -82,7 +82,7 @@ test("with trace: each line's sources sum to the line in every column; a split c
 
 test("the caller builds the drill from the engine's sources: one row per entry, bank side, refs, tie per column", () => {
   const fn = slice(api, "async function computeCashflowStatement(", 'app.get("/cashflow-statement"');
-  assert.match(fn, /opts\?: \{ traceKey\?: string \},\n\) \{/);
+  assert.match(fn, /opts\?: \{ traceKey\?: string; forecast\?: \{ today: string \} \},\n\) \{/);
   assert.match(fn, /supplierCategory, fyeMonth, fyStartYm, period, editable, trace: !!opts\?\.traceKey,/);
   assert.match(fn, /for \(const s of statement\.sources\?\.\[key\] \?\? \[\]\) \{\n      if \(!inFy\(s\.ym\)\) continue;/, "only the months the statement shows");
   assert.match(fn, /let money = legs\.filter\(\(l\) => bankCodes\.has\(l\.code\)\);/);
@@ -108,10 +108,12 @@ test("the tab: a line's name opens the payments under the row (not in Edit), in 
   const tab = slice(ui, "function CashFlowTab(", "\nfunction ");
   assert.match(tab, /const canDrill = !edit && r\.kind === "line" && !!r\.lineKey;/);
   assert.match(tab, /const drillKey = canDrill \? `\$\{period\}\|\$\{r\.lineKey\}` : "";/, "a new period starts closed");
-  assert.match(tab, /\{drilled && r\.lineKey && <CfMonthlyDrillRows period=\{period\} lineKey=\{r\.lineKey\} cols=\{cols\} depth=\{r\.depth\} accountCode=\{r\.accountCode\} \/>\}/);
+  // With the forecast on (2026-11-08) a forecast-only line has no payments to fetch.
+  assert.match(tab, /\{drilled && r\.lineKey && \(!fcData \|\| r\.values\.some\(/);
+  assert.match(tab, /<CfMonthlyDrillRows period=\{period\} lineKey=\{r\.lineKey\} cols=\{cols\} depth=\{r\.depth\} accountCode=\{r\.accountCode\} \/>/);
   const rows = slice(ui, "function CfMonthlyDrillRows(", "\nfunction ");
   assert.match(rows, /fetch\(`\/api\/accounting\/cashflow-drill\?period=\$\{encodeURIComponent\(period\)\}&key=\$\{encodeURIComponent\(lineKey\)\}`\)/);
-  assert.match(rows, /const on = c\.accum \|\| c\.key === it\.ym;/, "the amount sits in its month's column and in Accumulated");
+  assert.match(rows, /const on = !c\.forecast && \(c\.accum \|\| c\.key === it\.ym\);/, "the amount sits in its month's column and in Accumulated, never a forecast one");
   assert.match(rows, /entr\{data\.items\.length === 1 \? "y" : "ies"\}/, "the last row counts them");
   // Finance v2: the detail-total row's link reads "Open In GL →".
   assert.match(rows, /Open In GL →<\/Link>/);

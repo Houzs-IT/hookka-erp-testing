@@ -105,6 +105,11 @@ function fakeDb({
                   ),
                 };
               }
+              if (/FROM cost_ledger WHERE refType = 'DELIVERY_ORDER_UNDELIVER' AND refId = \?/.test(q)) {
+                return {
+                  results: costLedger.filter((r) => r.refType === "DELIVERY_ORDER_UNDELIVER" && r.refId === args[0]),
+                };
+              }
               if (/po\.salesOrderId AS soId/.test(q)) {
                 const ids = new Set();
                 for (const di of doItems.filter((d) => d.deliveryOrderId === args[0])) {
@@ -156,6 +161,12 @@ const NOW = "2026-08-07T00:00:00.000Z";
 const sqlOf = (stmts) => stmts.map((s) => s.sql);
 
 // ── Wall 1: the status machine had no CANCELLED target at all ───────────────
+
+// fg_stock_events INSERTs are multi-row (HK-0128): one 19-bind row per unit.
+const eventInserts = (stmts) =>
+  stmts
+    .filter((s) => /INSERT INTO fg_stock_events/.test(s.sql))
+    .flatMap((s) => Array.from({ length: s.args.length / 19 }, (_, i) => ({ sql: s.sql, args: s.args.slice(i * 19, i * 19 + 19) })));
 
 test("CANCELLED is reachable from every live status", () => {
   for (const from of ["DRAFT", "LOADED", "IN_TRANSIT", "DELIVERED", "INVOICED"]) {
@@ -222,7 +233,7 @@ test("the FG stock ledger gets a counter-row per unit, and history is not edited
   // and the return of the goods is a second row pointing back at it. Anything
   // else and a cancelled delivery would erase the evidence that it happened.
   const r = await buildDoCancelReleaseStatements(fakeDb(delivered()), cancelArgs, NOW);
-  const events = r.statements.filter((s) => /INSERT INTO fg_stock_events/.test(s.sql));
+  const events = eventInserts(r.statements);
   assert.equal(events.length, 2, "one per unit the DO claimed");
   for (const e of events) {
     assert.equal(e.args[2], "IN");
@@ -261,7 +272,7 @@ test("the FIFO FG_DELIVERED COGS is credited back, slice for slice", async () =>
   assert.deepEqual(back.args, [2, "b-1"], "give back exactly what that slice took, to the batch it took it from");
   const rev = r.statements.find((s) => /INSERT INTO cost_ledger/.test(s.sql));
   assert.ok(rev, "the COGS reversal needs its own ledger row — cost_ledger is append-only");
-  assert.ok(rev.sql.includes("'DELIVERY_ORDER_CANCEL'"), "traceable + idempotent by refType");
+  assert.ok(rev.args.includes("DELIVERY_ORDER_CANCEL"), "traceable + idempotent by refType");
   assert.equal(r.reversedCogsSen, 30000, "2 units × RM 150.00 comes back off COGS");
 });
 

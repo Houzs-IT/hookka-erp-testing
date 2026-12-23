@@ -12,7 +12,8 @@ const ui = readFileSync("src/pages/accounting/index.tsx", "utf8").replace(/\r\n/
 const block = (from, to) => { const a = ui.indexOf(from); assert.notEqual(a, -1, from); const b = ui.indexOf(to, a + 1); return ui.slice(a, b === -1 ? undefined : b); };
 
 test("one shell for every document popup", () => {
-  assert.match(ui, /function DocDetailModal\(\{ title, badges, onClose, children, actions, wide \}/);
+  // `xwide` and `fill` (2026-11-09): room for the Cash Flow Capex & financing table.
+  assert.match(ui, /function DocDetailModal\(\{ title, badges, onClose, children, actions, wide, xwide, fill \}/);
   assert.match(ui, /function DetailField\(\{ label, children, span \}/);
   assert.ok((ui.match(/<DocDetailModal/g) ?? []).length >= 3, "PV, receipts and fund transfer all use the shell");
 });
@@ -30,7 +31,7 @@ test("Payment Vouchers: double-click opens the popup; single click does nothing 
   // The popup carries the ladder trail, the lines / bills and the attachments block.
   assert.match(pv, /Ladder trail — who did what, when\./);
   assert.match(pv, /<PvAttachmentsBlock pv=\{r\} onChanged=\{load\} \/>/);
-  assert.match(pv, /<DocTrailBlock family="payment_voucher" sourceId=\{r\.id\} \/>\s*\n\s*<\/DocDetailModal>/, "ledger entry + bank state close the popup");
+  assert.match(pv, /sourceId=\{r\.pvKind === "AP" \? r\.pvNo : r\.id\}\s*\n\s*\/>\s*\n\s*<\/DocDetailModal>/, "ledger entry + bank state close the popup");
   // Actions inside mirror the row: same handlers, same gates.
   for (const rung of ['"prepare"', '"withdraw"', '"reject"', '"check"', '"approve"']) assert.match(pv, new RegExp(`onClick=\\{\\(\\) => void handleLadder\\(r, ${rung}\\)\\}>`));
   assert.match(pv, /onClick=\{\(\) => \{ close\(\); void handleLifecycle\(r\.id, r\.pvNo, "void"\); \}\}/);

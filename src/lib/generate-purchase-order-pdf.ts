@@ -1,6 +1,6 @@
-import jsPDF from "jspdf";
+import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import type { PurchaseOrder } from "@/lib/mock-data";
+import type { PurchaseOrder } from "./mock-data";
 import {
   fmtCurrency,
   splitCodeName,
@@ -10,9 +10,13 @@ import {
   drawSectionLabel,
   drawDocFooter,
   PDF,
-} from "@/lib/pdf-utils";
-import { COMPANY } from "@/lib/constants";
+} from "./pdf-utils";
+import { COMPANY } from "./constants";
+import { pdfText, pdfTextOr } from "./pdf-text";
 import { hasLetterheadDetails } from "./org-letterhead-row";
+import { deliverJsPdf, pdfFileName, type PdfOutputMode } from "./pdf-preview";
+import { isCancelledStatus, stampCancelledJsPdf } from "./pdf-cancelled-stamp";
+import { fitCodeColumn } from "./pdf-code-column";
 
 // Letterhead info passed in from the caller. Mirrors the COMPANY constant's
 // shape so HOOKKA/OHANA fall through directly, and the route can populate
@@ -123,7 +127,8 @@ export function generatePurchaseOrderPdf(
   letterheadOverride?: LetterheadInfo,
   // returnDoc: hand back the built jsPDF instead of saving — lets the bulk
   // "Download PDF" action merge several POs into one file (see merge-pdf.ts).
-  opts?: { returnDoc?: boolean },
+  // mode: "view" opens the in-app preview instead of saving (review D1).
+  opts?: { returnDoc?: boolean; mode?: PdfOutputMode },
 ): jsPDF | void {
   // Letterhead override: HOOKKA by default; supplier.purchaseOrgCode flips
   // this to OHANA (or any registered sister company via letterheadOverride).
@@ -176,7 +181,7 @@ export function generatePurchaseOrderPdf(
     doc.text(k, x, yy);
     doc.setFont("helvetica", "bold");
     doc.setTextColor(...PDF.ink);
-    const lines = doc.splitTextToSize(v || "-", maxW);
+    const lines = doc.splitTextToSize(pdfTextOr(v), maxW);
     doc.text(lines, x + labelW, yy);
     return yy + Math.max(1, lines.length) * 4.3 + 0.8;
   };
@@ -211,15 +216,18 @@ export function generatePurchaseOrderPdf(
     );
     return [
       String(idx + 1),
-      code,
-      item.supplierSKU || "-",
-      description,
-      item.unit,
+      pdfText(code),
+      pdfTextOr(item.supplierSKU),
+      pdfText(description),
+      pdfText(item.unit),
       String(item.quantity),
       fmtCurrency(item.unitPriceSen),
       fmtCurrency(item.totalSen),
     ];
   });
+  // D5: the item code stays on one line — the column fits the longest code
+  // (24 mm floor, 38 mm cap; Description absorbs it), font shrinks last.
+  const codeCol = fitCodeColumn(doc, tableBody.map((r) => r[1]), { minWidth: 24, maxWidth: 38 });
 
   autoTable(doc, {
     startY: y,
@@ -258,7 +266,7 @@ export function generatePurchaseOrderPdf(
     },
     columnStyles: {
       0: { cellWidth: 9, halign: "center" },
-      1: { cellWidth: 24, fontStyle: "bold" },
+      1: { cellWidth: codeCol.cellWidth, fontStyle: "bold", fontSize: codeCol.fontSize },
       2: { cellWidth: 32 },
       3: { cellWidth: "auto" },
       4: { cellWidth: 15, halign: "center" },
@@ -310,8 +318,9 @@ export function generatePurchaseOrderPdf(
   sumLine("TOTAL", fmtRM(po.totalSen), true, true);
 
   // --- Notes ---
-  if (po.notes) {
-    const noteLines = doc.splitTextToSize(po.notes, cw);
+  const poNotes = pdfText(po.notes);
+  if (poNotes) {
+    const noteLines = doc.splitTextToSize(poNotes, cw);
     const blockH = 6 + noteLines.length * 3.6;
     if (y + blockH > pageH - 38) {
       doc.addPage();
@@ -416,8 +425,11 @@ export function generatePurchaseOrderPdf(
   }
 
   // Save
+  // A cancelled PO prints a red CANCELLED stamp on every page — on screen, in
+  // a batch print and in the supplier email (review D2, Houzs#5049).
+  if (isCancelledStatus(po.status)) stampCancelledJsPdf(doc);
   if (opts?.returnDoc) return doc;
-  doc.save(`${po.poNo}.pdf`);
+  deliverJsPdf(doc, pdfFileName(po.poNo, po.supplierName, "PO"), opts?.mode);
 }
 
 // Merge several purchase orders into ONE downloadable PDF (Purchase Orders

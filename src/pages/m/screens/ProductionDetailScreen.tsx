@@ -17,6 +17,8 @@
 // screen exposes NO stage mutation: "Change stage" only explains and deep-links to
 // the desktop Production board.
 // ===========================================================================
+import { soNumber } from "../lib/so-number";
+import { cardLine, orderInfoRows } from "../lib/production-detail";
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Calendar, CalendarCheck, CalendarClock, CirclePause, History, Info, Route, ShoppingCart, ChevronRight } from "lucide-react";
@@ -27,7 +29,7 @@ import { MobileHeader, Sheet } from "../components";
 import { StageTimeline, type StageRow } from "../components/StageTimeline";
 import { DashLabel } from "../components/ProductionBits";
 import { M, titleCaseStatus } from "../theme";
-import { resolveStatus, STATUS_MAPS, str, num, dateOnly } from "../config/helpers";
+import { resolveStatus, STATUS_MAPS, str, dateOnly } from "../config/helpers";
 import {
   DEPTS,
   fullDate,
@@ -38,6 +40,7 @@ import {
   statusTint,
   TINT_WARNING,
 } from "../lib/production-ui";
+import { useBack } from "../lib/use-back";
 
 type RawRow = Record<string, unknown>;
 type Envelope = { success?: boolean; data?: RawRow };
@@ -52,6 +55,7 @@ function arr(v: unknown): RawRow[] {
 
 export function ProductionDetailScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { id = "" } = useParams();
   const url = `/api/production-orders/${encodeURIComponent(id)}`;
   const { data, loading, error } = useCachedJson<Envelope>(url);
@@ -65,7 +69,7 @@ export function ProductionDetailScreen() {
   // does not jump once the document arrives.
   const withHeader = (node: ReactNode, title = "Production Order") => (
     <>
-      <MobileHeader title={title} onBack={() => navigate(-1)} />
+      <MobileHeader title={title} onBack={() => goBack()} />
       {node}
     </>
   );
@@ -90,7 +94,7 @@ export function ProductionDetailScreen() {
   const noFabCut = !jobCards.some((j) => str(j, "departmentCode") === "FAB_CUT");
 
   const soId = str(doc, "salesOrderId");
-  const soNo = str(doc, "companySO", "companySOId", "customerSO");
+  const soNo = soNumber(doc) || str(doc, "customerSO");
   const target = dateOnly(doc, "targetEndDate");
   const holdReason = statusKey === "ON_HOLD" ? str(doc, "holdReason", "hold_reason") : "";
   const holdMeta =
@@ -103,23 +107,14 @@ export function ProductionDetailScreen() {
     { icon: Calendar, label: "Our DD", value: shortDate(dateOnly(doc, "hookkaExpectedDD")) },
   ].filter((d) => d.value);
 
-  const info: [string, string][] = [
-    ["Product", str(doc, "productName", "productCode") || "—"],
-    ["Quantity", `×${num(doc, "quantity")}`],
-    ["Customer", str(doc, "customerName") || "—"],
-    ["Customer PO", str(doc, "customerPO", "customerPOId") || "—"],
-    ["Customer SO", str(doc, "customerSO", "customerSOId") || "—"],
-    ["Reference", str(doc, "reference", "customerReference") || "—"],
-    ["PIC", str(doc, "picName", "pic") || "—"],
-    ["QC Status", str(doc, "qcStatus", "qc") || "—"],
-    ["Expected DD", fullDate(target) || "—"],
-  ];
+  // No PIC / QC Status rows: neither is a production-order field (PIC is per job card, in the timeline).
+  const info = orderInfoRows(doc, fullDate, target);
 
   const canStage = statusKey !== "COMPLETED" && statusKey !== "CANCELLED";
 
   return (
     <div style={{ paddingBottom: 92 }}>
-      <MobileHeader title={poNo} onBack={() => navigate(-1)} />
+      <MobileHeader title={poNo} onBack={() => goBack()} />
 
       <div style={{ padding: "2px 18px 24px", display: "grid", gridTemplateColumns: "minmax(0,1fr)" }}>
         {/* Order: status pill, product, sub line */}
@@ -276,6 +271,10 @@ export function ProductionDetailScreen() {
                 doneCards: cell.doneCards,
                 totalCards: cell.totalCards,
                 meta: [date, pics.join(", ")].filter(Boolean).join(" · "),
+                cards:
+                  kind === "skipped"
+                    ? []
+                    : jobCards.filter((j) => str(j, "departmentCode") === d.code).map((j) => cardLine(j, shortDate)).filter(Boolean),
                 current: d.code === str(doc, "currentDepartment"),
               };
             })}
@@ -403,7 +402,7 @@ export function ProductionDetailScreen() {
       >
         <button
           type="button"
-          onClick={() => navigate(-1)}
+          onClick={() => goBack()}
           style={{
             flex: 1,
             height: 48,

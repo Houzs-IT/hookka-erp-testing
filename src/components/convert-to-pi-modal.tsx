@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { X, Search, FileText, PackageCheck, ArrowLeft } from "lucide-react";
+import { useDiscardGuard } from "@/lib/use-discard-guard";
 
 // ── List shapes ─────────────────────────────────────────────────────────────
 type POListItem = {
@@ -88,6 +89,10 @@ export type PickedPILine = {
   unitPriceRM: number;
   /** Present ONLY for GRN-source lines. Drives invoiced_qty + line guard. */
   grnItemId: string | null;
+  /** PO-source lines only: the PO LINE billed (T-006 R8). A GRN line's is resolved server-side. */
+  poItemId: string | null;
+  /** PO-source lines only: the PO line's unit (HK-0149). */
+  unit?: string | null;
 };
 
 export type ConvertToPIResult = {
@@ -335,6 +340,7 @@ export function ConvertToPIModal({ open, onClose, onConfirm }: Props) {
           qty: want,
           unitPriceRM: (Number(l.unitPrice) || 0) / 100,
           grnItemId: l.id,
+          poItemId: null,
         });
       }
       if (lines.length === 0) return;
@@ -362,6 +368,8 @@ export function ConvertToPIModal({ open, onClose, onConfirm }: Props) {
           qty: want,
           unitPriceRM: (Number(l.unitPriceSen) || 0) / 100,
           grnItemId: null,
+          poItemId: l.id,
+          unit: l.unit ?? null,
         });
       }
       if (lines.length === 0) return;
@@ -378,14 +386,16 @@ export function ConvertToPIModal({ open, onClose, onConfirm }: Props) {
     }
   };
 
+  // Once a document is picked there is work to lose: Esc or a backdrop click
+  // asks "Discard your changes?" first (review pass 2 C2-1 follow-up).
+  const guard = useDiscardGuard({ open, dirty: !!selectedId, onClose });
+
   if (!open) return null;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onMouseDown={guard.onBackdrop}
     >
       <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl mx-4 flex flex-col max-h-[85vh]">
         {/* Header */}

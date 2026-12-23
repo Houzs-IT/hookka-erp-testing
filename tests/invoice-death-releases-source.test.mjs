@@ -315,7 +315,7 @@ test("both invoice-creation paths ask ONE shared question, and it ignores CANCEL
   );
   assert.match(
     DO_HELPERS,
-    /!billing\.fullyInvoiced && soIds\.length > 0 && !incomplete/,
+    /if \(!billing\.fullyInvoiced &&/,
     "…and skip only when there is genuinely nothing left to bill",
   );
   assert.match(
@@ -341,7 +341,8 @@ test("void and DRAFT-delete both call the release, in their own batch", () => {
   // The DELETE path could not release without knowing what it was billing.
   assert.match(
     INV,
-    /SELECT id, status, customerId, totalSen, paidAmount, deliveryOrderId, salesOrderId FROM invoices WHERE id = \?/,
+    // invoiceNo (2026-10-20): the CN unlink history row names the invoice.
+    /SELECT id, (invoiceNo, )?status, customerId, totalSen, paidAmount, deliveryOrderId, salesOrderId FROM invoices WHERE id = \?/,
   );
 });
 

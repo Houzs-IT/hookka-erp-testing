@@ -368,6 +368,39 @@ export async function denyForeignCustomerWrite(
 }
 
 /**
+ * Which packing lists this actor must not see or touch.
+ *
+ * A packing list has no customer of its own: it groups delivery orders (or
+ * consignment notes) for one truck run. It is someone else's when ANY member
+ * belongs to a customer assigned to another salesperson, because its list row
+ * sums that member's revenue and its detail prints that member's address and
+ * contact. One mask per list, in the order given; all false for unscoped roles.
+ */
+export async function foreignPackingListMask(
+  c: Context<Env>,
+  memberTable: "delivery_orders" | "consignment_notes",
+  orgId: string,
+  lists: string[][],
+): Promise<boolean[]> {
+  const scope = await foreignCustomerIds(c);
+  if (scope === null) return lists.map(() => false);
+  if (scope.denyAll) return lists.map(() => true);
+  const ids = [...new Set(lists.flat())];
+  if (scope.forbidden.size === 0 || ids.length === 0) return lists.map(() => false);
+  const res = await c.var.DB.prepare(
+    `SELECT id, customerId FROM ${memberTable} WHERE id IN (${ids.map(() => "?").join(",")}) AND orgId = ?`,
+  )
+    .bind(...ids, orgId)
+    .all<{ id: string; customerId?: string | null; customer_id?: string | null }>();
+  const foreign = new Set(
+    (res.results ?? [])
+      .filter((r) => scope.forbidden.has(String(r.customerId ?? r.customer_id ?? "")))
+      .map((r) => r.id),
+  );
+  return lists.map((members) => members.some((m) => foreign.has(m)));
+}
+
+/**
  * May this actor set / change a customer's salesperson?
  *
  * A scoped role may not — reassigning is how a salesperson would hand their
@@ -400,4 +433,55 @@ export function forcedSalespersonOnCreate(c: Context<Env>): string | null {
   const role = (get.call(c, "userRole") ?? "").toUpperCase();
   if (!SCOPED_ROLES.has(role)) return null;
   return get.call(c, "userId") ?? null;
+}
+
+/**
+ * Document tables a write under each prefix acts on. The first path segment is
+ * the document (its id, or its number — the handlers accept both).
+ */
+const WRITE_SCOPED: Array<{ prefix: string; sql: string }> = [
+  { prefix: "/api/sales-orders/", sql: "SELECT customer_id FROM sales_orders WHERE id = ? OR company_so_id ILIKE ?" },
+  { prefix: "/api/delivery-orders/", sql: "SELECT customer_id FROM delivery_orders WHERE id = ? OR do_no ILIKE ?" },
+];
+
+/**
+ * Write middleware: refuse a non-GET on another salesperson's Sales Order or
+ * Delivery Order. Owner 2026-08-04: "他只是不能操作其他人的顾客".
+ *
+ * Gated on the path like the read filter, so every `/:id/...` write under
+ * these routes (PUT, DELETE, confirm, hub, dates, prices, POD photos …) is
+ * covered without each handler remembering. A segment that is not a document
+ * (`/batch-company`, `/check-customer-pos`) finds no row and passes through.
+ * Creates carry their customer in the body and are checked in the handler.
+ */
+export async function customerScopeWriteGuard(
+  c: Context<Env>,
+  next: Next,
+): Promise<Response | void> {
+  if (c.req.method === "GET" || c.req.method === "HEAD" || !isCustomerScoped(c)) return next();
+  const path = new URL(c.req.url).pathname;
+  const hit = WRITE_SCOPED.find((w) => path.startsWith(w.prefix));
+  if (hit) {
+    const raw = path.slice(hit.prefix.length).split("/")[0] ?? "";
+    let key = raw;
+    try {
+      key = decodeURIComponent(raw);
+    } catch {
+      // A bad escape stays raw, as Hono keeps it; never a 500 from here.
+    }
+    if (key) {
+      // Every match, not the first: an ILIKE key with % or _ can match several
+      // documents, and the handler may pick a different one than we did.
+      const res = await c.var.DB.prepare(hit.sql)
+        .bind(key, key)
+        .all<{ customerId?: string | null; customer_id?: string | null }>();
+      for (const row of res.results ?? []) {
+        const cid = row.customerId ?? row.customer_id;
+        if (!cid) continue;
+        const deny = await denyForeignCustomerWrite(c, String(cid));
+        if (deny) return deny;
+      }
+    }
+  }
+  return next();
 }

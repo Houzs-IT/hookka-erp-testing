@@ -49,7 +49,7 @@ import type { Env } from "../worker";
 import { cleanCustomerHint } from "../../lib/customer-hint";
 import { matchByCompanyName } from "../../lib/company-name-match";
 import { loadCorrections, applyCorrections } from "./scan-corrections";
-import { claudeFetch } from "./claude-fetch";
+import { claudeFetch, MISSING_ANTHROPIC_KEY_ERROR } from "./claude-fetch";
 
 // ---------- Anthropic config ------------------------------------------------
 // Owner ruling 2026-06-29 evening: scans were timing out on Sonnet
@@ -99,7 +99,7 @@ const BOUNDARY_TIMEOUT_MS = 120_000;
 type DBLike = D1Database;
 
 // ---------- toBase64 (chunked, no Buffer) -----------------------------------
-function toBase64(buf: ArrayBuffer): string {
+export function toBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
   const chunkSize = 0x8000;
   let binary = "";
@@ -331,7 +331,17 @@ type CatalogCustomer = {
   ocrPromptRules: string | null;
   hubs: { id: string; shortName: string; state: string | null }[];
 };
-type CatalogProduct = { code: string; name: string; sizeLabel: string | null };
+type CatalogProduct = {
+  code: string;
+  name: string;
+  sizeLabel: string | null;
+  /**
+   * products.defaultVariants.legHeight in inches ("6\"" → 6), or null. A scanned
+   * line whose PO names no leg gets this (owner 2026-11-11) — the same default the
+   * typed Sales Order form pre-fills when the product is picked.
+   */
+  defaultLegInches?: number | null;
+};
 type CatalogFabric = {
   code: string;
   description: string | null;
@@ -351,6 +361,19 @@ type CatalogVariants = {
     specials: string[];
   };
 };
+/** "6\"" / "1 inch" / 6 → 6; "No Leg", blank or unparsable → null. */
+export function defaultLegInchesOf(raw: string | Record<string, unknown> | null | undefined): number | null {
+  let dv: Record<string, unknown> | null = null;
+  if (typeof raw === "string") {
+    try { dv = JSON.parse(raw) as Record<string, unknown>; } catch { dv = null; }
+  } else if (raw && typeof raw === "object") dv = raw;
+  const leg = dv?.legHeight;
+  if (typeof leg === "number") return leg > 0 ? leg : null;
+  const m = /(\d+(?:\.\d+)?)/.exec(String(leg ?? ""));
+  const n = m ? Number(m[1]) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 export type Catalog = {
   customers: CatalogCustomer[];
   bedframes: CatalogProduct[];
@@ -401,7 +424,7 @@ export async function loadCatalog(
       }>(),
     db
       .prepare(
-        "SELECT code, name, category, sizeLabel FROM products WHERE orgId = ? AND status = 'ACTIVE' ORDER BY category, code",
+        "SELECT code, name, category, sizeLabel, defaultVariants FROM products WHERE orgId = ? AND status = 'ACTIVE' ORDER BY category, code",
       )
       .bind(orgId)
       .all<{
@@ -409,6 +432,8 @@ export async function loadCatalog(
         name: string;
         category: string;
         sizeLabel: string | null;
+        defaultVariants?: string | Record<string, unknown> | null;
+        default_variants?: string | Record<string, unknown> | null;
       }>(),
     db
       .prepare(
@@ -458,6 +483,7 @@ export async function loadCatalog(
       code: p.code,
       name: p.name,
       sizeLabel: p.sizeLabel,
+      defaultLegInches: defaultLegInchesOf(p.defaultVariants ?? p.default_variants),
     };
     if (p.category === "SOFA") sofas.push(item);
     else if (p.category === "ACCESSORY") accessories.push(item);
@@ -612,7 +638,7 @@ EXTRACTION RULES
 5. yourRefNo = "Your Ref No." field value.
 5b. customerSO = "S/O No." field value (the customer's own internal SO number, often equal to yourRefNo but sometimes different — extract whichever is printed in the S/O No. row).
 6. transferredSO = "Transferred SO" column on each line item (may be null).
-7. deliveryHub = "Purchase Location" or hub shortName (KL/PG/JB/...). Match against the customer's hubs in CUSTOMERS catalog.
+7. deliveryHub = "Purchase Location" / "Deliver To" or hub shortName (KL/PG/JB/...). Match against the customer's hubs in CUSTOMERS catalog.
 8. deliveryDate = "Delivery Date" field as YYYY-MM-DD. CRITICAL — strikethrough means INVALIDATED: when the printed date has a strikethrough/crossout line through it, that date is no longer valid. Look elsewhere on the same page for the replacement date — anywhere it appears (handwritten, in red, beside line items, in the Purchase Location field, near the signature, etc.). Whatever you find is the real deliveryDate. Same rule applies to per-line item dates in the "Transferred SO" column. DD.MM.YYYY / DD/MM/YYYY format converts to YYYY-MM-DD.
 9. isUrgent = true when PDF shows "URGENT", "SUPER URGENT", or similar emphasis (often red).
 10. pageNumbers = 1-indexed list of source PDF pages this PO occupies. Most POs span exactly one page (e.g. [3]); a multi-page PO lists every page (e.g. [4, 5]). Used to attach the original page image to the SO for customer disputes — accuracy here matters.
@@ -789,7 +815,7 @@ type AnthropicResponse = {
 
 // Pick the right Claude media block (PDF vs image) + media_type. Mirrors the
 // shapes the two legacy routes used to build inline.
-function buildMediaBlock(opts: {
+export function buildMediaBlock(opts: {
   mimeType: string;
   fileName: string;
   base64: string;
@@ -834,8 +860,7 @@ export async function runExtract(
   if (!apiKey) {
     return {
       ok: false,
-      error:
-        "ANTHROPIC_API_KEY not configured. Run `npx wrangler secret put ANTHROPIC_API_KEY` to enable scanning.",
+      error: MISSING_ANTHROPIC_KEY_ERROR,
     };
   }
 
@@ -1170,6 +1195,11 @@ async function runPoExtract(
   let cacheHit = false;
   let cacheCreated = false;
 
+  // BUG-2026-10-19-334: stage markers so a killed request shows its last step in the logs.
+  const t0 = Date.now();
+  const step = (s: string) => console.log(`[scan-po] ${opts.fileName} ${s} +${Date.now() - t0}ms`);
+  step("ai call start");
+
   try {
     const resp = await claudeFetch({
       method: "POST",
@@ -1206,7 +1236,9 @@ async function runPoExtract(
       }),
     }, "scan_po");
 
+    step(`ai headers status=${resp.status} encoding=${resp.headers.get("content-encoding")} length=${resp.headers.get("content-length")}`);
     const bodyText = await resp.text();
+    step(`ai body read chars=${bodyText.length}`);
     if (!resp.ok) {
       errorMsg = `Anthropic ${resp.status}: ${bodyText.slice(0, 500)}`;
     } else {
@@ -1246,6 +1278,7 @@ async function runPoExtract(
   } catch (e) {
     errorMsg = `Network/fetch error: ${(e as Error).message}`;
   }
+  step(`parsed ok=${parseOk} pos=${parsed?.pos?.length ?? 0} textChars=${claudeText.length} error=${errorMsg?.slice(0, 200) ?? "none"}`);
 
   // Sample insert. The legacy route writes one row per parsed PO (because
   // the route has the validated/enriched PO in hand by then). The queue
@@ -1271,11 +1304,12 @@ async function runPoExtract(
         : null) ??
       cleanCustomerHint(readName) ??
       customerHintGuess;
+    step("sample insert start");
     try {
       await db
         .prepare(
-          `INSERT INTO po_scan_samples (id, customerHint, poIdentifier, rawExtracted, correctedJson, createdBy)
-           VALUES (?, ?, ?, ?, NULL, ?)`,
+          `INSERT INTO po_scan_samples (id, customerHint, poIdentifier, rawExtracted, correctedJson, createdBy, orgId)
+           VALUES (?, ?, ?, ?, NULL, ?, ?)`,
         )
         .bind(
           sampleId,
@@ -1283,11 +1317,13 @@ async function runPoExtract(
           null,
           parsed ? JSON.stringify(parsed) : JSON.stringify({ error: errorMsg, claudeText }),
           opts.createdBy ?? null,
+          orgId,
         )
         .run();
     } catch (e) {
       console.error("po_scan_samples insert failed:", (e as Error).message);
     }
+    step("sample insert done");
   }
 
   if (!parseOk || !parsed) {
@@ -1298,6 +1334,7 @@ async function runPoExtract(
     };
   }
   await replayPoCorrections(db, orgId, catalog, parsed.pos);
+  step("corrections replayed");
   return {
     ok: true,
     data: parsed,

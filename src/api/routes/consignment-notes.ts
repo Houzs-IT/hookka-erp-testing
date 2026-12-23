@@ -12,6 +12,7 @@
 // so this file and consignments.ts stay in lock-step.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { allWordsClause } from "../lib/search-words-sql";
 import type { Env } from "../worker";
 import {
   type ConsignmentNoteRow,
@@ -42,12 +43,18 @@ import {
 import { aggregateRacksFromPackingCards } from "../../lib/rack-format";
 import { nextInvoiceNo } from "./invoices";
 import { getOrgId, withOrgScope } from "../lib/tenant";
-import { loadCnValueMap, loadCnCustomerRefMap } from "../lib/cn-value";
+import {
+  loadCnValueMap,
+  loadCnCustomerRefMap,
+  loadCoLinePriceIndex,
+  priceForCnItem,
+} from "../lib/cn-value";
 import { emitAudit } from "../lib/audit";
 import { requirePermission } from "../lib/rbac";
-import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
+import { idempotent } from "../lib/idempotency";
 import { customerScopeSql } from "../lib/customer-scope";
 import { enqueueEmail } from "../lib/email-outbox";
+import { staleStatusMessage } from "../lib/status-cas";
 import {
   cnDispatchNoticeTemplate,
   resolveDispatchRecipient,
@@ -97,8 +104,10 @@ app.get("/", async (c) => {
     params.push(customerId);
   }
   if (q) {
-    clauses.push("(noteNumber ILIKE ? OR customerName ILIKE ? OR branchName ILIKE ?)");
-    params.push(`%${q}%`, `%${q}%`, `%${q}%`);
+    // Multi-word (2026-11-08): every word must match one of the three keys.
+    const s = allWordsClause(q, "(noteNumber ILIKE ? OR customerName ILIKE ? OR branchName ILIKE ?)");
+    clauses.push(s.clause);
+    params.push(...s.binds);
   }
   // Owner 2026-08-05: "consignment order 也是这样。我想 consignment note、
   // return 等等都是."
@@ -1097,6 +1106,12 @@ app.post("/", async (c) => {
 // row for that item and log a warning. The user's task spec calls this
 // out explicitly ("legacy CN whose source PO is deleted").
 // ---------------------------------------------------------------------------
+// Raised (via a failing CAST) by the row-locked guards in /return and
+// /convert-to-invoice when the CN was converted or changed after it was read.
+const CN_CONVERT_CONFLICT = "CN_CONVERT_CONFLICT";
+// H3 B1: a status change or another return landed between read and write.
+const CN_RETURN_RACE = "CN_RETURN_RACE";
+
 app.post("/:id/return", async (c) => {
   const denied = await requirePermission(c, "consignment-notes", "create");
   if (denied) return denied;
@@ -1129,6 +1144,17 @@ app.post("/:id/return", async (c) => {
     ]);
     if (!cn) {
       return c.json({ success: false, error: "Consignment note not found" }, 404);
+    }
+    // Converted goods are invoiced: a return here would leave the invoice
+    // billing them. Void the invoice first (it releases the CN), or credit it.
+    if (cn.convertedInvoiceId) {
+      return c.json(
+        {
+          success: false,
+          error: `Consignment note ${cn.noteNumber} is invoiced (${cn.convertedInvoiceId}). Void the invoice or issue a credit note instead.`,
+        },
+        409,
+      );
     }
     const cnItems = itemsRes.results ?? [];
     const itemById = new Map(cnItems.map((it) => [it.id, it]));
@@ -1171,7 +1197,32 @@ app.post("/:id/return", async (c) => {
     }
 
     const now = new Date().toISOString();
-    const statements: D1PreparedStatement[] = [];
+    // Row-locked: a convert committed since the read above aborts the return.
+    // H3 B1 (review pass 2): so does a status change, and — checked in the
+    // next statement, which starts after the lock is held and so sees the
+    // other request's commit — a second return of the same goods (the
+    // quantity still out has moved). A double tap returns stock once.
+    const qtyOut = cnItems.reduce(
+      (s, it) => s + (it.status === "RETURNED" ? 0 : Number(it.quantity) || 0),
+      0,
+    );
+    const statements: D1PreparedStatement[] = [
+      c.var.DB.prepare(
+        `SELECT CASE WHEN convertedInvoiceId IS NULL THEN
+                       CASE WHEN status IS NOT DISTINCT FROM ? THEN 1
+                            ELSE CAST('${CN_RETURN_RACE} ' || id AS INTEGER) END
+                     ELSE CAST('${CN_CONVERT_CONFLICT} ' || id AS INTEGER) END AS ok
+           FROM consignment_notes WHERE id = ? FOR UPDATE`,
+      ).bind(cn.status ?? null, id),
+      // The ELSE names a column (cn.id) so the planner cannot fold the CAST
+      // into an error that fires whichever branch is taken.
+      c.var.DB.prepare(
+        `SELECT CASE WHEN (SELECT COALESCE(SUM(CASE WHEN ci.status = 'RETURNED' THEN 0 ELSE ci.quantity END), 0)
+                             FROM consignment_items ci WHERE ci.consignmentNoteId = cn.id) = ?
+                     THEN 1 ELSE CAST('${CN_RETURN_RACE} ' || cn.id AS INTEGER) END AS ok
+           FROM consignment_notes cn WHERE cn.id = ?`,
+      ).bind(qtyOut, id),
+    ];
 
     // ----------- consignment_items updates -----------
     // Track post-update qty for each touched item so we can recompute
@@ -1343,24 +1394,8 @@ app.post("/:id/return", async (c) => {
       ).bind(nextStatus, nextTotalValue, dispatchedAt, id),
     );
 
-    // CO-parity gap (2026-05-04): if the CN had previously been
-    // converted to an invoice (convertedInvoiceId set), the
-    // outstandingSen bump from /convert-to-invoice needs to be reversed
-    // by the difference between the original totalValue and the post-
-    // return totalValue. Otherwise A/R stays inflated by the value of
-    // returned items.
-    if (cn.convertedInvoiceId && cn.totalValue > nextTotalValue) {
-      const refundSen = cn.totalValue - nextTotalValue;
-      statements.push(
-        c.var.DB.prepare(
-          // No updated_at: `customers` has no such column (the write made
-          // this whole batch fail — see convert-to-invoice below).
-          `UPDATE customers
-              SET outstandingSen = GREATEST(0, COALESCE(outstandingSen, 0) - ?)
-            WHERE id = ?`,
-        ).bind(refundSen, cn.customerId),
-      );
-    }
+    // No A/R adjustment here: a converted CN is refused above, so the
+    // goods returned were never billed.
 
     await c.var.DB.batch(statements);
 
@@ -1416,6 +1451,22 @@ app.post("/:id/return", async (c) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[POST /api/consignment-notes/:id/return] failed:", msg);
+    if (msg.includes(CN_CONVERT_CONFLICT)) {
+      return c.json(
+        { success: false, error: "Consignment note was invoiced by another request. Reload and try again." },
+        409,
+      );
+    }
+    if (msg.includes(CN_RETURN_RACE)) {
+      return c.json(
+        {
+          success: false,
+          error: "This consignment note was changed by someone else just now (a status change or another return). Nothing was returned. Refresh and check before trying again.",
+          code: "status_changed",
+        },
+        409,
+      );
+    }
     return c.json({ success: false, error: msg || "Invalid request body" }, 400);
   }
 });
@@ -1444,14 +1495,9 @@ app.post("/:id/return", async (c) => {
 //      yet set. Writes converted_invoice_id pointing at the new invoice.
 //   7. Marks every consignment_items row status='SOLD' + soldDate=now.
 // ---------------------------------------------------------------------------
-app.post("/:id/convert-to-invoice", async (c) => {
+app.post("/:id/convert-to-invoice", idempotent(), async (c) => {
   const denied = await requirePermission(c, "consignment-notes", "create");
   if (denied) return denied;
-  // T-006 R10 — a retried convert (network blip on the round-trip) must not
-  // mint a second invoice off the same CN. No-op when the client sends no
-  // Idempotency-Key.
-  const idemKey = readIdempotencyKey(c);
-  return withIdempotency(c, "consignment-notes", idemKey, async () => {
   try {
     const id = c.req.param("id");
     const body = (await c.req.json().catch(() => ({}))) as {
@@ -1491,28 +1537,30 @@ app.post("/:id/convert-to-invoice", async (c) => {
         409,
       );
     }
-
-    // Pull unit prices from the parent CO's items (best-effort fallback).
-    // CN items often store unitPrice=0 because pricing lives on the CO line.
-    let priceByCode = new Map<string, number>();
-    if (cn.consignmentOrderId) {
-      const coItemsRes = await c.var.DB.prepare(
-        "SELECT productCode, unitPriceSen FROM consignment_order_items WHERE consignmentOrderId = ?",
-      )
-        .bind(cn.consignmentOrderId)
-        .all<{ productCode: string | null; unitPriceSen: number | null }>();
-      priceByCode = new Map(
-        (coItemsRes.results ?? [])
-          .filter((r) => r.productCode)
-          .map((r) => [r.productCode as string, Number(r.unitPriceSen) || 0]),
+    // A returned note has nothing left to sell; a closed one is finished.
+    if (cn.status === "RETURNED" || cn.status === "CLOSED") {
+      return c.json(
+        {
+          success: false,
+          error: `Consignment note ${cn.noteNumber} is ${cn.status} and cannot be converted to an invoice`,
+        },
+        409,
       );
     }
 
-    const invoiceItems = cnItems.map((it) => {
+    // CN items often store unitPrice=0 because pricing lives on the CO line.
+    // Same per-item CO resolution as the CN list value (cn-value.ts), so a
+    // CN spanning several COs prices each line from its own CO.
+    const priceIdx = await loadCoLinePriceIndex(c.var.DB, getOrgId(c));
+
+    // A fully returned line is RETURNED with its qty kept; a partial return
+    // already lowered the qty. Either way only what is still out is billed.
+    const invoiceItems = cnItems.filter((it) => it.status !== "RETURNED").map((it) => {
       // Price preference: CO item > CN item > 0.
-      const fromCo = it.productCode ? priceByCode.get(it.productCode) : undefined;
       const unitPriceSen =
-        fromCo !== undefined ? fromCo : Number(it.unitPrice) || 0;
+        priceForCnItem(priceIdx, it.productionOrderId, cn.consignmentOrderId, it.productCode) ||
+        Number(it.unitPrice) ||
+        0;
       return {
         id: `invi-${crypto.randomUUID().slice(0, 8)}`,
         productCode: it.productCode ?? "",
@@ -1524,6 +1572,15 @@ app.post("/:id/convert-to-invoice", async (c) => {
         totalSen: unitPriceSen * it.quantity,
       };
     });
+
+    // Every line returned across separate /return calls leaves the note PARTIALLY_SOLD
+    // with nothing to bill; an empty invoice would still set convertedInvoiceId.
+    if (invoiceItems.length === 0) {
+      return c.json(
+        { success: false, error: `Consignment note ${cn.noteNumber} has nothing left to invoice` },
+        409,
+      );
+    }
 
     const subtotalSen = invoiceItems.reduce((s, i) => s + i.totalSen, 0);
     const totalSen = subtotalSen;
@@ -1599,6 +1656,16 @@ app.post("/:id/convert-to-invoice", async (c) => {
     );
 
     const statements: D1PreparedStatement[] = [
+      // Row-locked re-check: the read above is no lock, so two converts
+      // racing past it would each mint an invoice and bump A/R, and a
+      // /return landing in between would leave returned goods billed.
+      // CAST of non-numeric text aborts the whole batch (same trick as
+      // buildInvoiceDeathCnReleaseStatements' guard).
+      c.var.DB.prepare(
+        `SELECT CASE WHEN convertedInvoiceId IS NULL AND status IS NOT DISTINCT FROM ? THEN 1
+                     ELSE CAST('${CN_CONVERT_CONFLICT} ' || id AS INTEGER) END AS ok
+           FROM consignment_notes WHERE id = ? FOR UPDATE`,
+      ).bind(cn.status ?? null, id),
       c.var.DB.prepare(
         `INSERT INTO invoices (
            id, invoiceNo, deliveryOrderId, doNo, salesOrderId, companySOId,
@@ -1654,8 +1721,8 @@ app.post("/:id/convert-to-invoice", async (c) => {
       // Flip CN to FULLY_SOLD + link the new invoice id back. Stamp
       // deliveredAt if not already (a sale-conversion implies the goods
       // reached the customer's hands). status_before_conversion (T-006 R4)
-      // records what to restore if the invoice is later voided — there is no
-      // single fixed prior status since this route has no status gate.
+      // is what a later void/delete of this invoice restores — recorded as
+      // read, never defaulted: an unknown prior status makes the release refuse.
       c.var.DB.prepare(
         `UPDATE consignment_notes
             SET status = 'FULLY_SOLD',
@@ -1663,7 +1730,7 @@ app.post("/:id/convert-to-invoice", async (c) => {
                 deliveredAt = COALESCE(deliveredAt, ?),
                 convertedInvoiceId = ?
           WHERE id = ?`,
-      ).bind(cn.status ?? "ACTIVE", now, invoiceId, id),
+      ).bind(cn.status ?? null, now, invoiceId, id),
       // Mark every CN item SOLD with soldDate=now. The legacy enum allows
       // AT_BRANCH / SOLD / RETURNED / DAMAGED — SOLD is the right tag for
       // the convert-to-invoice action.
@@ -1704,8 +1771,7 @@ app.post("/:id/convert-to-invoice", async (c) => {
       // (delivery-orders.ts:1857-1861). Without this, every CN-origin
       // invoice was off-ledger from the customer's A/R balance.
       // No updated_at: `customers` has no such column, and writing it failed
-      // the whole convert batch — no CN on staging had ever converted
-      // (measured 2026-09-24). Same shape as the DO-side bump.
+      // the whole convert batch (HK-0109). Same shape as the DO-side bump.
       c.var.DB.prepare(
         `UPDATE customers
             SET outstandingSen = COALESCE(outstandingSen, 0) + ?
@@ -1756,9 +1822,17 @@ app.post("/:id/convert-to-invoice", async (c) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[POST /api/consignment-notes/:id/convert-to-invoice] failed:", msg);
+    if (msg.includes(CN_CONVERT_CONFLICT)) {
+      return c.json(
+        {
+          success: false,
+          error: "Consignment note was converted or changed by another request. Reload and try again.",
+        },
+        409,
+      );
+    }
     return c.json({ success: false, error: msg || "Invalid request body" }, 400);
   }
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -2077,6 +2151,18 @@ function mapUpdateCNError(
     return {
       status: 409,
       body: { success: false, error: res.message, reason: "po_conflict" },
+    };
+  }
+  if (res.reason === "status_changed") {
+    return {
+      status: 409,
+      body: {
+        success: false,
+        error: staleStatusMessage("consignment note", res.current, res.from),
+        reason: "status_changed",
+        code: "status_changed",
+        currentStatus: res.current,
+      },
     };
   }
   // Exhaustiveness guard.

@@ -12,13 +12,18 @@
 // columns (`created_at`, `updated_at`) are snake_case per repo convention
 // and are remapped to camelCase in the response.
 // ---------------------------------------------------------------------------
+import { employedDuring } from "../../lib/employment";
 import { Hono } from "hono";
-import { runSelfApply } from "../lib/self-apply";
+import type { Context } from "hono";
+import { runSelfApply, memoizeSelfApply, selfApplyForRead } from "../lib/self-apply";
+import { countedRmMonths, rmStockKeys } from "../../lib/rm-closed-month";
+import { ensurePiReceivedDate, parsePurchaseBasis, purchaseDateFor, receivedDocDate } from "../lib/pi-received-date";
 import { roundUnitPriceSen } from "../../lib/unit-price";
 import type { Env } from "../worker";
-import { requirePermission, requireFinance, hasPermission } from "../lib/rbac";
+import { requirePermission, requireFinance, hasPermission, getRolePermissions } from "../lib/rbac";
 import { monthsOverdue, nextMonthDueDate } from "../../lib/terms";
-import { getOrgId, companyFilter } from "../lib/tenant";
+import { getOrgId, companyFilter, type CompanyFilter } from "../lib/tenant";
+import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
 import {
   buildJournalEntryStatements,
   ledgerHasSource,
@@ -27,15 +32,58 @@ import {
 import { ClosedYearError, FYE_CHANGES_KV_KEY, FY_LOCKED_KV_KEY, closedYearError, getFyLockedEnds, getFySchedule, fyWindowAt } from "../lib/fiscal";
 import { addMonths as addFyMonths, fyFor, fyPeriods, isYm, parseFyKey, withYearEndChange, yearEndChangeError, type FySchedule } from "../../lib/fiscal-year";
 import { emitAudit } from "../lib/audit";
+import { requestMemo, timed, timedFn } from "../lib/step-timing";
 import { parseDebtorCode } from "../../lib/debtor";
+import { depreciationUndoBlock, depreciationUndoLegs } from "../../lib/fixed-asset-undo";
 import { invoiceIssuedSen, splitOutstandingByNotes, sumIssuedNotesByInvoice } from "../../lib/invoice-notes";
+import { sharedReads } from "../lib/shared-reads";
 import { asAtNow, notesAfter, otherPartyPaymentsAfter, owedAt, receiptsAfter, receiptsAheadOf, supplierPaymentsAfter, supplierPaymentsAheadOf } from "../lib/aging-as-at";
 import { defaultPnlBucket, pnlBucketFor } from "../../lib/pnl-bucket";
 import { bsSectionFor, bsSectionClass } from "../../lib/bs-section";
 import type { BsSection } from "../../lib/bs-section";
-import { buildStatement, splitByLargestRemainder, rawMaterialLineFor, RM_LINES, SUPPLIER_SECTION_TARGETS, payrollAccrualSections, displaySign, payrollMonthFrom, rawStockAccountSections } from "../../lib/cashflow-engine";
-import type { CfMap, ClassifiedLeg, BankLeg, RmSplit, CoaLite, CfSection } from "../../lib/cashflow-engine";
-import { getDocNumberPrefixes, issueDocNumber, issueDocNumberWithPrefix } from "../lib/doc-number-service";
+import { ADVANCE_DOC_SUFFIX, isOpeningCredit, splitArOpeningCredits } from "../../lib/aging-opening-credits";
+import { buildStatement, defaultSectionFor, fyMonths, splitByLargestRemainder, rawMaterialLineFor, RM_LINES, SUPPLIER_SECTION_TARGETS, payrollAccrualSections, displaySign, payrollMonthFrom, rawStockAccountSections } from "../../lib/cashflow-engine";
+import type { CfMap, ClassifiedLeg, BankLeg, RmSplit, CoaLite, CfSection, ForecastColumn, ForecastCurrent, ForecastLeg } from "../../lib/cashflow-engine";
+import {
+  addMonthsYm,
+  buildForecastLegs,
+  buildPnlForecastLegs,
+  cleanKeyedInputs,
+  cleanTfPlans,
+  defaultTfRateBp,
+  forecastCashLines,
+  isNonCashAccount,
+  KEYED_MONTHS,
+  keyableAccounts,
+  openingCreditCutoffYm,
+  parseTermMonths,
+  piIdIndex,
+  scheduleOpenDocs,
+  sharedForecastLegs,
+  splitOpeningCredits,
+  termMixOf,
+  tfForecastDueBySupplier,
+  tfSupplierLabel,
+  tfTickedPlan,
+  tfActualDueBySupplier,
+  tfAutoTicks,
+  tfMergeDues,
+  type TfForecastSupplier,
+  type FcCashLine,
+  type OpenDoc,
+  type PlannedPayment,
+  type ScheduledDoc,
+  type TermInfo,
+  type TermMix,
+  type TfPlanFacility,
+  type TfPlanStore,
+  type PnlForecastInput,
+} from "../../lib/cashflow-forecast";
+import { cleanPurchasesByType, cleanSalesByCustomer, forecastDepts, forecastLineGroups, forecastMaterialAccountTypes, forecastMonthFigures, forecastMonthHasFigures, forecastSalesSen, forecastTypeSupplierCells, forecastTypeSupplierSen, supplierActualsFromLegs, customerActualsFromLegs, type FcLineGroups, type FcMonth, type FcSupplierCell } from "../../lib/forecast-pnl";
+import { FC_AR, FORECAST_BS_LINES, forecastBsDeltas, forecastBsMonths, openingReceiptsByYm, type BsForecastPayload, type ForecastBsAccrual } from "../../lib/forecast-bs";
+import { loadForecastSupplierMix, supplierMixFrom } from "../lib/forecast-supplier-mix";
+import { docNumberPreview, docTypePrefix, getDocNumberPrefixes, getDocTypePrefixes, issueDocNumber, issueDocNumberWithPrefix, nextSelfNumber } from "../lib/doc-number-service";
+import { DOC_TYPES, findPrefixClash, normalisePrefix, prefixProblem, type DocTypePrefixMap } from "../../lib/doc-number";
 import { computeDiscountAlloc, type PiOpen } from "../../lib/discount-alloc";
 import { ensurePartialPaymentColumns } from "../lib/ensure-partial-payment";
 import { ensureFinanceOrgColumns } from "../lib/ensure-finance-org";
@@ -46,32 +94,43 @@ import { applyOpeningSlice, windowCoversMonth } from "../../lib/opening-slice";
 import { docNoFromDescription, drillVariant, otherSideCodes, ownDescription, tidyDescription } from "../../lib/ledger-drill";
 import { actionLabel, auditEvents, changeSummary, docTypeLabel, fieldChanges, inWindow, ladderEvents, ledgerEvents, lifecycleEvents, mergeEvents, monthWindowMy, payloadRef, sqlDayBounds, type ChangeEvent } from "../../lib/change-log";
 import { PV_KIND_TRANSFER, validatePvTransfer } from "../../lib/pv-transfer";
+import { normaliseReference, settlementReference } from "../../lib/doc-reference";
+import { prepareLedger, windowNet } from "../../lib/ledger-window";
 import { labourInjectMonths } from "../../lib/labour-inject";
 import { labourCreditLines as splitLabourCredits } from "../../lib/labour-credit";
 import { recordedSalaryAccounts, salaryDocKey, type SalaryLegIn } from "../../lib/recorded-salary";
 import { SYSTEM_JOURNAL_FAMILIES, buildSystemJournals, type SystemLeg } from "../../lib/system-journals";
-import { projectedLabourByDept } from "../lib/labour-projection";
+import { projectedLabourByDept, projectedPayslipsForMonth } from "../lib/labour-projection";
 import { loadLabourToDate, runningMonthYm } from "../lib/labour-to-date";
 import { loadPreparedProduction, mytDay } from "../lib/production-stock";
 import { productionStockDetailAt, costedWipRows, completedPriceSen, costRatio, type PreparedProduction, type PsWipRow } from "../../lib/production-stock";
 import { stockAccounts, stockByAccount, sheetStockMonth, stockOverride, stockDrill, stockDrillRows, type ClosingStock } from "../../lib/bs-stock";
 import { recurringEstimates, previousMonths, windowCoversYm, ESTIMATE_LOOKBACK } from "../../lib/expense-estimates";
+import { bankInOutByMonth, cashFlowCardMonth, freeCashFlow } from "../../lib/cashflow-card";
 import { loadProductionRevenue, productionRevenueByMonth, sumProductionRevenue, type ProductionRevenueSplit } from "../lib/production-revenue";
-import { groupPayslipsByMonthDept, forecastEntryKind, monthHasDeptForecast, labourMappedAccounts } from "../../lib/salary-dept";
-import { ensureTfTables, getTfSources, saveTfSources, loadTfDraws, loadTfDrawsAt } from "../lib/trade-finance";
+import { groupPayslipsByMonthDept, reallocateNonProdGross, forecastEntryKind, monthHasDeptForecast, labourMappedAccounts } from "../../lib/salary-dept";
+import { ensureTfTables, getTfSources, saveTfSources, loadTfDraws, loadTfDrawsAt, parseTfLimitSen } from "../lib/trade-finance";
+import { apForeignPay, confirmBankPlan, foreignAvailableSen } from "../../lib/ap-fx";
+import { parseFxRate } from "../../lib/fx";
+import { normaliseCurrencyCode } from "../../lib/currency-code";
 import type { TfSource } from "../lib/trade-finance";
-import { addDays, tfChargeKind, tfInterestDrawId, tfTotals } from "../../lib/trade-finance";
+import { addDays, tfChargeKind, tfInterestDrawId, tfLineRoom, tfTotals } from "../../lib/trade-finance";
 import { buildDeliveredAsOf, fgClosingSen } from "../../lib/fg-closing";
 import { costAsOfByPo } from "../../lib/cost-attribution";
 import { STOCK_TAKE_ITEM_ALIAS_SEED_2026_05 } from "../lib/stock-take-item-alias-seed-2026-05";
 import { DOC_DATE_FAMILIES, stripLegSuffix, stripSourceIdSuffix, parseSourceIdDate } from "../../lib/doc-date";
 import { itemCodeKey } from "../../lib/stock-take-import";
+import { sortLayersNewestFirst, type PiLayer } from "../../lib/stock-take-fifo";
+import { parseUomFactor } from "../../lib/stock-count";
+import { compareStockTake, type StockTakeLinesRecord } from "../../lib/stock-take-check";
 import {
   prefixForPartyType,
   computeBillTotals,
   validateBillShape,
   buildBillLegs,
   editedBillStatus,
+  OTHER_CREDITOR_CONTROL,
+  OTHER_DEBTOR_CONTROL,
   type PartyType,
   type BillItemInput,
 } from "../../lib/other-party-bill";
@@ -82,7 +141,8 @@ import {
   type PaymentAllocInput,
 } from "../../lib/other-party-payment";
 import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
-import { buildPnlMatrix, type PnlMatrixCol } from "../../lib/pnl-matrix";
+import { buildPnlMatrix, type PnlMatrixCol, type PnlWindowLike } from "../../lib/pnl-matrix";
+import { forecastPnlWindow, plForecastMatrix } from "../../lib/pnl-forecast";
 import { lastMonths, sumByMonth, topModelsByMonth, overviewPnl, type OverviewMonth } from "../../lib/overview-trend";
 import { selectHistoricalWindow, sumPnlWindows, buildHistoricalMap } from "../../lib/pnl-historical";
 import { buildHistIdentityRemap } from "../../lib/pnl-hist-remap";
@@ -111,12 +171,37 @@ import {
 // The Payment Vouchers "AP Payment" road posts a supplier payment at APPROVE
 // through the SAME builders the Supplier Payment page uses (owner 2026-09-22,
 // Houzs adoption: 「ap payment 和 payment voucher 一起」).
-import { buildSupplierPaymentCreate, buildSupplierPaymentLifecycle, tfRepaymentStatements, validateTfRepayment } from "./supplier-payments";
+import { buildSupplierPaymentCreate, buildSupplierPaymentLifecycle, buildSupplierPaymentRestate, supplierPaymentBankAccount, tfRepaymentStatements, validateTfRepayment, type CreateAllocation } from "./supplier-payments";
 // PV attachments ride the generic file store (Supabase Storage + file_assets)
 // through its ONE upload/delete path, behind the voucher's own rules.
 import { storeUploadedFile, removeStoredFile } from "./files";
+import { capList } from "../lib/list-cap";
+import { casGuardSql, isCasMiss } from "../lib/status-cas";
+import { grantsApprove, pvRemindLink, pvRemindNotificationId, remindTooSoonMessage, remindWaitMinutes } from "../lib/pv-remind";
+import { getUserOverride } from "../lib/user-permissions";
+import { todayYmdMY } from "../../lib/utils";
+import { CN_PER_INVOICE_SQL, ensureCnAllocations, foldCnRowsByNote } from "../lib/cn-allocations";
 
 const app = new Hono<Env>();
+
+// A change to the reports' own settings — the P&L / BS layouts, the chart of
+// accounts, the Stock Take, the valuation modes, the opening balances, the
+// financial years, the closing-stock post — clears the stored P&L / BS copies
+// (reportSnapshot below), so the next open shows it. Day-to-day postings keep
+// the owner's trade-off (2026-10-19): the first open after one can show the
+// previous copy, refreshed in the background.
+const REPORT_SETTING_WRITES: readonly RegExp[] = [
+  /^\/pnl\/section-map$/, /^\/bs\/section-map$/, /^\/coa(\/rename)?$/,
+  /^\/stock-take$/, /^\/fg-valuation-mode$/, /^\/rm-valuation-mode$/, /^\/material-opening-stock$/,
+  /^\/opening-balance(\/.*)?$/, /^\/opening-date$/,
+  /^\/year-close$/, /^\/fiscal-years\/.+$/, /^\/stock\/close-post$/,
+];
+app.use("*", async (c, next) => {
+  await next();
+  if (c.req.method === "GET" || c.res.status >= 400) return;
+  const sub = new URL(c.req.url).pathname.replace(/^.*\/api\/accounting/, "");
+  if (REPORT_SETTING_WRITES.some((re) => re.test(sub))) await clearReportSnapshots(c.var.DB, getOrgId(c));
+});
 
 // ---------------------------------------------------------------------------
 // Row types
@@ -135,6 +220,9 @@ type CoaRow = {
   // Phase 1 (migration 0154): 0 = header/parent account, journals and
   // auto-postings must hit postable (leaf) accounts only.
   isPostable: number;
+  // "Estimate every month" (record 0245, self-applied; absent before).
+  estimateMonthly?: number | null;
+  estimate_monthly?: number | null;
   created_at: string;
 };
 
@@ -143,6 +231,9 @@ type JournalEntryRow = {
   entryNo: string;
   date: string;
   description: string;
+  // Optional (owner 2026-10-19 「先做 Reference 栏」); absent until the column
+  // is self-applied by the first journal save.
+  reference?: string | null;
   status: "DRAFT" | "POSTED" | "REVERSED";
   createdBy: string;
   // Postgres hands this back as `createdAt` (see rowToJournal). `created_at`
@@ -215,7 +306,32 @@ function rowToCoa(r: CoaRow) {
     pnlCategory: r.pnlCategory ?? undefined,
     // Default 1 — rows predating migration 0154 stay postable.
     isPostable: (r.isPostable ?? 1) === 1,
+    // The "Estimate every month" tick (record 0245, self-applied).
+    estimateMonthly: Number(r.estimateMonthly ?? r.estimate_monthly ?? 0) === 1,
   };
+}
+
+// "Estimate every month" (owner 2026-10-21 「别在setting，在COA 可以吗？」 →
+// 「可以，全部做」): a tick on an expense or cost account in the Chart of
+// Accounts; the running month's P&L shows it at last month's amount while
+// nothing is recorded (src/lib/expense-estimates.ts). Record 0245; this
+// self-apply is the mechanism, awaited before a read or write that names it.
+let _pendingCoaEstimateCol: Promise<void> | null = null;
+function ensureCoaEstimateColumn(db: Env["Variables"]["DB"]): Promise<void> {
+  return memoizeSelfApply(() => _pendingCoaEstimateCol, (p) => { _pendingCoaEstimateCol = p; }, async () => {
+    await runSelfApply(db, "accounting.coa-estimate", [
+      "ALTER TABLE chart_of_accounts ADD COLUMN IF NOT EXISTS estimate_monthly INTEGER DEFAULT 0",
+    ]);
+  });
+}
+async function estimateMonthlyCodes(db: Env["Variables"]["DB"]): Promise<Set<string>> {
+  try {
+    await ensureCoaEstimateColumn(db);
+    const res = await db.prepare("SELECT code FROM chart_of_accounts WHERE estimate_monthly = 1").all<{ code: string }>();
+    return new Set((res.results ?? []).map((r) => String(r.code)));
+  } catch {
+    return new Set(); // unreadable → the three-month rule alone, as before
+  }
 }
 
 function rowToJournal(e: JournalEntryRow, lines: JournalLineRow[]) {
@@ -224,6 +340,7 @@ function rowToJournal(e: JournalEntryRow, lines: JournalLineRow[]) {
     entryNo: e.entryNo,
     date: e.date,
     description: e.description,
+    reference: e.reference ?? null,
     status: e.status,
     createdBy: e.createdBy,
     // Dual-keyed. `created_at` alone was ALWAYS undefined: db-pg.ts installs
@@ -250,17 +367,10 @@ function genId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
+// JE-YYMM-NNNN — the prefix is Settings' (Document Numbering), the run the
+// month's count + 1 as always (nextSelfNumber).
 async function nextJeNo(db: D1Database): Promise<string> {
-  const now = new Date();
-  const yymm = `${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, "0")}`;
-  const res = await db
-    .prepare(
-      "SELECT COUNT(*) AS c FROM journal_entries WHERE entryNo LIKE ?",
-    )
-    .bind(`JE-${yymm}-%`)
-    .first<{ c: number }>();
-  const seq = (res?.c ?? 0) + 1;
-  return `JE-${yymm}-${String(seq).padStart(4, "0")}`;
+  return nextSelfNumber(db, "JE");
 }
 
 // Account-code rename aliases: loadAccountResolver, src/api/lib/account-resolver.ts.
@@ -411,7 +521,7 @@ function addToBucket(
 // advance kept its −row in both agings while its GL was correctly hidden,
 // skewing the drift card by exactly that amount) — same NOT-EXISTS shape as
 // buildPiPaidTruthStatement, pure snake_case so the adapter passes it through.
-async function loadUnappliedSupplierAdvances(
+async function loadUnappliedSupplierAdvancesUntimed(
   db: Env["Variables"]["DB"],
   orgId: string,
 ): Promise<Map<string, { supplierName: string; sen: number; items: { paymentNo: string; date: string; sen: number }[] }>> {
@@ -448,6 +558,7 @@ async function loadUnappliedSupplierAdvances(
   }
   return out;
 }
+const loadUnappliedSupplierAdvances = timedFn("supplier-advances", loadUnappliedSupplierAdvancesUntimed);
 
 // The customer mirror. A receipt whose allocations don't add up to it is
 // holding money on account (owner 2026-08-06 asked to be able to record one:
@@ -456,46 +567,335 @@ async function loadUnappliedSupplierAdvances(
 // reports a drift for every advance — the same false alarm the supplier side
 // carried until BUG-2026-07-08-003. Voided / deleted receipts are excluded for
 // the same reason they are on the supplier side: they hold nothing.
-async function loadUnappliedCustomerAdvances(
+const loadUnappliedCustomerAdvances = timedFn("customer-advances", loadUnappliedCustomerAdvancesUntimed);
+
+// The Debtor / Creditor Aging — live, or as at a past date (`asOf`, rolled
+// back from today, src/api/lib/aging-as-at.ts). GET /aging serves it through
+// its snapshot; the Cash Flow forecast reads the very same open items as at
+// the 1st of each month (spec 2026-11-08-cash-flow-forecast-design.md 4).
+async function computeAgingData(
   db: Env["Variables"]["DB"],
   orgId: string,
-): Promise<Map<string, { customerName: string; sen: number; items: { receiptNumber: string; date: string; sen: number }[] }>> {
-  const out = new Map<string, { customerName: string; sen: number; items: { receiptNumber: string; date: string; sen: number }[] }>();
+  asOf: string | null,
+  coFilter: CompanyFilter,
+) {
+  const arWhere = coFilter.active ? ` WHERE ${coFilter.sql}` : "";
+  const apWhere = coFilter.active ? ` WHERE ${coFilter.sql}` : "";
+  const nowRef = asOf ? asAtNow(asOf) : undefined;
+  await ensureCnAllocations(db);
+  const [invRes, piRes, cnAgRes, dnAgRes, custCodeRes, supCodeRes] = await Promise.all([
+    db.prepare(
+      `SELECT id, customerId, customerName, invoiceNo, totalSen, paidAmount, status, dueDate, invoiceDate, isOpening FROM invoices${arWhere}`,
+    )
+      .bind(...(coFilter.active ? [coFilter.param] : []))
+      .all<{
+      id: string;
+      customerId: string;
+      customerName: string;
+      invoiceNo?: string | null;
+      invoice_no?: string | null;
+      totalSen: number;
+      paidAmount: number;
+      status: string;
+      dueDate: string | null;
+      invoiceDate: string | null;
+      isOpening: number | null;
+    }>(),
+    db.prepare(
+      `SELECT id, supplierId, supplierName, piNo, amountSen, paidAmountSen, status, dueDate, invoiceDate, isOpening FROM purchase_invoices${apWhere}`,
+    )
+      .bind(...(coFilter.active ? [coFilter.param] : []))
+      .all<{
+      id: string;
+      supplierId: string;
+      supplierName: string;
+      piNo?: string | null;
+      pi_no?: string | null;
+      amountSen: number;
+      paidAmountSen?: number | null;
+      paid_amount_sen?: number | null;
+      status: string;
+      dueDate: string | null;
+      invoiceDate: string | null;
+      isOpening: number | null;
+    }>(),
+    db.prepare(
+      `SELECT invoiceId, noteNumber, date, totalAmount, status FROM ${CN_PER_INVOICE_SQL} credit_notes WHERE status IN ('APPROVED','POSTED')`,
+    ).all<Record<string, unknown>>(),
+    db.prepare(
+      "SELECT invoiceId, noteNumber, date, totalAmount, status FROM debit_notes WHERE status = 'POSTED'",
+    ).all<Record<string, unknown>>(),
+    db.prepare("SELECT id, code FROM customers").all<{ id: string; code: string | null }>(),
+    db.prepare("SELECT id, code FROM suppliers").all<{ id: string; code: string | null }>(),
+  ]);
+  const custCode = new Map((custCodeRes.results ?? []).map((r) => [r.id, String(r.code ?? "")] as const));
+  const supCode = new Map((supCodeRes.results ?? []).map((r) => [r.id, String(r.code ?? "")] as const));
+  // As at a past date: what was settled after it, to roll each item back.
+  const [arBack, notesBack, apBack] = asOf
+    ? await Promise.all([receiptsAfter(db, asOf), notesAfter(db, asOf), supplierPaymentsAfter(db, orgId, asOf)])
+    : [null, null, null];
+  // Issued notes per invoice — each becomes its own Debtor Aging line
+  // (owner 2026-10-17), bucketed on its own date like an advance.
+  const agingNotes = new Map<string, { no: string; date: string; sen: number }[]>();
+  for (const [rows, kind] of [[cnAgRes.results ?? [], "CN"], [dnAgRes.results ?? [], "DN"]] as const) {
+    for (const n of rows) {
+      const invId = String(n.invoiceId ?? n.invoice_id ?? "");
+      const amt = Math.round(Number(n.totalAmount ?? n.total_amount) || 0);
+      if (!invId || amt <= 0) continue;
+      if (asOf && String(n.date ?? "").slice(0, 10) > asOf) continue; // issued after the as-at date
+      const list = agingNotes.get(invId) ?? [];
+      list.push({
+        no: `${String(n.noteNumber ?? n.note_number ?? "")} · ${kind === "CN" ? "Credit note" : "Debit note"}`,
+        date: String(n.date ?? "").slice(0, 10),
+        sen: kind === "CN" ? -amt : amt,
+      });
+      agingNotes.set(invId, list);
+    }
+  }
+  const obDateAg = await getOpeningDate(db);
+  const apExclAg = await loadOpeningApExcludes(db);
+
+  const arMap = new Map<string, ArAgingRow>();
+  for (const i of invRes.results ?? []) {
+    if (rowBeforeOpening(i.invoiceDate, obDateAg, i.isOpening)) continue; // pre-opening: not extracted
+    // As at a past date a PAID invoice may still have been open then, and
+    // one dated after it did not exist yet.
+    if (["DRAFT", "CANCELLED", ...(asOf ? [] : ["PAID"])].includes(i.status)) continue;
+    if (asOf && String(i.invoiceDate ?? "").slice(0, 10) > asOf) continue;
+    const outstanding = owedAt(
+      (Number(i.totalSen) || 0) - (Number(i.paidAmount) || 0),
+      (arBack?.get(i.id) ?? 0) + (notesBack?.get(i.id) ?? 0),
+    );
+    if (outstanding <= 0) continue;
+    let row = arMap.get(i.customerId);
+    if (!row) {
+      row = {
+        customerId: i.customerId,
+        customerName: i.customerName || "Unknown",
+        customerCode: custCode.get(i.customerId) ?? "",
+        currentSen: 0,
+        days30Sen: 0,
+        days60Sen: 0,
+        days90Sen: 0,
+        over90Sen: 0,
+        docs: [],
+      };
+      arMap.set(i.customerId, row);
+    }
+    const moAr = monthsOverdue(i.invoiceDate ?? i.dueDate, nowRef);
+    // A credit / debit note on the invoice is its own line: the invoice
+    // shows what was owed before its notes, each note its own amount on
+    // its own date. A debit note already paid would leave the invoice line
+    // negative — that invoice keeps its one combined line.
+    const notesAr = agingNotes.get(i.id) ?? [];
+    const invoiceSen = notesAr.length ? splitOutstandingByNotes(outstanding, notesAr) : null;
+    const split = invoiceSen !== null;
+    const ownSen = split ? invoiceSen : outstanding;
+    if (ownSen !== 0) {
+      addToBucket(row, moAr, ownSen);
+      row.docs.push({
+        no: String(i.invoiceNo ?? i.invoice_no ?? ""),
+        date: String(i.invoiceDate ?? "").slice(0, 10),
+        mo: agingBucketIdx(moAr),
+        amountSen: ownSen,
+      });
+    }
+    if (split) {
+      for (const n of notesAr) {
+        const moN = monthsOverdue(n.date || null, nowRef);
+        addToBucket(row, moN, n.sen);
+        row.docs.push({ no: n.no, date: n.date, mo: agingBucketIdx(moN), amountSen: n.sen });
+      }
+    }
+  }
+
+  const apMap = new Map<string, ApAgingRow>();
+  for (const p of piRes.results ?? []) {
+    // Pre-opening PIs count as opening by default; only excluded ones drop.
+    if (apRowBeforeOpening({ id: p.id, date: p.invoiceDate, isOpening: p.isOpening }, obDateAg, apExclAg)) continue;
+    if (["DRAFT", "CANCELLED", ...(asOf ? [] : ["PAID"])].includes(p.status)) continue;
+    if (asOf && String(p.invoiceDate ?? "").slice(0, 10) > asOf) continue;
+    // Net outstanding = face − paid (BUG-2026-07-05-001: this tab showed the
+    // FULL face amount for partially-paid PIs — the AR loop above always
+    // netted, the AP loop didn't); as at a past date, plus what was paid
+    // on it after.
+    const outstanding = owedAt(
+      (Number(p.amountSen) || 0) - (Number(p.paidAmountSen ?? p.paid_amount_sen) || 0),
+      apBack?.get(p.id) ?? 0,
+    );
+    if (outstanding <= 0) continue;
+    let row = apMap.get(p.supplierId);
+    if (!row) {
+      row = {
+        supplierId: p.supplierId,
+        supplierName: p.supplierName || "Unknown",
+        supplierCode: supCode.get(p.supplierId) ?? "",
+        currentSen: 0,
+        days30Sen: 0,
+        days60Sen: 0,
+        days90Sen: 0,
+        over90Sen: 0,
+        docs: [],
+      };
+      apMap.set(p.supplierId, row);
+    }
+    const moAp = monthsOverdue(p.invoiceDate ?? p.dueDate, nowRef);
+    addToBucket(row, moAp, outstanding);
+    row.docs.push({
+      no: String(p.piNo ?? p.pi_no ?? ""),
+      date: String(p.invoiceDate ?? "").slice(0, 10),
+      mo: agingBucketIdx(moAp),
+      amountSen: outstanding,
+      due: String(p.dueDate ?? "").slice(0, 10),
+    });
+  }
+  // Unapplied supplier advances → NEGATIVE current-bucket rows (owner rule
+  // 2026-07-05), so the AP aging total ties the 400-0000 control exactly.
+  // Each advance also joins the expandable detail as its own negative doc.
+  // As at a past date, money paid ahead of a bill dated after it was on
+  // account then — an advance at the date (src/api/lib/aging-as-at.ts).
+  const supAdv = await loadUnappliedSupplierAdvances(db, orgId);
+  if (asOf) {
+    const piDate = new Map((piRes.results ?? []).map((p) => [p.id, String(p.invoiceDate ?? "").slice(0, 10)] as const));
+    for (const [id, a] of await supplierPaymentsAheadOf(db, orgId, asOf, piDate)) {
+      const cur = supAdv.get(id) ?? { supplierName: a.name, sen: 0, items: [] };
+      for (const it of a.items) { cur.items.push({ paymentNo: it.no, date: it.date, sen: it.sen }); cur.sen += it.sen; }
+      supAdv.set(id, cur);
+    }
+  }
+  for (const [supplierId, adv] of supAdv) {
+    const advItems = asOf ? adv.items.filter((it) => it.date <= asOf) : adv.items;
+    if (!advItems.length) continue;
+    let row = apMap.get(supplierId);
+    if (!row) {
+      row = {
+        supplierId,
+        supplierName: adv.supplierName || "Unknown",
+        supplierCode: supCode.get(supplierId) ?? "",
+        currentSen: 0,
+        days30Sen: 0,
+        days60Sen: 0,
+        days90Sen: 0,
+        over90Sen: 0,
+        docs: [],
+      };
+      apMap.set(supplierId, row);
+    }
+    // Bucket each advance by ITS payment date (owner 2026-07-08: a May
+    // advance belongs in the May column, not Current) — same month-based
+    // bucketing as the bills above.
+    for (const it of advItems) {
+      const moAdv = monthsOverdue(it.date || null, nowRef);
+      addToBucket(row, moAdv, -it.sen);
+      row.docs.push({
+        no: `${it.paymentNo}${ADVANCE_DOC_SUFFIX}`,
+        date: it.date,
+        mo: agingBucketIdx(moAdv),
+        amountSen: -it.sen,
+      });
+    }
+  }
+  // Unapplied customer advances → NEGATIVE rows, the mirror of the supplier
+  // block above, so the AR aging total ties the 300-0000 control exactly.
+  // The customer mirror: received ahead of an invoice dated after it.
+  const custAdv = await loadUnappliedCustomerAdvances(db, orgId);
+  if (asOf) {
+    const invDate = new Map((invRes.results ?? []).map((i) => [i.id, String(i.invoiceDate ?? "").slice(0, 10)] as const));
+    for (const [id, a] of await receiptsAheadOf(db, asOf, invDate)) {
+      const cur = custAdv.get(id) ?? { customerName: a.name, sen: 0, items: [] };
+      for (const it of a.items) { cur.items.push({ receiptNumber: it.no, date: it.date, sen: it.sen }); cur.sen += it.sen; }
+      custAdv.set(id, cur);
+    }
+  }
+  for (const [customerId, adv] of custAdv) {
+    const advItems = asOf ? adv.items.filter((it) => it.date <= asOf) : adv.items;
+    if (!advItems.length) continue;
+    let row = arMap.get(customerId);
+    if (!row) {
+      row = {
+        customerId,
+        customerName: adv.customerName || "Unknown",
+        customerCode: custCode.get(customerId) ?? "",
+        currentSen: 0,
+        days30Sen: 0,
+        days60Sen: 0,
+        days90Sen: 0,
+        over90Sen: 0,
+        docs: [],
+      };
+      arMap.set(customerId, row);
+    }
+    for (const it of advItems) {
+      const moAdv = monthsOverdue(it.date || null, nowRef);
+      addToBucket(row, moAdv, -it.sen);
+      row.docs.push({
+        no: `${it.receiptNumber}${ADVANCE_DOC_SUFFIX}`,
+        date: it.date,
+        mo: agingBucketIdx(moAdv),
+        amountSen: -it.sen,
+      });
+    }
+  }
+  // Owner rule 2026-07-09: within each aging bucket the NEWEST document
+  // sits on top (bucket ascending, date descending).
+  for (const row of arMap.values()) row.docs.sort((a, b) => a.mo - b.mo || b.date.localeCompare(a.date));
+  for (const row of apMap.values()) row.docs.sort((a, b) => a.mo - b.mo || b.date.localeCompare(a.date));
+
+  // Trade-finance section (owner 2026-08-11) — a SEPARATE block, never
+  // mixed into the trade-creditor rows above: its subtotal ties the TF
+  // account's ledger net, not 400-0000. Buckets run on the DUE date.
+  const tfSection = [];
   try {
-    const res = await db
-      .prepare(
-        `SELECT p.id AS id, p.customerId AS customerId, p.customerName AS customerName,
-                p.amount AS amount, p.allocations AS allocations,
-                p.receiptNumber AS receiptNumber, p.date AS date
-           FROM payment_records p
-          WHERE NOT EXISTS (
-              SELECT 1 FROM document_lifecycle dl
-               WHERE dl.source_type = 'payment'
-                 AND dl.source_id = p.id
-                 AND dl.state <> 'ACTIVE'
-            )`,
-      )
-      .all<{ id: string; customerId?: string; customerName?: string; amount?: number; allocations?: string | null; receiptNumber?: string; date?: string }>();
-    for (const r of res.results ?? []) {
-      const custId = String(r.customerId ?? "");
-      if (!custId) continue;
-      let allocated = 0;
+    const tfSrcs = await getTfSources(db);
+    const todayIsoTf = todayYmdMY();
+    for (const s of tfSrcs) {
+      const acctRow = await db.prepare("SELECT name FROM chart_of_accounts WHERE code = ?")
+        .bind(s.accountCode).first<{ name: string }>();
+      // As at a past date: the draws rebuilt from the ledger lines dated by
+      // then (loadTfDrawsAt).
+      const derived = asOf ? await loadTfDrawsAt(db, s, asOf) : await loadTfDraws(db, s);
+      const drawsAt = derived.draws;
+      // Who each draw paid, in one read (was one per draw).
+      const paidNames = new Map<string, string[]>();
       try {
-        const parsed = JSON.parse(String(r.allocations ?? "[]")) as { amount?: number }[];
-        if (Array.isArray(parsed)) for (const a of parsed) allocated += Math.round(Number(a?.amount) || 0);
-      } catch { /* malformed JSON → treat as unallocated, which the card shows */ }
-      const sen = Math.round(Number(r.amount) || 0) - allocated;
-      if (sen <= 0) continue;
-      const item = { receiptNumber: String(r.receiptNumber ?? ""), date: String(r.date ?? "").slice(0, 10), sen };
-      const cur = out.get(custId);
-      if (cur) { cur.sen += sen; cur.items.push(item); }
-      else out.set(custId, { customerName: String(r.customerName ?? ""), sen, items: [item] });
+        const rs = await db.prepare(
+          "SELECT DISTINCT paymentNo, supplierName FROM supplier_payments ORDER BY paymentNo, supplierName",
+        ).all<Record<string, unknown>>();
+        for (const r of rs.results ?? []) {
+          const no = String(r.paymentNo ?? r.payment_no ?? "");
+          const name = String(r.supplierName ?? r.supplier_name ?? "").trim();
+          const names = paidNames.get(no) ?? [];
+          if (name && !names.includes(name)) paidNames.set(no, [...names, name]);
+        }
+      } catch { /* leave blank */ }
+      const tfDraws = drawsAt.map((d) => ({ ...d, paidSupplier: (paidNames.get(d.drawSourceId) ?? []).join(", ") }));
+      tfSection.push({
+        lender: s.lenderName,
+        lenderSupplierId: s.lenderSupplierId,
+        accountCode: s.accountCode,
+        accountName: acctRow?.name ?? "",
+        tenorDays: s.tenorDays,
+        accountNetSen: derived.accountNetSen,
+        unallocatedSen: derived.unallocatedSen,
+        totals: tfTotals(drawsAt, asOf ?? todayIsoTf),
+        draws: tfDraws,
+      });
     }
   } catch {
-    /* payment_records unavailable → no advance rows */
+    /* TF unconfigured / tables absent → empty section */
   }
-  void orgId; // payment_records is not org-scoped; kept for signature symmetry
-  return out;
+
+  return {
+    data: {
+      ar: [...arMap.values()].sort((a, b) =>
+        a.customerName.localeCompare(b.customerName),
+      ),
+      ap: [...apMap.values()].sort((a, b) =>
+        a.supplierName.localeCompare(b.supplierName),
+      ),
+      tf: tfSection,
+    },
+  };
 }
 
 app.get("/aging", async (c) => {
@@ -508,8 +908,6 @@ app.get("/aging", async (c) => {
   // The column it filters on is runtime-ensured so this can never 500 on prod.
   await ensureFinanceOrgColumns(c.var.DB);
   const coFilter = companyFilter(c);
-  const arWhere = coFilter.active ? ` WHERE ${coFilter.sql}` : "";
-  const apWhere = coFilter.active ? ` WHERE ${coFilter.sql}` : "";
   const { withSnapshot } = await import("../lib/snapshot");
   // PR 7 — cache-aside snapshot. AR/AP aging is computed live from
   // unpaid invoices + purchase invoices, bucketed by months overdue
@@ -530,8 +928,7 @@ app.get("/aging", async (c) => {
   // every item back from today (src/api/lib/aging-as-at.ts) — built fresh,
   // never cached. Absent / today / later = today's aging, cached as before.
   const asOfQ = c.req.query("asOf") ?? "";
-  const asOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfQ) && asOfQ < new Date().toISOString().slice(0, 10) ? asOfQ : null;
-  const nowRef = asOf ? asAtNow(asOf) : undefined;
+  const asOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfQ) && asOfQ < todayYmdMY() ? asOfQ : null;
   const snapshotConfig = {
       tableName: "accounting_aging_snapshot",
       // kv_config so the snapshot rebuilds when opening_date (the pre-opening
@@ -550,324 +947,18 @@ app.get("/aging", async (c) => {
         "trade_finance_draws", "trade_finance_repay_allocs",
       ],
   };
-  const buildAging = async () => {
-      const [invRes, piRes, cnAgRes, dnAgRes, custCodeRes, supCodeRes] = await Promise.all([
-        c.var.DB.prepare(
-          `SELECT id, customerId, customerName, invoiceNo, totalSen, paidAmount, status, dueDate, invoiceDate, isOpening FROM invoices${arWhere}`,
-        )
-          .bind(...(coFilter.active ? [coFilter.param] : []))
-          .all<{
-          id: string;
-          customerId: string;
-          customerName: string;
-          invoiceNo?: string | null;
-          invoice_no?: string | null;
-          totalSen: number;
-          paidAmount: number;
-          status: string;
-          dueDate: string | null;
-          invoiceDate: string | null;
-          isOpening: number | null;
-        }>(),
-        c.var.DB.prepare(
-          `SELECT id, supplierId, supplierName, piNo, amountSen, paidAmountSen, status, dueDate, invoiceDate, isOpening FROM purchase_invoices${apWhere}`,
-        )
-          .bind(...(coFilter.active ? [coFilter.param] : []))
-          .all<{
-          id: string;
-          supplierId: string;
-          supplierName: string;
-          piNo?: string | null;
-          pi_no?: string | null;
-          amountSen: number;
-          paidAmountSen?: number | null;
-          paid_amount_sen?: number | null;
-          status: string;
-          dueDate: string | null;
-          invoiceDate: string | null;
-          isOpening: number | null;
-        }>(),
-        c.var.DB.prepare(
-          "SELECT invoiceId, noteNumber, date, totalAmount, status FROM credit_notes WHERE status IN ('APPROVED','POSTED')",
-        ).all<Record<string, unknown>>(),
-        c.var.DB.prepare(
-          "SELECT invoiceId, noteNumber, date, totalAmount, status FROM debit_notes WHERE status = 'POSTED'",
-        ).all<Record<string, unknown>>(),
-        c.var.DB.prepare("SELECT id, code FROM customers").all<{ id: string; code: string | null }>(),
-        c.var.DB.prepare("SELECT id, code FROM suppliers").all<{ id: string; code: string | null }>(),
-      ]);
-      const custCode = new Map((custCodeRes.results ?? []).map((r) => [r.id, String(r.code ?? "")] as const));
-      const supCode = new Map((supCodeRes.results ?? []).map((r) => [r.id, String(r.code ?? "")] as const));
-      // As at a past date: what was settled after it, to roll each item back.
-      const [arBack, notesBack, apBack] = asOf
-        ? await Promise.all([receiptsAfter(c.var.DB, asOf), notesAfter(c.var.DB, asOf), supplierPaymentsAfter(c.var.DB, orgId, asOf)])
-        : [null, null, null];
-      // Issued notes per invoice — each becomes its own Debtor Aging line
-      // (owner 2026-10-17), bucketed on its own date like an advance.
-      const agingNotes = new Map<string, { no: string; date: string; sen: number }[]>();
-      for (const [rows, kind] of [[cnAgRes.results ?? [], "CN"], [dnAgRes.results ?? [], "DN"]] as const) {
-        for (const n of rows) {
-          const invId = String(n.invoiceId ?? n.invoice_id ?? "");
-          const amt = Math.round(Number(n.totalAmount ?? n.total_amount) || 0);
-          if (!invId || amt <= 0) continue;
-          if (asOf && String(n.date ?? "").slice(0, 10) > asOf) continue; // issued after the as-at date
-          const list = agingNotes.get(invId) ?? [];
-          list.push({
-            no: `${String(n.noteNumber ?? n.note_number ?? "")} · ${kind === "CN" ? "Credit note" : "Debit note"}`,
-            date: String(n.date ?? "").slice(0, 10),
-            sen: kind === "CN" ? -amt : amt,
-          });
-          agingNotes.set(invId, list);
-        }
-      }
-      const obDateAg = await getOpeningDate(c.var.DB);
-      const apExclAg = await loadOpeningApExcludes(c.var.DB);
-
-      const arMap = new Map<string, ArAgingRow>();
-      for (const i of invRes.results ?? []) {
-        if (rowBeforeOpening(i.invoiceDate, obDateAg, i.isOpening)) continue; // pre-opening: not extracted
-        // As at a past date a PAID invoice may still have been open then, and
-        // one dated after it did not exist yet.
-        if (["DRAFT", "CANCELLED", ...(asOf ? [] : ["PAID"])].includes(i.status)) continue;
-        if (asOf && String(i.invoiceDate ?? "").slice(0, 10) > asOf) continue;
-        const outstanding = owedAt(
-          (Number(i.totalSen) || 0) - (Number(i.paidAmount) || 0),
-          (arBack?.get(i.id) ?? 0) + (notesBack?.get(i.id) ?? 0),
-        );
-        if (outstanding <= 0) continue;
-        let row = arMap.get(i.customerId);
-        if (!row) {
-          row = {
-            customerId: i.customerId,
-            customerName: i.customerName || "Unknown",
-            customerCode: custCode.get(i.customerId) ?? "",
-            currentSen: 0,
-            days30Sen: 0,
-            days60Sen: 0,
-            days90Sen: 0,
-            over90Sen: 0,
-            docs: [],
-          };
-          arMap.set(i.customerId, row);
-        }
-        const moAr = monthsOverdue(i.invoiceDate ?? i.dueDate, nowRef);
-        // A credit / debit note on the invoice is its own line: the invoice
-        // shows what was owed before its notes, each note its own amount on
-        // its own date. A debit note already paid would leave the invoice line
-        // negative — that invoice keeps its one combined line.
-        const notesAr = agingNotes.get(i.id) ?? [];
-        const invoiceSen = notesAr.length ? splitOutstandingByNotes(outstanding, notesAr) : null;
-        const split = invoiceSen !== null;
-        const ownSen = split ? invoiceSen : outstanding;
-        if (ownSen !== 0) {
-          addToBucket(row, moAr, ownSen);
-          row.docs.push({
-            no: String(i.invoiceNo ?? i.invoice_no ?? ""),
-            date: String(i.invoiceDate ?? "").slice(0, 10),
-            mo: agingBucketIdx(moAr),
-            amountSen: ownSen,
-          });
-        }
-        if (split) {
-          for (const n of notesAr) {
-            const moN = monthsOverdue(n.date || null, nowRef);
-            addToBucket(row, moN, n.sen);
-            row.docs.push({ no: n.no, date: n.date, mo: agingBucketIdx(moN), amountSen: n.sen });
-          }
-        }
-      }
-
-      const apMap = new Map<string, ApAgingRow>();
-      for (const p of piRes.results ?? []) {
-        // Pre-opening PIs count as opening by default; only excluded ones drop.
-        if (apRowBeforeOpening({ id: p.id, date: p.invoiceDate, isOpening: p.isOpening }, obDateAg, apExclAg)) continue;
-        if (["DRAFT", "CANCELLED", ...(asOf ? [] : ["PAID"])].includes(p.status)) continue;
-        if (asOf && String(p.invoiceDate ?? "").slice(0, 10) > asOf) continue;
-        // Net outstanding = face − paid (BUG-2026-07-05-001: this tab showed the
-        // FULL face amount for partially-paid PIs — the AR loop above always
-        // netted, the AP loop didn't); as at a past date, plus what was paid
-        // on it after.
-        const outstanding = owedAt(
-          (Number(p.amountSen) || 0) - (Number(p.paidAmountSen ?? p.paid_amount_sen) || 0),
-          apBack?.get(p.id) ?? 0,
-        );
-        if (outstanding <= 0) continue;
-        let row = apMap.get(p.supplierId);
-        if (!row) {
-          row = {
-            supplierId: p.supplierId,
-            supplierName: p.supplierName || "Unknown",
-            supplierCode: supCode.get(p.supplierId) ?? "",
-            currentSen: 0,
-            days30Sen: 0,
-            days60Sen: 0,
-            days90Sen: 0,
-            over90Sen: 0,
-            docs: [],
-          };
-          apMap.set(p.supplierId, row);
-        }
-        const moAp = monthsOverdue(p.invoiceDate ?? p.dueDate, nowRef);
-        addToBucket(row, moAp, outstanding);
-        row.docs.push({
-          no: String(p.piNo ?? p.pi_no ?? ""),
-          date: String(p.invoiceDate ?? "").slice(0, 10),
-          mo: agingBucketIdx(moAp),
-          amountSen: outstanding,
-          due: String(p.dueDate ?? "").slice(0, 10),
-        });
-      }
-      // Unapplied supplier advances → NEGATIVE current-bucket rows (owner rule
-      // 2026-07-05), so the AP aging total ties the 400-0000 control exactly.
-      // Each advance also joins the expandable detail as its own negative doc.
-      // As at a past date, money paid ahead of a bill dated after it was on
-      // account then — an advance at the date (src/api/lib/aging-as-at.ts).
-      const supAdv = await loadUnappliedSupplierAdvances(c.var.DB, orgId);
-      if (asOf) {
-        const piDate = new Map((piRes.results ?? []).map((p) => [p.id, String(p.invoiceDate ?? "").slice(0, 10)] as const));
-        for (const [id, a] of await supplierPaymentsAheadOf(c.var.DB, orgId, asOf, piDate)) {
-          const cur = supAdv.get(id) ?? { supplierName: a.name, sen: 0, items: [] };
-          for (const it of a.items) { cur.items.push({ paymentNo: it.no, date: it.date, sen: it.sen }); cur.sen += it.sen; }
-          supAdv.set(id, cur);
-        }
-      }
-      for (const [supplierId, adv] of supAdv) {
-        const advItems = asOf ? adv.items.filter((it) => it.date <= asOf) : adv.items;
-        if (!advItems.length) continue;
-        let row = apMap.get(supplierId);
-        if (!row) {
-          row = {
-            supplierId,
-            supplierName: adv.supplierName || "Unknown",
-            supplierCode: supCode.get(supplierId) ?? "",
-            currentSen: 0,
-            days30Sen: 0,
-            days60Sen: 0,
-            days90Sen: 0,
-            over90Sen: 0,
-            docs: [],
-          };
-          apMap.set(supplierId, row);
-        }
-        // Bucket each advance by ITS payment date (owner 2026-07-08: a May
-        // advance belongs in the May column, not Current) — same month-based
-        // bucketing as the bills above.
-        for (const it of advItems) {
-          const moAdv = monthsOverdue(it.date || null, nowRef);
-          addToBucket(row, moAdv, -it.sen);
-          row.docs.push({
-            no: `${it.paymentNo} · Advance`,
-            date: it.date,
-            mo: agingBucketIdx(moAdv),
-            amountSen: -it.sen,
-          });
-        }
-      }
-      // Unapplied customer advances → NEGATIVE rows, the mirror of the supplier
-      // block above, so the AR aging total ties the 300-0000 control exactly.
-      // The customer mirror: received ahead of an invoice dated after it.
-      const custAdv = await loadUnappliedCustomerAdvances(c.var.DB, orgId);
-      if (asOf) {
-        const invDate = new Map((invRes.results ?? []).map((i) => [i.id, String(i.invoiceDate ?? "").slice(0, 10)] as const));
-        for (const [id, a] of await receiptsAheadOf(c.var.DB, asOf, invDate)) {
-          const cur = custAdv.get(id) ?? { customerName: a.name, sen: 0, items: [] };
-          for (const it of a.items) { cur.items.push({ receiptNumber: it.no, date: it.date, sen: it.sen }); cur.sen += it.sen; }
-          custAdv.set(id, cur);
-        }
-      }
-      for (const [customerId, adv] of custAdv) {
-        const advItems = asOf ? adv.items.filter((it) => it.date <= asOf) : adv.items;
-        if (!advItems.length) continue;
-        let row = arMap.get(customerId);
-        if (!row) {
-          row = {
-            customerId,
-            customerName: adv.customerName || "Unknown",
-            customerCode: custCode.get(customerId) ?? "",
-            currentSen: 0,
-            days30Sen: 0,
-            days60Sen: 0,
-            days90Sen: 0,
-            over90Sen: 0,
-            docs: [],
-          };
-          arMap.set(customerId, row);
-        }
-        for (const it of advItems) {
-          const moAdv = monthsOverdue(it.date || null, nowRef);
-          addToBucket(row, moAdv, -it.sen);
-          row.docs.push({
-            no: `${it.receiptNumber} · Advance`,
-            date: it.date,
-            mo: agingBucketIdx(moAdv),
-            amountSen: -it.sen,
-          });
-        }
-      }
-      // Owner rule 2026-07-09: within each aging bucket the NEWEST document
-      // sits on top (bucket ascending, date descending).
-      for (const row of arMap.values()) row.docs.sort((a, b) => a.mo - b.mo || b.date.localeCompare(a.date));
-      for (const row of apMap.values()) row.docs.sort((a, b) => a.mo - b.mo || b.date.localeCompare(a.date));
-
-      // Trade-finance section (owner 2026-08-11) — a SEPARATE block, never
-      // mixed into the trade-creditor rows above: its subtotal ties the TF
-      // account's ledger net, not 400-0000. Buckets run on the DUE date.
-      const tfSection = [];
-      try {
-        const tfSrcs = await getTfSources(c.var.DB);
-        const todayIsoTf = new Date().toISOString().slice(0, 10);
-        for (const s of tfSrcs) {
-          const acctRow = await c.var.DB.prepare("SELECT name FROM chart_of_accounts WHERE code = ?")
-            .bind(s.accountCode).first<{ name: string }>();
-          // As at a past date: the draws rebuilt from the ledger lines dated by
-          // then (loadTfDrawsAt).
-          const derived = asOf ? await loadTfDrawsAt(c.var.DB, s, asOf) : await loadTfDraws(c.var.DB, s);
-          const drawsAt = derived.draws;
-          const tfDraws = [];
-          for (const d of drawsAt) {
-            let paidSupplier = "";
-            try {
-              const rs = await c.var.DB.prepare(
-                "SELECT DISTINCT supplierName FROM supplier_payments WHERE paymentNo = ?",
-              ).bind(d.drawSourceId).all<{ supplierName: string | null; supplier_name: string | null }>();
-              paidSupplier = [...new Set(
-                (rs.results ?? []).map((r) => String(r.supplierName ?? r.supplier_name ?? "").trim()).filter(Boolean),
-              )].join(", ");
-            } catch { /* leave blank */ }
-            tfDraws.push({ ...d, paidSupplier });
-          }
-          tfSection.push({
-            lender: s.lenderName,
-            lenderSupplierId: s.lenderSupplierId,
-            accountCode: s.accountCode,
-            accountName: acctRow?.name ?? "",
-            tenorDays: s.tenorDays,
-            accountNetSen: derived.accountNetSen,
-            unallocatedSen: derived.unallocatedSen,
-            totals: tfTotals(drawsAt, asOf ?? todayIsoTf),
-            draws: tfDraws,
-          });
-        }
-      } catch {
-        /* TF unconfigured / tables absent → empty section */
-      }
-
-      return {
-        data: {
-          ar: [...arMap.values()].sort((a, b) =>
-            a.customerName.localeCompare(b.customerName),
-          ),
-          ap: [...apMap.values()].sort((a, b) =>
-            a.supplierName.localeCompare(b.supplierName),
-          ),
-          tf: tfSection,
-        },
-      };
-  };
+  const buildAging = () => computeAgingData(c.var.DB, orgId, asOf, coFilter);
   const data = asOf
     ? await buildAging()
     : await withSnapshot(c.var.DB, snapshotConfig, orgId, buildAging, cacheKey);
-  return c.json({ success: true, ...data, ...(asOf ? { asOf } : {}) });
+  // Opening-period receipts not knocked off (owner 2026-11-11 「houzs 和 conts
+  // 的还之前的invoice的数额不要显示」): they pay invoices from before the
+  // opening, so the Debtor Aging leaves them out of its columns and names
+  // their total apart, as the Cash Flow forecast does (same cutoff). Applied
+  // to the result, cached or not, so the snapshot itself is unchanged.
+  const openingCut = openingCreditCutoffYm(String((await getOpeningDate(c.var.DB)) ?? "").slice(0, 7) || null);
+  const split = splitArOpeningCredits(data.data.ar, openingCut);
+  return c.json({ success: true, ...data, data: { ...data.data, ar: split.rows, arOpeningCredits: split.openingCredits }, ...(asOf ? { asOf } : {}) });
 });
 
 app.post("/aging", async (c) => {
@@ -958,19 +1049,29 @@ app.post("/aging", async (c) => {
 // ---------------------------------------------------------------------------
 // CHART OF ACCOUNTS
 // ---------------------------------------------------------------------------
-app.get("/coa", async (c) => {
-  const denied = await requirePermission(c, "accounting", "read");
-  if (denied) return denied;
-  const res = await c.var.DB.prepare(
-    "SELECT * FROM chart_of_accounts WHERE isActive = 1 ORDER BY code",
+// The chart as GET /coa serves it to every account picker (and the Forecast
+// P&L page): active accounts unless asked, a parent never postable. The Cash
+// Flow forecast reads the same list, so its Forecast P&L lines are the page's.
+async function loadCoaList(db: Env["Variables"]["DB"], includeInactive: boolean) {
+  const res = await db.prepare(
+    `SELECT * FROM chart_of_accounts${includeInactive ? "" : " WHERE isActive = 1"} ORDER BY code`,
   ).all<CoaRow>();
   // A parent is never postable (see EFFECTIVE_POSTABLE_SQL) — every account
   // picker filters on isPostable, so a header can no longer be chosen.
   const parents = new Set((res.results ?? []).map((r) => r.parentCode).filter((x): x is string => !!x));
-  const data = (res.results ?? []).map((r) => {
+  return (res.results ?? []).map((r) => {
     const row = rowToCoa(r);
     return parents.has(row.code) ? { ...row, isPostable: false } : row;
   });
+}
+
+app.get("/coa", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  // ?includeInactive=1: the Chart of Accounts list (2026-10-20) shows the
+  // inactive ones too, to set them active again. Every picker keeps the default.
+  const includeInactive = c.req.query("includeInactive") === "1";
+  const data = await loadCoaList(c.var.DB, includeInactive);
   return c.json({ success: true, data, total: data.length });
 });
 
@@ -1116,6 +1217,11 @@ app.put("/coa", async (c) => {
       }
       merged.isPostable = 0;
     }
+    // "Estimate every month" — only where an estimate can show.
+    const estimateTick = body.estimateMonthly === undefined ? null : body.estimateMonthly ? 1 : 0;
+    if (estimateTick === 1 && existing.type !== "EXPENSE" && existing.type !== "COST") {
+      return c.json({ success: false, error: "Only an expense or cost account can be estimated every month" }, 400);
+    }
     if (
       merged.cashFlowCategory &&
       !["O", "I", "F"].includes(merged.cashFlowCategory)
@@ -1166,10 +1272,10 @@ app.put("/coa", async (c) => {
         return c.json({ success: false, error: promoErr }, 400);
       }
     }
-    await c.var.DB.prepare(
-      `UPDATE chart_of_accounts SET name = ?, parentCode = ?, isActive = ?, cashFlowCategory = ?, specialAccountType = ?, pnlCategory = ?, isPostable = ? WHERE code = ?`,
-    )
-      .bind(
+    const coaStmts = [
+      c.var.DB.prepare(
+        `UPDATE chart_of_accounts SET name = ?, parentCode = ?, isActive = ?, cashFlowCategory = ?, specialAccountType = ?, pnlCategory = ?, isPostable = ? WHERE code = ?`,
+      ).bind(
         merged.name,
         merged.parentCode,
         merged.isActive,
@@ -1178,8 +1284,13 @@ app.put("/coa", async (c) => {
         merged.pnlCategory,
         merged.isPostable,
         code,
-      )
-      .run();
+      ),
+    ];
+    if (estimateTick !== null) {
+      await ensureCoaEstimateColumn(c.var.DB);
+      coaStmts.push(c.var.DB.prepare("UPDATE chart_of_accounts SET estimate_monthly = ? WHERE code = ?").bind(estimateTick, code));
+    }
+    await c.var.DB.batch(coaStmts);
     const updated = await c.var.DB.prepare(
       "SELECT * FROM chart_of_accounts WHERE code = ?",
     )
@@ -1275,6 +1386,10 @@ app.post("/coa/rename", async (c) => {
         existing.pnlCategory,
         existing.isPostable ?? 1,
       ),
+      // The "Estimate every month" tick follows the account (owner 2026-10-21).
+      ...(Number(existing.estimateMonthly ?? existing.estimate_monthly ?? 0) === 1
+        ? [c.var.DB.prepare("UPDATE chart_of_accounts SET estimate_monthly = 1 WHERE code = ?").bind(newCode)]
+        : []),
       c.var.DB.prepare(
         "UPDATE chart_of_accounts SET parentCode = ? WHERE parentCode = ?",
       ).bind(newCode, oldCode),
@@ -1373,12 +1488,22 @@ app.get("/system-journals", async (c) => {
   return c.json({ success: true, data, total: data.length });
 });
 
+// A journal's Reference column (owner 2026-10-19 「先做 Reference 栏」) —
+// self-applied, awaited before the first write that names it.
+let _pendingJournalRefCol: Promise<void> | null = null;
+function ensureJournalReferenceColumn(db: Env["Variables"]["DB"]): Promise<void> {
+  return memoizeSelfApply(() => _pendingJournalRefCol, (p) => { _pendingJournalRefCol = p; }, async () => {
+    await runSelfApply(db, "accounting.journal-reference", ["ALTER TABLE journal_entries ADD COLUMN IF NOT EXISTS reference TEXT"]);
+  });
+}
+
 app.post("/journals", async (c) => {
   const denied = await requirePermission(c, "accounting", "create");
   if (denied) return denied;
   try {
     const body = await c.req.json();
     const { date, description, lines } = body;
+    await ensureJournalReferenceColumn(c.var.DB);
     if (!date || !description || !lines || !Array.isArray(lines) || lines.length === 0) {
       return c.json(
         { success: false, error: "date, description, and lines are required" },
@@ -1413,10 +1538,10 @@ app.post("/journals", async (c) => {
     // tenant's journals would land labelled 'hookka' and then be hidden from
     // the tenant that created them.
     await c.var.DB.prepare(
-      `INSERT INTO journal_entries (id, entryNo, date, description, status, createdBy, orgId)
-       VALUES (?, ?, ?, ?, 'DRAFT', ?, ?)`,
+      `INSERT INTO journal_entries (id, entryNo, date, description, reference, status, createdBy, orgId)
+       VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?)`,
     )
-      .bind(id, entryNo, date, description, createdBy, orgId)
+      .bind(id, entryNo, date, description, normaliseReference(body.reference), createdBy, orgId)
       .run();
 
     const inserts = lines.map(
@@ -1710,11 +1835,12 @@ app.put("/journals/:id", async (c) => {
       await c.var.DB.batch(statements);
     } else if (entry.status === "DRAFT") {
       // Draft-only edits of header + lines.
-      if (body.date !== undefined || body.description !== undefined) {
+      if (body.date !== undefined || body.description !== undefined || body.reference !== undefined) {
+        await ensureJournalReferenceColumn(c.var.DB);
         await c.var.DB.prepare(
-          "UPDATE journal_entries SET date = ?, description = ? WHERE id = ?",
+          "UPDATE journal_entries SET date = ?, description = ?, reference = ? WHERE id = ?",
         )
-          .bind(body.date ?? entry.date, body.description ?? entry.description, id)
+          .bind(body.date ?? entry.date, body.description ?? entry.description, body.reference !== undefined ? normaliseReference(body.reference) : (entry.reference ?? null), id)
           .run();
       }
       if (body.lines !== undefined && Array.isArray(body.lines)) {
@@ -1869,6 +1995,83 @@ app.delete("/journals/:id", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// Journal attachments (owner 2026-12-11, petty cash JV: the listing and its
+// receipts stay with the journal). The same file store and the same one
+// upload / one delete path as the payment vouchers (resourceType
+// 'journal_entry', resourceId = the journal's id). Evidence rules follow the
+// journal's life: a voided / reversed / deleted journal takes no new file, and
+// once posted its files are locked (nothing deleted).
+// ---------------------------------------------------------------------------
+const JV_ATTACH_RESOURCE = "journal_entry";
+async function journalForAttach(db: Env["Variables"]["DB"], orgId: string, id: string): Promise<{ id: string; status: string; active: boolean } | null> {
+  const e = await db.prepare(
+    `SELECT journal_entries.id, journal_entries.status, dl.state AS lifecycleState
+       FROM journal_entries
+       LEFT JOIN document_lifecycle dl
+         ON dl.orgId = journal_entries.orgId
+        AND dl.sourceType = 'manual'
+        AND dl.sourceId = journal_entries.id
+      WHERE journal_entries.id = ? AND journal_entries.orgId = ?`,
+  ).bind(id, orgId).first<{ id: string; status: string; lifecycleState?: string | null; lifecyclestate?: string | null }>();
+  if (!e) return null;
+  const state = String((e.lifecycleState ?? e.lifecyclestate) ?? "ACTIVE");
+  return { id: e.id, status: String(e.status), active: state === "ACTIVE" && e.status !== "REVERSED" && e.status !== "VOID" };
+}
+
+app.get("/journals/:id/attachments", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const orgId = getOrgId(c);
+  const je = await journalForAttach(c.var.DB, orgId, c.req.param("id"));
+  if (!je) return c.json({ success: false, error: "Journal entry not found" }, 404);
+  const res = await c.var.DB.prepare(
+    "SELECT id, filename, contentType, sizeBytes, uploadedAt, uploadedBy FROM file_assets WHERE orgId = ? AND resourceType = ? AND resourceId = ? ORDER BY uploadedAt ASC",
+  ).bind(orgId, JV_ATTACH_RESOURCE, je.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  const rows = (res.results ?? []).map((r) => ({
+    id: String(r.id), filename: String(r.filename ?? ""), contentType: String(r.contentType ?? r.content_type ?? ""),
+    sizeBytes: Math.round(Number(r.sizeBytes ?? r.size_bytes) || 0), uploadedAt: String(r.uploadedAt ?? r.uploaded_at ?? ""),
+    uploadedBy: (r.uploadedBy ?? r.uploaded_by ?? null) as string | null,
+  }));
+  return c.json({ success: true, data: { rows, canAdd: je.active, canDelete: je.active && je.status === "DRAFT" } });
+});
+
+app.post("/journals/:id/attachments", async (c) => {
+  const denied = await requirePermission(c, "accounting", "update");
+  if (denied) return denied;
+  const je = await journalForAttach(c.var.DB, getOrgId(c), c.req.param("id"));
+  if (!je) return c.json({ success: false, error: "Journal entry not found" }, 404);
+  if (!je.active) return c.json({ success: false, error: "A voided or reversed journal takes no attachments" }, 400);
+  let form: FormData;
+  try { form = await c.req.formData(); } catch { return c.json({ success: false, error: "invalid multipart body" }, 400); }
+  const file = form.get("file");
+  if (!(file instanceof File)) return c.json({ success: false, error: "file field required" }, 400);
+  const stored = await storeUploadedFile(c, { file, resourceType: JV_ATTACH_RESOURCE, resourceId: je.id });
+  if (!stored.ok) return c.json({ success: false, error: stored.error }, stored.status);
+  await emitAudit(c, { resource: "journals", resourceId: je.id, action: "attach", after: stored.data });
+  return c.json({ success: true, data: stored.data }, 201);
+});
+
+app.delete("/journals/:id/attachments/:fileId", async (c) => {
+  const denied = await requirePermission(c, "accounting", "update");
+  if (denied) return denied;
+  const orgId = getOrgId(c);
+  const je = await journalForAttach(c.var.DB, orgId, c.req.param("id"));
+  if (!je) return c.json({ success: false, error: "Journal entry not found" }, 404);
+  if (!je.active) return c.json({ success: false, error: "A voided or reversed journal's attachments are kept as evidence" }, 400);
+  if (je.status !== "DRAFT") return c.json({ success: false, error: "Evidence is locked once a journal is posted" }, 400);
+  const fileId = c.req.param("fileId");
+  // The file must belong to THIS journal — never delete by id alone.
+  const own = await c.var.DB.prepare(
+    "SELECT id FROM file_assets WHERE id = ? AND orgId = ? AND resourceType = ? AND resourceId = ?",
+  ).bind(fileId, orgId, JV_ATTACH_RESOURCE, je.id).first<{ id: string }>();
+  if (!own) return c.json({ success: false, error: "Attachment not found on this journal" }, 404);
+  const removed = await removeStoredFile(c, fileId);
+  if (!removed.ok) return c.json({ success: false, error: removed.error }, removed.status);
+  await emitAudit(c, { resource: "journals", resourceId: je.id, action: "detach", before: { fileId } });
+  return c.json({ success: true });
+});
+
+// ---------------------------------------------------------------------------
 // AR CONTROL (Phase 2, 2026-06)
 //
 // "Can the debtor control account be trusted?" in one screen:
@@ -1944,7 +2147,7 @@ app.get("/ar-control", async (c) => {
     .filter((a) => a.code !== "305-0000")
     .reduce((s, a) => s + a.balanceSen, 0);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmdMY();
   type AgingRow = {
     customerId: string;
     customerName: string;
@@ -2036,6 +2239,7 @@ app.get("/customer-statement", async (c) => {
   }
   const from = c.req.query("from") || "";
   const to = c.req.query("to") || "9999-12-31";
+  await ensureCnAllocations(c.var.DB);
   const [cust, invRes, payRes, cnRes, dnRes] = await Promise.all([
     c.var.DB.prepare(
       "SELECT id, name, code, outstandingSen FROM customers WHERE id = ?",
@@ -2060,7 +2264,8 @@ app.get("/customer-statement", async (c) => {
       .bind(customerId)
       .all<{ receiptNumber: string; date: string; amount: number; status: string; method: string }>(),
     c.var.DB.prepare(
-      `SELECT noteNumber, invoiceId, date, totalAmount, status FROM credit_notes
+      // One row per credited invoice (a note may credit several).
+      `SELECT noteNumber, invoiceId, date, totalAmount, status FROM ${CN_PER_INVOICE_SQL} credit_notes
         WHERE customerId = ? AND status IN ('APPROVED','POSTED')`,
     )
       .bind(customerId)
@@ -2114,7 +2319,7 @@ app.get("/customer-statement", async (c) => {
         creditSen: 0,
       });
   }
-  for (const n of cnRes.results ?? [])
+  for (const n of foldCnRowsByNote(cnRes.results ?? []))
     lines.push({
       date: n.date ?? "",
       ref: n.noteNumber,
@@ -2216,20 +2421,9 @@ function rowToPcn(r: PcnRow) {
   };
 }
 
+// PCN-YYMM-NNN — Settings' prefix, highest + 1 (nextSelfNumber).
 async function nextPcnNo(db: Env["Variables"]["DB"]): Promise<string> {
-  const now = new Date();
-  const yymm = `${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, "0")}`;
-  const prefix = `PCN-${yymm}-`;
-  const res = await db
-    .prepare(
-      "SELECT noteNumber FROM purchase_credit_notes WHERE noteNumber LIKE ? ORDER BY noteNumber DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ noteNumber: string }>();
-  if (!res) return `${prefix}001`;
-  const seq = parseInt(res.noteNumber.replace(prefix, ""), 10);
-  if (!Number.isFinite(seq)) return `${prefix}001`;
-  return `${prefix}${String(seq + 1).padStart(3, "0")}`;
+  return nextSelfNumber(db, "PCN");
 }
 
 app.get("/purchase-credit-notes", async (c) => {
@@ -2523,7 +2717,7 @@ app.put("/purchase-credit-notes/:id", async (c) => {
       if (!alloc.ok) {
         return c.json({ success: false, error: alloc.error }, 400);
       }
-      const today = new Date().toISOString().slice(0, 10);
+      const today = todayYmdMY();
       for (const ap of alloc.applied) {
         statements.push(
           c.var.DB.prepare(
@@ -2583,8 +2777,7 @@ app.put("/purchase-credit-notes/:id", async (c) => {
 // double-counting a prior edit's reversed pair.
 let _pendingPcnStatusMigration: Promise<void> | null = null;
 function ensurePcnCancellable(db: D1Database): Promise<void> {
-  if (_pendingPcnStatusMigration) return _pendingPcnStatusMigration;
-  _pendingPcnStatusMigration = (async () => {
+  return memoizeSelfApply(() => _pendingPcnStatusMigration, (p) => { _pendingPcnStatusMigration = p; }, async () => {
     await runSelfApply(db, "accounting", [
       "ALTER TABLE purchase_credit_notes DROP CONSTRAINT IF EXISTS purchase_credit_notes_status_check",
       "ALTER TABLE purchase_credit_notes DROP CONSTRAINT IF EXISTS purchase_credit_notes_status_chk",
@@ -2592,11 +2785,7 @@ function ensurePcnCancellable(db: D1Database): Promise<void> {
         "CHECK (status IN ('DRAFT','POSTED','CANCELLED'))",
       "ALTER TABLE ledger_journal_entries ADD COLUMN IF NOT EXISTS hidden INTEGER NOT NULL DEFAULT 0",
     ]);
-  })().catch((err) => {
-    _pendingPcnStatusMigration = null;
-    throw err;
   });
-  return _pendingPcnStatusMigration;
 }
 
 // POST /purchase-credit-notes/:id/restate — edit a POSTED supplier discount IN
@@ -2851,31 +3040,34 @@ app.post("/purchase-credit-notes/:id/void", async (c) => {
       "UPDATE suppliers SET outstandingSen = outstandingSen + ? WHERE id = ?",
     ).bind(gross, existing.supplierId),
   ];
-  // Reverse the GL once: read whichever legs are CURRENTLY visible (the
-  // original post, or — if this note was edited via /restate first — the
-  // latest restate; `hidden = 0` always names exactly one live set) and post
-  // their mirror, then hide the lot (both cancel, so nothing of this note's
-  // GL impact stays visible — matches the void/delete convention used
-  // elsewhere, e.g. lifecycle-machine.ts's `hiddenTargets`).
-  if (
-    (await ledgerHasSource(c.var.DB, orgId, "purchase_credit_note", id)) &&
-    !(await ledgerHasSource(c.var.DB, orgId, "purchase_credit_note_void", id))
-  ) {
-    const orig =
-      (
-        await c.var.DB.prepare(
-          "SELECT accountCode, debitSen, creditSen FROM ledger_journal_entries WHERE hidden = 0 AND sourceType LIKE 'purchase_credit_note%' AND sourceId = ? AND orgId = ?",
-        )
-          .bind(id, orgId)
-          .all<Record<string, unknown>>()
-      ).results ?? [];
+  // Reverse the GL: read whichever legs are CURRENTLY visible (the original
+  // post, or — if this note was edited via /restate, or brought back via
+  // /restore — the latest one; `hidden = 0` always names exactly one live
+  // set) and post their mirror, then hide the lot (both cancel, so nothing of
+  // this note's GL impact stays visible — matches the void/delete convention
+  // used elsewhere, e.g. lifecycle-machine.ts's `hiddenTargets`). The first
+  // cancel's mirror is purchase_credit_note_void; a later one (a note restored
+  // and cancelled again, 2026-10-20) takes a stamped restate reversal, since a
+  // source's leg numbers are unique. Nothing live → nothing to reverse.
+  const orig =
+    (
+      await c.var.DB.prepare(
+        "SELECT accountCode, debitSen, creditSen FROM ledger_journal_entries WHERE hidden = 0 AND sourceType LIKE 'purchase_credit_note%' AND sourceId = ? AND orgId = ?",
+      )
+        .bind(id, orgId)
+        .all<Record<string, unknown>>()
+    ).results ?? [];
+  if (orig.length) {
+    const revType = (await ledgerHasSource(c.var.DB, orgId, "purchase_credit_note_void", id))
+      ? `purchase_credit_note_restate_rev:${Date.now()}`
+      : "purchase_credit_note_void";
     const actorUserId =
       (c as unknown as { get: (k: string) => string | undefined }).get(
         "userId",
       ) ?? null;
     const revLegs: LedgerEntryInput[] = orig.map((l, i) => ({
       id: `lje-${crypto.randomUUID().slice(0, 12)}`,
-      sourceType: "purchase_credit_note_void",
+      sourceType: revType,
       sourceId: id,
       legNo: i + 1,
       accountCode: String(l.accountCode ?? l.account_code ?? ""),
@@ -2937,6 +3129,100 @@ app.post("/purchase-credit-notes/:id/void", async (c) => {
     .bind(id)
     .first<PcnRow>();
   return c.json({ success: true, data: rowToPcn(updated!) });
+});
+
+// POST /purchase-credit-notes/:id/restore — bring a CANCELLED supplier
+// discount back (owner 2026-10-20, from the design list 「要」). It is posted
+// again as it stood: the supplier owes its amount less again and its legs are
+// posted afresh under a stamped restate source (DR 400-0000 / CR the purchase
+// accounts its lines map to — the same as when it was first posted); the
+// cancelled set stays hidden. Its earlier knock-offs against bills are NOT put
+// back — the cancel re-opened those bills and they may have been paid since.
+// Cancel it again and it reverses as usual.
+app.post("/purchase-credit-notes/:id/restore", async (c) => {
+  const denied = await requirePermission(c, "accounting", "update");
+  if (denied) return denied;
+  await ensurePcnCancellable(c.var.DB);
+  const id = c.req.param("id");
+  const existing = await c.var.DB.prepare(
+    "SELECT * FROM purchase_credit_notes WHERE id = ?",
+  )
+    .bind(id)
+    .first<PcnRow>();
+  if (!existing) {
+    return c.json({ success: false, error: "Purchase CN not found" }, 404);
+  }
+  if (existing.status !== "CANCELLED") {
+    return c.json({ success: false, error: `Only a cancelled supplier discount can be restored (${existing.noteNumber} is ${existing.status}).` }, 409);
+  }
+  const orgId = getOrgId(c);
+  const gross = Number(existing.totalAmount) || 0;
+  try {
+    let items: PcnItem[] = [];
+    try {
+      items = JSON.parse(existing.items ?? "[]") as PcnItem[];
+    } catch {
+      items = [];
+    }
+    const { mapPurchaseLinesToAccounts } = await import("./purchase-invoices");
+    const { bucket, pdefault } = await mapPurchaseLinesToAccounts(
+      c.var.DB,
+      items.map((it) => ({ mc: it.materialCode ?? null, amt: Math.round(it.quantity * it.unitPriceSen), lt: it.lineType })),
+    );
+    const sumLines = Object.values(bucket).reduce((s, v) => s + v, 0);
+    if (sumLines !== gross) bucket[pdefault] = (bucket[pdefault] ?? 0) + (gross - sumLines);
+    const actorUserId = (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
+    const postSource = `purchase_credit_note_restate_post:${Date.now()}`;
+    let legNo = 1;
+    const legs: LedgerEntryInput[] = [{
+      id: `lje-${crypto.randomUUID().slice(0, 12)}`,
+      sourceType: postSource,
+      sourceId: id,
+      legNo: legNo++,
+      accountCode: "400-0000",
+      debitSen: gross,
+      creditSen: 0,
+      description: `Purchase CN ${existing.noteNumber} · ${existing.supplierName} (restored)`,
+      actorUserId,
+      orgId,
+    }];
+    for (const [acct, amt] of Object.entries(bucket)) {
+      if (amt === 0) continue;
+      legs.push({
+        id: `lje-${crypto.randomUUID().slice(0, 12)}`,
+        sourceType: postSource,
+        sourceId: id,
+        legNo: legNo++,
+        accountCode: acct,
+        debitSen: 0,
+        creditSen: amt,
+        description: `Purchase CN ${existing.noteNumber} · return/credit (restored)`,
+        actorUserId,
+        orgId,
+      });
+    }
+    const { statements: ledgerStmts } = gross > 0
+      ? await buildJournalEntryStatements(c.var.DB, orgId, legs, { docDate: existing.date ?? null })
+      : { statements: [] as D1PreparedStatement[] };
+    await c.var.DB.batch([
+      c.var.DB.prepare("UPDATE purchase_credit_notes SET status = 'POSTED', updatedAt = ? WHERE id = ?")
+        .bind(new Date().toISOString(), id),
+      c.var.DB.prepare("UPDATE suppliers SET outstandingSen = GREATEST(0, outstandingSen - ?) WHERE id = ?")
+        .bind(gross, existing.supplierId),
+      ...ledgerStmts,
+      c.var.DB.prepare(
+        `UPDATE ledger_journal_entries SET hidden = 1
+          WHERE sourceId = ? AND orgId = ? AND sourceType LIKE 'purchase_credit_note%' AND sourceType <> ?`,
+      ).bind(id, orgId, postSource),
+    ]);
+    const updated = await c.var.DB.prepare("SELECT * FROM purchase_credit_notes WHERE id = ?").bind(id).first<PcnRow>();
+    await emitAudit(c, { resource: "accounting", resourceId: id, action: "restore", before: rowToPcn(existing), after: updated ? rowToPcn(updated) : null });
+    return c.json({ success: true, data: rowToPcn(updated!) });
+  } catch (e) {
+    if (e instanceof ClosedYearError) return c.json({ success: false, error: e.message }, 400);
+    console.error(`[ledger] PCN ${id} restore failed:`, e);
+    return c.json({ success: false, error: "Failed to restore the supplier discount — nothing was changed. Retry, and report if it persists." }, 500);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -3054,7 +3340,7 @@ app.get("/ap-control", async (c) => {
     .filter((a) => a.code !== "405-0000")
     .reduce((s, a) => s + a.balanceSen, 0);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmdMY();
   type ApAging = {
     supplierId: string;
     supplierName: string;
@@ -3341,7 +3627,7 @@ app.get("/ap-reconciliation", async (c) => {
   return c.json({
     success: true,
     data: {
-      asOf: new Date().toISOString().slice(0, 10),
+      asOf: todayYmdMY(),
       openingDate: obDateRc ?? null,
       controls,
       tradeControlSen,
@@ -3514,7 +3800,7 @@ app.get("/ar-reconciliation", async (c) => {
   return c.json({
     success: true,
     data: {
-      asOf: new Date().toISOString().slice(0, 10),
+      asOf: todayYmdMY(),
       openingDate: obDateArc ?? null,
       controls,
       tradeControlSen,
@@ -3810,11 +4096,12 @@ app.get("/debtor-ledger", async (c) => {
   if (denied) return denied;
   const from = c.req.query("from") || "";
   const to = c.req.query("to") || "9999-12-31";
+  await ensureCnAllocations(c.var.DB);
   const [custRes, invRes, payRes, cnRes, dnRes] = await Promise.all([
     c.var.DB.prepare("SELECT id, name, code FROM customers").all<{ id: string; name: string; code: string }>(),
     c.var.DB.prepare(`SELECT id, customerId, invoiceNo, invoiceDate, totalSen, isOpening FROM invoices WHERE status NOT IN ('DRAFT','CANCELLED')`).all<{ id: string; customerId: string; invoiceNo: string; invoiceDate: string; totalSen: number; isOpening: number | null }>(),
     c.var.DB.prepare(`SELECT customerId, receiptNumber, date, amount, status FROM payment_records WHERE id NOT IN (SELECT sourceId FROM document_lifecycle WHERE sourceType = 'payment' AND state IN ('VOID','DELETED'))`).all<{ customerId: string; receiptNumber: string; date: string; amount: number; status: string }>(),
-    c.var.DB.prepare(`SELECT customerId, invoiceId, noteNumber, date, totalAmount, status FROM credit_notes WHERE status IN ('APPROVED','POSTED')`).all<{ customerId: string; invoiceId: string | null; noteNumber: string; date: string; totalAmount: number; status: string }>(),
+    c.var.DB.prepare(`SELECT customerId, invoiceId, noteNumber, date, totalAmount, status FROM ${CN_PER_INVOICE_SQL} credit_notes WHERE status IN ('APPROVED','POSTED')`).all<{ customerId: string; invoiceId: string | null; noteNumber: string; date: string; totalAmount: number; status: string }>(),
     c.var.DB.prepare(`SELECT customerId, invoiceId, noteNumber, date, totalAmount, status FROM debit_notes WHERE status = 'POSTED'`).all<{ customerId: string; invoiceId: string | null; noteNumber: string; date: string; totalAmount: number; status: string }>(),
   ]);
   const byParty = new Map<string, LedgerLine[]>();
@@ -3827,7 +4114,7 @@ app.get("/debtor-ledger", async (c) => {
     push(p.customerId, { date: p.date ?? "", ref: p.receiptNumber, type: "RECEIPT", debitSen: 0, creditSen: Number(p.amount) || 0 });
     if (p.status === "BOUNCED") push(p.customerId, { date: p.date ?? "", ref: p.receiptNumber, type: "BOUNCED", debitSen: Number(p.amount) || 0, creditSen: 0 });
   }
-  for (const n of cnRes.results ?? []) push(n.customerId, { date: n.date ?? "", ref: n.noteNumber, type: "CREDIT_NOTE", debitSen: 0, creditSen: Number(n.totalAmount) || 0 });
+  for (const n of foldCnRowsByNote(cnRes.results ?? [])) push(n.customerId, { date: n.date ?? "", ref: n.noteNumber, type: "CREDIT_NOTE", debitSen: 0, creditSen: Number(n.totalAmount) || 0 });
   for (const n of dnRes.results ?? []) push(n.customerId, { date: n.date ?? "", ref: n.noteNumber, type: "DEBIT_NOTE", debitSen: Number(n.totalAmount) || 0, creditSen: 0 });
 
   const obDateDl = await getOpeningDate(c.var.DB);
@@ -4260,9 +4547,10 @@ app.post("/other-party-bills", async (c) => {
 
     const partyType = party.type as PartyType;
     const { subtotalSen, totalSen } = computeBillTotals(items, taxSen);
+    // OCB / ODB, or the prefix Settings gave them (Document Numbering).
     const billNo = await issueDocNumberWithPrefix(
       c.var.DB,
-      prefixForPartyType(partyType),
+      await docTypePrefix(c.var.DB, prefixForPartyType(partyType) === "OCB" ? "OCB" : "ODB"),
       billDate,
     );
     const billId = `opb-${crypto.randomUUID().slice(0, 10)}`;
@@ -4899,6 +5187,81 @@ app.get("/ap-invoices", async (c) => {
   return c.json({ success: true, data: { rows: filtered, totals } });
 });
 
+// ---------------------------------------------------------------------------
+// GET /ar-invoices — everything owed to us on paper in one list (owner
+// 2026-10-21 「我没发现ar invoice 在我的debtor part」 / 「这个other debtor bill
+// 里面…我希望只有bill，然后…ar invoice 一起放进来，像creditor 的ap invoice」 →
+// 「可以」): sales invoices (INV) and other-debtor bills (OD), the debtor twin of
+// /ap-invoices. An invoice dated before the books opened and not keyed as an
+// opening invoice is BEFORE_OPENING: its balance is in the opening balance, so
+// it owes nothing here — the open figures match Debtor Aging's.
+// ---------------------------------------------------------------------------
+app.get("/ar-invoices", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const orgId = getOrgId(c);
+  const [odRes, invRes, openingDate] = await Promise.all([
+    c.var.DB.prepare(
+      `SELECT b.id, b.billNo, b.partyId, b.partyName, b.billDate, b.referenceNo, b.description, b.totalSen, b.paidAmountSen, b.status,
+              dl.state AS lifecycleState
+         FROM other_party_bills b
+         LEFT JOIN document_lifecycle dl ON dl.orgId = b.orgId AND dl.sourceType = 'other_party_bill' AND dl.sourceId = b.billNo
+        WHERE b.orgId = ? AND b.partyType = 'DEBTOR' AND (dl.state IS NULL OR dl.state <> 'DELETED')`,
+    ).bind(orgId).all<Record<string, unknown>>(),
+    c.var.DB.prepare(
+      `SELECT id, invoiceNo, customerId, customerName, doNo, invoiceDate, dueDate, totalSen, paidAmount, status, isOpening
+         FROM invoices
+        WHERE status <> 'DRAFT'`,
+    ).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] })),
+    getOpeningDate(c.var.DB),
+  ]);
+  type ArRow = {
+    kind: "OD" | "INV"; id: string; no: string; customer: string; partyId: string; ref: string; date: string; dueDate: string | null;
+    description: string; totalSen: number; receivedSen: number; outstandingSen: number;
+    status: "OPEN" | "PAID" | "CANCELLED" | "BEFORE_OPENING"; opening: boolean;
+  };
+  const rows: ArRow[] = [];
+  for (const b of odRes.results ?? []) {
+    const total = Math.round(Number(b.totalSen ?? b.total_sen) || 0);
+    const paid = Math.round(Number(b.paidAmountSen ?? b.paid_amount_sen) || 0);
+    const lc = String(b.lifecycleState ?? b.lifecycle_state ?? "ACTIVE");
+    const st = String(b.status ?? "");
+    const rowStatus = lc !== "ACTIVE" || st === "CANCELLED" || st === "VOID" ? "CANCELLED" : total - paid <= 0 ? "PAID" : "OPEN";
+    rows.push({
+      kind: "OD", id: String(b.id), no: String(b.billNo ?? b.bill_no ?? ""), customer: String(b.partyName ?? b.party_name ?? ""),
+      partyId: String(b.partyId ?? b.party_id ?? ""), ref: String(b.referenceNo ?? b.reference_no ?? ""),
+      date: String(b.billDate ?? b.bill_date ?? "").slice(0, 10), dueDate: null, description: String(b.description ?? ""),
+      totalSen: total, receivedSen: paid, outstandingSen: rowStatus === "OPEN" ? total - paid : 0, status: rowStatus, opening: false,
+    });
+  }
+  for (const i of invRes.results ?? []) {
+    const total = Math.round(Number(i.totalSen ?? i.total_sen) || 0);
+    const paid = Math.round(Number(i.paidAmount ?? i.paid_amount) || 0);
+    const st = String(i.status ?? "");
+    const date = String(i.invoiceDate ?? i.invoice_date ?? "").slice(0, 10);
+    const isOpening = !!Number(i.isOpening ?? i.is_opening ?? 0);
+    const rowStatus = st === "CANCELLED" || st === "VOID" ? "CANCELLED"
+      : st === "PAID" || total - paid <= 0 ? "PAID"
+      : rowBeforeOpening(date, openingDate, isOpening) ? "BEFORE_OPENING"
+      : "OPEN";
+    rows.push({
+      kind: "INV", id: String(i.id), no: String(i.invoiceNo ?? i.invoice_no ?? ""), customer: String(i.customerName ?? i.customer_name ?? ""),
+      partyId: String(i.customerId ?? i.customer_id ?? ""), ref: String(i.doNo ?? i.do_no ?? ""),
+      date, dueDate: (i.dueDate ?? i.due_date) ? String(i.dueDate ?? i.due_date).slice(0, 10) : null, description: "",
+      totalSen: total, receivedSen: paid, outstandingSen: rowStatus === "OPEN" ? total - paid : 0, status: rowStatus, opening: isOpening,
+    });
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no));
+  const open = rows.filter((r) => r.status === "OPEN");
+  const totals = {
+    openSen: open.reduce((s, r) => s + r.outstandingSen, 0),
+    openCount: open.length,
+    invOpenSen: open.filter((r) => r.kind === "INV").reduce((s, r) => s + r.outstandingSen, 0),
+    odOpenSen: open.filter((r) => r.kind === "OD").reduce((s, r) => s + r.outstandingSen, 0),
+  };
+  return c.json({ success: true, data: { rows, totals, openingDate } });
+});
+
 app.delete("/other-party-bills/:billNo", async (c) => {
   const denied = await requirePermission(c, "accounting", "delete");
   if (denied) return denied;
@@ -5269,7 +5632,7 @@ app.get("/audit-log", async (c) => {
 // (finance backlog item 10 part 2): header and lines ("account amount; …").
 async function pvAuditSnapshot(db: Env["Variables"]["DB"], id: string): Promise<Record<string, unknown> | null> {
   try {
-    const h = await db.prepare("SELECT date, payee, description, payFrom, totalSen FROM payment_vouchers WHERE id = ?").bind(id).first<Record<string, unknown>>();
+    const h = await db.prepare("SELECT date, payee, description, reference, payFrom, totalSen FROM payment_vouchers WHERE id = ?").bind(id).first<Record<string, unknown>>();
     if (!h) return null;
     const ls = await db.prepare("SELECT accountCode, amountSen FROM payment_voucher_lines WHERE voucherId = ? ORDER BY lineOrder").bind(id).all<Record<string, unknown>>();
     const sen = (v: unknown) => ((Number(v) || 0) / 100).toFixed(2);
@@ -5277,6 +5640,7 @@ async function pvAuditSnapshot(db: Env["Variables"]["DB"], id: string): Promise<
       date: h.date ?? null,
       payee: h.payee ?? null,
       description: h.description ?? null,
+      reference: h.reference ?? null,
       payFrom: h.payFrom ?? h.pay_from ?? null,
       total: sen(h.totalSen ?? h.total_sen),
       lines: (ls.results ?? []).map((l) => `${String(l.accountCode ?? l.account_code ?? "")} ${sen(l.amountSen ?? l.amount_sen)}`).join("; "),
@@ -5313,6 +5677,8 @@ const CHANGE_LOG_RESOURCES = [
   // Recorded since item 10 part 2.
   "chart-of-accounts", "journals", "other-parties", "other-party-bills", "payment-vouchers", "official-receipts", "fund-transfers", "finance-settings",
   "fixed-assets", "bank-reco", "cash-position", "opening-balance", "stock-take", "material-opening-stock",
+  // Setup › Currency & FX (2026-10-20): rates, currencies, the FX accounts.
+  "fx-settings",
 ];
 // An audit resource → the ledger's name for the same document.
 const AUDIT_DOC_TYPE: Record<string, string> = {
@@ -5517,37 +5883,39 @@ app.get("/change-log", async (c) => {
 // excluding voided/deleted) and buckets by age. Returns the aging rows plus
 // the raw unpaid bills (for the bills page's per-party drill-down).
 // ---------------------------------------------------------------------------
-app.get("/other-party-aging", async (c) => {
-  const denied = await requirePermission(c, "accounting", "read");
-  if (denied) return denied;
-  await ensureOtherPartyBillOpening(c.var.DB);
-  const orgId = getOrgId(c);
-  const type = c.req.query("type");
-  if (type !== "DEBTOR" && type !== "CREDITOR") {
-    return c.json({ success: false, error: "type must be DEBTOR or CREDITOR" }, 400);
-  }
-  // As at a past date (owner 2026-10-17): bills dated by then, each rolled
-  // back by the payments made on it after (src/api/lib/aging-as-at.ts).
-  const asOfQ = c.req.query("asOf") ?? "";
-  const asOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfQ) && asOfQ < new Date().toISOString().slice(0, 10) ? asOfQ : null;
-  const paidBack = asOf ? await otherPartyPaymentsAfter(c.var.DB, orgId, asOf) : null;
+// The bills of one side, still owed — live, or as at a past date (owner
+// 2026-10-17): bills dated by then, each rolled back by the payments made on
+// it after (src/api/lib/aging-as-at.ts). GET /other-party-aging serves it
+// without the ids; the Cash Flow forecast reads the same bills with their ids,
+// for the item accounts each one was spent on.
+async function computeOtherPartyAging(
+  db: Env["Variables"]["DB"],
+  orgId: string,
+  type: "DEBTOR" | "CREDITOR",
+  asOf: string | null,
+) {
+  await ensureOtherPartyBillOpening(db);
+  const paidBack = asOf ? await otherPartyPaymentsAfter(db, orgId, asOf) : null;
   const rows =
     (
-      await c.var.DB.prepare(
+      await db.prepare(
         `SELECT b.id AS id, b.partyId AS partyId, b.partyName AS partyName, b.billNo AS billNo, b.billDate AS billDate,
                 (b.totalSen - b.paidAmountSen) AS amt, b.is_opening AS is_opening
            FROM other_party_bills b
            LEFT JOIN document_lifecycle dl
              ON dl.orgId = b.orgId AND dl.sourceType = 'other_party_bill' AND dl.sourceId = b.billNo
-          WHERE b.orgId = ? AND b.partyType = ? AND (${asOf ? "b.billDate <= ?" : "(b.totalSen - b.paidAmountSen) > 0"})
+          WHERE b.orgId = ? AND b.partyType = ? AND ${asOf ? "b.billDate IS NOT NULL" : "(b.totalSen - b.paidAmountSen) > 0"}
             AND (dl.state IS NULL OR dl.state NOT IN ('DELETED','VOID'))
           ORDER BY b.billDate ASC`,
       )
-        .bind(orgId, type, ...(asOf ? [asOf] : []))
+        .bind(orgId, type)
         .all<{ id: string; partyId: string; partyName: string; billNo: string; billDate: string; amt: number; is_opening?: number | null; isOpening?: number | null }>()
     ).results ?? [];
-  const obDateOpa = await getOpeningDate(c.var.DB);
-  const bills = rows
+  const obDateOpa = await getOpeningDate(db);
+  return rows
+    // As at a past date, the bills dated by then: kept here, not in the SQL,
+    // so the forecast's months share one read (shared-reads.ts).
+    .filter((r) => !asOf || r.billDate <= asOf)
     // opening bills (is_opening=1) bypass the floor — owner rule 2026-07-01.
     // As at a past date a pre-opening bill still counts for what was paid on
     // it AFTER the date: the opening balance held that much then (what it owes
@@ -5558,10 +5926,24 @@ app.get("/other-party-aging", async (c) => {
     // rows' columns (owner 2026-10-17, Finance v2).
     .map((r) => {
       const pre = rowBeforeOpening(r.billDate, obDateOpa, r.isOpening ?? r.is_opening);
-      return { partyId: r.partyId, partyName: r.partyName, billNo: r.billNo, billDate: r.billDate, outstandingSen: owedAt(pre ? 0 : r.amt, paidBack?.get(r.id) ?? 0), mo: agingBucketIdx(monthsOverdue(r.billDate, asOf ? asAtNow(asOf) : undefined)) };
+      return { id: r.id, partyId: r.partyId, partyName: r.partyName, billNo: r.billNo, billDate: r.billDate, outstandingSen: owedAt(pre ? 0 : r.amt, paidBack?.get(r.id) ?? 0), mo: agingBucketIdx(monthsOverdue(r.billDate, asOf ? asAtNow(asOf) : undefined)) };
     })
     .filter((b) => b.outstandingSen > 0);
-  const today = asOf ?? new Date().toISOString().slice(0, 10);
+}
+
+app.get("/other-party-aging", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const orgId = getOrgId(c);
+  const type = c.req.query("type");
+  if (type !== "DEBTOR" && type !== "CREDITOR") {
+    await ensureOtherPartyBillOpening(c.var.DB);
+    return c.json({ success: false, error: "type must be DEBTOR or CREDITOR" }, 400);
+  }
+  const asOfQ = c.req.query("asOf") ?? "";
+  const asOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfQ) && asOfQ < todayYmdMY() ? asOfQ : null;
+  const bills = (await computeOtherPartyAging(c.var.DB, orgId, type, asOf)).map(({ id: _id, ...b }) => b);
+  const today = asOf ?? todayYmdMY();
   return c.json({ success: true, data: { aging: bucketAging(bills, today), bills, ...(asOf ? { asOf } : {}) } });
 });
 
@@ -5952,7 +6334,7 @@ app.get("/stock-map/effective", async (c) => {
 app.get("/trial-balance", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
-  const asOf = c.req.query("asOf") || new Date().toISOString().slice(0, 10);
+  const asOf = c.req.query("asOf") || todayYmdMY();
   // Multi-company (Phase 1): OPTIONAL ?orgId= / ?company= scopes the TB to one
   // company. Absent → today's consolidated trial balance, byte-identical.
   const coFilter = companyFilter(c, "orgId");
@@ -6541,7 +6923,7 @@ app.post("/year-close", async (c) => {
       fyEnd?: string;
     };
     const fyEndIso = body.fyEnd || lastEndedFyeIso(new Date(), await getFySchedule(c.var.DB));
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayYmdMY();
     if (fyEndIso >= today) {
       return c.json(
         {
@@ -6786,7 +7168,7 @@ const GROUP_DESCRIPTIONS: Record<string, string> = {
 // The effective stock map = built-in defaults overlaid with the owner's
 // kv_config `coa_stock_map` override (same shape). Single reader so the
 // P&L, stock summary and closing-stock posting all see one truth.
-async function getStockMap(
+async function getStockMapUntimed(
   db: Env["Variables"]["DB"],
 ): Promise<typeof DEFAULT_STOCK_MAP> {
   try {
@@ -6806,6 +7188,7 @@ async function getStockMap(
   }
   return DEFAULT_STOCK_MAP;
 }
+const getStockMap = timedFn("stock-map", getStockMapUntimed);
 
 async function liveInventory(
   db: Env["Variables"]["DB"],
@@ -6816,8 +7199,10 @@ async function liveInventory(
   fg: number;
   total: number;
 }> {
+  // Both loads once per read request (requestMemo, 2026-10-19): /pl values the
+  // opening and the closing month together — two full reads of the same rows.
   const [clRes, rmRes] = await Promise.all([
-    db
+    requestMemo("cost-ledger:live-inventory", () => db
       .prepare(
         "SELECT type, itemType, itemId, direction, totalCostSen, date FROM cost_ledger",
       )
@@ -6828,10 +7213,10 @@ async function liveInventory(
         direction: string;
         totalCostSen: number;
         date: string;
-      }>(),
-    db
+      }>()),
+    requestMemo("raw-materials:groups", () => db
       .prepare("SELECT id, itemGroup FROM raw_materials")
-      .all<{ id: string; itemGroup: string }>(),
+      .all<{ id: string; itemGroup: string }>()),
   ]);
   const grp = new Map<string, string>();
   for (const r of rmRes.results ?? []) grp.set(r.id, r.itemGroup || "OTHER");
@@ -7407,6 +7792,10 @@ interface DocDateCtx {
     postedAt: string | null | undefined,
   ) => string;
   openingDate: string | null;
+  // Set on a context whose docDate differs from the plain one (the P&L's
+  // "By goods received" view, withReceivedDates): the request-wide ledger memos
+  // are keyed by it so the two datings never share a prepared ledger.
+  memoTag?: string;
   // Per-request memo for glWindowSigned (key `${startYm}|${endYm}`). The
   // periodic-inventory stock chain re-reads overlapping windows; cached
   // results are shared and must be treated as READ-ONLY by callers.
@@ -7459,6 +7848,20 @@ async function labourInjectionLines(
 ): Promise<{ account: string; sen: number }[]> {
   const hit = memo?.get(ym);
   if (hit) return hit;
+  const { byDept, map } = await labourDeptAggFor(db, orgId, ym);
+  const lines = byDept.length && map ? labourDebitLines(byDept, map) : [];
+  memo?.set(ym, lines);
+  return lines;
+}
+
+// A month's labour per home department, as the P&L injects it (one source for
+// labourInjectionLines and GET /forecast/dept-actuals, so a department's
+// Actual on the Forecast P&L is exactly the gross the P&L puts on its account).
+async function labourDeptAggFor(
+  db: Env["Variables"]["DB"],
+  orgId: string,
+  ym: string,
+): Promise<{ byDept: LabourDeptAgg[]; map: LabourMap | null }> {
   // The month still running (owner 2026-10-12 「任何的 payroll 还没 confirm 都拿
   // 这个新卡显示的数据」): labour TO DATE — the Labor Cost page's "Labor Cost
   // incl. EPF & Allowances" card, split by home department and EPF / SOCSO /
@@ -7484,9 +7887,7 @@ async function labourInjectionLines(
         socsoEmployeeSen: 0,
         eisEmployeeSen: 0,
       }));
-      const tdLines = tdByDept.length ? labourDebitLines(tdByDept, tdMap) : [];
-      memo?.set(ym, tdLines);
-      return tdLines;
+      return { byDept: tdByDept, map: tdMap };
     } catch { /* unreadable → the whole-month figures below, as before */ }
   }
   let byDept: LabourDeptAgg[] = [];
@@ -7518,9 +7919,7 @@ async function labourInjectionLines(
       }));
     } catch { byDept = []; }
   }
-  const lines = byDept.length && map ? labourDebitLines(byDept, map) : [];
-  memo?.set(ym, lines);
-  return lines;
+  return { byDept, map };
 }
 
 // Prior-cumulative P&L balances (the old accountant's TB as at the month-end
@@ -7567,7 +7966,7 @@ type PnlTrace = {
   extra: { kind: "payroll" | "opening_slice" | "estimate"; ym: string; sen: number; fromYm?: string }[];
 };
 
-async function glWindowSigned(
+async function glWindowSignedUntimed(
   db: Env["Variables"]["DB"],
   orgId: string,
   startYm: string | null,
@@ -7578,17 +7977,20 @@ async function glWindowSigned(
   const memoKey = `${startYm ?? ""}|${endYm ?? ""}`;
   const cached = trace ? undefined : dc.glMemo?.get(memoKey);
   if (cached) return cached;
+  // Every window of a read request reads the same live legs and chart — loaded
+  // once (requestMemo; 2026-10-19 「优化加载速度」: the P&L statement asked for
+  // eight windows, eight full loads of the ledger). Shared rows: read-only here.
   const [legRes, coaRes] = await Promise.all([
-    db.prepare(trace
+    requestMemo(trace ? "ledger-legs:trace" : "ledger-legs", () => db.prepare(trace
       ? "SELECT id, accountCode, sourceId, debitSen, creditSen, postedAt, sourceType, description FROM ledger_journal_entries WHERE hidden = 0"
       : "SELECT accountCode, sourceId, debitSen, creditSen, postedAt, sourceType FROM ledger_journal_entries WHERE hidden = 0")
-      .all<{ id?: string; accountCode: string; sourceId: string; debitSen: number; creditSen: number; postedAt: string; sourceType: string; description?: string }>(),
-    db.prepare("SELECT code, name, type FROM chart_of_accounts").all<{ code: string; name: string; type: CoaRow["type"] }>(),
+      .all<{ id?: string; accountCode: string; sourceId: string; debitSen: number; creditSen: number; postedAt: string; sourceType: string; description?: string }>()),
+    requestMemo("coa-name-type", () => db.prepare("SELECT code, name, type FROM chart_of_accounts").all<{ code: string; name: string; type: CoaRow["type"] }>()),
   ]);
   const resolve = await loadAccountResolver(db);
   const { docDate, openingDate: obDate } = dc;
-  const net: GlWindow = new Map();
-  const openingNet: GlWindow = new Map(); // opening_balance(+reversal) legs, netted
+  let net: GlWindow = new Map();
+  let openingNet: GlWindow = new Map(); // opening_balance(+reversal) legs, netted
   // Salary accruals ALREADY in the GL, per month and ACCOUNT: any entry that
   // credits 410-0010 (a Labour-tab post OR a manual JV) marks the accounts its
   // debit legs touched. Those (month, account) pairs keep the owner's figures;
@@ -7598,8 +8000,26 @@ async function glWindowSigned(
   // WHOLE month, wiping the production 750-x auto-extract with it. Net of any
   // undo (BUG-2026-10-09-275): a Labour post that was unposted, or a voided JV,
   // records nothing — see src/lib/recorded-salary.ts.
-  const recordedSalaryAccts = recordedSalaryAccounts(salaryLegsIn(legRes.results ?? [], resolve, docDate, obDate), LABOUR_ACCRUAL_ACCT);
-  for (const l of legRes.results ?? []) {
+  // Window-independent — once per read request (requestMemo; the drill's own legs walk it fresh).
+  const recordedSalaryAccts = trace
+    ? recordedSalaryAccounts(salaryLegsIn(legRes.results ?? [], resolve, docDate, obDate), LABOUR_ACCRUAL_ACCT)
+    : await requestMemo(`ledger-recorded-salary${dc.memoTag ?? ""}`, async () => recordedSalaryAccounts(salaryLegsIn(legRes.results ?? [], resolve, docDate, obDate), LABOUR_ACCRUAL_ACCT));
+  if (!trace) {
+    // The legs dated and resolved ONCE per read request (src/lib/ledger-window.ts;
+    // 2026-10-19 「优化加载速度」: the P&L statement's eight windows walked every
+    // leg eight times); the window adds up the months it covers. Same figures,
+    // same account order as the loop below, which a drill still runs because it
+    // lists the legs one by one.
+    const prep = await requestMemo(`ledger-prepared${dc.memoTag ?? ""}`, async () => prepareLedger(legRes.results ?? [], {
+      docDate,
+      resolve,
+      isBeforeOpening: (sourceType, dd) => legBeforeOpening(sourceType, dd, obDate),
+      isOpening: isOpeningSource,
+    }));
+    net = windowNet(prep, startYm, endYm);
+    openingNet = prep.openingNet;
+  }
+  if (trace) for (const l of legRes.results ?? []) {
     const dd = docDate(l.sourceType, l.sourceId, l.postedAt); // by document date
     if (legBeforeOpening(l.sourceType, dd, obDate)) continue; // pre-opening: not extracted
     // Opening-balance legs carry the CUMULATIVE-to-opening P&L balances — they
@@ -7675,6 +8095,7 @@ async function glWindowSigned(
   if (!trace) dc.glMemo?.set(memoKey, out);
   return out;
 }
+const glWindowSigned = timedFn("gl-window", glWindowSignedUntimed);
 
 // ---------------------------------------------------------------------------
 // loadMaterialCost (F6 T4b) — read-only FIFO material cost for a P&L window.
@@ -7767,6 +8188,10 @@ type MaterialCostData = {
   // uses this for the trading-account PURCHASE line INSTEAD of GRN receipts;
   // OPENING/CLOSING stay GRN/FIFO and CONSUMED re-balances. See materialWindow.
   piPurchaseCum: Map<string, Map<string, number>>;
+  // The same purchase, dated by when the goods arrived (purchase_invoices.received_date,
+  // falling back to the invoice date) — the P&L's "By goods received" view
+  // (owner 2026-12-02). See src/api/lib/pi-received-date.ts.
+  piPurchaseCumReceived: Map<string, Map<string, number>>;
   // Month-end stock-take (owner periodic option): group → ym → closing value sen.
   // materialWindow uses it as the period closing (override FIFO) where present.
   stockTakeByGroupYm: Map<string, Map<string, number>>;
@@ -7799,7 +8224,7 @@ type MaterialCostData = {
   };
 };
 
-async function loadMaterialCostData(
+async function loadMaterialCostDataUntimed(
   db: Env["Variables"]["DB"],
   orgId: string,
   lastYm: string,
@@ -7809,9 +8234,11 @@ async function loadMaterialCostData(
   // any window ending <= lastYm, so they're dropped while assembling.
   const matEndIso = monthEndIso(lastYm);
   // 0. Ensure the opening-stock tables exist (deploys don't run migrations).
-  await ensureMaterialOpeningStock(db);
-  await ensureInventoryOpening(db);
-  await ensureStockTake(db);
+  await timed("mat-ensure", async () => {
+    await ensureMaterialOpeningStock(db);
+    await ensureInventoryOpening(db);
+    await ensureStockTake(db);
+  });
 
   // 0a. Cutover day: global kv `material_opening_date`, else the earliest
   //     as_of_date on file. Only GRN/issue movements strictly AFTER the cutover
@@ -7869,7 +8296,7 @@ async function loadMaterialCostData(
   //      and the cost_ledger RM_ISSUE / ADJUSTMENT rows. Loaded in parallel.
   //      (cost_ledger is read whole — same pattern as stockSummaryRange — and
   //      filtered in JS; LABOR / FG rows are reused for WIP / FG below.)
-  const [grnRes, piRes, clRes, poRes, fgbRes, fguRes] = await Promise.all([
+  const [grnRes, piRes, clRes, poRes, fgbRes, fguRes] = await timed("mat-sources", () => Promise.all([
     db
       .prepare(
         `SELECT g.poId AS poId, g.receiveDate AS receiveDate, g.status AS status,
@@ -7925,7 +8352,7 @@ async function loadMaterialCostData(
       )
       .bind(orgId)
       .all<{ batchId: string | null; date: string | null; qty: number | null }>(),
-  ]);
+  ]));
 
   // 3. PI-weighted-average layer cost, batched into one map keyed PO+material.
   //    round(Σ line_total_sen / Σ qty) over all APPROVED-PI STOCKED lines for
@@ -7996,9 +8423,12 @@ async function loadMaterialCostData(
   //     Separately, EVERY PI STOCKED line feeds the purchase total (= whole purchase
   //     ledger), cumulated after the replay into piPurchaseCum.
   const piPurchaseByGroupYm = new Map<string, Map<string, number>>();
+  const piPurchaseByGroupYmRecv = new Map<string, Map<string, number>>();
+  await selfApplyForRead("pi-received-date", () => ensurePiReceivedDate(db));
   const piRowsRes = await db
     .prepare(
-      `SELECT pi.invoiceDate AS invoiceDate, pii.materialCode AS materialCode,
+      `SELECT pi.invoiceDate AS invoiceDate, (to_jsonb(pi) ->> 'received_date') AS "receivedDate",
+              pii.materialCode AS materialCode,
               pii.qty AS qty, pii.lineTotalSen AS lineTotalSen, pii.grn_item_id
          FROM purchase_invoice_items pii
          JOIN purchase_invoices pi ON pi.id = pii.piId
@@ -8006,8 +8436,22 @@ async function loadMaterialCostData(
           AND pii.materialCode IS NOT NULL`,
     )
     .bind(orgId)
-    .all<{ invoiceDate: string | null; materialCode: string | null; qty: number | null; lineTotalSen: number | null; grnItemId?: string | null; grn_item_id?: string | null }>();
+    .all<{ invoiceDate: string | null; receivedDate?: string | null; materialCode: string | null; qty: number | null; lineTotalSen: number | null; grnItemId?: string | null; grn_item_id?: string | null }>();
   for (const r of piRowsRes.results ?? []) {
+    // The received-date view first: an invoice dated just after matEndIso whose
+    // goods arrived before it still belongs in the window.
+    {
+      const rd = purchaseDateFor("received", r.invoiceDate, r.receivedDate);
+      const code = r.materialCode ?? "";
+      const rmId = code ? rmIdByCode.get(code) : undefined;
+      const g = rmId ? groupOf.get(rmId) : undefined;
+      if (rd && rd > cutoverIso && rd <= matEndIso && g) {
+        let m = piPurchaseByGroupYmRecv.get(g);
+        if (!m) { m = new Map(); piPurchaseByGroupYmRecv.set(g, m); }
+        const ym = rd.slice(0, 7);
+        m.set(ym, (m.get(ym) ?? 0) + Math.round(Number(r.lineTotalSen) || 0));
+      }
+    }
     const date = (r.invoiceDate ?? "").slice(0, 10);
     if (!date || date <= cutoverIso || date > matEndIso) continue;
     const code = r.materialCode ?? "";
@@ -8215,6 +8659,7 @@ async function loadMaterialCostData(
   // checkpoints. Purchase = whole purchase ledger; OPENING/CLOSING stay GRN/FIFO;
   // CONSUMED re-balances (opening+purchase−closing).
   for (const g of piPurchaseByGroupYm.keys()) allGroups.add(g);
+  for (const g of piPurchaseByGroupYmRecv.keys()) allGroups.add(g);
   // Cumulative-by-ym across the same monthsYm axis the checkpoints use, so every
   // ym (even PI-less months) carries the running total → cum(end)−cum(prev) works.
   const piPurchaseCum = new Map<string, Map<string, number>>();
@@ -8223,6 +8668,13 @@ async function loadMaterialCostData(
     let run = 0;
     for (const ym of monthsYm) { run += perYm.get(ym) ?? 0; cum.set(ym, run); }
     piPurchaseCum.set(g, cum);
+  }
+  const piPurchaseCumReceived = new Map<string, Map<string, number>>();
+  for (const [g, perYm] of piPurchaseByGroupYmRecv) {
+    const cum = new Map<string, number>();
+    let run = 0;
+    for (const ym of monthsYm) { run += perYm.get(ym) ?? 0; cum.set(ym, run); }
+    piPurchaseCumReceived.set(g, cum);
   }
 
   // Periodic-inventory mode + per-group opening seed (owner rule 2026-07-03).
@@ -8276,6 +8728,7 @@ async function loadMaterialCostData(
     groups: [...allGroups],
     groupCum,
     piPurchaseCum,
+    piPurchaseCumReceived,
     stockTakeByGroupYm,
     rmValuationMode,
     fgValuationMode,
@@ -8288,6 +8741,7 @@ async function loadMaterialCostData(
     warnings: { negatives, unresolved },
   };
 }
+const loadMaterialCostData = timedFn("material-replay", loadMaterialCostDataUntimed);
 
 // Derive one P&L window (the old per-window loadMaterialCost shape) from the
 // precomputed data — pure arithmetic, no replay. opening = closing at the end of
@@ -8311,6 +8765,13 @@ function materialWindow(data: MaterialCostData, startYm: string | null, endYm: s
     if (data.seedYm && ym === data.seedYm) return data.seedByGroup.get(g) ?? 0;
     return 0;
   };
+  // A month not counted yet (owner 2026-12-07): opening and closing come from
+  // the last counted month at or before each end; a window with no counted
+  // month shows neither, so its raw materials are its purchases
+  // (src/lib/rm-closed-month.ts).
+  const rmKeys = noAuto
+    ? rmStockKeys(countedRmMonths(data.stockTakeByGroupYm, data.seedYm), prevKey, endKey)
+    : null;
   const rmGroups = data.groups.map((g) => {
     const gm = data.groupCum.get(g);
     const end = gm?.get(endKey) ?? ZERO;
@@ -8332,10 +8793,10 @@ function materialWindow(data: MaterialCostData, startYm: string | null, endYm: s
     // no stock-take keep the FIFO/BOM closing exactly as before. CONSUMED rebalances.
     const st = data.stockTakeByGroupYm.get(g);
     const openingSen = noAuto
-      ? importedVal(g, prevKey)
+      ? importedVal(g, rmKeys?.openKey ?? null)
       : (prevKey && st?.has(prevKey)) ? (st.get(prevKey) as number) : w.openingSen;
     const closingSen = noAuto
-      ? importedVal(g, endKey)
+      ? importedVal(g, rmKeys?.closeKey ?? null)
       : st?.has(endKey) ? (st.get(endKey) as number) : w.closingSen;
     const consumedSen = openingSen + purchaseSen - closingSen;
     return { itemGroup: g, openingSen, purchaseSen, closingSen, consumedSen };
@@ -8384,8 +8845,7 @@ type PnlWindow = Awaited<ReturnType<typeof computePnlWindow>>;
 
 let _pendingPnlHistMigrations: Promise<void> | null = null;
 function ensurePnlHistorical(db: D1Database): Promise<void> {
-  if (_pendingPnlHistMigrations) return _pendingPnlHistMigrations;
-  _pendingPnlHistMigrations = (async () => {
+  return memoizeSelfApply(() => _pendingPnlHistMigrations, (p) => { _pendingPnlHistMigrations = p; }, async () => {
     const stmts = [
       `CREATE TABLE IF NOT EXISTS pnl_historical (
          id          TEXT PRIMARY KEY,
@@ -8398,22 +8858,14 @@ function ensurePnlHistorical(db: D1Database): Promise<void> {
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_pnl_hist_key ON pnl_historical (org_id, ym, line)`,
     ];
     await runSelfApply(db, "accounting", stmts);
-  })().catch((err) => {
-    // A FAILED round must not be remembered as done — otherwise one
-    // transient blip leaves the column unapplied for the life of this
-    // isolate. Dropping the memo lets the next request retry.
-    _pendingPnlHistMigrations = null;
-    throw err;
   });
-  return _pendingPnlHistMigrations;
 }
 
 // Task 2.2 — inventory_opening (WIP/FG opening-stock seed). Runtime self-apply
 // mirrors ensurePnlHistorical / ensureMaterialOpeningStock.
 let _pendingInventoryOpeningMigrations: Promise<void> | null = null;
 function ensureInventoryOpening(db: D1Database): Promise<void> {
-  if (_pendingInventoryOpeningMigrations) return _pendingInventoryOpeningMigrations;
-  _pendingInventoryOpeningMigrations = (async () => {
+  return memoizeSelfApply(() => _pendingInventoryOpeningMigrations, (p) => { _pendingInventoryOpeningMigrations = p; }, async () => {
     const stmts = [
       `CREATE TABLE IF NOT EXISTS inventory_opening (
          id         TEXT PRIMARY KEY,
@@ -8426,14 +8878,7 @@ function ensureInventoryOpening(db: D1Database): Promise<void> {
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_opening_key ON inventory_opening (org_id, layer)`,
     ];
     await runSelfApply(db, "accounting", stmts);
-  })().catch((err) => {
-    // A FAILED round must not be remembered as done — otherwise one
-    // transient blip leaves the column unapplied for the life of this
-    // isolate. Dropping the memo lets the next request retry.
-    _pendingInventoryOpeningMigrations = null;
-    throw err;
   });
-  return _pendingInventoryOpeningMigrations;
 }
 
 // Month-end stock-take (owner periodic-inventory option, 2026-06-30). Per-group
@@ -8443,8 +8888,7 @@ function ensureInventoryOpening(db: D1Database): Promise<void> {
 // the FIFO closing exactly as before. Runtime self-apply mirrors ensureInventoryOpening.
 let _pendingStockTakeMigrations: Promise<void> | null = null;
 function ensureStockTake(db: D1Database): Promise<void> {
-  if (_pendingStockTakeMigrations) return _pendingStockTakeMigrations;
-  _pendingStockTakeMigrations = (async () => {
+  return memoizeSelfApply(() => _pendingStockTakeMigrations, (p) => { _pendingStockTakeMigrations = p; }, async () => {
     const stmts = [
       `CREATE TABLE IF NOT EXISTS stock_take (
          id         TEXT PRIMARY KEY,
@@ -8457,14 +8901,7 @@ function ensureStockTake(db: D1Database): Promise<void> {
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_stock_take_key ON stock_take (org_id, item_group, ym)`,
     ];
     await runSelfApply(db, "accounting", stmts);
-  })().catch((err) => {
-    // A FAILED round must not be remembered as done — otherwise one
-    // transient blip leaves the column unapplied for the life of this
-    // isolate. Dropping the memo lets the next request retry.
-    _pendingStockTakeMigrations = null;
-    throw err;
   });
-  return _pendingStockTakeMigrations;
 }
 
 // Stock-take ITEM alias (owner rule 2026-07-01; design doc
@@ -8477,8 +8914,7 @@ function ensureStockTake(db: D1Database): Promise<void> {
 // skipped silently forever after, instead of re-prompting every month.
 let _pendingStockTakeItemAliasMigrations: Promise<void> | null = null;
 function ensureStockTakeItemAlias(db: D1Database): Promise<void> {
-  if (_pendingStockTakeItemAliasMigrations) return _pendingStockTakeItemAliasMigrations;
-  _pendingStockTakeItemAliasMigrations = (async () => {
+  return memoizeSelfApply(() => _pendingStockTakeItemAliasMigrations, (p) => { _pendingStockTakeItemAliasMigrations = p; }, async () => {
     const stmts = [
       `CREATE TABLE IF NOT EXISTS stock_take_item_alias (
          id         TEXT PRIMARY KEY,
@@ -8490,14 +8926,7 @@ function ensureStockTakeItemAlias(db: D1Database): Promise<void> {
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_stock_take_item_alias_key ON stock_take_item_alias (org_id, item_key)`,
     ];
     await runSelfApply(db, "accounting", stmts);
-  })().catch((err) => {
-    // A FAILED round must not be remembered as done — otherwise one
-    // transient blip leaves the column unapplied for the life of this
-    // isolate. Dropping the memo lets the next request retry.
-    _pendingStockTakeItemAliasMigrations = null;
-    throw err;
   });
-  return _pendingStockTakeItemAliasMigrations;
 }
 
 // Other Party Bill opening support (owner rule 2026-07-01). Mirrors migration
@@ -8513,25 +8942,17 @@ function ensureStockTakeItemAlias(db: D1Database): Promise<void> {
 // expense, so a prior period's expense isn't re-recognised.
 let _pendingOtherPartyBillOpeningMigrations: Promise<void> | null = null;
 function ensureOtherPartyBillOpening(db: D1Database): Promise<void> {
-  if (_pendingOtherPartyBillOpeningMigrations) return _pendingOtherPartyBillOpeningMigrations;
-  _pendingOtherPartyBillOpeningMigrations = (async () => {
+  return memoizeSelfApply(() => _pendingOtherPartyBillOpeningMigrations, (p) => { _pendingOtherPartyBillOpeningMigrations = p; }, async () => {
     const stmts = [
       `ALTER TABLE other_party_bills ADD COLUMN IF NOT EXISTS is_opening INTEGER NOT NULL DEFAULT 0`,
       `CREATE INDEX IF NOT EXISTS idx_other_party_bills_is_opening ON other_party_bills (is_opening) WHERE is_opening = 1`,
     ];
     await runSelfApply(db, "accounting", stmts);
-  })().catch((err) => {
-    // A FAILED round must not be remembered as done — otherwise one
-    // transient blip leaves the column unapplied for the life of this
-    // isolate. Dropping the memo lets the next request retry.
-    _pendingOtherPartyBillOpeningMigrations = null;
-    throw err;
   });
-  return _pendingOtherPartyBillOpeningMigrations;
 }
 
 /** Load all historical P&L rows for an org, grouped by ym. */
-async function loadHistoricalPnl(
+async function loadHistoricalPnlUntimed(
   db: D1Database,
   orgId: string,
 ): Promise<Map<string, Partial<Record<"all" | "sofa" | "bedframe", PnlWindow>>>> {
@@ -8573,6 +8994,7 @@ async function loadHistoricalPnl(
   }
   return map;
 }
+const loadHistoricalPnl = timedFn("pnl-history", loadHistoricalPnlUntimed);
 
 // A "purchase account" = COST-type account that is not one of the dedicated
 // account-driven lines (carriage 700-1015 / SST 706-0000 / labour 750 /
@@ -8684,7 +9106,7 @@ function productionValuedMonth(
 // The month-end FG / WIP to use at `ym` where the Stock Take is blank — the
 // production-order valuation (liveStockFor). null = leave the material
 // window's figure.
-async function blankMonthStock(
+async function blankMonthStockUntimed(
   db: Env["Variables"]["DB"],
   orgId: string,
   ym: string | null,
@@ -8702,6 +9124,7 @@ async function blankMonthStock(
     return null; // unreadable → the material window's figures, as before
   }
 }
+const blankMonthStock = timedFn("blank-month-stock", blankMonthStockUntimed);
 
 // The closing stock the P&L carries at month-end `ym` — the material window's
 // close, with a blank month's FG / WIP from the production orders — in the
@@ -8760,10 +9183,11 @@ async function sheetStockAt(
 // at last month's amount (owner 2026-10-13 「这个月的 amount 还没有但每个月都
 // 有的…根据上个月的 amount 出现」; src/lib/expense-estimates.ts): operating
 // expenses, salaries & contribution and factory overhead with an amount in each
-// of the last three months and nothing so far this month. Read from the same
+// of the last three months — or ticked "Estimate every month" in the Chart of
+// Accounts (owner 2026-10-21) — and nothing so far this month. Read from the same
 // one-month ledger windows the statement shows for those months (before any
 // estimate). Display only — nothing is posted. Memoised per request.
-async function runningMonthEstimates(
+async function runningMonthEstimatesUntimed(
   db: Env["Variables"]["DB"],
   orgId: string,
   dc: DocDateCtx,
@@ -8780,15 +9204,17 @@ async function runningMonthEstimates(
         const meta = cur.coa.get(code);
         return meta ? pnlBucketFor(code, meta.type, override) : null;
       };
-      const est = recurringEstimates({ current: cur.net, previous: prev.map((w) => w.net), bucketOf });
+      const always = await estimateMonthlyCodes(db);
+      const est = recurringEstimates({ current: cur.net, previous: prev.map((w) => w.net), bucketOf, always });
       return new Map([...est].map(([code, sen]) => [code, { sen, fromYm: prevYms[0] }] as const));
     })();
     dc.estimateMemo.set(runYm, hit);
   }
   return hit;
 }
+const runningMonthEstimates = timedFn("running-estimates", runningMonthEstimatesUntimed);
 
-async function computePnlWindow(
+async function computePnlWindowUntimed(
   db: Env["Variables"]["DB"],
   orgId: string,
   startYm: string | null,
@@ -9021,10 +9447,11 @@ async function computePnlWindow(
     materialWarnings: mat.warnings,
   };
 }
+const computePnlWindow = timedFn("pnl-window", computePnlWindowUntimed);
 
 // Window form of costByLine for sales ratio (period-string version exists
 // for the public endpoint; this one takes an explicit window).
-async function costByLineWindow(
+async function costByLineWindowUntimed(
   db: Env["Variables"]["DB"],
   startYm: string | null,
   endYm: string | null,
@@ -9057,6 +9484,7 @@ async function costByLineWindow(
   const tot = sofaSales + bedSales;
   return { salesRatio: tot > 0 ? { sofa: sofaSales / tot, bedframe: bedSales / tot } : { sofa: 0.5, bedframe: 0.5 } };
 }
+const costByLineWindow = timedFn("cost-by-line", costByLineWindowUntimed);
 
 // Assemble the statement row tree from a period window + the FY-YTD window.
 function buildPnlRows(p: PnlWindow, y: PnlWindow, editable = false) {
@@ -9137,7 +9565,117 @@ function buildPnlRows(p: PnlWindow, y: PnlWindow, editable = false) {
 // (consumed = opening + purchase − closing), with the line's monthly sales
 // and cost-spend % of sales. Opening carries across months (and from the
 // prior FY). One pass over the cost ledger.
-app.get("/cost-structure", async (c) => {
+// ---------------------------------------------------------------------------
+// The P&L hub's views (statement, Monthly P&L, Cost Structure) and the Balance
+// Sheet (GET /pl), kept in a snapshot like the Overview — owner 2026-10-19,
+// asked whether to 「也像 Overview 那样存结果」: 「要」. The last computed copy is
+// served at once and refreshed in the background when a source table changes
+// or the copy is older than REPORT_SNAPSHOT_MAX_AGE_MS; the first open after a
+// change can show the previous copy (the owner's trade-off). Each view's own
+// handler is unchanged (…Response below): a 4xx / {success:false} is passed
+// through and never stored. Edit Layout stays live; a report-setting write
+// clears the copies (REPORT_SETTING_WRITES). Daily Cash Position stays live.
+// ---------------------------------------------------------------------------
+type AccountingCtx = Context<Env>;
+const REPORT_SNAPSHOT_TABLE = "accounting_report_snapshot";
+// Bump when a view's response SHAPE (or what its figures mean) changes — the
+// freshness probe watches tables, so a code change alone retires no copy.
+// v2: the Balance Sheet's accounts carry their Chart of Accounts parent (2026-10-21).
+const REPORT_SNAPSHOT_V = "v2";
+const REPORT_SNAPSHOT_MAX_AGE_MS = 15 * 60 * 1000;
+// The P&L replay's tables plus what the statements, the Balance Sheet and the
+// material replay read besides (a table with no timestamp column is skipped by
+// the probe; the age limit covers it). A function: the replay list is declared
+// further down this module.
+const reportSnapshotSourceTables = (): readonly string[] => [
+  ...PNL_REPLAY_SOURCE_TABLES,
+  "chart_of_accounts", "account_aliases", "invoice_items", "sales_orders",
+  "purchase_invoice_items", "purchase_orders", "grns", "raw_materials",
+  "material_opening_stock", "inventory_opening", "fixed_assets",
+];
+class ReportNotStored extends Error {
+  status: number;
+  body: string;
+  constructor(status: number, body: string) {
+    super(`report not stored (${status})`);
+    this.status = status;
+    this.body = body;
+  }
+}
+async function reportSnapshot(
+  c: AccountingCtx,
+  view: string,
+  respond: (c: AccountingCtx) => Promise<Response>,
+  live = false,
+  /** Tables a view reads besides the statements' own (its copy rebuilds when they change). */
+  extraSources: readonly string[] = [],
+): Promise<Response> {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  if (live) return respond(c);
+  const db = c.var.DB;
+  const { withSnapshot } = await import("../lib/snapshot");
+  // The table must exist before withSnapshot reads it (readSnapshot is not
+  // guarded) — the shape of the other accounting snapshots.
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS ${REPORT_SNAPSHOT_TABLE} (
+       org_id TEXT NOT NULL,
+       cache_key TEXT NOT NULL DEFAULT '',
+       data TEXT NOT NULL,
+       built_from TEXT NOT NULL,
+       built_at TEXT NOT NULL DEFAULT '',
+       refresh_count INTEGER NOT NULL DEFAULT 0,
+       PRIMARY KEY (org_id, cache_key)
+     )`,
+  ).run();
+  const orgId = getOrgId(c);
+  // Every query parameter is part of the copy's identity (period, line, fy,
+  // anchor, the company filter…), and the running month — a new month is a
+  // new window.
+  const params = [...new URL(c.req.url).searchParams.entries()]
+    .sort(([a, av], [b, bv]) => a.localeCompare(b) || av.localeCompare(bv))
+    .map(([k, v]) => `${k}=${v}`)
+    .join("&");
+  const key = `${REPORT_SNAPSHOT_V}:${view}:${runningMonthYm()}:${params}:${orgId}`;
+  // Set by withSnapshot when it answers with the stale copy (a holder, so the
+  // callback's write is not narrowed away at the return below).
+  const served: { stale: { builtFrom: string | null; sourceMax: string | null } | null } = { stale: null };
+  try {
+    const payload = await withSnapshot(
+      db,
+      { tableName: REPORT_SNAPSHOT_TABLE, sourceTables: [...new Set([...reportSnapshotSourceTables(), ...extraSources])] },
+      orgId,
+      async () => {
+        const res = await respond(c);
+        const text = await res.text();
+        if (res.status !== 200) throw new ReportNotStored(res.status, text);
+        const json = JSON.parse(text) as Record<string, unknown>;
+        if (json.success === false) throw new ReportNotStored(res.status, text);
+        return json;
+      },
+      key,
+      c,
+      // A stale copy is still served at once; `stale` beside it lets a page
+      // ask again once the rebuild has landed (owner 2026-11-10: the Monthly
+      // P&L's Edit forecast saves, then reads this copy back; as the Financial
+      // Dashboard, #1280, src/lib/stale-refresh.ts).
+      { staleWhileRevalidate: true, maxAgeMs: REPORT_SNAPSHOT_MAX_AGE_MS, onServedStale: (copy) => { served.stale = copy; } },
+    );
+    return c.json(served.stale ? { ...payload, stale: served.stale } : payload);
+  } catch (e) {
+    if (e instanceof ReportNotStored) {
+      return new Response(e.body, { status: e.status, headers: { "Content-Type": "application/json; charset=UTF-8" } });
+    }
+    throw e;
+  }
+}
+// The next open computes afresh (a missing table = nothing stored yet).
+async function clearReportSnapshots(db: Env["Variables"]["DB"], orgId: string): Promise<void> {
+  await db.prepare(`DELETE FROM ${REPORT_SNAPSHOT_TABLE} WHERE org_id = ?`).bind(orgId).run().catch(() => {});
+}
+
+app.get("/cost-structure", (c) => reportSnapshot(c, "cost-structure", costStructureResponse));
+async function costStructureResponse(c: AccountingCtx) {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const db = c.var.DB;
@@ -9209,7 +9747,7 @@ app.get("/cost-structure", async (c) => {
     success: true,
     data: { fyLabel: fyWin.label, cols, groups: out, salesSofa, salesBed, salesAll: cols.map((_, i) => salesSofa[i] + salesBed[i]) },
   });
-});
+}
 
 // Phase 5.9 — Cost & Expense classes: for a financial year, COST (mfg) and
 // EXPENSE (operating) accounts laid out months-as-columns, grouped by
@@ -9366,7 +9904,8 @@ app.get("/pl-trend", async (c) => {
   return c.json({ success: true, data: { line, months, cols } });
 });
 
-app.get("/pl-statement", async (c) => {
+app.get("/pl-statement", (c) => reportSnapshot(c, "pl-statement", plStatementResponse, c.req.query("editable") === "1"));
+async function plStatementResponse(c: AccountingCtx) {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   // Task 3.1 — ensure table exists before first read.
@@ -9384,8 +9923,24 @@ app.get("/pl-statement", async (c) => {
   const fyStartYm = fyWin.startIso.slice(0, 7);
   const orgId = getOrgId(c);
   // FIFO checkpoints once — period end is the latest month either window needs.
-  const matData = await loadMaterialCostData(c.var.DB, orgId, endYm ?? new Date().toISOString().slice(0, 7));
-  const dc = await loadDocDateResolver(c.var.DB); // once per request
+  const matLoaded = await loadMaterialCostData(c.var.DB, orgId, endYm ?? new Date().toISOString().slice(0, 7));
+  // Purchase basis (owner 2026-12-02): "received" dates each supplier invoice's
+  // purchase by when its goods arrived (received_date, else the invoice date),
+  // so goods counted at a month-end but invoiced in the next month land in the
+  // same month as the count. Only the PURCHASE lines move; everything else —
+  // the stock take, the ledger, AP — is unchanged.
+  const purchaseBasis = parsePurchaseBasis(c.req.query("basis"));
+  const matData: MaterialCostData = purchaseBasis === "received"
+    ? { ...matLoaded, piPurchaseCum: matLoaded.piPurchaseCumReceived }
+    : matLoaded;
+  const receiptShifts = purchaseBasis === "received" && startYm && endYm
+    ? await loadReceiptShifts(c.var.DB, orgId, startYm, endYm)
+    : [];
+  // "By goods received" re-dates the invoices' own ledger legs too: the
+  // statement's PURCHASE lines come from the GL (computePnlWindow step 2), not
+  // from the material map above.
+  const dcPlain = await loadDocDateResolver(c.var.DB); // once per request
+  const dc = purchaseBasis === "received" ? withReceivedDates(dcPlain, await loadReceivedDates(c.var.DB, orgId)) : dcPlain;
   // Task 3.2 — load historical and check if the period window should be swapped.
   const [historical, openingDateRaw] = await Promise.all([
     loadHistoricalPnl(c.var.DB, orgId),
@@ -9431,9 +9986,79 @@ app.get("/pl-statement", async (c) => {
       ytdNetSalesSen: y.netSalesSen,
       rows: buildPnlRows(p, y, editable),
       materialWarnings,
+      purchaseBasis,
+      receiptShifts,
     },
   });
-});
+}
+
+// Every supplier invoice with a received date, by id AND number (ledger legs
+// carry either as sourceId).
+async function loadReceivedDates(db: Env["Variables"]["DB"], orgId: string): Promise<Map<string, string>> {
+  await selfApplyForRead("pi-received-date", () => ensurePiReceivedDate(db));
+  const res = await db
+    .prepare(
+      `SELECT pi.id AS "id", pi.piNo AS "piNo", (to_jsonb(pi) ->> 'received_date') AS "receivedDate"
+         FROM purchase_invoices pi
+        WHERE pi.orgId = ? AND (to_jsonb(pi) ->> 'received_date') IS NOT NULL`,
+    )
+    .bind(orgId)
+    .all<{ id: string | null; piNo: string | null; receivedDate: string | null }>();
+  const m = new Map<string, string>();
+  for (const r of res.results ?? []) {
+    const d = String(r.receivedDate ?? "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+    if (r.id) m.set(String(r.id), d);
+    if (r.piNo) m.set(String(r.piNo), d);
+  }
+  return m;
+}
+
+// The P&L's "By goods received" dating: a supplier invoice's ledger legs (its
+// purchase, and any edit / unvoid legs) fall on its received date; every other
+// leg keeps the plain document date. Fresh GL memo + its own memo tag so the
+// plain and the re-dated ledgers are never mixed within one request.
+function withReceivedDates(dc: DocDateCtx, received: Map<string, string>): DocDateCtx {
+  if (received.size === 0) return dc;
+  return { ...dc, docDate: receivedDocDate(dc.docDate, received), glMemo: new Map(), memoTag: ":received" };
+}
+
+// Supplier invoices whose goods arrived in a different month from the invoice
+// date, touching [startYm, endYm] from either side — the list under the P&L's
+// "By goods received" view, so the moved purchases are visible, not silent.
+export type ReceiptShift = { piNo: string; supplierName: string; invoiceDate: string; receivedDate: string; amountSen: number };
+async function loadReceiptShifts(
+  db: Env["Variables"]["DB"],
+  orgId: string,
+  startYm: string,
+  endYm: string,
+): Promise<ReceiptShift[]> {
+  await selfApplyForRead("pi-received-date", () => ensurePiReceivedDate(db));
+  const res = await db
+    .prepare(
+      `SELECT pi.piNo AS "piNo", pi.supplierName AS "supplierName", pi.invoiceDate AS "invoiceDate",
+              (to_jsonb(pi) ->> 'received_date') AS "receivedDate",
+              COALESCE((SELECT SUM(pii.lineTotalSen) FROM purchase_invoice_items pii
+                         WHERE pii.piId = pi.id AND pii.lineType = 'STOCKED'), 0) AS "amountSen"
+         FROM purchase_invoices pi
+        WHERE pi.orgId = ? AND pi.status NOT IN ('DRAFT','CANCELLED','VOID')
+          AND (to_jsonb(pi) ->> 'received_date') IS NOT NULL`,
+    )
+    .bind(orgId)
+    .all<{ piNo: string; supplierName: string | null; invoiceDate: string | null; receivedDate: string | null; amountSen: number | string | null }>();
+  const inWin = (ym: string) => ym >= startYm && ym <= endYm;
+  return (res.results ?? [])
+    .map((r) => ({
+      piNo: String(r.piNo ?? ""),
+      supplierName: String(r.supplierName ?? ""),
+      invoiceDate: String(r.invoiceDate ?? "").slice(0, 10),
+      receivedDate: purchaseDateFor("received", r.invoiceDate, r.receivedDate),
+      amountSen: Math.round(Number(r.amountSen) || 0),
+    }))
+    .filter((r) => r.receivedDate.slice(0, 7) !== r.invoiceDate.slice(0, 7)
+      && (inWin(r.receivedDate.slice(0, 7)) || inWin(r.invoiceDate.slice(0, 7))))
+    .sort((a, b) => a.receivedDate.localeCompare(b.receivedDate) || a.piNo.localeCompare(b.piNo));
+}
 
 // An official receipt's payer and description, for the drills: its header
 // note when it has one, else its lines' text (the receipt popup shows both;
@@ -9900,7 +10525,8 @@ app.get("/bs-drill", async (c) => {
   });
 });
 
-app.get("/pl-monthly", async (c) => {
+app.get("/pl-monthly", (c) => reportSnapshot(c, "pl-monthly", plMonthlyResponse));
+async function plMonthlyResponse(c: AccountingCtx) {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   // Task 3.1 — ensure table exists before first read.
@@ -9927,8 +10553,18 @@ app.get("/pl-monthly", async (c) => {
 
   const orgId = getOrgId(c);
   // FIFO checkpoints once for the whole FY matrix (lastYm is the latest column).
-  const matData = await loadMaterialCostData(c.var.DB, orgId, lastYm);
-  const dc = await loadDocDateResolver(c.var.DB); // once per request — threaded into every month window
+  const matLoaded = await loadMaterialCostData(c.var.DB, orgId, lastYm);
+  // Purchase basis, as the statement (pl-statement): "received" moves only the
+  // PURCHASE lines to the month the goods arrived (owner 2026-12-02).
+  const purchaseBasis = parsePurchaseBasis(c.req.query("basis"));
+  const matData: MaterialCostData = purchaseBasis === "received"
+    ? { ...matLoaded, piPurchaseCum: matLoaded.piPurchaseCumReceived }
+    : matLoaded;
+  const receiptShifts = purchaseBasis === "received"
+    ? await loadReceiptShifts(c.var.DB, orgId, fyStartYm, lastYm)
+    : [];
+  const dcPlain = await loadDocDateResolver(c.var.DB); // once per request — threaded into every month window
+  const dc = purchaseBasis === "received" ? withReceivedDates(dcPlain, await loadReceivedDates(c.var.DB, orgId)) : dcPlain;
 
   // Task 3.2 — load historical P&L rows once per request.
   const [historical, openingDateRaw] = await Promise.all([
@@ -9962,11 +10598,79 @@ app.get("/pl-monthly", async (c) => {
     ? { ...sumPnlWindows(perMonthWindows), materialWarnings: computedAccWindow.materialWarnings }
     : computedAccWindow;
 
+  // Forecast beside the actual (owner 2026-11-09 「我的 PNL 我也是想要把
+  // forecast 和 live 的对比」, spec 2026-11-09-forecast-three-columns-
+  // design.md 6): Overall only, on request. Each month's Actual then its
+  // Forecast (the Forecast P&L month as a P&L window, src/lib/pnl-forecast.ts);
+  // Accumulated Actual then Accumulated Forecast over the same months; the
+  // months after the current one, Forecast only, as far as the Forecast P&L
+  // reaches (twelve at most).
+  if (c.req.query("forecast") === "1" && line === "all") {
+    const fc = await loadMonthlyPlForecast(c.var.DB, orgId, override);
+    const fw = (ym: string) => forecastPnlWindow(fc.months[ym], fc.groups, fc.opts);
+    const curYm = todayMyt().slice(0, 7);
+    const futureYms: string[] = [];
+    if (anchorYm === curYm) {
+      const reach = Object.keys(fc.months).filter((ym) => /^\d{4}-\d{2}$/.test(ym) && ym > curYm && ym <= addMonthsYm(curYm, 12)).sort().pop();
+      for (let ym = addMonthsYm(curYm, 1); reach && ym <= reach; ym = addMonthsYm(ym, 1)) futureYms.push(ym);
+    }
+    // One layout for this route and the page's Edit forecast (owner
+    // 2026-11-10 「我想要A」, spec 2026-11-10-monthly-pl-forecast-edit-design.md 4).
+    const fm = plForecastMatrix({ accWindow, monthCols: cols, futureYms, forecastOf: fw, labelOf: monthLabel });
+    // Edit forecast (edit=1): the actual windows and the months ahead, so the
+    // browser lays the same table with the forecast as it is being typed.
+    const pickWindow = (w: PnlWindowLike): PnlWindowLike => ({
+      netSalesSen: w.netSalesSen, revLines: w.revLines, rmGroups: w.rmGroups, rmConsumedSen: w.rmConsumedSen,
+      carriageSen: w.carriageSen, sstSen: w.sstSen, labourLines: w.labourLines, labourSen: w.labourSen,
+      overheadLines: w.overheadLines, overheadSen: w.overheadSen, wipOpen: w.wipOpen, wipClose: w.wipClose,
+      fgOpen: w.fgOpen, fgClose: w.fgClose, manufacturingSen: w.manufacturingSen, cogsSen: w.cogsSen,
+      grossProfitSen: w.grossProfitSen, otherIncomeSen: w.otherIncomeSen, otherIncomeLines: w.otherIncomeLines,
+      expenseLines: w.expenseLines, expenseSen: w.expenseSen, netProfitSen: w.netProfitSen,
+    });
+    const edit = c.req.query("edit") === "1"
+      ? { edit: { windows: { acc: pickWindow(accWindow), ...Object.fromEntries(cols.map((col) => [col.key, pickWindow(col.window)])) }, months: cols.map((col) => col.key), futureYms } }
+      : {};
+    return c.json({ success: true, data: { fyLabel: fy.label, line, anchor: anchorYm, forecast: true, columns: fm.columns, rows: fm.rows, ...edit, purchaseBasis, receiptShifts } });
+  }
+
   cols.unshift({ key: "acc", label: "Accumulated", accum: true, window: accWindow });
 
   const matrix = buildPnlMatrix(cols);
-  return c.json({ success: true, data: { fyLabel: fy.label, line, anchor: anchorYm, columns: matrix.columns, rows: matrix.rows } });
-});
+  return c.json({ success: true, data: { fyLabel: fy.label, line, anchor: anchorYm, columns: matrix.columns, rows: matrix.rows, purchaseBasis, receiptShifts } });
+}
+
+// What the Monthly P&L forecast reads (spec 2026-11-09 section 6): the
+// Forecast P&L months, its line structure (the page's own, the owner's
+// section map included), and where each department's wages post (the labour
+// map) — so a forecast sits on the line its actual money is booked to.
+async function loadMonthlyPlForecast(db: Env["Variables"]["DB"], orgId: string, override: Record<string, string>) {
+  const fcRow = await db.prepare("SELECT value FROM kv_config WHERE key = 'forecast_pnl'").first<{ value: string }>().catch(() => null);
+  let months: Record<string, FcMonth> = {};
+  try {
+    months = (JSON.parse(fcRow?.value ?? "{}") as { months?: Record<string, FcMonth> }).months ?? {};
+  } catch { /* none yet */ }
+  const [coaList, labour] = await Promise.all([
+    loadCoaList(db, false),
+    loadLabourDepartments(db, orgId).catch(() => ({ departments: [] as { code: string; account: string; bucket: string }[], mappedAccounts: [] as string[] })),
+  ]);
+  const groups = forecastLineGroups(
+    coaList.map((a) => ({ code: a.code, name: a.name, type: a.type, isPostable: a.isPostable })),
+    override,
+    forecastDepts(labour.departments, Object.values(months).map((m) => m.pct)),
+  );
+  const deptAcct = new Map(labour.departments.map((d) => [d.code, d.account] as const));
+  const coaBy = new Map(coaList.map((a) => [a.code, { name: a.name, type: a.type }] as const));
+  return {
+    months,
+    groups,
+    opts: {
+      override,
+      mappedAccounts: new Set(labour.mappedAccounts),
+      deptAccount: (d: string) => deptAcct.get(d) ?? null,
+      accountOf: (code: string) => coaBy.get(code),
+    },
+  };
+}
 
 // Finance Overview, month by month (owner 2026-10-14 「overview 主要显示…」→「做」;
 // src/lib/overview-trend.ts). The last 3 / 6 / 12 months up to the running
@@ -9979,6 +10683,52 @@ app.get("/pl-monthly", async (c) => {
 //   • the most-produced models — production orders completed in the month,
 //     quantities per model series, Sofa and Bedframe apart, top 5 each.
 // Read-only.
+// Every table the P&L replay reads — /dashboard and /overview-trend keep a
+// snapshot of replayed P&L figures, and a write to any of these must rebuild
+// it. kv_config carries the opening date and the section map; pnl_historical
+// the owner-keyed months before the books opened.
+const PNL_REPLAY_SOURCE_TABLES: readonly string[] = [
+  "ledger_journal_entries",
+  "invoices",
+  "purchase_invoices",
+  "cost_ledger",
+  "grn_items",
+  "production_orders",
+  "delivery_orders",
+  "kv_config",
+  // Production Salary per head / per unit reads these two — without them
+  // hiring someone or completing a batch would leave the card stale.
+  "workers",
+  "fg_batches",
+  // salaryByDept reads payslips — without it a payroll edit leaves the
+  // department stacks stale.
+  "payslips",
+  // Report-layer labour injection (2026-08-31) dry-runs payroll from
+  // these when a month has no payslips yet — new clock entries, docks
+  // or a raise must refresh the injected P&L figures.
+  "working_hour_entries",
+  "payroll_hour_deductions",
+  "worker_salary_history",
+  // Production Revenue (2026-10-12) books a PO when its last upholstery
+  // card completes, priced from its SO / CO line or the product master.
+  "job_cards",
+  "sales_order_items",
+  "consignment_order_items",
+  "products",
+  // The running month's labour to date (2026-10-12) also reads the
+  // department master (which departments log factory hours) and the
+  // effective-dated pay rules.
+  "departments",
+  "pay_rule_versions",
+  // FG / WIP of a blank Stock Take month (2026-10-13) — orders leave by
+  // delivery order or consignment note.
+  "delivery_order_items",
+  "consignment_notes",
+  "consignment_items",
+  "stock_take",
+  "pnl_historical",
+];
+
 app.get("/overview-trend", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
@@ -9987,6 +10737,52 @@ app.get("/overview-trend", async (c) => {
   const n = asked === 6 || asked === 12 ? asked : 3;
   const runYm = runningMonthYm();
   const months = lastMonths(runYm, n);
+  // Cache-aside + serve-stale-while-revalidate (owner 2026-10-19 「优化加载
+  // 速度…尤其是overview」): the trend replays the P&L month by month and
+  // measured 5.6–7.8 s (84–107 queries) on EVERY call, phone and desktop. The
+  // same pattern as /dashboard: the last computed copy is served at once and
+  // refreshed in the background whenever a source table changes. The key
+  // carries the range and the running month (a new month = a new window).
+  const { withSnapshot } = await import("../lib/snapshot");
+  // The snapshot table must exist before withSnapshot reads it (readSnapshot
+  // is not guarded) — the exact shape of the /dashboard snapshot table.
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS accounting_overview_snapshot (
+       org_id TEXT NOT NULL,
+       cache_key TEXT NOT NULL DEFAULT '',
+       data TEXT NOT NULL,
+       built_from TEXT NOT NULL,
+       built_at TEXT NOT NULL DEFAULT '',
+       refresh_count INTEGER NOT NULL DEFAULT 0,
+       PRIMARY KEY (org_id, cache_key)
+     )`,
+  ).run();
+  const snapOrgId = getOrgId(c);
+  // PAYLOAD VERSION — bump whenever the response SHAPE (or what a month's
+  // figures mean) changes: the freshness probe watches the source TABLES, so a
+  // code change alone never retires a stored copy.
+  const OVERVIEW_PAYLOAD_V = "v1";
+  const payload = await withSnapshot(
+    db,
+    { tableName: "accounting_overview_snapshot", sourceTables: [...PNL_REPLAY_SOURCE_TABLES, "sales_orders"] },
+    snapOrgId,
+    () => computeOverviewTrend(db, snapOrgId, runYm, months),
+    `${OVERVIEW_PAYLOAD_V}:${n}:${runYm}:${snapOrgId}`,
+    c,
+    { staleWhileRevalidate: true },
+  );
+  return c.json({ success: true, data: payload });
+});
+
+// The Overview's figures, month by month (computed fresh; /overview-trend
+// keeps the last copy): sales orders vs invoices, the P&L's own month windows,
+// the most-produced models.
+async function computeOverviewTrend(
+  db: Env["Variables"]["DB"],
+  orgId: string,
+  runYm: string,
+  months: string[],
+): Promise<{ months: OverviewMonth[]; runningYm: string }> {
 
   const pick = (r: Record<string, unknown>, ...keys: string[]) => {
     for (const k of keys) if (r[k] !== undefined && r[k] !== null && r[k] !== "") return r[k];
@@ -10033,7 +10829,6 @@ app.get("/overview-trend", async (c) => {
 
   // The P&L, month by month — /pl-monthly's own loop.
   await ensurePnlHistorical(db);
-  const orgId = getOrgId(c);
   const override = await getPnlSectionMap(db);
   const matData = await loadMaterialCostData(db, orgId, runYm);
   const dc = await loadDocDateResolver(db);
@@ -10053,8 +10848,8 @@ app.get("/overview-trend", async (c) => {
       top: topBy.get(ym) ?? { SOFA: [], BEDFRAME: [] },
     });
   }
-  return c.json({ success: true, data: { months: out, runningYm: runYm } });
-});
+  return { months: out, runningYm: runYm };
+}
 
 // Finance dashboard tab feed (routes/dashboard-finance.ts → lib/dashboard-finance.ts).
 // Per month: the P&L's own figures (same per-month window logic as `/pl-monthly`:
@@ -10209,15 +11004,476 @@ type CfDrill = {
   items: CfDrillItem[]; months: { ym: string; label: string; sen: number }[];
 };
 
+// Material weights of purchase invoices: each PI's item lines by stock group
+// (the owner's override renames a group, tax rides its own line, a line with
+// no group is named by its supplier). The Cash Flow statement splits a
+// supplier payment by the PIs it settled; the forecast splits an open PI the
+// same way, so both land on the same material lines.
+async function loadPiMaterialWeights(
+  db: Env["Variables"]["DB"],
+  piIds: Iterable<string>,
+  sgOverride: Record<string, string>,
+): Promise<(piId: string, supplier: string) => Map<string, number>> {
+  const rmRes = await db.prepare("SELECT * FROM raw_materials").all<Record<string, unknown>>();
+  const grpByCode = new Map<string, string>();
+  // Exact description → group, kept only when ONE master item carries that
+  // description (an ambiguous description resolves nothing).
+  const grpByDesc = new Map<string, string | null>();
+  for (const r of rmRes.results ?? []) {
+    const code = String((r.item_code ?? r.itemCode) ?? "");
+    const grp = String((r.item_group ?? r.itemGroup) ?? "");
+    if (code) grpByCode.set(code, grp);
+    const desc = String(r.description ?? "").trim().toUpperCase();
+    if (desc && grp) grpByDesc.set(desc, grpByDesc.has(desc) && grpByDesc.get(desc) !== grp ? null : grp);
+  }
+  // Owner 2026-09-29 「不应该出现 unallocated，就是 meditex 那个」: a PI line
+  // whose code is not in the master used to fall straight to "Unallocated —
+  // <supplier>". Measured: MEDITEX keyed `MED-PSF15.064HCS(A1)` on 44 lines
+  // while the master item is `MED-PSF15.064HCS(14)(L)` — same product name
+  // ("POLYESTER FIBER 15D X 64MM 10KG/BAG"), same price (RM 8.36). The line
+  // now resolves the way GRN receiving already does (resolveRmForGRNItem,
+  // grn.ts): the supplier's SKU in the price list, then the EXACT product
+  // name of one master item. No guessing on the code: a line that matches
+  // neither still shows as "Unallocated — <supplier>", so a real mistake
+  // stays visible.
+  const bindRes = await db.prepare("SELECT supplierSku, materialCode FROM supplier_material_bindings")
+    .all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  const codeBySku = new Map<string, string | null>();
+  for (const b of bindRes.results ?? []) {
+    const sku = String(b.supplierSku ?? b.supplier_sku ?? "").trim().toUpperCase();
+    const code = String(b.materialCode ?? b.material_code ?? "").trim();
+    if (!sku || !code) continue;
+    codeBySku.set(sku, codeBySku.has(sku) && codeBySku.get(sku) !== code ? null : code);
+  }
+  const groupForLine = (code: string, name: string): string => {
+    const direct = code ? grpByCode.get(code) : undefined;
+    if (direct) return direct;
+    const viaSku = code ? codeBySku.get(code.trim().toUpperCase()) : undefined;
+    if (viaSku) { const g = grpByCode.get(viaSku); if (g) return g; }
+    const viaName = name ? grpByDesc.get(name.trim().toUpperCase()) : undefined;
+    return viaName ?? "";
+  };
+  const chunk = <T,>(arr: T[], n: number): T[][] => { const out: T[][] = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; };
+  const piItemsById = new Map<string, Record<string, unknown>[]>();
+  for (const part of chunk([...piIds], 200)) {
+    const res = await db.prepare(`SELECT * FROM purchase_invoice_items WHERE pi_id IN (${part.map(() => "?").join(",")})`).bind(...part).all<Record<string, unknown>>();
+    for (const it of res.results ?? []) {
+      const id = String(it.piId ?? it.pi_id ?? "");
+      const arr = piItemsById.get(id) ?? [];
+      arr.push(it);
+      piItemsById.set(id, arr);
+    }
+  }
+  // Per-PI material-line weights, computed once per PI and reused across
+  // every payment that touched it. A PI belongs to exactly one supplier, so
+  // the supplier-tagged fallback label is stable under the piId cache key.
+  const piWeightCache = new Map<string, Map<string, number>>();
+  const piWeightsFor = (piId: string, supplier: string): Map<string, number> => {
+    const hit = piWeightCache.get(piId);
+    if (hit) return hit;
+    const w = new Map<string, number>();
+    for (const it of piItemsById.get(piId) ?? []) {
+      const lt = String((it.line_type ?? it.lineType) ?? "STOCKED");
+      const amt = Number((it.line_total_sen ?? it.lineTotalSen) ?? 0);
+      const mc = String((it.material_code ?? it.materialCode) ?? "");
+      const grp = groupForLine(mc, String((it.material_name ?? it.materialName) ?? ""));
+      // Owner 2026-08-27 「拆散」: one row PER STOCK GROUP, not the four
+      // rolled-up lines. The stock-group override map still renames a group
+      // when set; tax rides its own line; a line with no resolvable group is
+      // named by its SUPPLIER (owner 2026-08-31 「这个我也有要分」) so he can
+      // see whose invoice needs a material code — or that it is a service.
+      const line = lt === "TAX" ? "SST / TAX" : grp ? (sgOverride[grp] ?? grp) : `Unallocated — ${supplier}`;
+      w.set(line, (w.get(line) ?? 0) + Math.max(0, amt));
+    }
+    piWeightCache.set(piId, w);
+    return w;
+  };
+  return piWeightsFor;
+}
+
+/** Today in Malaysia time (UTC+8), YYYY-MM-DD. */
+const todayMyt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+
+type CashflowForecastMeta = {
+  today: string;
+  openingYm: string | null;
+  termFlagged: string[];
+  excluded: { ym: string; code: string; name: string; amtSen: number }[];
+  /** Customer receipts not knocked off, dated up to `uptoYm`, left out of the
+   *  netting (opening period); `sen` is their total as a positive amount. */
+  openingCredits: { uptoYm: string; count: number; sen: number } | null;
+};
+
+/** What the Forecast Balance Sheet reads from a Cash Flow forecast load (GET
+ *  /bs-forecast, src/lib/forecast-bs.ts): the documents open at the 1st of
+ *  each month scheduled by terms, and the P&L forecast's own inputs, so its
+ *  timing is the Cash Flow forecast's to the day. Filled at the end of the load. */
+type CfForecastCapture = {
+  baselines?: Map<string, ScheduledDoc[]>;
+  pnlInput?: PnlForecastInput;
+  forecastCash?: (m: FcMonth | undefined) => ReturnType<typeof forecastCashLines>;
+  groups?: FcLineGroups;
+  mapped?: Set<string>;
+  inputs?: Record<string, Record<string, number>>;
+  apAcct?: string;
+};
+
+// The Cash Flow forecast's inputs (spec docs/superpowers/specs/2026-11-08-
+// cash-flow-forecast-design.md), all read only: the aging as at the 1st of
+// every shown month after the opening month (plus the month before the
+// earliest, whose receipts set its salaries), the aging as at today for the
+// months ahead, master terms, Forecast P&L, planned payments. Turned into
+// forecast legs by the pure src/lib/cashflow-forecast.ts.
+async function loadCashflowForecast(
+  db: Env["Variables"]["DB"],
+  orgId: string,
+  o: {
+    today: string;
+    period: string;
+    months: string[];
+    openingYm: string | null;
+    coa: Map<string, CoaLite>;
+    resolveAcct: (code: string) => string;
+    sgOverride: Record<string, string>;
+    capture?: CfForecastCapture;
+  },
+): Promise<{ forecast: { columns: ForecastColumn[]; legs: ForecastLeg[]; rmSplit: RmSplit; current?: ForecastCurrent }; meta: CashflowForecastMeta }> {
+  const { today, period, months, openingYm, coa, resolveAcct, sgOverride } = o;
+  const blank = (ym: string) => !!openingYm && ym <= openingYm;
+  const baseYms = months.filter((m) => !blank(m));
+  const before = months.length ? addMonthsYm(months[months.length - 1], -1) : "";
+  if (before && !blank(before)) baseYms.push(before);
+  const wantLive = period === today.slice(0, 7);
+  // A hand check made on an earlier day (?asOf=) sees that day's documents.
+  const liveAsOf = today < todayMyt() ? today : null;
+  const NO_COMPANY: CompanyFilter = { active: false, sql: "", param: null, orgId: null };
+  const snap = async (asOf: string | null) => {
+    const [ag, oc, od] = await Promise.all([
+      computeAgingData(db, orgId, asOf, NO_COMPANY),
+      computeOtherPartyAging(db, orgId, "CREDITOR", asOf),
+      computeOtherPartyAging(db, orgId, "DEBTOR", asOf),
+    ]);
+    return { ...ag.data, oc, od };
+  };
+  type Snap = Awaited<ReturnType<typeof snap>>;
+  // Three agings at a time — each is a dozen reads of its own.
+  const jobs: (() => Promise<Snap>)[] = [...baseYms.map((m) => () => snap(`${m}-01`)), ...(wantLive ? [() => snap(liveAsOf)] : [])];
+  const got: Snap[] = [];
+  for (let i = 0; i < jobs.length; i += 3) got.push(...(await Promise.all(jobs.slice(i, i + 3).map((f) => f()))));
+  const liveSnap = wantLive ? got[got.length - 1] : null;
+
+  // The three complete months before today: where the P&L forecast takes its
+  // terms from (the invoices' and, per kind of material, the suppliers').
+  const curYm = today.slice(0, 7);
+  const mixFrom = `${addMonthsYm(curYm, -3)}-01`;
+  const mixTo = `${curYm}-01`;
+  const [custRes, supRes, piRes, mixRes, recentInv, recentPi] = await Promise.all([
+    db.prepare("SELECT id, name, creditTerms FROM customers").all<Record<string, unknown>>(),
+    db.prepare("SELECT id, name, paymentTerms FROM suppliers").all<Record<string, unknown>>(),
+    db.prepare("SELECT id, piNo, supplierId FROM purchase_invoices").all<Record<string, unknown>>(),
+    db.prepare("SELECT billId AS bill_id, counterAccount AS counter_account, amountSen AS amount_sen FROM other_party_bill_items").all<Record<string, unknown>>(),
+    db.prepare(`SELECT customerId, totalSen FROM invoices WHERE status NOT IN ('DRAFT','CANCELLED') AND invoiceDate >= ? AND invoiceDate < ?`)
+      .bind(mixFrom, mixTo).all<Record<string, unknown>>(),
+    db.prepare(`SELECT id, supplierId FROM purchase_invoices WHERE status IN ('CONFIRMED','APPROVED','PARTIAL_PAID','PAID') AND invoiceDate >= ? AND invoiceDate < ?`)
+      .bind(mixFrom, mixTo).all<Record<string, unknown>>(),
+  ]);
+  const piSup = new Map((recentPi.results ?? []).map((r) => [String(r.id), String(r.supplierId ?? r.supplier_id ?? "")] as const));
+  // A term the master leaves empty reads as the screens show it (NET30).
+  const termMap = (rows: Record<string, unknown>[], camel: string, snake: string) =>
+    new Map(rows.map((r) => [String(r.id), String((r[camel] ?? r[snake]) ?? "NET30")] as const));
+  const custTerm = termMap(custRes.results ?? [], "creditTerms", "credit_terms");
+  const supTerm = termMap(supRes.results ?? [], "paymentTerms", "payment_terms");
+  const termOf = (d: OpenDoc): TermInfo => {
+    if (d.kind === "tf") return { months: 0, flagged: false };
+    if (d.kind === "ocb" || d.kind === "odb") return { months: 1, flagged: false }; // no term field (owner 2026-11-06)
+    const m = d.kind === "invoice" ? custTerm : supTerm;
+    return m.has(d.partyId) ? parseTermMonths(m.get(d.partyId)) : { months: 1, flagged: true };
+  };
+  const piIdOf = piIdIndex((piRes.results ?? []).map((r) => ({
+    id: String(r.id),
+    piNo: String(r.piNo ?? r.pi_no ?? ""),
+    supplierId: String(r.supplierId ?? r.supplier_id ?? ""),
+  })));
+  const mixOf = new Map<string, Map<string, number>>();
+  for (const r of mixRes.results ?? []) {
+    const bid = String(r.billId ?? r.bill_id ?? "");
+    const acct = String(r.counterAccount ?? r.counter_account ?? "").trim();
+    const sen = Math.max(0, Number(r.amountSen ?? r.amount_sen) || 0);
+    if (!bid || !acct || !sen) continue;
+    const m = mixOf.get(bid) ?? new Map<string, number>();
+    const code = resolveAcct(acct);
+    m.set(code, (m.get(code) ?? 0) + sen);
+    mixOf.set(bid, m);
+  }
+  const mixFor = (billId: string) => {
+    const m = mixOf.get(billId);
+    return m && m.size ? [...m.entries()].map(([accountCode, weight]) => ({ accountCode, weight })) : undefined;
+  };
+
+  const sdc = [...coa.values()].filter((a) => a.sat === "SDC");
+  const arAcct = sdc.length === 1 ? sdc[0].code : resolveAcct("300-0000");
+  const apAcct = resolveAcct("400-0000");
+  const ocAcct = resolveAcct(OTHER_CREDITOR_CONTROL);
+  const odAcct = resolveAcct(OTHER_DEBTOR_CONTROL);
+  const piWanted = new Set<string>();
+  const piSupplier = new Map<string, string>(); // splitKey → supplier
+  const toDocs = (s: Snap): OpenDoc[] => {
+    const out: OpenDoc[] = [];
+    for (const row of s.ar)
+      for (const d of row.docs) out.push({ kind: "invoice", partyId: row.customerId, partyName: row.customerName, no: d.no, date: d.date, sen: d.amountSen, accountCode: arAcct });
+    for (const row of s.ap) {
+      const supplier = String(row.supplierName ?? "").trim();
+      for (const d of row.docs) {
+        let splitKey: string | undefined;
+        if (d.amountSen > 0) {
+          const id = piIdOf(row.supplierId, d.no);
+          splitKey = id ? `fc:pi:${id}` : `fc:pi:?${row.supplierId}|${d.no}`;
+          if (id) piWanted.add(id);
+          piSupplier.set(splitKey, supplier);
+        }
+        out.push({ kind: "pi", partyId: row.supplierId, partyName: supplier, no: d.no, date: d.date, sen: d.amountSen, accountCode: apAcct, ...(splitKey ? { splitKey } : {}) });
+      }
+    }
+    for (const f of s.tf) {
+      const acct = resolveAcct(f.accountCode);
+      const lender = f.lender || "lender";
+      for (const d of f.draws)
+        out.push({ kind: "tf", partyId: acct, partyName: lender, no: d.paidSupplier ? `${d.drawSourceId} · ${d.paidSupplier}` : d.drawSourceId, date: d.dueDate, sen: d.outstandingSen, accountCode: acct, label: `Repaid to ${lender}`, ...(d.drawDate ? { drawnOn: d.drawDate } : {}) });
+      // Repaid but not yet allocated to a draw: a credit on the facility.
+      if (f.unallocatedSen < 0) out.push({ kind: "tf", partyId: acct, partyName: lender, no: "unallocated repayment", date: "", sen: f.unallocatedSen, accountCode: acct });
+    }
+    for (const b of s.oc) {
+      const mix = mixFor(b.id);
+      out.push({ kind: "ocb", partyId: b.partyId, partyName: b.partyName, no: b.billNo, date: b.billDate, sen: b.outstandingSen, accountCode: ocAcct, ...(mix ? { mix } : {}) });
+    }
+    for (const b of s.od) {
+      const mix = mixFor(b.id);
+      out.push({ kind: "odb", partyId: b.partyId, partyName: b.partyName, no: b.billNo, date: b.billDate, sen: b.outstandingSen, accountCode: odAcct, ...(mix ? { mix } : {}) });
+    }
+    return out;
+  };
+  // Opening-period customer receipts wait for the opening balances (owner
+  // 2026-11-09): split off every aging before its credits are netted. The
+  // footnote counts them in the aging the page leads with (today's, else the
+  // period's own 1st).
+  const cutoffYm = openingCreditCutoffYm(openingYm);
+  let openingLeftOut: OpenDoc[] = [];
+  const scheduleSnap = (s: Snap, report: boolean): ScheduledDoc[] => {
+    const { kept, leftOut } = splitOpeningCredits(toDocs(s), cutoffYm);
+    if (report) openingLeftOut = leftOut;
+    return scheduleOpenDocs(kept, termOf);
+  };
+  const baselines = new Map<string, ScheduledDoc[]>();
+  baseYms.forEach((m, i) => baselines.set(m, scheduleSnap(got[i], !liveSnap && m === period)));
+  const live = liveSnap ? scheduleSnap(liveSnap, true) : null;
+
+  // Each open PI splits by its own materials, exactly as a payment of it
+  // would (an opening PI with no lines → "Opening creditors — <supplier>").
+  // One read for those and the recent PIs the P&L forecast's terms come from.
+  const weightsFor = await loadPiMaterialWeights(db, new Set([...piWanted, ...piSup.keys()]), sgOverride);
+  const rmSplit: RmSplit = {};
+  for (const [key, supplier] of piSupplier) {
+    const id = key.startsWith("fc:pi:?") ? null : key.slice("fc:pi:".length);
+    const w = id ? weightsFor(id, supplier) : new Map<string, number>();
+    let total = 0;
+    for (const v of w.values()) total += v;
+    rmSplit[key] = total
+      ? [...w.entries()].map(([line, weight]) => ({ line, weight: Math.round(weight) }))
+      : [{ line: id?.startsWith("pi-ob-") ? `Opening creditors — ${supplier}` : `Unallocated — ${supplier}`, weight: 1 }];
+  }
+
+  // Forecast P&L, read exactly as the Forecast page reads it.
+  const fcRow = await db.prepare("SELECT value FROM kv_config WHERE key = 'forecast_pnl'").first<{ value: string }>();
+  let fcMonths: Record<string, FcMonth> = {};
+  try {
+    fcMonths = (JSON.parse(fcRow?.value ?? "{}") as { months?: Record<string, FcMonth> }).months ?? {};
+  } catch { /* none yet */ }
+  const [coaList, override, labour] = await Promise.all([
+    loadCoaList(db, false),
+    getPnlSectionMap(db),
+    loadLabourDepartments(db, orgId).catch(() => ({ departments: [] as { code: string; account: string; bucket: string }[], mappedAccounts: [] as string[] })),
+  ]);
+  const groups = forecastLineGroups(
+    coaList.map((a) => ({ code: a.code, name: a.name, type: a.type, isPostable: a.isPostable })),
+    override,
+    forecastDepts(labour.departments, Object.values(fcMonths).map((m) => m.pct)),
+  );
+  const mapped = new Set(labour.mappedAccounts);
+  const nonCash = (code: string, name: string) => isNonCashAccount(code, name, TF_INTEREST_ACCT.code);
+  const pnl = new Map<string, { salesSen: number; lines: FcCashLine[] }>();
+  const excluded: CashflowForecastMeta["excluded"] = [];
+  for (const [ym, m] of Object.entries(fcMonths)) {
+    const r = forecastCashLines(m, groups, override, mapped, { salaryAccount: LABOUR_ACCRUAL_ACCT, nonCash });
+    pnl.set(ym, { salesSen: r.salesSen, lines: r.lines.map((l) => ({ ...l, accountCode: resolveAcct(l.accountCode) })) });
+    for (const e of r.excluded) excluded.push({ ym, ...e });
+  }
+
+  await ensureCashBoardTables(db);
+  const planRes = await db.prepare("SELECT id, party_name, ref, expected_date, amount_sen, done_at FROM planned_payments").all<Record<string, unknown>>();
+  const plans: PlannedPayment[] = (planRes.results ?? [])
+    .map((r) => {
+      const done = r.doneAt ?? r.done_at;
+      const ref = r.ref ?? null;
+      return {
+        id: String(r.id),
+        party: String(r.partyName ?? r.party_name ?? ""),
+        ref: ref === null ? null : String(ref),
+        expectedDate: String(r.expectedDate ?? r.expected_date ?? "").slice(0, 10),
+        amountSen: Math.round(Number(r.amountSen ?? r.amount_sen) || 0),
+        doneAt: done ? String(done) : null,
+      };
+    })
+    .filter((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.expectedDate) && p.amountSen > 0);
+
+  const isCreditorControl = (code: string): boolean => {
+    const a = coa.get(code);
+    const b = parseInt(code.split("-")[0] ?? "0", 10) || 0;
+    return a?.sat === "SCC" || b === 400 || b === 405;
+  };
+  // Capex & financing keyed on the Cash Flow page (spec 6.4), forecast only,
+  // on the statement's own account codes.
+  const inputs: Record<string, Record<string, number>> = {};
+  for (const [ym, cells] of Object.entries(await loadCfForecastInputs(db)))
+    for (const [code, sen] of Object.entries(cells)) {
+      const k = resolveAcct(code);
+      (inputs[ym] ??= {})[k] = (inputs[ym][k] ?? 0) + sen;
+    }
+  // Planned trade-finance drawdowns keyed on the Cash Flow page (owner
+  // 2026-11-09 「手动输入或调整」, spec 2026-11-09-forecast-three-columns-
+  // design.md 5), on the statement's own codes, with what each facility has
+  // really drawn this month (the Docs forecast repays only the rest).
+  const tfStore = await loadTfPlanStore(db);
+  const tfSecs = (liveSnap ?? got[got.length - 1])?.tf ?? [];
+  const tfPlans: TfPlanFacility[] = [];
+  const tfDrawnThisMonth: Record<string, number> = {};
+  const firstPlanYm: Record<string, string> = {};
+  // A plan ticked from the Forecast P&L (owner 2026-11-10) is worked out
+  // afresh on every load, from today's Forecast P&L figures and the facility
+  // as at today (tfTickedPlan, as the popup does), so changed figures move it
+  // without another Save. Months before this one keep what was saved.
+  // Suppliers ticked "Can use trade finance" (owner 2026-11-23): every month
+  // they have an amount is ticked, but the months unticked by hand (`off`).
+  const tfEligible = await loadTfEligibleSupplierIds(db);
+  const anyTicked = tfEligible.length > 0 || Object.values(tfStore).some((st) => st.ticks);
+  const tfSources = anyTicked ? await getTfSources(db).catch(() => [] as TfSource[]) : [];
+  const tfYms = Array.from({ length: KEYED_MONTHS }, (_, i) => addMonthsYm(curYm, i));
+  const tfDues = anyTicked
+    ? Object.entries(tfSupplierDues({
+        ap: (liveSnap ?? got[got.length - 1])?.ap ?? [],
+        fcMonths,
+        termMonths: (id) => (supTerm.has(id) ? parseTermMonths(supTerm.get(id)).months : 1),
+        curYm,
+      })).map(([id, dueBy]) => ({ id, dueBy }))
+    : [];
+  const supNameOf = new Map((supRes.results ?? []).map((r) => [String(r.id), String(r.name ?? "").trim()] as const));
+  for (const sec of tfSecs) {
+    const st = tfStore[sec.accountCode] ?? (tfEligible.length ? { months: {} } : undefined);
+    if (!st) continue;
+    const tenor = st.tenorDays ?? sec.tenorDays ?? 90;
+    const rateBp = st.rateBp ?? defaultTfRateBp(sec.draws, tenor);
+    let planMonths = st.months;
+    const pays: Record<string, string> = {};
+    const ticks = tfEligible.length ? tfAutoTicks(tfDues, tfEligible, tfYms, st.off ?? {}) : st.ticks;
+    if (ticks) {
+      const tfSrc = tfSources.find((x) => x.accountCode === sec.accountCode);
+      planMonths = {
+        ...Object.fromEntries(Object.entries(st.months).filter(([ym]) => ym < curYm)),
+        ...tfTickedPlan({ yms: tfYms, currentYm: curYm, rateBp, tenorDays: tenor, ...tfFacilityNow(sec, curYm), limitSen: tfSrc?.limitSen ?? null }, tfDues, ticks).months,
+      };
+    }
+    // Whose dues the plan is to pay, named on the forecast's own line.
+    for (const [ym, ids] of Object.entries(ticks ?? {})) {
+      const who = ids.map((id) => ({ name: tfSupplierLabel(supNameOf.get(id) ?? id), sen: tfDues.find((x) => x.id === id)?.dueBy[ym] ?? 0 })).filter((x) => x.sen > 0);
+      if (who.length) pays[ym] = who.map((x) => `${x.name} ${(x.sen / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`).join(", ");
+    }
+    const yms = Object.keys(planMonths).sort();
+    if (!yms.length) continue;
+    const acct = resolveAcct(sec.accountCode);
+    tfPlans.push({ accountCode: acct, lender: sec.lender || "lender", tenorDays: tenor, rateBp, months: planMonths, ...(Object.keys(pays).length ? { pays } : {}) });
+    tfDrawnThisMonth[acct] = sec.draws
+      .filter((d) => String(d.drawDate ?? "").slice(0, 7) === curYm)
+      .reduce((t, d) => t + d.amountSen - d.interestSen - (d.bankChargeSen ?? 0), 0);
+    firstPlanYm[acct] = yms[0];
+  }
+  const tfInterestAccount = resolveAcct(TF_INTEREST_ACCT.code);
+  const built = buildForecastLegs({ today, period, months, openingYm, baselines, live, pnl, plans, isCreditorControl, inputs, tfPlans, tfDrawnThisMonth, tfInterestAccount });
+
+  // The P&L forecast column (owner 2026-11-09 「根据我 forecast PNL 的数据反推」,
+  // spec 2026-11-09-forecast-three-columns-design.md 3): the Forecast P&L as
+  // cash. Terms come from the three complete months before today: the
+  // customer invoices' terms (for a month keyed as one total) and, per kind
+  // of material, the terms of the suppliers it was bought from.
+  const custName = new Map((custRes.results ?? []).map((r) => [String(r.id), String(r.name ?? r.id)] as const));
+  const custMonths = (id: string): number => (custTerm.has(id) ? parseTermMonths(custTerm.get(id)).months : 1);
+  const receiptMix = termMixOf((recentInv.results ?? []).map((r) => ({
+    months: custMonths(String(r.customerId ?? r.customer_id ?? "")),
+    sen: Math.round(Number(r.totalSen ?? r.total_sen) || 0),
+  })));
+  const byCategory = new Map<string, { months: number; sen: number }[]>();
+  for (const [piId, supId] of piSup) {
+    const delay = supTerm.has(supId) ? parseTermMonths(supTerm.get(supId)).months : 1;
+    for (const [line, w] of weightsFor(piId, supId)) {
+      if (line === "SST / TAX" || line.startsWith("Unallocated — ") || line.startsWith("Opening creditors")) continue;
+      const cat = rawMaterialLineFor(line, sgOverride);
+      const arr = byCategory.get(cat) ?? [];
+      arr.push({ months: delay, sen: Math.round(w) });
+      byCategory.set(cat, arr);
+    }
+  }
+  const catMix = new Map<string, TermMix>([...byCategory].map(([cat, rows]) => [cat, termMixOf(rows)] as const));
+  const futureDocs = built.columns.filter((c) => c.future).map((c) => c.ym).sort();
+  const supName = new Map((supRes.results ?? []).map((r) => [String(r.id), String(r.name ?? r.id)] as const));
+  const pnlInput: PnlForecastInput = {
+    today, period, months, openingYm, fcMonths, groups, override, mappedAccounts: mapped,
+    salaryAccount: LABOUR_ACCRUAL_ACCT, arAcct, nonCash, resolveAcct,
+    customerTerm: custMonths,
+    customerName: (id) => custName.get(id) ?? id,
+    receiptMix,
+    materialMix: (type) => catMix.get(rawMaterialLineFor(type, sgOverride)) ?? termMixOf([]),
+    supplierTerm: (id) => (supTerm.has(id) ? parseTermMonths(supTerm.get(id)).months : 1),
+    supplierName: (id) => supName.get(id) ?? id,
+    minHorizon: futureDocs[futureDocs.length - 1],
+    tfPlans, tfDrawnThisMonth, tfInterestAccount,
+  };
+  const pnlBuilt = buildPnlForecastLegs(pnlInput);
+  if (o.capture) {
+    o.capture.baselines = baselines;
+    o.capture.pnlInput = pnlInput;
+    o.capture.forecastCash = (m) => forecastCashLines(m, groups, override, mapped, { salaryAccount: LABOUR_ACCRUAL_ACCT, nonCash });
+    o.capture.groups = groups;
+    o.capture.mapped = mapped;
+    o.capture.inputs = inputs;
+    o.capture.apAcct = apAcct;
+  }
+  const shown = new Set(built.columns.filter((c) => !c.blank).map((c) => c.ym));
+  return {
+    forecast: {
+      columns: [...built.columns, ...pnlBuilt.columns],
+      legs: [...built.legs, ...pnlBuilt.legs, ...sharedForecastLegs(built.legs, pnlBuilt.columns, firstPlanYm)],
+      rmSplit,
+      ...(built.upcoming ? { current: built.upcoming } : {}),
+    },
+    meta: {
+      today, openingYm, termFlagged: built.termFlagged, excluded: excluded.filter((e) => shown.has(e.ym)),
+      openingCredits: cutoffYm && openingLeftOut.length
+        ? { uptoYm: cutoffYm, count: openingLeftOut.length, sen: openingLeftOut.reduce((t, d) => t - d.sen, 0) }
+        : null,
+    },
+  };
+}
+
 async function computeCashflowStatement(
   db: Env["Variables"]["DB"],
   period: string,
   editable: boolean,
   orgId: string,
-  opts?: { traceKey?: string },
+  // `forecast`: also build the Cash Flow forecast columns, as at `today`
+  // (GET /cashflow-forecast). Absent = the statement exactly as before.
+  opts?: { traceKey?: string; forecast?: { today: string } },
 ) {
   // Local alias so the extracted body reads exactly as it did in the route.
-  const c: { var: { DB: Env["Variables"]["DB"] } } = { var: { DB: db } };
+  // The forecast's agings, month after month, read the same tables: one read each.
+  const c: { var: { DB: Env["Variables"]["DB"] } } = { var: { DB: opts?.forecast ? sharedReads(db) : db } };
   const resolveAcct = await loadAccountResolver(c.var.DB);
   const cfFy = /^\d{4}-\d{2}$/.test(period) ? fyWindowAt(period, await getFySchedule(c.var.DB)) : null;
   const fyeMonth = cfFy ? Number(cfFy.endIso.slice(5, 7)) : 12;
@@ -10331,7 +11587,7 @@ async function computeCashflowStatement(
     if (!hasBank && !viaTf) continue;
     for (const l of legs) {
       if (bankCodes.has(l.code)) {
-        bankLegs.push({ accountCode: l.code, debitSen: l.debitSen, creditSen: l.creditSen, ym: l.ym });
+        bankLegs.push({ accountCode: l.code, debitSen: l.debitSen, creditSen: l.creditSen, ym: l.ym, entry: `${l.sourceType}::${l.sourceId}` });
       } else if (!opening) {
         if (tfAccounts.has(l.code)) {
           // The facility leg, as posted: CR = the lender lent (negative in the
@@ -10389,45 +11645,6 @@ async function computeCashflowStatement(
   const sgOverride = await getCashflowStockGroupMap(c.var.DB);
   const rmSplit: RmSplit = {};
   if (paymentNos.size || opLegs.length) {
-    const rmRes = await c.var.DB.prepare("SELECT * FROM raw_materials").all<Record<string, unknown>>();
-    const grpByCode = new Map<string, string>();
-    // Exact description → group, kept only when ONE master item carries that
-    // description (an ambiguous description resolves nothing).
-    const grpByDesc = new Map<string, string | null>();
-    for (const r of rmRes.results ?? []) {
-      const code = String((r.item_code ?? r.itemCode) ?? "");
-      const grp = String((r.item_group ?? r.itemGroup) ?? "");
-      if (code) grpByCode.set(code, grp);
-      const desc = String(r.description ?? "").trim().toUpperCase();
-      if (desc && grp) grpByDesc.set(desc, grpByDesc.has(desc) && grpByDesc.get(desc) !== grp ? null : grp);
-    }
-    // Owner 2026-09-29 「不应该出现 unallocated，就是 meditex 那个」: a PI line
-    // whose code is not in the master used to fall straight to "Unallocated —
-    // <supplier>". Measured: MEDITEX keyed `MED-PSF15.064HCS(A1)` on 44 lines
-    // while the master item is `MED-PSF15.064HCS(14)(L)` — same product name
-    // ("POLYESTER FIBER 15D X 64MM 10KG/BAG"), same price (RM 8.36). The line
-    // now resolves the way GRN receiving already does (resolveRmForGRNItem,
-    // grn.ts): the supplier's SKU in the price list, then the EXACT product
-    // name of one master item. No guessing on the code: a line that matches
-    // neither still shows as "Unallocated — <supplier>", so a real mistake
-    // stays visible.
-    const bindRes = await c.var.DB.prepare("SELECT supplierSku, materialCode FROM supplier_material_bindings")
-      .all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
-    const codeBySku = new Map<string, string | null>();
-    for (const b of bindRes.results ?? []) {
-      const sku = String(b.supplierSku ?? b.supplier_sku ?? "").trim().toUpperCase();
-      const code = String(b.materialCode ?? b.material_code ?? "").trim();
-      if (!sku || !code) continue;
-      codeBySku.set(sku, codeBySku.has(sku) && codeBySku.get(sku) !== code ? null : code);
-    }
-    const groupForLine = (code: string, name: string): string => {
-      const direct = code ? grpByCode.get(code) : undefined;
-      if (direct) return direct;
-      const viaSku = code ? codeBySku.get(code.trim().toUpperCase()) : undefined;
-      if (viaSku) { const g = grpByCode.get(viaSku); if (g) return g; }
-      const viaName = name ? grpByDesc.get(name.trim().toUpperCase()) : undefined;
-      return viaName ?? "";
-    };
     // Owner 2026-09-29 「load 这么慢」: measured 8.6–9.3 s on prod, and the
     // cause was one query per ticked payment (115) plus one per settled PI
     // (298) — ~415 serial round-trips. The same two reads now come in bulk,
@@ -10453,40 +11670,8 @@ async function computeCashflowStatement(
     // 2. The item lines of every PI those rows settled.
     const piIds = new Set<string>();
     for (const rows of payRowsByNo.values()) for (const r of rows) { const id = String(r.purchaseInvoiceId ?? r.purchase_invoice_id ?? ""); if (id) piIds.add(id); }
-    const piItemsById = new Map<string, Record<string, unknown>[]>();
-    for (const part of chunk([...piIds], 200)) {
-      const res = await c.var.DB.prepare(`SELECT * FROM purchase_invoice_items WHERE pi_id IN (${part.map(() => "?").join(",")})`).bind(...part).all<Record<string, unknown>>();
-      for (const it of res.results ?? []) {
-        const id = String(it.piId ?? it.pi_id ?? "");
-        const arr = piItemsById.get(id) ?? [];
-        arr.push(it);
-        piItemsById.set(id, arr);
-      }
-    }
-    // Per-PI material-line weights, computed once per PI and reused across
-    // every payment that touched it. A PI belongs to exactly one supplier, so
-    // the supplier-tagged fallback label is stable under the piId cache key.
-    const piWeightCache = new Map<string, Map<string, number>>();
-    const piWeightsFor = (piId: string, supplier: string): Map<string, number> => {
-      const hit = piWeightCache.get(piId);
-      if (hit) return hit;
-      const w = new Map<string, number>();
-      for (const it of piItemsById.get(piId) ?? []) {
-        const lt = String((it.line_type ?? it.lineType) ?? "STOCKED");
-        const amt = Number((it.line_total_sen ?? it.lineTotalSen) ?? 0);
-        const mc = String((it.material_code ?? it.materialCode) ?? "");
-        const grp = groupForLine(mc, String((it.material_name ?? it.materialName) ?? ""));
-        // Owner 2026-08-27 「拆散」: one row PER STOCK GROUP, not the four
-        // rolled-up lines. The stock-group override map still renames a group
-        // when set; tax rides its own line; a line with no resolvable group is
-        // named by its SUPPLIER (owner 2026-08-31 「这个我也有要分」) so he can
-        // see whose invoice needs a material code — or that it is a service.
-        const line = lt === "TAX" ? "SST / TAX" : grp ? (sgOverride[grp] ?? grp) : `Unallocated — ${supplier}`;
-        w.set(line, (w.get(line) ?? 0) + Math.max(0, amt));
-      }
-      piWeightCache.set(piId, w);
-      return w;
-    };
+    // 2b. Their material weights (loadPiMaterialWeights).
+    const piWeightsFor = await loadPiMaterialWeights(c.var.DB, piIds, sgOverride);
     // What one payment actually settled: its allocation rows, weighted by
     // the BOOKED amount each row paid off. Rows the system can name but not
     // split get their own labelled line (owner 2026-08-27 「必须要知道还
@@ -10636,9 +11821,23 @@ async function computeCashflowStatement(
   for (const [sup, cat] of Object.entries(await getCashflowSupplierCategoryMap(c.var.DB))) {
     if (cat) supplierCategory[sup] = cat; else delete supplierCategory[sup];
   }
+  let forecastMeta: CashflowForecastMeta | undefined;
+  let forecast: { columns: ForecastColumn[]; legs: ForecastLeg[]; rmSplit: RmSplit; current?: ForecastCurrent } | undefined;
+  if (opts?.forecast) {
+    const fc = await loadCashflowForecast(c.var.DB, orgId, {
+      today: opts.forecast.today,
+      period,
+      months: fyMonths(period, fyeMonth, fyStartYm),
+      openingYm: obDate ? obDate.slice(0, 7) : null,
+      coa, resolveAcct, sgOverride,
+    });
+    forecast = fc.forecast;
+    forecastMeta = fc.meta;
+  }
   const statement = buildStatement({
     classified, bankLegs, coa, map, rmSplit, deptSplit, stockGroupOverride: sgOverride,
     supplierCategory, fyeMonth, fyStartYm, period, editable, trace: !!opts?.traceKey,
+    ...(forecast ? { forecast } : {}),
   });
   let drill: CfDrill | undefined;
   if (opts?.traceKey) {
@@ -10820,15 +12019,11 @@ async function computeCashflowStatement(
   // here rather than by summing statement lines: the statement's line values
   // carry a per-SECTION display sign, so a salary payment reads positive under
   // "COST / EXPENSE OUT" — summing those gave an in/out pair that didn't add
-  // up to the cash surplus. Bank legs tie to it by construction.
-  const bankByMonth = new Map<string, { inflow: number; outflow: number }>();
-  for (const l of bankLegs) {
-    const cur = bankByMonth.get(l.ym) ?? { inflow: 0, outflow: 0 };
-    cur.inflow += Number(l.debitSen) || 0;
-    cur.outflow -= Number(l.creditSen) || 0;
-    bankByMonth.set(l.ym, cur);
-  }
-  return { ...statement, bankByMonth, drill };
+  // up to the cash surplus. Bank legs tie to it by construction. Netted per
+  // entry, so a move between our own bank / cash accounts (a petty-cash
+  // top-up) is neither in nor out (owner 2026-11-08, BUG-2026-11-08-419).
+  const bankByMonth = bankInOutByMonth(bankLegs);
+  return { ...statement, bankByMonth, drill, ...(forecastMeta ? { forecastMeta } : {}) };
 }
 
 app.get("/cashflow-statement", async (c) => {
@@ -10858,12 +12053,408 @@ app.get("/cashflow-drill", async (c) => {
   return c.json({ success: true, data: { period, ...drill } });
 });
 
+// Cash Flow forecast (owner 2026-11-08 「做」; spec docs/superpowers/specs/
+// 2026-11-08-cash-flow-forecast-design.md): the statement with each month's
+// Forecast column beside its Actual one, future months as far as documents
+// reach, and what makes up every forecast cell. Read only. `?asOf=` replays
+// an earlier day (a hand check), never a later one.
+// The Cash Flow forecast and the Forecast Balance Sheet read the agings as at
+// the 1st of every month shown plus today's (a dozen reports each), measured
+// on prod 2026-11-23 at 55–105 s a call — past the page's 30 s, so the
+// Financial Dashboard and the Cash Flow page showed no forecast (owner 「看没有
+// forecast了？」 → 「Do it」). Both are now kept in the reports' own copy
+// (reportSnapshot: served at once, rebuilt behind when a source table moves
+// or after 15 minutes). These are the tables they read besides the statements'.
+const FORECAST_SNAPSHOT_SOURCES: readonly string[] = [
+  "payment_records", "supplier_payments", "credit_notes", "debit_notes", "purchase_credit_notes",
+  "other_party_bills", "other_party_payments", "planned_payments", "customers", "suppliers",
+  "trade_finance_draws", "trade_finance_repay_allocs", "opening_ap_excludes", "document_lifecycle",
+];
+app.get("/cashflow-forecast", (c) => reportSnapshot(c, "cashflow-forecast", cashflowForecastResponse, false, FORECAST_SNAPSHOT_SOURCES));
+async function cashflowForecastResponse(c: AccountingCtx) {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const realToday = todayMyt();
+  const period = c.req.query("period") || realToday.slice(0, 7);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) return c.json({ success: false, error: "period must be YYYY-MM" }, 400);
+  const asOfQ = c.req.query("asOf") ?? "";
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(asOfQ) && asOfQ <= realToday ? asOfQ : realToday;
+  const { bankByMonth: _bank, drill: _drill, sources: _sources, forecastMeta, ...statement } =
+    await computeCashflowStatement(c.var.DB, period, false, getOrgId(c), { forecast: { today } });
+  return c.json({ success: true, data: { period, ...forecastMeta, ...statement } });
+}
+
+// Capex & financing keyed on the Cash Flow page (owner 2026-11-09 「做」, spec
+// 6.4): forecast only — nothing is posted and no document is made. kv
+// `cashflow_forecast_inputs` = { months: { "YYYY-MM": { "<code>": sen } } },
+// sen the statement's way round (+ money in, − money out).
+async function loadCfForecastInputs(db: Env["Variables"]["DB"]): Promise<Record<string, Record<string, number>>> {
+  const row = await db.prepare("SELECT value FROM kv_config WHERE key = 'cashflow_forecast_inputs'").first<{ value: string }>().catch(() => null);
+  let raw: unknown = null;
+  try {
+    raw = (JSON.parse(row?.value ?? "{}") as { months?: unknown }).months ?? null;
+  } catch { /* none yet */ }
+  return cleanKeyedInputs(raw, null).months;
+}
+
+// The accounts the table offers: the ones the statement places under CAPEX or
+// Loan — the owner's Cash Flow mapping first, then the default bands.
+async function cfForecastInputAccounts(db: Env["Variables"]["DB"]): Promise<{ code: string; name: string; section: "CAPEX" | "LOAN" }[]> {
+  const [coaList, map] = await Promise.all([loadCoaList(db, false), getCashflowMap(db)]);
+  return keyableAccounts(coaList, (a) => map[a.code]?.section
+    ?? defaultSectionFor({ code: a.code, name: a.name, type: a.type, sat: a.specialAccountType ?? null, parentCode: a.parentCode ?? null }));
+}
+
+// Planned trade-finance drawdowns (owner 2026-11-09 「手动输入或调整」, spec
+// 2026-11-09-forecast-three-columns-design.md 5): forecast only. kv
+// `cashflow_forecast_tf` = { facilities: { "<facility account>": { tenorDays?,
+// rateBp?, months: { "YYYY-MM": principal sen } } } }.
+async function loadTfPlanStore(db: Env["Variables"]["DB"]): Promise<TfPlanStore> {
+  const row = await db.prepare("SELECT value FROM kv_config WHERE key = 'cashflow_forecast_tf'").first<{ value: string }>().catch(() => null);
+  let raw: unknown = null;
+  try {
+    raw = (JSON.parse(row?.value ?? "{}") as { facilities?: unknown }).facilities ?? null;
+  } catch { /* none yet */ }
+  return cleanTfPlans(raw, null).facilities;
+}
+
+// What a facility owes, has drawn this month and has falling due by month
+// (a due month before this one counts in this one), from its aging section.
+// The popup's inputs and the Cash Flow forecast read it the same way, so a
+// ticked plan works out to the same drawdowns in both.
+type TfSecNow = {
+  accountNetSen?: number;
+  draws?: readonly { outstandingSen: number; dueDate?: string | null; drawDate?: string | null; amountSen: number; interestSen: number; bankChargeSen?: number | null }[];
+};
+function tfFacilityNow(sec: TfSecNow | undefined, curYm: string): { owedNowSen: number; drawnThisMonthSen: number; dueBy: Record<string, number> } {
+  const draws = sec?.draws ?? [];
+  const dueBy: Record<string, number> = {};
+  for (const d of draws) {
+    if (!(d.outstandingSen > 0) || !d.dueDate) continue;
+    const ym = d.dueDate.slice(0, 7) < curYm ? curYm : d.dueDate.slice(0, 7);
+    dueBy[ym] = (dueBy[ym] ?? 0) + d.outstandingSen;
+  }
+  return {
+    owedNowSen: sec?.accountNetSen ?? 0,
+    drawnThisMonthSen: draws.filter((d) => String(d.drawDate ?? "").slice(0, 7) === curYm).reduce((t, d) => t + d.amountSen - d.interestSen - (d.bankChargeSen ?? 0), 0),
+    dueBy,
+  };
+}
+
+// Each supplier's trade-finance dues by month (owner 2026-11-23 「月份结束才换成
+// 真实单据，之前都用 Forecast P&L」, 「只算还没付的」): the bills still unpaid
+// from the months that have ended, the Forecast P&L's figures from this month
+// on, each falling due by the supplier's own term. The Cash Flow forecast and
+// the popup read them the same way.
+function tfSupplierDues(o: {
+  ap: readonly { supplierId: string; docs: readonly { no: string; date: string; amountSen: number }[] }[];
+  fcMonths: Record<string, FcMonth>;
+  termMonths: (id: string) => number;
+  curYm: string;
+}): Record<string, Record<string, number>> {
+  return tfMergeDues(
+    tfActualDuesFromAp(o.ap, o.termMonths, o.curYm),
+    tfForecastDueBySupplier({ months: o.fcMonths, termMonths: o.termMonths, fromYm: o.curYm, firstPurchaseYm: o.curYm }),
+  );
+}
+// The real-bill part on its own (the popup shades those cells).
+function tfActualDuesFromAp(
+  ap: readonly { supplierId: string; docs: readonly { no: string; date: string; amountSen: number }[] }[],
+  termMonths: (id: string) => number,
+  curYm: string,
+): Record<string, Record<string, number>> {
+  const bills = ap.flatMap((r) => r.docs
+    .filter((d) => d.amountSen > 0 && !d.no.endsWith(ADVANCE_DOC_SUFFIX))
+    .map((d) => ({ supplierId: r.supplierId, date: d.date, sen: d.amountSen })));
+  return tfActualDueBySupplier({ bills, termMonths, fromYm: curYm });
+}
+
+// The suppliers ticked "Can use trade finance" in Supplier maintenance (none
+// until the column exists).
+async function loadTfEligibleSupplierIds(db: Env["Variables"]["DB"]): Promise<string[]> {
+  try {
+    const r = await db.prepare("SELECT id FROM suppliers WHERE tf_eligible = 1").all<{ id: string }>();
+    return (r.results ?? []).map((x) => String(x.id)).sort();
+  } catch {
+    return [];
+  }
+}
+
+// What the popup's Trade finance block works from, per facility, as at
+// today: the limit, the defaults, what is owed and drawn and falling due
+// (tfFacilityNow), the bills due by month from the suppliers the facility has
+// paid before (for "Fill from bills") and those suppliers' ids (the ticks
+// Fill from Forecast P&L starts with). And, once for every facility, each
+// supplier's Forecast P&L dues with its name and term (the tick rows, owner
+// 2026-11-10). Read only.
+type CfTfFacilityInput = {
+  accountCode: string; lender: string; limitSen: number | null; tenorDays: number; rateBp: number;
+  owedNowSen: number; drawnThisMonthSen: number; dueBy: Record<string, number>; billsDue: Record<string, number>;
+  paidSupplierIds: string[];
+};
+async function cfForecastTfFacilities(db: Env["Variables"]["DB"], orgId: string): Promise<{ facilities: CfTfFacilityInput[]; forecastSuppliers: TfForecastSupplier[]; eligibleSupplierIds: string[] }> {
+  const curYm = todayMyt().slice(0, 7);
+  const NO_COMPANY: CompanyFilter = { active: false, sql: "", param: null, orgId: null };
+  const [sources, ag, supRes, fcRow] = await Promise.all([
+    getTfSources(db),
+    computeAgingData(db, orgId, null, NO_COMPANY),
+    db.prepare("SELECT id, name, paymentTerms FROM suppliers").all<Record<string, unknown>>(),
+    db.prepare("SELECT value FROM kv_config WHERE key = 'forecast_pnl'").first<{ value: string }>().catch(() => null),
+  ]);
+  const supTerm = new Map((supRes.results ?? []).map((r) => [String(r.id), String((r.paymentTerms ?? r.payment_terms) ?? "NET30")] as const));
+  const termOf = (d: OpenDoc): TermInfo => (supTerm.has(d.partyId) ? parseTermMonths(supTerm.get(d.partyId)) : { months: 1, flagged: true });
+  const atLeastNow = (ym: string) => (ym < curYm ? curYm : ym);
+  // "Fill from Forecast P&L" (owner 2026-11-10 「从forecast P&L 那边capture
+  // supplier 买的」): every supplier's Forecast P&L figures, each due by its
+  // own term — the same term the P&L forecast column pays it after. The popup
+  // ticks them per month; the facility's own suppliers (matched by name as the
+  // bills are) start ticked.
+  let fcMonths: Record<string, FcMonth> = {};
+  try {
+    fcMonths = (JSON.parse(fcRow?.value ?? "{}") as { months?: Record<string, FcMonth> }).months ?? {};
+  } catch { /* no forecast yet */ }
+  const supIdsByName = new Map<string, string[]>();
+  for (const r of supRes.results ?? []) {
+    const name = String(r.name ?? "").trim();
+    if (name) supIdsByName.set(name, [...(supIdsByName.get(name) ?? []), String(r.id)]);
+  }
+  const termMonthsOf = (id: string) => (supTerm.has(id) ? parseTermMonths(supTerm.get(id)).months : 1);
+  const dueBySupplier = tfSupplierDues({ ap: ag.data.ap, fcMonths, termMonths: termMonthsOf, curYm });
+  const facilities = sources.map((s): CfTfFacilityInput => {
+    const sec = ag.data.tf.find((t) => t.accountCode === s.accountCode);
+    const draws = sec?.draws ?? [];
+    const paid = new Set(draws.flatMap((d) => String(d.paidSupplier ?? "").split(",").map((x) => x.trim()).filter(Boolean)));
+    const docs: OpenDoc[] = [];
+    for (const row of ag.data.ap) {
+      const name = String(row.supplierName ?? "").trim();
+      if (!paid.has(name)) continue;
+      for (const d of row.docs) docs.push({ kind: "pi", partyId: row.supplierId, partyName: name, no: d.no, date: d.date, sen: d.amountSen, accountCode: "" });
+    }
+    const billsDue: Record<string, number> = {};
+    for (const d of scheduleOpenDocs(docs, termOf)) if (d.dueSen > 0 && d.expectedYm) { const ym = atLeastNow(d.expectedYm); billsDue[ym] = (billsDue[ym] ?? 0) + d.dueSen; }
+    const paidSupplierIds = [...new Set([...paid].flatMap((name) => supIdsByName.get(name) ?? []))].sort();
+    return {
+      accountCode: s.accountCode,
+      lender: s.lenderName,
+      limitSen: s.limitSen,
+      tenorDays: s.tenorDays,
+      rateBp: defaultTfRateBp(draws, s.tenorDays),
+      ...tfFacilityNow(sec, curYm),
+      billsDue,
+      paidSupplierIds,
+    };
+  });
+  // Every supplier with Forecast P&L dues, with its name and payment term.
+  const nameOf = new Map((supRes.results ?? []).map((r) => [String(r.id), String(r.name ?? "").trim()] as const));
+  const actualBySupplier = tfActualDuesFromAp(ag.data.ap, termMonthsOf, curYm);
+  const forecastSuppliers = Object.entries(dueBySupplier).map(([id, dueBy]) => ({ id, name: nameOf.get(id) || id, term: supTerm.get(id), dueBy, ...(actualBySupplier[id] ? { actualBy: actualBySupplier[id] } : {}) }));
+  return { facilities, forecastSuppliers, eligibleSupplierIds: await loadTfEligibleSupplierIds(db) };
+}
+
+// GET /api/accounting/bs-forecast — the Forecast Balance Sheet's movements
+// (owner 2026-11-11 「既然我有forecast Cash Flow 和 Forecast P&L？是不是可以做
+// forecast balance sheet?」; start point 「可以」 = last month-end's actual
+// sheet; src/lib/forecast-bs.ts): month → account → debit-positive sen, from
+// this month to the last month the Forecast P&L has figures for (owner
+// 2026-11-11 「可以」), on the Cash Flow forecast's own timing — the documents
+// open at the 1st of this month by their terms, the Forecast P&L from this
+// month on by the P&L forecast's legs. The page adds them to last month-end's
+// Balance Sheet, pays the salaries owed then in the first month
+// (`salaryAccount`) and collects the customers' open invoices
+// (`openingReceipts`) up to the trade debtors on that sheet (`arAccounts`;
+// owner 2026-11-11 「就是这个…我不想要显示」 of the debtors left below zero). Read only.
+app.get("/bs-forecast", (c) => reportSnapshot(c, "bs-forecast", bsForecastResponse, false, FORECAST_SNAPSHOT_SOURCES));
+async function bsForecastResponse(c: AccountingCtx) {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const db = sharedReads(c.var.DB);
+  const orgId = getOrgId(c);
+  // ?start=YYYY-MM, a month before this one (owner 2026-11-24 「要补」 — the
+  // dashboard's past months beside a forecast): that one month worked out as
+  // it would have been then — from the month-end before it (its documents open
+  // at the 1st, its terms from the three months before) and that month's
+  // Forecast P&L. Absent = from this month on, as before.
+  const realToday = todayMyt();
+  const startQ = c.req.query("start") ?? "";
+  const past = /^\d{4}-(0[1-9]|1[0-2])$/.test(startQ) && startQ < realToday.slice(0, 7) ? startQ : null;
+  const today = past ? `${past}-01` : realToday;
+  const curYm = today.slice(0, 7);
+  const [resolveAcct, dc, sgOverride, bsOverride, coaRes] = await Promise.all([
+    loadAccountResolver(db),
+    loadDocDateResolver(db),
+    getCashflowStockGroupMap(db),
+    getBsSectionMap(db),
+    db.prepare("SELECT code, name, type, specialAccountType, parentCode FROM chart_of_accounts")
+      .all<{ code: string; name: string; type: CoaLite["type"]; specialAccountType: string | null; parentCode: string | null }>(),
+  ]);
+  const coa = new Map<string, CoaLite>();
+  for (const a of coaRes.results ?? []) {
+    const code = resolveAcct(a.code);
+    coa.set(code, { code, name: a.name, type: a.type, sat: a.specialAccountType ?? null, parentCode: a.parentCode ? resolveAcct(a.parentCode) : null });
+  }
+  const capture: CfForecastCapture = {};
+  await loadCashflowForecast(db, orgId, {
+    today, period: curYm, months: [curYm], openingYm: dc.openingDate ? dc.openingDate.slice(0, 7) : null,
+    coa, resolveAcct, sgOverride, capture,
+  });
+  const p = capture.pnlInput;
+  const groups: FcLineGroups | undefined = capture.groups;
+  if (!p || !groups || !capture.forecastCash) return c.json({ success: false, error: "The forecast could not be loaded" }, 500);
+  // The Forecast P&L from this month on: the actual documents stand for the months before.
+  const fcMonths = Object.fromEntries(Object.entries(p.fcMonths).filter(([ym]) => ym >= curYm));
+  // Trade finance (owner 2026-11-23: the sheet left it out, so the facility
+  // read nil by January while the Cash Flow forecast drew on it): the plans
+  // keyed on the Cash Flow page, from this month on — the draws before it are
+  // in the documents open at the start (repaid by their due dates), and this
+  // month's cell is the month's whole use, what is drawn already included.
+  const tfPlansBs = (p.tfPlans ?? [])
+    .map((f) => ({ ...f, months: Object.fromEntries(Object.entries(f.months).filter(([ym]) => ym >= curYm)) }))
+    .filter((f) => Object.keys(f.months).length);
+  const pnl = buildPnlForecastLegs({ ...p, fcMonths, tfPlans: tfPlansBs });
+  const tfAccounts = [...new Set([...(await getTfSources(db).catch(() => [] as TfSource[])).map((s) => resolveAcct(s.accountCode)), ...tfPlansBs.map((f) => f.accountCode)])];
+  const tfInterestCode = resolveAcct(TF_INTEREST_ACCT.code);
+  const mapped = capture.mapped ?? new Set<string>();
+  // To the last month the Forecast P&L has figures for: after it a column would only collect and pay.
+  const lastFigureYm = Object.keys(fcMonths).filter((ym) => forecastMonthHasFigures(forecastMonthFigures(fcMonths[ym], groups, mapped))).sort().pop() ?? null;
+  const monthsAll = forecastBsMonths(pnl.columns.filter((col) => !col.blank).map((col) => col.ym), curYm, lastFigureYm);
+  // A past month with no Forecast P&L figures has no forecast (owner 2026-11-24
+  // 「那就改成「-」吧」): only its bills would move the sheet, never its sales,
+  // so the figure would read far too low.
+  const pastHasPnl = past ? !!fcMonths[past] && forecastMonthHasFigures(forecastMonthFigures(fcMonths[past], groups, mapped)) : true;
+  const months = past ? (pastHasPnl ? monthsAll.filter((ym) => ym === past) : []) : monthsAll;
+  const salaryLegAccounts = new Set<string>();
+  const accruals: Record<string, ForecastBsAccrual> = {};
+  for (const ym of months) {
+    const m = fcMonths[ym];
+    if (!m) continue;
+    const f = forecastMonthFigures(m, groups, mapped);
+    const cash = capture.forecastCash(m);
+    const salaries = cash.lines.filter((l) => l.timing === "salary");
+    for (const l of salaries) salaryLegAccounts.add(resolveAcct(l.accountCode));
+    accruals[ym] = {
+      salesSen: f.salesSen,
+      materialsSen: groups.materials.reduce((t, a) => t + f.amt(a.code), 0),
+      salariesSen: salaries.reduce((t, l) => t + l.amtSen, 0),
+      // The Forecast P&L's own trade-finance interest is owed to the lender,
+      // not depreciation; with a plan the plan's interest stands for it (as
+      // the Cash Flow forecast does), so it is not counted twice.
+      nonCashSen: cash.excluded.filter((e) => resolveAcct(e.code) !== tfInterestCode).reduce((t, e) => t + e.amtSen, 0),
+      tfInterestSen: tfPlansBs.length ? 0 : cash.excluded.filter((e) => resolveAcct(e.code) === tfInterestCode).reduce((t, e) => t + e.amtSen, 0),
+    };
+  }
+  const accounts = {
+    ar: FC_AR, receipt: p.arAcct, ap: capture.apAcct ?? resolveAcct("400-0000"), salary: resolveAcct(LABOUR_ACCRUAL_ACCT),
+    ...(tfAccounts.length ? { tfInterestTo: tfAccounts[0] } : {}),
+  };
+  const openingDocs = capture.baselines?.get(curYm) ?? [];
+  const deltas = forecastBsDeltas({
+    months,
+    openingDocs,
+    pnlLegs: pnl.legs,
+    accruals,
+    accounts,
+    openingSalaryPayableSen: 0,
+    inputs: Object.fromEntries(months.map((ym) => [ym, capture.inputs?.[ym] ?? {}])),
+    salaryLegAccounts: [...salaryLegAccounts],
+    tfAccounts,
+  });
+  // The name and section of every account a month moves, by the sheet's own rule.
+  const accountsOut: Record<string, { name: string; section: string }> = {};
+  for (const m of Object.values(deltas)) {
+    for (const code of Object.keys(m)) {
+      if (accountsOut[code] || FORECAST_BS_LINES[code]) continue;
+      const a = coa.get(code);
+      const section = a ? bsSectionFor(code, a.type, bsOverride) : null;
+      if (a && section) accountsOut[code] = { name: a.name, section };
+    }
+  }
+  // The trade debtor accounts, as the debtor control's own check counts them
+  // (GET /ar-control: every SDC account but Other Debtors).
+  const otherDebtors = resolveAcct(OTHER_DEBTOR_CONTROL);
+  const arAccounts = [...new Set([p.arAcct, ...[...coa.values()].filter((a) => a.sat === "SDC" && a.code !== otherDebtors).map((a) => a.code)])];
+  // The page shows the forecast cash on the bank accounts' total and "—" on
+  // each bank account and each stock line (owner 2026-11-11 「做出来先吧」):
+  // the bank accounts, and the accounts the sheet keeps stock on (as /pl does).
+  const stockMap = await getStockMap(db);
+  const isAssetLine = (code: string) => {
+    const a = coa.get(code);
+    const section = a ? bsSectionFor(code, a.type, bsOverride) : null;
+    return !!section && bsSectionClass(section) === "asset";
+  };
+  const data: BsForecastPayload = {
+    startYm: addMonthsYm(curYm, -1),
+    months,
+    deltas,
+    accounts: accountsOut,
+    salaryAccount: accounts.salary,
+    arAccounts,
+    bankAccounts: [...coa.values()].filter((a) => a.sat === "SBK").map((a) => a.code),
+    stockAccounts: [...stockAccounts(stockMap, resolveAcct)].filter(isAssetLine),
+    openingReceipts: openingReceiptsByYm(openingDocs, months[0] ?? curYm),
+  };
+  return c.json({ success: true, data });
+}
+
+app.get("/cashflow-forecast-inputs", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const [months, accounts, tfPlans, tf] = await Promise.all([
+    loadCfForecastInputs(c.var.DB),
+    cfForecastInputAccounts(c.var.DB),
+    loadTfPlanStore(c.var.DB),
+    cfForecastTfFacilities(c.var.DB, getOrgId(c)).catch(() => ({ facilities: [] as CfTfFacilityInput[], forecastSuppliers: [] as TfForecastSupplier[], eligibleSupplierIds: [] as string[] })),
+  ]);
+  return c.json({ success: true, data: { months, accounts, tf: { facilities: tf.facilities, plans: tfPlans, forecastSuppliers: tf.forecastSuppliers, eligibleSupplierIds: tf.eligibleSupplierIds } } });
+});
+
+// Replaces the whole map (the table sends every month it holds, the ones
+// outside its twelve included).
+app.put("/cashflow-forecast-inputs", async (c) => {
+  const denied = await requirePermission(c, "accounting", "update");
+  if (denied) return denied;
+  let body: { months?: unknown; tf?: unknown };
+  try {
+    body = (await c.req.json()) as { months?: unknown; tf?: unknown };
+  } catch {
+    return c.json({ success: false, error: "Invalid request body" }, 400);
+  }
+  if (!body?.months || typeof body.months !== "object") return c.json({ success: false, error: "months required" }, 400);
+  const { months, rejected } = cleanKeyedInputs(body.months, new Set((await cfForecastInputAccounts(c.var.DB)).map((a) => a.code)));
+  if (rejected.length) {
+    return c.json({ success: false, error: `Account ${rejected[0]} is not a CAPEX or Loan account${rejected.length > 1 ? ` (nor ${rejected.slice(1).join(", ")})` : ""}` }, 400);
+  }
+  // Planned trade-finance drawdowns (spec 2026-11-09 section 5), when sent:
+  // trade-finance facilities only.
+  let tf: TfPlanStore | null = null;
+  if (body.tf !== undefined) {
+    const r = cleanTfPlans(body.tf, new Set((await getTfSources(c.var.DB)).map((s) => s.accountCode)));
+    if (r.rejected.length) return c.json({ success: false, error: `Account ${r.rejected[0]} is not a trade-finance facility` }, 400);
+    tf = r.facilities;
+  }
+  const before = await loadCfForecastInputs(c.var.DB);
+  await c.var.DB.prepare(
+    `INSERT INTO kv_config (key, value, updated_at) VALUES ('cashflow_forecast_inputs', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  ).bind(JSON.stringify({ months }), new Date().toISOString()).run();
+  await emitAudit(c, { resource: "accounting", resourceId: "cashflow_forecast_inputs", action: "update", before: { months: before }, after: { months } });
+  if (tf) {
+    const tfBefore = await loadTfPlanStore(c.var.DB);
+    await c.var.DB.prepare(
+      `INSERT INTO kv_config (key, value, updated_at) VALUES ('cashflow_forecast_tf', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    ).bind(JSON.stringify({ facilities: tf }), new Date().toISOString()).run();
+    await emitAudit(c, { resource: "accounting", resourceId: "cashflow_forecast_tf", action: "update", before: { facilities: tfBefore }, after: { facilities: tf } });
+  }
+  return c.json({ success: true, data: { months, ...(tf ? { tf } : {}) } });
+});
+
 // GL-truth P&L + Balance Sheet, computed from the immutable
 // ledger_journal_entries ⨝ chart_of_accounts (Phase 3, Option C). The
 // product/customer revenue cuts stay operational (sourced from invoices),
 // per the owner's choice — the GL has no such dimensions. Response shape
 // is unchanged so the PL/BS UI tabs render as-is.
-app.get("/pl", async (c) => {
+app.get("/pl", (c) => reportSnapshot(c, "pl", plBalanceSheetResponse));
+async function plBalanceSheetResponse(c: AccountingCtx) {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const period = c.req.query("period");
@@ -10879,13 +12470,14 @@ app.get("/pl", async (c) => {
 
   // --- chart of accounts lookup ---
   const coaRes = await c.var.DB.prepare(
-    "SELECT code, name, type, specialAccountType, cashFlowCategory FROM chart_of_accounts",
+    "SELECT code, name, type, specialAccountType, cashFlowCategory, parentCode FROM chart_of_accounts",
   ).all<{
     code: string;
     name: string;
     type: CoaRow["type"];
     specialAccountType: string | null;
     cashFlowCategory: string | null;
+    parentCode: string | null;
   }>();
   const coa = new Map<
     string,
@@ -10894,6 +12486,7 @@ app.get("/pl", async (c) => {
       type: CoaRow["type"];
       sat: string | null;
       cf: string | null;
+      parent: string | null;
     }
   >();
   for (const a of coaRes.results ?? [])
@@ -10902,10 +12495,13 @@ app.get("/pl", async (c) => {
       type: a.type,
       sat: a.specialAccountType ?? null,
       cf: a.cashFlowCategory ?? null,
+      parent: a.parentCode ?? (a as { parent_code?: string | null }).parent_code ?? null,
     });
 
   // --- ledger legs ---
-  const legRes = await c.var.DB.prepare(
+  // Without a company filter this is the very query every ledger window of the
+  // request reads — loaded once (requestMemo "ledger-legs", 2026-10-19).
+  const legQuery = () => c.var.DB.prepare(
     `SELECT accountCode, sourceId, debitSen, creditSen, postedAt, sourceType FROM ledger_journal_entries WHERE hidden = 0${legWhere}`,
   )
     .bind(...(coFilter.active ? [coFilter.param] : []))
@@ -10917,6 +12513,7 @@ app.get("/pl", async (c) => {
     postedAt: string;
     sourceType: string;
   }>();
+  const legRes = await (coFilter.active ? legQuery() : requestMemo("ledger-legs", legQuery));
   const endYm = periodEndYm(period);
   // Per-account net for the P&L period and cumulative-as-of for the BS.
   // Phase 1 (2026-06): year-close legs zero the P&L accounts into 150-0000
@@ -11157,8 +12754,12 @@ app.get("/pl", async (c) => {
     category: BsSection;
     balance: number;
     asOfDate: string;
+    // The account's Chart of Accounts parent: the sheet nests the accounts
+    // that share one under it (owner 2026-10-21; src/lib/bs-groups.ts).
+    parentCode?: string | null;
+    parentName?: string | null;
   }[] = [];
-  const asOf = endYm ? `${endYm}-28` : new Date().toISOString().slice(0, 10);
+  const asOf = endYm ? `${endYm}-28` : todayYmdMY();
   const bsOverride = await getBsSectionMap(c.var.DB);
   // Stock = the P&L's closing stock for the sheet's month, not what the ledger
   // holds (owner 2026-10-13; sheetStockAt). The difference lands in Current
@@ -11189,6 +12790,8 @@ app.get("/pl", async (c) => {
     const stockSen = sheetStock?.balances.get(code);
     const shown = stockSen === undefined ? bal : bsSectionClass(section) === "asset" ? stockSen : -stockSen;
     if (shown === 0) continue;
+    const parent = acct.parent ? resolveAcct(acct.parent) : null;
+    const parentCode = parent && parent !== code ? parent : null;
     balanceSheet.push({
       id: code,
       accountCode: code,
@@ -11196,6 +12799,8 @@ app.get("/pl", async (c) => {
       category: section,
       balance: shown,
       asOfDate: asOf,
+      parentCode,
+      parentName: parentCode ? coa.get(parentCode)?.name ?? null : null,
     });
   }
   // Account-code order within every section (owner 2026-10-13 「排序按科目编号」);
@@ -11267,7 +12872,7 @@ app.get("/pl", async (c) => {
       },
     },
   });
-});
+}
 
 // ---------------------------------------------------------------------------
 // PAYMENT / EXPENSE VOUCHERS + OFFICIAL RECEIPTS (Phase 3.2/3.3, 2026-06)
@@ -11325,33 +12930,37 @@ function validateDocLines(
 // mechanism.
 let _pendingPvApprovalCols: Promise<void> | null = null;
 function ensurePvApprovalCols(db: Env["Variables"]["DB"]): Promise<void> {
-  if (!_pendingPvApprovalCols) {
-    _pendingPvApprovalCols = (async () => {
-      for (const col of [
-        "approval_state TEXT", "prepared_at TEXT", "prepared_by TEXT",
-        "checked_at TEXT", "checked_by TEXT", "approved_at TEXT",
-        "approved_by TEXT", "reject_reason TEXT",
-      ]) {
-        await db.prepare(`ALTER TABLE payment_vouchers ADD COLUMN IF NOT EXISTS ${col}`).run().catch(() => {});
-      }
-      await db.prepare(
-        "UPDATE payment_vouchers SET approval_state = 'APPROVED' WHERE approval_state IS NULL",
-      ).run().catch(() => {});
-      // Migration 0159 created `status CHECK (status IN ('POSTED','VOID'))`;
-      // a draft-road voucher carries status 'DRAFT' and was refused by the
-      // constraint on prod (2026-09-22, same class as BUG-2026-09-18-001 —
-      // the PCN 'CANCELLED' void). Re-create the check with DRAFT allowed.
-      // Postgres names the auto constraint payment_vouchers_status_check.
+  return memoizeSelfApply(() => _pendingPvApprovalCols, (p) => { _pendingPvApprovalCols = p; }, async () => {
+    // Through runSelfApply so a column already there sends no ALTER (each one
+    // takes an ACCESS EXCLUSIVE lock, BUG-2026-11-24-556). Failures stay
+    // swallowed, as before.
+    await runSelfApply(db, "accounting.pv-approval", [
+      "approval_state TEXT", "prepared_at TEXT", "prepared_by TEXT",
+      "checked_at TEXT", "checked_by TEXT", "approved_at TEXT",
+      "approved_by TEXT", "reject_reason TEXT",
+    ].map((col) => `ALTER TABLE payment_vouchers ADD COLUMN IF NOT EXISTS ${col}`)).catch(() => {});
+    // Row locks only (no ACCESS EXCLUSIVE), and it matches nothing once
+    // backfilled — no guard needed.
+    await db.prepare(
+      "UPDATE payment_vouchers SET approval_state = 'APPROVED' WHERE approval_state IS NULL",
+    ).run().catch(() => {});
+    // Migration 0159 created `status CHECK (status IN ('POSTED','VOID'))`;
+    // a draft-road voucher carries status 'DRAFT' and was refused by the
+    // constraint on prod (2026-09-22, same class as BUG-2026-09-18-001 —
+    // the PCN 'CANCELLED' void). Re-create the check with DRAFT allowed.
+    // Postgres names the auto constraint payment_vouchers_status_check.
+    // Rebuilt only when it does not already admit DRAFT: the DROP + ADD lock
+    // the table and re-check every row (BUG-2026-11-24-556).
+    const chk = await db.prepare(
+      "SELECT pg_get_constraintdef(oid) AS \"def\" FROM pg_constraint WHERE conname = 'payment_vouchers_status_check' AND conrelid = 'payment_vouchers'::regclass",
+    ).first<{ def: string }>().catch(() => null);
+    if (!chk?.def?.includes("'DRAFT'")) {
       await db.prepare("ALTER TABLE payment_vouchers DROP CONSTRAINT IF EXISTS payment_vouchers_status_check").run().catch(() => {});
       await db.prepare(
         "ALTER TABLE payment_vouchers ADD CONSTRAINT payment_vouchers_status_check CHECK (status IN ('POSTED','VOID','DRAFT'))",
       ).run().catch(() => {});
-    })().catch((e) => {
-      _pendingPvApprovalCols = null;
-      throw e;
-    });
-  }
-  return _pendingPvApprovalCols;
+    }
+  });
 }
 
 const PV_DRAFT_PREFIX = "DRAFT-";
@@ -11442,61 +13051,77 @@ function validatePvHeader(
 // ---------------------------------------------------------------------------
 let _pendingPvApCols: Promise<void> | null = null;
 function ensurePvApColumns(db: Env["Variables"]["DB"]): Promise<void> {
-  if (!_pendingPvApCols) {
-    _pendingPvApCols = (async () => {
-      // notes / bill_no / bill_date (owner 2026-10-01, the voucher form):
-      // internal notes, the supplier's own bill number and date.
-      // tf_due_date / tf_interest_sen: an AP Payment that draws on trade
-      // finance carries the drawdown's due date and the interest recorded at
-      // drawdown (finance backlog item 17, owner 「提款时就记」).
-      for (const col of ["pv_kind TEXT", "party_kind TEXT", "party_id TEXT", "advance_sen INTEGER", "notes TEXT", "bill_no TEXT", "bill_date TEXT", "tf_due_date TEXT", "tf_interest_sen INTEGER"]) {
-        await db.prepare(`ALTER TABLE payment_vouchers ADD COLUMN IF NOT EXISTS ${col}`).run().catch(() => {});
-      }
-      await db.prepare(
-        `CREATE TABLE IF NOT EXISTS payment_voucher_allocs (
-           id TEXT PRIMARY KEY,
-           voucher_id TEXT NOT NULL,
-           doc_kind TEXT NOT NULL,
-           doc_id TEXT NOT NULL,
-           amount_sen INTEGER NOT NULL,
-           line_order INTEGER NOT NULL DEFAULT 0
-         )`,
-      ).run();
-      await db.prepare("CREATE INDEX IF NOT EXISTS idx_pv_allocs_voucher ON payment_voucher_allocs (voucher_id)").run().catch(() => {});
-      await db.prepare("CREATE INDEX IF NOT EXISTS idx_pv_allocs_doc ON payment_voucher_allocs (doc_kind, doc_id)").run().catch(() => {});
-    })().catch((e) => {
-      _pendingPvApCols = null;
-      throw e;
-    });
-  }
-  return _pendingPvApCols;
+  return memoizeSelfApply(() => _pendingPvApCols, (p) => { _pendingPvApCols = p; }, async () => {
+    // notes / bill_no / bill_date (owner 2026-10-01, the voucher form):
+    // internal notes, the supplier's own bill number and date.
+    // tf_due_date / tf_interest_sen: an AP Payment that draws on trade
+    // finance carries the drawdown's due date and the interest recorded at
+    // drawdown (finance backlog item 17, owner 「提款时就记」).
+    // reference: the TT / cheque no. (owner 2026-10-19 「先做 Reference 栏」),
+    // its own field — the description stays the printed text.
+    // fx_currency / fx_rate: an AP Payment of foreign-currency bills pays in
+    // that currency at this rate (Currency & FX step 3, owner 2026-10-20);
+    // fx_bank_confirmed_at / _by: when Finance keyed the RM the bank actually
+    // debited, and who (step 4 — the rate is then the actual one).
+    // Through runSelfApply so a column already there sends no ALTER
+    // (BUG-2026-11-24-556). Failures stay swallowed, as before.
+    await runSelfApply(db, "accounting.pv-ap", ["pv_kind TEXT", "party_kind TEXT", "party_id TEXT", "advance_sen INTEGER", "notes TEXT", "bill_no TEXT", "bill_date TEXT", "tf_due_date TEXT", "tf_interest_sen INTEGER", "reference TEXT", "fx_currency TEXT", "fx_rate DOUBLE PRECISION", "fx_bank_confirmed_at TEXT", "fx_bank_confirmed_by TEXT"]
+      .map((col) => `ALTER TABLE payment_vouchers ADD COLUMN IF NOT EXISTS ${col}`)).catch(() => {});
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS payment_voucher_allocs (
+         id TEXT PRIMARY KEY,
+         voucher_id TEXT NOT NULL,
+         doc_kind TEXT NOT NULL,
+         doc_id TEXT NOT NULL,
+         amount_sen INTEGER NOT NULL,
+         line_order INTEGER NOT NULL DEFAULT 0
+       )`,
+    ).run();
+    // foreign_sen / full_pay: a foreign-currency bill — the amount paid in
+    // its own currency and whether it settles all that is left (amount_sen =
+    // the booked RM).
+    await runSelfApply(db, "accounting.pv-allocs", [
+      "CREATE INDEX IF NOT EXISTS idx_pv_allocs_voucher ON payment_voucher_allocs (voucher_id)",
+      "CREATE INDEX IF NOT EXISTS idx_pv_allocs_doc ON payment_voucher_allocs (doc_kind, doc_id)",
+      "ALTER TABLE payment_voucher_allocs ADD COLUMN IF NOT EXISTS foreign_sen INTEGER",
+      "ALTER TABLE payment_voucher_allocs ADD COLUMN IF NOT EXISTS full_pay INTEGER",
+    ]).catch(() => {});
+  });
 }
 
 const PV_KIND_AP = "AP";
 
 // The voucher form's own fields (owner 2026-10-01): internal notes (never
-// printed), the supplier's bill number and date.
-function pvExtraFields(body: Record<string, unknown>): { notes: string | null; billNo: string | null; billDate: string | null } {
+// printed), the supplier's bill number and date — and (2026-10-19) the
+// Reference, the TT / cheque no., printed on the voucher.
+function pvExtraFields(body: Record<string, unknown>): { notes: string | null; billNo: string | null; billDate: string | null; reference: string | null } {
   const notes = String(body.notes ?? "").trim();
   const billNo = String(body.billNo ?? "").trim();
   const billDate = String(body.billDate ?? "").trim();
-  return { notes: notes || null, billNo: billNo || null, billDate: /^\d{4}-\d{2}-\d{2}$/.test(billDate) ? billDate : null };
+  return { notes: notes || null, billNo: billNo || null, billDate: /^\d{4}-\d{2}-\d{2}$/.test(billDate) ? billDate : null, reference: normaliseReference(body.reference) };
 }
 type PvPartyKind = "SUPPLIER" | "OTHER";
 // TF = a trade-finance drawdown, repaid by an AP Payment to the lender
 // (finance backlog item 17); docId = the drawdown's payment no.
 type PvAllocDocKind = "PI" | "AP" | "TF";
-type PvAlloc = { docKind: PvAllocDocKind; docId: string; amountSen: number };
+// amountSen = the RM the bill is cleared by (its booked RM for a foreign
+// bill); foreignSen = what was paid in the bill's own currency (Currency & FX
+// step 3); full = it settles all that is left of the bill.
+type PvAlloc = { docKind: PvAllocDocKind; docId: string; amountSen: number; foreignSen?: number | null; full?: boolean };
 
 async function loadPvAllocs(db: Env["Variables"]["DB"], voucherId: string): Promise<PvAlloc[]> {
   const res = await db.prepare(
-    "SELECT doc_kind, doc_id, amount_sen FROM payment_voucher_allocs WHERE voucher_id = ? ORDER BY line_order",
+    "SELECT doc_kind, doc_id, amount_sen, foreign_sen, full_pay FROM payment_voucher_allocs WHERE voucher_id = ? ORDER BY line_order",
   ).bind(voucherId).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
-  return (res.results ?? []).map((r) => ({
-    docKind: String(r.docKind ?? r.doc_kind) as PvAllocDocKind,
-    docId: String(r.docId ?? r.doc_id),
-    amountSen: Math.round(Number(r.amountSen ?? r.amount_sen) || 0),
-  }));
+  return (res.results ?? []).map((r) => {
+    const foreignSen = Math.round(Number(r.foreignSen ?? r.foreign_sen) || 0);
+    return {
+      docKind: String(r.docKind ?? r.doc_kind) as PvAllocDocKind,
+      docId: String(r.docId ?? r.doc_id),
+      amountSen: Math.round(Number(r.amountSen ?? r.amount_sen) || 0),
+      ...(foreignSen > 0 ? { foreignSen, full: Number(r.fullPay ?? r.full_pay) === 1 } : {}),
+    };
+  });
 }
 
 // Amounts already ticked on OTHER unposted, live AP vouchers (Houzs: 「已被别
@@ -11531,6 +13156,9 @@ type PvOpenBill = {
   currency: string; foreign: boolean; opening: boolean;
   /** A drawdown (docKind TF): the interest in its balance (recorded at drawdown). */
   interestSen?: number;
+  /** A foreign-currency bill: its booking rate and what is still payable in its own currency. */
+  fxRate?: number | null;
+  foreignAvailableSen?: number | null;
 };
 // The lender of a trade-finance line, when the supplier picked is one.
 type PvTfLender = { accountCode: string; lenderName: string };
@@ -11583,7 +13211,7 @@ async function pvOpenBillsFor(
       return { partyName: sup.name, bills, advanceOpenSen: 0, tfLender: { accountCode: lender.accountCode, lenderName: lender.lenderName } };
     }
     const res = await db.prepare(
-      `SELECT id, pi_no, supplier_invoice_no, invoice_date, due_date, amount_sen, paid_amount_sen, status, currency, is_opening
+      `SELECT id, pi_no, supplier_invoice_no, invoice_date, due_date, amount_sen, paid_amount_sen, status, currency, is_opening, fx_rate
          FROM purchase_invoices
         WHERE supplier_id = ? AND status IN ('CONFIRMED','APPROVED','PARTIAL_PAID')
         ORDER BY invoice_date ASC, pi_no ASC`,
@@ -11596,14 +13224,18 @@ async function pvOpenBillsFor(
       if (outstanding <= 0) continue;
       const id = String(p.id);
       const rsv = reserved.get(`PI|${id}`);
-      const currency = String(p.currency ?? "MYR") || "MYR";
+      const currency = normaliseCurrencyCode(p.currency);
+      const foreign = currency !== "MYR";
+      const availableSen = Math.max(0, outstanding - (rsv?.sen ?? 0));
+      const fxRate = foreign ? Number(p.fxRate ?? p.fx_rate) || null : null;
       bills.push({
         docKind: "PI", id, no: String(p.piNo ?? p.pi_no ?? ""), ref: String(p.supplierInvoiceNo ?? p.supplier_invoice_no ?? ""),
         date: String(p.invoiceDate ?? p.invoice_date ?? "").slice(0, 10),
         dueDate: (p.dueDate ?? p.due_date) ? String(p.dueDate ?? p.due_date).slice(0, 10) : null,
         totalSen: total, paidSen: paid, outstandingSen: outstanding,
-        reservedSen: rsv?.sen ?? 0, reservedBy: rsv?.vouchers ?? [], availableSen: Math.max(0, outstanding - (rsv?.sen ?? 0)),
-        currency, foreign: currency.toUpperCase() !== "MYR", opening: !!Number(p.isOpening ?? p.is_opening ?? 0),
+        reservedSen: rsv?.sen ?? 0, reservedBy: rsv?.vouchers ?? [], availableSen,
+        currency, foreign, opening: !!Number(p.isOpening ?? p.is_opening ?? 0),
+        ...(foreign ? { fxRate, foreignAvailableSen: fxRate ? foreignAvailableSen(availableSen, fxRate) : null } : {}),
       });
     }
     // Unapplied advance this supplier already holds (knock-off lives on the
@@ -11650,6 +13282,8 @@ async function pvOpenBillsFor(
 type PvApValidated = {
   partyKind: PvPartyKind; partyId: string; partyName: string; payFrom: string;
   allocs: PvAlloc[]; advanceSen: number; totalSen: number;
+  /** Foreign-currency bills: their currency and the payment's rate (RM per 1 unit); null for RM. */
+  fxCurrency: string | null; fxRate: number | null;
   /** Paid from a trade-finance line = a drawdown: its due date and the
       interest recorded at drawdown (null for a bank / cash payment). */
   tf: { dueDate: string; interestSen: number } | null;
@@ -11700,23 +13334,50 @@ export async function validatePvAp(
   const byId = new Map(open.bills.map((b) => [b.id, b] as const));
   const allocs: PvAlloc[] = [];
   const seen = new Set<string>();
+  // Foreign-currency bills (Currency & FX step 3, owner 2026-10-20): one
+  // currency per payment, typed in that currency, priced at the payment's
+  // rate (the form fills in the month's rate from Setup); AP is cleared at
+  // the booked RM, the bank pays foreign × rate (apForeignPay).
+  const payRate = body.fxRate === undefined || body.fxRate === null || body.fxRate === "" ? null : parseFxRate(body.fxRate);
+  let fxCurrency: string | null = null;
+  let anyRm = false;
+  let foreignBankSen = 0;
   for (const a of rawAllocs) {
     const docId = String(a.docId ?? "");
-    const amountSen = Math.round(Number(a.amountSen) || 0);
-    if (!docId || amountSen === 0) continue;
-    if (amountSen < 0) return { ok: false, error: "Allocation amounts must be positive" };
+    const bill = docId ? byId.get(docId) : undefined;
+    const typed = Math.round(Number(bill?.foreign ? a.foreignSen : a.amountSen) || 0);
+    if (!docId || typed === 0) continue;
+    if (typed < 0) return { ok: false, error: "Allocation amounts must be positive" };
     if (seen.has(docId)) return { ok: false, error: "The same bill is listed twice" };
     seen.add(docId);
-    const bill = byId.get(docId);
     if (!bill) return { ok: false, error: `Bill ${docId} is not an open bill of this creditor` };
-    if (bill.foreign) return { ok: false, error: `${bill.no} is in ${bill.currency} — pay foreign-currency invoices on the Supplier Payment page (payment-day rate needed)` };
+    if (bill.foreign) {
+      if (anyRm || (fxCurrency && fxCurrency !== bill.currency)) {
+        return { ok: false, error: `One currency per payment — ${bill.no} is in ${bill.currency}; pay it on its own AP payment` };
+      }
+      fxCurrency = bill.currency;
+      if (payRate === null) return { ok: false, error: `Enter this payment's ${bill.currency} rate (RM per 1 ${bill.currency})` };
+      const r = apForeignPay({ availableSen: bill.availableSen, reservedSen: bill.reservedSen, bookingRate: bill.fxRate ?? 0, foreignSen: typed, payRate });
+      if (!r.ok) {
+        const why = bill.reservedSen > 0 ? ` (RM ${(bill.reservedSen / 100).toFixed(2)} already ticked on ${bill.reservedBy.join(", ")})` : "";
+        return { ok: false, error: `${bill.no}: ${r.error}${r.error === "more than is still payable" ? ` — ${bill.currency} ${((bill.foreignAvailableSen ?? 0) / 100).toFixed(2)}${why}` : ""}` };
+      }
+      allocs.push({ docKind: bill.docKind, docId, amountSen: r.bookedSen, foreignSen: typed, full: r.full });
+      foreignBankSen += r.bankSen;
+      continue;
+    }
+    if (fxCurrency) return { ok: false, error: `One currency per payment — ${bill.no} is in RM; pay it on its own AP payment` };
+    anyRm = true;
+    const amountSen = typed;
     if (amountSen > bill.availableSen) {
       const why = bill.reservedSen > 0 ? ` (RM ${(bill.reservedSen / 100).toFixed(2)} already ticked on ${bill.reservedBy.join(", ")})` : "";
       return { ok: false, error: `${bill.no}: RM ${(amountSen / 100).toFixed(2)} exceeds the RM ${(bill.availableSen / 100).toFixed(2)} still payable${why}` };
     }
     allocs.push({ docKind: bill.docKind, docId, amountSen });
   }
+  if (fxCurrency && tf) return { ok: false, error: "A trade-finance drawdown is in RM — pay foreign-currency bills from a bank account" };
   const advanceSen = Math.max(0, Math.round(Number(body.advanceSen) || 0));
+  if (fxCurrency && advanceSen > 0) return { ok: false, error: "A foreign-currency payment has no advance — pay the bills (an RM advance goes on its own payment)" };
   if (advanceSen > 0 && partyKind !== "SUPPLIER") return { ok: false, error: "An advance is only for suppliers — other creditors are paid against their bills" };
   if (open.tfLender) {
     // A repayment of trade finance: drawdowns only, no advance.
@@ -11724,8 +13385,9 @@ export async function validatePvAp(
     if (allocs.length === 0) return { ok: false, error: "Tick at least one drawdown to repay" };
   }
   if (allocs.length === 0 && advanceSen <= 0) return { ok: false, error: "Tick at least one bill (or enter an advance)" };
-  const totalSen = allocs.reduce((s, a) => s + a.amountSen, 0) + advanceSen;
-  return { ok: true, v: { partyKind, partyId, partyName: open.partyName, payFrom, allocs, advanceSen, totalSen, tf } };
+  // The money out: RM as typed, or — foreign — what the bank pays (foreign × rate).
+  const totalSen = fxCurrency ? foreignBankSen : allocs.reduce((s, a) => s + a.amountSen, 0) + advanceSen;
+  return { ok: true, v: { partyKind, partyId, partyName: open.partyName, payFrom, allocs, advanceSen, totalSen, tf, fxCurrency, fxRate: fxCurrency ? payRate : null } };
 }
 
 type PvApHeader = {
@@ -11733,6 +13395,8 @@ type PvApHeader = {
   reference: string | null; advanceSen: number;
   /** A drawdown (Paid from a trade-finance line): due date + interest at drawdown. */
   tfDueDate?: string | null; tfInterestSen?: number;
+  /** Foreign-currency bills: the payment's rate (RM per 1 unit). */
+  fxRate?: number | null;
 };
 // The posting moment of an AP voucher — the settlement document is built by the
 // page-native builders under paymentNo = pvNo. Returns the statements to batch;
@@ -11774,9 +13438,14 @@ export async function pvApSettlementStatements(
       if (acctErr) return { ok: false, error: acctErr };
       extraLegs = tfInterestLegs({ drawSourceId: pv.pvNo, accountCode: drawSrc.accountCode, chargeDate: pv.date, deltaSen: pv.tfInterestSen ?? 0, legNoBase: 1, actorUserId, orgId });
     }
+    // A foreign bill is paid in its currency at the voucher's rate; the
+    // builder clears AP at the booked RM and posts the FX difference.
+    if (allocs.some((a) => (a.foreignSen ?? 0) > 0) && !((pv.fxRate ?? 0) > 0)) return { ok: false, error: "This payment has foreign-currency bills but no rate" };
     const built = await buildSupplierPaymentCreate(db, {
       orgId, actorUserId, supplierId: pv.partyId, payFrom: pv.payFrom, date: pv.date, reference: pv.reference ?? "",
-      allocations: allocs.filter((a) => a.docKind === "PI").map((a) => ({ piId: a.docId, payMyrSen: a.amountSen })),
+      allocations: allocs.filter((a) => a.docKind === "PI").map((a) => ((a.foreignSen ?? 0) > 0
+        ? { piId: a.docId, foreignSen: a.foreignSen ?? 0, payRate: pv.fxRate ?? 0, full: !!a.full }
+        : { piId: a.docId, payMyrSen: a.amountSen })),
       advanceSen: pv.advanceSen, paymentNo: pv.pvNo, extraLegs,
     });
     if (!built.ok) return built;
@@ -11807,9 +13476,117 @@ export async function pvApSettlementStatements(
 function pvAllocStatements(db: Env["Variables"]["DB"], voucherId: string, allocs: PvAlloc[]): D1PreparedStatement[] {
   return allocs.map((a, idx) =>
     db.prepare(
-      "INSERT INTO payment_voucher_allocs (id, voucher_id, doc_kind, doc_id, amount_sen, line_order) VALUES (?, ?, ?, ?, ?, ?)",
-    ).bind(`pva-${crypto.randomUUID().slice(0, 8)}`, voucherId, a.docKind, a.docId, a.amountSen, idx),
+      "INSERT INTO payment_voucher_allocs (id, voucher_id, doc_kind, doc_id, amount_sen, line_order, foreign_sen, full_pay) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(`pva-${crypto.randomUUID().slice(0, 8)}`, voucherId, a.docKind, a.docId, a.amountSen, idx, (a.foreignSen ?? 0) > 0 ? a.foreignSen : null, (a.foreignSen ?? 0) > 0 ? (a.full ? 1 : 0) : null),
   );
+}
+
+// ---------------------------------------------------------------------------
+// Confirm bank amount (Currency & FX step 4, owner 2026-10-20 「三步都做」;
+// plan docs/superpowers/plans/2026-10-20-currency-fx.md). A foreign-currency
+// AP payment posts at approval at the payment's rate — an estimate until the
+// bank statement shows the RM actually debited. Keying that RM re-states the
+// settlement under the same number with the Supplier Payment page's own edit
+// (buildSupplierPaymentRestate): each bill still clears the booked RM it
+// cleared, the bank leg becomes exactly the bank's RM (shared over the bills by
+// what each paid in the currency — confirmBankPlan), and the difference is the
+// realised FX on the Setup accounts. The voucher keeps the actual rate and RM
+// and who confirmed it. A bank leg already matched in Cash Book refuses
+// (unmatch it first — class C31); the RM the estimate already had re-posts
+// nothing. Keying it again later corrects it the same way.
+// ---------------------------------------------------------------------------
+type PvConfirmBank =
+  | { ok: true; pvNo: string; statements: D1PreparedStatement[]; bankSen: number; rate: number; fxSen: number; reposted: boolean; before: Record<string, unknown> }
+  | { ok: false; status: 400 | 404 | 409; error: string };
+
+export async function pvConfirmBankStatements(
+  db: Env["Variables"]["DB"],
+  orgId: string,
+  actorUserId: string | null,
+  id: string,
+  bankSenIn: unknown,
+  stamp: number,
+): Promise<PvConfirmBank> {
+  await ensurePvApColumns(db);
+  const pv = await db.prepare("SELECT * FROM payment_vouchers WHERE id = ?").bind(id).first<Record<string, unknown>>();
+  if (!pv) return { ok: false, status: 404, error: "Voucher not found" };
+  const pvNo = String(pv.pvNo ?? pv.pv_no ?? "");
+  const currency = String(pv.fxCurrency ?? pv.fx_currency ?? "").trim();
+  if (String(pv.pvKind ?? pv.pv_kind ?? "") !== PV_KIND_AP || String(pv.partyKind ?? pv.party_kind ?? "") !== "SUPPLIER" || !currency) {
+    return { ok: false, status: 400, error: "Only a foreign-currency AP payment has a bank amount to confirm" };
+  }
+  if (String(pv.status ?? "") === "VOID") return { ok: false, status: 400, error: "This payment is cancelled" };
+  if (String((pv.approvalState ?? pv.approval_state) ?? "APPROVED") !== "APPROVED") {
+    return { ok: false, status: 400, error: "Not posted yet — confirm the bank amount once the payment is approved" };
+  }
+  if ((await getDocState(db, orgId, "supplier_payment", pvNo)) !== "ACTIVE") {
+    return { ok: false, status: 400, error: `${pvNo} is voided — restore it first` };
+  }
+  const bankSen = Number(bankSenIn);
+  if (!Number.isInteger(bankSen) || bankSen <= 0) return { ok: false, status: 400, error: "Enter the RM the bank debited" };
+  // The settlement as it stands (the Supplier Payment page may have edited it
+  // since approval): each bill, what it cleared and what the bank paid for it,
+  // in RM and in the currency. An RM bill or an advance is not re-priced.
+  const rows = ((await db.prepare(
+    "SELECT purchaseInvoiceId, booked_sen, amount_sen, foreign_sen, date, reference FROM supplier_payments WHERE payment_no = ? AND COALESCE(method,'') <> 'CREDIT_NOTE'",
+  ).bind(pvNo).all<Record<string, unknown>>()).results ?? []).map((r) => ({
+    piId: (r.purchaseInvoiceId ?? r.purchase_invoice_id ?? null) as string | null,
+    bookedSen: Math.round(Number(r.bookedSen ?? r.booked_sen) || 0),
+    bankSen: Math.round(Number(r.amountSen ?? r.amount_sen) || 0),
+    foreignSen: Math.round(Number(r.foreignSen ?? r.foreign_sen) || 0),
+    date: String(r.date ?? "").slice(0, 10),
+    reference: String(r.reference ?? ""),
+  }));
+  if (rows.length === 0) return { ok: false, status: 400, error: `No settlement found under ${pvNo} — it was never posted` };
+  const isForeignRow = (r: (typeof rows)[number]) => !!r.piId && r.foreignSen > 0;
+  const foreignRows = rows.filter(isForeignRow);
+  const fixedSen = rows.filter((r) => !isForeignRow(r)).reduce((s, r) => s + r.bankSen, 0);
+  const plan = confirmBankPlan({ bankSen, fixedSen, foreignSens: foreignRows.map((r) => r.foreignSen) });
+  if (!plan.ok) return { ok: false, status: 400, error: plan.error };
+  const fxSen = foreignRows.reduce((s, r) => s + r.bookedSen, 0) - plan.foreignBankSen;
+  const estRate = Number(pv.fxRate ?? pv.fx_rate) || null;
+  const before = { totalSen: Math.round(Number(pv.totalSen ?? pv.total_sen) || 0), fxRate: estRate, rows };
+  const now = new Date().toISOString();
+  // The estimate was right to the sen: nothing to re-post, only the stamp.
+  if (bankSen === rows.reduce((s, r) => s + r.bankSen, 0)) {
+    return {
+      ok: true, pvNo, bankSen, rate: estRate ?? plan.rate, fxSen, reposted: false, before,
+      statements: [db.prepare("UPDATE payment_vouchers SET fx_bank_confirmed_at = ?, fx_bank_confirmed_by = ?, updated_at = ? WHERE id = ?").bind(now, actorUserId, now, id)],
+    };
+  }
+  const allocations: CreateAllocation[] = [];
+  let k = 0;
+  for (const r of rows) {
+    if (!r.piId) continue; // an advance stays as it is (the restate keeps it)
+    if (isForeignRow(r)) {
+      allocations.push({ piId: r.piId, foreignSen: r.foreignSen, payRate: plan.rate, bankSen: plan.parts[k], bookedSen: r.bookedSen });
+      k += 1;
+    } else {
+      allocations.push({ piId: r.piId, payMyrSen: r.bookedSen });
+    }
+  }
+  // The bank it left from, as the ledger has it now (the voucher's own Pay
+  // From is the fallback).
+  const payFrom = (await supplierPaymentBankAccount(db, orgId, pvNo)) ?? String(pv.payFrom ?? pv.pay_from ?? "");
+  let statements: D1PreparedStatement[];
+  try {
+    statements = await buildSupplierPaymentRestate(db, orgId, pvNo, {
+      supplierId: String(pv.partyId ?? pv.party_id ?? ""),
+      payFrom,
+      date: rows[0].date || String(pv.date ?? "").slice(0, 10),
+      reference: rows.find((r) => r.reference.trim())?.reference ?? "",
+      allocations,
+    }, actorUserId, stamp);
+  } catch (e) {
+    if (e instanceof BankMatchedEditRefused) return { ok: false, status: 409, error: e.message };
+    return { ok: false, status: 400, error: (e as Error).message || "Could not re-post the payment" };
+  }
+  statements.push(
+    db.prepare(
+      "UPDATE payment_vouchers SET fx_rate = ?, totalSen = ?, fx_bank_confirmed_at = ?, fx_bank_confirmed_by = ?, updated_at = ? WHERE id = ?",
+    ).bind(plan.rate, bankSen, now, actorUserId, now, id),
+  );
+  return { ok: true, pvNo, statements, bankSen, rate: plan.rate, fxSen, reposted: true, before };
 }
 
 // What the "New AP Payment" form lists once a creditor is picked.
@@ -11856,15 +13633,17 @@ type ApPrintSource = {
   partyKind: PvPartyKind;
   partyId: string;
   date: string;
-  allocs: { docKind: PvAllocDocKind; docId: string; paidSen: number }[];
+  allocs: { docKind: PvAllocDocKind; docId: string; paidSen: number; foreignSen?: number }[];
   advanceSen: number;
   tfRepaySen: number;
+  /** An AP voucher of foreign-currency bills (Currency & FX step 3). */
+  fx?: { currency: string; rate: number } | null;
 };
 
 async function apPrintSource(db: Env["Variables"]["DB"], orgId: string, paymentNo: string): Promise<ApPrintSource | null> {
   await ensurePvApColumns(db).catch(() => {});
   const pv = await db.prepare(
-    "SELECT id, date, pv_kind, party_kind, party_id, advance_sen FROM payment_vouchers WHERE pvNo = ?",
+    "SELECT id, date, pv_kind, party_kind, party_id, advance_sen, fx_currency, fx_rate FROM payment_vouchers WHERE pvNo = ?",
   ).bind(paymentNo).first<Record<string, unknown>>().catch(() => null);
   if (pv && String(pv.pvKind ?? pv.pv_kind ?? "") === PV_KIND_AP) {
     const allocs = await loadPvAllocs(db, String(pv.id));
@@ -11874,9 +13653,14 @@ async function apPrintSource(db: Env["Variables"]["DB"], orgId: string, paymentN
       date: String(pv.date ?? "").slice(0, 10),
       // A repayment of trade finance prints as its total (like the Supplier
       // Payment page's TF_REPAYMENT), not as bill rows.
-      allocs: allocs.filter((a) => a.docKind !== "TF").map((a) => ({ docKind: a.docKind, docId: a.docId, paidSen: a.amountSen })),
+      allocs: allocs.filter((a) => a.docKind !== "TF").map((a) => ({ docKind: a.docKind, docId: a.docId, paidSen: a.amountSen, ...((a.foreignSen ?? 0) > 0 ? { foreignSen: a.foreignSen ?? 0 } : {}) })),
       advanceSen: Math.round(Number(pv.advanceSen ?? pv.advance_sen) || 0),
       tfRepaySen: allocs.filter((a) => a.docKind === "TF").reduce((s, a) => s + a.amountSen, 0),
+      fx: (() => {
+        const currency = String(pv.fxCurrency ?? pv.fx_currency ?? "");
+        const rate = Number(pv.fxRate ?? pv.fx_rate) || 0;
+        return currency && rate > 0 ? { currency, rate } : null;
+      })(),
     };
   }
   const sp = await db.prepare(
@@ -11927,7 +13711,7 @@ async function loadApPaymentPrint(db: Env["Variables"]["DB"], orgId: string, pay
                FROM purchase_invoices WHERE id IN (${inList(piIds.length)})`,
           ).bind(...piIds).all<Record<string, unknown>>(),
           db.prepare(
-            `SELECT payment_no, purchase_invoice_id, date, COALESCE(booked_sen, amount_sen) AS sen FROM supplier_payments
+            `SELECT payment_no, purchase_invoice_id, date, COALESCE(booked_sen, amount_sen) AS sen, amount_sen AS bank_sen FROM supplier_payments
               WHERE purchase_invoice_id IN (${inList(piIds.length)}) AND org_id = ?
                 AND payment_no NOT IN (SELECT sourceId FROM document_lifecycle WHERE sourceType = 'supplier_payment' AND state IN ('VOID','DELETED'))`,
           ).bind(...piIds, orgId).all<Record<string, unknown>>(),
@@ -11935,11 +13719,15 @@ async function loadApPaymentPrint(db: Env["Variables"]["DB"], orgId: string, pay
       : [{ results: [] as Record<string, unknown>[] }, { results: [] as Record<string, unknown>[] }];
     const piById = new Map((piRes.results ?? []).map((p) => [String(p.id), p]));
     const setsByPi = new Map<string, BillSettlement[]>();
+    // What the bank paid on each bill for THIS payment — a foreign bill prints
+    // the RM it actually cost (after Confirm bank amount, the bank's own RM).
+    const bankByPi = new Map<string, number>();
     for (const r of setRes.results ?? []) {
       const k = String(r.purchaseInvoiceId ?? r.purchase_invoice_id ?? "");
       const list = setsByPi.get(k) ?? [];
       list.push({ paymentNo: String(r.paymentNo ?? r.payment_no ?? ""), date: String(r.date ?? "").slice(0, 10), sen: Math.round(Number(r.sen) || 0) });
       setsByPi.set(k, list);
+      if (String(r.paymentNo ?? r.payment_no ?? "") === paymentNo) bankByPi.set(k, (bankByPi.get(k) ?? 0) + Math.round(Number(r.bankSen ?? r.bank_sen) || 0));
     }
     for (const a of src.allocs) {
       const p = piById.get(a.docId);
@@ -11954,6 +13742,7 @@ async function loadApPaymentPrint(db: Env["Variables"]["DB"], orgId: string, pay
           setsByPi.get(a.docId) ?? [], paymentNo, src.date,
         ),
         paidSen: a.paidSen,
+        ...((a.foreignSen ?? 0) > 0 ? { foreignPaidSen: a.foreignSen, ...(bankByPi.has(a.docId) ? { bankPaidSen: bankByPi.get(a.docId) } : {}) } : {}),
       });
     }
     if (src.partyId) {
@@ -12020,6 +13809,7 @@ async function loadApPaymentPrint(db: Env["Variables"]["DB"], orgId: string, pay
   return {
     paymentNo, partyKind: src.partyKind, partyId: src.partyId, date: src.date,
     bills, advanceSen: src.advanceSen, tfRepaySen: src.tfRepaySen, balanceBeforeSen, payeeBank,
+    fx: src.fx ?? null,
   };
 }
 
@@ -12132,13 +13922,13 @@ app.get("/payment-vouchers", async (c) => {
             AND payment_vouchers.pv_kind = 'AP'
           WHERE (dl.state IS NULL OR dl.state <> 'DELETED')
             AND (sdl.state IS NULL OR sdl.state <> 'DELETED')
-          ORDER BY date DESC, pvNo DESC LIMIT 500`,
+          ORDER BY date DESC, pvNo DESC LIMIT 501`,
       ).all(),
       c.var.DB.prepare(
         `SELECT * FROM payment_voucher_lines ORDER BY lineOrder`,
       ).all(),
       c.var.DB.prepare(
-        `SELECT a.voucher_id, a.doc_kind, a.doc_id, a.amount_sen, a.line_order,
+        `SELECT a.voucher_id, a.doc_kind, a.doc_id, a.amount_sen, a.line_order, a.foreign_sen,
                 pi.pi_no AS pi_no, pi.supplier_invoice_no AS pi_ref, b.billNo AS bill_no, b.referenceNo AS bill_ref
            FROM payment_voucher_allocs a
            LEFT JOIN purchase_invoices pi ON a.doc_kind = 'PI' AND pi.id = a.doc_id
@@ -12147,7 +13937,7 @@ app.get("/payment-vouchers", async (c) => {
       ).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] })),
     ]);
     const lines = (lineRes.results ?? []) as { voucherId: string }[];
-    type AllocOut = { docKind: string; docId: string; docNo: string; docRef: string; amountSen: number };
+    type AllocOut = { docKind: string; docId: string; docNo: string; docRef: string; amountSen: number; foreignSen?: number };
     const allocsByVoucher = new Map<string, AllocOut[]>();
     for (const a of allocRes.results ?? []) {
       const vid = String(a.voucherId ?? a.voucher_id ?? "");
@@ -12159,12 +13949,14 @@ app.get("/payment-vouchers", async (c) => {
         docNo: String((kind === "PI" ? (a.piNo ?? a.pi_no) : kind === "TF" ? (a.docId ?? a.doc_id) : (a.billNo ?? a.bill_no)) ?? ""),
         docRef: String((kind === "PI" ? (a.piRef ?? a.pi_ref) : (a.billRef ?? a.bill_ref)) ?? ""),
         amountSen: Math.round(Number(a.amountSen ?? a.amount_sen) || 0),
+        ...(Number(a.foreignSen ?? a.foreign_sen) > 0 ? { foreignSen: Math.round(Number(a.foreignSen ?? a.foreign_sen)) } : {}),
       });
       allocsByVoucher.set(vid, list);
     }
     // Open (unapplied) advance per posted supplier AP voucher — the row's
     // "ADVANCE OPEN" state; knock-off decrements the advance row in place.
-    const apAdvanceNos = (pvRes.results ?? [])
+    const pvRows = capList(c, pvRes.results, 500);
+    const apAdvanceNos = pvRows
       .map((v) => v as Record<string, unknown>)
       .filter((r) => String(r.pvKind ?? r.pv_kind ?? "") === PV_KIND_AP && Math.round(Number(r.advanceSen ?? r.advance_sen) || 0) > 0)
       .map((r) => String(r.pvNo ?? r.pv_no ?? ""))
@@ -12190,9 +13982,9 @@ app.get("/payment-vouchers", async (c) => {
     // Resolve the ladder actors to display names so the printed voucher can
     // carry "Prepared by / Checked by / Approved by" with real names.
     const actorIds = new Set<string>();
-    for (const v of pvRes.results ?? []) {
+    for (const v of pvRows) {
       const r = v as Record<string, unknown>;
-      for (const k of ["preparedBy", "prepared_by", "checkedBy", "checked_by", "approvedBy", "approved_by", "createdBy", "created_by"]) {
+      for (const k of ["preparedBy", "prepared_by", "checkedBy", "checked_by", "approvedBy", "approved_by", "createdBy", "created_by", "fxBankConfirmedBy", "fx_bank_confirmed_by"]) {
         const id = r[k]; if (typeof id === "string" && id) actorIds.add(id);
       }
     }
@@ -12207,7 +13999,7 @@ app.get("/payment-vouchers", async (c) => {
     // Today's code for a renamed account (class C32), as the receipts read.
     const resolveCode = await loadAccountResolver(c.var.DB);
     const rc = (v: unknown) => (typeof v === "string" && v ? resolveCode(v) : v);
-    const data = (pvRes.results ?? []).map((v) => {
+    const data = pvRows.map((v) => {
       const r = v as Record<string, unknown>;
       const id = String(r.id);
       const isAp = String(r.pvKind ?? r.pv_kind ?? "") === PV_KIND_AP;
@@ -12236,6 +14028,7 @@ app.get("/payment-vouchers", async (c) => {
         checkedByName: nm(r, "checkedBy", "checked_by"),
         approvedByName: nm(r, "approvedBy", "approved_by"),
         createdByName: nm(r, "createdBy", "created_by"),
+        fxBankConfirmedByName: nm(r, "fxBankConfirmedBy", "fx_bank_confirmed_by"),
       };
     });
     return c.json({ success: true, data });
@@ -12283,7 +14076,8 @@ app.post("/payment-vouchers", async (c) => {
       const pvNo = asDraft
         ? `${PV_DRAFT_PREFIX}${id.slice(3)}`
         : await issueDocNumber(c.var.DB, { bankAccountCode: ap.v.payFrom, direction: "out", dateIso: date });
-      const reference = String(body.description ?? body.reference ?? "");
+      const description = String(body.description ?? body.reference ?? "");
+      const { reference } = pvExtraFields(body as Record<string, unknown>);
       const statements: D1PreparedStatement[] = [
         c.var.DB.prepare(
           `INSERT INTO payment_vouchers (
@@ -12291,16 +14085,16 @@ app.post("/payment-vouchers", async (c) => {
              accrualAccount, settledAt, productLine, totalSen, status,
              approval_state, approved_at, approved_by,
              createdBy, created_at, updated_at,
-             pv_kind, party_kind, party_id, advance_sen, tf_due_date, tf_interest_sen
-           ) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             pv_kind, party_kind, party_id, advance_sen, tf_due_date, tf_interest_sen, reference, fx_currency, fx_rate
+           ) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).bind(
-          id, pvNo, date, ap.v.partyName, reference, ap.v.payFrom,
+          id, pvNo, date, ap.v.partyName, description, ap.v.payFrom,
           ap.v.totalSen, asDraft ? "DRAFT" : "POSTED",
           asDraft ? "DRAFT" : "APPROVED",
           asDraft ? null : now, asDraft ? null : actorUserId,
           actorUserId, now, now,
           PV_KIND_AP, ap.v.partyKind, ap.v.partyId, ap.v.advanceSen,
-          ap.v.tf?.dueDate ?? null, ap.v.tf ? ap.v.tf.interestSen : null,
+          ap.v.tf?.dueDate ?? null, ap.v.tf ? ap.v.tf.interestSen : null, reference, ap.v.fxCurrency, ap.v.fxRate,
         ),
         ...pvAllocStatements(c.var.DB, id, ap.v.allocs),
       ];
@@ -12309,8 +14103,8 @@ app.post("/payment-vouchers", async (c) => {
         // this voucher's number (same builders as the payment pages).
         const built = await pvApSettlementStatements(c.var.DB, orgId, actorUserId, {
           id, pvNo, date, payFrom: ap.v.payFrom, partyKind: ap.v.partyKind, partyId: ap.v.partyId,
-          reference: reference || null, advanceSen: ap.v.advanceSen,
-          tfDueDate: ap.v.tf?.dueDate ?? null, tfInterestSen: ap.v.tf?.interestSen ?? 0,
+          reference: settlementReference(reference, description), advanceSen: ap.v.advanceSen,
+          tfDueDate: ap.v.tf?.dueDate ?? null, tfInterestSen: ap.v.tf?.interestSen ?? 0, fxRate: ap.v.fxRate,
         }, ap.v.allocs);
         if (!built.ok) return c.json({ success: false, error: built.error }, 400);
         statements.push(...built.statements);
@@ -12342,18 +14136,6 @@ app.post("/payment-vouchers", async (c) => {
     }
     await ensurePvApColumns(c.var.DB);
     const extra = pvExtraFields(body as Record<string, unknown>);
-    // Same payee + same supplier bill number as a live voucher = almost always a re-scan or a double entry.
-    // Refused with the voucher's number so the operator can open it instead (a cancelled voucher does not count).
-    if (!isTransfer && extra.billNo && String(body.payee ?? "").trim()) {
-      const dup = await findPvDuplicateBill(c.var.DB, String(body.payee), extra.billNo, null);
-      if (dup) {
-        return c.json({
-          success: false,
-          error: `Bill "${extra.billNo}" from ${String(body.payee).trim()} is already on ${dup.pvNo.startsWith(PV_DRAFT_PREFIX) ? "a draft voucher" : dup.pvNo} — looks like a duplicate. Open that voucher, or change the bill number if this is a different bill.`,
-          duplicateOf: dup.id,
-        }, 409);
-      }
-    }
     const pvNo = asDraft
       ? `${PV_DRAFT_PREFIX}${id.slice(3)}`
       : await issueDocNumber(c.var.DB, {
@@ -12368,8 +14150,8 @@ app.post("/payment-vouchers", async (c) => {
            accrualAccount, settledAt, productLine, totalSen, status,
            approval_state, approved_at, approved_by,
            createdBy, created_at, updated_at,
-           pv_kind, notes, bill_no, bill_date
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           pv_kind, notes, bill_no, bill_date, reference
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         id, pvNo, date,
         isTransfer ? "" : String(body.payee ?? ""), String(body.description ?? ""),
@@ -12378,7 +14160,7 @@ app.post("/payment-vouchers", async (c) => {
         asDraft ? "DRAFT" : "APPROVED",
         asDraft ? null : now, asDraft ? null : actorUserId,
         actorUserId, now, now,
-        isTransfer ? PV_KIND_TRANSFER : null, extra.notes, extra.billNo, extra.billDate,
+        isTransfer ? PV_KIND_TRANSFER : null, extra.notes, extra.billNo, extra.billDate, extra.reference,
       ),
       ...v.lines.map((l, idx) =>
         c.var.DB.prepare(
@@ -12410,31 +14192,6 @@ app.post("/payment-vouchers", async (c) => {
   }
   });
 });
-
-/** A live (not cancelled) voucher with this payee and this bill number, ignoring case, spacing and punctuation. */
-async function findPvDuplicateBill(
-  db: Env["Variables"]["DB"],
-  payee: string,
-  billNo: string,
-  excludeId: string | null,
-): Promise<{ id: string; pvNo: string } | null> {
-  const norm = (v: unknown) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-  const wantPayee = norm(payee);
-  const wantBill = norm(billNo);
-  if (!wantBill) return null;
-  const rows = await db
-    .prepare("SELECT * FROM payment_vouchers WHERE status <> 'VOID'")
-    .all<Record<string, unknown>>();
-  for (const r of rows.results ?? []) {
-    const id = String(r.id ?? "");
-    if (excludeId && id === excludeId) continue;
-    if (norm(r.payee) !== wantPayee) continue;
-    // A voucher that merged several bills keeps their numbers comma-separated.
-    const nos = String(r.billNo ?? r.bill_no ?? "").split(/[,;]/).map(norm);
-    if (nos.includes(wantBill)) return { id, pvNo: String(r.pvNo ?? r.pv_no ?? "") };
-  }
-  return null;
-}
 
 // Edit a voucher that has NOT been checked yet (Draft / Prepared) — header
 // and lines replaced in place, no GL involved. After CHECK the voucher is
@@ -12472,9 +14229,10 @@ app.put("/payment-vouchers/:id", async (c) => {
       await c.var.DB.batch([
         c.var.DB.prepare(
           `UPDATE payment_vouchers SET date = ?, payee = ?, description = ?, payFrom = ?, totalSen = ?,
-                  party_kind = ?, party_id = ?, advance_sen = ?, tf_due_date = ?, tf_interest_sen = ?, updated_at = ? WHERE id = ?`,
+                  party_kind = ?, party_id = ?, advance_sen = ?, tf_due_date = ?, tf_interest_sen = ?, reference = ?, fx_currency = ?, fx_rate = ?, updated_at = ? WHERE id = ?`,
         ).bind(date, ap.v.partyName, String(body.description ?? body.reference ?? ""), ap.v.payFrom, ap.v.totalSen,
-          ap.v.partyKind, ap.v.partyId, ap.v.advanceSen, ap.v.tf?.dueDate ?? null, ap.v.tf ? ap.v.tf.interestSen : null, now, id),
+          ap.v.partyKind, ap.v.partyId, ap.v.advanceSen, ap.v.tf?.dueDate ?? null, ap.v.tf ? ap.v.tf.interestSen : null,
+          pvExtraFields(body as Record<string, unknown>).reference, ap.v.fxCurrency, ap.v.fxRate, now, id),
         c.var.DB.prepare("DELETE FROM payment_voucher_allocs WHERE voucher_id = ?").bind(id),
         ...pvAllocStatements(c.var.DB, id, ap.v.allocs),
       ]);
@@ -12502,8 +14260,8 @@ app.put("/payment-vouchers/:id", async (c) => {
     await c.var.DB.batch([
       c.var.DB.prepare(
         `UPDATE payment_vouchers SET date = ?, payee = ?, description = ?, payFrom = ?, accrued = ?,
-                accrualAccount = ?, totalSen = ?, notes = ?, bill_no = ?, bill_date = ?, updated_at = ? WHERE id = ?`,
-      ).bind(date, isTransfer ? "" : String(body.payee ?? ""), String(body.description ?? ""), h.payFrom, h.accrued ? 1 : 0, h.accrualAccount, v.totalSen, extra.notes, extra.billNo, extra.billDate, now, id),
+                accrualAccount = ?, totalSen = ?, notes = ?, bill_no = ?, bill_date = ?, reference = ?, updated_at = ? WHERE id = ?`,
+      ).bind(date, isTransfer ? "" : String(body.payee ?? ""), String(body.description ?? ""), h.payFrom, h.accrued ? 1 : 0, h.accrualAccount, v.totalSen, extra.notes, extra.billNo, extra.billDate, extra.reference, now, id),
       c.var.DB.prepare("DELETE FROM payment_voucher_lines WHERE voucherId = ?").bind(id),
       ...v.lines.map((l, idx) =>
         c.var.DB.prepare(
@@ -12539,7 +14297,7 @@ async function pvApprovalCore(
   id: string,
   action: PvApprovalAction,
   reason: string,
-): Promise<{ ok: true; pvNo: string; state: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; pvNo: string; state: string } | { ok: false; error: string; status?: 409 }> {
   const pv = await db.prepare("SELECT * FROM payment_vouchers WHERE id = ?").bind(id)
     .first<Record<string, unknown>>();
   if (!pv) return { ok: false, error: "Voucher not found" };
@@ -12548,27 +14306,49 @@ async function pvApprovalCore(
   const pvNo = String(pv.pvNo ?? pv.pv_no ?? "");
   const now = new Date().toISOString();
   const fail = (error: string) => ({ ok: false as const, error });
+  // H3 B3 (review pass 2): every rung is compare-and-set on the state read
+  // above (`AND approval_state = ?`). Two presses at the same moment: the
+  // second matches nothing and is refused — for approve, the guard after the
+  // UPDATE rolls back the postings it would otherwise have built twice.
+  const raced = () => ({
+    ok: false as const,
+    status: 409 as const,
+    error: `This voucher was changed by someone else just now (it was ${state}). Nothing was done. Refresh and check before trying again.`,
+  });
+  const changed = (r: unknown) => Number((r as { meta?: { changes?: number } } | null)?.meta?.changes ?? 1) === 0;
+  const runGuarded = async (stmts: D1PreparedStatement[]) => {
+    try {
+      await db.batch([...stmts.slice(0, 1), db.prepare(casGuardSql("payment_vouchers", "approval_state")).bind(id, "APPROVED", now), ...stmts.slice(1)]);
+      return null;
+    } catch (err) {
+      if (isCasMiss(err)) return raced();
+      throw err;
+    }
+  };
 
   if (action === "prepare") {
     if (state !== "DRAFT") return fail(`Only a draft can be prepared (this one is ${state})`);
-    await db.prepare(
-      "UPDATE payment_vouchers SET approval_state = 'PREPARED', prepared_at = ?, prepared_by = ?, reject_reason = NULL, updated_at = ? WHERE id = ?",
-    ).bind(now, actorUserId, now, id).run();
+    const r = await db.prepare(
+      "UPDATE payment_vouchers SET approval_state = 'PREPARED', prepared_at = ?, prepared_by = ?, reject_reason = NULL, updated_at = ? WHERE id = ? AND approval_state = ?",
+    ).bind(now, actorUserId, now, id, state).run();
+    if (changed(r)) return raced();
     return { ok: true, pvNo, state: "PREPARED" };
   }
   if (action === "withdraw") {
     if (state !== "PREPARED") return fail(`Only a prepared voucher can be withdrawn (this one is ${state})`);
-    await db.prepare(
-      "UPDATE payment_vouchers SET approval_state = 'DRAFT', prepared_at = NULL, prepared_by = NULL, updated_at = ? WHERE id = ?",
-    ).bind(now, id).run();
+    const r = await db.prepare(
+      "UPDATE payment_vouchers SET approval_state = 'DRAFT', prepared_at = NULL, prepared_by = NULL, updated_at = ? WHERE id = ? AND approval_state = ?",
+    ).bind(now, id, state).run();
+    if (changed(r)) return raced();
     return { ok: true, pvNo, state: "DRAFT" };
   }
   if (action === "reject") {
     if (state !== "PREPARED" && state !== "CHECKED") return fail(`Only a prepared or checked voucher can be rejected (this one is ${state})`);
     if (!reason.trim()) return fail("A reject needs a reason");
-    await db.prepare(
-      "UPDATE payment_vouchers SET approval_state = 'DRAFT', prepared_at = NULL, prepared_by = NULL, checked_at = NULL, checked_by = NULL, reject_reason = ?, updated_at = ? WHERE id = ?",
-    ).bind(reason.trim(), now, id).run();
+    const r = await db.prepare(
+      "UPDATE payment_vouchers SET approval_state = 'DRAFT', prepared_at = NULL, prepared_by = NULL, checked_at = NULL, checked_by = NULL, reject_reason = ?, updated_at = ? WHERE id = ? AND approval_state = ?",
+    ).bind(reason.trim(), now, id, state).run();
+    if (changed(r)) return raced();
     return { ok: true, pvNo, state: "DRAFT" };
   }
   if (action === "check") {
@@ -12583,9 +14363,10 @@ async function pvApprovalCore(
         dateIso: String(pv.date ?? "").slice(0, 10),
       });
     }
-    await db.prepare(
-      "UPDATE payment_vouchers SET approval_state = 'CHECKED', pvNo = ?, checked_at = ?, checked_by = ?, updated_at = ? WHERE id = ?",
-    ).bind(formalNo, now, actorUserId, now, id).run();
+    const r = await db.prepare(
+      "UPDATE payment_vouchers SET approval_state = 'CHECKED', pvNo = ?, checked_at = ?, checked_by = ?, updated_at = ? WHERE id = ? AND approval_state = ?",
+    ).bind(formalNo, now, actorUserId, now, id, state).run();
+    if (changed(r)) return raced();
     return { ok: true, pvNo: formalNo, state: "CHECKED" };
   }
   // approve — the posting moment.
@@ -12601,18 +14382,20 @@ async function pvApprovalCore(
       id, pvNo, date: String(pv.date ?? "").slice(0, 10),
       payFrom: String(pv.payFrom ?? pv.pay_from ?? ""), partyKind,
       partyId: String(pv.partyId ?? pv.party_id ?? ""),
-      reference: String(pv.description ?? "") || null,
+      reference: settlementReference(pv.reference, pv.description),
       advanceSen: Math.round(Number(pv.advanceSen ?? pv.advance_sen) || 0),
       tfDueDate: (pv.tfDueDate ?? pv.tf_due_date ?? null) as string | null,
       tfInterestSen: Math.round(Number(pv.tfInterestSen ?? pv.tf_interest_sen) || 0),
+      fxRate: Number(pv.fxRate ?? pv.fx_rate) || null,
     }, allocs);
     if (!built.ok) return fail(built.error);
-    await db.batch([
+    const lostAp = await runGuarded([
       db.prepare(
-        "UPDATE payment_vouchers SET approval_state = 'APPROVED', status = 'POSTED', totalSen = ?, approved_at = ?, approved_by = ?, reject_reason = NULL, updated_at = ? WHERE id = ?",
-      ).bind(built.totalSen, now, actorUserId, now, id),
+        "UPDATE payment_vouchers SET approval_state = 'APPROVED', status = 'POSTED', totalSen = ?, approved_at = ?, approved_by = ?, reject_reason = NULL, updated_at = ? WHERE id = ? AND approval_state = ?",
+      ).bind(built.totalSen, now, actorUserId, now, id, state),
       ...built.statements,
     ]);
+    if (lostAp) return lostAp;
     return { ok: true, pvNo, state: "APPROVED" };
   }
   const lineRes = await db.prepare(
@@ -12630,12 +14413,13 @@ async function pvApprovalCore(
     payFrom: (pv.payFrom ?? pv.pay_from) as string | null,
     totalSen,
   }, lines);
-  await db.batch([
+  const lost = await runGuarded([
     db.prepare(
-      "UPDATE payment_vouchers SET approval_state = 'APPROVED', status = 'POSTED', totalSen = ?, approved_at = ?, approved_by = ?, reject_reason = NULL, updated_at = ? WHERE id = ?",
-    ).bind(totalSen, now, actorUserId, now, id),
+      "UPDATE payment_vouchers SET approval_state = 'APPROVED', status = 'POSTED', totalSen = ?, approved_at = ?, approved_by = ?, reject_reason = NULL, updated_at = ? WHERE id = ? AND approval_state = ?",
+    ).bind(totalSen, now, actorUserId, now, id, state),
     ...posting,
   ]);
+  if (lost) return lost;
   return { ok: true, pvNo, state: "APPROVED" };
 }
 
@@ -12654,7 +14438,7 @@ app.post("/payment-vouchers/:id/approval", async (c) => {
   await ensurePvApprovalCols(c.var.DB);
   const actorUserId = (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
   const r = await pvApprovalCore(c.var.DB, getOrgId(c), actorUserId, c.req.param("id"), action, reason);
-  if (!r.ok) return c.json({ success: false, error: r.error }, 400);
+  if (!r.ok) return c.json({ success: false, error: r.error, ...(r.status === 409 ? { code: "status_changed" } : {}) }, r.status ?? 400);
   await emitAudit(c, { resource: "payment-vouchers", resourceId: c.req.param("id"), action, after: { pvNo: r.pvNo, state: r.state, ...(reason ? { reason } : {}) } });
   return c.json({ success: true, data: { pvNo: r.pvNo, state: r.state } });
 });
@@ -12692,6 +14476,74 @@ app.post("/payment-vouchers/approval-batch", async (c) => {
     if (r.ok) await emitAudit(c, { resource: "payment-vouchers", resourceId: id, action, after: { pvNo: r.pvNo, state: r.state, ...(reason ? { reason } : {}) } });
   }
   return c.json({ success: true, data: { results, done: results.filter((r) => r.ok).length } });
+});
+
+// "Remind approver" (review pass 2, H3-7): the preparer of a CHECKED voucher
+// sends everyone holding accounting:approve an in-app notification — at most
+// once an hour per voucher (lib/pv-remind.ts). The voucher is not touched.
+let pvRemindUserColumn: Promise<void> | null = null;
+app.post("/payment-vouchers/:id/remind", async (c) => {
+  const denied = await requirePermission(c, "accounting", "update");
+  if (denied) return denied;
+  await ensurePvApprovalCols(c.var.DB);
+  const id = c.req.param("id");
+  const orgId = getOrgId(c);
+  const actorUserId = (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
+  const pv = await c.var.DB.prepare("SELECT * FROM payment_vouchers WHERE id = ?").bind(id)
+    .first<Record<string, unknown>>();
+  if (!pv) return c.json({ success: false, error: "Voucher not found" }, 404);
+  const state = String((pv.approvalState ?? pv.approval_state) ?? "APPROVED");
+  if (String(pv.status) === "VOID") return c.json({ success: false, error: "This voucher is cancelled" }, 400);
+  if (state !== "CHECKED") {
+    return c.json({ success: false, error: `Only a checked voucher waits for the approver (this one is ${state})` }, 400);
+  }
+  const pvNo = String(pv.pvNo ?? pv.pv_no ?? "");
+  const nowMs = Date.now();
+  const link = pvRemindLink(id);
+  await memoizeSelfApply(() => pvRemindUserColumn, (p) => { pvRemindUserColumn = p; }, () =>
+    runSelfApply(c.var.DB, "notifications.user_id", [
+      "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS user_id TEXT",
+    ]));
+  const last = await c.var.DB.prepare(
+    "SELECT MAX(created_at) AS \"lastAt\" FROM notifications WHERE link = ? AND id LIKE 'pv-remind-%'",
+  ).bind(link).first<{ lastAt?: string | null; lastat?: string | null }>();
+  const lastRaw = last?.lastAt ?? last?.lastat ?? null;
+  const wait = remindWaitMinutes(lastRaw == null ? null : new Date(lastRaw).toISOString(), nowMs);
+  if (wait > 0) return c.json({ success: false, error: remindTooSoonMessage(wait), code: "too_soon" }, 429);
+
+  // Everyone in this org whose permissions (own list, else role) grant
+  // accounting:approve — never the person pressing the button.
+  const usersRes = await c.var.DB.prepare(
+    "SELECT id, role FROM users WHERE isActive = 1 AND (orgId = ? OR orgId IS NULL)",
+  ).bind(orgId).all<{ id: string; role: string | null }>();
+  const roleCache = new Map<string, Set<string>>();
+  const approvers: string[] = [];
+  for (const u of usersRes.results ?? []) {
+    if (!u.id || u.id === actorUserId) continue;
+    let perms = await getUserOverride(c, String(u.id)).catch(() => null);
+    if (!perms) {
+      const role = String(u.role ?? "");
+      if (!roleCache.has(role)) roleCache.set(role, await getRolePermissions(c, role).catch(() => new Set<string>()));
+      perms = roleCache.get(role) ?? new Set<string>();
+    }
+    if (grantsApprove(perms)) approvers.push(String(u.id));
+    if (approvers.length >= 50) break;
+  }
+  if (approvers.length === 0) {
+    return c.json({ success: false, error: "Nobody else holds the Approve right for payment vouchers, so there is no one to remind." }, 400);
+  }
+  const nowIso = new Date(nowMs).toISOString();
+  const amount = (Math.round(Number(pv.totalSen ?? pv.total_sen) || 0) / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const title = `Payment voucher ${pvNo} is waiting for your approval`;
+  const message = `${String(pv.payee ?? "").trim() || "Payment"} · RM ${amount} — checked and waiting to be approved.`;
+  await c.var.DB.batch(approvers.map((uid) =>
+    c.var.DB.prepare(
+      `INSERT INTO notifications (id, type, title, message, severity, is_read, link, created_at, org_id, user_id)
+       VALUES (?, 'SYSTEM', ?, ?, 'WARNING', 0, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+    ).bind(pvRemindNotificationId(id, uid, nowMs), title, message, link, nowIso, orgId, uid),
+  ));
+  await emitAudit(c, { resource: "payment-vouchers", resourceId: id, action: "remind", after: { pvNo, approvers: approvers.length } });
+  return c.json({ success: true, data: { reminded: approvers.length } });
 });
 
 // Clear an accrued voucher against the bank: DR accrual, CR bank/cash.
@@ -12887,6 +14739,26 @@ app.post("/payment-vouchers/:id/lifecycle", async (c) => {
   return c.json({ success: true, data: { state: lc.newState } });
 });
 
+// Confirm bank amount (Currency & FX step 4): the RM the bank actually debited
+// for a foreign-currency AP payment — see pvConfirmBankStatements.
+app.post("/payment-vouchers/:id/confirm-bank", async (c) => {
+  const denied = await requirePermission(c, "accounting", "update");
+  if (denied) return denied;
+  let bankSen: unknown;
+  try { bankSen = ((await c.req.json()) as { bankSen?: unknown }).bankSen; } catch { return c.json({ success: false, error: "Invalid body" }, 400); }
+  const id = c.req.param("id");
+  const actorUserId = (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
+  const r = await pvConfirmBankStatements(c.var.DB, getOrgId(c), actorUserId, id, bankSen, Date.now());
+  if (!r.ok) return c.json({ success: false, error: r.error }, r.status);
+  await c.var.DB.batch(r.statements);
+  await emitAudit(c, {
+    resource: "payment-vouchers", resourceId: id, action: "confirm-bank",
+    before: r.before,
+    after: { pvNo: r.pvNo, totalSen: r.bankSen, fxRate: r.rate, fxSen: r.fxSen, reposted: r.reposted },
+  });
+  return c.json({ success: true, data: { pvNo: r.pvNo, bankSen: r.bankSen, rate: r.rate, fxSen: r.fxSen, reposted: r.reposted } });
+});
+
 // Edit a payment voucher IN PLACE — same PV number; reverses the live legs and
 // re-posts the corrected ones (payment_voucher_restate_rev/post:<stamp>), then
 // collapses to the newest post. Mirrors the customer-receipt restate. A settled
@@ -12967,7 +14839,7 @@ app.post("/payment-vouchers/:id/restate", async (c) => {
     statements.push(c.var.DB.prepare(`UPDATE ledger_journal_entries SET hidden = 1 WHERE sourceId = ? AND orgId = ? AND sourceType LIKE 'payment_voucher%' AND sourceType <> ?`).bind(id, orgId, postSource));
     // 3. Update the voucher row + replace its lines (same id + pvNo); un-settle.
     const extra = pvExtraFields(body as Record<string, unknown>);
-    statements.push(c.var.DB.prepare(`UPDATE payment_vouchers SET date = ?, payee = ?, description = ?, payFrom = ?, accrued = ?, accrualAccount = ?, settledAt = NULL, productLine = ?, totalSen = ?, notes = ?, bill_no = ?, bill_date = ?, status = 'POSTED', updated_at = ? WHERE id = ?`).bind(date, isTransfer ? "" : String(body.payee ?? ""), String(body.description ?? ""), payFrom, accrued ? 1 : 0, accrualAccount, isTransfer ? null : productLine, v.totalSen, extra.notes, extra.billNo, extra.billDate, now, id));
+    statements.push(c.var.DB.prepare(`UPDATE payment_vouchers SET date = ?, payee = ?, description = ?, payFrom = ?, accrued = ?, accrualAccount = ?, settledAt = NULL, productLine = ?, totalSen = ?, notes = ?, bill_no = ?, bill_date = ?, reference = ?, status = 'POSTED', updated_at = ? WHERE id = ?`).bind(date, isTransfer ? "" : String(body.payee ?? ""), String(body.description ?? ""), payFrom, accrued ? 1 : 0, accrualAccount, isTransfer ? null : productLine, v.totalSen, extra.notes, extra.billNo, extra.billDate, extra.reference, now, id));
     statements.push(c.var.DB.prepare("DELETE FROM payment_voucher_lines WHERE voucherId = ?").bind(id));
     v.lines.forEach((l, idx) => {
       statements.push(c.var.DB.prepare(`INSERT INTO payment_voucher_lines (id, voucherId, accountCode, description, amountSen, lineOrder) VALUES (?, ?, ?, ?, ?, ?)`).bind(`pvl-${crypto.randomUUID().slice(0, 8)}`, id, l.accountCode, l.description, l.amountSen, idx));
@@ -13076,7 +14948,7 @@ app.get("/official-receipts", async (c) => {
            ON dl.sourceType = 'official_receipt'
           AND dl.sourceId = official_receipts.id
          WHERE (dl.state IS NULL OR dl.state <> 'DELETED')
-         ORDER BY date DESC, orNo DESC LIMIT 500`,
+         ORDER BY date DESC, orNo DESC LIMIT 501`,
       ).all(),
       c.var.DB.prepare(
         `SELECT * FROM official_receipt_lines ORDER BY lineOrder`,
@@ -13088,7 +14960,7 @@ app.get("/official-receipts", async (c) => {
     // 440-0040, and the form showed an empty account).
     const resolve = await loadAccountResolver(c.var.DB);
     const lines = (lineRes.results ?? []) as { receiptId: string; accountCode: string }[];
-    const data = (orRes.results ?? []).map((r) => {
+    const data = capList(c, orRes.results, 500).map((r) => {
       const row = r as { id: string; payTo?: string | null };
       return {
         ...(r as object),
@@ -14245,32 +16117,34 @@ app.get("/labor/preview", async (c) => {
 // labour map would post it to and that account's P&L bucket, so the Forecast
 // page files the row in the SAME section the real books would use. Also
 // returns the mapped-account list the dept-mode supersede rule skips.
-app.get("/labor/departments", async (c) => {
-  const denied = await requirePermission(c, "accounting", "read");
-  if (denied) return denied;
-  try {
+// The departments the Forecast P&L keys salaries by, each with the account
+// the labour map posts it to and that account's P&L bucket, plus the accounts
+// a dept-mode month supersedes. GET /labor/departments serves it to the
+// Forecast page; the Cash Flow forecast reads the same list server-side.
+async function loadLabourDepartments(db: Env["Variables"]["DB"], orgId: string) {
+  {
     const codes = new Set<string>();
     try {
-      const master = await c.var.DB.prepare(`SELECT code FROM departments`).all<{ code: string | null }>();
+      const master = await db.prepare(`SELECT code FROM departments`).all<{ code: string | null }>();
       for (const r of master.results ?? []) {
         const t = String(r.code ?? "").trim();
         if (t) codes.add(t);
       }
     } catch { /* departments master absent — payslips still seed below */ }
     try {
-      const ps = await c.var.DB.prepare(
+      const ps = await db.prepare(
         `SELECT DISTINCT departmentCode FROM payslips WHERE orgId = ? AND status != 'CANCELLED'`,
       )
-        .bind(getOrgId(c))
+        .bind(orgId)
         .all<{ departmentCode: string | null; department_code: string | null }>();
       for (const r of ps.results ?? []) {
         const t = String(r.departmentCode ?? r.department_code ?? "").trim();
         if (t) codes.add(t);
       }
     } catch { /* payslips absent */ }
-    const map = await getLabourMap(c.var.DB);
-    const override = await getPnlSectionMap(c.var.DB);
-    const coaRes = await c.var.DB.prepare("SELECT code, type FROM chart_of_accounts")
+    const map = await getLabourMap(db);
+    const override = await getPnlSectionMap(db);
+    const coaRes = await db.prepare("SELECT code, type FROM chart_of_accounts")
       .all<{ code: string; type: string }>();
     const coaTypes = new Map((coaRes.results ?? []).map((a) => [a.code, a.type] as const));
     // Owner 2026-08-29 「不想要改labour tab, 直接forecast 映射在non production」:
@@ -14279,7 +16153,7 @@ app.get("/labor/departments", async (c) => {
     // its labour-map account (which still decides where wages POST) is 750-x.
     const nonProd = new Set<string>();
     try {
-      const flags = await c.var.DB.prepare(`SELECT code, is_production FROM departments`)
+      const flags = await db.prepare(`SELECT code, is_production FROM departments`)
         .all<{ code: string | null; isProduction: number | null; is_production: number | null }>();
       for (const r of flags.results ?? []) {
         const t = String(r.code ?? "").trim();
@@ -14294,7 +16168,15 @@ app.get("/labor/departments", async (c) => {
         : pnlBucketFor(account, type, override) ?? "DIRECT_LABOUR";
       return { code, account, bucket };
     });
-    return c.json({ success: true, data: { departments, mappedAccounts: labourMappedAccounts(map) } });
+    return { departments, mappedAccounts: labourMappedAccounts(map) };
+  }
+}
+
+app.get("/labor/departments", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  try {
+    return c.json({ success: true, data: await loadLabourDepartments(c.var.DB, getOrgId(c)) });
   } catch {
     return c.json({ success: true, data: { departments: [], mappedAccounts: [] } });
   }
@@ -14566,33 +16448,79 @@ app.put("/cashflow/map", async (c) => {
   }
 });
 
+// Document Numbering (Settings). `map` = the payment / receipt prefix per bank
+// (kv doc_number_prefixes); `types` = the prefix per self-numbering document
+// (kv doc_type_prefixes, owner 2026-10-20); `preview` = what each next number
+// will look like. Reads only.
 app.get("/doc-number-prefixes", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
-  const map = await getDocNumberPrefixes(c.var.DB);
-  return c.json({ success: true, data: { map } });
+  const [map, types, preview] = await Promise.all([
+    getDocNumberPrefixes(c.var.DB),
+    getDocTypePrefixes(c.var.DB),
+    docNumberPreview(c.var.DB),
+  ]);
+  return c.json({ success: true, data: { map, types, preview } });
 });
 
+// Save either half (or both). A changed prefix applies from the next document:
+// numbers already issued never change. Every prefix is 1–8 letters / digits,
+// and no document type may share a prefix with another type or with a bank's
+// payments / receipts (banks may share one between them — a shared book).
 app.put("/doc-number-prefixes", async (c) => {
   const denied = await requirePermission(c, "accounting", "update");
   if (denied) return denied;
-  const kvBefore = await kvSnapshot(c.var.DB, ["doc_number_prefixes"]);
+  const kvBefore = await kvSnapshot(c.var.DB, ["doc_number_prefixes", "doc_type_prefixes"]);
   try {
-    const body = (await c.req.json()) as { map?: Record<string, { out?: string; in?: string }> };
-    if (body.map === undefined) return c.json({ success: false, error: "map required" }, 400);
-    const map: Record<string, { out: string; in: string }> = {};
-    for (const [code, v] of Object.entries(body.map)) {
-      if (!v) continue;
-      const out = typeof v.out === "string" ? v.out.trim() : "";
-      const inp = typeof v.in === "string" ? v.in.trim() : "";
-      if (out || inp) map[code] = { out, in: inp };
+    const body = (await c.req.json()) as { map?: Record<string, { out?: string; in?: string }>; types?: Record<string, unknown> };
+    if (body.map === undefined && body.types === undefined) return c.json({ success: false, error: "map or types required" }, 400);
+
+    let map: Record<string, { out: string; in: string }> | null = null;
+    if (body.map !== undefined) {
+      map = {};
+      for (const [code, v] of Object.entries(body.map ?? {})) {
+        if (!v) continue;
+        const out = normalisePrefix(v.out);
+        const inp = normalisePrefix(v.in);
+        for (const p of [out, inp]) {
+          const problem = p ? prefixProblem(p) : null;
+          if (problem) return c.json({ success: false, error: `${code}: ${problem}` }, 400);
+        }
+        if (out || inp) map[code] = { out, in: inp };
+      }
     }
-    await c.var.DB.prepare(
-      `INSERT INTO kv_config (key, value, updated_at) VALUES ('doc_number_prefixes', ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-    ).bind(JSON.stringify(map), new Date().toISOString()).run();
-    await emitAudit(c, { resource: "finance-settings", resourceId: "doc_number_prefixes", action: "update", before: kvBefore["doc_number_prefixes"] ?? null, after: map });
-    return c.json({ success: true, data: { map } });
+
+    let types: DocTypePrefixMap | null = null;
+    if (body.types !== undefined) {
+      types = {};
+      for (const t of DOC_TYPES) {
+        if (!t.editable) continue;
+        const p = normalisePrefix((body.types ?? {})[t.key]);
+        if (!p || p === t.defaultPrefix) continue;
+        const problem = prefixProblem(p);
+        if (problem) return c.json({ success: false, error: `${t.label}: ${problem}` }, 400);
+        types[t.key] = p;
+      }
+    }
+
+    const clash = findPrefixClash(map ?? (await getDocNumberPrefixes(c.var.DB)), types ?? (await getDocTypePrefixes(c.var.DB)));
+    if (clash) return c.json({ success: false, error: clash }, 400);
+
+    const now = new Date().toISOString();
+    const put = (key: string, value: unknown) =>
+      c.var.DB.prepare(
+        `INSERT INTO kv_config (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      ).bind(key, JSON.stringify(value), now).run();
+    if (map) {
+      await put("doc_number_prefixes", map);
+      await emitAudit(c, { resource: "finance-settings", resourceId: "doc_number_prefixes", action: "update", before: kvBefore["doc_number_prefixes"] ?? null, after: map });
+    }
+    if (types) {
+      await put("doc_type_prefixes", types);
+      await emitAudit(c, { resource: "finance-settings", resourceId: "doc_type_prefixes", action: "update", before: kvBefore["doc_type_prefixes"] ?? null, after: types });
+    }
+    return c.json({ success: true, data: { map: map ?? (await getDocNumberPrefixes(c.var.DB)), types: types ?? (await getDocTypePrefixes(c.var.DB)), preview: await docNumberPreview(c.var.DB) } });
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);
   }
@@ -14714,7 +16642,7 @@ app.post("/trade-finance/setup", async (c) => {
     const sources = await getTfSources(c.var.DB);
     const next: TfSource[] = [
       ...sources.filter((s) => s.accountCode !== accountCode),
-      { accountCode, lenderSupplierId, lenderName: sup.name, tenorDays },
+      { accountCode, lenderSupplierId, lenderName: sup.name, tenorDays, limitSen: sources.find((s) => s.accountCode === accountCode)?.limitSen ?? null },
     ];
     await saveTfSources(c.var.DB, next);
     await emitAudit(c, {
@@ -14731,6 +16659,38 @@ app.post("/trade-finance/setup", async (c) => {
   }
 });
 
+// PUT /trade-finance/line { accountCode, tenorDays, limitSen } — Settings ›
+// Trade Finance Lines (owner 2026-10-20 「暂时rm300,000」): a line's default
+// tenor and its limit, keyed by the owner (limitSen null = no limit). Nothing
+// posts; Creditor Aging and the AP Payment form read it (available = limit −
+// what is drawn and not repaid; a drawdown past it gets a warning).
+app.put("/trade-finance/line", async (c) => {
+  const denied = requireFinance(c);
+  if (denied) return denied;
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as { accountCode?: unknown; tenorDays?: unknown; limitSen?: unknown };
+    const accountCode = String(body.accountCode ?? "").trim();
+    const tenorDays = Math.round(Number(body.tenorDays) || 0);
+    if (tenorDays < 1 || tenorDays > 365) {
+      return c.json({ success: false, error: "tenorDays must be between 1 and 365" }, 400);
+    }
+    const limitSen = parseTfLimitSen(body.limitSen);
+    if (body.limitSen !== null && body.limitSen !== undefined && body.limitSen !== "" && limitSen === null) {
+      return c.json({ success: false, error: "limitSen must be a whole, non-negative number of sen (or null for no limit)" }, 400);
+    }
+    const sources = await getTfSources(c.var.DB);
+    const before = sources.find((s) => s.accountCode === accountCode);
+    if (!before) return c.json({ success: false, error: `${accountCode || "That account"} is not a trade-finance line` }, 404);
+    const after: TfSource = { ...before, tenorDays, limitSen };
+    await saveTfSources(c.var.DB, sources.map((s) => (s.accountCode === accountCode ? after : s)));
+    await emitAudit(c, { resource: "trade-finance", resourceId: accountCode, action: "update", before, after });
+    return c.json({ success: true, data: { source: after } });
+  } catch (err) {
+    console.error("[PUT /trade-finance/line] failed:", err instanceof Error ? err.message : err);
+    return c.json({ success: false, error: "Save failed" }, 400);
+  }
+});
+
 app.get("/trade-finance", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
@@ -14739,8 +16699,8 @@ app.get("/trade-finance", async (c) => {
     // As at a past date (owner 2026-10-17, Creditor Aging as at a month-end):
     // each draw as it stood then; absent = today, unchanged.
     const asOfQ = c.req.query("asOf") ?? "";
-    const asOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfQ) && asOfQ < new Date().toISOString().slice(0, 10) ? asOfQ : null;
-    const todayIso = asOf ?? new Date().toISOString().slice(0, 10);
+    const asOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfQ) && asOfQ < todayYmdMY() ? asOfQ : null;
+    const todayIso = asOf ?? todayYmdMY();
     const out = [];
     for (const s of sources) {
       const acct = await c.var.DB.prepare("SELECT name FROM chart_of_accounts WHERE code = ?")
@@ -14764,6 +16724,8 @@ app.get("/trade-finance", async (c) => {
         accountName: acct?.name ?? "",
         accountNetSen: derived.accountNetSen,
         unallocatedSen: derived.unallocatedSen,
+        // Used = drawn and not repaid (the line's balance); available = limit − used.
+        availableSen: tfLineRoom(s.limitSen, derived.accountNetSen)?.availableSen ?? null,
         totals: tfTotals(derived.draws, todayIso),
         draws,
       });
@@ -14902,7 +16864,7 @@ app.put("/trade-finance/draw-interest", async (c) => {
     // leg self-dates (doc-date). Defaults to today for hand-keyed figures.
     const chargeDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date ?? ""))
       ? String(body.date)
-      : new Date().toISOString().slice(0, 10);
+      : todayYmdMY();
     if (!drawSourceId || targetSen < 0) {
       return c.json({ success: false, error: "drawSourceId and a non-negative interestSen are required" }, 400);
     }
@@ -14967,7 +16929,7 @@ app.put("/trade-finance/draw-bank-charge", async (c) => {
     const targetSen = Math.round(Number(body.bankChargeSen) || 0);
     const chargeDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date ?? ""))
       ? String(body.date)
-      : new Date().toISOString().slice(0, 10);
+      : todayYmdMY();
     if (!drawSourceId || targetSen < 0) {
       return c.json({ success: false, error: "drawSourceId and a non-negative bankChargeSen are required" }, 400);
     }
@@ -15054,7 +17016,10 @@ app.put("/trade-finance/draw-due", async (c) => {
 app.get("/dashboard", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
-  const db = c.var.DB;
+  // Each table is read once for the whole card set (owner 2026-12-21 「改快」):
+  // 205 queries / 69 s on prod, so the background rebuild never landed and the
+  // Actual figures stood at 18 Dec.
+  const db = sharedReads(c.var.DB);
   const quarterly = (c.req.query("granularity") ?? "month") === "quarter";
   const wanted = Math.min(24, Math.max(2, parseInt(c.req.query("periods") ?? "12", 10) || 12));
   const nowYm = new Date().toISOString().slice(0, 7);
@@ -15096,57 +17061,22 @@ app.get("/dashboard", async (c) => {
   // Bump for a changed SHAPE *or* a changed default WINDOW: the stored copy is
   // keyed by the range string, and the default range's key is blank either way,
   // so a wider-or-narrower default would keep serving the old month list.
-  const DASH_PAYLOAD_V = "v19"; // v19: running-month estimates for recurring costs not yet recorded (actual.estimated); v18: the balance sheet's stock = the P&L's closing stock; v17: a blank Stock Take month's FG / WIP from the production orders; v16: the running month's labour is to date; v15: + productionRevenue per period; v14: non-prod actuals = clocked-hours share of payroll; v13: salaryByDept carries nonProd flag; v12: non-prod dept forecasts count in COGS; v11: report-layer labour injection (unrecorded months); v10: master non-prod depts file under staff cost; v9: dept forecasts file by labour-map bucket; v8: + forecastSen; v7: + salaryByDept
+  const DASH_PAYLOAD_V = "v21"; // v21: cash flow card — investing / financing from the statement's lines, financing incl. trade finance, FCF = operating − capex, money in / out net own-account moves (BUG-2026-11-08-419; a value change the source-table probe never sees); v20: equity = net assets, the un-closed current-year earnings included (BUG-2026-10-19-344); v19: running-month estimates for recurring costs not yet recorded (actual.estimated); v18: the balance sheet's stock = the P&L's closing stock; v17: a blank Stock Take month's FG / WIP from the production orders; v16: the running month's labour is to date; v15: + productionRevenue per period; v14: non-prod actuals = clocked-hours share of payroll; v13: salaryByDept carries nonProd flag; v12: non-prod dept forecasts count in COGS; v11: report-layer labour injection (unrecorded months); v10: master non-prod depts file under staff cost; v9: dept forecasts file by labour-map bucket; v8: + forecastSen; v7: + salaryByDept
   // The explicit window is part of the identity — otherwise two different
   // ranges would share one cached copy.
   const dashRangeKey = `${String(c.req.query("from") ?? "")}~${String(c.req.query("to") ?? "")}`;
   const dashCacheKey = `${DASH_PAYLOAD_V}:${quarterly ? "q" : "m"}:${wanted}:${dashRangeKey}:${nowYm}:${dashOrgId}`;
+  // Set by withSnapshot when it answers with the stale copy (a holder, so the
+  // callback's write is not narrowed away at the return below).
+  const dashServed: { stale: { builtFrom: string | null; sourceMax: string | null } | null } = { stale: null };
   const dashPayload = await withSnapshot(
     c.var.DB,
     {
       tableName: "accounting_dashboard_snapshot",
-      // Every table the P&L + cost-structure replay reads. kv_config carries
-      // the opening date; a change to any of these must rebuild the snapshot.
-      sourceTables: [
-        "ledger_journal_entries",
-        "invoices",
-        "purchase_invoices",
-        "cost_ledger",
-        "grn_items",
-        "production_orders",
-        "delivery_orders",
-        "kv_config",
-        // Production Salary per head / per unit reads these two — without them
-        // hiring someone or completing a batch would leave the card stale.
-        "workers",
-        "fg_batches",
-        // salaryByDept reads payslips — without it a payroll edit leaves the
-        // department stacks stale.
-        "payslips",
-        // Report-layer labour injection (2026-08-31) dry-runs payroll from
-        // these when a month has no payslips yet — new clock entries, docks
-        // or a raise must refresh the injected P&L figures.
-        "working_hour_entries",
-        "payroll_hour_deductions",
-        "worker_salary_history",
-        // Production Revenue (2026-10-12) books a PO when its last upholstery
-        // card completes, priced from its SO / CO line or the product master.
-        "job_cards",
-        "sales_order_items",
-        "consignment_order_items",
-        "products",
-        // The running month's labour to date (2026-10-12) also reads the
-        // department master (which departments log factory hours) and the
-        // effective-dated pay rules.
-        "departments",
-        "pay_rule_versions",
-        // FG / WIP of a blank Stock Take month (2026-10-13) — orders leave by
-        // delivery order or consignment note.
-        "delivery_order_items",
-        "consignment_notes",
-        "consignment_items",
-        "stock_take",
-      ],
+      // Every table the P&L + cost-structure replay reads (shared with
+      // /overview-trend). kv_config carries the opening date; a change to any
+      // of these must rebuild the snapshot.
+      sourceTables: PNL_REPLAY_SOURCE_TABLES,
     },
     dashOrgId,
     async () => {
@@ -15238,6 +17168,31 @@ app.get("/dashboard", async (c) => {
   await ensurePnlHistorical(db);
   const orgIdDash = getOrgId(c);
   const overrideDash = await getPnlSectionMap(db);
+  // The cash flow and production revenue cards need nothing from the P&L, so
+  // they load beside it; each is awaited (and its failure handled) at its card.
+  const cfStatementsDash = (async () => {
+    const fyKeys = new Map<string, string>(); // fy label → an anchor month
+    const fySchedD = await getFySchedule(db);
+    for (const ym of allMonths) {
+      if (ym > nowYm) continue;
+      const w = fyWindowAt(ym, fySchedD);
+      fyKeys.set(w.startIso, ym);
+    }
+    return Promise.all([...fyKeys.values()].map((anchor) => computeCashflowStatement(db, anchor, false, orgIdDash)));
+  })();
+  cfStatementsDash.catch(() => { /* thrown where it is awaited */ });
+  const prodRevMonths = allMonths.filter((ym) => ym <= nowYm);
+  const prodRevDash = (async (): Promise<Map<string, ProductionRevenueSplit> | null> => {
+    if (!prodRevMonths.length) return null;
+    const lastYm = prodRevMonths[prodRevMonths.length - 1];
+    const [ly, lm] = lastYm.split("-").map((n) => parseInt(n, 10));
+    const lastDay = String(new Date(Date.UTC(ly, lm, 0)).getUTCDate()).padStart(2, "0");
+    try {
+      return productionRevenueByMonth(await loadProductionRevenue(db, `${prodRevMonths[0]}-01`, `${lastYm}-${lastDay}`, orgIdDash));
+    } catch {
+      return null; // job cards unreadable → Production Revenue reads "-"
+    }
+  })();
   const matDataDash = await loadMaterialCostData(db, orgIdDash, allMonths[allMonths.length - 1]);
   const dcDash = await loadDocDateResolver(db);
   const [historicalDash, openingRawDash] = await Promise.all([
@@ -15284,18 +17239,12 @@ app.get("/dashboard", async (c) => {
   const unitsByMonth = new Map<string, number>();
   try {
     const wRes = await db
-      .prepare(`SELECT joinDate, resignedAt FROM workers`)
-      .all<{ joinDate?: string | null; join_date?: string | null; resignedAt?: string | null; resigned_at?: string | null }>();
+      .prepare(`SELECT empNo AS "empNo", status AS "status", joinDate AS "joinDate", resignedAt AS "resignedAt" FROM workers`)
+      .all<{ empNo: string | null; status: string | null; joinDate: string | null; resignedAt: string | null }>();
     for (const ym of allMonths) {
-      const monthEnd = `${ym}-31`; // string compare — a YYYY-MM-DD never exceeds it within the month
-      let n = 0;
-      for (const w of wRes.results ?? []) {
-        const joined = String(w.joinDate ?? w.join_date ?? "").slice(0, 10);
-        const left = String(w.resignedAt ?? w.resigned_at ?? "").slice(0, 10);
-        if (joined && joined > monthEnd) continue;      // not hired yet
-        if (left && left < `${ym}-01`) continue;         // already gone
-        n += 1;
-      }
+      // On the payroll for any part of the month, by the one employment rule
+      // (owner 2026-11-21): no test accounts; INACTIVE placed by its last day.
+      const n = (wRes.results ?? []).filter((w) => employedDuring(w, `${ym}-01`, `${ym}-31`)).length;
       headByMonth.set(ym, n);
     }
   } catch {
@@ -15439,10 +17388,18 @@ app.get("/dashboard", async (c) => {
     const stripped = name.replace(/^PURCHASE\s*-\s*/i, "").trim();
     return stripped.replace(/^(B\.M|S\.M|B|S)[.\s-]+/i, "").trim() || stripped;
   };
+  // Every month at once: they share the reads above, so they no longer queue.
+  const windowsDash = new Map(await Promise.all(
+    allMonths.filter((ym) => ym <= nowYm).map(async (ym) => [
+      ym,
+      selectHistoricalWindow(historicalDash, openingMonthDash, ym, "all")
+        ?? (await computePnlWindow(db, orgIdDash, ym, ym, "all", matDataDash, dcDash, overrideDash)),
+    ] as const),
+  ));
   for (const ym of allMonths) {
     if (ym > nowYm) continue;
-    const hist = selectHistoricalWindow(historicalDash, openingMonthDash, ym, "all");
-    const w = hist ?? (await computePnlWindow(db, orgIdDash, ym, ym, "all", matDataDash, dcDash, overrideDash));
+    const w = windowsDash.get(ym);
+    if (!w) continue;
     {
       // Keyed by category AND line: "PURCHASE - B.M FABRIC" and
       // "PURCHASE - S FABRIC" are both FABRIC but belong to different lines —
@@ -15560,6 +17517,13 @@ app.get("/dashboard", async (c) => {
           if (sec === "CURRENT_LIABILITY") curL += -net;
         }
       }
+      // Equity as the Balance Sheet tab adds it up (BUG-2026-10-19-344): the
+      // equity accounts PLUS the un-closed current-year earnings — i.e. net
+      // assets. The P&L accounts carry those earnings until a year close, and
+      // they have no balance-sheet section, so the sum above left them out: on a
+      // book whose equity is all this year's earnings it read 0 every month and
+      // ROE (which divides by it) never showed.
+      equity = assets - liabilities;
       bsByBucket.set(b.key, { assets, liabilities, equity, currentAssets: curA, currentLiabilities: curL, inventory: inv });
     }
   }
@@ -15573,28 +17537,16 @@ app.get("/dashboard", async (c) => {
     { operating: number; investing: number; financing: number; net: number; inflow: number; outflow: number; lines: CfLine[] }
   >();
   {
-    const fyKeys = new Map<string, string>(); // fy label → an anchor month
-    const fySchedD = await getFySchedule(db);
-    for (const ym of allMonths) {
-      if (ym > nowYm) continue;
-      const w = fyWindowAt(ym, fySchedD);
-      fyKeys.set(w.startIso, ym);
-    }
-    const rowVal = (
-      rowsCf: { kind: string; label: string; section?: string; values: (number | null)[] }[],
-      idx: number,
-      pred: (r: { kind: string; label: string; section?: string }) => boolean,
-    ) => rowsCf.filter(pred).reduce((s, r) => s + (Number(r.values[idx]) || 0), 0);
-    for (const anchor of fyKeys.values()) {
-      const st = await computeCashflowStatement(db, anchor, false, orgIdDash);
+    for (const st of await cfStatementsDash) {
       const cols = (st.columns ?? []) as { key: string; accum?: boolean }[];
       const rowsCf = (st.rows ?? []) as { kind: string; label: string; section?: string; values: (number | null)[] }[];
       cols.forEach((col, i) => {
         if (col.accum || !/^\d{4}-\d{2}$/.test(col.key) || cfByMonth.has(col.key)) return;
-        const operating = rowVal(rowsCf, i, (r) => r.kind === "result" && /operation surplus/i.test(r.label));
-        const investing = rowVal(rowsCf, i, (r) => r.kind === "subtotal" && r.section === "CAPEX");
-        const financing = rowVal(rowsCf, i, (r) => r.kind === "subtotal" && (r.section === "LOAN" || r.section === "DEPOSIT" || r.section === "FINANCE_COST"));
-        const net = rowVal(rowsCf, i, (r) => r.kind === "total" && /Cash Surplus/i.test(r.label));
+        // BUG-2026-11-08-419: investing / financing summed from the lines by
+        // section (they used to read subtotal rows the statement never emits
+        // for those sections, so both tabs were 0); financing includes Trade
+        // Finance (owner 2026-11-08).
+        const { operating, investing, financing, net } = cashFlowCardMonth(rowsCf, i);
         // Owner 2026-07-30: money IN vs money OUT, and the account-level
         // detail behind them. The statement's `line` rows already carry the
         // display sign (inflow +, outflow −), so the split is a sign filter.
@@ -15609,11 +17561,21 @@ app.get("/dashboard", async (c) => {
 
   // --- Forecast overlay (same percent-or-amount rule as the Forecast page) --
   const fcRow = await db.prepare("SELECT value FROM kv_config WHERE key = 'forecast_pnl'").first<{ value: string }>();
-  type FcMonth = { salesSen?: number; pct?: Record<string, number | { bp?: number; amtSen?: number }> };
+  type FcMonth = { salesSen?: number; salesByCustomer?: Record<string, number>; purchasesByType?: Record<string, Record<string, FcSupplierCell>>; pct?: Record<string, number | { bp?: number; amtSen?: number }> };
   let fcMonths: Record<string, FcMonth> = {};
   try {
     fcMonths = (JSON.parse(fcRow?.value ?? "{}") as { months?: Record<string, FcMonth> }).months ?? {};
   } catch { /* none yet */ }
+  // A material keyed by supplier in a month (owner 2026-11-10, spec
+  // 2026-11-10-forecast-suppliers-design.md 5) is its suppliers' sum, as on the
+  // Forecast page; a material without supplier figures keeps its % / RM. A
+  // supplier keyed as a % of sales counts at what it works out to (owner
+  // 2026-11-10 「每个supplier 填percentage 或amount」); keyed means any cell,
+  // as on the page, even one that works out to 0 in a month without sales.
+  const supplierTypesOf = (m: FcMonth): [string, number][] =>
+    Object.keys(m.purchasesByType ?? {})
+      .filter((type) => forecastTypeSupplierCells(m, type).length > 0)
+      .map((type) => [type, forecastTypeSupplierSen(m, type)] as [string, number]);
   const fcLineAmt = (m: FcMonth, v: number | { bp?: number; amtSen?: number }): number => {
     const salesSen = Math.max(0, Math.round(Number(m.salesSen) || 0));
     if (typeof v === "number") return Math.round((salesSen * v) / 10000);
@@ -15648,12 +17610,16 @@ app.get("/dashboard", async (c) => {
   for (const [ym, m] of Object.entries(fcMonths)) {
     const slice = zero();
     slice.sales = Math.max(0, Math.round(Number(m.salesSen) || 0));
+    const bySupplier = supplierTypesOf(m);
+    const supplierKeyed = new Set(bySupplier.map(([type]) => type));
     const cats = new Map<string, number>();
     for (const [code, v] of Object.entries(m.pct ?? {})) {
       if (!code.startsWith("cat:")) continue;
       const name = code.slice(4);
+      if (supplierKeyed.has(name)) continue;
       cats.set(name, (cats.get(name) ?? 0) + fcLineAmt(m, v));
     }
+    for (const [type, sen] of bySupplier) cats.set(type, (cats.get(type) ?? 0) + sen);
     fcCatByMonth.set(ym, cats);
     // Owner 2026-08-11: salaries forecast PER DEPARTMENT (`dept:` pseudo-rows).
     // A month with any dept row owns its labour there — its 750-x account
@@ -15677,6 +17643,9 @@ app.get("/dashboard", async (c) => {
         continue;
       }
       if (deptForecast && (kind === "labourAccount" || labourMappedDash.has(code))) continue;
+      // A material keyed by supplier: its suppliers' sum below stands in for
+      // its own figure.
+      if (code.startsWith("cat:") && supplierKeyed.has(code.slice(4))) continue;
       const amt = fcLineAmt(m, v);
       const meta = code.startsWith("cat:") ? { type: "COST" } : coaDash.get(code);
       if (!meta) { slice.materials += amt; slice.cogs += amt; continue; }
@@ -15688,6 +17657,7 @@ app.get("/dashboard", async (c) => {
       else if (bucket === "FACTORY_OVERHEAD") { slice.overhead += amt; slice.cogs += amt; }
       else { slice.materials += amt; slice.cogs += amt; } // materials incl. cat: rows
     }
+    for (const [, sen] of bySupplier) { slice.materials += sen; slice.cogs += sen; }
     slice.gross = slice.sales - slice.cogs;
     slice.net = slice.gross + slice.otherIncome - slice.expenses;
     fcByMonth.set(ym, slice);
@@ -15698,18 +17668,7 @@ app.get("/dashboard", async (c) => {
   // page's Total Revenue, from the same loader. One window over every month
   // that has happened, bucketed by recognition month. null when it cannot be
   // read, so every period shows "-" rather than a zero that looks measured.
-  let prodRevByMonth: Map<string, ProductionRevenueSplit> | null = null;
-  const prodRevMonths = allMonths.filter((ym) => ym <= nowYm);
-  if (prodRevMonths.length) {
-    const lastYm = prodRevMonths[prodRevMonths.length - 1];
-    const [ly, lm] = lastYm.split("-").map((n) => parseInt(n, 10));
-    const lastDay = String(new Date(Date.UTC(ly, lm, 0)).getUTCDate()).padStart(2, "0");
-    try {
-      prodRevByMonth = productionRevenueByMonth(await loadProductionRevenue(db, `${prodRevMonths[0]}-01`, `${lastYm}-${lastDay}`));
-    } catch {
-      /* job cards unreadable → Production Revenue reads "-" */
-    }
-  }
+  const prodRevByMonth = await prodRevDash;
 
   // --- assemble per bucket -------------------------------------------------
   const sumSlices = (src: Map<string, PnlSlice>, months: string[]): PnlSlice | null => {
@@ -15820,7 +17779,7 @@ app.get("/dashboard", async (c) => {
       },
       cashFlow: {
         ...cf,
-        freeCashFlow: cf.operating, // owner: treat as no fixed assets
+        freeCashFlow: freeCashFlow(cf), // operating − capex (owner 2026-11-08; was operating alone)
         lines: [...cfLines.values()].filter((l) => l.value !== 0).sort((a, b) => a.section.localeCompare(b.section) || b.value - a.value),
       },
       balanceSheet: bs,
@@ -15858,9 +17817,14 @@ app.get("/dashboard", async (c) => {
     },
     dashCacheKey,
     c,
-    { staleWhileRevalidate: true },
+    // A stale copy is still served at once; `stale` beside data tells the page
+    // to ask again once the rebuild has landed (owner 2026-11-10 「要，改」:
+    // the first open after a Forecast save showed the old figures;
+    // src/lib/stale-refresh.ts). Outside the stored payload, so no
+    // DASH_PAYLOAD_V bump.
+    { staleWhileRevalidate: true, onServedStale: (copy) => { dashServed.stale = copy; } },
   );
-  return c.json({ success: true, data: dashPayload });
+  return c.json({ success: true, data: dashPayload, ...(dashServed.stale ? { stale: dashServed.stale } : {}) });
 });
 
 // ---------------------------------------------------------------------------
@@ -15886,12 +17850,269 @@ app.get("/forecast", async (c) => {
   return c.json({ success: true, data: { months } });
 });
 
+// The Forecast P&L's supplier rows (owner 2026-11-10 「supplier part 我也像
+// customer 这样 key in amount」「太久没使用的 supplier 就不在选项」; spec
+// 2026-11-10-forecast-suppliers-design.md 3–4): the suppliers master, and what
+// each supplier sold us lately by material type — the page lists those bought
+// from and spreads a supplier-keyed month by the same weights every other
+// reader uses. Read only.
+app.get("/forecast/suppliers", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const db = c.var.DB;
+  const today = todayMyt();
+  const [coaList, override, resolveAcct, supRes] = await Promise.all([
+    loadCoaList(db, false),
+    getPnlSectionMap(db),
+    loadAccountResolver(db),
+    db.prepare("SELECT * FROM suppliers").all<Record<string, unknown>>(),
+  ]);
+  const mix = await loadForecastSupplierMix(db, {
+    today,
+    accounts: coaList.map((a) => ({ code: a.code, name: a.name, type: a.type, isPostable: a.isPostable })),
+    override,
+    resolveAcct,
+  });
+  const suppliers = (supRes.results ?? [])
+    .map((r) => ({
+      id: String(r.id ?? ""),
+      name: String(r.name ?? r.id ?? ""),
+      isActive: !(r.isActive === false || r.isActive === 0 || r.is_active === false || r.is_active === 0),
+    }))
+    .filter((s) => s.id !== "");
+  return c.json({ success: true, data: { suppliers, mix, from: supplierMixFrom(today), to: today } });
+});
+
+// GET /api/accounting/forecast/supplier-actuals?from=YYYY-MM&to=YYYY-MM — each
+// month's actual purchases of each material type BY SUPPLIER (owner 2026-11-11
+// 「我看不到actual 的fabric … 是从谁买」): the Edit forecast lists them on
+// the supplier rows under a material. The legs of purchase invoices and
+// purchase credit notes on the material purchase accounts, debit minus credit,
+// in the month of the document's date — as the P&L reads purchases; legs
+// before the opening are left out, as the P&L leaves them. Read only.
+app.get("/forecast/supplier-actuals", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const from = String(c.req.query("from") ?? "");
+  const to = String(c.req.query("to") ?? "");
+  if (!/^\d{4}-\d{2}$/.test(from) || !/^\d{4}-\d{2}$/.test(to) || from > to) {
+    return c.json({ success: false, error: "from and to are months (YYYY-MM), from not after to" }, 400);
+  }
+  const db = c.var.DB;
+  const [coaList, override, resolveAcct, dc, piRes, cnRes, legRes] = await Promise.all([
+    loadCoaList(db, false),
+    getPnlSectionMap(db),
+    loadAccountResolver(db),
+    loadDocDateResolver(db),
+    db.prepare("SELECT id, pi_no, supplierId FROM purchase_invoices").all<Record<string, unknown>>(),
+    db.prepare("SELECT id, noteNumber, supplierId FROM purchase_credit_notes").all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] })),
+    db.prepare("SELECT accountCode, sourceId, sourceType, debitSen, creditSen, postedAt FROM ledger_journal_entries WHERE hidden = 0 AND (sourceType LIKE 'purchase_invoice%' OR sourceType LIKE 'purchase_credit_note%')").all<Record<string, unknown>>(),
+  ]);
+  const types = forecastMaterialAccountTypes(coaList.map((a) => ({ code: a.code, name: a.name, type: a.type, isPostable: a.isPostable })), override);
+  // A document by its id or its number (posters set sourceId either way).
+  const supplierOf = new Map<string, string>();
+  for (const r of [...(piRes.results ?? []), ...(cnRes.results ?? [])]) {
+    const sup = String(r.supplierId ?? r.supplier_id ?? "");
+    if (!sup) continue;
+    for (const key of [r.id, r.piNo ?? r.pi_no, r.noteNumber ?? r.note_number]) if (key) supplierOf.set(String(key), sup);
+  }
+  const legs: { supplierId: string; accountCode: string; ym: string; debitSen: number; creditSen: number }[] = [];
+  for (const l of legRes.results ?? []) {
+    const sourceType = String(l.sourceType ?? l.source_type ?? "");
+    const sourceId = String(l.sourceId ?? l.source_id ?? "");
+    const dd = dc.docDate(sourceType, sourceId, String(l.postedAt ?? l.posted_at ?? ""));
+    if (legBeforeOpening(sourceType, dd, dc.openingDate)) continue;
+    const ym = dd.slice(0, 7);
+    if (ym < from || ym > to) continue;
+    const sup = supplierOf.get(sourceId) ?? supplierOf.get(stripSourceIdSuffix(sourceId));
+    if (!sup) continue;
+    legs.push({
+      supplierId: sup,
+      accountCode: resolveAcct(String(l.accountCode ?? l.account_code ?? "")),
+      ym,
+      debitSen: Number(l.debitSen ?? l.debit_sen) || 0,
+      creditSen: Number(l.creditSen ?? l.credit_sen) || 0,
+    });
+  }
+  return c.json({ success: true, data: { months: supplierActualsFromLegs(legs, (code) => types.get(code)) } });
+});
+
+// GET /api/accounting/forecast/customer-actuals?from=YYYY-MM&to=YYYY-MM — each
+// month's actual sales BY CUSTOMER (owner 2026-11-17 「sales的actual customer的
+// sales没有show by customer？」): the Edit forecast lists them on the customer
+// rows under Sales. Source chosen to match how the P&L builds its Sales actual
+// (computePnlWindow: every REVENUE-bucket account's ledger net, credit minus
+// debit, dated by the source document — SALES - BEDFRAME / ACCESSORY / SOFA,
+// DISCOUNT ALLOWED and RETURN INWARDS alike): the SAME ledger legs, narrowed to
+// the customer documents — sales invoices, credit notes and debit notes (their
+// _void / _restate legs too) — each leg given its document's customer. Not the
+// invoices table's own totals: those carry SST and miss the credit notes, so
+// they could never add up to the P&L line. What no customer document explains
+// (a journal, the opening slice, a pre-opening month from the historical P&L)
+// is left to the page's remainder row. Legs before the opening are left out,
+// as the P&L leaves them. Read only.
+app.get("/forecast/customer-actuals", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const from = String(c.req.query("from") ?? "");
+  const to = String(c.req.query("to") ?? "");
+  if (!/^\d{4}-\d{2}$/.test(from) || !/^\d{4}-\d{2}$/.test(to) || from > to) {
+    return c.json({ success: false, error: "from and to are months (YYYY-MM), from not after to" }, 400);
+  }
+  const db = c.var.DB;
+  const none = { results: [] as Record<string, unknown>[] };
+  const [coaList, override, resolveAcct, dc, invRes, cnRes, dnRes, legRes] = await Promise.all([
+    // Inactive accounts too: the P&L's ledger window reads the whole chart.
+    loadCoaList(db, true),
+    getPnlSectionMap(db),
+    loadAccountResolver(db),
+    loadDocDateResolver(db),
+    db.prepare("SELECT id, invoiceNo, customerId FROM invoices").all<Record<string, unknown>>(),
+    db.prepare("SELECT id, noteNumber, customerId FROM credit_notes").all<Record<string, unknown>>().catch(() => none),
+    db.prepare("SELECT id, noteNumber, customerId FROM debit_notes").all<Record<string, unknown>>().catch(() => none),
+    db.prepare("SELECT accountCode, sourceId, sourceType, debitSen, creditSen, postedAt FROM ledger_journal_entries WHERE hidden = 0 AND (sourceType LIKE 'invoice%' OR sourceType LIKE 'credit_note%' OR sourceType LIKE 'debit_note%')").all<Record<string, unknown>>(),
+  ]);
+  const coaType = new Map(coaList.map((a) => [a.code, a.type] as const));
+  const isRevenue = (code: string) => {
+    const t = coaType.get(code);
+    return t !== undefined && pnlBucketFor(code, t, override) === "REVENUE";
+  };
+  // A document by its id or its number, per family (posters set sourceId either way).
+  const customerOf = new Map<string, Map<string, string>>();
+  const index = (fam: string, rows: Record<string, unknown>[]) => {
+    const m = new Map<string, string>();
+    for (const r of rows) {
+      const cust = String(r.customerId ?? r.customer_id ?? "");
+      if (!cust) continue;
+      for (const key of [r.id, r.invoiceNo ?? r.invoice_no, r.noteNumber ?? r.note_number]) if (key) m.set(String(key), cust);
+    }
+    customerOf.set(fam, m);
+  };
+  index("invoice", invRes.results ?? []);
+  index("credit_note", cnRes.results ?? []);
+  index("debit_note", dnRes.results ?? []);
+  const legs: { customerId: string; accountCode: string; ym: string; debitSen: number; creditSen: number }[] = [];
+  for (const l of legRes.results ?? []) {
+    const sourceType = String(l.sourceType ?? l.source_type ?? "");
+    const sourceId = String(l.sourceId ?? l.source_id ?? "");
+    const fam = customerOf.get(stripLegSuffix(sourceType));
+    if (!fam) continue;
+    const dd = dc.docDate(sourceType, sourceId, String(l.postedAt ?? l.posted_at ?? ""));
+    if (legBeforeOpening(sourceType, dd, dc.openingDate)) continue;
+    const ym = dd.slice(0, 7);
+    if (ym < from || ym > to) continue;
+    const cust = fam.get(sourceId) ?? fam.get(stripSourceIdSuffix(sourceId));
+    if (!cust) continue;
+    legs.push({
+      customerId: cust,
+      accountCode: resolveAcct(String(l.accountCode ?? l.account_code ?? "")),
+      ym,
+      debitSen: Number(l.debitSen ?? l.debit_sen) || 0,
+      creditSen: Number(l.creditSen ?? l.credit_sen) || 0,
+    });
+  }
+  return c.json({ success: true, data: { months: customerActualsFromLegs(legs, isRevenue) } });
+});
+
+// GET /api/accounting/forecast/dept-actuals?from=YYYY-MM&to=YYYY-MM — each
+// month's actual labour BY DEPARTMENT (owner 2026-11-18 「我的这个labor也要像
+// rawmaterial这样show出来exact的」): the department rows under a salary account
+// on the Forecast P&L show what each department cost. Source = the very figures
+// the P&L injects for that month (labourDeptAggFor: labour to date for the
+// month still running, else the payslips, else the payroll dry run) and the
+// SAME split labourDebitLines posts — a department's GROSS pay on its mapped
+// account; employer EPF / SOCSO / EIS sit on their own accounts, so they are
+// not in it. Months outside the P&L's injection window (before the opening,
+// after today) have none. What these do not explain of an account (an amount
+// the owner recorded by hand) is left to the page's remainder row. Read only.
+// Non-production departments (owner 2026-11-18 「non production 没有看到？」):
+// each worker's pay moves out of his home department by the share of hours he
+// clocked in R&D / repair / maintenance (reallocateNonProdGross) — moved, not
+// added, so the departments still add up to the salary account.
+app.get("/forecast/dept-actuals", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const from = String(c.req.query("from") ?? "");
+  const to = String(c.req.query("to") ?? "");
+  if (!/^\d{4}-\d{2}$/.test(from) || !/^\d{4}-\d{2}$/.test(to) || from > to) {
+    return c.json({ success: false, error: "from and to are months (YYYY-MM), from not after to" }, 400);
+  }
+  const db = c.var.DB;
+  const orgId = getOrgId(c);
+  const obDate = await getOpeningDate(db);
+  const yms = labourInjectMonths({
+    startYm: from,
+    endYm: to,
+    openingYm: obDate ? String(obDate).slice(0, 7) : null,
+    nowYm: new Date().toISOString().slice(0, 7),
+    recordedYms: new Set(),
+  });
+  const nonProd = new Set<string>();
+  try {
+    const flags = await db.prepare("SELECT code, is_production FROM departments")
+      .all<{ code: string | null; isProduction: number | null; is_production: number | null }>();
+    for (const r of flags.results ?? []) {
+      const t = String(r.code ?? "").trim();
+      if (t && Number(r.isProduction ?? r.is_production ?? 1) === 0) nonProd.add(t);
+    }
+  } catch { /* master predates the flag → no non-production split */ }
+  const slipsByYm = new Map<string, { workerId: string; dept: string; grossSen: number }[]>();
+  const hoursByYm = new Map<string, { workerId: string; dept: string; hours: number }[]>();
+  if (nonProd.size && yms.length) {
+    try {
+      const ps = await db
+        .prepare("SELECT period, employeeId, departmentCode, grossPaySen FROM payslips WHERE orgId = ? AND status != 'CANCELLED' AND period >= ? AND period <= ?")
+        .bind(orgId, yms[0], `${yms[yms.length - 1]}~`)
+        .all<Record<string, unknown>>();
+      for (const r of ps.results ?? []) {
+        const ym = String(r.period ?? "").slice(0, 7);
+        const a = slipsByYm.get(ym) ?? [];
+        a.push({ workerId: String(r.employeeId ?? r.employee_id ?? ""), dept: String(r.departmentCode ?? r.department_code ?? "").trim(), grossSen: Number(r.grossPaySen ?? r.gross_pay_sen) || 0 });
+        slipsByYm.set(ym, a);
+      }
+      const wh = await db
+        .prepare("SELECT workerId, departmentCode, date, hours FROM working_hour_entries WHERE date >= ? AND date < ?")
+        .bind(`${yms[0]}-01`, `${yms[yms.length - 1]}-32`)
+        .all<Record<string, unknown>>();
+      for (const r of wh.results ?? []) {
+        const ym = String(r.date ?? "").slice(0, 7);
+        const a = hoursByYm.get(ym) ?? [];
+        a.push({ workerId: String(r.workerId ?? r.worker_id ?? ""), dept: String(r.departmentCode ?? r.department_code ?? "").trim(), hours: Number(r.hours) || 0 });
+        hoursByYm.set(ym, a);
+      }
+    } catch { /* payslips / hours unreadable → home departments only */ }
+  }
+  // Pay to a department on another salary account (the labour map) stays on
+  // the home account as `<DEPT>@<account>` — the page lists it there.
+  const lmap = await getLabourMap(db);
+  const acctOf = (d: string) => lmap.byDept[d] ?? lmap.fallback;
+  const targetOf = (home: string, dept: string) => (acctOf(home) === acctOf(dept) ? dept : `${dept}@${acctOf(home)}`);
+  const months: Record<string, Record<string, number>> = {};
+  for (const ym of yms) {
+    const { byDept } = await labourDeptAggFor(db, orgId, ym);
+    let m: Record<string, number> = {};
+    for (const d of byDept) if (d.grossSen) m[d.departmentCode] = (m[d.departmentCode] ?? 0) + d.grossSen;
+    if (nonProd.size && hoursByYm.has(ym)) {
+      let slips = slipsByYm.get(ym) ?? [];
+      if (!slips.length) {
+        try {
+          slips = (await projectedPayslipsForMonth(db, ym)).map((p) => ({ workerId: p.employeeId, dept: String(p.departmentCode ?? "").trim(), grossSen: Number(p.grossPaySen) || 0 }));
+        } catch { slips = []; }
+      }
+      m = reallocateNonProdGross(m, slips, hoursByYm.get(ym) ?? [], nonProd, targetOf);
+    }
+    for (const k of Object.keys(m)) if (!m[k]) delete m[k];
+    if (Object.keys(m).length) months[ym] = m;
+  }
+  return c.json({ success: true, data: { months } });
+});
+
 app.put("/forecast", async (c) => {
   const denied = await requirePermission(c, "accounting", "update");
   if (denied) return denied;
   try {
     const body = (await c.req.json()) as {
-      months?: Record<string, { salesSen?: number; pct?: Record<string, number | { bp?: number; amtSen?: number }> }>;
+      months?: Record<string, { salesSen?: number; salesByCustomer?: unknown; purchasesByType?: unknown; pct?: Record<string, number | { bp?: number; amtSen?: number }> }>;
     };
     if (!body.months || typeof body.months !== "object") {
       return c.json({ success: false, error: "months required" }, 400);
@@ -15899,7 +18120,14 @@ app.put("/forecast", async (c) => {
     // A line entry is EITHER { bp } (percent of sales, basis points) OR
     // { amtSen } (fixed RM amount — owner 2026-07-29: rent-style lines are
     // keyed as money, not %). Bare numbers = legacy bp payloads.
-    const months: Record<string, { salesSen: number; pct: Record<string, { bp?: number; amtSen?: number }> }> = {};
+    // Sales by customer (owner 2026-11-09, spec 2026-11-09-forecast-three-
+    // columns-design.md 4): kept as `salesByCustomer`, and `salesSen` is then
+    // their sum, so every reader of salesSen keeps reading the month's total.
+    // Purchases by supplier under each material (owner 2026-11-10, spec
+    // 2026-11-10-forecast-suppliers-design.md 3): kept as `purchasesByType`,
+    // each supplier as RM sen or `{ bp }` of sales (spec 9); nothing derived
+    // is stored — a material with any figure is their sum.
+    const months: Record<string, { salesSen: number; pct: Record<string, { bp?: number; amtSen?: number }>; salesByCustomer?: Record<string, number>; purchasesByType?: Record<string, Record<string, FcSupplierCell>> }> = {};
     for (const [ym, m] of Object.entries(body.months)) {
       if (!/^\d{4}-\d{2}$/.test(ym) || !m || typeof m !== "object") continue;
       const pct: Record<string, { bp?: number; amtSen?: number }> = {};
@@ -15914,7 +18142,14 @@ app.put("/forecast", async (c) => {
           else if (bp !== 0) pct[code] = { bp };
         }
       }
-      months[ym] = { salesSen: Math.max(0, Math.round(Number(m.salesSen) || 0)), pct };
+      const salesByCustomer = cleanSalesByCustomer(m.salesByCustomer);
+      const purchasesByType = cleanPurchasesByType(m.purchasesByType);
+      months[ym] = {
+        salesSen: forecastSalesSen({ salesSen: m.salesSen, salesByCustomer }),
+        pct,
+        ...(Object.keys(salesByCustomer).length ? { salesByCustomer } : {}),
+        ...(Object.keys(purchasesByType).length ? { purchasesByType } : {}),
+      };
     }
     await c.var.DB.prepare(
       `INSERT INTO kv_config (key, value, updated_at) VALUES ('forecast_pnl', ?, ?)
@@ -16067,7 +18302,7 @@ app.post("/landed-cost", async (c) => {
     if (allocs.length === 0) {
       return c.json({ success: false, error: "Batches carry zero value — nothing to allocate against" }, 400);
     }
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayYmdMY();
     const statements: D1PreparedStatement[] = [];
     for (const a of allocs) {
       if (a.allocSen === 0) continue;
@@ -16384,6 +18619,19 @@ app.put("/fixed-assets/:id", async (c) => {
       await emitAudit(c, { resource: "fixed-assets", resourceId: id, action: "dispose", before: row });
       return c.json({ success: true });
     }
+    // Restore a disposed asset (owner 2026-10-20, design list 「这个要做」): it
+    // is in use again and depreciation picks up from where it stopped. A
+    // dispose posts nothing, so neither does its undo.
+    if (b.restore === true) {
+      if (!row.disposedAt) return c.json({ success: false, error: `${row.name} is not disposed.` }, 409);
+      await c.var.DB.prepare(
+        "UPDATE fixed_assets SET disposedAt = NULL, updated_at = ? WHERE id = ?",
+      )
+        .bind(new Date().toISOString(), id)
+        .run();
+      await emitAudit(c, { resource: "fixed-assets", resourceId: id, action: "restore", before: row });
+      return c.json({ success: true });
+    }
     const name = b.name === undefined ? row.name : String(b.name).trim();
     const life = b.usefulLifeMonths === undefined ? row.usefulLifeMonths : Math.round(Number(b.usefulLifeMonths) || 0);
     const residualSen = b.residualSen === undefined ? row.residualSen : Math.round(Number(b.residualSen) || 0);
@@ -16455,6 +18703,27 @@ app.get("/fixed-assets/depreciation-preview", async (c) => {
         amountSen: monthlyDepSen(a, a.accumSen),
       }))
       .filter((r) => r.amountSen > 0);
+    // What is already posted for the month (the list the owner exports, and
+    // what Undo would take back) and the latest month with any posting.
+    const [postedRes, latestRow] = await Promise.all([
+      c.var.DB.prepare("SELECT assetId, amountSen, postedAt FROM fixed_asset_depreciation WHERE month = ?")
+        .bind(month)
+        .all<{ assetId: string; amountSen: number; postedAt: string | null }>(),
+      c.var.DB.prepare("SELECT MAX(month) AS m FROM fixed_asset_depreciation").first<{ m: string | null }>(),
+    ]);
+    const byId = new Map(assets.map((a) => [a.id, a] as const));
+    const posted = (postedRes.results ?? []).map((p) => {
+      const a = byId.get(p.assetId);
+      return {
+        assetId: p.assetId,
+        name: a?.name ?? p.assetId,
+        assetAccount: a?.assetAccount ?? "",
+        expenseAccount: a?.expenseAccount ?? "",
+        accumAccount: a?.accumAccount ?? "",
+        amountSen: Number(p.amountSen) || 0,
+        postedAt: p.postedAt,
+      };
+    });
     return c.json({
       success: true,
       data: {
@@ -16462,10 +18731,99 @@ app.get("/fixed-assets/depreciation-preview", async (c) => {
         rows,
         totalSen: rows.reduce((s, r) => s + r.amountSen, 0),
         alreadyRun: done.size > 0,
+        posted,
+        postedTotalSen: posted.reduce((s, r) => s + r.amountSen, 0),
+        latestPostedMonth: latestRow?.m ?? null,
       },
     });
   } catch {
     return c.json({ success: false, error: "Preview failed — is migration 0161 applied?" }, 400);
+  }
+});
+
+// POST /api/accounting/fixed-assets/depreciation-undo { month } — undo a
+// month's depreciation (owner 2026-10-20, design list 「这个要做」). The
+// latest posted month only. Each of its runs is reversed leg by leg under
+// depreciation_reversal (the labour undo's shape — the Journal list folds the
+// pair into one REVERSED · UNDONE row) and the month's register rows go, so
+// the assets' accumulated depreciation steps back and the month can be run
+// again. The trail stays in the ledger and the audit log.
+app.post("/fixed-assets/depreciation-undo", async (c) => {
+  const denied = await requirePermission(c, "accounting", "create");
+  if (denied) return denied;
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const month = String((body as { month?: unknown }).month || "");
+    if (!/^\d{4}-\d{2}$/.test(month)) {
+      return c.json({ success: false, error: "month must be YYYY-MM" }, 400);
+    }
+    const db = c.var.DB;
+    const orgId = getOrgId(c);
+    const [rowsRes, latestRow] = await Promise.all([
+      db.prepare("SELECT id, assetId, amountSen FROM fixed_asset_depreciation WHERE month = ?").bind(month)
+        .all<{ id: string; assetId: string; amountSen: number }>(),
+      db.prepare("SELECT MAX(month) AS m FROM fixed_asset_depreciation").first<{ m: string | null }>(),
+    ]);
+    const monthRows = rowsRes.results ?? [];
+    const block = depreciationUndoBlock(month, latestRow?.m ?? null, monthRows.length > 0);
+    if (block) return c.json({ success: false, error: block }, 409);
+    const legRes = await db
+      .prepare(
+        `SELECT sourceType, sourceId, accountCode, debitSen, creditSen, description FROM ledger_journal_entries
+          WHERE orgId = ? AND sourceType IN ('depreciation', 'depreciation_reversal') AND sourceId LIKE ? AND hidden = 0`,
+      )
+      .bind(orgId, `dep-${month}-%`)
+      .all<Record<string, unknown>>();
+    const undo = depreciationUndoLegs(
+      (legRes.results ?? []).map((l) => ({
+        sourceType: String(l.sourceType ?? l.source_type ?? ""),
+        sourceId: String(l.sourceId ?? l.source_id ?? ""),
+        accountCode: String(l.accountCode ?? l.account_code ?? ""),
+        debitSen: Number(l.debitSen ?? l.debit_sen) || 0,
+        creditSen: Number(l.creditSen ?? l.credit_sen) || 0,
+        description: (l.description as string | null) ?? null,
+      })),
+      month,
+    );
+    const actorUserId = (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
+    const legs: LedgerEntryInput[] = [];
+    const nextNo = new Map<string, number>();
+    for (const u of undo) {
+      let n = nextNo.get(u.sourceId);
+      if (n === undefined) n = await nextLegNo(db, orgId, "depreciation_reversal", u.sourceId);
+      nextNo.set(u.sourceId, n + 1);
+      legs.push({
+        id: `lje-${crypto.randomUUID().slice(0, 12)}`,
+        sourceType: "depreciation_reversal",
+        sourceId: u.sourceId,
+        legNo: n,
+        accountCode: u.accountCode,
+        debitSen: u.debitSen,
+        creditSen: u.creditSen,
+        description: u.description,
+        actorUserId,
+        orgId,
+      });
+    }
+    const { statements } = legs.length
+      ? await buildJournalEntryStatements(db, orgId, legs, { docDate: month })
+      : { statements: [] as D1PreparedStatement[] };
+    await db.batch([
+      ...statements,
+      db.prepare("DELETE FROM fixed_asset_depreciation WHERE month = ?").bind(month),
+    ]);
+    const totalSen = monthRows.reduce((s, r) => s + (Number(r.amountSen) || 0), 0);
+    await emitAudit(c, {
+      resource: "fixed-assets",
+      resourceId: `dep-${month}`,
+      action: "unpost",
+      before: { month, assets: monthRows.length, totalSen, rows: monthRows },
+      after: { month, reversedLegs: legs.length },
+    });
+    return c.json({ success: true, data: { month, assets: monthRows.length, totalSen, reversedLegs: legs.length } });
+  } catch (e) {
+    if (e instanceof ClosedYearError) return c.json({ success: false, error: e.message }, 400);
+    return c.json({ success: false, error: "Undo failed — nothing was changed. Retry, and report if it persists." }, 400);
   }
 });
 
@@ -16584,18 +18942,13 @@ app.post("/fixed-assets/depreciation-run", async (c) => {
 // self-apply — migration files alone are inert on this stack.
 let _pendingBankRecoCols: Promise<void> | null = null;
 function ensureBankRecoCols(db: Env["Variables"]["DB"]): Promise<void> {
-  if (_pendingBankRecoCols) return _pendingBankRecoCols;
-  _pendingBankRecoCols = (async () => {
+  return memoizeSelfApply(() => _pendingBankRecoCols, (p) => { _pendingBankRecoCols = p; }, async () => {
     await runSelfApply(db, "accounting", [
       `ALTER TABLE bank_statement_lines ADD COLUMN IF NOT EXISTS stmt_month TEXT`,
       `ALTER TABLE bank_statement_lines ADD COLUMN IF NOT EXISTS balance_sen INTEGER`,
       `ALTER TABLE bank_statement_lines ADD COLUMN IF NOT EXISTS ignored_at TEXT`,
     ]);
-  })().catch((err) => {
-    _pendingBankRecoCols = null;
-    throw err;
   });
-  return _pendingBankRecoCols;
 }
 
 async function bankAccountOrError(
@@ -16963,8 +19316,8 @@ app.post("/bank-reco/match-group", async (c) => {
 const BANK_LINE_SPLIT_SENTINEL = "SPLIT";
 let _pendingBankLineSplits: Promise<void> | null = null;
 function ensureBankLineSplits(db: Env["Variables"]["DB"]): Promise<void> {
-  if (!_pendingBankLineSplits) {
-    _pendingBankLineSplits = db.prepare(
+  return memoizeSelfApply(() => _pendingBankLineSplits, (p) => { _pendingBankLineSplits = p; }, async () => {
+    await db.prepare(
       `CREATE TABLE IF NOT EXISTS bank_line_leg_splits (
          line_id    TEXT NOT NULL,
          leg_id     TEXT NOT NULL,
@@ -16972,12 +19325,8 @@ function ensureBankLineSplits(db: Env["Variables"]["DB"]): Promise<void> {
          created_at TEXT NOT NULL,
          PRIMARY KEY (line_id, leg_id)
        )`,
-    ).run().then(() => undefined).catch((e) => {
-      _pendingBankLineSplits = null;
-      throw e;
-    });
-  }
-  return _pendingBankLineSplits;
+    ).run();
+  });
 }
 
 app.post("/bank-reco/match-split", async (c) => {
@@ -17520,7 +19869,7 @@ async function attachSupplierNames(
   }
 }
 
-async function loadBankRecoState(
+async function loadBankRecoStateUntimed(
   db: Env["Variables"]["DB"],
   account: string,
 ): Promise<BankRecoLegState> {
@@ -17587,6 +19936,7 @@ async function loadBankRecoState(
   }
   return { legs, clearedOn, openingDate };
 }
+const loadBankRecoState = timedFn("bank-reco-state", loadBankRecoStateUntimed);
 
 // One walk, used by BOTH the live report and the finalise snapshot.
 async function computeBankRecoReport(
@@ -17772,33 +20122,27 @@ app.get("/bank-reco/daily", async (c) => {
 // mechanism.
 let _pendingCashBoardTables: Promise<void> | null = null;
 function ensureCashBoardTables(db: Env["Variables"]["DB"]): Promise<void> {
-  if (!_pendingCashBoardTables) {
-    _pendingCashBoardTables = (async () => {
-      await db.prepare(
-        `CREATE TABLE IF NOT EXISTS bank_board_cleared (
-           leg_id       TEXT PRIMARY KEY,
-           account_code TEXT NOT NULL,
-           cleared_on   TEXT NOT NULL,
-           created_at   TEXT
-         )`,
-      ).run();
-      await db.prepare(
-        `CREATE TABLE IF NOT EXISTS planned_payments (
-           id            TEXT PRIMARY KEY,
-           party_name    TEXT NOT NULL,
-           ref           TEXT,
-           expected_date TEXT NOT NULL,
-           amount_sen    INTEGER NOT NULL,
-           created_at    TEXT,
-           done_at       TEXT
-         )`,
-      ).run();
-    })().catch((e) => {
-      _pendingCashBoardTables = null;
-      throw e;
-    });
-  }
-  return _pendingCashBoardTables;
+  return memoizeSelfApply(() => _pendingCashBoardTables, (p) => { _pendingCashBoardTables = p; }, async () => {
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS bank_board_cleared (
+         leg_id       TEXT PRIMARY KEY,
+         account_code TEXT NOT NULL,
+         cleared_on   TEXT NOT NULL,
+         created_at   TEXT
+       )`,
+    ).run();
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS planned_payments (
+         id            TEXT PRIMARY KEY,
+         party_name    TEXT NOT NULL,
+         ref           TEXT,
+         expected_date TEXT NOT NULL,
+         amount_sen    INTEGER NOT NULL,
+         created_at    TEXT,
+         done_at       TEXT
+       )`,
+    ).run();
+  });
 }
 
 // Tick / untick one pending voucher: 「我在银行 app 看到已经扣了」.
@@ -17815,7 +20159,7 @@ app.post("/cash-position/tick", async (c) => {
       await emitAudit(c, { resource: "cash-position", resourceId: String(body.accountCode || ""), action: "untick", before: { legId } });
       return c.json({ success: true });
     }
-    const clearedOn = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || "")) ? String(body.date) : new Date().toISOString().slice(0, 10);
+    const clearedOn = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || "")) ? String(body.date) : todayYmdMY();
     await c.var.DB.prepare(
       `INSERT INTO bank_board_cleared (leg_id, account_code, cleared_on, created_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(leg_id) DO UPDATE SET cleared_on = excluded.cleared_on`,
@@ -17851,6 +20195,30 @@ app.post("/cash-position/planned", async (c) => {
   }
 });
 
+// Mark a planned payment paid (or not paid again). It then leaves the board
+// and every later Cash Flow forecast month; the month it was due in keeps it,
+// because that month's forecast is as at its 1st (spec 6.3).
+app.post("/cash-position/planned/:id/paid", async (c) => {
+  const denied = await requirePermission(c, "accounting", "update");
+  if (denied) return denied;
+  await ensureCashBoardTables(c.var.DB);
+  const id = c.req.param("id");
+  const body = (await c.req.json().catch(() => ({}))) as { paid?: boolean };
+  const plan = await c.var.DB.prepare("SELECT party_name, done_at FROM planned_payments WHERE id = ?").bind(id).first<Record<string, unknown>>().catch(() => null);
+  if (!plan) return c.json({ success: false, error: "Planned payment not found" }, 404);
+  const paid = body.paid !== false;
+  const doneAt = paid ? new Date().toISOString() : null;
+  await c.var.DB.prepare("UPDATE planned_payments SET done_at = ? WHERE id = ?").bind(doneAt, id).run();
+  await emitAudit(c, {
+    resource: "cash-position",
+    resourceId: String(plan.partyName ?? plan.party_name ?? ""),
+    action: paid ? "planned-paid" : "planned-unpaid",
+    before: { doneAt: plan.doneAt ?? plan.done_at ?? null },
+    after: { doneAt },
+  });
+  return c.json({ success: true, data: { id, doneAt } });
+});
+
 app.delete("/cash-position/planned/:id", async (c) => {
   const denied = await requirePermission(c, "accounting", "delete");
   if (denied) return denied;
@@ -17876,7 +20244,7 @@ app.delete("/cash-position/planned/:id", async (c) => {
 app.get("/cash-position", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
-  const date = c.req.query("date") || new Date().toISOString().slice(0, 10);
+  const date = c.req.query("date") || todayYmdMY();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return c.json({ success: false, error: "date must be YYYY-MM-DD" }, 400);
   await ensureBankRecoCols(c.var.DB);
   await ensureCashBoardTables(c.var.DB);
@@ -17905,7 +20273,11 @@ app.get("/cash-position", async (c) => {
     pending: { legId: string; day: string; sourceId: string; description: string; amountSen: number; ticked: boolean }[];
   }[] = [];
   const tickWarnings: { account: string; day: string; sourceId: string; description: string; amountSen: number }[] = [];
-  for (const a of bankAccounts) {
+  // Every bank account at once (2026-10-19, 「优化加载速度」): the accounts are
+  // independent, so their loads go out together instead of one account after
+  // another. Same rows, same order; each account's tick warnings stay in its turn.
+  const perAccount = await timed("cp-accounts", () => Promise.all(bankAccounts.map(async (a) => {
+    const warnings: typeof tickWarnings = [];
     const { legs, clearedOn, openingDate } = await loadBankRecoState(c.var.DB, a.code);
     // The pending LIST only itemises vouchers after this account's last
     // FINALISED month — earlier leftovers are reconciliation debt, collapsed
@@ -17972,7 +20344,7 @@ app.get("/cash-position", async (c) => {
         // The bank's own statement is the referee: month imported + still
         // unmatched means the tick claimed something the paper never showed.
         if (!matchedOn && importedMonths.has(l.day.slice(0, 7))) {
-          tickWarnings.push({ account: a.code, day: l.day, sourceId: l.sourceId, description: l.description, amountSen: l.amountSen });
+          warnings.push({ account: a.code, day: l.day, sourceId: l.sourceId, description: l.description, amountSen: l.amountSen });
         }
       }
     }
@@ -17994,7 +20366,11 @@ app.get("/cash-position", async (c) => {
     }
     const bankEstSen = bookSen - pendingSen + unbookedSen;
     const availableSen = bankEstSen + pendingSen; // = bookSen + unbookedSen
-    accounts.push({ code: a.code, name: a.name, reconciled, bookSen, pendingSen, unbookedSen, unbookedCount, bankEstSen, availableSen, oldPendingSen, oldPendingCount, pending });
+    return { row: { code: a.code, name: a.name, reconciled, bookSen, pendingSen, unbookedSen, unbookedCount, bankEstSen, availableSen, oldPendingSen, oldPendingCount, pending }, warnings };
+  })));
+  for (const p of perAccount) {
+    accounts.push(p.row);
+    tickWarnings.push(...p.warnings);
   }
   const totalBankEstSen = accounts.reduce((s, x) => s + x.bankEstSen, 0);
   const totalAvailableSen = accounts.reduce((s, x) => s + x.availableSen, 0);
@@ -18006,7 +20382,7 @@ app.get("/cash-position", async (c) => {
   // customer's terms) for the board's default "due now" scope.
   const obDateCp = await getOpeningDate(c.var.DB);
   const apExclCp = await loadOpeningApExcludes(c.var.DB);
-  const [piRes2, invRes2, ocbRes2, plannedRes] = await Promise.all([
+  const [piRes2, invRes2, ocbRes2, plannedRes] = await timed("cp-open-docs", () => Promise.all([
     c.var.DB.prepare(
       "SELECT id, supplierName, amountSen, paidAmountSen, status, invoiceDate, isOpening FROM purchase_invoices",
     ).all<{ id: string; supplierName: string; amountSen: number; paidAmountSen?: number | null; paid_amount_sen?: number | null; status: string; invoiceDate: string | null; isOpening: number | null }>(),
@@ -18023,7 +20399,7 @@ app.get("/cash-position", async (c) => {
     c.var.DB.prepare(
       "SELECT id, party_name, ref, expected_date, amount_sen FROM planned_payments WHERE done_at IS NULL ORDER BY expected_date",
     ).all<{ id: string; party_name?: string; partyName?: string; ref: string | null; expected_date?: string; expectedDate?: string; amount_sen?: number; amountSen?: number }>().catch(() => ({ results: [] as never[] })),
-  ]);
+  ]));
   const repayAgg = new Map<string, number>();
   for (const p of piRes2.results ?? []) {
     if (apRowBeforeOpening({ id: p.id, date: p.invoiceDate, isOpening: p.isOpening }, obDateCp, apExclCp)) continue;
@@ -18073,8 +20449,13 @@ app.get("/cash-position", async (c) => {
     if (!i.dueDate || i.dueDate <= date) row.dueSen += out;
     recvAgg.set(k, row);
   }
+  // Opening-period receipts not knocked off wait for the opening balances,
+  // as on Debtor Aging (owner 2026-11-11); the board names their total.
+  const recvCutoffYm = openingCreditCutoffYm((obDateCp ?? "").slice(0, 7) || null);
+  let receiveOpeningCreditsSen = 0;
   for (const [, adv] of await loadUnappliedCustomerAdvances(c.var.DB, orgIdCp)) {
     for (const it of adv.items) {
+      if (isOpeningCredit(it.date, recvCutoffYm)) { receiveOpeningCreditsSen += it.sen; continue; }
       const month = String(it.date ?? "").slice(0, 7) || "unknown";
       const k = `${month}|${adv.customerName || "Unknown"}`;
       const row = recvAgg.get(k) ?? { totalSen: 0, dueSen: 0 };
@@ -18118,31 +20499,72 @@ app.get("/cash-position", async (c) => {
     state: String(v.approvalState ?? v.approval_state ?? "DRAFT") as "DRAFT" | "PREPARED" | "CHECKED",
   }));
   const awaitingCheckedSen = awaitingApproval.filter((v) => v.state === "CHECKED").reduce((s, v) => s + v.amountSen, 0);
+  // Foreign-currency AP payments posted at the payment's estimated rate whose
+  // bank amount is not confirmed yet (Currency & FX step 4): their bank leg in
+  // the pending list above is the estimate until Finance keys what the bank
+  // debited (Payment Vouchers → Confirm bank amount).
+  await ensurePvApColumns(c.var.DB).catch(() => {});
+  const fxPendRes = await c.var.DB.prepare(
+    `SELECT v.id, v.pv_no, v.date, v.payee, v.pay_from, v.total_sen, v.fx_currency, v.fx_rate,
+            (SELECT COALESCE(SUM(a.foreign_sen), 0) FROM payment_voucher_allocs a WHERE a.voucher_id = v.id) AS foreign_total_sen
+       FROM payment_vouchers v
+      WHERE v.pv_kind = 'AP' AND v.fx_currency IS NOT NULL AND v.fx_bank_confirmed_at IS NULL
+        AND v.status <> 'VOID' AND COALESCE(v.approval_state, 'APPROVED') = 'APPROVED'
+        AND NOT EXISTS (SELECT 1 FROM document_lifecycle dl WHERE dl.source_type = 'supplier_payment' AND dl.source_id = v.pv_no AND dl.state <> 'ACTIVE')
+      ORDER BY v.date ASC, v.pv_no ASC`,
+  ).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  const fxBankPending = (fxPendRes.results ?? []).map((v) => ({
+    id: String(v.id),
+    pvNo: String(v.pvNo ?? v.pv_no ?? ""),
+    date: String(v.date ?? "").slice(0, 10),
+    payee: String(v.payee ?? ""),
+    payFrom: String(v.payFrom ?? v.pay_from ?? ""),
+    currency: String(v.fxCurrency ?? v.fx_currency ?? ""),
+    foreignSen: Math.round(Number(v.foreignTotalSen ?? v.foreign_total_sen) || 0),
+    rate: Number(v.fxRate ?? v.fx_rate) || 0,
+    amountSen: Math.round(Number(v.totalSen ?? v.total_sen) || 0),
+  }));
   // Trade finance to repay, by due date (owner 2026-10-17, Finance v2): every
   // draw still owed — the same draws Creditor Aging's Trade Finance section
   // lists (getTfSources / loadTfDraws), with the supplier the draw paid.
   const tradeFinance: { dueDate: string; drawDate: string; lender: string; ref: string; paidFor: string; outstandingSen: number }[] = [];
-  try {
-    for (const s of await getTfSources(c.var.DB)) {
-      const derived = await loadTfDraws(c.var.DB, s);
-      for (const d of derived.draws) {
-        if (d.outstandingSen <= 0) continue;
-        let paidFor = "";
-        try {
-          const rs = await c.var.DB.prepare("SELECT DISTINCT supplierName FROM supplier_payments WHERE paymentNo = ?")
-            .bind(d.drawSourceId).all<{ supplierName: string | null; supplier_name: string | null }>();
-          paidFor = [...new Set((rs.results ?? []).map((r) => String(r.supplierName ?? r.supplier_name ?? "").trim()).filter(Boolean))].join(", ");
-        } catch { /* leave blank */ }
-        tradeFinance.push({ dueDate: d.dueDate, drawDate: d.drawDate, lender: s.lenderName, ref: d.drawSourceId, paidFor, outstandingSen: d.outstandingSen });
+  await timed("cp-trade-finance", async () => {
+    try {
+      const open: { lender: string; d: { dueDate: string; drawDate: string; drawSourceId: string; outstandingSen: number } }[] = [];
+      for (const s of await getTfSources(c.var.DB)) {
+        const derived = await loadTfDraws(c.var.DB, s);
+        for (const d of derived.draws) if (d.outstandingSen > 0) open.push({ lender: s.lenderName, d });
       }
+      // The supplier each draw paid — one query for all the draws (it was one
+      // per draw, in a row; 2026-10-19 「优化加载速度」).
+      const paidFor = new Map<string, Set<string>>();
+      const nos = [...new Set(open.map((o) => o.d.drawSourceId))];
+      for (let i = 0; i < nos.length; i += 200) {
+        const part = nos.slice(i, i + 200);
+        try {
+          const rs = await c.var.DB.prepare(`SELECT DISTINCT paymentNo, supplierName FROM supplier_payments WHERE paymentNo IN (${part.map(() => "?").join(",")})`)
+            .bind(...part).all<{ paymentNo?: string | null; payment_no?: string | null; supplierName: string | null; supplier_name: string | null }>();
+          for (const r of rs.results ?? []) {
+            const no = String(r.paymentNo ?? r.payment_no ?? "");
+            const name = String(r.supplierName ?? r.supplier_name ?? "").trim();
+            if (!no || !name) continue;
+            let set = paidFor.get(no);
+            if (!set) { set = new Set(); paidFor.set(no, set); }
+            set.add(name);
+          }
+        } catch { /* leave blank */ }
+      }
+      for (const { lender, d } of open) {
+        tradeFinance.push({ dueDate: d.dueDate, drawDate: d.drawDate, lender, ref: d.drawSourceId, paidFor: [...(paidFor.get(d.drawSourceId) ?? [])].join(", "), outstandingSen: d.outstandingSen });
+      }
+    } catch {
+      /* trade finance not set up → nothing to repay there */
     }
-  } catch {
-    /* trade finance not set up → nothing to repay there */
-  }
+  });
   tradeFinance.sort((x, y) => (x.dueDate || "9999-12-31").localeCompare(y.dueDate || "9999-12-31") || x.ref.localeCompare(y.ref));
   return c.json({
     success: true,
-    data: { date, accounts, totalBankEstSen, totalAvailableSen, repay, receive, planned, tickWarnings, openingMonth, awaitingApproval, awaitingCheckedSen, tradeFinance },
+    data: { date, accounts, totalBankEstSen, totalAvailableSen, repay, receive, receiveOpeningCreditsSen, planned, tickWarnings, openingMonth, awaitingApproval, awaitingCheckedSen, fxBankPending, tradeFinance },
   });
 });
 
@@ -18361,30 +20783,36 @@ async function ensureFundTransfersTable(
 // Each family load is try/caught so a missing table/column just degrades that
 // family to the postedAt fallback. Keyed by BOTH id and human number because
 // posters set sourceId inconsistently (some the UUID, some the doc number).
-async function loadDocDateResolver(
+async function loadDocDateResolverUntimed(
   db: Env["Variables"]["DB"],
 ): Promise<DocDateCtx> {
-  const openingDate = await getOpeningDate(db);
   const maps = new Map<string, Map<string, string>>(); // family → (id|no → 'YYYY-MM-DD')
-  for (const [fam, cfg] of Object.entries(DOC_DATE_FAMILIES)) {
-    const m = new Map<string, string>();
-    try {
-      const res = await db
+  // All families at once (2026-10-19, 「优化加载速度」): one awaited query per
+  // family in a row was 14 round trips before every report could start; sent
+  // together they share the request's connection. Same maps, same order.
+  const families = Object.entries(DOC_DATE_FAMILIES);
+  const [openingDate, famRows] = await Promise.all([
+    getOpeningDate(db),
+    Promise.all(families.map(([, cfg]) =>
+      db
         .prepare(
           `SELECT id AS rid, ${cfg.noCol} AS rno, ${cfg.dateCol} AS rdt FROM ${cfg.table}`,
         )
-        .all<{ rid: string | null; rno: string | null; rdt: string | null }>();
-      for (const r of res.results ?? []) {
-        const d = String(r.rdt ?? "").slice(0, 10);
-        if (!d) continue;
-        if (r.rid) m.set(String(r.rid), d);
-        if (r.rno) m.set(String(r.rno), d);
-      }
-    } catch {
-      /* table/column absent → this family falls back to postedAt */
+        .all<{ rid: string | null; rno: string | null; rdt: string | null }>()
+        // table/column absent → this family falls back to postedAt
+        .catch(() => null),
+    )),
+  ]);
+  families.forEach(([fam], i) => {
+    const m = new Map<string, string>();
+    for (const r of famRows[i]?.results ?? []) {
+      const d = String(r.rdt ?? "").slice(0, 10);
+      if (!d) continue;
+      if (r.rid) m.set(String(r.rid), d);
+      if (r.rno) m.set(String(r.rno), d);
     }
     maps.set(fam, m);
-  }
+  });
   const docDate = (
     sourceType: string,
     sourceId: string,
@@ -18407,6 +20835,13 @@ async function loadDocDateResolver(
   };
   return { docDate, openingDate, glMemo: new Map() };
 }
+// One load per read request (2026-10-19, 「优化加载速度」): Daily Cash Position
+// loaded every document date once PER BANK ACCOUNT (14 tables each time), and
+// a report's helpers each loaded their own. The context's own memos (ledger
+// windows, labour, stock, estimates) are per-request by design, so sharing it
+// only shares them further.
+const loadDocDateResolver = (db: Env["Variables"]["DB"]): Promise<DocDateCtx> =>
+  requestMemo("doc-dates", () => timed("doc-dates", () => loadDocDateResolverUntimed(db)));
 
 // Per-control-account sums of the opening invoices: AR per parseDebtorCode
 // control (300-x / 305-x), AP all into 400-0000. These become the locked
@@ -19247,9 +21682,11 @@ app.get("/stock-take", async (c) => {
   if (denied) return denied;
   const orgId = getOrgId(c);
   await ensureStockTake(c.var.DB);
+  // ?ym=YYYY-MM: that month only (the AI connector reads a month before changing it; the screen reads every month).
+  const ym = /^\d{4}-(0[1-9]|1[0-2])$/.test(c.req.query("ym") ?? "") ? String(c.req.query("ym")) : null;
   const res = await c.var.DB
-    .prepare("SELECT item_group, ym, value_sen FROM stock_take WHERE org_id = ? ORDER BY ym DESC, item_group ASC")
-    .bind(orgId)
+    .prepare(`SELECT item_group, ym, value_sen FROM stock_take WHERE org_id = ?${ym ? " AND ym = ?" : ""} ORDER BY ym DESC, item_group ASC`)
+    .bind(...(ym ? [orgId, ym] : [orgId]))
     .all<{ item_group?: string | null; itemGroup?: string | null; ym: string | null; value_sen?: number | null; valueSen?: number | null }>();
   const data = (res.results ?? []).map((r) => ({
     itemGroup: String(r.itemGroup ?? r.item_group ?? ""),
@@ -19384,6 +21821,9 @@ app.get("/stock-take/purchase-prices", async (c) => {
   ).bind(orgId).all<{ invoiceDate: string | null; piNo: string | null; supplierName: string | null; materialCode: string | null; qty: number | null; lineTotalSen: number | null }>()).results ?? [];
   type LastPrice = { unitSen: number; piNo: string; date: string; supplier: string; qty: number; minUnitSen: number; maxUnitSen: number; lines: number };
   const prices: Record<string, LastPrice> = {};
+  // Every line per item, newest first — the FIFO layers a count is valued from
+  // (owner 2026-11-11 「要用fifo 定价」; src/lib/stock-take-fifo.ts).
+  const layers: Record<string, PiLayer[]> = {};
   for (const l of lines) {
     const date = String(l.invoiceDate ?? "").slice(0, 10);
     const qty = Number(l.qty) || 0;
@@ -19393,6 +21833,7 @@ app.get("/stock-take/purchase-prices", async (c) => {
     const unitSen = Math.round((total / qty) * 10000) / 10000;
     const piNo = String(l.piNo ?? "");
     const supplier = String(l.supplierName ?? "");
+    (layers[key] ??= []).push({ date, piNo, supplier, qty, unitSen });
     const cur = prices[key];
     if (!cur) { prices[key] = { unitSen, piNo, date, supplier, qty, minUnitSen: unitSen, maxUnitSen: unitSen, lines: 1 }; continue; }
     cur.lines++;
@@ -19429,7 +21870,23 @@ app.get("/stock-take/purchase-prices", async (c) => {
       if (!batchCost[id] || date > batchCost[id].date) batchCost[id] = { unitSen, date };
     }
   } catch { /* no batches → no hint */ }
-  return c.json({ success: true, data: { asOf, prices, priceList, batchCost } });
+  for (const k of Object.keys(layers)) layers[k] = sortLayersNewestFirst(layers[k]);
+  // Warehouse › Stock Take's unit factors ("1 purchase unit = N count units"),
+  // so a roll bought and metres counted are priced per metre.
+  const factors: Record<string, number> = {};
+  try {
+    const row = await c.var.DB.prepare("SELECT value FROM kv_config WHERE key = ?")
+      .bind(`stock_count_uom_factors:${orgId}`)
+      .first<{ value: string | null }>();
+    const raw: unknown = row?.value ? JSON.parse(row.value) : null;
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+        const f = parseUomFactor(v);
+        if (typeof f === "number") factors[itemCodeKey(k)] = f;
+      }
+    }
+  } catch { /* no factors → purchase units as they are */ }
+  return c.json({ success: true, data: { asOf, prices, priceList, batchCost, layers, factors } });
 });
 
 // The priced count behind a month (owner 2026-10-09): every counted item with
@@ -19450,6 +21907,36 @@ app.get("/stock-take/lines", async (c) => {
   let data: unknown = null;
   try { data = row?.value ? JSON.parse(row.value) : null; } catch { data = null; }
   return c.json({ success: true, data });
+});
+
+// GET /api/accounting/stock-take/check?ym=YYYY-MM — read-only: per group, the
+// stored stock take (table stock_take, the figure the P&L uses for raw-material
+// cost) against the sum of the counted lines saved with the month (kv_config
+// stock_take_lines). Shaped by src/lib/stock-take-check.ts; read by the Board
+// Report's page 13 flags. A month with no saved lines says so (hasLines false).
+app.get("/stock-take/check", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const ym = String(c.req.query("ym") ?? "").slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(ym)) return c.json({ success: false, error: "ym must be 'YYYY-MM'" }, 400);
+  const orgId = getOrgId(c);
+  await ensureStockTake(c.var.DB);
+  const [storedRes, linesRow] = await Promise.all([
+    c.var.DB.prepare("SELECT item_group, value_sen FROM stock_take WHERE org_id = ? AND ym = ?")
+      .bind(orgId, ym)
+      .all<{ item_group?: string | null; itemGroup?: string | null; value_sen?: number | null; valueSen?: number | null }>(),
+    c.var.DB.prepare("SELECT value FROM kv_config WHERE key = ?")
+      .bind(stockTakeLinesKey(orgId, ym))
+      .first<{ value: string | null }>()
+      .catch(() => null),
+  ]);
+  const stored = (storedRes.results ?? []).map((r) => ({
+    itemGroup: String(r.itemGroup ?? r.item_group ?? ""),
+    valueSen: Math.round(Number(r.valueSen ?? r.value_sen) || 0),
+  }));
+  let record: StockTakeLinesRecord = null;
+  try { record = linesRow?.value ? (JSON.parse(linesRow.value) as StockTakeLinesRecord) : null; } catch { record = null; }
+  return c.json({ success: true, data: compareStockTake(ym, stored, record) });
 });
 
 // PUT /api/accounting/stock-take
@@ -19650,8 +22137,7 @@ app.post("/stock-take-item-alias-seed", async (c) => {
 // ---------------------------------------------------------------------------
 let pendingMosMigrations: Promise<void> | null = null;
 function ensureMaterialOpeningStock(db: D1Database): Promise<void> {
-  if (pendingMosMigrations) return pendingMosMigrations;
-  pendingMosMigrations = (async () => {
+  return memoizeSelfApply(() => pendingMosMigrations, (p) => { pendingMosMigrations = p; }, async () => {
     const stmts = [
       `CREATE TABLE IF NOT EXISTS material_opening_stock (
          id            TEXT PRIMARY KEY,
@@ -19666,14 +22152,7 @@ function ensureMaterialOpeningStock(db: D1Database): Promise<void> {
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_mos_key ON material_opening_stock (org_id, rm_id)`,
     ];
     await runSelfApply(db, "accounting", stmts);
-  })().catch((err) => {
-    // A FAILED round must not be remembered as done — otherwise one
-    // transient blip leaves the column unapplied for the life of this
-    // isolate. Dropping the memo lets the next request retry.
-    pendingMosMigrations = null;
-    throw err;
   });
-  return pendingMosMigrations;
 }
 
 type MaterialOpeningStockRow = {

@@ -3,15 +3,8 @@
 // those export components only (react-refresh/only-export-components).
 import { clearAuth } from "@/lib/auth";
 
-// POST /api/auth/logout, then clear local state and bounce to /login — the same
-// best-effort flow the desktop top bar uses (a network hiccup must not trap the
-// user; the client token is wiped regardless so a reload won't auto-sign-in).
-export async function handleSignOut(): Promise<void> {
-  try {
-    await fetch("/api/auth/logout", { method: "POST" });
-  } catch {
-    // ignore — best effort
-  }
+/** Wipe this device's signed-in state and go to /login. Only after the server confirmed, or the user chose "this device only". */
+export function finishLocalSignOut(): void {
   clearAuth();
   window.location.href = "/login";
 }

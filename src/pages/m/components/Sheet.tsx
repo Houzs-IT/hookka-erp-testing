@@ -1,10 +1,12 @@
 // Sheet — bottom-sheet overlay used for filters, quick actions, and (later)
 // create/edit forms. Slides up from the bottom, dimmed backdrop, drag handle,
 // optional title. Closes on backdrop tap / Esc.
-import { type ReactNode, useEffect, useRef } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { M, M_MAX_WIDTH } from "../theme";
 import { useResponsiveLayout } from "../lib/responsive-layout";
+import { useBackToClose } from "../lib/use-back-to-close";
 
 type Props = {
   open: boolean;
@@ -21,9 +23,22 @@ type Props = {
   bare?: boolean;
   /** Optional phone top-corner radius; omitted = 20, as before. */
   phoneRadius?: number;
+  /** Optional extra style for the sheet panel (Home Sales v12 glass sheet); omitted = unchanged. */
+  panelStyle?: CSSProperties;
+  /** Render into document.body. A sheet opened from inside a card with backdrop-filter / transform / filter would otherwise
+   *  be trapped in that card (position:fixed is relative to such an ancestor). Omitted = rendered in place, as before. */
+  portal?: boolean;
+  /** Phone Back closes this sheet instead of leaving the page (see use-back-to-close.ts). Omitted = off, as before. */
+  backToClose?: boolean;
 };
 
-export function Sheet({ open, onClose, title, children, bare = false, phoneRadius = 20 }: Props) {
+/** Mounted only while a back-to-close sheet is open, so sheets without the prop need no router context. */
+function BackToClose({ onClose }: { onClose: () => void }) {
+  useBackToClose(true, onClose);
+  return null;
+}
+
+export function Sheet({ open, onClose, title, children, bare = false, phoneRadius = 20, panelStyle, portal = false, backToClose = false }: Props) {
   const { mode, railWidth } = useResponsiveLayout();
   const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -77,7 +92,9 @@ export function Sheet({ open, onClose, title, children, bare = false, phoneRadiu
   if (!open) return null;
 
   const phone = mode === "phone";
-  return (
+  const layer = (
+    <>
+    {backToClose && <BackToClose onClose={onClose} />}
     <div
       onClick={onClose}
       style={{
@@ -108,6 +125,7 @@ export function Sheet({ open, onClose, title, children, bare = false, phoneRadiu
           overflowY: "auto",
           paddingBottom: "max(16px, env(safe-area-inset-bottom))",
           boxShadow: "0 -8px 30px rgba(31,29,27,0.18)",
+          ...panelStyle,
         }}
       >
         {/* Drag handle */}
@@ -138,11 +156,19 @@ export function Sheet({ open, onClose, title, children, bare = false, phoneRadiu
               onClick={onClose}
               aria-label="Close"
               style={{
+                // 44x44 target (P13-6). The negative margins give back the space the old 32px box used, so the title row
+                // keeps its height and the X glyph stays where it was.
+                width: 44,
+                height: 44,
+                margin: "-6px -6px -6px 0",
+                flex: "none",
                 background: "none",
                 border: "none",
-                padding: 6,
+                padding: 0,
                 cursor: "pointer",
                 display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
               }}
             >
               <X size={20} strokeWidth={1.75} color={M.muted} />
@@ -153,5 +179,7 @@ export function Sheet({ open, onClose, title, children, bare = false, phoneRadiu
         {bare ? children : <div style={{ padding: "8px 16px 16px" }}>{children}</div>}
       </div>
     </div>
+    </>
   );
+  return portal && typeof document !== "undefined" ? createPortal(layer, document.body) : layer;
 }

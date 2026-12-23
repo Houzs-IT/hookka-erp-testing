@@ -27,7 +27,7 @@
 //     `INSERT INTO ... ON CONFLICT (cols) DO UPDATE SET ...` in the route.
 //   * exec() / dump() / D1 admin APIs — these routes don't use them.
 // ---------------------------------------------------------------------------
-import type { Sql } from 'postgres'
+import type { Sql, TransactionSql } from 'postgres'
 import renameMapJson from './column-rename-map.json' with { type: 'json' }
 
 const renameMap = renameMapJson as Record<string, string>
@@ -218,14 +218,20 @@ const emptyMeta: D1Meta = {
 // MID-statement, and retrying an INSERT that may already have applied is how
 // you get a silent double-write. The narrow matcher is the correct call and
 // stays narrow.
+// 2026-11-10 (review pass 2, H3 B8; sister Conts#610 / Houzs#5402 B1.7):
+// Supavisor in SESSION mode answers a full pool with "max clients reached in
+// session mode" (code EMAXCONNSESSION) — also refused before any SQL is sent,
+// so it is retried like the others. Whether Hyperdrive ever surfaces that
+// exact message is UNVERIFIED; matching it costs nothing if it never does.
 const CONN_CREATE_RE =
-  /creating a new server connection|connect[_ ]?timeout|connection timed out|remaining connection slots|too many clients|too many connections/i
+  /creating a new server connection|connect[_ ]?timeout|connection timed out|remaining connection slots|too many clients|too many connections|max clients reached|EMAXCONNSESSION/i
 
 function isConnCreateError(e: unknown): boolean {
   const code = (e as { code?: string } | null)?.code ?? ''
   if (code === 'CONNECT_TIMEOUT') return true
   // 53300 = too_many_connections, 53400 = configuration_limit_exceeded.
   if (code === '53300' || code === '53400') return true
+  if (code === 'EMAXCONNSESSION') return true
   const msg = e instanceof Error ? e.message : String(e)
   return CONN_CREATE_RE.test(msg)
 }
@@ -266,59 +272,6 @@ async function withConnRetry<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Self-apply ALTERs with nothing to do.
-//
-// Routes self-apply columns with `ALTER TABLE t ADD COLUMN IF NOT EXISTS c`
-// once per isolate. Postgres takes an ACCESS EXCLUSIVE lock on t BEFORE it
-// checks whether c exists, so even a no-op ALTER waits behind any running query
-// on t, and every later query on t (reads too) queues behind the ALTER. After a
-// deploy, many fresh isolates do this at once on busy tables like job_cards.
-//
-// So: look the column up in information_schema first (no lock on t) and skip
-// the ALTER when it is already there. A column only ever gets added, so a hit
-// is remembered for the isolate. Any doubt (no match, failed lookup) runs the
-// ALTER exactly as before.
-// ---------------------------------------------------------------------------
-const ADD_COLUMN_RE =
-  /^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?(?:public\.)?("?)([A-Za-z_]\w*)\1\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+("?)([A-Za-z_]\w*)\3\s/i
-const knownColumns = new Set<string>()
-
-export function parseAddColumnIfNotExists(pgSql: string): { table: string; column: string } | null {
-  if (!/^\s*ALTER\s/i.test(pgSql) || /,\s*ADD\s/i.test(pgSql)) return null
-  const m = ADD_COLUMN_RE.exec(pgSql)
-  if (!m) return null
-  // Unquoted identifiers are folded to lower case by Postgres.
-  const fold = (quote: string, name: string) => (quote ? name : name.toLowerCase())
-  return { table: fold(m[1], m[2]), column: fold(m[3], m[4]) }
-}
-
-async function columnAlreadyExists(sql: Sql, pgSql: string): Promise<boolean> {
-  const target = parseAddColumnIfNotExists(pgSql)
-  if (!target) return false
-  const key = `${target.table}.${target.column}`
-  if (knownColumns.has(key)) return true
-  try {
-    // 'public', like the other information_schema lookups here: current_schema()
-    // follows search_path and could name another schema.
-    const rows = (await withConnRetry(() =>
-      sql.unsafe(
-        `SELECT 1 FROM information_schema.columns
-          WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2
-          LIMIT 1`,
-        [target.table, target.column] as never,
-      ),
-    )) as unknown as unknown[]
-    if (rows.length > 0) {
-      knownColumns.add(key)
-      return true
-    }
-  } catch (e) {
-    console.warn(`[self-apply] column lookup failed for ${key}; running the ALTER instead:`, e)
-  }
-  return false
-}
-
 export class PgBoundStatement {
   readonly pgSql: string
   readonly params: unknown[]
@@ -343,9 +296,6 @@ export class PgBoundStatement {
 
   async all<T = unknown>(): Promise<{ results: T[]; success: true; meta: D1Meta }> {
     const t0 = Date.now()
-    if (await columnAlreadyExists(this.sql, this.pgSql)) {
-      return { results: [], success: true, meta: { ...emptyMeta, duration: Date.now() - t0 } }
-    }
     const rows = (await withConnRetry(() =>
       this.sql.unsafe(this.pgSql, this.params as never),
     )) as unknown as T[]
@@ -357,7 +307,6 @@ export class PgBoundStatement {
   }
 
   async first<T = unknown>(): Promise<T | null> {
-    if (await columnAlreadyExists(this.sql, this.pgSql)) return null
     const rows = (await withConnRetry(() =>
       this.sql.unsafe(this.pgSql, this.params as never),
     )) as unknown as T[]
@@ -366,9 +315,6 @@ export class PgBoundStatement {
 
   async run(): Promise<{ success: true; meta: D1Meta; results: [] }> {
     const t0 = Date.now()
-    if (await columnAlreadyExists(this.sql, this.pgSql)) {
-      return { success: true, meta: { ...emptyMeta, duration: Date.now() - t0 }, results: [] }
-    }
     const res = (await withConnRetry(() =>
       this.sql.unsafe(this.pgSql, this.params as never),
     )) as unknown as {
@@ -422,9 +368,50 @@ export class PgPreparedStatement {
  */
 export class SupabaseAdapter {
   private sql: Sql
-  constructor(sql: Sql) {
+  /** Set only on the adapter `transaction()` hands out. */
+  private tx: TransactionSql | null
+  constructor(sql: Sql, tx: TransactionSql | null = null) {
     this.sql = sql
+    this.tx = tx
   }
+
+  /**
+   * HK-0002 — run `fn` against ONE database transaction: commit when it
+   * resolves, roll back when it throws. The adapter handed to `fn` is a normal
+   * D1-shaped adapter, so existing route code runs on it unchanged (the
+   * document importer runs the real route handlers on it — see
+   * src/api/lib/doc-import.ts).
+   *
+   * Every statement (and every batch) inside runs in its own SAVEPOINT. Route
+   * code routinely swallows a failed best-effort query (ensure*Column, audit);
+   * in a bare transaction that one error would poison every later statement.
+   * With the savepoint only that statement is undone, exactly as it was before.
+   *
+   * Savepoints are SERIALISED: a route doing Promise.all over two queries
+   * would otherwise interleave SAVEPOINT/RELEASE pairs on the one connection.
+   *
+   * Not wrapped in withConnRetry: replaying half a transaction is not a retry.
+   */
+  async transaction<T>(fn: (db: SupabaseAdapter) => Promise<T>): Promise<T> {
+    if (this.tx) return fn(this)
+    return (await this.sql.begin(async (tx) => {
+      let chain: Promise<unknown> = Promise.resolve()
+      const serial = <R>(f: () => Promise<R>): Promise<R> => {
+        const p = chain.then(f, f)
+        chain = p.catch(() => undefined)
+        return p
+      }
+      const inSavepoint = <R>(f: (s: TransactionSql) => Promise<R>) =>
+        serial(() => tx.savepoint((s) => f(s)) as Promise<R>)
+      const scoped = {
+        unsafe: (q: string, p?: never) => inSavepoint((s) => s.unsafe(q, p) as unknown as Promise<unknown>),
+      } as unknown as Sql
+      const db = new SupabaseAdapter(scoped, tx)
+      db.inSavepoint = inSavepoint
+      return fn(db)
+    })) as T
+  }
+  private inSavepoint: (<R>(f: (s: TransactionSql) => Promise<R>) => Promise<R>) | null = null
 
   prepare(rawSql: string): PgPreparedStatement {
     return new PgPreparedStatement(this.sql, translateSql(rawSql))
@@ -433,34 +420,39 @@ export class SupabaseAdapter {
   async batch<T = unknown>(
     stmts: (PgBoundStatement | PgPreparedStatement | D1PreparedStatement)[],
   ): Promise<{ results: T[]; success: true; meta: D1Meta }[]> {
-    return await withConnRetry(() =>
-      this.sql.begin(async (tx) => {
-      const out: { results: T[]; success: true; meta: D1Meta }[] = []
-      for (const s of stmts) {
-        // D1PreparedStatement from routes that still type-annotate locally —
-        // tolerated at runtime because our own prepare() emits PgPrepared* too.
-        if (!(s instanceof PgBoundStatement || s instanceof PgPreparedStatement)) {
-          throw new Error(
-            "SupabaseAdapter.batch: got a D1PreparedStatement from the real D1 API — mixing D1 and Supabase in one batch is not supported.",
-          )
-        }
-        const t0 = Date.now()
-        const params = s instanceof PgBoundStatement ? s.params : []
-        const rows = (await tx.unsafe(s.pgSql, params as never)) as unknown as T[]
-        const rowsCount = (rows as unknown as { count?: number }).count
-        out.push({
-          results: rows,
-          success: true,
-          meta: {
-            ...emptyMeta,
-            duration: Date.now() - t0,
-            changes: typeof rowsCount === 'number' ? rowsCount : rows.length,
-            rows_read: rows.length,
-          },
-        })
-      }
-      return out
-      }),
-    )
+    // Inside transaction(): the batch is one savepoint, still all-or-nothing.
+    if (this.inSavepoint) return await this.inSavepoint((s) => runBatch<T>(s, stmts))
+    return await withConnRetry(() => this.sql.begin((tx) => runBatch<T>(tx, stmts)))
   }
+}
+
+async function runBatch<T>(
+  tx: { unsafe: Sql['unsafe'] },
+  stmts: (PgBoundStatement | PgPreparedStatement | D1PreparedStatement)[],
+): Promise<{ results: T[]; success: true; meta: D1Meta }[]> {
+  const out: { results: T[]; success: true; meta: D1Meta }[] = []
+  for (const s of stmts) {
+    // D1PreparedStatement from routes that still type-annotate locally —
+    // tolerated at runtime because our own prepare() emits PgPrepared* too.
+    if (!(s instanceof PgBoundStatement || s instanceof PgPreparedStatement)) {
+      throw new Error(
+        "SupabaseAdapter.batch: got a D1PreparedStatement from the real D1 API — mixing D1 and Supabase in one batch is not supported.",
+      )
+    }
+    const t0 = Date.now()
+    const params = s instanceof PgBoundStatement ? s.params : []
+    const rows = (await tx.unsafe(s.pgSql, params as never)) as unknown as T[]
+    const rowsCount = (rows as unknown as { count?: number }).count
+    out.push({
+      results: rows,
+      success: true,
+      meta: {
+        ...emptyMeta,
+        duration: Date.now() - t0,
+        changes: typeof rowsCount === 'number' ? rowsCount : rows.length,
+        rows_read: rows.length,
+      },
+    })
+  }
+  return out
 }

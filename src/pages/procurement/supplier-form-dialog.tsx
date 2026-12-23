@@ -5,14 +5,16 @@
 // duplicating the form code, mirroring how sku-form-dialog.tsx was extracted.
 // Behaviour is unchanged from the previous inline definition in maintenance.tsx.
 // ---------------------------------------------------------------------------
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
+import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PhoneInput } from "@/components/ui/phone-input";
-import { isValidEmail } from "@/lib/contact-format";
+import { isOneEmailAddress, supplierMainEmailError } from "@/lib/supplier-emails";
 import { X } from "lucide-react";
 import { PartyFinanceFields } from "@/components/party/party-finance-fields";
 import type { PartyFinanceValue } from "@/lib/party-finance";
+import { useNavGuard } from "@/lib/use-nav-guard";
 
 export type SupplierStatus = "ACTIVE" | "INACTIVE" | "BLACKLISTED";
 export type PaymentTerms = "NET15" | "NET30" | "NET45" | "NET60" | "COD";
@@ -30,6 +32,9 @@ export type SupplierFormData = {
   contactPerson: string;
   phone: string;
   email: string;
+  // Cc'd on the PO email (P6, Houzs#5435). One address each.
+  email2: string;
+  email3: string;
   address: string;
   paymentTerms: PaymentTerms;
   rating: number;
@@ -42,6 +47,9 @@ export type SupplierFormData = {
   sstRegNo: string;
   currency: string;
   bankAccount: string;
+  /** Can use trade finance (owner 2026-11-23): listed and ticked in the Cash
+   *  Flow forecast's trade-finance block. */
+  tfEligible: boolean;
 };
 
 // editData only needs to provide the editable fields plus rating (preserved on
@@ -53,6 +61,8 @@ export type SupplierFormEditData = {
   contactPerson?: string;
   phone?: string;
   email?: string;
+  email2?: string;
+  email3?: string;
   address?: string;
   paymentTerms?: PaymentTerms;
   rating?: number;
@@ -63,6 +73,7 @@ export type SupplierFormEditData = {
   sstRegNo?: string;
   currency?: string;
   bankAccount?: string;
+  tfEligible?: boolean;
 };
 
 export function SupplierFormDialog({
@@ -81,6 +92,9 @@ export function SupplierFormDialog({
   const [contactPerson, setContactPerson] = useState(editData?.contactPerson || "");
   const [phone, setPhone] = useState(editData?.phone || "");
   const [email, setEmail] = useState(editData?.email || "");
+  const [email2, setEmail2] = useState(editData?.email2 || "");
+  const [email3, setEmail3] = useState(editData?.email3 || "");
+  const extraOk = (v: string) => !v.trim() || isOneEmailAddress(v);
   const [address, setAddress] = useState(editData?.address || "");
   const [paymentTerms, setPaymentTerms] = useState<PaymentTerms>(editData?.paymentTerms || "NET30");
   const [status, setStatus] = useState<SupplierStatus>(editData?.status || "ACTIVE");
@@ -101,29 +115,53 @@ export function SupplierFormDialog({
     currency: editData?.currency || "MYR",
     bankAccount: editData?.bankAccount || "",
   });
+  const [tfEligible, setTfEligible] = useState(!!editData?.tfEligible);
+
+  // The main Email is a list (the PO email sends To every address in it), so it
+  // is checked with that rule. A refused save says why beside the buttons and
+  // puts the cursor in the field — it used to return in silence, with the only
+  // hint under Email at the top, so an edit of the payment terms at the bottom
+  // "did not save" (BUG-2026-11-11-504).
+  const emailError = supplierMainEmailError(email);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isValidEmail(email)) return; // block save on a malformed email
+    const problem =
+      emailError ??
+      (!extraOk(email2) ? `Email 2 (${email2.trim()}) is not one valid address.` : null) ??
+      (!extraOk(email3) ? `Email 3 (${email3.trim()}) is not one valid address.` : null);
+    if (problem) {
+      setSubmitError(problem);
+      if (emailError) emailRef.current?.focus();
+      return;
+    }
+    setSubmitError(null);
     onSave({
-      code, name, contactPerson, phone, email, address, paymentTerms, rating, status, purchaseOrgCode,
+      code, name, contactPerson, phone, email, email2: email2.trim(), email3: email3.trim(),
+      address, paymentTerms, rating, status, purchaseOrgCode,
       registrationNo: registrationNo.trim(), taxEntityTin: finance.tin.trim(), sstRegNo: finance.sstRegNo.trim(),
       currency: finance.currency || "MYR", bankAccount: finance.bankAccount.trim(),
+      tfEligible,
     });
   };
 
-  // Close on Escape key — operators expect dialog dismissal even when
-  // focus is trapped inside an Input.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // Esc (even with focus in an Input) or a backdrop click closes — but asks
+  // "Discard your changes?" first once anything was typed or picked (review
+  // pass 2 C2-1 follow-up). ✕ / Cancel still close at once.
+  const guard = useFormDiscardGuard(
+    { code, name, contactPerson, phone, email, email2, email3, address, paymentTerms, status, purchaseOrgCode, registrationNo, finance, tfEligible },
+    { onClose },
+  );
+  // Menu, link, Back or phone swipe ask "Leave without saving?" too
+  // (review pass 2 H3-1 follow-up).
+  useNavGuard(guard.dirty, "You have an unsaved supplier. Leave without saving?");
 
   return (
     <div
       className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onMouseDown={guard.onBackdrop}
     >
       <div className="bg-white rounded-lg shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between p-6 border-b border-[#E2DDD8]">
@@ -157,8 +195,20 @@ export function SupplierFormDialog({
           </div>
           <div>
             <label className="block text-sm font-medium text-[#374151] mb-1">Email</label>
-            <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@example.com" className={!isValidEmail(email) ? "border-[#9A3A2D]" : undefined} />
-            {!isValidEmail(email) ? <span className="text-[11px] text-[#9A3A2D]">Enter a valid email address</span> : null}
+            <Input ref={emailRef} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@example.com — several: a@x.com, b@y.com" className={emailError ? "border-[#9A3A2D]" : undefined} />
+            {emailError ? <span className="text-[11px] text-[#9A3A2D]">{emailError}</span> : null}
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-[#374151] mb-1">Email 2</label>
+              <Input type="email" value={email2} onChange={(e) => setEmail2(e.target.value)} placeholder="Cc on PO emails" className={!extraOk(email2) ? "border-[#9A3A2D]" : undefined} />
+              {!extraOk(email2) ? <span className="text-[11px] text-[#9A3A2D]">One valid email address</span> : null}
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-[#374151] mb-1">Email 3</label>
+              <Input type="email" value={email3} onChange={(e) => setEmail3(e.target.value)} placeholder="Cc on PO emails" className={!extraOk(email3) ? "border-[#9A3A2D]" : undefined} />
+              {!extraOk(email3) ? <span className="text-[11px] text-[#9A3A2D]">One valid email address</span> : null}
+            </div>
           </div>
           <div>
             <label className="block text-sm font-medium text-[#374151] mb-1">Address</label>
@@ -169,6 +219,11 @@ export function SupplierFormDialog({
             <Input value={registrationNo} onChange={(e) => setRegistrationNo(e.target.value)} placeholder="e.g. 201901012345" />
           </div>
           <PartyFinanceFields value={finance} onChange={setFinance} labelClassName="block text-sm font-medium text-[#374151] mb-1" />
+          <label className="flex items-center gap-2 text-sm text-[#374151]" data-supplier-tf-eligible="">
+            <input type="checkbox" checked={tfEligible} onChange={(e) => setTfEligible(e.target.checked)} />
+            Can use trade finance
+            <span className="text-xs text-[#6B7280]">— ticked every month in the Cash Flow forecast's trade finance</span>
+          </label>
           <div>
             <label className="block text-sm font-medium text-[#374151] mb-1">
               Purchase Company
@@ -222,6 +277,11 @@ export function SupplierFormDialog({
               </select>
             </div>
           </div>
+          {submitError && (
+            <p role="alert" className="rounded-md border border-[#E8D899] bg-[#FAEFCB] px-3 py-2 text-sm text-[#7A5A12]">
+              Can&apos;t save yet — {submitError}
+            </p>
+          )}
           <div className="flex justify-end gap-3 pt-4 border-t border-[#E2DDD8]">
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" variant="primary">{editData ? "Update" : "Add Supplier"}</Button>

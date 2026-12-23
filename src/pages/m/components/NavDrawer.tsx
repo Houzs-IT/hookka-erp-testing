@@ -19,15 +19,18 @@
 // safe-area insets padded, and the closed panel is `inert`.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { LogOut, Moon, Search, Sun, X } from "lucide-react";
+import { Bell, LogOut, Moon, Search, Sun, X } from "lucide-react";
 import { M } from "../theme";
-import { visibleModuleGroups, type ModuleGroup } from "../nav";
+import { visibleModuleGroups, withMenuBadges, withRoleGates, type ModuleGroup } from "../nav";
+import { useMenuBadges } from "../lib/use-menu-badges";
+import { unreadBadgeText, useUnreadNotificationCount } from "../lib/use-unread-count";
 import { NAV_DRAWER_ID } from "../lib/nav-drawer";
 import { useMobileThemeMode } from "../lib/theme-mode";
 import { usePermissions } from "@/lib/use-permission";
 import { getCurrentUser } from "@/lib/auth";
 import { setPreferDesktop } from "@/lib/prefer-desktop";
-import { handleSignOut, initialsOf, prettyRole } from "./module-menu-data";
+import { initialsOf, prettyRole } from "./module-menu-data";
+import { useSignOut } from "./SignOutSheet";
 
 export const NAV_DRAWER_WIDTH = 318;
 const SLIDE_MS = 260;
@@ -61,8 +64,10 @@ type Props = {
 
 export function NavDrawer({ open, onClose }: Props) {
   const navigate = useNavigate();
+  const signOut = useSignOut();
   const { pathname } = useLocation();
-  const { isNavAllowed } = usePermissions();
+  const { isNavAllowed, role } = usePermissions();
+  const unread = useUnreadNotificationCount();
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
@@ -123,7 +128,8 @@ export function NavDrawer({ open, onClose }: Props) {
     };
   }, [open, close]);
 
-  const groups = visibleModuleGroups(isNavAllowed, query);
+  const badges = useMenuBadges();
+  const groups = withMenuBadges(withRoleGates(visibleModuleGroups(isNavAllowed, query), role), badges);
   const go = (path: string) => {
     close();
     if (path !== pathname) navigate(path);
@@ -304,6 +310,11 @@ export function NavDrawer({ open, onClose }: Props) {
           }}
         >
           {query.trim() === "" ? <DrawerThemeToggle /> : null}
+          {/* P13-7: the one way into notifications from any screen (before, only the Dashboard bell). */}
+          {/* P13-7: the way into notifications from any screen (before, only the Dashboard bell), drawn by the same row as the modules. */}
+          {"notifications".includes(query.trim().toLowerCase()) ? (
+            <DrawerModuleList groups={[notificationsGroup(unread)]} onSelect={go} currentPath={pathname} />
+          ) : null}
           {groups.length > 0 ? (
             <DrawerModuleList groups={groups} onSelect={go} currentPath={pathname} />
           ) : (
@@ -330,7 +341,7 @@ export function NavDrawer({ open, onClose }: Props) {
         >
           <button
             type="button"
-            onClick={handleSignOut}
+            onClick={signOut.request}
             style={{
               flex: 1,
               display: "flex",
@@ -371,6 +382,7 @@ export function NavDrawer({ open, onClose }: Props) {
           </a>
         </div>
       </div>
+      {signOut.sheet}
     </div>
   );
 }
@@ -525,6 +537,11 @@ function DrawerThemeToggle() {
   );
 }
 
+/** A title-less one-row group: the Notifications entry, drawn by DrawerModuleList like any module. */
+function notificationsGroup(unread: number): ModuleGroup {
+  return { title: "", items: [{ path: "/m/updates", label: "Notifications", icon: Bell, badge: unread > 0 ? unreadBadgeText(unread) : undefined }] };
+}
+
 type ModuleListProps = {
   groups: ModuleGroup[];
   onSelect: (path: string) => void;
@@ -537,19 +554,23 @@ function DrawerModuleList({ groups, onSelect, currentPath }: ModuleListProps) {
   return (
     <>
       {groups.map((group) => (
-        <section key={group.title} aria-label={group.title}>
-          <div
-            style={{
-              margin: "20px 4px 8px",
-              fontSize: 11,
-              fontWeight: 700,
-              textTransform: "uppercase",
-              letterSpacing: 1,
-              color: M.taupe,
-            }}
-          >
-            {group.title}
-          </div>
+        <section key={group.title || "notifications"} aria-label={group.title || "Notifications"}>
+          {group.title ? (
+            <div
+              style={{
+                margin: "20px 4px 8px",
+                fontSize: 11,
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: 1,
+                color: M.taupe,
+              }}
+            >
+              {group.title}
+            </div>
+          ) : (
+            <div aria-hidden="true" style={{ height: 12 }} />
+          )}
           <div
             style={{
               background: M.card,

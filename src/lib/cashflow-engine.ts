@@ -22,7 +22,12 @@ export type CfSection =
   | "CAPEX"
   | "DEPOSIT"
   | "LOAN"
-  | "UNALLOCATED";
+  | "UNALLOCATED"
+  // Forecast only (2026-11-08 Cash Flow forecast): the one "Planned payments"
+  // row — loan principal, tax, capex without a bill. Never in SECTION_ORDER,
+  // so the mapping editor and every SECTION_ORDER loop never offer it; the
+  // statement emits it only when a forecast leg lands in it.
+  | "PLANNED";
 
 export type CoaLite = {
   code: string;
@@ -70,7 +75,58 @@ export const SECTION_LABELS: Record<CfSection, string> = {
   DEPOSIT: "Deposit refunded / (paid)",
   LOAN: "Loan received / (repaid · lent)",
   UNALLOCATED: "Unallocated",
+  PLANNED: "Planned payments",
 };
+
+// --- Forecast (docs/superpowers/specs/2026-11-08-cash-flow-forecast-design.md)
+// The forecast is built as pseudo-legs (src/lib/cashflow-forecast.ts) that
+// this engine places exactly like ledger legs, into forecast columns.
+export const OVERDUE_LABEL = "Overdue (past term)";
+export const PLANNED_LABEL = "Planned payments";
+/** What makes up one forecast amount — shown when the line is opened. */
+export type ForecastItem = {
+  kind: "invoice" | "pi" | "ocb" | "odb" | "tf" | "pnl" | "planned" | "input" | "tfplan";
+  party: string;
+  ref: string;
+  date?: string;
+  expectedYm?: string;
+  note?: string;
+  /** A trade-finance draw: the day it was drawn (the P&L forecast leaves out
+   *  real draws its plan already stands for). */
+  drawnOn?: string;
+};
+/** One forecast amount. `sen`: + money in, − money out. `col` = "fc:YYYY-MM".
+ *  Placed by `section` (forced), else by `accountCode` like a ledger leg; a
+ *  `label` names the line and skips the material / department split;
+ *  `splitKey` picks a purchase invoice's material weights out of rmSplit. */
+export type ForecastLeg = {
+  col: string;
+  sen: number;
+  accountCode?: string;
+  section?: CfSection;
+  label?: string;
+  order?: number;
+  splitKey?: string;
+  item: ForecastItem;
+};
+/** One forecast column: a month, whether it is after the current month, and
+ *  whether it is at or before the opening month (no forecast, prints "-").
+ *  `kind` (spec 2026-11-09-forecast-three-columns-design.md 2): "docs" (the
+ *  default, key "fc:YYYY-MM") is built from documents; "pnl" (key
+ *  "fp:YYYY-MM") is the owner's Forecast P&L turned into cash. */
+export type ForecastKind = "docs" | "pnl";
+/** Money expected in the current month with no document behind it, in full
+ *  (sen the statement's way round). `salary`: weighed against all salaries
+ *  paid, whichever line they were paid on. */
+export type ForecastEstimate = { sen: number; accountCode: string; label?: string; salary?: boolean; item: ForecastItem };
+/** The current month shown as Actual / Upcoming / Total (owner 2026-12-21):
+ *  `legs` sit in the column "up:YYYY-MM"; the month's Docs column becomes
+ *  Actual + Upcoming, and its c/f is what every next month starts from. */
+export type ForecastCurrent = { ym: string; legs: ForecastLeg[]; estimates: ForecastEstimate[] };
+// Salaries, EPF, SOCSO and EIS outside Direct Labour: paid out of the accrual
+// accounts, forecast on the expense accounts.
+const OFFICE_SALARY_RE = /SALAR|WAGES|BONUS|\bEPF\b|\bSOCSO\b|\bEIS\b/i;
+export type ForecastColumn = { ym: string; future: boolean; blank: boolean; kind?: ForecastKind };
 
 export function displaySign(section: CfSection): 1 | -1 {
   return OUTFLOW_SECTIONS.has(section) ? -1 : 1;
@@ -135,6 +191,9 @@ export function rawMaterialLineFor(
 // "Unallocated raw material" always last.
 export function rmLineOrder(line: string): number {
   if (line === "Unallocated raw material") return 99;
+  // The forecast's past-term amount: one flat row near the bottom, never
+  // nested under a purchase parent as if it were a stock group.
+  if (line === OVERDUE_LABEL) return 98;
   // Per-supplier unresolved rows (owner 2026-08-31 「这个我也有要分」) sit
   // just above the absolute-residual line.
   if (line.startsWith("Unallocated — ")) return 15;
@@ -288,6 +347,9 @@ export type BankLeg = {
   debitSen: number;
   creditSen: number;
   ym: string;
+  /** `sourceType::sourceId` of the entry the leg belongs to — lets money in /
+   *  out net a move between our own accounts (src/lib/cashflow-card.ts). */
+  entry?: string;
 };
 // Per-PI raw-material weights (line label → weight in sen of the PI's lines).
 export type RmSplit = Record<string, { line: string; weight: number }[]>;
@@ -295,7 +357,11 @@ export type RmSplit = Record<string, { line: string; weight: number }[]>;
 export type CfMapEntry = { section: CfSection; order: number };
 export type CfMap = Record<string, CfMapEntry>;
 
-export type CfColumn = { key: string; label: string; accum?: boolean };
+// `ym`, `forecast`, `future`, `blank` appear only on a statement built with a
+// forecast: each month's Actual column carries its `ym`, its Forecast column
+// sits right after it (key "fc:YYYY-MM"); future months are Forecast only;
+// a blank Forecast column (at or before the opening month) is null throughout.
+export type CfColumn = { key: string; label: string; accum?: boolean; ym?: string; forecast?: boolean; forecastKind?: ForecastKind | "upcoming"; total?: boolean; future?: boolean; blank?: boolean };
 export type CfRow = {
   kind: "section" | "group" | "line" | "subtotal" | "result" | "total" | "bf" | "cf" | "gap";
   label: string;
@@ -313,7 +379,16 @@ export type CfRow = {
 // leg's whole cash when the line only got a share of it (a payment split
 // across the materials of the PIs it settled, a salary split by department).
 export type CfSource = { sourceType: string; sourceId: string; ym: string; sen: number; legAccount: string; of?: number };
-export type CfStatement = { columns: CfColumn[]; rows: CfRow[]; sources?: Record<string, CfSource[]> };
+/** What makes up one forecast cell: the items of the legs that fed it (a split
+ *  leg records its share as `sen` and the whole leg as `ofSen`). */
+export type CfForecastSource = ForecastItem & { sen: number; ofSen?: number };
+export type CfStatement = {
+  columns: CfColumn[];
+  rows: CfRow[];
+  sources?: Record<string, CfSource[]>;
+  /** lineKey → forecast column key → items. Only with a forecast. */
+  forecastSources?: Record<string, Record<string, CfForecastSource[]>>;
+};
 
 // Months of the current FY from period back to FY start (inclusive),
 // newest first, e.g. fye=8, period=2026-03 → [2026-03,...,2025-09,2025-08].
@@ -383,14 +458,55 @@ export function buildStatement(opts: {
   editable?: boolean;
   // Record every line's sources (CfSource) for the inline drill.
   trace?: boolean;
+  // The Cash Flow forecast (src/lib/cashflow-forecast.ts): forecast columns
+  // and the pseudo-legs that fill them. Absent = today's statement, unchanged.
+  // `rmSplit` holds the material weights the legs' `splitKey`s name.
+  forecast?: { columns: ForecastColumn[]; legs: ForecastLeg[]; rmSplit?: RmSplit; current?: ForecastCurrent };
 }): CfStatement {
-  const { classified, bankLegs, coa, map, rmSplit, deptSplit = {}, stockGroupOverride, supplierCategory = {}, fyeMonth, fyStartYm, period, editable, trace } = opts;
+  const { classified, bankLegs, coa, map, rmSplit, deptSplit = {}, stockGroupOverride, supplierCategory = {}, fyeMonth, fyStartYm, period, editable, trace, forecast } = opts;
   const months = fyMonths(period, fyeMonth, fyStartYm);        // newest first
   const fyStart = months[months.length - 1];        // FY start ym
-  const columns: CfColumn[] = [
-    { key: "__accum__", label: `Accumulated`, accum: true },
-    ...months.map((m) => ({ key: m, label: monthLabel(m) })),
-  ];
+  const fcKey = (ym: string) => `fc:${ym}`;
+  const fpKey = (ym: string) => `fp:${ym}`;
+  const current = forecast?.current && months.includes(forecast.current.ym) ? forecast.current : undefined;
+  const upKey = current ? `up:${current.ym}` : "";
+  const totalKey = current ? fcKey(current.ym) : "";
+  // The current month's Docs column is Actual + Upcoming: its legs as at the 1st stay out.
+  const fcLegs: ForecastLeg[] = [...(forecast?.legs ?? []).filter((l) => !current || l.col !== totalKey), ...(current?.legs ?? [])];
+  let columns: CfColumn[];
+  if (!forecast) {
+    columns = [
+      { key: "__accum__", label: `Accumulated`, accum: true },
+      ...months.map((m) => ({ key: m, label: monthLabel(m) })),
+    ];
+  } else {
+    // Owner 2026-11-08 「一个月 oct 里面包括 actual 和 forecast，然后多月」: each
+    // month's Actual and Forecast side by side; future months (Forecast only)
+    // first, so the order stays newest first. Owner 2026-11-09 「每个月要有三个
+    // column」: a month's forecast is up to two columns, Docs then P&L; a
+    // future month shows whichever kinds reach it.
+    const kindOf = (c: ForecastColumn): ForecastKind => c.kind ?? "docs";
+    const byKindYm = new Map(forecast.columns.map((c) => [`${kindOf(c)}|${c.ym}`, c] as const));
+    const fcColsOf = (ym: string, future: boolean): CfColumn[] =>
+      (["docs", "pnl"] as const).flatMap((k): CfColumn[] => {
+        const c = byKindYm.get(`${k}|${ym}`);
+        if (!c || c.future !== future) return [];
+        const isTotal = k === "docs" && ym === current?.ym;
+        return [
+          ...(isTotal ? [{ key: upKey, label: monthLabel(ym), ym, forecast: true, forecastKind: "upcoming" as const }] : []),
+          {
+            key: k === "pnl" ? fpKey(ym) : fcKey(ym), label: monthLabel(ym), ym, forecast: true, forecastKind: k,
+            ...(isTotal ? { total: true } : {}), ...(future ? { future: true } : {}), ...(c.blank ? { blank: true } : {}),
+          },
+        ];
+      });
+    const futureYms = [...new Set(forecast.columns.filter((c) => c.future).map((c) => c.ym))].sort().reverse();
+    columns = [
+      { key: "__accum__", label: `Accumulated`, accum: true },
+      ...futureYms.flatMap((ym) => fcColsOf(ym, true)),
+      ...months.flatMap((m): CfColumn[] => [{ key: m, label: monthLabel(m), ym: m }, ...fcColsOf(m, false)]),
+    ];
+  }
   const colIndex = new Map(columns.map((c, i) => [c.key, i] as const));
   const inFy = (ym: string) => ym >= fyStart && ym <= period;
 
@@ -470,6 +586,99 @@ export function buildStatement(opts: {
     }
   }
 
+  // Forecast legs go through the same placement as ledger legs — the owner's
+  // map, the material split, the supplier categories — so a forecast lands on
+  // the line its actual money lands on. They fill their own column only:
+  // never Accumulated (overdue money rolls month to month, so a summed
+  // forecast would count it again) and never an actual column.
+  const forecastSources: Record<string, Record<string, CfForecastSource[]>> = {};
+  const addFc = (section: CfSection, label: string, order: number, colKey: string, sen: number, accountCode: string | undefined, item: ForecastItem, ofSen?: number) => {
+    const ci = colIndex.get(colKey);
+    if (ci === undefined || !sen) return;
+    const a = ensure(section, label, order, accountCode);
+    a.vals[ci] += sen;
+    ((forecastSources[`${section}|${label}`] ??= {})[colKey] ??= []).push({ ...item, sen, ...(ofSen !== undefined ? { ofSen } : {}) });
+  };
+  for (const fl of fcLegs) {
+    if (fl.section) {
+      addFc(fl.section, fl.label ?? SECTION_LABELS[fl.section], fl.order ?? 10, fl.col, fl.sen, undefined, fl.item);
+      continue;
+    }
+    const code = fl.accountCode ?? "";
+    const a = coa.get(code);
+    const place = placement(code, a);
+    if (fl.label) {
+      // A named line (past term, a department, "Repaid to …"): no split. It
+      // keeps its account only under Trade Finance, where the facility is
+      // the group the line nests in.
+      const order = fl.order ?? (place.section === "TRADE_FINANCE" ? tfLineOrder(fl.label) : place.section === "RAW_MATERIALS" ? rmLineOrder(fl.label) : place.order);
+      addFc(place.section, fl.label, order, fl.col, fl.sen, place.section === "TRADE_FINANCE" ? code : undefined, fl.item);
+    } else if (place.section === "RAW_MATERIALS") {
+      const split = fl.splitKey ? forecast?.rmSplit?.[fl.splitKey] : undefined;
+      if (split && split.length) {
+        const parts = splitByLargestRemainder(Math.abs(fl.sen), split.map((s) => ({ key: s.line, weight: s.weight })));
+        const sign = fl.sen < 0 ? -1 : 1;
+        for (const [line, sen] of Object.entries(parts)) {
+          const via = supplierSectionFor(line, supplierCategory);
+          if (via) addFc(via.section, via.supplier, 50, fl.col, sign * sen, undefined, fl.item, fl.sen);
+          else addFc("RAW_MATERIALS", line, rmLineOrder(line), fl.col, sign * sen, undefined, fl.item, fl.sen);
+        }
+      } else if (a && !(a.sat === "SCC" || band(code) === 400 || band(code) === 405)) {
+        addFc("RAW_MATERIALS", place.name, rmLineOrder(place.name), fl.col, fl.sen, code, fl.item);
+      } else {
+        addFc("RAW_MATERIALS", "Unallocated raw material", 99, fl.col, fl.sen, undefined, fl.item);
+      }
+    } else if (place.section === "TRADE_FINANCE") {
+      addFc("TRADE_FINANCE", place.name, tfLineOrder(place.name), fl.col, fl.sen, code, fl.item);
+    } else {
+      addFc(place.section, place.name, place.order, fl.col, fl.sen, code, fl.item);
+    }
+  }
+
+  // Upcoming's estimates: each line's estimate less what the line has really
+  // paid this month and the bills already in Upcoming, never past zero.
+  // Salaries are weighed together (Direct Labour; the office), because they
+  // are paid on other lines than they are forecast on.
+  let estimatedSen = 0;
+  if (current) {
+    const ai = colIndex.get(current.ym)!;
+    const ui = colIndex.get(upKey)!;
+    const at = current.estimates.map((e) => {
+      const a = coa.get(e.accountCode);
+      const place = placement(e.accountCode, a);
+      return { e, section: place.section, label: e.label ?? place.name, order: place.order, code: e.label ? undefined : e.accountCode };
+    });
+    type Placed = (typeof at)[number];
+    const doneOn = (sign: number, on: (a: Agg) => boolean): number =>
+      [...lines.values()].filter(on).reduce((s, a) => s + Math.max(0, sign * a.vals[ai]) + Math.max(0, sign * a.vals[ui]), 0);
+    const pools = new Map<string, Placed[]>();
+    for (const p of at) {
+      const k = p.e.salary ? (p.section === "DIRECT_LABOUR" ? "salary:labour" : "salary:office") : `${p.section}|${p.label}`;
+      pools.set(k, [...(pools.get(k) ?? []), p]);
+    }
+    const left: { p: Placed; sen: number }[] = [];
+    for (const [k, ps] of pools) {
+      const whole = ps.reduce((s, p) => s + p.e.sen, 0);
+      if (!whole) continue;
+      const sign = whole < 0 ? -1 : 1;
+      const own = new Set(ps.map((p) => `${p.section}|${p.label}`));
+      const done = doneOn(sign, (a) =>
+        k === "salary:labour" ? a.section === "DIRECT_LABOUR"
+          : own.has(`${a.section}|${a.label}`) || (k === "salary:office" && a.section !== "DIRECT_LABOUR" && OFFICE_SALARY_RE.test(a.label)));
+      const rest = Math.abs(whole) - done;
+      if (rest <= 0) continue;
+      const parts = splitByLargestRemainder(rest, ps.map((p, i) => ({ key: String(i), weight: Math.abs(p.e.sen) })));
+      ps.forEach((p, i) => { if (parts[String(i)]) left.push({ p, sen: sign * parts[String(i)] }); });
+    }
+    for (const { p, sen } of left) {
+      const lowered = Math.abs(sen) < Math.abs(p.e.sen);
+      addFc(p.section, p.label, p.order, upKey, sen, p.code, lowered ? { ...p.e.item, note: [p.e.item.note, "less what is paid or billed"].filter(Boolean).join(" · ") } : p.e.item);
+      estimatedSen += sen;
+    }
+    const ti = colIndex.get(totalKey)!;
+    for (const a of lines.values()) a.vals[ti] = a.vals[ai] + a.vals[ui];
+  }
+
   const surplusByCol = columns.map(() => 0); // = bank movement (authoritative)
   for (const bl of bankLegs) {
     const d = bl.debitSen - bl.creditSen; // + = balance up
@@ -477,15 +686,50 @@ export function buildStatement(opts: {
     const ci = colIndex.get(bl.ym);
     if (ci !== undefined) surplusByCol[ci] += d;
   }
+  // A forecast column's surplus is what its legs bring in less what they pay.
+  for (const fl of fcLegs) {
+    const ci = colIndex.get(fl.col);
+    if (ci !== undefined && columns[ci].forecast) surplusByCol[ci] += fl.sen;
+  }
+  if (current) {
+    surplusByCol[colIndex.get(upKey)!] += estimatedSen;
+    surplusByCol[colIndex.get(totalKey)!] = surplusByCol[colIndex.get(current.ym)!] + surplusByCol[colIndex.get(upKey)!];
+  }
   const balBefore = (ym: string): number => {
     let s = 0;
     for (const bl of bankLegs) if (bl.ym < ym) s += bl.debitSen - bl.creditSen;
     return s;
   };
   const bfVals = columns.map((col) =>
-    col.accum ? balBefore(fyStart) : balBefore(col.key),
+    col.accum ? balBefore(fyStart) : col.forecast ? (col.future ? 0 : balBefore(col.ym!)) : balBefore(col.key),
   );
   const cfVals = columns.map((col, i) => bfVals[i] + surplusByCol[i]);
+  // Upcoming starts from the bank as it is now, so its c/f is the Total's.
+  if (current) {
+    const ui = colIndex.get(upKey)!;
+    bfVals[ui] = cfVals[colIndex.get(current.ym)!];
+    cfVals[ui] = bfVals[ui] + surplusByCol[ui];
+  }
+  // Bank c/f forecast (spec 8): a month's forecast starts from its ACTUAL b/f
+  // (above); a future month from the forecast c/f of the nearest earlier
+  // month OF THE SAME KIND (Docs and P&L never borrow each other's chain),
+  // chained oldest first so each one sees the last. With the current month
+  // as Actual / Upcoming / Total, BOTH kinds start next month from its Total
+  // (owner 2026-12-21 「用这个月的 Total，不是用 P&L forecast」).
+  if (forecast) {
+    for (const kind of ["docs", "pnl"] as const) {
+      const ofKind = columns
+        .map((c, i) => ({ c, i }))
+        .filter(({ c }) => c.forecast && c.ym && (c.forecastKind ?? "docs") === kind)
+        .sort((x, y) => x.c.ym!.localeCompare(y.c.ym!));
+      ofKind.forEach(({ c, i }, n) => {
+        if (!c.future) return;
+        const prev = ofKind[n - 1];
+        bfVals[i] = current && !prev?.c.future ? cfVals[colIndex.get(totalKey)!] : prev ? cfVals[prev.i] : 0;
+        cfVals[i] = bfVals[i] + surplusByCol[i];
+      });
+    }
+  }
 
   const rows: CfRow[] = [];
   const push = (r: CfRow) => rows.push(r);
@@ -509,7 +753,8 @@ export function buildStatement(opts: {
   };
   const emitSection = (sec: CfSection, asGroup: boolean) => {
     const aggs = sectionLines(sec);
-    if (aggs.length === 0 && sec !== "REVENUE_COLLECTION" && !editable) return;
+    // PLANNED only ever holds forecast legs: no empty block in edit mode.
+    if (aggs.length === 0 && (sec === "PLANNED" || (sec !== "REVENUE_COLLECTION" && !editable))) return;
     const sign = displaySign(sec);
     const sub = sumCols(aggs);
     const baseDepth = asGroup ? 2 : 1;
@@ -590,7 +835,7 @@ export function buildStatement(opts: {
   push({ kind: "result", label: "Net operation surplus / (deficit)", depth: 0, values: sumCols(opAggs) });
 
   push({ kind: "gap", label: "", depth: 0, values: columns.map(() => null) });
-  for (const sec of ["TRADE_FINANCE", "FINANCE_COST", "CAPEX", "DEPOSIT", "LOAN", "UNALLOCATED"] as CfSection[])
+  for (const sec of ["TRADE_FINANCE", "FINANCE_COST", "CAPEX", "DEPOSIT", "LOAN", "PLANNED", "UNALLOCATED"] as CfSection[])
     emitSection(sec, true);
 
   push({ kind: "gap", label: "", depth: 0, values: columns.map(() => null) });
@@ -598,5 +843,9 @@ export function buildStatement(opts: {
   push({ kind: "bf", label: "Bank balance b/f", depth: 0, values: bfVals });
   push({ kind: "cf", label: "Bank balance c/f", depth: 0, values: cfVals });
 
-  return trace ? { columns, rows, sources } : { columns, rows };
+  if (!forecast) return trace ? { columns, rows, sources } : { columns, rows };
+  // A month at or before the opening month has no forecast: "-" throughout.
+  const blank = columns.flatMap((c, i) => (c.blank ? [i] : []));
+  for (const r of rows) for (const i of blank) r.values[i] = null;
+  return trace ? { columns, rows, sources, forecastSources } : { columns, rows, forecastSources };
 }

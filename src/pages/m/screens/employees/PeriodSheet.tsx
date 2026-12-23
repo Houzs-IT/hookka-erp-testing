@@ -30,7 +30,7 @@ type Props = {
 
 export function PeriodSheet({ open, onClose, range, today, onApply }: Props) {
   return (
-    <Sheet open={open} onClose={onClose} title="Period">
+    <Sheet backToClose open={open} onClose={onClose} title="Period">
       {/* Mounted only while open, so the draft restarts from the applied range each time. */}
       <PeriodBody range={range} today={today} onApply={onApply} onClose={onClose} />
     </Sheet>

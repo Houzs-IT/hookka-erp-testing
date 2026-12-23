@@ -24,7 +24,7 @@ test("normalize: keeps known kinds, cleans + dedupes emails, drops the rest", ()
     efficiency: "not an object",
   });
   assert.deepEqual(s, {
-    overdue: { ...sched, recipients: ["a@x.com", "b@y.co"] },
+    overdue: { ...sched, recipients: ["a@x.com", "b@y.co"], times: ["17:00"] },
     schedule: { ...sched, enabled: false },
   });
 });
@@ -45,7 +45,7 @@ test("normalize: keeps a valid schedule, defaults a bad one", () => {
     efficiency: { frequency: "hourly", time: "25:00", weekday: 0, monthDay: 31 },
   });
   assert.deepEqual(s.overdue, { ...sched, frequency: "weekly", times: ["17:45"], weekday: 6, monthDay: 28 });
-  assert.deepEqual(s.efficiency, { ...sched, times: ["18:30"] });
+  assert.deepEqual(s.efficiency, { ...sched, times: ["12:00"] });
 });
 
 test("dueSlot: day, time passed, not already sent", () => {
@@ -67,9 +67,9 @@ test("dueSlot: day, time passed, not already sent", () => {
   const monthly = { ...sched, frequency: "monthly", monthDay: 28 };
   assert.equal(dueSlot("overdue", monthly, mon0830, undefined), "2026-09-28 08:00");
   assert.equal(dueSlot("overdue", { ...monthly, monthDay: 1 }, mon0830, undefined), null);
-  // Unconfigured keeps its old daily time (efficiency 18:30 SGT = 10:30 UTC).
+  // Unconfigured keeps its old daily time (efficiency 12:00 SGT = 04:00 UTC).
   assert.equal(dueSlot("efficiency", undefined, mon0830, undefined), null);
-  assert.equal(dueSlot("efficiency", undefined, new Date("2026-09-28T10:30:00Z"), undefined), "2026-09-28 18:30");
+  assert.equal(dueSlot("efficiency", undefined, new Date("2026-09-28T04:00:00Z"), undefined), "2026-09-28 12:00");
 });
 
 test("dueSlot: several times a day, each sends once", () => {
@@ -121,13 +121,13 @@ test("reports.ts: a configured report uses its own list, never the SUPER_ADMIN f
 });
 
 test("first run: times already passed today are marked handled, later times still send", () => {
-  // 15:00 SGT (07:00 UTC) on a Monday. Defaults: brief 07:00, schedule 08:00, overdue 08:00 passed; efficiency 18:30 not yet.
+  // 15:00 SGT (07:00 UTC) on a Monday. Defaults: brief 07:00, schedule 08:00, efficiency 12:00 passed; overdue 17:00 not yet.
   const now = new Date("2026-09-28T07:00:00Z");
   const last = {};
   const seeded = seedLastSent({}, last, now);
   assert.deepEqual(seeded.sort(), ["brief", "efficiency", "overdue", "schedule"]);
-  for (const k of ["brief", "schedule", "overdue"]) assert.equal(dueSlot(k, undefined, now, last[k]), null, k + " must not resend");
-  assert.equal(dueSlot("efficiency", undefined, new Date("2026-09-28T10:30:00Z"), last.efficiency), "2026-09-28 18:30", "efficiency still sends at 18:30");
+  for (const k of ["brief", "schedule", "efficiency"]) assert.equal(dueSlot(k, undefined, now, last[k]), null, k + " must not resend");
+  assert.equal(dueSlot("overdue", undefined, new Date("2026-09-28T09:00:00Z"), last.overdue), "2026-09-28 17:00", "overdue still sends at 17:00");
   // 06:00 SGT: nothing has passed yet, the 07:00 brief must still send at 07:00.
   const early = new Date("2026-09-27T22:00:00Z");
   const l2 = {};

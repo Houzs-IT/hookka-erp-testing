@@ -16,8 +16,8 @@
 > `src/api/lib/efficiency-allowance.ts`, `src/api/lib/geofence.ts`,
 > `src/api/lib/punch-autofill.ts`, `src/pages/worker/`, `src/pages/employees.tsx`.
 >
-> Spot-checks that held: the 200 m factory fence that flags but never blocks a punch
-> (`geofence.ts:19-22`, `DEFAULT_FACTORY_GEOFENCE.radiusM = 200`); the selfie being
+> Spot-checks that held: the factory fence that flags but never blocks an off-site punch
+> (`geofence.ts`, `DEFAULT_FACTORY_GEOFENCE.radiusM = 150` since 2026-11-23; a punch with NO location is refused); the selfie being
 > mandatory to punch (`src/pages/worker/index.tsx:669`); the per-worker day-rate
 > divisor coming from `workers.workingDaysPerMonth` rather than a hardcoded 26
 > (`src/lib/labor-engine.ts:563-566`, fallback constant `FALLBACK_WORKING_DAYS_PER_MONTH = 26`
@@ -48,9 +48,12 @@ Workers log in with their employee PIN at `/worker`. Pages:
 - One big **Clock In / Clock Out** button. Punching **requires a selfie**
   (front camera opens automatically; cancelling the camera cancels the punch)
   — this is the anti-buddy-punching control.
-- The phone's location is captured softly: inside the 200 m factory fence →
-  **At factory**; outside → **Off-site** (flagged to the office, never blocks
-  the punch); no permission → **No GPS**.
+- Location is **required** to punch (owner 2026-11-23): a phone that gives no
+  location (permission denied, location off, no fix) cannot clock in or out and
+  gets a popup in the worker's language explaining how to turn location on.
+  Inside the **150 m** factory fence (was 200 m) → **At factory**; outside →
+  **Off-site** (flagged to the office, still not blocked). **No GPS** only
+  remains on punches recorded before 2026-11-23.
 - The punch time uses Malaysia time and lands instantly in the office's
   **Attendance** tab (time + location badge + the two selfies) and pre-fills
   the **Working Hours** grid's Punch column.
@@ -89,7 +92,7 @@ Workers log in with their employee PIN at `/worker`. Pages:
   - **Late / short hours** — tap to see which days and how many hours were
     docked (after the same-day OT offset).
   - **Basic** — full salary minus absence and late/short.
-  - **Overtime · Nh** — tap to see the OT days; weekday 1.5×, Sunday 2×,
+  - **Overtime · Nh** — tap to see the OT days; weekday 1.5×, Sunday 1.5× (2× before 2026-12-11),
     public holiday 3×.
   - **Efficiency allowance** — the flat bonus when the month's cumulative
     efficiency reaches the worker's target (otherwise RM0).
@@ -117,7 +120,7 @@ Workers log in with their employee PIN at `/worker`. Pages:
 | Late/short rate | = the hour rate |
 | OT window | After 18:00 only, 15-min blocks (must fill a block: 16–29 → 15) |
 | OT base rate | = the hour rate |
-| OT multipliers | Weekday 1.5× (per-worker) · **Sunday 2×** · **Public holiday 3×** (whole day counts as OT on Sun/PH) |
+| OT multipliers | Weekday 1.5× (per-worker) · **Sunday 1.5× from 2026-12-11 (2× before)** · **Public holiday 3×** (whole day counts as OT on Sun/PH) |
 | OT offsets lateness | Same-day OT covers the late/short gap 1:1 first; only the remainder is docked |
 | Absence | − salary ÷ 26 per confirmed absent working day; a blank day is "Pending" for 2 working days before it becomes an absence; backfilling the hours removes it automatically |
 | Join / resign mid-month | No proration — working days not worked (before joining or after the last day) simply count as absences at the ÷26 day rate (e.g. RM4,000: each missed working day deducts RM153.85) |

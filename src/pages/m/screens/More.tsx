@@ -13,14 +13,17 @@ import {
   ThemeToggleCard,
   ModuleGroupList,
   DesktopAppLink,
+  SignedInDevicesCard,
 } from "../components";
-import { visibleModuleGroups } from "../nav";
+import { visibleModuleGroups, withMenuBadges, withRoleGates } from "../nav";
+import { useMenuBadges } from "../lib/use-menu-badges";
 import { usePermissions } from "@/lib/use-permission";
 
 export default function MobileMore() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const { isNavAllowed } = usePermissions();
+  const { isNavAllowed, role } = usePermissions();
+  const badges = useMenuBadges();
 
   return (
     <>
@@ -28,9 +31,10 @@ export default function MobileMore() {
       <div style={{ padding: "12px 18px 0", display: "grid", gap: 0 }}>
         <ProfileCard />
         <ThemeToggleCard />
+        <SignedInDevicesCard />
         <InstallAppCard />
         <ModuleGroupList
-          groups={visibleModuleGroups(isNavAllowed)}
+          groups={withMenuBadges(withRoleGates(visibleModuleGroups(isNavAllowed), role), badges)}
           onSelect={(path) => navigate(path)}
           currentPath={pathname}
         />

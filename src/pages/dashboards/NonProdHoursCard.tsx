@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
-import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, CartesianGrid, Cell, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { dropIdleSundays } from "@/lib/idle-sundays";
 import { useSeriesToggle } from "./use-series-toggle";
 import { CC_AXIS_LINE, CC_TICK, fmtN } from "./dashboard-shared-lib";
 import { DEPT_FLOOR, deptName } from "./ops-floor-lib";
+import { clickedDate, nextPickedDay, tableDates } from "./nonprod-day-lib";
 
 // ---------------------------------------------------------------------------
 // Non-production hours (owner 2026-10-17: "能看到每一天 non prod hours, 然后每个
@@ -31,6 +32,8 @@ export function NonProdHoursCard({ days, winDates, winLabel, workerById, entries
 }) {
   const t = useSeriesToggle();
   const [view, setView] = useState<"dept" | "people">("people");
+  const [picked, setPicked] = useState<string | null>(null);
+  const dates = useMemo(() => tableDates(picked, winDates), [picked, winDates]);
   const floor = useMemo(() => new Set<string>(DEPT_FLOOR.map(([c]) => c as string)), []);
   const non = (x: DayW) => Math.max(0, (x.allDeptMinutes ?? x.workingMinutes) - x.workingMinutes);
 
@@ -54,18 +57,18 @@ export function NonProdHoursCard({ days, winDates, winLabel, workerById, entries
   const loggedUnder = useMemo(() => {
     const m = new Map<string, Map<string, number>>();
     for (const e of entries) {
-      if (!winDates.has(e.date) || !e.departmentCode || floor.has(e.departmentCode)) continue;
+      if (!dates.has(e.date) || !e.departmentCode || floor.has(e.departmentCode)) continue;
       const mm = m.get(e.workerId) ?? new Map<string, number>();
       mm.set(e.departmentCode, (mm.get(e.departmentCode) ?? 0) + (Number(e.hours) || 0));
       m.set(e.workerId, mm);
     }
     return m;
-  }, [entries, winDates, floor]);
+  }, [entries, dates, floor]);
 
   const { people, depts, total, clocked } = useMemo(() => {
     const p = new Map<string, { id: string; non: number; all: number; days: number }>();
     for (const d of days) {
-      if (!winDates.has(d.date)) continue;
+      if (!dates.has(d.date)) continue;
       for (const x of d.workers ?? []) {
         const r = p.get(x.workerId) ?? { id: x.workerId, non: 0, all: 0, days: 0 };
         const n = non(x);
@@ -92,7 +95,17 @@ export function NonProdHoursCard({ days, winDates, winLabel, workerById, entries
       total: list.reduce((a, r) => a + r.non, 0),
       clocked: list.reduce((a, r) => a + r.all, 0),
     };
-  }, [days, winDates, workerById]);
+  }, [days, dates, workerById]);
+
+  const win = useMemo(() => {
+    let n = 0;
+    let all = 0;
+    for (const d of days) {
+      if (!winDates.has(d.date)) continue;
+      for (const x of d.workers ?? []) { n += non(x); all += x.allDeptMinutes ?? x.workingMinutes; }
+    }
+    return { total: n, clocked: all };
+  }, [days, winDates]);
 
   const pctOf = (n: number, all: number) => (all > 0 ? `${((n / all) * 100).toFixed(1)}%` : "—");
   const name = (id: string) => workerById.get(id)?.name ?? id;
@@ -104,7 +117,7 @@ export function NonProdHoursCard({ days, winDates, winLabel, workerById, entries
           <CardTitle>Non-production hours · {winLabel}</CardTitle>
           <p className="mt-0.5 text-xs text-[#9CA3AF]">
             Clocked but logged outside the production departments (R&amp;D, warehousing, repair …) ·{" "}
-            <b className="text-[#9A3A2D]">{h1(total)}</b> = {pctOf(total, clocked)} of {h1(clocked)} clocked
+            <b className="text-[#9A3A2D]">{h1(win.total)}</b> = {pctOf(win.total, win.clocked)} of {h1(win.clocked)} clocked
           </p>
         </div>
         <div className="flex gap-1">
@@ -116,20 +129,37 @@ export function NonProdHoursCard({ days, winDates, winLabel, workerById, entries
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="select-none [&_*]:outline-none" style={{ width: "100%", height: 200 }}>
+        <div className="cursor-pointer select-none [&_*]:outline-none" style={{ width: "100%", height: 200 }} title="Click a day for that day's people">
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={chart} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+            <ComposedChart data={chart} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} onClick={(s) => setPicked((cur) => nextPickedDay(cur, clickedDate(s), winDates))}>
               <CartesianGrid vertical={false} stroke="#F0ECE6" />
               <XAxis dataKey="m" tick={CC_TICK} axisLine={CC_AXIS_LINE} tickLine={false} interval="preserveStartEnd" minTickGap={10} />
               <YAxis yAxisId="h" tick={CC_TICK} axisLine={false} tickLine={false} width={32} />
               <YAxis yAxisId="p" orientation="right" tick={CC_TICK} axisLine={false} tickLine={false} width={36} tickFormatter={(v) => `${v}%`} />
               <Tooltip contentStyle={{ background: "#FFFFFF", border: "1px solid #E2DDD8", borderRadius: 8, fontSize: 12 }} formatter={(v, n) => (n === "% of clocked" ? [`${v}%`, n] : [`${v} h`, n])} />
               <Legend {...t.legend} />
-              <Bar yAxisId="h" dataKey="Non-production hours" hide={t.hide("Non-production hours")} fill="#C2410C" fillOpacity={0.75} radius={[3, 3, 0, 0]} maxBarSize={18} isAnimationActive={false} />
+              <Bar yAxisId="h" dataKey="Non-production hours" hide={t.hide("Non-production hours")} fill="#C2410C" fillOpacity={0.75} radius={[3, 3, 0, 0]} maxBarSize={18} isAnimationActive={false}>
+                {chart.map((r) => (
+                  <Cell key={r.date} fillOpacity={picked && r.date !== picked ? 0.3 : 0.75} />
+                ))}
+              </Bar>
               <Line yAxisId="p" type="monotone" dataKey="% of clocked" hide={t.hide("% of clocked")} stroke="#6B5C32" strokeWidth={2} dot={{ r: 2.5 }} connectNulls isAnimationActive={false} />
             </ComposedChart>
           </ResponsiveContainer>
         </div>
+
+        {picked ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-md bg-[#F7F4EC] px-3 py-1.5 text-xs text-[#5A5550]">
+            <span>
+              Showing <b className="text-[#1F1D1B]">{picked}</b> only · <b className="text-[#9A3A2D]">{h1(total)}</b> non-production = {pctOf(total, clocked)} of {h1(clocked)} clocked that day
+            </span>
+            <button type="button" onClick={() => setPicked(null)} className="rounded-md bg-white px-2 py-0.5 font-medium text-[#6B5C32] shadow-[inset_0_0_0_1px_#E2DDD8] hover:bg-[#FAF8F4]">
+              Show {winLabel}
+            </button>
+          </div>
+        ) : (
+          <p className="text-[11px] text-[#9CA3AF]">Click a day on the chart to see only that day&apos;s people.</p>
+        )}
 
         <div className="overflow-x-auto" style={{ maxHeight: 360, overflowY: "auto" }}>
           {view === "people" ? (

@@ -32,14 +32,16 @@
 // level — operator can drill from a low daily % straight to the worker(s)
 // pulling the average down.
 // ---------------------------------------------------------------------------
-import { Hono } from "hono";
+import { employedDuring } from "../../lib/employment";
+import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
-import { jcMinutesTotal } from "../../lib/job-card-minutes";
+import { creditCardToPics, jcMinutesTotal } from "../../lib/job-card-minutes";
 import {
   writeEmployeeStateSnapshot,
   type EmployeeStateMetrics,
 } from "../lib/employee-state-snapshot";
+import { helperWorkerIds } from "../lib/efficiency-allowance";
 
 const app = new Hono<Env>();
 
@@ -115,7 +117,12 @@ type FullPerfPayload = {
   totals: {
     workingMinutes: number;
     productionMinutes: number;
+    /** Production efficiency — helpers / 杂工 left out (owner 2026-11-11). */
     efficiencyPct: number;
+    /** Everyone incl. helpers; equals efficiencyPct with no helpers. Optional: older snapshots. */
+    overallPct?: number;
+    /** Helpers' clocked minutes inside workingMinutes. */
+    helperWorkingMinutes?: number;
     workerCount: number;
     // Numerator provenance — completed cards in range, and how many of those
     // recorded a duration that differs from their own standard. Optional
@@ -128,11 +135,14 @@ type FullPerfPayload = {
     workingMinutes: number;
     productionMinutes: number;
     efficiencyPct: number;
+    overallPct?: number;
+    helperWorkingMinutes?: number;
     workers?: Array<{
       workerId: string;
       workerName: string;
       workingMinutes: number;
       productionMinutes: number;
+      isHelper?: boolean;
       jobs?: Array<{ jobCardId: string }>;
     }>;
     jobs?: unknown[];
@@ -147,6 +157,12 @@ export function projectPerformanceSummary(data: FullPerfPayload) {
       workerName: string;
       workingMinutes: number;
       productionMinutes: number;
+      workedDayProductionMinutes: number;
+      /** Minutes on the days this person counted as a worker (helper rule
+       *  2026-11-18: a flagged helper who scanned that day is a worker). */
+      workerDayWorking: number;
+      workerDayProduction: number;
+      isHelper: boolean;
       jobCardIds: Set<string>;
     }
   >();
@@ -159,12 +175,19 @@ export function projectPerformanceSummary(data: FullPerfPayload) {
           workerName: w.workerName,
           workingMinutes: 0,
           productionMinutes: 0,
+          workedDayProductionMinutes: 0,
+          workerDayWorking: 0,
+          workerDayProduction: 0,
+          isHelper: false,
           jobCardIds: new Set(),
         };
         byWorker.set(w.workerId, cell);
       }
       cell.workingMinutes += w.workingMinutes;
       cell.productionMinutes += w.productionMinutes;
+      if (w.workingMinutes > 0) cell.workedDayProductionMinutes += w.productionMinutes;
+      if (w.isHelper) cell.isHelper = true;
+      else { cell.workerDayWorking += w.workingMinutes; cell.workerDayProduction += w.productionMinutes; }
       for (const j of w.jobs ?? []) cell.jobCardIds.add(j.jobCardId);
       if (!cell.workerName && w.workerName) cell.workerName = w.workerName;
     }
@@ -179,6 +202,8 @@ export function projectPerformanceSummary(data: FullPerfPayload) {
       workingMinutes: d.workingMinutes,
       productionMinutes: d.productionMinutes,
       efficiencyPct: d.efficiencyPct,
+      overallPct: d.overallPct ?? d.efficiencyPct,
+      helperWorkingMinutes: d.helperWorkingMinutes ?? 0,
     })),
     workers: Array.from(byWorker.values())
       .map((w) => ({
@@ -186,13 +211,24 @@ export function projectPerformanceSummary(data: FullPerfPayload) {
         workerName: w.workerName,
         workingMinutes: w.workingMinutes,
         productionMinutes: w.productionMinutes,
+        // Earned only on days this person logged production hours: what the
+        // factory and department totals add up (owner 2026-11-17).
+        workedDayProductionMinutes: w.workedDayProductionMinutes,
         // Identical to the per-day expression, applied to the range sums. A
         // worker who clocked nothing gets 0 here and the CALLER must render
         // that as "—" rather than as zero efficiency.
+        // Helper rule (owner 2026-11-18): a flagged helper is a helper only on
+        // a day without a scan. Efficiency is earned ÷ clocked over the days
+        // the person counted as a worker; isHelper (render "—") only when
+        // there was no such day in the range.
+        // Owner 2026-12-09: helpers have their own efficiency too — every day counts.
         efficiencyPct:
           w.workingMinutes > 0
-            ? Math.round((w.productionMinutes / w.workingMinutes) * 100)
+            ? Math.round((w.workedDayProductionMinutes / w.workingMinutes) * 1000) / 10
             : 0,
+        workerDayWorkingMinutes: w.workerDayWorking,
+        workerDayProductionMinutes: w.workerDayProduction,
+        ...(w.isHelper && w.workerDayWorking <= 0 ? { isHelper: true } : {}),
         jobCards: w.jobCardIds.size,
       }))
       .sort((a, b) => b.workingMinutes - a.workingMinutes),
@@ -235,9 +271,13 @@ app.get("/", async (c) => {
     // numerator (below), so a new/edited request must invalidate this cache.
     // (Probe uses its created_at — no updated_at column; the Layer-3 nightly
     // rebuild backstops any approval that reuses an existing created_at.)
-    sourceTables: ["job_cards", "working_hour_entries", "worker_nonprod_requests", "production_orders", "workers"],
+    // attendance_records (2026-12-20): PRESENT now counts people who punched in, so a punch must invalidate this too.
+    sourceTables: ["job_cards", "working_hour_entries", "worker_nonprod_requests", "production_orders", "workers", "attendance_records"],
   };
-  const cacheKey = `from=${fromStr}&to=${toStr}&dept=${departmentCode ?? ""}&cat=${category ?? ""}`;
+  // v2 (2026-11-21): workerCount = employed people present (one employment rule).
+  // v3 (2026-12-09): efficiencyPct became Overall — old v2 rows carry the helpers-out figure.
+  // v4 (2026-12-20): workerCount (Present) also counts people who punched in.
+  const cacheKey = `v4&from=${fromStr}&to=${toStr}&dept=${departmentCode ?? ""}&cat=${category ?? ""}`;
   const _snap_check = await Promise.all([
     readSnapshot(c.var.DB, snapConfig, orgId, cacheKey),
     getSourceSignature(c.var.DB, snapConfig.sourceTables),
@@ -255,6 +295,95 @@ app.get("/", async (c) => {
   const _snap_currentMax = _snap_check[1].maxUpdatedAt;
   const _snap_sourceRows = _snap_check[1].rowCount;
 
+  const { _snap_payload, totalWorking, totalPair, employedPresent } =
+    await computeDepartmentPerformance(c, fromStr, toStr, departmentCode, category);
+  // PR 7 — write-back. Errors swallowed; cache is best-effort.
+  try {
+    await writeSnapshot(
+      c.var.DB,
+      snapConfig,
+      orgId,
+      _snap_payload,
+      _snap_currentMax ?? new Date().toISOString(),
+      cacheKey,
+      _snap_sourceRows,
+    );
+  } catch (e) {
+    console.warn("[department-performance-snapshot] write-back failed:", e);
+  }
+
+  // Employee state daily snapshot (2026-06-03). The Employees page state
+  // metrics (Headcount / Working Minutes / Labor Cost / Efficiency) are
+  // point-in-time counts not reconstructible for a PAST period from
+  // current-state-only tables. Capture a daily row from now on, reusing the
+  // totals this handler ALREADY computed — fire-and-forget via waitUntil so
+  // the Employees page render is never slowed (no added compute, no added
+  // fetch on the page). Idempotent on (org_id, snap_date).
+  //
+  // Only capture when this request reflects today's LIVE, FULL-SCOPE state:
+  // the default unfiltered view ending today. A filtered (dept/category) or
+  // past-range view must never be written back as "today's" snapshot.
+  // labor_cost_sen is not computed by this handler → stored as 0 (additive
+  // column; a future labor-cost-aware caller can populate it).
+  // See src/api/lib/employee-state-snapshot.ts and
+  // migrations-postgres/0146_employee_state_snapshots.sql.
+  try {
+    const isFullScope = !departmentCode && !category;
+    const endsToday = toStr === defaultTo;
+    if (isFullScope && endsToday) {
+      const metrics: EmployeeStateMetrics = {
+        activeHeadcount: employedPresent.size,
+        totalWorkingMinutes: totalWorking,
+        laborCostSen: 0,
+        avgEfficiencyPct: totalPair.efficiencyPct,
+        range: { from: fromStr, to: toStr },
+      };
+      const write = writeEmployeeStateSnapshot(
+        c.var.DB,
+        orgId,
+        defaultTo,
+        metrics,
+      ).catch((e) =>
+        console.warn("[employee-state-snapshot] write failed:", e),
+      );
+      if (c.executionCtx?.waitUntil) c.executionCtx.waitUntil(write);
+      else void write;
+    }
+  } catch (e) {
+    console.warn("[employee-state-snapshot] capture skipped:", e);
+  }
+
+  if (summaryView) {
+    return c.json({
+      success: true,
+      data: projectPerformanceSummary(
+        _snap_payload.data as unknown as FullPerfPayload,
+      ),
+    });
+  }
+
+  return c.json({
+    success: true,
+    ..._snap_payload,
+    // Preserve old shape: data field at top level (above).
+    // The original return had `data: {...}` here too.
+    ...{} as Record<string, never>,
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The computation behind GET / — exported so the KPI "Department efficiency"
+// (src/api/lib/kpi-metrics.ts) reads EXACTLY this figure for a department and
+// month (owner 2026-12-04: "KPI 也要根据department perfomance … 是看部门"). Pure
+// read: no snapshot read/write, no employee-state capture — the route does those.
+// ---------------------------------------------------------------------------
+export async function computeDepartmentPerformance(
+  c: Context<Env>,
+  fromStr: string,
+  toStr: string,
+  departmentCode: string | null,
+  category: "SOFA" | "BEDFRAME" | null,
+) {
   // ---- Per-date accumulators.
   type WorkerJobCell = {
     jobCardId: string;
@@ -530,54 +659,12 @@ app.get("/", async (c) => {
         workerIds: jcWorkerIds,
       });
 
-      // ---- Per-worker pro-rated share for THIS jc.
-      // Mirrors /api/worker/history (worker.ts ~570-640): per-piece split when
-      // piece_pics rows exist, otherwise legacy single-pic split on the JC
-      // itself. Keyed against (estMinutes ?? actualMinutes) per task spec.
+      // ---- Per-worker share for THIS jc: the payslip rule, the card's two PIC
+      // slots half each. Keyed against (estMinutes ?? actualMinutes) per task spec.
       const jcMins = jc.estMinutes ?? jc.actualMinutes ?? 0;
-      const pieces = picsByJc.get(jc.id) ?? [];
-      const perWorkerMins = new Map<string, number>();
-      if (pieces.length > 0) {
-        // Per-piece minute base. Non-FAB_CUT: jcMins is per-piece, so each
-        // piece row credits jcMins (summed over pieces.length ≈ wipQty → JC
-        // total). FAB_CUT stores the per-SET total on the JC (not per-piece),
-        // so the per-piece base is total ÷ piece count — keeps the per-piece
-        // sum equal to jcMinutesTotal instead of total × piece count (the 3×
-        // over-count this fix removes). Mirrors the FAB_CUT branch in worker.ts.
-        const perPieceMins =
-          (jc.departmentCode ?? "") === "FAB_CUT"
-            ? jcMinutesTotal(jcMins, jc) / Math.max(1, pieces.length)
-            : jcMins;
-        for (const s of pieces) {
-          const picCount = (s.pic1Id ? 1 : 0) + (s.pic2Id ? 1 : 0);
-          const share = perPieceMins / Math.max(1, picCount);
-          if (s.pic1Id) {
-            perWorkerMins.set(
-              s.pic1Id,
-              (perWorkerMins.get(s.pic1Id) ?? 0) + share,
-            );
-          }
-          if (s.pic2Id) {
-            perWorkerMins.set(
-              s.pic2Id,
-              (perWorkerMins.get(s.pic2Id) ?? 0) + share,
-            );
-          }
-        }
-      } else {
-        // B3 fix: legacy path = no pieces, so jcMins (per-unit) needs
-        // explicit × wipQty for total. Pieces path above is fine because
-        // it iterates pieces.length × jcMins per worker = wipQty × jcMins.
-        // jcMinutesTotal applies the ×wipQty for normal depts and skips it for
-        // FAB_CUT (jcMins is already the per-SET total there).
-        const picCount = (jc.pic1Id ? 1 : 0) + (jc.pic2Id ? 1 : 0);
-        const share = jcMinutesTotal(jcMins, jc) / Math.max(1, picCount);
-        if (jc.pic1Id) perWorkerMins.set(jc.pic1Id, share);
-        if (jc.pic2Id) perWorkerMins.set(jc.pic2Id, share);
-      }
+      const perWorkerMins = creditCardToPics(jcMins, jc);
 
-      for (const [wid, rawMins] of perWorkerMins) {
-        const myMins = Math.round(rawMins);
+      for (const [wid, myMins] of perWorkerMins) {
         let wc = day.workersByWorker.get(wid);
         if (!wc) {
           // Worker has JC credit but no working_hour_entries row for this date.
@@ -677,20 +764,55 @@ app.get("/", async (c) => {
     }
   }
 
+  // PRESENT = people who punched in, not only people with saved hours (owner 2026-12-20: the card said
+  // 4/40 while 11 had punched in, because a worker who has not punched out has no working-hour rows yet).
+  // Whole-company view only: a department / category filter cannot be answered from a punch. They join
+  // workerIds, which feeds only the name lookup and the employed-people set below (hours are unchanged).
+  if (!departmentCode && !category) {
+    try {
+      const { getOrgId } = await import("../lib/tenant");
+      const att = await c.var.DB.prepare(
+        `SELECT DISTINCT employeeId AS "employeeId" FROM attendance_records WHERE date >= ? AND date <= ? AND clockIn IS NOT NULL AND orgId = ?`,
+      )
+        .bind(fromStr, toStr, getOrgId(c))
+        .all<{ employeeId: string | null }>();
+      for (const r of att.results ?? []) if (r.employeeId) workerIds.add(r.employeeId);
+    } catch {
+      /* attendance unreadable: Present falls back to the hours-based count */
+    }
+  }
+
   // ---- Resolve worker names in one batch.
   const workerNameById = new Map<string, string>();
+  // PRESENT counts only people EMPLOYED in the range (owner 2026-11-21: one
+  // employment rule; Present can never exceed the employed headcount). Hours
+  // and efficiency are unchanged.
+  const employedPresent = new Set<string>();
   if (workerIds.size > 0) {
     const ids = Array.from(workerIds);
     const ph = ids.map(() => "?").join(",");
     const r = await c.var.DB.prepare(
-      `SELECT id, name FROM workers WHERE id IN (${ph})`,
+      `SELECT id AS "id", name AS "name", empNo AS "empNo", status AS "status", joinDate AS "joinDate", resignedAt AS "resignedAt" FROM workers WHERE id IN (${ph})`,
     )
       .bind(...ids)
-      .all<{ id: string; name: string }>();
+      .all<{ id: string; name: string; empNo: string | null; status: string | null; joinDate: string | null; resignedAt: string | null }>();
     for (const row of r.results ?? []) {
       workerNameById.set(row.id, row.name);
+      if (employedDuring(row, fromStr, toStr)) employedPresent.add(row.id);
     }
   }
+
+  // Helpers / 杂工 (owner 2026-11-11): kept in the hours, left out of production
+  // efficiency, no personal efficiency. Before is_helper exists: nobody.
+  const helperIds = await helperWorkerIds(c.var.DB);
+  // Production efficiency (helpers out) and Overall (everyone), % to one decimal.
+// Owner 2026-12-09 「全场都show overall helper 也要有output的」: Overall everywhere — helpers count on both sides and have their own efficiency.
+  // efficiencyPct is therefore the Overall figure; the helper minutes stay as data.
+  const effPair = (work: number, prod: number, hw: number, _hp: number) => ({
+    efficiencyPct: work > 0 ? Math.round((prod / work) * 1000) / 10 : 0,
+    overallPct: work > 0 ? Math.round((prod / work) * 1000) / 10 : 0,
+    helperWorkingMinutes: hw,
+  });
 
   // ---- Build daily array sorted ascending by date.
   const daily = Array.from(byDate.entries())
@@ -704,8 +826,10 @@ app.get("/", async (c) => {
           productionMinutes: w.productionMinutes,
           efficiencyPct:
             w.workingMinutes > 0
-              ? Math.round((w.productionMinutes / w.workingMinutes) * 100)
+              ? Math.round((w.productionMinutes / w.workingMinutes) * 1000) / 10
               : 0,
+          // A helper who scanned that day is a worker that day (owner 2026-11-18).
+          ...(helperIds.has(w.workerId) && w.productionMinutes <= 0 ? { isHelper: true } : {}),
           jobs: w.jobs
             .slice()
             .sort((a, b) => b.productionMinutes - a.productionMinutes),
@@ -729,14 +853,24 @@ app.get("/", async (c) => {
         }))
         .sort((a, b) => b.productionMinutes - a.productionMinutes);
 
+      // Earned minutes count only for people who logged production hours that
+      // day: outsource (paid by piece), cards with no PIC and work whose hours
+      // land at punch-out stay out (owner 2026-11-17).
+      let production = 0;
+      let hw = 0;
+      let hp = 0;
+      for (const w of workers) {
+        if (w.workingMinutes > 0) production += w.productionMinutes;
+        if (!w.isHelper) continue;
+        hw += w.workingMinutes;
+        if (w.workingMinutes > 0) hp += w.productionMinutes;
+      }
       return {
         date,
         workingMinutes: cell.workingMinutes,
-        productionMinutes: cell.productionMinutes,
-        efficiencyPct:
-          cell.workingMinutes > 0
-            ? Math.round((cell.productionMinutes / cell.workingMinutes) * 100)
-            : 0,
+        productionMinutes: production,
+        ...effPair(cell.workingMinutes, production, hw, hp),
+        helperProductionMinutes: hp,
         workers,
         jobs,
       };
@@ -744,6 +878,9 @@ app.get("/", async (c) => {
 
   const totalWorking = daily.reduce((s, r) => s + r.workingMinutes, 0);
   const totalProduction = daily.reduce((s, r) => s + r.productionMinutes, 0);
+  const totalHelperWorking = daily.reduce((s, r) => s + r.helperWorkingMinutes, 0);
+  const totalHelperProduction = daily.reduce((s, r) => s + r.helperProductionMinutes, 0);
+  const totalPair = effPair(totalWorking, totalProduction, totalHelperWorking, totalHelperProduction);
 
   const _snap_payload = {
     data: {
@@ -753,11 +890,8 @@ app.get("/", async (c) => {
       totals: {
         workingMinutes: totalWorking,
         productionMinutes: totalProduction,
-        efficiencyPct:
-          totalWorking > 0
-            ? Math.round((totalProduction / totalWorking) * 100)
-            : 0,
-        workerCount: workerIds.size,
+        ...totalPair,
+        workerCount: employedPresent.size,
         // Provenance of the numerator (BUG-2026-08-13-103). `productionMinutes`
         // is EARNED STANDARD time for every card outside `measuredCards`, so
         // the caption must say "standard vs clocked" whenever measuredCards is
@@ -768,81 +902,7 @@ app.get("/", async (c) => {
       daily,
     },
   };
-  // PR 7 — write-back. Errors swallowed; cache is best-effort.
-  try {
-    await writeSnapshot(
-      c.var.DB,
-      snapConfig,
-      orgId,
-      _snap_payload,
-      _snap_currentMax ?? new Date().toISOString(),
-      cacheKey,
-      _snap_sourceRows,
-    );
-  } catch (e) {
-    console.warn("[department-performance-snapshot] write-back failed:", e);
-  }
-
-  // Employee state daily snapshot (2026-06-03). The Employees page state
-  // metrics (Headcount / Working Minutes / Labor Cost / Efficiency) are
-  // point-in-time counts not reconstructible for a PAST period from
-  // current-state-only tables. Capture a daily row from now on, reusing the
-  // totals this handler ALREADY computed — fire-and-forget via waitUntil so
-  // the Employees page render is never slowed (no added compute, no added
-  // fetch on the page). Idempotent on (org_id, snap_date).
-  //
-  // Only capture when this request reflects today's LIVE, FULL-SCOPE state:
-  // the default unfiltered view ending today. A filtered (dept/category) or
-  // past-range view must never be written back as "today's" snapshot.
-  // labor_cost_sen is not computed by this handler → stored as 0 (additive
-  // column; a future labor-cost-aware caller can populate it).
-  // See src/api/lib/employee-state-snapshot.ts and
-  // migrations-postgres/0146_employee_state_snapshots.sql.
-  try {
-    const isFullScope = !departmentCode && !category;
-    const endsToday = toStr === defaultTo;
-    if (isFullScope && endsToday) {
-      const metrics: EmployeeStateMetrics = {
-        activeHeadcount: workerIds.size,
-        totalWorkingMinutes: totalWorking,
-        laborCostSen: 0,
-        avgEfficiencyPct:
-          totalWorking > 0
-            ? Math.round((totalProduction / totalWorking) * 100)
-            : 0,
-        range: { from: fromStr, to: toStr },
-      };
-      const write = writeEmployeeStateSnapshot(
-        c.var.DB,
-        orgId,
-        defaultTo,
-        metrics,
-      ).catch((e) =>
-        console.warn("[employee-state-snapshot] write failed:", e),
-      );
-      if (c.executionCtx?.waitUntil) c.executionCtx.waitUntil(write);
-      else void write;
-    }
-  } catch (e) {
-    console.warn("[employee-state-snapshot] capture skipped:", e);
-  }
-
-  if (summaryView) {
-    return c.json({
-      success: true,
-      data: projectPerformanceSummary(
-        _snap_payload.data as unknown as FullPerfPayload,
-      ),
-    });
-  }
-
-  return c.json({
-    success: true,
-    ..._snap_payload,
-    // Preserve old shape: data field at top level (above).
-    // The original return had `data: {...}` here too.
-    ...{} as Record<string, never>,
-  });
-});
+  return { _snap_payload, totalWorking, totalProduction, totalHelperWorking, totalHelperProduction, totalPair, employedPresent };
+}
 
 export default app;

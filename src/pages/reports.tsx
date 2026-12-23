@@ -1,10 +1,11 @@
+import { isPickableWorker } from "@/lib/worker";
 import { useState, useCallback, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import { cachedFetchJsonResult } from "@/lib/cached-fetch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { formatCurrency, roundSen } from "@/lib/utils";
+import { formatCurrency, roundSen, todayYmdMY } from "@/lib/utils";
 import {
   AlertTriangle,
   BarChart3,
@@ -17,6 +18,7 @@ import {
   FileSpreadsheet,
   RefreshCw,
 } from "lucide-react";
+import { csvBlob } from "@/lib/csv-cell";
 
 // ── Types mirroring API response shapes ──────────────────────────────
 
@@ -122,6 +124,8 @@ type WorkerPerfRow = {
   workingMinutes: number;
   productionMinutes: number;
   efficiencyPct: number;
+  /** Helper / 杂工 (owner 2026-11-11): no personal efficiency — "—". */
+  isHelper?: boolean;
   // Distinct job cards this worker was credited on across the range.
   jobCards: number;
 };
@@ -131,7 +135,10 @@ type DeptPerformanceSummary = {
   totals: {
     workingMinutes: number;
     productionMinutes: number;
+    /** Production efficiency — helpers left out (owner 2026-11-11). */
     efficiencyPct: number;
+    overallPct?: number;
+    helperWorkingMinutes?: number;
     workerCount: number;
     // Numerator provenance — see the block comment above. Optional: a payload
     // served from the snapshot cache written before this shipped has neither.
@@ -192,7 +199,7 @@ type PurchaseOrder = {
 // between tabs and revisiting the page lands on the range they last cared
 // about. Mirrors the pattern in employees.tsx (introduced 2026-05-08).
 function todayStr(): string {
-  return new Date().toISOString().split("T")[0];
+  return todayYmdMY();
 }
 
 function readPersistedDateRange(key: string): { from?: string; to?: string } {
@@ -240,17 +247,7 @@ function downloadCSV(
   headers: string[],
   rows: (string | number)[][]
 ) {
-  const escape = (v: string | number) => {
-    const s = String(v);
-    return s.includes(",") || s.includes('"') || s.includes("\n")
-      ? `"${s.replace(/"/g, '""')}"`
-      : s;
-  };
-  const csv = [
-    headers.map(escape).join(","),
-    ...rows.map((r) => r.map(escape).join(",")),
-  ].join("\n");
-  const blob = new Blob([csv], { type: "text/csv" });
+  const blob = csvBlob([headers, ...rows]);
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -1809,7 +1806,8 @@ function EmployeeReportTab() {
 
   const { workers, perf, attendance } = data;
   const totalWorkers = workers.length;
-  const activeWorkers = workers.filter((w) => w.status === "ACTIVE").length;
+  // Employed today by the one rule (owner 2026-11-21): no test accounts.
+  const activeWorkers = workers.filter((w) => isPickableWorker(w)).length;
 
   // By department
   const deptCount: Record<string, number> = {};
@@ -1864,7 +1862,7 @@ function EmployeeReportTab() {
   // plausible number: the row exists, the measurement does not.
   const deptByWorkerId = new Map(workers.map((w) => [w.id, w.departmentCode]));
   const effRows = perf.workers.map((w) => [
-    w.workerName || w.workerId,
+    w.isHelper ? `${w.workerName || w.workerId} (Helper)` : w.workerName || w.workerId,
     deptByWorkerId.get(w.workerId) ?? "—",
     w.workingMinutes > 0 ? (w.workingMinutes / 60).toFixed(1) : "—",
     w.jobCards,
@@ -2031,7 +2029,10 @@ function EmployeeReportTab() {
             clocked. A worker who clocked nothing in this range reads “—”.
             Range total:{" "}
             {perf.totals.workingMinutes > 0
-              ? `${perf.totals.efficiencyPct}% across ${perf.totals.workerCount} workers`
+              ? `${perf.totals.efficiencyPct}% across ${perf.totals.workerCount} workers` +
+                ((perf.totals.helperWorkingMinutes ?? 0) > 0 && perf.totals.overallPct != null
+                  ? ` (incl. helpers ${((perf.totals.helperWorkingMinutes ?? 0) / 60).toFixed(1)} h)`
+                  : "")
               : "no clocked time recorded"}
             .
           </p>

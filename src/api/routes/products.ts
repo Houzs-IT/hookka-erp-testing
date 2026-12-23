@@ -21,8 +21,11 @@ import { buildAuditStatement } from "../lib/audit";
 import {
   shapeProductBulkRow,
   type ProductBulkImportInput,
-  type ShapedProductBulkRow,
 } from "../lib/product-bulk-import";
+import { todayYmdMY } from "../../lib/utils";
+import { mergeSeatHeightPrices } from "../lib/seat-height-merge";
+import { buildNewModels, NEW_MODELS_PRICE_NOTE, type NmCombo, type NmProduct } from "../../lib/new-models-export";
+import { getFile } from "../lib/supabase-storage";
 
 const app = new Hono<Env>();
 
@@ -337,7 +340,7 @@ function genBomId(): string {
 }
 
 async function fetchProductWithChildren(db: D1Database, id: string) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmdMY();
   const [product, bomsRes, dwtsRes, priceOverlays] = await Promise.all([
     db.prepare("SELECT * FROM products WHERE id = ?").bind(id).first<ProductRow>(),
     db
@@ -453,11 +456,18 @@ const SELLING_PRICE_FIELDS = [
 ];
 
 async function stripSellingPrice<T>(c: Context<Env>, rows: T[]): Promise<T[]> {
-  if (await hasPermission(c, "product-pricing", "read")) return rows;
+  const [canPrice, canCosting, canLedger] = await Promise.all([
+    hasPermission(c, "product-pricing", "read"),
+    hasPermission(c, "product-costing", "read"),
+    hasPermission(c, "cost-ledger", "read"),
+  ]);
+  // #1631 locked cost to the costing gate (routes/product-costing.ts requireCostingRead) but only in the UI.
+  const hide = [...(canPrice ? [] : SELLING_PRICE_FIELDS), ...(canCosting || canLedger ? [] : ["costPriceSen"])];
+  if (!hide.length) return rows;
   return rows.map((row) => {
     if (!row || typeof row !== "object") return row;
     const out = { ...(row as Record<string, unknown>) };
-    for (const f of SELLING_PRICE_FIELDS) delete out[f];
+    for (const f of hide) delete out[f];
     return out as T;
   });
 }
@@ -477,7 +487,7 @@ app.get("/", async (c) => {
       .all<{ id: string; code: string; name: string }>();
     return c.json({ success: true, data: matches.results ?? [] });
   }
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmdMY();
   const [products, boms, dwts, tpls, priceOverlays] = await Promise.all([
     c.var.DB.prepare(
       "SELECT * FROM products WHERE orgId = ? AND status = 'ACTIVE' ORDER BY code",
@@ -569,6 +579,126 @@ app.get("/", async (c) => {
 //
 // Registered BEFORE /:id so Hono's trie picks the right handler.
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// GET /api/products/new-models?from=YYYY-MM-DD&to=YYYY-MM-DD
+// The Catalog's "Export new models" download (owner 2026-11-10): models whose
+// first SKU was CREATED in the range (products.created_at, the owner's pick),
+// one per family, with the Catalog cover photo inlined as a data URL and the
+// master prices / sofa combos as text. Read-only. Prices ride only for
+// product-pricing:read and combos only for sofa-combos:read, the same gates as
+// the Products list and the Sofa Combo page. Registered BEFORE /:id.
+// ---------------------------------------------------------------------------
+const NEW_MODELS_MAX_PHOTO_BYTES = 600 * 1024;
+app.get("/new-models", async (c) => {
+  const denied = await requirePermission(c, "products", "read");
+  if (denied) return denied;
+  const from = c.req.query("from") || "";
+  const to = c.req.query("to") || "";
+  const ymd = /^\d{4}-\d{2}-\d{2}$/;
+  if (!ymd.test(from) || !ymd.test(to) || from > to) {
+    return c.json({ success: false, error: "from and to must be YYYY-MM-DD, from on or before to" }, 400);
+  }
+  const orgId = getOrgId(c);
+  await ensureProductCreatedAtColumn(c.var.DB);
+  const today = todayYmdMY();
+  const [rowsRes, overlays, canPrice, canCombo] = await Promise.all([
+    c.var.DB.prepare(
+      `SELECT * FROM products WHERE orgId = ? AND status = 'ACTIVE' ORDER BY code`,
+    ).bind(orgId).all<ProductRow & { created_at?: string | null; createdAt?: string | null }>(),
+    loadPriceOverlays(c.var.DB, today),
+    hasPermission(c, "product-pricing", "read"),
+    hasPermission(c, "sofa-combos", "read"),
+  ]);
+  const rows = rowsRes.results ?? [];
+  const undated = rows.filter((r) => !(r.created_at ?? r.createdAt)).length;
+  const products: NmProduct[] = rows.map((r) => {
+    const ov = overlays.get(r.id);
+    const base = ov && ov.basePriceSen !== null ? ov.basePriceSen : r.basePriceSen;
+    const seatRaw = ov && ov.seatHeightPricesRaw !== null ? ov.seatHeightPricesRaw : r.seatHeightPrices;
+    return {
+      code: r.code,
+      name: r.name,
+      category: r.category,
+      sizeLabel: r.sizeLabel ?? null,
+      sizeCode: r.sizeCode ?? null,
+      createdAt: (r.created_at ?? r.createdAt) || null,
+      basePriceSen: canPrice ? base : null,
+      seatHeightPrices: canPrice ? parseJson<NmProduct["seatHeightPrices"]>(seatRaw, []) : [],
+    };
+  });
+  let combos: NmCombo[] = [];
+  if (canPrice && canCombo) {
+    const cr = await c.var.DB.prepare(
+      `SELECT scr.baseModel AS "baseModel", scr.componentSizes AS "componentSizes",
+              scr.pricesByHeight AS "pricesByHeight", scr.fabricTier AS "fabricTier", cu.name AS "customerName"
+         FROM sofa_combo_rules scr LEFT JOIN customers cu ON cu.id = scr.customerId
+        WHERE scr.effectiveFrom IS NULL OR scr.effectiveFrom <= ?`,
+    ).bind(today).all<{ baseModel: string; componentSizes: string | null; pricesByHeight: string | null; fabricTier: string | null; customerName: string | null }>()
+      .catch(() => ({ results: [] as never[] }));
+    combos = (cr.results ?? []).map((r) => ({
+      baseModel: r.baseModel,
+      componentSizes: parseJson<string[][]>(r.componentSizes, []),
+      pricesByHeight: parseJson<Record<string, number>>(r.pricesByHeight, {}),
+      fabricTier: r.fabricTier,
+      customerName: r.customerName,
+    }));
+  }
+  // Cover photo per family: lowest sort_order, then newest upload — the
+  // Catalog's own rule. Only families that are actually new are fetched.
+  const prelim = buildNewModels(products, [], new Map(), { from, to });
+  const photos = new Map<string, string | null>();
+  if (prelim.length) {
+    const fams = prelim.map((m) => m.code);
+    const fr = await c.var.DB.prepare(
+      `SELECT * FROM file_assets WHERE orgId = ? AND resourceType = 'modular' AND resourceId IN (${fams.map(() => "?").join(",")})`,
+    ).bind(orgId, ...fams).all<Record<string, unknown>>();
+    const byFam = new Map<string, Record<string, unknown>[]>();
+    for (const f of fr.results ?? []) {
+      const k = String(f.resourceId);
+      const arr = byFam.get(k);
+      if (arr) arr.push(f); else byFam.set(k, [f]);
+    }
+    await Promise.all([...byFam.entries()].map(async ([fam, files]) => {
+      const imgs = files.filter((f) => String(f.contentType || "").startsWith("image/"));
+      imgs.sort((a, b) => {
+        const ao = Number(a.sortOrder ?? a.sort_order ?? 1e9), bo = Number(b.sortOrder ?? b.sort_order ?? 1e9);
+        return ao !== bo ? ao - bo : String(b.uploadedAt || "").localeCompare(String(a.uploadedAt || ""));
+      });
+      photos.set(fam, null);
+      // A missing object (deleted from storage) falls through to the next photo.
+      for (const f of imgs) {
+        if (Number(f.sizeBytes || 0) > NEW_MODELS_MAX_PHOTO_BYTES) continue;
+        try {
+          const obj = await getFile(c.env, String(f.r2Key));
+          if (!obj) continue;
+          const buf = new Uint8Array(await new Response(obj.body).arrayBuffer());
+          let bin = "";
+          for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+          photos.set(fam, `data:${String(f.contentType)};base64,${btoa(bin)}`);
+          return;
+        } catch {
+          /* storage unavailable or object gone — try the next photo */
+        }
+      }
+    }));
+  }
+  const models = buildNewModels(products, combos, photos, { from, to }, { pricesIncluded: canPrice });
+  return c.json({
+    success: true,
+    data: {
+      source: "Hookka ERP · Products Catalog · new models",
+      from,
+      to,
+      measuredOn: today,
+      basis: "products.created_at",
+      undatedProducts: undated,
+      pricesIncluded: canPrice,
+      priceNote: canPrice ? NEW_MODELS_PRICE_NOTE : "Prices left out: this login has no product-pricing permission.",
+      models,
+    },
+  });
+});
+
 app.get("/setup-incomplete", async (c) => {
   const denied = await requirePermission(c, "products", "read");
   if (denied) return denied;
@@ -717,7 +847,7 @@ app.post("/", async (c) => {
         500,
       );
     }
-    return c.json({ success: true, data: created }, 201);
+    return c.json({ success: true, data: (await stripSellingPrice(c, [created]))[0] }, 201);
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);
   }
@@ -797,30 +927,6 @@ app.post("/bulk-import", async (c) => {
   let created = 0;
   let updated = 0;
 
-  // Replace only the materials the sheet named; queued after the product's
-  // own INSERT/UPDATE so the FK holds inside the one batch. One DELETE + one
-  // multi-row INSERT per product: batch() runs statements one by one, and a
-  // full sheet (360 SKUs × 9 materials) would otherwise be ~6k round trips.
-  const pushMaterials = (productId: string, materials: ShapedProductBulkRow["materials"]) => {
-    if (!materials?.length) return;
-    statements.push(
-      c.var.DB.prepare(
-        `DELETE FROM bom_components WHERE productId = ? AND materialName IN (${materials.map(() => "?").join(", ")})`,
-      ).bind(productId, ...materials.map((m) => m.materialName)),
-    );
-    const keep = materials.filter((m) => m.qtyPerUnit > 0);
-    if (keep.length === 0) return;
-    statements.push(
-      c.var.DB.prepare(
-        `INSERT INTO bom_components (id, productId, materialCategory, materialName,
-           qtyPerUnit, unit, wastePct)
-         VALUES ${keep.map(() => "(?, ?, ?, ?, ?, ?, 0)").join(", ")}`,
-      ).bind(
-        ...keep.flatMap((m) => [genBomId(), productId, m.materialCategory, m.materialName, m.qtyPerUnit, m.unit]),
-      ),
-    );
-  };
-
   rows.forEach((raw, i) => {
     const shaped = shapeProductBulkRow(raw ?? {});
     if (!shaped.ok) {
@@ -882,7 +988,6 @@ app.post("/bulk-import", async (c) => {
           merged.id,
         ),
       );
-      pushMaterials(merged.id, r.materials);
       if (renaming) codeToState.delete(prior.code);
       codeToState.set(r.code, merged);
       idToState.set(merged.id, merged);
@@ -937,7 +1042,6 @@ app.post("/bulk-import", async (c) => {
           nowIso,
         ),
       );
-      pushMaterials(id, r.materials);
       codeToState.set(r.code, fresh);
       idToState.set(id, fresh);
       created++;
@@ -1168,7 +1272,7 @@ app.put("/:id", async (c) => {
     await c.var.DB.batch(statements);
 
     const updated = await fetchProductWithChildren(c.var.DB, id);
-    return c.json({ success: true, data: updated });
+    return c.json({ success: true, data: (await stripSellingPrice(c, [updated]))[0] });
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);
   }
@@ -1205,7 +1309,7 @@ app.delete("/:id", async (c) => {
     .run();
 
   const updated = await fetchProductWithChildren(c.var.DB, id);
-  return c.json({ success: true, data: updated });
+  return c.json({ success: true, data: (await stripSellingPrice(c, [updated]))[0] });
 });
 
 // ---------------------------------------------------------------------------
@@ -1363,7 +1467,7 @@ app.post("/:productId/prices", async (c) => {
     //     (the most recent existing row already plays the baseline role)
     //   - the new row is back-dated or effective today
     //     (the new row itself is the source of truth from today onward)
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayYmdMY();
     if (effectiveFrom > today) {
       const existingHistory = await c.var.DB.prepare(
         "SELECT id FROM product_prices WHERE productId = ? LIMIT 1",
@@ -1403,10 +1507,27 @@ app.post("/:productId/prices", async (c) => {
     }
 
     const id = genPriceRowId();
-    const seatJson =
-      body.seatHeightPrices === undefined || body.seatHeightPrices === null
+    // `seatHeightPricesMode: "merge"` (the AI connector's only way in): the sent
+    // (height, tier) entries are merged over the price in force on effectiveFrom, so
+    // a cell can change or be added but none can be dropped, and a field left out of
+    // the body keeps the value in force (the plain call below writes NULL for it).
+    const merge =
+      body.seatHeightPricesMode === "merge" && Array.isArray(body.seatHeightPrices);
+    const inForce = merge
+      ? await resolveProductPriceAsOf(c.var.DB, productId, effectiveFrom)
+      : null;
+    const seatJson = merge
+      ? JSON.stringify(
+          mergeSeatHeightPrices(
+            inForce?.seatHeightPrices ?? [],
+            body.seatHeightPrices as SeatHeightPrice[],
+          ),
+        )
+      : body.seatHeightPrices === undefined || body.seatHeightPrices === null
         ? null
         : JSON.stringify(body.seatHeightPrices);
+    const basePriceSen = merge && body.basePriceSen === undefined ? (inForce?.basePriceSen ?? null) : (body.basePriceSen ?? null);
+    const price1Sen = merge && body.price1Sen === undefined ? (inForce?.price1Sen ?? null) : (body.price1Sen ?? null);
 
     await c.var.DB.prepare(
       `INSERT INTO product_prices
@@ -1417,8 +1538,8 @@ app.post("/:productId/prices", async (c) => {
       .bind(
         id,
         productId,
-        body.basePriceSen ?? null,
-        body.price1Sen ?? null,
+        basePriceSen,
+        price1Sen,
         seatJson,
         effectiveFrom,
         body.notes ?? null,

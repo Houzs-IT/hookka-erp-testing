@@ -1,13 +1,7 @@
 # Delivery & Consignment — Module Guide
 
-> **Last verified: 2026-10-20** (branch `design/mobile-delivery-redesign`): the customer-notice helpers (`sendCustomerNotice`, `renderDeliveredInvoicePdf`) moved unchanged from `delivery/index.tsx` to `src/lib/delivery-customer-notice.ts` (shared with the phone Delivery screens); the `DeliveryPage`, `runBulkDoTransition`, `resendCustomerNotice` / `warnIfNoCustomerEmail`, `detailLive`, `lineSpec` anchors re-derived after that move; `app.post("/packing-list-first")` re-anchored to `delivery-orders.ts:2139` (it had drifted on staging before this branch). Nothing else re-checked.
+> **Last verified: 2026-10-20** (branch `claude/t006-idempotency-main-0d4efa`, T-006 R10): `runBulkDoTransition` `:3059`, `detailLive` `:3710`, `lineSpec` `:3743` re-anchored after the DO create gained an Idempotency-Key. Nothing else re-checked.
 > **Last verified: 2026-10-17** (branch `feat/finance-notes-post`): `app.post("/packing-list-first")` re-anchored to `delivery-orders.ts:2104` (the void-and-reissue backfill above it now skips invoices with an issued credit / debit note). Nothing else re-checked.
-> **Last verified: 2026-10-09** (branch `feat/dashboard-month-static-kpis`): the `app.post("/packing-list-first")` anchor re-derived after `/stats` and `/pending-value` gained the dashboard's daily save. Nothing else re-checked.
-> **Last verified: 2026-09-30** (branch `test/bug06-do-guard-behavioural`, BUG-2026-09-30-223): `createDeliveryOrderForPOs` `_helpers.ts:2242` and `validateDoComposition` `:2113` re-derived; create now guards every production order named in `items` as well as `productionOrderIds`. Nothing else re-checked.
-> **Last verified: 2026-10-12** (branch `fix/credit-no-dispatch-check`, BUG-2026-10-12-282): the two credit gate rows; dispatch no longer runs the gate. Nothing else re-checked.
-> **Last verified: 2026-09-28** (branch `feat/customer-credit-control`, BUG-34) — anchors for `DeliveryPage`, `runBulkDoTransition`, `resendCustomerNotice` / `warnIfNoCustomerEmail`, `detailLive`, `lineSpec` re-derived; credit gate rows added. Nothing else re-checked.
-> **Last verified: 2026-09-25** (branch `chore/sync-staging-from-main-0925`) — `POST /packing-list-first` anchor re-derived against the staging←main merge; nothing else re-checked.
-
 > **Last verified: 2026-10-15** (review fixes on `fix/bug06-do-duplicate-guard-main`): `createDeliveryOrderForPOs` production-order lookup is org-scoped and refuses lines whose `productionOrderId` is missing or not among the loaded orders. Nothing else re-checked.
 > **Last verified: 2026-10-07** (branch `fix/bug06-do-duplicate-guard-main`, BUG-2026-09-30-223): `validateDoComposition` `_helpers.ts:2094` and `createDeliveryOrderForPOs` `:2223` re-derived; create now guards every production order in `productionOrderIds` and `items`; the Consignment page's Transfer-to-DO is now "Create Consignment Note". Nothing else re-checked.
 > **Last verified: 2026-09-22** (branch `fix/delivery-loading-gate-po-paging`, BUG-2026-09-22-004) — the page's
@@ -50,6 +44,15 @@ approve/reject proposals (POD chasing, delivered-not-invoiced, cheapest-3PL rout
 deliver write `stock_movements` and read `fg_units`, and fire idempotent customer emails
 (dispatch → DO PDF, delivered → Invoice PDF). Money is integer sen.
 
+**Mark Delivered needs no Proof of Delivery** (owner 2026-11-11): the row menu, the drawer and the
+DO page move the DO straight to DELIVERED; the POD form (receiver name, signature, photos) is only
+the optional "Capture POD" button on the DO page.
+
+**Pre- / post-delivery quality photos** (owner YH 2026-11-30): two optional cards on the DO page
+(`DeliveryQualityPhotos`, `src/components/flow-files.tsx`) — Take photo (rear camera) or Add files, stored in
+`/api/files` as `DO_PRE_DELIVERY` / `DO_POST_DELIVERY` against the DO id, gated by `delivery-orders`
+(`src/lib/flow-files.ts`). Shown read-only on the DO's invoice (DI only; an SI has no DO). No status move waits on them.
+
 ## Entry points
 - Pages
   - `/delivery` → `src/pages/delivery/index.tsx:882` (`DeliveryPage`) — DO workbench **and** the whole
@@ -58,7 +61,7 @@ deliver write `stock_movements` and read `fg_units`, and fire idempotent custome
   - DO detail **drawer** (right slide-over, opened from a row) → chrome `src/components/ui/document-detail-drawer.tsx`,
     model `src/lib/document-drawer.ts`, body inline in `delivery/index.tsx` (was a centred modal until 2026-08-08)
   - Delivery Agent tab → `src/pages/delivery/agent-tab.tsx:128` (`DeliveryAgentTab`; rendered inline when `pageTab==="agent"`)
-  - `/consignment/note` → `src/pages/consignment/note.tsx:454` (`ConsignmentNotePage`; CN workbench, DO-parity)
+  - `/consignment/note` → `src/pages/consignment/note.tsx:462` (`ConsignmentNotePage`; CN workbench, DO-parity)
   - CO list/create/edit/detail/return → `src/pages/consignment/{index,create,edit,detail,return}.tsx`
 - API routes
   - DO routes → `src/api/routes/delivery-orders.ts` (3010 lines) — **handlers only**; every shared
@@ -82,57 +85,67 @@ deliver write `stock_movements` and read `fg_units`, and fire idempotent custome
 - Cross-reads: `sales_orders`, `fg_units`, `stock_movements`, `invoices`, `cost_ledger` (append-only).
 - Relationships: dispatch/deliver writes `stock_movements` + reads `fg_units`; DELIVERED→INVOICED builds an
   invoice (`buildDoDeliveredSoAndInvoice` `_helpers.ts:1558`) and cascades the SO. DOs/CNs chain through a `hubId` composition guard
-  (`validateDoComposition` `_helpers.ts:2113` on create and edit).
+  (`validateDoComposition` `_helpers.ts:2094` on create and edit).
 - DO ids/nos generated by `genDoId` (`_helpers.ts:630`) / `genNextDoNo` (`:642`); rows shaped by `rowToOrder` (`:461`) / `rowToOrderList` (`:595`) / `rowToItem` (`:317`) — all in `_helpers.ts`.
 
 ## Core flows
-1. **Create DO from POs** — `app.post("/")` `delivery-orders.ts:1939` → `createDeliveryOrderForPOs` (`_helpers.ts:2242`), after
-   `validateDoComposition` (`_helpers.ts:2113`) enforces the once-only-delivery, customer and hub guards over every production order in `productionOrderIds` AND in `items` (BUG-2026-09-30-223). An SO-linked create with none is refused 400 (T-006 R1). PL-first variant: `app.post("/packing-list-first")` (`delivery-orders.ts:2067`).
-2. **Status transition + edit** — `app.put("/:id")` `delivery-orders.ts:2949` → `applyDeliveryOrderUpdate` (`_helpers.ts:4194`); every
+1. **Create DO from POs** — `app.post("/")` `delivery-orders.ts:852` → `createDeliveryOrderForPOs` (`_helpers.ts:2223`), after
+   `validateDoComposition` (`_helpers.ts:2094`) enforces the once-only-delivery, customer and hub guards over every production order in `productionOrderIds` AND in `items` (BUG-2026-09-30-223). An SO-linked create with none is refused 400. PL-first variant: `app.post("/packing-list-first")` (`delivery-orders.ts:899`).
+2. **Status transition + edit** — `app.put("/:id")` `delivery-orders.ts:2113` → `applyDeliveryOrderUpdate` (`_helpers.ts:4194`); every
    move is checked against `VALID_TRANSITIONS[existing.status]` (`_helpers.ts:4249`). Bulk moves come from FE `runBulkDoTransition`
    (`delivery/index.tsx:3002`). DELIVERED→INVOICED builds SO + invoice via `buildDoDeliveredSoAndInvoice` (`_helpers.ts:1558`) /
    `computeDoInvoiceLines` (`_helpers.ts:1342`).
+2b. **Reverse to Dispatched (HK-0111)** — `app.post("/:id/reverse-to-dispatched")` `delivery-orders.ts:1735`. A DELIVERED / INVOICED DO
+   marked delivered by mistake goes back to LOADED under the same DO number (then Reverse to Pending Dispatch → edit lines → deliver again).
+   One batch: every live invoice of the DO is voided through `buildInvoiceVoidStatements` (`invoices.ts:2188`, the invoice PUT's own void
+   minus the CN release, which a DO invoice never has), then `buildDoUndeliverStatements` (`_helpers.ts:1266`) moves fg_units DELIVERED→LOADED,
+   hands the FIFO COGS back as `DELIVERY_ORDER_UNDELIVER` rows, steps SOs to SHIPPED and clears `deliveredAt` / `deliveredEmailAt`. Refuses
+   (writes nothing) on a payment, an issued credit / debit note, an e-invoice SUBMITTED / VALID, or any Delivery Return on the DO. Not a
+   `VALID_TRANSITIONS` edge — a PUT to LOADED from DELIVERED is still refused. Every FG_DELIVERED replay (`consumeFGBatchesForDO` idempotency,
+   cancel, return) reads net of the undeliver rows via `liveDeliveredSlices` (`lib/do-cost-cascade.ts:71`), so deliver → reverse → deliver
+   is repeatable. Row menu: `delivery/index.tsx:4617`.
 3. **Customer notice (backend safety-net)** — any transition calls `fireCustomerNoticeBestEffort` (`_helpers.ts:131`),
    which fire-and-forgets `queueDoCustomerNotice` (`_helpers.ts:3637`). Idempotency = atomic `UPDATE … WHERE dispatchEmailAt/deliveredEmailAt IS NULL`;
-   whichever caller (QR scan, bulk action, FE button) wins the claim sends exactly one email. Manual re-send: `app.post("/:id/resend-notice")` (`delivery-orders.ts:2536`).
+   whichever caller (QR scan, bulk action, FE button) wins the claim sends exactly one email. Manual re-send: `app.post("/:id/resend-notice")` (`delivery-orders.ts:1449`).
 4. **Delivery Agent** — `app.get("/brief.json")` (`delivery-agent.ts:144`) serves `collectDeliveryBrief` (`lib/:633`);
    `app.post("/proposals/generate")` (`:165`) → `generateDeliveryProposals` (`lib/:868`); approve `:260` / reject just below.
    Cheapest-3PL routing via `loadStateRateCard` / `cheapestForState` in `src/api/lib/delivery-agent.ts`.
 5. **Consignment Note** — `app.post("/")` `consignment-notes.ts:798` (create), `app.post("/:id/return")` (`:1073`),
    `app.post("/:id/convert-to-invoice")` (`:1419`), `app.post("/:id/notify-customer")` (`:1771`), `app.put("/:id")` (`:2109`).
 
+**Editing what is on a DO or a packing list (owner 2026-12-21).** A DRAFT DO's lines are edited in the drawer (Edit DO; tick several in Add Items, tick lines to remove); the full DO page's "Edit DO" button opens it as `/delivery?editDO=<id>`. A packing list's edit dialog adds / removes DOs (`PUT /api/packing-lists/:id {doIds}`: DRAFT DOs only, on no other list, never empty; totals recomputed) besides driver / lorry / 3PL.
+
+
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `DeliveryPage` | `src/pages/delivery/index.tsx:748` | DO workbench + 3PL + agent, `pageTab` toggle |
-| `runBulkDoTransition` | `src/pages/delivery/index.tsx:2938` | FE bulk status move (all guards/cascades); its credit override prompt no longer fires at dispatch (BUG-2026-10-12-282) |
-| `askCreditOverride` / `isCreditBlock` | `src/pages/delivery/credit-override.tsx` | Credit block dialog (BUG-34): shows why, takes the override reason when the server allows it |
-| `checkCustomerCredit` / `gateCredit` | `src/api/lib/customer-credit.ts` | THE customer credit gate (overdue by term + limit incl. undelivered DOs), run at DO create and packing-list-first (not at dispatch, BUG-2026-10-12-282) |
-| `resendCustomerNotice` / `warnIfNoCustomerEmail` | `delivery/index.tsx:2827 / :2809` | Feature A per-DO resend / Feature B no-email warning |
+| `DeliveryPage` | `src/pages/delivery/index.tsx:918` | DO workbench + 3PL + agent, `pageTab` toggle |
+| `runBulkDoTransition` | `src/pages/delivery/index.tsx:3206` | FE bulk status move (all guards/cascades) |
+| `resendCustomerNotice` / `warnIfNoCustomerEmail` | `delivery/index.tsx:3075 / :3057` | Feature A per-DO resend / Feature B no-email warning |
 | `columns` (DataGrid) | `src/pages/delivery/index.tsx` (~3.9k) | DO grid column defs |
 | `getContextMenuItems` | `src/pages/delivery/index.tsx` (~4.4k) | THE DO status table — row menu **and** the drawer's action bar |
-| `detailLive` | `src/pages/delivery/index.tsx:3599` | Drawer's document re-read from the list; its bar filtered from the row menu |
-| `lineSpec` | `src/pages/delivery/index.tsx:3632` | One-line build spec per DO line, via the shared `buildSpec` |
+| `detailLive` | `src/pages/delivery/index.tsx:3896` | Drawer's document re-read from the list; its bar filtered from the row menu |
+| `lineSpec` | `src/pages/delivery/index.tsx:3929` | One-line build spec per DO line, via the shared `buildSpec` |
 | `drawerActionBar` / `drawerLineSpec` / `DRAWER_DOC_CONFIG` | `src/lib/document-drawer.ts` | Drawer model: full-page route, action-bar filter, spec-line delegation |
 | `DocumentDetailDrawer` | `src/components/ui/document-detail-drawer.tsx` | Shared slide-over chrome (chrome only, no domain knowledge) |
 | 3PL Providers block | `src/pages/delivery/index.tsx` (~6.5k) | `pageTab==="3pl"` list + Create/Edit dialog |
 | `DeliveryAgentTab` | `src/pages/delivery/agent-tab.tsx:128` | Brief strip + proposal approve/reject |
-| `ConsignmentNotePage` | `src/pages/consignment/note.tsx:454` | CN workbench (DO-parity mirror) |
+| `ConsignmentNotePage` | `src/pages/consignment/note.tsx:462` | CN workbench (DO-parity mirror) |
 | `VALID_TRANSITIONS` | `delivery-orders/_helpers.ts:87` | DO status machine |
 | `fireCustomerNoticeBestEffort` | `delivery-orders/_helpers.ts:131` | Backend notice safety-net (waitUntil) |
-| `createDeliveryOrderForPOs` | `delivery-orders/_helpers.ts:2242` | Build a DO from POs |
-| `validateDoComposition` | `delivery-orders/_helpers.ts:2035` | Hub-integrity composition guard |
+| `createDeliveryOrderForPOs` | `delivery-orders/_helpers.ts:2223` | Build a DO from POs |
+| `validateDoComposition` | `delivery-orders/_helpers.ts:2094` | Hub-integrity composition guard |
 | `applyDeliveryOrderUpdate` | `delivery-orders/_helpers.ts:4194` | DO edit + transition apply |
 | `buildDoDeliveredSoAndInvoice` / `computeDoInvoiceLines` | `delivery-orders/_helpers.ts:1558 / 1342` | DELIVERED→INVOICED SO + invoice build |
 | `queueDoCustomerNotice` | `delivery-orders/_helpers.ts:3637` | Recipient chain + idempotent email claim |
-| `app.post("/packing-list-first")` | `src/api/routes/delivery-orders.ts:2139` | PL-first auto-split create |
-| `createPackingListCore` | `src/api/routes/packing-lists.ts:628` | Truck-run packing-list build |
+| `app.post("/packing-list-first")` | `src/api/routes/delivery-orders.ts:923` | PL-first auto-split create |
+| `createPackingListCore` | `src/api/routes/packing-lists.ts:637` | Truck-run packing-list build |
 | `collectDeliveryBrief` / `generateDeliveryProposals` | `src/api/lib/delivery-agent.ts:633 / 868` | Agent brief + proposals |
 | `cheapestForState` / `loadStateRateCard` | `src/api/lib/delivery-agent.ts` | Cheapest-3PL routing |
 | `ensureThreePlStateRatesSchema` | `src/api/routes/three-pl-state-rates.ts:43` | 3PL rate-card self-apply |
 | `ensureDeliveryAgentTables` | `src/api/lib/delivery-agent.ts` | Creates `delivery_proposals` / `delivery_briefs` |
 | CN create / return / convert-to-invoice / edit | `consignment-notes.ts:798 / 1073 / 1419 / 2109` | CN lifecycle handlers |
-| CN packing list build | `src/api/routes/cn-packing-lists.ts:663` | POST create CN packing list |
+| CN packing list build | `src/api/routes/cn-packing-lists.ts:661` | POST create CN packing list |
 | Drivers CRUD | `src/api/routes/drivers.ts:72 / 143 / 211 / 300` | In-house driver list / create / update / delete |
 
 ## Gotchas
@@ -161,10 +174,11 @@ deliver write `stock_movements` and read `fg_units`, and fire idempotent custome
 - **New DB columns = snake_case** + a `column-rename-map.json` entry or the write 400s "Invalid request body". Notify/incomplete
   columns are runtime self-applied (`ensureNotifyEmailColumns` / `ensureDeliveryIncompleteColumn`), not by migration file alone.
 - **QR sticker URLs encode `window.location.origin`** (print-time domain); scanning is path-based + domain-agnostic. See `tests/do-qr-public.test.mjs`.
+- **Delivery Return → Repair & Redeliver checks both calls (BUG-2026-11-09-435).** `delivery-returns/detail.tsx` used to toast "Service case opened" and navigate even when the service-case create or `/set-outcome` was refused; each now checks `res.ok` and shows the server's reason. Quantity / rate / box-size inputs on `delivery/index.tsx` carry `inputMode`, and the vehicle form's capacity / rate / box inputs gained `min={0}`. Test: `tests/fe-quality-batch-a.test.mjs`.
 
 ## Common tasks (mini-playbook)
 - **Add a field to a DO** → runtime `ALTER … ADD COLUMN IF NOT EXISTS` (pattern `ensureNotifyEmailColumns` `_helpers.ts:3567`)
-  awaited before the first write in `app.put("/:id")` (`delivery-orders.ts:2949`); persist in `applyDeliveryOrderUpdate` (`_helpers.ts:4194`); surface in
+  awaited before the first write in `app.put("/:id")` (`delivery-orders.ts:2113`); persist in `applyDeliveryOrderUpdate` (`_helpers.ts:4194`); surface in
   `rowToOrder` (`_helpers.ts:461`) / `rowToOrderList` (`:595`); render in the `delivery/index.tsx` grid columns. snake_case + rename-map if camelCase. Mirror in CN if applicable.
 - **Change the DO status cascade** → edit `VALID_TRANSITIONS` (`_helpers.ts:87`) + `applyDeliveryOrderUpdate` (`_helpers.ts:4194`); keep the
   DELIVERED→INVOICED build (`buildDoDeliveredSoAndInvoice` `_helpers.ts:1558`) and `fireCustomerNoticeBestEffort` (`_helpers.ts:131`) in sync.

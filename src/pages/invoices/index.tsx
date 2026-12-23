@@ -1,13 +1,16 @@
 import { useState, useCallback, useMemo, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { isInvoiceableDo } from "@/lib/invoiceable-do";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { DataGrid } from "@/components/ui/data-grid";
 import type { Column, ContextMenuItem } from "@/components/ui/data-grid";
+import { isCancelledStatusRow } from "@/lib/grid-layout";
+import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabValueSen } from "@/lib/status-tab-strip";
-import { formatCurrency } from "@/lib/utils";
-import { fetchAllPages } from "@/lib/fetch-all-pages";
+import { formatCurrency, todayYmdMY } from "@/lib/utils";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import {
   Plus,
@@ -24,12 +27,14 @@ import {
 } from "lucide-react";
 import type { Invoice } from "@/types";
 import { fetchJson } from "@/lib/fetch-json";
+import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { mutationWithData } from "@/lib/schemas/common";
 import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { useToast } from "@/components/ui/toast";
 import { moneyFieldToSen, firstMoneyFieldError } from "@/lib/money-field";
 import { buildInvoiceDetailRows } from "@/lib/invoice-detail-export";
-import { InvoicePriceImportModal } from "@/components/invoice-price-import-modal";
+import { fetchAllPages } from "@/lib/fetch-all-pages";
+import { DocImportDialog } from "@/components/doc-import-dialog";
 
 const InvoiceMutationSchema = mutationWithData(InvoiceSchema);
 
@@ -58,6 +63,7 @@ const INVOICE_SEARCH_KEYS = [
 ];
 
 export default function InvoicesPage() {
+  const invoiceIdem = useIdempotencyKey();
   const [showPriceImport, setShowPriceImport] = useState(false);
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -97,18 +103,24 @@ export default function InvoicesPage() {
     return qs.toString();
   })();
 
-  const { data: invResp, loading, refresh: refreshInvoices } = useCachedJson<{
+  const { data: invResp, loading, error: invError, refresh: refreshInvoices } = useCachedJson<{
     success?: boolean;
     data?: Invoice[];
     page?: number;
     limit?: number;
     total?: number;
   }>(
-    gridSearch.trim()
-      ? `/api/invoices?search=${encodeURIComponent(gridSearch.trim())}`
-      : filterQs
-        ? `/api/invoices?${filterQs}`
-        : `/api/invoices?page=${page}&limit=${PAGE_SIZE}`,
+    // Search and filters run server-side over the WHOLE table and are paged
+    // like the plain browse view. They used to ask limit=2000 with no page:
+    // the server clamps to 500, so matches past 500 never showed, and Prev /
+    // Next changed the page number without changing the rows.
+    // Search and the filters combine, so a search inside a status tab stays
+    // inside that tab on every page.
+    `/api/invoices?${[
+      filterQs,
+      gridSearch.trim() ? `search=${encodeURIComponent(gridSearch.trim())}` : "",
+      `page=${page}&limit=${PAGE_SIZE}`,
+    ].filter(Boolean).join("&")}`,
   );
   // Whole-dataset KPI numbers — bucket counts AND money aggregates.
   // 2026-05-26 audit: outstandingSen / paidMTDSen were previously
@@ -141,6 +153,32 @@ export default function InvoicesPage() {
   );
   const totalInvoicesServer = invResp?.total ?? invoices.length;
   const totalPages = Math.max(1, Math.ceil(totalInvoicesServer / PAGE_SIZE));
+
+  // Review G3 (2026-11-10): the header sort, funnels and Group By judge the
+  // grid's rows, and the grid holds ONE 200-row page of the matches. Unlike
+  // SO / PO / GRN there is no whole-list fetch here (the server pages at 500),
+  // so the grid says "cover the 200 loaded rows of N" and offers "Load all",
+  // which pages through every match (same query as Export). The loaded set
+  // belongs to the response + query it was loaded for, so a refresh or a new
+  // filter / search drops back to the paged view without an effect.
+  const invoiceListQs = [
+    filterQs,
+    gridSearch.trim() ? `search=${encodeURIComponent(gridSearch.trim())}` : "",
+  ].filter(Boolean).join("&");
+  const [allMatches, setAllMatches] = useState<{ resp: unknown; qs: string; rows: Invoice[] } | null>(null);
+  const [loadingAll, setLoadingAll] = useState(false);
+  const loadedAll = allMatches && allMatches.resp === invResp && allMatches.qs === invoiceListQs ? allMatches.rows : null;
+  const loadAllInvoices = async () => {
+    setLoadingAll(true);
+    try {
+      const rows = await fetchAllPages<Invoice>(`/api/invoices?${invoiceListQs}`);
+      setAllMatches({ resp: invResp, qs: invoiceListQs, rows });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't load every invoice");
+    } finally {
+      setLoadingAll(false);
+    }
+  };
 
   // ---- Status tab strip (count + money per state) ------------------------
   // This strip IS the status filter — there is no separate Status dropdown, so
@@ -180,13 +218,37 @@ export default function InvoicesPage() {
   }, [statusStripResp]);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const { data: doResp, refresh: refreshDOs } = useCachedJson<{ success?: boolean; data?: { id: string; doNo: string; customerName: string; status: string }[] }>(showCreateModal ? "/api/delivery-orders" : null);
+  const { data: doResp, refresh: refreshDOs } = useCachedJson<{ success?: boolean; data?: { id: string; doNo: string; customerName: string; status: string; deliveryIncomplete?: boolean | null }[] }>(showCreateModal ? "/api/delivery-orders" : null);
+  // Only the DOs the server will actually invoice (BUG-2026-11-27-591): the
+  // list used to include LOADED ones, which POST /api/invoices refuses.
   const deliveryOrders = useMemo(() => {
     const all = doResp?.success ? doResp.data ?? [] : Array.isArray(doResp) ? doResp : [];
-    return all.filter((o) => o.status === "DELIVERED" || o.status === "LOADED");
+    return all.filter(isInvoiceableDo);
   }, [doResp]);
   const [selectedDOId, setSelectedDOId] = useState("");
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  // "Convert to Invoice" on a DO's page lands here with ?createFromDo=<id>
+  // (BUG-2026-11-27-595): open this same dialog with that DO picked, so the
+  // invoice is created by the one real path (POST /api/invoices), never by a
+  // bare DO status flip. The param is removed once read.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const createFromDo = searchParams.get("createFromDo");
+  /* eslint-disable react-hooks/set-state-in-effect -- one-time hand-off from the URL (an external source); the param is removed in the same pass, so this cannot cascade */
+  useEffect(() => {
+    if (!createFromDo) return;
+    setSelectedDOId(createFromDo);
+    setCreateError(null);
+    setShowCreateModal(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete("createFromDo");
+    setSearchParams(next, { replace: true });
+  }, [createFromDo, searchParams, setSearchParams]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+  // A DO handed over by the link but not invoiceable (not DELIVERED, held
+  // for paperwork, already invoiced): say so instead of a blank pick.
+  const preselectMissing =
+    !!selectedDOId && !!doResp && !deliveryOrders.some((d) => d.id === selectedDOId);
 
   // Filters — state declared above (before the list/stats fetches) so both
   // fetches carry them server-side.
@@ -206,7 +268,7 @@ export default function InvoicesPage() {
   useEffect(() => {
     setPage(1);
     setSelectedInvoices([]);
-  }, [filterStatus, filterCustomer, filterDateFrom, filterDateTo]);
+  }, [filterStatus, filterCustomer, filterDateFrom, filterDateTo, gridSearch]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // Full customer list (id + name + email) for the filter dropdown AND the
@@ -215,7 +277,7 @@ export default function InvoicesPage() {
   // used the NAME as the option value (broke the ?customerId= server filter).
   const { data: custResp } = useCachedJson<{
     success?: boolean;
-    data?: { id: string; name: string; email?: string | null }[];
+    data?: { id: string; code?: string; name: string; email?: string | null }[];
   }>("/api/customers");
   const customers = useMemo(() => {
     const list = custResp?.success ? custResp.data ?? [] : [];
@@ -249,7 +311,7 @@ export default function InvoicesPage() {
   const [payingInvoiceId, setPayingInvoiceId] = useState<string | null>(null);
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentDate, setPaymentDate] = useState(
-    new Date().toISOString().split("T")[0]
+    todayYmdMY()
   );
   const [paymentReference, setPaymentReference] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("BANK_TRANSFER");
@@ -266,21 +328,24 @@ export default function InvoicesPage() {
 
   const openCreate = () => {
     refreshDOs();
+    setCreateError(null);
     setShowCreateModal(true);
   };
 
   const createInvoice = async () => {
-    if (!selectedDOId) return;
+    if (!selectedDOId || preselectMissing) return;
     setCreating(true);
+    setCreateError(null);
     try {
       // Sprint 3 #4 — idempotency. A retry of the create-invoice POST
       // could fan out two invoice rows for the same DO. Send a UUID so
-      // the server returns the cached response on retry.
-      const data = await fetchJson("/api/invoices", InvoiceMutationSchema, {
+      // the server returns the cached response on retry. The key is held
+      // across a lost response, so it must not be minted per click.
+      const data = await invoiceIdem.withKey((key) => fetchJson("/api/invoices", InvoiceMutationSchema, {
         method: "POST",
-        headers: { "Idempotency-Key": crypto.randomUUID() },
+        headers: { "Idempotency-Key": key },
         body: { deliveryOrderId: selectedDOId },
-      });
+      }));
       if (data.success && data.data?.id) {
         setShowCreateModal(false);
         setSelectedDOId("");
@@ -291,8 +356,9 @@ export default function InvoicesPage() {
         refreshInvStats();
         navigate(`/invoices/${data.data.id}`);
       }
-    } catch {
-      // surface in form via creating state — caller renders generic error
+    } catch (err) {
+      // Show the server's reason (e.g. "already invoiced") in the dialog.
+      setCreateError(err instanceof Error && err.message ? err.message : "Couldn't create the invoice. Please try again.");
     } finally {
       setCreating(false);
     }
@@ -558,14 +624,14 @@ export default function InvoicesPage() {
   // server fetch sent it as ?customerId= — the SQL matched nothing and the
   // list went blank the moment a customer was picked).
   const filteredInvoices = useMemo(() => {
-    return invoices.filter((inv) => {
+    return (loadedAll ?? invoices).filter((inv) => {
       if (filterStatus && inv.status !== filterStatus) return false;
       if (filterCustomer && inv.customerId !== filterCustomer) return false;
       if (filterDateFrom && inv.invoiceDate < filterDateFrom) return false;
       if (filterDateTo && inv.invoiceDate > filterDateTo) return false;
       return true;
     });
-  }, [invoices, filterStatus, filterCustomer, filterDateFrom, filterDateTo]);
+  }, [loadedAll, invoices, filterStatus, filterCustomer, filterDateFrom, filterDateTo]);
 
   // KPI calculations. All four (Total, Overdue, Outstanding RM, Collected
   // MTD) now read from the server /stats aggregate so they reflect the
@@ -606,13 +672,13 @@ export default function InvoicesPage() {
 
   // ---------- Invoice DataGrid Columns ----------
   const invoiceGridColumns: Column<Invoice>[] = useMemo(() => [
-    { key: "invoiceNo", label: "Invoice No", type: "docno", width: "120px", sortable: true },
+    { key: "invoiceNo", label: "Invoice No", type: "docno", width: "120px", sortable: true, cellClassName: (r) => cancelledDocNoClass(r.status) },
     { key: "doNo", label: "DO No", type: "docno", width: "120px", sortable: true },
     { key: "customerName", label: "Customer", type: "text", sortable: true },
     { key: "invoiceDate", label: "Invoice Date", type: "date", width: "110px", sortable: true },
     { key: "dueDate", label: "Due Date", type: "date", width: "110px", sortable: true },
-    { key: "totalSen", label: "Total", type: "currency", width: "120px", sortable: true },
-    { key: "paidAmount", label: "Paid", type: "currency", width: "120px", sortable: true,
+    { key: "totalSen", label: "Total", type: "currency", width: "120px", sortable: true, total: "sum" },
+    { key: "paidAmount", label: "Paid", type: "currency", width: "120px", sortable: true, total: "sum",
       render: (value: number) => (
         <span className="text-[#4F7C3A] tabular-nums">{value > 0 ? formatCurrency(value) : "-"}</span>
       ),
@@ -627,7 +693,7 @@ export default function InvoicesPage() {
     { label: "Record Payment", action: () => {
         const balance = row.totalSen - row.paidAmount;
         setPaymentAmount(String(balance / 100));
-        setPaymentDate(new Date().toISOString().split("T")[0]);
+        setPaymentDate(todayYmdMY());
         setPaymentReference("");
         setPaymentMethod("BANK_TRANSFER");
         setPayingInvoiceId(row.id);
@@ -663,7 +729,7 @@ export default function InvoicesPage() {
               import, and pairing them is how an operator reads that. */}
           <Button variant="outline" onClick={() => setShowPriceImport(true)}>
             <Upload className="h-4 w-4" />
-            Import Prices
+            Import
           </Button>
           <Button variant="primary" onClick={openCreate}>
             <Plus className="h-4 w-4" />
@@ -672,7 +738,10 @@ export default function InvoicesPage() {
         </div>
       </div>
 
-      <InvoicePriceImportModal
+      <DocImportDialog
+        docType="si"
+        title="Import invoices from a Detail Listing"
+        hint="Edit: Base / Divan / Leg / T.Height / Special / Discount on DRAFT or unpaid SENT invoices (keep Unit Price as exported). Create: Doc Type DI, Ref Doc No. = the delivered DO, one row per DO line with Item Code + Qty."
         open={showPriceImport}
         onClose={() => setShowPriceImport(false)}
         onApplied={() => {
@@ -760,6 +829,7 @@ export default function InvoicesPage() {
               what they are worth. Replaces the old Status dropdown: one control,
               one set of numbers. */}
           <StatusTabStrip
+            loading={loading && !invResp}
             variant="underline"
             value={filterStatus}
             onChange={setFilterStatus}
@@ -839,7 +909,7 @@ export default function InvoicesPage() {
                 All Invoices
                 {(filterStatus || filterCustomer || filterDateFrom || filterDateTo) && (
                   <span className="text-sm font-normal text-[#6B7280]">
-                    ({filteredInvoices.length} of {invoices.length})
+                    ({totalInvoicesServer.toLocaleString()} matching)
                   </span>
                 )}
               </CardTitle>
@@ -888,12 +958,24 @@ export default function InvoicesPage() {
               <DataGrid<Invoice>
                 columns={invoiceGridColumns}
                 data={filteredInvoices}
-                loading={loading}
+                loading={loading || loadingAll}
+                // Review G3: one server page is loaded — say so under a column
+                // sort / filter / grouping, and offer every match.
+                totalRows={loadedAll ? undefined : totalInvoicesServer}
+                onLoadAll={() => { void loadAllInvoices(); }}
                 keyField="id"
+                rowClassName={(r) => cancelledRowClass(r.status)}
                 virtualize
                 // Stable id — the column picker / drag / resize state persists
                 // under it. Renaming it silently discards saved layouts.
                 gridId="invoices-list"
+                // Review G5: a cancelled document is faded, its number struck through.
+                cancelledRow={isCancelledStatusRow}
+                // Review G4: the Total row leaves cancelled rows out (still listed).
+                totalsSkipRow={isCancelledStatusRow}
+                // Review G7: a failed load says so, with Retry, instead of an empty list.
+                error={listLoadError(invResp, invError)}
+                onRetry={refreshInvoices}
                 selectable
                 onSelectionChange={(rows: Invoice[]) => setSelectedInvoices(rows)}
                 onDoubleClick={(row) => navigate(`/invoices/${row.id}`)}
@@ -909,15 +991,14 @@ export default function InvoicesPage() {
                 // every row (the 2026-05-21 list-payload trim) — which is why it
                 // did not exist until 2026-08-20.
                 exportName="invoices"
-                // Unfiltered, the grid holds one 200-row page; Export walks
-                // them all. A search or filter already loads every match.
-                exportAllRows={gridSearch.trim() || filterQs ? undefined : () =>
-                  fetchAllPages<Invoice>((p, l) => `/api/invoices?page=${p}&limit=${l}`)}
                 exportSheetLabel="Invoices"
                 detailExport={{
                   label: "Detail Listing",
-                  build: (rows) => buildInvoiceDetailRows(rows),
+                  build: (rows) =>
+                    buildInvoiceDetailRows(rows, { partyCodes: new Map(customers.map((cu) => [cu.id, cu.code ?? ""])) }),
                 }}
+                // The grid holds one page of the matches. Export every match.
+                fetchAllRows={loadedAll ? undefined : () => fetchAllPages<Invoice>(`/api/invoices?${invoiceListQs}`)}
               />
 
               {/* Pagination footer */}
@@ -925,7 +1006,9 @@ export default function InvoicesPage() {
                 <span>
                   {totalInvoicesServer.toLocaleString()} invoice
                   {totalInvoicesServer === 1 ? "" : "s"}
+                  {loadedAll ? " · all loaded" : ""}
                 </span>
+                {!loadedAll && (
                 <div className="flex items-center gap-3">
                   <Button
                     variant="outline"
@@ -947,6 +1030,7 @@ export default function InvoicesPage() {
                     Next →
                   </Button>
                 </div>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -1193,7 +1277,18 @@ export default function InvoicesPage() {
                 </select>
                 {deliveryOrders.length === 0 && (
                   <p className="text-xs text-[#9CA3AF] mt-1">
-                    No eligible delivery orders found (DELIVERED or LOADED status required)
+                    No eligible delivery orders found (DELIVERED status required)
+                  </p>
+                )}
+                {preselectMissing && (
+                  <p className="text-xs text-[#9A3A2D] mt-1" role="alert">
+                    This delivery order can't be invoiced here: it is not DELIVERED, is held for
+                    missing paperwork, or is already fully invoiced.
+                  </p>
+                )}
+                {createError && (
+                  <p className="text-xs text-[#9A3A2D] mt-1" role="alert">
+                    {createError}
                   </p>
                 )}
               </div>
@@ -1205,6 +1300,7 @@ export default function InvoicesPage() {
                 onClick={() => {
                   setShowCreateModal(false);
                   setSelectedDOId("");
+                  setCreateError(null);
                 }}
               >
                 Cancel
@@ -1212,7 +1308,7 @@ export default function InvoicesPage() {
               <Button
                 variant="primary"
                 onClick={createInvoice}
-                disabled={!selectedDOId || creating}
+                disabled={!selectedDOId || preselectMissing || creating}
               >
                 {creating ? "Creating..." : "Create Invoice"}
               </Button>

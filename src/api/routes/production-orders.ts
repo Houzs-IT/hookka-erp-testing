@@ -1,3 +1,5 @@
+import { stagingTodayFromRequest } from "../lib/staging-today"; // staging-only today override
+import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
 // ---------------------------------------------------------------------------
 // D1-backed production-orders route.
 //
@@ -26,31 +28,54 @@
 // JSON columns: none on production_orders/job_cards themselves. piece_pics is
 // its own table in the schema.
 // ---------------------------------------------------------------------------
+import { selfApplyForRead } from "../lib/self-apply";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { postProductionOrderCompletion } from "../lib/fg-completion";
-import { postJobCardLabor } from "../lib/po-cost-cascade";
+import { postJobCardLabor, consumeRawMaterialsForJobCard } from "../lib/po-cost-cascade";
+
+// Per-WIP raw-material deduction on a SCAN completion (owner 2026-11-23:
+// 「完成了就扣 每个wip完成的就扣」). The worker-scan paths complete job cards
+// without going through the PATCH handler, and before this they never deducted
+// RM at all — stock only moved at the PO-completion safety net. Same contract
+// as the PATCH path: idempotent per (PO, wipKey, dept); a failure is logged and
+// never fails the scan (the work physically happened).
+async function consumeRmForScannedJc(
+  db: D1Database,
+  poId: string,
+  jc: { id: string; wipKey?: string | null; departmentCode?: string | null },
+): Promise<void> {
+  try {
+    await consumeRawMaterialsForJobCard(db, poId, {
+      id: jc.id,
+      wipKey: jc.wipKey ?? "",
+      departmentCode: jc.departmentCode ?? "",
+    });
+  } catch (err) {
+    console.error("[consumeRmForScannedJc] cascade failed", {
+      poId,
+      jobCardId: jc.id,
+      dept: jc.departmentCode,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
 import { resolveWorkerToken } from "./worker-auth";
 import { workerCoversDept } from "../../lib/worker";
 import { requirePermission } from "../lib/rbac";
-import { stagingTodayFromRequest } from "../lib/staging-today"; // staging-only today override
-import {
-  sequenceBlockers,
-  blockerMessage,
-  type SequenceCard,
-} from "../lib/sequence-lock";
+import { type SequenceCard } from "../lib/sequence-lock";
+import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
+import { runGroupedInOrder } from "../lib/ordered-batch";
+import { isRecordingGap, type UnlockReasonCode } from "../lib/sequence-unlock-reasons";
 import { salesOrderScopeSql, isCustomerScoped } from "../lib/customer-scope";
 import {
   ensureStockOrderSchema,
   STOCK_CUSTOMER_ID,
   STOCK_CUSTOMER_NAME,
 } from "../lib/stock-orders";
-import {
-  ensureJobCardQrTokenColumn,
-  getOrCreateJobCardQrToken,
-} from "../lib/jobcard-qr-token";
-import { pickPackingCard } from "../lib/packing-card-resolve";
+import { ensureJobCardQrTokenColumn } from "../lib/jobcard-qr-token";
+import { packingRackWanted, resolvePackingRackTokens } from "../lib/packing-rack-tokens";
 // job_cards.completed_at — the INSTANT a card completed. The three scan
 // endpoints below are the shop floor OBSERVING a completion happen, which makes
 // them the only place in this file where a real instant exists.
@@ -59,12 +84,16 @@ import {
   observedCompletionAt,
   readCompletedAt,
 } from "../lib/job-card-completed-at";
+import { recordScanEvents } from "../lib/job-card-events";
+import { changed, claimPieceSlot, rollupScannedCard } from "../lib/scan-piece-claim";
+import { isPillow } from "../../lib/delivery-pipeline";
 import { getOrgId } from "../lib/tenant";
 import {
   poListCacheVersion,
   bumpPoListCacheVersion,
 } from "../lib/po-list-cache";
-import { DEPT_ORDER } from "../lib/lead-times";
+import { loadLeadTimeSettings } from "../lib/lead-times";
+import { refreshCurrentDepartment } from "../lib/po-current-department";
 import {
   validateFabricCodes,
   unknownFabricCodeError,
@@ -74,7 +103,8 @@ import {
   PO_LIST_BODY_TTL_S,
   applyPoStatusChange,
   applyPoUpdate,
-  recordSequenceUnlock,
+  gateJobCardSequence,
+  resolveSequenceActor,
   applyWipInventoryChange,
   attachCustomerSO,
   buildPoListBodyKey,
@@ -112,6 +142,8 @@ import type {
   PiecePicRow,
   ProductionOrderRow,
 } from "./production-orders/_helpers";
+import { todayYmdMY, mytWallClock } from "../../lib/utils";
+import { checkWorkerScanGate } from "../lib/scan-gate";
 import { resolveSewingScope } from "../lib/sewing-scope";
 import {
   checkIssueHandover,
@@ -132,14 +164,13 @@ import type { IssueHandover } from "../lib/outsource-issue";
 // never requested and warmed a snapshot nobody read; it was reverted. The only
 // way that cannot recur is for both sides to call the same function.
 //
-// NOTE the timezone: this key uses UTC (new Date().toISOString()), NOT the
-// MYT-shifted day the dept SHEET key uses. Different endpoints, different
-// existing behaviour - deliberately preserved rather than "harmonised", since
-// changing it here would silently orphan every stored snapshot row.
+// NOTE the timezone: since #1217 (every "today" in Malaysia time) this key
+// uses the MYT day, like the dept SHEET key. It used to be the UTC day; the
+// switch cost one cold snapshot. The name is kept so callers don't churn.
 // ---------------------------------------------------------------------------
 export function overdueTodayUtc(c?: Context<Env>): string {
   // Staging-only: c carries the X-Staging-Today override (null off staging).
-  return (c && stagingTodayFromRequest(c)) || new Date().toISOString().slice(0, 10);
+  return (c && stagingTodayFromRequest(c)) || todayYmdMY();
 }
 export function overdueCountsCacheKey(
   dept: string | null,
@@ -301,6 +332,7 @@ export async function computeOverdueCounts(
                 WHERE jc.productionOrderId = po.id
                   AND jc.departmentCode = ?
                   AND jc.dueDate IS NOT NULL
+                  AND jc.dueDate <> ''
                   AND jc.dueDate < ?
                   AND jc.status NOT IN ('COMPLETED','TRANSFERRED')) AS earliest_overdue
          FROM production_orders po
@@ -430,6 +462,134 @@ export async function computeOverdueCounts(
   return result;
 }
 
+// ---------------------------------------------------------------------------
+// Weekly unlock report (PRD T-013 R12).
+//
+// Who released the sequence lock, on which step, and whether it was a real
+// skip or a recording gap. This is the figure that decides when the lock
+// tightens from "anyone" to supervisors only (canSequenceUnlock in
+// _helpers.ts): a week of RECORDING_GAP rows means the factory was ahead of
+// the record and the fix is on the recording side; REAL_SKIP rows mean the
+// record is ahead of the factory and the lock is doing its job.
+//
+// Reads scan_override_audit rows written by recordSequenceUnlock. Older rows
+// (before 2026-09-17) have no reason_code and are reported as UNCLASSIFIED
+// rather than guessed at.
+// ---------------------------------------------------------------------------
+type UnlockAuditRow = {
+  id: string;
+  workerId?: string | null;
+  workerName?: string | null;
+  jobCardId?: string | null;
+  productionOrderId?: string | null;
+  poNo?: string | null;
+  reason?: string | null;
+  reasonCode?: string | null;
+  reason_code?: string | null;
+  departmentCode?: string | null;
+  department_code?: string | null;
+  blockedBy?: string | null;
+  blocked_by?: string | null;
+  actorKind?: string | null;
+  actor_kind?: string | null;
+  createdAt?: string | null;
+  created_at?: string | null;
+};
+
+app.get("/sequence-unlocks", async (c) => {
+  const denied = await requirePermission(c, "production-orders", "read");
+  if (denied) return denied;
+  // The report is for the people who may release the lock (owner 2026-12-15).
+  const role = String((c as unknown as { get: (k: string) => string | undefined }).get("userRole") ?? "").toUpperCase();
+  if (!SEQUENCE_UNLOCK_ROLES.has(role)) {
+    return c.json({ success: false, error: "Only a supervisor or the office can open this report." }, 403);
+  }
+  const db = c.var.DB;
+  await ensurePendingMigrations(db);
+
+  const daysRaw = Number(c.req.query("days") ?? 7);
+  const days =
+    Number.isFinite(daysRaw) && daysRaw > 0 ? Math.min(Math.floor(daysRaw), 90) : 7;
+  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+
+  const res = await db
+    .prepare(
+      `SELECT a.id, a.workerId, a.workerName, a.jobCardId, a.productionOrderId,
+              a.reason, a.reason_code, a.department_code, a.blocked_by, a.actor_kind,
+              a.created_at, po.poNo
+         FROM scan_override_audit a
+         LEFT JOIN production_orders po ON po.id = a.productionOrderId
+        WHERE a.overrideCode = 'UPSTREAM_LOCKED' AND a.created_at >= ?
+        ORDER BY a.created_at DESC`,
+    )
+    .bind(since)
+    .all<UnlockAuditRow>();
+
+  const rows = (res.results ?? []).map((r) => {
+    const code = String(r.reasonCode ?? r.reason_code ?? "UNCLASSIFIED").toUpperCase();
+    return {
+      id: r.id,
+      at: r.createdAt ?? r.created_at ?? null,
+      actorId: r.workerId ?? null,
+      actorName: r.workerName ?? r.workerId ?? null,
+      actorKind: r.actorKind ?? r.actor_kind ?? null,
+      jobCardId: r.jobCardId ?? null,
+      productionOrderId: r.productionOrderId ?? null,
+      poNo: r.poNo ?? null,
+      departmentCode: r.departmentCode ?? r.department_code ?? null,
+      blockedBy: r.blockedBy ?? r.blocked_by ?? null,
+      reasonCode: code,
+      reason: r.reason ?? null,
+      recordingGap: isRecordingGap(code as UnlockReasonCode),
+    };
+  });
+
+  const tally = <K extends string>(keyOf: (row: (typeof rows)[number]) => K) => {
+    const m = new Map<K, { key: K; total: number; realSkips: number; recordingGaps: number }>();
+    for (const r of rows) {
+      const k = keyOf(r);
+      const cur = m.get(k) ?? { key: k, total: 0, realSkips: 0, recordingGaps: 0 };
+      cur.total += 1;
+      if (r.recordingGap) cur.recordingGaps += 1;
+      else if (r.reasonCode === "REAL_SKIP") cur.realSkips += 1;
+      m.set(k, cur);
+    }
+    return [...m.values()].sort((a, b) => b.total - a.total);
+  };
+
+  const byActor = tally((r) => `${r.actorKind ?? "?"}:${r.actorName ?? r.actorId ?? "?"}`).map(
+    (t) => {
+      const [kind, ...name] = t.key.split(":");
+      return { actorKind: kind, actorName: name.join(":"), ...t, key: undefined };
+    },
+  );
+  const byDepartment = tally((r) => r.departmentCode ?? "?").map((t) => ({
+    departmentCode: t.key,
+    ...t,
+    key: undefined,
+  }));
+  const byReason = tally((r) => r.reasonCode).map((t) => ({
+    reasonCode: t.key,
+    ...t,
+    key: undefined,
+  }));
+
+  return c.json({
+    success: true,
+    data: {
+      days,
+      since,
+      total: rows.length,
+      realSkips: rows.filter((r) => r.reasonCode === "REAL_SKIP").length,
+      recordingGaps: rows.filter((r) => r.recordingGap).length,
+      byActor,
+      byDepartment,
+      byReason,
+      rows: rows.slice(0, 500),
+    },
+  });
+});
+
 app.get("/overdue-counts", async (c) => {
   // An aggregate, so nothing downstream can narrow it — the badge would keep
   // counting other people's overdue orders.
@@ -482,9 +642,9 @@ app.get("/tracker-summary", async (c) => {
   if (denied) return denied;
   const orgId = getOrgId(c);
   const db = c.var.DB;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmdMY();
   // Throughput window: 14 days back, inclusive of today.
-  const since = new Date(Date.now() - 13 * 86400000).toISOString().slice(0, 10);
+  const since = new Date(mytWallClock().getTime() - 13 * 86400000).toISOString().slice(0, 10);
 
   const [statusRows, overdueRow, deptRows, throughputRows] = await Promise.all([
     db
@@ -589,7 +749,7 @@ app.get("/report-summary", async (c) => {
   const orgId = getOrgId(c);
   const db = c.var.DB;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmdMY();
   const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
   const fromRaw = (c.req.query("from") || "").trim();
   const toRaw = (c.req.query("to") || "").trim();
@@ -848,12 +1008,52 @@ app.get("/", async (c) => {
   // hold_reason/held_by/held_at; ensure those columns exist FIRST so a DB that
   // hasn't seen an SO/CO write since the ON HOLD deploy doesn't 500 with
   // "column hold_reason does not exist" (BUG-2026-06-24-008). Memoized — cheap.
-  await ensurePendingMigrations(c.var.DB);
+  // A READ: a self-apply failure (a DDL lock held by a sibling isolate right
+  // after a deploy) must not 500 the list — BUG-2026-11-21.
+  await selfApplyForRead("production-orders", () => ensurePendingMigrations(c.var.DB));
 
   // Scoped sticker-print fetch — bypass the KV + snapshot caches (these are
   // targeted, always-fresh reads driven by which rows are on screen, NOT the
   // shared grid payload, and each scope set is one-shot so caching is pointless
   // and risks stale stickers). Pull only the matching orders and return. 2026-06-24.
+  // Top-bar search (HK-0225): the term is matched in SQL, so the page no longer
+  // needs the whole list. It never enters the KV or snapshot caches (the term is
+  // user-typed text), and one letter is refused because it matches most rows.
+  const qRaw = (c.req.query("q") ?? "").trim();
+  if (qRaw.length === 1) {
+    return c.json({ success: false, error: "Search needs at least 2 characters" }, 400);
+  }
+  const searchTerm = qRaw.length >= 2 ? qRaw : null;
+  if (searchTerm) {
+    const searchLimit = resolveSearchLimit(c.req.query("searchLimit"));
+    const data = await fetchFilteredPOs(
+      c.var.DB,
+      orgId,
+      statuses,
+      includeJobCards,
+      includeArchive,
+      minimal,
+      deptFilter,
+      dueFrom,
+      dueTo,
+      catFilter,
+      excludeCompleted,
+      null,
+      poCustomerScope,
+      searchTerm,
+      searchLimit,
+    );
+    const page = splitSearchPage<(typeof data)[number]>(data, searchLimit);
+    await attachCustomerSO(
+      c.var.DB,
+      page.rows as Array<{
+        salesOrderId: string;
+        consignmentOrderId: string;
+        customerSO: string;
+      }>,
+    );
+    return c.json({ success: true, data: page.rows, total: page.rows.length, truncated: page.truncated, limit: searchLimit, canLoadMore: page.truncated && searchLimit < SEARCH_ROW_MAX });
+  }
   if (scopeTokens && scopeTokens.length > 0) {
     const data = await fetchFilteredPOs(
       c.var.DB,
@@ -909,11 +1109,12 @@ app.get("/", async (c) => {
     // happens to touch a production order. v2 (2026-09-23, DEV-05): the
     // projection gained isStock + stockOriginSoId, and without a bump the
     // Delivery page kept reading a payload that had neither — the same
-    // BUG-2026-09-23-196 symptom a second time, from a different cause.
+    // BUG-2026-09-23-184 symptom a second time, from a different cause.
+    // v4 (2026-12-23): other departments' cards carry wipType (divan padlock).
     // Bump this on ANY payload shape change; `overdueCountsCacheKey` carries
     // its own vN for exactly this reason.
     const snapshotCacheKey =
-      "v2&" +
+      "v4&" +
       new URL(c.req.url).searchParams.toString().split("&").sort().join("&");
     return withSnapshot<{
       success: true;
@@ -1242,6 +1443,7 @@ app.post("/stock", async (c) => {
   const denied = await requirePermission(c, "production-orders", "create");
   if (denied) return denied;
   const db = c.var.DB;
+  const blankDueDates = !(await loadLeadTimeSettings(db)).autoScheduleEnabled;
   // is_stock and the cust-factory-stock row reach prod ONLY through this —
   // migration 0236 is inert on deploy. Awaited before the first write below,
   // which binds both.
@@ -1556,7 +1758,8 @@ app.post("/stock", async (c) => {
           jc.departmentName,
           jc.sequence,
           "WAITING",
-          targetEndDate,
+          // Auto-schedule OFF => blank, same rule as the SO-confirm builder (HK-0147).
+          blankDueDates ? "" : targetEndDate,
           jc.wipKey,
           jc.wipCode,
           jc.wipType,
@@ -1736,17 +1939,7 @@ app.post("/packing-rack-tokens", async (c) => {
     items?: Array<{ poNo?: unknown; pieceName?: unknown }>;
   };
   const rawItems = Array.isArray(body.items) ? body.items : [];
-  // De-dup the (poNo, pieceName) pairs — many physical pieces of one PO share a
-  // pieceName and resolve to the same card; resolve + mint once each.
-  const wanted = new Map<string, { poNo: string; pieceName: string }>();
-  for (const it of rawItems) {
-    const poNo = typeof it?.poNo === "string" ? it.poNo.trim() : "";
-    const pieceName =
-      typeof it?.pieceName === "string" ? it.pieceName.trim() : "";
-    if (!poNo) continue;
-    wanted.set(`${poNo}|${pieceName}`, { poNo, pieceName });
-  }
-
+  const wanted = packingRackWanted(rawItems);
   const tokens: Record<string, string> = {};
   // Parallel map: the same "<poNo>|<pieceName>" key → the resolved PACKING
   // job_card id. The client embeds it on the sticker as &jc= so the
@@ -1755,171 +1948,7 @@ app.post("/packing-rack-tokens", async (c) => {
   // a card resolves, independent of whether the token minted.
   const cardIds: Record<string, string> = {};
   try {
-    await ensureJobCardQrTokenColumn(c.var.DB);
-    // Batched lookups. This was a serial per-(poNo,pieceName) loop — ~6 DB
-    // round-trips each (PO → PACKING cards → mint × N) — so a handful of
-    // stickers fired dozens of sequential calls and stalled the FG-sticker
-    // preview/print. Now: ONE query for every PO, ONE for every PACKING card,
-    // then mint the UNIQUE tokens in parallel. Output is byte-identical to the
-    // old loop (same pickPackingCard narrowing, same FIX 3 per-wipLabel keys,
-    // same FIX 4 null-token guard).
-    const poNos = [...new Set([...wanted.values()].map((w) => w.poNo))];
-    if (poNos.length > 0) {
-      const poPh = poNos.map(() => "?").join(",");
-      const posRes = await c.var.DB.prepare(
-        `SELECT id, poNo FROM production_orders WHERE poNo IN (${poPh}) OR id IN (${poPh})`,
-      )
-        .bind(...poNos, ...poNos)
-        .all<{ id: string; poNo: string | null }>();
-      // poNo (and, defensively, id) → production_order id.
-      const poIdByKey = new Map<string, string>();
-      const resolvedIds = new Set<string>();
-      for (const po of posRes.results ?? []) {
-        if (po.poNo) poIdByKey.set(po.poNo, po.id);
-        poIdByKey.set(po.id, po.id);
-        resolvedIds.add(po.id);
-      }
-
-      // ADDITIVE poNo-drift recovery (the mint-side twin of the worker.ts
-      // scan-lookup fallback, ~line 481). FG-PACKING stickers carry ONLY po=
-      // (no jc-id to fall back on), so if the printed poNo drifted from the
-      // current production_orders.poNo (SO edited → pieces renumbered, a
-      // trailing space, a case change) the exact match above misses → no card
-      // → no /p/ token → the reprint keeps the /worker/scan fallback that
-      // dead-ends at the LOGIN page on an external phone. Recover the misses in
-      // TWO batched queries (never a per-poNo loop): (a) trim/case-insensitive
-      // poNo, then (b) fg_units (sticker po = the unit's stored poNo →
-      // fg_units.poId is the stable PO id). Only resolves a LIVE PO (purged PO →
-      // honest miss → reprint), and never overrides an exact hit. BUG-2026-06-26.
-      const unresolved = poNos.filter((p) => !poIdByKey.has(p));
-      if (unresolved.length > 0) {
-        try {
-          const ph = unresolved.map(() => "?").join(",");
-          const ciRes = await c.var.DB.prepare(
-            `SELECT id, poNo FROM production_orders WHERE LOWER(TRIM(poNo)) IN (${ph})`,
-          )
-            .bind(...unresolved.map((p) => p.trim().toLowerCase()))
-            .all<{ id: string; poNo: string | null }>();
-          const byNorm = new Map<string, string>();
-          for (const po of ciRes.results ?? []) {
-            if (po.poNo && !byNorm.has(po.poNo.trim().toLowerCase())) {
-              byNorm.set(po.poNo.trim().toLowerCase(), po.id);
-            }
-          }
-          for (const w of unresolved) {
-            const id = byNorm.get(w.trim().toLowerCase());
-            if (id) {
-              poIdByKey.set(w, id);
-              resolvedIds.add(id);
-            }
-          }
-        } catch (e) {
-          console.warn("[packing-rack-tokens] CI poNo fallback failed:", e);
-        }
-      }
-      const stillUnresolved = poNos.filter((p) => !poIdByKey.has(p));
-      if (stillUnresolved.length > 0) {
-        try {
-          const ph = stillUnresolved.map(() => "?").join(",");
-          const fuRes = await c.var.DB.prepare(
-            `SELECT poNo, poId FROM fg_units WHERE poNo IN (${ph}) AND poId IS NOT NULL`,
-          )
-            .bind(...stillUnresolved)
-            .all<{ poNo: string | null; poId: string | null }>();
-          const fuByPoNo = new Map<string, string>();
-          for (const u of fuRes.results ?? []) {
-            if (u.poNo && u.poId && !fuByPoNo.has(u.poNo)) {
-              fuByPoNo.set(u.poNo, u.poId);
-            }
-          }
-          // Confirm each recovered poId still points at a LIVE production_order
-          // (a purged PO → drop it → honest miss, same contract as worker.ts).
-          const candidateIds = [...new Set(fuByPoNo.values())].filter(
-            (id) => !resolvedIds.has(id),
-          );
-          if (candidateIds.length > 0) {
-            const livePh = candidateIds.map(() => "?").join(",");
-            const liveRes = await c.var.DB.prepare(
-              `SELECT id FROM production_orders WHERE id IN (${livePh})`,
-            )
-              .bind(...candidateIds)
-              .all<{ id: string }>();
-            const liveIds = new Set((liveRes.results ?? []).map((r) => r.id));
-            for (const [poNo, poId] of fuByPoNo) {
-              if (liveIds.has(poId)) {
-                poIdByKey.set(poNo, poId);
-                resolvedIds.add(poId);
-              }
-            }
-          }
-        } catch (e) {
-          console.warn("[packing-rack-tokens] fg_units fallback failed:", e);
-        }
-      }
-
-      const poIds = [...resolvedIds];
-      // Every PACKING card for those POs in one query, grouped by PO.
-      const cardsByPo = new Map<
-        string,
-        Array<{ id: string; wipLabel: string | null; status: string | null }>
-      >();
-      if (poIds.length > 0) {
-        const cPh = poIds.map(() => "?").join(",");
-        const cardsRes = await c.var.DB.prepare(
-          `SELECT id, productionOrderId, wipLabel, status FROM job_cards
-             WHERE productionOrderId IN (${cPh}) AND departmentCode = 'PACKING'`,
-        )
-          .bind(...poIds)
-          .all<{
-            id: string;
-            productionOrderId: string;
-            wipLabel: string | null;
-            status: string | null;
-          }>();
-        for (const card of cardsRes.results ?? []) {
-          const arr = cardsByPo.get(card.productionOrderId) ?? [];
-          arr.push({ id: card.id, wipLabel: card.wipLabel, status: card.status });
-          cardsByPo.set(card.productionOrderId, arr);
-        }
-      }
-      // Resolve every wanted key → the ONE card id it should mint (pickPackingCard),
-      // plus the FIX 3 per-wipLabel keys for multi-card POs. Collect first, then
-      // mint the UNIQUE card ids in parallel.
-      const keyToCardId = new Map<string, string>();
-      for (const [key, { poNo, pieceName }] of wanted) {
-        const poId = poIdByKey.get(poNo);
-        if (!poId) continue;
-        const cards = cardsByPo.get(poId) ?? [];
-        if (cards.length === 0) continue;
-        const pick = pickPackingCard(cards, pieceName);
-        if (pick) keyToCardId.set(key, pick.id);
-        // FIX 3 — multi-card PO: also offer a token per wipLabel key.
-        if (cards.length > 1) {
-          for (const card of cards) {
-            const label = (card.wipLabel ?? "").trim();
-            if (!label) continue;
-            const labelKey = `${poNo}|${label}`;
-            if (!keyToCardId.has(labelKey)) keyToCardId.set(labelKey, card.id);
-          }
-        }
-      }
-      // Mint the unique cards in parallel (each touches a distinct job_card row →
-      // no contention). FIX 4: getOrCreateJobCardQrToken returns null when it
-      // can't persist — never emit a dead token.
-      const uniqueCardIds = [...new Set(keyToCardId.values())];
-      const tokenByCardId = new Map<string, string>();
-      await Promise.all(
-        uniqueCardIds.map(async (cid) => {
-          const t = await getOrCreateJobCardQrToken(c.var.DB, cid);
-          if (t) tokenByCardId.set(cid, t);
-        }),
-      );
-      for (const [key, cid] of keyToCardId) {
-        cardIds[key] = cid;
-        const t = tokenByCardId.get(cid);
-        if (t) tokens[key] = t;
-      }
-    }
+    await resolvePackingRackTokens(c.var.DB, wanted, true, tokens, cardIds);
     return c.json({ success: true, data: { tokens, cardIds } });
   } catch (err) {
     console.error(
@@ -1930,6 +1959,36 @@ app.post("/packing-rack-tokens", async (c) => {
     // client falls back to /worker/scan for any missing token).
     return c.json({ success: true, data: { tokens, cardIds } });
   }
+});
+
+// GET /api/production-orders/packing-rack-tokens?items=<JSON [{poNo, pieceName}]>
+//   → { items: [{ poNo, pieceName, token, cardId }] }
+// The read-only twin of the POST above, for the AI connector (an MCP token can
+// only GET): same resolution and same read gate, but it NEVER mints. A card
+// whose token was not minted yet (its packing sticker never printed) is left
+// out of `tokens`, so that sticker keeps the /worker/scan fallback.
+app.get("/packing-rack-tokens", async (c) => {
+  const denied = await requirePermission(c, "production-orders", "read");
+  if (denied) return denied;
+  let rawItems: Array<{ poNo?: unknown; pieceName?: unknown }> = [];
+  try {
+    const parsed: unknown = JSON.parse(c.req.query("items") ?? "[]");
+    if (Array.isArray(parsed)) rawItems = parsed as typeof rawItems;
+  } catch {
+    return c.json({ success: false, error: "items must be a JSON array of { poNo, pieceName }" }, 400);
+  }
+  const wanted = packingRackWanted(rawItems.slice(0, 500));
+  const tokens: Record<string, string> = {};
+  const cardIds: Record<string, string> = {};
+  try {
+    await resolvePackingRackTokens(c.var.DB, wanted, false, tokens, cardIds);
+  } catch (err) {
+    console.error("[GET /api/production-orders/packing-rack-tokens] failed:", err);
+  }
+  // A list, not a map keyed by "<poNo>|<pieceName>": the connector's field
+  // redaction matches key NAMES, and a piece name must never look like one.
+  const items = [...wanted.entries()].map(([key, w]) => ({ poNo: w.poNo, pieceName: w.pieceName, token: tokens[key] ?? null, cardId: cardIds[key] ?? null }));
+  return c.json({ success: true, data: { items } });
 });
 
 // (Removed 2026-05-09) POST /api/production-orders/regen-job-cards-bulk
@@ -1947,6 +2006,119 @@ app.post("/packing-rack-tokens", async (c) => {
 // POST /api/production-orders/:id/scan-complete
 // B-flow piece-pic FIFO routing + sticker binding.
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Pillow carton fan-out (owner 2026-11-20: 「pillow 全部都一箱」). The carton's
+// packing sticker carries ONE pillow's card; when that card completes, the
+// order's OTHER pillow production orders complete their PACKING card the same
+// way a scan would: every piece slot gets the worker as PIC1, the card goes
+// COMPLETED with today's Malaysia date, the WIP inventory change + labour
+// posting run per card, and each PO's status rolls up (FG units + the SO / CO
+// cascade on completion). Cards already done, BLOCKED or CANCELLED are left
+// alone, and so are ON_HOLD / CANCELLED orders. Never throws into the scan:
+// the scanned pillow is already saved, so a failure here is logged.
+// ---------------------------------------------------------------------------
+async function completeCartonPillows(
+  c: Context<Env>,
+  db: D1Database,
+  po: ProductionOrderRow,
+  worker: { id: string; name: string },
+  nowIso: string,
+  today: string,
+  sessionUserId: unknown,
+): Promise<void> {
+  const orderCol = po.salesOrderId ? "salesOrderId" : po.consignmentOrderId ? "consignmentOrderId" : null;
+  const orderId = po.salesOrderId || po.consignmentOrderId;
+  if (!orderCol || !orderId) return;
+  try {
+    // Same self-apply guard as the scan endpoints before a completedAt write.
+    await ensureJobCardCompletedAt(db);
+    // qr_token is minted only when a card's OWN packing sticker is printed.
+    await ensureJobCardQrTokenColumn(db);
+    const sibs = await db
+      .prepare(
+        `SELECT * FROM production_orders
+          WHERE ${orderCol} = ? AND id <> ? AND status NOT IN ('CANCELLED','ON_HOLD')`,
+      )
+      .bind(orderId, po.id)
+      .all<ProductionOrderRow>();
+    for (const sib of (sibs.results ?? []).filter((s) => isPillow(s))) {
+      const cards = await db
+        .prepare(
+          `SELECT * FROM job_cards
+            WHERE productionOrderId = ? AND departmentCode = 'PACKING'
+              AND status NOT IN ('COMPLETED','TRANSFERRED','BLOCKED','CANCELLED')
+              -- Owner 2026-11-20: stickers already printed are not affected. A
+              -- pillow that got its OWN packing sticker (a token was minted for
+              -- its card, e.g. the old one-sticker-per-pillow print) is scanned
+              -- on its own; only pillows riding in the carton complete here.
+              AND (qr_token IS NULL OR qr_token = '')`,
+        )
+        .bind(sib.id)
+        .all<JobCardRow>();
+      let touched = false;
+      for (const jc of cards.results ?? []) {
+        const slots = await ensurePiecePicsForJc(db, jc);
+        for (const s of slots) {
+          if (s.pic1Id) continue;
+          await db
+            .prepare(
+              `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ?
+                WHERE id = ? AND (pic1Id IS NULL OR pic1Id = '')`,
+            )
+            .bind(worker.id, worker.name, nowIso, nowIso, s.id)
+            .run();
+        }
+        const merged: JobCardRow = {
+          ...jc,
+          status: "COMPLETED",
+          completedDate: today,
+          completedAt: observedCompletionAt(nowIso),
+          overdue: "COMPLETED",
+          pic1Id: jc.pic1Id || worker.id,
+          pic1Name: jc.pic1Id ? jc.pic1Name : worker.name,
+        };
+        const won = await db
+          .prepare(
+            `UPDATE job_cards SET status = ?, completedDate = ?, completedAt = ?, overdue = ?,
+               pic1Id = ?, pic1Name = ?, updated_at = NOW()
+             WHERE id = ? AND status NOT IN ('COMPLETED','TRANSFERRED')`,
+          )
+          .bind("COMPLETED", today, readCompletedAt(merged), "COMPLETED", merged.pic1Id, merged.pic1Name ?? "", jc.id)
+          .run();
+        // A racing scan completed this pillow first; it runs the cascade.
+        if (Number(won.meta?.changes ?? 0) === 0) continue;
+        await recordScanEvents(db, jc, merged, { workerName: worker.name, sessionUserId });
+        const siblings = await db
+          .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
+          .bind(sib.id)
+          .all<JobCardRow>();
+        await applyWipInventoryChange(db, sib, merged, "COMPLETED", siblings.results ?? [], jc.status, {
+          orgId: scanOrgId(c),
+          source: "SCAN",
+        });
+        await postJobCardLabor(db, jc.id, sib.id);
+        await consumeRmForScannedJc(db, sib.id, merged);
+        touched = true;
+      }
+      if (!touched) continue;
+      const after = await recomputePoStatusAndProgress(db, sib.id);
+      if (after?.after?.status === "COMPLETED") {
+        await postProductionOrderCompletion(db, sib.id);
+        await cascadePoCompletionToSO(db, sib.salesOrderId);
+        await cascadePoCompletionToCO(db, sib.consignmentOrderId);
+      }
+    }
+    await cascadeUpholsteryToSO(db, po.id);
+    await cascadeUpholsteryToCO(db, po.id);
+  } catch (err) {
+    console.error("[completeCartonPillows] fan-out failed", {
+      poId: po.id,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 app.post("/:id/scan-complete", async (c) => {
   // Two auth paths (mirrors scan-complete-dept): a dashboard user goes through
   // RBAC; a shop-floor worker token is bound below and restricted to PACKING
@@ -2054,6 +2226,14 @@ app.post("/:id/scan-complete", async (c) => {
   if (!scannedJc) {
     return c.json({ success: false, error: "Job card not found" }, 404);
   }
+
+  // Owner 2026-11-17: on the worker phone a card completes only after the
+  // worker punched in and scanned this department's QR today (outsource
+  // exempt). src/api/lib/scan-gate.ts. The office scanner is not gated.
+  if (!ctxUserId) {
+    const gateFail = await checkWorkerScanGate(db, workerId, scannedJc.departmentCode);
+    if (gateFail) return c.json({ success: false, ...gateFail }, 409);
+  }
   // Worker-token scan-complete is open to ALL departments (Wei Siang
   // 2026-06-14). The Code 128 printed on the Production Schedule lets every
   // dept — including the no-sticker ones (Woodcutting / Framing / Webbing) —
@@ -2113,33 +2293,16 @@ app.post("/:id/scan-complete", async (c) => {
   // the other only moves the skipping to whichever screen stayed open.
   //
   // The floor keeps a way out during the shadow phase (`unlock`), but it is
-  // recorded. `force` was the old flag for this; it went in 760d08b3 together
-  // with the unreliable `prerequisiteMet` predicate it guarded. This is the
-  // same escape hatch behind a rule that holds up.
+  // recorded against the WORKER whose token signed the scan — not "unknown"
+  // (PRD T-013 R10). One shared gate for every path (R5).
   {
-    const siblings = await db
-      .prepare(
-        "SELECT id, departmentCode, status, sequence, wipKey, branchKey FROM job_cards WHERE productionOrderId = ?",
-      )
-      .bind(scannedId)
-      .all<SequenceCard>();
-    const blockers = sequenceBlockers(scannedJc, siblings.results ?? []);
-    if (blockers.length > 0) {
-      const unlock = (body as { unlock?: { reason?: string } })?.unlock;
-      if (!unlock) {
-        return c.json(
-          {
-            success: false,
-            code: "UPSTREAM_INCOMPLETE",
-            error: blockerMessage(blockers),
-            blockedBy: blockers,
-            canSelfUnlock: true,
-          },
-          409,
-        );
-      }
-      await recordSequenceUnlock(db, c, scannedJc, blockers, unlock.reason);
-    }
+    const gate = await gateJobCardSequence(db, c, {
+      productionOrderId: scannedId,
+      cards: [scannedJc],
+      body,
+      actor: await resolveSequenceActor(db, c, worker),
+    });
+    if (gate.response) return gate.response;
   }
 
   const stickerKey = `${scannedPo.id}::${scannedJc.id}::${pieceNo}`;
@@ -2147,22 +2310,38 @@ app.post("/:id/scan-complete", async (c) => {
   // Mirror a legacy JC-level PIC onto slot[0] so the same-worker / share / full
   // guards below see it (seed + A-flow JCs carry the PIC on the JC, not slots).
   if (slots[0]) {
-    if (scannedJc.pic1Id && !slots[0].pic1Id) {
-      await db
-        .prepare("UPDATE piece_pics SET pic1Id = ?, pic1Name = ? WHERE id = ?")
-        .bind(scannedJc.pic1Id, scannedJc.pic1Name ?? "", slots[0].id)
-        .run();
+    // Guarded like every scan write: a worker who scanned slot 1 a moment ago
+    // must not be replaced by the card's legacy PIC.
+    if (
+      scannedJc.pic1Id &&
+      !slots[0].pic1Id &&
+      changed(
+        await db
+          .prepare(
+            "UPDATE piece_pics SET pic1Id = ?, pic1Name = ? WHERE id = ? AND (pic1Id IS NULL OR pic1Id = '')",
+          )
+          .bind(scannedJc.pic1Id, scannedJc.pic1Name ?? "", slots[0].id)
+          .run(),
+      )
+    ) {
       slots[0] = {
         ...slots[0],
         pic1Id: scannedJc.pic1Id,
         pic1Name: scannedJc.pic1Name ?? "",
       };
     }
-    if (scannedJc.pic2Id && !slots[0].pic2Id) {
-      await db
-        .prepare("UPDATE piece_pics SET pic2Id = ?, pic2Name = ? WHERE id = ?")
-        .bind(scannedJc.pic2Id, scannedJc.pic2Name ?? "", slots[0].id)
-        .run();
+    if (
+      scannedJc.pic2Id &&
+      !slots[0].pic2Id &&
+      changed(
+        await db
+          .prepare(
+            "UPDATE piece_pics SET pic2Id = ?, pic2Name = ? WHERE id = ? AND (pic2Id IS NULL OR pic2Id = '')",
+          )
+          .bind(scannedJc.pic2Id, scannedJc.pic2Name ?? "", slots[0].id)
+          .run(),
+      )
+    ) {
       slots[0] = {
         ...slots[0],
         pic2Id: scannedJc.pic2Id,
@@ -2214,13 +2393,25 @@ app.post("/:id/scan-complete", async (c) => {
   // are hoisted here so both fill branches and the rollup share them.
   const wholeCard = body?.completeWholeCard === true;
   const nowIso = new Date().toISOString();
-  const today = nowIso.split("T")[0];
+  const today = todayYmdMY();
   let assignedSlot: 1 | 2 = 1;
   let newCompletedAt: string | null = target.slot.completedAt ?? null;
   // Barcode (whole-card) feedback parity with QR: did THIS scan actually
   // complete anything, or was the row already done? Drives the ✓ card's
   // "already complete · by <who>" vs a fresh green tick.
   let wholeCardAlreadyComplete = false;
+
+  // Pillow carton re-scan (owner 2026-11-20: 「scan了一次scan完」): the carton's
+  // own pillow may already be done (scanned before, or completed by hand), so
+  // a re-scan still packs the order's other pillows before any guard below
+  // can stop it. Idempotent — only pillows not yet packed are touched.
+  const cartonCardDone =
+    (target.jc.departmentCode || "").toUpperCase() === "PACKING" &&
+    isPillow(target.po) &&
+    (target.jc.status === "COMPLETED" || target.jc.status === "TRANSFERRED");
+  if (cartonCardDone) {
+    await completeCartonPillows(c, db, target.po, worker, nowIso, today, ctxUserId);
+  }
 
   // Same-worker guard.
   if (!wholeCard && target.slot.pic1Id === worker.id) {
@@ -2321,27 +2512,12 @@ app.post("/:id/scan-complete", async (c) => {
     let filledPic1 = 0;
     let filledPic2 = 0;
     for (const s of slots) {
-      if (!s.pic1Id) {
-        await db
-          .prepare(
-            `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ? WHERE id = ?`,
-          )
-          .bind(worker.id, worker.name, nowIso, nowIso, s.id)
-          .run();
-        filledPic1++;
-      } else if (s.pic1Id !== worker.id && !s.pic2Id) {
-        // 2-PIC co-sign on the WHOLE-ROW barcode: a SECOND, different worker
-        // who scans the row's barcode is registered as PIC2 on every piece —
-        // owner 2026-06-27 "two people scan the barcode = two PICs". Mirrors the
-        // per-piece QR co-sign. A 3rd worker is a no-op (both PIC slots full).
-        await db
-          .prepare(
-            `UPDATE piece_pics SET pic2Id = ?, pic2Name = ?, lastScanAt = ? WHERE id = ?`,
-          )
-          .bind(worker.id, worker.name, nowIso, s.id)
-          .run();
-        filledPic2++;
-      }
+      // 2-PIC co-sign on the WHOLE-ROW barcode (owner 2026-06-27 "two people
+      // scan the barcode = two PICs"): a second, different worker becomes PIC2
+      // on every piece; a 3rd worker is a no-op (both places full).
+      const took = await claimPieceSlot(db, s.id, worker, nowIso);
+      if (took === 1) filledPic1++;
+      else if (took === 2) filledPic2++;
     }
     const filledNow = filledPic1 + filledPic2;
     wholeCardAlreadyComplete = filledNow === 0;
@@ -2350,126 +2526,49 @@ app.post("/:id/scan-complete", async (c) => {
     // otherwise it opened/filled PIC1 (slot 1).
     assignedSlot = filledPic2 > 0 && filledPic1 === 0 ? 2 : 1;
   } else {
-    // Per-piece (QR sticker) fill — one slot per scan, 2-PIC co-sign.
-    let newPic1Id = target.slot.pic1Id;
-    let newPic1Name = target.slot.pic1Name ?? "";
-    let newPic2Id = target.slot.pic2Id;
-    let newPic2Name = target.slot.pic2Name ?? "";
-
-    if (!target.slot.pic1Id) {
-      newPic1Id = worker.id;
-      newPic1Name = worker.name;
-      newCompletedAt = nowIso;
-      assignedSlot = 1;
-    } else {
-      newPic2Id = worker.id;
-      newPic2Name = worker.name;
-      assignedSlot = 2;
+    // Per-piece (QR sticker) fill — one slot per scan, 2-PIC co-sign. The
+    // guards above read the slot a moment ago; the claim re-checks in SQL, so
+    // a worker who loses PIC1 to a simultaneous scan co-signs as PIC2 instead
+    // of overwriting it, and one who finds both places gone is told so.
+    const took = await claimPieceSlot(db, target.slot.id, worker, nowIso);
+    if (took === 0) {
+      const freshJc = await fetchPO(db, target.po.id);
+      const jcOut = freshJc?.jobCards.find((j) => j.id === target.jc.id);
+      return c.json(
+        {
+          success: false,
+          // The claim took no place: a scan a moment ago (another worker's,
+          // or this worker's own second tap) got there first.
+          error: "This piece was just scanned. Both PIC places are taken, or you already hold one.",
+          code: "PIC_FULL",
+          data: { jobCard: jcOut, pieceNo: target.slot.pieceNo },
+        },
+        400,
+      );
     }
-
-    await db
-      .prepare(
-        `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?,
-           completedAt = ?, lastScanAt = ? WHERE id = ?`,
-      )
-      .bind(
-        newPic1Id,
-        newPic1Name,
-        newPic2Id,
-        newPic2Name,
-        newCompletedAt,
-        nowIso,
-        target.slot.id,
-      )
-      .run();
+    assignedSlot = took;
+    if (took === 1) newCompletedAt = nowIso;
   }
 
   // Rollup: all slots for this JC have pic1 → mark JC COMPLETED.
-  const allSlots = await db
-    .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
-    .bind(target.jc.id)
-    .all<PiecePicRow>();
-  const slotList = allSlots.results ?? [];
-  const allPiecesDone = slotList.length > 0 && slotList.every((s) => !!s.pic1Id);
+  const rollup = await rollupScannedCard(db, target.jc, {
+    nowIso,
+    today,
+    startCard: assignedSlot === 1,
+  });
+  const { slotList, mergedJc, eventsBefore } = rollup;
   // Distinct people credited on this card's pieces — the "by <who>" line on the
   // ✓ card so a barcode completion reads exactly like a QR one.
   const wholeCardCompletedBy = [
     ...new Set(slotList.map((s) => s.pic1Name).filter((n): n is string => !!n)),
   ];
 
-  let jcJustCompleted = false;
-  const mergedJc: JobCardRow = { ...target.jc };
-  if (
-    allPiecesDone &&
-    target.jc.status !== "COMPLETED" &&
-    target.jc.status !== "TRANSFERRED"
-  ) {
-    mergedJc.status = "COMPLETED";
-    mergedJc.completedDate = today;
-    // The scan IS the observation — this is the moment the last piece of the
-    // card was recorded done. `today` is `nowIso` with the time discarded;
-    // keep the whole instant beside it so the card's real duration
-    // (completed_at − distributed_at) becomes derivable.
-    mergedJc.completedAt = observedCompletionAt(nowIso);
-    mergedJc.overdue = "COMPLETED";
-    jcJustCompleted = true;
-  } else if (
-    // WAITING → IN_PROGRESS on the FIRST pic1 assignment. The first scan is
-    // the operator "starting" the job card; if the rollup above didn't move
-    // it straight to COMPLETED (e.g. multi-piece JCs only complete after
-    // every piece's pic1 is filled), flip it to IN_PROGRESS now.
-    // Never overwrite COMPLETED / TRANSFERRED — those are terminal and the
-    // caller is expected to 409 long before we get here.
-    target.jc.status === "WAITING" &&
-    assignedSlot === 1
-  ) {
-    mergedJc.status = "IN_PROGRESS";
-  }
+  const jcJustCompleted = rollup.jcJustCompleted;
 
-  // Card-level PIC1/PIC2 = the DISTINCT people who scanned the pieces (Wei Siang
-  // 2026-06-07: same person across pieces → PIC1 only; two people → PIC1 + PIC2,
-  // each did a piece). Recomputed each scan from the slots so the card always
-  // shows who actually did the work — consistent with scan-complete-shared / -dept.
-  if (slotList.length > 0) {
-    const piecePeople: { id: string; name: string }[] = [];
-    for (const s of slotList) {
-      for (const person of [
-        { id: s.pic1Id, name: s.pic1Name },
-        { id: s.pic2Id, name: s.pic2Name },
-      ]) {
-        if (person.id && !piecePeople.some((p) => p.id === person.id)) {
-          piecePeople.push({ id: person.id, name: person.name ?? "" });
-        }
-      }
-    }
-    mergedJc.pic1Id = piecePeople[0]?.id ?? null;
-    mergedJc.pic1Name = piecePeople[0]?.name ?? "";
-    mergedJc.pic2Id = piecePeople[1]?.id ?? null;
-    mergedJc.pic2Name = piecePeople[1]?.name ?? "";
-  }
-
-  await db
-    .prepare(
-      // completedAt travels with completedDate in every statement that writes
-      // the date — the two must never be able to disagree.
-      `UPDATE job_cards SET status = ?, completedDate = ?, completedAt = ?, overdue = ?,
-         pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?, updated_at = NOW() WHERE id = ?`,
-    )
-    .bind(
-      mergedJc.status,
-      mergedJc.completedDate,
-      // Dual-keyed read: a `SELECT *` row delivers the column as `completedAt`
-      // or `completed_at`, and on an isolate whose ALTER has not landed yet,
-      // neither. Binding the bare field would erase a stored instant.
-      readCompletedAt(mergedJc),
-      mergedJc.overdue,
-      mergedJc.pic1Id,
-      mergedJc.pic1Name ?? "",
-      mergedJc.pic2Id,
-      mergedJc.pic2Name ?? "",
-      mergedJc.id,
-    )
-    .run();
+  await recordScanEvents(db, eventsBefore, mergedJc, {
+    workerName: worker.name,
+    sessionUserId: ctxUserId,
+  });
 
   // Google Sheets sync — fire-and-forget. Mirror the scan-complete JC row
   // to its dept tab. Helper silently no-ops when the SA key is missing.
@@ -2496,42 +2595,14 @@ app.post("/:id/scan-complete", async (c) => {
 
     // F2 — labor cost posting (idempotent per jobCardId).
     await postJobCardLabor(db, mergedJc.id, target.po.id);
+    await consumeRmForScannedJc(db, target.po.id, mergedJc);
   }
 
-  // PO progress rollup. currentDepartment is derived inline; status,
-  // progress, completedDate flow through recomputePoStatusAndProgress
-  // below so the same rules apply on every JC mutation site.
-  const poJcsRes = await db
-    .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-    .bind(target.po.id)
-    .all<JobCardRow>();
-  const poJcs = poJcsRes.results ?? [];
-  // Frontier = earliest department in the chain (DEPT_ORDER) that still has a
-  // not-yet-done job card. A plain `find` of the first IN_PROGRESS/WAITING JC
-  // reads rows in arbitrary DB order (no ORDER BY) and could report a dept
-  // that doesn't reflect the order's true position in the chain — the same
-  // bug as the PATCH path above. Rank incomplete JCs by DEPT_ORDER index.
-  const scanDeptRank = (code: string | null | undefined): number => {
-    const idx = DEPT_ORDER.indexOf((code ?? "") as (typeof DEPT_ORDER)[number]);
-    return idx >= 0 ? idx : DEPT_ORDER.length;
-  };
-  const scanFrontier = poJcs
-    .filter((j) => j.status !== "COMPLETED" && j.status !== "TRANSFERRED")
-    .reduce<JobCardRow | null>((earliest, j) => {
-      if (!earliest) return j;
-      return scanDeptRank(j.departmentCode) < scanDeptRank(earliest.departmentCode)
-        ? j
-        : earliest;
-    }, null);
-  const newCurrentDept = scanFrontier?.departmentCode || "PACKING";
-
-  await db
-    .prepare(
-      `UPDATE production_orders SET currentDepartment = ?, updated_at = ?
-        WHERE id = ?`,
-    )
-    .bind(newCurrentDept, nowIso, target.po.id)
-    .run();
+  // PO progress rollup. currentDepartment is refreshed here (with a SOFA
+  // set's siblings, HK-0218); status, progress, completedDate flow through
+  // recomputePoStatusAndProgress below so the same rules apply on every JC
+  // mutation site.
+  await refreshCurrentDepartment(db, target.po.id, nowIso);
 
   let scanRecomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null = null;
   // RETRY the rollup. The JC is already persisted COMPLETED above, so if this
@@ -2569,6 +2640,18 @@ app.post("/:id/scan-complete", async (c) => {
   }
   await cascadeUpholsteryToSO(db, target.po.id);
   await cascadeUpholsteryToCO(db, target.po.id);
+
+  // Pillow carton (owner 2026-11-20): every pillow of an order is packed in
+  // ONE box with ONE sticker, so packing that sticker's pillow packs the
+  // order's other pillows too, credited to the same worker.
+  if (
+    jcJustCompleted &&
+    !cartonCardDone &&
+    (target.jc.departmentCode || "").toUpperCase() === "PACKING" &&
+    isPillow(target.po)
+  ) {
+    await completeCartonPillows(c, db, target.po, worker, nowIso, today, ctxUserId);
+  }
 
   await invalidateProductionCachesAfterScan(c);
 
@@ -2613,84 +2696,27 @@ app.post("/:id/scan-complete", async (c) => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// POST /api/production-orders/:id/scan-complete-dept
-//
-// One-sticker-per-variant fan-out completion (FAB_CUT / FAB_SEW only).
-//
-// A sofa variant (one production_orders row) breaks into several WIP
-// compartments — BASE / CUSHION / ARMREST — each its own job card in the SAME
-// department. The shop floor prints ONE QR sticker per variant (sentinel
-// op="FG-<DEPT>"); scanning it must complete ALL of that variant's compartment
-// job cards in that ONE department, in a single scan. Owner-confirmed
-// (Wei Siang 2026-06-03): one worker sews/cuts the whole variant, so attributing
-// every compartment's labour to the scanning worker is correct.
-//
-// This is the fan-out twin of /scan-complete. It deliberately does NOT run the
-// FIFO same-spec piece redirect (that path routes a single piece to the
-// oldest-due card across OTHER POs — wrong for a whole-variant assembly scan,
-// which belongs to THIS PO). Grouping key = (productionOrderId, departmentCode);
-// compartments can never live on a different PO, so it can't over-complete.
-//
-// Per-card side effects mirror /scan-complete exactly (piece_pics fill →
-// JC COMPLETED → applyWipInventoryChange → postJobCardLabor); the PO rollup +
-// SO/CO cascade run ONCE at the end. Idempotency: each real jcId claims its own
-// wip_cascade_log ticket and postJobCardLabor is keyed per jcId, and the card
-// set is filtered to status NOT IN (COMPLETED,TRANSFERRED) — a re-scan finds
-// nothing to do and returns success-empty.
-// ---------------------------------------------------------------------------
 /**
- * The sequence gate for the two FAN-OUT scan endpoints, which complete several
- * cards in one post. One definition for both — the single-card gate lives
- * inline in /scan-complete because it already holds the row it needs.
- *
- * Reports EVERY blocked card, not the first. A fan-out that names one problem,
- * gets unlocked, then names the next is three round trips on a factory floor.
- *
- * Returns a Response to send, or null to continue.
+ * Sequence gate for the two fan-out scans (dept / shared). Cards already
+ * COMPLETED are skipped by the shared gate, so a second worker co-signing a
+ * finished card, or a re-scan of a finished department, is never told "not
+ * your turn" (PRD T-013 R14). The worker is the actor of any unlock (R10).
  */
 async function gateFanOutSequence(
   db: D1Database,
   c: Context<Env>,
   productionOrderId: string,
-  cards: Array<{ id: string; departmentCode?: string | null; status?: string | null; sequence?: number | null; wipKey?: string | null; branchKey?: string | null }>,
+  cards: SequenceCard[],
   body: unknown,
+  worker: { id: string; name?: string | null } | null,
 ): Promise<Response | null> {
-  const siblings = await db
-    .prepare(
-      "SELECT id, departmentCode, status, sequence, wipKey, branchKey FROM job_cards WHERE productionOrderId = ?",
-    )
-    .bind(productionOrderId)
-    .all<SequenceCard>();
-  const all = siblings.results ?? [];
-  const blocked = cards
-    .map((jc) => ({ jc, blockers: sequenceBlockers(jc, all) }))
-    .filter((x) => x.blockers.length > 0);
-  if (blocked.length === 0) return null;
-
-  const unlock = (body as { unlock?: { reason?: string } } | null)?.unlock;
-  if (!unlock) {
-    const merged = [
-      ...new Map(
-        blocked.flatMap((b) => b.blockers).map((b) => [b.id, b]),
-      ).values(),
-    ];
-    return c.json(
-      {
-        success: false,
-        code: "UPSTREAM_INCOMPLETE",
-        error: blockerMessage(merged),
-        blockedBy: merged,
-        blockedCards: blocked.map((b) => b.jc.id),
-        canSelfUnlock: true,
-      },
-      409,
-    );
-  }
-  for (const b of blocked) {
-    await recordSequenceUnlock(db, c, b.jc as never, b.blockers, unlock.reason);
-  }
-  return null;
+  const gate = await gateJobCardSequence(db, c, {
+    productionOrderId,
+    cards,
+    body,
+    actor: await resolveSequenceActor(db, c, worker),
+  });
+  return gate.response;
 }
 
 app.post("/:id/scan-complete-dept", async (c) => {
@@ -2793,6 +2819,14 @@ app.post("/:id/scan-complete-dept", async (c) => {
     return c.json({ success: false, error: "Worker not found" }, 400);
   }
 
+  // Owner 2026-11-17: on the worker phone a card completes only after the
+  // worker punched in and scanned this department's QR today (outsource
+  // exempt). src/api/lib/scan-gate.ts. The office scanner is not gated.
+  if (!ctxUserId) {
+    const gateFail = await checkWorkerScanGate(db, workerId, deptCode);
+    if (gateFail) return c.json({ success: false, ...gateFail }, 409);
+  }
+
   // The compartment set for this variant in this department. COMPLETED cards are
   // KEPT (only TRANSFERRED excluded) so a 2nd different worker can co-sign as
   // PIC2 even after the 1st worker's scan already completed the card — owner
@@ -2827,7 +2861,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
   // is the permission this change withdraws, and leaving the sentence would
   // have left the file arguing with itself.
   {
-    const gate = await gateFanOutSequence(db, c, poId, cards, body);
+    const gate = await gateFanOutSequence(db, c, poId, cards, body, worker);
     if (gate) return gate;
   }
 
@@ -2853,7 +2887,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
   }
 
   const nowIso = new Date().toISOString();
-  const today = nowIso.split("T")[0];
+  const today = todayYmdMY();
   const completedJcIds: string[] = [];
 
   for (const jc of cards) {
@@ -2868,84 +2902,18 @@ app.post("/:id/scan-complete-dept", async (c) => {
       .bind(jc.id)
       .all<PiecePicRow>();
     for (const slot of slotsRes.results ?? []) {
-      if (!slot.pic1Id) {
-        await db
-          .prepare(
-            `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ? WHERE id = ?`,
-          )
-          .bind(worker.id, worker.name, nowIso, nowIso, slot.id)
-          .run();
-      } else if (slot.pic1Id !== worker.id && !slot.pic2Id) {
-        await db
-          .prepare(
-            `UPDATE piece_pics SET pic2Id = ?, pic2Name = ?, lastScanAt = ? WHERE id = ?`,
-          )
-          .bind(worker.id, worker.name, nowIso, slot.id)
-          .run();
-      }
+      await claimPieceSlot(db, slot.id, worker, nowIso);
     }
 
-    const allSlotsRes = await db
-      .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
-      .bind(jc.id)
-      .all<PiecePicRow>();
-    const slotList = allSlotsRes.results ?? [];
-    const allPiecesDone = slotList.length > 0 && slotList.every((s) => !!s.pic1Id);
-
-    const mergedJc: JobCardRow = { ...jc };
-    let jcJustCompleted = false;
-    if (allPiecesDone && jc.status !== "COMPLETED" && jc.status !== "TRANSFERRED") {
-      mergedJc.status = "COMPLETED";
-      mergedJc.completedDate = today;
-      // See the scan-complete branch above — the scan is the observation, so
-      // the full instant is kept beside the date-only completedDate.
-      mergedJc.completedAt = observedCompletionAt(nowIso);
-      mergedJc.overdue = "COMPLETED";
-      jcJustCompleted = true;
-    } else if (jc.status === "WAITING") {
-      mergedJc.status = "IN_PROGRESS";
-    }
-    // Card-level PIC1/PIC2 = the DISTINCT people who scanned the pieces (Wei Siang
-    // 2026-06-07: same person across pieces → PIC1 only; two people → PIC1 + PIC2,
-    // each did a piece). Collect distinct workers across every slot's pic1/pic2,
-    // keep the first two in scan order. Recomputed each scan so the card always
-    // shows who actually did the work — never a stale single PIC.
-    if (slotList.length > 0) {
-      const piecePeople: { id: string; name: string }[] = [];
-      for (const s of slotList) {
-        for (const person of [
-          { id: s.pic1Id, name: s.pic1Name },
-          { id: s.pic2Id, name: s.pic2Name },
-        ]) {
-          if (person.id && !piecePeople.some((p) => p.id === person.id)) {
-            piecePeople.push({ id: person.id, name: person.name ?? "" });
-          }
-        }
-      }
-      mergedJc.pic1Id = piecePeople[0]?.id ?? null;
-      mergedJc.pic1Name = piecePeople[0]?.name ?? "";
-      mergedJc.pic2Id = piecePeople[1]?.id ?? null;
-      mergedJc.pic2Name = piecePeople[1]?.name ?? "";
-    }
-
-    await db
-      .prepare(
-        // completedAt travels with completedDate — see /scan-complete above.
-        `UPDATE job_cards SET status = ?, completedDate = ?, completedAt = ?, overdue = ?,
-           pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?, updated_at = NOW() WHERE id = ?`,
-      )
-      .bind(
-        mergedJc.status,
-        mergedJc.completedDate,
-        readCompletedAt(mergedJc),
-        mergedJc.overdue,
-        mergedJc.pic1Id,
-        mergedJc.pic1Name ?? "",
-        mergedJc.pic2Id,
-        mergedJc.pic2Name ?? "",
-        mergedJc.id,
-      )
-      .run();
+    const { mergedJc, jcJustCompleted, eventsBefore } = await rollupScannedCard(db, jc, {
+      nowIso,
+      today,
+      startCard: true,
+    });
+    await recordScanEvents(db, eventsBefore, mergedJc, {
+      workerName: worker.name,
+      sessionUserId: ctxUserId,
+    });
 
     scheduleFireAndForget(c, fireAndForgetSyncJc(c, mergedJc, po));
 
@@ -2964,35 +2932,13 @@ app.post("/:id/scan-complete-dept", async (c) => {
         { orgId: scanOrgId(c), source: "SCAN" },
       );
       await postJobCardLabor(db, mergedJc.id, poId);
+      await consumeRmForScannedJc(db, poId, mergedJc);
       completedJcIds.push(mergedJc.id);
     }
   }
 
   // ---- PO rollup + SO/CO cascade — run ONCE (mirror /scan-complete) ---------
-  const poJcsRes = await db
-    .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-    .bind(poId)
-    .all<JobCardRow>();
-  const poJcs = poJcsRes.results ?? [];
-  const deptRank = (code: string | null | undefined): number => {
-    const idx = DEPT_ORDER.indexOf((code ?? "") as (typeof DEPT_ORDER)[number]);
-    return idx >= 0 ? idx : DEPT_ORDER.length;
-  };
-  const frontier = poJcs
-    .filter((j) => j.status !== "COMPLETED" && j.status !== "TRANSFERRED")
-    .reduce<JobCardRow | null>((earliest, j) => {
-      if (!earliest) return j;
-      return deptRank(j.departmentCode) < deptRank(earliest.departmentCode)
-        ? j
-        : earliest;
-    }, null);
-  const newCurrentDept = frontier?.departmentCode || "PACKING";
-  await db
-    .prepare(
-      `UPDATE production_orders SET currentDepartment = ?, updated_at = ? WHERE id = ?`,
-    )
-    .bind(newCurrentDept, nowIso, poId)
-    .run();
+  await refreshCurrentDepartment(db, poId, nowIso);
 
   let recomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null = null;
   try {
@@ -3133,6 +3079,14 @@ app.post("/:id/scan-complete-shared", async (c) => {
     return c.json({ success: false, error: "Worker not found" }, 400);
   }
 
+  // Owner 2026-11-17: on the worker phone a card completes only after the
+  // worker punched in and scanned a department QR today (a Sew / Upholstery section sticker: any department scan) (outsource
+  // exempt). src/api/lib/scan-gate.ts. The office scanner is not gated.
+  if (!ctxUserId) {
+    const gateFail = await checkWorkerScanGate(db, workerId, null);
+    if (gateFail) return c.json({ success: false, ...gateFail }, 409);
+  }
+
   const sewingScope = await resolveSewingScope(db, {
     productionOrderId: poId,
     wipKey,
@@ -3225,7 +3179,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // below would have been wrong: an already-finished compartment must still
   // report "already done", not "blocked" — the work is not being repeated.
   if (cards.length > 0) {
-    const gate = await gateFanOutSequence(db, c, poId, cards, body);
+    const gate = await gateFanOutSequence(db, c, poId, cards, body, worker);
     if (gate) return gate;
   }
   if (cards.length === 0) {
@@ -3335,7 +3289,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // withdraws.
 
   const nowIso = new Date().toISOString();
-  const today = nowIso.split("T")[0];
+  const today = todayYmdMY();
   const completedJcIds: string[] = [];
   let anyFilled = false; // did this scan claim any slot on any card?
   let anyPicFull = false; // a card's pic1+pic2 already taken by other people
@@ -3363,101 +3317,40 @@ app.post("/:id/scan-complete-shared", async (c) => {
         : (slotsRes.results ?? []);
     let filled = false;
     for (const slot of slotsToFill) {
-      if (!slot.pic1Id) {
-        await db
-          .prepare(
-            "UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ? WHERE id = ?",
-          )
-          .bind(worker.id, worker.name, nowIso, nowIso, slot.id)
-          .run();
+      // BOTH FAB_SEW and UPHOLSTERY are 2-person (Wei Siang 2026-06-15): a 2nd
+      // worker joins as pic2, minutes split 50/50 at read time.
+      const took = await claimPieceSlot(db, slot.id, worker, nowIso);
+      if (took !== 0) {
         filled = true;
-      } else if (slot.pic1Id === worker.id) {
-        // same worker re-scanning this slot — no-op.
-      } else if (!slot.pic2Id) {
-        // 2nd worker joins as pic2. BOTH FAB_SEW and UPHOLSTERY are 2-person
-        // (Wei Siang 2026-06-15: 女工部 Fabric Sewing can be scanned by 2);
-        // minutes split 50/50 at read time.
-        await db
-          .prepare(
-            "UPDATE piece_pics SET pic2Id = ?, pic2Name = ?, lastScanAt = ? WHERE id = ?",
-          )
-          .bind(worker.id, worker.name, nowIso, slot.id)
-          .run();
-        filled = true;
-      } else if (slot.pic2Id && slot.pic2Id !== worker.id) {
-        // Both slots taken by OTHER people → this dept's 2 places are full.
+        continue;
+      }
+      // Took nothing: either this worker already holds it (no-op), or both
+      // places belong to OTHER people → this dept's 2 places are full. Judge
+      // from the row as it is now, not the read before the claim.
+      const now = await db
+        .prepare("SELECT pic1Id, pic2Id FROM piece_pics WHERE id = ?")
+        .bind(slot.id)
+        .first<{ pic1Id: string | null; pic2Id: string | null }>();
+      if (now?.pic1Id && now.pic2Id && now.pic1Id !== worker.id && now.pic2Id !== worker.id) {
         anyPicFull = true;
       }
     }
     if (filled) anyFilled = true;
 
-    const allSlotsRes = await db
-      .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
-      .bind(card.id)
-      .all<PiecePicRow>();
-    const slotList = allSlotsRes.results ?? [];
-    const allPiecesDone =
-      slotList.length > 0 && slotList.every((s) => !!s.pic1Id);
-    const mergedJc: JobCardRow = { ...card };
-    let jcJustCompleted = false;
-    if (
-      allPiecesDone &&
-      card.status !== "COMPLETED" &&
-      card.status !== "TRANSFERRED"
-    ) {
-      mergedJc.status = "COMPLETED";
-      mergedJc.completedDate = today;
-      // See the scan-complete branch above — the scan is the observation, so
-      // the full instant is kept beside the date-only completedDate.
-      mergedJc.completedAt = observedCompletionAt(nowIso);
-      mergedJc.overdue = "COMPLETED";
-      jcJustCompleted = true;
-    } else if (card.status === "WAITING" && filled) {
-      mergedJc.status = "IN_PROGRESS";
-    }
-    // Card-level PIC1/PIC2 = the DISTINCT people who scanned the pieces (Wei Siang
-    // 2026-06-07: same person across pieces → PIC1 only; two people → PIC1 + PIC2,
-    // each did a piece). Collect distinct workers across every slot's pic1/pic2,
-    // keep the first two in scan order. Recomputed each scan so the card always
-    // shows who actually did the work — never a stale single PIC.
-    if (slotList.length > 0) {
-      const piecePeople: { id: string; name: string }[] = [];
-      for (const s of slotList) {
-        for (const person of [
-          { id: s.pic1Id, name: s.pic1Name },
-          { id: s.pic2Id, name: s.pic2Name },
-        ]) {
-          if (person.id && !piecePeople.some((p) => p.id === person.id)) {
-            piecePeople.push({ id: person.id, name: person.name ?? "" });
-          }
-        }
-      }
-      mergedJc.pic1Id = piecePeople[0]?.id ?? null;
-      mergedJc.pic1Name = piecePeople[0]?.name ?? "";
-      mergedJc.pic2Id = piecePeople[1]?.id ?? null;
-      mergedJc.pic2Name = piecePeople[1]?.name ?? "";
-      for (const p of piecePeople) if (p.id) completedBy.set(p.id, p.name);
-    }
-
+    // `write: filled` — a scan that took no place leaves the card alone (it
+    // used to be written only `if (filled || jcJustCompleted)`).
+    const { mergedJc, jcJustCompleted, piecePeople, eventsBefore } = await rollupScannedCard(db, card, {
+      nowIso,
+      today,
+      startCard: filled,
+      write: filled,
+    });
+    for (const p of piecePeople) if (p.id) completedBy.set(p.id, p.name);
     if (filled || jcJustCompleted) {
-      await db
-        .prepare(
-          // completedAt travels with completedDate — see /scan-complete above.
-          `UPDATE job_cards SET status = ?, completedDate = ?, completedAt = ?, overdue = ?,
-             pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?, updated_at = NOW() WHERE id = ?`,
-        )
-        .bind(
-          mergedJc.status,
-          mergedJc.completedDate,
-          readCompletedAt(mergedJc),
-          mergedJc.overdue,
-          mergedJc.pic1Id,
-          mergedJc.pic1Name ?? "",
-          mergedJc.pic2Id,
-          mergedJc.pic2Name ?? "",
-          mergedJc.id,
-        )
-        .run();
+      await recordScanEvents(db, eventsBefore, mergedJc, {
+        workerName: worker.name,
+        sessionUserId: ctxUserId,
+      });
       scheduleFireAndForget(c, fireAndForgetSyncJc(c, mergedJc, po));
     }
 
@@ -3476,6 +3369,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
         { orgId: scanOrgId(c), source: "SCAN" },
       );
       await postJobCardLabor(db, mergedJc.id, poId);
+      await consumeRmForScannedJc(db, poId, mergedJc);
       completedJcIds.push(mergedJc.id);
     }
   }
@@ -3525,30 +3419,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
   }
 
   // --- PO rollup + SO/CO cascade (mirror scan-complete-dept tail) ---
-  const poJcsRes = await db
-    .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-    .bind(poId)
-    .all<JobCardRow>();
-  const poJcs = poJcsRes.results ?? [];
-  const deptRank = (code: string | null | undefined): number => {
-    const idx = DEPT_ORDER.indexOf((code ?? "") as (typeof DEPT_ORDER)[number]);
-    return idx >= 0 ? idx : DEPT_ORDER.length;
-  };
-  const frontier = poJcs
-    .filter((j) => j.status !== "COMPLETED" && j.status !== "TRANSFERRED")
-    .reduce<JobCardRow | null>((earliest, j) => {
-      if (!earliest) return j;
-      return deptRank(j.departmentCode) < deptRank(earliest.departmentCode)
-        ? j
-        : earliest;
-    }, null);
-  const newCurrentDept = frontier?.departmentCode || "PACKING";
-  await db
-    .prepare(
-      `UPDATE production_orders SET currentDepartment = ?, updated_at = ? WHERE id = ?`,
-    )
-    .bind(newCurrentDept, nowIso, poId)
-    .run();
+  await refreshCurrentDepartment(db, poId, nowIso);
 
   let recomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null =
     null;
@@ -3661,7 +3532,8 @@ app.get("/board", async (c) => {
         .prepare(
           `SELECT id, poNo, status, productCode, productName, customerName,
                   companySOId, salesOrderId, consignmentOrderId, quantity,
-                  targetEndDate, currentDepartment, created_at
+                  targetEndDate, currentDepartment, customerPOId, customerReference,
+                  fabricCode, sizeLabel, created_at
              FROM production_orders
             WHERE orgId = ?
               AND status NOT IN ('COMPLETED','CANCELLED')
@@ -3681,14 +3553,20 @@ app.get("/board", async (c) => {
           quantity: number | null;
           targetEndDate: string | null;
           currentDepartment: string | null;
+          customerPOId: string | null;
+          customerReference: string | null;
+          fabricCode: string | null;
+          sizeLabel: string | null;
         }>();
       const rows = (res.results ?? []).map((r) => ({
         ...r,
         salesOrderId: r.salesOrderId ?? "",
         consignmentOrderId: r.consignmentOrderId ?? "",
         customerSO: "",
+        customerPOId: r.customerPOId ?? "",
+        customerReference: r.customerReference ?? "",
       }));
-      // Fill customerSO exactly like the list payload does.
+      // Fill customerSO / customer PO / reference exactly like the list payload does.
       await attachCustomerSO(db, rows);
       const items = rows.map((r) => ({
         id: r.id,
@@ -3702,10 +3580,17 @@ app.get("/board", async (c) => {
         quantity: r.quantity ?? 0,
         targetEndDate: r.targetEndDate ?? "",
         currentDepartment: r.currentDepartment ?? "",
+        // Phone search only (desktop matches the same four).
+        customerPOId: r.customerPOId ?? "",
+        customerReference: r.customerReference ?? "",
+        fabricCode: r.fabricCode ?? "",
+        sizeLabel: r.sizeLabel ?? "",
       }));
       return { items };
     },
-    "",
+    // Cache key names the row shape: snapshot freshness only watches data, so a
+    // new field would not reach a stored blob until some order was edited.
+    "v2",
     c,
     { staleWhileRevalidate: true },
   );
@@ -3889,8 +3774,17 @@ app.post("/bulk-patch", async (c) => {
   const authHeader = c.req.header("Authorization") ?? "";
   const csrfHeader = c.req.header("X-CSRF-Token") ?? c.req.header("x-csrf-token") ?? "";
 
-  const results = await Promise.all(
-    patches.map(async (p) => {
+  // In order per production order, not all at once (PRD T-013 R6). The
+  // "complete the earlier step too" remedy sends the upstream card first and
+  // the blocked card second, and the whole point is that the first FINISHES
+  // before the second starts — otherwise the downstream consume can land
+  // before the upstream produce and the remedy creates the negative WIP row
+  // the lock exists to prevent. Orders are independent of each other (the
+  // lock is per order), so different orders still run side by side.
+  const results = await runGroupedInOrder(
+    patches,
+    (p) => String(p.poId ?? ""),
+    async (p) => {
       const { poId, jobCardId } = p;
       if (!poId || typeof poId !== "string" || !jobCardId || typeof jobCardId !== "string") {
         return { poId, jobCardId, success: false, error: "poId and jobCardId required" };
@@ -3946,7 +3840,7 @@ app.post("/bulk-patch", async (c) => {
           error: err instanceof Error ? err.message : "network error",
         };
       }
-    }),
+    },
   );
 
   // ── Verify-readback (Wei Siang verifiedSave 2026-05-25 rule) ────────────
@@ -4185,6 +4079,9 @@ export {
   cascadeCNReversalToCO,
   ensurePiecePicsRackingColumn,
   rowToMinimalPO,
+  warmPoListDeliveryVariant,
+  warmPoListPlanningVariant,
+  warmPoListDeptVariant,
 } from "./production-orders/_helpers";
 export {
   applyWipInventoryChange,

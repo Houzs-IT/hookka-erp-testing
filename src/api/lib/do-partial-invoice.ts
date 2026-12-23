@@ -260,6 +260,20 @@ export function doBillingRefusal(
   return null;
 }
 
+/**
+ * PUT /api/delivery-orders/:id with status INVOICED on a DELIVERED DO is a
+ * bare status flip: it creates no invoice (BUG-2026-11-27-595). Allowed only
+ * as a catch-up when live invoices already bill the whole DO; otherwise the
+ * reason to show, pointing at the real path.
+ */
+export function bareInvoicedFlipRefusal(
+  doNo: string,
+  st: DoBillingState,
+): string | null {
+  if (st.fullyInvoiced) return null;
+  return `${doNo} has no invoice for ${st.remainingQty} of its ${st.totalQty} delivered unit(s). Create the invoice (Invoices → New Invoice, or "Convert to Invoice") — changing the status alone does not bill the customer.`;
+}
+
 // ---------------------------------------------------------------------------
 // CONSUME — the draw-down that a new / edited invoice line performs.
 // ---------------------------------------------------------------------------
@@ -290,7 +304,6 @@ export function buildDrawdownStatements(
   if (byLine.size === 0) return { ok: true, statements: [] };
 
   const lineById = new Map(st.lines.map((l) => [l.id, l]));
-  const statements: D1PreparedStatement[] = [];
   for (const [doItemId, want] of byLine) {
     const line = lineById.get(doItemId);
     if (!line) {
@@ -306,12 +319,21 @@ export function buildDrawdownStatements(
         error: `Line "${label}": requested ${want} exceeds the ${line.remainingQty} still un-invoiced (delivered ${line.quantity}, already billed ${line.invoicedQty}). Bill at most ${line.remainingQty}.`,
       };
     }
+  }
+  // Set-based (HK-0128): one UPDATE per line was a round-trip per line.
+  const pairs = [...byLine];
+  const statements: D1PreparedStatement[] = [];
+  for (let i = 0; i < pairs.length; i += 200) {
+    const chunk = pairs.slice(i, i + 200);
     statements.push(
       db
         .prepare(
-          "UPDATE delivery_order_items SET invoiced_qty = invoiced_qty + ? WHERE id = ?",
+          `UPDATE delivery_order_items SET invoiced_qty = invoiced_qty + v.add_qty
+             FROM (VALUES ${chunk.map(() => "(CAST(? AS TEXT), CAST(? AS INTEGER))").join(", ")})
+                  AS v(item_id, add_qty)
+            WHERE delivery_order_items.id = v.item_id`,
         )
-        .bind(want, doItemId),
+        .bind(...chunk.flatMap(([doItemId, want]) => [doItemId, want])),
     );
   }
   return { ok: true, statements };
