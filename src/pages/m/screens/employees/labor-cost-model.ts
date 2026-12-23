@@ -14,9 +14,9 @@
 //     its header counts DISTINCT departments (owner 2026-11-17), not rows.
 //   Overhead Breakdown — the non-production departments, each with its bucket: Overhead, Borrowed (Warehousing) or Shortfall.
 //   Revenue Raw Data — the recognised units (needs `revenue-figures:read`), newest first.
-import { workerDayEntryCostsSen } from "../../../../lib/labor-day-cost";
+import { dailyPaidDayEntryCostsSen, workerDayEntryCostsSen } from "../../../../lib/labor-day-cost";
 import { roundWithinGroups } from "../../../../lib/labour-to-payroll";
-import { countElapsedWorkingDays, dailyPaidEntryCostSen, isDailyPaidWorker } from "../../../../lib/labor-engine";
+import { countElapsedWorkingDays, isDailyPaidWorker } from "../../../../lib/labor-engine";
 import type { PayRuleVersion } from "../../../../lib/pay-rules";
 import type { DlDept, DlEntry, DlWorker } from "./department-labor-model";
 
@@ -113,11 +113,8 @@ export function computeLaborCost(input: {
       continue;
     }
     if (isDailyPaidWorker(w)) {
-      const dayHours = day.reduce((s, e) => s + (Number(e.hours) || 0), 0);
-      for (const e of day) {
-        const hours = Number(e.hours) || 0;
-        add(e, hours, dailyPaidEntryCostSen(w as Parameters<typeof dailyPaidEntryCostSen>[0], hours, dayHours));
-      }
+      const costs = dailyPaidDayEntryCostsSen({ worker: w, date, entryHours: day.map((e) => Number(e.hours) || 0), holidays, payRuleVersions: versions });
+      day.forEach((e, i) => add(e, Number(e.hours) || 0, costs[i]));
       continue;
     }
     if (!w.basicSalarySen) continue;

@@ -2167,7 +2167,6 @@ export default function SalesOrderDetailPage() {
               </thead>
               <tbody>
                 {order.items.map((item) => {
-                  const hasOverride = overrideHistory.some(o => o.lineIndex === item.lineNo - 1);
                   return (
                     <tr key={item.id} className="border-b border-[#E2DDD8] hover:bg-[#FAF9F7]">
                       <td className="px-3 py-3 text-[#9CA3AF]">{item.lineNo}</td>
@@ -2211,7 +2210,6 @@ export default function SalesOrderDetailPage() {
                       </td>
                       <td className="px-3 py-3 text-right amount">
                         <div className="flex items-center justify-end gap-1">
-                          {hasOverride && <AlertTriangle className="h-3 w-3 text-[#9C6F1E]" />}
                           {formatCurrency(item.unitPriceSen)}
                         </div>
                       </td>
