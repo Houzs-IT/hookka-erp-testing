@@ -19,7 +19,7 @@ import {
   SEQUENCE_UNLOCK_ROLES,
 } from "../src/api/lib/sequence-lock-scope.ts";
 import { directUpstreamInBranch } from "../src/api/lib/branch-upstream.ts";
-import { gateJobCardSequence } from "../src/api/routes/production-orders/_helpers.ts";
+import { gateJobCardSequence, rowToMinimalJobCard } from "../src/api/routes/production-orders/_helpers.ts";
 
 const card = (id, departmentCode, sequence, status, branchKey = "", wipKey = "SOFA", wipType = "") => ({
   id,
@@ -147,14 +147,42 @@ test("bedframe headboard: the whole line is held, Packing too", () => {
   assert.deepEqual(held("PACKING", all(["UPHOLSTERY", "PACKING"])), ["UPHOLSTERY"]);
 });
 
-test("bedframe divan: Upholstery waits for its own Webbing, never for the headboard", () => {
-  const DIVAN = [
-    ["FAB_SEW", 1, "fabric"], ["WOOD_CUT", 2, "frame"], ["FRAMING", 3, "frame"], ["WEBBING", 4, "frame"], ["UPHOLSTERY", 5, ""],
-  ];
+// Owner 2026-12-23: a divan frame fits any order, so Upholstery takes a finished one.
+const DIVAN = [
+  ["FAB_SEW", 1, "fabric"], ["WOOD_CUT", 2, "frame"], ["FRAMING", 3, "frame"], ["WEBBING", 4, "frame"],
+  ["UPHOLSTERY", 5, ""], ["PACKING", 6, ""],
+];
+test("divan: Upholstery and Packing never wait for the frame, only for Fab Sew / Upholstery", () => {
   const headboard = card("hb-foam", "FOAM", 2, "WAITING", "foam", "HB", "HEADBOARD");
-  const run = (open) => held("UPHOLSTERY", [...line(DIVAN, "DIVAN", open), headboard]);
-  assert.deepEqual(run(["WEBBING", "UPHOLSTERY"]), ["WEBBING"]);
-  assert.deepEqual(run(["UPHOLSTERY"]), []);
+  const run = (dept, ...open) => held(dept, [...line(DIVAN, "DIVAN", [...open, dept]), headboard]);
+  assert.deepEqual(run("UPHOLSTERY", "WEBBING"), []);
+  assert.deepEqual(run("UPHOLSTERY", "WOOD_CUT", "FRAMING", "WEBBING"), []);
+  assert.deepEqual(run("UPHOLSTERY", "FAB_SEW", "WEBBING"), ["FAB_SEW"]);
+  assert.deepEqual(run("PACKING", "WEBBING"), []);
+  assert.deepEqual(run("PACKING", "WEBBING", "UPHOLSTERY"), ["UPHOLSTERY"]);
+  assert.deepEqual(run("WEBBING", "FRAMING"), ["FRAMING"], "the frame keeps its own order");
+  assert.deepEqual(held("UPHOLSTERY", line(DIVAN, "HEADBOARD", ["WEBBING", "UPHOLSTERY"])), ["WEBBING"]);
+});
+
+test("divan: the server gate lets Upholstery through and its write guard skips the frame", async () => {
+  const cards = line(DIVAN, "DIVAN", ["WEBBING", "UPHOLSTERY"]);
+  const db = { prepare: () => ({ bind: () => ({ first: async () => null, all: async () => ({ results: cards }) }) }) };
+  const c = { get: () => undefined, json: (body, status) => ({ body, status }) };
+  const { wipType: _drop, ...uph } = cards.find((x) => x.id === "UPHOLSTERY");
+  const res = await gateJobCardSequence(db, c, {
+    productionOrderId: "po", cards: [uph], body: null, actor: { kind: "WORKER", id: "w", name: null },
+  });
+  assert.equal(res.response, null);
+  assert.deepEqual(res.guardIds, ["FAB_SEW"]);
+});
+
+test("the Upholstery sheet gets the divan tag, so its padlock agrees with the server", () => {
+  const rows = line(DIVAN, "DIVAN", ["WEBBING", "UPHOLSTERY"]);
+  const sent = rows.map((r) =>
+    rowToMinimalJobCard(r, new Map(), null, null, null, null, null, null, null, "UPHOLSTERY"),
+  );
+  assert.ok(sent.every((c) => c.wipType === "DIVAN"));
+  assert.deepEqual(held("UPHOLSTERY", sent), []);
 });
 
 // Sandback has no chain of its own when its cards were numbered, so Foam came

@@ -1108,10 +1108,11 @@ app.get("/", async (c) => {
     // projection gained isStock + stockOriginSoId, and without a bump the
     // Delivery page kept reading a payload that had neither — the same
     // BUG-2026-09-23-184 symptom a second time, from a different cause.
+    // v4 (2026-12-23): other departments' cards carry wipType (divan padlock).
     // Bump this on ANY payload shape change; `overdueCountsCacheKey` carries
     // its own vN for exactly this reason.
     const snapshotCacheKey =
-      "v3&" +
+      "v4&" +
       new URL(c.req.url).searchParams.toString().split("&").sort().join("&");
     return withSnapshot<{
       success: true;
