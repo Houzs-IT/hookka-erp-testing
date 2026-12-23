@@ -4489,6 +4489,9 @@ export async function recomputePoStatusAndProgress(
       dates.length > 0
         ? dates[dates.length - 1]
         : (poRow.completedDate ?? todayYmdMY());
+    // Finished dead stock has no completion date on purpose: a date would put
+    // it in the P&L as goods completed that day (lib/dead-stock-fg.ts).
+    if (dates.length === 0 && !poRow.completedDate && (await isDeadStockOrder(db, poId))) newCompletedDate = null;
   }
 
   const statusChanged = poRow.status !== derivedStatus;

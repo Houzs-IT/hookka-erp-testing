@@ -15,6 +15,8 @@ import {
 } from "../src/api/routes/production-orders/_helpers.ts";
 import { postProductionOrderCompletion } from "../src/api/lib/fg-completion.ts";
 import { buildReadyPlanning } from "../src/lib/delivery-pipeline.ts";
+import { loadPreparedProduction } from "../src/api/lib/production-stock.ts";
+import { completedPriceSen, costRatio, productionStockAt } from "../src/lib/production-stock.ts";
 import { loadStockMatches } from "../src/api/lib/stock-allocations.ts";
 
 const EXTRA = `
@@ -30,9 +32,10 @@ INSERT INTO raw_materials (id, item_code, item_group) VALUES ('f1','BF-1','B.M-F
 CREATE TABLE rack_locations (id TEXT, rack TEXT);
 CREATE TABLE rack_items (id INTEGER PRIMARY KEY, rack_location_id TEXT, production_order_id TEXT);
 CREATE TABLE piece_pics (id TEXT, org_id TEXT DEFAULT 'hookka', job_card_id TEXT, piece_no INTEGER, pic1_id TEXT, pic2_id TEXT);
-CREATE TABLE delivery_orders (id TEXT, status TEXT);
+CREATE TABLE delivery_orders (id TEXT, status TEXT, dispatched_at TEXT, delivered_at TEXT);
 CREATE TABLE delivery_order_items (org_id TEXT DEFAULT 'hookka', production_order_id TEXT, delivery_order_id TEXT);
-CREATE TABLE consignment_notes (id TEXT, status TEXT);
+CREATE TABLE consignment_notes (id TEXT, status TEXT, dispatched_at TEXT, in_transit_at TEXT, delivered_at TEXT);
+CREATE TABLE consignment_order_items (consignment_order_id TEXT, line_no INTEGER, product_code TEXT, unit_price_sen INTEGER);
 CREATE TABLE consignment_items (org_id TEXT DEFAULT 'hookka', production_order_id TEXT, consignment_note_id TEXT);
 CREATE TABLE delivery_hubs (id TEXT, short_name TEXT, customer_id TEXT, state TEXT);
 CREATE TABLE users (id TEXT, display_name TEXT, email TEXT);
@@ -382,4 +385,50 @@ t("a finished piece is no source and no cost on the WIP list", async (db, call) 
   await save(call, [BED]);
   const [row] = (await call("GET", "/wip")).body.data;
   assert.deepEqual([row.totalQty, row.sources, row.estTotalValueSen], [4, [], 0]);
+});
+
+// --- P&L: a found piece was not made here ------------------------------------
+t("entering and using a found piece moves no P&L figure", async (db, call) => {
+  // One order finished in November, one half made: the figures to protect.
+  for (const [id, status, date] of [["done", "COMPLETED", "2026-11-20"], ["half", "IN_PROGRESS", null]]) {
+    order(db, id);
+    db.raw.prepare("INSERT INTO production_orders (id, po_no, sales_order_id, line_no, product_id, product_code, product_name, item_category, quantity, status, completed_date) VALUES (?, ?, ?, 1, 'p-1003-(K)', '1003-(K)', 'Bed', 'BEDFRAME', 1, ?, ?)").run(`po-${id}`, id, id, status, date);
+    for (const [k, dept] of ["FRAMING", "UPHOLSTERY"].entries()) {
+      const done = id === "done" || k === 0;
+      db.raw.prepare("INSERT INTO job_cards (id, production_order_id, department_code, status, completed_date, production_time_minutes) VALUES (?, ?, ?, ?, ?, 10)").run(`jc-${id}-${k}`, `po-${id}`, dept, done ? "COMPLETED" : "WAITING", done ? "2026-11-20" : null);
+    }
+  }
+  db.raw.exec("INSERT INTO fg_batches (id, product_id, production_order_id, completed_date, original_qty, remaining_qty, unit_cost_sen) VALUES ('b1', 'p-1003-(K)', 'po-done', '2026-11-20', 3, 3, 5000)");
+  const figures = async () => {
+    const p = await loadPreparedProduction(db, null);
+    const completed = completedPriceSen(p, "2026-01-01", "2027-12-31");
+    return {
+      atMonthEnd: productionStockAt(p, "2026-11-30"), later: productionStockAt(p, "2027-12-31"), completed,
+      ratio: costRatio({ prevMaterialsSen: 40000, prevCompletedSen: completed, prevLabourSen: 9000, labourSen: 9000, completedSen: completed }),
+      unitsMade: one(db, "SELECT SUM(original_qty) AS n FROM fg_batches").n,
+      lotValue: one(db, "SELECT SUM(remaining_qty * unit_cost_sen) AS n FROM fg_batches").n,
+      cardsDone: one(db, "SELECT COUNT(*) AS n FROM job_cards WHERE completed_date IS NOT NULL").n,
+    };
+  };
+  const before = await figures();
+  assert.deepEqual([before.later.fgPriceSen, before.later.wipPriceSen, before.completed, before.unitsMade], [100000, 50000, 100000, 3], "the test really has figures");
+
+  assert.equal((await save(call, [{ ...BED, qty: 2 }, SOFA])).status, 201);
+  assert.deepEqual(await figures(), before, "after entering");
+
+  order(db, "a");
+  await confirm(call, "a");
+  const held = heldBy(db, "a");
+  assert.equal(held.length, 1);
+  assert.deepEqual(await figures(), before, "after an order used one");
+
+  // Every path that re-derives an order must leave it without a date.
+  await recomputePoStatusAndProgress(db, held[0]);
+  await postProductionOrderCompletion(db, held[0]);
+  assert.equal(one(db, "SELECT completed_date AS d FROM production_orders WHERE id = ?", held[0]).d, null);
+  assert.deepEqual(await figures(), before, "after a recompute");
+
+  const { shelfKey } = (await call("GET", "/adj/fg-shelf")).body.data.find((r) => r.productCode === "1003-(K)");
+  assert.equal((await save(call, [{ direction: "OUT", shelfKey, qty: 1, reason: "DAMAGED" }])).status, 201);
+  assert.deepEqual(await figures(), before, "after taking one off");
 });

@@ -45,13 +45,12 @@ const str = (v: unknown): string => (v == null ? "" : String(v));
 const numOrNull = (v: unknown): number | null => (v == null || v === "" ? null : Number(v));
 
 /**
- * What the P&L sees of a found piece. With a completion date the piece counts
- * as goods completed that day, at selling price, and as finished goods until
- * it ships; the lot's original quantity feeds "units produced".
+ * What the P&L sees of a found piece: nothing (owner 2026-12-24: entering dead
+ * stock must not move it). A completion date would count the piece as goods
+ * completed that day, at selling price, and as finished goods until it ships,
+ * and move the cost ratio; the lot's original quantity feeds "units produced".
  */
-function productionFigures(today: string, pieces: number): { completedDate: string | null; originalQty: number } {
-  return { completedDate: today, originalQty: pieces };
-}
+const PRODUCTION_FIGURES = { completedDate: null, originalQty: 0 } as const;
 
 // ---------------------------------------------------------------------------
 // Picker lists
@@ -471,7 +470,6 @@ async function buildFoundPiece(
     null,
     `Dead stock ${a.adjNo}`,
   );
-  const figures = productionFigures(a.today, units.pieceCount);
   const lotId = `FGB-${a.today.replace(/-/g, "").slice(2)}-DS-${crypto.randomUUID().slice(0, 8)}`;
   const statements = [
     db
@@ -503,7 +501,7 @@ async function buildFoundPiece(
                 currentDepartment = 'PACKING', isStock = ?, stockOriginSoId = ?, updated_at = ?
           WHERE id = ?`,
       )
-      .bind(figures.completedDate, a.today, true, soId, a.nowIso, po.id),
+      .bind(PRODUCTION_FIGURES.completedDate, a.today, true, soId, a.nowIso, po.id),
     db
       .prepare(
         `UPDATE job_cards SET status = 'COMPLETED', overdue = 'COMPLETED', dueDate = '', prerequisiteMet = 1, actualMinutes = 0
@@ -523,7 +521,7 @@ async function buildFoundPiece(
            unitCostSen, materialCostSen, laborCostSen, overheadCostSen, created_at)
          VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?)`,
       )
-      .bind(lotId, item.productId, po.id, a.today, figures.originalQty, units.pieceCount, a.nowIso),
+      .bind(lotId, item.productId, po.id, a.today, PRODUCTION_FIGURES.originalQty, units.pieceCount, a.nowIso),
     db.prepare("UPDATE fg_units SET batchId = ? WHERE poId = ?").bind(lotId, po.id),
     db
       .prepare(
