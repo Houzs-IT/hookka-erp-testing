@@ -1,3 +1,4 @@
+import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
 // ---------------------------------------------------------------------------
 // D1-backed production-orders route.
 //
@@ -1013,6 +1014,44 @@ app.get("/", async (c) => {
   // targeted, always-fresh reads driven by which rows are on screen, NOT the
   // shared grid payload, and each scope set is one-shot so caching is pointless
   // and risks stale stickers). Pull only the matching orders and return. 2026-06-24.
+  // Top-bar search (HK-0225): the term is matched in SQL, so the page no longer
+  // needs the whole list. It never enters the KV or snapshot caches (the term is
+  // user-typed text), and one letter is refused because it matches most rows.
+  const qRaw = (c.req.query("q") ?? "").trim();
+  if (qRaw.length === 1) {
+    return c.json({ success: false, error: "Search needs at least 2 characters" }, 400);
+  }
+  const searchTerm = qRaw.length >= 2 ? qRaw : null;
+  if (searchTerm) {
+    const searchLimit = resolveSearchLimit(c.req.query("searchLimit"));
+    const data = await fetchFilteredPOs(
+      c.var.DB,
+      orgId,
+      statuses,
+      includeJobCards,
+      includeArchive,
+      minimal,
+      deptFilter,
+      dueFrom,
+      dueTo,
+      catFilter,
+      excludeCompleted,
+      null,
+      poCustomerScope,
+      searchTerm,
+      searchLimit,
+    );
+    const page = splitSearchPage<(typeof data)[number]>(data, searchLimit);
+    await attachCustomerSO(
+      c.var.DB,
+      page.rows as Array<{
+        salesOrderId: string;
+        consignmentOrderId: string;
+        customerSO: string;
+      }>,
+    );
+    return c.json({ success: true, data: page.rows, total: page.rows.length, truncated: page.truncated, limit: searchLimit, canLoadMore: page.truncated && searchLimit < SEARCH_ROW_MAX });
+  }
   if (scopeTokens && scopeTokens.length > 0) {
     const data = await fetchFilteredPOs(
       c.var.DB,

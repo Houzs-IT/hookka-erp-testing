@@ -32,7 +32,10 @@
 > - **`src/api/lib/wip-expected.ts`** — a structural re-derivation of what
 >   `wip_items.stock_qty` *should* be from job-card history, with a read-only
 >   `GET /api/inventory/wip/reconcile` that lists every stored row disagreeing with it.
+>   `POST /api/inventory/wip/reset` applies that difference (SUPER_ADMIN, dry run by default).
 >   §8's "nothing ever re-derives it" premise no longer holds.
+> - **Foam Cutting is a side start (2026-12-23):** it draws from nothing, and Foam Bonding draws from
+>   Webbing AND Foam Cutting. `src/api/lib/branch-upstream.ts` is the only place that knows this.
 > - **FG batch/cost linkage** (`fg-batch-link.ts`, `fg-completion.ts`,
 >   `fg-ledger-reconcile.ts`, `fg-stock-events.ts`) and `migrations-postgres/0222_wip_cascade_log_occurrence.sql`.
 >

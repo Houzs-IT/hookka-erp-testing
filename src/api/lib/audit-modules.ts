@@ -29,6 +29,7 @@ const ALIAS: Record<string, string> = {
   "bom-templates": "bom",
   "stock-adjustments": "inventory",
   "stock-count": "inventory",
+  "wip-inventory": "inventory",
   "stock-take": "inventory",
   "material-opening-stock": "inventory",
   journals: "accounting",

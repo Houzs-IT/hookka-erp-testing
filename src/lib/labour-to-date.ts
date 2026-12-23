@@ -25,7 +25,6 @@
 import {
   countElapsedWorkingDays,
   isDailyPaidWorker,
-  dailyPaidEntryCostSen,
 } from "./labor-engine";
 import {
   resolvePayRulesAsOf,
@@ -33,6 +32,7 @@ import {
   payrollHourRateSen,
   type PayRuleVersion,
 } from "./pay-rules";
+import { dailyPaidDayEntryCostsSen, dayTypedOt, payslipOtCostSen, premiumDayMults } from "./labor-day-cost";
 import { laborCostInclPayroll, loggedDayShare } from "./labor-cost-incl-payroll";
 
 export type TdWorker = {
@@ -164,25 +164,6 @@ export function sumOutsourceOffProduction(rows: readonly LaborLineRow[]): Outsou
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
-// The card's day classification (employees.tsx dayTypedOt): Sunday → every
-// hour is OT at the Sunday multiplier; a public holiday → every hour at the
-// holiday multiplier; a weekday → hours above the standard day at the worker's.
-function dayTypedOt(
-  date: string,
-  holidays: readonly string[],
-  totalH: number,
-  stdHours: number,
-  weekdayMult: number,
-  payRuleVersions?: PayRuleVersion[],
-): { otHours: number; mult: number } {
-  const [yy, mm, dd] = date.split("-").map(Number);
-  const dow = new Date(yy, (mm || 1) - 1, dd || 1).getDay();
-  const cfg = resolvePayRulesAsOf(payRuleVersions, date);
-  if (dow === 0) return { otHours: totalH, mult: cfg.sundayOtMultiplier };
-  if (holidays.includes(date)) return { otHours: totalH, mult: cfg.holidayOtMultiplier };
-  return { otHours: Math.max(0, totalH - stdHours), mult: weekdayMult };
-}
-
 // Pure — every input already loaded. null when the month has no logged hours
 // yet (nothing has been worked to value).
 export function computeLabourToDate(input: {
@@ -254,8 +235,8 @@ export function computeLabourToDate(input: {
     const w = workers.get(workerId);
     if (!w) continue;
     if (isDailyPaidWorker(w)) {
-      const dayHours = list.reduce((s, e) => s + (Number(e.hours) || 0), 0);
-      for (const e of list) book(e, workerId, dailyPaidEntryCostSen(w, Number(e.hours) || 0, dayHours));
+      const costs = dailyPaidDayEntryCostsSen({ worker: w, date, entryHours: list.map((e) => Number(e.hours) || 0), holidays, payRuleVersions });
+      list.forEach((e, i) => book(e, workerId, costs[i]));
       continue;
     }
     if (!w.basicSalarySen) continue;
@@ -279,6 +260,7 @@ export function computeLabourToDate(input: {
   // 2. The per-payslip pay-vs-cost bridges (the card's three maps).
   const endYmd = `${ym}-${pad2(calDays)}`;
   const cfgEnd = resolvePayRulesAsOf(payRuleVersions, endYmd);
+  const otMults = premiumDayMults(entries, holidays, payRuleVersions);
   const dockHours = new Map<string, number>();
   for (const r of deductions) dockHours.set(r.workerId, (dockHours.get(r.workerId) ?? 0) + (Number(r.hours) || 0));
   const bridge = new Map<string, number>();
@@ -293,11 +275,10 @@ export function computeLabourToDate(input: {
     const sunH = Number(p.otSundayHours) || 0;
     const phH = Number(p.otPhHours) || 0;
     if (wkH + sunH + phH > 0) {
-      const mult = w && w.otMultiplier && w.otMultiplier > 0 ? w.otMultiplier : 1.5;
-      const std = w && w.workingHoursPerDay > 0 ? w.workingHoursPerDay : 9;
-      const perMonth = w && w.workingDaysPerMonth > 0 ? w.workingDaysPerMonth : 26;
-      const otBaseSen = (Number(p.basicSalarySen) || 0) / perMonth / std;
-      const costOtSen = Math.round((wkH * mult + sunH * cfgEnd.sundayOtMultiplier + phH * cfgEnd.holidayOtMultiplier) * otBaseSen);
+      const costOtSen = payslipOtCostSen({
+        worker: w, basicSalarySen: Number(p.basicSalarySen) || 0, weekdayHours: wkH, sundayHours: sunH, holidayHours: phH,
+        monthEndRules: cfgEnd, mults: otMults.get(`${p.employeeId}|${ym}`),
+      });
       addBridge(p.id, (Number(p.totalOtSen) || 0) - costOtSen);
     }
     // Docked late / short hours: the costing rate above the dock rate only.

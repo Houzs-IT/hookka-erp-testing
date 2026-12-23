@@ -258,7 +258,7 @@ export function absenceCutoffDay(
  * fragments intact: 7.52h is still 0.02h of overtime. Money is unchanged for
  * every day that was genuinely over the line.
  */
-function loggedHours(h: number): number {
+export function loggedHours(h: number): number {
   return Math.round((Number(h) || 0) * 100) / 100;
 }
 
@@ -270,7 +270,7 @@ function loggedHours(h: number): number {
  * Same rule, both paths. Sunday / public-holiday work is untouched: the whole
  * day is premium there, it is not a "surplus over the standard day".
  */
-function countableOtHours(surplus: number): number {
+export function countableOtHours(surplus: number): number {
   const h = loggedHours(surplus);
   return h * 60 >= OT_MIN_MINUTES ? h : 0;
 }

@@ -195,6 +195,7 @@ function tierFor(entry, auth) {
   if (/^\/api\/(worker|worker-auth)(\/|$)/.test(entry.path)) return { tier: "never", reason: "worker phone app (worker PIN token), not an office login" };
   if (/^\/api\/internal(\/|$)/.test(entry.path)) return { tier: "never", reason: "internal job (cron / service), not an employee action" };
   if (/^\/api\/auth(\/|$)/.test(entry.path) || /(password|2fa|totp|login|logout|impersonat)/i.test(entry.path) || /(^|\/|-)pin(\/|-|$)/i.test(entry.path)) return { tier: "never", reason: "sign-in, passwords and sessions" };
+  if (entry.path === "/api/inventory/wip/reset") return { tier: "never", reason: "data import / repair script (bulk rewrites and deletes rows): run it in the ERP" };
   if (/^\/api\/import(\/|$)/.test(entry.path)) return { tier: "never", reason: "data import / repair script (bulk rewrites and deletes rows): run it in the ERP" };
   // User management is high (owner 2026-12-15: invite, create, edit, per-account permissions — the in-app Approve,
   // and never more access than the approving person holds: mcp-user-admin.ts). Role-level permissions stay never.

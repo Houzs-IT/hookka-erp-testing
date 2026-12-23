@@ -126,10 +126,10 @@ test('the no-dept / no-status job-card fetch stays scoped to the PO set', () => 
     'jcNarrowWhere is gone — the full-org job-card fetch was un-narrowed',
   );
   assert.ok(
-    /jcNarrowWhere\s*=\s*` WHERE orgId = \? AND productionOrderId IN \(SELECT id FROM \$\{poSource\} WHERE \$\{poWhereSql\}\)`/.test(
+    /jcNarrowWhere\s*=\s*` WHERE orgId = \? AND productionOrderId IN \(SELECT id FROM \$\{poSource\} WHERE \$\{poWhereSql\}( ORDER BY created_at DESC, id DESC\$\{searchLimitSql\})?\)`/.test(
       src,
     ),
-    'jcNarrowWhere must reuse poWhereSql verbatim — a divergent PO predicate silently drops job cards',
+    'jcNarrowWhere must reuse poWhereSql verbatim (plus the same search ORDER BY/LIMIT) — a divergent PO predicate silently drops job cards',
   );
   // The narrow is worthless if the fetch stops using it.
   assert.ok(

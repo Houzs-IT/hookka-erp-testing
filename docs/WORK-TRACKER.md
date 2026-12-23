@@ -356,7 +356,15 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
-## 🔵 Order notices show the customer PO; Current Status line dropped (owner 2026-12-15 「可以把顾客的PO 也放进去」 + 「current status 不需要了吧？done就remove了」, feat/order-notice-customer-po)
+## 🔵 WIP inventory tallies with the physical count (owner 2026-12-23 「做」, fix/foam-cutting-parallel)
+- Foam Cutting is cut first: it no longer waits for Webbing or uses up its stock; Foam Bonding takes both (BUG-2026-12-23-846).
+- `POST /api/inventory/wip/reset` (SUPER_ADMIN, dry run unless `{"confirm": true}`) sets every WIP balance to what the job cards say; old figures stay in `wip_stock_resets`. Not run yet.
+- 38 STOOL / CSL sofa BOMs got a 20-minute Foam Cutting step (production data, done 2026-12-23).
+- Next: the owner's count per department -> adjust completions (he approves the list first) -> run the reset -> compare again -> lock the sofa line -> he reprints the schedules.
+
+## 🔵 Labor Cost: per-day Sunday and OT; no mark on changed prices (owner 2026-12-23 「Labor Cost 报表的星期天也改成1.5倍」 + 「更改过的价格不需要感叹号」, #1842)
+
+## ✅ Order notices show the customer PO; Current Status line dropped (owner 2026-12-15 「可以把顾客的PO 也放进去」 + 「current status 不需要了吧？done就remove了」, feat/order-notice-customer-po)
 - Each order block in a Send Notification notice: Order No. / Customer PO / Model / Required Date. Customer PO = sales order customerPOId, "-" when none (consignment). Current Status removed: a finished order already leaves the worker notice (#1766). Block stays 4 lines so the worker-side pruning keeps working for old and new notices. Only NEW notices change.
 - Status: PR open.
 
