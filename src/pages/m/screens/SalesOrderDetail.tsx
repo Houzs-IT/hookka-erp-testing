@@ -55,7 +55,6 @@ import {
   Package,
   Route,
   Sofa,
-  TriangleAlert,
   Truck,
   Wallet,
   Warehouse,
@@ -1733,14 +1732,14 @@ function ItemCard({
   const cat = categoryTone(str(item, "itemCategory"));
   const CatIcon = cat.Icon;
   const base = num(item, "basePriceSen");
-  const facts: [string, string, boolean?][] = [
+  const facts: [string, string][] = [
     ["SO line", soLine],
     ["Category", titleCase(str(item, "itemCategory"))],
     ["Size", str(item, "sizeLabel")],
     ["Fabric", str(item, "fabricCode")],
     ["Base price", base > 0 ? money(base) : ""],
     ...extras.map((x) => [`${x.label} surcharge`, `+ ${money(x.sen)}`] as [string, string]),
-    ["Unit price", money(num(item, "unitPriceSen")), !!override],
+    ["Unit price", money(num(item, "unitPriceSen"))],
     ["Line total", money(num(item, "lineTotalSen"))],
   ];
   return (
@@ -1803,8 +1802,8 @@ function ItemCard({
           <div style={{ height: 1, background: M.divider, marginBottom: 6 }} />
           {facts
             .filter(([, v]) => v)
-            .map(([k, v, warn]) => (
-              <Fact key={k} k={k} v={v} warn={warn} />
+            .map(([k, v]) => (
+              <Fact key={k} k={k} v={v} />
             ))}
           {discount > 0 ? <Fact k="Line discount" v={`− ${money(discount)}`} /> : null}
           {chips.length ? (
@@ -1836,7 +1835,6 @@ function ItemCard({
                 background: tint("#9C6F1E", 0.12), fontSize: 12.5, lineHeight: 1.45, color: "var(--m-inv-body)",
               }}
             >
-              <TriangleAlert size={14} strokeWidth={2} color={TXT.WARNING} aria-hidden style={{ flex: "none", marginTop: 2 }} />
               <span style={{ minWidth: 0, wordBreak: "break-word" }}>
                 Price override: {money(num(override, "originalPrice"))} → {money(num(override, "overridePrice"))}
                 {str(override, "reason") ? ` · ${str(override, "reason")}` : ""}
@@ -1850,7 +1848,7 @@ function ItemCard({
   );
 }
 
-function Fact({ k, v, warn }: { k: string; v: string; warn?: boolean }) {
+function Fact({ k, v }: { k: string; v: string }) {
   return (
     <div style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "6px 0", fontSize: 12.5 }}>
       <span style={{ color: M.ink, minWidth: 0 }}>{k}</span>
@@ -1860,7 +1858,6 @@ function Fact({ k, v, warn }: { k: string; v: string; warn?: boolean }) {
           fontVariantNumeric: "tabular-nums", minWidth: 0, wordBreak: "break-word",
         }}
       >
-        {warn ? <TriangleAlert size={13} strokeWidth={2} color={TXT.WARNING} aria-label="Price overridden" /> : null}
         {v}
       </span>
     </div>

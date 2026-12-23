@@ -4,14 +4,13 @@ import { usePermissions } from "@/lib/use-permission";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { laborCostInclPayroll, loggedDayShare } from "@/lib/labor-cost-incl-payroll";
 import { isOutsourceWorker, sumOutsourceOffProduction } from "@/lib/labour-to-date";
-import { dayTypedOt, workerDayEntryCostsSen } from "@/lib/labor-day-cost";
+import { dailyPaidDayEntryCostsSen, dayTypedOt, payslipOtCostSen, premiumDayMults, workerDayEntryCostsSen } from "@/lib/labor-day-cost";
 import { humanizeError } from "@/lib/humanize-error";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import {
   countElapsedWorkingDays,
   isDailyPaidWorker,
-  dailyPaidEntryCostSen,
 } from "@/lib/labor-engine";
 import { computeAttendanceDay, hhmmToMinutes, type AttendanceRules } from "@/lib/attendance-rules";
 import { printDeptQrPoster as printDeptQrPosterShared } from "@/lib/dept-qr-poster";
@@ -4922,10 +4921,10 @@ function DepartmentLaborTab({
       // 「如果它是 outsource 的话，它就应该要用 outsource 的算法，而不是去看我们
       // 正常 workers 的计算方式。」
       if (isDailyPaidWorker(w)) {
-        const dayHours = segs.reduce((s, e) => s + (Number(e.hours) || 0), 0);
-        for (const e of segs) {
+        const dayCosts = dailyPaidDayEntryCostsSen({ worker: w, date: k.split("|")[1], entryHours: segs.map((e) => Number(e.hours) || 0), holidays: holidayList, payRuleVersions });
+        for (const [si, e] of segs.entries()) {
           const hours = Number(e.hours) || 0;
-          const cost = dailyPaidEntryCostSen(w, hours, dayHours);
+          const cost = dayCosts[si];
           const cat = (typeof e.category === "string" ? e.category.trim().toUpperCase() : "") as "" | "SOFA" | "BEDFRAME" | "ACCESSORY";
           if (categoryFilter && cat !== categoryFilter && cat !== "") continue;
           let cell = acc.get(e.departmentCode);
@@ -5008,6 +5007,7 @@ function DepartmentLaborTab({
       // "Factory dept" = any known department (office / sales etc. that log no
       // hours are excluded as a data gap — mirrors the Labor Cost tab).
       const factoryCodes = new Set(allDepts.map((d) => d.code));
+      const otMults = premiumDayMults([...segsByWorkerDate.values()].flat(), holidayList, payRuleVersions);
       for (const p of deptPayslips) {
         const wid = p.employeeId;
         if (!wid) continue;
@@ -5056,7 +5056,6 @@ function DepartmentLaborTab({
           // Day-typed OT cost at ÷stdHours (weekday×mult + Sunday×2 + holiday×3),
           // matching the logged bucket; otAdj bridges to the day-typed paid OT so
           // the gap stays pure under-recorded hours.
-          const owMult = ow && ow.otMultiplier && ow.otMultiplier > 0 ? ow.otMultiplier : 1.5;
           const owStd = ow && ow.workingHoursPerDay > 0 ? ow.workingHoursPerDay : 9;
           const owDays = ow && ow.workingDaysPerMonth > 0 ? ow.workingDaysPerMonth : 26;
           // Effective-dated Sunday/holiday multipliers — as of this payslip's
@@ -5068,12 +5067,11 @@ function DepartmentLaborTab({
               ? `${p.period}-${String(new Date(bdY, bdM, 0).getDate()).padStart(2, "0")}`
               : "9999-12-31",
           );
-          const otCostSen = Math.round(
-            ((Number(p.otWeekdayHours) || 0) * owMult +
-              (Number(p.otSundayHours) || 0) * cfgDeptEnd.sundayOtMultiplier +
-              (Number(p.otPHHours) || 0) * cfgDeptEnd.holidayOtMultiplier) *
-              ((Number(p.basicSalary) || 0) / owDays / owStd),
-          );
+          const otCostSen = payslipOtCostSen({
+            worker: ow, basicSalarySen: Number(p.basicSalary) || 0,
+            weekdayHours: Number(p.otWeekdayHours) || 0, sundayHours: Number(p.otSundayHours) || 0, holidayHours: Number(p.otPHHours) || 0,
+            monthEndRules: cfgDeptEnd, mults: otMults.get(`${wid}|${p.period}`),
+          });
           const otAdj = (Number(p.totalOT) || 0) - otCostSen;
           // Round each worker's gap to whole sen BEFORE summing — identical to
           // the Labor Cost tab — so per-dept rows add up to the same grand total
@@ -9399,10 +9397,10 @@ function LaborCostTab({
       // day's entries. They never reach the monthly maths below — there is no
       // salary behind it for them. Owner 2026-08-02.
       if (isDailyPaidWorker(w)) {
-        const dayHours = segs.reduce((s, e) => s + (Number(e.hours) || 0), 0);
-        for (const e of segs) {
+        const dayCosts = dailyPaidDayEntryCostsSen({ worker: w, date: k.split("|")[1], entryHours: segs.map((e) => Number(e.hours) || 0), holidays: holidayList, payRuleVersions });
+        for (const [si, e] of segs.entries()) {
           const hours = Number(e.hours) || 0;
-          const cost = dailyPaidEntryCostSen(w, hours, dayHours);
+          const cost = dayCosts[si];
           const cat = (typeof e.category === "string" ? e.category.trim().toUpperCase() : "") as Category;
           segList.push({ bucketKey: `${e.departmentCode}|${cat}`, cat, hours, cost, isOutsource, wdd: `${k}|${e.departmentCode || ""}` });
         }
@@ -9613,6 +9611,7 @@ function LaborCostTab({
   // difference lands on the department line instead of silently in the Overhead plug.
   const otAdjustmentByPayslip = useMemo(() => {
     const m = new Map<string, number>();
+    const otMults = premiumDayMults((entriesResp?.success ? entriesResp.data ?? [] : []) as WorkingHourEntry[], holidayList, payRuleVersions);
     for (const p of bridgePayslips) {
       // Day-typed OT cost at the ÷stdHours production rate — the SAME weighting
       // the logged cost buckets now use (weekday×mult + Sunday×2 + holiday×3).
@@ -9624,10 +9623,6 @@ function LaborCostTab({
       const phH = Number(p.otPHHours) || 0;
       if (wkH + sunH + phH <= 0) continue;
       const w = p.employeeId ? workersById.get(p.employeeId) : undefined;
-      const mult = w && w.otMultiplier && w.otMultiplier > 0 ? w.otMultiplier : 1.5;
-      const stdHours = w && w.workingHoursPerDay > 0 ? w.workingHoursPerDay : 9;
-      const monthDays = w && w.workingDaysPerMonth > 0 ? w.workingDaysPerMonth : 26;
-      const otBaseSen = (Number(p.basicSalary) || 0) / monthDays / stdHours;
       // Effective-dated Sunday/holiday multipliers — as of this payslip's
       // period end (the rules that produced the stored OT).
       const [bY, bM] = (p.period || "").split("-").map(Number);
@@ -9637,16 +9632,16 @@ function LaborCostTab({
           ? `${p.period}-${String(new Date(bY, bM, 0).getDate()).padStart(2, "0")}`
           : "9999-12-31",
       );
-      const costOtSen = Math.round(
-        (wkH * mult + sunH * cfgEnd.sundayOtMultiplier + phH * cfgEnd.holidayOtMultiplier) *
-          otBaseSen,
-      );
+      const costOtSen = payslipOtCostSen({
+        worker: w, basicSalarySen: Number(p.basicSalary) || 0, weekdayHours: wkH, sundayHours: sunH, holidayHours: phH,
+        monthEndRules: cfgEnd, mults: otMults.get(`${p.employeeId}|${p.period}`),
+      });
       const paidOtSen = Number(p.totalOT) || 0;
       const adj = paidOtSen - costOtSen;
       if (adj !== 0) m.set(p.id, adj);
     }
     return m;
-  }, [bridgePayslips, workersById, payRuleVersions]);
+  }, [bridgePayslips, workersById, payRuleVersions, entriesResp, holidayList]);
   // Late/short-hour dock bridge — same idea as the absence leniency, for the
   // Deduct action (and AUTO punch docks). The dock reduces gross at the
   // UNIFIED pay rate (salary ÷ 26 ÷ 10 — RM7.88/h on RM2,050) but the
@@ -9773,14 +9768,10 @@ function LaborCostTab({
       const [workerId] = k.split("|");
       const w = workersById.get(workerId);
       if (!w) continue;
-      // Outsourced / per-day: the whole day is worth the day rate, whatever
-      // the hours or how many departments it was split across. Owner 2026-08-02.
+      // Outsourced / per-day: day rate, plus OT and Sunday / holiday hours as paid.
       if (isDailyPaidWorker(w)) {
-        const dayHours = segs.reduce((s, e) => s + (Number(e.hours) || 0), 0);
-        let dayValue = 0;
-        for (const e of segs) {
-          dayValue += dailyPaidEntryCostSen(w, Number(e.hours) || 0, dayHours);
-        }
+        const dayValue = dailyPaidDayEntryCostsSen({ worker: w, date: k.split("|")[1], entryHours: segs.map((e) => Number(e.hours) || 0), holidays: holidayList, payRuleVersions })
+          .reduce((s, c) => s + c, 0);
         out.set(workerId, (out.get(workerId) ?? 0) + dayValue);
         continue;
       }

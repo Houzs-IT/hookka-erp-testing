@@ -17,8 +17,8 @@
 // department's UNDER-RECORDED part is the same per-worker gap the Labor Cost tab itemises. Otherwise the cost is the logged-hours
 // ESTIMATE. If the data the estimate needs did not load, the cost is UNAVAILABLE — never a guessed number.
 import { distributeRoundSen, roundSen } from "../../../../lib/utils";
-import { dayTypedOt } from "../../../../lib/labor-day-cost";
-import { countElapsedWorkingDays, dailyPaidEntryCostSen, isDailyPaidWorker } from "../../../../lib/labor-engine";
+import { dailyPaidDayEntryCostsSen, dayTypedOt, payslipOtCostSen, premiumDayMults } from "../../../../lib/labor-day-cost";
+import { countElapsedWorkingDays, isDailyPaidWorker } from "../../../../lib/labor-engine";
 import { payrollDayRateSen, payrollHourRateSen, resolvePayRulesAsOf, type PayRuleVersion } from "../../../../lib/pay-rules";
 
 export type DlCategory = "" | "SOFA" | "BEDFRAME" | "ACCESSORY";
@@ -182,10 +182,10 @@ export function computeDepartmentLabor(input: {
       if (!w) continue;
       // Outsourced / per-day people: the agreed day rate × days logged (desktop's own branch).
       if (isDailyPaidWorker(w)) {
-        const dayHours = segs.reduce((s, e) => s + (Number(e.hours) || 0), 0);
-        for (const e of segs) {
+        const dayCosts = dailyPaidDayEntryCostsSen({ worker: w, date: k.split("|")[1], entryHours: segs.map((e) => Number(e.hours) || 0), holidays, payRuleVersions: versions });
+        for (const [si, e] of segs.entries()) {
           const hours = Number(e.hours) || 0;
-          const cost = dailyPaidEntryCostSen(w as Parameters<typeof dailyPaidEntryCostSen>[0], hours, dayHours);
+          const cost = dayCosts[si];
           const cat = catOf(e);
           if (category && cat !== category && cat !== "") continue;
           const cell = cellOf(e.departmentCode);
@@ -228,6 +228,7 @@ export function computeDepartmentLabor(input: {
       const docksByWorker = new Map<string, number>();
       for (const r of input.docks ?? []) docksByWorker.set(r.workerId, (docksByWorker.get(r.workerId) ?? 0) + (Number(r.hours) || 0));
       const factoryCodes = new Set(depts.map((d) => d.code));
+      const otMults = premiumDayMults([...segsByWorkerDate.values()].flat(), holidays, versions);
       for (const p of input.payslips ?? []) {
         const wid = p.employeeId;
         if (!wid) continue;
@@ -248,7 +249,6 @@ export function computeDepartmentLabor(input: {
           const costEquivalent = absent > 0 ? Math.round((absent * (Number(p.basicSalary) || 0)) / actualWorkingDays) : 0;
           const leniency = costEquivalent - (Number(p.absenceDeductionSen) || 0);
           const ow = workerById.get(wid);
-          const owMult = ow && ow.otMultiplier && ow.otMultiplier > 0 ? ow.otMultiplier : 1.5;
           const owStd = ow && (ow.workingHoursPerDay ?? 0) > 0 ? (ow.workingHoursPerDay as number) : 9;
           const owDays = ow && (ow.workingDaysPerMonth ?? 0) > 0 ? (ow.workingDaysPerMonth as number) : 26;
           const [bdY, bdM] = (p.period || "").split("-").map(Number);
@@ -256,12 +256,11 @@ export function computeDepartmentLabor(input: {
             versions,
             bdY && bdM ? `${p.period}-${String(new Date(bdY, bdM, 0).getDate()).padStart(2, "0")}` : "9999-12-31",
           );
-          const otCostSen = Math.round(
-            ((Number(p.otWeekdayHours) || 0) * owMult +
-              (Number(p.otSundayHours) || 0) * cfgDeptEnd.sundayOtMultiplier +
-              (Number(p.otPHHours) || 0) * cfgDeptEnd.holidayOtMultiplier) *
-              ((Number(p.basicSalary) || 0) / owDays / owStd),
-          );
+          const otCostSen = payslipOtCostSen({
+            worker: ow, basicSalarySen: Number(p.basicSalary) || 0,
+            weekdayHours: Number(p.otWeekdayHours) || 0, sundayHours: Number(p.otSundayHours) || 0, holidayHours: Number(p.otPHHours) || 0,
+            monthEndRules: cfgDeptEnd, mults: otMults.get(`${wid}|${p.period}`),
+          });
           const otAdj = (Number(p.totalOT) || 0) - otCostSen;
           const dockH = docksByWorker.get(wid) ?? 0;
           let lateAdj = 0;

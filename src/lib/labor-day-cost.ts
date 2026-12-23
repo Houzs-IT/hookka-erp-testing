@@ -11,11 +11,13 @@
 //     holiday → every hour at the holiday multiplier, weekday → hours above
 //     the standard day at the worker's own multiplier. A day's OT is split
 //     across its entries pro rata, never by entry order.
-//   per-day (outsourced) worker: dailyPaidEntryCostSen — day rate × days.
+//   per-day (outsourced) worker: dailyPaidDayEntryCostsSen — what the payslip
+//     pays: the day rate on a weekday plus OT, and only the OT-rate hours on a
+//     Sunday / public holiday.
 //   a monthly worker with no salary on record has no rate → 0.
 // ---------------------------------------------------------------------------
-import { isDailyPaidWorker, dailyPaidEntryCostSen, countElapsedWorkingDays } from "./labor-engine";
-import { resolvePayRulesAsOf, type PayRuleVersion } from "./pay-rules";
+import { isDailyPaidWorker, dailyPaidEntryCostSen, countElapsedWorkingDays, countableOtHours, loggedHours } from "./labor-engine";
+import { payrollHourRateSen, resolvePayRulesAsOf, type PayRulesConfig, type PayRuleVersion } from "./pay-rules";
 
 /**
  * Day-typed OT for the COST side — mirrors the engine so logged labor cost
@@ -37,6 +39,112 @@ export function dayTypedOt(
   if (dow === 0) return { otHours: totalH, mult: cfg.sundayOtMultiplier };
   if (holidays.includes(date)) return { otHours: totalH, mult: cfg.holidayOtMultiplier };
   return { otHours: Math.max(0, totalH - stdHours), mult: weekdayMult };
+}
+
+/** The fields a per-day (outsourced) worker's cost reads. */
+export type DailyCostWorker = Parameters<typeof isDailyPaidWorker>[0] & {
+  workingHoursPerDay?: number | null;
+  otMultiplier?: number | null;
+};
+
+/**
+ * Cost (fractional sen) of each of a per-day worker's entries on one date, the
+ * way computeMonthlyLabor pays it (owner 2026-12-23: a Sunday costs 1.5x):
+ *   weekday          → the day rate, plus OT above the standard day;
+ *   Sunday / holiday → every hour at the hour rate × that day's multiplier,
+ *                      and no day rate on top.
+ * Split across the day's entries by hours.
+ */
+export function dailyPaidDayEntryCostsSen(args: {
+  worker: DailyCostWorker;
+  date: string;
+  entryHours: number[];
+  holidays: readonly string[];
+  payRuleVersions?: PayRuleVersion[];
+}): number[] {
+  const { worker: w, date, entryHours, holidays, payRuleVersions } = args;
+  const dayHours = entryHours.reduce((s, h) => s + (Number(h) || 0), 0);
+  if (dayHours <= 0) return entryHours.map(() => 0);
+  const std = Math.max(0, w.workingHoursPerDay || 0);
+  const hourRateSen = payrollHourRateSen(Math.max(0, w.dailyRateSen ?? 0), std, resolvePayRulesAsOf(payRuleVersions, date));
+  const day = dayTypedOt(date, holidays, dayHours, std, w.otMultiplier ?? 1.5, payRuleVersions);
+  const premiumDay = isSundayYmd(date) || holidays.includes(date);
+  const otHours = premiumDay ? dayHours : std > 0 ? countableOtHours(loggedHours(dayHours) - std) : 0;
+  const otSen = otHours * hourRateSen * day.mult;
+  return entryHours.map((h) => {
+    const hours = Number(h) || 0;
+    return (premiumDay ? 0 : dailyPaidEntryCostSen(w, hours, dayHours)) + (otSen * hours) / dayHours;
+  });
+}
+
+function isSundayYmd(date: string): boolean {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(y, (m || 1) - 1, d || 1).getDay() === 0;
+}
+
+export type PremiumDayMults = { sunday?: number; holiday?: number };
+
+/**
+ * The Sunday / public-holiday multipliers each worker's logged hours really
+ * carried, hours-weighted, keyed `workerId|YYYY-MM`. The payslip stores one
+ * Sunday-hours total per month, so a rule change inside the month (2x → 1.5x
+ * from 2026-12-11) cannot be priced with the month-end rule alone: the earlier
+ * Sundays were logged AND paid at the old rate.
+ */
+export function premiumDayMults(
+  entries: readonly { workerId: string; date: string; hours: number | string }[],
+  holidays: readonly string[],
+  payRuleVersions?: PayRuleVersion[],
+): Map<string, PremiumDayMults> {
+  const sums = new Map<string, { sh: number; sw: number; hh: number; hw: number }>();
+  for (const e of entries) {
+    const h = Number(e.hours) || 0;
+    const date = String(e.date ?? "").slice(0, 10);
+    const sunday = isSundayYmd(date);
+    if (h <= 0 || (!sunday && !holidays.includes(date))) continue;
+    const cfg = resolvePayRulesAsOf(payRuleVersions, date);
+    const k = `${e.workerId}|${date.slice(0, 7)}`;
+    const s = sums.get(k) ?? { sh: 0, sw: 0, hh: 0, hw: 0 };
+    if (sunday) { s.sh += h; s.sw += h * cfg.sundayOtMultiplier; }
+    else { s.hh += h; s.hw += h * cfg.holidayOtMultiplier; }
+    sums.set(k, s);
+  }
+  const out = new Map<string, PremiumDayMults>();
+  for (const [k, s] of sums) {
+    out.set(k, { sunday: s.sh > 0 ? s.sw / s.sh : undefined, holiday: s.hh > 0 ? s.hw / s.hh : undefined });
+  }
+  return out;
+}
+
+/**
+ * What the logged-hours cost carries for one payslip's overtime. The reports
+ * bridge payroll to cost with (paid OT − this), so it has to price OT exactly
+ * like the entries above. A per-day worker has no salary: their base is the
+ * day rate's hour rate, otherwise their whole paid OT would be bridged on top
+ * of the OT their logged hours already cost.
+ */
+export function payslipOtCostSen(args: {
+  worker?: DailyCostWorker & { workingDaysPerMonth?: number | null };
+  basicSalarySen: number;
+  weekdayHours: number;
+  sundayHours: number;
+  holidayHours: number;
+  monthEndRules: PayRulesConfig;
+  mults?: PremiumDayMults;
+}): number {
+  const { worker: w, monthEndRules: cfg, mults } = args;
+  const mult = w?.otMultiplier && w.otMultiplier > 0 ? w.otMultiplier : 1.5;
+  const std = w?.workingHoursPerDay && w.workingHoursPerDay > 0 ? w.workingHoursPerDay : 9;
+  const monthDays = w?.workingDaysPerMonth && w.workingDaysPerMonth > 0 ? w.workingDaysPerMonth : 26;
+  const baseSen = w && isDailyPaidWorker(w)
+    ? payrollHourRateSen(w.dailyRateSen ?? 0, w.workingHoursPerDay, cfg)
+    : (args.basicSalarySen || 0) / monthDays / std;
+  return Math.round(
+    ((args.weekdayHours || 0) * mult +
+      (args.sundayHours || 0) * (mults?.sunday ?? cfg.sundayOtMultiplier) +
+      (args.holidayHours || 0) * (mults?.holiday ?? cfg.holidayOtMultiplier)) *
+      baseSen,
+  );
 }
 
 export type CostWorker = Parameters<typeof isDailyPaidWorker>[0] & {
@@ -71,7 +179,7 @@ export function workerDayEntryCostsSen(args: {
   const resigned = String(w.resignedAt ?? "").slice(0, 10);
   if (resigned && date > resigned) return entryHours.map(() => 0);
   if (isDailyPaidWorker(w)) {
-    return entryHours.map((h) => dailyPaidEntryCostSen(w, Number(h) || 0, dayHours));
+    return dailyPaidDayEntryCostsSen({ worker: w, date, entryHours, holidays, payRuleVersions });
   }
   if (!w.basicSalarySen) return entryHours.map(() => 0);
   const stdHours = w.workingHoursPerDay > 0 ? w.workingHoursPerDay : 9;
