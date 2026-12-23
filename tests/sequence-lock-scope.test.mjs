@@ -110,7 +110,7 @@ const held = (dept, cards, category) =>
 
 test("the category-only sets are exactly these; Upholstery is in none of them", () => {
   assert.deepEqual([...SEQUENCE_LOCK_SOFA_ONLY_UPSTREAM].sort(), ["FOAM", "FOAM_CUTTING", "FRAMING", "WEBBING"]);
-  assert.deepEqual([...SEQUENCE_LOCK_BEDFRAME_ONLY_UPSTREAM], ["FRAMING"]);
+  assert.deepEqual([...SEQUENCE_LOCK_BEDFRAME_ONLY_UPSTREAM].sort(), ["FOAM", "FOAM_CUTTING", "FRAMING", "WEBBING"]);
 });
 
 test("sofa: Webbing waits for Framing", () => {
@@ -138,17 +138,29 @@ test("sofa: Upholstery waits for Foam Bonding; Packing is not held by Upholstery
   assert.deepEqual(held("PACKING", line(SOFA_LINE, "SOFA_BASE", ["UPHOLSTERY", "PACKING"]), "SOFA"), []);
 });
 
-test("bedframe: only Framing is added; Webbing, Foam Cutting and Foam still hold nothing", () => {
+test("bedframe headboard: the whole line is held, Packing is not", () => {
   // Headboard: FAB_SEW -> FOAM_CUTTING -> FOAM beside WOOD_CUT -> FRAMING -> WEBBING.
   const HEADBOARD = [
     ["FAB_SEW", 1, "foam"], ["FOAM_CUTTING", 2, "foam"], ["FOAM", 3, "foam"], ["WOOD_CUT", 5, "frame"],
-    ["FRAMING", 6, "frame"], ["WEBBING", 7, "frame"], ["UPHOLSTERY", 8, ""],
+    ["FRAMING", 6, "frame"], ["WEBBING", 7, "frame"], ["UPHOLSTERY", 8, ""], ["PACKING", 9, ""],
   ];
   const all = (open) => line(HEADBOARD, "HEADBOARD", open);
   assert.deepEqual(held("WEBBING", all(["FRAMING", "WEBBING"]), "BEDFRAME"), ["FRAMING"]);
-  assert.deepEqual(held("FOAM", all(["FOAM_CUTTING", "FOAM"]), "BEDFRAME"), []);
-  assert.deepEqual(held("FOAM", all(["FAB_SEW", "FOAM_CUTTING", "FOAM"]), "BEDFRAME"), ["FAB_SEW"]);
-  assert.deepEqual(held("UPHOLSTERY", all(["FOAM", "WEBBING", "UPHOLSTERY"]), "BEDFRAME"), []);
+  assert.deepEqual(held("FOAM", all(["FOAM_CUTTING", "FOAM"]), "BEDFRAME"), ["FOAM_CUTTING"]);
+  assert.deepEqual(held("FOAM", all(["WEBBING", "FOAM"]), "BEDFRAME"), []);
+  assert.deepEqual(held("UPHOLSTERY", all(["FOAM", "WEBBING", "UPHOLSTERY"]), "BEDFRAME"), ["FOAM", "WEBBING"]);
+  assert.deepEqual(held("UPHOLSTERY", all(["UPHOLSTERY"]), "BEDFRAME"), []);
+  assert.deepEqual(held("PACKING", all(["UPHOLSTERY", "PACKING"]), "BEDFRAME"), []);
+});
+
+test("bedframe divan: Upholstery waits for its own Webbing, never for the headboard", () => {
+  const DIVAN = [
+    ["FAB_SEW", 1, "fabric"], ["WOOD_CUT", 2, "frame"], ["FRAMING", 3, "frame"], ["WEBBING", 4, "frame"], ["UPHOLSTERY", 5, ""],
+  ];
+  const headboard = card("hb-foam", "FOAM", 2, "WAITING", "foam", "HB", "HEADBOARD");
+  const run = (open) => held("UPHOLSTERY", [...line(DIVAN, "DIVAN", open), headboard], "BEDFRAME");
+  assert.deepEqual(run(["WEBBING", "UPHOLSTERY"]), ["WEBBING"]);
+  assert.deepEqual(run(["UPHOLSTERY"]), []);
 });
 
 test("accessory: unchanged, although its BOM root is a SOFA_* wipType", () => {
