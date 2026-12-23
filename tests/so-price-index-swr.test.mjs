@@ -91,5 +91,7 @@ test("the snapshot helper actually supports the option being passed", () => {
     "utf8",
   );
   assert.match(snap, /staleWhileRevalidate\?: boolean/);
-  assert.match(snap, /if \(opts\?\.staleWhileRevalidate && snap\)/);
+  // HK-0225: the option gates waitUntil, and the stale path needs both.
+  assert.match(snap, /if \(opts\?\.staleWhileRevalidate\) \{/);
+  assert.match(snap, /if \(snap && waitUntil\)/);
 });

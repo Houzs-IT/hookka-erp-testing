@@ -134,5 +134,7 @@ test("the dashboard feed drops another salesperson's orders", () => {
     assert.ok(src.includes(`mine(rawPayload.${list})`), `dashboard ${list} is not narrowed`);
   }
   // Unscoped roles get the lists untouched.
-  assert.match(src, /const scope = customerScoped \? await foreignCustomerIds\(c\) : null;/);
+  // HK-0225: asked before the feed read, awaited after it.
+  assert.match(src, /const scopeRead = customerScoped \? foreignCustomerIds\(c\) : null;/);
+  assert.match(src, /const scope = await scopeRead;/);
 });

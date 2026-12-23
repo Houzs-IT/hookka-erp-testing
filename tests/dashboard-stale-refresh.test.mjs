@@ -204,3 +204,16 @@ test("phone: useCachedJson's opt-in retryStale drives the same schedule; the das
   assert.match(phone, /retryStale: true/);
   assert.match(phone, /Updating…/);
 });
+
+test("HK-0225: a first answer with no watermark takes it from the next one, then ends when covered", () => {
+  const first = planStaleRetry(NO_STALE_RUN, { stale: { builtFrom: "2026-12-23T03:13:47.000Z", sourceMax: null } });
+  assert.equal(first.retryInMs, STALE_RETRY_DELAYS_MS[0]);
+  const second = planStaleRetry(first.run, {
+    stale: { builtFrom: "2026-12-23T03:13:47.000Z", sourceMax: "2026-12-23T03:30:00.000Z" },
+  });
+  assert.equal(second.retryInMs, STALE_RETRY_DELAYS_MS[1]);
+  const third = planStaleRetry(second.run, {
+    stale: { builtFrom: "2026-12-23T03:31:00.000Z", sourceMax: "2026-12-23T03:40:00.000Z" },
+  });
+  assert.equal(third.retryInMs, null);
+});
