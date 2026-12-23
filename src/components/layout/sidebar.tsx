@@ -46,7 +46,6 @@ import {
   Scale,
   Tag,
   Clock,
-  FolderOpen,
   ClipboardCheck,
   Scissors,
   Sofa,
@@ -141,9 +140,6 @@ export const navigationGroups: NavGroup[] = [
       // `generateStickerData` (src/lib/qr-utils.ts); this comment used to credit
       // `generate-sticker-pdf.ts`, a second generator with no importer, deleted
       // in chore/dead-code-sweep. Workers also scan via /worker/scan (a superset).
-      // Archive of printed paper schedules — operator multi-selects rows on
-      // a dept page → "Save to Folder" to find them back later.
-      { name: "Folders", href: "/production/folders", icon: FolderOpen },
     ],
   },
   {

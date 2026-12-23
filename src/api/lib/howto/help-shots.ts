@@ -1430,19 +1430,6 @@ export const HELP_SHOTS: HelpShot[] = [
   ]
  },
  {
-  "page": "/production/folders",
-  "file": "/help/shots/production-folders.webp",
-  "boxes": [
-   {
-    "label": "Refresh",
-    "x": 1173,
-    "y": 141,
-    "w": 67,
-    "h": 36
-   }
-  ]
- },
- {
   "page": "/planning",
   "file": "/help/shots/planning.webp",
   "boxes": [

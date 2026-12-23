@@ -361,6 +361,8 @@ Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod �
 - [ ] Pages, after the owner approves the design: Stock Adjustments picker (resizable columns, widths remembered, text not cut off), Inventory WIP ("Made for orders" / spare / total, history), order notice, small "Dead stock" mark next to COMPLETED on the Production sheet (own row, department pills, phone, print; no column, no row colour, no filter), phone screens.
 - [ ] Separate PR later: Stock Take for WIP and Finished Products (saved count per month, who and when, link to the adjustments it made). It calls `applySpareAdjustments` with `source`.
 - [ ] Owner to load the first spare pieces after release.
+## 🔵 Production Folders removed (owner 2026-12-24, unused feature, chore/remove-production-folders)
+- [ ] Folders pages, `/api/production-folders`, "Save to Folder" on the batch toolbar, sidebar entry, AI Connector actions and guides removed. `/production/folders` and `/production/folders/:id` redirect to `/production`. Tables `production_folders` / `folder_job_cards` and their data are kept. Draft PR, not merged, not deployed.
 
 ## 🔵 Every department locked by the BOM on every product; nothing waits for Fibre (owner 2026-12-23, fix/lock-looks-through-fibre, BUG-2026-12-23-849)
 

@@ -1,13 +1,13 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 803,
-  "normal": 216,
+  "routes": 798,
+  "normal": 213,
   "high": 257,
-  "never": 330,
-  "neverDelete": 124,
+  "never": 328,
+  "neverDelete": 122,
   "neverDeletesRows": 9,
-  "noOwnAudit": 483,
+  "noOwnAudit": 478,
   "afterOnlyAudit": 152,
   "noBeforeReader": 3
  },
@@ -12364,117 +12364,6 @@
    "audit": "none",
    "tier": "normal",
    "reason": ""
-  },
-  {
-   "method": "POST",
-   "path": "/api/production-folders",
-   "module": "production-folders",
-   "file": "src/api/routes/production-folders.ts:117",
-   "permissions": [
-    "production-orders:update"
-   ],
-   "bodyKeys": [
-    "description",
-    "jobCardIds",
-    "name"
-   ],
-   "readsBody": true,
-   "bodyPassedOn": false,
-   "beforePath": null,
-   "audit": "none",
-   "tier": "normal",
-   "reason": "",
-   "bodyTypes": {
-    "name": "string",
-    "description": "string",
-    "jobCardIds": "string[]"
-   },
-   "reviewed": true
-  },
-  {
-   "method": "DELETE",
-   "path": "/api/production-folders/:id",
-   "module": "production-folders",
-   "file": "src/api/routes/production-folders.ts:344",
-   "permissions": [
-    "production-orders:update"
-   ],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": false,
-   "beforePath": "/api/production-folders/:id",
-   "audit": "none",
-   "tier": "never",
-   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
-  },
-  {
-   "method": "PATCH",
-   "path": "/api/production-folders/:id",
-   "module": "production-folders",
-   "file": "src/api/routes/production-folders.ts:293",
-   "permissions": [
-    "production-orders:update"
-   ],
-   "bodyKeys": [
-    "description",
-    "name"
-   ],
-   "readsBody": true,
-   "bodyPassedOn": false,
-   "beforePath": "/api/production-folders/:id",
-   "audit": "none",
-   "tier": "normal",
-   "reason": "",
-   "bodyTypes": {
-    "name": "string",
-    "description": "string"
-   },
-   "reviewed": true
-  },
-  {
-   "method": "POST",
-   "path": "/api/production-folders/:id/add-jcs",
-   "module": "production-folders",
-   "file": "src/api/routes/production-folders.ts:364",
-   "permissions": [
-    "production-orders:update"
-   ],
-   "bodyKeys": [
-    "jobCardIds"
-   ],
-   "readsBody": true,
-   "bodyPassedOn": false,
-   "beforePath": "/api/production-folders/:id",
-   "audit": "none",
-   "tier": "normal",
-   "reason": "",
-   "bodyTypes": {
-    "jobCardIds": "string[]"
-   },
-   "reviewed": true
-  },
-  {
-   "method": "POST",
-   "path": "/api/production-folders/:id/remove-jcs",
-   "module": "production-folders",
-   "file": "src/api/routes/production-folders.ts:412",
-   "permissions": [
-    "production-orders:update"
-   ],
-   "bodyKeys": [],
-   "readsBody": true,
-   "bodyPassedOn": false,
-   "beforePath": "/api/production-folders/:id",
-   "audit": "none",
-   "deletesRows": {
-    "tables": [
-     "folder_job_cards"
-    ],
-    "soft": false,
-    "inserts": []
-   },
-   "tier": "never",
-   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",

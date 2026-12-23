@@ -114,7 +114,6 @@ import {
   ApplyBatchDateDialog,
   ApplyBatchDueDateDialog,
   ApplyBatchPicDialog,
-  SaveToFolderDialog,
 } from "./components/BatchActionToolbar";
 // PatchFailureModal removed 2026-05-12 — see flushDrafts toast.error branch.
 
@@ -1627,19 +1626,13 @@ export default function ProductionPage({
   // Batch-action selection state — populated when the operator ticks the
   // checkbox column on the dept grid. The toolbar (rendered just under
   // the grid) reads from `selectedDeptRows` and dispatches into the bulk-
-  // patch endpoint or the production-folders endpoint. Per Wei Siang's
-  // 2026-05-12 ask: multi-select rows → batch Apply Date / Apply PIC /
-  // Save into a Folder so paper-schedule sheets are easy to find again.
+  // patch endpoint. Per Wei Siang's 2026-05-12 ask: multi-select rows →
+  // batch Apply Date / Apply PIC.
   type DeptRowLite = { id: string; poId: string; jobCardId: string; prodTime: number; soId: string };
   const [selectedDeptRows, setSelectedDeptRows] = useState<DeptRowLite[]>([]);
   const [batchDateOpen, setBatchDateOpen] = useState(false);
   const [batchDueDateOpen, setBatchDueDateOpen] = useState(false);
   const [batchPicOpen, setBatchPicOpen] = useState(false);
-  const [batchFolderOpen, setBatchFolderOpen] = useState(false);
-  // Dual-keyed: the LIST endpoint camelCases the `jc_count` SQL alias to
-  // `jcCount`, the POST response hand-builds `jc_count`. (BUG-2026-08-13-032)
-  type FolderOption = { id: string; name: string; jcCount?: number; jc_count?: number };
-  const [folderList, setFolderList] = useState<FolderOption[]>([]);
   // Wei Siang 2026-05-13: bumping this counter forces the DataGrid to
   // remount with a fresh `key`, which causes it to re-read its
   // sessionStorage-backed filter state. Combined with wiping the
@@ -1684,19 +1677,19 @@ export default function ProductionPage({
   // COMPLETED via "Apply Completion". Passed to <DataGrid forceShowKeys> so
   // those rows STAY VISIBLE (showing the completion) even though the default
   // "hide COMPLETED" Status value-filter would otherwise drop them — matching
-  // what a single-cell completion edit and the Folder already do. Lives in
+  // what a single-cell completion edit already does. Lives in
   // component state only (NOT sessionStorage) so it survives in-session re-
   // renders / polls but resets on a full page reload: the long-term active
   // list stays clean. CRITICAL: it does NOT feed the grid `key`, so updating
   // it never remounts the grid — the checkbox selection + BatchActionToolbar
-  // + Apply-Completion→Apply-PIC→Save-to-Folder chaining all survive. Only
+  // + Apply-Completion→Apply-PIC chaining all survive. Only
   // "Apply Completion" populates it; Apply Due Date / Apply PIC don't change
   // status (no hide) so they leave it alone.
   const [forceShowCompletedIds, setForceShowCompletedIds] = useState<ReadonlySet<string>>(() => new Set());
   // Single-row completion (the per-row completion cell + the Status-cell flip)
   // feeds the SAME force-show allowlist the batch "Apply Completion" uses, so a
   // row completed one-at-a-time ALSO stays visible until reload instead of
-  // vanishing on the next ~20s poll — keeps single, batch and folder behaviour
+  // vanishing on the next ~20s poll — keeps single and batch behaviour
   // consistent (BUG-2026-06-23-004 follow-up). Updating the Set never remounts
   // the grid, so it's cheap.
   const markRowCompletedVisible = useCallback(
@@ -1718,7 +1711,6 @@ export default function ProductionPage({
     setBatchDateOpen(false);
     setBatchDueDateOpen(false);
     setBatchPicOpen(false);
-    setBatchFolderOpen(false);
     // Tab change resets Clear All — re-entering a dept gets the
     // default-hide behaviour back.
     setClearAllActive(false);
@@ -3318,7 +3310,7 @@ export default function ProductionPage({
   }, [visibleOrders]);
 
   // Batch Due Date apply — reuses the EXACT endpoint + patch shape the dept
-  // sheet + planning tracker + folder detail page use:
+  // sheet + planning tracker use:
   //   POST /api/production-orders/bulk-patch { patches: [{ poId, jobCardId, dueDate }] }
   // Builds one patch per (selected order × matching department job card),
   // scoped to overviewBatchDept ("ALL" → every dept job card on the order).
@@ -7736,18 +7728,6 @@ export default function ProductionPage({
             onApplyDate={() => setBatchDateOpen(true)}
             onApplyDueDate={() => setBatchDueDateOpen(true)}
             onApplyPic={() => setBatchPicOpen(true)}
-            onSaveToFolder={async () => {
-              // Load folders fresh each open so a folder created in another
-              // tab is visible. Fast endpoint (<100ms) so no UX cost.
-              try {
-                const res = await fetch("/api/production-folders", { credentials: "include" });
-                if (res.ok) {
-                  const j = (await res.json()) as { success: boolean; data: FolderOption[] };
-                  if (j.success) setFolderList(j.data || []);
-                }
-              } catch {/* show dialog with empty existing list — operator can still create new */}
-              setBatchFolderOpen(true);
-            }}
           />
         </div>
       )}
@@ -7794,12 +7774,12 @@ export default function ProductionPage({
               // BUG-2026-06-23-004: these rows just flipped to COMPLETED and
               // would normally vanish under the default hide-COMPLETED filter.
               // The toast tells the operator they're saved AND kept on screen.
-              toast.success(`Marked ${patches.length} job card${patches.length === 1 ? "" : "s"} Completed — saved & kept visible (they hide on next reload; also in the Folder).`);
+              toast.success(`Marked ${patches.length} job card${patches.length === 1 ? "" : "s"} Completed — saved & kept visible (they hide on next reload).`);
             } else {
               toast.success(`Cleared completion date on ${patches.length} job card${patches.length === 1 ? "" : "s"}.`);
             }
             // Wei Siang 2026-05-13: operator wants to chain batch ops
-            // (Apply Date → Apply PIC → Save to Folder) without re-selecting
+            // (Apply Date → Apply PIC) without re-selecting
             // every time. Optimistic-write the patched fields to local
             // state + KEEP the selection. fetchOrders() removed because
             // it would (a) trigger a DataGrid re-render that drops the
@@ -7865,7 +7845,7 @@ export default function ProductionPage({
           // scheduled-completion target, not the actual progress flag.
           // Mirroring the Apply Completion handler otherwise: optimistic
           // local write + keep selection so operator can chain
-          // (Apply Due → Apply PIC → Save to Folder) without re-selecting.
+          // (Apply Due → Apply PIC) without re-selecting.
           const patches = selectedDeptRows.map((r) => ({
             poId: r.poId,
             jobCardId: r.jobCardId,
@@ -8002,41 +7982,6 @@ export default function ProductionPage({
             );
           } catch (err) {
             toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }}
-      />
-      <SaveToFolderDialog
-        open={batchFolderOpen}
-        count={selectedDeptRows.length}
-        existing={folderList}
-        onCancel={() => setBatchFolderOpen(false)}
-        onSave={async (args) => {
-          setBatchFolderOpen(false);
-          const jobCardIds = selectedDeptRows.map((r) => r.jobCardId);
-          try {
-            if (args.mode === "new") {
-              const res = await fetch("/api/production-folders", {
-                method: "POST",
-                headers: csrfHeaders(),
-                body: JSON.stringify({ name: args.name, jobCardIds }),
-                credentials: "include",
-              });
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
-              toast.success(`Saved ${jobCardIds.length} job card${jobCardIds.length === 1 ? "" : "s"} into "${args.name}".`);
-            } else {
-              const res = await fetch(`/api/production-folders/${encodeURIComponent(args.folderId)}/add-jcs`, {
-                method: "POST",
-                headers: csrfHeaders(),
-                body: JSON.stringify({ jobCardIds }),
-                credentials: "include",
-              });
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
-              const folder = folderList.find((f) => f.id === args.folderId);
-              toast.success(`Added ${jobCardIds.length} job card${jobCardIds.length === 1 ? "" : "s"} to "${folder?.name ?? "folder"}".`);
-            }
-            setSelectedDeptRows([]);
-          } catch (err) {
-            toast.error(`Save to folder failed: ${err instanceof Error ? err.message : String(err)}`);
           }
         }}
       />
@@ -8282,7 +8227,7 @@ export default function ProductionPage({
             department's due date to set (or all). (Wei Siang 2026-06-03) */}
         {/* Batch Due Date bar — ONLY the department scope picker + Apply Due
             Date + Clear (Wei Siang 2026-06-03: the Overview needs just these;
-            Completion / PIC / Save-to-Folder live on the dept sheet). */}
+            Completion / PIC live on the dept sheet). */}
         {selectedOverviewOrders.length > 0 && (
           <div className="sticky bottom-3 left-3 right-3 z-30 flex flex-wrap items-center gap-2 rounded-md border border-[#C9A227] bg-[#FFF8E6] px-3 py-2 shadow-md">
             <span className="text-[12px] font-semibold text-[#5A4500]">
