@@ -202,9 +202,10 @@ t("furthest finished piece goes first; a cut-foam piece can join a webbed one", 
   ]);
   const [po] = await confirmOrder(db, "a", [{ code: "5531-1A(LHF)", size: "28" }]);
   const r = await allocate(db, "a");
-  assert.deepEqual(r.used.map((u) => u.deptCode), ["WEBBING", "FOAM_CUTTING"]);
-  assert.deepEqual(depts(doneCards(db, po)), ["FOAM_CUTTING", "FRAMING", "WEBBING", "WOOD_CUT"]);
-  assert.equal(spareQty(db, "5531 -Left Arm (WC)"), 1);
+  // The cut arm is left over from the left side, so it becomes the right arm.
+  assert.deepEqual(r.used.map((u) => u.deptCode), ["WEBBING", "FOAM_CUTTING", "WOOD_CUT"]);
+  assert.deepEqual(depts(doneCards(db, po)), ["FOAM_CUTTING", "FRAMING", "WEBBING", "WOOD_CUT", "WOOD_CUT"]);
+  assert.equal(spareQty(db, "5531 -Left Arm (WC)"), 0);
   await assertBalanced(db);
 });
 

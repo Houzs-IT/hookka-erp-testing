@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  cardsCoveredBy, namedBackModel, normalizeSpecial, partFromWipKey, spareFits, specialTokens,
+  cardsCoveredBy, namedBackModel, normalizeSpecial, partFromWipKey, spareFits, spareTotalHeights, specialTokens,
 } from "../src/api/lib/spare-wip.ts";
 
 const spare = (o) => ({
@@ -28,11 +28,13 @@ test("back cushions: 5530/5531 share, 5562/5563/5540 share, the groups do not mi
   assert.equal(spareFits(spare({}), order({})).sameModel, true);
 });
 
-test("arms are never shared between models, and keep their side", () => {
+test("arms are never shared between models; a cut arm fits either side, a framed one does not", () => {
   const arm = { wipType: "SOFA_ARMREST", partName: "Left Arm", anySize: true, sizeCode: "" };
   yes(arm, { wipType: "SOFA_ARMREST", partName: "Left Arm", sizeCode: "24" });
   no({ ...arm, model: "5530" }, { wipType: "SOFA_ARMREST", partName: "Left Arm" });
-  no({ ...arm, deptCode: "WOOD_CUT" }, { wipType: "SOFA_ARMREST", partName: "Right Arm", deptCode: "WOOD_CUT" });
+  yes({ ...arm, deptCode: "WOOD_CUT" }, { wipType: "SOFA_ARMREST", partName: "Right Arm", deptCode: "WOOD_CUT" });
+  no({ ...arm, deptCode: "WOOD_CUT", model: "5530" }, { wipType: "SOFA_ARMREST", partName: "Right Arm", deptCode: "WOOD_CUT" });
+  no(arm, { wipType: "SOFA_ARMREST", partName: "Right Arm" }, "Framing");
 });
 
 test("size: any size only at Wood Cut", () => {
@@ -83,6 +85,22 @@ test("divans: same size and height, any model; 2008 and 2009 share with nobody",
     no(part("2009", "K", "6FT"), part("1003", "K", "6FT"));
     yes(part("2008", "K", "6FT"), part("2008", "K", "6FT"));
   }
+});
+
+test("(A) models are their own models: 2008/2009 families share nothing, the rest follow the general rule", () => {
+  for (const [a, b] of [["2008", "2008(A)"], ["2009", "2009(A)"], ["2008(A)", "2009(A)"], ["2008(A)", "2006(A)"]]) {
+    no(hb(a, "K", "6FT"), hb(b, "K", "6FT"), `${a} headboard for ${b}`);
+    no(dv(a, "K", "6FT"), dv(b, "K", "6FT"), `${a} divan for ${b}`);
+  }
+  yes(hb("2008(A)", "K", "6FT"), hb("2008(A)", "K", "6FT"));
+  yes(dv("1003", "K", "6FT"), dv("1003(A)", "K", "6FT"), "a divan's code names no model");
+  yes(hb("1003", "K", "6FT"), hb("1003(A)", "K", "6FT"), "cut wood, same height");
+  no(hb("1003", "K", "6FT", { deptCode: "FRAMING" }), hb("1003(A)", "K", "6FT", { deptCode: "FRAMING" }));
+});
+test("headboard heights: every whole inch 14 to 32, plus the configured ones", () => {
+  const h = spareTotalHeights([18, 28, 26.5, 40]);
+  assert.deepEqual([h[0], h.at(-1), h.length], [14, 40, 21]);
+  assert.ok(h.includes(16) && h.includes(26.5));
 });
 
 test("specials: plain to plain, special to the same special", () => {

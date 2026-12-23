@@ -26,6 +26,7 @@ import {
   partFromWipKey,
   spareDeptName,
   spareFits,
+  spareTotalHeights,
   spareKey,
   spareModelOf,
   isSoloBedModel,
@@ -322,7 +323,7 @@ export async function loadSpareVariantConfig(db: D1Database): Promise<SpareVaria
   return {
     sofaSizes: configValues(cfg.sofaSizes).map(normalizeSizeCode),
     divanHeights: inches(cfg.divanHeights),
-    totalHeights: inches(cfg.totalHeights),
+    totalHeights: spareTotalHeights(inches(cfg.totalHeights)),
     specials: configValues(cfg.specials),
     sofaSpecials: configValues(cfg.sofaSpecials),
   };

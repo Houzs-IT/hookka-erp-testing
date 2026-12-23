@@ -138,6 +138,8 @@ export type SpareDeptOption = {
   needsTotalHeight: boolean;
   /** "Any size" may be chosen: the code has a size, the floor does not. */
   anySizeAllowed: boolean;
+  /** A cut arm: entered under Left or Right, used on either side. */
+  eitherSide: boolean;
   autoMatch: boolean;
 };
 export type SparePartOption = {
@@ -216,6 +218,20 @@ function templatesOf(bom: SpareBom): { wip: WipBreakdownItem; depts: Map<string,
 export function anySizeAtDept(category: string, wipType: string, partName: string, deptCode: string): boolean {
   if (upper(category) !== "SOFA" || deptCode !== "WOOD_CUT") return false;
   return wipType === "SOFA_ARMREST" || (wipType === "SOFA_CUSHION" && /^back cushion$/i.test(partName));
+}
+
+/** A cut arm has no left or right yet, although the BOM names it Left or Right
+ *  (owner's count of 2026-12-23: "5569 arm 10"). */
+const armSideNeutral = (partName: string): string => upper(partName).replace(/^(LEFT|RIGHT) (?=ARM)/, "");
+export function eitherSideAtDept(wipType: string, partName: string, deptCode: string): boolean {
+  return deptCode === "WOOD_CUT" && wipType === "SOFA_ARMREST" && armSideNeutral(partName) !== upper(partName);
+}
+
+/** Every whole inch 14 to 32, plus what Settings > Variants lists: the floor
+ *  holds 16" headboards no order can pick today. */
+export function spareTotalHeights(configured: number[]): number[] {
+  const whole = Array.from({ length: 19 }, (_, i) => 14 + i);
+  return [...new Set([...whole, ...configured])].sort((a, b) => a - b);
 }
 
 const KNOWN_TOKENS = /\{(PRODUCT_CODE|MODEL|SIZE|SEAT_SIZE|FABRIC|DIVAN_HEIGHT|TOTAL_HEIGHT)\}/g;
@@ -326,6 +342,7 @@ export function buildModelOptions(
           needsDivanHeight: template.includes("{DIVAN_HEIGHT}"),
           needsTotalHeight: template.includes("{TOTAL_HEIGHT}"),
           anySizeAllowed: anySizeAtDept(category, wip.wipType, part.partName, deptCode),
+          eitherSide: eitherSideAtDept(wip.wipType, part.partName, deptCode),
           autoMatch: !NOT_MATCHED_DEPTS.has(deptCode),
         })),
       });
@@ -577,7 +594,12 @@ const sameHeight = (a: number | null, b: number | null): boolean =>
 export function spareFits(spare: SpareSpec, order: OrderPart): SpareFit | null {
   if (!spare.autoMatch || NOT_MATCHED_DEPTS.has(spare.deptCode)) return null;
   if (spare.deptCode !== order.deptCode || spare.wipType !== order.wipType) return null;
-  if (upper(spare.partName) !== upper(order.partName)) return null;
+  const samePart =
+    upper(spare.partName) === upper(order.partName) ||
+    (eitherSideAtDept(spare.wipType, spare.partName, spare.deptCode) &&
+      eitherSideAtDept(order.wipType, order.partName, order.deptCode) &&
+      armSideNeutral(spare.partName) === armSideNeutral(order.partName));
+  if (!samePart) return null;
   if (upper(spare.category) !== upper(order.category)) return null;
 
   const sameModel = upper(spare.model) === upper(order.model);
