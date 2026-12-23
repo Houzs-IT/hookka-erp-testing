@@ -116,3 +116,12 @@ test("the page offers Load more only while the server says there is more", () =>
   assert.match(page, /ordersResp\?\.canLoadMore === true && \(/);
   assert.match(page, /&searchLimit=\$\{searchRows\}/);
 });
+
+// HK-0225 prod, 2026-12-23: after a typed search the button stayed disabled for
+// good. `ordersFetching()` reads a ref, so nothing re-renders when the fetch ends.
+test("Load more is never disabled from the non-reactive ordersFetching() ref", () => {
+  const page = read("src/pages/production/index.tsx");
+  const button = page.slice(page.indexOf("ordersResp?.canLoadMore === true && ("), page.indexOf("Load more\n"));
+  assert.ok(button.includes("setSearchMore("), "Load more button not found");
+  assert.doesNotMatch(button, /disabled=/);
+});
