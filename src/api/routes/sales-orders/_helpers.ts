@@ -20,6 +20,7 @@ import {
 } from "../../../lib/repair-scope";
 import { mytYymm } from "../../../lib/doc-number";
 import { ensureStockOrderSchema } from "../../lib/stock-orders";
+import { describeReturn, planSpareReturn, type SpareActor } from "../../lib/spare-wip-store";
 import {
   ensureStockAllocationSchema,
   loadAllocatedPOsForOrder,
@@ -800,6 +801,7 @@ export async function cascadeSOStatusToPOs(
   newStatus: string,
   fromStatus: string,
   now: string,
+  by: { orgId: string; actor: SpareActor },
 ): Promise<SOCascadeResult> {
   const result: SOCascadeResult = {
     statements: [],
@@ -1025,6 +1027,11 @@ export async function cascadeSOStatusToPOs(
       return result;
     }
     const poIds = affected.map((p) => p.id);
+    // Spare pieces go back on the shelf before anything is cancelled; their
+    // cards are then open again and are cancelled with the rest.
+    const back = await planSpareReturn(db, by.orgId, { poIds }, "Order cancelled", by.actor);
+    result.statements.push(...back.statements);
+    result.actions.push(...describeReturn(back));
     for (const p of affected) {
       result.statements.push(
         db
@@ -1047,7 +1054,7 @@ export async function cascadeSOStatusToPOs(
       )
       .bind(...poIds)
       .all<{ id: string }>();
-    const jcIds = (jcRes.results ?? []).map((r) => r.id);
+    const jcIds = [...(jcRes.results ?? []).map((r) => r.id), ...back.cardIds];
     for (const jcId of jcIds) {
       result.statements.push(
         db

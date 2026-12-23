@@ -35,7 +35,9 @@ function makeDb() {
         /FROM raw_materials WHERE id = \?/i.test(sql) ? { ...rm }
         : /FROM stock_adjustments WHERE id = \?/i.test(sql) ? { id: b[0], type: "RM" }
         : null,
-      all: async () => ({ results: /FROM raw_materials WHERE id = \?/i.test(sql) ? [{ ...rm }] : [] }),
+      all: async () => ({ results: /FROM raw_materials WHERE id = \?/i.test(sql) ? [{ ...rm }]
+        : /FROM wip_items WHERE org_id = \? AND id IN/i.test(sql) ? [{ id: "wip-1", code: "W", type: "BASE", deptStatus: "FRAMING", stockQty: 0 }]
+        : [] }),
     };
     return s;
   }

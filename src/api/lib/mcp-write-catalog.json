@@ -1,13 +1,13 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 800,
+  "routes": 801,
   "normal": 216,
-  "high": 256,
+  "high": 257,
   "never": 328,
   "neverDelete": 124,
   "neverDeletesRows": 7,
-  "noOwnAudit": 482,
+  "noOwnAudit": 483,
   "afterOnlyAudit": 150,
   "noBeforeReader": 3
  },
@@ -8779,7 +8779,7 @@
    "method": "POST",
    "path": "/api/inventory/wip/reset",
    "module": "inventory",
-   "file": "src/api/routes/inventory-wip.ts:798",
+   "file": "src/api/routes/inventory-wip.ts:836",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -15099,7 +15099,7 @@
    "method": "POST",
    "path": "/api/sales-orders",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:1784",
+   "file": "src/api/routes/sales-orders.ts:1792",
    "permissions": [
     "sales-orders:create"
    ],
@@ -15137,7 +15137,7 @@
    "method": "DELETE",
    "path": "/api/sales-orders/:id",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6242",
+   "file": "src/api/routes/sales-orders.ts:6280",
    "permissions": [
     "sales-orders:delete"
    ],
@@ -15153,7 +15153,7 @@
    "method": "PUT",
    "path": "/api/sales-orders/:id",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:3337",
+   "file": "src/api/routes/sales-orders.ts:3356",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15221,7 +15221,7 @@
    "method": "POST",
    "path": "/api/sales-orders/:id/confirm",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:2549",
+   "file": "src/api/routes/sales-orders.ts:2557",
    "permissions": [
     "sales-orders:confirm"
    ],
@@ -15240,7 +15240,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/customer",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:5327",
+   "file": "src/api/routes/sales-orders.ts:5365",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15279,7 +15279,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/dates",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:5879",
+   "file": "src/api/routes/sales-orders.ts:5917",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15317,7 +15317,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/fabric",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6002",
+   "file": "src/api/routes/sales-orders.ts:6040",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15355,7 +15355,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/hub",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:4636",
+   "file": "src/api/routes/sales-orders.ts:4674",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15393,7 +15393,7 @@
    "method": "POST",
    "path": "/api/sales-orders/:id/override-edit-lock",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:1570",
+   "file": "src/api/routes/sales-orders.ts:1576",
    "permissions": [],
    "bodyKeys": [
     "reason"
@@ -15413,7 +15413,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/prices",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6167",
+   "file": "src/api/routes/sales-orders.ts:6205",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15451,7 +15451,7 @@
    "method": "POST",
    "path": "/api/sales-orders/backfill-hub-by-state",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:851",
+   "file": "src/api/routes/sales-orders.ts:853",
    "permissions": [
     "sales-orders:edit"
    ],
@@ -15467,7 +15467,7 @@
    "method": "POST",
    "path": "/api/sales-orders/batch-company",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6730",
+   "file": "src/api/routes/sales-orders.ts:6768",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15487,7 +15487,7 @@
    "method": "POST",
    "path": "/api/sales-orders/check-customer-pos",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:789",
+   "file": "src/api/routes/sales-orders.ts:791",
    "permissions": [
     "sales-orders:read"
    ],
@@ -15509,7 +15509,7 @@
    "method": "POST",
    "path": "/api/sales-orders/copy-for-service-order",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6348",
+   "file": "src/api/routes/sales-orders.ts:6386",
    "permissions": [
     "sales-orders:create"
    ],
@@ -16140,7 +16140,7 @@
    "method": "POST",
    "path": "/api/sheets-sync/apps-script-webhook",
    "module": "sheets-sync",
-   "file": "src/api/routes/sheets-sync.ts:73",
+   "file": "src/api/routes/sheets-sync.ts:74",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -16154,7 +16154,7 @@
    "method": "POST",
    "path": "/api/sheets-sync/backfill",
    "module": "sheets-sync",
-   "file": "src/api/routes/sheets-sync.ts:351",
+   "file": "src/api/routes/sheets-sync.ts:359",
    "permissions": [
     "production-orders:update"
    ],
@@ -16262,7 +16262,7 @@
    "method": "POST",
    "path": "/api/stock-adjustments",
    "module": "stock-adjustments",
-   "file": "src/api/routes/stock-adjustments.ts:234",
+   "file": "src/api/routes/stock-adjustments.ts:288",
    "permissions": [
     "inventory:create"
    ],
@@ -16281,6 +16281,25 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
+   "tier": "high",
+   "reason": "money / payroll"
+  },
+  {
+   "method": "POST",
+   "path": "/api/stock-adjustments/wip-bulk",
+   "module": "stock-adjustments",
+   "file": "src/api/routes/stock-adjustments.ts:232",
+   "permissions": [
+    "inventory:create"
+   ],
+   "bodyKeys": [
+    "lines",
+    "requestId"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
    "tier": "high",
    "reason": "money / payroll"
   },

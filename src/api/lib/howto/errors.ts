@@ -569,6 +569,15 @@ export const ERRORS: ErrorEntry[] = [
 
   // ---------------- Stock ----------------
   {
+    id: "stock-adjust-spare-short",
+    match: "can be taken off.",
+    module: "Stock adjustments",
+    meaning: "You tried to take off more WIP than there is spare. The rest was made for open orders.",
+    cause: "A WIP adjustment changes only spare pieces. Pieces made for orders follow the completions on those orders.",
+    fix: "Take off the spare quantity only. For the rest, open the order's production step and change its completion.",
+    keywords: ["spare", "dead stock", "wip", "多余"],
+  },
+  {
     id: "stock-adjust-negative",
     match: "currently on hand for ",
     module: "Stock adjustments",

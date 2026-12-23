@@ -33,7 +33,7 @@
 // from rm_batches is authoritative. WIP/FG honor the operator value as
 // before.
 // ---------------------------------------------------------------------------
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { idempotent } from "../lib/idempotency";
 import { requirePermission } from "../lib/rbac";
@@ -43,6 +43,11 @@ import { capList } from "../lib/list-cap";
 import { mytYymm } from "../../lib/doc-number";
 import { docNoGuardStatements, withDocNoRetry } from "../lib/doc-no-guard";
 import { roundSen } from "../../lib/utils";
+import {
+  applySpareAdjustments, loadSpareCatalog, loadSpareVariantConfig, modelOptions, spareModels,
+  type SpareAdjustmentLine, type SpareAdjustmentOutcome,
+} from "../lib/spare-wip-store";
+import { spareActor } from "../lib/spare-wip-hooks";
 
 const app = new Hono<Env>();
 
@@ -193,6 +198,55 @@ app.get("/", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// Spare WIP: finished pieces no order owns (lib/spare-wip-store.ts).
+//
+// GET  /spare-options                    the models to pick from, plus lists
+// GET  /spare-options?category=&model=   one model: parts, departments, sizes
+// POST /wip-bulk                         many lines, all or none
+//   { requestId, lines: [{ category, model, partId, deptCode, sizeCode?, anySize?,
+//       specials?, fabricCode?, divanHeightInches?, totalHeightInches?,
+//       direction: "IN"|"OUT", qty, reason, notes? }] }
+//   or { wipItemId, direction, qty, reason, notes? } for a row in the WIP list.
+// ---------------------------------------------------------------------------
+app.get("/spare-options", async (c) => {
+  const denied = await requirePermission(c, "inventory", "read");
+  if (denied) return denied;
+  const db = c.var.DB;
+  const [catalog, config] = await Promise.all([loadSpareCatalog(db, getOrgId(c)), loadSpareVariantConfig(db)]);
+  const category = c.req.query("category") ?? "";
+  const model = c.req.query("model") ?? "";
+  if (!model) return c.json({ success: true, data: { models: spareModels(catalog), config } });
+  return c.json({ success: true, data: modelOptions(catalog, category, model, config.sofaSizes) });
+});
+
+async function auditSpare(c: Context<Env>, requestId: string, out: SpareAdjustmentOutcome): Promise<void> {
+  if (!out.ok || out.replayed) return;
+  await emitAudit(c, {
+    resource: "stock-adjustments",
+    resourceId: requestId,
+    action: "create",
+    after: { type: "WIP", spare: out.saved },
+  });
+}
+
+app.post("/wip-bulk", async (c) => {
+  const denied = await requirePermission(c, "inventory", "create");
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => null)) as { requestId?: unknown; lines?: unknown } | null;
+  if (!body) return c.json({ success: false, error: "Invalid request body", errors: [] }, 400);
+  const requestId = String(body.requestId ?? "");
+  const out = await applySpareAdjustments(c.var.DB, {
+    orgId: getOrgId(c),
+    actor: await spareActor(c),
+    requestId,
+    lines: body.lines as SpareAdjustmentLine[],
+  });
+  if (!out.ok) return c.json({ success: false, error: out.error, errors: out.errors }, out.status);
+  await auditSpare(c, requestId, out);
+  return c.json({ success: true, data: out.saved, replayed: out.replayed }, out.replayed ? 200 : 201);
+});
+
+// ---------------------------------------------------------------------------
 // POST /api/stock-adjustments — create one adjustment, atomically post the
 // inventory + cost-ledger + audit entries.
 //
@@ -277,6 +331,32 @@ app.post("/", idempotent(), async (c) => {
         400,
       );
     }
+    // WIP goes through the spare record, or the next reset would wipe it. Taking
+    // off is limited to the spare: the rest belongs to orders.
+    if (type === "WIP") {
+      const requestId = c.req.header("Idempotency-Key") || crypto.randomUUID();
+      const out = await applySpareAdjustments(c.var.DB, {
+        orgId: getOrgId(c),
+        actor: await spareActor(c),
+        requestId,
+        lines: [{
+          wipItemId: itemId,
+          direction: qtyDelta > 0 ? "IN" : "OUT",
+          qty: Math.abs(qtyDelta),
+          reason,
+          notes: (body.notes as string) ?? "",
+        }],
+      });
+      if (!out.ok) {
+        return c.json({ success: false, error: out.errors[0]?.message ?? out.error }, out.status);
+      }
+      await auditSpare(c, requestId, out);
+      const row = await c.var.DB
+        .prepare("SELECT * FROM stock_adjustments WHERE id = ?")
+        .bind(out.saved[0].id)
+        .first<StockAdjustmentRow>();
+      return c.json({ success: true, data: row ? rowToApi(row) : out.saved[0] }, 201);
+    }
     const caseId =
       typeof body.caseId === "string" && body.caseId.trim()
         ? body.caseId.trim()
@@ -302,17 +382,6 @@ app.post("/", idempotent(), async (c) => {
       itemCode = row.itemCode;
       itemName = row.description;
       currentQty = row.balanceQty;
-    } else if (type === "WIP") {
-      const row = await c.var.DB
-        .prepare(`SELECT code, type, stockQty FROM wip_items WHERE id = ?`)
-        .bind(itemId)
-        .first<{ code: string; type: string; stockQty: number }>();
-      if (!row) {
-        return c.json({ success: false, error: "WIP item not found" }, 404);
-      }
-      itemCode = row.code;
-      itemName = row.type;
-      currentQty = row.stockQty;
     } else {
       // FG: itemId points at fg_batches.id
       const row = await c.var.DB
@@ -565,8 +634,6 @@ app.post("/", idempotent(), async (c) => {
           );
         }
       }
-    } else if (type === "WIP") {
-      stmts.push(qtyUpdate("wip_items", "stockQty"));
     } else {
       // FG: adjust the batch's remaining qty
       stmts.push(qtyUpdate("fg_batches", "remainingQty"));

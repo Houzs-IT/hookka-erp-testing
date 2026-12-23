@@ -1,0 +1,136 @@
+// Which spare fits which order: the owner's rulings of 2026-12-23, one by one.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  cardsCoveredBy, namedBackModel, normalizeSpecial, partFromWipKey, spareFits, specialTokens,
+} from "../src/api/lib/spare-wip.ts";
+
+const spare = (o) => ({
+  category: "SOFA", model: "5531", productCode: `${o.model ?? "5531"}-2A(LHF)`, productSpecific: false,
+  wipType: "SOFA_CUSHION", partName: "Back Cushion", deptCode: "FRAMING", sizeCode: "28", sizeLabel: "28", anySize: false,
+  special: "", fabricCode: "", divanHeightInches: null, totalHeightInches: null, autoMatch: true, wipCode: "x", ...o,
+});
+const order = (o) => ({
+  category: "SOFA", model: "5531", productCode: `${o.model ?? "5531"}-2A(LHF)`, wipType: "SOFA_CUSHION", partName: "Back Cushion",
+  deptCode: "FRAMING", sizeCode: "28", sizeLabel: "28", specialOrder: "", fabricCode: "BF-1", divanHeightInches: null, totalHeightInches: null, ...o,
+});
+const fits = (s, o) => spareFits(spare(s), order(o)) !== null;
+const yes = (s, o, why) => assert.equal(fits(s, o), true, why);
+const no = (s, o, why) => assert.equal(fits(s, o), false, why);
+
+test("back cushions: 5530/5531 share, 5562/5563/5540 share, the groups do not mix", () => {
+  yes({ model: "5530" }, { model: "5531" });
+  yes({ model: "5562" }, { model: "5540" });
+  yes({ model: "5540" }, { model: "5563" });
+  no({ model: "5531" }, { model: "5562" });
+  no({ model: "5535" }, { model: "5531" });
+  assert.equal(spareFits(spare({ model: "5530" }), order({})).sameModel, false);
+  assert.equal(spareFits(spare({}), order({})).sameModel, true);
+});
+
+test("arms are never shared between models, and keep their side", () => {
+  const arm = { wipType: "SOFA_ARMREST", partName: "Left Arm", anySize: true, sizeCode: "" };
+  yes(arm, { wipType: "SOFA_ARMREST", partName: "Left Arm", sizeCode: "24" });
+  no({ ...arm, model: "5530" }, { wipType: "SOFA_ARMREST", partName: "Left Arm" });
+  no({ ...arm, deptCode: "WOOD_CUT" }, { wipType: "SOFA_ARMREST", partName: "Right Arm", deptCode: "WOOD_CUT" });
+});
+
+test("size: any size only at Wood Cut", () => {
+  no({ sizeCode: "24" }, {});
+  yes({ sizeCode: "", anySize: true, deptCode: "WOOD_CUT" }, { sizeCode: "30", deptCode: "WOOD_CUT" });
+  yes({ sizeCode: "24", deptCode: "WOOD_CUT" }, { sizeCode: "30", deptCode: "WOOD_CUT" });
+  no({ deptCode: "WOOD_CUT" }, { deptCode: "FRAMING" }, "a cut frame is not a finished frame");
+});
+
+const base = (model, mod, dept, more = {}) => ({ model, productCode: `${model}-${mod}`, wipType: "SOFA_BASE", partName: "Base", productSpecific: true, deptCode: dept, ...more });
+test("bases: 5530/5531 share module for module; 5562/5563/5540 do not", () => {
+  yes(base("5530", "1NA", "WEBBING"), base("5531", "1NA", "WEBBING"));
+  no(base("5530", "1NA", "WEBBING"), base("5531", "2NA", "WEBBING"));
+  no(base("5562", "1NA", "WEBBING"), base("5563", "1NA", "WEBBING"));
+  no(base("5530", "1NA", "WOOD_CUT", { sizeCode: "24" }), base("5531", "1NA", "WOOD_CUT"), "a base keeps its size at Wood Cut");
+});
+test("bases at Wood Cut: 1A and 2A fit either side, after it the side matters", () => {
+  yes(base("5531", "1A(LHF)", "WOOD_CUT"), base("5531", "1A(RHF)", "WOOD_CUT"));
+  yes(base("5530", "2A(RHF)", "WOOD_CUT"), base("5531", "2A(LHF)", "WOOD_CUT"));
+  no(base("5531", "1A(LHF)", "FRAMING"), base("5531", "1A(RHF)", "FRAMING"));
+  no(base("5531", "1A(LHF)", "WOOD_CUT"), base("5531", "2A(LHF)", "WOOD_CUT"), "1A does not become 2A");
+  no(base("5531", "L(LHF)", "WOOD_CUT"), base("5531", "L(RHF)", "WOOD_CUT"), "only 1A and 2A");
+});
+
+const bedPart = (wipType, model, size, label, more = {}) => ({
+  category: "BEDFRAME", model, productCode: `${model}-(${size})`, wipType, partName: wipType === "DIVAN" ? "Divan" : "HB",
+  sizeCode: size, sizeLabel: label, divanHeightInches: 8, totalHeightInches: 54, deptCode: "WOOD_CUT", ...more,
+});
+const hb = (...a) => bedPart("HEADBOARD", ...a);
+const dv = (...a) => bedPart("DIVAN", ...a);
+test("headboards: shared as cut wood at the same total height, not after", () => {
+  yes(hb("1003", "K", "6FT"), hb("1007", "K", "6FT"));
+  no(hb("1003", "K", "6FT", { totalHeightInches: 50 }), hb("1003", "K", "6FT"));
+  yes(hb("1003", "S", "3FT"), hb("1007", "SS", "3.5FT"), "3FT and 3.5FT are the same boards");
+  no(hb("1003", "K", "6FT"), hb("1003", "Q", "5FT"));
+  for (const deptCode of ["FRAMING", "WEBBING"]) {
+    no(hb("1003", "K", "6FT", { deptCode }), hb("1007", "K", "6FT", { deptCode }));
+    no(hb("1003", "S", "3FT", { deptCode }), hb("1003", "SS", "3.5FT", { deptCode }));
+    yes(hb("1003", "K", "6FT", { deptCode }), hb("1003", "K", "6FT", { deptCode }));
+  }
+});
+test("divans: same size and height, any model; 2008 and 2009 share with nobody", () => {
+  yes(dv("1003", "K", "6FT", { deptCode: "WEBBING" }), dv("1007", "K", "6FT", { deptCode: "WEBBING" }));
+  no(dv("1003", "K", "6FT", { divanHeightInches: 10 }), dv("1003", "K", "6FT"));
+  for (const part of [hb, dv]) {
+    no(part("2008", "K", "6FT"), part("2009", "K", "6FT"));
+    no(part("1003", "K", "6FT"), part("2008", "K", "6FT"));
+    no(part("2009", "K", "6FT"), part("1003", "K", "6FT"));
+    yes(part("2008", "K", "6FT"), part("2008", "K", "6FT"));
+  }
+});
+
+test("specials: plain to plain, special to the same special", () => {
+  no({}, { specialOrder: 'Extend Down 5"' });
+  no({ special: normalizeSpecial('Extend Down 5"') }, {});
+  yes({ special: normalizeSpecial('Extend Down 5"; Back Aligned 5"') }, { specialOrder: 'Back Aligned 5", extend  down 5"' });
+  yes({}, { specialOrder: "Bottom Fully Cover" });
+  no({}, { specialOrder: "OTHER: seat 2 inch higher" }, "text we cannot read blocks the match");
+  assert.deepEqual(specialTokens("Bottom Fully Cover; Front Drawer"), ["front drawer"]);
+});
+test("another model's back: only that model's cushion, and none of the order's own parts", () => {
+  for (const specialOrder of ["5568 Backrest", "5568 BACKCUSHION"]) {
+    yes({ model: "5568" }, { specialOrder });
+    no({}, { specialOrder });
+    no(base("5531", "2A(LHF)", "WEBBING"), base("5531", "2A(LHF)", "WEBBING", { specialOrder }));
+  }
+  assert.equal(namedBackModel("5536 BACKCUSHION"), "5536");
+  assert.equal(namedBackModel("Back Aligned 5\""), null);
+});
+
+test("fabric pieces need the same fabric; upholstered and unmatched pieces are never used", () => {
+  yes({ deptCode: "FIBRE", fabricCode: "BF-1" }, { deptCode: "FIBRE" });
+  no({ deptCode: "FIBRE", fabricCode: "BF-2" }, { deptCode: "FIBRE" });
+  no({ deptCode: "UPHOLSTERY" }, { deptCode: "UPHOLSTERY" });
+  no({ autoMatch: false }, {});
+});
+
+test("no ruling: exactly the same product", () => {
+  const stool = (code) => ({ model: "5530", productCode: code, wipType: "SOFA_HEADREST", partName: "Main", productSpecific: true });
+  yes(stool("5530-HDRST"), stool("5530-HDRST"));
+  no(stool("5530-HDRST"), stool("5530-OTHER"));
+});
+
+test("backfill follows the branch; Foam Cutting only with a foam-bonded piece", () => {
+  const cards = [
+    ["FAB_SEW", 1, "fab"], ["WOOD_CUT", 2, "foam"], ["FRAMING", 3, "foam"], ["WEBBING", 4, "foam"], ["FOAM_CUTTING", 5, "foam"], ["FOAM", 6, "foam"], ["UPHOLSTERY", 7, ""],
+  ].map(([departmentCode, sequence, branchKey]) => ({ id: departmentCode, departmentCode, sequence, branchKey, wipKey: "k" }));
+  const at = (d) => cardsCoveredBy(cards.find((c) => c.id === d), cards).map((c) => c.id).sort();
+  assert.deepEqual(at("WEBBING"), ["FRAMING", "WEBBING", "WOOD_CUT"]);
+  assert.deepEqual(at("FOAM"), ["FOAM", "FOAM_CUTTING", "FRAMING", "WEBBING", "WOOD_CUT"]);
+  assert.deepEqual(at("FOAM_CUTTING"), ["FOAM_CUTTING"]);
+  // A sandback was numbered foam first, frame after: same answer.
+  const sb = cards.map((c) => ({ ...c, sequence: { FOAM_CUTTING: 2, FOAM: 3, WOOD_CUT: 4, FRAMING: 5, WEBBING: 6 }[c.id] ?? c.sequence }));
+  assert.deepEqual(cardsCoveredBy(sb.find((c) => c.id === "FOAM"), sb).map((c) => c.id).sort(), ["FOAM", "FOAM_CUTTING", "FRAMING", "WEBBING", "WOOD_CUT"]);
+});
+
+test("the part is read from the card's own key; merged Fab Cut and order cards are not parts", () => {
+  assert.deepEqual(partFromWipKey("5531-2A(LHF)::1::SOFA_CUSHION::{MODEL} -Back Cushion {SEAT_SIZE}", "5531"), { wipType: "SOFA_CUSHION", partName: "Back Cushion", productCode: "5531-2A(LHF)" });
+  assert.equal(partFromWipKey("SO-2612-001::5531::BF-1::FAB_CUT", "5531"), null);
+  assert.equal(partFromWipKey("FG", "5531"), null);
+});

@@ -40,6 +40,7 @@ import {
 import { tryGetOrgId, DEFAULT_ORG_ID } from "../lib/tenant";
 import { refreshCurrentDepartment } from "../lib/po-current-department";
 import { transitionConsumesUpstream } from "../lib/sequence-lock";
+import { planSpareReturn } from "../lib/spare-wip-store";
 import {
   gateJobCardSequence,
   sequenceGuardSql,
@@ -209,6 +210,13 @@ app.post("/apps-script-webhook", async (c) => {
     !newCompletionDate &&
     (jc.status === "COMPLETED" || jc.status === "TRANSFERRED")
   ) {
+    // A step filled from spare WIP gives its piece back, with every step the
+    // piece covered (same rule as applyPoUpdate).
+    const back = await planSpareReturn(
+      db, tryGetOrgId(c) ?? DEFAULT_ORG_ID, { jobCardId: jc.id }, "Completion date cleared in the Google Sheet",
+      { id: null, name: "Google Sheets sync" },
+    );
+    if (back.statements.length > 0) await db.batch(back.statements);
     // Reverting from DONE -> not-done.  Pick WAITING vs IN_PROGRESS based
     // on whether either PIC name is filled.
     newStatus = newPic1Name || newPic2Name ? "IN_PROGRESS" : "WAITING";

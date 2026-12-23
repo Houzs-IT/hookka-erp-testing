@@ -662,6 +662,8 @@ export const GUIDES: HowToGuide[] = [
       "Posts immediately and changes stock value in the cost ledger — there is no approval step and no delete.",
       // src/api/routes/stock-adjustments.ts:304-312 — Out larger than on-hand returns 409 "Cannot subtract …"
       "Stock cannot go negative: an Out larger than the quantity on hand is refused.",
+      // src/api/lib/spare-wip-store.ts applySpareAdjustments — WIP goes through the spare record, zero cost
+      "WIP: an adjustment changes only spare pieces, the ones no order owns. The rest was made for orders: to change it, change the completion on that order's production step. A WIP adjustment posts no cost.",
       // src/api/routes/stock-adjustments.ts:12-19 — RM Out walks rm_batches FIFO; operator unit cost ignored
       "A raw material Out takes cost from the oldest FIFO batches first; the Unit Cost you type is ignored for RM Out.",
     ],

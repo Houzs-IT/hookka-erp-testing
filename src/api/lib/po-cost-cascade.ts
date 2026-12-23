@@ -1315,7 +1315,7 @@ export async function consumeRawMaterialsForPO(
 // batch rolls back, and it reports skipped. Cards posted before this table
 // existed have ledger rows but no mark; the COUNT check still skips them.
 let laborPostMarksMigration: Promise<void> | null = null;
-function ensureLaborPostMarksTable(db: D1Database): Promise<void> {
+export function ensureLaborPostMarksTable(db: D1Database): Promise<void> {
   return memoizeSelfApply(
     () => laborPostMarksMigration,
     (p) => {
