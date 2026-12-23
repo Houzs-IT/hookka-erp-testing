@@ -364,6 +364,42 @@ const dict: Dict = {
     zh: '现在开始计入部门',
     my: 'ယခု အလုပ်လုပ်နေသည့်ဌာန',
   },
+  'scan.woHowMany': {
+    en: 'How many are finished?',
+    ms: 'Berapa yang sudah siap?',
+    zh: '做好了几件？',
+    my: 'ဘယ်နှစ်ခု ပြီးပြီလဲ။',
+  },
+  'scan.woMax': {
+    en: 'At most {n} left on this line',
+    ms: 'Paling banyak {n} lagi pada baris ini',
+    zh: '这一行最多还剩 {n} 件',
+    my: 'ဤစာကြောင်းတွင် အများဆုံး {n} ခု ကျန်သည်',
+  },
+  'scan.woDone': {
+    en: '{n} completed',
+    ms: '{n} siap',
+    zh: '完成 {n} 件',
+    my: '{n} ခု ပြီးပါပြီ',
+  },
+  'scan.woNotDone': {
+    en: '{n} not completed',
+    ms: '{n} belum siap',
+    zh: '{n} 件没有完成',
+    my: '{n} ခု မပြီးသေးပါ',
+  },
+  'scan.woAllDone': {
+    en: 'This line is already finished',
+    ms: 'Baris ini sudah siap',
+    zh: '这一行已经全部完成',
+    my: 'ဤစာကြောင်း ပြီးပြီးသားဖြစ်သည်',
+  },
+  'scan.woFillAll': {
+    en: 'Fill all',
+    ms: 'Isi semua',
+    zh: '全部填上',
+    my: 'အားလုံးဖြည့်ပါ',
+  },
   'scan.deptScanHint': {
     en: 'Your hours count here from now. Scan again when you switch line or department; punching out ends it.',
     ms: 'Jam kerja anda dikira di sini mulai sekarang. Imbas semula bila bertukar barisan atau jabatan; daftar keluar menamatkannya.',

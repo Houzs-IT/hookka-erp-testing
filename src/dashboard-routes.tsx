@@ -47,6 +47,9 @@ const ProductionOverview = lazy(() => import('./pages/production/overview'))
 const ProductionDeptPage = lazy(() => import('./pages/production/dept'))
 const WipTimesPage = lazy(() => import('./pages/production/wip-times'))
 const OutsourceIssuePage = lazy(() => import('./pages/production/outsource-issue'))
+const ProductionOrders = lazy(() => import('./pages/work-orders'))
+const NewProductionOrder = lazy(() => import('./pages/work-orders/new'))
+const ProductionOrderDetail = lazy(() => import('./pages/work-orders/detail'))
 const ProductionFolders = lazy(() => import('./pages/production/folders'))
 const SequenceUnlocksPage = lazy(() => import('./pages/production/sequence-unlocks'))
 const ProductionFolderDetail = lazy(() => import('./pages/production/folder-detail'))
@@ -299,6 +302,9 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
   // dept routes below. `/folders` lists, `/folders/:id` opens one.
   // Sequence-unlock report (PRD T-013 R12) — literal prefix, above the dept routes.
   { path: '/production/sequence-unlocks', element: <S><SequenceUnlocksPage /></S> },
+  { path: '/production/orders', element: <S><ProductionOrders /></S> },
+  { path: '/production/orders/new', element: <S><NewProductionOrder /></S> },
+  { path: '/production/orders/:id', element: <S><ProductionOrderDetail /></S> },
   { path: '/production/folders', element: <S><ProductionFolders /></S> },
   { path: '/production/folders/:id', element: <S><ProductionFolderDetail /></S> },
   // Per-department split routes — each renders the shared ProductionPage
@@ -692,6 +698,7 @@ const ROUTE_CHUNK_LOADERS: Record<string, () => Promise<unknown>> = {
   '/production/upholstery': () => import('./pages/production/dept'),
   '/production/packing': () => import('./pages/production/dept'),
   '/production/scan': () => import('./pages/production/scan'),
+  '/production/orders': () => import('./pages/work-orders'),
   '/production/folders': () => import('./pages/production/folders'),
   '/production/sequence-unlocks': () => import('./pages/production/sequence-unlocks'),
   '/planning': () => import('./pages/planning'),

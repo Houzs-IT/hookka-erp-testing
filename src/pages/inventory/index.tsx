@@ -233,6 +233,10 @@ type WIPItem = {
   // Both 0 on negative rows — UI renders "—" in those cells.
   estUnitCostSen: number;
   estTotalValueSen: number;
+  /** Finished pieces that belong to open orders. */
+  forOrdersQty?: number;
+  /** Finished pieces with no order. */
+  deadStockQty?: number;
 };
 
 // --- Create FG form ---
@@ -317,6 +321,8 @@ type BackendWipRow = {
   estUnitCostSen: number;
   estTotalValueSen: number;
   totalQty: number;
+  ordersQty?: number;
+  spareQty?: number;
   isAllSofa: boolean;
   sources: Array<{
     poCode: string;
@@ -736,6 +742,16 @@ const fgColumns: Column<FGItem>[] = [
     ),
   },
   {
+    key: "deadStockQty",
+    label: "Dead stock",
+    align: "right",
+    render: (_v, row) => (
+      <span className={row.deadStockQty ? "rounded-full bg-[#6B5C32] px-2 py-0.5 text-xs font-semibold text-white" : "text-sm text-[#9CA3AF]"} title="Finished products with no order. The next order that fits takes them.">
+        {row.deadStockQty ?? 0}
+      </span>
+    ),
+  },
+  {
     key: "unitCost",
     label: "Unit Cost (RM)",
     align: "right",
@@ -818,6 +834,22 @@ const wipColumns: Column<WIPItem>[] = [
     key: "completedBy",
     label: "Completed By",
     render: (_v, row) => <span className="text-sm text-[#4B5563]">{DEPT_LABELS[row.completedBy] || row.completedBy}</span>,
+  },
+  {
+    key: "forOrdersQty",
+    label: "Made for orders",
+    align: "right",
+    render: (_v, row) => <span className="text-sm text-[#4B5563]" title="Finished pieces that belong to open orders">{row.forOrdersQty ?? 0}</span>,
+  },
+  {
+    key: "deadStockQty",
+    label: "Dead stock",
+    align: "right",
+    render: (_v, row) => (
+      <span className={row.deadStockQty ? "rounded-full bg-[#6B5C32] px-2 py-0.5 text-xs font-semibold text-white" : "text-sm text-[#9CA3AF]"} title="Finished pieces with no order. The next order that fits takes them.">
+        {row.deadStockQty ?? 0}
+      </span>
+    ),
   },
   {
     key: "totalQty",
@@ -1669,6 +1701,8 @@ export default function InventoryPage() {
           sources: r.sources,
           estUnitCostSen: r.estUnitCostSen,
           estTotalValueSen: r.estTotalValueSen,
+          forOrdersQty: r.ordersQty,
+          deadStockQty: r.spareQty,
           isAllSofa: r.isAllSofa,
         })),
     [backendWipRows],
@@ -2525,7 +2559,7 @@ export default function InventoryPage() {
       {activeTab === "WIP" && (
         <div className="space-y-4">
           {/* KPIs */}
-          <div className="grid gap-4 grid-cols-1 sm:grid-cols-4">
+          <div className="grid gap-4 grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
             <Card><CardContent className="p-2.5">
               <p className="text-xs text-[#6B7280]">Total WIP Items</p>
               <p className="text-xl font-bold text-[#1F1D1B]">{wipItems.length}</p>
@@ -2533,6 +2567,12 @@ export default function InventoryPage() {
             <Card><CardContent className="p-2.5 flex items-center justify-between">
               <div><p className="text-xs text-[#6B7280]">Total Qty</p><p className="text-xl font-bold text-[#6B5C32]">{wipTotalQty}</p></div>
               <Layers className="h-5 w-5 text-[#6B5C32]" />
+            </CardContent></Card>
+            <Card><CardContent className="p-2.5 flex items-center justify-between">
+              <div><p className="text-xs text-[#6B7280]">Made for orders</p><p className="text-xl font-bold text-[#1F1D1B]">{wipItems.reduce((n, w) => n + (w.forOrdersQty ?? 0), 0)}</p></div>
+            </CardContent></Card>
+            <Card><CardContent className="p-2.5 flex items-center justify-between">
+              <div><p className="text-xs text-[#6B7280]">Dead stock</p><p className="text-xl font-bold text-[#6B5C32]">{wipItems.reduce((n, w) => n + (w.deadStockQty ?? 0), 0)}</p></div>
             </CardContent></Card>
             <Card><CardContent className="p-2.5 flex items-center justify-between">
               <div><p className="text-xs text-[#6B7280]">Oldest (days)</p><p className="text-xl font-bold text-[#9C6F1E]">{wipOldest}</p></div>

@@ -8235,3 +8235,9 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 3. ⬜ Tie WIP and finished goods into Stock Take and Stock Adjustments (count, difference, adjustment).
 4. 🟡 Due date can be changed by hand after Sent is ticked (replaces the 2026-08-03 refusal); automatic re-dating still skips Sent cards. Same branch as 1.
 5. 🟡 Production sheets: a column and colour for cards filled from dead stock. Branch feat/spare-wip.
+
+## 2026-12-24 - owner: dead stock on staging, Production Order module
+- [ ] Bring staging up to the current ERP (code and data), add the dead-stock screens and server work, owner tests there before main
+- [ ] Remove the Production Folders feature ("这个功能没用")
+- [ ] Production Order module: one numbered order per department, made from MRP (WIP per department), from Print Schedule / Mark Sent, or by hand in bulk (30, 50); extra pieces go to stock and the next order takes them; MRP, schedule and stock all linked. Workflow drawn 2026-12-24, waiting for the owner's OK, then a design before building
+- [ ] After the staging test: load the counted dead-stock pieces on the live system

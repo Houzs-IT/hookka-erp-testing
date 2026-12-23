@@ -20,7 +20,8 @@ import { deriveBarcodeToken } from "@/lib/job-card-id";
 // pop-up blocker. `qrcode` is already a dependency (the sticker QRs use it), so
 // this adds no new chunk. Its toCanvas(canvas, text, opts, cb) overload runs
 // fully synchronously when a callback is passed (see jobCardQrDataUrl below).
-import JsBarcode from "jsbarcode";
+import { barcodeDataUrl } from "@/lib/barcode-image";
+import { ORDER_NO_SLOT, PRINT_WHEN_READY, linkPrintToOrder } from "./print-order-number";
 import { QRImg } from "@/components/qr-img";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 // useTimeout — P4.3 effect-replacement (still referenced at L2386+).
@@ -95,6 +96,7 @@ import { buildOnePickerEntry, buildBaseRows, type PickerByDept } from "./baserow
 import { CellBox } from "./components/CellBox";
 import { WorkOrderCard } from "./components/OverviewCards";
 import { CheckboxMultiSelect } from "@/components/checkbox-multi-select";
+import { DeadStockMark } from "./components/DeadStockMark";
 import { ProductDetailLine } from "./components/ProductDetailLine";
 import { CreateStockPODialog } from "./components/CreateStockPODialog";
 import { FibreStickerPage } from "./components/FibreStickerPage";
@@ -161,29 +163,6 @@ type OverviewSort = { key: OverviewSortKey; dir: "asc" | "desc" } | null;
 // JsBarcode draws synchronously to the canvas, so there is no await before
 // window.open and the pop-up blocker is never tripped. "" on failure so a bad
 // row never blocks the print.
-function jobCardBarcodeDataUrl(token: string): string {
-  try {
-    const canvas = document.createElement("canvas");
-    JsBarcode(canvas, token, {
-      format: "CODE128",
-      // RENDER resolution (canvas px per module) — NOT the print width. The
-      // print CSS (td.bc img, ~116px) sets the DISPLAY size, so a HIGH value here
-      // only makes the source bitmap crisp; a low value printed blurry /
-      // unscannable (owner 2026-06-25 "很模糊?會敏感嗎?"). 4px/module = sharp +
-      // gun-scannable; the displayed barcode stays the same narrow ~116px.
-      width: 4,
-      height: 100,
-      // The human WIP caption prints below the cell (.bccode), so the bars need
-      // no embedded text.
-      displayValue: false,
-      // Quiet zone — REQUIRED for a scanner to lock on; survives edge clipping.
-      margin: 8,
-    });
-    return canvas.toDataURL("image/png");
-  } catch {
-    return "";
-  }
-}
 
 const OVERVIEW_FIXED_COLS = ["soId", "product", "customer", "customerPO", "specialOrder", "qty", "customerDD", "ourExpectedDD"] as const;
 const OVERVIEW_DEFAULT_WIDTHS: Record<string, number> = {
@@ -3810,6 +3789,7 @@ export default function ProductionPage({
       >
         <span className={`${base} ${cls}`}>
           <span className="opacity-80">{word}</span>
+          {s.fromDeadStock && <DeadStockMark className="-mx-1 !px-0.5 !text-[8px] tracking-tight" />}
           <span>{fmtShortDate(date)}</span>
         </span>
       </div>
@@ -3907,6 +3887,7 @@ export default function ProductionPage({
           className={`absolute inset-0 m-1 flex items-center justify-center text-[10px] font-semibold rounded pointer-events-none ${cls}`}
         >
           {s || "—"}
+          {isDoneRow && row.fromDeadStock && <DeadStockMark className="ml-1" />}
         </div>
         {waitingFor.length > 0 && (
           <div
@@ -5820,6 +5801,20 @@ export default function ProductionPage({
     return () => { cancelled = true; };
   }, [activeTab, cutLookupsTick]);
 
+  // Marking the printout as Sent opens one production order for its cards and
+  // puts the number on the paper (docs/PRODUCTION-ORDER-MODULE.md, rule 8).
+  const linkPrint = useCallback((w: Window | null, cardIds: string[], sent: DeptRow[]) => {
+    void linkPrintToOrder(w, { dept: activeTab, cardIds, sendIds: sent.map((r) => r.jobCardId), requestId: crypto.randomUUID() }).then((res) => {
+      if (!res.ok) { toast.error(`Not marked as Sent. ${res.error}`); return; }
+      if (!sent.length) return;
+      const now = new Date().toISOString();
+      for (const r of sent) patchJobCardRef.current(r.poId, r.jobCardId, { distributedAt: now });
+      saveAllNow();
+      invalidateCachePrefix("/api/work-orders");
+      toast.success(`${res.orderNo ? `Production order ${res.orderNo} created. ` : ""}Marked ${sent.length} item(s) as Sent`);
+    });
+  }, [activeTab, saveAllNow, toast]);
+
   const handlePrintSchedule = useCallback((markDecision: boolean | null = null, asExcel = false) => {
     const today = new Date().toLocaleDateString("en-MY", {
       year: "numeric", month: "short", day: "numeric",
@@ -5867,6 +5862,8 @@ export default function ProductionPage({
     // jobCards directly while Dept already has the per-jc total
     // (DeptRow.prodTime = productionTimeMinutes × wipQty) materialised.
     let totalProdMinutes = 0;
+    let printedIds: string[] = [];
+    let toSend: DeptRow[] = [];
     if (activeTab === "ALL") {
       // Overview matrix: one row per filtered order × 8 dept columns.
       for (const o of visibleOrders) {
@@ -5961,20 +5958,14 @@ export default function ProductionPage({
       // save before printing — the optimistic state already ticks the checkboxes
       // and the printout is built from in-memory rows.
       const unsentPrintRows = printRows.filter((r) => !r.distributedAt && r.jobCardId);
+      printedIds = printRows.map((r) => r.jobCardId).filter(Boolean);
       if (unsentPrintRows.length > 0) {
         if (markDecision === null) {
           setPrintSentPrompt({ count: unsentPrintRows.length, which: asExcel ? "excel" : "schedule" });
           return;
         }
         if (markDecision === true) {
-          const now = new Date().toISOString();
-          for (const r of unsentPrintRows) {
-            patchJobCardRef.current(r.poId, r.jobCardId, { distributedAt: now });
-          }
-          // Flush the staged distributedAt writes now rather than waiting for
-          // the 2s debounce, so the "Sent" state persists right after print.
-          saveAllNow();
-          toast.success(`Marked ${unsentPrintRows.length} item(s) as Sent`);
+          toSend = unsentPrintRows;
         }
       }
       // Sum the per-jc prodTime (productionTimeMinutes × wipQty) on the
@@ -6118,6 +6109,7 @@ export default function ProductionPage({
         }
         const stamp = todayYmdMY();
         void exportReportXlsx(`production-schedule-${activeTab.toLowerCase()}-${stamp}.xlsx`, "Schedule", aoa);
+        if (toSend.length) linkPrint(null, printedIds, toSend);
         return;
       }
       const showScan = orderedColumns.some((c) => c.key === "scanCode");
@@ -6131,7 +6123,7 @@ export default function ProductionPage({
             // alike, no id migration. (Owner 2026-06-25: the floor scans the
             // schedule with a barcode GUN, so 1D Code 128, not a QR.)
             const token = deriveBarcodeToken(r.jobCardId, activeTab);
-            barcodeByJc.set(r.jobCardId, jobCardBarcodeDataUrl(token));
+            barcodeByJc.set(r.jobCardId, barcodeDataUrl(token));
           }
         }
       }
@@ -6353,13 +6345,14 @@ export default function ProductionPage({
     <div class="meta">
       <div class="t">${title}</div>
       <div>Generated: ${today} · ${rowCount} item(s)</div>
+      ${ORDER_NO_SLOT}
     </div>
   </div>
   ${filterLine}
   ${body}
   ${totalProdMinutes > 0 ? `<div class="totals">Total Production Time: ${totalProdMinutes.toLocaleString()} min<span class="hours">(${(totalProdMinutes / 60).toFixed(1)} h)</span></div>` : ""}
   <div class="footer">Hookka Manufacturing ERP — Production Schedule · Printed ${today}</div>
-  <script>setTimeout(function(){ window.print(); }, 300);</${''}script>
+  <script>${PRINT_WHEN_READY}</${''}script>
 </body>
 </html>`;
 
@@ -6368,12 +6361,13 @@ export default function ProductionPage({
     w.document.open();
     w.document.write(html);
     w.document.close();
+    linkPrint(w, printedIds, toSend);
   }, [
     activeTab, activeDept, visibleOrders, deptRows, deptColumns,
     filteredOrders.length,
     fltSearch, fltCustomer, fltState, fltCategory, fltDueFrom, fltDueTo, incompleteOnly,
     gridFilterIdSet, gridFilteredDeptRows,
-    saveAllNow, toast, cutGroupByColour, cutLookups.markers,
+    linkPrint, cutGroupByColour, cutLookups.markers,
   ]);
 
   // "Total Listing" — sibling to handlePrintSchedule. Same filter inputs,
@@ -6443,6 +6437,8 @@ export default function ProductionPage({
     // shift / capacity against the schedule at a glance. Mirrors
     // handlePrintSchedule's totals; computed per branch.
     let totalProdMinutes = 0;
+    let printedIds: string[] = [];
+    let toSend: DeptRow[] = [];
 
     if (activeTab === "ALL") {
       // Overview merge: group by (productCode, sizeLabel, fabricCode).
@@ -6550,18 +6546,14 @@ export default function ProductionPage({
       // this handler with the decision from its own button gesture). See the
       // identical gate in handlePrintSchedule for the pop-up-blocker rationale.
       const unsentPrintRows = printRows.filter((r) => !r.distributedAt && r.jobCardId);
+      printedIds = printRows.map((r) => r.jobCardId).filter(Boolean);
       if (unsentPrintRows.length > 0) {
         if (markDecision === null) {
           setPrintSentPrompt({ count: unsentPrintRows.length, which: "total" });
           return;
         }
         if (markDecision === true) {
-          const now = new Date().toISOString();
-          for (const r of unsentPrintRows) {
-            patchJobCardRef.current(r.poId, r.jobCardId, { distributedAt: now });
-          }
-          saveAllNow();
-          toast.success(`Marked ${unsentPrintRows.length} item(s) as Sent`);
+          toSend = unsentPrintRows;
         }
       }
       // Mirror the dept branch in handlePrintSchedule: DeptRow.prodTime
@@ -6767,13 +6759,14 @@ export default function ProductionPage({
     <div class="meta">
       <div class="t">${title}</div>
       <div>Generated: ${today} · ${mergedCount} unique item(s)</div>
+      ${ORDER_NO_SLOT}
     </div>
   </div>
   ${filterLine}
   ${body}
   ${totalProdMinutes > 0 ? `<div class="totals">Total Production Time: ${totalProdMinutes.toLocaleString()} min<span class="hours">(${(totalProdMinutes / 60).toFixed(1)} h)</span></div>` : ""}
   <div class="footer">Hookka Manufacturing ERP — Production Schedule (Total Listing) · Merged from ${sourceCount} source rows into ${mergedCount} unique items · Total qty across all items: ${totalQty} · Printed ${today}</div>
-  <script>setTimeout(function(){ window.print(); }, 300);</${''}script>
+  <script>${PRINT_WHEN_READY}</${''}script>
 </body>
 </html>`;
 
@@ -6782,10 +6775,11 @@ export default function ProductionPage({
     w.document.open();
     w.document.write(html);
     w.document.close();
+    linkPrint(w, printedIds, toSend);
   }, [
     activeTab, activeDept, visibleOrders, deptRows,
     fltSearch, fltCustomer, fltState, fltCategory, fltDueFrom, fltDueTo, incompleteOnly, gridFilterIdSet, deptColumns,
-    saveAllNow, toast,
+    linkPrint,
   ]);
 
   // NOTE: loading is intentionally NOT an early-return — that previously
@@ -9567,7 +9561,7 @@ export default function ProductionPage({
               Printing this schedule hands the work to the floor. Mark all{" "}
               <strong>{printSentPrompt.count}</strong> item
               {printSentPrompt.count === 1 ? "" : "s"} in it as{" "}
-              <strong>Sent</strong> (distributed to the department)?
+              <strong>Sent</strong> (distributed to the department)? This opens one production order for them.
             </p>
             <div className="flex justify-end gap-2">
               <Button

@@ -1,6 +1,6 @@
 # How-to guides (AI Connector process help)
 
-> **Last generated: 2026-11-27** by `scripts/gen-howto-index.mjs` from `src/api/lib/howto/`.
+> **Last generated: 2026-12-23** by `scripts/gen-howto-index.mjs` from `src/api/lib/howto/`.
 
 Staff ask Claude "how do I…" and the AI Connector answers from these guides (owner ask 2026-11-27).
 The guides are **data**, not prose: `src/api/lib/howto/`. This index is generated from that data — edit the data, then run `node --import tsx/esm scripts/gen-howto-index.mjs`.
@@ -84,11 +84,11 @@ The guides are **data**, not prose: `src/api/lib/howto/`. This index is generate
 ## Glossary and errors
 
 - `glossary`: 39 terms (SO, PO, Stock PO, GRN, PI, DO, Invoice, Job card, Production order, WIP, FG, BOM, Variant, Fabric tier, MRP, QC, Service case, Service order, Delivery return, Purchase return, Credit note, Debit note, AR aging, AP aging, Receipt, Payment voucher, e-Invoice, Sen vs RM, Floor Live, Efficiency %, PIC, ETA, MOQ, Consignment, Customer hub, Purchase company, Stock adjustment, Stock take, Outsource).
-- `explain_error`: 68 real ERP messages (`src/api/lib/howto/errors.ts`).
+- `explain_error`: 69 real ERP messages (`src/api/lib/howto/errors.ts`).
 
 ## Screen map (`explain_screen`, `where_is`)
 
-- 157 router pages (48 in full detail), 1206 buttons / tabs / menu items — `src/api/lib/howto/screens-*.ts`. Links carry `?highlight=<label>`, which outlines that element in the ERP.
+- 162 router pages (51 in full detail), 1228 buttons / tabs / menu items — `src/api/lib/howto/screens-*.ts`. Links carry `?highlight=<label>`, which outlines that element in the ERP.
 
 ## Screenshots (`show_me`)
 

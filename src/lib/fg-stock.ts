@@ -10,7 +10,7 @@
 
 import type { Product } from "@/types";
 
-export type FGItem = Product & { stockQty: number; reservedQty: number };
+export type FGItem = Product & { stockQty: number; reservedQty: number; deadStockQty?: number };
 
 // The subset of a production order this derivation reads. ProductionOrderLike
 // (inventory page) / MinimalPOOut (API) both satisfy it structurally.
@@ -141,7 +141,7 @@ function makeDynShell(f: {
 // has the same per-item stock/reserved as deriveFGStock(products, pos, states).
 // (tests/fg-stock.test.mjs proves it.)
 // ---------------------------------------------------------------------------
-export type FgDeltaCount = { id: string; stockQty: number; reservedQty: number };
+export type FgDeltaCount = { id: string; stockQty: number; reservedQty: number; deadStockQty?: number };
 export type FgDeltaDyn = {
   id: string;
   code: string;
@@ -190,7 +190,7 @@ export function mergeFgDeltas(products: Product[], deltas: FgDeltas): FGItem[] {
   const byId = new Map(deltas.counts.map((c) => [c.id, c]));
   const items: FGItem[] = products.map((p) => {
     const c = byId.get(p.id);
-    return { ...p, stockQty: c?.stockQty ?? 0, reservedQty: c?.reservedQty ?? 0 };
+    return { ...p, stockQty: c?.stockQty ?? 0, reservedQty: c?.reservedQty ?? 0, ...(c?.deadStockQty ? { deadStockQty: c.deadStockQty } : {}) };
   });
   for (const d of deltas.dyn) {
     items.push(makeDynShell(d));

@@ -53,11 +53,13 @@ import {
   parseItemQr,
 } from "@/lib/qr-utils";
 import { deriveBarcodeToken } from "@/lib/job-card-id";
+import { parseWorkOrderCode } from "@/lib/work-order-code";
 import { deriveWipName } from "@/lib/wip-name";
 import { todayYmdMY } from "@/lib/utils";
 import { z } from "zod";
 import { DeptDayCard, type DeptDay } from "./dept-day-card";
 import { DeptCompletedCard } from "./dept-completed-card";
+import { WorkOrderScan } from "./work-order-scan";
 import {
   asSequenceLockRefusal,
   blockingDepartments,
@@ -282,7 +284,9 @@ type Result =
   // DIFFERENT department than the worker's CURRENT one (latest dept-QR scan /
   // punch) — block it and show the "wrong department" popup instead of letting
   // them complete someone else's work (which also mis-attributed their time).
-  | { kind: "deptBlock"; currentDept: string; stickerDept: string };
+  | { kind: "deptBlock"; currentDept: string; stickerDept: string }
+  // The barcode of a production order or of one of its lines.
+  | { kind: "workorder"; code: string };
 
 // Shape of /api/worker/history — we pass from=today&to=today so we
 // only get today's slice. Fields unused on this page are elided from
@@ -1064,6 +1068,12 @@ export default function WorkerScanPage() {
       // handled before parseStickerData. One scan completes the WHOLE WIP
       // (every piece → the scanning worker), matching the owner's "mark this
       // item complete" intent and the no-sticker batch workflow.
+      const workOrderCode = parseWorkOrderCode(raw);
+      if (workOrderCode) {
+        setInput(workOrderCode);
+        setResult({ kind: "workorder", code: workOrderCode });
+        return;
+      }
       const barcodeJcId = parseJobCardBarcode(raw);
       if (barcodeJcId) {
         setInput(barcodeJcId);
@@ -2919,6 +2929,7 @@ export default function WorkerScanPage() {
           </div>
         </div>
       )}
+      {result.kind === "workorder" && <WorkOrderScan key={result.code} code={result.code} onClose={reset} />}
       {result.kind === "deptscan" && <DeptDayCard day={result.deptDay} t={t} />}
 
       {result.kind === "error" && (
