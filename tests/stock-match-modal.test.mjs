@@ -170,7 +170,7 @@ test("the confirm route passes each line's spec and the user's picks", () => {
   const src = read("src/api/routes/sales-orders.ts");
   assert.match(src, /spec: it,/);
   assert.match(src, /pickedPoIds: Array\.isArray\(pickMap\[it\.id\]\)/);
-  assert.match(src, /: \[\],\n\s+\}\)\),/, "no picks must mean an empty list, not undefined (= take all)");
+  assert.match(src, /pickMap\[it\.id\] as unknown\[\]\)\.map\(String\)\n\s+: \[\],\n/, "no picks must mean an empty list, not undefined (= take all)");
 });
 
 test("/matches does not offer a product the order already holds (confirm would drop the tick)", () => {

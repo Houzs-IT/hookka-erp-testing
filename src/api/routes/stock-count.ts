@@ -10,6 +10,8 @@
 //                                     whether Finance has a priced count)
 //   PUT /api/stock-count/count        save the month's counted quantities
 //   GET /api/stock-count/usage?ym=    opening count + purchased − closing count
+//   GET / POST /api/stock-count/shelf WIP and finished goods on the floor; the
+//                                     differences become Stock Adjustments
 //   PUT /api/stock-count/uom-factor   1 purchase unit = N count units, per item
 //
 // Quantities only — no price, no value, no posting. The warehouse count is its
@@ -25,6 +27,9 @@ import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
+import { bumpPoListCacheVersion } from "../lib/po-list-cache";
+import { spareActor } from "../lib/spare-wip-hooks";
+import { applyShelfCount, loadShelf, type ShelfCountLine } from "../lib/stock-take-shelf";
 import {
   buildUsage,
   countFromFinanceLines,
@@ -261,6 +266,41 @@ app.put("/count", async (c) => {
     after: { savedAt: record.savedAt, file: record.file, lines: record.lines.length },
   });
   return c.json({ success: true, data: { ym, savedAt: record.savedAt, savedBy: record.savedBy, file: record.file, lines: record.lines.length } });
+});
+
+// GET /api/stock-count/shelf?kind=WIP|FG — what the system says is on the floor
+// now: made for orders, dead stock, total (lib/stock-take-shelf.ts).
+app.get("/shelf", async (c) => {
+  const denied = await requirePermission(c, "inventory", "read");
+  if (denied) return denied;
+  const kind = c.req.query("kind");
+  if (kind !== "WIP" && kind !== "FG") return c.json({ success: false, error: "kind must be WIP or FG" }, 400);
+  return c.json({ success: true, data: await loadShelf(c.var.DB, getOrgId(c), kind) });
+});
+
+// POST /api/stock-count/shelf {requestId, kind, lines:[{id, counted, systemQty}]}
+// All lines or none. Every difference becomes a Stock Adjustment.
+app.post("/shelf", async (c) => {
+  const denied = await requirePermission(c, "inventory", "create");
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => null)) as { requestId?: unknown; kind?: unknown; lines?: unknown } | null;
+  const kind = body?.kind;
+  if (kind !== "WIP" && kind !== "FG") return c.json({ success: false, error: "kind must be WIP or FG", errors: [] }, 400);
+  const orgId = getOrgId(c);
+  const requestId = String(body?.requestId ?? "");
+  const out = await applyShelfCount(c.var.DB, {
+    orgId, actor: await spareActor(c), requestId, kind, lines: body?.lines as ShelfCountLine[],
+  });
+  if (!out.ok) return c.json({ success: false, error: out.error, errors: out.errors }, out.status);
+  if (!out.replayed && out.adjusted > 0) {
+    await emitAudit(c, {
+      resource: "stock-count", resourceId: requestId, action: "create",
+      after: { kind, counted: (body?.lines as ShelfCountLine[]).length, adjustments: out.adjNos },
+    });
+    if (kind === "FG") await bumpPoListCacheVersion(c, orgId);
+  }
+  // Nothing is ever re-opened by a count: see lib/stock-take-shelf.ts.
+  return c.json({ success: true, data: { adjusted: out.adjusted, reopened: [] as string[], adjNos: out.adjNos } });
 });
 
 // GET /api/stock-count/usage?ym=YYYY-MM — per item of every type: last

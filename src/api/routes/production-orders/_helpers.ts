@@ -53,6 +53,7 @@ import { getOrgId, tryGetOrgId, DEFAULT_ORG_ID } from "../../lib/tenant";
 import { describeReturn, planSpareReturn } from "../../lib/spare-wip-store";
 import { giveSpareToOrder, spareActor, stampSpareMarks } from "../../lib/spare-wip-hooks";
 import { syncStockPiece, takeStockPieceBack } from "../../lib/work-order-stock";
+import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../../lib/dead-stock-marks";
 import {
   poListCacheVersion,
   invalidateProductionListCaches,
@@ -4509,6 +4510,9 @@ export async function recomputePoStatusAndProgress(
       dates.length > 0
         ? dates[dates.length - 1]
         : (poRow.completedDate ?? todayYmdMY());
+    // Finished dead stock has no completion date on purpose: a date would put
+    // it in the P&L as goods completed that day (lib/dead-stock-fg.ts).
+    if (dates.length === 0 && !poRow.completedDate && (await isDeadStockOrder(db, poId))) newCompletedDate = null;
   }
 
   const statusChanged = poRow.status !== derivedStatus;
@@ -4643,6 +4647,16 @@ export async function applyPoUpdate(
         },
         409,
       );
+    }
+
+    // ---- Finished dead stock: nobody worked on it, so nothing to edit ------
+    // A date or a worker here would count as output and pay. Racks may change.
+    if (
+      (body.status !== undefined || body.completedDate !== undefined || body.pic1Id !== undefined ||
+        body.pic2Id !== undefined || body.pic1Name !== undefined || body.pic2Name !== undefined) &&
+      (await isDeadStockOrder(db, id))
+    ) {
+      return c.json(DEAD_STOCK_LOCKED, 409);
     }
 
     // ---- Undoing a step filled from spare WIP ------------------------------
@@ -5981,6 +5995,9 @@ export async function applyPoStatusChange(
   if (!existing) {
     return c.json({ success: false, error: "Production order not found" }, 404);
   }
+
+  // A dead stock piece leaves or returns through Stock Adjustments only.
+  if (await isDeadStockOrder(db, id)) return c.json(DEAD_STOCK_LOCKED, 409);
 
   const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
   const reason =

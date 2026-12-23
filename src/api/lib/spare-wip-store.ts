@@ -212,6 +212,30 @@ export async function loadSpareRows(
   return (res.results ?? []).map(toSpareRow);
 }
 
+/** Spare stock as the Stock Adjustments form names it. `partId` is the id
+ *  `modelOptions` gives today, null when the BOM no longer has the part. */
+export async function loadSpareOnHand(db: D1Database, orgId: string) {
+  const rows = await loadSpareRows(db, orgId, { withStockOnly: true });
+  if (rows.length === 0) return [];
+  const [catalog, config] = await Promise.all([loadSpareCatalog(db, orgId), loadSpareVariantConfig(db)]);
+  const options = new Map<string, SpareModelOptions>();
+  return rows.map((r) => {
+    const k = groupKey(r.category, r.model);
+    let o = options.get(k);
+    if (!o) options.set(k, (o = modelOptions(catalog, r.category, r.model, config.sofaSizes)));
+    const part = o.parts.find(
+      (p) => p.wipType === r.wipType && p.partName === r.partName &&
+        (!r.productSpecific || p.products.some((x) => x.code === r.productCode)),
+    );
+    return {
+      category: r.category, model: r.model, productCode: r.productCode, wipType: r.wipType, partName: r.partName,
+      partId: part?.id ?? null, deptCode: r.deptCode, sizeCode: r.sizeCode, anySize: r.anySize, special: r.special,
+      fabricCode: r.fabricCode, divanHeightInches: r.divanHeightInches, totalHeightInches: r.totalHeightInches,
+      wipCode: r.wipCode, qty: r.qty,
+    };
+  });
+}
+
 /** Spare pieces per WIP code. */
 export function spareByCode(rows: SpareRow[]): Map<string, number> {
   const out = new Map<string, number>();
@@ -297,6 +321,9 @@ export type SpareVariantConfig = {
   sofaSizes: string[];
   divanHeights: number[];
   totalHeights: number[];
+  gaps: number[];
+  legHeights: number[];
+  sofaLegHeights: number[];
   specials: string[];
   sofaSpecials: string[];
 };
@@ -326,6 +353,9 @@ export async function loadSpareVariantConfig(db: D1Database): Promise<SpareVaria
     sofaSizes: configValues(cfg.sofaSizes).map(normalizeSizeCode),
     divanHeights: inches(cfg.divanHeights),
     totalHeights: spareTotalHeights(inches(cfg.totalHeights)),
+    gaps: inches(cfg.gaps),
+    legHeights: inches(cfg.legHeights),
+    sofaLegHeights: inches(cfg.sofaLegHeights),
     specials: configValues(cfg.specials),
     sofaSpecials: configValues(cfg.sofaSpecials),
   };
@@ -436,7 +466,7 @@ const unmatchedSpec = (item: WipItem): SpareSpec => ({
   autoMatch: false, wipCode: item.code,
 });
 
-async function nextAdjSeq(db: D1Database): Promise<{ prefix: string; seq: number }> {
+export async function nextAdjSeq(db: D1Database): Promise<{ prefix: string; seq: number }> {
   const prefix = `ADJ-${mytYymm()}-`;
   const res = await db
     .prepare("SELECT adjNo FROM stock_adjustments WHERE adjNo LIKE ? ORDER BY LENGTH(adjNo) DESC, adjNo DESC LIMIT 1")

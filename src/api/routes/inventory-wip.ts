@@ -41,6 +41,7 @@ import { planWipReset, wipItemType, type StoredWipRow } from "../lib/wip-reset";
 import { reconcileWip, type WipJobCardLike } from "../lib/wip-expected";
 import { inBranchOrder, isSideStart } from "../lib/branch-upstream";
 import { getOrgId } from "../lib/tenant";
+import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
 import { ensureSpareWipTables, loadSpareHistory, loadSpareRows, spareByCode } from "../lib/spare-wip-store";
 
 const app = new Hono<Env>();
@@ -123,7 +124,7 @@ function stripPoSuffix(poCode: string): string {
 // Output shapes — preserved verbatim from the legacy JC-derivation path
 // so the frontend doesn't need to learn a new shape.
 // ---------------------------------------------------------------------------
-type WIPRow = {
+export type WIPRow = {
   id: string;
   wipCode: string;
   wipType: string;
@@ -153,6 +154,8 @@ type WIPRow = {
   // sole consumer of `sources[].itemCategory`, which is no longer on the
   // wire — see slim-payload commit dropping itemCategory/poQty/baseModel).
   isAllSofa: boolean;
+  /** Every order makes this divan two at a time (5FT / 6FT sets). */
+  inPairs: boolean;
   sources: Array<{
     poCode: string;
     // The JC that produced (positive row) or triggered (negative stub)
@@ -177,8 +180,11 @@ app.get("/", async (c) => {
   const denied = await requirePermission(c, "inventory", "read");
   if (denied) return denied;
 
-  const db = c.var.DB;
-  const orgId = getOrgId(c);
+  return c.json({ success: true, data: await loadWipRows(c.var.DB, getOrgId(c)) });
+});
+
+/** The WIP list. The stock take counts against the same rows. */
+export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow[]> {
   await ensureSpareWipTables(db);
   const spareRowsByCode = new Map<string, Awaited<ReturnType<typeof loadSpareRows>>>();
   for (const s of await loadSpareRows(db, orgId)) {
@@ -308,8 +314,10 @@ app.get("/", async (c) => {
 
   const pos: POLite[] = posRes.results ?? [];
   const jcs: JCLite[] = jcsRes.results ?? [];
-  const stubPos: POLite[] = stubPosRes.results ?? [];
-  const stubJcs: JCLite[] = stubJcsRes.results ?? [];
+  // Finished dead stock was never made here: it is nobody's source and no cost.
+  const deadStock = await loadDeadStockOrderIds(db);
+  const stubPos: POLite[] = (stubPosRes.results ?? []).filter((p) => !deadStock.has(p.id));
+  const stubJcs: JCLite[] = (stubJcsRes.results ?? []).filter((j) => !deadStock.has(j.productionOrderId));
 
   // BUG-2026-04-27-009 NOTE: the prior code fetched `bom_templates` to
   // resolve a canonical baseModel for each PO and emit it on every
@@ -685,6 +693,8 @@ app.get("/", async (c) => {
       ordersQty: w.stockQty - spareQty,
       spareAnySize: spares.some((s) => s.anySize),
       spareAutoMatch: spares.every((s) => s.autoMatch),
+      inPairs: matchedJcs.length > 0 && matchedJcs.every((j) =>
+        (j.wipType || "").toUpperCase() === "DIVAN" && Number(j.wipQty) === 2 * (poById.get(j.productionOrderId)?.quantity || 1)),
       isAllSofa: sourceCount > 0 && sofaSourceCount === sourceCount,
       sources,
     });
@@ -693,9 +703,8 @@ app.get("/", async (c) => {
   // Sort: code-ascending matches the wip_items SQL ORDER BY and gives
   // negative + positive rows a natural interleave by code.
   rows.sort((a, b) => a.wipCode.localeCompare(b.wipCode));
-
-  return c.json({ success: true, data: rows });
-});
+  return rows;
+}
 
 // GET /spare-history?code= — every piece put in, taken off, used by an order or
 // returned, newest first.

@@ -90,6 +90,9 @@ const NOT_A_COMPLETION = {
 // upstream. The same file re-opens those cards when the piece goes back.
 const SPARE_PIECE = {
   "src/api/lib/spare-wip-store.ts": /status = '(COMPLETED|WAITING)'/,
+  // Finished dead stock: a found piece's brand-new order has ALL its steps
+  // completed in the save that creates it; taking the piece off clears them all.
+  "src/api/lib/dead-stock-fg.ts": /status = '(COMPLETED|WAITING)'/,
 };
 
 const files = walk(API).map((p) => relative(ROOT, p).replace(/\\/g, "/"));
@@ -186,6 +189,12 @@ test("the non-completion writers only ever write CANCELLED / BLOCKED / the undo"
       assert.match(w.setClause, allowed, `${rel}: ${w.setClause.slice(0, 80)}`);
     }
   }
+});
+
+test("dead stock completes or clears a WHOLE order, never one step", () => {
+  const src = read("src/api/lib/dead-stock-fg.ts");
+  const writes = [...src.matchAll(/UPDATE job_cards SET status[\s\S]*?WHERE ([^`"]+)[`"]/g)].map((m) => m[1].trim());
+  assert.deepEqual(writes, ["productionOrderId = ?", "productionOrderId = ?"]);
 });
 
 test("requireAdmin is a role gate, not a permission row that could be granted", () => {

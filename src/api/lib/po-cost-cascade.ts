@@ -44,6 +44,7 @@
 //     Legacy pre-0011 rows may still exist as ADJUSTMENT with a
 //     "WIP_COMPLETED" notes prefix — the idempotency check covers both.
 // ---------------------------------------------------------------------------
+import { isDeadStockOrder } from "./dead-stock-marks";
 import { fifoConsume, QTY_EPSILON } from "../../lib/costing";
 import {
   productionCostRatePerMinuteSen,
@@ -1238,6 +1239,8 @@ async function consumeSlices(
   if (!po || !po.quantity || po.quantity <= 0) {
     return { skipped: false, materialCostSen: 0, linesConsumed: 0, shortages: [] };
   }
+  // Finished dead stock was found, not made: it uses no material.
+  if (await isDeadStockOrder(db, poId)) return none;
 
   // RM-consumption gate (owner 2026-07-29). PREVIEW records what WOULD leave
   // stock for the whole PO and writes nothing else. Default LIVE — see

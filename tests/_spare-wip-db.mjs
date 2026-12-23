@@ -1,10 +1,17 @@
 // Real SQL against an in-memory SQLite, through the app's own SQL translator,
 // plus BOMs shaped like the live ones. node:sqlite is missing on CI's Node 20:
 // `openDb()` returns null there and the callers skip.
+import { readFileSync } from "node:fs";
 import { translateSql } from "../src/api/lib/supabase-compat.ts";
 import { createProductionOrdersForOrder } from "../src/api/routes/_shared/production-builder.ts";
 import { SPARE_WIP_DDL, resetSpareWipMemoForTests } from "../src/api/lib/spare-wip-store.ts";
 import { WORK_ORDER_DDL, resetWorkOrderMemoForTests } from "../src/api/lib/work-order-tables.ts";
+
+import { DEAD_STOCK_DDL, resetDeadStockMemoForTests } from "../src/api/lib/dead-stock-marks.ts";
+
+// Rows come back under the names the live adapter gives them (db-pg.ts).
+const renameMap = JSON.parse(readFileSync(new URL("../src/api/lib/column-rename-map.json", import.meta.url), "utf8"));
+const ORIGINAL_NAME = Object.fromEntries(Object.entries(renameMap).map(([camel, snake]) => [snake, camel]));
 
 let DatabaseSync = null;
 try {
@@ -37,14 +44,16 @@ export function openDb() {
   if (!DatabaseSync) return null;
   resetSpareWipMemoForTests();
   resetWorkOrderMemoForTests();
+  resetDeadStockMemoForTests();
   const raw = new DatabaseSync(":memory:");
   raw.exec(SCHEMA);
   raw.function("NOW", () => new Date().toISOString());
-  for (const s of [...SPARE_WIP_DDL, ...WORK_ORDER_DDL]) raw.exec(s);
+  for (const s of [...SPARE_WIP_DDL, ...WORK_ORDER_DDL, ...DEAD_STOCK_DDL]) raw.exec(s);
   const camel = (row) =>
-    row && Object.fromEntries(Object.entries(row).flatMap(([k, v]) => [[k, v], [k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v]]));
+    row && Object.fromEntries(Object.entries(row).flatMap(([k, v]) => [[k, v], [ORIGINAL_NAME[k] ?? k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v]]));
   const stmt = (sql, args = []) => {
-    const text = translateSql(sql).replace(/\$(\d+)/g, "?$1");
+    const text = translateSql(sql).replace(/\$(\d+)/g, "?$1").replace(/DEFAULT NOW\(\)/gi, "DEFAULT CURRENT_TIMESTAMP")
+      .replace(/STRING_AGG\(DISTINCT ([^,()]+), '[^']*'\)/gi, "GROUP_CONCAT(DISTINCT $1)");
     const skip = /pg_advisory_xact_lock|DISTINCT ON|information_schema|pg_indexes|^\s*ALTER TABLE/i.test(text);
     const vals = args.map((a) => (typeof a === "boolean" ? Number(a) : a === undefined ? null : a));
     return {

@@ -41,6 +41,7 @@ import { tryGetOrgId, DEFAULT_ORG_ID } from "../lib/tenant";
 import { refreshCurrentDepartment } from "../lib/po-current-department";
 import { transitionConsumesUpstream } from "../lib/sequence-lock";
 import { planSpareReturn } from "../lib/spare-wip-store";
+import { isDeadStockOrder } from "../lib/dead-stock-marks";
 import {
   gateJobCardSequence,
   sequenceGuardSql,
@@ -182,6 +183,11 @@ app.post("/apps-script-webhook", async (c) => {
     }>();
   if (!jc) {
     return c.json({ success: false, error: "job card not found" }, 404);
+  }
+  // Finished dead stock has complete steps with no date: a blank date in the
+  // sheet must not read as "undone".
+  if (await isDeadStockOrder(db, jc.productionOrderId)) {
+    return c.json({ success: true, applied: false, reason: "finished dead stock" });
   }
 
   // Only touch the three Sheets-editable fields.  Status is recomputed

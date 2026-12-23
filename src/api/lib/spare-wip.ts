@@ -90,13 +90,16 @@ const PLAIN_SPECIAL = /^(bottom full(y)? cover|none|nil|n\/a|-)$/;
 /** Every special on a line, lower-cased and sorted. "OTHER: ..." text is kept:
  *  a note we cannot read is a reason NOT to match, never one to ignore. */
 export function specialTokens(text: string | null | undefined): string[] {
-  const out = new Set<string>();
-  for (const part of String(text ?? "").split(/[;,\n]/)) {
-    const t = squash(part).toLowerCase();
-    if (t && !PLAIN_SPECIAL.test(t)) out.add(t);
-  }
-  return [...out].sort();
+  return allSpecials(text).filter((t) => !PLAIN_SPECIAL.test(t));
 }
+function allSpecials(text: string | null | undefined): string[] {
+  const parts = String(text ?? "").split(/[;,\n]/).map((part) => squash(part).toLowerCase());
+  return [...new Set(parts.filter(Boolean))].sort();
+}
+/** A FINISHED piece keeps every special, "bottom fully cover" included: it
+ *  changes nothing on a loose frame, but the customer sees it on a bed. */
+export const normalizeFinishedSpecial = (text: string | null | undefined): string =>
+  allSpecials(text).filter((t) => !/^(none|nil|n\/a|-)$/.test(t)).join("; ");
 export const normalizeSpecial = (text: string | null | undefined): string =>
   specialTokens(text).join("; ");
 
