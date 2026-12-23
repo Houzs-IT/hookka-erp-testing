@@ -41,6 +41,7 @@
 // to `number`.
 // ---------------------------------------------------------------------------
 
+import { isSideStart } from "./branch-upstream";
 import {
   collectOverdueData,
   type OverdueRow,
@@ -1088,6 +1089,8 @@ async function checkProcessSkips(
       for (let i = 0; i < arr.length; i++) {
         const card = arr[i];
         if (!JC_DONE_STATUSES.has(card.status)) continue;
+        // Foam Cutting starts from raw foam; it skips nothing.
+        if (isSideStart(card)) continue;
         // Find an earlier-sequence card (strictly smaller sequence) in the same
         // group that is NOT done. Use the most-upstream such gap for the label.
         let blockedBy: { departmentCode: string; status: string } | null = null;

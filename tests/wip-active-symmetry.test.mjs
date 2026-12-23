@@ -99,7 +99,7 @@ test("the refund hands back what the consume took, from the same card", () => {
     SRC.indexOf("async function resolveUpstreamWip("),
     SRC.indexOf("export async function applyWipInventoryChange"),
   );
-  assert.match(helper, /return \{ label: upstreamLabel, wipQty: upstreamWipQty \};/);
+  assert.match(helper, /return \{ label: upstreamLabel, wipQty: upstreamWipQty, side \};/);
   assert.match(FN, /const refundLabel = up\.label;/);
   assert.match(FN, /const refundUpstreamWipQty = up\.wipQty;/);
 });
