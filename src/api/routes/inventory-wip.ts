@@ -40,6 +40,9 @@ import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
 import { planWipReset, wipItemType, type StoredWipRow } from "../lib/wip-reset";
 import { reconcileWip, type WipJobCardLike } from "../lib/wip-expected";
 import { inBranchOrder, isSideStart } from "../lib/branch-upstream";
+import { getOrgId } from "../lib/tenant";
+import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
+import { ensureSpareWipTables, loadSpareHistory, loadSpareRows, spareByCode } from "../lib/spare-wip-store";
 
 const app = new Hono<Env>();
 
@@ -121,7 +124,7 @@ function stripPoSuffix(poCode: string): string {
 // Output shapes — preserved verbatim from the legacy JC-derivation path
 // so the frontend doesn't need to learn a new shape.
 // ---------------------------------------------------------------------------
-type WIPRow = {
+export type WIPRow = {
   id: string;
   wipCode: string;
   wipType: string;
@@ -136,12 +139,23 @@ type WIPRow = {
   estUnitCostSen: number;
   estTotalValueSen: number;
   totalQty: number;
+  // The part of totalQty that no order owns (lib/spare-wip-store.ts), and the
+  // rest. ordersQty can be negative: that is drift, and it must show.
+  spareQty: number;
+  ordersQty: number;
+  // "Any size" piece: a Wood Cut arm or back cushion.
+  spareAnySize: boolean;
+  // False when the system cannot tell which orders the piece fits, so it is
+  // never used by itself.
+  spareAutoMatch: boolean;
   // Row-level convenience flag: every source row is from a SOFA PO. Set
   // once at row build time so the frontend doesn't need to walk
   // `sources[]` to recompute it (the legacy SET-merge code path was the
   // sole consumer of `sources[].itemCategory`, which is no longer on the
   // wire — see slim-payload commit dropping itemCategory/poQty/baseModel).
   isAllSofa: boolean;
+  /** Every order makes this divan two at a time (5FT / 6FT sets). */
+  inPairs: boolean;
   sources: Array<{
     poCode: string;
     // The JC that produced (positive row) or triggered (negative stub)
@@ -166,7 +180,16 @@ app.get("/", async (c) => {
   const denied = await requirePermission(c, "inventory", "read");
   if (denied) return denied;
 
-  const db = c.var.DB;
+  return c.json({ success: true, data: await loadWipRows(c.var.DB, getOrgId(c)) });
+});
+
+/** The WIP list. The stock take counts against the same rows. */
+export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow[]> {
+  await ensureSpareWipTables(db);
+  const spareRowsByCode = new Map<string, Awaited<ReturnType<typeof loadSpareRows>>>();
+  for (const s of await loadSpareRows(db, orgId)) {
+    spareRowsByCode.set(s.wipCode, [...(spareRowsByCode.get(s.wipCode) ?? []), s]);
+  }
 
   // 1) The ledger — every wip_items row with non-zero stock. This is
   //    the row set we project to the grid.
@@ -196,8 +219,10 @@ app.get("/", async (c) => {
       `SELECT id, code, type, relatedProduct, deptStatus, stockQty
          FROM wip_items
         WHERE stockQty != 0
+           OR code IN (SELECT wip_code FROM spare_wip WHERE org_id = ? AND qty > 0)
         ORDER BY code`,
     )
+    .bind(orgId)
     .all<WipItemRow>();
   const wipItemRowsAll: WipItemRow[] = (wipRowsRes.results ?? []).map((r) => ({
     id: r.id,
@@ -289,8 +314,10 @@ app.get("/", async (c) => {
 
   const pos: POLite[] = posRes.results ?? [];
   const jcs: JCLite[] = jcsRes.results ?? [];
-  const stubPos: POLite[] = stubPosRes.results ?? [];
-  const stubJcs: JCLite[] = stubJcsRes.results ?? [];
+  // Finished dead stock was never made here: it is nobody's source and no cost.
+  const deadStock = await loadDeadStockOrderIds(db);
+  const stubPos: POLite[] = (stubPosRes.results ?? []).filter((p) => !deadStock.has(p.id));
+  const stubJcs: JCLite[] = (stubJcsRes.results ?? []).filter((j) => !deadStock.has(j.productionOrderId));
 
   // BUG-2026-04-27-009 NOTE: the prior code fetched `bom_templates` to
   // resolve a canonical baseModel for each PO and emit it on every
@@ -401,7 +428,9 @@ app.get("/", async (c) => {
     const seedPo = seedJc ? poById.get(seedJc.productionOrderId) : undefined;
     const fallbackProductCode = w.relatedProduct || "";
     const productCode = seedPo?.productCode || fallbackProductCode;
-    const itemCategory = seedPo?.itemCategory || "";
+    const spares = spareRowsByCode.get(w.code) ?? [];
+    const spareQty = spares.reduce((n, s) => n + s.qty, 0);
+    const itemCategory = seedPo?.itemCategory || spares[0]?.category || "";
     const category: WIPRow["category"] =
       itemCategory === "BEDFRAME"
         ? "BEDFRAME"
@@ -660,6 +689,12 @@ app.get("/", async (c) => {
       estUnitCostSen,
       estTotalValueSen,
       totalQty: w.stockQty,
+      spareQty,
+      ordersQty: w.stockQty - spareQty,
+      spareAnySize: spares.some((s) => s.anySize),
+      spareAutoMatch: spares.every((s) => s.autoMatch),
+      inPairs: matchedJcs.length > 0 && matchedJcs.every((j) =>
+        (j.wipType || "").toUpperCase() === "DIVAN" && Number(j.wipQty) === 2 * (poById.get(j.productionOrderId)?.quantity || 1)),
       isAllSofa: sourceCount > 0 && sofaSourceCount === sourceCount,
       sources,
     });
@@ -668,8 +703,18 @@ app.get("/", async (c) => {
   // Sort: code-ascending matches the wip_items SQL ORDER BY and gives
   // negative + positive rows a natural interleave by code.
   rows.sort((a, b) => a.wipCode.localeCompare(b.wipCode));
+  return rows;
+}
 
-  return c.json({ success: true, data: rows });
+// GET /spare-history?code= — every piece put in, taken off, used by an order or
+// returned, newest first.
+app.get("/spare-history", async (c) => {
+  const denied = await requirePermission(c, "inventory", "read");
+  if (denied) return denied;
+  const code = (c.req.query("code") ?? "").trim();
+  if (!code) return c.json({ success: false, error: "code is required" }, 400);
+  await ensureSpareWipTables(c.var.DB);
+  return c.json({ success: true, data: await loadSpareHistory(c.var.DB, getOrgId(c), code) });
 });
 
 // A cancelled order holds no WIP: nobody can be given its next step, so its
@@ -679,8 +724,9 @@ app.get("/", async (c) => {
 // and a code shared across POs (a third of the balance is) can only be judged
 // by summing all of them. Quoted camelCase aliases: an unquoted `AS wipLabel`
 // comes back folded to lowercase.
-async function loadWipReconcile(db: D1Database) {
-  const [posRes, jcsRes, storedRes] = await Promise.all([
+async function loadWipReconcile(db: D1Database, orgId: string) {
+  await ensureSpareWipTables(db);
+  const [posRes, jcsRes, storedRes, spareRows] = await Promise.all([
     db
       .prepare(
         `SELECT id, quantity, itemCategory AS "itemCategory",
@@ -706,6 +752,7 @@ async function loadWipReconcile(db: D1Database) {
     db
       .prepare(`SELECT id, code, stockQty AS "stockQty" FROM wip_items`)
       .all<StoredWipRow>(),
+    loadSpareRows(db, orgId),
   ]);
   const jcs = jcsRes.results ?? [];
   const stored = (storedRes.results ?? []).map((r) => ({
@@ -713,7 +760,7 @@ async function loadWipReconcile(db: D1Database) {
     code: r.code,
     stockQty: Number(r.stockQty ?? 0),
   }));
-  return { result: reconcileWip(posRes.results ?? [], jcs, stored), stored, jcs };
+  return { result: reconcileWip(posRes.results ?? [], jcs, stored, spareByCode(spareRows)), stored, jcs };
 }
 
 // ---------------------------------------------------------------------------
@@ -722,7 +769,7 @@ async function loadWipReconcile(db: D1Database) {
 // `wip_items.stock_qty` is a running balance that only ever gets nudged: every
 // decrement the cascade missed is permanent, and nothing has ever re-derived
 // the number to say so. This endpoint is that derivation. It recomputes what
-// each row SHOULD be from the job cards alone (src/api/lib/wip-expected.ts —
+// each row SHOULD be from the job cards plus the recorded spare (src/api/lib/wip-expected.ts —
 // the same module the cascade's settle uses, so the fix and the audit can
 // never drift apart) and lists every code where the stored balance disagrees.
 //
@@ -746,7 +793,7 @@ app.get("/reconcile", async (c) => {
   const limit = Number.isFinite(limitRaw) && limitRaw >= 0 ? limitRaw : 500;
   const nonZeroOnly = url.searchParams.get("nonZeroOnly") !== null;
 
-  const { result } = await loadWipReconcile(db);
+  const { result } = await loadWipReconcile(db, getOrgId(c));
 
   const shown = nonZeroOnly
     ? result.rows.filter((r) => r.storedQty !== 0)
@@ -775,7 +822,7 @@ app.get("/reconcile", async (c) => {
 
 // ---------------------------------------------------------------------------
 // POST /api/inventory/wip/reset — SUPER_ADMIN only. Sets every balance to what
-// the job cards justify (src/api/lib/wip-reset.ts).
+// the job cards justify plus the recorded spare (src/api/lib/wip-reset.ts).
 //
 // Writes nothing unless the body says `{ "confirm": true }`; without it the
 // answer is the plan. The old figures are kept in `wip_stock_resets`, in the
@@ -801,7 +848,7 @@ app.post("/reset", async (c) => {
 
   const db = c.var.DB;
   const body = (await c.req.json().catch(() => ({}))) as { confirm?: unknown };
-  const { result, stored, jcs } = await loadWipReconcile(db);
+  const { result, stored, jcs } = await loadWipReconcile(db, getOrgId(c));
   const { updates, inserts } = planWipReset(result, stored);
   const summary = {
     codesChecked: result.checked,
@@ -866,7 +913,7 @@ app.post("/reset", async (c) => {
   await db.batch(statements);
   await emitAudit(c, { resource: "wip-inventory", resourceId: runId, action: "update", before: { rows: "old balances kept in wip_stock_resets" }, after: { rows: summary } });
 
-  const after = await loadWipReconcile(db);
+  const after = await loadWipReconcile(db, getOrgId(c));
   return c.json({
     success: true,
     dryRun: false,

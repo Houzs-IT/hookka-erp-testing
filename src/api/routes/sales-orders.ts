@@ -10,6 +10,9 @@
 // while the TS types expose `createdAt`/`updatedAt` (camelCase). The row->API
 // mapper handles the rename. `so_status_changes.autoActions` is a JSON blob.
 // ---------------------------------------------------------------------------
+import { cascadePoCompletionToSO } from "./production-orders/_helpers";
+import { parseRepairScope } from "../../lib/repair-scope";
+import { DEAD_STOCK_RACE_ERROR, isDeadStockRace, loadDeadStockOrderIds } from "../lib/dead-stock-marks";
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono } from "hono";
 import type { Env } from "../worker";
@@ -62,6 +65,8 @@ import {
   invalidateOrderCascadeSnapshots,
 } from "../lib/snapshot";
 import { bumpPoListCacheVersion } from "../lib/po-list-cache";
+import { describeReturn, ensureSpareWipTables, loadSpareMarks, NOT_FROM_SPARE_SQL, planSpareReturn } from "../lib/spare-wip-store";
+import { giveSpareToOrder, spareActor, type SpareResult } from "../lib/spare-wip-hooks";
 import { loadDeliveredItemsValueSen } from "../lib/do-value";
 import {
   buildProductionRebuild,
@@ -1489,6 +1494,9 @@ app.get("/:id/edit-eligibility", async (c) => {
   // would orphan that work — so we hard-lock structural edits. This subsumes
   // the old "dept_completed" rule (which only checked completedDate) and the
   // 2-day production_window soft lock (already removed earlier).
+  // A step filled from spare WIP is not started work: the rebuild hands the
+  // piece back and looks again.
+  await ensureSpareWipTables(c.var.DB);
   const productionStartedRes = await c.var.DB
     .prepare(
       `SELECT jc.departmentName, jc.departmentCode, jc.status, jc.completedDate
@@ -1496,6 +1504,7 @@ app.get("/:id/edit-eligibility", async (c) => {
          JOIN production_orders po ON po.id = jc.productionOrderId
         WHERE po.salesOrderId = ?
           AND jc.status NOT IN ('WAITING', 'CANCELLED')
+          AND ${NOT_FROM_SPARE_SQL}
         ORDER BY jc.sequence ASC, jc.id ASC
         LIMIT 1`,
     )
@@ -1652,6 +1661,7 @@ app.post("/:id/override-edit-lock", async (c) => {
     );
   }
 
+  await ensureSpareWipTables(c.var.DB);
   const [completedRes, earliestDueRes] = await Promise.all([
     c.var.DB
       .prepare(
@@ -1659,6 +1669,7 @@ app.post("/:id/override-edit-lock", async (c) => {
            FROM job_cards jc
            JOIN production_orders po ON po.id = jc.productionOrderId
           WHERE po.salesOrderId = ?
+            AND ${NOT_FROM_SPARE_SQL}
             AND jc.completedDate IS NOT NULL
             AND jc.completedDate <> ''
           LIMIT 1`,
@@ -2740,6 +2751,7 @@ app.post("/:id/confirm", async (c) => {
   let allocationStmts: D1PreparedStatement[] = [];
   let allocatedByItemId = new Map<string, number>();
   let unfinishedTaken = 0;
+  let deadStockTaken = 0;
   const allocationNotes: string[] = [];
   try {
     await ensureStockOrderSchema(c.var.DB);
@@ -2764,6 +2776,8 @@ app.post("/:id/confirm", async (c) => {
         pickedPoIds: Array.isArray(pickMap[it.id])
           ? (pickMap[it.id] as unknown[]).map(String)
           : [],
+        // A repair works on the customer's own piece, so it never gets one.
+        useDeadStock: !existing.isServiceOrder && !parseRepairScope(it.repairScope ?? it.repairscope ?? null),
       })),
       typeof userId === "string" && userId
         ? { type: "USER", id: userId, name: null }
@@ -2773,6 +2787,7 @@ app.post("/:id/confirm", async (c) => {
     allocationStmts = plan.statements;
     allocatedByItemId = plan.allocatedByItemId;
     unfinishedTaken = plan.unfinishedTaken;
+    deadStockTaken = plan.deadStockTaken;
     allocationNotes.push(...plan.notes);
   } catch (err) {
     console.error(
@@ -2825,7 +2840,8 @@ app.post("/:id/confirm", async (c) => {
   // below kicks off lead-time scheduling, so the SO IS in production the
   // moment confirm completes — there is no meaningful CONFIRMED steady
   // state. CONFIRMED is retained as a transition node only for legacy rows.
-  await c.var.DB.batch([
+  const statusChangeId = genStatusId();
+  const confirmWrites = [
     c.var.DB.prepare(
       "UPDATE sales_orders SET status = 'IN_PRODUCTION', updated_at = ? WHERE id = ?",
     ).bind(now, id),
@@ -2834,7 +2850,7 @@ app.post("/:id/confirm", async (c) => {
          (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
-      genStatusId(),
+      statusChangeId,
       id,
       fromStatus,
       "IN_PRODUCTION",
@@ -2845,7 +2861,23 @@ app.post("/:id/confirm", async (c) => {
     ),
     ...poStmts,
     ...allocationStmts,
-  ]);
+  ];
+  try {
+    await c.var.DB.batch(confirmWrites);
+  } catch (e) {
+    // Another order took the same dead stock piece a moment ago.
+    if (isDeadStockRace(e)) return c.json({ success: false, error: DEAD_STOCK_RACE_ERROR }, 409);
+    throw e;
+  }
+  // Every piece may already be finished: the order is then ready to ship.
+  if (deadStockTaken > 0) {
+    await cascadePoCompletionToSO(c.var.DB, id);
+    await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
+  }
+
+  // Finished floor pieces no order owns go to this order now. After the batch
+  // on purpose: the order is confirmed whether this works or not.
+  const spare = await giveSpareToOrder(c, id, statusChangeId);
 
   const order = await fetchSOWithItems(c.var.DB, id);
 
@@ -2968,6 +3000,7 @@ app.post("/:id/confirm", async (c) => {
     bomWarnings: [],
     alignmentWarnings,
     alignmentValidation,
+    spare,
     message: preExisting
       ? `Order confirmed. ${productionOrders.length} existing production order(s) reused.`
       : `Order confirmed. ${productionOrders.length} production order(s) created.`,
@@ -3082,7 +3115,7 @@ app.get("/:id", async (c) => {
     // department whose only cards are cancelled therefore has no stage and reads
     // N/A, unlike Production Detail, which counts a cancelled card as pending.
     c.var.DB.prepare(
-      `SELECT jc.productionOrderId, jc.departmentCode, jc.status, jc.dueDate, jc.completedDate
+      `SELECT jc.productionOrderId, jc.departmentCode, jc.status, jc.dueDate, jc.completedDate, jc.id
          FROM job_cards jc
          JOIN production_orders po ON po.id = jc.productionOrderId
         WHERE po.salesOrderId = ?
@@ -3090,6 +3123,7 @@ app.get("/:id", async (c) => {
     )
       .bind(id)
       .all<{
+        id: string;
         productionOrderId: string;
         departmentCode: string | null;
         status: string | null;
@@ -3257,12 +3291,17 @@ app.get("/:id", async (c) => {
   // poId → the raw job cards of that PO (HK-0125 timeline), same rows as `stages`.
   const jobCardsByPo = new Map<
     string,
-    Array<{ departmentCode: string; status: string; dueDate: string; completedDate: string | null }>
+    Array<{ departmentCode: string; status: string; dueDate: string; completedDate: string | null; fromSpare?: string }>
   >();
   // poId → one entry per department. A department can carry several job cards
   // (one per WIP); it is done only when every one of them is.
   type Stage = { departmentCode: string; done: boolean; dueDate: string | null; completedDate: string | null };
   const stagesByPo = new Map<string, Map<string, Stage>>();
+  // Looked up by card id, and these cards are already scoped to this order.
+  const [spareMarks, deadStock] = await Promise.all([
+    loadSpareMarks(c.var.DB, null, { salesOrderId: id }),
+    loadDeadStockOrderIds(c.var.DB),
+  ]);
   for (const jc of stagesRes.results ?? []) {
     // HK-0125: raw per-card state for the timeline, from the SAME rows as `stages`.
     const cards = jobCardsByPo.get(jc.productionOrderId) ?? [];
@@ -3271,6 +3310,9 @@ app.get("/:id", async (c) => {
       status: jc.status ?? "",
       dueDate: jc.dueDate ?? "",
       completedDate: jc.completedDate ?? null,
+      // The spare piece that finished this card, when no worker did. On an
+      // order that is itself finished dead stock, every card.
+      fromSpare: spareMarks.get(jc.id)?.wipCode ?? (deadStock.has(jc.productionOrderId) ? "Finished" : undefined),
     });
     jobCardsByPo.set(jc.productionOrderId, cards);
     const dept = jc.departmentCode ?? "";
@@ -3405,6 +3447,7 @@ app.put("/:id", async (c) => {
       (existing.status === "IN_PRODUCTION" ||
         existing.status === "CONFIRMED")
     ) {
+      await ensureSpareWipTables(c.var.DB);
       const productionStartedRes = await c.var.DB
         .prepare(
           `SELECT jc.status, jc.departmentName, jc.departmentCode, jc.completedDate
@@ -3412,6 +3455,7 @@ app.put("/:id", async (c) => {
              JOIN production_orders po ON po.id = jc.productionOrderId
             WHERE po.salesOrderId = ?
               AND jc.status NOT IN ('WAITING', 'CANCELLED')
+          AND ${NOT_FROM_SPARE_SQL}
             ORDER BY jc.sequence ASC, jc.id ASC
             LIMIT 1`,
         )
@@ -3510,6 +3554,7 @@ app.put("/:id", async (c) => {
       // errors) so the frontend can render a specific blocked-cancel modal.
       if (newStatus === "CANCELLED") {
         await ensureStockOrderSchema(c.var.DB);
+        await ensureSpareWipTables(c.var.DB);
         const blockingRes = await c.var.DB
           .prepare(
             // A stock piece this order took is not blocking: the cancel hands
@@ -3520,6 +3565,7 @@ app.put("/:id", async (c) => {
               WHERE po.salesOrderId = ?
                 AND NOT (po.is_stock = TRUE AND po.stock_origin_so_id IS NOT NULL
                          AND po.stock_origin_so_id <> po.salesOrderId)
+                AND ${NOT_FROM_SPARE_SQL}
                 AND jc.completedDate IS NOT NULL
                 AND jc.completedDate <> ''
                 AND jc.status NOT IN ('CANCELLED')
@@ -3563,6 +3609,7 @@ app.put("/:id", async (c) => {
         newStatus,
         existing.status,
         now,
+        { orgId: getOrgId(c), actor: await spareActor(c) },
       );
 
       // Defer the status-change INSERT until after the PO cascade runs so we
@@ -4396,6 +4443,12 @@ app.put("/:id", async (c) => {
 
     await c.var.DB.batch(statements);
 
+    // A new or revived order takes the spare pieces that fit.
+    let spare: SpareResult | null = null;
+    if (isDraftToConfirmed || (existing.status === "CANCELLED" && newStatus !== "CANCELLED")) {
+      spare = await giveSpareToOrder(c, id, pendingStatusChangeId);
+    }
+
     // ---------------------------------------------------------------------
     // Cache invalidation for the ON_HOLD / CANCELLED / RESUME cascade.
     //
@@ -4524,8 +4577,15 @@ app.put("/:id", async (c) => {
             repairScope: it.repairScope ?? it.repairscope ?? null,
           })),
         );
-        await c.var.DB.batch(built.statements);
+        // Spare pieces go back first, in the same transaction, then the new
+        // production orders are matched afresh.
+        const back = await planSpareReturn(
+          c.var.DB, getOrgId(c), { salesOrderId: id }, "Order edited", await spareActor(c),
+        );
+        await c.var.DB.batch([...back.statements, ...built.statements]);
         createdProductionOrders = built.created;
+        spare = await giveSpareToOrder(c, id);
+        spare.notes.unshift(...describeReturn(back));
       }
     }
 
@@ -4593,6 +4653,7 @@ app.put("/:id", async (c) => {
       data: updated,
       linkedPOs: createdProductionOrders,
       productionOrders: createdProductionOrders,
+      spare,
       // Cascade summary surfaced to the UI so the toast can show
       // "3 production orders moved to ON_HOLD". Null when the PUT
       // didn't change status or the transition doesn't cascade.

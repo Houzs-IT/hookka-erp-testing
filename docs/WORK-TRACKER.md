@@ -356,6 +356,12 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Spare WIP / dead stock (owner 2026-12-23, feat/spare-wip, PR waits for the owner's review)
+- [x] Record, picker data from the BOMs, matching rules, many-line adjustment, automatic use on a new order, return on cancel / edit / undo, reconcile and reset keep spare.
+- [ ] Pages, after the owner approves the design: Stock Adjustments picker (resizable columns, widths remembered, text not cut off), Inventory WIP ("Made for orders" / spare / total, history), order notice, small "Dead stock" mark next to COMPLETED on the Production sheet (own row, department pills, phone, print; no column, no row colour, no filter), phone screens.
+- [ ] Separate PR later: Stock Take for WIP and Finished Products (saved count per month, who and when, link to the adjustments it made). It calls `applySpareAdjustments` with `source`.
+- [ ] Owner to load the first spare pieces after release.
+
 ## 🔵 Every department locked by the BOM on every product; nothing waits for Fibre (owner 2026-12-23, fix/lock-looks-through-fibre, BUG-2026-12-23-849)
 
 ## 🔵 Sequence lock covers the bedframe line (owner 2026-12-23 「bedframe 也lock」, feat/bedframe-sequence-lock)
@@ -8226,6 +8232,7 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 
 1. 🟡 Divan Upholstery is not held by the divan frame (Wood Cut / Framing / Webbing); Fab Sew still holds it. Branch fix/divan-upholstery-not-locked-by-webbing.
 2. 🟡 Spare WIP: Stock Adjustments takes WIP picked from the BOM (many lines, every category and variant); a new order uses it automatically. Branch feat/spare-wip.
-3. ⬜ Tie WIP and finished goods into Stock Take and Stock Adjustments (count, difference, adjustment).
+   - 🟡 Finished goods the same way (owner 2026-12-24): In / Out, used automatically on confirm, "Dead stock" mark on Pending Delivery. Server side on feat/fg-dead-stock; pages and staging separately.
+3. 🟡 Tie WIP and finished goods into Stock Take and Stock Adjustments (count, difference, adjustment). Server side on feat/fg-dead-stock. Open: a WIP count below what orders own is refused; undoing the order's step from the count is not built.
 4. 🟡 Due date can be changed by hand after Sent is ticked (replaces the 2026-08-03 refusal); automatic re-dating still skips Sent cards. Same branch as 1.
 5. 🟡 Production sheets: a column and colour for cards filled from dead stock. Branch feat/spare-wip.

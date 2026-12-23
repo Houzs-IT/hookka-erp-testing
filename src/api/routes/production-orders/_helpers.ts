@@ -50,6 +50,9 @@ import { actorName as requestActorName } from "../../lib/actor-name";
 import { sentTransition } from "../../lib/job-card-sent";
 import { applyPackingRack } from "../../lib/packing-rack-write";
 import { getOrgId, tryGetOrgId, DEFAULT_ORG_ID } from "../../lib/tenant";
+import { describeReturn, planSpareReturn } from "../../lib/spare-wip-store";
+import { giveSpareToOrder, spareActor, stampSpareMarks } from "../../lib/spare-wip-hooks";
+import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../../lib/dead-stock-marks";
 import {
   poListCacheVersion,
   invalidateProductionListCaches,
@@ -556,6 +559,9 @@ export type MinimalJobCardOut = {
   distributedAt: string | null;
   // Display name of who ticked Sent; null for rows sent before it was recorded.
   distributedBy: string | null;
+  // WIP code of the spare piece that finished this card; absent when a person
+  // did. Stamped by attachCustomerSO at the route boundary.
+  fromSpare?: string;
   // Predicted fabric usage in meters for this JC. Populated only for
   // FAB_CUT JCs; 0 / undefined for every other dept (they don't consume
   // fabric — they transform WIP). Computed from bom_templates.wipComponents
@@ -1388,9 +1394,11 @@ export async function attachCustomerSO(
     holdReason?: string;
     heldBy?: string;
     heldAt?: string;
+    jobCards?: Array<{ id: string; fromSpare?: string }>;
   }>,
 ): Promise<void> {
   if (pos.length === 0) return;
+  await stampSpareMarks(db, pos);
   const soIds = Array.from(
     new Set(pos.map((p) => p.salesOrderId).filter(Boolean)),
   );
@@ -4481,6 +4489,9 @@ export async function recomputePoStatusAndProgress(
       dates.length > 0
         ? dates[dates.length - 1]
         : (poRow.completedDate ?? todayYmdMY());
+    // Finished dead stock has no completion date on purpose: a date would put
+    // it in the P&L as goods completed that day (lib/dead-stock-fg.ts).
+    if (dates.length === 0 && !poRow.completedDate && (await isDeadStockOrder(db, poId))) newCompletedDate = null;
   }
 
   const statusChanged = poRow.status !== derivedStatus;
@@ -4586,7 +4597,7 @@ export async function applyPoUpdate(
     .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
     .bind(id)
     .all<JobCardRow>();
-  const allJcRows = jcRes.results ?? [];
+  let allJcRows = jcRes.results ?? [];
 
   // BUG-2026-04-27-020: track when this PATCH rolls a UPHOLSTERY JC out of
   // a DONE state so the SO-rollback companion to cascadeUpholsteryToSO
@@ -4595,10 +4606,11 @@ export async function applyPoUpdate(
   let uphRollbackTriggered = false;
 
   if (body.jobCardId) {
-    const jcRow = allJcRows.find((j) => j.id === body.jobCardId);
-    if (!jcRow) {
+    const found = allJcRows.find((j) => j.id === body.jobCardId);
+    if (!found) {
       return c.json({ success: false, error: "Job card not found" }, 404);
     }
+    let jcRow: JobCardRow = found;
 
     // ---- PO lock guard -----------------------------------------------------
     // If the parent PO is ON_HOLD or CANCELLED, reject any job-card mutation
@@ -4614,6 +4626,40 @@ export async function applyPoUpdate(
         },
         409,
       );
+    }
+
+    // ---- Finished dead stock: nobody worked on it, so nothing to edit ------
+    // A date or a worker here would count as output and pay. Racks may change.
+    if (
+      (body.status !== undefined || body.completedDate !== undefined || body.pic1Id !== undefined ||
+        body.pic2Id !== undefined || body.pic1Name !== undefined || body.pic2Name !== undefined) &&
+      (await isDeadStockOrder(db, id))
+    ) {
+      return c.json(DEAD_STOCK_LOCKED, 409);
+    }
+
+    // ---- Undoing a step filled from spare WIP ------------------------------
+    // The piece goes back to spare with ALL its steps, in one transaction. The
+    // ordinary undo below must not run on such a card: it would take the
+    // order's stock off without returning the piece. The return re-opens the
+    // card, so the reads are repeated and the rest of the edit applies to it.
+    const undoes =
+      ["COMPLETED", "TRANSFERRED"].includes(jcRow.status) &&
+      ((body.status && !["COMPLETED", "TRANSFERRED"].includes(body.status)) ||
+        (body.completedDate !== undefined && !body.completedDate));
+    if (undoes) {
+      const back = await planSpareReturn(
+        db, getOrgId(c), { jobCardId: jcRow.id }, "Completion undone", await spareActor(c),
+      );
+      if (back.statements.length > 0) await db.batch(back.statements);
+      if (back.cardIds.length > 0) {
+        const again = await db
+          .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
+          .bind(id)
+          .all<JobCardRow>();
+        allJcRows = again.results ?? [];
+        jcRow = allJcRows.find((j) => j.id === body.jobCardId) ?? jcRow;
+      }
     }
 
     // ---- Upstream sequence lock -------------------------------------------
@@ -5923,6 +5969,9 @@ export async function applyPoStatusChange(
     return c.json({ success: false, error: "Production order not found" }, 404);
   }
 
+  // A dead stock piece leaves or returns through Stock Adjustments only.
+  if (await isDeadStockOrder(db, id)) return c.json(DEAD_STOCK_LOCKED, 409);
+
   const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
   const reason =
     typeof body.reason === "string" ? body.reason.trim().slice(0, 500) : "";
@@ -5973,6 +6022,18 @@ export async function applyPoStatusChange(
 
   const now = new Date().toISOString();
   const statements: D1PreparedStatement[] = [];
+  // Spare pieces go back first, so their cards are open and cancelled with the
+  // rest below.
+  let spareNotes: string[] = [];
+  let spareCards = 0;
+  if (next === "CANCELLED") {
+    const back = await planSpareReturn(
+      db, getOrgId(c), { poIds: [id] }, "Production order cancelled", await spareActor(c),
+    );
+    statements.push(...back.statements);
+    spareNotes = describeReturn(back);
+    spareCards = back.cardIds.length;
+  }
 
   // Un-cancel restores whatever the PO was BEFORE the cancel. Rows cancelled
   // before this column existed have nothing recorded, so they land on PENDING —
@@ -6079,6 +6140,10 @@ export async function applyPoStatusChange(
   }
 
   await db.batch(statements);
+  jcCascadeCount += spareCards;
+  if (next === "UNCANCEL" && existing.salesOrderId) {
+    spareNotes = (await giveSpareToOrder(c, existing.salesOrderId)).notes;
+  }
 
   // Audit trail — single row capturing the before/after PO snapshot plus
   // the operator-supplied reason. Forensic queries can trace any PO that
@@ -6096,7 +6161,7 @@ export async function applyPoStatusChange(
               ? "uncancel"
               : "cancel",
       before: { status: from },
-      after: { status: target, reason, jcCascadeCount },
+      after: { status: target, reason, jcCascadeCount, ...(spareNotes.length > 0 ? { spareNotes } : {}) },
     });
   } catch {
     /* audit best-effort, don't fail the action */
@@ -6109,6 +6174,7 @@ export async function applyPoStatusChange(
     previousStatus: from,
     jcCascadeCount,
     reason,
+    spareNotes,
   });
 }
 

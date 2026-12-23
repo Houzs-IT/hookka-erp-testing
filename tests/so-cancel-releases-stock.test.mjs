@@ -56,7 +56,9 @@ function fakeDb() {
 }
 
 test("SO cancel returns its stock piece to stock and cancels only its own PO", async () => {
-  const r = await cascadeSOStatusToPOs(fakeDb(), "so-cust", "CANCELLED", "IN_PRODUCTION", "t");
+  const r = await cascadeSOStatusToPOs(fakeDb(), "so-cust", "CANCELLED", "IN_PRODUCTION", "t", {
+    orgId: "hookka", actor: { id: null, name: null },
+  });
   const s = r.statements;
 
   const home = s.find((x) => x.sql.startsWith("UPDATE production_orders SET salesOrderId"));

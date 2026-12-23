@@ -85,6 +85,16 @@ const NOT_A_COMPLETION = {
   "src/api/routes/production-orders/_helpers.ts": /status = (COALESCE\(pre_cancel_status|'CANCELLED')/,
 };
 
+// Spare WIP: a finished piece from the shelf fills a whole branch up to one
+// step, every earlier step included, so no step can be done before its
+// upstream. The same file re-opens those cards when the piece goes back.
+const SPARE_PIECE = {
+  "src/api/lib/spare-wip-store.ts": /status = '(COMPLETED|WAITING)'/,
+  // Finished dead stock: a found piece's brand-new order has ALL its steps
+  // completed in the save that creates it; taking the piece off clears them all.
+  "src/api/lib/dead-stock-fg.ts": /status = '(COMPLETED|WAITING)'/,
+};
+
 const files = walk(API).map((p) => relative(ROOT, p).replace(/\\/g, "/"));
 
 test("every job_cards status writer in src/api is accounted for, by name", () => {
@@ -92,7 +102,7 @@ test("every job_cards status writer in src/api is accounted for, by name", () =>
   for (const rel of files) {
     const writes = statusWrites(read(rel));
     if (writes.length === 0) continue;
-    const listed = rel in GATED || rel in ADMIN_ONLY || rel in VIA_CALLER || rel in SCAN_ROLLUP || rel in NOT_A_COMPLETION;
+    const listed = rel in GATED || rel in ADMIN_ONLY || rel in VIA_CALLER || rel in SCAN_ROLLUP || rel in SPARE_PIECE || rel in NOT_A_COMPLETION;
     if (!listed) unlisted.push(`${rel}: ${writes.map((w) => w.setClause.slice(0, 60)).join(" | ")}`);
   }
   assert.deepEqual(
@@ -179,6 +189,12 @@ test("the non-completion writers only ever write CANCELLED / BLOCKED / the undo"
       assert.match(w.setClause, allowed, `${rel}: ${w.setClause.slice(0, 80)}`);
     }
   }
+});
+
+test("dead stock completes or clears a WHOLE order, never one step", () => {
+  const src = read("src/api/lib/dead-stock-fg.ts");
+  const writes = [...src.matchAll(/UPDATE job_cards SET status[\s\S]*?WHERE ([^`"]+)[`"]/g)].map((m) => m[1].trim());
+  assert.deepEqual(writes, ["productionOrderId = ?", "productionOrderId = ?"]);
 });
 
 test("requireAdmin is a role gate, not a permission row that could be granted", () => {

@@ -25,6 +25,7 @@ import { loadUomConfig, uomNotAllowedMsg } from "./raw-materials";
 import { isUomAllowed } from "../../lib/material-variants";
 import { deriveFGStock, splitFgDeltas, type FgStockPO } from "../../lib/fg-stock";
 import { todayYmdMY } from "../../lib/utils";
+import { deadStockQtyByProduct, type DeadStockBuild } from "../lib/dead-stock-fg";
 
 const app = new Hono<Env>();
 
@@ -583,6 +584,61 @@ app.get("/rm-source/:rmId", async (c) => {
   });
 });
 
+type FgOnHandPO = FgStockPO & DeadStockBuild & { poNo: string; companySOId: string; companyCOId: string };
+
+/** What deriveFGStock reads. The stock take counts the same pieces. */
+export async function loadFgStockInputs(db: D1Database, orgId: string) {
+  const [prodRes, pos, doStateRes, cnStateRes] = await Promise.all([
+    db
+      .prepare(
+        "SELECT * FROM products WHERE orgId = ? AND status = 'ACTIVE' ORDER BY code",
+      )
+      .bind(orgId)
+      .all(),
+    fetchFilteredPOs(db, orgId, null, true, false, true),
+    db
+      .prepare(
+        `SELECT doi.productionOrderId AS poId, d.status
+           FROM delivery_order_items doi
+           JOIN delivery_orders d ON d.id = doi.deliveryOrderId
+          WHERE doi.orgId = ?
+            AND doi.productionOrderId IS NOT NULL
+            AND doi.productionOrderId <> ''`,
+      )
+      .bind(orgId)
+      .all<{ poId: string; status: string }>(),
+    db
+      .prepare(
+        `SELECT ci.productionOrderId AS poId, cn.status
+           FROM consignment_items ci
+           JOIN consignment_notes cn ON cn.id = ci.consignmentNoteId
+          WHERE ci.orgId = ?
+            AND ci.productionOrderId IS NOT NULL
+            AND ci.productionOrderId <> ''`,
+      )
+      .bind(orgId)
+      .all<{ poId: string; status: string }>(),
+  ]);
+
+  // poStatusByDO: PO id → coarse warehouse state, DISPATCHED wins over DRAFT,
+  // merged across DO + CN sources — mirrors fetchDOStates + fetchCNStates in
+  // src/pages/inventory/index.tsx. DO: DRAFT→DRAFT else DISPATCHED.
+  // CN: ACTIVE→DRAFT else DISPATCHED.
+  const poStatusByDO = new Map<string, "DRAFT" | "DISPATCHED">();
+  const put = (poId: string, state: "DRAFT" | "DISPATCHED") => {
+    if (!poId) return;
+    if (poStatusByDO.get(poId) === "DISPATCHED") return;
+    poStatusByDO.set(poId, state);
+  };
+  for (const r of doStateRes.results ?? []) {
+    put(r.poId, r.status === "DRAFT" ? "DRAFT" : "DISPATCHED");
+  }
+  for (const r of cnStateRes.results ?? []) {
+    put(r.poId, r.status === "ACTIVE" ? "DRAFT" : "DISPATCHED");
+  }
+  return { products: prodRes.results ?? [], pos: pos as unknown as FgOnHandPO[], poStatusByDO };
+}
+
 // ---------------------------------------------------------------------------
 // GET /api/inventory/fg-stock — server-side Finished-Goods stock derivation.
 //
@@ -667,58 +723,10 @@ app.get("/fg-stock", async (c) => {
     },
     orgId,
     async () => {
-      const [prodRes, pos, doStateRes, cnStateRes] = await Promise.all([
-        db
-          .prepare(
-            "SELECT * FROM products WHERE orgId = ? AND status = 'ACTIVE' ORDER BY code",
-          )
-          .bind(orgId)
-          .all(),
-        fetchFilteredPOs(db, orgId, null, true, false, true),
-        db
-          .prepare(
-            `SELECT doi.productionOrderId AS poId, d.status
-               FROM delivery_order_items doi
-               JOIN delivery_orders d ON d.id = doi.deliveryOrderId
-              WHERE doi.orgId = ?
-                AND doi.productionOrderId IS NOT NULL
-                AND doi.productionOrderId <> ''`,
-          )
-          .bind(orgId)
-          .all<{ poId: string; status: string }>(),
-        db
-          .prepare(
-            `SELECT ci.productionOrderId AS poId, cn.status
-               FROM consignment_items ci
-               JOIN consignment_notes cn ON cn.id = ci.consignmentNoteId
-              WHERE ci.orgId = ?
-                AND ci.productionOrderId IS NOT NULL
-                AND ci.productionOrderId <> ''`,
-          )
-          .bind(orgId)
-          .all<{ poId: string; status: string }>(),
-      ]);
-
-      // poStatusByDO: PO id → coarse warehouse state, DISPATCHED wins over DRAFT,
-      // merged across DO + CN sources — mirrors fetchDOStates + fetchCNStates in
-      // src/pages/inventory/index.tsx. DO: DRAFT→DRAFT else DISPATCHED.
-      // CN: ACTIVE→DRAFT else DISPATCHED.
-      const poStatusByDO = new Map<string, "DRAFT" | "DISPATCHED">();
-      const put = (poId: string, state: "DRAFT" | "DISPATCHED") => {
-        if (!poId) return;
-        if (poStatusByDO.get(poId) === "DISPATCHED") return;
-        poStatusByDO.set(poId, state);
-      };
-      for (const r of doStateRes.results ?? []) {
-        put(r.poId, r.status === "DRAFT" ? "DRAFT" : "DISPATCHED");
-      }
-      for (const r of cnStateRes.results ?? []) {
-        put(r.poId, r.status === "ACTIVE" ? "DRAFT" : "DISPATCHED");
-      }
-
+      const { products, pos, poStatusByDO } = await loadFgStockInputs(db, orgId);
       const fgItems = deriveFGStock(
-        (prodRes.results ?? []) as unknown as Parameters<typeof deriveFGStock>[0],
-        pos as unknown as FgStockPO[],
+        products as unknown as Parameters<typeof deriveFGStock>[0],
+        pos,
         poStatusByDO,
       );
 
@@ -731,7 +739,10 @@ app.get("/fg-stock", async (c) => {
     { staleWhileRevalidate: true },
   );
 
-  return c.json({ success: true, data });
+  // Read live, outside the snapshot: a piece just put in or used shows at once.
+  const dead = await deadStockQtyByProduct(db, orgId);
+  const counts = data.counts.map((r) => ({ ...r, deadStockQty: dead.get(r.id) ?? 0 }));
+  return c.json({ success: true, data: { ...data, counts } });
 });
 
 export default app;

@@ -1,0 +1,106 @@
+// How the order and production routes use spare WIP: who is acting, giving
+// pieces to an order with everything that must be refreshed after it, and
+// marking the cards on screen. The rules are in spare-wip.ts, the writes in
+// spare-wip-store.ts.
+import type { Context } from "hono";
+import type { Env } from "../worker";
+import { getOrgId } from "./tenant";
+import { loadDeadStockOrderIds } from "./dead-stock-marks";
+import { refreshCurrentDepartment } from "./po-current-department";
+import { invalidateOrderCascadeSnapshots } from "./snapshot";
+import { bumpPoListCacheVersion } from "./po-list-cache";
+import {
+  allocateSpareToOrder, describeAllocation, loadSpareMarks,
+  type SpareActor, type SpareAllocation,
+} from "./spare-wip-store";
+
+/** The signed-in user. The name is looked up, never taken from the request. */
+export async function spareActor(c: Context<Env>): Promise<SpareActor> {
+  const id = (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
+  if (!id) return { id: null, name: null };
+  const u = await c.var.DB
+    .prepare("SELECT displayName, email FROM users WHERE id = ? LIMIT 1")
+    .bind(id)
+    .first<{ displayName: string | null; email: string | null }>();
+  return { id, name: u?.displayName || u?.email || null };
+}
+
+export type SpareResult = SpareAllocation & { notes: string[] };
+
+/**
+ * Give an order the spare pieces that fit, then refresh its production orders
+ * and the sheets. With `statusChangeId` the outcome is added to that line of
+ * the order's history, a failure included. Never throws.
+ */
+export async function giveSpareToOrder(
+  c: Context<Env>,
+  salesOrderId: string,
+  statusChangeId?: string | null,
+): Promise<SpareResult> {
+  const db = c.var.DB;
+  let result: SpareAllocation = { used: [], failures: [] };
+  try {
+    const orgId = getOrgId(c);
+    // Loaded here because production-orders/_helpers.ts uses this file too.
+    const { recomputePoStatusAndProgress } = await import("../routes/production-orders/_helpers");
+    result = await allocateSpareToOrder(db, {
+      orgId,
+      salesOrderId,
+      actor: await spareActor(c),
+      afterPo: async (poId) => {
+        await recomputePoStatusAndProgress(db, poId);
+        await refreshCurrentDepartment(db, poId, new Date().toISOString());
+      },
+    });
+    if (result.used.length > 0) {
+      await invalidateOrderCascadeSnapshots(db, orgId, "sales");
+      await bumpPoListCacheVersion(c, orgId);
+    }
+  } catch (e) {
+    console.error(`[spare-wip] SO ${salesOrderId}: order saved, spare step failed`, e);
+    result.failures.push("Spare WIP could not be fully updated for this order. Check its production steps.");
+  }
+  const notes = describeAllocation(result);
+  if (statusChangeId && notes.length > 0) {
+    try {
+      const row = await db
+        .prepare("SELECT autoActions FROM so_status_changes WHERE id = ?")
+        .bind(statusChangeId)
+        .first<{ autoActions: string | null }>();
+      const before: unknown = JSON.parse(row?.autoActions || "[]");
+      await db
+        .prepare("UPDATE so_status_changes SET autoActions = ? WHERE id = ?")
+        .bind(JSON.stringify([...(Array.isArray(before) ? before : []), ...notes]), statusChangeId)
+        .run();
+    } catch (e) {
+      console.error(`[spare-wip] SO ${salesOrderId}: history line not updated`, e);
+    }
+  }
+  return { ...result, notes };
+}
+
+type MarkedCard = { id: string; fromSpare?: string };
+type MarkedOrder = { id?: string; productCode?: string; jobCards?: MarkedCard[] };
+
+/** Sets `fromSpare` (the piece's code) on every card a spare piece finished,
+ *  and on every card of an order that is itself finished dead stock. A
+ *  read failure leaves the marks off; it must not take the sheet down. */
+export async function stampSpareMarks(db: D1Database, orders: MarkedOrder[]): Promise<void> {
+  if (!orders.some((o) => o.jobCards && o.jobCards.length > 0)) return;
+  try {
+    const [marks, finished] = await Promise.all([loadSpareMarks(db, null, "ALL"), loadDeadStockOrderIds(db)]);
+    if (marks.size === 0 && finished.size === 0) return;
+    for (const o of orders) {
+      if (o.id && finished.has(o.id)) {
+        for (const card of o.jobCards ?? []) card.fromSpare = o.productCode || "Finished";
+        continue;
+      }
+      for (const card of o.jobCards ?? []) {
+        const mark = marks.get(card.id);
+        if (mark) card.fromSpare = mark.wipCode;
+      }
+    }
+  } catch (e) {
+    console.error("[spare-wip] marks could not be read", e);
+  }
+}

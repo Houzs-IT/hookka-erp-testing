@@ -40,6 +40,8 @@ import {
 import { tryGetOrgId, DEFAULT_ORG_ID } from "../lib/tenant";
 import { refreshCurrentDepartment } from "../lib/po-current-department";
 import { transitionConsumesUpstream } from "../lib/sequence-lock";
+import { planSpareReturn } from "../lib/spare-wip-store";
+import { isDeadStockOrder } from "../lib/dead-stock-marks";
 import {
   gateJobCardSequence,
   sequenceGuardSql,
@@ -182,6 +184,11 @@ app.post("/apps-script-webhook", async (c) => {
   if (!jc) {
     return c.json({ success: false, error: "job card not found" }, 404);
   }
+  // Finished dead stock has complete steps with no date: a blank date in the
+  // sheet must not read as "undone".
+  if (await isDeadStockOrder(db, jc.productionOrderId)) {
+    return c.json({ success: true, applied: false, reason: "finished dead stock" });
+  }
 
   // Only touch the three Sheets-editable fields.  Status is recomputed
   // below from completedDate + the existing piece-pic state (forward-only:
@@ -209,6 +216,13 @@ app.post("/apps-script-webhook", async (c) => {
     !newCompletionDate &&
     (jc.status === "COMPLETED" || jc.status === "TRANSFERRED")
   ) {
+    // A step filled from spare WIP gives its piece back, with every step the
+    // piece covered (same rule as applyPoUpdate).
+    const back = await planSpareReturn(
+      db, tryGetOrgId(c) ?? DEFAULT_ORG_ID, { jobCardId: jc.id }, "Completion date cleared in the Google Sheet",
+      { id: null, name: "Google Sheets sync" },
+    );
+    if (back.statements.length > 0) await db.batch(back.statements);
     // Reverting from DONE -> not-done.  Pick WAITING vs IN_PROGRESS based
     // on whether either PIC name is filled.
     newStatus = newPic1Name || newPic2Name ? "IN_PROGRESS" : "WAITING";
