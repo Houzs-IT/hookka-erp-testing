@@ -86,7 +86,21 @@ export type WorkOrderMaterial = {
 export type WorkOrderDetail = WorkOrderHeader & {
   lines: WorkOrderLine[];
   materials: WorkOrderMaterial[];
+  /** Set when the materials could not be worked out; the list is then empty. */
+  materialsError?: string;
 };
+
+/** POST /api/work-orders/details: many orders for printing, without materials. */
+export type WorkOrderPrint = Omit<WorkOrderDetail, "materials" | "materialsError">;
+
+/** POST /api/work-orders/bulk */
+export type WorkOrderBulkResult = {
+  done: string[];
+  failed: { id: string; orderNo: string; error: string }[];
+};
+
+/** POST /api/work-orders/numbers: only cards on an order that is not cancelled. */
+export type WorkOrderNumbers = Record<string, { orderNo: string; barcode: string }>;
 
 /** One wip-bulk line without `qty` and `direction`. */
 export type WorkOrderPick = {
@@ -142,7 +156,14 @@ export type WorkerWorkOrder = {
   lineNo: number | null;
 };
 
+export type WorkerWorkOrderCompleteBody = {
+  code: string;
+  requestId: string;
+  lines: { lineNo: number; qty: number }[];
+};
+
 export type WorkerWorkOrderComplete = {
   completed: number;
-  refused: { poNo: string; reason: string }[];
+  /** `poNo` is empty when the reason is about the whole line. */
+  refused: { lineNo: number; poNo: string; reason: string }[];
 };

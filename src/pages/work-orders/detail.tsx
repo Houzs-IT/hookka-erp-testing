@@ -91,7 +91,7 @@ export default function ProductionOrderDetailPage() {
       <Card>
         <CardHeader className="pb-2"><CardTitle>Raw materials</CardTitle></CardHeader>
         <CardContent className="overflow-x-auto">
-          {o.materials.length === 0 ? <p className="text-sm text-[#6B7280]">No raw material is left to use for these pieces, or their BOM lists none for this department.</p> : (
+          {o.materialsError ? <p className="text-sm text-[#9A3A2D]">{o.materialsError}</p> : o.materials.length === 0 ? <p className="text-sm text-[#6B7280]">No raw material is left to use for these pieces, or their BOM lists none for this department.</p> : (
             <table className="w-full min-w-[640px]">
               <thead><tr><th className={th}>Material</th><th className={`${th} text-right`}>Needed</th><th className={`${th} text-right`}>In stock</th><th className={`${th} text-right`}>On purchase order</th><th className={`${th} text-right`}>Short</th></tr></thead>
               <tbody>{o.materials.map((m) => (

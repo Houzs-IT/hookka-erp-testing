@@ -71,7 +71,7 @@ export function WorkOrderScan({ code, onClose }: { code: string; onClose: () => 
           {done.refused.length > 0 && (
             <div className="rounded-lg border border-[#E8D9A8] bg-[#FAEFCB] p-3 text-sm text-[#7A5B12]">
               <p className="font-semibold">{t("scan.woNotDone").replace("{n}", String(done.refused.length))}</p>
-              {done.refused.map((r, i) => <p key={i} className="mt-1"><b>{r.poNo}</b> {r.reason}</p>)}
+              {done.refused.map((r, i) => <p key={i} className="mt-1"><b>{r.poNo || `#${r.lineNo}`}</b> {r.reason}</p>)}
             </div>
           )}
         </>
