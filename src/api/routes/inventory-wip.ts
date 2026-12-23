@@ -16,8 +16,8 @@
 //     completedBy   ← latest COMPLETED JC's department
 //     sources[]     ← every COMPLETED JC's PO (poNo + qty + ageDays)
 //     oldestAgeDays ← max ageDays across those completed JCs
-//     unit cost     ← labor rate × cumulative dept minutes per unit
-//                     (matches the legacy edge-detection cost roll-up)
+//     unit cost     ← BOM materials + BOM minutes of the departments done,
+//                     per piece (src/api/lib/wip-cost.ts)
 //
 //   NEGATIVE rows:
 //     completedBy   ← "PENDING" (no producer yet)
@@ -33,8 +33,9 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { laborRateForDate } from "../../lib/costing";
-import { requirePermission, requireSuperAdmin } from "../lib/rbac";
+import type { StockCost } from "../lib/wip-cost";
+import { loadStockCoster, type FinishedCard } from "../lib/wip-cost-loader";
+import { hasPermission, requirePermission, requireSuperAdmin } from "../lib/rbac";
 import { emitAudit } from "../lib/audit";
 import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
 import { planWipReset, wipItemType, type StoredWipRow } from "../lib/wip-reset";
@@ -132,9 +133,15 @@ type WIPRow = {
   fabric: string;
   // null for negative rows (frontend renders "—")
   oldestAgeDays: number | null;
-  // 0 for negative rows (frontend renders "—")
-  estUnitCostSen: number;
-  estTotalValueSen: number;
+  // Per piece, material + labour; 0 on negative rows (frontend renders "—").
+  // materialStatus says whether every BOM material had a price. All of these
+  // are absent for a role that may not see product costs.
+  labourUnitCostSen?: number;
+  materialUnitCostSen?: number;
+  estUnitCostSen?: number;
+  estTotalValueSen?: number;
+  materialStatus?: StockCost["materialStatus"];
+  missingMaterials?: string[];
   totalQty: number;
   // Row-level convenience flag: every source row is from a SOFA PO. Set
   // once at row build time so the frontend doesn't need to walk
@@ -352,35 +359,7 @@ app.get("/", async (c) => {
   const wipItemRows: WipItemRow[] = wipItemRowsAll;
 
   const today = new Date();
-  const todayLaborRatePerMinSen = laborRateForDate(today);
-
-  // Helper: given a producer JC, walk every JC in its (PO, wipKey,
-  // branchKey) group up to and including this JC's sequence and sum
-  // their productionTimeMinutes. Mirrors the legacy edge-detection cost
-  // roll-up.
-  const cumulativeMinsForCard = (jc: JCLite): number => {
-    const myJcs = jcsByPo.get(jc.productionOrderId) ?? [];
-    const wk = jc.wipKey || "FG";
-    const bk = jc.branchKey ?? "";
-    const sameBranch = myJcs.filter(
-      (j) => (j.wipKey || "FG") === wk && (j.branchKey ?? "") === bk,
-    );
-    sameBranch.sort((a, b) => a.sequence - b.sequence);
-    let mins = 0;
-    for (const c2 of sameBranch) {
-      // Cut foam carries only its own minutes, and a webbed frame has no foam
-      // in it yet: the two meet at Foam Bonding.
-      if (c2.id !== jc.id && isSideStart(jc)) continue;
-      if (
-        c2.status === "COMPLETED" ||
-        c2.status === "TRANSFERRED"
-      ) {
-        mins += Number(c2.productionTimeMinutes) || 0;
-      }
-      if (c2.id === jc.id) break;
-    }
-    return mins;
-  };
+  const madeBy = new Map<string, FinishedCard[]>();
 
   const isDone = (j: JCLite) =>
     j.status === "COMPLETED" || j.status === "TRANSFERRED";
@@ -423,8 +402,7 @@ app.get("/", async (c) => {
     const sources: WIPRow["sources"] = [];
     let completedBy = "";
     let oldestAgeDays: number | null = null;
-    let estUnitCostSen = 0;
-    let estTotalValueSen = 0;
+    let made: FinishedCard[] = [];
     // Track the row-level isAllSofa flag while we walk the sources, so
     // the frontend doesn't have to re-derive it (the legacy
     // `sources[].itemCategory` was the only reason the value was on the
@@ -582,8 +560,6 @@ app.get("/", async (c) => {
       }
       completedBy = "PENDING";
       oldestAgeDays = null;
-      estUnitCostSen = 0;
-      estTotalValueSen = 0;
     } else {
       // Positive row — aggregate from this code's COMPLETED producer JCs.
       // completedBy is the dept of the most-recent completion (mirrors
@@ -619,14 +595,6 @@ app.get("/", async (c) => {
           bestCompletedJc = cj;
           oldestAgeDays = ageDays;
         }
-
-        // Per-unit cost (labor only — material BOM cost is 0 until
-        // batch-layer pricing lands; see legacy header note). Each
-        // producer JC contributes its cumulative dept-minutes × today's
-        // labor rate, weighted by qty.
-        const doneMinsPerUnit = cumulativeMinsForCard(cj);
-        const laborPerUnitSen = doneMinsPerUnit * todayLaborRatePerMinSen;
-        estTotalValueSen += laborPerUnitSen * qty;
       }
       // completedBy: dept_status from wip_items wins (it's what the
       // cascade writes); fall back to the latest completed JC's dept.
@@ -634,8 +602,10 @@ app.get("/", async (c) => {
         w.deptStatus ||
         bestCompletedJc?.departmentCode ||
         "";
-      const totalQtyAbs = Math.abs(w.stockQty);
-      estUnitCostSen = totalQtyAbs > 0 ? estTotalValueSen / totalQtyAbs : 0;
+      made = completedJcs.flatMap((card) => {
+        const po = poById.get(card.productionOrderId);
+        return po ? [{ card, po, completedDate: card.completedDate ?? "", quantity: card.wipQty || po.quantity || 0 }] : [];
+      });
     }
 
     const firstSrc = sources[0];
@@ -647,6 +617,7 @@ app.get("/", async (c) => {
     // (BUG-2026-04-27-021). The previous per-PO attribution sum was a
     // JC-capacity proxy, not produced stock; it inflated the displayed
     // qty when many POs shared the same UPH wipLabel.
+    madeBy.set(w.id, made);
     rows.push({
       id: w.id,
       wipCode: w.code,
@@ -657,8 +628,6 @@ app.get("/", async (c) => {
       salesOrderNo,
       fabric: firstSrc?.fabricCode || "",
       oldestAgeDays,
-      estUnitCostSen,
-      estTotalValueSen,
       totalQty: w.stockQty,
       isAllSofa: sourceCount > 0 && sofaSourceCount === sourceCount,
       sources,
@@ -669,7 +638,16 @@ app.get("/", async (c) => {
   // negative + positive rows a natural interleave by code.
   rows.sort((a, b) => a.wipCode.localeCompare(b.wipCode));
 
-  return c.json({ success: true, data: rows });
+  // Costs follow the product-costing rule (owner 2026-11-26): only the roles
+  // that may see product costs get them.
+  const seesCost =
+    (await hasPermission(c, "product-costing", "read")) || (await hasPermission(c, "cost-ledger", "read"));
+  if (!seesCost) return c.json({ success: true, data: rows });
+  const costStock = await loadStockCoster(db, [...pos, ...stubPos]);
+  const costed = await Promise.all(
+    rows.map(async (row) => ({ ...row, ...(await costStock(madeBy.get(row.id) ?? [], row.totalQty)) })),
+  );
+  return c.json({ success: true, data: costed });
 });
 
 // A cancelled order holds no WIP: nobody can be given its next step, so its

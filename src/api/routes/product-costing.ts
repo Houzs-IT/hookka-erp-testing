@@ -32,16 +32,13 @@ import { claudeFetch, MISSING_ANTHROPIC_KEY_ERROR } from "../lib/claude-fetch";
 import { stripJsonFences } from "../lib/scan-engine";
 import { normaliseRdScan } from "../../lib/rd-scan";
 import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "../lib/self-apply";
-import { todayYmdMY } from "../../lib/utils";
+import { loadBindingsInEffect } from "../lib/material-prices";
 import {
   computeCosting,
   normaliseFabricTiers,
   validateFabricTiers,
-  priceInEffect,
   standardSnapshot,
-  type BindingIn,
   type StandardSnapshot,
-  type PriceHistoryIn,
   type BomIn,
   type RawMaterialIn,
 } from "../../lib/product-costing";
@@ -145,25 +142,9 @@ type Product = { id: string; code: string; name: string; category: string };
 // Everything the engine needs besides the BOM — loaded once per request so
 // the list summary costs every product from one read of each table.
 async function loadPricingInputs(db: D1Database) {
-  const [rmRes, bindRes, histRes, fabricTiers, sheetDefaults] = await Promise.all([
+  const [rmRes, bindings, fabricTiers, sheetDefaults] = await Promise.all([
     db.prepare("SELECT * FROM raw_materials").all<Record<string, unknown>>(),
-    db
-      .prepare(
-        `SELECT b.id AS "id", b.materialCode AS "materialCode", b.unitPrice AS "unitPrice", b.currency AS "currency",
-                b.isMainSupplier AS "isMainSupplier", COALESCE(b.effectiveFrom, b.priceValidFrom) AS "effectiveFrom",
-                s.name AS "supplierName"
-           FROM supplier_material_bindings b
-           LEFT JOIN suppliers s ON s.id = b.supplierId`,
-      )
-      .all<BindingIn & { id: string }>(),
-    db
-      .prepare(
-        `SELECT bindingId AS "bindingId", oldPrice AS "oldPrice", newPrice AS "newPrice",
-                COALESCE(effectiveFrom, changedDate) AS "effectiveFrom", changedDate AS "changedDate"
-           FROM price_histories`,
-      )
-      .all<PriceHistoryIn & { bindingId: string }>()
-      .catch(() => ({ results: [] as (PriceHistoryIn & { bindingId: string })[] })),
+    loadBindingsInEffect(db),
     loadTiers(db),
     loadSheetDefaults(db),
   ]);
@@ -175,22 +156,6 @@ async function loadPricingInputs(db: D1Database) {
     sheetLengthIn: (r.sheet_length_in ?? r.sheetLengthIn ?? null) as number | null,
     sheetWidthIn: (r.sheet_width_in ?? r.sheetWidthIn ?? null) as number | null,
   }));
-
-  // Each supplier price as it stands TODAY: a saved future price has not
-  // started yet (effective-dated, like customer prices).
-  const today = todayYmdMY();
-  const historyBy = new Map<string, PriceHistoryIn[]>();
-  for (const h of histRes.results ?? []) {
-    const list = historyBy.get(h.bindingId) ?? [];
-    list.push(h);
-    historyBy.set(h.bindingId, list);
-  }
-  const bindings: BindingIn[] = [];
-  for (const b of bindRes.results ?? []) {
-    const now = priceInEffect(b, historyBy.get(b.id) ?? [], today);
-    if (now) bindings.push({ ...b, unitPrice: now.priceSen, effectiveFrom: now.effectiveFrom || b.effectiveFrom });
-  }
-
   return { rawMaterials, bindings, fabricTiers, sheetDefaults };
 }
 

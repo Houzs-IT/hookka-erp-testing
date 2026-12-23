@@ -8229,3 +8229,5 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 3. ⬜ Tie WIP and finished goods into Stock Take and Stock Adjustments (count, difference, adjustment).
 4. 🟡 Due date can be changed by hand after Sent is ticked (replaces the 2026-08-03 refusal); automatic re-dating still skips Sent cards. Same branch as 1.
 5. 🟡 Production sheets: a column and colour for cards filled from dead stock. Branch feat/spare-wip.
+6. 🟡 WIP cost = BOM materials + labour of the departments done, per piece x stock (owner 「可以，成本照这个算法做」). Branch fix/wip-fg-cost, BUG-2026-12-23-850. Phone left out: owner ruling S-2 (no money on the phone inventory).
+7. ⬜ FG cost: 703 of 881 December lots have no material cost, 336 no labour. Investigated only, nothing changed. Main cause is the fabric issue guard of BUG-2026-11-06-429, whose fix was reverted on 2026-11-07 at the owner's direction; needs the owner's decision.

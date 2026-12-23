@@ -166,7 +166,7 @@ export function normUnit(u: string): string {
 // Read-only memo over the few per-PO queries computeRequiredLines still issues
 // when given a cache (leg-SKU config, leg fuzzy match). Identical SQL + binds
 // run once per plan instead of once per order.
-function memoReadDb(db: D1Database): D1Database {
+export function memoReadDb(db: D1Database): D1Database {
   const memo = new Map<string, Promise<unknown>>();
   const wrap = (sql: string, binds: unknown[]) => {
     const key = (kind: string) => `${kind}\u0000${sql}\u0000${JSON.stringify(binds)}`;

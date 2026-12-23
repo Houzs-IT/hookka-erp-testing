@@ -8779,7 +8779,7 @@
    "method": "POST",
    "path": "/api/inventory/wip/reset",
    "module": "inventory",
-   "file": "src/api/routes/inventory-wip.ts:798",
+   "file": "src/api/routes/inventory-wip.ts:776",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -12272,7 +12272,7 @@
    "method": "POST",
    "path": "/api/product-costing/:productId/rd-entry",
    "module": "product-costing",
-   "file": "src/api/routes/product-costing.ts:427",
+   "file": "src/api/routes/product-costing.ts:392",
    "permissions": [
     "products:update",
     "gate:requireCostingRead"
@@ -12294,7 +12294,7 @@
    "method": "POST",
    "path": "/api/product-costing/:productId/rd-scan",
    "module": "product-costing",
-   "file": "src/api/routes/product-costing.ts:456",
+   "file": "src/api/routes/product-costing.ts:421",
    "permissions": [
     "products:update",
     "gate:requireCostingRead"
@@ -12311,7 +12311,7 @@
    "method": "POST",
    "path": "/api/product-costing/:productId/standard",
    "module": "product-costing",
-   "file": "src/api/routes/product-costing.ts:381",
+   "file": "src/api/routes/product-costing.ts:346",
    "permissions": [
     "products:update",
     "gate:requireCostingRead"
@@ -12328,7 +12328,7 @@
    "method": "PUT",
    "path": "/api/product-costing/fabric-tiers",
    "module": "product-costing",
-   "file": "src/api/routes/product-costing.ts:109",
+   "file": "src/api/routes/product-costing.ts:106",
    "permissions": [
     "products:update"
    ],
@@ -12350,7 +12350,7 @@
    "method": "POST",
    "path": "/api/product-costing/preview",
    "module": "product-costing",
-   "file": "src/api/routes/product-costing.ts:343",
+   "file": "src/api/routes/product-costing.ts:308",
    "permissions": [
     "gate:requireCostingRead"
    ],

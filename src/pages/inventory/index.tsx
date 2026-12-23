@@ -223,14 +223,13 @@ type WIPItem = {
   // backend computes this once at row build time so the merged-set view
   // (currently dormant) doesn't have to walk `sources[]` to derive it.
   isAllSofa: boolean;
-  // Estimated cost (display only — WIP has no real FIFO batch).
-  // Material is allocated across the WHOLE PO's minutes: each production
-  // minute carries (fullBOM / totalPOMinsPerUnit) sen of material. A WIP
-  // has absorbed (doneMinsInThisWipGroup × material-per-min) of that +
-  // (doneMinsInThisWipGroup × laborRate) of labor. This scheme is fully
-  // self-consistent: walking every WIP through every dept of the PO
-  // accumulates exactly BOM + totalPOMins × rate = the final FG cost.
+  // Cost per piece = BOM materials + BOM minutes of the departments done
+  // (src/api/lib/wip-cost.ts). Value = cost per piece x stock on hand.
   // Both 0 on negative rows — UI renders "—" in those cells.
+  materialUnitCostSen?: number;
+  labourUnitCostSen?: number;
+  materialStatus?: "complete" | "partial" | "none";
+  missingMaterials?: string[];
   estUnitCostSen: number;
   estTotalValueSen: number;
 };
@@ -314,8 +313,13 @@ type BackendWipRow = {
   salesOrderNo: string | null;
   fabric: string;
   oldestAgeDays: number | null;
-  estUnitCostSen: number;
-  estTotalValueSen: number;
+  // Absent when the role may not see product costs.
+  materialUnitCostSen?: number;
+  labourUnitCostSen?: number;
+  estUnitCostSen?: number;
+  estTotalValueSen?: number;
+  materialStatus?: "complete" | "partial" | "none";
+  missingMaterials?: string[];
   totalQty: number;
   isAllSofa: boolean;
   sources: Array<{
@@ -877,9 +881,37 @@ const wipColumns: Column<WIPItem>[] = [
       return renderAgeCell(row.oldestAgeDays);
     },
   },
-  // Estimated cost: WIP has no real FIFO batch so this is a computed
-  // estimate (material prorated by labor progress + labor-so-far). Shown
-  // with "est." subtitle so users know it's not from the cost ledger.
+  // Cost per piece so far, from the BOM (wip-cost.ts), not from the ledger.
+  // A material without a price is flagged, never shown as a cost of 0.
+  {
+    key: "materialUnitCostSen",
+    label: "Material (RM)",
+    align: "right",
+    render: (_v, row) => {
+      if (row.totalQty < 0) return <span className="text-[#9CA3AF]">—</span>;
+      const missing = row.missingMaterials ?? [];
+      const why = missing.length > 0 ? `No price: ${missing.join(", ")}` : "The BOM lists no material for these steps";
+      if (row.materialStatus !== "complete" && row.materialStatus !== "partial") {
+        return <span className="text-xs text-[#9A3A2D]" title={why}>{missing.length > 0 ? "No price" : "Not in BOM"}</span>;
+      }
+      return (
+        <div className="text-right tabular-nums">
+          <div className="text-[#1F1D1B] text-sm">{formatUnitCost(row.materialUnitCostSen ?? 0)}</div>
+          {row.materialStatus === "partial" && (
+            <div className="text-[10px] text-[#9A3A2D]" title={why}>incomplete</div>
+          )}
+        </div>
+      );
+    },
+  },
+  {
+    key: "labourUnitCostSen",
+    label: "Labour (RM)",
+    align: "right",
+    render: (_v, row) => (
+      <span className="tabular-nums text-sm">{row.totalQty < 0 ? "—" : formatUnitCost(row.labourUnitCostSen ?? 0)}</span>
+    ),
+  },
   {
     key: "estUnitCostSen",
     label: "Unit Cost (RM)",
@@ -917,6 +949,9 @@ const wipColumns: Column<WIPItem>[] = [
     },
   },
 ];
+
+const WIP_COST_KEYS = new Set(["materialUnitCostSen", "labourUnitCostSen", "estUnitCostSen", "estTotalValueSen"]);
+const wipColumnsWithoutCost = wipColumns.filter((c) => !WIP_COST_KEYS.has(String(c.key)));
 
 // Columns for the merged sofa-set view. The first column doubles as an
 // expand/collapse caret — click handling is wired up at the DataGrid level
@@ -1667,8 +1702,12 @@ export default function InventoryPage() {
           totalQty: r.totalQty,
           oldestAgeDays: r.oldestAgeDays,
           sources: r.sources,
-          estUnitCostSen: r.estUnitCostSen,
-          estTotalValueSen: r.estTotalValueSen,
+          materialUnitCostSen: r.materialUnitCostSen,
+          labourUnitCostSen: r.labourUnitCostSen,
+          materialStatus: r.materialStatus,
+          missingMaterials: r.missingMaterials,
+          estUnitCostSen: r.estUnitCostSen ?? 0,
+          estTotalValueSen: r.estTotalValueSen ?? 0,
           isAllSofa: r.isAllSofa,
         })),
     [backendWipRows],
@@ -2566,7 +2605,7 @@ export default function InventoryPage() {
             </CardHeader>
             <CardContent>
               <DataGrid
-                columns={wipColumns}
+                columns={backendWipRows.some((r) => r.estUnitCostSen !== undefined) ? wipColumns : wipColumnsWithoutCost}
                 data={filteredWIP}
                 keyField="id"
                 gridId="inventory-wip"
