@@ -1,7 +1,7 @@
 # API — generated reference
 
 > **GENERATED FILE — do not hand-edit.** Regenerate with `node scripts/gen-api-docs.mjs`.
-> **Last generated: 2026-12-22** from `src/api/worker.ts` + `src/api/routes/*.ts`.
+> **Last generated: 2026-12-23** from `src/api/worker.ts` + `src/api/routes/*.ts`.
 
 The backend is a single [Hono](https://hono.dev) app in `src/api/worker.ts`, served
 as a Cloudflare Pages Function via `functions/api/[[route]].ts`. There is no
@@ -31,7 +31,7 @@ as a Cloudflare Pages Function via `functions/api/[[route]].ts`. There is no
   route module) and is exempt from the rate limiter.
 
 **Counts at generation time:** 169 mounts, 162 route files in
-`src/api/routes/`, 1258 top-level handler registrations discovered.
+`src/api/routes/`, 1259 top-level handler registrations discovered.
 
 ## Scope and limits of this file
 
@@ -114,7 +114,7 @@ offsets pointing past the end of their own file.
 | `/api/supplier-payments` | `src/api/routes/supplier-payments.ts` | `GET /` <sub>:59</sub><br>`POST /` <sub>:161</sub><br>`POST /knock-off` <sub>:698</sub><br>`POST /un-knock` <sub>:859</sub><br>`POST /:paymentNo/void` <sub>:1462</sub><br>`POST /:paymentNo/lifecycle` <sub>:1536</sub><br>`POST /recompute-pi-paid` <sub>:1627</sub><br>`POST /:paymentNo/restate` <sub>:1675</sub><br>`GET /debug/last-restate-error` <sub>:1800</sub> | gated |
 | `/api/production-orders` | `src/api/routes/production-orders.ts` | `GET /sequence-unlocks` <sub>:496</sub><br>`GET /overdue-counts` <sub>:590</sub><br>`GET /tracker-summary` <sub>:637</sub><br>`GET /report-summary` <sub>:743</sub><br>`GET /` <sub>:923</sub><br>`GET /historical-wips` <sub>:1267</sub><br>`GET /historical-fgs` <sub>:1339</sub><br>`POST /stock` <sub>:1400</sub><br>`POST /resync-po-numbers` <sub>:1769</sub><br>`POST /packing-rack-tokens` <sub>:1891</sub><br>`GET /packing-rack-tokens` <sub>:1928</sub><br>`POST /:id/scan-complete` <sub>:2080</sub><br>`POST /:id/scan-complete-dept` <sub>:2680</sub><br>`POST /:id/scan-complete-shared` <sub>:2965</sub><br>`GET /board` <sub>:3458</sub><br>`GET /scan-lookup` <sub>:3566</sub><br>`GET /:id` <sub>:3603</sub><br>`POST /bulk-patch` <sub>:3697</sub><br>`PUT /:id` <sub>:3958</sub><br>`PATCH /:id` <sub>:3968</sub><br>`POST /:id/hold` <sub>:3998</sub><br>`POST /:id/resume` <sub>:4005</sub><br>`POST /:id/cancel` <sub>:4012</sub><br>`POST /:id/uncancel` <sub>:4026</sub> | gated (some paths public) |
 | `/api/production-folders` | `src/api/routes/production-folders.ts` | `GET /` <sub>:92</sub><br>`POST /` <sub>:117</sub><br>`GET /:id` <sub>:174</sub><br>`GET /:id/rows` <sub>:221</sub><br>`PATCH /:id` <sub>:293</sub><br>`DELETE /:id` <sub>:344</sub><br>`POST /:id/add-jcs` <sub>:364</sub><br>`POST /:id/remove-jcs` <sub>:412</sub> | gated |
-| `/api/inventory/wip` | `src/api/routes/inventory-wip.ts` | `GET /` <sub>:159</sub><br>`GET /reconcile` <sub>:686</sub> | gated |
+| `/api/inventory/wip` | `src/api/routes/inventory-wip.ts` | `GET /` <sub>:163</sub><br>`GET /reconcile` <sub>:734</sub><br>`POST /reset` <sub>:793</sub> | gated |
 | `/api/inventory` | `src/api/routes/inventory.ts` | `GET /` <sub>:193</sub><br>`GET /shortage-forecast` <sub>:297</sub><br>`POST /raw-materials` <sub>:467</sub><br>`GET /rm-source/:rmId` <sub>:536</sub><br>`GET /fg-stock` <sub>:613</sub> | gated |
 | `/api/raw-materials` | `src/api/routes/raw-materials.ts` | `GET /` <sub>:235</sub><br>`GET /:id` <sub>:250</sub><br>`GET /:id/used-in` <sub>:268</sub><br>`POST /` <sub>:305</sub><br>`PUT /:id` <sub>:417</sub><br>`DELETE /:id` <sub>:667</sub><br>`POST /bulk-import` <sub>:726</sub><br>`POST /_unlock-duplicate-codes` <sub>:1002</sub><br>`POST /_relock-duplicate-codes` <sub>:1033</sub> | gated |
 | `/api/rm-batches` | `src/api/routes/rm-batches.ts` | `GET /` <sub>:60</sub><br>`GET /:id` <sub>:79</sub> | gated |
