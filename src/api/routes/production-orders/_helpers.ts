@@ -52,6 +52,7 @@ import { applyPackingRack } from "../../lib/packing-rack-write";
 import { getOrgId, tryGetOrgId, DEFAULT_ORG_ID } from "../../lib/tenant";
 import { describeReturn, planSpareReturn } from "../../lib/spare-wip-store";
 import { giveSpareToOrder, spareActor, stampSpareMarks } from "../../lib/spare-wip-hooks";
+import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../../lib/dead-stock-marks";
 import {
   poListCacheVersion,
   invalidateProductionListCaches,
@@ -4624,6 +4625,16 @@ export async function applyPoUpdate(
       );
     }
 
+    // ---- Finished dead stock: nobody worked on it, so nothing to edit ------
+    // A date or a worker here would count as output and pay. Racks may change.
+    if (
+      (body.status !== undefined || body.completedDate !== undefined || body.pic1Id !== undefined ||
+        body.pic2Id !== undefined || body.pic1Name !== undefined || body.pic2Name !== undefined) &&
+      (await isDeadStockOrder(db, id))
+    ) {
+      return c.json(DEAD_STOCK_LOCKED, 409);
+    }
+
     // ---- Undoing a step filled from spare WIP ------------------------------
     // The piece goes back to spare with ALL its steps, in one transaction. The
     // ordinary undo below must not run on such a card: it would take the
@@ -5954,6 +5965,9 @@ export async function applyPoStatusChange(
   if (!existing) {
     return c.json({ success: false, error: "Production order not found" }, 404);
   }
+
+  // A dead stock piece leaves or returns through Stock Adjustments only.
+  if (await isDeadStockOrder(db, id)) return c.json(DEAD_STOCK_LOCKED, 409);
 
   const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
   const reason =

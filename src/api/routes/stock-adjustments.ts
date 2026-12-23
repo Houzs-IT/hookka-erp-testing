@@ -44,10 +44,13 @@ import { mytYymm } from "../../lib/doc-number";
 import { docNoGuardStatements, withDocNoRetry } from "../lib/doc-no-guard";
 import { roundSen } from "../../lib/utils";
 import {
-  applySpareAdjustments, loadSpareCatalog, loadSpareVariantConfig, modelOptions, spareModels,
+  applySpareAdjustments, loadSpareCatalog, loadSpareOnHand, loadSpareVariantConfig, modelOptions, spareModels,
   type SpareAdjustmentLine, type SpareAdjustmentOutcome,
 } from "../lib/spare-wip-store";
 import { spareActor } from "../lib/spare-wip-hooks";
+import { isDeadStockOrder } from "../lib/dead-stock-marks";
+import { applyDeadStockFg, loadDeadStockOptions, loadDeadStockShelf, type DeadStockLine } from "../lib/dead-stock-fg";
+import { bumpPoListCacheVersion } from "../lib/po-list-cache";
 
 const app = new Hono<Env>();
 
@@ -201,6 +204,7 @@ app.get("/", async (c) => {
 // Spare WIP: finished pieces no order owns (lib/spare-wip-store.ts).
 //
 // GET  /spare-options                    the models to pick from, plus lists
+// GET  /spare-on-hand                    spare pieces on hand, one row per piece
 // GET  /spare-options?category=&model=   one model: parts, departments, sizes
 // POST /wip-bulk                         many lines, all or none
 //   { requestId, lines: [{ category, model, partId, deptCode, sizeCode?, anySize?,
@@ -217,6 +221,12 @@ app.get("/spare-options", async (c) => {
   const model = c.req.query("model") ?? "";
   if (!model) return c.json({ success: true, data: { models: spareModels(catalog), config } });
   return c.json({ success: true, data: modelOptions(catalog, category, model, config.sofaSizes) });
+});
+
+app.get("/spare-on-hand", async (c) => {
+  const denied = await requirePermission(c, "inventory", "read");
+  if (denied) return denied;
+  return c.json({ success: true, data: await loadSpareOnHand(c.var.DB, getOrgId(c)) });
 });
 
 async function auditSpare(c: Context<Env>, requestId: string, out: SpareAdjustmentOutcome): Promise<void> {
@@ -243,6 +253,52 @@ app.post("/wip-bulk", async (c) => {
   });
   if (!out.ok) return c.json({ success: false, error: out.error, errors: out.errors }, out.status);
   await auditSpare(c, requestId, out);
+  return c.json({ success: true, data: out.saved, replayed: out.replayed }, out.replayed ? 200 : 201);
+});
+
+// ---------------------------------------------------------------------------
+// Finished dead stock: finished goods no order owns (lib/dead-stock-fg.ts).
+//
+// GET  /fg-options   products with a BOM, what each varies by, and the lists
+// GET  /fg-shelf     what is on the shelf now, one row per exact build
+// POST /fg-bulk      many lines, all or none
+//   { requestId, lines: [
+//       { direction: "IN", productCode, fabricCode?, seatSize?, divanHeightInches?,
+//         gapInches?, legHeightInches?, specials?, qty, reason, notes? },
+//       { direction: "OUT", shelfKey, qty, reason, notes? } ] }
+// ---------------------------------------------------------------------------
+app.get("/fg-options", async (c) => {
+  const denied = await requirePermission(c, "inventory", "read");
+  if (denied) return denied;
+  return c.json({ success: true, data: await loadDeadStockOptions(c.var.DB, getOrgId(c)) });
+});
+
+app.get("/fg-shelf", async (c) => {
+  const denied = await requirePermission(c, "inventory", "read");
+  if (denied) return denied;
+  return c.json({ success: true, data: await loadDeadStockShelf(c.var.DB, getOrgId(c)) });
+});
+
+app.post("/fg-bulk", async (c) => {
+  const denied = await requirePermission(c, "inventory", "create");
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => null)) as { requestId?: unknown; lines?: unknown } | null;
+  if (!body) return c.json({ success: false, error: "Invalid request body", errors: [] }, 400);
+  const requestId = String(body.requestId ?? "");
+  const out = await applyDeadStockFg(c.var.DB, {
+    orgId: getOrgId(c),
+    actor: await spareActor(c),
+    requestId,
+    lines: body.lines as DeadStockLine[],
+  });
+  if (!out.ok) return c.json({ success: false, error: out.error, errors: out.errors }, out.status);
+  if (!out.replayed) {
+    await emitAudit(c, {
+      resource: "stock-adjustments", resourceId: requestId, action: "create",
+      after: { type: "FG", deadStock: out.saved },
+    });
+    await bumpPoListCacheVersion(c, getOrgId(c));
+  }
   return c.json({ success: true, data: out.saved, replayed: out.replayed }, out.replayed ? 200 : 201);
 });
 
@@ -386,12 +442,19 @@ app.post("/", idempotent(), async (c) => {
       // FG: itemId points at fg_batches.id
       const row = await c.var.DB
         .prepare(
-          `SELECT id, productId, remainingQty FROM fg_batches WHERE id = ?`,
+          `SELECT id, productId, productionOrderId, remainingQty FROM fg_batches WHERE id = ?`,
         )
         .bind(itemId)
-        .first<{ id: string; productId: string; remainingQty: number }>();
+        .first<{ id: string; productId: string; productionOrderId: string | null; remainingQty: number }>();
       if (!row) {
         return c.json({ success: false, error: "FG batch not found" }, 404);
+      }
+      // The lot alone would move and leave the piece itself on the shelf.
+      if (row.productionOrderId && (await isDeadStockOrder(c.var.DB, row.productionOrderId))) {
+        return c.json(
+          { success: false, error: "This is finished dead stock. Take it off by picking it from the dead stock shelf." },
+          409,
+        );
       }
       const prod = await c.var.DB
         .prepare(`SELECT code, name FROM products WHERE id = ?`)

@@ -25,6 +25,7 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
+import { DEAD_STOCK_RACE_ERROR, isDeadStockRace, takeDeadStockStatement } from "../lib/dead-stock-marks";
 import {
   ensureStockAllocationSchema,
   buildAllocationStatement,
@@ -35,9 +36,10 @@ import {
   loadAvailability,
   loadOpenAllocationsForOrder,
   specMatches,
+  deadStockFits,
   loadStockMatches,
   type AllocationActor,
-  type LineSpec,
+  type DeadStockSpec,
   type StockMatchLine,
 } from "../lib/stock-allocations";
 import { ensureStockOrderSchema } from "../lib/stock-orders";
@@ -211,13 +213,14 @@ app.post("/", async (c) => {
     ? await db
         .prepare(`SELECT * FROM sales_order_items WHERE id = ? AND salesOrderId = ?`)
         .bind(soItemId, salesOrderId)
-        .first<LineSpec>()
+        .first<DeadStockSpec>()
     : null;
   if (soItemId && !line) {
     return c.json({ success: false, error: "Order line not found" }, 404);
   }
   const candidates = (await loadAllocatablePOs(db, productCode)).filter(
-    (p) => !line || specMatches(line, p.spec ?? {}),
+    // Dead stock goes only to a named line, sized as well as spec-checked.
+    (p) => p.deadStock ? !!line && deadStockFits(line, p.spec ?? {}) : !line || specMatches(line, p.spec ?? {}),
   );
   const taken: typeof candidates = [];
   let got = 0;
@@ -246,7 +249,8 @@ app.post("/", async (c) => {
   }
 
   const now = new Date().toISOString();
-  await db.batch([
+  const writes = [
+    ...taken.filter((p) => p.deadStock).map((p) => takeDeadStockStatement(db, p.id)),
     // R12 — the ownership change and the record of WHY it happened land
     // together or not at all. Never bare.
     ...buildOwnershipTransferStatements(
@@ -275,7 +279,13 @@ app.post("/", async (c) => {
         orgId: getOrgId(c),
       }),
     ),
-  ]);
+  ];
+  try {
+    await db.batch(writes);
+  } catch (e) {
+    if (isDeadStockRace(e)) return c.json({ success: false, error: DEAD_STOCK_RACE_ERROR }, 409);
+    throw e;
+  }
 
   const after = await loadAvailability(db, getOrgId(c), [productCode]);
   return c.json({

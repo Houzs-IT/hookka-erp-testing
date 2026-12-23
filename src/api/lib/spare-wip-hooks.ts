@@ -5,6 +5,7 @@
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { getOrgId } from "./tenant";
+import { loadDeadStockOrderIds } from "./dead-stock-marks";
 import { refreshCurrentDepartment } from "./po-current-department";
 import { invalidateOrderCascadeSnapshots } from "./snapshot";
 import { bumpPoListCacheVersion } from "./po-list-cache";
@@ -79,15 +80,21 @@ export async function giveSpareToOrder(
 }
 
 type MarkedCard = { id: string; fromSpare?: string };
+type MarkedOrder = { id?: string; productCode?: string; jobCards?: MarkedCard[] };
 
-/** Sets `fromSpare` (the piece's code) on every card a spare piece finished. A
+/** Sets `fromSpare` (the piece's code) on every card a spare piece finished,
+ *  and on every card of an order that is itself finished dead stock. A
  *  read failure leaves the marks off; it must not take the sheet down. */
-export async function stampSpareMarks(db: D1Database, orders: Array<{ jobCards?: MarkedCard[] }>): Promise<void> {
+export async function stampSpareMarks(db: D1Database, orders: MarkedOrder[]): Promise<void> {
   if (!orders.some((o) => o.jobCards && o.jobCards.length > 0)) return;
   try {
-    const marks = await loadSpareMarks(db, null, "ALL");
-    if (marks.size === 0) return;
+    const [marks, finished] = await Promise.all([loadSpareMarks(db, null, "ALL"), loadDeadStockOrderIds(db)]);
+    if (marks.size === 0 && finished.size === 0) return;
     for (const o of orders) {
+      if (o.id && finished.has(o.id)) {
+        for (const card of o.jobCards ?? []) card.fromSpare = o.productCode || "Finished";
+        continue;
+      }
       for (const card of o.jobCards ?? []) {
         const mark = marks.get(card.id);
         if (mark) card.fromSpare = mark.wipCode;

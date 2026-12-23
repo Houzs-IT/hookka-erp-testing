@@ -10,6 +10,9 @@
 // while the TS types expose `createdAt`/`updatedAt` (camelCase). The row->API
 // mapper handles the rename. `so_status_changes.autoActions` is a JSON blob.
 // ---------------------------------------------------------------------------
+import { cascadePoCompletionToSO } from "./production-orders/_helpers";
+import { parseRepairScope } from "../../lib/repair-scope";
+import { DEAD_STOCK_RACE_ERROR, isDeadStockRace } from "../lib/dead-stock-marks";
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono } from "hono";
 import type { Env } from "../worker";
@@ -2748,6 +2751,7 @@ app.post("/:id/confirm", async (c) => {
   let allocationStmts: D1PreparedStatement[] = [];
   let allocatedByItemId = new Map<string, number>();
   let unfinishedTaken = 0;
+  let deadStockTaken = 0;
   const allocationNotes: string[] = [];
   try {
     await ensureStockOrderSchema(c.var.DB);
@@ -2772,6 +2776,8 @@ app.post("/:id/confirm", async (c) => {
         pickedPoIds: Array.isArray(pickMap[it.id])
           ? (pickMap[it.id] as unknown[]).map(String)
           : [],
+        // A repair works on the customer's own piece, so it never gets one.
+        useDeadStock: !existing.isServiceOrder && !parseRepairScope(it.repairScope ?? it.repairscope ?? null),
       })),
       typeof userId === "string" && userId
         ? { type: "USER", id: userId, name: null }
@@ -2781,6 +2787,7 @@ app.post("/:id/confirm", async (c) => {
     allocationStmts = plan.statements;
     allocatedByItemId = plan.allocatedByItemId;
     unfinishedTaken = plan.unfinishedTaken;
+    deadStockTaken = plan.deadStockTaken;
     allocationNotes.push(...plan.notes);
   } catch (err) {
     console.error(
@@ -2834,7 +2841,7 @@ app.post("/:id/confirm", async (c) => {
   // moment confirm completes — there is no meaningful CONFIRMED steady
   // state. CONFIRMED is retained as a transition node only for legacy rows.
   const statusChangeId = genStatusId();
-  await c.var.DB.batch([
+  const confirmWrites = [
     c.var.DB.prepare(
       "UPDATE sales_orders SET status = 'IN_PRODUCTION', updated_at = ? WHERE id = ?",
     ).bind(now, id),
@@ -2854,7 +2861,19 @@ app.post("/:id/confirm", async (c) => {
     ),
     ...poStmts,
     ...allocationStmts,
-  ]);
+  ];
+  try {
+    await c.var.DB.batch(confirmWrites);
+  } catch (e) {
+    // Another order took the same dead stock piece a moment ago.
+    if (isDeadStockRace(e)) return c.json({ success: false, error: DEAD_STOCK_RACE_ERROR }, 409);
+    throw e;
+  }
+  // Every piece may already be finished: the order is then ready to ship.
+  if (deadStockTaken > 0) {
+    await cascadePoCompletionToSO(c.var.DB, id);
+    await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
+  }
 
   // Finished floor pieces no order owns go to this order now. After the batch
   // on purpose: the order is confirmed whether this works or not.

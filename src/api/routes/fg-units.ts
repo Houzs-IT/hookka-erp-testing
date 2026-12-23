@@ -314,6 +314,121 @@ function parsePieces(
   return { count: 1, names: ["Full Product"] };
 }
 
+// The writes that put an order's finished pieces on the shelf: one PACKED unit
+// per physical piece plus its stock-in event. Shared by the completion cascade
+// below and by finished goods entered as dead stock (lib/dead-stock-fg.ts), so
+// both make the same pieces. The caller awaits ensureFgStockEventsSchema.
+export function buildFGUnitStatements(
+  db: D1Database,
+  po: ProductionOrderRow,
+  product: ProductRow | null,
+  hubShort: string | null,
+  note: string,
+): { statements: D1PreparedStatement[]; pieceCount: number } {
+  const pieces = parsePieces(
+    product?.pieces ?? null,
+    product ?? null,
+    po.specialOrder ?? null,
+  );
+  const totalUnits = Math.max(1, po.quantity || 1);
+  const totalPieces = pieces.count;
+  const pad = (n: number, w: number) => String(n).padStart(w, "0");
+  const unitWidth = Math.max(2, String(totalUnits).length);
+  const baseBatch = String(100000 + Math.floor(Math.random() * 900000));
+  const mfdDate = po.completedDate || po.startDate || null;
+  const newUnits: Array<{
+    id: string;
+    unitSerial: string;
+    shortCode: string;
+    unitNo: number;
+    pieceNo: number;
+    pieceName: string;
+  }> = [];
+
+  for (let u = 1; u <= totalUnits; u++) {
+    for (let p = 1; p <= totalPieces; p++) {
+      const pieceName = pieces.names[p - 1] ?? `Piece ${p}`;
+      // CO-aware: empty salesOrderNo on a CO PO produced malformed
+      // `-R1-U01-P1/2` serials with no parent prefix. Fall back to
+      // companyCOId / companySOId so the parent doc id always anchors
+      // the serial.
+      const parentDocNo =
+        po.salesOrderNo ||
+        (po as unknown as { consignmentOrderNo?: string | null }).consignmentOrderNo ||
+        po.companySOId ||
+        po.companyCOId ||
+        "";
+      const unitSerial = `${parentDocNo}-R${po.lineNo}-U${pad(u, unitWidth)}-P${p}/${totalPieces}`;
+      const unitBatch = String(Number(baseBatch) + (u - 1))
+        .slice(-6)
+        .padStart(6, "0");
+      const shortCode = `${unitBatch}-${p}`;
+      newUnits.push({
+        id: genFGUnitId(po.id, u, p),
+        unitSerial,
+        shortCode,
+        unitNo: u,
+        pieceNo: p,
+        pieceName,
+      });
+    }
+  }
+
+  const statements: D1PreparedStatement[] = newUnits.map((unit) =>
+    db
+      .prepare(
+        `INSERT INTO fg_units (id, unitSerial, shortCode, soId, soNo, soLineNo,
+           poId, poNo, productCode, productName, unitNo, totalUnits,
+           pieceNo, totalPieces, pieceName, customerName, customerHub,
+           mfdDate, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PACKED')
+         ON CONFLICT (id) DO NOTHING`,
+      )
+      .bind(
+        unit.id,
+        unit.unitSerial,
+        unit.shortCode,
+        po.salesOrderId ?? null,
+        po.salesOrderNo ?? null,
+        po.lineNo,
+        po.id,
+        po.poNo,
+        po.productCode ?? null,
+        po.productName ?? null,
+        unit.unitNo,
+        totalUnits,
+        unit.pieceNo,
+        totalPieces,
+        unit.pieceName,
+        po.customerName ?? null,
+        hubShort,
+        mfdDate,
+      ),
+  );
+  if (statements.length > 0) {
+    statements.push(
+      ...buildFgStockEventStatements(
+        db,
+        newUnits.map((u) => ({
+          id: u.id,
+          status: null, // the piece did not exist before this batch
+          productCode: po.productCode ?? null,
+          batchId: null, // fg_batches is written by the caller, just after
+        })),
+        {
+          toStatus: "PACKED",
+          doc: { docType: "PRODUCTION_ORDER", docId: po.id, docNo: po.poNo },
+          actor: SYSTEM_ACTOR,
+          occurredAt: new Date().toISOString(),
+          note,
+          onceKey: "po",
+        },
+      ),
+    );
+  }
+  return { statements, pieceCount: newUnits.length };
+}
+
 // ---------------------------------------------------------------------------
 // generateFGUnitsForPO — pure helper, used by both the HTTP route below and
 // the internal PO-completion cascade in production-orders.ts.
@@ -376,14 +491,6 @@ export async function generateFGUnitsForPO(
       .first<ProductRow>();
   }
 
-  const pieces = parsePieces(
-    product?.pieces ?? null,
-    product ?? null,
-    po.specialOrder ?? null,
-  );
-  const totalUnits = Math.max(1, po.quantity || 1);
-  const totalPieces = pieces.count;
-
   // Pick a customer hub — best-effort, matches in-memory helper. POs from
   // a CO have salesOrderId NULL and live under consignmentOrderId; resolve
   // the customer through the CO instead so CO-origin FG units still get a
@@ -427,48 +534,6 @@ export async function generateFGUnitsForPO(
     if (hubRows.length === 1) hubShort = hubRows[0].shortName ?? null;
   }
 
-  const pad = (n: number, w: number) => String(n).padStart(w, "0");
-  const unitWidth = Math.max(2, String(totalUnits).length);
-  const baseBatch = String(100000 + Math.floor(Math.random() * 900000));
-  const mfdDate = po.completedDate || po.startDate || null;
-  const newUnits: Array<{
-    id: string;
-    unitSerial: string;
-    shortCode: string;
-    unitNo: number;
-    pieceNo: number;
-    pieceName: string;
-  }> = [];
-
-  for (let u = 1; u <= totalUnits; u++) {
-    for (let p = 1; p <= totalPieces; p++) {
-      const pieceName = pieces.names[p - 1] ?? `Piece ${p}`;
-      // CO-aware: empty salesOrderNo on a CO PO produced malformed
-      // `-R1-U01-P1/2` serials with no parent prefix. Fall back to
-      // companyCOId / companySOId so the parent doc id always anchors
-      // the serial.
-      const parentDocNo =
-        po.salesOrderNo ||
-        (po as unknown as { consignmentOrderNo?: string | null }).consignmentOrderNo ||
-        po.companySOId ||
-        po.companyCOId ||
-        "";
-      const unitSerial = `${parentDocNo}-R${po.lineNo}-U${pad(u, unitWidth)}-P${p}/${totalPieces}`;
-      const unitBatch = String(Number(baseBatch) + (u - 1))
-        .slice(-6)
-        .padStart(6, "0");
-      const shortCode = `${unitBatch}-${p}`;
-      newUnits.push({
-        id: genFGUnitId(po.id, u, p),
-        unitSerial,
-        shortCode,
-        unitNo: u,
-        pieceNo: p,
-        pieceName,
-      });
-    }
-  }
-
   // BUG-2026-04-27-008: initial status was 'PENDING', which read as "not yet
   // built / awaiting something". Misleading: generateFGUnitsForPO is invoked
   // from postProductionOrderCompletion, which only fires on the PO's PENDING
@@ -492,59 +557,8 @@ export async function generateFGUnitsForPO(
   // event id deterministic per unit for the same reason `genFGUnitId` is: a
   // replayed completion cascade must not book the same box into stock twice.
   await ensureFgStockEventsSchema(db);
-  const statements = newUnits.map((unit) =>
-    db
-      .prepare(
-        `INSERT INTO fg_units (id, unitSerial, shortCode, soId, soNo, soLineNo,
-           poId, poNo, productCode, productName, unitNo, totalUnits,
-           pieceNo, totalPieces, pieceName, customerName, customerHub,
-           mfdDate, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PACKED')
-         ON CONFLICT (id) DO NOTHING`,
-      )
-      .bind(
-        unit.id,
-        unit.unitSerial,
-        unit.shortCode,
-        po.salesOrderId ?? null,
-        po.salesOrderNo ?? null,
-        po.lineNo,
-        po.id,
-        po.poNo,
-        po.productCode ?? null,
-        po.productName ?? null,
-        unit.unitNo,
-        totalUnits,
-        unit.pieceNo,
-        totalPieces,
-        unit.pieceName,
-        po.customerName ?? null,
-        hubShort,
-        mfdDate,
-      ),
-  );
-  if (statements.length > 0) {
-    statements.push(
-      ...buildFgStockEventStatements(
-        db,
-        newUnits.map((u) => ({
-          id: u.id,
-          status: null, // the piece did not exist before this batch
-          productCode: po.productCode ?? null,
-          batchId: null, // fg_batches is written by the caller, just after
-        })),
-        {
-          toStatus: "PACKED",
-          doc: { docType: "PRODUCTION_ORDER", docId: po.id, docNo: po.poNo },
-          actor: SYSTEM_ACTOR,
-          occurredAt: new Date().toISOString(),
-          note: `Produced on ${po.poNo}`,
-          onceKey: "po",
-        },
-      ),
-    );
-    await db.batch(statements);
-  }
+  const { statements } = buildFGUnitStatements(db, po, product, hubShort, `Produced on ${po.poNo}`);
+  if (statements.length > 0) await db.batch(statements);
 
   const createdRes = await db
     .prepare("SELECT * FROM fg_units WHERE poId = ? ORDER BY id ASC")

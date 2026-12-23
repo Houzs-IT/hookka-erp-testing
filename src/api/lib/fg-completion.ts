@@ -26,6 +26,7 @@
 import { generateFGUnitsForPO } from "../routes/fg-units";
 import { todayYmdMY } from "../../lib/utils";
 import { applyPackingRack } from "./packing-rack-write";
+import { isDeadStockOrder } from "./dead-stock-marks";
 import { buildFgUnitBatchStampStatement } from "./fg-batch-link";
 import {
   backfillFGBatchCost,
@@ -85,6 +86,11 @@ export async function postProductionOrderCompletion(
   rmConsumed: boolean;
   fgCostBackfilled: boolean;
 }> {
+  // Finished dead stock got its pieces and its lot when it was put in; there
+  // is no completion to post (lib/dead-stock-fg.ts).
+  if (await isDeadStockOrder(db, poId)) {
+    return { fgUnitsGenerated: false, fgBatchCreated: false, rmConsumed: false, fgCostBackfilled: false };
+  }
   const fgResult = await generateFGUnitsForPO(db, poId);
   if (fgResult.status === "not-found" || !fgResult.po) {
     return {

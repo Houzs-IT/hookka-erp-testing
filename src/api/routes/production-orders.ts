@@ -1,3 +1,4 @@
+import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../lib/dead-stock-marks";
 import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
 // ---------------------------------------------------------------------------
 // D1-backed production-orders route.
@@ -2262,6 +2263,8 @@ app.post("/:id/scan-complete", async (c) => {
   // flag unreliable anyway — it kept firing false warnings on already-completed
   // upstream depts. Workers may now complete any department directly, no check.
 
+  // Finished dead stock: nobody worked on it, a scan must not credit anyone.
+  if (await isDeadStockOrder(db, scannedPo.id)) return c.json(DEAD_STOCK_LOCKED, 409);
   // ---- WYSIWYG target (Wei Siang 2026-06-08) --------------------------------
   // Packing completes THE scanned piece — the piece on the scanned JC — NOT a
   // FIFO-oldest same-spec piece on some other PO. Every made-to-order piece
@@ -2771,6 +2774,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
     deptCode?: string;
     workerId?: string;
   };
+  if (await isDeadStockOrder(db, poId)) return c.json(DEAD_STOCK_LOCKED, 409);
   // (force flag removed 2026-06-08 — prerequisite warning gone, no force path)
   if (!deptCode || !workerId) {
     return c.json(
@@ -3084,6 +3088,8 @@ app.post("/:id/scan-complete-shared", async (c) => {
     const gateFail = await checkWorkerScanGate(db, workerId, null);
     if (gateFail) return c.json({ success: false, ...gateFail }, 409);
   }
+
+  if (await isDeadStockOrder(db, poId)) return c.json(DEAD_STOCK_LOCKED, 409);
 
   const sewingScope = await resolveSewingScope(db, {
     productionOrderId: poId,
