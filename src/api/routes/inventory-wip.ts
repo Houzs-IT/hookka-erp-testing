@@ -39,7 +39,7 @@ import { emitAudit } from "../lib/audit";
 import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
 import { planWipReset, wipItemType, type StoredWipRow } from "../lib/wip-reset";
 import { reconcileWip, type WipJobCardLike } from "../lib/wip-expected";
-import { isSideStart } from "../lib/branch-upstream";
+import { inBranchOrder, isSideStart } from "../lib/branch-upstream";
 
 const app = new Hono<Env>();
 
@@ -325,6 +325,7 @@ app.get("/", async (c) => {
     if (arr) arr.push(jc);
     else jcsByPo.set(jc.productionOrderId, [jc]);
   }
+  for (const [id, cards] of jcsByPo) jcsByPo.set(id, inBranchOrder(cards));
 
   // Group every JC by its wipLabel — both producer (same code) and
   // upstream (some other JC's code that this JC consumes from). Used
