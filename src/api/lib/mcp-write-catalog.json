@@ -1,10 +1,10 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 799,
+  "routes": 800,
   "normal": 216,
   "high": 256,
-  "never": 327,
+  "never": 328,
   "neverDelete": 124,
   "neverDeletesRows": 7,
   "noOwnAudit": 482,
@@ -8774,6 +8774,24 @@
    "audit": "none",
    "tier": "normal",
    "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/inventory/wip/reset",
+   "module": "inventory",
+   "file": "src/api/routes/inventory-wip.ts:793",
+   "permissions": [
+    "gate:requireSuperAdmin"
+   ],
+   "bodyKeys": [
+    "confirm"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (before+after)",
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",

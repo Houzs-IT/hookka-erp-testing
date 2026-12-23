@@ -111,6 +111,8 @@ import {
   poOrphanedUpstream,
   wipTerminalCards,
 } from "../../lib/wip-expected";
+import { branchEndsBelow, directUpstreamInBranch, isSideStart } from "../../lib/branch-upstream";
+import { wipItemType } from "../../lib/wip-reset";
 import { todayYmdMY } from "../../../lib/utils";
 import { mytYymm } from "../../../lib/doc-number";
 
@@ -2778,7 +2780,7 @@ async function resolveUpstreamWip(
   allJcRows: JobCardRow[],
   deptUpper: string,
   wipKey: string | null | undefined,
-): Promise<{ label: string | null; wipQty: number | null }> {
+): Promise<{ label: string | null; wipQty: number | null; side: { label: string; qty: number }[] }> {
   let upstreamLabel: string | null = null;
   // What the UPSTREAM card put into that row. The producer-add below binds
   // the producing card's own `wipQty`, so a set-level consume has to take
@@ -2787,19 +2789,19 @@ async function resolveUpstreamWip(
   // more than one piece. Always read off the same card the label came from,
   // so the two can never describe different cards.
   let upstreamWipQty: number | null = null;
+  // A side-start step feeding this card next to its main-line upstream: Foam
+  // Bonding takes the webbed frame AND the cut foam (branch-upstream.ts). Each
+  // gives up exactly what its own completion put in.
+  const side: { label: string; qty: number }[] = [];
   if (wipKey) {
-    const myBranch = jcRow.branchKey ?? "";
-    const children = allJcRows
-      .filter(
-        (j) =>
-          j.wipKey === wipKey &&
-          (j.branchKey ?? "") === myBranch &&
-          j.sequence < jcRow.sequence,
-      )
-      .sort((a, b) => b.sequence - a.sequence);
-    if (children[0]?.wipLabel) {
-      upstreamLabel = children[0].wipLabel;
-      upstreamWipQty = children[0].wipQty ?? null;
+    for (const up of directUpstreamInBranch(jcRow, allJcRows)) {
+      if (!up.wipLabel) continue;
+      if (isSideStart(up)) {
+        side.push({ label: up.wipLabel, qty: up.wipQty || poRow.quantity || 1 });
+      } else {
+        upstreamLabel = up.wipLabel;
+        upstreamWipQty = up.wipQty ?? null;
+      }
     }
   }
   // Option C fallback: FAB_SEW's upstream FC is no longer per-piece on
@@ -2900,7 +2902,7 @@ async function resolveUpstreamWip(
       }
     }
   }
-  return { label: upstreamLabel, wipQty: upstreamWipQty };
+  return { label: upstreamLabel, wipQty: upstreamWipQty, side };
 }
 
 // ---------------------------------------------------------------------------
@@ -3087,14 +3089,7 @@ export async function applyWipInventoryChange(
 
   const isUpholstery = deptCodeRaw === "UPHOLSTERY";
 
-  const shortType = (() => {
-    const t = (wipType || "").toUpperCase();
-    if (t === "HEADBOARD") return "HB";
-    if (t === "SOFA_BASE") return "BASE";
-    if (t === "SOFA_CUSHION") return "CUSHION";
-    if (t === "SOFA_ARMREST") return "ARMREST";
-    return t || "WIP";
-  })();
+  const shortType = wipItemType(wipType);
 
   // Generic upstream-consume gate — fires on IN_PROGRESS OR COMPLETED for
   // every non-UPH, non-FAB_CUT, non-WOOD_CUT dept. (PACKING is already
@@ -3198,20 +3193,11 @@ export async function applyWipInventoryChange(
       // TERMINAL of each branch — the deepest card below UPH within each
       // branchKey. Every revert therefore handed back stock to cards that were
       // never decremented, on top of `settlePoTerminalWip`'s own mirror. The
-      // refund now walks the identical `byBranch` map the forward path builds,
+      // refund now walks the identical `branchEndsBelow` set the forward path does,
       // so the two are exact inverses and a revert cannot inflate a row.
       if (wipKey) {
-        const byBranch = new Map<string, JobCardRow>();
-        for (const j of allJcRows) {
-          if (j.wipKey !== wipKey) continue;
-          if (j.sequence >= jcRow.sequence) continue;
-          if (!j.wipLabel) continue;
-          const bk = j.branchKey ?? "";
-          const cur = byBranch.get(bk);
-          if (!cur || j.sequence > cur.sequence) byBranch.set(bk, j);
-        }
         const upstreamLabels = new Set<string>();
-        for (const [, terminal] of byBranch) {
+        for (const terminal of branchEndsBelow(jcRow, allJcRows.filter((j) => j.wipLabel))) {
           if (terminal.wipLabel) upstreamLabels.add(terminal.wipLabel);
         }
         for (const label of upstreamLabels) {
@@ -3258,6 +3244,12 @@ export async function applyWipInventoryChange(
       const up = await resolveUpstreamWip(db, poRow, jcRow, allJcRows, deptUpper, wipKey);
       const refundLabel = up.label;
       const refundUpstreamWipQty = up.wipQty;
+      for (const s of up.side) {
+        await db
+          .prepare("UPDATE wip_items SET stockQty = stockQty + ? WHERE code = ?")
+          .bind(s.qty, s.label)
+          .run();
+      }
       if (refundLabel) {
         // Option C dedup-aware refund: forward consume only fired ONCE
         // per merge group (first DONE sibling). Refund must mirror that:
@@ -3362,6 +3354,24 @@ export async function applyWipInventoryChange(
       const up = await resolveUpstreamWip(db, poRow, jcRow, allJcRows, deptUpper, wipKey);
       upstreamLabel = up.label;
       upstreamWipQty = up.wipQty;
+      for (const s of up.side) {
+        await db
+          .prepare(
+            `INSERT INTO wip_items (id, code, type, relatedProduct, deptStatus, stockQty, status)
+             VALUES (?, ?, ?, ?, ?, ?, 'PENDING')
+             ON CONFLICT (org_id, code) DO UPDATE SET
+               stockQty = wip_items.stockQty + EXCLUDED.stockQty`,
+          )
+          .bind(
+            `wip-dyn-${crypto.randomUUID().slice(0, 8)}`,
+            s.label,
+            shortType,
+            poRow.productCode ?? "",
+            "PENDING",
+            -s.qty,
+          )
+          .run();
+      }
     }
     if (!wasActive && upstreamLabel) {
       // Option C — when the upstream is a MERGED FC ("X | (FC)" label),
@@ -3515,18 +3525,7 @@ export async function applyWipInventoryChange(
         // upstream wipKey sibling into a Set and decremented all of them,
         // which for a sofa Base BOM (6 upstream JCs) wrote 6 separate
         // -consumeQty entries instead of 2 (one per branch terminal).
-        const byBranch = new Map<string, JobCardRow>();
-        for (const j of allJcRows) {
-          if (j.wipKey !== wipKey) continue;
-          if (j.sequence >= jcRow.sequence) continue;
-          if (!j.wipLabel) continue;
-          const bk = j.branchKey ?? "";
-          const cur = byBranch.get(bk);
-          if (!cur || j.sequence > cur.sequence) {
-            byBranch.set(bk, j);
-          }
-        }
-        for (const [, terminal] of byBranch) {
+        for (const terminal of branchEndsBelow(jcRow, allJcRows.filter((j) => j.wipLabel))) {
           const label = terminal.wipLabel!;
           // BUG-2026-04-27-013: cascade consume always decrements (no
           // MAX clamp). If the upstream wip_items row doesn't exist

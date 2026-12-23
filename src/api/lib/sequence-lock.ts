@@ -59,6 +59,8 @@
 // real dependency. The branch dimension is not optional.
 // ---------------------------------------------------------------------------
 
+import { branchEndsBelow, isSideStart } from "./branch-upstream";
+
 /** A step is finished for its department. Both statuses mean done — the same
  *  pair `compliance-report.ts` and the WIP cascade already use. */
 const DONE_STATUSES: ReadonlySet<string> = new Set(["COMPLETED", "TRANSFERRED"]);
@@ -115,6 +117,9 @@ export function sequenceBlockers(
   card: SequenceCard,
   allCards: SequenceCard[],
 ): SequenceBlocker[] {
+  // Foam Cutting starts from raw foam: nothing in its branch comes before it.
+  if (isSideStart({ departmentCode: card.departmentCode ?? allCards.find((c) => c.id === card.id)?.departmentCode })) return [];
+
   const wipKey = card.wipKey ?? "";
   const branchKey = card.branchKey ?? "";
   const mySeq = seqOf(card);
@@ -137,15 +142,10 @@ export function sequenceBlockers(
   //    earlier card in that branch is that terminal's own problem, and listing
   //    it would tell the operator to chase a step that is not next.
   if (branchKey === "") {
-    const terminalByBranch = new Map<string, SequenceCard>();
-    for (const c of chain) {
-      const bk = c.branchKey ?? "";
-      if (bk === "") continue;
-      if (seqOf(c) >= mySeq) continue;
-      const cur = terminalByBranch.get(bk);
-      if (!cur || seqOf(c) > seqOf(cur)) terminalByBranch.set(bk, c);
-    }
-    for (const terminal of terminalByBranch.values()) {
+    const others = chain
+      .filter((c) => (c.branchKey ?? "") !== "")
+      .map((c) => ({ ...c, wipKey }));
+    for (const terminal of branchEndsBelow({ ...card, wipKey }, others)) {
       if (isDone(terminal) || isDead(terminal)) continue;
       out.push(terminal);
     }
