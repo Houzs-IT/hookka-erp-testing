@@ -1,0 +1,148 @@
+// The answers of /api/work-orders and /api/worker/work-order, shared by the
+// server and the screens. "Work order" is the code name; people see
+// "Production Order" (PRD-YYMM-NNN).
+
+export type WorkOrderStatus = "OPEN" | "SENT" | "IN_PROGRESS" | "DONE" | "CANCELLED";
+export type WorkOrderSource = "MRP" | "SCHEDULE" | "MANUAL";
+
+export type WorkOrderNeedOrder = {
+  jobCardId: string;
+  poNo: string;
+  customer: string;
+  due: string | null;
+  qty: number;
+  status: "OPEN" | "ON_ORDER" | "SENT";
+};
+
+export type WorkOrderNeedRow = {
+  key: string;
+  wipCode: string;
+  category: string;
+  model: string;
+  partName: string;
+  sizeLabel: string;
+  fabricCode: string;
+  needQty: number;
+  stockQty: number;
+  onOrderQty: number;
+  toMakeQty: number;
+  firstDue: string | null;
+  orders: WorkOrderNeedOrder[];
+};
+
+export type WorkOrderHeader = {
+  id: string;
+  orderNo: string;
+  barcode: string;
+  dept: string;
+  deptName: string;
+  source: WorkOrderSource;
+  status: WorkOrderStatus;
+  qty: number;
+  doneQty: number;
+  stockQty: number;
+  createdAt: string;
+  createdByName: string;
+  sentAt: string | null;
+  firstDue: string | null;
+};
+
+export type WorkOrderCard = {
+  jobCardId: string;
+  poNo: string;
+  customer: string;
+  isStock: boolean;
+  due: string | null;
+  status: string;
+  completedDate: string | null;
+  workerName: string;
+};
+
+export type WorkOrderLine = {
+  lineNo: number;
+  wipCode: string;
+  partName: string;
+  sizeLabel: string;
+  fabricCode: string;
+  qty: number;
+  doneQty: number;
+  forOrdersQty: number;
+  stockQty: number;
+  barcode: string;
+  cards: WorkOrderCard[];
+};
+
+export type WorkOrderMaterial = {
+  code: string;
+  description: string;
+  uom: string;
+  needed: number;
+  stock: number;
+  onPurchaseOrder: number;
+  short: number;
+  status: "READY" | "WAITING_PO" | "SHORT";
+};
+
+export type WorkOrderDetail = WorkOrderHeader & {
+  lines: WorkOrderLine[];
+  materials: WorkOrderMaterial[];
+};
+
+/** One wip-bulk line without `qty` and `direction`. */
+export type WorkOrderPick = {
+  category: string;
+  model: string;
+  partId: string;
+  deptCode: string;
+  sizeCode?: string | null;
+  anySize?: boolean;
+  specials?: string[];
+  fabricCode?: string | null;
+  divanHeightInches?: number | null;
+  totalHeightInches?: number | null;
+};
+
+export type WorkOrderCreateLine = {
+  jobCardIds?: string[];
+  pick?: WorkOrderPick;
+  needKey?: string;
+  qty?: number;
+};
+
+export type WorkOrderCreateBody = {
+  requestId: string;
+  dept: string;
+  source: WorkOrderSource;
+  markSent?: boolean;
+  dueDate?: string | null;
+  lines: WorkOrderCreateLine[];
+};
+
+export type WorkOrderSkipped = { jobCardId: string; orderNo: string };
+
+/** `id`, `orderNo` and `barcode` are null when every card was already on an
+ *  open production order, so nothing new was opened. */
+export type WorkOrderCreateResult = {
+  id: string | null;
+  orderNo: string | null;
+  barcode: string | null;
+  skipped: WorkOrderSkipped[];
+};
+
+export type WorkOrderLineError = { line: number; field: string; message: string };
+
+export type WorkerWorkOrder = {
+  orderNo: string;
+  dept: string;
+  deptName: string;
+  lines: Pick<
+    WorkOrderLine,
+    "lineNo" | "wipCode" | "partName" | "sizeLabel" | "fabricCode" | "qty" | "doneQty"
+  >[];
+  lineNo: number | null;
+};
+
+export type WorkerWorkOrderComplete = {
+  completed: number;
+  refused: { poNo: string; reason: string }[];
+};
