@@ -1156,18 +1156,28 @@ export default function ProductionPage({
   // the per-dept grid the deptForceShowKeys search exemption for gate 3, which
   // re-surfaces a matched COMPLETED row past the grid's seeded Status hide).
   // 2026-06-23.
+  // HK-0225: a 2+ character search is matched on the server (GET ?q=), which
+  // reads the order however old or completed it is. The unfiltered call is
+  // what returned 500 on prod. A 1-character term stays client-side.
   const searchActive = fltSearch.trim().length > 0;
+  const serverSearch = fltSearch.trim().length >= 2;
+  // "Load more" raises the row limit for the term it was clicked on; a new
+  // term starts again at the server's default.
+  const [searchMore, setSearchMore] = useState({ q: "", rows: 0 });
+  const searchRows = searchMore.q === fltSearch.trim() ? searchMore.rows : 0;
+  const serverSearchFrag = serverSearch ? `&q=${encodeURIComponent(fltSearch.trim())}` : "";
+  const searchLimitFrag = serverSearch && searchRows ? `&searchLimit=${searchRows}` : "";
   const excludeCompletedFrag =
-    clearAllActive || searchActive ? "" : "&excludeCompleted=true";
+    clearAllActive || serverSearch ? "" : "&excludeCompleted=true";
   // Same reasoning for the date window: on standalone dept routes the cold
   // start seeds from=to=today, which would drop a non-today order the operator
   // is searching for. Send NO date window while a search is active so the
   // match survives the server's dueFrom/dueTo filter (gate 2 of 3).
-  const dueFrag = searchActive ? "" : dueQueryFrag;
+  const dueFrag = serverSearch ? "" : dueQueryFrag;
   const baseUrl =
     mode === "dept" && deptCode
-      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}${excludeCompletedFrag}${dueFrag}${serverCatFrag}`
-      : `/api/production-orders?fields=minimal${excludeCompletedFrag}${dueFrag}${serverCatFrag}`;
+      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`
+      : `/api/production-orders?fields=minimal${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`;
   const ordersUrl: string | null = datesSeeded ? baseUrl : null;
   // Phase 5 was reverted on 2026-05-24: the worker-parse path added
   // structured-clone overhead that ate the JSON.parse savings on desktop
@@ -1175,7 +1185,7 @@ export default function ProductionPage({
   // by Phase 6 — server-side KV snapshot cache — which gives every
   // repeat fetch a <200ms response instead of trying to optimise the
   // first-fetch parse cost.
-  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[] }>(
+  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[]; truncated?: boolean; limit?: number; canLoadMore?: boolean }>(
     ordersUrl,
     300,
     // The 8 s poll below usually returns a byte-identical body — reuse the
@@ -5415,6 +5425,7 @@ export default function ProductionPage({
       // companySOId pulls all its compartments); visible grid → the visible po
       // ids. The free-text Search path matches any field, so it can't be
       // pre-scoped — it keeps the full fetch.
+      const searchFrag = q ? `&q=${encodeURIComponent(q)}` : "";
       const FETCH_BASE =
         "/api/production-orders?fields=minimal&include=jobCards";
       let scopeTokens: string[] = [];
@@ -5426,26 +5437,26 @@ export default function ProductionPage({
       if (hasSelectionScope) scopeTokens = Array.from(selSoIds);
       else if (!q && hasGridScope)
         scopeTokens = [...visibleRows.map((r) => r.poId || "").filter(Boolean), ...visibleSoIds];
+      // A typed search is matched on the server and never widens to the whole
+      // org. If the server had to cut the matches, stop: a short packing run
+      // is worse than asking the user to narrow the search.
       const url =
         scopeTokens.length > 0
-          ? `${FETCH_BASE}&scope=${encodeURIComponent(scopeTokens.join(","))}`
-          : FETCH_BASE;
+          ? `${FETCH_BASE}${searchFrag}&scope=${encodeURIComponent(scopeTokens.join(","))}`
+          : `${FETCH_BASE}${searchFrag}`;
       const res = await fetch(url, { credentials: "include" });
       const json = (await res.json().catch(() => null)) as
-        | { success?: boolean; data?: ProductionOrder[] }
+        | { success?: boolean; data?: ProductionOrder[]; truncated?: boolean }
         | null;
-      let all: ProductionOrder[] = json?.success && Array.isArray(json.data) ? json.data : [];
-      // Safety net: a scoped fetch that returned nothing falls back to the full
-      // fetch so packing is never silently short.
-      if (all.length === 0 && url !== FETCH_BASE) {
-        const r2 = await fetch(FETCH_BASE, { credentials: "include" });
-        const j2 = (await r2.json().catch(() => null)) as
-          | { success?: boolean; data?: ProductionOrder[] }
-          | null;
-        all = j2?.success && Array.isArray(j2.data) ? j2.data : [];
+      const all: ProductionOrder[] = json?.success && Array.isArray(json.data) ? json.data : [];
+      if (json?.truncated === true) {
+        toast.warning("Too many matches. Narrow the search so every packing sticker is included.");
+        return [];
       }
       if (all.length === 0) {
-        toast.warning("Could not load production orders.");
+        if (!json?.success) toast.warning("Could not load production orders.");
+        else if (q) toast.warning("Nothing found for that search.");
+        else toast.warning("Nothing found for the selected orders.");
         return [];
       }
       let scoped: ProductionOrder[];
@@ -7212,6 +7223,21 @@ export default function ProductionPage({
       {/* Filter bar — applies to Overview matrix AND all dept sub-tabs.
           While the response is in-flight the page shows a spinner below.
           The "Refresh" button forces a re-fetch. */}
+      {ordersResp?.truncated === true && (
+        <div className="text-xs text-amber-700 flex items-center gap-2">
+          {`Showing the newest ${ordersResp?.limit ?? ""} matches. Type more to narrow the search.`}
+          {ordersResp?.canLoadMore === true && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={ordersFetching()}
+              onClick={() => setSearchMore({ q: fltSearch.trim(), rows: (ordersResp?.limit ?? 0) + 200 })}
+            >
+              Load more
+            </Button>
+          )}
+        </div>
+      )}
       <div className="rounded-lg border border-[#E6E0D9] bg-white p-3 flex flex-wrap gap-2 items-center">
         <input
           type="text"
