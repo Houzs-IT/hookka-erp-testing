@@ -699,7 +699,7 @@ export function genDoItemId(): string {
 
 // HK-0225: every line of a DO save in one INSERT. The adapter's batch() sends
 // each statement as its own round trip, so one INSERT per line made the save
-// slower by one trip per line. Same rows, same order, same transaction.
+// slower by one trip per line.
 type DoItemInsertRow = {
   id: string;
   productionOrderId: string;

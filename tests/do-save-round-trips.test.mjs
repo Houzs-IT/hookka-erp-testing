@@ -2,22 +2,23 @@
 // do-save-round-trips.test.mjs — HK-0225 / BUG-2026-12-24-853.
 //
 // The Postgres adapter's batch() sends every statement as its own awaited
-// round trip (supabase-compat.ts runBatch). A DO save wrote one
-// `INSERT INTO delivery_order_items` per line, so the save grew by one round
-// trip per line. The lines now go in ONE multi-row INSERT.
+// round trip (supabase-compat.ts runBatch), so a DO save puts all its lines
+// in ONE multi-row INSERT (200 rows per statement).
 //
 // Behavioural: drives the real create and update against a fake DB that
-// records each batch, and checks both the statement count and that the values
-// bound are the same rows, in the same order, as before.
+// records each batch, and checks the statement count, the column list and
+// the values bound, row by row in line order.
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+const src = (p) => pathToFileURL(resolve(process.cwd(), p)).href;
 const { createDeliveryOrderForPOs, applyDeliveryOrderUpdate } = await import(
-  pathToFileURL(resolve(process.cwd(), "src/api/routes/delivery-orders/_helpers.ts")).href
+  src("src/api/routes/delivery-orders/_helpers.ts")
 );
+const { translateSql } = await import(src("src/api/lib/supabase-compat.ts"));
 
 const DO_ROW = {
   id: "do-1",
@@ -90,12 +91,16 @@ const line = (n) => ({
   rackingNumber: `Rack ${n}`,
   packingStatus: "PACKED",
 });
-// The 13 columns, in the INSERT's column order, as each single-row INSERT bound them.
+// One line's 13 values, in the INSERT's column order.
 const row = (n, doId) => [
   `doi-${n}`, doId, `po-${n}`, `PO-${n}`, `CODE-${n}`, `Bed ${n}`, "Q", `FAB-${n}`, n, 0.5, `Rack ${n}`, "PACKED", `SO-${n}`,
 ];
 const itemInserts = (batch) => batch.filter((s) => /^INSERT INTO delivery_order_items\b/.test(s.sql));
 const TUPLE = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+const insertSql = (rows) =>
+  "INSERT INTO delivery_order_items ( id, deliveryOrderId, productionOrderId, poNo, productCode, " +
+  "productName, sizeLabel, fabricCode, quantity, itemM3, rackingNumber, packingStatus, salesOrderNo ) VALUES " +
+  Array(rows).fill(TUPLE).join(", ");
 
 test("create: 3 lines go in one INSERT with the same rows in the same order", async () => {
   const { c, batches } = fakeCtx();
@@ -110,9 +115,9 @@ test("create: 3 lines go in one INSERT with the same rows in the same order", as
   const doId = batch.find((s) => /^INSERT INTO delivery_orders\b/.test(s.sql)).args[0];
   const inserts = itemInserts(batch);
   assert.equal(inserts.length, 1, "one statement for all lines");
-  assert.ok(inserts[0].sql.endsWith(`VALUES ${TUPLE}, ${TUPLE}, ${TUPLE}`), inserts[0].sql);
+  assert.equal(inserts[0].sql, insertSql(3));
   assert.deepEqual(inserts[0].args, [...row(1, doId), ...row(2, doId), ...row(3, doId)]);
-  // 3 PO locks + race guard + DO header + lines (was 3 + 1 + 1 + 3 = 8).
+  // 3 PO locks + race guard + DO header + lines.
   assert.equal(batch.length, 6);
   // The stock guard still runs first, the header before its lines.
   assert.match(batch[0].sql, /^SELECT pg_advisory_xact_lock/);
@@ -125,11 +130,11 @@ test("edit: 3 replaced lines go in one INSERT after the DELETE, same rows", asyn
   const res = await applyDeliveryOrderUpdate(c, "do-1", { remarks: "x", items: [line(1), line(2), line(3)] });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   const batch = batches[0];
-  // UPDATE + status guard + DELETE + lines (was 3 + 3 = 6).
+  // UPDATE + status guard + DELETE + lines.
   assert.equal(batch.length, 4);
   assert.match(batch[0].sql, /^UPDATE delivery_orders SET/);
   assert.equal(batch[2].sql, "DELETE FROM delivery_order_items WHERE deliveryOrderId = ?");
-  assert.ok(batch[3].sql.endsWith(`VALUES ${TUPLE}, ${TUPLE}, ${TUPLE}`), batch[3].sql);
+  assert.equal(batch[3].sql, insertSql(3));
   assert.deepEqual(batch[3].args, [...row(1, "do-1"), ...row(2, "do-1"), ...row(3, "do-1")]);
 });
 
@@ -139,4 +144,27 @@ test("edit: removing every line still deletes and inserts nothing", async () => 
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(itemInserts(batches[0]).length, 0);
   assert.ok(batches[0].some((s) => s.sql === "DELETE FROM delivery_order_items WHERE deliveryOrderId = ?"));
+});
+
+test("edit: 201 lines go in two INSERTs, 200 rows then 1, in line order", async () => {
+  const { c, batches } = fakeCtx();
+  const lines = Array.from({ length: 201 }, (_, i) => line(i + 1));
+  const res = await applyDeliveryOrderUpdate(c, "do-1", { items: lines });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const inserts = itemInserts(batches[0]);
+  assert.deepEqual(inserts.map((s) => s.sql), [insertSql(200), insertSql(1)]);
+  assert.deepEqual(inserts[0].args.slice(0, 13), row(1, "do-1"));
+  assert.deepEqual(inserts[0].args.slice(-13), row(200, "do-1"));
+  assert.deepEqual(inserts[1].args, row(201, "do-1"));
+  assert.equal(inserts[0].args.length, 200 * 13);
+});
+
+test("the 3-line INSERT reaches Postgres with snake_case columns and $1..$39 in order", () => {
+  const n = (from) => "(" + Array.from({ length: 13 }, (_, i) => "$" + (from + i)).join(", ") + ")";
+  assert.equal(
+    translateSql(insertSql(3)),
+    "INSERT INTO delivery_order_items ( id, delivery_order_id, production_order_id, po_no, product_code, " +
+      "product_name, size_label, fabric_code, quantity, item_m3, racking_number, packing_status, sales_order_no ) VALUES " +
+      [n(1), n(14), n(27)].join(", "),
+  );
 });
