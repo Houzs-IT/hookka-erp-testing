@@ -38,7 +38,7 @@ Purpose: keep GitHub-side project files organized as Hookka ERP moves toward a l
 
 ## Current baseline
 
-The repository already has GitHub Actions for production deploy, canary deploys on pull requests, staging sync, backups, scheduled reports, mail/outbox processing, audit replay, dashboard snapshot rebuilds, QC cron, bundle baseline refresh, and other operational jobs. The repo also already has a living bug report/history system in `docs/BUG-HISTORY.md`; do not duplicate that with a GitHub issue template unless the team later wants external/operator issue intake.
+The repository already has GitHub Actions for production deploy, canary deploys on pull requests, staging sync, backups, scheduled reports, mail/outbox processing, audit replay, dashboard snapshot rebuilds, QC cron, and other operational jobs. The repo also already has a living bug report/history system in `docs/BUG-HISTORY.md`; do not duplicate that with a GitHub issue template unless the team later wants external/operator issue intake.
 
 The next improvement is not to move files around for neatness. The next improvement is to make PRs and workflows easier to review by adding standard templates and keeping each workflow's purpose clear.
 
