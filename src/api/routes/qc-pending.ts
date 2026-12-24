@@ -564,7 +564,7 @@ function buildInspectionStatements(
   ];
 
   // One statement for all lines: the batch waits for each statement in turn, and
-  // one per line made a full day's run last over a minute (BUG-2026-12-25-960).
+  // one per line made a full day's run last over a minute (BUG-2026-12-25-996).
   if (items.length) {
     stmts.push(
       db

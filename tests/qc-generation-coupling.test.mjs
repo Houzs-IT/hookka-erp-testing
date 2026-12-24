@@ -1239,7 +1239,7 @@ test("numbers keep climbing across runs and survive a deleted slot", async () =>
   assert.notEqual(third, first);
 });
 
-test("BUG-2026-12-25-960: all lines of a checklist go in with ONE statement, each with its own id", async () => {
+test("BUG-2026-12-25-996: all lines of a checklist go in with ONE statement, each with its own id", async () => {
   // The batch waits for every statement in turn. One per line made a full day's
   // run (25 inspections) last longer than the trigger waited.
   const db = makeDb({
