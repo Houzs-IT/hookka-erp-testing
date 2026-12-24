@@ -63,6 +63,8 @@ export type WorkOrderCard = {
   customer: string;
   isStock: boolean;
   due: string | null;
+  /** The job card's own, or DONE_BEFORE: finished on this order, and has to be
+   *  made again since (damaged). It still counts as done here. */
   status: string;
   completedDate: string | null;
   workerName: string;

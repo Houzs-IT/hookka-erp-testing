@@ -54,7 +54,7 @@ import { planDamaged, type DamagedPlan } from "../lib/order-pieces";
 import { ensurePendingMigrations } from "./production-orders/_helpers";
 import { isDeadStockOrder } from "../lib/dead-stock-marks";
 import { applyDeadStockFg, loadDeadStockOptions, loadDeadStockShelf, type DeadStockLine } from "../lib/dead-stock-fg";
-import { bumpPoListCacheVersion } from "../lib/po-list-cache";
+import { invalidateProductionListCaches } from "../lib/po-list-cache";
 
 const app = new Hono<Env>();
 
@@ -319,7 +319,10 @@ app.post("/fg-bulk", async (c) => {
       resource: "stock-adjustments", resourceId: requestId, action: "create",
       after: { type: "FG", deadStock: out.saved },
     });
-    await bumpPoListCacheVersion(c, getOrgId(c));
+    // The adjustment is saved: a failed cache wipe must not turn it into an error.
+    await invalidateProductionListCaches(c, getOrgId(c)).catch((e: unknown) => {
+      console.error("[stock-adjustments] saved, but the sheets could not be refreshed", e);
+    });
     await dropFgStockSnapshot(c.var.DB, getOrgId(c));
   }
   return c.json({ success: true, data: out.saved, replayed: out.replayed }, out.replayed ? 200 : 201);

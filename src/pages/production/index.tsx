@@ -5851,6 +5851,7 @@ export default function ProductionPage({
   // production orders existed get their number this way and stay Sent.
   const orderRequest = useRef({ key: "", id: "" });
   const [swapIds, setSwapIds] = useState<string[] | null>(null);
+  const [swapToken, setSwapToken] = useState(0);
   const createOrderForSelected = useCallback(async () => {
     const picked = new Set(selectedDeptRows.map((r) => r.jobCardId));
     const rows = deptRows.filter((r) => picked.has(r.jobCardId) && !r.workOrderNo && !["COMPLETED", "TRANSFERRED"].includes(r.status));
@@ -7675,6 +7676,7 @@ export default function ProductionPage({
             // Batch-action multi-select. Adds the checkbox column on the
             // left + populates `selectedDeptRows` for the toolbar below.
             selectable
+            clearSelectionToken={swapToken}
             onSelectionChange={(rows: DeptRow[]) =>
               setSelectedDeptRows(
                 rows.map((r) => ({
@@ -7787,7 +7789,7 @@ export default function ProductionPage({
           />
         </div>
       )}
-      {swapIds && <SwapPieces jobCardIds={swapIds} onClose={() => setSwapIds(null)} onSwapped={() => { setSwapIds(null); setSelectedDeptRows([]); setNumbersNonce((n) => n + 1); invalidateCachePrefix("/api/work-orders"); invalidateCachePrefix("/api/production-orders"); void fetchOrders(); }} />}
+      {swapIds && <SwapPieces jobCardIds={swapIds} onClose={() => setSwapIds(null)} onSwapped={() => { setSwapIds(null); setSelectedDeptRows([]); setSwapToken((n) => n + 1); setNumbersNonce((n) => n + 1); invalidateCachePrefix("/api/work-orders"); invalidateCachePrefix("/api/production-orders"); void fetchOrders(); }} />}
 
       {/* Batch dialogs — mounted at page level so they overlay everything */}
       <ApplyBatchDateDialog

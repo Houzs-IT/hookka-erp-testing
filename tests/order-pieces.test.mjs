@@ -243,6 +243,7 @@ t("a damaged piece leaves WIP, is needed again, and is made again with new mater
   assert.deepEqual({ ...adj }, { reason: "DAMAGED", q: -1, n: "SO-a-01, Webbing done" });
   const done = ok(await call("GET", `/api/work-orders/${doc.id}`));
   assert.deepEqual([done.status, done.qty, done.doneQty], ["DONE", 1, 1], "its production order did make it");
+  assert.deepEqual([done.lines[0].doneQty, done.lines[0].cards[0].status], [1, "DONE_BEFORE"], "BUG-885: the line says the same");
   assert.equal((await need(call, "WOOD_CUT")).toMakeQty, 1);
   assert.equal((await damaged(call, card, "same")).body.replayed, true);
   assert.equal(count(db, "stock_adjustments"), 1);

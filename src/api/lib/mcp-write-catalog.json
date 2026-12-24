@@ -16184,7 +16184,7 @@
    "method": "POST",
    "path": "/api/stock-adjustments",
    "module": "stock-adjustments",
-   "file": "src/api/routes/stock-adjustments.ts:367",
+   "file": "src/api/routes/stock-adjustments.ts:370",
    "permissions": [
     "inventory:create"
    ],
