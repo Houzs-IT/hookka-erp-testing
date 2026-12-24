@@ -76,6 +76,9 @@ async function finishOrders(
   );
 
   await db.batch([
+    // Two saves can finish one order at once: the second waits here, then sees
+    // the first one's lot and ledger rows. Sorted, so they cannot deadlock.
+    db.prepare(`SELECT id FROM production_orders WHERE id IN (${marks(ids)}) ORDER BY id FOR UPDATE`).bind(...ids),
     ...boxes.statements,
     ...(lots.length > 0 ? [insertLots(db, lots)] : []),
     buildFgUnitBatchStampStatement(db, ids),

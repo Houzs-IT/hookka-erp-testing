@@ -101,7 +101,8 @@ function d1(sqlite) {
         db.trips++;
         db.before(sql);
         db.log.push(sql);
-        const st = sqlite.prepare(sql);
+        // Row locks are Postgres only; SQLite has one writer at a time.
+        const st = sqlite.prepare(sql.replace(/ FOR UPDATE$/, ""));
         if (isRead || /\bRETURNING\b/i.test(sql)) {
           const results = st.all(...args);
           return { success: true, results, meta: { changes: results.length } };
@@ -1049,6 +1050,17 @@ const racks = (w) => ({
   slots: w.rows("SELECT id, status FROM rack_locations ORDER BY id").map((r) => `${r.id} ${r.status}`),
 });
 const boxOf = (i, more) => ({ rackLocationId: "floor", productionOrderId: `po${i}`, productName: "P1", qty: 1, notes: `SO so${i}`, ...more });
+
+test("two saves that finish the same orders wait for each other, always in the same order", async () => {
+  const w = finishing(3);
+  await w.save(pack([2, 0, 1]));
+  const locked = w.db.log.findIndex((sql) => /FROM production_orders .* ORDER BY id FOR UPDATE$/.test(sql));
+  const firstWrite = w.db.log.findIndex((sql) => /INSERT INTO (fg_units|fg_stock_events|fg_batches)/.test(sql));
+  assert.ok(locked >= 0 && locked < firstWrite, `lock at ${locked}, first finished-goods write at ${firstWrite}`);
+  const claimed = w.rows("SELECT po_id, wip_key, dept_code FROM rm_consume_marks ORDER BY rowid").map((m) => `${m.po_id}|${m.wip_key}|${m.dept_code}`);
+  assert.ok(claimed.length > 2);
+  assert.deepEqual(claimed, [...claimed].sort());
+});
 
 test("goods finished without a rack land on the Floor, once; a rack already picked stays", async () => {
   const w = racking(4);

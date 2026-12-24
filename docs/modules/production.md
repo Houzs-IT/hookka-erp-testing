@@ -97,7 +97,7 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 | `app.post("/packing-rack-tokens")` | `production-orders.ts:1642` | Authed /p/ piece-token mint (batched) |
 | `GET /overdue-counts` | `production-orders.ts:393` | Server overdue set behind the grid chips |
 | `deriveTopLevelWipKey` / `breakBomIntoWips` | `src/api/lib/bom-wip-breakdown.ts:125 / 350` | THE wipKey formula / BOM → job-card WIPs |
-| `consumeRawMaterialsForJobCard` / `consumeRawMaterialsForPO` / `postJobCardLabor` | `src/api/lib/po-cost-cascade.ts:1360 / 1375 / 1557` | RM deducted per WIP at each job-card completion (2026-11-23) / whole-PO safety net at PO completion / labour GL posting |
+| `consumeRawMaterialsForJobCard` / `consumeRawMaterialsForPO` / `postJobCardLabor` | `src/api/lib/po-cost-cascade.ts:1368 / 1383 / 1565` | RM deducted per WIP at each job-card completion (2026-11-23) / whole-PO safety net at PO completion / labour GL posting |
 | `computeRequiredLines` | `src/api/lib/po-cost-cascade.ts:936` | THE required-qty calculation shared by RM deduction and the MRP |
 | `applyPackingRack` | `src/api/lib/packing-rack-write.ts:71` | Rack set/clear + rack_items occupancy mirror |
 | `PUT /templates/:id` / `POST /templates/bulk-process-edit` | `src/api/routes/bom.ts:598 / 754` | BOM template update / batch process edit |

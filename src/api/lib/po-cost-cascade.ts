@@ -1207,7 +1207,8 @@ export async function consumeRawMaterials(
     if (taking.length === 0) return results;
 
     const taken = await planFifo(db, taking);
-    const marks = [...slices.values()];
+    // Sorted: two saves that claim the same slices wait in turn, no deadlock.
+    const marks = [...slices].sort(([a], [b]) => a.localeCompare(b)).map(([, mark]) => mark);
     try {
       await db.batch([
         db
