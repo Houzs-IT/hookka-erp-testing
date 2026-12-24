@@ -8287,6 +8287,8 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 - [ ] MRP WIP to Make: tick rows, customer date, clearer "Expected DD", share between orders (own barcode each); staging
 - [ ] Production order: choose the production date when it is opened, change it later (list, order, bulk); Print from the list; MRP hides what is already ordered; "Orders due up to"; staging
 - [ ] A dropped connection must not show "0 to make" (BUG-2026-12-24-892); leg has to be picked; staging
+- [ ] A finished order from stock is found in the sheet's own Search box; SO ID is the customer's order (BUG-2026-12-24-893); staging
+- [ ] Inventory product panel: pieces on hand per variant with their orders; total value RMNaN (BUG-2026-12-24-894, also on production); staging, then main on the owner's OK
 - [ ] Fastest way to count stock for every situation: propose a design
 - [ ] Review the UI of all functions and check the rest of the system for problems
 - [ ] FG out of a piece an order owns; a lower Stock Take count of pieces orders own

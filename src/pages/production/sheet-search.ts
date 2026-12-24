@@ -1,0 +1,24 @@
+// The sheet's own Search box filters the loaded rows, and finished work is not
+// loaded. An order number typed there is therefore also asked from the server,
+// so an order filled from stock (finished the moment it gets its pieces) is found.
+import type { ProductionOrder } from "./types";
+
+type Numbers = Pick<ProductionOrder, "id" | "poNo"> &
+  Partial<Pick<ProductionOrder, "companySOId" | "companyCOId" | "customerPOId" | "customerSO">>;
+
+/** The term to ask the server for, or "" when it does not look like a number. */
+export const orderNumberTerm = (typed: string): string => (/\d{3}/.test(typed) ? typed.trim() : "");
+
+/** The orders whose NUMBER has the term and that are not loaded yet. A model
+ *  such as 5530 must not bring back years of finished sofas. */
+export function foundByNumber<T extends Numbers>(found: T[], term: string, loaded: ReadonlySet<string>): T[] {
+  const q = term.toLowerCase();
+  if (!q) return [];
+  return found.filter((o) =>
+    !loaded.has(o.id) && [o.poNo, o.companySOId, o.companyCOId, o.customerPOId, o.customerSO].some((v) => (v ?? "").toLowerCase().includes(q)));
+}
+
+/** A bed taken from stock keeps its stock number (SOH-…). On the sheet it is
+ *  the customer's order. */
+export const shownOrderNo = (row: { soId: string; salesOrderNo: string }): string =>
+  row.soId.startsWith("SOH-") && row.salesOrderNo ? row.salesOrderNo : row.soId;

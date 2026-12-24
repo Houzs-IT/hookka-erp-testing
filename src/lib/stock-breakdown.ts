@@ -670,17 +670,19 @@ function fmtQty(n: number): string {
  * uncosted one.
  */
 export function fgUnitCostSen(
-  batchUnitCostSen: number | null | undefined,
-  productionOrderUnitCostSen: number | null | undefined,
+  // The live cost column has 4 decimals and comes back as text: added as it is, the total
+  // read "RMNaN" (BUG-2026-12-24-894).
+  batchUnitCostSen: number | string | null | undefined,
+  productionOrderUnitCostSen: number | string | null | undefined,
 ): number | null {
   if (batchUnitCostSen !== null && batchUnitCostSen !== undefined) {
-    return batchUnitCostSen;
+    return Number(batchUnitCostSen);
   }
   if (
     productionOrderUnitCostSen !== null &&
     productionOrderUnitCostSen !== undefined
   ) {
-    return productionOrderUnitCostSen;
+    return Number(productionOrderUnitCostSen);
   }
   return null;
 }

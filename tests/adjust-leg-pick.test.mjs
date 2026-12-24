@@ -20,3 +20,10 @@ test("the leg is asked, never filled in", () => {
   assert.equal(fgLine(catalog.fg, none).legHeightInches, null);
   assert.equal(fgLine(catalog.fg, changePick(catalog, p, { leg: "1" })).legHeightInches, 1);
 });
+
+test("a cost that comes back as text still adds up (BUG-2026-12-24-894)", async () => {
+  const { fgUnitCostSen } = await import("../src/lib/stock-breakdown.ts");
+  const costs = [fgUnitCostSen(null, "7270.50"), fgUnitCostSen("100.25", null), fgUnitCostSen(null, null)];
+  assert.equal(costs.reduce((s, c) => s + (c ?? 0), 0), 7370.75);
+  assert.equal(costs[2], null);
+});
