@@ -411,8 +411,6 @@ export default function MobileHome() {
   // salesThisMonthSen / invoicesThisMonthSen match the desktop KPI rail.
   const { data: overview, error: overviewError } = useCachedJson<OverviewResp>(
     `/api/dashboard/overview?period=${period}`,
-    300,
-    { retryStale: true },
   );
   // Bedframe / Sofa split + Department Revenue (owner 2026-10-15) — the
   // desktop dashboard's revenue-split feed. Gated like the other heavy
