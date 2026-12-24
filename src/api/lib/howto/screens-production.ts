@@ -78,6 +78,11 @@ const DEPT_COMMON: ScreenAction[] = [
     does: "Clears every page filter (search, customer, state, category, dates, overdue chip) and every column filter saved in the grid below.",
   },
   {
+    label: "Load all history",
+    kind: "button",
+    does: "Clears the filters, then also loads older completed, transferred and cancelled orders. A large download that takes a while.",
+  },
+  {
     label: "Sent",
     kind: "toggle",
     does: `Leftmost tick column ("Tick when handed to the floor"). Ticking stamps the job card as Sent now; unticking clears it. Saves through PATCH /api/production-orders/:id.`,
@@ -229,6 +234,7 @@ export const SCREENS: ScreenEntry[] = [
       DEPT_COMMON.find((a) => a.label === "Sofa ⚠")!,
       DEPT_COMMON.find((a) => a.label === "Clear overdue filter")!,
       DEPT_COMMON.find((a) => a.label === "Clear all")!,
+      DEPT_COMMON.find((a) => a.label === "Load all history")!,
       { label: "Cards", kind: "toggle", does: "Shows each order as a card with one pill per department (default)." },
       { label: "Grid", kind: "toggle", does: "Shows the classic matrix: one row per order, one column per department, with sortable / filterable column headers." },
       {

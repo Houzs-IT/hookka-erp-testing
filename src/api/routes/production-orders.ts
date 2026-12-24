@@ -1109,7 +1109,7 @@ app.get("/", async (c) => {
     return c.json({ success: true, data, total: data.length });
   }
 
-  // History list ("Clear all" drops excludeCompleted): every order ever made
+  // History list ("Load all history" drops excludeCompleted): every order ever made
   // with its cards. As one string it failed on prod (`Invalid string length`,
   // 7,851 orders / 105k cards, 2026-12-24), so it is streamed in batches and
   // skips the snapshot + KV caches, which both need the whole body.
