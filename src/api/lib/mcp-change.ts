@@ -325,7 +325,6 @@ export function enforceCatalogRoute(r: CatalogRoute): CatalogRoute {
 }
 
 export const CATALOG: readonly CatalogRoute[] = (catalog as unknown as { routes: CatalogRoute[] }).routes.map(enforceCatalogRoute);
-export const CATALOG_TOTALS = (catalog as unknown as { totals: Record<string, number> }).totals;
 
 const SEG = "[A-Za-z0-9._~()-]{1,120}"; // ( ) as in bom-tpl-1003-(K); mcp-access.ts CANONICAL_SEGMENT takes them too
 /** "/api/x/:id/:act{cancel|start|end}" → a regex with one group per param. */
