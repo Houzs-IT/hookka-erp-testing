@@ -209,9 +209,9 @@ app.get("/", async (c) => {
   // A pre-fix body has no such key, and the card would render "—" until the 60s
   // TTL rolled; bumping the version makes that window zero.
   // A reader that cannot ask again (board report, MCP summaries) sends dayCopy=1:
-  // it gets today's copy of a closed period, in a KV entry of its own.
-  const crossDayCopy = isPastMonth && c.req.query("dayCopy") !== "1";
-  const kvKey = `dashboard:overview:${orgId}:${overviewV}:${period}${isPastMonth && !crossDayCopy ? ":day" : ""}`;
+  // it gets a copy built today, in a KV entry of its own.
+  const crossDayCopy = c.req.query("dayCopy") !== "1";
+  const kvKey = `dashboard:overview:${orgId}:${overviewV}:${period}${crossDayCopy ? "" : ":day"}`;
   const computeOverview = async () => {
     const db = c.var.DB;
     // Malaysia's date at 00:00 (Workers' local clock is UTC) — owner 2026-11-20.
@@ -2249,22 +2249,31 @@ app.get("/", async (c) => {
     };
   };
 
+  // Capture today's daily STATE snapshot (Backlog / Active Jobs / Workforce) so
+  // future past-month views can show the true figure. Only from a payload just
+  // computed (a stored copy can be yesterday's), and never from a past month,
+  // whose state widgets may be overridden from an older snapshot.
+  const computeLive = async () => {
+    const payload = await computeOverview();
+    if (!isPastMonth) captureTodayState(payload);
+    return payload;
+  };
   // A month / quarter / year (the new dashboard never asks for "all") gets a
   // saved copy in the database behind the KV copy, reused until a source table
   // changes: a cold one cost ~2.3s (measured on staging 2026-10-22). "all" has
-  // its own snapshot above. Keyed by day because the payload has "today"
-  // figures; a closed period keeps one copy across days (readOverviewFeed).
+  // its own snapshot above. The page's copy is reused across days
+  // (readOverviewFeed).
   const useFeedSnapshot = dp.kind !== "all";
   const data = await cached(c, kvKey, 60, async () => {
-    if (!useFeedSnapshot) return computeOverview();
+    if (!useFeedSnapshot) return computeLive();
     await ensureFeedSnapshotTable(c.var.DB);
     // `stale` rides in the KV copy too, which onRevalidated drops once the
     // rebuild lands (same as the prototype feed).
     return readOverviewFeed(
       c.var.DB,
       orgId,
-      { version: overviewV, period, todayYmd: todayISOTop, closed: crossDayCopy, sourceTables: OVERVIEW_SOURCE_TABLES },
-      computeOverview,
+      { version: overviewV, period, todayYmd: todayISOTop, crossDay: crossDayCopy, sourceTables: OVERVIEW_SOURCE_TABLES },
+      computeLive,
       c,
       () => invalidate(c, kvKey),
     );
@@ -2292,15 +2301,6 @@ app.get("/", async (c) => {
     } catch (e) {
       console.warn("[dashboard-snapshot] write-back failed:", e);
     }
-  }
-
-  // Capture today's daily STATE snapshot (Backlog / Active Jobs / Workforce)
-  // so future past-month views can show the true figure. Only when `data`
-  // reflects LIVE state — i.e. NOT a past month (a past-month payload may
-  // carry state widgets overridden from an older snapshot, which must never
-  // be recorded as today). All-time and the current month both qualify.
-  if (!isPastMonth) {
-    captureTodayState(data as Record<string, unknown>);
   }
 
   return c.json({ success: true, ...data });

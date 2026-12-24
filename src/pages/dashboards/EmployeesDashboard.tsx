@@ -110,7 +110,7 @@ function Seg<T extends string>({ value, options, onChange }: { value: T; options
 }
 
 export function EmployeesDashboard({ period }: { period: Period }) {
-  const { data, loading } = useCachedJson<Feed>("/api/dashboard/prototype");
+  const { data, loading } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
   const { hasPermission } = usePermissions();
   const tHours = useSeriesToggle();
   const canSalary = hasPermission("payroll", "read");

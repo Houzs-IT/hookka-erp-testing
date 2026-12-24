@@ -447,8 +447,9 @@ export async function withSnapshot<T extends Record<string, unknown>>(
     // Called when this request is answered with the stale copy (the
     // staleWhileRevalidate path), with the source watermark that copy was
     // built from and the newest source change now, both ISO (null when
-    // unreadable). Lets a route tell its page to ask again once the
-    // rebuild has landed (owner 2026-11-10, src/lib/stale-refresh.ts).
+    // unreadable, or when the copy is only past maxAgeMs). Lets a route tell its
+    // page to ask again once the rebuild has landed (owner 2026-11-10,
+    // src/lib/stale-refresh.ts).
     onServedStale?: (copy: { builtFrom: string | null; sourceMax: string | null }) => void;
     probeBudgetMs?: number;
   },
@@ -545,7 +546,9 @@ export async function withSnapshot<T extends Record<string, unknown>>(
   // up waitUntil + onRevalidated (concurrent stale reads just serve the copy).
   if (snap && waitUntil) {
     waitUntil(startRefreshUnlessRunning(signature));
-    opts?.onServedStale?.({ builtFrom: isoOrNull(snap.builtFrom), sourceMax: isoOrNull(currentMax) });
+    // A copy that is only too old may already hold the newest source change, so
+    // its watermark would tell the page to stop asking before the rebuild lands.
+    opts?.onServedStale?.({ builtFrom: isoOrNull(snap.builtFrom), sourceMax: snapTooOld ? null : isoOrNull(currentMax) });
     return snap.data as T;
   }
 
