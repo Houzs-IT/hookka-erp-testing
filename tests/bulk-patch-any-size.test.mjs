@@ -443,6 +443,14 @@ test("a single PATCH answers with the order, and names a stock movement that fai
   assert.equal(w.card("jc1").status, "COMPLETED");
 });
 
+test("a bulk save names a failed stock movement where the screen's toast reads it", async () => {
+  const w = manyOrders(2);
+  w.sqlite.exec("DROP TABLE rm_consume_marks");
+  const { body } = await w.save([0, 1].map((i) => ({ poId: `po${i}`, jobCardId: `jc${i}`, ...DONE })));
+  assert.deepEqual(body.results.map((r) => r.success), [true, true]);
+  assert.match(body.movementErrors.join(), /Raw-material consumption failed/);
+});
+
 test("a save that would outlive the browser stops between chunks, and applying again finishes it", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T00:00:00Z") });
   const w = manyOrders(250);

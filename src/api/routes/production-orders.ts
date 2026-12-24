@@ -4005,7 +4005,9 @@ app.post("/bulk-patch", async (c) => {
     }
   }
 
-  return c.json({ success: true, results });
+  // api-client's global toast reads movementErrors at the top level only.
+  const movementErrors = [...new Set(results.flatMap((r) => r.movementErrors ?? []))];
+  return c.json({ success: true, results, ...(movementErrors.length > 0 && { movementErrors }) });
 });
 
 app.put("/:id", async (c) => {
