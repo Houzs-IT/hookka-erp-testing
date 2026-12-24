@@ -141,8 +141,8 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
       const found = [];
       for (const { code } of plan) {
         const res = await fetch("/api/work-orders/materials", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dept: code, lines: linesOf(code) }) });
-        const j = (await res.json()) as { data?: WorkOrderMaterialsResult; error?: string };
-        if (!res.ok || !j.data) { toast.error(`${deptLabel(code)}: ${j.error ?? "the materials could not be checked."}`); return; }
+        const j = (await res.json()) as { data?: WorkOrderMaterialsResult; error?: string; errors?: { line: number; message: string }[] };
+        if (!res.ok || !j.data) { toast.error(`${deptLabel(code)}: ${[j.error ?? "The materials could not be checked.", ...(j.errors ?? []).slice(0, 3).map((e) => `Line ${e.line}: ${e.message}`)].join(" ")}`); return; }
         found.push({ dept: code, result: j.data });
       }
       setChecked({ key: planKey, found });
@@ -234,7 +234,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
             {canCreate && (
               <div className="flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-1.5 text-xs text-[#6B7280]">Finish by <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="h-8 w-36 text-xs" /></label>
-                <label className="flex items-center gap-1.5 text-xs text-[#6B7280]" title="Leave empty for one order">Pieces per order <Input type="number" min="1" value={split} placeholder="All" onChange={(e) => setSplit(e.target.value)} className="h-8 w-20 text-xs" /></label>
+                <label className="flex items-center gap-1.5 text-xs text-[#6B7280]" title="Leave empty for one order; over 1000 pieces it is split by itself">Pieces per order <Input type="number" min="1" value={split} placeholder="All" onChange={(e) => setSplit(e.target.value)} className="h-8 w-20 text-xs" /></label>
                 <Button variant="outline" size="sm" disabled={saving || !rows.some((r) => r.toMakeQty)} onClick={() => (shown.current ?? rows).filter((r) => r.toMakeQty).forEach((r) => type(r, String(r.toMakeQty)))}>Fill in all to make</Button>
                 <Button variant="outline" size="sm" disabled={saving || checking || wrong || !total} onClick={() => void checkMaterials()}>{checking ? "Checking…" : "Check materials"}</Button>
                 <Button variant="outline" size="sm" disabled={saving || wrong || !total} onClick={() => void submit(false)}>{jobs.length > 1 ? `Create ${jobs.length} orders` : "Create"}</Button>
