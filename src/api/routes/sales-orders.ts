@@ -67,7 +67,7 @@ import {
 import { bumpPoListCacheVersion } from "../lib/po-list-cache";
 import { describeReturn, ensureSpareWipTables, loadSpareMarks, NOT_FROM_SPARE_SQL, planSpareReturn } from "../lib/spare-wip-store";
 import { giveSpareToOrder, offerStockToOrders, spareActor, type SpareResult } from "../lib/spare-wip-hooks";
-import { heldByOrders, openOrdersHolding } from "../lib/work-order-tables";
+import { onProductionOrder, openOrdersHolding } from "../lib/work-order-tables";
 import { loadDeliveredItemsValueSen } from "../lib/do-value";
 import {
   buildProductionRebuild,
@@ -4186,7 +4186,7 @@ app.put("/:id", async (c) => {
             companySODate: merged.companySODate,
           })
         ) {
-          return c.json({ success: false, code: "ON_PRODUCTION_ORDER", error: heldByOrders(held) }, 409);
+          return c.json(onProductionOrder(held), 409);
         }
         keepProduction = true;
       }
@@ -6178,7 +6178,7 @@ app.patch("/:id/fabric", async (c) => {
             ["FAB_CUT", "FAB_SEW", "UPHOLSTERY", "PACKING"].includes(jc.departmentCode ?? "")))
         .map((jc) => jc.id),
     });
-    if (held.length > 0) return c.json({ success: false, code: "ON_PRODUCTION_ORDER", error: heldByOrders(held) }, 409);
+    if (held.length > 0) return c.json(onProductionOrder(held), 409);
 
     // A sofa's FAB_CUT card is shared per (SO, model, fabric); if the new key is
     // already taken by another card, the two would need merging — not done here.

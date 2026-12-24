@@ -104,7 +104,9 @@ t("printing the same schedule twice opens nothing new and keeps the number", asy
   assert.equal(more.skipped.length, 1);
   assert.equal(one(db, "SELECT distributed_by AS who FROM job_cards WHERE id = ?", cb).who, "Office");
   const numbers = ok(await call("POST", "/api/work-orders/numbers", { jobCardIds: [ca, cb, "nope"] }));
-  assert.deepEqual(numbers, { [ca]: { orderNo: first.orderNo, barcode: first.barcode }, [cb]: { orderNo: more.orderNo, barcode: more.barcode } });
+  assert.deepEqual(numbers, {
+    [ca]: { id: first.id, orderNo: first.orderNo, barcode: first.barcode }, [cb]: { id: more.id, orderNo: more.orderNo, barcode: more.barcode },
+  });
 });
 
 t("departments tied to the order refuse extra pieces, and nothing is saved", async (db, call) => {

@@ -36,10 +36,13 @@ import { ensureJobCardCompletedAt, observedCompletionAt } from "./job-card-compl
 import { loadIssuedCards } from "./outsource-issue";
 import { frontierDept } from "./po-current-department";
 import { planLaborForCards, planMaterialsForCards } from "./po-cost-cascade";
-import { completeWholeCardsStatements } from "./scan-piece-claim";
+import { completeWholeCardsStatements, observedOn } from "./scan-piece-claim";
 import { blockerMessage, type SequenceCard } from "./sequence-lock";
 import { coveringFabCut, enforcedSequenceBlockers, isMergedFabCut } from "./sequence-lock-scope";
 import { abortIf, loadPartStockOrderIds, str, type Row } from "./work-order-tables";
+
+/** Entered in the office: on which date it was finished, and by whom entered. */
+export type OfficeEntry = { date: string; userId: string | null };
 
 type Verdict = { kind: "ready" } | { kind: "refused"; reason: string } | { kind: "normal" };
 
@@ -118,7 +121,7 @@ export type BulkScan = {
 export async function openBulkScan(
   c: Context<Env>,
   db: D1Database,
-  p: { orgId: string; dept: string; workerIds: string[]; cards: { id: string; poId: string }[] },
+  p: { orgId: string; dept: string; workerIds: string[]; cards: { id: string; poId: string }[]; office?: OfficeEntry },
 ): Promise<BulkScan> {
   const normalOnly: BulkScan = { verdict: () => ({ kind: "normal" }), complete: async () => [] };
   // Packing sets the rack, packs a carton's other pillows and finishes the
@@ -180,7 +183,8 @@ export async function openBulkScan(
 
   const complete: BulkScan["complete"] = async (cardIds, alsoRun) => {
     const nowIso = new Date().toISOString();
-    const today = todayYmdMY();
+    const today = p.office?.date ?? todayYmdMY();
+    const observed = p.office ? observedOn(today, nowIso) : observedCompletionAt(nowIso);
     const memo = memoReads(db);
     const abort = (condition: string, binds: unknown[]) => abortIf(db, condition, binds);
     const done: { po: ProductionOrderRow; before: JobCardRow; after: JobCardRow }[] = [];
@@ -190,7 +194,7 @@ export async function openBulkScan(
       const before = cardById.get(id)!;
       const po = group.orders.get(before.productionOrderId)!;
       const after: JobCardRow = {
-        ...before, status: "COMPLETED", completedDate: today, completedAt: observedCompletionAt(nowIso), overdue: "COMPLETED",
+        ...before, status: "COMPLETED", completedDate: today, completedAt: observed, overdue: "COMPLETED",
         pic1Id: workers[0].id, pic1Name: workers[0].name, pic2Id: workers[1]?.id ?? null, pic2Name: workers[1]?.name ?? "",
       };
       const siblings = (group.cardsOf.get(po.id) ?? []).map((x) => (x.id === id ? after : x));
@@ -227,7 +231,9 @@ export async function openBulkScan(
       const byStatus = groupBy(done, (d) => d.before.status);
       const poIds = uniq(done.map((d) => d.po.id));
       const events = done.flatMap((d) =>
-        diffJobCardEvents(d.before, d.after, { actorUserId: null, actorName: workers[0].name, source: "scan" }));
+        diffJobCardEvents(d.before, d.after, p.office
+          ? { actorUserId: p.office.userId, actorName: null, source: "ui" }
+          : { actorUserId: null, actorName: workers[0].name, source: "scan" }));
 
       await db.batch([
         ...alsoRun(ids),
@@ -256,7 +262,7 @@ export async function openBulkScan(
         db
           .prepare(
             `INSERT INTO wip_cascade_log (org_id, job_card_id, from_status, to_status, source, attempt)
-             SELECT CAST(? AS TEXT), jc.id, jc.status, 'COMPLETED', 'SCAN',
+             SELECT CAST(? AS TEXT), jc.id, jc.status, 'COMPLETED', '${p.office ? "PATCH" : "SCAN"}',
                     (SELECT COUNT(*) FROM wip_cascade_log prior
                       WHERE prior.org_id = ? AND prior.job_card_id = jc.id
                         AND prior.from_status = jc.status AND prior.to_status = 'COMPLETED')
@@ -268,7 +274,7 @@ export async function openBulkScan(
             id: d.before.id, productionOrderId: d.po.id, pieces: Math.max(1, Math.floor(d.before.wipQty || 1)),
             hasSlots: slotsOf.has(d.before.id),
           })),
-          workers, nowIso, today, abortIf: abort,
+          workers, nowIso, today, byHand: !!p.office, abortIf: abort,
         }),
         ...insertRows(db, `INSERT INTO job_card_events (${JOB_CARD_EVENT_COLUMNS})`, events.map(jobCardEventRow)),
         ...wip.statements(db),

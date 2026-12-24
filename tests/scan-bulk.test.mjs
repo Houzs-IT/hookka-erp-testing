@@ -1,7 +1,8 @@
 // Many cards of one phone report saved together (src/api/lib/scan-bulk.ts) must
 // leave the database as completing them one by one does, and must stay cheap.
 import assert from "node:assert/strict";
-import { all, appFor, ARM, arms, balance, count, frames, make, ok, openWorkOrderDb, order, punchIn, report, status, t, webbing } from "./_work-order-db.mjs";
+import { all, appFor, ARM, arms, balance, count, frames, make, ok, openWorkOrderDb, order, punchIn, report, status, t, T1, webbing } from "./_work-order-db.mjs";
+import { todayYmdMalaysia } from "../src/api/lib/worker-penalties.ts";
 
 const BED = { code: "1003-(K)", divan: 8, gap: 12, leg: 2, size: "K", label: "6FT" };
 const TABLES = ["job_cards", "piece_pics", "production_orders", "sales_orders", "wip_items", "raw_materials", "rm_batches", "cost_ledger",
@@ -32,6 +33,11 @@ const CASES = [
   { name: "fabric cutting of a sofa set", dept: "FAB_CUT", item: ARM, orders: 2, qty: 2, part: null },
   { name: "bed fabric cutting", dept: "FAB_CUT", item: BED, orders: 2, qty: 2, part: null },
   { name: "bed wood cut", dept: "WOOD_CUT", item: BED, orders: 2, qty: 2, part: null },
+  { name: "two people on the phone", pair: true, dept: "WEBBING", item: ARM, orders: 2, qty: 3, before: frames, send: (call, doc) => call(
+    "POST", "/api/worker/work-order/complete", { code: doc.barcode, requestId: "r", pic2Id: "w2", lines: [{ lineNo: 1, qty: 3 }] }, T1) },
+  ...[["earlier day", "2026-12-01"], ["today", todayYmdMalaysia(new Date())]].map(([when, completedDate]) => (
+    { name: `entered in the office, two people, ${when}`, pair: true, dept: "WEBBING", item: ARM, orders: 2, qty: 3, before: frames, send: (call, doc) => call(
+      "POST", `/api/work-orders/${doc.id}/complete`, { requestId: "r", completedDate, pic1Id: "w1", pic2Id: "w2", lines: [{ lineNo: 1, qty: 3 }] }) })),
 ];
 for (const x of CASES) {
   t(`together or one by one, the same result: ${x.name}`, async () => {
@@ -43,6 +49,7 @@ for (const x of CASES) {
       const doc = await make(call, x.dept, x.qty, { part });
       if (x.before) await x.before(call, db, doc);
       punchIn(db, "w1", x.dept);
+      punchIn(db, "w2", x.dept);
       let batches = 0;
       const batch = db.batch;
       db.batch = async (l) => {
@@ -51,7 +58,7 @@ for (const x of CASES) {
         if (mine) batches++;
         return batch(l);
       };
-      const out = ok(await report(call, doc, "r", [{ lineNo: 1, qty: x.qty }]));
+      const out = ok(await (x.send ?? ((ca, d) => report(ca, d, "r", [{ lineNo: 1, qty: x.qty }])))(call, doc));
       assert.equal(out.completed, x.qty, JSON.stringify(out));
       assert.equal(batches > 0, !oneByOne, "the two runs really went different ways");
       assert.deepEqual(await balance(db), []);
@@ -59,6 +66,10 @@ for (const x of CASES) {
     };
     const [slow, fast] = [await run(true), await run(false)];
     for (const name of TABLES) assert.deepEqual(fast[name], slow[name], name);
+    if (x.pair) {
+      assert.equal(fast.piece_pics.filter((r) => /"pic1_name":"Ali".*"pic2_name":"Siti"/.test(r)).length, x.qty);
+      assert.equal(fast.cost_ledger.filter((r) => /PIC share 1\/2/.test(r)).length, 2 * x.qty, "labour is split between the two");
+    }
   });
 }
 

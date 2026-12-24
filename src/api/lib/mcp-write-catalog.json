@@ -1,14 +1,14 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 810,
-  "normal": 220,
+  "routes": 813,
+  "normal": 222,
   "high": 258,
-  "never": 332,
+  "never": 333,
   "neverDelete": 124,
-  "neverDeletesRows": 10,
-  "noOwnAudit": 489,
-  "afterOnlyAudit": 152,
+  "neverDeletesRows": 11,
+  "noOwnAudit": 490,
+  "afterOnlyAudit": 154,
   "noBeforeReader": 3
  },
  "routes": [
@@ -12599,7 +12599,7 @@
    "method": "PATCH",
    "path": "/api/production-orders/:id",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3844",
+   "file": "src/api/routes/production-orders.ts:3852",
    "permissions": [
     "production-orders:update"
    ],
@@ -12634,7 +12634,7 @@
    "method": "PUT",
    "path": "/api/production-orders/:id",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3834",
+   "file": "src/api/routes/production-orders.ts:3842",
    "permissions": [
     "production-orders:update"
    ],
@@ -12669,7 +12669,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/cancel",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3888",
+   "file": "src/api/routes/production-orders.ts:3896",
    "permissions": [
     "production-orders:update"
    ],
@@ -12691,7 +12691,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/hold",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3874",
+   "file": "src/api/routes/production-orders.ts:3882",
    "permissions": [
     "production-orders:update"
    ],
@@ -12713,7 +12713,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/resume",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3881",
+   "file": "src/api/routes/production-orders.ts:3889",
    "permissions": [
     "production-orders:update"
    ],
@@ -12742,6 +12742,7 @@
    "bodyKeys": [
     "completeWholeCard",
     "jobCardId",
+    "pic2Id",
     "pieceNo",
     "workerId"
    ],
@@ -12756,7 +12757,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/scan-complete-dept",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:2553",
+   "file": "src/api/routes/production-orders.ts:2561",
    "permissions": [
     "production-orders:create"
    ],
@@ -12780,7 +12781,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/scan-complete-shared",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:2839",
+   "file": "src/api/routes/production-orders.ts:2847",
    "permissions": [
     "production-orders:create"
    ],
@@ -12800,7 +12801,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/uncancel",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3902",
+   "file": "src/api/routes/production-orders.ts:3910",
    "permissions": [
     "production-orders:update"
    ],
@@ -12822,7 +12823,7 @@
    "method": "POST",
    "path": "/api/production-orders/bulk-patch",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3573",
+   "file": "src/api/routes/production-orders.ts:3581",
    "permissions": [
     "production-orders:update"
    ],
@@ -17624,7 +17625,7 @@
    "method": "POST",
    "path": "/api/work-orders",
    "module": "work-orders",
-   "file": "src/api/routes/work-orders.ts:124",
+   "file": "src/api/routes/work-orders.ts:144",
    "permissions": [
     "production-orders:create"
    ],
@@ -17640,7 +17641,7 @@
    "method": "POST",
    "path": "/api/work-orders/:id/cancel",
    "module": "work-orders",
-   "file": "src/api/routes/work-orders.ts:210",
+   "file": "src/api/routes/work-orders.ts:259",
    "permissions": [
     "production-orders:update"
    ],
@@ -17654,9 +17655,53 @@
   },
   {
    "method": "POST",
+   "path": "/api/work-orders/:id/complete",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts:281",
+   "permissions": [
+    "production-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": "/api/work-orders/:id",
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "work_order_scans"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "work_order_scans"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
+  },
+  {
+   "method": "POST",
+   "path": "/api/work-orders/:id/reduce",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts:265",
+   "permissions": [
+    "production-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": "/api/work-orders/:id",
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
    "path": "/api/work-orders/:id/send",
    "module": "work-orders",
-   "file": "src/api/routes/work-orders.ts:204",
+   "file": "src/api/routes/work-orders.ts:253",
    "permissions": [
     "production-orders:update"
    ],
@@ -17672,7 +17717,7 @@
    "method": "POST",
    "path": "/api/work-orders/bulk",
    "module": "work-orders",
-   "file": "src/api/routes/work-orders.ts:218",
+   "file": "src/api/routes/work-orders.ts:324",
    "permissions": [
     "production-orders:update"
    ],
@@ -17680,7 +17725,7 @@
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
      "work_order_scans"
@@ -17700,7 +17745,23 @@
    "method": "POST",
    "path": "/api/work-orders/details",
    "module": "work-orders",
-   "file": "src/api/routes/work-orders.ts:105",
+   "file": "src/api/routes/work-orders.ts:117",
+   "permissions": [
+    "production-orders:read"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/work-orders/materials",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts:127",
    "permissions": [
     "production-orders:read"
    ],
@@ -17716,7 +17777,7 @@
    "method": "POST",
    "path": "/api/work-orders/numbers",
    "module": "work-orders",
-   "file": "src/api/routes/work-orders.ts:96",
+   "file": "src/api/routes/work-orders.ts:108",
    "permissions": [
     "production-orders:read"
    ],
@@ -18147,7 +18208,7 @@
    "method": "POST",
    "path": "/api/worker/work-order/complete",
    "module": "worker",
-   "file": "src/api/routes/work-orders.ts:288",
+   "file": "src/api/routes/work-orders.ts:427",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,

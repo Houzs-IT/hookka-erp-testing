@@ -4790,7 +4790,11 @@ export async function applyPoUpdate(
 
     // Capture whether this card was completed BEFORE the operator's edit, so an
     // explicit "remove completion date" can also wipe the scan stamps below.
-    const jcWasCompleted = !!updated.completedDate;
+    // Read after the status branch above, so a save with status AND date takes a
+    // fresh completion for an old one and stamps no pieces: its labour is then
+    // posted without a worker. `stampPieces` (production orders) asks for the
+    // state before the edit. The sheet itself is unchanged until the owner decides.
+    const jcWasCompleted = body.stampPieces === true ? !!jcRow.completedDate : !!updated.completedDate;
     if (body.completedDate !== undefined) {
       // Guard (owner data-tally audit 2026-07-11): never store a FUTURE
       // completion date — work can't be completed in the future, and a stray

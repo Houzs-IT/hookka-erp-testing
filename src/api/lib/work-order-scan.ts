@@ -1,5 +1,7 @@
 // ---------------------------------------------------------------------------
-// work-order-scan — a count reported on the phone ("12 of line 3 are done").
+// work-order-scan — a count reported on the phone ("12 of line 3 are done"), or
+// entered in the office with a date and who did it (`office`): the same steps,
+// with the production sheet's save instead of the scan.
 //
 // Each piece is completed as by the normal scan completion (POST
 // /api/production-orders/:id/scan-complete), called in process with the
@@ -22,8 +24,8 @@ import type { Env } from "../worker";
 import { MAX_WORK_ORDER_LINES } from "../../lib/work-order-code";
 import type { WorkerWorkOrderComplete } from "../../lib/work-order-types";
 import { ensurePendingMigrations, scheduleFireAndForget } from "../routes/production-orders/_helpers";
-import { BULK_CARDS, openBulkScan, type BulkScan } from "./scan-bulk";
-import { checkWorkerScanGate } from "./scan-gate";
+import { BULK_CARDS, openBulkScan, type BulkScan, type OfficeEntry } from "./scan-bulk";
+import { checkWorkerScanGate, loadWorkersAtDept, PIC2_NOT_READY } from "./scan-gate";
 import { syncStockPieces } from "./work-order-stock";
 import type { OrderRow } from "./work-orders";
 import { abortIf, col, num, str, type Row } from "./work-order-tables";
@@ -33,7 +35,7 @@ const STALE_MS = 2 * 60 * 1000;
 /** Stop taking new cards after this long and answer with what is saved. */
 const TIME_BUDGET_MS = 20 * 1000;
 /** Refusals about the worker, not the card: the next card gets the same. */
-const WORKER_CODES = new Set(["AUTH_MISMATCH", "PUNCH_IN_FIRST", "DEPT_SCAN_FIRST", "WRONG_DEPT"]);
+const WORKER_CODES = new Set(["AUTH_MISMATCH", "PUNCH_IN_FIRST", "DEPT_SCAN_FIRST", "WRONG_DEPT", PIC2_NOT_READY.code]);
 
 export type ScanCount = { lineNo: number; qty: number };
 export type ScanOutcome =
@@ -58,9 +60,12 @@ export function readCounts(raw: unknown): ScanCount[] | string {
 type ScanAnswer = { status: number; code: string; error: string; completed: boolean };
 type ScanCall = (poId: string, jobCardId: string, workerId: string) => Promise<ScanAnswer>;
 
-/** The normal scan completion, as this worker. `rawDb` as the route gets it in
- *  a scan from the sticker: its own reads, its own pace. */
-async function makeScanCall(c: Context<Env>, rawDb: D1Database): Promise<ScanCall> {
+/** One card through the normal route: the scan completion as this worker, or
+ *  the office's own save as the signed-in user. `rawDb` as the route gets it
+ *  otherwise: its own reads, its own pace. */
+async function makeScanCall(
+  c: Context<Env>, rawDb: D1Database, pic2Id: string | null, office: OfficeEntry | undefined,
+): Promise<ScanCall> {
   const { default: productionOrders } = await import("../routes/production-orders");
   let execCtx: unknown;
   try {
@@ -70,7 +75,7 @@ async function makeScanCall(c: Context<Env>, rawDb: D1Database): Promise<ScanCal
   }
   // The office session is left out on purpose: this must pass the worker rules.
   const vars = Object.entries({ ...(c.var as Record<string, unknown>), DB: rawDb })
-    .filter(([k]) => k !== "userId" && k !== "userRole");
+    .filter(([k]) => !!office || (k !== "userId" && k !== "userRole"));
   const wrap = new Hono<Env>();
   wrap.use("*", async (ic, next) => {
     for (const [k, v] of vars) ic.set(k as never, v as never);
@@ -80,12 +85,17 @@ async function makeScanCall(c: Context<Env>, rawDb: D1Database): Promise<ScanCal
   const token = c.req.header("x-worker-token") ?? "";
   return async (poId, jobCardId, workerId) => {
     try {
+      const url = `/api/production-orders/${encodeURIComponent(poId)}`;
+      const second = pic2Id ? { pic2Id } : {};
+      const [path, method, body] = office
+        ? [url, "PATCH", { jobCardId, status: "COMPLETED", completedDate: office.date, pic1Id: workerId, stampPieces: true, ...second }]
+        : [`${url}/scan-complete`, "POST", { jobCardId, workerId, completeWholeCard: true, ...second }];
       const res = await wrap.request(
-        `/api/production-orders/${encodeURIComponent(poId)}/scan-complete`,
+        path,
         {
-          method: "POST",
-          headers: { "content-type": "application/json", "x-worker-token": token },
-          body: JSON.stringify({ jobCardId, workerId, completeWholeCard: true }),
+          method,
+          headers: { "content-type": "application/json", ...(office ? {} : { "x-worker-token": token }) },
+          body: JSON.stringify(body),
         },
         c.env,
         execCtx as never,
@@ -94,7 +104,7 @@ async function makeScanCall(c: Context<Env>, rawDb: D1Database): Promise<ScanCal
         { success?: boolean; code?: unknown; error?: unknown; message?: unknown; data?: { jcJustCompleted?: boolean } } | null;
       return {
         status: res.status, code: str(json?.code), error: str(json?.error) || str(json?.message),
-        completed: res.status === 200 && json?.data?.jcJustCompleted === true,
+        completed: res.status === 200 && (!!office || json?.data?.jcJustCompleted === true),
       };
     } catch (e) {
       console.error(`[work-order] scan completion of ${jobCardId} failed`, e);
@@ -115,13 +125,21 @@ export async function completeCounts(
   c: Context<Env>,
   p: {
     orgId: string; order: OrderRow; workerId: string; requestId: string; counts: ScanCount[];
+    /** The second person on every piece. */
+    pic2Id?: string | null;
+    /** Entered in the office: `workerId` did it on that date. The office may
+     *  enter work of a person who is not at the department now. */
+    office?: OfficeEntry;
     /** The handle without fresh reads, for the scan route. */
     rawDb: D1Database; scan?: ScanCall;
   },
 ): Promise<ScanOutcome> {
   const db = c.var.DB;
   const { orgId, order, requestId, counts, workerId } = p;
-  const payload = JSON.stringify({ order: order.id, workerId, counts });
+  const pic2Id = p.pic2Id || null;
+  const payload = JSON.stringify({
+    order: order.id, workerId, counts, ...(pic2Id ? { pic2Id } : {}), ...(p.office ? { date: p.office.date } : {}),
+  });
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
   const staleIso = new Date(now - STALE_MS).toISOString();
@@ -185,7 +203,12 @@ export async function completeCounts(
   let saved = 0; // cards the bulk step has saved
   try {
     await ensurePendingMigrations(db);
-    const [gate, open] = await Promise.all([checkWorkerScanGate(db, workerId, order.dept), loadLines()]);
+    const [mayScan, atDept, open] = await Promise.all([
+      p.office ? null : checkWorkerScanGate(db, workerId, order.dept),
+      p.office || !pic2Id ? null : loadWorkersAtDept(db, order.dept),
+      loadLines(),
+    ]);
+    const gate = mayScan ?? (atDept && !atDept.some((w) => w.id === pic2Id) ? PIC2_NOT_READY : null);
     if (gate) {
       await forget();
       return { ok: false, status: 409, ...gate };
@@ -196,7 +219,7 @@ export async function completeCounts(
     if (!p.scan) {
       try {
         const bulk = await openBulkScan(c, db, {
-          orgId, dept: order.dept, workerIds: [workerId],
+          orgId, dept: order.dept, workerIds: pic2Id ? [workerId, pic2Id] : [workerId], office: p.office,
           cards: [...lines.values()].flat().filter((x) => !x.done).map((x) => ({ id: x.cardId, poId: x.poId })),
         });
         const picked = pickTogether(counts, lines, bulk, waits);
@@ -235,7 +258,7 @@ export async function completeCounts(
     }
 
     // --- what is left, one by one ----------------------------------------------
-    const scan = p.scan ?? (await makeScanCall(c, p.rawDb));
+    const scan = p.scan ?? (await makeScanCall(c, p.rawDb, pic2Id, p.office));
     let stopped = ""; // why no further card can be done
     for (const { lineNo, qty } of counts) {
       const refuse = (poNo: string, reason: string) => result.refused.push({ lineNo, poNo, reason });

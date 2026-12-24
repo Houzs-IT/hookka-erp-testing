@@ -28,7 +28,7 @@ const rebuild = (db) =>
 t("the rebuild itself refuses to replace cards on an open production order", async (db, call) => {
   await order(db, "a", "2027-01-01", [ARM]);
   const doc = await make(call, "WEBBING", 1);
-  assert.deepEqual(await openOrdersHolding(db, { salesOrderId: "a" }), [doc.orderNo]);
+  assert.deepEqual(await openOrdersHolding(db, { salesOrderId: "a" }), [{ id: doc.id, orderNo: doc.orderNo, jobCardIds: cardIds(doc, false) }]);
   const before = all(db, "SELECT * FROM job_cards ORDER BY id");
   await assert.rejects(async () => db.batch((await rebuild(db)).statements));
   assert.deepEqual(all(db, "SELECT * FROM job_cards ORDER BY id"), before, "nothing changed");
@@ -52,7 +52,7 @@ function editDb(kind, held) {
   const prepare = (sql) => {
     const s = String(sql).replace(/\s+/g, " ").trim();
     const rows = () =>
-      /FROM work_order_cards w JOIN work_orders o/.test(s) ? held.map((order_no) => ({ order_no }))
+      /FROM work_order_cards w JOIN work_orders o/.test(s) ? held.map((order_no) => ({ id: "wo-4", order_no, job_card_id: "jc-1" }))
       : new RegExp(`FROM ${kind.slice(0, -1)}_items WHERE`).test(s) ? [line]
       : new RegExp(`FROM ${kind} WHERE id`).test(s) ? [head]
       : [];
@@ -79,7 +79,9 @@ for (const [kind, route] of [["sales_orders", salesOrders], ["consignment_orders
   test(`${kind}: a quantity change is refused by name while the pieces are on a production order; a price change saves`, async () => {
     const no = await put(["PRD-2612-004"], { quantity: 3 });
     assert.deepEqual([no.status, no.body.code], [409, "ON_PRODUCTION_ORDER"], JSON.stringify(no.body));
+    assert.match(no.body.error, /Take them off that production order/);
     assert.match(no.body.error, /PRD-2612-004/);
+    assert.deepEqual(no.body.held, [{ id: "wo-4", orderNo: "PRD-2612-004", jobCardIds: ["jc-1"] }]);
     assert.deepEqual(no.writes, [], "refused before anything is written");
     const price = await put(["PRD-2612-004"], { basePriceSen: 2000, unitPriceSen: 2000 });
     assert.equal(price.status, 200, JSON.stringify(price.body));
