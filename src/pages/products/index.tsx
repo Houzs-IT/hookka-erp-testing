@@ -1532,7 +1532,7 @@ function MaintenanceView() {
             } else if (result.reason === "http") {
               throw new Error(`Failed to update fabric tier (HTTP ${result.status})`);
             } else {
-              throw new Error(`Save failed: ${result.details}`);
+              throw new Error(result.details);
             }
           }
           invalidateCachePrefix("/api/fabric-tracking");
@@ -2895,7 +2895,7 @@ export default function ProductsPage() {
           } catch { /* keep raw body */ }
           toast.error(parsedErr || `Save failed (HTTP ${result.status})`);
         } else {
-          toast.error(`Save failed: ${result.details}`);
+          toast.error(result.details);
         }
         return false;
       }
