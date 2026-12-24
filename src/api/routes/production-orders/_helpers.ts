@@ -22,7 +22,7 @@ import {
   type UnlockReasonCode,
 } from "../../lib/sequence-unlock-reasons";
 import type { Env } from "../../worker";
-import { postProductionOrderCompletion } from "../../lib/fg-completion";
+import { postProductionOrdersCompletion } from "../../lib/fg-completion";
 import { archiveUnionSource } from "../../lib/archive-union";
 import {
   consumeRawMaterials,
@@ -5004,26 +5004,16 @@ async function saveChunk(
   }
   const documents = planDocumentCascades(save, saved, rollUps);
   const finished = documents.flatMap((doc) => doc.completed);
-  if (reads.consume && finished.length > 0) {
-    // The date the roll-up just stored is the date of the ledger rows.
-    for (const po of finished) {
-      reads.consume.orders.set(po.id, {
-        ...po,
-        completedDate: rollUps.get(po.id)?.after?.completedDate ?? po.completedDate,
-      });
-    }
-    try {
-      await consumeRawMaterials(db, finished.map(({ id }) => ({ poId: id, jobCard: null })), { reads: reads.consume });
-    } catch (err) {
-      // Nothing was written: postProductionOrderCompletion takes it order by order.
-      console.error("[consumeRawMaterials] orders failed", err instanceof Error ? err.message : String(err));
-    }
+  const unfinished = await postProductionOrdersCompletion(db, finished.map((po) => po.id), reads.consume);
+  for (const [poId, err] of unfinished) {
+    console.error("[postProductionOrdersCompletion] failed", { poId, err: errorText(err) });
+    cards.find((row) => row.existing.id === poId)?.movementErrors.push(`Finished goods not posted: ${errorText(err)}`);
   }
   // Only those with work, or the busy ones can all land on one connection.
   const finishing = documents.filter((doc) => doc.completed.length > 0);
   await Promise.all(
     dealToLanes(finishing, save.lanes.length).map(async (lane, i) => {
-      for (const doc of lane) await cascadeCompleted(save.lanes[i], doc, reads.consume);
+      for (const doc of lane) await cascadeCompleted(save.lanes[i], doc);
     }),
   );
   // After the finished orders: this check can take back the READY_TO_SHIP they set.
@@ -5915,22 +5905,8 @@ async function cascadeReadiness(
 async function cascadeCompleted(
   db: D1Database,
   doc: DocumentCascade,
-  reads: ConsumeReads | undefined,
 ): Promise<void> {
   const { salesOrderId, consignmentOrderId, id: anyId } = doc.anyOrder;
-  for (const { id } of doc.completed) {
-    // Auto-generate FG units + fg_batches row on PO completion. Idempotent:
-    // postProductionOrderCompletion short-circuits if fg_units already exist
-    // for this PO, and the fg_batches insert is guarded by productionOrderId.
-    try {
-      await postProductionOrderCompletion(db, id, { reads });
-    } catch (err) {
-      console.error("[postProductionOrderCompletion] cascade failed", {
-        poId: id,
-        err: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
   try {
     await cascadePoCompletionToSO(db, salesOrderId);
   } catch (err) {

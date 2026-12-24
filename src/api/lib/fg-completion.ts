@@ -1,38 +1,20 @@
 // ---------------------------------------------------------------------------
-// fg-completion.ts — cascade helper invoked when a Production Order reaches
-// COMPLETED status. Generates the per-piece FGUnit stickers (idempotent),
-// records a single fg_batches row keyed by (productionOrderId, productId),
-// and drives the cost cascade (RM FIFO consume, FG cost backfill, WIP marker).
+// fg-completion.ts — what happens when production orders reach COMPLETED: the
+// raw material nobody deducted yet, one FG unit per box, one cost lot per
+// order, its FG_COMPLETED and WIP_COMPLETED ledger rows, and the Floor default.
 //
-// Cost cascade (Track F) sequence, AFTER fg_batches is written:
-//   1. consumeRawMaterialsForPO  — FIFO rm_batches; emit RM_ISSUE ledger
-//      entries; decrement raw_materials.balanceQty.
-//   2. backfillFGBatchCost       — sum RM_ISSUE + LABOR_POSTED for the PO,
-//      update fg_batches.{unit|material|labor}CostSen, emit FG_COMPLETED.
-//   3. postWIPCompletionMarker   — light ADJUSTMENT marker (WIP phase-2 TODO).
+// Any number of orders, one code path. Every write says "only if it is not
+// there yet", so a replay adds nothing and repairs what is missing.
 //
-// Labor posting (LABOR_POSTED) happens upstream per job-card flip —
-// postJobCardLabor() is called from production-orders.ts whenever a job_card
-// transitions to COMPLETED/TRANSFERRED, so by the time backfillFGBatchCost
-// runs, all LABOR_POSTED rows for the PO's job cards are already on the
-// ledger.
-//
-// Idempotency: each helper guards against duplicate emission — generateFG
-// checks fg_units, fg_batches is guarded by productionOrderId,
-// consumeRawMaterialsForPO checks cost_ledger for RM_ISSUE rows, and
-// backfillFGBatchCost checks for an FG_COMPLETED row. Calling this helper
-// repeatedly for the same PO is a no-op after the first success.
+// Labour (LABOR_POSTED) is posted per job card before this runs, so the cost
+// roll-up below finds it on the ledger.
 // ---------------------------------------------------------------------------
-import { generateFGUnitsForPO } from "../routes/fg-units";
+import { loadFgOrders, loadFgProducts, planFgUnits, type FgOrder, type FgProduct } from "../routes/fg-units";
 import { todayYmdMY } from "../../lib/utils";
 import { applyPackingRack } from "./packing-rack-write";
 import { buildFgUnitBatchStampStatement } from "./fg-batch-link";
-import {
-  backfillFGBatchCost,
-  consumeRawMaterialsForPO,
-  postWIPCompletionMarker,
-  type ConsumeReads,
-} from "./po-cost-cascade";
+import { consumeRawMaterials, genLedgerId, type ConsumeReads } from "./po-cost-cascade";
+import { freshAll } from "./worker-penalties";
 
 // Default packing → Floor (owner 2026-07-11): once a PO is fully produced,
 // every PACKING card that hasn't been assigned a rack lands on the "Floor"
@@ -77,170 +59,189 @@ async function defaultUnrackedPackingCardsToFloor(
   }
 }
 
-export async function postProductionOrderCompletion(
+const marks = (values: unknown[]): string => values.map(() => "?").join(", ");
+const tuples = (rows: unknown[][]): string => rows.map((row) => `(${marks(row)})`).join(", ");
+
+/** One order. Throws when it could not be finished. */
+export async function postProductionOrderCompletion(db: D1Database, poId: string): Promise<void> {
+  const failed = await postProductionOrdersCompletion(db, [poId]);
+  if (failed.has(poId)) throw failed.get(poId);
+}
+
+/**
+ * Post the finished goods of these orders. Answers the ones that failed, with
+ * why; nothing of a failed order's boxes, lot or ledger rows is left behind.
+ * An order that no longer exists is ignored.
+ */
+export async function postProductionOrdersCompletion(
   db: D1Database,
-  poId: string,
-  opts?: { reads?: ConsumeReads },
-): Promise<{
-  fgUnitsGenerated: boolean;
-  fgBatchCreated: boolean;
-  rmConsumed: boolean;
-  fgCostBackfilled: boolean;
-}> {
-  const fgResult = await generateFGUnitsForPO(db, poId);
-  if (fgResult.status === "not-found" || !fgResult.po) {
-    return {
-      fgUnitsGenerated: false,
-      fgBatchCreated: false,
-      rmConsumed: false,
-      fgCostBackfilled: false,
-    };
+  poIds: string[],
+  reads?: ConsumeReads,
+): Promise<Map<string, unknown>> {
+  if (poIds.length === 0) return new Map();
+  let failed: Map<string, unknown>;
+  try {
+    failed = await finishOrders(db, poIds, reads);
+  } catch (err) {
+    if (poIds.length === 1) return new Map([[poIds[0], err]]);
+    // Nothing was written for any of them: order by order, so only the bad one fails.
+    console.error("[postProductionOrdersCompletion] retrying order by order", err);
+    failed = new Map();
+    for (const id of poIds) {
+      for (const [poId, reason] of await postProductionOrdersCompletion(db, [id], reads)) failed.set(poId, reason);
+    }
+    return failed;
   }
-
-  const po = fgResult.po;
-  const quantity = fgResult.units.length;
-  if (quantity <= 0) {
-    return {
-      fgUnitsGenerated: fgResult.generated,
-      fgBatchCreated: false,
-      rmConsumed: false,
-      fgCostBackfilled: false,
-    };
+  for (const id of poIds) {
+    if (!failed.has(id)) await defaultUnrackedPackingCardsToFloor(db, id);
   }
+  return failed;
+}
 
-  // Idempotency: fg_batches row-per-PO — never duplicate.
-  // Read the WHOLE set, not LIMIT 1. 145 production orders in the book carry
-  // duplicate lots (replay artefacts), and "which lot do these pieces belong
-  // to" has no answer when there are several — see fg-batch-link.ts. The
-  // idempotency question ("is there one already?") is unchanged; the extra rows
-  // are what tells us whether the link below is knowable.
-  const existingBatchesRes = await db
+async function finishOrders(
+  db: D1Database,
+  poIds: string[],
+  reads: ConsumeReads | undefined,
+): Promise<Map<string, unknown>> {
+  const found = await loadFgOrders(db, poIds);
+  const products = await loadFgProducts(db, found);
+  const boxes = await planFgUnits(db, found, products);
+  const orders = found.filter((po) => !boxes.errors.has(po.id));
+  if (orders.length === 0) return boxes.errors;
+  const ids = orders.map((po) => po.id);
+  const lots = await planLots(db, orders.filter((po) => !po.hasLot), products);
+
+  // Before the lots, which take their material cost from these rows. Raw
+  // material is deducted per WIP at each job-card completion; this takes only
+  // the slices nobody took yet, e.g. a department with no job card.
+  await consumeRawMaterials(
+    db,
+    ids.map((poId) => ({ poId, jobCard: null })),
+    { reads: reads && { ...reads, orders: new Map(orders.map((po) => [po.id, po])) } },
+  );
+
+  await db.batch([
+    ...boxes.statements,
+    ...(lots.length > 0 ? [insertLots(db, lots)] : []),
+    buildFgUnitBatchStampStatement(db, ids),
+    ...postLotCosts(db, ids),
+    markWipCompleted(db, ids),
+  ]);
+  return boxes.errors;
+}
+
+/** A lot row per order: id, product, order, day, created_at. An order whose
+ *  product is unknown gets none, because a lot must name one. */
+async function planLots(
+  db: D1Database,
+  orders: FgOrder[],
+  products: Map<string, FgProduct>,
+): Promise<string[][]> {
+  const planned = orders.flatMap((po) => {
+    const productId = po.productId || products.get(po.id)?.id;
+    return productId ? [{ poId: po.id, productId, day: po.completedDate || todayYmdMY() }] : [];
+  });
+  if (planned.length === 0) return [];
+  const days = [...new Set(planned.map((lot) => lot.day))];
+  const counts = await freshAll<{ day: string; n: number }>(
+    db,
+    db
+      .prepare(
+        `SELECT substr(completedDate, 1, 10) AS "day", COUNT(*) AS n FROM fg_batches
+          WHERE substr(completedDate, 1, 10) IN (${marks(days)}) GROUP BY substr(completedDate, 1, 10)`,
+      )
+      .bind(...days),
+  );
+  const lotsOfDay = new Map(counts.map(({ day, n }) => [day, Number(n)]));
+  const now = new Date().toISOString();
+  return planned.map(({ poId, productId, day }) => {
+    const n = (lotsOfDay.get(day) ?? 0) + 1;
+    lotsOfDay.set(day, n);
+    // FGB-<YYMMDD>-<NN>-<random>: NN counts the day's lots.
+    const id = `FGB-${day.replace(/-/g, "").slice(2)}-${String(n).padStart(2, "0")}-${crypto.randomUUID().slice(0, 6)}`;
+    return [id, productId, poId, day, now];
+  });
+}
+
+/** As many pieces as the order has boxes; costs follow in postLotCosts. */
+function insertLots(db: D1Database, lots: string[][]): D1PreparedStatement {
+  const ids = lots.map(([, , poId]) => poId);
+  return db
     .prepare(
-      "SELECT id FROM fg_batches WHERE productionOrderId = ?",
+      `INSERT INTO fg_batches
+         (id, productId, productionOrderId, completedDate, originalQty,
+          remainingQty, unitCostSen, materialCostSen, laborCostSen,
+          overheadCostSen, created_at)
+       SELECT v.column1, v.column2, v.column3, v.column4, u.qty, u.qty, 0, 0, 0, 0, v.column5
+         FROM (VALUES ${tuples(lots)}) AS v
+         JOIN (SELECT poId AS po, COUNT(*) AS qty FROM fg_units WHERE poId IN (${marks(ids)}) GROUP BY poId) AS u
+           ON u.po = v.column3
+        WHERE NOT EXISTS (SELECT 1 FROM fg_batches b WHERE b.productionOrderId = v.column3)`,
     )
-    .bind(poId)
-    .all<{ id: string }>();
-  const existingBatches = existingBatchesRes.results ?? [];
-  const existingBatch = existingBatches[0] ?? null;
+    .bind(...lots.flat(), ...ids);
+}
 
-  let fgBatchCreated = false;
-  // The lot these pieces belong to, once it is unambiguous. Left null when the
-  // order already carries several — a wrong cost link is worse than none.
-  let linkBatchId: string | null =
-    existingBatches.length === 1 ? existingBatches[0].id : null;
-  let linkProductCode: string | null = null;
-  if (!existingBatch) {
-    // Resolve productId — prefer PO.productId, fall back to products.code lookup.
-    let productId = po.productId ?? null;
-    if (!productId && po.productCode) {
-      const p = await db
-        .prepare("SELECT id FROM products WHERE code = ? LIMIT 1")
-        .bind(po.productCode)
-        .first<{ id: string }>();
-      productId = p?.id ?? null;
-    }
-    if (productId) {
-      const now = new Date().toISOString();
-      const completedDate = po.completedDate || todayYmdMY();
+/** Roll the order's material and labour into its lot (the first, when a replay
+ *  once left several) and post FG_COMPLETED. An order that has that row is done. */
+function postLotCosts(db: D1Database, poIds: string[]): D1PreparedStatement[] {
+  const isOpenLot = `b.originalQty > 0
+    AND b.id = (SELECT MIN(f.id) FROM fg_batches f WHERE f.productionOrderId = b.productionOrderId)
+    AND NOT EXISTS (SELECT 1 FROM cost_ledger cl WHERE cl.type = 'FG_COMPLETED'
+                       AND cl.refType = 'PRODUCTION_ORDER' AND cl.refId = b.productionOrderId)`;
+  const ledgerIds = poIds.map((poId) => [genLedgerId("fgc"), poId]);
+  return [
+    db
+      .prepare(
+        // (2t + q) / 2q in whole numbers is t / q rounded half up, as Math.round does.
+        `UPDATE fg_batches
+            SET materialCostSen = c.material, laborCostSen = c.labor, overheadCostSen = 0,
+                unitCostSen = (2 * (c.material + c.labor) + c.qty) / (2 * c.qty)
+           FROM (SELECT b.id AS id, b.originalQty AS qty,
+                        (SELECT COALESCE(SUM(m.totalCostSen), 0) FROM cost_ledger m
+                          WHERE m.type = 'RM_ISSUE' AND m.refType = 'PRODUCTION_ORDER'
+                            AND m.refId = b.productionOrderId) AS material,
+                        (SELECT COALESCE(SUM(l.totalCostSen), 0) FROM job_cards jc
+                           JOIN cost_ledger l ON l.refId = jc.id AND l.refType = 'JOB_CARD' AND l.type = 'LABOR_POSTED'
+                          WHERE jc.productionOrderId = b.productionOrderId) AS labor
+                   FROM fg_batches b
+                  WHERE b.productionOrderId IN (${marks(poIds)}) AND ${isOpenLot}) AS c
+          WHERE fg_batches.id = c.id`,
+      )
+      .bind(...poIds),
+    db
+      .prepare(
+        `INSERT INTO cost_ledger
+           (id, date, type, itemType, itemId, batchId, qty, direction,
+            unitCostSen, totalCostSen, refType, refId, notes)
+         SELECT v.column1, b.completedDate || 'T12:00:00.000Z', 'FG_COMPLETED', 'FG', b.productId, b.id, b.originalQty, 'IN',
+                b.unitCostSen, b.materialCostSen + b.laborCostSen, 'PRODUCTION_ORDER', b.productionOrderId,
+                'FG completion for PO ' || b.productionOrderId
+           FROM (VALUES ${tuples(ledgerIds)}) AS v
+           JOIN fg_batches b ON b.productionOrderId = v.column2
+          WHERE ${isOpenLot}`,
+      )
+      .bind(...ledgerIds.flat()),
+  ];
+}
 
-      // batchNo format: FGB-<YYMMDD>-<NN> — NN is a count of same-day batches
-      // (monotonic per calendar date). The row id embeds the batchNo for
-      // traceability even though the schema doesn't have a batchNo column.
-      const yymmdd = completedDate.replace(/-/g, "").slice(2); // YYYY-MM-DD → YYMMDD
-      const sameDayCountRow = await db
-        .prepare(
-          "SELECT COUNT(*) AS n FROM fg_batches WHERE substr(completedDate,1,10) = ?",
-        )
-        .bind(completedDate)
-        .first<{ n: number }>();
-      const nn = String((sameDayCountRow?.n ?? 0) + 1).padStart(2, "0");
-      const batchNo = `FGB-${yymmdd}-${nn}`;
-      const batchId = `${batchNo}-${crypto.randomUUID().slice(0, 6)}`;
-
-      await db
-        .prepare(
-          `INSERT INTO fg_batches
-             (id, productId, productionOrderId, completedDate, originalQty,
-              remainingQty, unitCostSen, materialCostSen, laborCostSen,
-              overheadCostSen, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?)`,
-        )
-        .bind(batchId, productId, poId, completedDate, quantity, quantity, now)
-        .run();
-      fgBatchCreated = true;
-      linkBatchId = batchId;
-      // The lot's own product code, so the stamp can refuse a unit describing a
-      // different product. `po.productCode` is the unit's side of the same
-      // question and the two DO disagree on real rows (5543-CNR vs
-      // 5543-SQCNR), so read the lot's rather than assume they match.
-      const lotProduct = await db
-        .prepare("SELECT code FROM products WHERE id = ? LIMIT 1")
-        .bind(productId)
-        .first<{ code: string | null }>();
-      linkProductCode = lotProduct?.code ?? null;
-    }
-  }
-
-  // ---- Link every piece to its cost lot ---------------------------------
-  // `fg_units.batch_id` has existed since 0001_init and was NULL on all 4,866
-  // rows: the cost lots were unreachable from the pieces, so a unit had no
-  // cost, no value and no age. This is the write-time half — the moment both
-  // sides exist and the answer needs no inference at all. Only fills a BLANK
-  // link, so it never overwrites and is safe to replay with the rest of this
-  // cascade. Best-effort: a failed link must not roll back a completed
-  // production order, and the backfill (and the reconciliation) will show it.
-  if (linkBatchId) {
-    try {
-      if (!linkProductCode && existingBatch) {
-        const lotProduct = await db
-          .prepare(
-            `SELECT p.code AS "code" FROM fg_batches b
-               LEFT JOIN products p ON p.id = b.productId
-              WHERE b.id = ? LIMIT 1`,
-          )
-          .bind(linkBatchId)
-          .first<{ code: string | null }>();
-        linkProductCode = lotProduct?.code ?? null;
-      }
-      await buildFgUnitBatchStampStatement(
-        db,
-        poId,
-        linkBatchId,
-        linkProductCode,
-      ).run();
-    } catch (e) {
-      console.warn(
-        "[postProductionOrderCompletion] fg_units.batch_id link skipped for",
-        poId,
-        e,
-      );
-    }
-  }
-
-  // ---- Track F cost cascade --------------------------------------------
-  // Run even when fg_batches already existed so a replay after a failed
-  // cascade can still fill in missing ledger entries. Each helper is
-  // independently idempotent via its own guard on cost_ledger rows.
-  //
-  // F1 since 2026-11-23: RM is deducted PER WIP at each job-card completion
-  // (consumeRawMaterialsForJobCard — PATCH and every scan path). This
-  // PO-completion call is the safety net: it deducts only the (WIP, dept)
-  // slices that have NOT been deducted yet (rm_consume_marks), e.g. a dept
-  // the BOM names but no job card was built for. Already-deducted slices and
-  // POs deducted under the old whole-PO rule are skipped — no double deduct.
-  const rmResult = await consumeRawMaterialsForPO(db, poId, opts);
-  const fgCostResult = await backfillFGBatchCost(db, poId);
-  // Light WIP marker — full tracking is TODO(wip-phase-2).
-  await postWIPCompletionMarker(db, poId, quantity);
-
-  // Default any still-unracked PACKING cards to the Floor staging location so
-  // the freshly packed goods show in the warehouse without a manual rack pick.
-  await defaultUnrackedPackingCardsToFloor(db, poId);
-
-  return {
-    fgUnitsGenerated: fgResult.generated,
-    fgBatchCreated,
-    rmConsumed: !rmResult.skipped && rmResult.linesConsumed > 0,
-    fgCostBackfilled: !fgCostResult.skipped,
-  };
+/** One summary marker per order so month-end views see it. Older rows carry it
+ *  as an ADJUSTMENT. TODO(wip-phase-2): full WIP layer tracking. */
+function markWipCompleted(db: D1Database, poIds: string[]): D1PreparedStatement {
+  const now = new Date().toISOString();
+  const rows = poIds.map((poId) => [genLedgerId("wip"), now, poId]);
+  return db
+    .prepare(
+      `INSERT INTO cost_ledger
+         (id, date, type, itemType, itemId, batchId, qty, direction,
+          unitCostSen, totalCostSen, refType, refId, notes)
+       SELECT v.column1, v.column2, 'WIP_COMPLETED', 'WIP', v.column3, NULL, u.qty, 'IN', 0, 0, 'PRODUCTION_ORDER', v.column3,
+              'WIP_COMPLETED — ' || u.qty || ' FG from PO ' || v.column3 || '. TODO(wip-phase-2): full WIP layer tracking.'
+         FROM (VALUES ${tuples(rows)}) AS v
+         JOIN (SELECT poId AS po, COUNT(*) AS qty FROM fg_units WHERE poId IN (${marks(poIds)}) GROUP BY poId) AS u
+           ON u.po = v.column3
+        WHERE NOT EXISTS (SELECT 1 FROM cost_ledger cl
+                           WHERE cl.refType = 'PRODUCTION_ORDER' AND cl.refId = v.column3
+                             AND (cl.type = 'WIP_COMPLETED' OR (cl.type = 'ADJUSTMENT' AND cl.notes LIKE 'WIP_COMPLETED%')))`,
+    )
+    .bind(...rows.flat(), ...poIds);
 }

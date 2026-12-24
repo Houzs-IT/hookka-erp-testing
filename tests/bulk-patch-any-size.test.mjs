@@ -900,6 +900,140 @@ test("a readiness write that fails is retried sales order by sales order", async
   assert.equal(w.count("SELECT COUNT(*) n FROM sales_orders WHERE status = 'READY_TO_SHIP'"), 3);
 });
 
+// n orders of 2 king bedframes (3 boxes each) with only Packing left to complete.
+// Fabric: 2 m at 1.00 an order, taken when the order finishes. Packing: 10 minutes, posted at 1.41.
+const finishing = (n) => {
+  const w = fabricOrders(n, [1000, 0]);
+  w.sqlite.exec(`
+    INSERT INTO products (id, code, name, category, sizeCode, status) VALUES
+      ('p1', 'P1', 'Bed', 'BEDFRAME', 'K', 'ACTIVE'), ('divan', 'DIVAN-K', 'Divan', 'BEDFRAME', 'K', 'ACTIVE');
+    UPDATE workers SET basicSalarySen = 140400, workingHoursPerDay = 9, workingDaysPerMonth = 26;
+    UPDATE job_cards SET status = 'COMPLETED', completedDate = '2026-11-30' WHERE departmentCode = 'FAB_CUT';
+    UPDATE job_cards SET estMinutes = 10, productionTimeMinutes = 10, pic1Id = 'w1', pic1Name = 'Demo Worker'
+     WHERE departmentCode = 'PACKING'`);
+  return w;
+};
+const pack = (ids) => ids.map((i) => ({ poId: `po${i}`, jobCardId: `pk${i}`, ...DONE }));
+const upTo = (n) => each(n, (i) => i);
+/** Finished goods, their cost and their stock events. The random ends of ids are cut. */
+const finishedGoods = (w) => ({
+  units: w.rows(`SELECT id, unitSerial, soId, poNo, productCode, unitNo, totalUnits, pieceNo, totalPieces, pieceName,
+                        customerHub, mfdDate, status, substr(batchId, 1, 13) lot FROM fg_units ORDER BY id`),
+  lots: w.rows(`SELECT substr(id, 1, 13) lot, productId, productionOrderId, completedDate, originalQty, remainingQty,
+                       unitCostSen, materialCostSen, laborCostSen, overheadCostSen FROM fg_batches ORDER BY 1`),
+  ledger: w.rows(`SELECT type, itemType, itemId, substr(date, 1, 10) day, substr(batchId, 1, 13) lot, qty, direction, unitCostSen,
+                         totalCostSen, refId, notes FROM cost_ledger WHERE type IN ('FG_COMPLETED', 'RM_ISSUE') ORDER BY refId, type`),
+  wip: w.rows("SELECT itemId, qty, unitCostSen, totalCostSen, refId, notes FROM cost_ledger WHERE type = 'WIP_COMPLETED' ORDER BY refId"),
+  events: w.rows("SELECT id, fg_unit_id, event_type, direction, to_status, doc_type, doc_id, doc_no, product_code, note FROM fg_stock_events ORDER BY id"),
+});
+
+test("orders finished in one save get their boxes, one lot each and its cost", async () => {
+  const w = finishing(3);
+  const { body } = await w.save(pack(upTo(3)));
+  assert.deepEqual(body.results.map((r) => r.success), [true, true, true]);
+  assert.equal(body.movementErrors, undefined);
+  const { units, lots, ledger, wip, events } = finishedGoods(w);
+  assert.equal(units.length, 18);
+  assert.deepEqual(units[1], {
+    id: "fgu-po0-1-2", unitSerial: "-R1-U01-P2/3", soId: "so0", poNo: "po0", productCode: "P1", unitNo: 1, totalUnits: 2,
+    pieceNo: 2, totalPieces: 3, pieceName: "Divan", customerHub: null, mfdDate: "2026-12-01", status: "PACKED", lot: "FGB-261201-01",
+  });
+  assert.deepEqual(lots.map((l) => [l.lot, l.productionOrderId]), [
+    ["FGB-261201-01", "po0"], ["FGB-261201-02", "po1"], ["FGB-261201-03", "po2"],
+  ]);
+  // 200 fabric + 141 labour = 341 over 6 boxes, 56.83 each.
+  assert.deepEqual(lots[2], {
+    lot: "FGB-261201-03", productId: "p1", productionOrderId: "po2", completedDate: "2026-12-01", originalQty: 6, remainingQty: 6,
+    unitCostSen: 57, materialCostSen: 200, laborCostSen: 141, overheadCostSen: 0,
+  });
+  assert.deepEqual(ledger.filter((r) => r.type === "FG_COMPLETED")[2], {
+    type: "FG_COMPLETED", itemType: "FG", itemId: "p1", day: "2026-12-01", lot: "FGB-261201-03", qty: 6, direction: "IN",
+    unitCostSen: 57, totalCostSen: 341, refId: "po2", notes: "FG completion for PO po2",
+  });
+  assert.equal(ledger.length, 6);
+  assert.deepEqual(wip[0], {
+    itemId: "po0", qty: 6, unitCostSen: 0, totalCostSen: 0, refId: "po0",
+    notes: "WIP_COMPLETED — 6 FG from PO po0. TODO(wip-phase-2): full WIP layer tracking.",
+  });
+  assert.equal(events.length, 18);
+  assert.deepEqual(events[17], {
+    id: "fge-po-fgu-po2-2-3", fg_unit_id: "fgu-po2-2-3", event_type: "IN", direction: 1, to_status: "PACKED",
+    doc_type: "PRODUCTION_ORDER", doc_id: "po2", doc_no: "po2", product_code: "P1", note: "Produced on po2",
+  });
+});
+
+test("finishing in one save or one by one, twice over, leaves the same finished goods", async () => {
+  const bulk = finishing(4);
+  await bulk.save(pack(upTo(4)));
+  const single = finishing(4);
+  for (const { poId, ...fields } of pack(upTo(4))) await single.patch(poId, fields);
+  assert.deepEqual(finishedGoods(bulk), finishedGoods(single));
+  const once = finishedGoods(bulk);
+  for (const { poId, ...fields } of pack(upTo(4))) assert.equal((await bulk.patch(poId, fields)).status, 200);
+  assert.deepEqual(finishedGoods(bulk), once);
+});
+
+test("an order whose boxes cannot be made is named and left out; the others finish", async () => {
+  const w = finishing(3);
+  w.sqlite.exec("UPDATE production_orders SET productId = 'divan', productCode = 'DIVAN-K', specialOrder = 'Headboard Only' WHERE id = 'po1'");
+  const { body } = await w.save(pack(upTo(3)));
+  assert.deepEqual(body.results.map((r) => r.success), [true, true, true]);
+  assert.equal(body.movementErrors.length, 1);
+  assert.match(body.movementErrors[0], /Finished goods not posted: .*DIVAN-K.*Headboard Only/);
+  assert.deepEqual(finishedGoods(w).lots.map((l) => l.productionOrderId), ["po0", "po2"]);
+  const one = await w.patch("po1", { jobCardId: "pk1", ...DONE });
+  assert.match(one.body.movementErrors.join(), /Finished goods not posted/);
+});
+
+test("a finish the database refuses is tried again order by order", async () => {
+  const w = finishing(3);
+  w.sqlite.exec(`CREATE TRIGGER refuse BEFORE INSERT ON fg_batches WHEN NEW.productionOrderId = 'po1'
+                 BEGIN SELECT RAISE(ABORT, 'lot refused'); END`);
+  const { body } = await w.save(pack(upTo(3)));
+  assert.deepEqual(body.movementErrors, ["Finished goods not posted: lot refused"]);
+  const { units, lots, wip } = finishedGoods(w);
+  assert.deepEqual(lots.map((l) => l.productionOrderId), ["po0", "po2"]);
+  assert.deepEqual([...new Set(units.map((u) => u.poNo))], ["po0", "po2"], "no boxes without their lot");
+  assert.deepEqual(wip.map((r) => r.refId), ["po0", "po2"]);
+  w.sqlite.exec("DROP TRIGGER refuse");
+  await w.patch("po1", { jobCardId: "pk1", ...DONE });
+  assert.equal(finishedGoods(w).lots.length, 3);
+  assert.equal(w.count("SELECT COUNT(*) n FROM cost_ledger WHERE type = 'RM_ISSUE'"), 3, "fabric taken once");
+});
+
+test("boxes are linked to their lot only when the link is certain", async () => {
+  const w = finishing(4);
+  const lot = (id, po, product) =>
+    w.sqlite.prepare(`INSERT INTO fg_batches (id, productId, productionOrderId, completedDate, originalQty, remainingQty, unitCostSen)
+                      VALUES (?, ?, ?, '2026-12-01', 6, 6, 0)`).run(id, product, po);
+  lot("two-a", "po0", "p1");
+  lot("two-b", "po0", "p1");
+  lot("other-product", "po1", "divan");
+  lot("mine", "po2", "p1");
+  w.sqlite.exec("INSERT INTO fg_units (id, unitSerial, poId, productCode, status, batchId) VALUES ('old', 's', 'po3', 'P1', 'PACKED', 'kept')");
+  await w.save(pack(upTo(4)));
+  assert.deepEqual(w.rows("SELECT DISTINCT poId, substr(batchId, 1, 13) lot FROM fg_units ORDER BY poId"), [
+    { poId: "po0", lot: null }, { poId: "po1", lot: null }, { poId: "po2", lot: "mine" }, { poId: "po3", lot: "kept" },
+  ]);
+  assert.deepEqual(w.rows("SELECT id, unitCostSen FROM fg_batches WHERE productionOrderId = 'po0' ORDER BY id"), [
+    { id: "two-a", unitCostSen: 57 }, { id: "two-b", unitCostSen: 0 },
+  ], "the cost goes to the first lot only");
+  // The order that already had a box keeps just that one; its lot takes the fifth number of the day.
+  assert.deepEqual(w.rows("SELECT substr(id, 1, 13) lot, originalQty FROM fg_batches WHERE productionOrderId = 'po3'"), [
+    { lot: "FGB-261201-05", originalQty: 1 },
+  ]);
+});
+
+test("30 orders finish in as many finished-goods statements as 5", async () => {
+  const statements = async (n) => {
+    const w = finishing(n);
+    await w.save(pack(upTo(n)));
+    assert.equal(w.count("SELECT COUNT(*) n FROM fg_batches"), n);
+    return w.db.log.filter((sql) => /fg_units|fg_batches|fg_stock_events|FROM products|delivery_hubs|(FG|WIP)_COMPLETED/.test(sql)).length;
+  };
+  assert.equal(await statements(30), await statements(5));
+});
+
 test("only rows the server reports saved are painted as saved", () => {
   const patches = [{ jobCardId: "a" }, { jobCardId: "b" }, { jobCardId: "c" }];
   assert.deepEqual([...savedJcIds(patches, [{ success: true }, { success: false }, { success: true }])], ["a", "c"]);

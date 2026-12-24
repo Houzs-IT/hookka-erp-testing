@@ -8595,7 +8595,7 @@ async function loadMaterialCostDataUntimed(
   //    re-valuation came out ~15× too high on live prod (FG closing RM 595k vs
   //    the real RM 39k) because the replay's per-layer issue costs for a PO did
   //    not reconcile to the material booked to that PO. unit_cost_sen is the
-  //    figure backfillFGBatchCost rolls up from the same RM_ISSUE+LABOR rows and
+  //    figure postLotCosts (fg-completion.ts) rolls up from the same RM_ISSUE+LABOR rows and
   //    is what every other FG surface uses — sane and authoritative.
   //
   //    Relief signal = cost_ledger FG_DELIVERED rows (fguRes), summed per batch
