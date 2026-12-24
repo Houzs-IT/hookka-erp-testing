@@ -1,9 +1,6 @@
 // ---------------------------------------------------------------------------
 // po-cost-cascade.ts — Track F cost cascade on Production Order completion.
 //
-// When a PO reaches COMPLETED, three cost-side things must happen AFTER the
-// fg_batches row is created by postProductionOrderCompletion():
-//
 //   F1. RM consumption (FIFO):
 //       - Resolve BOM for PO.productId via bom_versions.tree (JSON) — we
 //         walk the tree and collect every node's materials[] entry. If no
@@ -25,24 +22,7 @@
 //         via the shared labor engine.
 //       - Idempotent per jobCardId — we key by refType='JOB_CARD', refId=jc.id.
 //
-//   F3. FG batch cost backfill:
-//       - Sum all RM_ISSUE + LABOR_POSTED totalCostSen for this PO, write
-//         them back into fg_batches.{materialCostSen, laborCostSen,
-//         unitCostSen} and emit the single FG_COMPLETED cost_ledger entry.
-//       - Idempotent: bail if an FG_COMPLETED row already exists for the PO.
-//
-//   F4. WIP component tracking (light placeholder):
-//       - Emits one WIP_COMPLETED cost_ledger entry summarising the FG qty.
-//         Real WIP inventory deducts / layer creation is deferred
-//         (TODO(wip-phase-2)).
-//       - Idempotent by refType='PRODUCTION_ORDER' + WIP_COMPLETED row check.
-//
-// SCHEMA NOTE
-//   cost_ledger.type CHECK constraint allows (post-migration-0011):
-//     RM_RECEIPT / RM_ISSUE / LABOR_POSTED / FG_COMPLETED / FG_DELIVERED /
-//     ADJUSTMENT / WIP_COMPLETED. F4 uses WIP_COMPLETED directly.
-//     Legacy pre-0011 rows may still exist as ADJUSTMENT with a
-//     "WIP_COMPLETED" notes prefix — the idempotency check covers both.
+// FG batch cost and the WIP_COMPLETED marker: fg-completion.ts.
 // ---------------------------------------------------------------------------
 import { fifoConsume, QTY_EPSILON } from "../../lib/costing";
 import {
@@ -1399,15 +1379,14 @@ export async function consumeRawMaterialsForJobCard(
   return result;
 }
 
-// Whole-PO deduction of everything NOT yet deducted. Safety net at PO
-// COMPLETED (fg-completion) and the import-completion repair tool: a slice
-// whose job card never fired (e.g. dept not built as a card) still leaves
-// stock once the order is finished. Already-deducted slices and legacy POs are
-// skipped, so this never double-deducts.
+// Whole-PO deduction of everything NOT yet deducted, for the import-completion
+// repair tool. (PO completion does the same for all its orders at once, through
+// consumeRawMaterials: a slice whose job card never fired still leaves stock.)
+// Already-deducted slices and legacy POs are skipped, so this never double-deducts.
 export async function consumeRawMaterialsForPO(
   db: D1Database,
   poId: string,
-  opts?: { forceLive?: boolean; reads?: ConsumeReads },
+  opts?: { forceLive?: boolean },
 ): Promise<ConsumeResult> {
   const [result] = await consumeRawMaterials(db, [{ poId, jobCard: null }], opts);
   return result;

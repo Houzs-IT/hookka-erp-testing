@@ -2,6 +2,7 @@
 // currentDepartment moving monotonically down the chain.
 import { DEPT_ORDER } from "./lead-times";
 import { freshAll } from "./worker-penalties";
+import { marks } from "./sql-values";
 
 type CardState = { departmentCode: string | null; status: string };
 type OrderCard = CardState & { productionOrderId: string; wipKey: string | null };
@@ -21,8 +22,6 @@ export function frontierDept(cards: CardState[]): string {
   }
   return frontier?.departmentCode || "PACKING";
 }
-
-const marks = (values: unknown[]) => values.map(() => "?").join(", ");
 
 /** Store each order's current department, read from its own cards. */
 async function storeDepartments(db: D1Database, poIds: string[], nowIso: string, read?: OrderCard[]) {

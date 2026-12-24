@@ -62,7 +62,7 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 1. **BOM explosion → job cards** — `breakBomIntoWips` (`bom-wip-breakdown.ts:350`) reads `bom_templates.wipComponents`, resolves tokens (`resolveWipTokens:151`) and stamps each card's `wipKey` via `deriveTopLevelWipKey` (`:125`) — THE single shared wipKey formula (FAB_SEW splits on `'::'`[2], etc.). Shared with `po-cost-cascade` and `repair-scope`; never re-implement.
 2. **Dept scan-complete** — three sibling handlers by dept/sticker: `app.post("/:id/scan-complete")` (`production-orders.ts:1862`, PACKING per-piece), `/scan-complete-dept` (`:2460`, FAB_CUT/FAB_SEW), `/scan-complete-shared` (`:2787`, Sew/Uph). Each has dual auth (dashboard RBAC OR X-Worker-Token), advances the card, then calls `recomputePoStatusAndProgress` (`_helpers.ts:4385`).
 3. **PO status recompute + completion cascade** — `recomputePoStatusAndProgress` (`_helpers.ts:4385`) is the single source of truth for PO `status` + progress. On full completion it fans out to `postProductionOrderCompletion` (`fg-completion.ts`, FG units/batches), `postJobCardLabor` (`po-cost-cascade.ts:953`), and the SO/CO cascades (`cascadePoCompletionToSO` `_helpers.ts:3900` / `cascadeUpholsteryToSO` `:3536` / `cascadeCNCompletionToCO` `:3994`).
-4. **Cost cascade** — on scan/completion: `consumeRawMaterialsForPO` (`po-cost-cascade.ts:803`, RM_ISSUE), `postJobCardLabor` (`:953`, LABOR_POSTED — idempotent via a `cost_ledger` check in the scan handler), then, once per finished order, the lot cost, `FG_COMPLETED` and `WIP_COMPLETED` rows in one transaction (`postProductionOrdersCompletion`, `fg-completion.ts`). All append-only to `cost_ledger`.
+4. **Cost cascade** — on scan/completion: `consumeRawMaterials` (`po-cost-cascade.ts`, RM_ISSUE), `postJobCardLabor` (`:953`, LABOR_POSTED — idempotent via a `cost_ledger` check in the scan handler), then, once per finished order, the lot cost, `FG_COMPLETED` and `WIP_COMPLETED` rows in one transaction (`postProductionOrdersCompletion`, `fg-completion.ts`). All append-only to `cost_ledger`.
 5. **Stock PO create** — `app.post("/stock")` (`production-orders.ts:1187`) builds make-to-stock POs (no SO). Board list read is `app.get("/")` (`:726`) via `fetchFilteredPOs` (`_helpers.ts:1603`); board summary `app.get("/board")` (`:3301`).
 6. **BOM edit** — `bom.tsx` `EditBOMDialog` (`:2638`) → `PUT /templates/:id` (`bom.ts:526`); master templates via `MasterTemplatesDialog` (`bom.tsx:3864`). Per-dept minute rates are edited on `src/pages/production/wip-times.tsx` (backed by `wip-times.ts`) and land in `bom_templates.wipComponents`.
 6. **BOM edit** — `bom.tsx` `EditBOMDialog` (`:2963`) → `PUT /templates/:id` (`bom.ts:484`); master templates via `MasterTemplatesDialog` (`bom.tsx:3893`). Per-dept minute rates are edited on `src/pages/production/wip-times.tsx` (backed by `wip-times.ts`) and land in `bom_templates.wipComponents`.
@@ -78,27 +78,27 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 | `BOMManagementPage` | `src/pages/bom.tsx:5664` | BOM page shell (tabs, list) |
 | `EditBOMDialog` / `MasterTemplatesDialog` | `src/pages/bom.tsx:2638 / 3544` | L1+WIP editor / master variants |
 | `RawMaterialSelect` / `MaterialScalingEditor` | `src/components/bom/material-editor.tsx` | BOM material picker + scaling editor, shared with the product costing editor (`src/pages/products/costing-editor.tsx`); pure helpers in `src/lib/bom-material.ts` |
-| `rowToPO` | `production-orders/_helpers.ts:991` | PO row → API shape (dual-keyed reads) |
-| `applyWipInventoryChange` | `production-orders/_helpers.ts:2926` | WIP inventory change; idempotent ONLY when `orgId` passed |
-| `recomputePoStatusAndProgress` | `production-orders/_helpers.ts:4385` | Single source of truth for PO status/progress |
-| `applyPoUpdate` | `production-orders/_helpers.ts:4526` | Shared PO mutation body (PATCH/PUT) |
+| `rowToPO` | `production-orders/_helpers.ts:1008` | PO row → API shape (dual-keyed reads) |
+| `applyWipInventoryChange` | `production-orders/_helpers.ts:3020` | WIP inventory change; idempotent ONLY when `orgId` passed |
+| `recomputePoStatusAndProgress` | `production-orders/_helpers.ts:4422` | Single source of truth for PO status/progress |
+| `applyPoUpdate` | `production-orders/_helpers.ts:4751` | Shared PO mutation body (PATCH/PUT) |
 | `sequenceBlockers` / `transitionConsumesUpstream` | `src/api/lib/sequence-lock.ts:112 / 172` | THE upstream-order rule (BOM-derived, pure) / which status transitions it gates |
 | `enforcedSequenceBlockers` / `SEQUENCE_LOCK_NOT_ENFORCED_UPSTREAM` / `SEQUENCE_UNLOCK_ROLES` | `src/api/lib/sequence-lock-scope.ts` | Every department holds the next one, on every product, except FIBRE (nothing waits for Fibre; Fibre waits like any step — owner 2026-12-23) and a DIVAN's frame (Wood Cut / Framing / Webbing) at Upholstery and Packing: divan frames fit any order / who may unlock + read the report (SUPER_ADMIN, ADMIN, OFFICE, PRODUCTION) |
-| `gateJobCardSequence` / `canSequenceUnlock` / `resolveSequenceActor` | `production-orders/_helpers.ts:6215 / 6180 / 6147` | THE one sequence gate every completion path calls / the one unlock-policy decision / who is acting (USER, WORKER, SYSTEM) |
-| `recordSequenceUnlock` / `sequenceGuardSql` | `production-orders/_helpers.ts:6378 / 6328` | Unlock audit row (reason_code, actor_kind…) / the R13 re-check clause appended to the job-card UPDATE |
+| `gateJobCardSequence` / `canSequenceUnlock` / `resolveSequenceActor` | `production-orders/_helpers.ts:6866 / 6829 / 6796` | THE one sequence gate every completion path calls / the one unlock-policy decision / who is acting (USER, WORKER, SYSTEM) |
+| `recordSequenceUnlock` / `sequenceGuardSql` | `production-orders/_helpers.ts:7137 / 7078` | Unlock audit row (reason_code, actor_kind…) / the R13 re-check clause appended to the job-card UPDATE |
 | `gateFanOutSequence` / `GET /sequence-unlocks` | `production-orders.ts:2663 / 496` | Fan-out scan gate (thin wrapper, passes the worker) / weekly unlock report |
 | `applyPoUpdates` | `src/api/routes/production-orders/_helpers.ts` | every PUT / PATCH / bulk-patch save, any number of rows; one order's patches apply in order (the remedy completes upstream first) |
 | `validateUnlockReason` / `UNLOCK_REASON_OPTIONS` | `src/api/lib/sequence-unlock-reasons.ts` | Server validation + the shared reason vocabulary (desktop + phone) |
 | `requireAdmin` | `src/api/lib/rbac.ts:368` | SUPER_ADMIN / ADMIN only — the nine bulk status writers in `import-completion/*` |
-| `fetchFilteredPOs` | `production-orders/_helpers.ts:1603` | Board list query |
-| `ensurePendingMigrations` | `production-orders/_helpers.ts:98` | Runtime column self-apply |
+| `fetchFilteredPOs` | `production-orders/_helpers.ts:2045` | Board list query |
+| `ensurePendingMigrations` | `production-orders/_helpers.ts:139` | Runtime column self-apply |
 | `app.post("/:id/scan-complete[-dept/-shared]")` | `production-orders.ts:1862 / 2460 / 2787` | Dept scan complete (3 dept/auth variants) |
 | `app.patch("/:id")` / `app.post("/stock")` | `production-orders.ts:3772 / 1187` | PO edit (rack-assign) / make-to-stock create |
 | `app.post("/packing-rack-tokens")` | `production-orders.ts:1642` | Authed /p/ piece-token mint (batched) |
 | `GET /overdue-counts` | `production-orders.ts:393` | Server overdue set behind the grid chips |
 | `deriveTopLevelWipKey` / `breakBomIntoWips` | `src/api/lib/bom-wip-breakdown.ts:125 / 350` | THE wipKey formula / BOM → job-card WIPs |
-| `consumeRawMaterialsForJobCard` / `consumeRawMaterialsForPO` / `postJobCardLabor` | `src/api/lib/po-cost-cascade.ts:1389 / 1404 / 1586` | RM deducted per WIP at each job-card completion (2026-11-23) / whole-PO safety net at PO completion / labour GL posting |
-| `computeRequiredLines` | `src/api/lib/po-cost-cascade.ts:957` | THE required-qty calculation shared by RM deduction and the MRP |
+| `consumeRawMaterialsForJobCard` / `consumeRawMaterialsForPO` / `postJobCardLabor` | `src/api/lib/po-cost-cascade.ts:1372 / 1386 / 1568` | RM deducted per WIP at each job-card completion (2026-11-23) / whole-PO repair (import-completion only; PO completion calls `consumeRawMaterials` for all its orders at once) / labour GL posting |
+| `computeRequiredLines` | `src/api/lib/po-cost-cascade.ts:937` | THE required-qty calculation shared by RM deduction and the MRP |
 | `applyPackingRack` | `src/api/lib/packing-rack-write.ts:79` | Rack set/clear + rack_items occupancy mirror |
 | `PUT /templates/:id` / `POST /templates/bulk-process-edit` | `src/api/routes/bom.ts:598 / 754` | BOM template update / batch process edit |
 | `GET /:id/events` | `src/api/routes/job-cards.ts:430` | Job-card event timeline |

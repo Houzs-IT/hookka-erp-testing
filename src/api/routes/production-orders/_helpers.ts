@@ -87,6 +87,7 @@ import {
 } from "../../lib/lead-times";
 import { halves } from "../../lib/halves";
 import { refreshCurrentDepartments } from "../../lib/po-current-department";
+import { marks, tuples } from "../../lib/sql-values";
 // HB-only completion gate (commit 9086352 + this commit). When a BEDFRAME PO
 // carries specialOrder "Headboard Only", the SO/CO line really is HB-only —
 // any DIVAN job_cards are either (a) filtered out at PO creation by the
@@ -3952,6 +3953,7 @@ async function applyReadiness(
     if (!decided.moveTo) continue;
     const forward = decided.moveTo === "READY_TO_SHIP";
     (forward ? ready : back).push(id);
+    if (!isConsignment) continue;
     const poId = poIdOf.get(id) ?? "";
     history.push([
       `cosc-${crypto.randomUUID().slice(0, 8)}`,
@@ -3998,7 +4000,7 @@ async function applyReadiness(
       db.prepare(`UPDATE production_orders SET stockedIn = 0 WHERE id IN (${marks(stockOut)})`).bind(...stockOut),
     );
   }
-  if (isConsignment && history.length > 0) {
+  if (history.length > 0) {
     writes.push(coStatusHistory(db, history, now));
   }
   if (writes.length > 0) await db.batch(writes);
@@ -4608,14 +4610,7 @@ type PoSave = {
   sentBy?: string | null;
   /** Material reads and what is already taken, of every order preloaded so far. */
   consume?: ConsumeReads;
-  /** Every row whose card (or order edit) went through, in the order saved. */
-  saved: SavingRow[];
-  stampFailure?: unknown;
 };
-
-const marks = (values: unknown[]): string => values.map(() => "?").join(", ");
-/** `(?, ?), (?, ?)` for a VALUES list. Postgres reads its columns as text. */
-const tuples = (rows: unknown[][]): string => rows.map((r) => `(${marks(r)})`).join(", ");
 
 // Postgres allows 65,534 parameters; a card write takes 22 per row.
 const CHUNK_ROWS = 1000;
@@ -4651,20 +4646,21 @@ export async function applyPoUpdates(
   const outcomes: PoUpdateOutcome[] = [];
   let longestChunkMs = 0;
   let longestPostMs = 0;
-  let saveFailed = false;
+  let stampFailure: unknown;
+  /** Every row whose card (or order edit) went through, in the order saved. */
+  const saved: SavingRow[] = [];
   const save: PoSave = {
     c,
     solo: single,
     workerNames: await loadWorkerNames(db, rows.map((r) => r.body)),
-    saved: [],
   };
   const chunkRows = postsStock ? COMPLETION_CHUNK_ROWS : CHUNK_ROWS;
   // More than one chunk: rows a previous try already saved go last, so
   // applying again after the time guard reaches the rest.
   const held = rows.length > chunkRows ? await rowsAlreadyHeld(db, rows) : new Set<number>();
   const waves: number[][] = [];
-  for (const saved of [false, true]) {
-    const part = rows.flatMap((_, index) => (held.has(index) === saved ? [index] : []));
+  for (const isHeld of [false, true]) {
+    const part = rows.flatMap((_, index) => (held.has(index) === isHeld ? [index] : []));
     for (const wave of await planWaves(db, part.map((index) => rows[index]))) {
       waves.push(wave.map((at) => part[at]));
     }
@@ -4676,56 +4672,40 @@ export async function applyPoUpdates(
       (elapsed > LAST_CHUNK_START_MS || elapsed + longestChunkMs + longestPostMs > LAST_CHUNK_END_MS)
     );
   };
-  const failed = (indexes: number[], err: unknown): void => {
-    if (single) throw err;
-    saveFailed = true;
-    const error = errorText(err);
-    console.error("[applyPoUpdates] chunk failed", { rows: indexes.length, err: error });
-    for (const index of indexes) outcomes[index] ??= refuse(c, 500, { error });
-  };
   const chunks = waves.flatMap((wave) =>
     Array.from({ length: Math.ceil(wave.length / chunkRows) }, (_, n) => wave.slice(n * chunkRows, (n + 1) * chunkRows)),
   );
   for (const group of groupChunks(chunks, rows)) {
     if (outOfTime()) continue;
-    const before = save.saved.length;
+    const groupSaved: SavingRow[] = [];
     try {
       const reads = await loadGroup(db, group.flat().map((index) => rows[index]));
       for (const chunk of group) {
         if (outOfTime()) break;
         const chunkStartedAt = Date.now();
-        try {
-          await writeChunk(save, reads, chunk.map((index) => ({ index, ...rows[index] })), outcomes);
-        } catch (err) {
-          // The cards written before a failed second look are saved.
-          const written = new Set(save.saved.map(({ index }) => index));
-          failed(chunk.filter((index) => !written.has(index)), err);
-        }
+        groupSaved.push(...(await writeChunk(save, reads, chunk.map((index) => ({ index, ...rows[index] })), outcomes)));
         longestChunkMs = Math.max(longestChunkMs, Date.now() - chunkStartedAt, 1);
       }
       const postStartedAt = Date.now();
-      await postSaved(save, save.saved.slice(before));
+      stampFailure ??= await postSaved(save, groupSaved);
       longestPostMs = Math.max(longestPostMs, Date.now() - postStartedAt);
     } catch (err) {
-      failed(group.flat(), err);
+      failRows(save, group.flat(), err, outcomes);
     }
+    saved.push(...groupSaved);
   }
   // Once for the whole request, so an order whose cards sat in several waves is
   // finished once. Also after a failed chunk: the cards saved before it count.
-  for (let at = 0; at < save.saved.length; at += CHUNK_ROWS) {
-    const rowsToFinish = save.saved.slice(at, at + CHUNK_ROWS);
+  for (let at = 0; at < saved.length; at += CHUNK_ROWS) {
+    const rowsToFinish = saved.slice(at, at + CHUNK_ROWS);
     try {
       await finishOrdersOf(save, rowsToFinish);
       for (const { index, movementErrors } of rowsToFinish) outcomes[index] ??= { ok: true, movementErrors };
     } catch (err) {
-      if (single) throw err;
-      saveFailed = true;
-      const error = errorText(err);
-      console.error("[applyPoUpdates] finish failed", { rows: rowsToFinish.length, err: error });
-      for (const { index } of rowsToFinish) outcomes[index] ??= refuse(c, 500, { error });
+      failRows(save, rowsToFinish.map(({ index }) => index), err, outcomes);
     }
   }
-  if (save.stampFailure) throw save.stampFailure;
+  if (stampFailure) throw stampFailure;
   // No outcome by now: the time ran out before its chunk.
   for (const index of rows.keys()) {
     outcomes[index] ??= held.has(index)
@@ -4738,14 +4718,15 @@ export async function applyPoUpdates(
   // row to its dept tab so the spreadsheet stays mirror-accurate. Helper
   // silently no-ops when GOOGLE_SHEETS_SA_KEY is missing; failures are
   // logged but never void this UPDATE. See docs/SHEETS-SYNC.md.
-  const sheetRows = save.saved.filter(hasCard);
+  const sheetRows = saved.filter(hasCard);
   if (sheetRows.length > SHEET_SYNC_CAP) {
     console.warn(`[sheets-sync] skipped ${sheetRows.length - SHEET_SYNC_CAP} of ${sheetRows.length} cards`);
   }
   for (const { change, existing } of sheetRows.slice(0, SHEET_SYNC_CAP)) {
     scheduleFireAndForget(c, fireAndForgetSyncJc(c, change.updated, existing));
   }
-  if (saveFailed || outcomes.some((o) => o.ok)) {
+  // A 500 may have come after its card was written.
+  if (outcomes.some((o) => o.ok || o.response.status === 500)) {
     // Invalidate every cached GET / read for this org so the operator's own
     // edit is reflected on the very next list fetch. Mirror the scan path: bump
     // the KV version key AND mark the dept-sheet snapshot stale. Bumping the KV
@@ -4792,6 +4773,14 @@ const refuse = (
   status: 403 | 404 | 409 | 500 | 503,
   payload: { error: string; code?: string },
 ): PoUpdateOutcome => ({ ok: false, response: c.json({ success: false, ...payload }, status) });
+
+/** A single PUT / PATCH throws; a bulk save answers on each row that has no answer yet. */
+function failRows(save: PoSave, indexes: number[], err: unknown, outcomes: PoUpdateOutcome[]): void {
+  if (save.solo) throw err;
+  const error = errorText(err);
+  console.error("[applyPoUpdates] failed", { rows: indexes.length, err: error });
+  for (const index of indexes) outcomes[index] ??= refuse(save.c, 500, { error });
+}
 
 async function loadWorkerNames(
   db: D1Database,
@@ -4842,11 +4831,11 @@ async function rowsAlreadyHeld(
  * Row numbers grouped into waves that run one after another. Two rows of one
  * card, or two that set the same order's own fields, never share a wave, so the
  * last one sent wins. When a row moves a status, two rows of one order never do
- * either, so "complete the earlier step too" finishes the
- * earlier step, stock included, before the later one starts (PRD T-013 R6).
- * The same goes for Fab Cut / Fab Sew cards of one sofa set and fabric: they
- * draw from one merged cut, and each posting looks at which of the others are
- * already done.
+ * either, so with "complete the earlier step too" the later step's sequence
+ * check sees the earlier one done (PRD T-013 R6). The same goes for Fab Cut /
+ * Fab Sew cards of one sofa set and fabric, whose cut can be on another order.
+ * Waves order the card WRITES only: stock is posted once per group, in the order
+ * saved, and `sewnBefore` gives each Fab Sew card the state before it.
  */
 async function planWaves(
   db: D1Database,
@@ -4937,45 +4926,67 @@ async function loadGroup(db: D1Database, rows: { id: string; body: PoUpdateBody 
 
 /** Check and write the cards of one chunk. A card somebody else changed since it
  *  was read is not written: it is read, checked and written again, so neither
- *  save is lost. Fills `outcomes` for the rows it refuses. */
+ *  save is lost. Answers the rows it saved; the others get their outcome here. */
 async function writeChunk(
   save: PoSave,
   reads: GroupReads,
   rows: ChunkRow[],
   outcomes: PoUpdateOutcome[],
-): Promise<void> {
-  const { c } = save;
+): Promise<SavingRow[]> {
+  const saved: SavingRow[] = [];
   let left = rows;
-  for (let attempt = 1; ; attempt++) {
-    const heldBack = await tryWriteChunk(save, reads, left, outcomes);
-    if (heldBack.length === 0) return;
-    left = heldBack.map(({ index, existing, body }) => ({ index, id: existing.id, body }));
-    const fresh = await loadGroup(c.var.DB, left);
-    for (const [id, order] of fresh.orders) reads.orders.set(id, order);
-    for (const card of [...fresh.cards.values()].flat()) reads.newer.set(card.id, card);
-    for (const { index, existing, change: { jcRow } } of heldBack) {
-      const now = fresh.cards.get(existing.id)?.find((card) => card.id === jcRow.id);
-      const changed = !now || isLocked(fresh.orders.get(existing.id)) || GUARDED.some((k) => (now[k] ?? null) !== (jcRow[k] ?? null));
-      if (!changed) outcomes[index] = { ok: false, response: await sequenceRaceRefusal(c.var.DB, c, jcRow) };
-      else if (attempt === MAX_WRITE_ATTEMPTS) {
-        outcomes[index] = refuse(c, 409, {
-          code: "CARD_CHANGED",
-          error: "Not saved: someone else is changing this card. Reload and try again.",
-        });
-      }
+  try {
+    for (let attempt = 1; left.length > 0; attempt++) {
+      const tried = await tryWriteChunk(save, reads, left, outcomes);
+      saved.push(...tried.saved);
+      left = tried.heldBack.map(({ index, existing, body }) => ({ index, id: existing.id, body }));
+      await readAgain(save, reads, tried.heldBack, attempt === MAX_WRITE_ATTEMPTS, outcomes);
+      left = left.filter(({ index }) => !outcomes[index]);
     }
-    left = left.filter(({ index }) => !outcomes[index]);
-    if (left.length === 0) return;
+  } catch (err) {
+    // What an earlier try wrote stays saved.
+    failRows(save, left.map(({ index }) => index), err, outcomes);
+  }
+  return saved;
+}
+
+/** Read the cards a write left out again, and refuse the ones not worth another
+ *  try: held back by a reopened earlier step, or changed at every try. */
+async function readAgain(
+  save: PoSave,
+  reads: GroupReads,
+  heldBack: SavingCard[],
+  isLastTry: boolean,
+  outcomes: PoUpdateOutcome[],
+): Promise<void> {
+  if (heldBack.length === 0) return;
+  const { c } = save;
+  const fresh = await loadGroup(c.var.DB, heldBack.map(({ existing, body }) => ({ id: existing.id, body })));
+  for (const [id, order] of fresh.orders) reads.orders.set(id, order);
+  for (const card of [...fresh.cards.values()].flat()) reads.newer.set(card.id, card);
+  for (const { index, existing, change: { jcRow } } of heldBack) {
+    const now = fresh.cards.get(existing.id)?.find((card) => card.id === jcRow.id);
+    const changed =
+      !now ||
+      isLocked(fresh.orders.get(existing.id)) ||
+      GUARDED.some((field) => (now[field] ?? null) !== (jcRow[field] ?? null));
+    if (!changed) outcomes[index] = { ok: false, response: await sequenceRaceRefusal(c.var.DB, c, jcRow) };
+    else if (isLastTry) {
+      outcomes[index] = refuse(c, 409, {
+        code: "CARD_CHANGED",
+        error: "Not saved: someone else is changing this card. Reload and try again.",
+      });
+    }
   }
 }
 
-/** One try. Answers the cards the write left out. */
+/** One try: the rows saved, and the cards the write left out. */
 async function tryWriteChunk(
   save: PoSave,
   reads: GroupReads,
   rows: ChunkRow[],
   outcomes: PoUpdateOutcome[],
-): Promise<SavingCard[]> {
+): Promise<{ saved: SavingRow[]; heldBack: SavingCard[] }> {
   const db = save.c.var.DB;
   const nowIso = new Date().toISOString();
   // `today` still feeds completed_date, which is date-only BY DESIGN and stays
@@ -5000,6 +5011,7 @@ async function tryWriteChunk(
       }
     }
   }
+  const saved: SavingRow[] = [];
   const heldBack: SavingCard[] = [];
   for (const row of checked) {
     if (outcomes[row.index]) continue;
@@ -5013,17 +5025,19 @@ async function tryWriteChunk(
       row.change.writtenAt = writtenAt;
       reads.newer.set(updated.id, updated);
     }
-    save.saved.push(row);
+    saved.push(row);
   }
-  return heldBack;
+  return { saved, heldBack };
 }
 
 /** Everything that follows from the saved cards of one group: rack, scan stamps,
- *  events, labour, WIP, material. `saved` is in the order the cards were written. */
-async function postSaved(save: PoSave, saved: SavingRow[]): Promise<void> {
+ *  events, labour, WIP, material. `saved` is in the order the cards were written.
+ *  Answers why a single PATCH could not write its scan stamps, if so. */
+async function postSaved(save: PoSave, saved: SavingRow[]): Promise<unknown> {
   const db = save.c.var.DB;
   const cards = saved.filter(hasCard);
-  if (cards.length === 0) return;
+  if (cards.length === 0) return undefined;
+  let stampFailure: unknown;
 
   for (const row of cards) await writeSentAuditAndRack(save.c, row);
 
@@ -5038,7 +5052,7 @@ async function postSaved(save: PoSave, saved: SavingRow[]): Promise<void> {
         await writePieceStamps(db, [row]);
       } catch (err) {
         console.error("[writePieceStamps] failed", { jobCardId: row.change.updated.id, err: errorText(err) });
-        if (save.solo) save.stampFailure = err;
+        if (save.solo) stampFailure = err;
         else row.movementErrors.push(`Scan stamps not updated: ${errorText(err)}`);
       }
     }
@@ -5075,6 +5089,7 @@ async function postSaved(save: PoSave, saved: SavingRow[]): Promise<void> {
   await postWip(save, moving);
   for (const row of moving) await postCardLabor(db, row, labor);
   await postMaterial(db, moving.filter(isFinished), save.consume);
+  return stampFailure;
 }
 
 /** What the saved cards mean for their orders: department, roll-up, finished

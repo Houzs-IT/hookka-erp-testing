@@ -26,6 +26,7 @@ import { packingPieceIdentity } from "./packing-piece-identity";
 import { todayYmdMY } from "../../lib/utils";
 import { halves } from "./halves";
 import { freshAll } from "./worker-penalties";
+import { marks, tuples } from "./sql-values";
 
 // Runtime self-apply for the per-PIECE rack column (mig 0192). A migration file
 // is INERT on prod (deploys do NOT replay migrations-postgres/*.sql) — the
@@ -130,9 +131,6 @@ export async function rackCartonRiders(
     console.warn("[rackCartonRiders] pillow carton fan-out skipped", e);
   }
 }
-
-const marks = (values: unknown[]): string => values.map(() => "?").join(", ");
-const tuples = (rows: unknown[][]): string => rows.map((row) => `(${marks(row)})`).join(", ");
 
 /** Same rule as the DO dispatch: an emptied rack turns EMPTY / RESERVED again. */
 function rackStatusStatement(db: D1Database, rackIds: string[]): D1PreparedStatement {

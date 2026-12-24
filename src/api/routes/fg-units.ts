@@ -29,6 +29,7 @@ import { reconcileFgStock } from "../lib/fg-ledger-reconcile";
 import { planFgBatchLinks } from "../lib/fg-batch-link";
 import type { ProductionOrderRow as CostOrderRow } from "../lib/po-cost-cascade";
 import { freshAll } from "../lib/worker-penalties";
+import { marks } from "../lib/sql-values";
 
 const app = new Hono<Env>();
 
@@ -316,8 +317,6 @@ function parsePieces(
   }
   return { count: 1, names: ["Full Product"] };
 }
-
-const marks = (values: unknown[]): string => values.map(() => "?").join(", ");
 
 /** The orders with what their finished goods need. A CO order has no salesOrderId
  *  and takes hub and customer from its consignment order. */

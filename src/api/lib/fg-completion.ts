@@ -16,9 +16,7 @@ import { rackPackingCardsOnFloor } from "./packing-rack-write";
 import { buildFgUnitBatchStampStatement } from "./fg-batch-link";
 import { consumeRawMaterials, genLedgerId, type ConsumeReads, type ConsumeResult } from "./po-cost-cascade";
 import { freshAll } from "./worker-penalties";
-
-const marks = (values: unknown[]): string => values.map(() => "?").join(", ");
-const tuples = (rows: unknown[][]): string => rows.map((row) => `(${marks(row)})`).join(", ");
+import { marks, tuples } from "./sql-values";
 
 /** One order. Throws when it could not be finished. */
 export async function postProductionOrderCompletion(db: D1Database, poId: string): Promise<void> {
