@@ -1161,6 +1161,8 @@ export default function ProductionPage({
   // what returned 500 on prod. A 1-character term stays client-side.
   const searchActive = fltSearch.trim().length > 0;
   const serverSearch = fltSearch.trim().length >= 2;
+  // A search after "Clear all" is a small list again.
+  const fullHistory = clearAllActive && !serverSearch;
   // "Load more" raises the row limit for the term it was clicked on; a new
   // term starts again at the server's default.
   const [searchMore, setSearchMore] = useState({ q: "", rows: 0 });
@@ -1989,13 +1991,13 @@ export default function ProductionPage({
       // A refresh cancels the running request, so a list slower than 8 s never landed.
       if (ordersFetching()) return;
       // "Clear all" loads the whole history (tens of MB): no polling it.
-      if (clearAllActive) return;
+      if (fullHistory) return;
       lastFetchAtRef.current = Date.now();
       fetchOrders();
     };
     const id = setInterval(tick, POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [fetchOrders, ordersFetching, clearAllActive]);
+  }, [fetchOrders, ordersFetching, fullHistory]);
 
   // Warn the operator if they try to leave the page with unsaved drafts in
   // the buffer (closing tab, navigating away, hitting back). Modern browsers
@@ -2026,7 +2028,7 @@ export default function ProductionPage({
       // flips; in-flight PATCHes are already skipped above, drafts via fetchOrders.
       if (Date.now() - lastFetchAtRef.current < 3_000) return;
       // Same two guards as the poll above.
-      if (clearAllActive || ordersFetching()) return;
+      if (fullHistory || ordersFetching()) return;
       lastFetchAtRef.current = Date.now();
       fetchOrders();
     };
@@ -2034,7 +2036,7 @@ export default function ProductionPage({
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [fetchOrders, ordersFetching, clearAllActive]);
+  }, [fetchOrders, ordersFetching, fullHistory]);
 
   // Sync cached orders response into local state so optimistic PATCHes keep
   // working. When refetch lands while an optimistic PATCH is still in-flight
@@ -7229,13 +7231,12 @@ export default function ProductionPage({
       {/* Filter bar — applies to Overview matrix AND all dept sub-tabs.
           While the response is in-flight the page shows a spinner below.
           The "Refresh" button forces a re-fetch. */}
-      {clearAllActive && ordersLoadFailed && orders.length > 0 && (
+      {fullHistory && ordersLoadFailed && orders.length > 0 && (
         <div role="alert" className="text-xs text-amber-700 flex items-center gap-2">
-          Couldn't load the full history. The rows below are from before you pressed Clear all.
+          Couldn't load the full history. The rows below are from an earlier load.
           <Button
             size="sm"
             variant="outline"
-            disabled={retriedFailure === ordersFailure}
             onClick={() => {
               setRetriedFailure(ordersFailure);
               fetchOrders();

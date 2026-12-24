@@ -1124,6 +1124,7 @@ app.get("/", async (c) => {
     const first = await chunks.next();
     const enc = new TextEncoder();
     c.set("rowsCustomerScoped", true); // done per batch in poListJson
+    let cancelled = false;
     return new Response(
       new ReadableStream<Uint8Array>({
         start: (ctl) => ctl.enqueue(enc.encode(first.value ?? "")),
@@ -1133,12 +1134,14 @@ app.get("/", async (c) => {
             if (done) ctl.close();
             else ctl.enqueue(enc.encode(value));
           } catch (err) {
+            if (cancelled) return;
             // The 200 has already left; a cut-off body makes the client's parse fail.
             console.error("[poList stream] failed", err);
             ctl.error(err);
           }
         },
         async cancel() {
+          cancelled = true;
           await chunks.return(undefined);
         },
       }),

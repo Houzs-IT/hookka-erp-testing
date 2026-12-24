@@ -70,10 +70,10 @@ test("after my own write the list is rebuilt, not served from before the write",
     return c.text("ok");
   });
   app.route("/po", routes);
-  const get = (user) => app.request("/po?fields=minimal", { headers: { "x-user": user } }, env, ctx);
+  const get = (user) => app.request("/po?excludeCompleted=true&fields=minimal", { headers: { "x-user": user } }, env, ctx);
 
   const old = JSON.stringify({ success: true, data: ["before-save"], total: 1 });
-  await kv.put("pos:body:hookka:fields=minimal", old, { metadata: { v: "0", h: "x" } });
+  await kv.put("pos:body:hookka:excludeCompleted=true&fields=minimal", old, { metadata: { v: "0", h: "x" } });
   await app.request("/write", { method: "POST", headers: { "x-user": "editor" } }, env, ctx);
 
   const other = await get("someone-else");
