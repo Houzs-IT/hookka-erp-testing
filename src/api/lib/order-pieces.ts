@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // order-pieces — a finished piece that stands in WIP for one order: give it to
-// another order (Swap), or write it off (Damaged).
+// another order (Swap), or take it out of stock (Damaged, count correction...).
 // Rules: docs/PRODUCTION-ORDER-MODULE.md, "Swap and damaged pieces".
 //
 // SWAP exchanges what is recorded on two sets of job cards: the piece's card
@@ -9,8 +9,9 @@
 // or removed, so nothing can be lost or counted twice; a step the receiving
 // order had finished goes back the other way.
 //
-// DAMAGED puts the cards back to WAITING. Labour rows and issued material stay
-// under a new name, so making the piece again books both again.
+// TAKING OUT puts the cards back to WAITING. Labour rows and issued material stay
+// under a new name, so making the piece again books both again. It is the mirror
+// of an adjustment IN: the same pieces fit, all their earlier steps go too.
 //
 // Two traps, both covered by tests:
 //   - the WIP cascade skips a completion that looks like a replay of the last
@@ -19,7 +20,7 @@
 //     (loadConsumeState), so a mark that leaves must leave another one behind.
 // ---------------------------------------------------------------------------
 import { todayYmdMY } from "../../lib/utils";
-import type { FinishedPiece, OrderPieceError, SwapCandidates, SwapResult } from "../../lib/order-piece-types";
+import type { FinishedPiece, OrderPieceError, OutOrders, SwapCandidates, SwapResult } from "../../lib/order-piece-types";
 import { ensureDeadStockTable, loadDeadStockOrderIds } from "./dead-stock-marks";
 import { freshReads } from "./db-reads";
 import { ensureJobCardCompletedAt } from "./job-card-completed-at";
@@ -30,10 +31,10 @@ import {
   computeRequiredLines, ensureLaborPostMarksTable, ensureRmConsumeMarksTable, loadConsumeState, sliceKey,
   type PoConsumeState, type ProductionOrderRow, type RequiredLine,
 } from "./po-cost-cascade";
-import { cardsCoveredBy, partFromWipKey, spareDeptName, spareFits, type SpareSpec } from "./spare-wip";
+import { cardsCoveredBy, partFromWipKey, spareDeptName, spareFits, spareKey, type SpareSpec } from "./spare-wip";
 import {
   ensureSpareWipTables, loadSpareCatalog, loadSpareVariantConfig, wipDelta,
-  type DamagedPiece, type SpareActor, type SpareAdjustmentLine, type SpareAdjustmentSaved, type SpareCatalog, type SpareVariantConfig,
+  type DamagedPiece, type ShortLine, type SpareActor, type SpareAdjustmentLine, type SpareAdjustmentSaved, type SpareCatalog, type SpareVariantConfig,
 } from "./spare-wip-store";
 import { isWipActive, isWipDone, poWipStanding, wipCardQty, wipDownstreamCards } from "./wip-expected";
 import { enforcedSequenceBlockers } from "./sequence-lock-scope";
@@ -69,8 +70,11 @@ type Order = {
   /** Why no piece of this order may move at all. */
   closed: string;
   held: boolean; onDelivery: boolean;
-  row: Row; cards: Card[]; fromStock: Set<string>; issued: Set<string>;
+  row: Row; cards: Card[];
+  /** The steps finished from dead stock, and the piece that finished them. */
+  fromStock: Map<string, StockUse>; issued: Set<string>;
 };
+type StockUse = { id: string; spareId: string; wipCode: string; qty: number; soId: string; soNo: string };
 type Book = { orders: Map<string, Order>; catalog: SpareCatalog; config: SpareVariantConfig; models: Map<string, string> };
 
 const toCard = (r: Row): Card => {
@@ -92,7 +96,7 @@ async function ensureTables(db: D1Database): Promise<void> {
   await ensureLaborPostMarksTable(db);
 }
 
-async function loadOrders(db: D1Database, orgId: string, poIds: string[]): Promise<Map<string, Order>> {
+async function loadOrders(db: D1Database, orgId: string, poIds: string[], allDepts = false): Promise<Map<string, Order>> {
   const out = new Map<string, Order>();
   if (poIds.length === 0) return out;
   const all = async (sql: (inIds: string) => string): Promise<Row[]> =>
@@ -100,7 +104,11 @@ async function loadOrders(db: D1Database, orgId: string, poIds: string[]): Promi
   const [pos, cards, delivering, stock, dead, extras] = await Promise.all([
     all((x) => `SELECT po.*, COALESCE(so.status, co.status) AS doc_status, so.is_service_order AS doc_service,
                        COALESCE(so.customer_delivery_date, co.customer_delivery_date) AS doc_due,
-                       COALESCE(so.hookka_expected_dd, co.hookka_expected_dd) AS doc_expected
+                       COALESCE(so.hookka_expected_dd, co.hookka_expected_dd) AS doc_expected${allDepts ? `,
+                       CASE WHEN po.item_category = 'SOFA' THEN
+                         (SELECT COUNT(*) FROM production_orders sib
+                           WHERE COALESCE(sib.sales_order_id, sib.consignment_order_id) = COALESCE(po.sales_order_id, po.consignment_order_id)
+                             AND COALESCE(sib.fabric_code, '') = COALESCE(po.fabric_code, '') AND sib.status <> 'CANCELLED') ELSE 1 END AS set_orders` : ""}
                   FROM production_orders po
                   LEFT JOIN sales_orders so ON so.id = po.sales_order_id
                   LEFT JOIN consignment_orders co ON co.id = po.consignment_order_id
@@ -108,7 +116,7 @@ async function loadOrders(db: D1Database, orgId: string, poIds: string[]): Promi
     all((x) => `SELECT * FROM job_cards WHERE production_order_id IN (${x}) ORDER BY sequence, id`),
     all((x) => `SELECT DISTINCT i.production_order_id FROM delivery_order_items i JOIN delivery_orders d ON d.id = i.delivery_order_id
                  WHERE d.status <> 'CANCELLED' AND i.production_order_id IN (${x})`),
-    all((x) => `SELECT c.job_card_id FROM spare_wip_use_cards c JOIN spare_wip_uses u ON u.id = c.use_id
+    all((x) => `SELECT c.job_card_id, u.id AS use_id, u.spare_id, u.wip_code, u.qty, u.sales_order_id, u.sales_order_no FROM spare_wip_use_cards c JOIN spare_wip_uses u ON u.id = c.use_id
                  WHERE c.active = 1 AND u.po_id IN (${x})`),
     loadDeadStockOrderIds(db),
     loadPartStockOrderIds(db),
@@ -119,10 +127,13 @@ async function loadOrders(db: D1Database, orgId: string, poIds: string[]): Promi
     cardsOf.set(c.productionOrderId, [...(cardsOf.get(c.productionOrderId) ?? []), c]);
   }
   const issued = new Set<string>();
-  const checked = cards.filter((r) => inFive(str(col(r, "department_code")).toUpperCase())).map((r) => str(r.id));
+  const checked = cards.filter((r) => allDepts || inFive(str(col(r, "department_code")).toUpperCase())).map((r) => str(r.id));
   for (const ids of chunks(checked, 500)) for (const id of await loadIssuedCards(db, orgId, ids)) issued.add(id);
   const onDelivery = new Set(delivering.map((r) => str(col(r, "production_order_id"))));
-  const fromStock = new Set(stock.map((r) => str(col(r, "job_card_id"))));
+  const fromStock = new Map(stock.map((r) => [str(col(r, "job_card_id")), {
+    id: str(col(r, "use_id")), spareId: str(col(r, "spare_id")), wipCode: str(col(r, "wip_code")), qty: num(r.qty),
+    soId: str(col(r, "sales_order_id")), soNo: str(col(r, "sales_order_no")),
+  }]));
   for (const r of pos) {
     const id = str(r.id);
     const poNo = str(col(r, "po_no"));
@@ -151,8 +162,8 @@ async function loadOrders(db: D1Database, orgId: string, poIds: string[]): Promi
   return out;
 }
 
-async function openBook(db: D1Database, orgId: string, poIds: string[]): Promise<Book> {
-  const orders = await loadOrders(db, orgId, poIds);
+async function openBook(db: D1Database, orgId: string, poIds: string[], allDepts = false): Promise<Book> {
+  const orders = await loadOrders(db, orgId, poIds, allDepts);
   const productCodes = uniq([...orders.values()].map((o) => str(col(o.row, "product_code"))));
   const [catalog, config, models] = await Promise.all([
     loadSpareCatalog(db, orgId, { productCodes }), loadSpareVariantConfig(db), loadProductModels(db, orgId),
@@ -213,6 +224,33 @@ function finishedProblem(o: Order, card: Card): string {
   }
   if (!poWipStanding(o.row as never as { id: string }, o.cards).some((s) => s.card.id === card.id)) return "No longer in WIP";
   return stepProblem(o, card);
+}
+/** Every step that goes back when this piece is taken out: its own and the
+ *  earlier ones, plus the Fabric Cutting that was finished together with it. */
+function outCards(o: Order, card: Card): Card[] | "SHARED" {
+  const under = pieceCards(o, card).filter((c) => isWipDone(c.status));
+  const uses = new Set(under.flatMap((c) => o.fromStock.get(c.id)?.id ?? []));
+  const set = new Set([...under, ...o.cards.filter((c) => uses.has(o.fromStock.get(c.id)?.id ?? ""))]);
+  if (![...set].some((c) => c.departmentCode === "FAB_CUT") && under.some((c) => c.departmentCode === "FAB_SEW")) {
+    const cuts = o.cards.filter((c) => c.departmentCode === "FAB_CUT");
+    const sews = o.cards.filter((c) => c.departmentCode === "FAB_SEW");
+    if (cuts.length !== 1 || sews.length !== 1 || num(o.row.set_orders) > 1) return "SHARED";
+    if (isWipDone(cuts[0].status)) set.add(cuts[0]);
+  }
+  return [...set].sort((a, b) => a.sequence - b.sequence);
+}
+/** Why this finished piece cannot be taken out of stock, "" when it can. */
+function outProblem(o: Order, card: Card): string {
+  if (!isWipDone(card.status)) return "Not finished";
+  if (o.closed) return o.closed;
+  const later = laterSteps(o, card);
+  if (later.length > 0) return finishedProblem(o, card) || `${later[0].deptName} has already used this piece. Undo ${later[0].deptName} first`;
+  if (!poWipStanding(o.row as never as { id: string }, o.cards).some((s) => s.card.id === card.id)) return "No longer in WIP";
+  const cards = outCards(o, card);
+  if (cards === "SHARED") return "Its Fabric Cutting is shared with other parts. Undo the completion on the order instead";
+  const busy = pieceCards(o, card).find((c) => c.status !== "WAITING" && !isWipDone(c.status));
+  if (busy) return `${busy.deptName} is being worked on now`;
+  return cards.some((c) => o.issued.has(c.id)) ? "Given to an outsource worker" : "";
 }
 function donorProblem(o: Order, card: Card): string {
   const p = finishedProblem(o, card);
@@ -277,7 +315,7 @@ const describe = (b: Book, o: Order, c: Card, reason: string) => ({
 const finished = (b: Book, o: Order, c: Card, reason: string): FinishedPiece => ({
   ...describe(b, o, c, reason),
   madeOn: str(col(c.row, "completed_date")).slice(0, 10) || null,
-  madeBy: [str(col(c.row, "pic1_name")), str(col(c.row, "pic2_name"))].filter(Boolean).join(" / "),
+  madeBy: o.fromStock.has(c.id) ? "Dead stock" : [str(col(c.row, "pic1_name")), str(col(c.row, "pic2_name"))].filter(Boolean).join(" / "),
 });
 
 // ---------------------------------------------------------------------------
@@ -285,17 +323,17 @@ const finished = (b: Book, o: Order, c: Card, reason: string): FinishedPiece => 
 // ---------------------------------------------------------------------------
 /** Finished cards that may still stand: nothing past the five departments has
  *  taken the part. The exact answer comes from the cards themselves. */
-async function finishedCards(db: D1Database, orgId: string, where: string, binds: unknown[]): Promise<Row[]> {
+async function finishedCards(db: D1Database, orgId: string, where: string, binds: unknown[], depts = PIECE_DEPTS): Promise<Row[]> {
   const res = await db
     .prepare(
       `SELECT jc.id AS card_id, jc.wip_key AS card_wip_key, jc.wip_type AS card_wip_type, jc.department_code AS card_dept, po.*
          FROM job_cards jc JOIN production_orders po ON po.id = jc.production_order_id
         WHERE po.org_id = ? AND jc.status IN ('COMPLETED', 'TRANSFERRED') AND po.status IN ('PENDING', 'IN_PROGRESS', 'ON_HOLD')
-          AND jc.department_code IN (${marks(PIECE_DEPTS)}) AND ${where}
+          AND jc.department_code IN (${marks(depts)}) AND ${where}
           AND NOT EXISTS (SELECT 1 FROM job_cards up WHERE up.production_order_id = jc.production_order_id AND up.wip_key = jc.wip_key
                              AND up.department_code IN ('UPHOLSTERY', 'PACKING') AND up.status IN ('IN_PROGRESS', 'PAUSED', 'COMPLETED', 'TRANSFERRED'))`,
     )
-    .bind(orgId, ...PIECE_DEPTS, ...binds)
+    .bind(orgId, ...depts, ...binds)
     .all<Row>();
   return res.results ?? [];
 }
@@ -350,10 +388,51 @@ export async function listFinishedPieces(
     const o = book.orders.get(str(r.id));
     const card = o?.cards.find((c) => c.id === str(col(r, "card_id")));
     if (!o || !card || o.closed || laterSteps(o, card).length > 0) return [];
-    return [finished(book, o, card, finishedProblem(o, card))];
+    return [finished(book, o, card, outProblem(o, card))];
   });
   list.sort((a, b) => (b.madeOn ?? "").localeCompare(a.madeOn ?? "") || a.poNo.localeCompare(b.poNo) || a.wipCode.localeCompare(b.wipCode));
   return { data: list.slice((p.page - 1) * p.limit, p.page * p.limit), total: list.length };
+}
+
+/** The orders that hold the pieces of each OUT line the stock without an order
+ *  is too short for. An IN gives to the earliest delivery first, so an OUT takes
+ *  from the latest first; pieces under the line's own code go before shared ones.
+ *  `picked` is that choice, `orders` everything that could be chosen. */
+export async function loadOutOrders(rawDb: D1Database, orgId: string, short: ShortLine[], taken: string[]): Promise<OutOrders[]> {
+  const db = freshReads(rawDb);
+  await ensureTables(db);
+  const depts = uniq(short.map((s) => s.spec.deptCode));
+  if (depts.length === 0) return [];
+  const types = uniq(short.map((s) => s.spec.wipType));
+  const rows = await finishedCards(db, orgId, `jc.wip_type IN (${marks(types)})`, types, depts);
+  const book = await openBook(db, orgId, uniq(rows.map((r) => str(r.id))), true);
+  const pieces = rows.flatMap((r) => {
+    const o = book.orders.get(str(r.id));
+    const card = o?.cards.find((c) => c.id === str(col(r, "card_id")));
+    return o && card && laterSteps(o, card).length === 0 ? [{ o, card, spec: specOf(book, o, card), want: wantOf(book, o, card) }] : [];
+  });
+  const used = new Set(taken);
+  return short.map(({ line, spec, have, need }) => {
+    const key = spareKey(spec);
+    const orders = pieces.flatMap(({ o, card, spec: own, want }) => {
+      if (card.departmentCode !== spec.deptCode) return [];
+      if (!(own && spareKey(own) === key) && !(want && spareFits(spec, want))) return [];
+      const reason = taken.includes(card.id) ? "Already on another line" : outProblem(o, card);
+      return [{ piece: finished(book, o, card, reason), shared: card.wipLabel !== spec.wipCode && o.fromStock.get(card.id)?.wipCode !== spec.wipCode }];
+    });
+    orders.sort((x, y) => Number(!!x.piece.reason) - Number(!!y.piece.reason) || Number(x.shared) - Number(y.shared) ||
+      (y.piece.deliveryDate ?? "9999").localeCompare(x.piece.deliveryDate ?? "9999") || y.piece.poNo.localeCompare(x.piece.poNo));
+    const picked: string[] = [];
+    let left = need;
+    for (const { piece } of orders) {
+      if (left <= 0) break;
+      if (piece.reason || used.has(piece.jobCardId)) continue;
+      picked.push(piece.jobCardId);
+      used.add(piece.jobCardId);
+      left -= piece.qty;
+    }
+    return { line, wipCode: spec.wipCode, have, need, orders: orders.map((x) => x.piece), picked };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -737,12 +816,14 @@ const tombstone = (db: D1Database, poId: string, wipKey: string, card: Card, now
     .bind(`rmk-${crypto.randomUUID()}`, poId, wipKey, card.departmentCode, card.id, nowIso);
 
 // ---------------------------------------------------------------------------
-// Damaged
+// Taking pieces out: damaged, not there at the count, written off
 // ---------------------------------------------------------------------------
 export type DamagedPlan = {
   pieces: Map<number, DamagedPiece>;
   also: (saved: SpareAdjustmentSaved[]) => D1PreparedStatement[];
   poIds: string[];
+  /** What was taken from which order, for its history. */
+  taken: { docType: Order["docType"]; docId: string; poNo: string; wipCode: string; qty: number; steps: string[]; fromStock: boolean; line: number }[];
 };
 
 /** `rawDb` must be the handle applySpareAdjustments saves with. */
@@ -751,7 +832,7 @@ export async function planDamaged(rawDb: D1Database, orgId: string, actor: Spare
   await ensureTables(db);
   const named = lines.map((l, i) => ({ i, id: str(l?.jobCardId) })).filter((x) => x.id);
   const poOf = await cardsById(db, uniq(named.map((x) => x.id)));
-  const orders = await loadOrders(db, orgId, uniq([...poOf.values()]));
+  const orders = await loadOrders(db, orgId, uniq([...poOf.values()]), true);
   const pieces = new Map<number, DamagedPiece>();
   const used = new Set<string>();
   const hit: { i: number; o: Order; card: Card; cards: Card[] }[] = [];
@@ -759,9 +840,9 @@ export async function planDamaged(rawDb: D1Database, orgId: string, actor: Spare
     const o = orders.get(poOf.get(id) ?? "");
     const card = o?.cards.find((c) => c.id === id);
     if (!o || !card) { pieces.set(i, { error: "This piece no longer exists. Reload the page." }); continue; }
-    const problem = finishedProblem(o, card);
+    const problem = outProblem(o, card);
     if (problem) { pieces.set(i, { error: `${o.poNo}: ${problem}.` }); continue; }
-    const cards = pieceCards(o, card).filter((c) => isWipDone(c.status));
+    const cards = outCards(o, card) as Card[];
     if (cards.some((c) => used.has(c.id))) { pieces.set(i, { error: "This piece is on another line." }); continue; }
     cards.forEach((c) => used.add(c.id));
     hit.push({ i, o, card, cards });
@@ -785,6 +866,11 @@ export async function planDamaged(rawDb: D1Database, orgId: string, actor: Spare
   const also = (saved: SpareAdjustmentSaved[]): D1PreparedStatement[] => {
     if (hit.length === 0) return [];
     const nowIso = new Date().toISOString();
+    const why = (i: number) => (lines[i].reason === "DAMAGED" ? "DAMAGED" : "TAKEN_OUT");
+    const uses = [...new Map(hit.flatMap((h) => h.cards.flatMap((c) => {
+      const u = h.o.fromStock.get(c.id);
+      return u ? [[u.id, { u, h }] as const] : [];
+    }))).values()];
     const adjOf = (i: number) => saved.find((s) => s.line === i + 1)!;
     const ids = [...used].sort();
     const wip = wipChanges(touched, new Map(ids.map((id) => [id, "WAITING"])));
@@ -801,7 +887,7 @@ export async function planDamaged(rawDb: D1Database, orgId: string, actor: Spare
         jobCardId: c.id, productionOrderId: h.o.id, eventType: "COMPLETED_DATE_CLEARED", source: "ui", actorUserId: actor.id, actorName: actor.name,
         payload: {
           // No `from`: that would list it as a date lost by mistake (job-cards.ts).
-          reason: "DAMAGED", adjNo: adjOf(h.i).adjNo, dept: c.departmentCode, wipCode: c.wipLabel,
+          reason: why(h.i), adjNo: adjOf(h.i).adjNo, dept: c.departmentCode, wipCode: c.wipLabel,
           ...Object.fromEntries(FACTS.map((f) => [f, col(c.row, f) ?? null])),
           minutes: col(c.row, "actual_minutes") ?? col(c.row, "est_minutes") ?? null,
           productionTimeMinutes: col(c.row, "production_time_minutes") ?? null, qty: c.wipQty,
@@ -814,7 +900,22 @@ export async function planDamaged(rawDb: D1Database, orgId: string, actor: Spare
         )
         .bind(nowIso, ...ids),
       clearPics(rawDb, ids),
-      ...hit.flatMap((h) => h.cards.map((c) => logMove(rawDb, orgId, c.id, c.status, "WAITING", "DAMAGED"))),
+      ...hit.flatMap((h) => h.cards.map((c) => logMove(rawDb, orgId, c.id, c.status, "WAITING", why(h.i)))),
+      // A piece that came from dead stock leaves for good: it does not go back.
+      ...uses.flatMap(({ u, h }) => {
+        const text = `Taken out by ${adjOf(h.i).adjNo}`;
+        return [
+          rawDb
+            .prepare(
+              `INSERT INTO spare_wip_moves (id, org_id, spare_id, kind, qty, use_id, sales_order_id, sales_order_no,
+                 po_id, po_no, reason, notes, created_at, created_by, created_by_name)
+               VALUES (?, ?, ?, 'NOT_RETURNED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .bind(`spr-${u.id}`, orgId, u.spareId, u.qty, u.id, u.soId, u.soNo, h.o.id, h.o.poNo, text, str(lines[h.i].notes) || null, nowIso, actor.id, actor.name),
+          rawDb.prepare("UPDATE spare_wip_uses SET active = 0, closed_at = ?, closed_reason = ? WHERE id = ?").bind(nowIso, text, u.id),
+          rawDb.prepare("UPDATE spare_wip_use_cards SET active = 0 WHERE use_id = ?").bind(u.id),
+        ];
+      }),
       ...hit.flatMap((h) => h.cards.flatMap((c) => {
         const old = `damaged:${adjOf(h.i).id}:`;
         return [
@@ -827,7 +928,9 @@ export async function planDamaged(rawDb: D1Database, orgId: string, actor: Spare
                   .prepare("UPDATE rm_consume_marks SET wip_key = ? WHERE po_id = ? AND wip_key = ? AND dept_code = ?")
                   .bind(old + c.wipKey, h.o.id, c.wipKey, c.departmentCode),
               ]
-            : []),
+            : h.o.fromStock.has(c.id)
+              ? [rawDb.prepare("UPDATE rm_consume_marks SET wip_key = ? WHERE job_card_id = ?").bind(old + c.id, c.id)]
+              : []),
         ];
       })),
       ...touched.filter((o) => state.get(o.id)?.legacyConsumed).map((o) => {
@@ -842,7 +945,13 @@ export async function planDamaged(rawDb: D1Database, orgId: string, actor: Spare
         .bind(...ids),
     ];
   };
-  return { pieces, also, poIds: touched.map((o) => o.id) };
+  return {
+    pieces, also, poIds: touched.map((o) => o.id),
+    taken: hit.map((h) => ({
+      docType: h.o.docType, docId: h.o.docId, poNo: h.o.poNo, wipCode: h.card.wipLabel, steps: h.cards.map((c) => c.deptName),
+      qty: wipCardQty(h.card, { id: h.o.id, quantity: num(h.o.row.quantity) }), fromStock: h.o.fromStock.has(h.card.id), line: h.i + 1,
+    })),
+  };
 }
 
 function keepIssued(

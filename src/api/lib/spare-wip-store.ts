@@ -375,8 +375,8 @@ export type SpareAdjustmentLine = Partial<SpareLinePick> & {
   /** Either a picked piece (category + model + partId + deptCode + ...) or a
    *  row already in the WIP list. */
   wipItemId?: string;
-  /** A finished piece of an order that was made wrong: OUT, DAMAGED, the whole
-   *  job card (order-pieces.ts). */
+  /** A finished piece of an order that is taken out: the whole job card goes
+   *  (order-pieces.ts). */
   jobCardId?: string;
   /** With `wipItemId`: only the pieces with this special ("" = none). */
   onlySpecial?: string;
@@ -408,12 +408,18 @@ export type SpareAdjustmentInput = {
   specs?: SpareSpec[];
   /** Server only: the pieces behind the lines with a `jobCardId`, by index. */
   pieces?: ReadonlyMap<number, DamagedPiece>;
+  /** Server only: look, save nothing. Called for every OUT line that asks for
+   *  more than the stock without an order has. */
+  onShort?: (s: ShortLine) => void;
   /** More writes for the same transaction. Not run on a replay. */
   also?: (saved: SpareAdjustmentSaved[]) => D1PreparedStatement[];
 };
 export type SpareAdjustmentOutcome =
   | { ok: true; replayed: boolean; saved: SpareAdjustmentSaved[] }
   | { ok: false; status: 400 | 409; error: string; errors: SpareBatchError[] };
+
+/** `line`: from 1. `have`: pieces without an order, `need`: from orders. */
+export type ShortLine = { line: number; spec: SpareSpec; have: number; need: number };
 
 /** The piece of an order a line names, or why it is refused. */
 export type DamagedPiece = { error: string } | { spec: SpareSpec; qty: number; poNo: string; cardId: string };
@@ -591,9 +597,10 @@ export async function applySpareAdjustments(
     const err = (field: string, message: string) => errors.push({ line, field, message });
     if (l.jobCardId) {
       const p = input.pieces?.get(i);
-      if (l.direction !== "OUT" || l.reason !== "DAMAGED") err("reason", "A piece of an order can only be taken out as damaged.");
+      if (l.direction !== "OUT") err("direction", "A piece of an order can only be taken out.");
+      else if (!(SPARE_REASONS as readonly string[]).includes(str(l.reason))) err("reason", "Pick a reason.");
       else if (!p || "error" in p) err("jobCardId", p?.error ?? "This piece cannot be written off here.");
-      else if (l.qty != null && Number(l.qty) !== p.qty) err("qty", `${p.poNo} has ${p.qty} together. They are written off together.`);
+      else if (l.qty != null && Number(l.qty) !== p.qty) err("qty", `${p.poNo} has ${p.qty} together. They are taken out together.`);
       else planned.push({ line, spec: p.spec, direction: "OUT", qty: p.qty, reason: l.reason, notes: str(l.notes).slice(0, 500), moves: [], piece: p });
       continue;
     }
@@ -678,16 +685,12 @@ export async function applySpareAdjustments(
         ? [...rowByKey.values()].filter((r) => r.wipCode === spec!.wipCode && (special === undefined || r.special === special))
         : [rowByKey.get(key)].filter((r): r is SpareRow => !!r);
       const have = pool.reduce((n, r) => n + (left.get(r.id) ?? 0), 0);
-      if (have < qty) {
+      if (have < qty && input.onShort) input.onShort({ line, spec, have, need: qty - have });
+      else if (have < qty) {
         const wip = [...items.values()].find((w) => w.code === spec!.wipCode);
         const forOrders = wip ? Math.max(0, wip.stock - spareRows.filter((r) => r.wipCode === wip.code).reduce((n, r) => n + r.qty, 0)) : 0;
-        err(
-          "qty",
-          `Only ${have} spare ${spec.wipCode} can be taken off.` +
-            (forOrders > 0
-              ? ` The other ${forOrders} belong to open orders: change the completion on the order instead.`
-              : " Pieces made for an open order are changed on that order's completion instead."),
-        );
+        err("qty", `Only ${have} spare ${spec.wipCode} can be taken off. ` +
+          (forOrders > 0 ? `The other ${forOrders} belong to open orders: pick which orders they come from.` : "For a piece of an open order, pick which orders they come from."));
         continue;
       }
       let need = qty;
@@ -704,6 +707,8 @@ export async function applySpareAdjustments(
     const n = new Set(errors.map((e) => e.line)).size;
     return bad(`${n} line${n === 1 ? "" : "s"} need fixing. Nothing was saved.`, errors);
   }
+
+  if (input.onShort) return { ok: true, replayed: false, saved: [] };
 
   // --- one batch --------------------------------------------------------------
   const nowIso = new Date().toISOString();

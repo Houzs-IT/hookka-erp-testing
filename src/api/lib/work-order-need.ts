@@ -126,7 +126,7 @@ export async function loadNeed(rawDb: D1Database, orgId: string): Promise<Map<st
       .all<Row>(),
     db
       .prepare(
-        `SELECT so.id, so.status, so.is_service_order FROM sales_orders so
+        `SELECT so.id, so.status, so.is_service_order, so.customer_delivery_date FROM sales_orders so
           WHERE so.id IN (SELECT po.sales_order_id FROM production_orders po WHERE po.status IN ('PENDING', 'IN_PROGRESS'))`,
       )
       .all<Row>(),
@@ -232,7 +232,7 @@ export async function loadNeed(rawDb: D1Database, orgId: string): Promise<Map<st
           row: {
             key: kind.key, wipCode: kind.wipCode, category: kind.category, model: kind.model, partName: kind.partName,
             sizeLabel: kind.sizeLabel, fabricCode: kind.fabricCode, special: kind.special, needQty: 0, stockQty: 0, onOrderQty: 0,
-            toMakeQty: 0, firstDue: null, orders: [],
+            toMakeQty: 0, firstDue: null, firstDelivery: null, orders: [],
           },
         };
         groups.set(kind.key, g);
@@ -245,6 +245,8 @@ export async function loadNeed(rawDb: D1Database, orgId: string): Promise<Map<st
       else if (cover === "stock") row.stockQty += card.qty;
       else row.toMakeQty += card.qty;
       if (order.due && (!row.firstDue || order.due < row.firstDue)) row.firstDue = order.due;
+      const wanted = str(col(sos.get(order.soId) ?? {}, "customer_delivery_date")).slice(0, 10);
+      if (wanted && (!row.firstDelivery || wanted < row.firstDelivery)) row.firstDelivery = wanted;
       row.orders.push({
         jobCardId: card.id, poNo: order.poNo, customer: order.customer, due: order.due || null, qty: card.qty, status: state,
       });

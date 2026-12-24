@@ -8277,3 +8277,14 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 - [ ] Total quantity at the bottom of the list, following the filters
 - [ ] "Item Type" column (Base, Armrest, Cushion, Divan, Headboard)
 - [ ] Waiting for the owner: should Fibre hold Upholstery (A) or stay as ruled 2026-12-23 (B)
+
+## 2026-12-24 (evening) - owner: stock in / out, sets, MRP, counting
+- [ ] Adjustment OUT mirrors IN (dead stock first, then orders, steps go back, recorded); staging
+- [ ] FG with every variant in Inventory, Stock Adjustments and Stock Take; staging
+- [ ] Add set: tick several sofa modules once; Fabric is a search box; staging
+- [ ] FG in goes to open orders (nothing made, Fabric Cutting not Sent); every department shows complete, order goes to Pending Delivery; staging
+- [ ] Packing sticker of a stock piece: customer, order number, seat (BUG-2026-12-24-889); staging
+- [ ] MRP WIP to Make: tick rows, customer date, clearer "Expected DD", share between orders (own barcode each); staging
+- [ ] Fastest way to count stock for every situation: propose a design
+- [ ] Review the UI of all functions and check the rest of the system for problems
+- [ ] FG out of a piece an order owns; a lower Stock Take count of pieces orders own

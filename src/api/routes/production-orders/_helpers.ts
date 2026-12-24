@@ -3863,7 +3863,7 @@ export async function cascadeUpholsteryToSO(
   if (!so) return;
 
   const siblings = await db
-    .prepare("SELECT * FROM production_orders WHERE salesOrderId = ?")
+    .prepare("SELECT * FROM production_orders WHERE salesOrderId = ? AND status <> 'CANCELLED'")
     .bind(so.id)
     .all<ProductionOrderRow>();
   const siblingPOs = siblings.results ?? [];
@@ -4124,7 +4124,7 @@ export async function cascadeUpholsteryRollbackToSO(
 
   const siblings = await db
     .prepare(
-      "SELECT id, status, itemCategory, specialOrder, productCode, productName FROM production_orders WHERE salesOrderId = ?",
+      "SELECT id, status, itemCategory, specialOrder, productCode, productName FROM production_orders WHERE salesOrderId = ? AND status <> 'CANCELLED'",
     )
     .bind(so.id)
     .all<{
@@ -4205,8 +4205,9 @@ export async function cascadePoCompletionToSO(
     .bind(salesOrderId)
     .first<{ id: string; status: string }>();
   if (!so) return;
+  // A cancelled production order makes nothing: it must not hold the rest back.
   const siblings = await db
-    .prepare("SELECT status FROM production_orders WHERE salesOrderId = ?")
+    .prepare("SELECT status FROM production_orders WHERE salesOrderId = ? AND status <> 'CANCELLED'")
     .bind(salesOrderId)
     .all<{ status: string }>();
   const sibList = siblings.results ?? [];

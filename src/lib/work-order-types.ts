@@ -28,7 +28,10 @@ export type WorkOrderNeedRow = {
   stockQty: number;
   onOrderQty: number;
   toMakeQty: number;
+  /** The earliest Hookka expected date of its orders. */
   firstDue: string | null;
+  /** The earliest delivery date the customer asked for. */
+  firstDelivery: string | null;
   orders: WorkOrderNeedOrder[];
 };
 

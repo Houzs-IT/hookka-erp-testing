@@ -196,9 +196,9 @@ export type DeadStockLine = {
   qty: number;
   reason: string;
   notes?: string;
-  /** OUT: the row picked from the shelf. */
+  /** OUT: the row picked from the shelf, instead of the build. */
   shelfKey?: string;
-  /** IN: the build, every value from the lists. */
+  /** The build, every value from the lists. */
   productCode?: string;
   fabricCode?: string;
   seatSize?: string;
@@ -283,7 +283,7 @@ export async function applyDeadStockFg(
     if (!(SPARE_REASONS as readonly string[]).includes(str(l.reason))) err("reason", "Pick a reason.");
     const base = { line, qty, reason: str(l.reason), notes: str(l.notes).slice(0, 500) };
 
-    if (l.direction === "OUT") {
+    if (l.direction === "OUT" && l.shelfKey) {
       const held = shelfOf.get(str(l.shelfKey));
       if (!held) return void err("item", "This piece is no longer on the dead stock shelf.");
       if (errors.length > start) return;
@@ -293,7 +293,7 @@ export async function applyDeadStockFg(
       planned.push({ ...base, direction: "OUT", row: held.row, orders: held.left.splice(0, qty) });
       return;
     }
-    if (l.direction !== "IN") return void err("direction", "Pick In or Out.");
+    if (l.direction !== "IN" && l.direction !== "OUT") return void err("direction", "Pick In or Out.");
 
     const p = productOf.get(str(l.productCode));
     if (!p) return void err("product", "Pick a product that has an active BOM.");
@@ -331,6 +331,19 @@ export async function applyDeadStockFg(
     }
     if (errors.length > start) return;
     const m = master.get(p.productCode);
+    if (l.direction === "OUT") {
+      const key = buildKeyOf({
+        productCode: p.productCode, productName: p.productName, itemCategory: p.category,
+        sizeCode: p.asks.seatSize ? seat : str(m?.sizeCode), sizeLabel: p.asks.seatSize ? `${seat}"` : p.sizeLabel,
+        fabricCode: fabric, gapInches: gap, divanHeightInches: divan, legHeightInches: leg, specialOrder: specials.join("; "),
+      });
+      const held = shelfOf.get(key);
+      if (!held || held.left.length < qty) {
+        return void err("qty", `Only ${held?.left.length ?? 0} of this exact ${p.productCode} can be taken off. Pieces an order owns are not on the shelf.`);
+      }
+      planned.push({ ...base, direction: "OUT", row: held.row, orders: held.left.splice(0, qty) });
+      return;
+    }
     planned.push({
       ...base,
       direction: "IN",

@@ -47,12 +47,13 @@ import { docNoGuardStatements, withDocNoRetry } from "../lib/doc-no-guard";
 import { roundSen } from "../../lib/utils";
 import {
   applySpareAdjustments, MAX_SPARE_LINES, loadSpareCatalog, loadSpareOnHand, loadSpareVariantConfig, modelOptions, spareModels,
-  type SpareAdjustmentLine, type SpareAdjustmentOutcome,
+  type ShortLine, type SpareAdjustmentLine, type SpareAdjustmentOutcome,
 } from "../lib/spare-wip-store";
-import { offerStockToOrders, refreshAfterPieces, spareActor } from "../lib/spare-wip-hooks";
-import { planDamaged, type DamagedPlan } from "../lib/order-pieces";
+import { offerFinishedToOrders, offerStockToOrders, refreshAfterPieces, spareActor } from "../lib/spare-wip-hooks";
+import { loadOutOrders, planDamaged, type DamagedPlan } from "../lib/order-pieces";
 import { ensurePendingMigrations } from "./production-orders/_helpers";
 import { isDeadStockOrder } from "../lib/dead-stock-marks";
+import type { FinishedGiven } from "../lib/fg-offer";
 import { applyDeadStockFg, loadDeadStockOptions, loadDeadStockShelf, type DeadStockLine } from "../lib/dead-stock-fg";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
 
@@ -215,8 +216,9 @@ app.get("/", async (c) => {
 //       specials?, fabricCode?, divanHeightInches?, totalHeightInches?,
 //       direction: "IN"|"OUT", qty, reason, notes? }] }
 //   or { wipItemId, direction, qty, reason, notes? } for a row in the WIP list,
-//   or { jobCardId, direction: "OUT", reason: "DAMAGED", notes? } for a finished
-//   piece of an order that was made wrong (lib/order-pieces.ts).
+//   or { jobCardId, direction: "OUT", reason, notes? } for a finished piece of
+//   an order (lib/order-pieces.ts). Its steps are to be made again.
+// POST /wip-out-orders  { lines }: which orders the OUT lines would take from
 // ---------------------------------------------------------------------------
 app.get("/spare-options", async (c) => {
   const denied = await requirePermission(c, "inventory", "read");
@@ -260,7 +262,7 @@ app.post("/wip-bulk", async (c) => {
   const lines = body.lines as SpareAdjustmentLine[];
   const actor = await spareActor(c);
   const db = freshReads(c.var.DB);
-  // A line can name a finished piece of an order that was made wrong.
+  // A line can name a finished piece of an order.
   let damaged: DamagedPlan | null = null;
   if (Array.isArray(lines) && lines.length <= MAX_SPARE_LINES && lines.some((l) => l?.jobCardId)) {
     const notAllowed = await requirePermission(c, "production-orders", "update");
@@ -273,9 +275,39 @@ app.post("/wip-bulk", async (c) => {
   });
   if (!out.ok) return c.json({ success: false, error: out.error, errors: out.errors }, out.status);
   await auditSpare(c, requestId, out);
-  if (damaged && !out.replayed) await refreshAfterPieces(c, damaged.poIds, damaged.poIds);
+  if (damaged && !out.replayed) {
+    await Promise.all(damaged.taken.map((x) => {
+      const adjNo = out.saved.find((s) => s.line === x.line)?.adjNo ?? "";
+      return emitAudit(c, {
+        resource: x.docType, resourceId: x.docId, action: "piece-out",
+        after: { note: `Piece taken out of stock by ${adjNo}. To make again: ${x.steps.join(", ")}`, wipCode: x.wipCode, qty: x.qty, from: x.poNo, reason: lines[x.line - 1].reason },
+      });
+    }));
+    await refreshAfterPieces(c, damaged.poIds, damaged.poIds);
+  }
   await offerStockIn(c, out);
   return c.json({ success: true, data: out.saved, replayed: out.replayed }, out.replayed ? 200 : 201);
+});
+
+app.post("/wip-out-orders", async (c) => {
+  const denied = await requirePermission(c, "inventory", "create");
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => null)) as { lines?: unknown } | null;
+  const lines = body?.lines as SpareAdjustmentLine[];
+  if (!Array.isArray(lines)) return c.json({ success: false, error: "Invalid request body", errors: [] }, 400);
+  const db = freshReads(c.var.DB);
+  const short: ShortLine[] = [];
+  const own = lines.filter((l) => l?.jobCardId);
+  const rest = lines.map((l, i) => ({ l, i })).filter((x) => !x.l?.jobCardId);
+  if (rest.length === 0) return c.json({ success: true, data: [] });
+  const out = await applySpareAdjustments(db, {
+    orgId: getOrgId(c), actor: { id: null, name: null }, requestId: `look-${crypto.randomUUID()}`, lines: rest.map((x) => x.l),
+    onShort: (s) => short.push({ ...s, line: rest[s.line - 1].i + 1 }),
+  });
+  if (!out.ok) {
+    return c.json({ success: false, error: out.error, errors: out.errors.map((e) => ({ ...e, line: rest[e.line - 1].i + 1 })) }, out.status);
+  }
+  return c.json({ success: true, data: await loadOutOrders(db, getOrgId(c), short, own.map((l) => String(l.jobCardId))) });
 });
 
 // ---------------------------------------------------------------------------
@@ -314,18 +346,20 @@ app.post("/fg-bulk", async (c) => {
     lines: body.lines as DeadStockLine[],
   });
   if (!out.ok) return c.json({ success: false, error: out.error, errors: out.errors }, out.status);
+  let given: FinishedGiven[] = [];
   if (!out.replayed) {
     await emitAudit(c, {
       resource: "stock-adjustments", resourceId: requestId, action: "create",
       after: { type: "FG", deadStock: out.saved },
     });
+    if (out.saved.some((s) => s.direction === "IN")) given = await offerFinishedToOrders(c);
     // The adjustment is saved: a failed cache wipe must not turn it into an error.
     await invalidateProductionListCaches(c, getOrgId(c)).catch((e: unknown) => {
       console.error("[stock-adjustments] saved, but the sheets could not be refreshed", e);
     });
     await dropFgStockSnapshot(c.var.DB, getOrgId(c));
   }
-  return c.json({ success: true, data: out.saved, replayed: out.replayed }, out.replayed ? 200 : 201);
+  return c.json({ success: true, data: out.saved, given, replayed: out.replayed }, out.replayed ? 200 : 201);
 });
 
 // ---------------------------------------------------------------------------
