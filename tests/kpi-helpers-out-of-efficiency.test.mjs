@@ -17,13 +17,13 @@ import assert from "node:assert/strict";
 import { productionEfficiency, departmentEfficiency, excludingHelpersPct } from "../src/api/lib/kpi-metrics.ts";
 import { computeMonthlyEfficiencyByWorker } from "../src/api/lib/efficiency-allowance.ts";
 
-const depts = [{ code: "UPH", isProduction: true }];
-const whe = [
+const depts = [{ code: "UPH", isProduction: true }, { code: "PACK", isProduction: true }];
+const baseHours = [
   { workerId: "W-UPH", date: "2026-11-05", departmentCode: "UPH", category: null, hours: 8 },
   { workerId: "W-HLP", date: "2026-11-05", departmentCode: "UPH", category: null, hours: 8 },
   { workerId: "W-HLP", date: "2026-11-06", departmentCode: "UPH", category: null, hours: 4 },
 ];
-const jobCards = [
+const baseCards = [
   { id: "J5", productionOrderId: "PO1", departmentCode: "UPH", pic1Id: "W-UPH", pic2Id: null, completedDate: "2026-11-05", estMinutes: 480, actualMinutes: null, wipLabel: null, wipQty: 1, status: "COMPLETED" },
   { id: "J6", productionOrderId: "PO1", departmentCode: "UPH", pic1Id: "W-HLP", pic2Id: null, completedDate: "2026-11-06", estMinutes: 120, actualMinutes: null, wipLabel: null, wipQty: 1, status: "COMPLETED" },
 ];
@@ -32,7 +32,9 @@ const workers = [
   { id: "W-HLP", name: "H", department_code: "UPH", departmentCode: "UPH", status: "ACTIVE", joinDate: "2024-01-01", resignedAt: null },
 ];
 
-function makeDb() {
+function makeDb({ hours = [], cards = [], extraTimeFails = false } = {}) {
+  const whe = [...baseHours, ...hours];
+  const jobCards = [...baseCards, ...cards];
   const prepare = (sql) => {
     const s = sql.replace(/\s+/g, " ").trim();
     let b = [];
@@ -41,6 +43,7 @@ function makeDb() {
       async first() { return null; },
       async run() { return {}; },
       async all() {
+        if (extraTimeFails && /FROM worker_nonprod_requests/.test(s)) throw new Error('relation "worker_nonprod_requests" does not exist');
         if (/FROM departments/.test(s)) return { results: depts };
         if (/is_helper = TRUE/.test(s)) return { results: [{ helper_id: "W-HLP" }] };
         if (/FROM working_hour_entries/.test(s)) {
@@ -80,9 +83,9 @@ function makeDb() {
   };
   return { prepare };
 }
-const ctx = () => {
+const ctx = (extra) => {
   const vars = new Map([["orgId", "hookka"]]);
-  return { var: { DB: makeDb(), orgId: "hookka" }, get: (k) => vars.get(k), set: (k, v) => vars.set(k, v) };
+  return { var: { DB: makeDb(extra), orgId: "hookka" }, get: (k) => vars.get(k), set: (k, v) => vars.set(k, v) };
 };
 
 test("excludingHelpersPct: leaves helper hours and helper output out of both sides", () => {
@@ -114,4 +117,40 @@ test("Department efficiency leaves out the helper's unscanned day", async () => 
 test("Production efficiency leaves out the helper's unscanned hours", async () => {
   const r = await productionEfficiency(ctx(), "2026-11");
   assert.equal(r.actual, 83.3);
+});
+
+// The rule is about the DAY, not the department: on Nov 6 the helper scanned J6
+// in UPH, so the 2 h he clocked in PACK that day count against PACK as well.
+const packWorker = {
+  hours: [{ workerId: "W-UPH", date: "2026-11-06", departmentCode: "PACK", category: null, hours: 8 }],
+  cards: [{ ...baseCards[0], id: "J7", departmentCode: "PACK", completedDate: "2026-11-06" }],
+};
+const helperPackHours = (date) => ({ workerId: "W-HLP", date, departmentCode: "PACK", category: null, hours: 2 });
+
+test("Department efficiency counts a helper's hours in a department he did not scan in, on a day he scanned elsewhere", async () => {
+  const extra = { ...packWorker, hours: [...packWorker.hours, helperPackHours("2026-11-06")] };
+  const r = await departmentEfficiency(ctx(extra), "2026-11", [{ dept: "PACK" }]);
+  assert.equal(r.actual, 80);
+});
+
+test("Department efficiency still leaves out his hours there on a day he scanned nothing anywhere", async () => {
+  const extra = { ...packWorker, hours: [...packWorker.hours, helperPackHours("2026-11-05")] };
+  const r = await departmentEfficiency(ctx(extra), "2026-11", [{ dept: "PACK" }]);
+  assert.equal(r.actual, 100);
+});
+
+test("a card with no standard time is still a scan", async () => {
+  const extra = { ...packWorker, hours: [...packWorker.hours, helperPackHours("2026-11-07")], cards: [...packWorker.cards, { ...baseCards[1], id: "J8", departmentCode: "PACK", completedDate: "2026-11-07", estMinutes: 0 }] };
+  const r = await departmentEfficiency(ctx(extra), "2026-11", [{ dept: "PACK" }]);
+  assert.equal(r.actual, 80);
+});
+
+test("payslip efficiency fails rather than guess when approved extra time cannot be read", async () => {
+  await assert.rejects(computeMonthlyEfficiencyByWorker(makeDb({ extraTimeFails: true }), "2026-11-01", "2026-11-30"), /worker_nonprod_requests/);
+});
+
+test("the score still loads, on card scans alone, when approved extra time cannot be read", async () => {
+  const extra = { ...packWorker, hours: [...packWorker.hours, helperPackHours("2026-11-06")], extraTimeFails: true };
+  const r = await departmentEfficiency(ctx(extra), "2026-11", [{ dept: "PACK" }]);
+  assert.equal(r.actual, 80);
 });

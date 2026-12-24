@@ -24,7 +24,7 @@ test("Department Performance route: efficiency = Overall, helper rows flagged", 
   const s = read("src/api/routes/department-performance.ts");
   assert.match(s, /const helperIds = await helperWorkerIds\(c\.var\.DB\);/);
   assert.match(s, /efficiencyPct: work > 0 \? Math\.round\(\(prod \/ work\) \* 1000\) \/ 10 : 0,/);
-  assert.match(s, /\.\.\.\(helperIds\.has\(w\.workerId\) && w\.productionMinutes <= 0 \? \{ isHelper: true \} : \{\}\),/);
+  assert.match(s, /\.\.\.\(helperIds\.has\(w\.workerId\) && !scanDays\.has\(.+\) \? \{ isHelper: true \} : \{\}\),/);
   assert.match(s, /avgEfficiencyPct: totalPair\.efficiencyPct,/);
 });
 
