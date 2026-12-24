@@ -83,7 +83,7 @@ test("consume gates on mode BEFORE any FIFO/stock work", () => {
   // (defined above) also resolves bomLines, so a from-0 indexOf would find that
   // one and give a false negative.
   // Live path since 2026-11-23: the shared computeRequiredLines (per-WIP slices).
-  const bomIdx = src.indexOf("const all = await computeRequiredLines(db, po)", gateIdx);
+  const bomIdx = src.indexOf("await computeRequiredLines(db, po, reads?.bom)", gateIdx);
   assert.ok(gateIdx > -1, "consume must branch on mode");
   assert.ok(bomIdx > gateIdx, "the PREVIEW early-return must come BEFORE the live consume path");
   // The PREVIEW branch records a preview and returns, all before the live path.

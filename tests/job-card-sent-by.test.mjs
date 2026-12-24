@@ -27,8 +27,9 @@ const helpers = readFileSync(
 
 test("PATCH writes distributed_by from the signed-in user, never the body", () => {
   assert.match(helpers, /ADD COLUMN IF NOT EXISTS distributed_by TEXT/);
-  assert.match(helpers, /distributedAt = \?, distributed_by = \?/);
-  assert.match(helpers, /sentMove === "sent"\) distributedBy = await requestActorName\(c\)/);
+  assert.match(helpers, /distributedAt = v\.column13, distributed_by = v\.column14/);
+  assert.match(helpers, /save\.sentBy = await requestActorName\(c\)/);
+  assert.match(helpers, /sentMove === "sent"\) distributedBy = sentBy;/);
   assert.doesNotMatch(helpers, /body\.distributedBy|body\.distributed_by/);
 });
 

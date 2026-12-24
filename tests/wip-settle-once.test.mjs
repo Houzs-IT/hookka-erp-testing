@@ -43,8 +43,8 @@ import { readFileSync } from "node:fs";
 
 const SRC = readFileSync("src/api/routes/production-orders/_helpers.ts", "utf8");
 const SETTLE = SRC.slice(
-  SRC.indexOf("export async function settlePoTerminalWip"),
-  SRC.indexOf("export async function unsettlePoTerminalWip"),
+  SRC.indexOf("export function settlePoTerminalWip"),
+  SRC.indexOf("export function unsettlePoTerminalWip"),
 );
 
 test("the settle refuses to run twice for one order", () => {
@@ -52,7 +52,7 @@ test("the settle refuses to run twice for one order", () => {
   // The guard: rebuild the card set as it was, and bail if the terminal was
   // ALREADY done — meaning some earlier transition already settled it.
   assert.match(SETTLE, /trigger\?: \{ jcRow: JobCardRow; prevStatus: string \| null \}/);
-  assert.match(SETTLE, /if \(isWipTerminalDone\(poRow, asBefore\)\) return;/);
+  assert.match(SETTLE, /if \(isWipTerminalDone\(poRow, asBefore\)\) return \[\];/);
   assert.match(SETTLE, /already settled earlier/);
 });
 
@@ -70,7 +70,7 @@ test("every live call site passes the trigger", () => {
   // A call that omits it keeps the old, unguarded behaviour — which is correct
   // for a historical caller but would silently reintroduce the bug if a new
   // call site forgot. Both live ones are counted.
-  const calls = SRC.match(/settlePoTerminalWip\(db, poRow, allJcRows[^)]*\)/g) ?? [];
+  const calls = SRC.match(/settlePoTerminalWip\(poRow, allJcRows[^)]*\)/g) ?? [];
   const live = calls.filter((c) => !c.includes("trigger?:"));
   assert.equal(live.length, 2, "the UPH path and the non-UPH path");
   for (const c of live) {
@@ -83,7 +83,7 @@ test("the settle and its inverse now use the SAME test", () => {
   // whether a revert breaks terminal-done. The forward path did not, so the two
   // were not inverses and a complete -> revert -> complete round trip could
   // drain the same upstream twice — the file's own comment says so.
-  const UNSETTLE = SRC.slice(SRC.indexOf("export async function unsettlePoTerminalWip"));
+  const UNSETTLE = SRC.slice(SRC.indexOf("export function unsettlePoTerminalWip"));
   assert.match(UNSETTLE, /const asBefore = allJcRows\.map/);
   assert.match(SETTLE, /const asBefore = allJcRows\.map/);
 });

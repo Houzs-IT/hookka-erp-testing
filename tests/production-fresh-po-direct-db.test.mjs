@@ -201,12 +201,12 @@ test("removing a PIC clears the piece_pics stamp unconditionally (not gated on c
   // scanners' pieces alone).
   assert.match(
     src,
-    /if\s*\(oldPic1Id\s*&&\s*!updated\.pic1Id\)[\s\S]*?UPDATE piece_pics SET pic1Id = NULL, pic1Name = NULL WHERE jobCardId = \? AND pic1Id = \?/,
+    /if\s*\(oldPic1Id\s*&&\s*!updated\.pic1Id\) pic1Moves\.push\(\[updated\.id, oldPic1Id, null, null\]\)[\s\S]*?piece_pics\.jobCardId = v\.column1 AND piece_pics\.pic1Id = v\.column2/,
     "On PIC1 removal, must clear piece_pics pic1 stamps WHERE pic1Id = <oldPic1Id>.",
   );
   assert.match(
     src,
-    /if\s*\(oldPic2Id\s*&&\s*!updated\.pic2Id\)[\s\S]*?UPDATE piece_pics SET pic2Id = NULL, pic2Name = NULL WHERE jobCardId = \? AND pic2Id = \?/,
+    /if\s*\(oldPic2Id\s*&&\s*!updated\.pic2Id\) pic2Moves\.push\(\[updated\.id, oldPic2Id, null, null\]\)[\s\S]*?piece_pics\.jobCardId = v\.column1 AND piece_pics\.pic2Id = v\.column2/,
     "On PIC2 removal, must clear piece_pics pic2 stamps WHERE pic2Id = <oldPic2Id>.",
   );
 });

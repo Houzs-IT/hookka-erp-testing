@@ -72,11 +72,11 @@ test("what is undone depends on how far the card got", () => {
     FN.indexOf("double-consume guard"),
   );
   // Only a COMPLETED card produced its own row or could have settled the order.
-  assert.match(branch, /if \(wasDone\) \{\s*\n\s*await unsettlePoTerminalWip/);
-  assert.match(branch, /if \(isUpholstery && !wasDone\) return;/);
+  assert.match(branch, /if \(wasDone\) \{\s*\n\s*moves\.push\(\.\.\.unsettlePoTerminalWip/);
+  assert.match(branch, /if \(isUpholstery && !wasDone\) return moves;/);
   assert.match(
     branch,
-    /if \(wasDone\) \{[\s\S]{0,200}stockQty = stockQty - \? WHERE code = \?/,
+    /if \(wasDone\) \{\s*\n\s*moves\.push\(\{ kind: "add", code: wipLabel, qty: -refundQty \}\)/,
     "the own-row subtract is completed-only",
   );
 });
@@ -116,6 +116,13 @@ test("still NOT fixed, and deliberately so: the writes are not org-scoped", () =
   // actually hold wip_items rows, and what the default put there), which the
   // HTTP surface does not expose. Recorded here so the gap is visible rather
   // than forgotten.
-  const unscoped = SRC.match(/UPDATE wip_items SET stockQty[^`"]*WHERE code = \?/g) ?? [];
-  assert.ok(unscoped.length >= 6, `still ${unscoped.length} unscoped writes — this test is the reminder`);
+  // Every writer of an existing row: add, empty, draw, and the grouped add.
+  const updates = SRC.match(/UPDATE wip_items\b[\s\S]*?[`"]/g) ?? [];
+  assert.equal(updates.length, 4, "UPDATE wip_items writers");
+  assert.equal(SRC.match(/UPDATE wip_items SET stockQty[^`"]*WHERE code = \?/g)?.length, 2, "add, empty");
+  assert.equal(SRC.match(/WHERE code = \?\s+AND stockQty > 0/g)?.length, 1, "draw");
+  assert.equal(SRC.match(/WHERE wip_items\.code = v\.column1/g)?.length, 1, "grouped add");
+  // take, make, and the grouped upsert.
+  assert.equal(SRC.match(/INSERT INTO wip_items \(/g)?.length, 3, "upserts");
+  assert.ok(updates.every((sql) => !/org_?id/i.test(sql)), "none is org-scoped yet — this test is the reminder");
 });

@@ -66,6 +66,7 @@ import { deriveTopLevelWipKey } from "./bom-wip-breakdown";
 import { explodeKits, loadAllKits } from "./component-bom";
 import { DEPT_ORDER } from "./lead-times";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
+import { freshAll } from "./worker-penalties";
 
 type RMBatchRow = {
   id: string;
@@ -1005,11 +1006,10 @@ export async function computeRequiredLines(
 // ---------------------------------------------------------------------------
 // Consumption marks — which (wipKey, dept) slices of a PO have left stock.
 //
-// One row per (po_id, wip_key, dept_code), claimed with ON CONFLICT DO NOTHING
-// BEFORE any FIFO write, so two concurrent completions can never both deduct
-// the same slice. A claimed slice stays claimed even if its FIFO walk throws
-// part-way — the same "never double-deduct, under-deduct on a lost race" trade
-// the PO-level RM_ISSUE idempotency check made before this table existed.
+// One row per (po_id, wip_key, dept_code), inserted in the SAME transaction as
+// the stock it stands for. Two concurrent completions of one slice: the second
+// hits the unique key, its whole write rolls back, and it skips the slice. A
+// failed write leaves no mark, so the slice can still be taken later.
 //
 // LEGACY POs: a PO whose materials were deducted under the old whole-PO rule
 // has RM_ISSUE rows but NO marks. Such a PO is treated as fully consumed and
@@ -1052,17 +1052,16 @@ export async function loadConsumeState(
   for (let i = 0; i < poIds.length; i += CHUNK) {
     const ids = poIds.slice(i, i + CHUNK);
     const ph = ids.map(() => "?").join(",");
-    const [marks, issues] = await Promise.all([
+    // In a transaction: Hyperdrive may answer a plain SELECT from its cache.
+    const [marks, issues] = await db.batch<Record<string, unknown>>([
       db
         .prepare(`SELECT po_id, wip_key, dept_code FROM rm_consume_marks WHERE po_id IN (${ph})`)
-        .bind(...ids)
-        .all<Record<string, unknown>>(),
+        .bind(...ids),
       db
         .prepare(
           `SELECT DISTINCT refId FROM cost_ledger WHERE refType = 'PRODUCTION_ORDER' AND type = 'RM_ISSUE' AND refId IN (${ph})`,
         )
-        .bind(...ids)
-        .all<Record<string, unknown>>(),
+        .bind(...ids),
     ]);
     for (const m of marks.results ?? []) {
       const st = out.get(String(m.po_id ?? m.poId ?? ""));
@@ -1080,22 +1079,19 @@ export async function loadConsumeState(
   return out;
 }
 
-async function claimSlice(
-  db: D1Database,
-  poId: string,
-  wipKey: string,
-  dept: string,
-  jobCardId: string | null,
-): Promise<boolean> {
-  const res = await db
-    .prepare(
-      `INSERT INTO rm_consume_marks (id, po_id, wip_key, dept_code, job_card_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (po_id, wip_key, dept_code) DO NOTHING`,
-    )
-    .bind(genLedgerId("rmk"), poId, wipKey, dept, jobCardId, new Date().toISOString())
-    .run();
-  return Number(res?.meta?.changes ?? 0) > 0;
+/** Reads consumeRawMaterials would otherwise repeat for every call of a bulk save. */
+export type ConsumeReads = {
+  state: Map<string, PoConsumeState>;
+  orders: Map<string, ProductionOrderRow>;
+  mode: RmConsumptionMode;
+  bom: { cache: BomResolveCache; sheetDefaults: Record<string, { length: number; width: number }> };
+};
+
+export async function loadConsumeSettings(db: D1Database): Promise<Pick<ConsumeReads, "mode" | "bom">> {
+  return {
+    mode: await getRmConsumptionMode(db),
+    bom: { cache: await loadBomResolveCache(db), sheetDefaults: await loadSheetDefaults(db) },
+  };
 }
 
 export type ConsumeResult = {
@@ -1106,79 +1102,194 @@ export type ConsumeResult = {
   preview?: boolean;
 };
 
-// FIFO-deduct already-computed lines. Writes rm_batches, cost_ledger RM_ISSUE
-// (refType PRODUCTION_ORDER — every existing reader keys on that) and
-// raw_materials.balanceQty.
-async function fifoConsumeLines(
+/** A finished job card, or (jobCard null) everything its order still has to take. */
+export type ConsumeAsk = {
+  poId: string;
+  jobCard: { id: string; wipKey?: string | null; departmentCode?: string | null } | null;
+};
+
+// Per-WIP deduction (owner 2026-11-23): a job card takes only the BOM lines
+// owned by its top-level WIP in its department. A card with no wipKey (older
+// cards) matches every WIP's lines of its department. Legacy untagged lines
+// (wipKey "") ride on the first FAB_CUT completion, as before.
+function takesLine(jobCard: ConsumeAsk["jobCard"], line: RequiredLine): boolean {
+  if (!jobCard) return true;
+  const wipKey = jobCard.wipKey ?? "";
+  return (
+    line.consumeDept === (jobCard.departmentCode ?? "").toUpperCase() &&
+    (wipKey === "" || line.wipKey === "" || line.wipKey === wipKey)
+  );
+}
+
+type OpenAsk = {
+  index: number;
+  po: ProductionOrderRow;
+  jobCardId: string | null;
+  lines: RequiredLine[];
+};
+
+const MAX_TAKE_ATTEMPTS = 3;
+
+/**
+ * Take the raw material of many finished cards / orders out of stock, FIFO, in
+ * the order asked. Answers one result per ask.
+ *
+ * Everything is worked out in memory and written in ONE transaction. If another
+ * save took from the same batch, or took the same slice, in between, nothing is
+ * written and it is worked out again from fresh rows.
+ */
+export async function consumeRawMaterials(
   db: D1Database,
-  po: ProductionOrderRow,
-  lines: RequiredLine[],
-): Promise<Omit<ConsumeResult, "skipped">> {
-  const dateIso = po.completedDate
-    ? new Date(`${po.completedDate}T12:00:00`).toISOString()
-    : new Date().toISOString();
+  asks: ConsumeAsk[],
+  opts?: { forceLive?: boolean; reads?: ConsumeReads },
+): Promise<ConsumeResult[]> {
+  const reads = opts?.reads;
+  const results = asks.map(
+    (): ConsumeResult => ({ skipped: true, materialCostSen: 0, linesConsumed: 0, shortages: [] }),
+  );
+  const poIds = [...new Set(asks.map((ask) => ask.poId))];
+  // A preload holds only the orders whose cards were being completed. A missing
+  // entry would read as "never consumed" and take a legacy order's material again.
+  const state = reads?.state ?? new Map<string, PoConsumeState>();
+  const missing = poIds.filter((id) => !state.has(id));
+  if (missing.length > 0) {
+    for (const [id, loaded] of await loadConsumeState(db, missing)) state.set(id, loaded);
+  }
+  let mode: RmConsumptionMode | undefined = opts?.forceLive ? "LIVE" : reads?.mode;
 
-  let materialCostSen = 0;
-  let linesConsumed = 0;
-  const shortages: { materialName: string; shortageQty: number }[] = [];
-  const statements: D1PreparedStatement[] = [];
-
-  for (const { rm, required, name } of lines) {
-    if (!rm) {
-      shortages.push({ materialName: name, shortageQty: required });
+  const open: OpenAsk[] = [];
+  for (const [index, { poId, jobCard }] of asks.entries()) {
+    if (state.get(poId)?.legacyConsumed) continue;
+    // SELECT * — the Repair-Scope column is runtime-added (BUG-2026-06-10-001);
+    // read dual-key in computeRequiredLines.
+    const po =
+      reads?.orders.get(poId) ??
+      (await db
+        .prepare("SELECT * FROM production_orders WHERE id = ?")
+        .bind(poId)
+        .first<ProductionOrderRow>());
+    if (!po || !po.quantity || po.quantity <= 0) {
+      results[index].skipped = false;
       continue;
     }
+    // RM-consumption gate (owner 2026-07-29). PREVIEW records what WOULD leave
+    // stock for the whole PO and writes nothing else. Default LIVE — see
+    // getRmConsumptionMode.
+    mode ??= await getRmConsumptionMode(db);
+    if (mode !== "LIVE") {
+      const { shortages } = await recordConsumePreview(db, po);
+      results[index] = { ...results[index], skipped: false, shortages, preview: true };
+      continue;
+    }
+    const lines = (await computeRequiredLines(db, po, reads?.bom)).filter((l) => takesLine(jobCard, l));
+    open.push({ index, po, jobCardId: jobCard?.id ?? null, lines });
+  }
 
-    const batchesRes = await db
-      .prepare(
-        "SELECT id, rmId, source, sourceRefId, receivedDate, originalQty, remainingQty, unitCostSen, created_at, notes FROM rm_batches WHERE rmId = ? AND remainingQty > 0 ORDER BY receivedDate ASC, id ASC",
-      )
-      .bind(rm.id)
-      .all<RMBatchRow>();
-    const rows = batchesRes.results ?? [];
+  for (let attempt = 1; ; attempt++) {
+    // Two asks can want one slice: the first gets it.
+    const slices = new Map<string, unknown[]>();
+    const now = new Date().toISOString();
+    const taking: OpenAsk[] = [];
+    for (const ask of open) {
+      const { legacyConsumed, consumed } = state.get(ask.po.id) ?? { legacyConsumed: false, consumed: new Set() };
+      if (legacyConsumed) continue;
+      const mine = new Map<string, unknown[]>();
+      const lines = ask.lines.filter((l) => {
+        const slice = sliceKey(l.wipKey, l.consumeDept);
+        const key = `${ask.po.id}|${slice}`;
+        if (consumed.has(slice) || slices.has(key)) return false;
+        mine.set(key, [genLedgerId("rmk"), ask.po.id, l.wipKey, l.consumeDept, ask.jobCardId, now]);
+        return true;
+      });
+      for (const [key, mark] of mine) slices.set(key, mark);
+      if (lines.length > 0) taking.push({ ...ask, lines });
+    }
+    if (taking.length === 0) return results;
 
-    const batches: RMBatch[] = rows.map((b) => ({
-      id: b.id,
-      rmId: b.rmId,
-      source: b.source as RMBatch["source"],
-      sourceRefId: b.sourceRefId ?? undefined,
-      receivedDate: b.receivedDate,
-      originalQty: b.originalQty,
-      remainingQty: b.remainingQty,
-      unitCostSen: b.unitCostSen,
-      createdAt: b.created_at ?? "",
-      notes: b.notes ?? undefined,
-    }));
+    const taken = await planFifo(db, taking);
+    const marks = [...slices.values()];
+    try {
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO rm_consume_marks (id, po_id, wip_key, dept_code, job_card_id, created_at)
+             VALUES ${marks.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")}`,
+          )
+          .bind(...marks.flat()),
+        ...taken.statements,
+      ]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const lostRace = /deadlock detected|rm_consume_marks|rm_batches/i.test(msg);
+      if (!lostRace || attempt === MAX_TAKE_ATTEMPTS) throw err;
+      for (const [poId, fresh] of await loadConsumeState(db, poIds)) state.set(poId, fresh);
+      continue;
+    }
+    for (const [i, { index, po, lines }] of taking.entries()) {
+      results[index] = { skipped: false, ...taken.results[i] };
+      for (const l of lines) state.get(po.id)?.consumed.add(sliceKey(l.wipKey, l.consumeDept));
+    }
+    return results;
+  }
+}
 
-    const result = fifoConsume(batches, required);
-
-    // PR 0 (2026-05-20, owner-confirmed) — per-slice WHERE guard + serial
-    // execution to prevent the FIFO over-pull race: each slice is a single
-    // conditional UPDATE (`AND remainingQty >= ?`); if another writer drained
-    // the batch first the UPDATE no-ops and we throw rather than issue stock
-    // that is not physically there.
-    for (const slice of result.slices) {
-      // A sub-epsilon slice is float dust, not a real draw (2026-08-01).
-      if (slice.qty <= QTY_EPSILON) continue;
-      const updateRes = await db
+/** Walk the batches for every ask in turn, each starting where the last one
+ *  stopped. The statements write rm_batches, the RM_ISSUE ledger rows (refType
+ *  PRODUCTION_ORDER — every existing reader keys on that) and
+ *  raw_materials.balanceQty. */
+async function planFifo(
+  db: D1Database,
+  asks: OpenAsk[],
+): Promise<{ results: Omit<ConsumeResult, "skipped">[]; statements: D1PreparedStatement[] }> {
+  const rmIds = [...new Set(asks.flatMap(({ lines }) => lines.flatMap(({ rm }) => (rm ? [rm.id] : []))))];
+  const batchesByRm = new Map<string, RMBatch[]>(rmIds.map((id) => [id, []]));
+  const startQty = new Map<string, number>();
+  if (rmIds.length > 0) {
+    // In a transaction: Hyperdrive may answer a plain SELECT from its cache.
+    const rows = await freshAll<RMBatchRow>(
+      db,
+      db
         .prepare(
-          "UPDATE rm_batches SET remainingQty = remainingQty - ? WHERE id = ? AND remainingQty >= ?",
+          `SELECT id, rmId, source, sourceRefId, receivedDate, originalQty, remainingQty, unitCostSen, created_at, notes
+             FROM rm_batches WHERE rmId IN (${rmIds.map(() => "?").join(", ")}) AND remainingQty > 0`,
         )
-        .bind(slice.qty, slice.batchId, slice.qty)
-        .run();
-      if (!updateRes.meta || updateRes.meta.changes === 0) {
-        throw new Error(
-          `RM batch ${slice.batchId} race lost: PO ${po.poNo} (${name}) tried to consume ${slice.qty} but another writer left less than that available. Retry the completion.`,
-        );
+        .bind(...rmIds),
+    );
+    for (const b of rows) {
+      startQty.set(b.id, b.remainingQty);
+      batchesByRm.get(b.rmId)?.push({
+        id: b.id,
+        rmId: b.rmId,
+        source: b.source as RMBatch["source"],
+        sourceRefId: b.sourceRefId ?? undefined,
+        receivedDate: b.receivedDate,
+        originalQty: b.originalQty,
+        remainingQty: b.remainingQty,
+        unitCostSen: b.unitCostSen,
+        createdAt: b.created_at ?? "",
+        notes: b.notes ?? undefined,
+      });
+    }
+  }
+
+  const ledger: unknown[][] = [];
+  const consumedByRm = new Map<string, number>();
+  const results = asks.map(({ po, lines }) => {
+    const dateIso = po.completedDate
+      ? new Date(`${po.completedDate}T12:00:00`).toISOString()
+      : new Date().toISOString();
+    const result: Omit<ConsumeResult, "skipped"> = { materialCostSen: 0, linesConsumed: 0, shortages: [] };
+    for (const { rm, required, name } of lines) {
+      if (!rm) {
+        result.shortages.push({ materialName: name, shortageQty: required });
+        continue;
       }
-      await db
-        .prepare(
-          `INSERT INTO cost_ledger
-             (id, date, type, itemType, itemId, batchId, qty, direction,
-              unitCostSen, totalCostSen, refType, refId, notes)
-           VALUES (?, ?, 'RM_ISSUE', 'RM', ?, ?, ?, 'OUT', ?, ?, 'PRODUCTION_ORDER', ?, ?)`,
-        )
-        .bind(
+      // Lowers remainingQty on the batches it is given, so the next line sees it.
+      const { slices, consumedQty, shortageQty } = fifoConsume(batchesByRm.get(rm.id) ?? [], required);
+      for (const slice of slices) {
+        // A sub-epsilon slice is float dust, not a real draw (2026-08-01).
+        if (slice.qty <= QTY_EPSILON) continue;
+        ledger.push([
           genLedgerId("rmi"),
           dateIso,
           rm.id,
@@ -1188,111 +1299,79 @@ async function fifoConsumeLines(
           slice.totalCostSen,
           po.id,
           `Issued for ${po.poNo} (${name})`,
+        ]);
+        result.materialCostSen += slice.totalCostSen;
+      }
+      if (consumedQty > 0) {
+        consumedByRm.set(rm.id, (consumedByRm.get(rm.id) ?? 0) + consumedQty);
+        result.linesConsumed++;
+      }
+      if (shortageQty > 0) result.shortages.push({ materialName: name, shortageQty });
+    }
+    return result;
+  });
+
+  // Sorted to make two saves likely to lock in one order; Postgres does not
+  // promise it for UPDATE ... FROM (VALUES).
+  const moved = [...batchesByRm.values()]
+    .flat()
+    .map((b) => [b.id, startQty.get(b.id), b.remainingQty])
+    .filter(([, before, after]) => before !== after)
+    .sort(([a], [b]) => String(a).localeCompare(String(b)));
+  const balances = [...consumedByRm].sort(([a], [b]) => a.localeCompare(b));
+  const statements: D1PreparedStatement[] = [];
+  if (ledger.length > 0) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO cost_ledger
+             (id, date, type, itemType, itemId, batchId, qty, direction,
+              unitCostSen, totalCostSen, refType, refId, notes)
+           VALUES ${ledger.map(() => "(?, ?, 'RM_ISSUE', 'RM', ?, ?, ?, 'OUT', ?, ?, 'PRODUCTION_ORDER', ?, ?)").join(", ")}`,
         )
-        .run();
-      materialCostSen += slice.totalCostSen;
-    }
-
-    if (result.consumedQty > 0) {
-      statements.push(
-        db
-          .prepare(
-            // GREATEST not MAX — Postgres MAX is an aggregate (caught 2026-05-07).
-            "UPDATE raw_materials SET balanceQty = GREATEST(0, balanceQty - ?) WHERE id = ?",
-          )
-          .bind(result.consumedQty, rm.id),
-      );
-      linesConsumed++;
-    }
-
-    if (result.shortageQty > 0) {
-      shortages.push({ materialName: name, shortageQty: result.shortageQty });
-    }
+        .bind(...ledger.flat()),
+    );
   }
-
-  if (statements.length > 0) {
-    await db.batch(statements);
+  if (moved.length > 0) {
+    statements.push(
+      db
+        .prepare(
+          // Over-pull guard (PR 0, 2026-05-20, owner-confirmed): a batch another
+          // writer touched since we read it becomes NULL, which the NOT NULL
+          // column refuses, so the whole transaction rolls back.
+          `UPDATE rm_batches SET remainingQty = CASE
+               WHEN remainingQty = CAST(v.column2 AS DOUBLE PRECISION) THEN CAST(v.column3 AS DOUBLE PRECISION)
+             END
+             FROM (VALUES ${moved.map(() => "(?, ?, ?)").join(", ")}) AS v
+            WHERE rm_batches.id = v.column1`,
+        )
+        .bind(...moved.flat()),
+    );
   }
-  return { materialCostSen, linesConsumed, shortages };
+  if (balances.length > 0) {
+    statements.push(
+      db
+        .prepare(
+          // GREATEST not MAX — Postgres MAX is an aggregate (caught 2026-05-07).
+          `UPDATE raw_materials SET balanceQty = GREATEST(0, balanceQty - CAST(v.column2 AS DOUBLE PRECISION))
+             FROM (VALUES ${balances.map(() => "(?, ?)").join(", ")}) AS v
+            WHERE raw_materials.id = v.column1`,
+        )
+        .bind(...balances.flat()),
+    );
+  }
+  return { results, statements };
 }
 
-// Shared driver: honour the legacy + PREVIEW gates, claim the slices `pick`
-// selects, FIFO-deduct only the lines of slices this call claimed.
-async function consumeSlices(
-  db: D1Database,
-  poId: string,
-  pick: (line: RequiredLine) => boolean,
-  jobCardId: string | null,
-  opts?: { forceLive?: boolean },
-): Promise<ConsumeResult> {
-  const none: ConsumeResult = { skipped: true, materialCostSen: 0, linesConsumed: 0, shortages: [] };
-  const state = (await loadConsumeState(db, [poId])).get(poId);
-  if (state?.legacyConsumed) return none;
-
-  // SELECT * — the Repair-Scope column is runtime-added (BUG-2026-06-10-001);
-  // read dual-key in computeRequiredLines.
-  const po = await db
-    .prepare("SELECT * FROM production_orders WHERE id = ?")
-    .bind(poId)
-    .first<ProductionOrderRow>();
-  if (!po || !po.quantity || po.quantity <= 0) {
-    return { skipped: false, materialCostSen: 0, linesConsumed: 0, shortages: [] };
-  }
-
-  // RM-consumption gate (owner 2026-07-29). PREVIEW records what WOULD leave
-  // stock for the whole PO and writes nothing else. Default LIVE — see
-  // getRmConsumptionMode.
-  const mode = opts?.forceLive ? "LIVE" : await getRmConsumptionMode(db);
-  if (mode !== "LIVE") {
-    const preview = await recordConsumePreview(db, po);
-    return { skipped: false, materialCostSen: 0, linesConsumed: 0, shortages: preview.shortages, preview: true };
-  }
-
-  const all = await computeRequiredLines(db, po);
-  const wanted = all.filter(
-    (l) => pick(l) && !state?.consumed.has(sliceKey(l.wipKey, l.consumeDept)),
-  );
-  if (wanted.length === 0) return none;
-
-  const bySlice = new Map<string, RequiredLine[]>();
-  for (const l of wanted) {
-    const k = sliceKey(l.wipKey, l.consumeDept);
-    const arr = bySlice.get(k) ?? [];
-    arr.push(l);
-    bySlice.set(k, arr);
-  }
-  const claimed: RequiredLine[] = [];
-  for (const lines of bySlice.values()) {
-    if (await claimSlice(db, poId, lines[0].wipKey, lines[0].consumeDept, jobCardId)) {
-      claimed.push(...lines);
-    }
-  }
-  if (claimed.length === 0) return none;
-  const res = await fifoConsumeLines(db, po, claimed);
-  return { skipped: false, ...res };
-}
-
-// Per-WIP deduction (owner 2026-11-23). Called on EVERY job-card COMPLETED /
-// TRANSFERRED transition: deducts only the BOM lines owned by this job card's
-// top-level WIP in this job card's department. A job card with no wipKey
-// (older cards) matches every WIP's lines of its department. Legacy untagged
-// lines (wipKey "") ride on the first FAB_CUT completion, as before.
+// Called on EVERY job-card COMPLETED / TRANSFERRED transition.
 export async function consumeRawMaterialsForJobCard(
   db: D1Database,
   poId: string,
-  jc: { id: string; wipKey?: string | null; departmentCode?: string | null },
+  jobCard: NonNullable<ConsumeAsk["jobCard"]>,
   opts?: { forceLive?: boolean },
 ): Promise<ConsumeResult> {
-  const dept = String(jc.departmentCode ?? "").toUpperCase();
-  if (!dept) return { skipped: true, materialCostSen: 0, linesConsumed: 0, shortages: [] };
-  const jcWip = String(jc.wipKey ?? "");
-  return consumeSlices(
-    db,
-    poId,
-    (l) => l.consumeDept === dept && (jcWip === "" || l.wipKey === "" || l.wipKey === jcWip),
-    jc.id,
-    opts,
-  );
+  const [result] = await consumeRawMaterials(db, [{ poId, jobCard }], opts);
+  return result;
 }
 
 // Whole-PO deduction of everything NOT yet deducted. Safety net at PO
@@ -1303,9 +1382,10 @@ export async function consumeRawMaterialsForJobCard(
 export async function consumeRawMaterialsForPO(
   db: D1Database,
   poId: string,
-  opts?: { forceLive?: boolean },
+  opts?: { forceLive?: boolean; reads?: ConsumeReads },
 ): Promise<ConsumeResult> {
-  return consumeSlices(db, poId, () => true, null, opts);
+  const [result] = await consumeRawMaterials(db, [{ poId, jobCard: null }], opts);
+  return result;
 }
 
 // Labour-post marks: one row per job card, inserted in the SAME transaction as
@@ -1334,21 +1414,131 @@ function ensureLaborPostMarksTable(db: D1Database): Promise<void> {
 // Returns false when another request already posted this card.
 async function postLaborWithMark(
   db: D1Database,
-  jobCardId: string,
-  rows: D1PreparedStatement[],
+  jobCardIds: string[],
+  rows: unknown[][],
 ): Promise<boolean> {
   await ensureLaborPostMarksTable(db);
+  const now = new Date().toISOString();
   const mark = db
-    .prepare("INSERT INTO labor_post_marks (job_card_id, created_at) VALUES (?, ?)")
-    .bind(jobCardId, new Date().toISOString());
+    .prepare(`INSERT INTO labor_post_marks (job_card_id, created_at) VALUES ${jobCardIds.map(() => "(?, ?)").join(", ")}`)
+    .bind(...jobCardIds.flatMap((id) => [id, now]));
+  const ledger = db
+    .prepare(
+      `INSERT INTO cost_ledger
+         (id, date, type, itemType, itemId, batchId, qty, direction,
+          unitCostSen, totalCostSen, refType, refId, notes, workerId)
+       VALUES ${rows.map(() => "(?, ?, 'LABOR_POSTED', 'WIP', ?, NULL, ?, 'IN', ?, ?, 'JOB_CARD', ?, ?, ?)").join(", ")}`,
+    )
+    .bind(...rows.flat());
   try {
-    await db.batch([mark, ...rows]);
+    await db.batch([mark, ledger]);
     return true;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (/duplicate key/i.test(msg) && /labor_post_marks/i.test(msg)) return false;
     throw err;
   }
+}
+
+type LaborCard = {
+  id: string;
+  productionOrderId: string;
+  departmentCode: string | null;
+  status: string;
+  completedDate: string | null;
+  estMinutes: number;
+  actualMinutes: number | null;
+  productionTimeMinutes: number;
+};
+type LaborWorker = {
+  id: string;
+  basicSalarySen: number | null;
+  workingHoursPerDay: number | null;
+  workingDaysPerMonth: number | null;
+};
+
+/** Everything postJobCardLabor reads, for one card or many. */
+export type LaborReads = {
+  posted: Set<string>;
+  cards: Map<string, LaborCard>;
+  holidaysJson: string | null;
+  /** Distinct PICs per job card, in piece order. */
+  workerIds: Map<string, Set<string>>;
+  workers: Map<string, LaborWorker>;
+};
+
+// Prefer actualMinutes if recorded, else fall back to standard/estimate.
+const laborMinutes = (jc: LaborCard): number =>
+  (jc.actualMinutes && jc.actualMinutes > 0
+    ? jc.actualMinutes
+    : jc.productionTimeMinutes || jc.estMinutes) || 0;
+
+export async function loadLaborReads(db: D1Database, jobCardIds: string[]): Promise<LaborReads> {
+  const reads: LaborReads = {
+    posted: new Set(),
+    cards: new Map(),
+    holidaysJson: null,
+    workerIds: new Map(),
+    workers: new Map(),
+  };
+  const marks = (ids: string[]) => ids.map(() => "?").join(", ");
+  // Idempotency — already posted? Check covers BOTH legacy single-row and new
+  // multi-row shapes: any LABOR_POSTED ledger entry with refType='JOB_CARD'
+  // AND refId=jcId means we've run.
+  const posted = await db
+    .prepare(
+      `SELECT DISTINCT refId FROM cost_ledger WHERE type = 'LABOR_POSTED' AND refType = 'JOB_CARD' AND refId IN (${marks(jobCardIds)})`,
+    )
+    .bind(...jobCardIds)
+    .all<{ refId: string }>();
+  for (const row of posted.results ?? []) reads.posted.add(row.refId);
+  const open = jobCardIds.filter((id) => !reads.posted.has(id));
+  if (open.length === 0) return reads;
+
+  const cards = await db
+    .prepare(
+      `SELECT id, productionOrderId, departmentCode, status, completedDate, estMinutes, actualMinutes, productionTimeMinutes FROM job_cards WHERE id IN (${marks(open)})`,
+    )
+    .bind(...open)
+    .all<LaborCard>();
+  for (const card of cards.results ?? []) reads.cards.set(card.id, card);
+  const timed = [...reads.cards.values()].filter((card) => laborMinutes(card) > 0).map((card) => card.id);
+  if (timed.length === 0) return reads;
+
+  // Public holidays for the completion month — the production-cost rate
+  // divides the monthly salary by (working days − public holidays), so a
+  // holiday month costs each produced minute more.
+  const holidays = await db
+    .prepare("SELECT value FROM kv_config WHERE key = ?")
+    .bind("public_holidays")
+    .first<{ value: string | null }>();
+  reads.holidaysJson = holidays?.value ?? null;
+
+  const pics = await db
+    .prepare(`SELECT jobCardId, pic1Id, pic2Id FROM piece_pics WHERE jobCardId IN (${marks(timed)})`)
+    .bind(...timed)
+    .all<{ jobCardId: string; pic1Id: string | null; pic2Id: string | null }>();
+  const everyone = new Set<string>();
+  for (const row of pics.results ?? []) {
+    const ids = reads.workerIds.get(row.jobCardId) ?? new Set<string>();
+    for (const workerId of [row.pic1Id, row.pic2Id]) {
+      if (!workerId) continue;
+      ids.add(workerId);
+      everyone.add(workerId);
+    }
+    reads.workerIds.set(row.jobCardId, ids);
+  }
+  if (everyone.size === 0) return reads;
+
+  // Per-worker rate — each attributed worker's Employee Master figures.
+  const workers = await db
+    .prepare(
+      `SELECT id, basicSalarySen, workingHoursPerDay, workingDaysPerMonth FROM workers WHERE id IN (${marks([...everyone])})`,
+    )
+    .bind(...everyone)
+    .all<LaborWorker>();
+  for (const worker of workers.results ?? []) reads.workers.set(worker.id, worker);
+  return reads;
 }
 
 // ---------------------------------------------------------------------------
@@ -1375,50 +1565,57 @@ export async function postJobCardLabor(
   db: D1Database,
   jobCardId: string,
   productionOrderId: string,
+  preloaded?: LaborReads,
 ): Promise<{
   skipped: boolean;
   laborSen: number;
   minutes: number;
   workerCount: number;
 }> {
-  // Idempotency — already posted for this job card? Check covers BOTH
-  // legacy single-row and new multi-row shapes: any LABOR_POSTED ledger
-  // entry with refType='JOB_CARD' AND refId=jcId means we've run.
-  const existing = await db
-    .prepare(
-      "SELECT COUNT(*) AS n FROM cost_ledger WHERE type = 'LABOR_POSTED' AND refType = 'JOB_CARD' AND refId = ?",
-    )
-    .bind(jobCardId)
-    .first<{ n: number }>();
-  if ((existing?.n ?? 0) > 0) {
+  const reads = preloaded ?? (await loadLaborReads(db, [jobCardId]));
+  if (reads.posted.has(jobCardId)) {
     return { skipped: true, laborSen: 0, minutes: 0, workerCount: 0 };
   }
 
-  const jc = await db
-    .prepare(
-      "SELECT id, productionOrderId, departmentCode, status, completedDate, estMinutes, actualMinutes, productionTimeMinutes FROM job_cards WHERE id = ?",
-    )
-    .bind(jobCardId)
-    .first<{
-      id: string;
-      productionOrderId: string;
-      departmentCode: string | null;
-      status: string;
-      completedDate: string | null;
-      estMinutes: number;
-      actualMinutes: number | null;
-      productionTimeMinutes: number;
-    }>();
+  const jc = reads.cards.get(jobCardId);
   if (!jc) return { skipped: false, laborSen: 0, minutes: 0, workerCount: 0 };
 
-  // Prefer actualMinutes if recorded, else fall back to standard/estimate.
-  const minutes =
-    (jc.actualMinutes && jc.actualMinutes > 0
-      ? jc.actualMinutes
-      : jc.productionTimeMinutes || jc.estMinutes) || 0;
-  if (minutes <= 0) {
-    return { skipped: false, laborSen: 0, minutes: 0, workerCount: 0 };
+  const { rows, ...labor } = laborLedgerRows(jc, productionOrderId, reads);
+  if (rows.length > 0 && !(await postLaborWithMark(db, [jobCardId], rows))) {
+    return { skipped: true, laborSen: 0, minutes: 0, workerCount: 0 };
   }
+  return { skipped: false, ...labor };
+}
+
+/**
+ * Post the labour of many cards in one transaction and note them in
+ * `reads.posted`, so postJobCardLabor skips them. Returns false with nothing
+ * written when another request already posted one of them: post card by card then.
+ */
+export async function postJobCardsLabor(db: D1Database, reads: LaborReads): Promise<boolean> {
+  const ids: string[] = [];
+  const rows: unknown[][] = [];
+  for (const jc of reads.cards.values()) {
+    const labor = laborLedgerRows(jc, jc.productionOrderId, reads);
+    if (labor.rows.length === 0) continue;
+    ids.push(jc.id);
+    rows.push(...labor.rows);
+  }
+  if (ids.length === 0) return true;
+  if (!(await postLaborWithMark(db, ids, rows))) return false;
+  for (const id of ids) reads.posted.add(id);
+  return true;
+}
+
+/** One card's cost_ledger rows, in the column order of postLaborWithMark. */
+function laborLedgerRows(
+  jc: LaborCard,
+  productionOrderId: string,
+  reads: LaborReads,
+): { rows: unknown[][]; laborSen: number; minutes: number; workerCount: number } {
+  const jobCardId = jc.id;
+  const minutes = laborMinutes(jc);
+  if (minutes <= 0) return { rows: [], laborSen: 0, minutes: 0, workerCount: 0 };
 
   const dateIso = jc.completedDate
     ? new Date(`${jc.completedDate}T12:00:00`).toISOString()
@@ -1427,17 +1624,10 @@ export async function postJobCardLabor(
   const rateYear = completionDate.getFullYear();
   const rateMonth = completionDate.getMonth() + 1;
 
-  // Public holidays for the completion month — the production-cost rate
-  // divides the monthly salary by (working days − public holidays), so a
-  // holiday month costs each produced minute more.
-  const phRow = await db
-    .prepare("SELECT value FROM kv_config WHERE key = ?")
-    .bind("public_holidays")
-    .first<{ value: string | null }>();
   const publicHolidays = new Set<string>();
-  if (phRow?.value) {
+  if (reads.holidaysJson) {
     try {
-      const parsed = JSON.parse(phRow.value);
+      const parsed = JSON.parse(reads.holidaysJson);
       if (Array.isArray(parsed)) {
         for (const d of parsed) {
           if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
@@ -1457,67 +1647,31 @@ export async function postJobCardLabor(
     publicHolidays,
   );
 
-  // Collect distinct worker ids from piece_pics for this JC.
-  const picsRes = await db
-    .prepare(
-      "SELECT pic1Id, pic2Id FROM piece_pics WHERE jobCardId = ?",
-    )
-    .bind(jobCardId)
-    .all<{ pic1Id: string | null; pic2Id: string | null }>();
-  const picRows = picsRes.results ?? [];
-  const distinctWorkers = new Set<string>();
-  for (const row of picRows) {
-    if (row.pic1Id) distinctWorkers.add(row.pic1Id);
-    if (row.pic2Id) distinctWorkers.add(row.pic2Id);
-  }
+  const distinctWorkers = reads.workerIds.get(jobCardId) ?? new Set<string>();
 
   // No attributed workers → single un-attributed LABOR_POSTED row, at the
   // default rate, so the FG rollup still captures the labor cost.
   if (distinctWorkers.size === 0) {
     const laborSen = Math.round(defaultRatePerMin * minutes);
-    if (laborSen <= 0) {
-      return { skipped: false, laborSen: 0, minutes, workerCount: 0 };
-    }
-    const posted = await postLaborWithMark(db, jobCardId, [
-      db
-        .prepare(
-          `INSERT INTO cost_ledger
-             (id, date, type, itemType, itemId, batchId, qty, direction,
-              unitCostSen, totalCostSen, refType, refId, notes, workerId)
-           VALUES (?, ?, 'LABOR_POSTED', 'WIP', ?, NULL, ?, 'IN', ?, ?, 'JOB_CARD', ?, ?, NULL)`,
-        )
-        .bind(
-          genLedgerId("lab"),
-          dateIso,
-          productionOrderId,
-          minutes,
-          Math.round(defaultRatePerMin),
-          laborSen,
-          jobCardId,
-          `Labor posted for ${jc.departmentCode ?? "?"} (${minutes} min) — no worker attributed`,
-        ),
-    ]);
-    if (!posted) return { skipped: true, laborSen: 0, minutes: 0, workerCount: 0 };
-    return { skipped: false, laborSen, minutes, workerCount: 0 };
+    if (laborSen <= 0) return { rows: [], laborSen: 0, minutes, workerCount: 0 };
+    const row = [
+      genLedgerId("lab"),
+      dateIso,
+      productionOrderId,
+      minutes,
+      Math.round(defaultRatePerMin),
+      laborSen,
+      jobCardId,
+      `Labor posted for ${jc.departmentCode ?? "?"} (${minutes} min) — no worker attributed`,
+      null,
+    ];
+    return { rows: [row], laborSen, minutes, workerCount: 0 };
   }
 
-  // Per-worker rate — load each attributed worker's Employee Master
-  // figures in one query and compute their own production-cost rate.
-  const workerIds = [...distinctWorkers];
-  const workerPlaceholders = workerIds.map(() => "?").join(", ");
-  const workerRowsRes = await db
-    .prepare(
-      `SELECT id, basicSalarySen, workingHoursPerDay, workingDaysPerMonth FROM workers WHERE id IN (${workerPlaceholders})`,
-    )
-    .bind(...workerIds)
-    .all<{
-      id: string;
-      basicSalarySen: number | null;
-      workingHoursPerDay: number | null;
-      workingDaysPerMonth: number | null;
-    }>();
   const rateByWorker = new Map<string, number>();
-  for (const w of workerRowsRes.results ?? []) {
+  for (const wid of distinctWorkers) {
+    const w = reads.workers.get(wid);
+    if (!w) continue;
     rateByWorker.set(
       w.id,
       productionCostRatePerMinuteSen(
@@ -1532,7 +1686,7 @@ export async function postJobCardLabor(
   // Split minutes evenly across distinct workers (round half-up).
   const n = distinctWorkers.size;
   const perWorkerMinutes = Math.round((minutes / n) * 10) / 10; // 1 dp
-  const statements: D1PreparedStatement[] = [];
+  const rows: unknown[][] = [];
   let totalLaborSen = 0;
   for (const wid of distinctWorkers) {
     // A worker id with no workers-table row (deleted) → default rate.
@@ -1540,33 +1694,19 @@ export async function postJobCardLabor(
     const workerSen = Math.round(ratePerMin * perWorkerMinutes);
     totalLaborSen += workerSen;
     if (workerSen <= 0) continue;
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO cost_ledger
-             (id, date, type, itemType, itemId, batchId, qty, direction,
-              unitCostSen, totalCostSen, refType, refId, notes, workerId)
-           VALUES (?, ?, 'LABOR_POSTED', 'WIP', ?, NULL, ?, 'IN', ?, ?, 'JOB_CARD', ?, ?, ?)`,
-        )
-        .bind(
-          genLedgerId("lab"),
-          dateIso,
-          productionOrderId,
-          perWorkerMinutes,
-          Math.round(ratePerMin),
-          workerSen,
-          jobCardId,
-          `Labor posted for ${jc.departmentCode ?? "?"} — PIC share 1/${n} (${perWorkerMinutes} min)`,
-          wid,
-        ),
-    );
+    rows.push([
+      genLedgerId("lab"),
+      dateIso,
+      productionOrderId,
+      perWorkerMinutes,
+      Math.round(ratePerMin),
+      workerSen,
+      jobCardId,
+      `Labor posted for ${jc.departmentCode ?? "?"} — PIC share 1/${n} (${perWorkerMinutes} min)`,
+      wid,
+    ]);
   }
-  if (statements.length > 0) {
-    const posted = await postLaborWithMark(db, jobCardId, statements);
-    if (!posted) return { skipped: true, laborSen: 0, minutes: 0, workerCount: 0 };
-  }
-
-  return { skipped: false, laborSen: totalLaborSen, minutes, workerCount: n };
+  return { rows, laborSen: totalLaborSen, minutes, workerCount: n };
 }
 
 // ---------------------------------------------------------------------------

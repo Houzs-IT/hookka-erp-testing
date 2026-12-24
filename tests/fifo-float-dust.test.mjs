@@ -114,19 +114,19 @@ test("fifoConsumeFG carries the same guard - it had the identical walk", async (
   assert.equal(res.shortageQty, 0);
 });
 
-test("the cascade skips dust slices before the race guard", () => {
-  // Defence in depth: even if some other caller produces dust, a worker's
-  // scan must not fail with a phantom "race lost".
+test("the cascade never issues a dust slice", () => {
+  // Defence in depth: even if some other caller produces dust, no RM_ISSUE row
+  // is written for it.
   const src = readFileSync(
     resolve(process.cwd(), "src/api/lib/po-cost-cascade.ts"),
     "utf8",
   );
-  const loop = src.slice(src.indexOf("for (const slice of result.slices)"));
+  const loop = src.slice(src.indexOf("for (const slice of slices)"));
   const skip = loop.indexOf("slice.qty <= QTY_EPSILON");
-  const guard = loop.indexOf("remainingQty >= ?");
+  const issue = loop.indexOf("ledger.push(");
   assert.ok(skip !== -1, "cascade must skip sub-epsilon slices");
   assert.ok(
-    skip < guard,
-    "the dust skip must run BEFORE the race guard, or it still throws",
+    skip < issue,
+    "the dust skip must run BEFORE the ledger row is made",
   );
 });

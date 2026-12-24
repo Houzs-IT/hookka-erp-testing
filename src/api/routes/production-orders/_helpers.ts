@@ -25,9 +25,18 @@ import type { Env } from "../../worker";
 import { postProductionOrderCompletion } from "../../lib/fg-completion";
 import { archiveUnionSource } from "../../lib/archive-union";
 import {
-  consumeRawMaterialsForJobCard,
+  consumeRawMaterials,
+  loadConsumeSettings,
+  loadConsumeState,
+  loadLaborReads,
   postJobCardLabor,
+  postJobCardsLabor,
+  type ConsumeReads,
+  type ConsumeResult,
+  type LaborReads,
 } from "../../lib/po-cost-cascade";
+import { dealToLanes, openDbLanes } from "../../lib/db-lanes";
+import { freshAll } from "../../lib/worker-penalties";
 import {
   computeFcFabricUsageMeters,
   fetchBomWipComponentsByCode,
@@ -77,7 +86,7 @@ import {
   addDays,
   type LeadTimeMap,
 } from "../../lib/lead-times";
-import { refreshCurrentDepartment } from "../../lib/po-current-department";
+import { refreshCurrentDepartments } from "../../lib/po-current-department";
 // HB-only completion gate (commit 9086352 + this commit). When a BEDFRAME PO
 // carries specialOrder "Headboard Only", the SO/CO line really is HB-only —
 // any DIVAN job_cards are either (a) filtered out at PO creation by the
@@ -240,6 +249,8 @@ export async function fireAndForgetSyncJc(
   jc: JobCardRow,
   po: ProductionOrderRow,
 ): Promise<void> {
+  // Same no-op as syncJobCardToSheet, before paying for the sales order read.
+  if (!(c.env as { GOOGLE_SHEETS_SA_KEY?: string } | undefined)?.GOOGLE_SHEETS_SA_KEY) return;
   try {
     const so = po.salesOrderId
       ? await c.var.DB
@@ -2718,8 +2729,7 @@ export async function nextSOHNumber(db: D1Database): Promise<string> {
 // And it only ever subtracts work the floor actually REPORTED FINISHED, so it
 // can never manufacture a negative row on its own.
 // ---------------------------------------------------------------------------
-export async function settlePoTerminalWip(
-  db: D1Database,
+export function settlePoTerminalWip(
   poRow: ProductionOrderRow,
   allJcRows: JobCardRow[],
   /**
@@ -2742,8 +2752,8 @@ export async function settlePoTerminalWip(
    * passes both.
    */
   trigger?: { jcRow: JobCardRow; prevStatus: string | null },
-): Promise<void> {
-  if (!isWipTerminalDone(poRow, allJcRows)) return;
+): WipMove[] {
+  if (!isWipTerminalDone(poRow, allJcRows)) return [];
   if (trigger) {
     // Only the transition that MAKES the terminal done may settle. Reading the
     // cards as they stood BEFORE this change is the same technique
@@ -2754,23 +2764,19 @@ export async function settlePoTerminalWip(
         ? { ...j, status: trigger.prevStatus ?? j.status }
         : j,
     );
-    if (isWipTerminalDone(poRow, asBefore)) return; // already settled earlier
+    if (isWipTerminalDone(poRow, asBefore)) return []; // already settled earlier
   }
+  const moves: WipMove[] = [];
   for (const terminal of wipTerminalCards(poRow, allJcRows)) {
     if (!terminal.wipLabel) continue;
     const subQty = terminal.wipQty || poRow.quantity || 1;
-    await db
-      .prepare("UPDATE wip_items SET stockQty = stockQty - ? WHERE code = ?")
-      .bind(subQty, terminal.wipLabel)
-      .run();
+    moves.push({ kind: "add", code: terminal.wipLabel, qty: -subQty });
   }
   for (const orphan of poOrphanedUpstream(poRow, allJcRows)) {
     if (!orphan.label) continue;
-    await db
-      .prepare("UPDATE wip_items SET stockQty = stockQty - ? WHERE code = ?")
-      .bind(orphan.qty, orphan.label)
-      .run();
+    moves.push({ kind: "add", code: orphan.label, qty: -orphan.qty });
   }
+  return moves;
 }
 
 // ---------------------------------------------------------------------------
@@ -2784,37 +2790,32 @@ export async function settlePoTerminalWip(
 // against; reading the post-revert state would refund rows the settle never
 // touched.
 // ---------------------------------------------------------------------------
-export async function unsettlePoTerminalWip(
-  db: D1Database,
+export function unsettlePoTerminalWip(
   poRow: ProductionOrderRow,
   jcRow: JobCardRow,
   allJcRows: JobCardRow[],
   prevStatus: string | null,
-): Promise<void> {
+): WipMove[] {
   const asBefore = allJcRows.map((j) =>
     j.id === jcRow.id ? { ...j, status: prevStatus ?? j.status } : j,
   );
   // Only the revert that actually BREAKS the terminal-done state undoes the
   // settle. Reverting some upstream card on an already-finished PO must not
   // hand back rows the settle correctly took months ago.
-  if (!wipTerminalCards(poRow, asBefore).some((t) => t.id === jcRow.id)) return;
-  if (!isWipTerminalDone(poRow, asBefore)) return;
-  if (isWipTerminalDone(poRow, allJcRows)) return;
+  if (!wipTerminalCards(poRow, asBefore).some((t) => t.id === jcRow.id)) return [];
+  if (!isWipTerminalDone(poRow, asBefore)) return [];
+  if (isWipTerminalDone(poRow, allJcRows)) return [];
+  const moves: WipMove[] = [];
   for (const terminal of wipTerminalCards(poRow, asBefore)) {
     if (!terminal.wipLabel) continue;
     const addQty = terminal.wipQty || poRow.quantity || 1;
-    await db
-      .prepare("UPDATE wip_items SET stockQty = stockQty + ? WHERE code = ?")
-      .bind(addQty, terminal.wipLabel)
-      .run();
+    moves.push({ kind: "add", code: terminal.wipLabel, qty: addQty });
   }
   for (const orphan of poOrphanedUpstream(poRow, asBefore)) {
     if (!orphan.label) continue;
-    await db
-      .prepare("UPDATE wip_items SET stockQty = stockQty + ? WHERE code = ?")
-      .bind(orphan.qty, orphan.label)
-      .run();
+    moves.push({ kind: "add", code: orphan.label, qty: orphan.qty });
   }
+  return moves;
 }
 
 // ---------------------------------------------------------------------------
@@ -3002,113 +3003,268 @@ export async function applyWipInventoryChange(
   // every producer-add. Short-circuit when the status didn't actually change.
   if (prevStatus !== null && prevStatus === newStatus) return;
 
-  // BUG-2026-05-12: structural fix for the FOAM 326 inflation. BUG-005 only
-  // catches duplicates within ONE PATCH request — it does NOT catch the same
-  // (jcId, fromStatus, toStatus) replayed from a backfill script, a retry
-  // handler, or a cross-session re-fire. Every prior WIP inflation traced
-  // back to one of those replay paths. Idempotency claim ticket: try to
-  // INSERT a row into wip_cascade_log. If we win the race (changes > 0) the
-  // cascade proceeds; if somebody already claimed this event we short-circuit
-  // and skip the side effects. Atomic, concurrent-safe, zero race window.
-  //
-  // FIX B (2026-08-08) — the ticket names an OCCURRENCE, not a transition.
-  //
-  // The key used to be (org, jc, from, to). A card completed, reverted to
-  // WAITING and completed again therefore collided with its own first ticket:
-  // the second WAITING→COMPLETED found `changes = 0` and returned early — but
-  // the revert's refund had already run. That swallowed re-completion is the
-  // single biggest source of the drift: the upstream row keeps the refund it
-  // was given (too HIGH) and the stage's own row never gets its producer-add
-  // back (too LOW, which is where the negative rows come from). 792 job cards
-  // on prod have been reverted and redone.
-  //
-  // The key is now (org, jc, from, to, attempt) and a replay is recognised by
-  // what it IS rather than assumed: an incoming (from → to) is a REPLAY only
-  // when the card's MOST RECENT logged transition is that very same
-  // (from → to) — i.e. nothing has happened to the card since we last applied
-  // it. Anything else is a genuine new occurrence and gets the next `attempt`.
-  //
-  // Why this cannot double-apply:
-  //   • For the same event to be admitted twice, the card's last logged
-  //     transition would have to differ from (from → to) at the second call.
-  //     That can only happen if some OTHER transition was logged in between —
-  //     which means the card genuinely moved and came back, making the second
-  //     call a real second occurrence.
-  //   • Concurrency: `attempt` is computed INSIDE the INSERT … SELECT, so two
-  //     racing calls for one event compute the same value and the unique index
-  //     on (org, jc, from, to, attempt) admits exactly one; if they serialise
-  //     instead, the loser's predicate sees the winner's row as the card's
-  //     latest transition and inserts nothing. Either way: one row, one apply.
-  //   • The failure the predicate CAN have is the opposite one — after a gap
-  //     in the log it may call a genuine event a replay and skip it. That
-  //     under-applies, which leaves a row too high; it can never create the
-  //     negative rows this change exists to stop.
-  //
   // Callers that pass options.orgId opt into the guard. Callers without
   // orgId (legacy code paths we haven't audited yet, plus the unit tests)
   // skip the guard and behave like before. Once every caller is updated
   // we can flip this to require orgId.
   if (options.orgId) {
-    try {
-      // Migrations do NOT auto-apply on deploy — `attempt` / `seq` reach prod
-      // only through this runtime self-apply, and it has to be awaited BEFORE
-      // the first statement that names them or the claim throws and the guard
-      // silently degrades to "no guard" on every request of a cold isolate.
-      // Memoized per isolate, so this is one no-op await per request.
-      await ensurePendingMigrations(db);
-      const claimResult = await db
-        .prepare(
-          `INSERT INTO wip_cascade_log (org_id, job_card_id, from_status, to_status, source, attempt)
-           SELECT ?, ?, ?, ?, ?,
-                  (SELECT COUNT(*) FROM wip_cascade_log prior
-                    WHERE prior.org_id = ?
-                      AND prior.job_card_id = ?
-                      AND prior.from_status IS NOT DISTINCT FROM ?
-                      AND prior.to_status = ?)
-            WHERE (
-                    SELECT latest.to_status || '>' || COALESCE(latest.from_status, '~')
-                      FROM wip_cascade_log latest
-                     WHERE latest.org_id = ?
-                       AND latest.job_card_id = ?
-                     ORDER BY latest.applied_at DESC, latest.seq DESC
-                     LIMIT 1
-                  ) IS DISTINCT FROM (? || '>' || COALESCE(?, '~'))
-           ON CONFLICT DO NOTHING`,
-        )
-        .bind(
-          options.orgId,
-          jcRow.id,
-          prevStatus,
-          newStatus,
-          options.source || "PATCH",
-          options.orgId,
-          jcRow.id,
-          prevStatus,
-          newStatus,
-          options.orgId,
-          jcRow.id,
-          newStatus,
-          prevStatus,
-        )
+    const claimed = await claimWipTransitions(db, [{ jcId: jcRow.id, from: prevStatus, to: newStatus }], options);
+    // This exact event was the last thing we applied to this card (or a
+    // concurrent caller just claimed it). Side effects already applied —
+    // skip to keep wip_items balanced.
+    if (!claimed.has(jcRow.id)) return;
+  }
+  for (const move of await planWipMoves(db, poRow, jcRow, newStatus, allJcRows, prevStatus)) {
+    await writeWipMove(db, move);
+  }
+}
+
+/** One change to a wip_items row. */
+export type WipMove =
+  /** Add to (or, negative, take from) a row that is there. */
+  | { kind: "add"; code: string; qty: number }
+  /** `take`: a later step draws from the row. `make`: a step's own output.
+   *  Both create a missing row. */
+  | { kind: "take" | "make"; code: string; qty: number; type: string; product: string; dept: string }
+  | { kind: "empty"; code: string }
+  /** Take what is there, never below zero. */
+  | { kind: "draw"; code: string; qty: number };
+
+type AddingMove = Extract<WipMove, { kind: "add" | "take" | "make" }>;
+const isAdding = (move: WipMove): move is AddingMove => move.kind !== "empty" && move.kind !== "draw";
+
+async function writeWipMove(db: D1Database, move: WipMove): Promise<void> {
+  switch (move.kind) {
+    case "add":
+      await db
+        .prepare("UPDATE wip_items SET stockQty = stockQty + ? WHERE code = ?")
+        .bind(move.qty, move.code)
         .run();
-      const changes = (claimResult as unknown as { meta?: { changes?: number } }).meta?.changes ?? 0;
-      if (changes === 0) {
-        // This exact event was the last thing we applied to this card (or a
-        // concurrent caller just claimed it). Side effects already applied —
-        // skip to keep wip_items balanced.
-        return;
-      }
-    } catch (err) {
-      // If the claim insert itself fails (DB error, table missing because
-      // migration hasn't landed yet), log and proceed without guard rather
-      // than blocking the primary write. The cascade is still gated by
-      // BUG-005 for same-request duplicates.
-      console.warn("[applyWipInventoryChange] cascade-log claim failed", {
-        jcId: jcRow.id,
-        err: err instanceof Error ? err.message : String(err),
-      });
+      return;
+    // BUG-2026-04-30-001: SELECT-then-(UPDATE-or-INSERT) raced under
+    // concurrent PATCHes for the same wipKey — both legs saw "no row"
+    // and both INSERTed, producing duplicate codes (329 dup-groups
+    // accumulated by 2026-04-30). Migration 0100 added
+    // UNIQUE(org_id, code); these are the matching atomic upserts.
+    case "take":
+      await db
+        .prepare(
+          `INSERT INTO wip_items (id, code, type, relatedProduct, deptStatus, stockQty, status)
+           VALUES (?, ?, ?, ?, ?, ?, 'PENDING')
+           ON CONFLICT (org_id, code) DO UPDATE SET
+             stockQty = wip_items.stockQty + EXCLUDED.stockQty`,
+        )
+        .bind(newWipItemId(), move.code, move.type, move.product, move.dept, move.qty)
+        .run();
+      return;
+    case "make":
+      await db
+        .prepare(
+          `INSERT INTO wip_items (id, code, type, relatedProduct, deptStatus, stockQty, status)
+           VALUES (?, ?, ?, ?, ?, ?, 'COMPLETED')
+           ON CONFLICT (org_id, code) DO UPDATE SET
+             stockQty = wip_items.stockQty + EXCLUDED.stockQty,
+             deptStatus = EXCLUDED.deptStatus,
+             status = 'COMPLETED'`,
+        )
+        .bind(newWipItemId(), move.code, move.type, move.product, move.dept, move.qty)
+        .run();
+      return;
+    case "empty":
+      await db
+        .prepare("UPDATE wip_items SET stockQty = 0, status = 'IN_PRODUCTION' WHERE code = ?")
+        .bind(move.code)
+        .run();
+      return;
+    case "draw":
+      // Atomic conditional UPDATE — was previously SELECT-then-UPDATE,
+      // which raced under concurrent WAITING→IN_PROGRESS PATCHes for the
+      // same upstream wipLabel (both reads see the pre-decrement stockQty,
+      // both writes commit, one decrement is lost).
+      await db
+        .prepare(
+          `UPDATE wip_items
+              SET stockQty = GREATEST(0, stockQty - ?),
+                  status = CASE
+                    WHEN GREATEST(0, stockQty - ?) = 0 THEN 'IN_PRODUCTION'
+                    ELSE 'COMPLETED'
+                  END
+            WHERE code = ?
+              AND stockQty > 0`,
+        )
+        .bind(move.qty, move.qty, move.code)
+        .run();
+      return;
+    default: {
+      const unknown: never = move;
+      throw new Error(`Unknown WIP move ${JSON.stringify(unknown)}`);
     }
   }
+}
+
+const newWipItemId = (): string => `wip-dyn-${crypto.randomUUID().slice(0, 8)}`;
+
+/**
+ * Write the moves of many cards in one transaction, one row per code. Same
+ * result as writing them in order: each only adds to stockQty, a missing row
+ * appears at the first take / make, and only a make sets deptStatus / status.
+ */
+async function writeWipMoves(db: D1Database, moves: AddingMove[]): Promise<void> {
+  const adds = new Map<string, number>();
+  const upserts = new Map<string, { type: string; product: string; dept: string; qty: number; made: boolean }>();
+  for (const move of moves) {
+    const row = upserts.get(move.code);
+    if (row) {
+      row.qty += move.qty;
+      if (move.kind === "make") Object.assign(row, { dept: move.dept, made: true });
+    } else if (move.kind === "add") {
+      adds.set(move.code, (adds.get(move.code) ?? 0) + move.qty);
+    } else {
+      const { type, product, dept, qty } = move;
+      upserts.set(move.code, { type, product, dept, qty, made: move.kind === "make" });
+    }
+  }
+  // Sorted so the INSERT takes its rows in one order. Postgres does not promise
+  // that for UPDATE ... FROM (VALUES).
+  const byCode = ([a]: [string, unknown], [b]: [string, unknown]) => a.localeCompare(b);
+  const addRows = [...adds].sort(byCode);
+  const upsertRows = [...upserts]
+    .sort(byCode)
+    .map(([code, r]) => [newWipItemId(), code, r.type, r.product, r.dept, r.qty, r.made ? "COMPLETED" : "PENDING"]);
+  const statements: D1PreparedStatement[] = [];
+  if (addRows.length > 0) {
+    statements.push(
+      db
+        .prepare(
+          `UPDATE wip_items SET stockQty = stockQty + CAST(v.column2 AS INTEGER)
+             FROM (VALUES ${tuples(addRows)}) AS v
+            WHERE wip_items.code = v.column1`,
+        )
+        .bind(...addRows.flat()),
+    );
+  }
+  if (upsertRows.length > 0) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO wip_items (id, code, type, relatedProduct, deptStatus, stockQty, status)
+           VALUES ${tuples(upsertRows)}
+           ON CONFLICT (org_id, code) DO UPDATE SET
+             stockQty = wip_items.stockQty + EXCLUDED.stockQty,
+             deptStatus = CASE WHEN EXCLUDED.status = 'COMPLETED' THEN EXCLUDED.deptStatus ELSE wip_items.deptStatus END,
+             status = CASE WHEN EXCLUDED.status = 'COMPLETED' THEN EXCLUDED.status ELSE wip_items.status END`,
+        )
+        .bind(...upsertRows.flat()),
+    );
+  }
+  if (statements.length > 0) await db.batch(statements);
+}
+
+type WipTransition = { jcId: string; from: string | null; to: string };
+
+// BUG-2026-05-12: structural fix for the FOAM 326 inflation. BUG-005 only
+// catches duplicates within ONE PATCH request — it does NOT catch the same
+// (jcId, fromStatus, toStatus) replayed from a backfill script, a retry
+// handler, or a cross-session re-fire. Every prior WIP inflation traced
+// back to one of those replay paths. Idempotency claim ticket: try to
+// INSERT a row into wip_cascade_log. If we win the race (changes > 0) the
+// cascade proceeds; if somebody already claimed this event we short-circuit
+// and skip the side effects. Atomic, concurrent-safe, zero race window.
+//
+// FIX B (2026-08-08) — the ticket names an OCCURRENCE, not a transition.
+//
+// The key used to be (org, jc, from, to). A card completed, reverted to
+// WAITING and completed again therefore collided with its own first ticket:
+// the second WAITING→COMPLETED found `changes = 0` and returned early — but
+// the revert's refund had already run. That swallowed re-completion is the
+// single biggest source of the drift: the upstream row keeps the refund it
+// was given (too HIGH) and the stage's own row never gets its producer-add
+// back (too LOW, which is where the negative rows come from). 792 job cards
+// on prod have been reverted and redone.
+//
+// The key is now (org, jc, from, to, attempt) and a replay is recognised by
+// what it IS rather than assumed: an incoming (from → to) is a REPLAY only
+// when the card's MOST RECENT logged transition is that very same
+// (from → to) — i.e. nothing has happened to the card since we last applied
+// it. Anything else is a genuine new occurrence and gets the next `attempt`.
+//
+// Why this cannot double-apply:
+//   • For the same event to be admitted twice, the card's last logged
+//     transition would have to differ from (from → to) at the second call.
+//     That can only happen if some OTHER transition was logged in between —
+//     which means the card genuinely moved and came back, making the second
+//     call a real second occurrence.
+//   • Concurrency: `attempt` is computed INSIDE the INSERT … SELECT, so two
+//     racing calls for one event compute the same value and the unique index
+//     on (org, jc, from, to, attempt) admits exactly one; if they serialise
+//     instead, the loser's predicate sees the winner's row as the card's
+//     latest transition and inserts nothing. Either way: one row, one apply.
+//   • The failure the predicate CAN have is the opposite one — after a gap
+//     in the log it may call a genuine event a replay and skip it. That
+//     under-applies, which leaves a row too high; it can never create the
+//     negative rows this change exists to stop.
+/** Claim the transitions not applied yet. Returns the ids of their cards. */
+async function claimWipTransitions(
+  db: D1Database,
+  moved: WipTransition[],
+  options: { orgId?: string; source?: string },
+): Promise<Set<string>> {
+  if (moved.length === 0) return new Set();
+  const rows = moved.map(({ jcId, from, to }) => [options.orgId, jcId, from, to, options.source || "PATCH"]);
+  try {
+    // Migrations do NOT auto-apply on deploy — `attempt` / `seq` reach prod
+    // only through this runtime self-apply, and it has to be awaited BEFORE
+    // the first statement that names them or the claim throws and the guard
+    // silently degrades to "no guard" on every request of a cold isolate.
+    // Memoized per isolate, so this is one no-op await per request.
+    await ensurePendingMigrations(db);
+    const claimed = await db
+      .prepare(
+        `INSERT INTO wip_cascade_log (org_id, job_card_id, from_status, to_status, source, attempt)
+         SELECT v.column1, v.column2, v.column3, v.column4, v.column5,
+                (SELECT COUNT(*) FROM wip_cascade_log prior
+                  WHERE prior.org_id = v.column1
+                    AND prior.job_card_id = v.column2
+                    AND prior.from_status IS NOT DISTINCT FROM v.column3
+                    AND prior.to_status = v.column4)
+           FROM (VALUES ${tuples(rows)}) AS v
+          WHERE (
+                  SELECT latest.to_status || '>' || COALESCE(latest.from_status, '~')
+                    FROM wip_cascade_log latest
+                   WHERE latest.org_id = v.column1
+                     AND latest.job_card_id = v.column2
+                   ORDER BY latest.applied_at DESC, latest.seq DESC
+                   LIMIT 1
+                ) IS DISTINCT FROM (v.column4 || '>' || COALESCE(v.column3, '~'))
+         ON CONFLICT DO NOTHING
+         RETURNING job_card_id AS "jcId"`,
+      )
+      .bind(...rows.flat())
+      .all<{ jcId: string }>();
+    return new Set(claimed.results.map((r) => r.jcId));
+  } catch (err) {
+    // If the claim insert itself fails (DB error, table missing because
+    // migration hasn't landed yet), log and proceed without guard rather
+    // than blocking the primary write. The cascade is still gated by
+    // BUG-005 for same-request duplicates.
+    console.warn("[applyWipInventoryChange] cascade-log claim failed", {
+      jcIds: moved.map(({ jcId }) => jcId),
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return new Set(moved.map(({ jcId }) => jcId));
+  }
+}
+
+/** What one card's transition does to wip_items. Reads, never writes. */
+async function planWipMoves(
+  db: D1Database,
+  poRow: ProductionOrderRow,
+  jcRow: JobCardRow,
+  newStatus: string,
+  allJcRows: JobCardRow[],
+  prevStatus: string | null,
+): Promise<WipMove[]> {
+  const moves: WipMove[] = [];
   const deptCodeRaw = (jcRow.departmentCode || "").toUpperCase();
   // BUG-2026-04-27-016: PACKING is a metadata-only step — it only records the
   // racking_number on the PO row. It does NOT participate in the inventory
@@ -3124,7 +3280,7 @@ export async function applyWipInventoryChange(
   // fire on PACKING completion. This short-circuit only suppresses the
   // wip_items writes.
   const isPacking = deptCodeRaw === "PACKING";
-  if (isPacking) return;
+  if (isPacking) return moves;
   // Producer wipLabel — falls back to a synthesized label when the JC was
   // created without BOM (legacy seed via createJobCards()) so the inventory
   // upsert still lands a row. Without this fallback, completing WOOD_CUT (or
@@ -3147,7 +3303,7 @@ export async function applyWipInventoryChange(
       .filter((s) => s && String(s).trim().length > 0)
       .join(" ")
       .trim();
-  if (!wipLabel) return;
+  if (!wipLabel) return moves;
 
   const isUpholstery = deptCodeRaw === "UPHOLSTERY";
 
@@ -3222,14 +3378,14 @@ export async function applyWipInventoryChange(
     // necessarily UPHOLSTERY, and it no-ops unless this very revert is what
     // breaks the terminal-done state.
     if (wasDone) {
-      await unsettlePoTerminalWip(db, poRow, jcRow, allJcRows, prevStatus);
+      moves.push(...unsettlePoTerminalWip(poRow, jcRow, allJcRows, prevStatus));
     }
 
     // UPHOLSTERY consumes its upstream only when it COMPLETES (its consume-all
     // lives in the COMPLETED branch below, not in the becomingActive one). So a
     // UPH card that was merely started has taken nothing and there is nothing
     // to hand back.
-    if (isUpholstery && !wasDone) return;
+    if (isUpholstery && !wasDone) return moves;
 
     if (isUpholstery) {
       // Net effect on the reverting UPH card's own label: +wipQty (added back
@@ -3242,12 +3398,7 @@ export async function applyWipInventoryChange(
       // BUG-2026-04-27-013: no MAX(0) clamp — symmetric with the forward
       // consume; a rollback before any completion can go negative as a
       // visibility signal.
-      await db
-        .prepare(
-          "UPDATE wip_items SET stockQty = stockQty - ? WHERE code = ?",
-        )
-        .bind(refundQty, wipLabel)
-        .run();
+      moves.push({ kind: "add", code: wipLabel, qty: -refundQty });
       // Refund the upstream the forward UPH-COMPLETED path consumed from.
       //
       // This used to refund EVERY upstream sibling in the wipKey, while the
@@ -3263,15 +3414,10 @@ export async function applyWipInventoryChange(
           if (terminal.wipLabel) upstreamLabels.add(terminal.wipLabel);
         }
         for (const label of upstreamLabels) {
-          await db
-            .prepare(
-              "UPDATE wip_items SET stockQty = stockQty + ? WHERE code = ?",
-            )
-            .bind(refundQty, label)
-            .run();
+          moves.push({ kind: "add", code: label, qty: refundQty });
         }
       }
-      return;
+      return moves;
     }
 
     // Non-UPH dept rollback: subtract this JC's own row first.
@@ -3284,12 +3430,7 @@ export async function applyWipInventoryChange(
     // started would invent a subtraction — the mirror image of the bug this
     // branch was widened to fix.
     if (wasDone) {
-      await db
-        .prepare(
-          "UPDATE wip_items SET stockQty = stockQty - ? WHERE code = ?",
-        )
-        .bind(refundQty, wipLabel)
-        .run();
+      moves.push({ kind: "add", code: wipLabel, qty: -refundQty });
     }
     // Refund the upstream sibling that the becomingActive branch consumed.
     // FAB_CUT and WOOD_CUT have no upstream so they skip the refund —
@@ -3307,10 +3448,7 @@ export async function applyWipInventoryChange(
       const refundLabel = up.label;
       const refundUpstreamWipQty = up.wipQty;
       for (const s of up.side) {
-        await db
-          .prepare("UPDATE wip_items SET stockQty = stockQty + ? WHERE code = ?")
-          .bind(s.qty, s.label)
-          .run();
+        moves.push({ kind: "add", code: s.label, qty: s.qty });
       }
       if (refundLabel) {
         // Option C dedup-aware refund: forward consume only fired ONCE
@@ -3371,16 +3509,11 @@ export async function applyWipInventoryChange(
           }
         }
         if (actualRefund > 0) {
-          await db
-            .prepare(
-              "UPDATE wip_items SET stockQty = stockQty + ? WHERE code = ?",
-            )
-            .bind(actualRefund, refundLabel)
-            .run();
+          moves.push({ kind: "add", code: refundLabel, qty: actualRefund });
         }
       }
     }
-    return;
+    return moves;
   }
 
   // FAB_CUT and WOOD_CUT are producer-only stages — nothing upstream to
@@ -3417,22 +3550,7 @@ export async function applyWipInventoryChange(
       upstreamLabel = up.label;
       upstreamWipQty = up.wipQty;
       for (const s of up.side) {
-        await db
-          .prepare(
-            `INSERT INTO wip_items (id, code, type, relatedProduct, deptStatus, stockQty, status)
-             VALUES (?, ?, ?, ?, ?, ?, 'PENDING')
-             ON CONFLICT (org_id, code) DO UPDATE SET
-               stockQty = wip_items.stockQty + EXCLUDED.stockQty`,
-          )
-          .bind(
-            `wip-dyn-${crypto.randomUUID().slice(0, 8)}`,
-            s.label,
-            shortType,
-            poRow.productCode ?? "",
-            "PENDING",
-            -s.qty,
-          )
-          .run();
+        moves.push({ kind: "take", code: s.label, qty: -s.qty, type: shortType, product: poRow.productCode ?? "", dept: "PENDING" });
       }
     }
     if (!wasActive && upstreamLabel) {
@@ -3525,12 +3643,6 @@ export async function applyWipInventoryChange(
         // the upstream JC was skipped / never completed), INSERT one
         // with stock_qty = -consumeQty so the negative number surfaces
         // the missed dept on the WIP board.
-        // BUG-2026-04-30-001: SELECT-then-(UPDATE-or-INSERT) raced under
-        // concurrent PATCHes for the same wipKey — both legs saw "no row"
-        // and both INSERTed, producing duplicate codes (329 dup-groups
-        // accumulated by 2026-04-30). Migration 0100 added
-        // UNIQUE(org_id, code); this is the matching atomic upsert. On
-        // conflict we DECREMENT (EXCLUDED.stockQty is already negative).
         //
         // Type for the stub: when upstream is a merged FC, the stub
         // represents the FC's WIP, NOT this SEW JC's piece. Use
@@ -3540,27 +3652,12 @@ export async function applyWipInventoryChange(
         const stubType = isMergedFcUpstream
           ? (poRow.itemCategory || shortType)
           : shortType;
-        await db
-          .prepare(
-            `INSERT INTO wip_items (id, code, type, relatedProduct, deptStatus, stockQty, status)
-             VALUES (?, ?, ?, ?, ?, ?, 'PENDING')
-             ON CONFLICT (org_id, code) DO UPDATE SET
-               stockQty = wip_items.stockQty + EXCLUDED.stockQty`,
-          )
-          .bind(
-            `wip-dyn-${crypto.randomUUID().slice(0, 8)}`,
-            upstreamLabel,
-            stubType,
-            poRow.productCode ?? "",
-            "PENDING",
-            -consumeQty,
-          )
-          .run();
+        moves.push({ kind: "take", code: upstreamLabel, qty: -consumeQty, type: stubType, product: poRow.productCode ?? "", dept: "PENDING" });
       }
     }
     // For IN_PROGRESS-only we stop here — COMPLETED falls through to
     // upsert its own wip_items row via the COMPLETED branch below.
-    if (newStatus === "IN_PROGRESS") return;
+    if (newStatus === "IN_PROGRESS") return moves;
   }
 
   if (newStatus === "COMPLETED" || newStatus === "TRANSFERRED") {
@@ -3593,24 +3690,7 @@ export async function applyWipInventoryChange(
           // MAX clamp). If the upstream wip_items row doesn't exist
           // (upstream dept was skipped), INSERT one with negative qty
           // so the WIP board surfaces the missed dept.
-          // BUG-2026-04-30-001: race-safe atomic upsert — see migration
-          // 0100 + sibling site at the non-UPH consume above.
-          await db
-            .prepare(
-              `INSERT INTO wip_items (id, code, type, relatedProduct, deptStatus, stockQty, status)
-               VALUES (?, ?, ?, ?, ?, ?, 'PENDING')
-               ON CONFLICT (org_id, code) DO UPDATE SET
-                 stockQty = wip_items.stockQty + EXCLUDED.stockQty`,
-            )
-            .bind(
-              `wip-dyn-${crypto.randomUUID().slice(0, 8)}`,
-              label,
-              shortType,
-              poRow.productCode ?? "",
-              "PENDING",
-              -consumeQty,
-            )
-            .run();
+          moves.push({ kind: "take", code: label, qty: -consumeQty, type: shortType, product: poRow.productCode ?? "", dept: "PENDING" });
         }
       }
       // Add UPH's own wip_items row (treat UPH like every other producer
@@ -3619,28 +3699,7 @@ export async function applyWipInventoryChange(
       // upsert is idempotent so multiple UPH JCs in the same wipKey
       // accumulate correctly.
       if (wipLabel) {
-        // BUG-2026-04-30-001: race-safe atomic upsert (see migration 0100).
-        // Original SELECT-then-(UPDATE-or-INSERT) accumulated dupes under
-        // concurrent PATCHes. UPDATE leg was additive: existing.stockQty +
-        // consumeQty — preserved here as wip_items.stockQty + EXCLUDED.stockQty.
-        await db
-          .prepare(
-            `INSERT INTO wip_items (id, code, type, relatedProduct, deptStatus, stockQty, status)
-             VALUES (?, ?, ?, ?, ?, ?, 'COMPLETED')
-             ON CONFLICT (org_id, code) DO UPDATE SET
-               stockQty = wip_items.stockQty + EXCLUDED.stockQty,
-               deptStatus = EXCLUDED.deptStatus,
-               status = 'COMPLETED'`,
-          )
-          .bind(
-            `wip-dyn-${crypto.randomUUID().slice(0, 8)}`,
-            wipLabel,
-            shortType,
-            poRow.productCode ?? "",
-            "UPHOLSTERY",
-            consumeQty,
-          )
-          .run();
+        moves.push({ kind: "make", code: wipLabel, qty: consumeQty, type: shortType, product: poRow.productCode ?? "", dept: "UPHOLSTERY" });
       }
 
       // BUG-2026-04-30-003 (Plan B): WIP→FG transition mirrors frontend
@@ -3666,40 +3725,19 @@ export async function applyWipInventoryChange(
       // last stage is done", where the last stage is read off the job cards'
       // own (wipKey, sequence) shape. On every PO that ends at UPHOLSTERY this
       // is the same set as before.
-      await settlePoTerminalWip(db, poRow, allJcRows, { jcRow, prevStatus });
-      return;
+      moves.push(...settlePoTerminalWip(poRow, allJcRows, { jcRow, prevStatus }));
+      return moves;
     }
 
     // Non-UPH dept: upsert-by-code, accumulate stock on each completion.
-    // BUG-2026-04-30-001: race-safe atomic upsert (see migration 0100).
-    // Original SELECT-then-(UPDATE-or-INSERT) accumulated dupes under
-    // concurrent PATCHes. UPDATE leg was additive: existing.stockQty + wipQty
-    // — preserved here as wip_items.stockQty + EXCLUDED.stockQty.
-    await db
-      .prepare(
-        `INSERT INTO wip_items (id, code, type, relatedProduct, deptStatus, stockQty, status)
-         VALUES (?, ?, ?, ?, ?, ?, 'COMPLETED')
-         ON CONFLICT (org_id, code) DO UPDATE SET
-           stockQty = wip_items.stockQty + EXCLUDED.stockQty,
-           deptStatus = EXCLUDED.deptStatus,
-           status = 'COMPLETED'`,
-      )
-      .bind(
-        `wip-dyn-${crypto.randomUUID().slice(0, 8)}`,
-        wipLabel,
-        shortType,
-        poRow.productCode ?? "",
-        jcRow.departmentCode ?? "",
-        wipQty,
-      )
-      .run();
+    moves.push({ kind: "make", code: wipLabel, qty: wipQty, type: shortType, product: poRow.productCode ?? "", dept: jcRow.departmentCode ?? "" });
     // A PO whose BOM does NOT end at UPHOLSTERY (108 of them on prod today —
     // chains that finish at FAB_SEW or FOAM) used to reach this line and stop:
     // the WIP→FG subtract and the upstream drain both hung off a hardcoded
     // UPHOLSTERY check, so those orders shipped and their rows stayed forever.
     // The settle is structural, so the last stage drains whatever it is.
-    await settlePoTerminalWip(db, poRow, allJcRows, { jcRow, prevStatus });
-    return;
+    moves.push(...settlePoTerminalWip(poRow, allJcRows, { jcRow, prevStatus }));
+    return moves;
   }
 
   if (newStatus === "IN_PROGRESS") {
@@ -3716,7 +3754,7 @@ export async function applyWipInventoryChange(
     // emits a UPH JC with a non-null branchKey would prematurely consume
     // one branch terminal at IN_PROGRESS. Explicit guard makes this
     // invariant self-documenting.
-    if ((jcRow.departmentCode || "").toUpperCase() === "UPHOLSTERY") return;
+    if ((jcRow.departmentCode || "").toUpperCase() === "UPHOLSTERY") return moves;
 
     // Sofa Fab Sew special case: the Fab Cut merge groups a full sofa
     // set (1A(LHF) + 1NA + 1A(RHF) sharing the same bolt) into one
@@ -3751,14 +3789,9 @@ export async function applyWipInventoryChange(
         .map((r) => r.wipLabel)
         .filter((l): l is string => !!l);
       for (const label of labels) {
-        await db
-          .prepare(
-            "UPDATE wip_items SET stockQty = 0, status = 'IN_PRODUCTION' WHERE code = ?",
-          )
-          .bind(label)
-          .run();
+        moves.push({ kind: "empty", code: label });
       }
-      return;
+      return moves;
     }
 
     // Default path (BF / accessory / non-sofa Fab Sew chains): consume
@@ -3776,31 +3809,11 @@ export async function applyWipInventoryChange(
       )
       .sort((a, b) => b.sequence - a.sequence);
     const child = children[0];
-    if (!child || !child.wipLabel) return;
+    if (!child || !child.wipLabel) return moves;
 
-    // Atomic conditional UPDATE — was previously SELECT-then-UPDATE,
-    // which raced under concurrent WAITING→IN_PROGRESS PATCHes for the
-    // same upstream wipLabel (both reads see the pre-decrement stockQty,
-    // both writes commit, one decrement is lost). The ON-CONFLICT upsert
-    // pattern used in the COMPLETED branch (post-migration 0100) doesn't
-    // apply here because we're decrementing an existing row by qty, not
-    // upserting a known final value. Use a guarded UPDATE that only
-    // mutates rows where stockQty > 0 + computes remaining + status in
-    // SQL itself.
-    await db
-      .prepare(
-        `UPDATE wip_items
-            SET stockQty = GREATEST(0, stockQty - ?),
-                status = CASE
-                  WHEN GREATEST(0, stockQty - ?) = 0 THEN 'IN_PRODUCTION'
-                  ELSE 'COMPLETED'
-                END
-          WHERE code = ?
-            AND stockQty > 0`,
-      )
-      .bind(wipQty, wipQty, child.wipLabel)
-      .run();
+    moves.push({ kind: "draw", code: child.wipLabel, qty: wipQty });
   }
+  return moves;
 }
 
 // The READY_TO_SHIP gate for one sibling PO, shared by the SO / CO forward
@@ -3822,10 +3835,39 @@ export function siblingUphGateDone(
   return po !== undefined && isPillow(po) && cardsBeforePackingDone(cards);
 }
 
+type GateCard = Pick<JobCardRow, "productionOrderId" | "status" | "departmentCode" | "wipType">;
+type GateOrder = Pick<
+  ProductionOrderRow,
+  "id" | "status" | "itemCategory" | "specialOrder" | "productCode" | "productName"
+>;
+
+/** Is every order of one SO / CO through Upholstery, and which of them have
+ *  their own Upholstery cards all done. `cards` are those before PACKING. */
+function uphReadiness<Order extends GateOrder>(
+  siblings: Order[],
+  cards: GateCard[],
+): { everyUphDone: boolean; uphDone: Order[] } {
+  const isDone = (j: GateCard) => j.status === "COMPLETED" || j.status === "TRANSFERRED";
+  // HB-only sibling POs: drop their DIVAN UPHOLSTERY JCs so the readiness
+  // check doesn't wait for divan pieces the customer never ordered. See
+  // filterJcsForCompletionGate above for full context.
+  const cardsOf = (po: Order, all: GateCard[]) =>
+    filterJcsForCompletionGate(po, all.filter((j) => j.productionOrderId === po.id));
+  const uph = cards.filter((j) => j.departmentCode === "UPHOLSTERY");
+  return {
+    everyUphDone: siblings.every((p) => siblingUphGateDone(p, cardsOf(p, cards))),
+    uphDone: siblings.filter((p) => {
+      const mine = cardsOf(p, uph);
+      return mine.length > 0 && mine.every(isDone);
+    }),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Cascade Upholstery completion → SO READY_TO_SHIP + stockedIn flags.
 // Mirrors the in-memory cascadeUpholsteryToSO().
 // ---------------------------------------------------------------------------
+// A new write here needs the same condition in markStaleReadiness, or bulk saves skip it.
 export async function cascadeUpholsteryToSO(
   db: D1Database,
   poId: string,
@@ -3863,39 +3905,15 @@ export async function cascadeUpholsteryToSO(
   // or un-completing its cards leaves it READY_TO_SHIP with nothing finished.
   // Pillow-only SOs reach READY_TO_SHIP here, before PACKING (isPillow).
   if (preJcs.length === 0 && so.status !== "READY_TO_SHIP") return;
-  const uphJcs = preJcs.filter((j) => j.departmentCode === "UPHOLSTERY");
-
-  // HB-only sibling POs: drop their DIVAN UPHOLSTERY JCs so the readiness
-  // check doesn't wait for divan pieces the customer never ordered. See
-  // filterJcsForCompletionGate above for full context.
-  const poById = new Map(siblingPOs.map((p) => [p.id, p]));
-  const filteredUphFor = (poId: string): JobCardRow[] => {
-    const mine = uphJcs.filter((j) => j.productionOrderId === poId);
-    return filterJcsForCompletionGate(poById.get(poId), mine);
-  };
-  const gateCardsFor = (poId: string): JobCardRow[] =>
-    filterJcsForCompletionGate(
-      poById.get(poId),
-      preJcs.filter((j) => j.productionOrderId === poId),
-    );
-
-  const everyUphDone = siblingPOs.every((p) =>
-    siblingUphGateDone(p, gateCardsFor(p.id)),
-  );
+  const { everyUphDone, uphDone } = uphReadiness(siblingPOs, preJcs);
 
   const now = new Date().toISOString();
   if (everyUphDone) {
-    for (const p of siblingPOs) {
-      const mine = filteredUphFor(p.id);
-      if (
-        mine.length > 0 &&
-        mine.every((j) => j.status === "COMPLETED" || j.status === "TRANSFERRED")
-      ) {
-        await db
-          .prepare("UPDATE production_orders SET stockedIn = 1 WHERE id = ?")
-          .bind(p.id)
-          .run();
-      }
+    for (const p of uphDone) {
+      await db
+        .prepare("UPDATE production_orders SET stockedIn = 1 WHERE id = ?")
+        .bind(p.id)
+        .run();
     }
     // Forward only (BUG-2026-10-17): never pull a shipped / delivered /
     // invoiced / closed / held order back to READY_TO_SHIP.
@@ -3934,6 +3952,7 @@ export async function cascadeUpholsteryToSO(
 // consignment_order_status_changes table is still TODO (see /status-changes
 // stub in routes/consignment-orders.ts).
 // ---------------------------------------------------------------------------
+// A new write here needs the same condition in markStaleReadiness, or bulk saves skip it.
 export async function cascadeUpholsteryToCO(
   db: D1Database,
   poId: string,
@@ -3973,38 +3992,15 @@ export async function cascadeUpholsteryToCO(
   const preJcs = jcRes.results ?? [];
   // HK-0118: see the SO twin.
   if (preJcs.length === 0 && co.status !== "READY_TO_SHIP") return;
-  const uphJcs = preJcs.filter((j) => j.departmentCode === "UPHOLSTERY");
-
-  // HB-only sibling POs: drop their DIVAN UPHOLSTERY JCs (see SO twin above
-  // for full rationale).
-  const poById = new Map(siblingPOs.map((p) => [p.id, p]));
-  const filteredUphFor = (poId: string): JobCardRow[] => {
-    const mine = uphJcs.filter((j) => j.productionOrderId === poId);
-    return filterJcsForCompletionGate(poById.get(poId), mine);
-  };
-  const gateCardsFor = (poId: string): JobCardRow[] =>
-    filterJcsForCompletionGate(
-      poById.get(poId),
-      preJcs.filter((j) => j.productionOrderId === poId),
-    );
-
-  const everyUphDone = siblingPOs.every((p) =>
-    siblingUphGateDone(p, gateCardsFor(p.id)),
-  );
+  const { everyUphDone, uphDone } = uphReadiness(siblingPOs, preJcs);
 
   const now = new Date().toISOString();
   if (everyUphDone) {
-    for (const p of siblingPOs) {
-      const mine = filteredUphFor(p.id);
-      if (
-        mine.length > 0 &&
-        mine.every((j) => j.status === "COMPLETED" || j.status === "TRANSFERRED")
-      ) {
-        await db
-          .prepare("UPDATE production_orders SET stockedIn = 1 WHERE id = ?")
-          .bind(p.id)
-          .run();
-      }
+    for (const p of uphDone) {
+      await db
+        .prepare("UPDATE production_orders SET stockedIn = 1 WHERE id = ?")
+        .bind(p.id)
+        .run();
     }
     if (canAdvanceToReadyToShip(co.status)) {
       await db.batch([
@@ -4065,19 +4061,11 @@ export async function cascadeUpholsteryToCO(
         ),
     ]);
     for (const p of siblingPOs) {
-      if (!p.stockedIn) continue;
-      const mine = filteredUphFor(p.id);
-      const stillFullyDone =
-        mine.length > 0 &&
-        mine.every(
-          (j) => j.status === "COMPLETED" || j.status === "TRANSFERRED",
-        );
-      if (!stillFullyDone) {
-        await db
-          .prepare("UPDATE production_orders SET stockedIn = 0 WHERE id = ?")
-          .bind(p.id)
-          .run();
-      }
+      if (!p.stockedIn || uphDone.includes(p)) continue;
+      await db
+        .prepare("UPDATE production_orders SET stockedIn = 0 WHERE id = ?")
+        .bind(p.id)
+        .run();
     }
   }
 }
@@ -4443,62 +4431,108 @@ export async function cascadeCNReversalToCO(
 // overwrites ON_HOLD / CANCELLED. Returns the diff for diagnostics
 // (used by the backfill endpoint).
 // ---------------------------------------------------------------------------
-export async function recomputePoStatusAndProgress(
-  db: D1Database,
-  poId: string,
-): Promise<{
+type PoRollUpState = { status: string; progress: number; completedDate: string | null };
+export type PoRollUp = {
   changed: boolean;
   statusChanged: boolean;
   progressChanged: boolean;
   completedDateChanged: boolean;
-  before: { status: string; progress: number; completedDate: string | null } | null;
-  after: { status: string; progress: number; completedDate: string | null } | null;
-}> {
-  const noop = {
-    changed: false,
-    statusChanged: false,
-    progressChanged: false,
-    completedDateChanged: false,
-    before: null,
-    after: null,
-  };
-  const poRow = await db
-    .prepare(
-      `SELECT status, progress, completedDate, itemCategory, specialOrder
-         FROM production_orders WHERE id = ?`,
-    )
-    .bind(poId)
-    .first<{
-      status: string;
-      progress: number;
-      completedDate: string | null;
-      itemCategory: string | null;
-      specialOrder: string | null;
-    }>();
-  if (!poRow) return noop;
+  before: PoRollUpState | null;
+  after: PoRollUpState | null;
+};
+type RollUpOrder = PoRollUpState & {
+  id: string;
+  itemCategory: string | null;
+  specialOrder: string | null;
+};
+type RollUpCard = {
+  id: string;
+  productionOrderId: string;
+  status: string;
+  completedDate: string | null;
+  wipQty: number | null;
+  sequence: number;
+  wipType: string | null;
+};
 
+export async function recomputePoStatusAndProgress(
+  db: D1Database,
+  poId: string,
+): Promise<PoRollUp> {
+  const rollUps = await recomputePoStatusesAndProgress(db, [poId]);
+  return (
+    rollUps.get(poId) ?? {
+      changed: false,
+      statusChanged: false,
+      progressChanged: false,
+      completedDateChanged: false,
+      before: null,
+      after: null,
+    }
+  );
+}
+
+/** Many orders at once. Missing, ON_HOLD and CANCELLED orders are not in the result. */
+export async function recomputePoStatusesAndProgress(
+  db: D1Database,
+  poIds: string[],
+): Promise<Map<string, PoRollUp>> {
+  const rollUps = new Map<string, PoRollUp>();
+  if (poIds.length === 0) return rollUps;
+  const orders = await freshAll<RollUpOrder>(
+    db,
+    db
+      .prepare(
+        `SELECT id, status, progress, completedDate, itemCategory, specialOrder
+           FROM production_orders WHERE id IN (${marks(poIds)})`,
+      )
+      .bind(...poIds),
+  );
   // Admin states are sticky — exit before touching anything.
-  if (poRow.status === "ON_HOLD" || poRow.status === "CANCELLED") return noop;
+  const open = orders.filter((po) => po.status !== "ON_HOLD" && po.status !== "CANCELLED");
+  if (open.length === 0) return rollUps;
+  const openIds = open.map((po) => po.id);
+  const cards = new Map<string, RollUpCard[]>(openIds.map((id) => [id, []]));
+  for (const card of await freshAll<RollUpCard>(
+    db,
+    db
+      .prepare(
+        `SELECT id, productionOrderId, status, completedDate, wipQty, sequence, wipType
+           FROM job_cards
+          WHERE productionOrderId IN (${marks(openIds)})`,
+      )
+      .bind(...openIds),
+  )) {
+    cards.get(card.productionOrderId)?.push(card);
+  }
+  const writes: unknown[][] = [];
+  for (const po of open) {
+    const rollUp = deriveRollUp(po, cards.get(po.id) ?? []);
+    rollUps.set(po.id, rollUp);
+    if (rollUp.changed && rollUp.after) {
+      writes.push([po.id, rollUp.after.status, rollUp.after.progress, rollUp.after.completedDate]);
+    }
+  }
+  if (writes.length > 0) {
+    await db
+      .prepare(
+        `UPDATE production_orders
+            SET status = v.column2, progress = CAST(v.column3 AS INTEGER),
+                completedDate = v.column4, updated_at = ?
+           FROM (VALUES ${tuples(writes)}) AS v
+          WHERE production_orders.id = v.column1`,
+      )
+      .bind(new Date().toISOString(), ...writes.flat())
+      .run();
+  }
+  return rollUps;
+}
 
-  const sibs = await db
-    .prepare(
-      `SELECT id, status, completedDate, wipQty, sequence, wipType
-         FROM job_cards
-        WHERE productionOrderId = ?`,
-    )
-    .bind(poId)
-    .all<{
-      id: string;
-      status: string;
-      completedDate: string | null;
-      wipQty: number | null;
-      sequence: number;
-      wipType: string | null;
-    }>();
+function deriveRollUp(poRow: RollUpOrder, cards: RollUpCard[]): PoRollUp {
   // HB-only PO: drop DIVAN job cards from the completion gate so the HB
   // pieces alone can flip the PO to COMPLETED. Leaves the rows in the DB
   // untouched (per forward-only fix policy) — they just don't block status.
-  const allJcs = filterJcsForCompletionGate(poRow, sibs.results ?? []);
+  const allJcs = filterJcsForCompletionGate(poRow, cards);
 
   const isDone = (s: string) => s === "COMPLETED" || s === "TRANSFERRED";
   const isInProgress = (s: string) => s === "IN_PROGRESS" || s === "PAUSED";
@@ -4552,21 +4586,6 @@ export async function recomputePoStatusAndProgress(
   const finalCompleted = completedDateChanged
     ? newCompletedDate
     : (poRow.completedDate ?? null);
-  await db
-    .prepare(
-      `UPDATE production_orders
-          SET status = ?, progress = ?, completedDate = ?, updated_at = ?
-        WHERE id = ?`,
-    )
-    .bind(
-      finalStatus,
-      newProgress,
-      finalCompleted,
-      new Date().toISOString(),
-      poId,
-    )
-    .run();
-
   return {
     changed: true,
     statusChanged,
@@ -4582,70 +4601,541 @@ export async function recomputePoStatusAndProgress(
 }
 
 // ---------------------------------------------------------------------------
-// Core PO-update logic shared between PUT and PATCH.
+// The one PO-update path: PUT / PATCH /:id save one row through it, /bulk-patch
+// saves any number. Reads and writes are grouped, so a due date costs the same
+// few statements for 1 card or 200. Sent audit / rack writes run card by card;
+// WIP planning reads and the finished-order cascades are spread over a few
+// connections (lib/db-lanes.ts).
 // ---------------------------------------------------------------------------
-export async function applyPoUpdate(
-  c: Context<Env>,
-  id: string,
-): Promise<Response> {
-  const db = c.var.DB;
+export type PoUpdateBody = {
+  jobCardId?: string;
+  status?: string;
+  completedDate?: string | null;
+  pic1Id?: string | null;
+  pic2Id?: string | null;
+  actualMinutes?: number | null;
+  dueDate?: string | null;
+  rackingNumber?: string | null;
+  distributedAt?: string | null;
+  quantity?: unknown;
+  productCode?: unknown;
+  poNo?: unknown;
+  targetEndDate?: string | null;
+  stockedIn?: unknown;
+};
+
+export type PoUpdateOutcome =
+  | { ok: true; movementErrors: string[] }
+  | { ok: false; response: Response };
+
+type CardChange = {
+  jcRow: JobCardRow;
+  updated: JobCardRow;
+  sentMove: ReturnType<typeof sentTransition>;
+  distributedBy: string | null;
+  jcWasCompleted: boolean;
+  oldPic1Id: string | null;
+  oldPic2Id: string | null;
+  uphRollback: boolean;
+  guardIds: string[];
+};
+
+type SavingRow = {
+  index: number;
+  body: PoUpdateBody;
+  existing: ProductionOrderRow;
+  cards: JobCardRow[];
+  change: CardChange | null;
   // Downstream movements that failed AFTER the job card was already committed.
   // The document save is intentionally not rolled back — the cutting physically
   // happened — but a silent failure here is "doc posted, stock never moved",
   // and the operator sees a clean success. Surfaced on the response.
-  const movementErrors: string[] = [];
-  const existing = await db
-    .prepare("SELECT * FROM production_orders WHERE id = ?")
-    .bind(id)
-    .first<ProductionOrderRow>();
-  if (!existing) {
-    return c.json({ success: false, error: "Production order not found" }, 404);
-  }
-  // Cascade lock — once a Delivery Order (or Consignment Note) references
-  // the parent SO/CO, the PO's identity (quantity, productCode, dueDate)
-  // is committed downstream and edits would corrupt the shipment trail.
-  // Job-card status flips and per-PIC scans bypass the lock — those are
-  // operational-flow events, not PO identity edits. Identity edits go
-  // through body.quantity / body.productCode / body.targetEndDate / body.poNo.
-  const body = await c.req.json();
-  const isIdentityEdit =
-    body.quantity != null ||
-    body.productCode != null ||
-    body.targetEndDate != null ||
-    body.poNo != null;
-  if (isIdentityEdit) {
-    const lockMsg = await checkProductionOrderLocked(c.var.DB, id);
-    if (lockMsg) {
-      return c.json(lockedResponse(lockMsg), 403);
-    }
-  }
-  const nowIso = new Date().toISOString();
-  // `today` still feeds completed_date, which is date-only BY DESIGN and stays
-  // that way. What was missing is the instant beside it — `nowIso` is now also
-  // stored, in job_cards.completed_at.
-  const today = todayYmdMY();
+  movementErrors: string[];
+};
+type SavingCard = SavingRow & { change: CardChange };
+
+/** What the chunks of one request share. */
+type PoSave = {
+  c: Context<Env>;
+  lanes: D1Database[];
+  solo: boolean;
+  workerNames: Map<string, string>;
+  actor?: SequenceActor;
+  sentBy?: string | null;
+  consumeSettings?: Awaited<ReturnType<typeof loadConsumeSettings>>;
+  sheetRows: SavingCard[];
+};
+
+const marks = (values: unknown[]): string => values.map(() => "?").join(", ");
+/** `(?, ?), (?, ?)` for a VALUES list. Postgres reads its columns as text. */
+const tuples = (rows: unknown[][]): string => rows.map((r) => `(${marks(r)})`).join(", ");
+
+const CHUNK_ROWS = 200;
+// An order that finishes posts its finished goods one by one, so a chunk of
+// completions is the slow kind: smaller chunks let the time guard stop closer
+// to the limit.
+const COMPLETION_CHUNK_ROWS = 100;
+// The browser gives up at 30 s. A chunk that started always finishes, so do not
+// start one that could end after that. The margin covers the middleware before
+// the clock starts and the read-back and audit reads after the save.
+const LAST_CHUNK_START_MS = 18_000;
+const LAST_CHUNK_END_MS = 23_000;
+// shortcut: one Sheets sync per card, capped at the old bulk maximum (Google
+// allows about 60 writes a minute). Batch the writes per tab to lift it.
+const SHEET_SYNC_CAP = 50;
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+export async function applyPoUpdates(
+  c: Context<Env>,
+  rows: { id: string; body: PoUpdateBody }[],
+  // `single` is the PUT / PATCH wrapper: a thrown error is its 500, not a row result.
+  { single = false, startedAt = Date.now() }: { single?: boolean; startedAt?: number } = {},
+): Promise<PoUpdateOutcome[]> {
+  const db = c.var.DB;
   // Migrations are inert on deploy (CLAUDE.md) — job_cards.completed_at reaches
   // prod only through this awaited self-apply, and it must land before the
   // first statement below that mentions the column.
   await ensureJobCardCompletedAt(db);
 
-  // Load all job cards for this PO — used for wip-cascade and progress calc.
-  const jcRes = await db
-    .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-    .bind(id)
-    .all<JobCardRow>();
-  const allJcRows = jcRes.results ?? [];
+  const postsStock = rows.some((r) => r.body.status);
+  const lanes = postsStock && rows.length > 1 ? await openDbLanes(c) : null;
+  const outcomes: PoUpdateOutcome[] = [];
+  let longestChunkMs = 0;
+  let saveFailed = false;
+  try {
+    const save: PoSave = {
+      c,
+      lanes: lanes?.dbs ?? [db],
+      solo: single,
+      workerNames: await loadWorkerNames(db, rows.map((r) => r.body)),
+      sheetRows: [],
+    };
+    const chunkRows = postsStock ? COMPLETION_CHUNK_ROWS : CHUNK_ROWS;
+    // More than one chunk: rows a previous try already saved go last, so
+    // applying again after the time guard reaches the rest.
+    const held = rows.length > chunkRows ? await rowsAlreadyHeld(db, rows) : new Set<number>();
+    const waves: number[][] = [];
+    for (const saved of [false, true]) {
+      const part = rows.flatMap((_, index) => (held.has(index) === saved ? [index] : []));
+      for (const wave of await planWaves(db, part.map((index) => rows[index]))) {
+        waves.push(wave.map((at) => part[at]));
+      }
+    }
+    for (const wave of waves) {
+      for (let at = 0; at < wave.length; at += chunkRows) {
+        const chunk = wave.slice(at, at + chunkRows);
+        const chunkStartedAt = Date.now();
+        const elapsed = chunkStartedAt - startedAt;
+        if (
+          longestChunkMs > 0 &&
+          (elapsed > LAST_CHUNK_START_MS || elapsed + longestChunkMs > LAST_CHUNK_END_MS)
+        ) {
+          for (const index of chunk) {
+            outcomes[index] = held.has(index)
+              ? { ok: true, movementErrors: [] }
+              : refuse(c, 503, {
+                  error: "Not saved: this selection is too large for one go. Apply it again to finish the rest.",
+                });
+          }
+          continue;
+        }
+        try {
+          await saveChunk(save, chunk.map((index) => ({ index, ...rows[index] })), outcomes);
+        } catch (err) {
+          if (single) throw err;
+          saveFailed = true;
+          const error = errorText(err);
+          console.error("[applyPoUpdates] chunk failed", { rows: chunk.length, err: error });
+          for (const index of chunk) outcomes[index] ??= refuse(c, 500, { error });
+        }
+        longestChunkMs = Math.max(longestChunkMs, Date.now() - chunkStartedAt, 1);
+      }
+    }
+    // Google Sheets sync — fire-and-forget. Push the freshly-updated JC
+    // row to its dept tab so the spreadsheet stays mirror-accurate. Helper
+    // silently no-ops when GOOGLE_SHEETS_SA_KEY is missing; failures are
+    // logged but never void this UPDATE. See docs/SHEETS-SYNC.md.
+    if (save.sheetRows.length > SHEET_SYNC_CAP) {
+      console.warn(`[sheets-sync] skipped ${save.sheetRows.length - SHEET_SYNC_CAP} of ${save.sheetRows.length} cards`);
+    }
+    for (const { change, existing } of save.sheetRows.slice(0, SHEET_SYNC_CAP)) {
+      scheduleFireAndForget(c, fireAndForgetSyncJc(c, change.updated, existing));
+    }
+  } finally {
+    await lanes?.close();
+  }
 
-  // BUG-2026-04-27-020: track when this PATCH rolls a UPHOLSTERY JC out of
-  // a DONE state so the SO-rollback companion to cascadeUpholsteryToSO
-  // fires after the JC + PO UPDATEs commit. Set inside the body.jobCardId
-  // block, consumed near the existing cascadeUpholsteryToSO call below.
-  let uphRollbackTriggered = false;
+  if (saveFailed || outcomes.some((o) => o.ok)) {
+    // Invalidate every cached GET / read for this org so the operator's own
+    // edit is reflected on the very next list fetch. Mirror the scan path: bump
+    // the KV version key AND mark the dept-sheet snapshot stale. Bumping the KV
+    // version alone left the Layer-2 snapshot serving the pre-edit row for up to
+    // ~1-3 min, which the operator saw as their just-removed completion date /
+    // PIC flickering back in, then vanishing again once the snapshot finally
+    // caught up (BUG-2026-06-09-005). Best-effort: the row is already committed,
+    // so a cache hiccup must never 500 the save.
+    const orgId = getOrgId(c);
+    try {
+      await invalidateProductionListCaches(c, orgId);
+    } catch (err) {
+      console.warn(
+        "[applyPoUpdates] cache invalidation failed:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+  return outcomes;
+}
 
-  if (body.jobCardId) {
-    const jcRow = allJcRows.find((j) => j.id === body.jobCardId);
+export async function applyPoUpdate(
+  c: Context<Env>,
+  id: string,
+): Promise<Response> {
+  const [outcome] = await applyPoUpdates(c, [{ id, body: await c.req.json() }], { single: true });
+  if (!outcome.ok) return outcome.response;
+  const { movementErrors } = outcome;
+  const fresh = await fetchPO(c.var.DB, id);
+
+  // Additive: absent when everything cascaded cleanly, so no existing caller
+  // changes behaviour. Present means the DOCUMENT saved but a downstream
+  // movement did not — the shape Houzs-ERP's api-fetch-hardening COE calls
+  // "doc posted, stock never moved".
+  return c.json(
+    movementErrors.length > 0
+      ? { success: true, data: fresh, movementErrors }
+      : { success: true, data: fresh },
+  );
+}
+
+const refuse = (
+  c: Context<Env>,
+  status: 403 | 404 | 409 | 500 | 503,
+  payload: { error: string; code?: string },
+): PoUpdateOutcome => ({ ok: false, response: c.json({ success: false, ...payload }, status) });
+
+async function loadWorkerNames(
+  db: D1Database,
+  bodies: PoUpdateBody[],
+): Promise<Map<string, string>> {
+  const ids = new Set(bodies.flatMap((b) => [b.pic1Id, b.pic2Id]).filter((id) => !!id));
+  if (ids.size === 0) return new Map();
+  const res = await db
+    .prepare(`SELECT id, name FROM workers WHERE id IN (${marks([...ids])})`)
+    .bind(...ids)
+    .all<{ id: string; name: string }>();
+  return new Map((res.results ?? []).map((w) => [w.id, w.name]));
+}
+
+const HELD_FIELDS = [
+  "status", "completedDate", "dueDate", "pic1Id", "pic2Id", "rackingNumber", "actualMinutes", "distributedAt",
+] as const;
+
+/** Rows of orders whose cards already hold every value sent for them. An order
+ *  with any row still to save is left whole, so its rows keep their order. */
+async function rowsAlreadyHeld(
+  db: D1Database,
+  rows: { id: string; body: PoUpdateBody }[],
+): Promise<Set<number>> {
+  const cardIds = rows.flatMap(({ body }) => body.jobCardId ?? []);
+  if (cardIds.length === 0) return new Set();
+  const cards = await freshAll<JobCardRow>(
+    db,
+    db.prepare(`SELECT * FROM job_cards WHERE id IN (${marks(cardIds)})`).bind(...cardIds),
+  );
+  const byId = new Map(cards.map((card) => [card.id, card]));
+  const holds = ({ body }: { body: PoUpdateBody }): boolean => {
+    const card = byId.get(body.jobCardId ?? "");
+    const sent = HELD_FIELDS.filter((k) => body[k] !== undefined);
+    return (
+      !!card &&
+      sent.length > 0 &&
+      body.targetEndDate === undefined &&
+      body.stockedIn === undefined &&
+      sent.every((k) => (card[k] ?? "") === (body[k] ?? ""))
+    );
+  };
+  const pending = new Set(rows.filter((row) => !holds(row)).map((row) => row.id));
+  return new Set(rows.flatMap((row, index) => (pending.has(row.id) ? [] : [index])));
+}
+
+/**
+ * Row numbers grouped into waves that run one after another. Two rows of one
+ * order never share a wave, so "complete the earlier step too" finishes the
+ * earlier step, stock included, before the later one starts (PRD T-013 R6).
+ * The same goes for Fab Cut / Fab Sew cards of one sofa set and fabric: they
+ * draw from one merged cut, and each posting looks at which of the others are
+ * already done.
+ */
+async function planWaves(
+  db: D1Database,
+  rows: { id: string; body: PoUpdateBody }[],
+): Promise<number[][]> {
+  const cutOf = new Map<string, string>();
+  const movingIds = rows.flatMap(({ body }) => (body.status && body.jobCardId ? [body.jobCardId] : []));
+  if (rows.length > 1 && movingIds.length > 0) {
+    const cards = await fetchInChunks<{ id: string; doc: string | null; fabricCode: string | null }>(
+      db,
+      (ph) =>
+        `SELECT jc.id, COALESCE(po.salesOrderId, po.consignmentOrderId, po.companySOId, po.companyCOId) AS doc, po.fabricCode
+           FROM job_cards jc JOIN production_orders po ON po.id = jc.productionOrderId
+          WHERE jc.id IN (${ph}) AND jc.departmentCode IN ('FAB_CUT', 'FAB_SEW') AND po.itemCategory = 'SOFA'`,
+      movingIds,
+      [],
+      [],
+      1000,
+    );
+    for (const card of cards) {
+      if (card.doc) cutOf.set(card.id, `cut:${card.doc}|${card.fabricCode ?? ""}`);
+    }
+  }
+  const waves: number[][] = [];
+  const nextWave = new Map<string, number>();
+  rows.forEach(({ id, body }, index) => {
+    const cut = cutOf.get(body.jobCardId ?? "");
+    const keys = cut ? [id, cut] : [id];
+    const wave = Math.max(...keys.map((key) => nextWave.get(key) ?? 0));
+    for (const key of keys) nextWave.set(key, wave + 1);
+    (waves[wave] ??= []).push(index);
+  });
+  return waves;
+}
+
+/** Save rows of DISTINCT orders together. Fills `outcomes` for every row. */
+async function saveChunk(
+  save: PoSave,
+  rows: { index: number; id: string; body: PoUpdateBody }[],
+  outcomes: PoUpdateOutcome[],
+): Promise<void> {
+  const db = save.c.var.DB;
+  const nowIso = new Date().toISOString();
+  // `today` still feeds completed_date, which is date-only BY DESIGN and stays
+  // that way. What was missing is the instant beside it — `nowIso` is now also
+  // stored, in job_cards.completed_at.
+  const today = todayYmdMY();
+
+  const checked = await checkRows(save, rows, { nowIso, today }, outcomes);
+  if (checked.length === 0) return;
+  const writing = checked.filter(hasCard);
+  let refusedIds = new Set<string>();
+  try {
+    refusedIds = await writeJobCards(db, writing);
+  } catch (err) {
+    if (save.solo) throw err;
+    // One bad value fails the whole statement and nothing is written: write card
+    // by card, so only its row fails.
+    for (const row of writing) {
+      try {
+        for (const id of await writeJobCards(db, [row])) refusedIds.add(id);
+      } catch (rowErr) {
+        outcomes[row.index] = refuse(save.c, 500, { error: errorText(rowErr) });
+      }
+    }
+  }
+  const saved: SavingRow[] = [];
+  for (const row of checked) {
+    if (outcomes[row.index]) continue;
+    if (row.change && refusedIds.has(row.change.updated.id)) {
+      outcomes[row.index] = { ok: false, response: await sequenceRaceRefusal(db, save.c, row.change.jcRow) };
+    } else {
+      saved.push(row);
+    }
+  }
+  if (saved.length === 0) return;
+  const cards = saved.filter(hasCard);
+  save.sheetRows.push(...cards);
+
+  for (const row of cards) await writeSentAuditAndRack(save.c, row);
+
+  // The cards are committed: a failed scan-stamp write must not also cost them
+  // their stock postings. Retry card by card; a single PATCH reports the failure
+  // after those postings.
+  let stampFailure: unknown = null;
+  try {
+    await writePieceStamps(db, cards);
+  } catch {
+    for (const row of cards) {
+      try {
+        await writePieceStamps(db, [row]);
+      } catch (err) {
+        console.error("[writePieceStamps] failed", { jobCardId: row.change.updated.id, err: errorText(err) });
+        if (save.solo) stampFailure = err;
+        else row.movementErrors.push(`Scan stamps not updated: ${errorText(err)}`);
+      }
+    }
+  }
+
+  // Phase 6 — parallel event log. Diff the JC snapshot before/after and
+  // append one row per field that actually changed. `actorUserId` is
+  // stashed on the Hono ctx by authMiddleware; for worker-portal calls
+  // it's absent (the PIN flow mounts under /api/worker/* which bypasses
+  // the dashboard auth gate), so actorUserId may legitimately be null.
+  // Source is 'ui' here; the shop-floor scan handlers write 'scan'.
+  await recordJobCardEvents(
+    db,
+    cards.flatMap(({ change }) =>
+      diffJobCardEvents(change.jcRow, change.updated, {
+        actorUserId:
+          (save.c.get as unknown as (k: string) => string | undefined)("userId") ?? null,
+        actorName: null,
+        source: "ui",
+      }),
+    ),
+  );
+
+  const moving = cards.filter((row) => row.body.status);
+  const reads = await preloadPostings(save, moving);
+  if (reads.labor) {
+    try {
+      await postJobCardsLabor(db, reads.labor);
+    } catch (err) {
+      // Nothing was written: postCardLabor posts these card by card.
+      console.error("[postJobCardsLabor] failed", err instanceof Error ? err.message : String(err));
+    }
+  }
+  await postWip(save, moving);
+  for (const row of moving) await postCardLabor(db, row, reads.labor);
+  await postMaterial(db, moving.filter(isFinished), reads.consume);
+
+  // Same rule for the order writes: the cards are saved, so log and carry on to
+  // the roll-up and the document cascades.
+  try {
+    await writeOrderFields(db, saved, nowIso);
+  } catch (err) {
+    if (save.solo) throw err;
+    console.error("[writeOrderFields] failed", errorText(err));
+    for (const { body, movementErrors } of saved) {
+      if (body.targetEndDate !== undefined || body.rackingNumber !== undefined || body.stockedIn !== undefined) {
+        movementErrors.push(`Order fields not saved: ${errorText(err)}`);
+      }
+    }
+  }
+  if (cards.length > 0) {
+    try {
+      await refreshCurrentDepartments(db, cards.map((row) => row.existing.id), nowIso);
+    } catch (err) {
+      if (save.solo) throw err;
+      console.error("[refreshCurrentDepartments] failed", errorText(err));
+    }
+  }
+
+  // Roll-up: derive PO.status + PO.progress + PO.completedDate off the
+  // post-UPDATE JC view. Skips ON_HOLD / CANCELLED. Only writes when
+  // something actually changed.
+  let rollUps = new Map<string, PoRollUp>();
+  try {
+    rollUps = await recomputePoStatusesAndProgress(db, saved.map((row) => row.existing.id));
+  } catch (err) {
+    console.error("[recomputePoStatusAndProgress] cascade failed", {
+      poIds: saved.map((row) => row.existing.id),
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+  const documents = planDocumentCascades(save, saved, rollUps);
+  // A single PATCH runs the cascades themselves, which is what
+  // tests/bulk-patch-any-size.test.mjs holds markStaleReadiness to.
+  if (!save.solo) {
+    try {
+      await markStaleReadiness(db, documents);
+    } catch (err) {
+      // Every document stays marked, so each is checked on its own.
+      console.error("[markStaleReadiness] failed", err instanceof Error ? err.message : String(err));
+    }
+  }
+  const finished = documents.flatMap((doc) => doc.completed);
+  if (reads.consume && finished.length > 0) {
+    // The date the roll-up just stored is the date of the ledger rows.
+    for (const po of finished) {
+      reads.consume.orders.set(po.id, {
+        ...po,
+        completedDate: rollUps.get(po.id)?.after?.completedDate ?? po.completedDate,
+      });
+    }
+    try {
+      await consumeRawMaterials(db, finished.map(({ id }) => ({ poId: id, jobCard: null })), { reads: reads.consume });
+    } catch (err) {
+      // Nothing was written: postProductionOrderCompletion takes it order by order.
+      console.error("[consumeRawMaterials] orders failed", err instanceof Error ? err.message : String(err));
+    }
+  }
+  // Only those with work, or the busy ones can all land on one connection.
+  const busy = documents.filter((doc) => doc.completed.length + doc.rolledBack.length > 0 || doc.checkReadiness);
+  await Promise.all(
+    dealToLanes(busy, save.lanes.length).map(async (lane, i) => {
+      for (const doc of lane) await cascadeDocument(save.c, save.lanes[i], doc, reads.consume);
+    }),
+  );
+
+  if (stampFailure) throw stampFailure;
+  for (const row of saved) outcomes[row.index] = { ok: true, movementErrors: row.movementErrors };
+}
+
+const hasCard = (row: SavingRow): row is SavingCard => row.change !== null;
+const isFinished = ({ body }: SavingRow): boolean => body.status === "COMPLETED" || body.status === "TRANSFERRED";
+
+/** Load the orders and cards, refuse what may not be saved, work out the rest. */
+async function checkRows(
+  save: PoSave,
+  rows: { index: number; id: string; body: PoUpdateBody }[],
+  now: { nowIso: string; today: string },
+  outcomes: PoUpdateOutcome[],
+): Promise<SavingRow[]> {
+  const { c } = save;
+  const db = c.var.DB;
+  const ids = rows.map((r) => r.id);
+  // In a transaction: an earlier wave of this request may have just written
+  // these rows, and Hyperdrive can answer a plain repeated SELECT from its cache.
+  const [orderRes, cardRes] = await db.batch<unknown>([
+    db.prepare(`SELECT * FROM production_orders WHERE id IN (${marks(ids)})`).bind(...ids),
+    // Every card of each order — used for the wip cascade and the sequence lock.
+    db.prepare(`SELECT * FROM job_cards WHERE productionOrderId IN (${marks(ids)})`).bind(...ids),
+  ]);
+  const orders = new Map((orderRes.results as ProductionOrderRow[]).map((po) => [po.id, po]));
+  const cardsByOrder = new Map<string, JobCardRow[]>(ids.map((id) => [id, []]));
+  for (const card of cardRes.results as JobCardRow[]) {
+    cardsByOrder.get(card.productionOrderId)?.push(card);
+  }
+  const gated = rows.filter(({ body }) => body.jobCardId && transitionConsumesUpstream(body.status));
+  const lockCards = await withCoveringFabCuts(
+    db,
+    new Map(gated.map(({ id }) => [id, cardsByOrder.get(id) ?? []])),
+  );
+
+  const checked: SavingRow[] = [];
+  for (const { index, id, body } of rows) {
+    const existing = orders.get(id);
+    if (!existing) {
+      outcomes[index] = refuse(c, 404, { error: "Production order not found" });
+      continue;
+    }
+    // Cascade lock — once a Delivery Order (or Consignment Note) references
+    // the parent SO/CO, the PO's identity (quantity, productCode, dueDate)
+    // is committed downstream and edits would corrupt the shipment trail.
+    // Job-card status flips and per-PIC scans bypass the lock — those are
+    // operational-flow events, not PO identity edits. Identity edits go
+    // through body.quantity / body.productCode / body.targetEndDate / body.poNo.
+    const isIdentityEdit =
+      body.quantity != null ||
+      body.productCode != null ||
+      body.targetEndDate != null ||
+      body.poNo != null;
+    if (isIdentityEdit) {
+      const lockMsg = await checkProductionOrderLocked(db, id);
+      if (lockMsg) {
+        outcomes[index] = { ok: false, response: c.json(lockedResponse(lockMsg), 403) };
+        continue;
+      }
+    }
+    const cards = cardsByOrder.get(id) ?? [];
+    const row: SavingRow = { index, body, existing, cards, change: null, movementErrors: [] };
+    if (!body.jobCardId) {
+      checked.push(row);
+      continue;
+    }
+    const jcRow = cards.find((j) => j.id === body.jobCardId);
     if (!jcRow) {
-      return c.json({ success: false, error: "Job card not found" }, 404);
+      outcomes[index] = refuse(c, 404, { error: "Job card not found" });
+      continue;
     }
 
     // ---- PO lock guard -----------------------------------------------------
@@ -4654,14 +5144,11 @@ export async function applyPoUpdate(
     // and admin PATCH path agree: paused/cancelled work cannot advance until
     // the SO supervisor resumes or reopens the order.
     if (existing.status === "ON_HOLD" || existing.status === "CANCELLED") {
-      return c.json(
-        {
-          success: false,
-          code: "PO_LOCKED",
-          error: `Cannot modify job card — parent PO is ${existing.status}.`,
-        },
-        409,
-      );
+      outcomes[index] = refuse(c, 409, {
+        code: "PO_LOCKED",
+        error: `Cannot modify job card — parent PO is ${existing.status}.`,
+      });
+      continue;
     }
 
     // ---- Upstream sequence lock -------------------------------------------
@@ -4684,254 +5171,301 @@ export async function applyPoUpdate(
     // consumes upstream WIP is), and the block is escapable — see
     // gateJobCardSequence. A lock with no way out is one the floor routes
     // around. One helper for every path (PRD T-013 R5), not a copy per screen.
-    let sequenceGuardIds: string[] = [];
+    let guardIds: string[] = [];
     if (transitionConsumesUpstream(body.status)) {
+      save.actor ??= await resolveSequenceActor(db, c);
       const gate = await gateJobCardSequence(db, c, {
         productionOrderId: id,
         cards: [jcRow],
-        siblings: allJcRows,
+        siblings: lockCards.get(id),
+        siblingsHaveFabCut: true,
         body,
-        actor: await resolveSequenceActor(db, c),
+        actor: save.actor,
       });
-      if (gate.response) return gate.response;
-      sequenceGuardIds = gate.guardIds;
+      if (gate.response) {
+        outcomes[index] = { ok: false, response: gate.response };
+        continue;
+      }
+      guardIds = gate.guardIds;
     }
 
-    // Mutate a shallow copy — final UPDATE statement below writes it.
-    const updated: JobCardRow = { ...jcRow };
-    // Normalise the completion INSTANT onto one key up front. A `SELECT *` row
-    // can deliver it as `completedAt` (rename-map folded) or `completed_at`
-    // (raw), or not at all on an isolate whose ALTER has not landed yet — and
-    // the UPDATE below binds a single field, so a value hiding under the other
-    // spelling would be silently overwritten with NULL.
-    updated.completedAt = readCompletedAt(jcRow);
-
-    if (body.status) {
-      updated.status = body.status;
-      const isDone = body.status === "COMPLETED" || body.status === "TRANSFERRED";
-      const wasDone =
-        jcRow.status === "COMPLETED" || jcRow.status === "TRANSFERRED";
-      // BUG-2026-04-27-020: detect UPH rollback (DONE → non-DONE on a
-      // UPHOLSTERY JC). The SO-rollback helper runs after the PO UPDATE
-      // below, mirroring how the forward cascadeUpholsteryToSO is invoked.
-      if (
-        wasDone &&
-        !isDone &&
-        (jcRow.departmentCode || "").toUpperCase() === "UPHOLSTERY"
-      ) {
-        uphRollbackTriggered = true;
-      }
-      if (isDone) {
-        if (!updated.completedDate) {
-          updated.completedDate = today;
-          // The card is being observed to complete RIGHT NOW, so this is the
-          // one place on the office path where a real instant exists. `today`
-          // is the Malaysia date of that same `nowIso` — keep the whole
-          // thing here. (Only stamped when we also stamp the date: if the card
-          // already carried a date, this transition is a status re-label of an
-          // earlier completion, not an observation of one.)
-          updated.completedAt = observedCompletionAt(nowIso);
-        }
-        updated.overdue = "COMPLETED";
-      }
-      // BUG-2026-05-12: previously this branch auto-cleared completedDate
-      // whenever a JC transitioned out of DONE (e.g. status flipped back to
-      // WAITING for re-filtering on the production page). Operator domain
-      // model treats status as a FILTER label and completedDate as the
-      // user-owned source of truth — the system must never silently wipe a
-      // date the user explicitly set. Removed the auto-clear entirely. To
-      // actually drop a completion date, callers must send
-      // `body.completedDate = ""` (or null) explicitly; the block below
-      // honours that. Verified in prod via job_card_events audit: 153 COMPLETED_DATE_CLEARED
-      // events in 36h, all triggered by COMPLETED -> WAITING status flips,
-      // none of which the operator intended to wipe the date.
+    // Read once per save, and only when a row is being ticked Sent.
+    if (save.sentBy === undefined && sentTransition(jcRow.distributedAt, body.distributedAt) === "sent") {
+      save.sentBy = await requestActorName(c);
     }
+    checked.push({
+      ...row,
+      change: { ...changeCard(jcRow, body, { ...now, workerNames: save.workerNames, sentBy: save.sentBy ?? null }), guardIds },
+    });
+  }
+  return checked;
+}
 
-    // Capture whether this card was completed BEFORE the operator's edit, so an
-    // explicit "remove completion date" can also wipe the scan stamps below.
-    const jcWasCompleted = !!updated.completedDate;
-    if (body.completedDate !== undefined) {
-      // Guard (owner data-tally audit 2026-07-11): never store a FUTURE
-      // completion date — work can't be completed in the future, and a stray
-      // future date dates the RM_ISSUE / FG_COMPLETED cost_ledger rows into
-      // future months (the 148.7m-BF-in-2026-09 bug). Cap at today; an empty
-      // string still clears the date as before.
-      const cd = body.completedDate || null;
-      updated.completedDate = cd && String(cd).slice(0, 10) > today ? today : cd;
-      // An operator typing a date is an ASSERTION about a day, not an
-      // observation of an instant — so nothing new is measured here. Keep the
-      // instant already on the row only while it still describes the date being
-      // written; clearing the date clears it, and re-dating the card to another
-      // day drops it (a timestamp contradicting its own date column is worse
-      // than no timestamp). Never invent one from the typed date.
-      // Reconciled against `updated`, not `jcRow`: when one PATCH carries both
-      // `status: COMPLETED` and today's date, the block above has already
-      // recorded a genuine observation on `updated`, and reading the pre-edit
-      // row here would throw it away.
-      updated.completedAt = reconcileCompletedAt(
-        updated.completedDate,
-        updated.completedAt,
+/** What the body does to one card. Touches no database. */
+function changeCard(
+  jcRow: JobCardRow,
+  body: PoUpdateBody,
+  ctx: { nowIso: string; today: string; workerNames: Map<string, string>; sentBy: string | null },
+): Omit<CardChange, "guardIds"> {
+  const { nowIso, today, workerNames, sentBy } = ctx;
+  // BUG-2026-04-27-020: true when this edit rolls a UPHOLSTERY JC out of a DONE
+  // state, so the SO-rollback companion to cascadeUpholsteryToSO fires after
+  // the JC + PO UPDATEs commit.
+  let uphRollback = false;
+  // Mutate a shallow copy — writeJobCards writes it.
+  const updated: JobCardRow = { ...jcRow };
+  // Normalise the completion INSTANT onto one key up front. A `SELECT *` row
+  // can deliver it as `completedAt` (rename-map folded) or `completed_at`
+  // (raw), or not at all on an isolate whose ALTER has not landed yet — and
+  // the UPDATE binds a single field, so a value hiding under the other
+  // spelling would be silently overwritten with NULL.
+  updated.completedAt = readCompletedAt(jcRow);
+
+  if (body.status) {
+    updated.status = body.status;
+    const isDone = body.status === "COMPLETED" || body.status === "TRANSFERRED";
+    const wasDone =
+      jcRow.status === "COMPLETED" || jcRow.status === "TRANSFERRED";
+    // BUG-2026-04-27-020: detect UPH rollback (DONE → non-DONE on a
+    // UPHOLSTERY JC). The SO-rollback helper runs after the PO UPDATE
+    // below, mirroring how the forward cascadeUpholsteryToSO is invoked.
+    if (
+      wasDone &&
+      !isDone &&
+      (jcRow.departmentCode || "").toUpperCase() === "UPHOLSTERY"
+    ) {
+      uphRollback = true;
+    }
+    if (isDone) {
+      if (!updated.completedDate) {
+        updated.completedDate = today;
+        // The card is being observed to complete RIGHT NOW, so this is the
+        // one place on the office path where a real instant exists. `today`
+        // is the Malaysia date of that same `nowIso` — keep the whole
+        // thing here. (Only stamped when we also stamp the date: if the card
+        // already carried a date, this transition is a status re-label of an
+        // earlier completion, not an observation of one.)
+        updated.completedAt = observedCompletionAt(nowIso);
+      }
+      updated.overdue = "COMPLETED";
+    }
+    // BUG-2026-05-12: previously this branch auto-cleared completedDate
+    // whenever a JC transitioned out of DONE (e.g. status flipped back to
+    // WAITING for re-filtering on the production page). Operator domain
+    // model treats status as a FILTER label and completedDate as the
+    // user-owned source of truth — the system must never silently wipe a
+    // date the user explicitly set. Removed the auto-clear entirely. To
+    // actually drop a completion date, callers must send
+    // `body.completedDate = ""` (or null) explicitly; the block below
+    // honours that. Verified in prod via job_card_events audit: 153 COMPLETED_DATE_CLEARED
+    // events in 36h, all triggered by COMPLETED -> WAITING status flips,
+    // none of which the operator intended to wipe the date.
+  }
+
+  // Capture whether this card was completed BEFORE the operator's edit, so an
+  // explicit "remove completion date" can also wipe the scan stamps below.
+  const jcWasCompleted = !!updated.completedDate;
+  if (body.completedDate !== undefined) {
+    // Guard (owner data-tally audit 2026-07-11): never store a FUTURE
+    // completion date — work can't be completed in the future, and a stray
+    // future date dates the RM_ISSUE / FG_COMPLETED cost_ledger rows into
+    // future months (the 148.7m-BF-in-2026-09 bug). Cap at today; an empty
+    // string still clears the date as before.
+    const cd = body.completedDate || null;
+    updated.completedDate = cd && String(cd).slice(0, 10) > today ? today : cd;
+    // An operator typing a date is an ASSERTION about a day, not an
+    // observation of an instant — so nothing new is measured here. Keep the
+    // instant already on the row only while it still describes the date being
+    // written; clearing the date clears it, and re-dating the card to another
+    // day drops it (a timestamp contradicting its own date column is worse
+    // than no timestamp). Never invent one from the typed date.
+    // Reconciled against `updated`, not `jcRow`: when one PATCH carries both
+    // `status: COMPLETED` and today's date, the block above has already
+    // recorded a genuine observation on `updated`, and reading the pre-edit
+    // row here would throw it away.
+    updated.completedAt = reconcileCompletedAt(
+      updated.completedDate,
+      updated.completedAt,
+    );
+  }
+
+  // Snapshot the PICs BEFORE the body's change is applied, so a PIC swap can
+  // be propagated to the piece_pics scan stamps below (the worker "completed
+  // products" view credits a worker via piece_pics, not the JC-level pic).
+  const oldPic1Id = updated.pic1Id ?? null;
+  const oldPic2Id = updated.pic2Id ?? null;
+
+  if (body.pic1Id !== undefined) {
+    if (body.pic1Id) {
+      updated.pic1Id = body.pic1Id;
+      updated.pic1Name = workerNames.get(body.pic1Id) ?? "";
+    } else {
+      // CLEAR: coerce to null, NOT "". Empty string is not nullish, so the
+      // `updated.pic1Id ?? null` bind below kept "" — and piecesDone counts
+      // `piece_pics WHERE pic1Id IS NOT NULL`, so a "" stamp still read as
+      // "present" and the cleared PIC popped back. Store a real NULL.
+      updated.pic1Id = null;
+      updated.pic1Name = null;
+    }
+  }
+  if (body.pic2Id !== undefined) {
+    if (body.pic2Id) {
+      updated.pic2Id = body.pic2Id;
+      updated.pic2Name = workerNames.get(body.pic2Id) ?? "";
+    } else {
+      // CLEAR → real NULL (see the pic1 note above).
+      updated.pic2Id = null;
+      updated.pic2Name = null;
+    }
+  }
+
+  if (body.actualMinutes !== undefined) {
+    updated.actualMinutes = body.actualMinutes;
+  }
+  // A hand-typed due date always saves, Sent or not (owner 2026-12-23:
+  // 「sent了还是可以改duedate」, replacing the 2026-08-03 refusal). Automatic
+  // re-dating still leaves Sent cards alone: sales-orders.ts, production-leadtimes.ts.
+  if (body.dueDate !== undefined) updated.dueDate = body.dueDate;
+  if (body.rackingNumber !== undefined) {
+    updated.rackingNumber = body.rackingNumber;
+  }
+  // distributedAt — ISO string ("now") to mark the JC as sent to floor;
+  // null to untick. The dept-sheet operator clicks the "Sent" checkbox
+  // and the FE sends the resolved value. Schema column added by
+  // ensurePendingMigrations on first PATCH per isolate.
+  if (body.distributedAt !== undefined) {
+    updated.distributedAt = body.distributedAt;
+  }
+  // Who ticked Sent: the server stamps the signed-in user on a tick and clears
+  // it on an untick. Never taken from the body.
+  const sentMove = sentTransition(jcRow.distributedAt, updated.distributedAt);
+  let distributedBy = jcRow.distributedBy ?? jcRow.distributed_by ?? null;
+  if (sentMove === "sent") distributedBy = sentBy;
+  else if (sentMove === "unsent") distributedBy = null;
+  updated.distributedBy = distributedBy;
+
+  return { jcRow, updated, sentMove, distributedBy, jcWasCompleted, oldPic1Id, oldPic2Id, uphRollback };
+}
+
+/** Write the cards in one statement. Returns the ids the sequence guard held back. */
+async function writeJobCards(db: D1Database, cards: SavingCard[]): Promise<Set<string>> {
+  if (cards.length === 0) return new Set();
+  // Coerce every nullable column to `null` because the Postgres
+  // driver rejects `undefined` with UNDEFINED_VALUE. Undefined
+  // creeps in for two reasons: (a) a JC row fetched via SELECT *
+  // before a self-applying ALTER TABLE landed has the new
+  // column key absent from the row object, so spread copies
+  // leave it undefined; (b) optional body fields are only
+  // assigned in `if (body.X !== undefined)` branches, and an
+  // unrelated PATCH path may not initialize them on `updated`
+  // at all.
+  const values = cards.map(({ change: { updated, distributedBy } }) => [
+    updated.id,
+    updated.status,
+    updated.completedDate ?? null,
+    updated.completedAt ?? null,
+    updated.pic1Id ?? null,
+    updated.pic1Name ?? null,
+    updated.pic2Id ?? null,
+    updated.pic2Name ?? null,
+    updated.actualMinutes ?? null,
+    updated.dueDate ?? null,
+    updated.rackingNumber ?? null,
+    updated.overdue ?? null,
+    updated.distributedAt ?? null,
+    distributedBy,
+  ]);
+  const guards = cards.flatMap(({ change }) => change.guardIds.map((id) => [change.updated.id, id]));
+  const written = await db
+    .prepare(
+      // 2026-05-25: explicit `updated_at = NOW()` on every JC mutation
+      // so the Phase 6 snapshot cache's MAX(job_cards.updated_at)
+      // freshness probe sees the bump and invalidates the cached
+      // /api/production-orders payload. Without this, batch Apply PIC
+      // (and any other PATCH) wrote to job_cards but the next list
+      // fetch served stale rows from production_orders_list_snapshot,
+      // silently overwriting the FE's optimistic update with the old
+      // pic1Id=null. Same fix applied to the production_orders UPDATE
+      // path below for symmetry.
+      // completedAt travels with completedDate in EVERY statement that writes
+      // the date — the two must never be able to disagree. See
+      // tests/job-card-completed-at.test.mjs, which fails a completedDate
+      // write that leaves completedAt out of the same statement.
+      // The sequence gate above read the upstream cards a moment ago; this
+      // re-checks them INSIDE the write (PRD T-013 R13). If QC reopened an
+      // upstream card in between, the predicate is false, no row changes, and
+      // saveChunk answers 409 instead of saving a card that passed a lock that
+      // no longer holds. Empty guard = nothing to re-check (not a consuming
+      // transition, or the operator released the lock and that is audited).
+      `UPDATE job_cards SET
+         status = v.column2, completedDate = v.column3, completedAt = v.column4,
+         pic1Id = v.column5, pic1Name = v.column6, pic2Id = v.column7, pic2Name = v.column8,
+         actualMinutes = CAST(v.column9 AS INTEGER), dueDate = v.column10,
+         rackingNumber = v.column11, overdue = v.column12,
+         distributedAt = v.column13, distributed_by = v.column14,
+         updated_at = NOW()
+       FROM (VALUES ${tuples(values)}) AS v
+       WHERE job_cards.id = v.column1${sequenceGuardPairsSql(guards)}
+       RETURNING job_cards.id`,
+    )
+    .bind(...values.flat(), ...guards.flat())
+    .all<{ id: string }>();
+  const writtenIds = new Set((written.results ?? []).map((r) => r.id));
+  return new Set(guards.map(([cardId]) => cardId).filter((id) => !writtenIds.has(id)));
+}
+
+async function writeSentAuditAndRack(c: Context<Env>, row: SavingCard): Promise<void> {
+  const db = c.var.DB;
+  const { body, change: { jcRow, updated, sentMove, distributedBy } } = row;
+  // Each Sent / Unsent click goes to the audit log, so the full history of
+  // who sent a line survives an untick. emitAudit never throws.
+  if (sentMove) {
+    await emitAudit(c, {
+      resource: "job-cards",
+      resourceId: updated.id,
+      action: sentMove,
+      before: { distributedAt: jcRow.distributedAt ?? null },
+      after: {
+        distributedAt: updated.distributedAt ?? null,
+        distributedBy,
+        productionOrderId: row.existing.id,
+        departmentCode: jcRow.departmentCode ?? null,
+      },
+    });
+  }
+
+  // Mirror the rack assignment through the shared writer so the Warehouse
+  // rack_items occupancy is populated — the office dropdown now shows the
+  // piece under its rack in the Warehouse grid, exactly like the /p/ + worker
+  // scans (owner 2026-06-25 (B): set Rack 9 → not in Warehouse).
+  // writeJobCards already set job_cards.rackingNumber; applyPackingRack
+  // re-affirms it (idempotent), mirrors it onto the PO, and writes/moves/
+  // clears the one rack_items row. NOT_PACKING cards are a no-op inside the
+  // helper. Best-effort — never block the JC mutation on an occupancy hiccup.
+  if (body.rackingNumber !== undefined) {
+    try {
+      await applyPackingRack(db, updated.id, body.rackingNumber);
+    } catch (e) {
+      console.warn(
+        "[production-orders PATCH] rack occupancy mirror skipped",
+        e,
       );
     }
+  }
+}
 
-    // Snapshot the PICs BEFORE the body's change is applied, so a PIC swap can
-    // be propagated to the piece_pics scan stamps below (the worker "completed
-    // products" view credits a worker via piece_pics, not the JC-level pic).
-    const oldPic1Id = updated.pic1Id ?? null;
-    const oldPic2Id = updated.pic2Id ?? null;
+// Rows per INSERT into piece_pics: 8 parameters each, Postgres allows 65,534.
+const STAMP_ROWS = 2000;
 
-    if (body.pic1Id !== undefined) {
-      if (body.pic1Id) {
-        updated.pic1Id = body.pic1Id;
-        const w = await db
-          .prepare("SELECT name FROM workers WHERE id = ?")
-          .bind(body.pic1Id)
-          .first<{ name: string }>();
-        updated.pic1Name = w?.name ?? "";
-      } else {
-        // CLEAR: coerce to null, NOT "". Empty string is not nullish, so the
-        // `updated.pic1Id ?? null` bind below kept "" — and piecesDone counts
-        // `piece_pics WHERE pic1Id IS NOT NULL`, so a "" stamp still read as
-        // "present" and the cleared PIC popped back. Store a real NULL.
-        updated.pic1Id = null;
-        updated.pic1Name = null;
-      }
-    }
-    if (body.pic2Id !== undefined) {
-      if (body.pic2Id) {
-        updated.pic2Id = body.pic2Id;
-        const w = await db
-          .prepare("SELECT name FROM workers WHERE id = ?")
-          .bind(body.pic2Id)
-          .first<{ name: string }>();
-        updated.pic2Name = w?.name ?? "";
-      } else {
-        // CLEAR → real NULL (see the pic1 note above).
-        updated.pic2Id = null;
-        updated.pic2Name = null;
-      }
-    }
-
-    if (body.actualMinutes !== undefined) {
-      updated.actualMinutes = body.actualMinutes;
-    }
-    // A hand-typed due date always saves, Sent or not (owner 2026-12-23:
-    // 「sent了还是可以改duedate」, replacing the 2026-08-03 refusal). Automatic
-    // re-dating still leaves Sent cards alone: sales-orders.ts, production-leadtimes.ts.
-    if (body.dueDate !== undefined) updated.dueDate = body.dueDate;
-    if (body.rackingNumber !== undefined) {
-      updated.rackingNumber = body.rackingNumber;
-    }
-    // distributedAt — ISO string ("now") to mark the JC as sent to floor;
-    // null to untick. The dept-sheet operator clicks the "Sent" checkbox
-    // and the FE sends the resolved value. Schema column added by
-    // ensurePendingMigrations on first PATCH per isolate.
-    if (body.distributedAt !== undefined) {
-      updated.distributedAt = body.distributedAt;
-    }
-    // Who ticked Sent: the server stamps the signed-in user on a tick and clears
-    // it on an untick. Never taken from the body.
-    const sentMove = sentTransition(jcRow.distributedAt, updated.distributedAt);
-    let distributedBy = jcRow.distributedBy ?? jcRow.distributed_by ?? null;
-    if (sentMove === "sent") distributedBy = await requestActorName(c);
-    else if (sentMove === "unsent") distributedBy = null;
-
-    const jcWrite = await db
-      .prepare(
-        // 2026-05-25: explicit `updated_at = NOW()` on every JC mutation
-        // so the Phase 6 snapshot cache's MAX(job_cards.updated_at)
-        // freshness probe sees the bump and invalidates the cached
-        // /api/production-orders payload. Without this, batch Apply PIC
-        // (and any other PATCH) wrote to job_cards but the next list
-        // fetch served stale rows from production_orders_list_snapshot,
-        // silently overwriting the FE's optimistic update with the old
-        // pic1Id=null. Same fix applied to the production_orders UPDATE
-        // path below for symmetry.
-        // completedAt travels with completedDate in EVERY statement that writes
-        // the date — the two must never be able to disagree. See
-        // tests/job-card-completed-at.test.mjs, which fails a completedDate
-        // write that leaves completedAt out of the same statement.
-        // The sequence gate above read the upstream cards a moment ago; this
-        // re-checks them INSIDE the write (PRD T-013 R13). If QC reopened an
-        // upstream card in between, the predicate is false, no row changes, and
-        // the 409 below is returned instead of a card that passed a lock that
-        // no longer holds. Empty guard = nothing to re-check (not a consuming
-        // transition, or the operator released the lock and that is audited).
-        `UPDATE job_cards SET
-           status = ?, completedDate = ?, completedAt = ?, pic1Id = ?, pic1Name = ?,
-           pic2Id = ?, pic2Name = ?, actualMinutes = ?, dueDate = ?,
-           rackingNumber = ?, overdue = ?, distributedAt = ?, distributed_by = ?,
-           updated_at = NOW()
-         WHERE id = ?${sequenceGuardSql(sequenceGuardIds)}`,
-      )
-      .bind(
-        // Coerce every nullable column to `null` because the Postgres
-        // driver rejects `undefined` with UNDEFINED_VALUE. Undefined
-        // creeps in for two reasons: (a) a JC row fetched via SELECT *
-        // before a self-applying ALTER TABLE landed has the new
-        // column key absent from the row object, so spread copies
-        // leave it undefined; (b) optional body fields are only
-        // assigned in `if (body.X !== undefined)` branches, and an
-        // unrelated PATCH path may not initialize them on `updated`
-        // at all.
-        updated.status,
-        updated.completedDate ?? null,
-        updated.completedAt ?? null,
-        updated.pic1Id ?? null,
-        updated.pic1Name ?? null,
-        updated.pic2Id ?? null,
-        updated.pic2Name ?? null,
-        updated.actualMinutes ?? null,
-        updated.dueDate ?? null,
-        updated.rackingNumber ?? null,
-        updated.overdue ?? null,
-        updated.distributedAt ?? null,
-        distributedBy,
-        updated.id,
-        ...sequenceGuardIds,
-      )
-      .run();
-    if (sequenceGuardIds.length > 0 && (jcWrite.meta?.changes ?? 1) === 0) {
-      return sequenceRaceRefusal(db, c, jcRow);
-    }
-    updated.distributedBy = distributedBy;
-
-    // Each Sent / Unsent click goes to the audit log, so the full history of
-    // who sent a line survives an untick. emitAudit never throws.
-    if (sentMove) {
-      await emitAudit(c, {
-        resource: "job-cards",
-        resourceId: updated.id,
-        action: sentMove,
-        before: { distributedAt: jcRow.distributedAt ?? null },
-        after: {
-          distributedAt: updated.distributedAt ?? null,
-          distributedBy,
-          productionOrderId: id,
-          departmentCode: jcRow.departmentCode ?? null,
-        },
-      });
-    }
-
-    // Mirror the rack assignment through the shared writer so the Warehouse
-    // rack_items occupancy is populated — the office dropdown now shows the
-    // piece under its rack in the Warehouse grid, exactly like the /p/ + worker
-    // scans (owner 2026-06-25 (B): set Rack 9 → not in Warehouse). The inline
-    // UPDATE above already set job_cards.rackingNumber; applyPackingRack
-    // re-affirms it (idempotent), mirrors it onto the PO, and writes/moves/
-    // clears the one rack_items row. NOT_PACKING cards are a no-op inside the
-    // helper. Best-effort — never block the JC mutation on an occupancy hiccup.
-    if (body.rackingNumber !== undefined) {
-      try {
-        await applyPackingRack(db, body.jobCardId, body.rackingNumber);
-      } catch (e) {
-        console.warn(
-          "[production-orders PATCH] rack occupancy mirror skipped",
-          e,
-        );
-      }
-    }
-
+/** Bring the per-piece scan stamps (piece_pics) in line with the saved cards. */
+async function writePieceStamps(db: D1Database, cards: SavingCard[]): Promise<void> {
+  const clearIds: string[] = [];
+  const stamping: JobCardRow[] = [];
+  // [job card, old PIC, new PIC, new name]
+  const pic1Moves: (string | null)[][] = [];
+  const pic2Moves: (string | null)[][] = [];
+  for (const { body, change } of cards) {
+    const { updated, jcWasCompleted, oldPic1Id, oldPic2Id } = change;
     // BUG-2026-06-08 (scan ↔ production sync): when the operator REMOVES the
     // completion on the production page (clears completedDate) on a card that
     // was completed, ALSO clear the underlying piece_pics scan stamps. The
@@ -4941,19 +5475,8 @@ export async function applyPoUpdate(
     // page "undo" reach the scan layer the worker filled. Targeted: only fires
     // on an explicit date-removal of a previously-completed card, so valid
     // IN_PROGRESS partial scans are untouched.
-    if (
-      body.completedDate !== undefined &&
-      !body.completedDate &&
-      jcWasCompleted
-    ) {
-      await db
-        .prepare(
-          `UPDATE piece_pics SET pic1Id = NULL, pic1Name = NULL, pic2Id = NULL,
-             pic2Name = NULL, completedAt = NULL, lastScanAt = NULL,
-             boundStickerKey = NULL WHERE jobCardId = ?`,
-        )
-        .bind(updated.id)
-        .run();
+    if (body.completedDate !== undefined && !body.completedDate && jcWasCompleted) {
+      clearIds.push(updated.id);
     }
 
     // BUG-2026-06-08-008 (scan ↔ production sync, the SET mirror of the CLEAR
@@ -4968,59 +5491,7 @@ export async function applyPoUpdate(
     // stamps intact, so efficiency attribution is unchanged (it already unions
     // the JC-level PIC). Uses `updated.completedDate` (not body.completedDate)
     // so a status→COMPLETED that auto-set the date above also triggers it.
-    if (updated.completedDate && !jcWasCompleted && updated.pic1Id) {
-      const existingSlots = await db
-        .prepare("SELECT pieceNo, pic1Id FROM piece_pics WHERE jobCardId = ?")
-        .bind(updated.id)
-        .all<{ pieceNo: number; pic1Id: string | null }>();
-      const plan = planCompletionPieceStamps(
-        updated.wipQty,
-        existingSlots.results ?? [],
-      );
-      const pieceStmts: D1PreparedStatement[] = [];
-      for (const pieceNo of plan.insert) {
-        pieceStmts.push(
-          db
-            .prepare(
-              `INSERT INTO piece_pics
-                 (jobCardId, pieceNo, pic1Id, pic1Name, pic2Id, pic2Name,
-                  completedAt, lastScanAt, boundStickerKey)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-            )
-            .bind(
-              updated.id,
-              pieceNo,
-              updated.pic1Id ?? null,
-              updated.pic1Name ?? "",
-              updated.pic2Id ?? null,
-              updated.pic2Name ?? "",
-              updated.completedDate,
-              updated.completedDate,
-            ),
-        );
-      }
-      for (const pieceNo of plan.fill) {
-        pieceStmts.push(
-          db
-            .prepare(
-              `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, pic2Id = ?,
-                 pic2Name = ?, completedAt = ?, lastScanAt = ?
-               WHERE jobCardId = ? AND pieceNo = ? AND pic1Id IS NULL`,
-            )
-            .bind(
-              updated.pic1Id ?? null,
-              updated.pic1Name ?? "",
-              updated.pic2Id ?? null,
-              updated.pic2Name ?? "",
-              updated.completedDate,
-              updated.completedDate,
-              updated.id,
-              pieceNo,
-            ),
-        );
-      }
-      if (pieceStmts.length > 0) await db.batch(pieceStmts);
-    }
+    if (updated.completedDate && !jcWasCompleted && updated.pic1Id) stamping.push(updated);
 
     // BUG (PIC change ↔ scan sync): when the PIC is CHANGED — not the completion
     // — on a card that STAYS completed, the JC-level pic1Id/pic2Id moved but the
@@ -5032,31 +5503,13 @@ export async function applyPoUpdate(
     // null). Pieces a DIFFERENT real scanner filled are left alone (WHERE
     // picXId = old). The SET branch above handles a fresh complete; the CLEAR
     // branch wipes everything on un-complete; this covers the change-in-between.
-    if (
-      updated.completedDate &&
-      jcWasCompleted &&
-      (updated.pic1Id !== oldPic1Id || updated.pic2Id !== oldPic2Id)
-    ) {
-      const swapStmts: D1PreparedStatement[] = [];
+    if (updated.completedDate && jcWasCompleted) {
       if (oldPic1Id && updated.pic1Id !== oldPic1Id) {
-        swapStmts.push(
-          db
-            .prepare(
-              "UPDATE piece_pics SET pic1Id = ?, pic1Name = ? WHERE jobCardId = ? AND pic1Id = ?",
-            )
-            .bind(updated.pic1Id ?? null, updated.pic1Name ?? "", updated.id, oldPic1Id),
-        );
+        pic1Moves.push([updated.id, oldPic1Id, updated.pic1Id ?? null, updated.pic1Name ?? ""]);
       }
       if (oldPic2Id && updated.pic2Id !== oldPic2Id) {
-        swapStmts.push(
-          db
-            .prepare(
-              "UPDATE piece_pics SET pic2Id = ?, pic2Name = ? WHERE jobCardId = ? AND pic2Id = ?",
-            )
-            .bind(updated.pic2Id ?? null, updated.pic2Name ?? "", updated.id, oldPic2Id),
-        );
+        pic2Moves.push([updated.id, oldPic2Id, updated.pic2Id ?? null, updated.pic2Name ?? ""]);
       }
-      if (swapStmts.length > 0) await db.batch(swapStmts);
     }
 
     // BUG (PIC-only clear ↔ scan sync): when a PIC is REMOVED (oldPicId set →
@@ -5072,271 +5525,532 @@ export async function applyPoUpdate(
     // filled are untouched (WHERE picXId = old).
     const swapHandledRemoval = !!updated.completedDate && jcWasCompleted;
     if (!swapHandledRemoval) {
-      const clearStmts: D1PreparedStatement[] = [];
-      if (oldPic1Id && !updated.pic1Id) {
-        clearStmts.push(
-          db
-            .prepare(
-              "UPDATE piece_pics SET pic1Id = NULL, pic1Name = NULL WHERE jobCardId = ? AND pic1Id = ?",
-            )
-            .bind(updated.id, oldPic1Id),
-        );
-      }
-      if (oldPic2Id && !updated.pic2Id) {
-        clearStmts.push(
-          db
-            .prepare(
-              "UPDATE piece_pics SET pic2Id = NULL, pic2Name = NULL WHERE jobCardId = ? AND pic2Id = ?",
-            )
-            .bind(updated.id, oldPic2Id),
-        );
-      }
-      if (clearStmts.length > 0) await db.batch(clearStmts);
-    }
-
-    // Google Sheets sync — fire-and-forget. Push the freshly-updated JC
-    // row to its dept tab so the spreadsheet stays mirror-accurate. Helper
-    // silently no-ops when GOOGLE_SHEETS_SA_KEY is missing; failures are
-    // logged but never void this UPDATE. See docs/SHEETS-SYNC.md.
-    scheduleFireAndForget(c, fireAndForgetSyncJc(c, updated, existing));
-
-    // Phase 6 — parallel event log. Diff the JC snapshot before/after and
-    // append one row per field that actually changed. `actorUserId` is
-    // stashed on the Hono ctx by authMiddleware; for worker-portal calls
-    // it's absent (the PIN flow mounts under /api/worker/* which bypasses
-    // the dashboard auth gate), so actorUserId may legitimately be null.
-    // Source is 'ui' here; the shop-floor scan handlers write 'scan'.
-    await recordJobCardEvents(
-      db,
-      diffJobCardEvents(jcRow, updated, {
-        actorUserId:
-          (c.get as unknown as (k: string) => string | undefined)("userId") ?? null,
-        actorName: null,
-        source: "ui",
-      }),
-    );
-
-    // Update WIP inventory if status changed.
-    //
-    // Defensive try/catch (Bug 3, 2026-04-26): a runtime exception inside the
-    // WIP cascade — a missing wip_items row, a transient D1 hiccup, a
-    // synthesized-label collision — used to bubble up to Hono's default 500
-    // handler and surface as "Update applied to 0/1 components" in the UI,
-    // even though the job_card UPDATE at line 1383 already committed. The
-    // cascade is supplementary inventory bookkeeping; failing it must NOT
-    // void the operator's primary write. Log + continue so the PATCH still
-    // returns 200 + the updated payload.
-    if (body.status) {
-      const refreshed = allJcRows.map((j) => (j.id === updated.id ? updated : j));
-      try {
-        // Pass prevStatus (jcRow.status, the pre-update value) so the
-        // cascade can detect a DONE → non-DONE rollback and reverse the
-        // forward consume + producer-add. See BUG-2026-04-27-002.
-        await applyWipInventoryChange(
-          db,
-          existing,
-          updated,
-          body.status,
-          refreshed,
-          jcRow.status,
-          { orgId: getOrgId(c), source: "PATCH" },
-        );
-      } catch (err) {
-        console.error("[applyWipInventoryChange] cascade failed", {
-          poId: id,
-          jobCardId: updated.id,
-          dept: updated.departmentCode,
-          status: body.status,
-          err: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-
-    // F2 — labor cost posting on job_card COMPLETED/TRANSFERRED transition.
-    // Idempotent: postJobCardLabor checks cost_ledger for existing LABOR_POSTED
-    // entries keyed by refType='JOB_CARD', refId=jc.id.
-    //
-    // Same defensive wrap as above — a labor-ledger insert failure must not
-    // void the JC status flip. The ledger write is recoverable separately
-    // (idempotent re-run via PATCH), so swallowing once is safe.
-    if (
-      body.status &&
-      (body.status === "COMPLETED" || body.status === "TRANSFERRED")
-    ) {
-      try {
-        await postJobCardLabor(db, updated.id, existing.id);
-      } catch (err) {
-        console.error("[postJobCardLabor] cascade failed", {
-          poId: id,
-          jobCardId: updated.id,
-          err: err instanceof Error ? err.message : String(err),
-        });
-      }
-
-      // F1 — RM consumption, PER WIP (owner 2026-11-23: 「完成了就扣 每个wip
-      // 完成的就扣」). Every JC completion deducts only the BOM lines owned by
-      // ITS top-level WIP (wipKey) in ITS department — fabric at FAB_CUT, fibre
-      // at FOAM / FIBRE, wood at WOOD_CUT, as the BOM authors them. Idempotent
-      // per (PO, wipKey, dept) via rm_consume_marks; POs already deducted under
-      // the old whole-PO-at-first-FAB_CUT rule are left alone. History: whole PO
-      // at PO completion → whole PO at first FAB_CUT (2026-05-07) → per WIP.
-      {
-        try {
-          const wipKey = String(
-            (updated as { wipKey?: unknown; wipkey?: unknown }).wipKey ??
-              (updated as { wipkey?: unknown }).wipkey ??
-              "",
-          );
-          const rm = await consumeRawMaterialsForJobCard(db, existing.id, {
-            id: updated.id,
-            wipKey,
-            departmentCode: updated.departmentCode,
-          });
-          // A SHORTAGE is not an exception — the consume succeeds and returns
-          // the lines it could not satisfy, and every caller was throwing that
-          // list away. Those metres were cut but never left the roll in the
-          // books and never reached the cost ledger, so the job costs less than
-          // it did. Same discarded-shortfall shape as the FG side, which
-          // /api/reports/cogs-integrity.json now measures.
-          for (const sh of rm.shortages ?? []) {
-            movementErrors.push(
-              `Not enough ${sh.materialName} in stock — ${sh.shortageQty} short, so this job is under-costed.`,
-            );
-          }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          console.error("[consumeRawMaterialsForJobCard] cascade failed", {
-            poId: id,
-            jobCardId: updated.id,
-            dept: updated.departmentCode,
-            err: msg,
-          });
-          // The job card is already committed and MUST stay committed — the
-          // cutting physically happened. But a swallowed failure here means the
-          // meters never left the roll in the books and no RM_ISSUE reached the
-          // cost ledger, while the operator sees a clean save. Report it on the
-          // response instead of only in a log nobody reads.
-          movementErrors.push(`Raw-material consumption failed: ${msg}`);
-        }
-      }
+      if (oldPic1Id && !updated.pic1Id) pic1Moves.push([updated.id, oldPic1Id, null, null]);
+      if (oldPic2Id && !updated.pic2Id) pic2Moves.push([updated.id, oldPic2Id, null, null]);
     }
   }
 
-  // PO-level scalar fields.
-  const newTargetEnd =
-    body.targetEndDate !== undefined ? body.targetEndDate : existing.targetEndDate;
-  const newRackingNumber =
-    body.rackingNumber !== undefined
-      ? body.rackingNumber
-      : existing.rackingNumber;
-  const newStockedIn =
-    body.stockedIn !== undefined
-      ? body.stockedIn
-        ? 1
-        : 0
-      : existing.stockedIn;
+  const stmts: D1PreparedStatement[] = [];
+  if (clearIds.length > 0) {
+    stmts.push(
+      db
+        .prepare(
+          `UPDATE piece_pics SET pic1Id = NULL, pic1Name = NULL, pic2Id = NULL,
+             pic2Name = NULL, completedAt = NULL, lastScanAt = NULL,
+             boundStickerKey = NULL WHERE jobCardId IN (${marks(clearIds)})`,
+        )
+        .bind(...clearIds),
+    );
+  }
+  if (stamping.length > 0) stmts.push(...(await buildCompletionStamps(db, stamping)));
+  if (pic1Moves.length > 0) {
+    stmts.push(
+      db
+        .prepare(
+          `UPDATE piece_pics SET pic1Id = v.column3, pic1Name = v.column4
+             FROM (VALUES ${tuples(pic1Moves)}) AS v
+            WHERE piece_pics.jobCardId = v.column1 AND piece_pics.pic1Id = v.column2`,
+        )
+        .bind(...pic1Moves.flat()),
+    );
+  }
+  if (pic2Moves.length > 0) {
+    stmts.push(
+      db
+        .prepare(
+          `UPDATE piece_pics SET pic2Id = v.column3, pic2Name = v.column4
+             FROM (VALUES ${tuples(pic2Moves)}) AS v
+            WHERE piece_pics.jobCardId = v.column1 AND piece_pics.pic2Id = v.column2`,
+        )
+        .bind(...pic2Moves.flat()),
+    );
+  }
+  if (stmts.length > 0) await db.batch(stmts);
+}
 
-  // Write the operator-supplied scalar fields (target dates, racking,
-  // stocked-in flag). status / progress / completedDate are NOT touched
-  // here — those are derived by recomputePoStatusAndProgress() below off
-  // the fresh JC view, which is the single source of truth for the roll-up.
+async function buildCompletionStamps(
+  db: D1Database,
+  cards: JobCardRow[],
+): Promise<D1PreparedStatement[]> {
+  const ids = cards.map((card) => card.id);
+  const res = await db
+    .prepare(`SELECT jobCardId, pieceNo, pic1Id FROM piece_pics WHERE jobCardId IN (${marks(ids)})`)
+    .bind(...ids)
+    .all<{ jobCardId: string; pieceNo: number; pic1Id: string | null }>();
+  const slots = new Map<string, { pieceNo: number; pic1Id: string | null }[]>(ids.map((id) => [id, []]));
+  for (const slot of res.results ?? []) slots.get(slot.jobCardId)?.push(slot);
+  const inserts: unknown[][] = [];
+  const fills: unknown[][] = [];
+  for (const card of cards) {
+    const plan = planCompletionPieceStamps(card.wipQty, slots.get(card.id) ?? []);
+    const stamp = [
+      card.pic1Id ?? null,
+      card.pic1Name ?? "",
+      card.pic2Id ?? null,
+      card.pic2Name ?? "",
+      card.completedDate,
+      card.completedDate,
+    ];
+    for (const pieceNo of plan.insert) inserts.push([card.id, pieceNo, ...stamp]);
+    for (const pieceNo of plan.fill) fills.push([card.id, pieceNo, ...stamp]);
+  }
+  const stmts: D1PreparedStatement[] = [];
+  for (let i = 0; i < inserts.length; i += STAMP_ROWS) {
+    const rows = inserts.slice(i, i + STAMP_ROWS);
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO piece_pics
+             (jobCardId, pieceNo, pic1Id, pic1Name, pic2Id, pic2Name, completedAt, lastScanAt)
+           VALUES ${tuples(rows)}
+           ON CONFLICT (jobCardId, pieceNo) DO UPDATE SET
+             pic1Id = excluded.pic1Id, pic1Name = excluded.pic1Name, pic2Id = excluded.pic2Id,
+             pic2Name = excluded.pic2Name, completedAt = excluded.completedAt,
+             lastScanAt = excluded.lastScanAt
+           WHERE piece_pics.pic1Id IS NULL`,
+        )
+        .bind(...rows.flat()),
+    );
+  }
+  for (let i = 0; i < fills.length; i += STAMP_ROWS) {
+    const rows = fills.slice(i, i + STAMP_ROWS);
+    stmts.push(
+      db
+        .prepare(
+          `UPDATE piece_pics SET pic1Id = v.column3, pic1Name = v.column4, pic2Id = v.column5,
+             pic2Name = v.column6, completedAt = v.column7, lastScanAt = v.column8
+             FROM (VALUES ${tuples(rows)}) AS v
+            WHERE piece_pics.jobCardId = v.column1
+              AND piece_pics.pieceNo = CAST(v.column2 AS INTEGER)
+              AND piece_pics.pic1Id IS NULL`,
+        )
+        .bind(...rows.flat()),
+    );
+  }
+  return stmts;
+}
+
+type PostingReads = { labor?: LaborReads; consume?: ConsumeReads };
+
+/** Read once what labour and material posting would read again for every card.
+ *  Empty for one card (it would load every BOM to post one), or when a read
+ *  fails: each posting then reads for itself. */
+async function preloadPostings(save: PoSave, moving: SavingCard[]): Promise<PostingReads> {
+  const done = moving.filter(isFinished);
+  if (done.length < 2) return {};
+  const db = save.c.var.DB;
+  try {
+    save.consumeSettings ??= await loadConsumeSettings(db);
+    return {
+      labor: await loadLaborReads(db, done.map((row) => row.change.updated.id)),
+      consume: {
+        ...save.consumeSettings,
+        state: await loadConsumeState(db, done.map((row) => row.existing.id)),
+        orders: new Map(done.map((row) => [row.existing.id, row.existing])),
+      },
+    };
+  } catch (err) {
+    console.error("[preloadPostings] failed", err instanceof Error ? err.message : String(err));
+    return {};
+  }
+}
+
+/**
+ * WIP stock for the saved cards: claim, plan, write. A failure is logged and
+ * the save goes on (Bug 3, 2026-04-26: this is inventory bookkeeping and must
+ * not void the card the operator saved).
+ */
+async function postWip(save: PoSave, rows: SavingCard[]): Promise<void> {
+  const [db] = save.lanes;
+  if (rows.length === 1) return postCardWip(save.c, db, rows[0]);
+  const moved = rows.filter(({ body, change }) => change.jcRow.status !== body.status);
+  const claim = (some: SavingCard[]) =>
+    claimWipTransitions(
+      db,
+      some.map(({ body, change }) => ({ jcId: change.jcRow.id, from: change.jcRow.status, to: body.status ?? "" })),
+      { orgId: getOrgId(save.c), source: "PATCH" },
+    );
+  let claimed = new Set<string>();
+  try {
+    claimed = await claim(moved);
+  } catch {
+    for (const row of moved) {
+      try {
+        for (const id of await claim([row])) claimed.add(id);
+      } catch (err) {
+        logWipFailure(row, err);
+      }
+    }
+  }
+  const planning = moved.filter(({ change }) => claimed.has(change.jcRow.id));
+  const planned = new Map<SavingCard, WipMove[]>();
+  await Promise.all(
+    dealToLanes(planning, save.lanes.length).map(async (lane, i) => {
+      for (const row of lane) {
+        const { body, existing, cards, change: { jcRow, updated } } = row;
+        const refreshed = cards.map((j) => (j.id === updated.id ? updated : j));
+        try {
+          planned.set(
+            row,
+            await planWipMoves(save.lanes[i], existing, updated, body.status ?? "", refreshed, jcRow.status),
+          );
+        } catch (err) {
+          logWipFailure(row, err);
+        }
+      }
+    }),
+  );
+  const plans = planning.flatMap((row) => {
+    const moves = planned.get(row);
+    return moves ? [{ row, moves }] : [];
+  });
+  const all = plans.flatMap(({ moves }) => moves);
+  // One transaction only when every move adds: a `draw` or `empty` depends on
+  // what the moves before it left, so then every card is written move by move.
+  if (all.every(isAdding)) {
+    try {
+      await writeWipMoves(db, all);
+      return;
+    } catch (err) {
+      // Nothing was written: write card by card, so only the one at fault fails.
+      console.error("[writeWipMoves] failed", err instanceof Error ? err.message : String(err));
+    }
+  }
+  for (const { row, moves } of plans) {
+    try {
+      for (const move of moves) await writeWipMove(db, move);
+    } catch (err) {
+      logWipFailure(row, err);
+    }
+  }
+}
+
+function logWipFailure({ body, existing, change: { updated } }: SavingCard, err: unknown): void {
+  console.error("[applyWipInventoryChange] cascade failed", {
+    poId: existing.id,
+    jobCardId: updated.id,
+    dept: updated.departmentCode,
+    status: body.status,
+    err: err instanceof Error ? err.message : String(err),
+  });
+}
+
+async function postCardWip(c: Context<Env>, db: D1Database, row: SavingCard): Promise<void> {
+  const { body, existing, change: { jcRow, updated } } = row;
+  // The one-card path. Logged and swallowed like postWip below (Bug 3): the
+  // card is already saved.
+  if (body.status) {
+    const refreshed = row.cards.map((j) => (j.id === updated.id ? updated : j));
+    try {
+      // Pass prevStatus (jcRow.status, the pre-update value) so the
+      // cascade can detect a DONE → non-DONE rollback and reverse the
+      // forward consume + producer-add. See BUG-2026-04-27-002.
+      await applyWipInventoryChange(
+        db,
+        existing,
+        updated,
+        body.status,
+        refreshed,
+        jcRow.status,
+        { orgId: getOrgId(c), source: "PATCH" },
+      );
+    } catch (err) {
+      logWipFailure(row, err);
+    }
+  }
+}
+
+async function postCardLabor(db: D1Database, row: SavingCard, labor: LaborReads | undefined): Promise<void> {
+  const { body, existing, change: { updated } } = row;
+  // F2 — labor cost posting on job_card COMPLETED/TRANSFERRED transition.
+  // Idempotent: postJobCardLabor skips a card that already has LABOR_POSTED in
+  // cost_ledger (refType='JOB_CARD'; a bulk save checks its preloaded copy), and
+  // labor_post_marks stops two saves posting at once.
+  //
+  // Same defensive wrap as above — a labor-ledger insert failure must not
+  // void the JC status flip. The ledger write is recoverable separately
+  // (idempotent re-run via PATCH), so swallowing once is safe.
+  if (
+    body.status &&
+    (body.status === "COMPLETED" || body.status === "TRANSFERRED")
+  ) {
+    try {
+      await postJobCardLabor(db, updated.id, existing.id, labor);
+    } catch (err) {
+      console.error("[postJobCardLabor] cascade failed", {
+        poId: existing.id,
+        jobCardId: updated.id,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+}
+
+/**
+ * F1 — RM consumption, PER WIP (owner 2026-11-23: 「完成了就扣 每个wip
+ * 完成的就扣」). Every JC completion deducts only the BOM lines owned by
+ * ITS top-level WIP (wipKey) in ITS department — fabric at FAB_CUT, fibre
+ * at FOAM / FIBRE, wood at WOOD_CUT, as the BOM authors them. Idempotent
+ * per (PO, wipKey, dept) via rm_consume_marks; POs already deducted under
+ * the old whole-PO-at-first-FAB_CUT rule are left alone. History: whole PO
+ * at PO completion → whole PO at first FAB_CUT (2026-05-07) → per WIP.
+ *
+ * All cards in one go on one connection: different orders draw on the same
+ * batches, so side by side they would fight over them.
+ */
+async function postMaterial(
+  db: D1Database,
+  rows: SavingCard[],
+  reads: ConsumeReads | undefined,
+): Promise<void> {
+  if (rows.length === 0) return;
+  let results: ConsumeResult[];
+  try {
+    results = await consumeRawMaterials(
+      db,
+      rows.map(({ existing, change: { updated } }) => ({ poId: existing.id, jobCard: updated })),
+      { reads },
+    );
+  } catch (err) {
+    if (rows.length > 1) {
+      // Nothing was written. One at a time, only the card at fault fails.
+      for (const row of rows) await postMaterial(db, [row], undefined);
+      return;
+    }
+    const [{ existing, change: { updated }, movementErrors }] = rows;
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[consumeRawMaterials] cascade failed", {
+      poId: existing.id,
+      jobCardId: updated.id,
+      dept: updated.departmentCode,
+      err: msg,
+    });
+    // The job card is already committed and MUST stay committed — the
+    // cutting physically happened. But a swallowed failure here means the
+    // meters never left the roll in the books and no RM_ISSUE reached the
+    // cost ledger, while the operator sees a clean save. Report it on the
+    // response instead of only in a log nobody reads.
+    movementErrors.push(`Raw-material consumption failed: ${msg}`);
+    return;
+  }
+  // A SHORTAGE is not an exception — the consume succeeds and returns
+  // the lines it could not satisfy, and every caller was throwing that
+  // list away. Those metres were cut but never left the roll in the
+  // books and never reached the cost ledger, so the job costs less than
+  // it did. Same discarded-shortfall shape as the FG side, which
+  // /api/reports/cogs-integrity.json now measures.
+  for (const [i, { shortages }] of results.entries()) {
+    for (const sh of shortages) {
+      rows[i].movementErrors.push(
+        `Not enough ${sh.materialName} in stock — ${sh.shortageQty} short, so this job is under-costed.`,
+      );
+    }
+  }
+}
+
+/** PO-level scalar fields. Only what a body supplies is written: a scan may set
+ *  rackingNumber or stockedIn while a large save is running. */
+async function writeOrderFields(db: D1Database, rows: SavingRow[], nowIso: string): Promise<void> {
+  // [id, then (value, supplied) per column]
+  const values = rows.map(({ body, existing }) => [
+    existing.id,
+    body.targetEndDate ?? null,
+    body.targetEndDate !== undefined ? 1 : 0,
+    body.rackingNumber ?? null,
+    body.rackingNumber !== undefined ? 1 : 0,
+    body.stockedIn ? 1 : 0,
+    body.stockedIn !== undefined ? 1 : 0,
+  ]);
+  // status / progress / completedDate are NOT touched here — those are derived
+  // by recomputePoStatusAndProgress() off the fresh JC view, which is the single
+  // source of truth for the roll-up.
   await db
     .prepare(
       `UPDATE production_orders SET
-         targetEndDate = ?, rackingNumber = ?,
-         stockedIn = ?, updated_at = ?
-       WHERE id = ?`,
+         targetEndDate = CASE WHEN CAST(v.column3 AS INTEGER) = 1 THEN v.column2 ELSE production_orders.targetEndDate END,
+         rackingNumber = CASE WHEN CAST(v.column5 AS INTEGER) = 1 THEN v.column4 ELSE production_orders.rackingNumber END,
+         stockedIn = CASE WHEN CAST(v.column7 AS INTEGER) = 1 THEN CAST(v.column6 AS INTEGER) ELSE production_orders.stockedIn END,
+         updated_at = ?
+       FROM (VALUES ${tuples(values)}) AS v
+       WHERE production_orders.id = v.column1`,
     )
-    .bind(
-      newTargetEnd,
-      newRackingNumber,
-      newStockedIn,
-      nowIso,
-      id,
-    )
+    .bind(nowIso, ...values.flat())
     .run();
+}
 
-  if (body.jobCardId) await refreshCurrentDepartment(db, id, nowIso);
+/** The orders of one SO / CO whose finished state may have moved. */
+type DocumentCascade = {
+  /** The SO or CO id; the order's own id when it has neither. */
+  docId: string;
+  /** Orders now COMPLETED: post finished goods and check the SO / CO. */
+  completed: ProductionOrderRow[];
+  /** Orders whose UPHOLSTERY card was un-completed. */
+  rolledBack: ProductionOrderRow[];
+  /** Any order of the document: the upholstery check reads its siblings. */
+  anyOrder: ProductionOrderRow;
+  /** Run the upholstery check. */
+  checkReadiness: boolean;
+};
 
-  // Roll-up: derive PO.status + PO.progress + PO.completedDate off the
-  // post-UPDATE JC view. Skips ON_HOLD / CANCELLED. Only writes when
-  // something actually changed.
-  let recomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null = null;
-  try {
-    recomputed = await recomputePoStatusAndProgress(db, id);
-  } catch (err) {
-    console.error("[recomputePoStatusAndProgress] cascade failed", {
-      poId: id,
-      err: err instanceof Error ? err.message : String(err),
-    });
+/** Every SO / CO of the saved rows, once. */
+function planDocumentCascades(
+  save: PoSave,
+  rows: SavingRow[],
+  rollUps: Map<string, PoRollUp>,
+): DocumentCascade[] {
+  const documents = new Map<string, DocumentCascade>();
+  for (const { body, existing, change } of rows) {
+    const rollUp = rollUps.get(existing.id);
+    const effectiveStatus = rollUp?.after?.status ?? existing.status;
+    // One row posts finished goods again on every save, as it always has. The
+    // posting is idempotent, so a bulk due date need not repeat it per order.
+    const statusMoved = save.solo || !!body.status || !!rollUp?.statusChanged;
+    const docId = existing.salesOrderId || existing.consignmentOrderId || existing.id;
+    const doc = documents.get(docId) ?? {
+      docId,
+      completed: [],
+      rolledBack: [],
+      anyOrder: existing,
+      checkReadiness: true,
+    };
+    if (change && effectiveStatus === "COMPLETED" && statusMoved) doc.completed.push(existing);
+    if (change?.uphRollback) doc.rolledBack.push(existing);
+    documents.set(docId, doc);
   }
-  const effectiveStatus = recomputed?.after?.status ?? existing.status;
+  return [...documents.values()];
+}
 
-  // SO cascades.  Wrapped in try/catch for the same reason as the WIP +
-  // labor cascades above (Bug 3, 2026-04-26): a downstream cascade failure
-  // must not void the JC + PO scalar UPDATEs that already committed.
-  if (body.jobCardId && effectiveStatus === "COMPLETED") {
+/** Leave `checkReadiness` on only where cascadeUpholsteryToSO / ToCO would
+ *  change something, so 386 due dates do not re-check 386 sales orders.
+ *  The filter below restates their write conditions: change them together
+ *  (parity test in tests/bulk-patch-any-size.test.mjs). */
+async function markStaleReadiness(db: D1Database, documents: DocumentCascade[]): Promise<void> {
+  const soIds = documents.flatMap(({ anyOrder }) => anyOrder.salesOrderId ?? []);
+  const coIds = documents.flatMap(({ anyOrder }) => (anyOrder.salesOrderId ? [] : (anyOrder.consignmentOrderId ?? [])));
+  // An id list may be empty; NULL matches nothing.
+  const soMarks = marks(soIds) || "NULL";
+  const coMarks = marks(coIds) || "NULL";
+  const siblingsWhere = `(po.salesOrderId IN (${soMarks}) OR po.consignmentOrderId IN (${coMarks}))`;
+  const [headRes, orderRes, cardRes] = await db.batch<unknown>([
+    db
+      .prepare(
+        `SELECT id, status FROM sales_orders WHERE id IN (${soMarks})
+         UNION ALL SELECT id, status FROM consignment_orders WHERE id IN (${coMarks})`,
+      )
+      .bind(...soIds, ...coIds),
+    db
+      .prepare(
+        `SELECT po.id, po.status, po.itemCategory, po.specialOrder, po.productCode, po.productName, po.stockedIn,
+                po.salesOrderId, po.consignmentOrderId
+           FROM production_orders po WHERE ${siblingsWhere}`,
+      )
+      .bind(...soIds, ...coIds),
+    db
+      .prepare(
+        `SELECT jc.productionOrderId, jc.status, jc.departmentCode, jc.wipType
+           FROM job_cards jc JOIN production_orders po ON po.id = jc.productionOrderId
+          WHERE jc.departmentCode <> 'PACKING' AND ${siblingsWhere}`,
+      )
+      .bind(...soIds, ...coIds),
+  ]);
+  const statusOf = new Map((headRes.results as { id: string; status: string }[]).map((h) => [h.id, h.status]));
+  type Sibling = GateOrder & Pick<ProductionOrderRow, "stockedIn" | "salesOrderId" | "consignmentOrderId">;
+  const siblings = orderRes.results as Sibling[];
+  const cards = cardRes.results as GateCard[];
+  for (const doc of documents) {
+    const { salesOrderId, consignmentOrderId } = doc.anyOrder;
+    const status = statusOf.get(doc.docId);
+    const mine = siblings.filter((p) =>
+      salesOrderId ? p.salesOrderId === salesOrderId : p.consignmentOrderId === consignmentOrderId,
+    );
+    if (!status) {
+      doc.checkReadiness = false;
+      continue;
+    }
+    const ids = new Set(mine.map((p) => p.id));
+    const { everyUphDone, uphDone } = uphReadiness(mine, cards.filter((j) => ids.has(j.productionOrderId)));
+    doc.checkReadiness =
+      doc.completed.length > 0 ||
+      (everyUphDone
+        ? canAdvanceToReadyToShip(status) || uphDone.some((p) => !p.stockedIn)
+        : status === "READY_TO_SHIP");
+  }
+}
+
+// SO cascades.  Wrapped in try/catch for the same reason as the WIP +
+// labor cascades above (Bug 3, 2026-04-26): a downstream cascade failure
+// must not void the JC + PO scalar UPDATEs that already committed.
+async function cascadeDocument(
+  c: Context<Env>,
+  db: D1Database,
+  doc: DocumentCascade,
+  reads: ConsumeReads | undefined,
+): Promise<void> {
+  const { salesOrderId, consignmentOrderId, id: anyId } = doc.anyOrder;
+  for (const { id } of doc.completed) {
     // Auto-generate FG units + fg_batches row on PO completion. Idempotent:
     // postProductionOrderCompletion short-circuits if fg_units already exist
     // for this PO, and the fg_batches insert is guarded by productionOrderId.
     try {
-      await postProductionOrderCompletion(db, id);
+      await postProductionOrderCompletion(db, id, { reads });
     } catch (err) {
       console.error("[postProductionOrderCompletion] cascade failed", {
         poId: id,
         err: err instanceof Error ? err.message : String(err),
       });
     }
+  }
+  if (doc.completed.length > 0) {
     try {
-      await cascadePoCompletionToSO(db, existing.salesOrderId);
+      await cascadePoCompletionToSO(db, salesOrderId);
     } catch (err) {
       console.error("[cascadePoCompletionToSO] cascade failed", {
-        poId: id,
-        soId: existing.salesOrderId,
+        poId: anyId,
+        soId: salesOrderId,
         err: err instanceof Error ? err.message : String(err),
       });
     }
     // CO-parity twin — POs from a CO carry consignmentOrderId set instead of
-    // salesOrderId, so the SO branch above no-oped. Same try/catch contract:
-    // a cascade failure must not void the JC + PO scalar UPDATEs that
-    // already committed.
-    if (existing.consignmentOrderId) {
+    // salesOrderId, so the SO branch above no-oped. Same try/catch contract.
+    if (consignmentOrderId) {
       try {
-        await cascadePoCompletionToCO(db, existing.consignmentOrderId);
+        await cascadePoCompletionToCO(db, consignmentOrderId);
       } catch (err) {
         console.error("[cascadePoCompletionToCO] cascade failed", {
-          poId: id,
-          coId: existing.consignmentOrderId,
+          poId: anyId,
+          coId: consignmentOrderId,
           err: err instanceof Error ? err.message : String(err),
         });
       }
     }
   }
-  try {
-    await cascadeUpholsteryToSO(db, id);
-  } catch (err) {
-    console.error("[cascadeUpholsteryToSO] cascade failed", {
-      poId: id,
-      err: err instanceof Error ? err.message : String(err),
-    });
-  }
-  // CO-parity twin — internally short-circuits on SO-sourced POs (and vice
-  // versa for the SO twin). Wrapped separately so a failure in one twin
-  // doesn't strand the other.
-  try {
-    await cascadeUpholsteryToCO(db, id);
-  } catch (err) {
-    console.error("[cascadeUpholsteryToCO] cascade failed", {
-      poId: id,
-      err: err instanceof Error ? err.message : String(err),
-    });
+  if (doc.checkReadiness) {
+    try {
+      await cascadeUpholsteryToSO(db, anyId);
+    } catch (err) {
+      console.error("[cascadeUpholsteryToSO] cascade failed", {
+        poId: anyId,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+    // CO-parity twin — internally short-circuits on SO-sourced POs (and vice
+    // versa for the SO twin). Wrapped separately so a failure in one twin
+    // doesn't strand the other.
+    try {
+      await cascadeUpholsteryToCO(db, anyId);
+    } catch (err) {
+      console.error("[cascadeUpholsteryToCO] cascade failed", {
+        poId: anyId,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
-  // BUG-2026-04-27-020: SO-rollback companion. Fires only when this PATCH
+  // BUG-2026-04-27-020: SO-rollback companion. Fires only when this save
   // moved a UPHOLSTERY JC out of a DONE state. Defensive try/catch — same
   // contract as the cascades above: a rollback bookkeeping miss must not
   // void the operator's primary write.
-  if (uphRollbackTriggered) {
+  for (const { id } of doc.rolledBack) {
     try {
       const actorUserId =
         (c.get as unknown as (k: string) => string | undefined)("userId") ??
@@ -5349,36 +6063,6 @@ export async function applyPoUpdate(
       });
     }
   }
-
-  const fresh = await fetchPO(db, id);
-
-  // Invalidate every cached GET / read for this org so the operator's own
-  // edit is reflected on the very next list fetch. Mirror the scan path: bump
-  // the KV version key AND mark the dept-sheet snapshot stale. Bumping the KV
-  // version alone left the Layer-2 snapshot serving the pre-edit row for up to
-  // ~1-3 min, which the operator saw as their just-removed completion date /
-  // PIC flickering back in, then vanishing again once the snapshot finally
-  // caught up (BUG-2026-06-09-005). Best-effort: the row is already committed,
-  // so a cache hiccup must never 500 the save.
-  const orgId = getOrgId(c);
-  try {
-    await invalidateProductionListCaches(c, orgId);
-  } catch (err) {
-    console.warn(
-      "[applyPoUpdate] cache invalidation failed:",
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-
-  // Additive: absent when everything cascaded cleanly, so no existing caller
-  // changes behaviour. Present means the DOCUMENT saved but a downstream
-  // movement did not — the shape Houzs-ERP's api-fetch-hardening COE calls
-  // "doc posted, stock never moved".
-  return c.json(
-    movementErrors.length > 0
-      ? { success: true, data: fresh, movementErrors }
-      : { success: true, data: fresh },
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -6166,6 +6850,8 @@ type SequenceGateInput = {
   cards: SequenceCard[];
   /** Every card on the order, if the caller already has them; else fetched. */
   siblings?: SequenceCard[];
+  /** `siblings` already went through withCoveringFabCuts. */
+  siblingsHaveFabCut?: boolean;
   /** The request body — `unlock: { reason }` is read from it. */
   body: unknown;
   actor: SequenceActor;
@@ -6204,7 +6890,9 @@ export async function gateJobCardSequence(
       .all<SequenceCard>();
     all = res.results ?? [];
   }
-  all = await withCoveringFabCut(db, productionOrderId, all);
+  if (!input.siblingsHaveFabCut) {
+    all = await withCoveringFabCut(db, productionOrderId, all);
+  }
 
   const blocked = moving
     .map((jc) => ({ jc, blockers: enforcedSequenceBlockers(jc, all as SequenceCard[]) }))
@@ -6310,49 +6998,85 @@ export async function withCoveringFabCut(
   productionOrderId: string,
   cards: SequenceCard[],
 ): Promise<SequenceCard[]> {
-  if (!productionOrderId) return cards;
-  if (!cards.some((x) => String(x.departmentCode ?? "").toUpperCase() === "FAB_SEW")) return cards;
-  const po = await db
+  const covered = await withCoveringFabCuts(db, new Map([[productionOrderId, cards]]));
+  return covered.get(productionOrderId) ?? cards;
+}
+
+/** The same for many orders: cards by order id in, cards by order id out. */
+export async function withCoveringFabCuts(
+  db: D1Database,
+  cardsByOrder: Map<string, SequenceCard[]>,
+): Promise<Map<string, SequenceCard[]>> {
+  const covered = new Map(cardsByOrder);
+  const sewing = [...cardsByOrder]
+    .filter(([id, cards]) => id && cards.some((x) => String(x.departmentCode ?? "").toUpperCase() === "FAB_SEW"))
+    .map(([id]) => id);
+  if (sewing.length === 0) return covered;
+  const pos = await db
     .prepare(
       `SELECT po.*,
               (SELECT bt.baseModel FROM bom_templates bt
                 WHERE bt.productCode = po.productCode
                 ORDER BY CASE WHEN bt.versionStatus = 'ACTIVE' THEN 0 ELSE 1 END, bt.effectiveFrom DESC
                 LIMIT 1) AS "bomBaseModel"
-         FROM production_orders po WHERE po.id = ?`,
+         FROM production_orders po WHERE po.id IN (${marks(sewing)})`,
     )
-    .bind(productionOrderId)
-    .first<Record<string, unknown>>();
-  if (!po) return cards;
-  const pick = (a: string, b: string) => {
-    const v = po[a] ?? po[b];
-    return v == null ? null : String(v);
-  };
-  const order = {
-    id: productionOrderId,
-    itemCategory: pick("itemCategory", "item_category"),
-    companySOId: pick("companySOId", "company_so_id"),
-    salesOrderId: pick("salesOrderId", "sales_order_id"),
-    companyCOId: pick("companyCOId", "company_co_id"),
-    consignmentOrderId: pick("consignmentOrderId", "consignment_order_id"),
-    fabricCode: pick("fabricCode", "fabric_code"),
-    productCode: pick("productCode", "product_code"),
-    baseModel: pick("bomBaseModel", "bombasemodel"),
-  };
-  const groupId = order.salesOrderId || order.consignmentOrderId || "";
+    .bind(...sewing)
+    .all<Record<string, unknown>>();
+  const orders = (pos.results ?? []).map((po) => {
+    const pick = (a: string, b: string) => {
+      const v = po[a] ?? po[b];
+      return v == null ? null : String(v);
+    };
+    return {
+      id: String(po.id),
+      itemCategory: pick("itemCategory", "item_category"),
+      companySOId: pick("companySOId", "company_so_id"),
+      salesOrderId: pick("salesOrderId", "sales_order_id"),
+      companyCOId: pick("companyCOId", "company_co_id"),
+      consignmentOrderId: pick("consignmentOrderId", "consignment_order_id"),
+      fabricCode: pick("fabricCode", "fabric_code"),
+      productCode: pick("productCode", "product_code"),
+      baseModel: pick("bomBaseModel", "bombasemodel"),
+    };
+  });
+  if (orders.length === 0) return covered;
+  const groupOf = (o: { salesOrderId: string | null; consignmentOrderId: string | null }) =>
+    o.salesOrderId || o.consignmentOrderId || "";
+  const ids = orders.map((o) => o.id);
+  const groups = [...new Set(orders.map(groupOf).filter(Boolean))];
+  const inGroups = groups.length
+    ? ` OR p.salesOrderId IN (${marks(groups)}) OR p.consignmentOrderId IN (${marks(groups)})`
+    : "";
   const res = await db
     .prepare(
-      `SELECT jc.id, jc.departmentCode, jc.status, jc.sequence, jc.wipKey, jc.branchKey
+      `SELECT jc.id, jc.departmentCode, jc.status, jc.sequence, jc.wipKey, jc.branchKey,
+              jc.productionOrderId, p.salesOrderId, p.consignmentOrderId
          FROM job_cards jc
          JOIN production_orders p ON p.id = jc.productionOrderId
         WHERE jc.departmentCode = 'FAB_CUT'
-          AND (p.id = ? OR (? <> '' AND (p.salesOrderId = ? OR p.consignmentOrderId = ?)))`,
+          AND (p.id IN (${marks(ids)})${inGroups})`,
     )
-    .bind(productionOrderId, groupId, groupId, groupId)
-    .all<SequenceCard>();
-  const have = new Set(cards.map((x) => x.id));
-  const extra = coveringFabCut(order, res.results ?? []).filter((x) => !have.has(x.id));
-  return extra.length ? [...cards, ...extra] : cards;
+    .bind(...ids, ...groups, ...groups)
+    .all<
+      SequenceCard & {
+        productionOrderId: string;
+        salesOrderId: string | null;
+        consignmentOrderId: string | null;
+      }
+    >();
+  for (const order of orders) {
+    const cards = covered.get(order.id) ?? [];
+    const group = groupOf(order);
+    const near = (res.results ?? []).filter(
+      (fc) =>
+        fc.productionOrderId === order.id ||
+        (group !== "" && (fc.salesOrderId === group || fc.consignmentOrderId === group)),
+    );
+    const have = new Set(cards.map((x) => x.id));
+    covered.set(order.id, [...cards, ...coveringFabCut(order, near).filter((x) => !have.has(x.id))]);
+  }
+  return covered;
 }
 
 /** `AND NOT EXISTS (...)` for the guard ids, bound after the statement's own
@@ -6361,6 +7085,14 @@ export function sequenceGuardSql(guardIds: string[]): string {
   if (guardIds.length === 0) return "";
   const marks = guardIds.map(() => "?").join(", ");
   return ` AND NOT EXISTS (SELECT 1 FROM job_cards b WHERE b.id IN (${marks}) AND b.status NOT IN ('COMPLETED','TRANSFERRED','CANCELLED'))`;
+}
+
+/** The same guard for a grouped write: [card, upstream card] pairs. */
+function sequenceGuardPairsSql(pairs: string[][]): string {
+  if (pairs.length === 0) return "";
+  return ` AND job_cards.id NOT IN (
+         SELECT g.column1 FROM (VALUES ${tuples(pairs)}) AS g JOIN job_cards b ON b.id = g.column2
+          WHERE b.status NOT IN ('COMPLETED','TRANSFERRED','CANCELLED'))`;
 }
 
 /** The write's guard held it back: the upstream moved between check and
