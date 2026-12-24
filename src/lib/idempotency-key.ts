@@ -11,7 +11,7 @@
 //   * The SAME key must be reused while one attempt is unresolved, so that a
 //     retry after a lost response is recognised as that same attempt and
 //     replays its result instead of creating a second document. fetchJson
-//     aborts at 15s and reports status 0 — a request that timed out may well
+//     gives a save 30s and reports status 0 — a request that timed out may well
 //     have committed on the server.
 //   * A NEW key must be used once any response has arrived, success or error.
 //     The server caches 4xx responses deliberately (a validation error stays a

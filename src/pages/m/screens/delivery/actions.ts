@@ -84,7 +84,7 @@ async function verifiedPut(
   if (result.reason === "unverified") return { ok: true, data: null, warning: result.details };
   if (result.reason === "mismatch") return { ok: false, error: formatMismatchError(result.diffs) };
   if (result.reason === "http") return { ok: false, error: errorFromBody(result.body, `${failLabel} (HTTP ${result.status})`) };
-  return { ok: false, error: `Save failed: ${result.details}` };
+  return { ok: false, error: result.details };
 }
 
 /** `fromStatus` = the status the screen showed when the user tapped. BUG-2026-12-01-654
