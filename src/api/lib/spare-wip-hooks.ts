@@ -9,6 +9,7 @@ import { loadDeadStockOrderIds } from "./dead-stock-marks";
 import { refreshCurrentDepartment } from "./po-current-department";
 import { invalidateOrderCascadeSnapshots } from "./snapshot";
 import { bumpPoListCacheVersion } from "./po-list-cache";
+import { freshReads } from "./worker-perf";
 import {
   allocateSpareToOrder, describeAllocation, loadSpareMarks,
   type SpareActor, type SpareAllocation,
@@ -37,7 +38,8 @@ export async function giveSpareToOrder(
   salesOrderId: string,
   statusChangeId?: string | null,
 ): Promise<SpareResult> {
-  const db = c.var.DB;
+  // Called right after the save that made the order's steps or freed the pieces.
+  const db = freshReads(c.var.DB);
   let result: SpareAllocation = { used: [], failures: [] };
   try {
     const orgId = getOrgId(c);

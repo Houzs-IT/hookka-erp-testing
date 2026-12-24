@@ -1830,8 +1830,9 @@ Test: `tests/so-ready-accessory-gate.test.mjs` (no `mine.length === 0) return tr
 | 4 | worker `/history` + `/payslips` snapshot (`withWorkerSnapshot`) | ✅ 2026-10-01 on branch `fix/worker-history-snapshot-stale` (BUG-2026-10-01-245), not deployed |
 | 5 | `lib/snapshot.ts`, dashboard / delivery / invoice snapshots: probe and rebuild are plain reads | ⬜ open; needs `freshReads` on both, or the infra switch |
 | 6 | CN print CO No. / fabric from the `staleWhileRevalidate` `/ready-planning` snapshot (a snapshot that serves stale on purpose, the same read-after-write shape) | ✅ 2026-10-14 on branch `fix/hk0093-cn-print-co-fabric` (BUG-2026-10-14-285): the print reads them from `print-extras` instead; the CN grid columns still read the snapshot |
+| 7 | dead stock lists, counts and matching (`stock-adjustments.ts`, `stock-count.ts`, `inventory-wip.ts`, `inventory.ts` `/fg-stock`, `spare-wip-hooks.ts`, `stock-allocations.ts` `/release`), and the order's own status in `sales-orders.ts` confirm / `PUT /:id` / edit-eligibility | ✅ 2026-12-24 on branch `feat/fg-dead-stock` (BUG-2026-12-24-881), `freshReads` once per entry point; not checked live |
 
-Tests: `tests/worker-history-snapshot-fresh.test.mjs` (row 4), `tests/cn-pdf-co-fabric-fresh.test.mjs` (row 6).
+Tests: `tests/worker-history-snapshot-fresh.test.mjs` (row 4), `tests/cn-pdf-co-fabric-fresh.test.mjs` (row 6), `tests/dead-stock-audit.test.mjs` (row 7: the test database answers repeated plain reads from a cache, `readCache` in `tests/_spare-wip-db.mjs`).
 
 ## C30 — SQLite-only SQL reaching Postgres
 

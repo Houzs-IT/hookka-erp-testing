@@ -286,38 +286,52 @@ function isFresh(
 //     served as fresh until something else touches a source table.
 // On staging (few writes) that pinned a worker's /history day at clock-in state
 // for hours. `batch` runs inside a transaction, which Hyperdrive does not cache
-// (same mechanism as freshAll in worker-penalties.ts). `run` and `batch` pass
-// through. A DB without `batch` (tests, old stubs) is returned unchanged.
+// (same mechanism as freshAll in worker-penalties.ts). `run` passes through, and
+// `batch` sends the statements exactly as the caller built them: the adapter only
+// accepts its own statement objects, so ours are swapped back first. Wrap once per
+// entry point; wrapping twice returns the same object. A DB without `batch` (tests,
+// old stubs) is returned unchanged.
 type AnyStmt = {
   bind(...args: unknown[]): AnyStmt;
   all<T = unknown>(): Promise<{ results?: T[] }>;
   first<T = unknown>(): Promise<T | null>;
   run(): Promise<unknown>;
 };
+/** The adapter's own statement behind each statement handed out by freshReads. */
+const ownStatement = new WeakMap<object, unknown>();
+const freshDbs = new WeakSet<object>();
 
 export function freshReads(db: DbLike): DbLike {
   const raw = db as unknown as {
     prepare(sql: string): AnyStmt;
     batch?: (stmts: unknown[]) => Promise<Array<{ results?: unknown[] }>>;
   };
-  if (typeof raw.batch !== "function") return db;
-  const batch = raw.batch.bind(raw);
-  const wrap = (stmt: AnyStmt): AnyStmt => ({
-    bind: (...args: unknown[]) => wrap(stmt.bind(...args)),
-    all: async <T>() => {
-      const [res] = await batch([stmt]);
-      return { results: (res?.results ?? []) as T[] };
-    },
-    first: async <T>() => {
-      const [res] = await batch([stmt]);
-      return ((res?.results ?? [])[0] ?? null) as T | null;
-    },
-    run: () => stmt.run(),
-  });
-  return {
+  if (typeof raw.batch !== "function" || freshDbs.has(raw)) return db;
+  // Looked up at each call, not once: `raw.batch` may be replaced (tests do).
+  const batch = (stmts: unknown[]) =>
+    raw.batch!(stmts.map((s) => ownStatement.get(s as object) ?? s));
+  const wrap = (stmt: AnyStmt): AnyStmt => {
+    const out: AnyStmt = {
+      bind: (...args: unknown[]) => wrap(stmt.bind(...args)),
+      all: async <T>() => {
+        const [res] = await batch([stmt]);
+        return { results: (res?.results ?? []) as T[] };
+      },
+      first: async <T>() => {
+        const [res] = await batch([stmt]);
+        return ((res?.results ?? [])[0] ?? null) as T | null;
+      },
+      run: () => stmt.run(),
+    };
+    ownStatement.set(out, stmt);
+    return out;
+  };
+  const fresh = {
     prepare: (sql: string) => wrap(raw.prepare(sql)),
     batch,
-  } as unknown as DbLike;
+  };
+  freshDbs.add(fresh);
+  return fresh as unknown as DbLike;
 }
 
 /**

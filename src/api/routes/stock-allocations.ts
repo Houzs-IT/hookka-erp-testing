@@ -25,12 +25,11 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
-import { DEAD_STOCK_RACE_ERROR, isDeadStockRace, takeDeadStockStatement } from "../lib/dead-stock-marks";
+import { DEAD_STOCK_RACE_ERROR, isDeadStockRace, loadDeadStockOrderIds, takeDeadStockStatement } from "../lib/dead-stock-marks";
 import {
   ensureStockAllocationSchema,
   buildAllocationStatement,
   buildOwnershipTransferStatements,
-  buildOwnershipReleaseStatements,
   loadAllocatablePOs,
   loadAllocatedPOsForOrder,
   loadAvailability,
@@ -43,6 +42,15 @@ import {
   type StockMatchLine,
 } from "../lib/stock-allocations";
 import { ensureStockOrderSchema } from "../lib/stock-orders";
+import { freshReads } from "../lib/worker-perf";
+import { deliveryNos, linesLeftShort, loadDeliveryHolds, planPiecesBack } from "../lib/order-stock";
+import { giveSpareToOrder, spareActor } from "../lib/spare-wip-hooks";
+import { invalidateOrderCascadeSnapshots } from "../lib/snapshot";
+import { bumpPoListCacheVersion } from "../lib/po-list-cache";
+import { lastPoNumber } from "./_shared/production-builder";
+import {
+  createProductionOrdersForSO, genStatusId, type SalesOrderItemRow, type SalesOrderRow,
+} from "./sales-orders/_helpers";
 
 const app = new Hono<Env>();
 
@@ -305,7 +313,8 @@ app.post("/", async (c) => {
 app.post("/release", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "edit");
   if (denied) return denied;
-  const db = c.var.DB;
+  // The piece may have been taken a second ago: never read it from the cache.
+  const db = freshReads(c.var.DB);
   // Both: the ledger table, and the is_stock / stock_origin_so_id columns every
   // query below reads off production_orders.
   await ensureStockOrderSchema(db);
@@ -336,21 +345,7 @@ app.post("/release", async (c) => {
   // giving it back to the pool while a driver is loading it is exactly the
   // "moved behind an operator's back" this feature must never do. Same
   // predicate the Delivery page uses to decide what is already spoken for.
-  const onDo = new Set<string>();
-  if (allHeld.length > 0) {
-    const ph = allHeld.map(() => "?").join(",");
-    const res = await db
-      .prepare(
-        `SELECT DISTINCT doi.productionOrderId AS poId
-           FROM delivery_order_items doi
-           JOIN delivery_orders d ON d.id = doi.deliveryOrderId
-          WHERE doi.productionOrderId IN (${ph})
-            AND d.status <> 'CANCELLED'`,
-      )
-      .bind(...allHeld.map((p) => p.id))
-      .all<{ poId: string | null }>();
-    for (const r of res.results ?? []) if (r.poId) onDo.add(r.poId);
-  }
+  const onDo = await loadDeliveryHolds(db, allHeld.map((p) => p.id));
   const held = allHeld.filter((p) => !onDo.has(p.id));
   const heldQty = held.reduce((n, p) => n + p.quantity, 0);
   if (heldQty === 0 && onDo.size > 0) {
@@ -358,7 +353,7 @@ app.post("/release", async (c) => {
       {
         success: false,
         code: "ON_DELIVERY_NOTE",
-        error: `The ${productCode} this order holds is already on a delivery note and can no longer be released.`,
+        error: `The ${productCode} this order holds is already on delivery order ${deliveryNos(onDo)} and can no longer be released.`,
       },
       422,
     );
@@ -396,42 +391,72 @@ app.post("/release", async (c) => {
     );
   }
 
-  // The stock order each piece goes home to is recorded on the piece itself
-  // (stock_origin_so_id), so the number it carries after a release is exact
-  // rather than reconstructed.
-  const originNo = await db
-    .prepare("SELECT companySOId FROM sales_orders WHERE id = ?")
-    .bind(giveBack[0].stockOriginSoId)
-    .first<{ companySOId: string | null }>();
-
+  // A finished dead stock piece stood in for production: without it the order
+  // has nothing to deliver, so what it is now short of is made, in this save.
+  const deadIds = await loadDeadStockOrderIds(db);
+  const deadBack = giveBack.filter((p) => deadIds.has(p.id));
+  const so = await db.prepare("SELECT * FROM sales_orders WHERE id = ?").bind(salesOrderId).first<SalesOrderRow>();
+  if (deadBack.length > 0 && !["CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP"].includes(so?.status ?? "")) {
+    return c.json(
+      {
+        success: false,
+        code: "ORDER_NOT_OPEN",
+        error: `This order is ${so?.status ?? "missing"}, so its dead stock piece cannot be released: a new one could not be put into production.`,
+      },
+      422,
+    );
+  }
   const now = new Date().toISOString();
-  await db.batch([
-    ...buildOwnershipReleaseStatements(
-      db,
-      giveBack.map((p) => ({ id: p.id, stockOriginSoId: p.stockOriginSoId })),
-      originNo?.companySOId ?? null,
-      now,
-    ),
-    ...giveBack.map((po) =>
-      buildAllocationStatement(db, "RELEASE", {
-        productCode,
-        quantity: po.quantity,
-        salesOrderId,
-        soItemId,
-        sourcePoId: po.id,
-        actor: actorFrom(c),
-        occurredAt: now,
-        reason: body?.reason ? String(body.reason) : null,
-        orgId: getOrgId(c),
-      }),
-    ),
-  ]);
+  const orgId = getOrgId(c);
+  const reason = body?.reason ? String(body.reason) : null;
+  const writes = await planPiecesBack(db, giveBack, {
+    orgId, salesOrderId, now, reason, actor: actorFrom(c), soItemId,
+  });
+  let created: { id: string; poNo: string }[] = [];
+  let statusChangeId: string | null = null;
+  if (so && deadBack.length > 0) {
+    const items = await db
+      .prepare("SELECT * FROM sales_order_items WHERE salesOrderId = ?")
+      .bind(salesOrderId)
+      .all<SalesOrderItemRow>();
+    const short = await linesLeftShort(db, salesOrderId, items.results ?? [], deadBack);
+    if (short.length > 0) {
+      const built = await createProductionOrdersForSO(c.var.DB, so, short, {
+        appendOnly: true, numberAfter: await lastPoNumber(db, salesOrderId),
+      });
+      created = built.created;
+      statusChangeId = genStatusId();
+      writes.push(
+        ...built.statements,
+        db.prepare("UPDATE sales_orders SET status = 'IN_PRODUCTION', updated_at = ? WHERE id = ?").bind(now, salesOrderId),
+        db
+          .prepare(
+            `INSERT INTO so_status_changes
+               (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            statusChangeId, salesOrderId, so.status, "IN_PRODUCTION", (await spareActor(c)).name ?? "System", now,
+            `Released dead stock ${deadBack.map((p) => p.poNo ?? p.id).join(", ")}`,
+            JSON.stringify(created.map((p) => `Created PO ${p.poNo}`)),
+          ),
+      );
+    }
+  }
+  await db.batch(writes);
+  if (deadBack.length > 0) {
+    await invalidateOrderCascadeSnapshots(c.var.DB, orgId, "sales");
+    await bumpPoListCacheVersion(c, orgId);
+  }
+  // The new production orders look for dead stock parts like any other.
+  if (created.length > 0) await giveSpareToOrder(c, salesOrderId, statusChangeId);
 
   const after = await loadAvailability(db, getOrgId(c), [productCode]);
   return c.json({
     success: true,
     data: after.get(productCode) ?? null,
     released: giveBack.map((p) => p.poNo ?? p.id),
+    produced: created.map((p) => p.poNo),
   });
 });
 

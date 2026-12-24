@@ -24,9 +24,8 @@ import { describeReturn, planSpareReturn, type SpareActor } from "../../lib/spar
 import {
   ensureStockAllocationSchema,
   loadAllocatedPOsForOrder,
-  buildOwnershipReleaseStatements,
-  buildAllocationStatement,
 } from "../../lib/stock-allocations";
+import { ORDER_CANCELLED, planPiecesBack } from "../../lib/order-stock";
 
 export type SalesOrderRow = {
   id: string;
@@ -603,7 +602,7 @@ export async function createProductionOrdersForSO(
   db: D1Database,
   so: SalesOrderRow,
   items: SalesOrderItemRow[],
-  opts: { forceRebuild?: boolean; appendOnly?: boolean } = {},
+  opts: { forceRebuild?: boolean; appendOnly?: boolean; numberAfter?: number } = {},
 ): Promise<{ statements: D1PreparedStatement[]; created: CreatedProductionOrder[]; preExisting: boolean }> {
   return createProductionOrdersForOrder(
     db,
@@ -793,6 +792,10 @@ export type SOCascadeResult = {
   actions: string[];
   affectedPoCount: number;
   affectedJcCount: number;
+  /** Stock pieces sent back by a cancel. The sheets must be refreshed for them. */
+  stockPieceCount: number;
+  /** Production orders an undo brings back. */
+  restoredPoIds: string[];
 };
 
 export async function cascadeSOStatusToPOs(
@@ -808,6 +811,8 @@ export async function cascadeSOStatusToPOs(
     actions: [],
     affectedPoCount: 0,
     affectedJcCount: 0,
+    stockPieceCount: 0,
+    restoredPoIds: [],
   };
 
   // Only cascade on these transitions — all others no-op.
@@ -976,6 +981,7 @@ export async function cascadeSOStatusToPOs(
       );
     }
 
+    result.restoredPoIds = poIds;
     result.affectedPoCount = affected.length;
     result.affectedJcCount = jcIds.length;
     result.actions.push(
@@ -995,23 +1001,10 @@ export async function cascadeSOStatusToPOs(
     await ensureStockAllocationSchema(db);
     const held = await loadAllocatedPOsForOrder(db, soId);
     const heldIds = new Set(held.map((p) => p.id));
-    for (const po of held) {
-      const origin = await db
-        .prepare("SELECT companySOId FROM sales_orders WHERE id = ?")
-        .bind(po.stockOriginSoId)
-        .first<{ companySOId: string | null }>();
-      result.statements.push(
-        ...buildOwnershipReleaseStatements(db, [po], origin?.companySOId ?? null, now),
-        buildAllocationStatement(db, "RELEASE", {
-          productCode: po.productCode,
-          quantity: po.quantity,
-          salesOrderId: soId,
-          sourcePoId: po.id,
-          occurredAt: now,
-          reason: "Order cancelled",
-        }),
-      );
-    }
+    result.stockPieceCount = held.length;
+    result.statements.push(
+      ...(await planPiecesBack(db, held, { orgId: by.orgId, salesOrderId: soId, now, reason: ORDER_CANCELLED })),
+    );
     if (held.length > 0) {
       result.actions.push(
         `Returned ${held.length} stock piece(s) to stock: ${held.map((p) => p.poNo ?? p.id).join(", ")}.`,

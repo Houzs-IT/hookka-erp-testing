@@ -41,6 +41,10 @@ export function resetDeadStockMemoForTests(): void {
   memo = null;
 }
 
+/** SQL that is true when production order `po` was MADE for its order. Needs
+ *  ensureDeadStockTable first. */
+export const NOT_DEAD_STOCK_SQL = "NOT EXISTS (SELECT 1 FROM dead_stock_orders ds WHERE ds.po_id = po.id)";
+
 type MarkRow = { poId?: string; po_id?: string };
 const poIdOf = (r: MarkRow | null | undefined): string => r?.poId ?? r?.po_id ?? "";
 

@@ -404,6 +404,8 @@ export type AllocatablePO = {
 export async function loadAllocatablePOs(
   db: D1Database,
   productCode: string,
+  /** Offer the pieces this order holds too: they are sent back in the same save. */
+  alsoHeldBy = "",
 ): Promise<AllocatablePO[]> {
   const res = await db
     .prepare(
@@ -416,13 +418,13 @@ export async function loadAllocatablePOs(
          FROM production_orders
         WHERE is_stock = TRUE
           AND stock_origin_so_id IS NOT NULL
-          AND sales_order_id = stock_origin_so_id
+          AND ${alsoHeldBy ? "sales_order_id IN (stock_origin_so_id, ?)" : "sales_order_id = stock_origin_so_id"}
           AND status NOT IN ('CANCELLED', 'ON_HOLD')
           AND product_code = ?
         ORDER BY CASE WHEN status = 'COMPLETED' THEN 0 ELSE 1 END ASC,
                  created_at ASC, poNo ASC`,
     )
-    .bind(productCode)
+    .bind(...(alsoHeldBy ? [alsoHeldBy] : []), productCode)
     .all<{
       // Dual-keyed: the Postgres adapter folds snake_case columns and
       // aliases to camelCase on read, but a fresh SELECT can surface either.
@@ -744,6 +746,12 @@ export async function planAutoAllocation(
   lines: AutoAllocationLine[],
   actor: AllocationActor,
   occurredAt: string,
+  opts: {
+    /** The save sends back what the order holds and matches everything again. */
+    ownPiecesAreFree?: boolean;
+    /** Why the pieces move, for the ledger. Default: the order was confirmed. */
+    reason?: string;
+  } = {},
 ): Promise<AutoAllocationPlan> {
   // A stock order IS the stock. Allocating to it would be the placeholder
   // problem all over again.
@@ -754,7 +762,7 @@ export async function planAutoAllocation(
   if (wanted.length === 0)
     return { statements: [], notes: [], allocatedByItemId: new Map(), unfinishedTaken: 0, deadStockTaken: 0 };
 
-  const alreadyHeld = await loadAllocatedPOsForOrder(db, order.id);
+  const alreadyHeld = opts.ownPiecesAreFree ? [] : await loadAllocatedPOsForOrder(db, order.id);
   const heldCodes = new Set(alreadyHeld.map((p) => p.productCode));
 
   // Candidates are fetched ONCE per product and spent down locally, so two
@@ -762,7 +770,7 @@ export async function planAutoAllocation(
   const codes = [...new Set(wanted.map((l) => l.productCode))];
   const pool = new Map<string, AllocatablePO[]>();
   for (const code of codes) {
-    pool.set(code, await loadAllocatablePOs(db, code));
+    pool.set(code, await loadAllocatablePOs(db, code, opts.ownPiecesAreFree ? order.id : ""));
   }
   // Read for the NOTES only, never to decide what to take — the pool above is
   // the authority on that. This is what lets a line that lost a race say so:
@@ -877,7 +885,9 @@ export async function planAutoAllocation(
           sourcePoId: po.id,
           actor,
           occurredAt,
-          reason: po.deadStock
+          reason: opts.reason
+            ? opts.reason
+            : po.deadStock
             ? "Finished dead stock used automatically on order confirmation"
             : line.pickedPoIds
             ? "Checked usable and taken from stock on order confirmation"

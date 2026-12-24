@@ -522,7 +522,7 @@ export function resolveSpareLine(
 /** One record per distinct piece. Two lines with the same key are one stock. */
 export function spareKey(s: SpareSpec): string {
   // A WIP row that could not be tied to a BOM is only known by its code.
-  if (!s.category) return `CODE|${s.wipCode}`;
+  if (!s.category) return `CODE|${s.wipCode}${s.special ? `|${s.special}` : ""}`;
   return [
     s.model,
     s.productSpecific ? s.productCode : "",
@@ -581,6 +581,14 @@ export type OrderPart = {
   divanHeightInches: number | null;
   totalHeightInches: number | null;
 };
+
+/** Why no order will ever be given this piece by itself, null when one can. */
+export function neverMatchesReason(s: SpareSpec): string | null {
+  if (!s.category) return "the system cannot tell from its code which product it is for";
+  if (NOT_MATCHED_DEPTS.has(s.deptCode)) return "pieces that finished this department are not given to orders by themselves";
+  if (specialTokens(s.special).some((t) => namedBackModel(t))) return "its special order names another model's back cushion";
+  return s.autoMatch ? null : "it is not used for matching";
+}
 
 export type SpareFit = {
   /** Same model as the order: preferred over a shared one. */

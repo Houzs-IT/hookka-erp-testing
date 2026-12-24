@@ -222,6 +222,9 @@ app.post("/apps-script-webhook", async (c) => {
       db, tryGetOrgId(c) ?? DEFAULT_ORG_ID, { jobCardId: jc.id }, "Completion date cleared in the Google Sheet",
       { id: null, name: "Google Sheets sync" },
     );
+    if (back.refusal) {
+      return c.json({ success: false, code: "UNDO_LATER_STEP_FIRST", error: back.refusal }, 409);
+    }
     if (back.statements.length > 0) await db.batch(back.statements);
     // Reverting from DONE -> not-done.  Pick WAITING vs IN_PROGRESS based
     // on whether either PIC name is filled.

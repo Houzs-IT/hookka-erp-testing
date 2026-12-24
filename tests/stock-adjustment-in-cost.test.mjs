@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
+import { stubBatch } from "./_stub-batch.mjs";
 import { register } from "node:module";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
@@ -29,6 +30,7 @@ function makeDb() {
     const sql = raw.trim().replace(/\s+/g, " ");
     let b = [];
     const s = {
+      sql,
       bind: (...a) => ((b = a), s),
       run: async () => (writes.push({ sql, b }), { success: true, meta: { changes: 1 } }),
       first: async () =>
@@ -41,7 +43,7 @@ function makeDb() {
     };
     return s;
   }
-  return { writes, prepare, batch: async (stmts) => { for (const st of stmts) await st.run(); return stmts.map(() => ({ success: true })); } };
+  return { writes, prepare, batch: stubBatch };
 }
 
 function post(db, body) {

@@ -8233,6 +8233,7 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 1. 🟡 Divan Upholstery is not held by the divan frame (Wood Cut / Framing / Webbing); Fab Sew still holds it. Branch fix/divan-upholstery-not-locked-by-webbing.
 2. 🟡 Spare WIP: Stock Adjustments takes WIP picked from the BOM (many lines, every category and variant); a new order uses it automatically. Branch feat/spare-wip.
    - 🟡 Finished goods the same way (owner 2026-12-24): In / Out, used automatically on confirm, "Dead stock" mark on Pending Delivery. Server side on feat/fg-dead-stock; pages and staging separately.
+   - 🟡 Audit findings fixed on feat/fg-dead-stock (2026-12-24, BUG-2026-12-24-870 to 881): P&L, cancel / undo / release / edit of orders holding dead stock, counts, stale reads. Open: the count page must show `data.notes`; the phone order screen has no Cancel / Hold for a ready order filled from dead stock.
 3. 🟡 Tie WIP and finished goods into Stock Take and Stock Adjustments (count, difference, adjustment). Server side on feat/fg-dead-stock. Open: a WIP count below what orders own is refused; undoing the order's step from the count is not built.
 4. 🟡 Due date can be changed by hand after Sent is ticked (replaces the 2026-08-03 refusal); automatic re-dating still skips Sent cards. Same branch as 1.
 5. 🟡 Production sheets: a column and colour for cards filled from dead stock. Branch feat/spare-wip.

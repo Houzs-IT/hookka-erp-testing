@@ -50,7 +50,7 @@ import { actorName as requestActorName } from "../../lib/actor-name";
 import { sentTransition } from "../../lib/job-card-sent";
 import { applyPackingRack } from "../../lib/packing-rack-write";
 import { getOrgId, tryGetOrgId, DEFAULT_ORG_ID } from "../../lib/tenant";
-import { describeReturn, planSpareReturn } from "../../lib/spare-wip-store";
+import { describeReturn, planSpareReturn, type SpareReturnPlan } from "../../lib/spare-wip-store";
 import { giveSpareToOrder, spareActor, stampSpareMarks } from "../../lib/spare-wip-hooks";
 import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../../lib/dead-stock-marks";
 import {
@@ -4643,6 +4643,8 @@ export async function applyPoUpdate(
     // ordinary undo below must not run on such a card: it would take the
     // order's stock off without returning the piece. The return re-opens the
     // card, so the reads are repeated and the rest of the edit applies to it.
+    // It is saved only after the upstream check below has let the edit through.
+    let spareBack: SpareReturnPlan | null = null;
     const undoes =
       ["COMPLETED", "TRANSFERRED"].includes(jcRow.status) &&
       ((body.status && !["COMPLETED", "TRANSFERRED"].includes(body.status)) ||
@@ -4651,15 +4653,8 @@ export async function applyPoUpdate(
       const back = await planSpareReturn(
         db, getOrgId(c), { jobCardId: jcRow.id }, "Completion undone", await spareActor(c),
       );
-      if (back.statements.length > 0) await db.batch(back.statements);
-      if (back.cardIds.length > 0) {
-        const again = await db
-          .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-          .bind(id)
-          .all<JobCardRow>();
-        allJcRows = again.results ?? [];
-        jcRow = allJcRows.find((j) => j.id === body.jobCardId) ?? jcRow;
-      }
+      if (back.refusal) return c.json({ success: false, code: "UNDO_LATER_STEP_FIRST", error: back.refusal }, 409);
+      if (back.statements.length > 0) spareBack = back;
     }
 
     // ---- Upstream sequence lock -------------------------------------------
@@ -4684,15 +4679,28 @@ export async function applyPoUpdate(
     // around. One helper for every path (PRD T-013 R5), not a copy per screen.
     let sequenceGuardIds: string[] = [];
     if (transitionConsumesUpstream(body.status)) {
+      // Judged as the order will be once the spare piece has gone back.
+      const reopened = new Set(spareBack?.cardIds ?? []);
+      const afterReturn = (j: JobCardRow): JobCardRow =>
+        reopened.has(j.id) ? { ...j, status: "WAITING", completedDate: null } : j;
       const gate = await gateJobCardSequence(db, c, {
         productionOrderId: id,
-        cards: [jcRow],
-        siblings: allJcRows,
+        cards: [afterReturn(jcRow)],
+        siblings: allJcRows.map(afterReturn),
         body,
         actor: await resolveSequenceActor(db, c),
       });
       if (gate.response) return gate.response;
       sequenceGuardIds = gate.guardIds;
+    }
+    if (spareBack) {
+      await db.batch(spareBack.statements);
+      const again = await db
+        .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
+        .bind(id)
+        .all<JobCardRow>();
+      allJcRows = again.results ?? [];
+      jcRow = allJcRows.find((j) => j.id === body.jobCardId) ?? jcRow;
     }
 
     // Mutate a shallow copy — final UPDATE statement below writes it.

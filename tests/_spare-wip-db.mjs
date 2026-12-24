@@ -49,6 +49,13 @@ export function openDb() {
   for (const s of [...SPARE_WIP_DDL, ...DEAD_STOCK_DDL]) raw.exec(s);
   const camel = (row) =>
     row && Object.fromEntries(Object.entries(row).flatMap(([k, v]) => [[k, v], [ORIGINAL_NAME[k] ?? k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v]]));
+  // Hyperdrive answers a plain SELECT it has seen in the last 60 s from its cache,
+  // whatever was written since. A SELECT inside `batch` always reads the database.
+  const cached = (key, read) => {
+    if (!db.readCache) return read();
+    if (!db.readCache.has(key)) db.readCache.set(key, read());
+    return db.readCache.get(key);
+  };
   const stmt = (sql, args = []) => {
     const text = translateSql(sql).replace(/\$(\d+)/g, "?$1").replace(/DEFAULT NOW\(\)/gi, "DEFAULT CURRENT_TIMESTAMP")
       .replace(/STRING_AGG\(DISTINCT ([^,()]+), '[^']*'\)/gi, "GROUP_CONCAT(DISTINCT $1)");
@@ -60,31 +67,38 @@ export function openDb() {
         if (skip) return { meta: { changes: 0 } };
         return { meta: { changes: Number(raw.prepare(text).run(...vals).changes) } };
       },
-      all: async () => ({ results: skip ? [] : raw.prepare(text).all(...vals).map(camel) }),
-      first: async () => (skip ? null : camel(raw.prepare(text).get(...vals)) ?? null),
-      exec: () => (skip ? null : /^\s*SELECT/i.test(text) ? raw.prepare(text).all(...vals) : raw.prepare(text).run(...vals)),
+      all: async () => ({ results: skip ? [] : cached(`all ${text} ${JSON.stringify(vals)}`, () => raw.prepare(text).all(...vals).map(camel)) }),
+      first: async () => (skip ? null : cached(`first ${text} ${JSON.stringify(vals)}`, () => camel(raw.prepare(text).get(...vals)) ?? null)),
+      isRead: /^\s*(SELECT|WITH)/i.test(text) && !/pg_advisory/i.test(text),
+      exec: () => (skip ? [] : /^\s*(SELECT|WITH)/i.test(text) ? raw.prepare(text).all(...vals).map(camel) : (raw.prepare(text).run(...vals), [])),
     };
   };
   const db = {
     raw,
     /** Set to a function to run something just before the next batch commits. */
     beforeBatch: null,
+    /** Set to `new Map()` to answer repeated plain reads the way Hyperdrive does. */
+    readCache: null,
     failBatch: null,
     prepare: (sql) => stmt(sql),
     batch: async (stmts) => {
+      // The live adapter refuses a statement it did not make itself.
+      if (stmts.some((s) => typeof s?.exec !== "function")) throw new Error("batch: not one of this database's statements");
+      // A read sent through a transaction (freshReads) is not a save.
+      if (stmts.every((s) => s.isRead)) return stmts.map((s) => ({ results: s.exec() }));
       const hook = db.beforeBatch;
       db.beforeBatch = null;
       if (hook) await hook();
       if (db.failBatch) throw db.failBatch;
       raw.exec("BEGIN");
       try {
-        for (const s of stmts) s.exec();
+        const out = stmts.map((s) => ({ results: s.exec() }));
         raw.exec("COMMIT");
+        return out;
       } catch (e) {
         raw.exec("ROLLBACK");
         throw e;
       }
-      return [];
     },
   };
   return db;
