@@ -2,6 +2,7 @@
 // production order. Used by MRP (WIP tab) and by Production Orders > New.
 //   to make = open orders - finished stock - already on a production order
 // More than the orders need may be made: the rest goes to WIP stock.
+import { LoadFailed } from "@/components/load-failed";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus, X } from "lucide-react";
@@ -52,7 +53,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
   const uid = useRef(0);
   // The rows left by the grid's own search and column filters.
   const shown = useRef<Row[] | null>(null);
-  const { data, loading, refresh } = useCachedJson<NeedResponse>(`/api/work-orders/need?dept=${dept}`, 30);
+  const { data, loading, failure, refresh } = useCachedJson<NeedResponse>(`/api/work-orders/need?dept=${dept}`, 30);
   const allowStock = canMakeStock(dept);
   const extras = allExtras.filter((x) => x.dept === dept);
   const idOf = (key: string) => `${dept}|${key}`;
@@ -252,7 +253,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle>{deptLabel(dept)}: {rows.reduce((n, r) => n + r.nowQty, 0)} to make{upTo && ` by ${dmy(upTo)}`}</CardTitle>
+            <CardTitle>{deptLabel(dept)}{data?.data && `: ${rows.reduce((n, r) => n + r.nowQty, 0)} to make`}{upTo && ` by ${dmy(upTo)}`}</CardTitle>
             {canCreate && (
               <div className="flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-1.5 text-xs text-[#6B7280]" title="Leave empty for every order. Goes by the Expected DD.">Orders due up to <Input type="date" value={upTo} onChange={(e) => { shown.current = null; setTicked([]); setUpTo(e.target.value); }} className="h-8 w-36 text-xs" /></label>
@@ -280,7 +281,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
             {toStock > 0 && <b className="ml-1 text-[#6B5C32]">{toStock} will go to stock.</b>}
           </p>
           {materials?.map(({ dept: d, result }) => <MaterialCheck key={d} name={deptLabel(d)} result={result} />)}
-          {data?.error ? <p className="text-sm text-[#9A3A2D]">{data.error}</p> : loading && !rows.length ? <p className="text-xs text-[#6B7280]">Loading…</p> : <DataGrid columns={columns} data={rows} keyField="key" gridId="work-order-need" selectable={canCreate} onSelectionChange={setTicked} onFilteredDataChange={(r) => { shown.current = r; }} />}
+          {!data && !loading && failure ? <LoadFailed onRetry={refresh} /> : data?.error ? <p className="text-sm text-[#9A3A2D]">{data.error}</p> : loading && !rows.length ? <p className="text-xs text-[#6B7280]">Loading…</p> : <DataGrid columns={columns} data={rows} keyField="key" gridId="work-order-need" selectable={canCreate} onSelectionChange={setTicked} onFilteredDataChange={(r) => { shown.current = r; }} />}
           {detail && (
             <div className="rounded-md border border-[#E2DDD8] p-3">
               <div className="mb-2 flex items-center justify-between text-sm font-semibold">{detail.wipCode}: orders<button type="button" aria-label="Close" onClick={() => setOpen(null)}><X className="h-4 w-4" /></button></div>

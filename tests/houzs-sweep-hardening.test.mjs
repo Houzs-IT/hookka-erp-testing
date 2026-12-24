@@ -23,6 +23,7 @@ test("the database being briefly unreachable is not a 500", () => {
     "Connection terminated unexpectedly",
     "socket hang up",
     "terminating connection due to administrator command",
+    "Network connection lost.", // Cloudflare, seen on staging 2026-12-24
   ]) {
     assert.ok(isTransientDbError(new Error(m)), m);
   }

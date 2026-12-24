@@ -1,5 +1,6 @@
 // WIP / Finished Products stock take: type what is on the shelf, see the
 // difference, confirm. Every difference is posted to Stock Adjustments.
+import { LoadFailed } from "@/components/load-failed";
 import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,7 @@ export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boo
   const { toast } = useToast();
   const { confirm } = useConfirm();
   const navigate = useNavigate();
-  const { data, loading, refresh } = useCachedJson<{ data?: ShelfRow[] }>(`/api/stock-count/shelf?kind=${kind}`, 30);
+  const { data, loading, failure, refresh } = useCachedJson<{ data?: ShelfRow[] }>(`/api/stock-count/shelf?kind=${kind}`, 30);
   const [dept, setDept] = useState("WOOD_CUT");
   const [counted, setCounted] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -118,7 +119,7 @@ export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boo
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-xs text-[#6B7280]">Type what is on the shelf; 0 when there is none. A blank means not counted.</p>
-          {loading && !all.length ? <p className="text-xs text-[#6B7280]">Loading…</p> : <DataGrid columns={columns} data={rows} keyField="id" gridId={`stock-take-${kind.toLowerCase()}`} />}
+          {!data && !loading && failure ? <LoadFailed onRetry={refresh} /> : loading && !all.length ? <p className="text-xs text-[#6B7280]">Loading…</p> : <DataGrid columns={columns} data={rows} keyField="id" gridId={`stock-take-${kind.toLowerCase()}`} />}
         </CardContent>
       </Card>
     </>

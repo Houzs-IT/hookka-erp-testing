@@ -590,7 +590,7 @@ app.get("/linked-po-ids", async (c) => {
 // reuse the SAME assembly + the SAME snapshot instead of re-deriving the money
 // from a second set of inputs. One compute, one cache, one number.
 // ---------------------------------------------------------------------------
-async function loadDeliveryReadyPlanning(
+export async function loadDeliveryReadyPlanning(
   c: Context<Env>,
 ): Promise<{ ready: ReadyPORow[]; planning: ReadyPORow[] }> {
   const orgId = getOrgId(c);

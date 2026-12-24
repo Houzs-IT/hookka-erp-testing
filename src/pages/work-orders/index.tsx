@@ -1,4 +1,5 @@
 // Production Orders: every order given to a department, and how far it is.
+import { LoadFailed } from "@/components/load-failed";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus, Printer } from "lucide-react";
@@ -35,7 +36,7 @@ export default function ProductionOrdersPage() {
   const [picked, setPicked] = useState<OrderHeader[]>([]);
   const [token, setToken] = useState(0);
   const [busy, setBusy] = useState(false);
-  const { data, loading, refresh } = useCachedJson<{ data?: OrderHeader[]; total?: number; counts?: WorkOrderCounts; error?: string }>(`/api/work-orders?${new URLSearchParams({ status, dept, q: q.trim(), page: String(page), limit: String(LIMIT) })}`, 30);
+  const { data, loading, failure, refresh } = useCachedJson<{ data?: OrderHeader[]; total?: number; counts?: WorkOrderCounts; error?: string }>(`/api/work-orders?${new URLSearchParams({ status, dept, q: q.trim(), page: String(page), limit: String(LIMIT) })}`, 30);
   const rows = data?.data ?? [], total = data?.total ?? 0;
   const waiting = picked.filter((o) => !o.sentAt && !["DONE", "CANCELLED"].includes(o.status)), open = picked.filter((o) => !["DONE", "CANCELLED"].includes(o.status));
 
@@ -120,7 +121,7 @@ export default function ProductionOrdersPage() {
           </div>
         )}
         {completing && <CompletePieces orders={completing} fill onSaved={changed} onClose={() => { setCompleting(null); setPicked([]); setToken((t) => t + 1); }} />}
-        {data?.error ? <p className="text-sm text-[#9A3A2D]">{data.error}</p> : loading && !rows.length ? <p className="text-xs text-[#6B7280]">Loading…</p> : <DataGrid columns={columns} data={rows} keyField="id" gridId="work-orders" selectable onSelectionChange={setPicked} clearSelectionToken={token} onRowClick={(r) => navigate(`/production/orders/${r.id}`)} />}
+        {!data && !loading && failure ? <LoadFailed onRetry={refresh} /> : data?.error ? <p className="text-sm text-[#9A3A2D]">{data.error}</p> : loading && !rows.length ? <p className="text-xs text-[#6B7280]">Loading…</p> : <DataGrid columns={columns} data={rows} keyField="id" gridId="work-orders" selectable onSelectionChange={setPicked} clearSelectionToken={token} onRowClick={(r) => navigate(`/production/orders/${r.id}`)} />}
         {total > LIMIT && (
           <div className="flex items-center justify-end gap-2 text-xs text-[#6B7280]">
             {(page - 1) * LIMIT + 1}–{Math.min(page * LIMIT, total)} of {total}

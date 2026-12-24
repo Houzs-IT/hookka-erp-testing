@@ -75,8 +75,9 @@ export function spareChoices(catalog: SpareCatalog, p: SparePick): Record<PickFi
       height: none,
       divan: asks?.divan ? inches(catalog.fg.divanHeights) : none,
       gap: asks?.totalHeight ? inches(catalog.fg.gaps) : none,
-      // A product without legs is a real build.
-      leg: asks?.leg ? [{ value: "", label: "No leg" }, ...inches((isSofa(p.category) ? catalog.fg.sofaLegHeights : catalog.fg.legHeights).filter((n) => n > 0))] : none,
+      // A product without legs is a real build, but it has to be picked: left
+      // empty by mistake, the piece fits no order.
+      leg: asks?.leg ? [{ value: "0", label: "No leg" }, ...inches((isSofa(p.category) ? catalog.fg.sofaLegHeights : catalog.fg.legHeights).filter((n) => n > 0))] : none,
       fabric: asks?.fabric ? plain(catalog.fg.fabrics) : none,
     };
   }
@@ -102,7 +103,7 @@ export function spareChoices(catalog: SpareCatalog, p: SparePick): Record<PickFi
 
 const ORDER: PickField[] = ["model", "part", "dept", "size", "height", "divan", "gap", "leg", "fabric"];
 /** Never filled in by the system: a guess here would send the piece to the wrong order. */
-const MUST_PICK: PickField[] = ["size", "height", "divan", "gap", "fabric"];
+const MUST_PICK: PickField[] = ["size", "height", "divan", "gap", "leg", "fabric"];
 
 /** Apply a change; anything the new choice does not offer is cleared or moves
  *  to its first option. */
@@ -144,7 +145,7 @@ export const fgLine = (fg: FgOptions, p: SparePick) => {
   return {
     productCode: product?.productCode ?? "", fabricCode: p.fabric || undefined,
     seatSize: product?.asks.seatSize ? p.size : undefined,
-    divanHeightInches: num(p.divan), gapInches: num(p.gap), legHeightInches: num(p.leg), specials: p.specials,
+    divanHeightInches: num(p.divan), gapInches: num(p.gap), legHeightInches: num(p.leg) || null, specials: p.specials,
   };
 };
 
