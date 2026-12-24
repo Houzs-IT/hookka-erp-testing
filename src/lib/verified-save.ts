@@ -57,6 +57,17 @@ const READBACK_RETRY_MS = 300;
 // eslint-disable-next-line no-restricted-syntax -- module-level utility, not a React component; useTimeout doesn't apply
 const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** A refusal written as JSON is kept whole, because screens read its fields.
+ *  Anything else (an error page) is cut to what a message can show. */
+export function refusalBody(text: string): string {
+  try {
+    JSON.parse(text);
+    return text;
+  } catch {
+    return text.slice(0, 300);
+  }
+}
+
 /**
  * Run a readback with a few retries. The write already returned 2xx, so a
  * throw here (a 30s-cap abort — "signal is aborted without reason" — a blip
@@ -158,7 +169,7 @@ export async function verifiedSave<T>(args: VerifiedSaveArgs<T>): Promise<SaveRe
   if (!res.ok) {
     let body = "";
     try {
-      body = (await res.text()).slice(0, 300);
+      body = refusalBody(await res.text());
     } catch {
       /* body unreadable */
     }
@@ -291,7 +302,7 @@ export async function verifiedBulkSave<TItem>(
   if (!res.ok) {
     let body = "";
     try {
-      body = (await res.text()).slice(0, 300);
+      body = refusalBody(await res.text());
     } catch {
       /* body unreadable */
     }

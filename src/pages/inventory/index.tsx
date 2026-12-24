@@ -796,7 +796,7 @@ const fgColumns: Column<FGItem>[] = [
 
 const DEPT_LABELS: Record<string, string> = {
   FAB_CUT: "Fabric Cutting", FAB_SEW: "Fabric Sewing", WOOD_CUT: "Wood Cutting",
-  FOAM: "Foam Bonding", FRAMING: "Framing", WEBBING: "Webbing",
+  FOAM_CUTTING: "Foam Cutting", FOAM: "Foam Bonding", FIBRE: "Fibre", FRAMING: "Framing", WEBBING: "Webbing",
   UPHOLSTERY: "Upholstery", PACKING: "Packing",
 };
 
@@ -815,6 +815,11 @@ const wipColumns: Column<WIPItem>[] = [
       const sem = INVENTORY_TYPE_COLOR[row.category] ?? NEUTRAL;
       return <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border ${sem.bg} ${sem.text} ${sem.border}`}>{row.category}</span>;
     },
+  },
+  {
+    key: "wipType",
+    label: "Item Type",
+    render: (_v, row) => <span className="text-sm text-[#4B5563]">{row.wipType}</span>,
   },
   {
     key: "relatedProduct",
@@ -839,12 +844,14 @@ const wipColumns: Column<WIPItem>[] = [
     key: "forOrdersQty",
     label: "Made for orders",
     align: "right",
+    total: "sum",
     render: (_v, row) => <span className="text-sm text-[#4B5563]" title="Finished pieces that belong to open orders">{row.forOrdersQty ?? 0}</span>,
   },
   {
     key: "deadStockQty",
     label: "Dead stock",
     align: "right",
+    total: "sum",
     render: (_v, row) => (
       <span className={row.deadStockQty ? "rounded-full bg-[#6B5C32] px-2 py-0.5 text-xs font-semibold text-white" : "text-sm text-[#9CA3AF]"} title="Finished pieces with no order. The next order that fits takes them.">
         {row.deadStockQty ?? 0}
@@ -855,6 +862,7 @@ const wipColumns: Column<WIPItem>[] = [
     key: "totalQty",
     label: "Qty",
     align: "right",
+    total: "sum",
     render: (_v, row) => {
       const breakdown = row.sources.length > 0
         ? row.sources.map((s) => `${s.poCode}: ${s.quantity}`).join(" · ")
@@ -934,6 +942,9 @@ const wipColumns: Column<WIPItem>[] = [
     key: "estTotalValueSen",
     label: "Stock Value (RM)",
     align: "right",
+    // A row that shows a dash (below zero) adds nothing here either.
+    total: (rows) => rows.reduce((n, r) => n + (r.totalQty < 0 ? 0 : r.estTotalValueSen), 0),
+    totalFormat: (n) => formatValue(n),
     render: (_v, row) => {
       if (row.totalQty < 0) {
         return <span className="text-[#9CA3AF]">—</span>;
