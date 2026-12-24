@@ -56,14 +56,12 @@ test("HK-0222: a billed order books its newest live invoice line's price; the SO
     "a 0-sen invoice line is a price miss and falls through to the SO line",
   );
   const joins = squash(PRODUCTION_ORDER_PRICE_JOINS_SQL);
-  for (const [link, only] of [["production_order_id", ""], ["so_item_id", " AND COALESCE(ii.production_order_id, '') = ''"]]) {
+  for (const [alias, link] of [["sip", "ii.production_order_id = po.id"], ["sis", "ii.so_item_id = soi.id AND COALESCE(ii.production_order_id, '') = ''"]]) {
     assert.ok(
       joins.includes(
-        `SELECT DISTINCT ON (ii.${link}) ii.${link} AS link_id, ii.unit_price_sen AS si_unit_sen FROM invoice_items ii JOIN invoices inv ON inv.id = ii.invoice_id WHERE inv.status NOT IN ('CANCELLED', 'DRAFT') AND ii.${link} IS NOT NULL AND ii.${link} <> ''${only} ORDER BY ii.${link}, inv.created_at DESC NULLS LAST, inv.invoice_date DESC NULLS LAST, inv.id DESC, ii.id DESC)`,
+        `LEFT JOIN LATERAL (SELECT ii.unit_price_sen AS si_unit_sen FROM invoice_items ii JOIN invoices inv ON inv.id = ii.invoice_id WHERE ${link} AND inv.status NOT IN ('CANCELLED', 'DRAFT') ORDER BY inv.created_at DESC NULLS LAST, inv.invoice_date DESC NULLS LAST, inv.id DESC, ii.id DESC LIMIT 1) ${alias} ON TRUE`,
       ),
-      `one newest live invoice line per ${link}`,
+      `one newest live invoice line where ${link}`,
     );
   }
-  assert.match(joins, /ON sip\.link_id = po\.id/);
-  assert.match(joins, /ON sis\.link_id = soi\.id/);
 });

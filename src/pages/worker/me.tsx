@@ -9,7 +9,7 @@
 // No separate PIN-change screen here — workers already have
 // self-service reset from the login page.
 // ============================================================
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { todayYmdMY } from "@/lib/utils";
 import { LogOut, Plus, Clock, Search, ChevronDown, Megaphone } from "lucide-react";
@@ -30,6 +30,7 @@ import {
   type Announcement,
 } from "./announcement-media";
 import { AnnouncementCategoryBadge } from "@/components/announcement-category-badge";
+import { ask, isLastAsked, replyOrder } from "./reply-order";
 import {
   ANNOUNCEMENT_CATEGORIES,
   ANNOUNCEMENT_CATEGORY_ORDER,
@@ -385,7 +386,9 @@ export default function WorkerMePage() {
   const [stdDepts, setStdDepts] = useState<string[]>([]);
   const [stdDept, setStdDept] = useState<string | null>(null);
 
+  const stdOrder = useRef(replyOrder());
   const loadStandardTimes = useCallback(async (dept?: string) => {
+    const n = ask(stdOrder.current);
     const cacheKey = dept ?? "";
     const applyPayload = (p: StdTimesPayload) => {
       if (Array.isArray(p.rows)) setStdRows(p.rows);
@@ -422,7 +425,8 @@ export default function WorkerMePage() {
           rows: Array.isArray(j.data.rows) ? j.data.rows : [],
         };
         stdTimesCache.set(cacheKey, { at: Date.now(), data: payload });
-        applyPayload(payload);
+        // Another department was tapped meanwhile: keep this one for later only.
+        if (isLastAsked(stdOrder.current, n)) applyPayload(payload);
       } else {
         setStdLoaded(true);
       }

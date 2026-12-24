@@ -1,5 +1,6 @@
 # Observability — what we emit and where
 
+> **Last verified: 2026-12-25** (branch `fix/hk-0225-reload-every-load`, to `main`): only the Sentry rows, against `src/lib/monitoring.ts`, `src/api/worker.ts:1873` and `.github/workflows/deploy.yml`. From the code, neither side can send to Sentry, whatever the older stamps below say.
 > **Last verified: 2026-10-16** (branch `fix/po-list-cache-main`, to `main`): only the `src/api/worker.ts` / `production-orders.ts` line refs, shifted by the list ETag change and re-read at their new lines. Nothing else re-checked.
 > **Last verified: 2026-08-14** (branch `docs/docs-vs-code-audit`) — corrected against the
 > source by the prose audit; the row(s) touched here are itemised in
@@ -18,13 +19,13 @@ This document describes the observability surface added in Phase 6 (P6.1 → P6.
 | `console.log` | Per-request `[req] ...` and `[slow-req] ...` lines | `wrangler pages deployment tail` |
 | Server-Timing | `app;dur`, `db;dur`, `cf-country` headers | Browser DevTools Network panel → Timing |
 | Analytics Engine | Per-request timing + per-resource counter events | `/admin/health` page or direct AE SQL |
-| Sentry | Uncaught worker exceptions + client-side errors | Sentry project `o4511302465814528` |
+| Sentry | Nothing yet (see below) | Sentry project `o4511302465814528` |
 
-### Sentry (not optional, not absent)
+### Sentry (wired, not working)
 
-- Worker side: `wrangler.toml [vars] SENTRY_DSN` is set, and `src/api/worker.ts:1482` calls `reportWorkerError(err, c.env.SENTRY_DSN, …)` from the global `onError` (via `src/api/lib/monitoring.ts`, which dynamic-imports toucan-js).
-- Client side: `.github/workflows/deploy.yml` injects `VITE_SENTRY_DSN` at build time; `@sentry/react` is a direct dependency.
-- Both DSNs live in plaintext deliberately — a Sentry DSN grants event submission only.
+- Worker side: `wrangler.toml [vars] SENTRY_DSN` is set, and `src/api/worker.ts:1873` calls `reportWorkerError(err, c.env.SENTRY_DSN, …)` from the global `onError` (via `src/api/lib/monitoring.ts`). It never sends: the import uses a variable, so toucan-js is not bundled, and the code calls the package's default export, which is not a class. Worker errors are in the `[worker]` console logs.
+- Client side: off. `src/lib/monitoring.ts` loads `@sentry/react` only when the build has `VITE_SENTRY_DSN`, and `deploy.yml` does not set it. It was set until 2026-12-25, but the SDK never loaded (BUG-2026-12-25-921). Browser errors go to `/api/fe-rum/event`. Setting the variable starts sending them to Sentry too.
+- The DSN lives in plaintext deliberately — a Sentry DSN grants event submission only.
 
 ## P6.1 — `traceparent`
 
@@ -151,4 +152,4 @@ curl -s "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/analytics_engine
 - **SQL-level trace annotation.** Queries are not stamped with the trace id; the slow-query log line + the `slow_sql` AE event are the join.
 - **Span-level sampling on the worker side.** We use 1% req-line log sampling, but every AE data point is written — AE costs are a flat per-write fee, no value in dropping them.
 - **PII in metrics.** Emails / display names / IPs go to `audit_events` (which has access controls), not Analytics Engine.
-- **A full APM / OpenTelemetry collector.** No Datadog, no New Relic, no OTel exporter. (Sentry IS in use — see the Layers table above; the earlier version of this doc claimed otherwise.) Moving to OTel later means swapping `console.log` + `emitCounter` for an exporter — all callsites use the helper, so it's a one-file change.
+- **A full APM / OpenTelemetry collector.** No Datadog, no New Relic, no OTel exporter. (For Sentry, see the Layers table above.) Moving to OTel later means swapping `console.log` + `emitCounter` for an exporter — all callsites use the helper, so it's a one-file change.

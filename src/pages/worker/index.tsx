@@ -14,7 +14,7 @@
 // /today powers the fast top section; /history powers the bottom
 // dashboard and refetches whenever the range changes.
 // ============================================================
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ScanLine,
@@ -39,6 +39,7 @@ import { compressImage } from "@/lib/image-compress";
 import { z } from "zod";
 import { DeptDayCard, type DeptDay } from "./dept-day-card";
 import { OutsourceTaskTile } from "./outsource-task-tile";
+import { ask, isLastAsked, replyOrder, takeUnlessOlder } from "./reply-order";
 
 // workerFetch handles auth + 401 redirect, but we still want runtime-typed
 // JSON parsing on top — cast through a passthrough envelope schema.
@@ -545,12 +546,15 @@ export default function WorkerHomePage() {
   const [qcDue, setQcDue] = useState(0);
 
   // ---- fetches ----
+  const todayOrder = useRef(replyOrder());
+  const historyOrder = useRef(replyOrder());
   const refreshToday = useCallback(async () => {
+    const n = ask(todayOrder.current);
     try {
       const res = await workerFetch("/api/worker/today");
       const raw = await res.json();
       const j = TodayEnvelope.parse(raw);
-      if (j.success) {
+      if (j.success && takeUnlessOlder(todayOrder.current, n)) {
         setData(j.data as TodayData);
         writeCache(TODAY_CACHE_KEY, j.data);
       }
@@ -563,13 +567,15 @@ export default function WorkerHomePage() {
   // page-level loading state (that's driven by refreshToday above).
   // Worst case: the Performance dashboard just doesn't render.
   const refreshHistory = useCallback(async (f: string, tto: string) => {
+    const n = ask(historyOrder.current);
     try {
       const res = await workerFetch(
         `/api/worker/history?from=${encodeURIComponent(f)}&to=${encodeURIComponent(tto)}`,
       );
       const raw = await res.json();
       const j = HistoryEnvelope.parse(raw);
-      if (j.success) setHist(j.data as HistoryData);
+      // Another range was chosen meanwhile: this answer is not for what is shown.
+      if (j.success && isLastAsked(historyOrder.current, n)) setHist(j.data as HistoryData);
     } catch {
       /* leave hist as-is */
     }

@@ -91,24 +91,21 @@ export const PRODUCTION_ORDER_PRICE_JOINS_SQL = `LEFT JOIN sales_order_items soi
          LEFT JOIN consignment_order_items coi
                 ON coi.consignmentOrderId = po.consignmentOrderId
                AND coi.lineNo = ${PRODUCTION_ORDER_LINE_SQL}
-         LEFT JOIN (${newestLiveInvoicePrice("production_order_id", "")}) sip
-                ON sip.link_id = po.id
-         LEFT JOIN (${newestLiveInvoicePrice("so_item_id", "AND COALESCE(ii.production_order_id, '') = ''")}) sis
-                ON sis.link_id = soi.id`;
+         LEFT JOIN LATERAL (${newestLiveInvoicePrice("ii.production_order_id = po.id")}) sip ON TRUE
+         LEFT JOIN LATERAL (${newestLiveInvoicePrice("ii.so_item_id = soi.id AND COALESCE(ii.production_order_id, '') = ''")}) sis ON TRUE`;
 
 // sis only takes lines with no PO link: a line billing PO-1 also carries its SO
 // line, and must not price PO-2 of the same line before PO-2 is billed.
-function newestLiveInvoicePrice(link: "production_order_id" | "so_item_id", only: string): string {
-  // MATERIALIZED: Postgres expects about one finished order and joins with a nested loop,
-  // which ran this sort again for every order (BUG-2026-12-25-895).
-  return `WITH newest AS MATERIALIZED (
-                SELECT DISTINCT ON (ii.${link}) ii.${link} AS link_id, ii.unitPriceSen AS si_unit_sen
+//
+// One index lookup per order. As a joined list, Postgres expected about one
+// order and re-read the whole list for each (BUG-2026-12-25-895).
+function newestLiveInvoicePrice(link: string): string {
+  return `SELECT ii.unitPriceSen AS si_unit_sen
                   FROM invoice_items ii
                   JOIN invoices inv ON inv.id = ii.invoiceId
-                 WHERE inv.status NOT IN ('CANCELLED', 'DRAFT')
-                   AND ii.${link} IS NOT NULL AND ii.${link} <> '' ${only}
-                 ORDER BY ii.${link}, inv.created_at DESC NULLS LAST, inv.invoiceDate DESC NULLS LAST, inv.id DESC, ii.id DESC)
-              SELECT link_id, si_unit_sen FROM newest`;
+                 WHERE ${link} AND inv.status NOT IN ('CANCELLED', 'DRAFT')
+                 ORDER BY inv.created_at DESC NULLS LAST, inv.invoiceDate DESC NULLS LAST, inv.id DESC, ii.id DESC
+                 LIMIT 1`;
 }
 
 // The price joins read three self-applied columns; every reader awaits this.

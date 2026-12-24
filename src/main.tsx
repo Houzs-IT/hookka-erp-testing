@@ -85,29 +85,13 @@ function recoverFromStaleChunk(reason: string) {
   void purgeServiceWorkerAndCaches().finally(() => window.location.reload())
 }
 
-// (1) Vite's own dynamic-import-failed event — fires for every failed import()
+// Vite's own dynamic-import-failed event — fires for every failed import()
 // across the app (lazy route, lazy() chunk, getModule() etc).
 window.addEventListener('vite:preloadError', () => {
   recoverFromStaleChunk('vite:preloadError')
 })
 
-// (2) A <script> tag that failed to load — covers cases vite:preloadError
-// doesn't (e.g. an initial-bundle chunk 404 from a stale index.html, or a
-// non-import script tag the bundler emitted). Capture-phase is required —
-// 'error' events on <script>/<link>/<img> don't bubble.
-window.addEventListener('error', (e) => {
-  const t = e.target as HTMLElement | null
-  if (!t) return
-  // Only act on resource errors for our own JS chunks. Skip random IMG/IFRAME
-  // failures (those are content errors, not deploy artefacts).
-  let src = ''
-  if (t instanceof HTMLScriptElement) src = t.src
-  else if (t instanceof HTMLLinkElement) src = t.href
-  else return
-  if (src.includes('/assets/') && src.includes(location.origin)) {
-    recoverFromStaleChunk(`script-error: ${src.split('/').pop()}`)
-  }
-}, true) // capture = true → catch events on non-bubbling targets
+// A missing entry script or stylesheet is handled by the inline script in index.html.
 
 // Per-build id injected by Vite (vite.config.ts `define`). Used to cache-bust
 // the service worker registration URL on each deploy.
@@ -146,6 +130,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 setTimeout(() => {
   sessionStorage.removeItem(STALE_ATTEMPTS_KEY)
   sessionStorage.removeItem(STALE_RELOAD_KEY)
+  sessionStorage.removeItem('hookka-boot-attempts') // index.html
 
   // Only now ask the service worker to warm the cache for the NEXT visit.
   // It used to start during SW install — while this very page was still

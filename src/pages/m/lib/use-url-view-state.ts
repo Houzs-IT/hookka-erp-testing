@@ -42,20 +42,18 @@ export function useUrlViewState<T>(param: string, def: T, delayMs = 250): [T, Di
   const encoded = encodeView(value, def);
 
   useEffect(() => {
+    const page = window.location.pathname;
     const t = window.setTimeout(() => {
-      setSearchParams(
-        (prev) => {
-          if ((prev.get(param) ?? "") === encoded) return prev;
-          const out = new URLSearchParams(prev);
-          if (encoded) out.set(param, encoded);
-          else out.delete(param);
-          return out;
-        },
-        { replace: true },
-      );
+      if (window.location.pathname !== page) return; // Left already; the next page may still be loading.
+      // Not setSearchParams(prev => …): its prev is the URL of an older render, which undid a tab tapped meanwhile.
+      const next = new URLSearchParams(window.location.search);
+      if ((next.get(param) ?? "") === encoded) return;
+      if (encoded) next.set(param, encoded);
+      else next.delete(param);
+      setSearchParams(next, { replace: true });
     }, delayMs);
     return () => window.clearTimeout(t);
-    // setSearchParams is stable per router; `encoded` carries the value.
+    // Not setSearchParams: it changes on every URL change, which would restart the timer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [encoded, param, delayMs]);
 

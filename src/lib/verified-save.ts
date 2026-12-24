@@ -35,7 +35,7 @@
 //                  ${result.diffs[0].expected}, server returned ${result.diffs[0].actual}.
 //                  Please try again or refresh.`);
 //   } else {
-//     toast.error(`Save failed: ${result.details}`);
+//     toast.error(result.details);
 //   }
 //
 // The mismatch branch is the load-bearing one — it catches the bug class
@@ -48,6 +48,7 @@
 // ---------------------------------------------------------------------------
 
 import { csrfHeaders } from "./csrf";
+import { SAVED_NOT_CONFIRMED, UNCLEAR_SAVE } from "./humanize-error";
 
 // The write already succeeded before we read back, so a failed readback is
 // treated as transient and retried a couple of times before we give up. Total
@@ -160,11 +161,8 @@ export async function verifiedSave<T>(args: VerifiedSaveArgs<T>): Promise<SaveRe
       credentials: "include",
     });
   } catch (err) {
-    return {
-      ok: false,
-      reason: "network",
-      details: err instanceof Error ? err.message : String(err),
-    };
+    console.warn("[verified-save] no answer:", err);
+    return { ok: false, reason: "network", details: UNCLEAR_SAVE };
   }
   if (!res.ok) {
     let body = "";
@@ -207,13 +205,8 @@ export async function verifiedSave<T>(args: VerifiedSaveArgs<T>): Promise<SaveRe
         details: "Saved, but the confirmation read was interrupted. Refresh to double-check.",
       };
     }
-    return {
-      ok: false,
-      reason: "network",
-      details: lastErr
-        ? `readback failed after ${READBACK_ATTEMPTS} attempts: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`
-        : "readback returned null/undefined — resource not found after save",
-    };
+    console.warn("[verified-save] readback failed:", lastErr);
+    return { ok: false, reason: "network", details: SAVED_NOT_CONFIRMED };
   }
 
   // ── 3. Compare ──────────────────────────────────────────────────────────
@@ -293,11 +286,8 @@ export async function verifiedBulkSave<TItem>(
       credentials: "include",
     });
   } catch (err) {
-    return {
-      ok: false,
-      reason: "network",
-      details: err instanceof Error ? err.message : String(err),
-    };
+    console.warn("[verified-save] no answer:", err);
+    return { ok: false, reason: "network", details: UNCLEAR_SAVE };
   }
   if (!res.ok) {
     let body = "";
@@ -314,11 +304,8 @@ export async function verifiedBulkSave<TItem>(
   // missing), so only a throw triggers a retry.
   const bulk = await readbackWithRetry(args.readback, () => false);
   if (bulk.value == null) {
-    return {
-      ok: false,
-      reason: "network",
-      details: `readback failed after ${READBACK_ATTEMPTS} attempts: ${bulk.lastErr instanceof Error ? bulk.lastErr.message : String(bulk.lastErr)}`,
-    };
+    console.warn("[verified-save] readback failed:", bulk.lastErr);
+    return { ok: false, reason: "network", details: SAVED_NOT_CONFIRMED };
   }
   const data: TItem[] = bulk.value;
 

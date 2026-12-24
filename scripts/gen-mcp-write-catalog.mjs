@@ -381,7 +381,7 @@ for (const { mt, file, hs } of perFile) {
       method: h.method,
       path,
       module: segs(path)[1] ?? "",
-      file: `${file.slice(ROOT.length + 1).replaceAll("\\", "/")}:${h.line}`,
+      file: file.slice(ROOT.length + 1).replaceAll("\\", "/"),
       permissions: [...new Set([...(h.fileGate ?? []), ...permissionsIn(h.text, h.consts ?? new Map())])],
       bodyKeys: b.keys,
       readsBody: b.readsBody,
@@ -505,21 +505,20 @@ for (const e of entries) {
 entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.method < b.method ? -1 : 1));
 
 const count = (f) => entries.filter(f).length;
-const catalog = {
-  generatedBy: "scripts/gen-mcp-write-catalog.mjs",
-  totals: {
-    routes: entries.length,
-    normal: count((e) => e.tier === "normal"),
-    high: count((e) => e.tier === "high"),
-    never: count((e) => e.tier === "never"),
-    neverDelete: count((e) => e.tier === "never" && e.reason === NO_DELETE_REASON),
-    neverDeletesRows: count((e) => e.tier === "never" && e.reason === ROWS_DELETE_REASON),
-    noOwnAudit: count((e) => e.audit === "none"),
-    afterOnlyAudit: count((e) => e.audit === "route (after only)"),
-    noBeforeReader: count((e) => e.tier !== "never" && e.method !== "POST" && !e.beforePath),
-  },
-  routes: entries,
+// Printed, not written: a line number or a total in the file changed with nearly
+// every commit, and two branches that both touched a route file always conflicted.
+const totals = {
+  routes: entries.length,
+  normal: count((e) => e.tier === "normal"),
+  high: count((e) => e.tier === "high"),
+  never: count((e) => e.tier === "never"),
+  neverDelete: count((e) => e.tier === "never" && e.reason === NO_DELETE_REASON),
+  neverDeletesRows: count((e) => e.tier === "never" && e.reason === ROWS_DELETE_REASON),
+  noOwnAudit: count((e) => e.audit === "none"),
+  afterOnlyAudit: count((e) => e.audit === "route (after only)"),
+  noBeforeReader: count((e) => e.tier !== "never" && e.method !== "POST" && !e.beforePath),
 };
+const catalog = { generatedBy: "scripts/gen-mcp-write-catalog.mjs", routes: entries };
 // Bank details are never sent through the AI connector on any route (owner 2026-12-17): kept out of every
 // route's bodyKeys. Same pattern as isBankKey in src/api/lib/mcp-change.ts (an amount, *Sen, is not a bank detail).
 const BANK_KEY = /(^bank|bank(acc|account|name|details|no|code)|^iban$|^swift|accountno$|account_no$|accountnumber$|account_number$)/i;
@@ -547,5 +546,5 @@ if (process.argv.includes("--csv")) {
   console.log(`catalog up to date: ${entries.length} write routes`);
 } else {
   writeFileSync(OUT, json);
-  console.log(JSON.stringify(catalog.totals));
+  console.log(JSON.stringify(totals));
 }

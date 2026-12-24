@@ -2042,9 +2042,60 @@ export async function* fetchMinimalPOBatches(
       PO_BATCH,
     );
     const jcByPoId = groupJobCardsByPoId(jcs);
-    yield slice.map((p) =>
+    const batch = slice.map((p) =>
       rowToMinimalPO(p, [], piecesDoneByJc, leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode, deptFilter, null, jcByPoId),
     );
+    await attachCustomerSO(db, batch);
+    yield batch;
+  }
+}
+
+// The same list for the Overview grid (`cards=overview`), which reads ten fields of a
+// card. Decoding card rows is most of this request's time, so only those are read.
+export async function* fetchOverviewPOBatches(
+  ...args: Parameters<typeof preparePoList>
+): AsyncGenerator<object[]> {
+  const PO_BATCH = 500;
+  const [db, orgId] = args;
+  args[5] = false; // minimal: would load BOMs and sofa siblings, which no Overview field uses
+  const { poStmt, jcSource, leadTimeMap } = await preparePoList(...args);
+  const poRows = (await poStmt.all<ProductionOrderRow>()).results ?? [];
+  const orders = poRows.map((p) => rowToMinimalPO(p));
+  await attachCustomerSO(db, orders);
+  const dates: Record<string, string> = {}; // ~100k cards share few dates
+  for (let i = 0; i < poRows.length; i += PO_BATCH) {
+    const slice = poRows.slice(i, i + PO_BATCH);
+    const jcs = await fetchInChunks<JobCardRow>(
+      db,
+      (holes) =>
+        `SELECT id, productionOrderId, departmentCode, sequence, status, dueDate, completedDate, wipType, wipQty, productionTimeMinutes, estMinutes FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes})`,
+      slice.map((p) => p.id),
+      [orgId],
+      [],
+      PO_BATCH,
+    );
+    const jcByPoId = groupJobCardsByPoId(jcs);
+    // A copy per order: writing the cards into `orders` would keep every card in memory.
+    const batch = slice.map((p, k) => ({
+      ...orders[i + k],
+      jobCards: (jcByPoId.get(p.id) ?? [])
+        .sort((a, b) => a.sequence - b.sequence)
+        .map((j) => ({
+          id: j.id,
+          departmentCode: j.departmentCode ?? "",
+          status: j.status,
+          dueDate: j.dueDate ?? "",
+          expectedDueDate: (dates[`${p.targetEndDate}|${p.itemCategory}|${j.departmentCode}`] ??=
+            computeExpectedDueDate(p.targetEndDate, p.itemCategory, j.departmentCode, leadTimeMap)),
+          completedDate: j.completedDate,
+          wipType: j.wipType ?? undefined,
+          wipQty: j.wipQty ?? undefined,
+          productionTimeMinutes: j.productionTimeMinutes,
+          estMinutes: j.estMinutes,
+        })),
+    }));
+    await stampSpareMarks(db, batch); // attachCustomerSO ran before the cards were there
+    yield batch;
   }
 }
 

@@ -148,9 +148,9 @@ export const DEPT_DONE_CTES = `
        per_po_dept AS (
          SELECT productionOrderId,
                 departmentCode,
-                CASE WHEN SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
+                CASE WHEN MIN(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
                                         AND completedDate IS NOT NULL
-                                   THEN 1 ELSE 0 END) = COUNT(*)
+                                   THEN 1 ELSE 0 END) > 0
                      THEN MAX(completedDate) END AS done_at
            FROM job_cards
           WHERE departmentCode IS NOT NULL
@@ -175,9 +175,9 @@ export const DEPT_DONE_CTES = `
                 cpo.itemCategory AS category,
                 cj.departmentCode AS dept,
                 CASE WHEN SUM(CASE WHEN cj.wipLabel LIKE '%+%' OR cj.wipQty > cpo.quantity THEN 1 ELSE 0 END) > 0
-                      AND SUM(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
+                      AND MIN(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
                                         AND cj.completedDate IS NOT NULL
-                                   THEN 1 ELSE 0 END) = COUNT(*)
+                                   THEN 1 ELSE 0 END) > 0
                      THEN MAX(cj.completedDate) END AS done_at
            FROM job_cards cj
            JOIN production_orders cpo ON cpo.id = cj.productionOrderId
@@ -208,14 +208,7 @@ export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: s
   await ensureProductionOrderPriceColumns(db);
   const res = await db
     .prepare(
-      `WITH ${DEPT_DONE_CTES},
-       po_wip AS MATERIALIZED (
-         SELECT productionOrderId,
-                MAX(CASE WHEN UPPER(wipType) = 'HEADBOARD' THEN 1 ELSE 0 END) AS has_hb,
-                MAX(CASE WHEN UPPER(wipType) = 'DIVAN' THEN 1 ELSE 0 END) AS has_divan
-           FROM job_cards
-          GROUP BY productionOrderId
-       )
+      `WITH ${DEPT_DONE_CTES}
        SELECT d.departmentCode AS "deptCode",
               substr(d.done_at::text, 1, 10) AS "day",
               po.itemCategory AS "category",
@@ -228,7 +221,12 @@ export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: s
                    ELSE 'UNKNOWN' END AS "bedPiece"
          FROM dept_done d
          JOIN production_orders po ON po.id = d.productionOrderId
-         LEFT JOIN po_wip w ON w.productionOrderId = po.id
+         LEFT JOIN LATERAL (
+           SELECT MAX(CASE WHEN UPPER(wj.wipType) = 'HEADBOARD' THEN 1 ELSE 0 END) AS has_hb,
+                  MAX(CASE WHEN UPPER(wj.wipType) = 'DIVAN' THEN 1 ELSE 0 END) AS has_divan
+             FROM job_cards wj
+            WHERE wj.productionOrderId = po.id
+         ) w ON TRUE
          ${PRODUCTION_ORDER_PRICE_JOINS_SQL}
         WHERE po.orgId = ?
           AND po.itemCategory IN ('SOFA','BEDFRAME','ACCESSORY')

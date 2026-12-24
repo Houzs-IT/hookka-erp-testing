@@ -217,11 +217,11 @@ test("record payment: a read-back that does not show the payment is reported, no
   assert.match(res.error, /did NOT take effect/);
 });
 
-test("record payment: the server's refusal (the edit lock, 403) is shown as is; an unreadable invoice writes nothing", async () => {
+test("record payment: the server's refusal (the edit lock, 403) is shown in payment words; an unreadable invoice writes nothing", async () => {
   mockFetch((url, init) => (init.method === "PUT" ? { status: 403, body: { success: false, error: "Cannot edit Invoice INV-1 — a payment has been recorded." } } : { body: invDoc() }));
   const denied = await pay({ totalSen: 100000, paidSen: 0 }, 5000);
   assert.equal(denied.ok, false);
-  assert.match(denied.error, /Cannot edit Invoice INV-1/);
+  assert.equal(denied.error, "This invoice already has a payment. Record the next one in Payments.");
   const calls = mockFetch(() => ({ status: 500, body: {} }));
   const unread = await pay({ totalSen: 100000, paidSen: 0 }, 5000);
   assert.equal(unread.ok, false);

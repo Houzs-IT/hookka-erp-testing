@@ -39,11 +39,12 @@ test("group key = parent doc + base model + fabric", () => {
   assert.equal(sofaGroupKey("", "5562-CSL", "X"), "");
 });
 
-test("Fab Cut row, overview Fab Cut sticker and the API read the group special", () => {
+test("Fab Cut row, its sticker and the API read the group special", () => {
   const core = readFileSync(new URL("../src/pages/production/baserows-core.ts", import.meta.url), "utf8");
   assert.match(core, /jc\.departmentCode === "FAB_CUT" && o\.groupSpecialOrder\) \|\| o\.specialOrder/);
-  const page = readFileSync(new URL("../src/pages/production/index.tsx", import.meta.url), "utf8");
-  assert.match(page, /jc\.departmentCode === "FAB_CUT" && o\.groupSpecialOrder\) \|\| o\.specialOrder/);
+  // The sticker is built from that row.
+  const stickers = readFileSync(new URL("../src/lib/jobcard-stickers.ts", import.meta.url), "utf8");
+  assert.match(stickers, /specialOrder: \w+\.specialOrder/);
   const helpers = readFileSync(new URL("../src/api/routes/production-orders/_helpers.ts", import.meta.url), "utf8");
   assert.match(helpers, /await attachSofaGroupSpecials\(db, pos/);
   const list = readFileSync(new URL("../src/api/routes/production-orders.ts", import.meta.url), "utf8");

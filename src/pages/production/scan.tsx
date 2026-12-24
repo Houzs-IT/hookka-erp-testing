@@ -286,8 +286,9 @@ function ScannerPage() {
           setLookupResult({ order: lookupResult.order, jobCard: data.data.jobCard as JobCard });
         }
       }
-    } catch {
-      setSubmitResult({ kind: "error", message: "Network error. Please try again." });
+    } catch (err) {
+      // The scan may be recorded: the server refuses a second one from the same worker, but say so first.
+      setSubmitResult({ kind: "error", message: err instanceof Error && err.message ? err.message : "Couldn't record the scan." });
     }
     setSubmitting(false);
   };

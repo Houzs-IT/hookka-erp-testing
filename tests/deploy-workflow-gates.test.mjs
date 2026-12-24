@@ -1,0 +1,66 @@
+// ---------------------------------------------------------------------------
+// deploy-workflow-gates.test.mjs — deploy.yml runs the tests in parts and the
+// typecheck beside them (2026-12-25). A part missing from the list would drop a
+// quarter of the suite without anything turning red, and a `deploy` job that
+// does not wait, or that is skipped instead of failing, would let a red tree out.
+// ---------------------------------------------------------------------------
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const read = (f) => readFileSync(f, "utf8").replace(/\r\n/g, "\n");
+const wf = read(".github/workflows/deploy.yml");
+const staging = wf.includes("Staging patch notes"); // the test site skips tests and typecheck
+
+/** The text of one job, without comment lines. */
+function job(name) {
+  const jobs = wf.slice(wf.indexOf("\njobs:\n") + 7);
+  const at = jobs.search(new RegExp(`^  ${name}:$`, "m"));
+  assert.ok(at >= 0, `deploy.yml has no job "${name}"`);
+  const rest = jobs.slice(at + 2);
+  const next = rest.search(/\n {2}[\w-]+:\n/);
+  return (next < 0 ? rest : rest.slice(0, next)).split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+}
+
+test("every part of the test suite is listed, 1 to N", () => {
+  const shards = job("test").match(/shard: \[([\d, ]+)\]/)[1].split(",").map(Number);
+  assert.deepEqual(shards, shards.map((_, i) => i + 1));
+  assert.ok(shards.length > 1);
+  assert.match(job("test"), /fail-fast: false/);
+});
+
+test("a part runs the npm test command, only split", () => {
+  const run = job("test").match(/run: (node .*)/)[1];
+  const split = " --test-shard=${{ matrix.shard }}/${{ strategy.job-total }}";
+  assert.ok(run.includes(split), "the total must be the number of parts, not a typed number");
+  assert.equal(run.replace(split, ""), JSON.parse(read("package.json")).scripts.test);
+});
+
+test("tests and typecheck block: no opt-out, no condition", { skip: staging }, () => {
+  for (const name of ["test", "typecheck"]) {
+    assert.doesNotMatch(job(name), /continue-on-error/, name);
+    assert.doesNotMatch(job(name), /^ {4}if:/m, name);
+  }
+  assert.match(job("typecheck"), /run: npm run typecheck:app/);
+});
+
+test("deploy waits for both and turns red, not skipped, when one failed", { skip: staging }, () => {
+  const deploy = job("deploy");
+  assert.match(deploy, /^ {4}needs: \[test, typecheck\]$/m);
+  assert.match(deploy, /^ {4}if: \$\{\{ !cancelled\(\) \}\}$/m);
+  const first = deploy.slice(deploy.indexOf("    steps:\n") + 11).split("\n      - ")[0];
+  assert.match(first, /^ {6}- name: Stop unless tests and typecheck passed/);
+  assert.match(first, /if: needs\.test\.result != 'success' \|\| needs\.typecheck\.result != 'success'/);
+  assert.match(first, /exit 1/);
+  // A status function in a later step would run it after that stop.
+  assert.doesNotMatch(deploy.slice(deploy.indexOf("steps:")), /always\(\)|failure\(\)|cancelled\(\)/);
+});
+
+test("a deploy of main is never cancelled by a newer one", () => {
+  assert.match(wf, /cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}/);
+});
+
+test("lint stays non-blocking and outside the deploy", () => {
+  assert.doesNotMatch(wf, /run: npm run lint/);
+  assert.match(read(".github/workflows/lint.yml"), /name: Lint \(app\)\n\s+continue-on-error: true\n\s+run: npm run lint:app/);
+});

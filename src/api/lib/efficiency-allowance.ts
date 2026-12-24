@@ -110,7 +110,7 @@ export async function helperWorkerIds(db: DbLike): Promise<Set<string>> {
 const JC_TOTAL_MIN =
   "CASE WHEN departmentCode = 'FAB_CUT' THEN COALESCE(productionTimeMinutes, 0) " +
   "ELSE COALESCE(productionTimeMinutes, 0) * GREATEST(1, COALESCE(wipQty, 1)) END";
-const jcProdMinutesSql = (scopeSql = "") => `
+const jcProdMinutesSql = (scopeSql = "", oneWorker = false) => `
   SELECT wid AS worker_id, SUM(contrib_min) AS production_minutes
     FROM (
       SELECT pic1Id AS wid,
@@ -122,7 +122,7 @@ const jcProdMinutesSql = (scopeSql = "") => `
        WHERE pic1Id IS NOT NULL AND pic1Id != ''
          AND status IN ('COMPLETED','TRANSFERRED')
          AND completedDate IS NOT NULL
-         AND completedDate >= ? AND completedDate <= ?${scopeSql}
+         AND completedDate >= ? AND completedDate <= ?${scopeSql}${oneWorker ? " AND pic1Id = ?" : ""}
 
       UNION ALL
 
@@ -135,7 +135,7 @@ const jcProdMinutesSql = (scopeSql = "") => `
        WHERE pic2Id IS NOT NULL AND pic2Id != ''
          AND status IN ('COMPLETED','TRANSFERRED')
          AND completedDate IS NOT NULL
-         AND completedDate >= ? AND completedDate <= ?${scopeSql}
+         AND completedDate >= ? AND completedDate <= ?${scopeSql}${oneWorker ? " AND pic2Id = ?" : ""}
     ) sub
    WHERE wid IS NOT NULL AND wid != ''
    GROUP BY wid
@@ -197,6 +197,7 @@ export async function computeApprovedAddProdMinutesByWorker(
   periodStart: string,
   periodEnd: string,
   scope?: EfficiencyScope,
+  workerId?: string,
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   // A category scope can only place a claim through its job card, so a claim
@@ -214,9 +215,9 @@ export async function computeApprovedAddProdMinutesByWorker(
            FROM worker_nonprod_requests
           WHERE kind = 'ADD_PROD'
             AND status = 'APPROVED'
-            AND date >= ? AND date <= ?${scopeSql}`,
+            AND date >= ? AND date <= ?${scopeSql}${workerId ? " AND worker_id = ?" : ""}`,
       )
-      .bind(periodStart, periodEnd, ...scopeBinds)
+      .bind(periodStart, periodEnd, ...scopeBinds, ...(workerId ? [workerId] : []))
       .all<{ workerId: string; hours: number | string | null }>();
     for (const r of res.results ?? []) {
       const wid = r.workerId;
@@ -235,6 +236,7 @@ export async function loadApprovedExtraTime(
   db: DbLike,
   periodStart: string,
   periodEnd: string,
+  workerId?: string,
 ): Promise<PerfExtraTimeRow[]> {
   const { results } = await db
     .prepare(
@@ -242,9 +244,9 @@ export async function loadApprovedExtraTime(
          FROM worker_nonprod_requests
         WHERE kind = 'ADD_PROD'
           AND status = 'APPROVED'
-          AND date >= ? AND date <= ?`,
+          AND date >= ? AND date <= ?${workerId ? " AND worker_id = ?" : ""}`,
     )
-    .bind(periodStart, periodEnd)
+    .bind(periodStart, periodEnd, ...(workerId ? [workerId] : []))
     .all<PerfExtraTimeRow>();
   return results ?? [];
 }
@@ -291,13 +293,18 @@ export async function helperScanDays(
  * With a scope, both sides of the ratio are narrowed to it: job cards of its
  * departments (and categories, via the production order), approved extra time
  * in them, and hours keyed to them (and their categories).
+ *
+ * With a workerId only that worker's rows are read; his entry is the same as in
+ * the whole map. A helper's scan days still count in every department.
  */
 export async function computeMonthlyEfficiencyByWorker(
   db: DbLike,
   periodStart: string,
   periodEnd: string,
   scope?: EfficiencyScope,
+  workerId?: string,
 ): Promise<Map<string, WorkerMonthlyEfficiency>> {
+  const one = workerId ? [workerId] : [];
   const { sql: jcScopeSql, binds: jcScopeBinds } = scopeFilter(scope, "departmentCode", PO_IN_CATEGORY);
   const { sql: wheScopeSql, binds: wheScopeBinds } = scopeFilter(scope, "departmentCode", "category = ?");
 
@@ -314,8 +321,8 @@ export async function computeMonthlyEfficiencyByWorker(
 
   // 2. Production minutes per worker (numerator).
   const jcRes = await db
-    .prepare(jcProdMinutesSql(jcScopeSql))
-    .bind(periodStart, periodEnd, ...jcScopeBinds, periodStart, periodEnd, ...jcScopeBinds)
+    .prepare(jcProdMinutesSql(jcScopeSql, Boolean(workerId)))
+    .bind(periodStart, periodEnd, ...jcScopeBinds, ...one, periodStart, periodEnd, ...jcScopeBinds, ...one)
     .all<{ workerId: string; productionMinutes: number | string | null }>();
   const prodMinByWorker = new Map<string, number>();
   for (const r of jcRes.results ?? []) {
@@ -334,6 +341,7 @@ export async function computeMonthlyEfficiencyByWorker(
     periodStart,
     periodEnd,
     scope,
+    workerId,
   );
   for (const [wid, mins] of addProdByWorker) {
     prodMinByWorker.set(wid, (prodMinByWorker.get(wid) ?? 0) + mins);
@@ -346,9 +354,9 @@ export async function computeMonthlyEfficiencyByWorker(
     .prepare(
       `SELECT workerId, departmentCode, date, hours
          FROM working_hour_entries
-        WHERE date >= ? AND date <= ?${wheScopeSql}`,
+        WHERE date >= ? AND date <= ?${wheScopeSql}${workerId ? " AND workerId = ?" : ""}`,
     )
-    .bind(periodStart, periodEnd, ...wheScopeBinds)
+    .bind(periodStart, periodEnd, ...wheScopeBinds, ...one)
     .all<{
       workerId: string;
       departmentCode: string;
@@ -358,9 +366,10 @@ export async function computeMonthlyEfficiencyByWorker(
   // Helpers (owner 2026-11-18 「当他们scan了 就代表那天不是helper了」): a helper
   // is a worker on a day he scanned — those days' hours are his efficiency's
   // denominator; a day with no scan is a helper day and stays out.
-  const helpers = await helperWorkerIds(db);
+  const allHelpers = await helperWorkerIds(db);
+  const helpers = workerId ? new Set(one.filter((id) => allHelpers.has(id))) : allHelpers;
   // Not caught: payslips read this, and a lost scan day would drop hours but keep their minutes.
-  const extraTime = helpers.size ? await loadApprovedExtraTime(db, periodStart, periodEnd) : [];
+  const extraTime = helpers.size ? await loadApprovedExtraTime(db, periodStart, periodEnd, workerId) : [];
   const scanDays = await helperScanDays(db, helpers, periodStart, periodEnd, extraTime);
   const prodHoursByWorker = new Map<string, number>();
   // A helper's production hours on the days he scanned: his efficiency's

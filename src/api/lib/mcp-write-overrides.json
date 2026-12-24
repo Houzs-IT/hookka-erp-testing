@@ -4,7 +4,7 @@
   {
    "method": "POST",
    "path": "/api/service-cases/:id/approval/approve",
-   "file": "src/api/routes/service-case-approvals.ts:86",
+   "file": "src/api/routes/service-case-approvals.ts",
    "permissions": [
     "service-cases:approve"
    ],
@@ -19,7 +19,7 @@
   {
    "method": "POST",
    "path": "/api/service-cases/:id/approval/reject",
-   "file": "src/api/routes/service-case-approvals.ts:86",
+   "file": "src/api/routes/service-case-approvals.ts",
    "permissions": [
     "service-cases:approve"
    ],
@@ -34,7 +34,7 @@
   {
    "method": "POST",
    "path": "/api/mail-center/threads/:id/replying",
-   "file": "src/api/routes/mail-reply-guard.ts:24",
+   "file": "src/api/routes/mail-reply-guard.ts",
    "permissions": [
     "mail-center:create"
    ],

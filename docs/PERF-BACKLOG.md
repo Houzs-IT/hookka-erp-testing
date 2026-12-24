@@ -270,11 +270,9 @@ before filing a performance bug.
 
 - Dead code: the two `?fields=` projection blocks in `src/api/routes/sales-orders.ts`
   after the snapshot call are now unreachable (the fast paths cover the same cases).
-- ~~`check-bundle-size.mjs` FAILS on main~~ **RESOLVED (re-read 2026-08-14).**
-  `.bundle-baseline.json` already carries `finance-dashboard: 31684` (= 30.94 KB) and is
-  **auto-regenerated and committed on every push to `main`** by
-  `.github/workflows/refresh-bundle-baseline.yml:26`. Do not hand-edit it. The `deploy.yml`
-  bundle gate is still `continue-on-error: true`.
+- ~~`check-bundle-size.mjs` FAILS on main~~ **RESOLVED.** Since 2026-12-25 the sizes of main's last deploy are kept in
+  the Actions cache by `deploy.yml`, not in git, and the check no longer misreads hashes that contain a dash. The
+  `deploy.yml` bundle gate is still `continue-on-error: true`.
 - **⚠️ CORRECTED 2026-08-14 — THE REPO IS ALREADY PUBLIC, and Actions IS running.**
   `docs/runbooks/ROTATE-DB-PASSWORDS.md:51` says so outright ("Treat both passwords as
   **already disclosed**"), and `ios-build.yml:14` / `secret-hygiene.yml:11-14` describe it

@@ -20,7 +20,7 @@
 import { z } from "zod";
 import { buildTraceparent } from "./trace";
 import { readCsrfCookie } from "./csrf";
-import { humanizeError } from "./humanize-error";
+import { humanizeError, isUnclearSave, UNCLEAR_SAVE } from "./humanize-error";
 
 export class FetchJsonError extends Error {
   public readonly status: number;
@@ -53,7 +53,7 @@ type FetchJsonInit = Omit<RequestInit, "body" | "headers"> & {
    * existing call sites compile; the value is ignored.
    */
   noAuth?: boolean;
-  /** Request timeout in ms (defaults to 15000). */
+  /** Request timeout in ms (default: 15000 for a read, 30000 for a save). */
   timeoutMs?: number;
 };
 
@@ -68,7 +68,10 @@ export async function fetchJson<TSchema extends z.ZodTypeAny>(
   schema: TSchema,
   init: FetchJsonInit = {},
 ): Promise<z.infer<TSchema>> {
-  const { timeoutMs = 15_000, signal: upstreamSignal, ...restInit } = init;
+  const method = (init.method || "GET").toUpperCase();
+  const isWrite = CSRF_METHODS.has(method);
+  // A save waits as long as api-client.ts allows: giving up at 15 s on a save the server is finishing is how people save twice.
+  const { timeoutMs = isWrite ? 30_000 : 15_000, signal: upstreamSignal, ...restInit } = init;
 
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -83,8 +86,7 @@ export async function fetchJson<TSchema extends z.ZodTypeAny>(
   // also echo the CSRF cookie value into X-CSRF-Token (double-submit pattern
   // — server enforces match in auth-middleware.ts). Caller-supplied
   // X-CSRF-Token wins so tests can pass an explicit value.
-  const method = (restInit.method || "GET").toUpperCase();
-  if (CSRF_METHODS.has(method) && !headers["x-csrf-token"]) {
+  if (isWrite && !headers["x-csrf-token"]) {
     const csrf = readCsrfCookie();
     if (csrf) headers["x-csrf-token"] = csrf;
   }
@@ -119,9 +121,11 @@ export async function fetchJson<TSchema extends z.ZodTypeAny>(
     const timedOut = ctrl.signal.aborted && !(upstreamSignal?.aborted);
     // Plain, operator-safe line. The URL + status(0) stay on the error object
     // for logs/Sentry; we just never put technical text in `.message`.
-    const msg = timedOut
-      ? "That took too long. Please try again."
-      : humanizeError({ status: 0 });
+    const msg = isWrite
+      ? UNCLEAR_SAVE
+      : timedOut
+        ? "That took too long. Please try again."
+        : humanizeError({ status: 0 });
     throw new FetchJsonError(msg, 0, url, undefined);
   } finally {
     globalThis.clearTimeout(timeoutId);
@@ -133,10 +137,12 @@ export async function fetchJson<TSchema extends z.ZodTypeAny>(
     raw = await res.json();
   } catch {
     throw new FetchJsonError(
-      humanizeError(
-        { status: res.status },
-        "The server sent a response we couldn't read. Please try again.",
-      ),
+      isWrite && isUnclearSave(res.status, false)
+        ? UNCLEAR_SAVE
+        : humanizeError(
+            { status: res.status },
+            "The server sent a response we couldn't read. Please try again.",
+          ),
       res.status,
       url,
       undefined,
@@ -165,10 +171,12 @@ export async function fetchJson<TSchema extends z.ZodTypeAny>(
       });
     }
     throw new FetchJsonError(
-      humanizeError(
-        { status: res.status },
-        "The page got an unexpected response. Please refresh and try again.",
-      ),
+      isWrite
+        ? UNCLEAR_SAVE
+        : humanizeError(
+            { status: res.status },
+            "The page got an unexpected response. Please refresh and try again.",
+          ),
       res.status,
       url,
       raw,
