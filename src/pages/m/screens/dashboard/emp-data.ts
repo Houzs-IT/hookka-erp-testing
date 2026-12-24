@@ -7,6 +7,7 @@ import { useLabourCost } from "../../../dashboards/use-labour-cost";
 import { shiftMonth, ymd } from "../../../dashboards/dashboard-shared-lib";
 import { slotStatus, sectionStatus, type Avail, type Status } from "./ops-lib";
 import { labourStateOf, type EmpSlice, type LabourState } from "./emp-lib";
+import { HOME_FEED_URL } from "./types";
 import { usePermissions } from "@/lib/use-permission";
 import { attendanceUrl, punchRows, type AttRow } from "../employees/attendance-model";
 import { rowsOf } from "../employees/time-adjustments-model";
@@ -21,7 +22,6 @@ export type EmpAccess = {
   revenueFigures: boolean;// GET /api/working-hour-entries/production-revenue (department output)
 };
 
-export const FEED_URL = "/api/dashboard/prototype";
 export type EmpFeed = {
   success?: boolean;
   meta?: { config?: { efficiencyTargetPct?: number }; months?: string[]; monthsWithSales?: string[] };
@@ -55,7 +55,7 @@ function useDailyRevenue(months: readonly string[], enabled: boolean) {
 
 export function useEmpFeed(access: EmpAccess) {
   const on = access.view;
-  const feed = useCachedJson<EmpFeed>(on ? FEED_URL : null);
+  const feed = useCachedJson<EmpFeed>(on ? HOME_FEED_URL : null, 300, { retryStale: true });
   const feedStatus = slotStatus(feed as Slot, on);
   const section = sectionStatus(feedStatus, feed.data?.employee, feed.data?.availability?.employee);
   return {

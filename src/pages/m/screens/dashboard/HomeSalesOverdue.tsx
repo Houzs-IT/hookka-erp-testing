@@ -17,7 +17,7 @@ import { orderStages } from "../../../dashboards/ops-floor-lib";
 import { PoCard } from "../ProductionScreen";
 import { Sheet } from "../../components/Sheet";
 import { M } from "../../theme";
-import { DASHBOARD_FEED_URL } from "./types";
+import { HOME_FEED_URL } from "./types";
 import { useDeptColors, DEPT_NEUTRAL } from "./dept-colors";
 import { G, GHint, GPill, GPanel } from "./sales-glass";
 import { TNUM } from "./home-style";
@@ -50,7 +50,7 @@ const ORDERS_SHOWN = 5;
 // Card
 // ---------------------------------------------------------------------------
 export function CustomerOverdueCard({ enabled }: { enabled: boolean }) {
-  const { data, loading, error } = useCachedJson<Feed>(enabled ? DASHBOARD_FEED_URL : null, 300, { retryStale: true });
+  const { data, loading, error } = useCachedJson<Feed>(enabled ? HOME_FEED_URL : null, 300, { retryStale: true });
   const summary = data?.sales?.overdueSets ?? null;
   const [filter, setFilter] = useState<ProductionFilter>("all");
   const [open, setOpen] = useState<string | null>(null); // customer key

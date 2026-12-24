@@ -68,7 +68,7 @@ const APPROVAL_STYLE: Record<string, string> = { PENDING: "#9C6F1E", APPROVED: "
 export function ServiceView({
   period, sub, onPeriodChange,
 }: { period: Period; sub: ServiceSub; onPeriodChange: (p: Period) => void }) {
-  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype");
+  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
   const [search, setSearch] = useState("");
   // Root-cause key clicked on Top issues; narrows the Report's case list only.
   const [causeFilter, setCauseFilter] = useState<string | null>(null);
