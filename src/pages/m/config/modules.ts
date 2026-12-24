@@ -1453,33 +1453,11 @@ export const procurementConfig: ModuleConfig = {
 };
 
 // ---------------------------------------------------------------------------
-// PRODUCTION — one source (/api/production-orders). Department sub-tabs filter
-// by whether the PO has a job card in that department (rows carry jobCards[]).
-// Spec: All + Fab Cut / Fab Sew / Foam / Wood Cut / Framing / Webbing /
-// Upholstery / Packing.
+// PRODUCTION — Search All reads the live board rows; the screen itself is ProductionScreen.
 // ---------------------------------------------------------------------------
-function hasDept(r: RawRow, code: string): boolean {
-  const jcs = r.jobCards;
-  if (!Array.isArray(jcs)) return false;
-  return jcs.some((jc) => str(jc as RawRow, "departmentCode") === code);
-}
-
-const DEPT_TABS: { key: string; label: string; code: string }[] = [
-  { key: "fab_cut", label: "Fab Cut", code: "FAB_CUT" },
-  { key: "fab_sew", label: "Fab Sew", code: "FAB_SEW" },
-  { key: "foam_cutting", label: "Foam Cut", code: "FOAM_CUTTING" },
-  { key: "foam", label: "Foam Bonding", code: "FOAM" },
-  { key: "fibre", label: "Fibre", code: "FIBRE" },
-  { key: "wood_cut", label: "Wood Cut", code: "WOOD_CUT" },
-  { key: "framing", label: "Framing", code: "FRAMING" },
-  { key: "webbing", label: "Webbing", code: "WEBBING" },
-  { key: "upholstery", label: "Upholstery", code: "UPHOLSTERY" },
-  { key: "packing", label: "Packing", code: "PACKING" },
-];
-
 const productionSource: DataSource = {
   // Only Search All reads this (the /m/production route is ProductionScreen). The full list
-  // failed on prod (BUG-2026-12-24-863). Board rows carry no jobCards, so hasDept matches nothing.
+  // failed on prod (BUG-2026-12-24-863).
   // shortcut: the board holds live orders only, so Search All misses completed/cancelled ones;
   // add a server-side search call if users need those.
   url: "/api/production-orders/board",
@@ -1497,7 +1475,7 @@ const productionSource: DataSource = {
         { label: "Our SO", value: ourSO || "—" },
         { label: "Cust PO", value: str(r, "customerPO", "customerPOId") || "—" },
         { label: "Cust SO", value: str(r, "customerSO", "customerSOId") || "—" },
-        { label: "Ref", value: str(r, "reference", "currentDepartment") || "—" },
+        { label: "Ref", value: str(r, "reference", "customerReference", "currentDepartment") || "—" },
       ],
       status: resolveStatus(str(r, "status"), STATUS_MAPS.production),
     };
@@ -1513,22 +1491,13 @@ const productionSource: DataSource = {
     textCol("companySO", "Our SO", soNumber),
     textCol("customerPO", "Cust PO", (r) => str(r, "customerPO", "customerPOId")),
     textCol("customerSO", "Cust SO", (r) => str(r, "customerSO", "customerSOId")),
-    textCol("reference", "Ref", (r) => str(r, "reference")),
+    textCol("reference", "Ref", (r) => str(r, "reference", "customerReference")),
     numCol("qty", "Qty", (r) => num(r, "quantity")),
     dateCol("targetEndDate", "Expected DD", (r) => dateOnly(r, "targetEndDate")),
     enumCol("status", "Status", (r) => str(r, "status"), PROD_STATUSES),
   ],
   defaultSort: { key: "targetEndDate", dir: "asc" },
-  subTabs: [
-    // dc13 production tabs (line ~1765): Overview / Fab Cut / Fab Sew /
-    // Foam / Wood Cut / Framing / Webbing / Upholstery / Packing
-    { key: "all", label: "Overview", match: () => true },
-    ...DEPT_TABS.map((d) => ({
-      key: d.key,
-      label: d.label,
-      match: (r: RawRow) => hasDept(r, d.code),
-    })),
-  ],
+  subTabs: [{ key: "all", label: "Overview", match: () => true }],
 };
 
 // Production detail — single-GET /api/production-orders/:id → { data: PO }.
@@ -1593,10 +1562,8 @@ export const productionConfig: ModuleConfig = {
 };
 
 // ---------------------------------------------------------------------------
-// PLANNING — Capacity / MRP / Schedule. No dedicated planning list endpoints;
-// Capacity + Schedule are derived from production-orders, MRP has none. Wire
-// all three to /api/production-orders as the closest live source.
-// TODO: replace MRP with a real MRP endpoint when one exists.
+// PLANNING — Search All only; the /m/planning screen is PlanningRoute. Master Tracker reads the
+// production board; the other sources read department-performance and raw-materials.
 // ---------------------------------------------------------------------------
 // PLANNING — v17 (line ~1795) has 4 distinct sub-tabs, each with its own
 // data source + card metas:

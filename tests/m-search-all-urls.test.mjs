@@ -6,7 +6,14 @@ import { pathToFileURL } from "node:url";
 
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 globalThis.__BUILD_ID__ = "test"; // cached-fetch, pulled in by the config, reads Vite's build id
-const { ALL_SOURCE_URLS } = await import("../src/pages/m/config/modules.ts");
+const { ALL_SOURCE_URLS, MODULE_CONFIGS } = await import("../src/pages/m/config/modules.ts");
+
+test("a board row's customerReference is its Ref", () => {
+  const source = MODULE_CONFIGS.find((c) => c.slug === "production").sources[0];
+  const row = { customerReference: "REF-9" };
+  assert.equal(source.columns.find((c) => c.key === "reference").value(row), "REF-9");
+  assert.equal(source.toVM(row).metas.find((m) => m.label === "Ref").value, "REF-9");
+});
 
 test("Search All reads production orders from the board only", () => {
   const production = ALL_SOURCE_URLS.filter((u) => u.startsWith("/api/production-orders"));
