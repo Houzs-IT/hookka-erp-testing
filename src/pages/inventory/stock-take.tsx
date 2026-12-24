@@ -11,6 +11,8 @@
 // API: src/api/routes/stock-count.ts · helpers: src/lib/stock-count.ts
 // ---------------------------------------------------------------------------
 import { ShelfCount } from "./ShelfCount";
+import { anyTyped } from "./shelf-filter";
+import { useNavGuard } from "@/lib/use-nav-guard";
 import { useMemo, useRef, useState } from "react";
 import { Download, Upload, RefreshCw, Pencil, Check, X } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
@@ -96,6 +98,9 @@ export default function StockTakePage() {
   const { hasPermission } = usePermissions();
   const canSave = hasPermission("inventory", "create");
   const [shelf, setShelf] = useState<"RM" | "WIP" | "FG">("RM");
+  // Kept here, not in the tab: changing tabs must not lose what was typed.
+  const [shelfCounts, setShelfCounts] = useState<Record<"WIP" | "FG", Record<string, string>>>({ WIP: {}, FG: {} });
+  useNavGuard(anyTyped(shelfCounts), "You have counted quantities that are not saved. Leave without saving?");
   const [ym, setYm] = useState(() => todayYmdMY().slice(0, 7));
   const validYm = /^\d{4}-(0[1-9]|1[0-2])$/.test(ym);
 
@@ -337,7 +342,7 @@ export default function StockTakePage() {
         ))}
       </div>
 
-      {shelf !== "RM" ? <ShelfCount key={shelf} kind={shelf} canSave={canSave} /> : <>
+      {shelf !== "RM" ? <ShelfCount key={shelf} kind={shelf} canSave={canSave} counted={shelfCounts[shelf]} setCounted={(change) => setShelfCounts((s) => ({ ...s, [shelf]: change(s[shelf]) }))} /> : <>
       {/* Types — shared by the count sheet and the usage table. */}
       <Card>
         <CardContent className="pt-4">
