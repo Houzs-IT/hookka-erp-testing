@@ -56,6 +56,7 @@ import { deriveBarcodeToken } from "@/lib/job-card-id";
 import { parseWorkOrderCode } from "@/lib/work-order-code";
 import { deriveWipName } from "@/lib/wip-name";
 import { todayYmdMY } from "@/lib/utils";
+import { ask, replyOrder, takeUnlessOlder } from "./reply-order";
 import { z } from "zod";
 import { DeptDayCard, type DeptDay } from "./dept-day-card";
 import { DeptCompletedCard } from "./dept-completed-card";
@@ -640,7 +641,9 @@ export default function WorkerScanPage() {
 
   // Guarded — a failed today-snapshot must not break the scanner,
   // which is the primary purpose of this page.
+  const todayOrder = useRef(replyOrder());
   const loadToday = useCallback(async () => {
+    const n = ask(todayOrder.current);
     try {
       const d = todayYmdMY();
       const res = await workerFetch(
@@ -648,7 +651,7 @@ export default function WorkerScanPage() {
       );
       const raw = await res.json();
       const j = HistoryEnvelope.parse(raw);
-      if (j.success) setToday(j.data as TodaySnapshot);
+      if (j.success && takeUnlessOlder(todayOrder.current, n)) setToday(j.data as TodaySnapshot);
     } catch {
       /* leave today null — snapshot section just won't render */
     }
