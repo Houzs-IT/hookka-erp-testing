@@ -3,6 +3,14 @@
 // server takes for one order: a full department is over a thousand pieces.
 import { MAX_REQUEST_LINES, MAX_WORK_ORDER_CARDS } from "./work-order-code";
 
+/** What one line still has to make for the orders due up to `day` (all when
+ *  empty). Making that many reaches exactly those orders: the earliest are
+ *  always served first. An order without a date counts only in "all". */
+export function toMakeUpTo(row: { toMakeQty: number; orders: { due: string | null; qty: number; status: string; covered: boolean }[] }, day: string): number {
+  if (!day) return row.toMakeQty;
+  return row.orders.reduce((n, o) => n + (o.status === "OPEN" && !o.covered && o.due && o.due <= day ? o.qty : 0), 0);
+}
+
 /** Shares lines between people: a line marked `into: 3` goes a third to each of
  *  three groups, a line without it stays whole in the first. */
 export function shareLines<T extends { qty?: number }>(lines: { line: T; into: number }[]): T[][] {

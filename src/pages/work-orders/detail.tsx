@@ -10,6 +10,7 @@ import { invalidateCachePrefix, isUnknownOutcome, useCachedJson } from "@/lib/ca
 import { usePermissions } from "@/lib/use-permission";
 import type { WorkOrderReduceBody } from "@/lib/work-order-types";
 import { CompletePieces } from "./CompletePieces";
+import { ProductionDate } from "./ProductionDate";
 import { openPaper, printOrders } from "./print";
 import { SOURCE, STATUS, TOUCHED, dmy, type OrderDetail } from "./shared";
 
@@ -72,15 +73,16 @@ export default function ProductionOrderDetailPage() {
         <Button variant="ghost" size="sm" aria-label="Back" onClick={() => navigate("/production/orders")}><ArrowLeft className="h-4 w-4" /></Button>
         <div className="mr-auto">
           <h1 className="flex items-center gap-2 text-xl font-bold text-[#1F1D1B]">{o.orderNo}<span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS[o.status].cls}`}>{STATUS[o.status].label}</span></h1>
-          <p className="text-xs text-[#6B7280]">{o.deptName} · {o.doneQty} of {o.qty} done · opened from {SOURCE[o.source]} on {dmy(o.createdAt)} by {o.createdByName}{o.dueDate ? ` · finish by ${dmy(o.dueDate)}` : ""}{o.sentAt ? ` · sent ${dmy(o.sentAt)}${o.sentByName ? ` by ${o.sentByName}` : ""}` : ""}{o.cancelledAt ? ` · cancelled ${dmy(o.cancelledAt)}${o.cancelledByName ? ` by ${o.cancelledByName}` : ""}` : ""}</p>
+          <p className="text-xs text-[#6B7280]">{o.deptName} · {o.doneQty} of {o.qty} done · opened from {SOURCE[o.source]} on {dmy(o.createdAt)} by {o.createdByName}{o.sentAt ? ` · sent ${dmy(o.sentAt)}${o.sentByName ? ` by ${o.sentByName}` : ""}` : ""}{o.cancelledAt ? ` · cancelled ${dmy(o.cancelledAt)}${o.cancelledByName ? ` by ${o.cancelledByName}` : ""}` : ""}</p>
         </div>
+        {(live ? canEdit : !!o.dueDate) && <label className="flex items-center gap-1.5 text-xs text-[#6B7280]">Production date <ProductionDate key={o.dueDate} order={o} canEdit={canEdit} onSaved={saved} /></label>}
         {canEdit && live && !completing && !edit && <Button variant="outline" size="sm" disabled={busy} onClick={() => setCompleting(true)}>Complete pieces</Button>}
         {canEdit && live && !completing && !edit && <Button variant="outline" size="sm" disabled={busy} onClick={() => setEdit({})}>Change quantity</Button>}
         {canEdit && live && <Button variant="outline" size="sm" disabled={busy} onClick={() => void cancel()}>Cancel order</Button>}
         {canEdit && live && !o.sentAt && <Button variant="outline" size="sm" disabled={busy} onClick={() => void act("send", `${o.orderNo} marked sent.`)}>Mark sent</Button>}
         <Button size="sm" onClick={() => { const w = openPaper(); if (w) printOrders(w, [o]); else toast.error("The browser blocked the print window. Allow pop-ups for this site."); }} className="bg-[#6B5C32] text-white hover:bg-[#5a4d2a]"><Printer className="mr-1 h-4 w-4" />Print</Button>
       </div>
-      {live && o.dueDate && o.firstDue && o.firstDue < o.dueDate && <p className="rounded-md border border-[#E6C3BC] bg-[#FBF2F0] px-3 py-2 text-sm text-[#9A3A2D]">A piece must be delivered on {dmy(o.firstDue)}, before this order's finish-by date {dmy(o.dueDate)}. Change the date in the Production Orders list.</p>}
+      {live && o.dueDate && o.firstDue && o.firstDue < o.dueDate && <p className="rounded-md border border-[#E6C3BC] bg-[#FBF2F0] px-3 py-2 text-sm text-[#9A3A2D]">A piece must be delivered on {dmy(o.firstDue)}, before this order's production date {dmy(o.dueDate)}.</p>}
       {live && o.heldQty > 0 && <p className="rounded-md border border-[#E8D9A8] bg-[#FAEFCB] px-3 py-2 text-sm text-[#7A5B12]">{o.heldQty} piece{o.heldQty === 1 ? "" : "s"} can't be made now because the sales order is on hold. Open a line to see which.</p>}
       {live && short.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E8D9A8] bg-[#FAEFCB] px-3 py-2 text-sm text-[#7A5B12]">

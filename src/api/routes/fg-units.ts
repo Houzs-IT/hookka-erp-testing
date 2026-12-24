@@ -110,6 +110,16 @@ type DeliveryHubMini = {
   shortName: string | null;
 };
 
+/** A unit with the hub and customer of the order that has the piece NOW. The
+ *  ones stamped on the unit are the stock order's when the piece came from
+ *  stock. */
+const UNIT_SQL = `SELECT fg.*, COALESCE(so.hubName, co.hubName) AS "resolvedHub",
+                COALESCE(so.customerName, co.customerName) AS "resolvedCustomer"
+         FROM fg_units fg
+         LEFT JOIN production_orders po ON po.id = fg.poId
+         LEFT JOIN sales_orders so ON so.id = COALESCE(po.salesOrderId, fg.soId)
+         LEFT JOIN consignment_orders co ON co.id = po.consignmentOrderId`;
+
 function rowToFGUnit(r: FGUnitRow) {
   // Build the object with optional fields only when set — matches the
   // in-memory FGUnit shape (undefined vs empty string).
@@ -465,7 +475,7 @@ export async function generateFGUnitsForPO(
 
   // Idempotency check — return existing set untouched
   const existingRes = await db
-    .prepare("SELECT * FROM fg_units WHERE poId = ? ORDER BY id ASC")
+    .prepare(`${UNIT_SQL} WHERE fg.poId = ? ORDER BY fg.id ASC`)
     .bind(poId)
     .all<FGUnitRow>();
   const existing = existingRes.results ?? [];
@@ -563,7 +573,7 @@ export async function generateFGUnitsForPO(
   if (statements.length > 0) await db.batch(statements);
 
   const createdRes = await db
-    .prepare("SELECT * FROM fg_units WHERE poId = ? ORDER BY id ASC")
+    .prepare(`${UNIT_SQL} WHERE fg.poId = ? ORDER BY fg.id ASC`)
     .bind(poId)
     .all<FGUnitRow>();
   const created = createdRes.results ?? [];
@@ -609,12 +619,7 @@ app.get("/", async (c) => {
   // SO's chosen hub (or the CO's for consignment-origin units); fall back to the
   // stored value only when the order carries no hub. Makes every sticker reflect
   // the real branch AND follow Sales Order edits, no backfill. (2026-06-05)
-  const sql = `SELECT fg.*, COALESCE(so.hubName, co.hubName) AS "resolvedHub",
-                COALESCE(so.customerName, co.customerName) AS "resolvedCustomer"
-         FROM fg_units fg
-         LEFT JOIN production_orders po ON po.id = fg.poId
-         LEFT JOIN sales_orders so ON so.id = COALESCE(po.salesOrderId, fg.soId)
-         LEFT JOIN consignment_orders co ON co.id = po.consignmentOrderId
+  const sql = `${UNIT_SQL}
         ${where} ORDER BY fg.id ASC`;
 
   const res = await c.var.DB.prepare(sql)
@@ -648,7 +653,7 @@ app.get("/ledger-reconciliation", async (c) => {
 // shape (no PII) and the full operational shape.
 app.get("/:id", async (c) => {
   const id = c.req.param("id");
-  const unit = await c.var.DB.prepare("SELECT * FROM fg_units WHERE id = ?")
+  const unit = await c.var.DB.prepare(`${UNIT_SQL} WHERE fg.id = ?`)
     .bind(id)
     .first<FGUnitRow>();
   if (!unit) {
@@ -1224,7 +1229,7 @@ app.post("/scan", async (c) => {
     ),
   ]);
 
-  const updated = await c.var.DB.prepare("SELECT * FROM fg_units WHERE id = ?")
+  const updated = await c.var.DB.prepare(`${UNIT_SQL} WHERE fg.id = ?`)
     .bind(unit.id)
     .first<FGUnitRow>();
   return c.json({ success: true, data: updated ? rowToFGUnit(updated) : null });

@@ -6529,7 +6529,7 @@
    "method": "POST",
    "path": "/api/fg-units/backfill-batch-link",
    "module": "fg-units",
-   "file": "src/api/routes/fg-units.ts:1004",
+   "file": "src/api/routes/fg-units.ts:1009",
    "permissions": [
     "fg-units:update"
    ],
@@ -6545,7 +6545,7 @@
    "method": "POST",
    "path": "/api/fg-units/backfill-dedupe-fg-units",
    "module": "fg-units",
-   "file": "src/api/routes/fg-units.ts:687",
+   "file": "src/api/routes/fg-units.ts:692",
    "permissions": [
     "fg-units:update"
    ],
@@ -6568,7 +6568,7 @@
    "method": "POST",
    "path": "/api/fg-units/backfill-hub",
    "module": "fg-units",
-   "file": "src/api/routes/fg-units.ts:813",
+   "file": "src/api/routes/fg-units.ts:818",
    "permissions": [
     "fg-units:create"
    ],
@@ -6584,7 +6584,7 @@
    "method": "POST",
    "path": "/api/fg-units/generate/:poId",
    "module": "fg-units",
-   "file": "src/api/routes/fg-units.ts:786",
+   "file": "src/api/routes/fg-units.ts:791",
    "permissions": [
     "fg-units:create"
    ],
@@ -6600,7 +6600,7 @@
    "method": "POST",
    "path": "/api/fg-units/scan",
    "module": "fg-units",
-   "file": "src/api/routes/fg-units.ts:1064",
+   "file": "src/api/routes/fg-units.ts:1069",
    "permissions": [
     "fg-units:create"
    ],
@@ -6620,7 +6620,7 @@
    "method": "POST",
    "path": "/api/fg-units/seed-stock-events",
    "module": "fg-units",
-   "file": "src/api/routes/fg-units.ts:901",
+   "file": "src/api/routes/fg-units.ts:906",
    "permissions": [
     "fg-units:update"
    ],
@@ -16328,7 +16328,7 @@
    "method": "PUT",
    "path": "/api/stock-count/count",
    "module": "stock-count",
-   "file": "src/api/routes/stock-count.ts:243",
+   "file": "src/api/routes/stock-count.ts:244",
    "permissions": [
     "inventory:create"
    ],
@@ -16366,7 +16366,7 @@
    "method": "POST",
    "path": "/api/stock-count/shelf",
    "module": "stock-count",
-   "file": "src/api/routes/stock-count.ts:285",
+   "file": "src/api/routes/stock-count.ts:286",
    "permissions": [
     "inventory:create"
    ],
@@ -16402,7 +16402,7 @@
    "method": "PUT",
    "path": "/api/stock-count/uom-factor",
    "module": "stock-count",
-   "file": "src/api/routes/stock-count.ts:364",
+   "file": "src/api/routes/stock-count.ts:365",
    "permissions": [
     "inventory:create"
    ],

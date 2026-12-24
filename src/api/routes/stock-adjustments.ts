@@ -53,7 +53,7 @@ import { offerFinishedToOrders, offerStockToOrders, refreshAfterPieces, spareAct
 import { loadOutOrders, planDamaged, type DamagedPlan } from "../lib/order-pieces";
 import { ensurePendingMigrations } from "./production-orders/_helpers";
 import { isDeadStockOrder } from "../lib/dead-stock-marks";
-import type { FinishedGiven } from "../lib/fg-offer";
+import { describeGiven, type FinishedGiven } from "../lib/fg-offer";
 import { applyDeadStockFg, loadDeadStockOptions, loadDeadStockShelf, type DeadStockLine } from "../lib/dead-stock-fg";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
 
@@ -359,7 +359,7 @@ app.post("/fg-bulk", async (c) => {
     });
     await dropFgStockSnapshot(c.var.DB, getOrgId(c));
   }
-  return c.json({ success: true, data: out.saved, given, replayed: out.replayed }, out.replayed ? 200 : 201);
+  return c.json({ success: true, data: out.saved, given, notes: describeGiven(given), replayed: out.replayed }, out.replayed ? 200 : 201);
 });
 
 // ---------------------------------------------------------------------------

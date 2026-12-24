@@ -433,7 +433,8 @@ export const SCREENS: ScreenEntry[] = [
     sections: ["New Production Order", "Orders need", "In stock", "On order", "To make", "Expected DD", "Customer DD", "Make now"],
     actions: [
       { label: "Fill in all to make", kind: "button", does: "Types the still-to-make quantity into every row of the open department.", permission: "production-orders:create" },
-      { label: "Finish by", kind: "filter", does: "Due date for pieces made for stock." },
+      { label: "Production date", kind: "filter", does: "The day the department is to make this order." },
+      { label: "Orders due up to", kind: "filter", does: "Only counts the orders due up to that day." },
       { label: "Create", kind: "button", does: "Creates one production order per department that has a quantity (POST /api/work-orders).", permission: "production-orders:create", sideEffects: "More than the orders need becomes stock orders; when finished the pieces go to WIP stock." },
       { label: "Create and mark sent", kind: "button", does: "Creates the orders and marks them as handed to the department.", permission: "production-orders:create", sideEffects: "The pieces show as Sent on the production schedule." },
     ],

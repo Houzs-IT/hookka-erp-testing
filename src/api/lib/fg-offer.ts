@@ -11,7 +11,7 @@
 //
 // Only an order nothing was made for is given one, and only while its Fabric
 // Cutting is not Sent (owner 2026-12-24). Other departments' Sent does not
-// matter. A piece on a production order stays there: take it off that first. A sofa's Fabric Cutting is one card for
+// matter. What it has on a production order comes off that order. A sofa's Fabric Cutting is one card for
 // the whole set, so a sofa takes found pieces only when they cover the set.
 // ---------------------------------------------------------------------------
 import { cascadePoCompletionToSO } from "../routes/production-orders/_helpers";
@@ -29,9 +29,20 @@ import { abortIf, col, ensureWorkOrderTables, num, str, type Row } from "./work-
 const marks = (n: number): string => Array(n).fill("?").join(",");
 /** True for a card that keeps its order from being given a found piece. */
 const TOUCHED = `(jc.status <> 'WAITING' OR (jc.department_code = 'FAB_CUT' AND COALESCE(jc.distributed_at, '') <> '')
-  OR EXISTS (SELECT 1 FROM work_order_cards w WHERE w.active = 1 AND w.job_card_id = jc.id))`;
+  OR EXISTS (SELECT 1 FROM work_order_cards w JOIN work_order_scans s ON s.request_id = w.claim_id
+              WHERE w.active = 1 AND w.job_card_id = jc.id AND s.result_json IS NULL))`;
 
-export type FinishedGiven = { salesOrderId: string; orderNo: string; replaced: string; piece: string; productCode: string };
+export type FinishedGiven = { salesOrderId: string; orderNo: string; replaced: string; piece: string; productCode: string; offOrders: string[] };
+
+/** One line per order, for the message after saving. */
+export function describeGiven(given: FinishedGiven[]): string[] {
+  const byOrder = new Map<string, FinishedGiven[]>();
+  for (const g of given) byOrder.set(g.orderNo, [...(byOrder.get(g.orderNo) ?? []), g]);
+  return [...byOrder].map(([no, list]) => {
+    const off = [...new Set(list.flatMap((g) => g.offOrders))].sort();
+    return `${no} is filled from stock: ${list.map((g) => g.productCode).join(", ")}. It is on Pending Delivery once every piece is ready.${off.length ? ` Its pieces came off ${off.join(", ")}; print ${off.length === 1 ? "it" : "them"} again.` : ""}`;
+  });
+}
 
 const specOf = (r: Row): DeadStockSpec => ({
   sizeCode: str(col(r, "size_code")), sizeLabel: str(col(r, "size_label")), fabricCode: str(col(r, "fabric_code")),
@@ -93,8 +104,17 @@ export async function offerFinished(rawDb: D1Database, orgId: string, actor: Spa
     const lines = await db.prepare("SELECT id, line_no FROM sales_order_items WHERE sales_order_id = ?").bind(soId).all<Row>();
     const itemOf = new Map((lines.results ?? []).map((l) => [num(col(l, "line_no")), str(l.id)]));
     const poIds = pairs.map((p) => str(p.row.id));
+    const onOrder = await db
+      .prepare(
+        `SELECT DISTINCT o.id, o.order_no, w.production_order_id FROM work_order_cards w JOIN work_orders o ON o.id = w.work_order_id
+          WHERE w.active = 1 AND w.production_order_id IN (${marks(poIds.length)})`,
+      )
+      .bind(...poIds)
+      .all<Row>();
+    const on = onOrder.results ?? [], workOrders = [...new Set(on.map((r) => str(r.id)))];
     const names = pairs.map(({ row, piece }) => ({
       salesOrderId: soId, orderNo: soNo, replaced: str(col(row, "po_no")), piece: piece.poNo ?? piece.id, productCode: piece.productCode,
+      offOrders: on.filter((r) => str(col(r, "production_order_id")) === str(row.id)).map((r) => str(col(r, "order_no"))),
     }));
     try {
       await db.batch([
@@ -119,6 +139,15 @@ export async function offerFinished(rawDb: D1Database, orgId: string, actor: Spa
             db.prepare("UPDATE job_cards SET status = 'CANCELLED' WHERE production_order_id = ? AND status = 'WAITING'").bind(poId),
           ];
         }),
+        db.prepare(`UPDATE work_order_cards SET active = 0, closed_reason = 'REMOVED' WHERE active = 1 AND production_order_id IN (${marks(poIds.length)})`).bind(...poIds),
+        // Nothing left on it: the production order is over.
+        ...workOrders.map((id) =>
+          db
+            .prepare(
+              `UPDATE work_orders SET cancelled_at = ?, cancelled_by_name = ? WHERE id = ? AND cancelled_at IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM work_order_cards w WHERE w.work_order_id = work_orders.id AND COALESCE(w.closed_reason, '') <> 'REMOVED')`,
+            )
+            .bind(now, actor.name, id)),
         db
           .prepare(
             `INSERT INTO so_status_changes (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
@@ -137,6 +166,11 @@ export async function offerFinished(rawDb: D1Database, orgId: string, actor: Spa
     given.push(...names);
     await cascadePoCompletionToSO(db, soId);
   }
-  if (given.length > 0) await invalidateOrderCascadeSnapshots(rawDb, orgId, "sales");
+  if (given.length > 0) {
+    await invalidateOrderCascadeSnapshots(rawDb, orgId, "sales");
+    // Served stale once by design: the first look at Pending Delivery after the
+    // save would still show the order under Planning.
+    await rawDb.prepare("DELETE FROM delivery_ready_planning_snapshot WHERE org_id = ?").bind(orgId).run().catch(() => undefined);
+  }
   return given;
 }

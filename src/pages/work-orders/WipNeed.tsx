@@ -18,14 +18,14 @@ import {
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { usePermissions } from "@/lib/use-permission";
 import { canMakeStock } from "@/lib/work-order-code";
-import { shareLines, splitLines } from "@/lib/work-order-split";
+import { shareLines, splitLines, toMakeUpTo } from "@/lib/work-order-split";
 import { DEPTS, TOUCHED, createOrder, deptLabel, dmy, type CreateLine, type NeedOrder, type NeedResponse, type NeedRow } from "./shared";
 import type { WorkOrderMaterialsResult } from "@/lib/work-order-types";
 
 type Extra = { uid: number; dept: string; pick: SparePick; qty: string };
 /** What was typed for one row; kept while other departments are open. */
 type Typed = { dept: string; key: string; qty: string; toMake: number; into?: number };
-type Row = NeedRow & { ordersText: string };
+type Row = NeedRow & { ordersText: string; nowQty: number };
 const FIELDS: { key: PickField; label: string }[] = [
   { key: "model", label: "Model" }, { key: "part", label: "Part" }, { key: "size", label: "Size" }, { key: "height", label: "Total height" },
   { key: "divan", label: "Divan height" }, { key: "fabric", label: "Fabric" },
@@ -43,6 +43,8 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
   const [allExtras, setExtras] = useState<Extra[]>([]);
   const [dueDate, setDueDate] = useState("");
   const [split, setSplit] = useState("");
+  // Only the orders due up to this day; the later ones wait for the next round.
+  const [upTo, setUpTo] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // One id per exact set of lines: a retry is not created twice.
@@ -61,7 +63,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
     const next = { ...t };
     for (const r of ticked) {
       const now = next[idOf(r.key)];
-      const qty = (whole(now?.qty ?? "") ?? 0) > 0 ? now!.qty : String(r.toMakeQty);
+      const qty = (whole(now?.qty ?? "") ?? 0) > 0 ? now!.qty : String(r.nowQty);
       next[idOf(r.key)] = { dept, key: r.key, qty, toMake: r.toMakeQty, into };
     }
     return next;
@@ -105,7 +107,11 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
     setExtras((prev) => [...prev, { uid: ++uid.current, dept, pick, qty: "1" }]);
   }
 
-  const rows = useMemo<Row[]>(() => (data?.data ?? []).map((r) => ({ ...r, ordersText: [...new Set(r.orders.map((o) => o.poNo))].join(", ") })), [data]);
+  // A line leaves the list once everything it needs is ordered or in stock.
+  const [showAll, setShowAll] = useState(false);
+  const allRows = useMemo<Row[]>(() => (data?.data ?? []).map((r) => ({ ...r, nowQty: toMakeUpTo(r, upTo), ordersText: [...new Set(r.orders.map((o) => o.poNo))].join(", ") })), [data, upTo]);
+  const rows = useMemo(() => (showAll ? allRows : allRows.filter((r) => r.nowQty > 0)), [allRows, showAll]);
+  const covered = allRows.filter((r) => r.nowQty === 0).length;
   const problem = (t: Typed | undefined): string => {
     if (!t?.qty.trim()) return "";
     const n = whole(t.qty);
@@ -217,7 +223,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
     { key: "needQty", label: "Orders need", width: "100px", align: "right", sortable: true },
     { key: "stockQty", label: "In stock", width: "85px", align: "right", sortable: true },
     { key: "onOrderQty", label: "On order", width: "85px", align: "right", sortable: true },
-    { key: "toMakeQty", label: "To make", width: "85px", align: "right", sortable: true, render: (_v, r) => <b className={r.toMakeQty ? "text-[#9A3A2D]" : "text-[#4F7C3A]"}>{r.toMakeQty}</b> },
+    { key: "nowQty", label: "To make", width: "95px", align: "right", sortable: true, render: (_v, r) => <><b className={r.nowQty ? "text-[#9A3A2D]" : "text-[#4F7C3A]"}>{r.nowQty}</b>{r.nowQty !== r.toMakeQty && <span className="text-xs text-[#6B7280]" title="All dates"> of {r.toMakeQty}</span>}</> },
     { key: "firstDue", label: "Expected DD", width: "110px", sortable: true, render: (_v, r) => dmy(r.firstDue) },
     { key: "firstDelivery", label: "Customer DD", width: "115px", sortable: true, render: (_v, r) => dmy(r.firstDelivery) },
     ...(canCreate ? [{ key: "make", label: "Make now", width: "170px", render: (_v: unknown, r: Row) => {
@@ -246,12 +252,13 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle>{deptLabel(dept)}: {rows.reduce((n, r) => n + r.toMakeQty, 0)} to make</CardTitle>
+            <CardTitle>{deptLabel(dept)}: {rows.reduce((n, r) => n + r.nowQty, 0)} to make{upTo && ` by ${dmy(upTo)}`}</CardTitle>
             {canCreate && (
               <div className="flex flex-wrap items-center gap-2">
-                <label className="flex items-center gap-1.5 text-xs text-[#6B7280]">Finish by <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="h-8 w-36 text-xs" /></label>
+                <label className="flex items-center gap-1.5 text-xs text-[#6B7280]" title="Leave empty for every order. Goes by the Expected DD.">Orders due up to <Input type="date" value={upTo} onChange={(e) => { shown.current = null; setTicked([]); setUpTo(e.target.value); }} className="h-8 w-36 text-xs" /></label>
+                <label className="flex items-center gap-1.5 text-xs text-[#6B7280]">Production date <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="h-8 w-36 text-xs" /></label>
                 <label className="flex items-center gap-1.5 text-xs text-[#6B7280]" title="Leave empty for one order; over 1000 pieces it is split by itself">Pieces per order <Input type="number" min="1" value={split} placeholder="All" onChange={(e) => setSplit(e.target.value)} className="h-8 w-20 text-xs" /></label>
-                <Button variant="outline" size="sm" disabled={saving || !rows.some((r) => r.toMakeQty)} onClick={() => (ticked.length ? ticked : shown.current ?? rows).filter((r) => r.toMakeQty).forEach((r) => type(r, String(r.toMakeQty)))}>{ticked.length ? `Fill in ${ticked.length} ticked` : "Fill in all to make"}</Button>
+                <Button variant="outline" size="sm" disabled={saving || !rows.some((r) => r.nowQty)} onClick={() => (ticked.length ? ticked : shown.current ?? rows).filter((r) => r.nowQty).forEach((r) => type(r, String(r.nowQty)))}>{ticked.length ? `Fill in ${ticked.length} ticked` : "Fill in all to make"}</Button>
                 {ticked.length > 0 && (
                   <label className="flex items-center gap-1.5 text-xs text-[#6B7280]" title="Two people on the same piece: each gets an order with its own barcode">Share ticked between
                     <select className={sel} value="" disabled={saving} onChange={(e) => share(Number(e.target.value))}>
@@ -269,6 +276,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
           <p className="text-xs text-[#6B7280]">
             {allowStock ? "You can make more than the orders need. The rest goes to stock and the next order that fits uses it." : `${deptLabel(dept)} follows the order, so only pieces for orders can be made.`}
             {plan.length > 1 && <span className="ml-1">Each department gets its own: {plan.map((d) => `${deptLabel(d.code)} ${d.pieces}`).join(", ")}.</span>}
+            {covered > 0 && <label className="ml-2 inline-flex items-center gap-1"><input type="checkbox" checked={showAll} onChange={(e) => { shown.current = null; setTicked([]); setShowAll(e.target.checked); }} />Also show the {covered} {upTo ? "due later, ordered or in stock" : "already ordered or in stock"}</label>}
             {toStock > 0 && <b className="ml-1 text-[#6B5C32]">{toStock} will go to stock.</b>}
           </p>
           {materials?.map(({ dept: d, result }) => <MaterialCheck key={d} name={deptLabel(d)} result={result} />)}

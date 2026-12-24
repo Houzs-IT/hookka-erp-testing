@@ -248,7 +248,7 @@ export async function loadNeed(rawDb: D1Database, orgId: string): Promise<Map<st
       const wanted = str(col(sos.get(order.soId) ?? {}, "customer_delivery_date")).slice(0, 10);
       if (wanted && (!row.firstDelivery || wanted < row.firstDelivery)) row.firstDelivery = wanted;
       row.orders.push({
-        jobCardId: card.id, poNo: order.poNo, customer: order.customer, due: order.due || null, qty: card.qty, status: state,
+        jobCardId: card.id, poNo: order.poNo, customer: order.customer, due: order.due || null, qty: card.qty, status: state, covered: !!cover,
       });
       if (state === "OPEN") g.open.push({ card, order, covered: !!cover });
     }

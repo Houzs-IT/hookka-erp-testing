@@ -110,7 +110,10 @@ t("the packing sticker names the customer who got the piece, not the stock order
   assert.equal(res.status, 200, await res.clone().text());
   const { data } = await res.json();
   assert.ok(data.length > 0);
-  assert.deepEqual([...new Set(data.map((u) => `${u.customerName}|${u.customerHub}`))], ["Cust|Cust KL"]);
+  // The print page asks for the units through "generate", which returns the ones there are.
+  const made = await (await app.request(`/fg/generate/${piece.id}`, { method: "POST" })).json();
+  assert.equal(made.data.length, data.length, JSON.stringify(made));
+  for (const units of [data, made.data]) assert.deepEqual([...new Set(units.map((u) => `${u.customerName}|${u.customerHub}`))], ["Cust|Cust KL"]);
 });
 
 test("a seat size saved with its inch mark is not printed with two", () => {
@@ -123,4 +126,25 @@ test("a bed from stock is labelled with the order that has it; on the shelf, wit
   assert.equal(fgStickerFromUnit(unit, { itemCategory: "BEDFRAME", salesOrderNo: "SO-1" }).salesOrderNo, "SO-1");
   assert.equal(fgStickerFromUnit(unit, { itemCategory: "BEDFRAME" }).salesOrderNo, "SOH-2612-020-01");
   assert.equal(fgStickerFromUnit({ id: "u", poNo: "SO-2-03" }, { itemCategory: "BEDFRAME", salesOrderNo: "SO-2" }).salesOrderNo, "SO-2-03");
+});
+
+t("on a production order but not made: the pieces come off it, and an empty one is over", async (db, call) => {
+  const { ensureWorkOrderTables } = await import("../src/api/lib/work-order-tables.ts");
+  await open(db, call, "a", "2027-01-01");
+  await open(db, call, "other", "2027-05-01", { gap: 14 });
+  await ensureWorkOrderTables(db);
+  const cards = (so) => all(db, "SELECT jc.id, jc.production_order_id AS po FROM job_cards jc JOIN production_orders p ON p.id = jc.production_order_id WHERE p.sales_order_id = ? AND jc.department_code = 'WOOD_CUT'", so);
+  const put = (wo, no, list) => {
+    db.raw.prepare("INSERT INTO work_orders (id, org_id, order_no, barcode_token, dept_code, source, request_id, request_json, result_json, created_at) VALUES (?, 'hookka', ?, ?, 'WOOD_CUT', 'MRP', ?, '{}', '{}', '2026-12-24')").run(wo, no, wo, wo);
+    for (const c of list) db.raw.prepare("INSERT INTO work_order_cards (work_order_id, job_card_id, line_no, production_order_id, qty, added_status) VALUES (?, ?, 1, ?, 1, 'WAITING')").run(wo, c.id, c.po);
+  };
+  const [first, ...rest] = cards("a");
+  put("w1", "PRD-1", [first, ...cards("other")]);
+  if (rest.length) put("w2", "PRD-2", rest);
+  const r = await save(call, [BED]);
+  assert.equal(r.body.given.length, 1);
+  assert.match(r.body.notes[0], /PRD-1/);
+  assert.equal(one(db, "SELECT cancelled_at AS c FROM work_orders WHERE id = 'w1'").c, null);
+  if (rest.length) assert.ok(one(db, "SELECT cancelled_at AS c FROM work_orders WHERE id = 'w2'").c);
+  assert.equal(one(db, "SELECT COUNT(*) AS n FROM work_order_cards WHERE active = 1 AND production_order_id = ?", first.po).n, 0);
 });
