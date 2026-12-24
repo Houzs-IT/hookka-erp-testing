@@ -2178,8 +2178,8 @@ async function completeCartonPillows(
       const after = await recomputePoStatusAndProgress(db, sib.id);
       if (after?.after?.status === "COMPLETED") {
         await postProductionOrderCompletion(db, sib.id);
-        await cascadePoCompletionToSO(db, sib.salesOrderId);
-        await cascadePoCompletionToCO(db, sib.consignmentOrderId);
+        await cascadePoCompletionToSO(db, [sib.salesOrderId]);
+        await cascadePoCompletionToCO(db, [sib.consignmentOrderId]);
       }
     }
     await cascadeUpholsteryToSO(db, po.id);
@@ -2706,10 +2706,10 @@ app.post("/:id/scan-complete", async (c) => {
     // the SO/CO cascade so order progression sees the freshly created inventory.
     // Idempotent — safe on re-entry.
     await postProductionOrderCompletion(db, target.po.id);
-    await cascadePoCompletionToSO(db, target.po.salesOrderId);
+    await cascadePoCompletionToSO(db, [target.po.salesOrderId]);
     // CO-parity twin — fires on POs whose parent is a CO (consignmentOrderId
     // set, salesOrderId NULL). The SO call above no-ops in that case.
-    await cascadePoCompletionToCO(db, target.po.consignmentOrderId);
+    await cascadePoCompletionToCO(db, [target.po.consignmentOrderId]);
   }
   await cascadeUpholsteryToSO(db, target.po.id);
   await cascadeUpholsteryToCO(db, target.po.id);
@@ -3024,8 +3024,8 @@ app.post("/:id/scan-complete-dept", async (c) => {
   }
   if (recomputed?.after?.status === "COMPLETED") {
     await postProductionOrderCompletion(db, poId);
-    await cascadePoCompletionToSO(db, po.salesOrderId);
-    await cascadePoCompletionToCO(db, po.consignmentOrderId);
+    await cascadePoCompletionToSO(db, [po.salesOrderId]);
+    await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
   }
   await cascadeUpholsteryToSO(db, poId);
   await cascadeUpholsteryToCO(db, poId);
@@ -3506,8 +3506,8 @@ app.post("/:id/scan-complete-shared", async (c) => {
   }
   if (recomputed?.after?.status === "COMPLETED") {
     await postProductionOrderCompletion(db, poId);
-    await cascadePoCompletionToSO(db, po.salesOrderId);
-    await cascadePoCompletionToCO(db, po.consignmentOrderId);
+    await cascadePoCompletionToSO(db, [po.salesOrderId]);
+    await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
   }
   await cascadeUpholsteryToSO(db, poId);
   await cascadeUpholsteryToCO(db, poId);

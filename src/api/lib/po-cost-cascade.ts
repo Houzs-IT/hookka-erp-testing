@@ -307,7 +307,7 @@ function collectTreeMaterials(
 // Optional read-through cache for BULK callers (the MRP walks ~500 production
 // orders in one request). Every map is pre-loaded once by the caller; a miss
 // in a provided map means "no such row" (no DB fallback), so a cached run
-// issues no per-PO queries for these four tables. Single-PO callers (the
+// issues no per-PO queries for these tables. Single-PO callers (the
 // consume path) pass nothing and behave exactly as before.
 export type BomResolveCache = {
   versionsByProductId: Map<string, BomVersionRow>;
@@ -316,10 +316,22 @@ export type BomResolveCache = {
   rmByItemCode: Map<string, Record<string, unknown>>;
   rmByDescriptionLower: Map<string, Record<string, unknown>>;
   kitsByParent: Map<string, Record<string, unknown>[]>;
+  componentsByProductId: Map<string, BomComponentRow[]>;
+  variantsConfig: string | null;
 };
 
+const BOM_COMPONENT_COLUMNS = "id, productId, materialCategory, materialName, qtyPerUnit, unit, wastePct";
+
+async function loadVariantsConfig(db: D1Database): Promise<string | null> {
+  const row = await db
+    .prepare("SELECT value FROM kv_config WHERE key = ?")
+    .bind("variants-config")
+    .first<{ value: string }>();
+  return row?.value ?? null;
+}
+
 export async function loadBomResolveCache(db: D1Database): Promise<BomResolveCache> {
-  const [vers, tpls, rms] = await Promise.all([
+  const [vers, tpls, rms, comps, variantsConfig] = await Promise.all([
     db
       .prepare("SELECT id, productId, productCode, status, tree FROM bom_versions WHERE status = 'ACTIVE'")
       .all<BomVersionRow>(),
@@ -329,6 +341,8 @@ export async function loadBomResolveCache(db: D1Database): Promise<BomResolveCac
       )
       .all<{ id: string; productCode: string | null; wipComponents: string | null }>(),
     db.prepare("SELECT * FROM raw_materials").all<Record<string, unknown>>(),
+    db.prepare(`SELECT ${BOM_COMPONENT_COLUMNS} FROM bom_components`).all<BomComponentRow>(),
+    loadVariantsConfig(db),
   ]);
   const cache: BomResolveCache = {
     versionsByProductId: new Map(),
@@ -337,7 +351,14 @@ export async function loadBomResolveCache(db: D1Database): Promise<BomResolveCac
     rmByItemCode: new Map(),
     rmByDescriptionLower: new Map(),
     kitsByParent: new Map(),
+    componentsByProductId: new Map(),
+    variantsConfig,
   };
+  for (const line of comps.results ?? []) {
+    const lines = cache.componentsByProductId.get(line.productId);
+    if (lines) lines.push(line);
+    else cache.componentsByProductId.set(line.productId, [line]);
+  }
   for (const v of vers.results ?? []) {
     if (v.productId && !cache.versionsByProductId.has(v.productId)) cache.versionsByProductId.set(v.productId, v);
     if (v.productCode && !cache.versionsByProductCode.has(v.productCode)) cache.versionsByProductCode.set(v.productCode, v);
@@ -423,7 +444,7 @@ async function resolveBomMaterialsRaw(
       const parsed = JSON.parse(version.tree);
       const acc: MaterialLine[] = [];
       collectTreeMaterials(parsed, acc, dims);
-      if (acc.length > 0) return await substituteAutoDetectMaterials(db, acc, po);
+      if (acc.length > 0) return await substituteAutoDetectMaterials(db, acc, po, cache);
     } catch {
       // fall through to bom_templates
     }
@@ -479,7 +500,7 @@ async function resolveBomMaterialsRaw(
             : undefined;
           collectTreeMaterials(root, acc, dims, owner);
         }
-        if (acc.length > 0) return await substituteAutoDetectMaterials(db, acc, po);
+        if (acc.length > 0) return await substituteAutoDetectMaterials(db, acc, po, cache);
       } catch {
         // fall through to bom_components
       }
@@ -488,13 +509,14 @@ async function resolveBomMaterialsRaw(
 
   // Fallback: bom_components table (flat list keyed by productId).
   if (po.productId) {
-    const bcRes = await db
-      .prepare(
-        "SELECT id, productId, materialCategory, materialName, qtyPerUnit, unit, wastePct FROM bom_components WHERE productId = ?",
-      )
-      .bind(po.productId)
-      .all<BomComponentRow>();
-    const rows = bcRes.results ?? [];
+    const rows = cache
+      ? cache.componentsByProductId.get(po.productId) ?? []
+      : (
+          await db
+            .prepare(`SELECT ${BOM_COMPONENT_COLUMNS} FROM bom_components WHERE productId = ?`)
+            .bind(po.productId)
+            .all<BomComponentRow>()
+        ).results ?? [];
     if (rows.length > 0) {
       return rows.map((r) => ({
         code: r.materialName,
@@ -533,15 +555,13 @@ async function resolveBoundLegSku(
   db: D1Database,
   itemCategory: string | null,
   legHeightInches: number,
+  cache?: BomResolveCache,
 ): Promise<string | null> {
-  const row = await db
-    .prepare("SELECT value FROM kv_config WHERE key = ?")
-    .bind("variants-config")
-    .first<{ value: string }>();
-  if (!row?.value) return null;
+  const config = cache ? cache.variantsConfig : await loadVariantsConfig(db);
+  if (!config) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(row.value);
+    parsed = JSON.parse(config);
   } catch {
     return null;
   }
@@ -585,13 +605,14 @@ async function substituteAutoDetectMaterials(
   db: D1Database,
   lines: MaterialLine[],
   po: ProductionOrderRow,
+  cache?: BomResolveCache,
 ): Promise<MaterialLine[]> {
   // Resolve the explicit leg SKU binding ONCE — po is fixed, and a BOM can
   // carry more than one LEG line (nested WIPs), so we avoid re-reading
   // kv_config per line.
   const boundLegSku =
     po.legHeightInches != null && po.legHeightInches > 0
-      ? await resolveBoundLegSku(db, po.itemCategory, po.legHeightInches)
+      ? await resolveBoundLegSku(db, po.itemCategory, po.legHeightInches, cache)
       : null;
 
   const out: MaterialLine[] = [];

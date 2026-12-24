@@ -82,8 +82,8 @@ test("what is undone depends on how far the card got", () => {
 });
 
 test("the upstream row is resolved in exactly one place", () => {
-  assert.match(SRC, /async function resolveUpstreamWip\(/);
-  const callers = SRC.match(/await resolveUpstreamWip\(/g) ?? [];
+  assert.match(SRC, /function resolveUpstreamWip\(/);
+  const callers = SRC.match(/= resolveUpstreamWip\(/g) ?? [];
   assert.equal(callers.length, 2, "the consume and the refund");
   // The merged-FC fallback ladder is the part that had drifted. One copy only.
   const ladders = SRC.match(/Last-resort fallback: any FC JC on this PO/g) ?? [];
@@ -96,7 +96,7 @@ test("the refund hands back what the consume took, from the same card", () => {
   // Both sides read label and quantity off ONE card. A refund that guesses the
   // quantity is how `wipQty - 1` was left behind on every merged card.
   const helper = SRC.slice(
-    SRC.indexOf("async function resolveUpstreamWip("),
+    SRC.indexOf("function resolveUpstreamWip("),
     SRC.indexOf("export async function applyWipInventoryChange"),
   );
   assert.match(helper, /return \{ label: upstreamLabel, wipQty: upstreamWipQty, side \};/);

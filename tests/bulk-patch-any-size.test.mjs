@@ -669,6 +669,104 @@ test("a single PATCH that runs out of fabric says how much is missing", async ()
   assert.match(body.movementErrors[0], /Not enough Fabric in stock — 1 short/);
 });
 
+// The Fab Cut card a Fab Sew card draws from, when its own branch names none. `found` is the label taken.
+const cutCard = (id, po, wipKey, wipQty) => ({ id, productionOrderId: po, departmentCode: "FAB_CUT", sequence: 0, wipKey, wipLabel: `${id} (FC)`, wipCode: id, wipQty, ...DONE });
+const SEW_FALLBACKS = {
+  "the cut of its own order, by key": (i) => ({
+    cards: [cutCard(`other${i}`, `po${i}`, "odd", 5), cutCard(`own${i}`, `po${i}`, `po${i}::NEW::F1::FAB_CUT`, 2)], found: `own${i}`,
+  }),
+  "the cut of its sofa set, by key": (i) => ({
+    cards: [cutCard(`other${i}`, `po${i}`, "odd", 5), cutCard(`set${i}`, `sib${i}`, `so${i}::NEW::F1::FAB_CUT`, 3)], found: `set${i}`,
+  }),
+  "any cut of its own order": (i) => ({
+    cards: [cutCard(`far${i}`, `sib${i}`, "odd", 5), cutCard(`own${i}`, `po${i}`, "odd", 4)], found: `own${i}`,
+  }),
+  "any cut of its sofa set": (i) => ({ cards: [cutCard(`far${i}`, `sib${i}`, "odd", 6)], found: `far${i}` }),
+};
+const sewing = (n, fallback) => {
+  const links = each(n, SEW_FALLBACKS[fallback]);
+  const set = (i) => ({ salesOrderId: `so${i}`, companySOId: `so${i}`, productCode: "SOFA-1", itemCategory: "SOFA", fabricCode: "F1" });
+  const w = world(
+    each(n, (i) => [order(i, set(i)), { id: `sib${i}`, ...set(i) }]).flat(),
+    each(n, (i) => [
+      { id: `jc${i}`, productionOrderId: `po${i}`, departmentCode: "FAB_SEW", sequence: 1, wipCode: `S${i}`, wipLabel: `S${i}` },
+      { id: `up${i}`, productionOrderId: `po${i}`, departmentCode: "UPHOLSTERY", sequence: 9, wipLabel: `U${i}` },
+      ...links[i].cards,
+    ]).flat(),
+  );
+  w.sqlite.exec(`INSERT INTO bom_templates (id, productCode, baseModel, category, l1Processes, wipComponents, version, versionStatus, effectiveFrom) VALUES
+    ('old', 'SOFA-1', 'OLD', 'SOFA', '[]', '[]', '1', 'ACTIVE', '2025-01-01'), ('new', 'SOFA-1', 'NEW', 'SOFA', '[]', '[]', '2', 'DRAFT', '2026-01-01')`);
+  return { w, taken: links.map(({ found, cards }) => ({ code: `${found} (FC)`, stockQty: -cards.find((c) => c.id === found).wipQty })) };
+};
+const cutStock = (w) => w.rows("SELECT code, stockQty FROM wip_items WHERE code LIKE '%(FC)' ORDER BY length(code), code");
+
+for (const fallback of Object.keys(SEW_FALLBACKS)) {
+  test(`Fab Sew takes ${fallback}, in as many reads for 55 cards as for 5`, async () => {
+    const reads = async (n) => {
+      const { w, taken } = sewing(n, fallback);
+      const { body } = await w.save(patchAll(n, DONE));
+      assert.deepEqual(body.results.filter((r) => !r.success), []);
+      assert.deepEqual(cutStock(w), taken);
+      return w.db.log.filter((sql) => /^\s*SELECT/.test(sql) && /bom_templates|job_cards/.test(sql)).length;
+    };
+    const { w, taken } = sewing(1, fallback);
+    await w.patch("po0", { jobCardId: "jc0", ...DONE });
+    assert.deepEqual(cutStock(w), taken);
+    assert.equal(await reads(55), await reads(5));
+  });
+}
+
+test("a merged cut is taken once by its sofa set, by the first card sewn, and handed back by the last undone", async () => {
+  const build = () => {
+    const set = { salesOrderId: "so", companySOId: "so", productCode: "SOFA-1", itemCategory: "SOFA", fabricCode: "F1" };
+    return world(
+      each(3, (i) => ({ id: `po${i}`, ...set })),
+      [
+        cutCard("cut", "po0", "so::SOFA-1::F1::FAB_CUT", 3),
+        ...each(3, (i) => ({ id: `jc${i}`, productionOrderId: `po${i}`, departmentCode: "FAB_SEW", sequence: 1, wipCode: `S${i}`, wipLabel: `S${i}` })),
+        ...each(3, (i) => ({ id: `up${i}`, productionOrderId: `po${i}`, departmentCode: "UPHOLSTERY", sequence: 9, wipLabel: `U${i}` })),
+      ],
+    );
+  };
+  const w = build();
+  await w.save(patchAll(3, DONE));
+  assert.deepEqual(cutStock(w), [{ code: "cut (FC)", stockQty: -3 }]);
+  await w.save(patchAll(2, { status: "WAITING", completedDate: null }));
+  assert.deepEqual(cutStock(w), [{ code: "cut (FC)", stockQty: -3 }]);
+  await w.save([{ poId: "po2", jobCardId: "jc2", status: "WAITING", completedDate: null }]);
+  assert.deepEqual(cutStock(w), [{ code: "cut (FC)", stockQty: 0 }]);
+});
+
+test("material from a flat component list, or a leg bound to its height, costs no read per order", async () => {
+  const statements = async (n) => {
+    const w = fabricOrders(n, [1000, 0]);
+    // Odd orders: a product with no template. Even orders: a leg 6" high, bound in Maintenance.
+    w.sqlite.exec(`
+      INSERT INTO products (id, code, name, category, status) VALUES ('flat', 'FLAT', 'Flat', 'BEDFRAME', 'ACTIVE');
+      INSERT INTO bom_components (id, productId, materialCategory, materialName, qtyPerUnit, unit, wastePct) VALUES ('c1', 'flat', 'FABRIC', 'Fabric', 3, 'M', 0);
+      UPDATE production_orders SET productId = 'flat', productCode = 'FLAT' WHERE CAST(substr(id, 3) AS INTEGER) % 2 = 1;
+      UPDATE production_orders SET legHeightInches = 6 WHERE productId = 'p1';
+      INSERT INTO kv_config (key, value) VALUES ('variants-config', '{"legHeights":[{"value":"6\\"","legSku":"BOUND"}]}');
+      INSERT INTO raw_materials (id, itemCode, description, baseUOM, itemGroup, isActive, balanceQty) VALUES
+        ('bound', 'BOUND', 'Oak', 'PCS', 'LEG', 1, 1000);
+      INSERT INTO rm_batches (id, rmId, source, receivedDate, originalQty, remainingQty, unitCostSen, created_at)
+        SELECT 'b-' || id, id, 'GRN', '2026-01-01', 1000, 1000, 50, '2026-01-01' FROM raw_materials WHERE id <> 'fab';
+      UPDATE bom_templates SET wipComponents = json_insert(wipComponents, '$[0].materials[#]',
+        json('{"code":"","name":"Leg (from order)","qty":4,"unit":"PCS","autoDetect":"LEG"}'))`);
+    w.db.log.length = 0;
+    const { body } = await w.save(patchAll(n, DONE));
+    assert.equal(body.movementErrors, undefined);
+    const issued = w.rows("SELECT refId, itemId, qty FROM cost_ledger WHERE type = 'RM_ISSUE' AND refId IN ('po0', 'po1', 'po2') ORDER BY 1, 2");
+    assert.deepEqual(issued, [
+      { refId: "po0", itemId: "bound", qty: 8 }, { refId: "po0", itemId: "fab", qty: 2 },
+      { refId: "po1", itemId: "fab", qty: 6 },
+      { refId: "po2", itemId: "bound", qty: 8 }, { refId: "po2", itemId: "fab", qty: 2 },
+    ]);
+    return w.db.log.filter((sql) => /bom_components|kv_config|raw_materials/.test(sql)).length;
+  };
+  assert.equal(await statements(40), await statements(4));
+});
+
 test("a due-date save readies an order whose Upholstery was already done, and only that one", async () => {
   const w = world(
     each(3, (i) => order(i, { salesOrderId: `so${i}` })),

@@ -35,7 +35,6 @@ import {
   type ConsumeResult,
   type LaborReads,
 } from "../../lib/po-cost-cascade";
-import { dealToLanes, openDbLanes } from "../../lib/db-lanes";
 import { freshAll } from "../../lib/worker-penalties";
 import {
   computeFcFabricUsageMeters,
@@ -2818,6 +2817,83 @@ export function unsettlePoTerminalWip(
   return moves;
 }
 
+type FabricCard = Pick<JobCardRow, "id" | "productionOrderId" | "departmentCode" | "wipKey" | "wipLabel" | "wipQty"> &
+  Pick<ProductionOrderRow, "companySOId" | "companyCOId" | "fabricCode">;
+/** What a Fab Sew card's stock move looks up outside its own order. */
+type FabricCards = {
+  /** Product code -> base model of its newest BOM template. */
+  baseModels: Map<string, string | null>;
+  /** Fab Cut cards the orders may draw from. */
+  cuts: FabricCard[];
+  /** Fab Sew cards already done, of the orders and their sofa sets. */
+  sewn: FabricCard[];
+};
+
+// SOFA cuts merge across the orders of one SO. CO-side ids stand in when the SO
+// ids are NULL, or a CO sofa's sewing could not find its merged cut.
+const parentDocKey = (po: ProductionOrderRow): string =>
+  po.companySOId || po.salesOrderId || po.companyCOId || po.consignmentOrderId || "";
+
+/** Keys a merged cut may carry: per order (BF / ACC), then per SO / CO (SOFA). */
+function mergedCutKeys(po: ProductionOrderRow, baseModels: FabricCards["baseModels"]): string[] {
+  const baseModel = baseModels.get(po.productCode ?? "") || po.productCode || "";
+  return [po.id, parentDocKey(po)].filter(Boolean).map((doc) => `${doc}::${baseModel}::${po.fabricCode || ""}::FAB_CUT`);
+}
+
+/** `orders` are those with a Fab Sew card to post. */
+async function loadFabricCards(db: D1Database, orders: ProductionOrderRow[]): Promise<FabricCards> {
+  const fabric: FabricCards = { baseModels: new Map(), cuts: [], sewn: [] };
+  if (orders.length === 0) return fabric;
+  const codes = [...new Set(orders.map((po) => po.productCode ?? ""))];
+  const templates = await db
+    .prepare(
+      `SELECT productCode, baseModel FROM bom_templates
+        WHERE productCode IN (${marks(codes)}) ORDER BY effectiveFrom DESC`,
+    )
+    .bind(...codes)
+    .all<{ productCode: string; baseModel: string | null }>();
+  for (const { productCode, baseModel } of templates.results ?? []) {
+    if (!fabric.baseModels.has(productCode)) fabric.baseModels.set(productCode, baseModel);
+  }
+  const keys = [...new Set(orders.flatMap((po) => mergedCutKeys(po, fabric.baseModels)))];
+  const ids = [...new Set(orders.map((po) => po.id))];
+  const docs = [...new Set(orders.flatMap((po) => [parentDocKey(po), po.companySOId || po.companyCOId || ""]))].filter(Boolean);
+  const inDocs = docs.length > 0 ? `OR po.companySOId IN (${marks(docs)}) OR po.companyCOId IN (${marks(docs)})` : "";
+  const select = `SELECT jc.id, jc.productionOrderId, jc.departmentCode, jc.wipKey, jc.wipLabel, jc.wipQty,
+                         po.companySOId, po.companyCOId, po.fabricCode
+                    FROM job_cards jc JOIN production_orders po ON po.id = jc.productionOrderId`;
+  const cards = await db
+    .prepare(
+      `${select} WHERE jc.departmentCode = 'FAB_CUT' AND jc.wipKey IN (${marks(keys)})
+       UNION ALL
+       ${select} WHERE (po.id IN (${marks(ids)}) ${inDocs})
+          AND (jc.departmentCode = 'FAB_CUT'
+               OR (jc.departmentCode = 'FAB_SEW' AND jc.status IN ('COMPLETED', 'TRANSFERRED')))`,
+    )
+    .bind(...keys, ...ids, ...docs, ...docs)
+    .all<FabricCard>();
+  for (const card of cards.results ?? []) {
+    (card.departmentCode === "FAB_CUT" ? fabric.cuts : fabric.sewn).push(card);
+  }
+  return fabric;
+}
+
+const isFabSew = (card: JobCardRow): boolean => (card.departmentCode || "").toUpperCase() === "FAB_SEW";
+
+/** Is another Fab Sew card of this one's merged cut already done? The set takes
+ *  the cut once. Per order (BF / ACC), or per SO / CO and fabric (SOFA). */
+function cutAlreadyTaken(po: ProductionOrderRow, card: JobCardRow, { sewn }: FabricCards): boolean {
+  const others = sewn.filter((sew) => sew.id !== card.id);
+  if (po.itemCategory !== "SOFA") return others.some((sew) => sew.productionOrderId === card.productionOrderId);
+  const docKey = po.companySOId || po.companyCOId || "";
+  return others.some(
+    (sew) =>
+      docKey !== "" &&
+      (sew.companySOId === docKey || sew.companyCOId === docKey) &&
+      sew.fabricCode === (po.fabricCode ?? ""),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // resolveUpstreamWip — which wip_items row does THIS job card draw from?
 //
@@ -2836,14 +2912,13 @@ export function unsettlePoTerminalWip(
 // Returns the label and the quantity read off the SAME card, because a consume
 // that takes N must be handed back N.
 // ---------------------------------------------------------------------------
-async function resolveUpstreamWip(
-  db: D1Database,
+function resolveUpstreamWip(
   poRow: ProductionOrderRow,
   jcRow: JobCardRow,
   allJcRows: JobCardRow[],
   deptUpper: string,
-  wipKey: string | null | undefined,
-): Promise<{ label: string | null; wipQty: number | null; side: { label: string; qty: number }[] }> {
+  fabric: FabricCards,
+): { label: string | null; wipQty: number | null; side: { label: string; qty: number }[] } {
   let upstreamLabel: string | null = null;
   // What the UPSTREAM card put into that row. The producer-add below binds
   // the producing card's own `wipQty`, so a set-level consume has to take
@@ -2856,7 +2931,7 @@ async function resolveUpstreamWip(
   // Bonding takes the webbed frame AND the cut foam (branch-upstream.ts). Each
   // gives up exactly what its own completion put in.
   const side: { label: string; qty: number }[] = [];
-  if (wipKey) {
+  if (jcRow.wipKey) {
     for (const up of directUpstreamInBranch(jcRow, allJcRows)) {
       if (!up.wipLabel) continue;
       if (isSideStart(up)) {
@@ -2880,90 +2955,23 @@ async function resolveUpstreamWip(
   // the bom_templates baseModel doesn't match the productCode prefix
   // exactly (legacy BOMs sometimes use different baseModel strings).
   if (!upstreamLabel && deptUpper === "FAB_SEW") {
-    // Parent-doc key for SOFA cross-PO merge. Falls back to CO-side ids
-    // (companyCOId / consignmentOrderId) when SO ids are NULL — without
-    // this, CO sofa SEW completion couldn't find the merged FC and
-    // dedup/refund cascades misbehaved.
-    const parentDocKey =
-      poRow.companySOId ||
-      poRow.salesOrderId ||
-      poRow.companyCOId ||
-      poRow.consignmentOrderId ||
-      "";
-    const fabricCode = poRow.fabricCode || "";
-    const bomLookup = await db
-      .prepare(
-        `SELECT baseModel FROM bom_templates
-         WHERE productCode = ?
-         ORDER BY effectiveFrom DESC LIMIT 1`,
-      )
-      .bind(poRow.productCode ?? "")
-      .first<{ baseModel: string | null }>();
-    const baseModel = bomLookup?.baseModel || poRow.productCode || "";
-    const candidates: string[] = [];
-    // BF / ACC: per-PO merge.
-    candidates.push(
-      `${jcRow.productionOrderId}::${baseModel}::${fabricCode}::FAB_CUT`,
-    );
-    // SOFA: cross-PO merge keyed by parent doc id (SO or CO).
-    if (parentDocKey) {
-      candidates.push(
-        `${parentDocKey}::${baseModel}::${fabricCode}::FAB_CUT`,
-      );
-    }
-    for (const cand of candidates) {
-      const mergedFc = await db
-        .prepare(
-          `SELECT wipLabel, wipQty FROM job_cards
-           WHERE wipKey = ? AND departmentCode = 'FAB_CUT'
-           LIMIT 1`,
-        )
-        .bind(cand)
-        .first<{ wipLabel: string; wipQty: number | null }>();
-      if (mergedFc?.wipLabel) {
-        upstreamLabel = mergedFc.wipLabel;
-        upstreamWipQty = mergedFc.wipQty ?? null;
-        break;
-      }
-    }
-    // Last-resort fallback: any FC JC on this PO. Catches the BF case
-    // where the constructed wipKey above doesn't match (legacy baseModel
-    // mismatch). Safe because Option C guarantees at most one FC JC
-    // per PO.
-    if (!upstreamLabel) {
-      const anyFc = await db
-        .prepare(
-          `SELECT wipLabel, wipQty FROM job_cards
-           WHERE productionOrderId = ? AND departmentCode = 'FAB_CUT'
-           LIMIT 1`,
-        )
-        .bind(jcRow.productionOrderId)
-        .first<{ wipLabel: string; wipQty: number | null }>();
-      if (anyFc?.wipLabel) {
-        upstreamLabel = anyFc.wipLabel;
-        upstreamWipQty = anyFc.wipQty ?? null;
-      }
-    }
-    // For SOFA cross-PO: when this SEW row is on a sibling PO of a
-    // merged sofa group, the FC JC may live on the anchor PO (different
-    // productionOrderId). Walk same-(SO|CO) siblings.
-    if (!upstreamLabel && parentDocKey) {
-      const sibFc = await db
-        .prepare(
-          `SELECT jc.wipLabel, jc.wipQty FROM job_cards jc
-           JOIN production_orders po ON po.id = jc.productionOrderId
-           WHERE (po.companySOId = ? OR po.companyCOId = ?)
-             AND ? <> ''
-             AND jc.departmentCode = 'FAB_CUT'
-           LIMIT 1`,
-        )
-        .bind(parentDocKey, parentDocKey, parentDocKey)
-        .first<{ wipLabel: string; wipQty: number | null }>();
-      if (sibFc?.wipLabel) {
-        upstreamLabel = sibFc.wipLabel;
-        upstreamWipQty = sibFc.wipQty ?? null;
-      }
-    }
+    const docKey = parentDocKey(poRow);
+    const has = (cut: FabricCard) => !!cut.wipLabel;
+    const merged =
+      mergedCutKeys(poRow, fabric.baseModels)
+        .map((key) => fabric.cuts.find((cut) => cut.wipKey === key))
+        .find((cut) => cut && has(cut)) ??
+      // Last-resort fallback: any FC JC on this PO. Catches the BF case
+      // where the constructed wipKey above doesn't match (legacy baseModel
+      // mismatch). Safe because Option C guarantees at most one FC JC
+      // per PO.
+      fabric.cuts.find((cut) => cut.productionOrderId === jcRow.productionOrderId && has(cut)) ??
+      // For SOFA cross-PO: when this SEW row is on a sibling PO of a
+      // merged sofa group, the FC JC may live on the anchor PO (different
+      // productionOrderId). Walk same-(SO|CO) siblings.
+      fabric.cuts.find((cut) => docKey && (cut.companySOId === docKey || cut.companyCOId === docKey) && has(cut));
+    upstreamLabel = merged?.wipLabel ?? null;
+    upstreamWipQty = merged?.wipQty ?? null;
   }
   return { label: upstreamLabel, wipQty: upstreamWipQty, side };
 }
@@ -3014,7 +3022,8 @@ export async function applyWipInventoryChange(
     // skip to keep wip_items balanced.
     if (!claimed.has(jcRow.id)) return;
   }
-  for (const move of await planWipMoves(db, poRow, jcRow, newStatus, allJcRows, prevStatus)) {
+  const fabric = await loadFabricCards(db, isFabSew(jcRow) ? [poRow] : []);
+  for (const move of await planWipMoves(db, poRow, jcRow, newStatus, allJcRows, prevStatus, fabric)) {
     await writeWipMove(db, move);
   }
 }
@@ -3263,6 +3272,7 @@ async function planWipMoves(
   newStatus: string,
   allJcRows: JobCardRow[],
   prevStatus: string | null,
+  fabric: FabricCards,
 ): Promise<WipMove[]> {
   const moves: WipMove[] = [];
   const deptCodeRaw = (jcRow.departmentCode || "").toUpperCase();
@@ -3444,7 +3454,7 @@ async function planWipMoves(
       // The same resolution the forward consume uses — see resolveUpstreamWip.
       // This path used to carry its own shorter copy, which could not find the
       // merged FAB_CUT rows the consume found through its fallbacks.
-      const up = await resolveUpstreamWip(db, poRow, jcRow, allJcRows, deptUpper, wipKey);
+      const up = resolveUpstreamWip(poRow, jcRow, allJcRows, deptUpper, fabric);
       const refundLabel = up.label;
       const refundUpstreamWipQty = up.wipQty;
       for (const s of up.side) {
@@ -3459,45 +3469,7 @@ async function planWipMoves(
         let actualRefund = refundQty;
         const isMergedFcUpstream = refundLabel.endsWith("(FC)");
         if (isMergedFcUpstream && deptUpper === "FAB_SEW") {
-          // Count DONE siblings remaining in the merge group (jcRow has
-          // already been UPDATEd to non-DONE by the PATCH handler, so
-          // the COUNT excludes self by virtue of status filter).
-          const isSofa = (poRow.itemCategory || "") === "SOFA";
-          // CO-aware parent-doc key (mirrors forward consume dedup).
-          const refundParentDocKey =
-            poRow.companySOId || poRow.companyCOId || "";
-          const sibQ = isSofa
-            ? await db
-                .prepare(
-                  `SELECT COUNT(*) AS n FROM job_cards jc2
-                     JOIN production_orders po2 ON po2.id = jc2.productionOrderId
-                    WHERE jc2.id != ?
-                      AND jc2.departmentCode = 'FAB_SEW'
-                      AND (jc2.status = 'COMPLETED' OR jc2.status = 'TRANSFERRED')
-                      AND (po2.companySOId = ? OR po2.companyCOId = ?)
-                      AND ? <> ''
-                      AND po2.fabricCode = ?`,
-                )
-                .bind(
-                  jcRow.id,
-                  refundParentDocKey,
-                  refundParentDocKey,
-                  refundParentDocKey,
-                  poRow.fabricCode ?? "",
-                )
-                .first<{ n: number }>()
-            : await db
-                .prepare(
-                  `SELECT COUNT(*) AS n FROM job_cards
-                    WHERE id != ?
-                      AND productionOrderId = ?
-                      AND departmentCode = 'FAB_SEW'
-                      AND (status = 'COMPLETED' OR status = 'TRANSFERRED')`,
-                )
-                .bind(jcRow.id, jcRow.productionOrderId)
-                .first<{ n: number }>();
-          const stillDoneSibling = Number(sibQ?.n ?? 0) > 0;
-          if (stillDoneSibling) {
+          if (cutAlreadyTaken(poRow, jcRow, fabric)) {
             // Other sibling still DONE — merge group is still consumed.
             // Don't refund (consume stays).
             actualRefund = 0;
@@ -3546,7 +3518,7 @@ async function planWipMoves(
     let upstreamLabel: string | null = null;
     let upstreamWipQty: number | null = null;
     if (!wasActive) {
-      const up = await resolveUpstreamWip(db, poRow, jcRow, allJcRows, deptUpper, wipKey);
+      const up = resolveUpstreamWip(poRow, jcRow, allJcRows, deptUpper, fabric);
       upstreamLabel = up.label;
       upstreamWipQty = up.wipQty;
       for (const s of up.side) {
@@ -3581,51 +3553,7 @@ async function planWipMoves(
         deptUpper === "FAB_SEW" && upstreamLabel.endsWith("(FC)");
       let consumeQty = jcRow.wipQty || poRow.quantity || 1;
       if (isMergedFcUpstream) {
-        // Count siblings in the same merge group already DONE (excluding
-        // self). For BF/ACC the group is bounded by productionOrderId.
-        // For SOFA cross-PO the group spans all sibling POs sharing the
-        // same companySOId + fabricCode.
-        const isSofa = (poRow.itemCategory || "") === "SOFA";
-        // CO-aware parent-doc key. CO sofa POs leave companySOId NULL
-        // (parent doc lives on companyCOId/consignmentOrderId), and the
-        // SO-only WHERE filter treated every CO sibling as "first to
-        // finish" → forward consume fired N times → upstream stub went
-        // negative by (N-1) sets per CO sofa group. Match either pair so
-        // dedup works regardless of order origin.
-        const parentDocKey =
-          poRow.companySOId || poRow.companyCOId || "";
-        const sibQ = isSofa
-          ? await db
-              .prepare(
-                `SELECT COUNT(*) AS n FROM job_cards jc2
-                   JOIN production_orders po2 ON po2.id = jc2.productionOrderId
-                  WHERE jc2.id != ?
-                    AND jc2.departmentCode = 'FAB_SEW'
-                    AND (jc2.status = 'COMPLETED' OR jc2.status = 'TRANSFERRED')
-                    AND (po2.companySOId = ? OR po2.companyCOId = ?)
-                    AND ? <> ''
-                    AND po2.fabricCode = ?`,
-              )
-              .bind(
-                jcRow.id,
-                parentDocKey,
-                parentDocKey,
-                parentDocKey,
-                poRow.fabricCode ?? "",
-              )
-              .first<{ n: number }>()
-          : await db
-              .prepare(
-                `SELECT COUNT(*) AS n FROM job_cards
-                  WHERE id != ?
-                    AND productionOrderId = ?
-                    AND departmentCode = 'FAB_SEW'
-                    AND (status = 'COMPLETED' OR status = 'TRANSFERRED')`,
-              )
-              .bind(jcRow.id, jcRow.productionOrderId)
-              .first<{ n: number }>();
-        const siblingDone = Number(sibQ?.n ?? 0) > 0;
-        if (siblingDone) {
+        if (cutAlreadyTaken(poRow, jcRow, fabric)) {
           // Already consumed by an earlier sibling. Skip — cascade is
           // idempotent at the merge-group level.
           consumeQty = 0;
@@ -4017,20 +3945,7 @@ async function applyReadiness(
     );
   }
   if (isConsignment && history.length > 0) {
-    writes.push(
-      db
-        .prepare(
-          // updated_at = this save's instant: only COs the guarded UPDATEs above
-          // moved get a history row, not one somebody else shipped meanwhile.
-          `INSERT INTO co_status_changes
-             (id, co_id, from_status, to_status, changed_by, timestamp, notes, auto_actions)
-           SELECT v.column1, v.column2, v.column3, v.column4, 'System', co.updated_at, v.column5, v.column6
-             FROM (VALUES ${tuples(history)}) AS v
-             JOIN consignment_orders co ON co.id = v.column2
-            WHERE co.status = v.column4 AND co.updated_at = ?`,
-        )
-        .bind(...history.flat(), now),
-    );
+    writes.push(coStatusHistory(db, history, now));
   }
   if (writes.length > 0) await db.batch(writes);
 }
@@ -4165,29 +4080,24 @@ export async function cascadeUpholsteryRollbackToSO(
 // to READY_TO_SHIP once every sibling is fully done.
 export async function cascadePoCompletionToSO(
   db: D1Database,
-  salesOrderId: string | null,
+  salesOrderIds: (string | null)[],
 ): Promise<void> {
-  if (!salesOrderId) return;
-  const so = await db
-    .prepare("SELECT id, status FROM sales_orders WHERE id = ?")
-    .bind(salesOrderId)
-    .first<{ id: string; status: string }>();
-  if (!so) return;
-  const siblings = await db
-    .prepare("SELECT status FROM production_orders WHERE salesOrderId = ?")
-    .bind(salesOrderId)
-    .all<{ status: string }>();
-  const sibList = siblings.results ?? [];
-  const allDone = sibList.length > 0 && sibList.every((p) => p.status === "COMPLETED");
-  if (allDone && canAdvanceToReadyToShip(so.status)) {
-    await db
-      .prepare(
-        `UPDATE sales_orders SET status = 'READY_TO_SHIP', updated_at = ? WHERE id = ? AND ${READY_TO_SHIP_FROM_SQL}`,
-      )
-      .bind(new Date().toISOString(), salesOrderId)
-      .run();
-  }
+  const ready = [...new Set(salesOrderIds)].filter((id) => !!id);
+  if (ready.length === 0) return;
+  await db
+    .prepare(
+      `UPDATE sales_orders SET status = 'READY_TO_SHIP', updated_at = ? WHERE id IN (${marks(ready)}) AND ${READY_TO_SHIP_FROM_SQL}
+          AND ${allOrdersCompletedSql("sales_orders", "salesOrderId")}`,
+    )
+    .bind(new Date().toISOString(), ...ready)
+    .run();
 }
+
+/** The SO / CO has orders, and every one is COMPLETED. */
+const allOrdersCompletedSql = (table: string, parentKey: string): string =>
+  `EXISTS (SELECT 1 FROM production_orders po WHERE po.${parentKey} = ${table}.id)
+   AND NOT EXISTS (SELECT 1 FROM production_orders po
+                    WHERE po.${parentKey} = ${table}.id AND COALESCE(po.status, '') <> 'COMPLETED')`;
 
 // CO-parity twin of cascadePoCompletionToSO. CO inherits the same production
 // pipeline through the shared `createProductionOrdersForOrder` helper — POs
@@ -4197,47 +4107,57 @@ export async function cascadePoCompletionToSO(
 // no-ops on null FK while the other fires.
 export async function cascadePoCompletionToCO(
   db: D1Database,
-  consignmentOrderId: string | null,
+  consignmentOrderIds: (string | null)[],
 ): Promise<void> {
-  if (!consignmentOrderId) return;
+  const ready = [...new Set(consignmentOrderIds)].filter((id) => !!id);
+  if (ready.length === 0) return;
   await ensureCoStatusChangesTable(db);
-  const co = await db
-    .prepare("SELECT id, status FROM consignment_orders WHERE id = ?")
-    .bind(consignmentOrderId)
-    .first<{ id: string; status: string }>();
-  if (!co) return;
-  const siblings = await db
-    .prepare("SELECT status FROM production_orders WHERE consignmentOrderId = ?")
-    .bind(consignmentOrderId)
-    .all<{ status: string }>();
-  const sibList = siblings.results ?? [];
-  const allDone = sibList.length > 0 && sibList.every((p) => p.status === "COMPLETED");
-  if (allDone && canAdvanceToReadyToShip(co.status)) {
-    const now = new Date().toISOString();
-    await db.batch([
-      db
-        .prepare(
-          `UPDATE consignment_orders SET status = 'READY_TO_SHIP', updated_at = ? WHERE id = ? AND ${READY_TO_SHIP_FROM_SQL}`,
-        )
-        .bind(now, consignmentOrderId),
-      db
-        .prepare(
-          `INSERT INTO co_status_changes
-             (id, co_id, from_status, to_status, changed_by, timestamp, notes, auto_actions)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          `cosc-${crypto.randomUUID().slice(0, 8)}`,
-          consignmentOrderId,
-          co.status,
-          "READY_TO_SHIP",
-          "System",
-          now,
-          "All sibling POs COMPLETED",
-          JSON.stringify(["PO completion cascade bumped CO to READY_TO_SHIP"]),
-        ),
-    ]);
-  }
+  const cos = await db
+    .prepare(
+      `SELECT id, status FROM consignment_orders WHERE id IN (${marks(ready)}) AND ${READY_TO_SHIP_FROM_SQL}
+          AND ${allOrdersCompletedSql("consignment_orders", "consignmentOrderId")}`,
+    )
+    .bind(...ready)
+    .all<{ id: string; status: string }>();
+  const moving = cos.results ?? [];
+  if (moving.length === 0) return;
+  const now = new Date().toISOString();
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE consignment_orders SET status = 'READY_TO_SHIP', updated_at = ? WHERE id IN (${marks(ready)}) AND ${READY_TO_SHIP_FROM_SQL}
+            AND ${allOrdersCompletedSql("consignment_orders", "consignmentOrderId")}`,
+      )
+      .bind(now, ...ready),
+    coStatusHistory(
+      db,
+      moving.map(({ id, status }) => [
+        `cosc-${crypto.randomUUID().slice(0, 8)}`,
+        id,
+        status,
+        "READY_TO_SHIP",
+        "All sibling POs COMPLETED",
+        JSON.stringify(["PO completion cascade bumped CO to READY_TO_SHIP"]),
+      ]),
+      now,
+    ),
+  ]);
+}
+
+/** History rows `[id, co_id, from, to, notes, auto_actions]`, only for the COs
+ *  this save's guarded UPDATE moved (updated_at is its instant), not one somebody
+ *  else shipped meanwhile. */
+function coStatusHistory(db: D1Database, history: string[][], movedAt: string): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO co_status_changes
+         (id, co_id, from_status, to_status, changed_by, timestamp, notes, auto_actions)
+       SELECT v.column1, v.column2, v.column3, v.column4, 'System', co.updated_at, v.column5, v.column6
+         FROM (VALUES ${tuples(history)}) AS v
+         JOIN consignment_orders co ON co.id = v.column2
+        WHERE co.status = v.column4 AND co.updated_at = ?`,
+    )
+    .bind(...history.flat(), movedAt);
 }
 
 // ----------------------------------------------------------------------------
@@ -4568,9 +4488,7 @@ function deriveRollUp(poRow: RollUpOrder, cards: RollUpCard[]): PoRollUp {
 // ---------------------------------------------------------------------------
 // The one PO-update path: PUT / PATCH /:id save one row through it, /bulk-patch
 // saves any number. Reads and writes are grouped, so a due date costs the same
-// few statements for 1 card or 200. Sent audit / rack writes run card by card;
-// WIP planning reads and the finished-order cascades are spread over a few
-// connections (lib/db-lanes.ts).
+// few statements for 1 card or 200. Sent audit / rack writes run card by card.
 // ---------------------------------------------------------------------------
 export type PoUpdateBody = {
   jobCardId?: string;
@@ -4622,7 +4540,6 @@ type SavingCard = SavingRow & { change: CardChange };
 /** What the chunks of one request share. */
 type PoSave = {
   c: Context<Env>;
-  lanes: D1Database[];
   solo: boolean;
   workerNames: Map<string, string>;
   actor?: SequenceActor;
@@ -4665,73 +4582,66 @@ export async function applyPoUpdates(
   await ensureJobCardCompletedAt(db);
 
   const postsStock = rows.some((r) => r.body.status);
-  const lanes = postsStock && rows.length > 1 ? await openDbLanes(c) : null;
   const outcomes: PoUpdateOutcome[] = [];
   let longestChunkMs = 0;
   let saveFailed = false;
-  try {
-    const save: PoSave = {
-      c,
-      lanes: lanes?.dbs ?? [db],
-      solo: single,
-      workerNames: await loadWorkerNames(db, rows.map((r) => r.body)),
-      sheetRows: [],
-    };
-    const chunkRows = postsStock ? COMPLETION_CHUNK_ROWS : CHUNK_ROWS;
-    // More than one chunk: rows a previous try already saved go last, so
-    // applying again after the time guard reaches the rest.
-    const held = rows.length > chunkRows ? await rowsAlreadyHeld(db, rows) : new Set<number>();
-    const waves: number[][] = [];
-    for (const saved of [false, true]) {
-      const part = rows.flatMap((_, index) => (held.has(index) === saved ? [index] : []));
-      for (const wave of await planWaves(db, part.map((index) => rows[index]))) {
-        waves.push(wave.map((at) => part[at]));
-      }
+  const save: PoSave = {
+    c,
+    solo: single,
+    workerNames: await loadWorkerNames(db, rows.map((r) => r.body)),
+    sheetRows: [],
+  };
+  const chunkRows = postsStock ? COMPLETION_CHUNK_ROWS : CHUNK_ROWS;
+  // More than one chunk: rows a previous try already saved go last, so
+  // applying again after the time guard reaches the rest.
+  const held = rows.length > chunkRows ? await rowsAlreadyHeld(db, rows) : new Set<number>();
+  const waves: number[][] = [];
+  for (const saved of [false, true]) {
+    const part = rows.flatMap((_, index) => (held.has(index) === saved ? [index] : []));
+    for (const wave of await planWaves(db, part.map((index) => rows[index]))) {
+      waves.push(wave.map((at) => part[at]));
     }
-    for (const wave of waves) {
-      for (let at = 0; at < wave.length; at += chunkRows) {
-        const chunk = wave.slice(at, at + chunkRows);
-        const chunkStartedAt = Date.now();
-        const elapsed = chunkStartedAt - startedAt;
-        if (
-          longestChunkMs > 0 &&
-          (elapsed > LAST_CHUNK_START_MS || elapsed + longestChunkMs > LAST_CHUNK_END_MS)
-        ) {
-          for (const index of chunk) {
-            outcomes[index] = held.has(index)
-              ? { ok: true, movementErrors: [] }
-              : refuse(c, 503, {
-                  error: "Not saved: this selection is too large for one go. Apply it again to finish the rest.",
-                });
-          }
-          continue;
-        }
-        try {
-          await saveChunk(save, chunk.map((index) => ({ index, ...rows[index] })), outcomes);
-        } catch (err) {
-          if (single) throw err;
-          saveFailed = true;
-          const error = errorText(err);
-          console.error("[applyPoUpdates] chunk failed", { rows: chunk.length, err: error });
-          for (const index of chunk) outcomes[index] ??= refuse(c, 500, { error });
-        }
-        longestChunkMs = Math.max(longestChunkMs, Date.now() - chunkStartedAt, 1);
-      }
-    }
-    // Google Sheets sync — fire-and-forget. Push the freshly-updated JC
-    // row to its dept tab so the spreadsheet stays mirror-accurate. Helper
-    // silently no-ops when GOOGLE_SHEETS_SA_KEY is missing; failures are
-    // logged but never void this UPDATE. See docs/SHEETS-SYNC.md.
-    if (save.sheetRows.length > SHEET_SYNC_CAP) {
-      console.warn(`[sheets-sync] skipped ${save.sheetRows.length - SHEET_SYNC_CAP} of ${save.sheetRows.length} cards`);
-    }
-    for (const { change, existing } of save.sheetRows.slice(0, SHEET_SYNC_CAP)) {
-      scheduleFireAndForget(c, fireAndForgetSyncJc(c, change.updated, existing));
-    }
-  } finally {
-    await lanes?.close();
   }
-
+  for (const wave of waves) {
+    for (let at = 0; at < wave.length; at += chunkRows) {
+      const chunk = wave.slice(at, at + chunkRows);
+      const chunkStartedAt = Date.now();
+      const elapsed = chunkStartedAt - startedAt;
+      if (
+        longestChunkMs > 0 &&
+        (elapsed > LAST_CHUNK_START_MS || elapsed + longestChunkMs > LAST_CHUNK_END_MS)
+      ) {
+        for (const index of chunk) {
+          outcomes[index] = held.has(index)
+            ? { ok: true, movementErrors: [] }
+            : refuse(c, 503, {
+                error: "Not saved: this selection is too large for one go. Apply it again to finish the rest.",
+              });
+        }
+        continue;
+      }
+      try {
+        await saveChunk(save, chunk.map((index) => ({ index, ...rows[index] })), outcomes);
+      } catch (err) {
+        if (single) throw err;
+        saveFailed = true;
+        const error = errorText(err);
+        console.error("[applyPoUpdates] chunk failed", { rows: chunk.length, err: error });
+        for (const index of chunk) outcomes[index] ??= refuse(c, 500, { error });
+      }
+      longestChunkMs = Math.max(longestChunkMs, Date.now() - chunkStartedAt, 1);
+    }
+  }
+  // Google Sheets sync — fire-and-forget. Push the freshly-updated JC
+  // row to its dept tab so the spreadsheet stays mirror-accurate. Helper
+  // silently no-ops when GOOGLE_SHEETS_SA_KEY is missing; failures are
+  // logged but never void this UPDATE. See docs/SHEETS-SYNC.md.
+  if (save.sheetRows.length > SHEET_SYNC_CAP) {
+    console.warn(`[sheets-sync] skipped ${save.sheetRows.length - SHEET_SYNC_CAP} of ${save.sheetRows.length} cards`);
+  }
+  for (const { change, existing } of save.sheetRows.slice(0, SHEET_SYNC_CAP)) {
+    scheduleFireAndForget(c, fireAndForgetSyncJc(c, change.updated, existing));
+  }
   if (saveFailed || outcomes.some((o) => o.ok)) {
     // Invalidate every cached GET / read for this org so the operator's own
     // edit is reflected on the very next list fetch. Mirror the scan path: bump
@@ -5009,23 +4919,12 @@ async function saveChunk(
     console.error("[postProductionOrdersCompletion] failed", { poId, err: errorText(err) });
     cards.find((row) => row.existing.id === poId)?.movementErrors.push(`Finished goods not posted: ${errorText(err)}`);
   }
-  // Only those with work, or the busy ones can all land on one connection.
-  const finishing = documents.filter((doc) => doc.completed.length > 0);
-  await Promise.all(
-    dealToLanes(finishing, save.lanes.length).map(async (lane, i) => {
-      for (const doc of lane) await cascadeCompleted(save.lanes[i], doc);
-    }),
-  );
+  await cascadeCompleted(db, finished);
   // After the finished orders: this check can take back the READY_TO_SHIP they set.
   const anyOrders = documents.map((doc) => doc.anyOrder);
   await cascadeReadiness(db, "salesOrderId", anyOrders);
   await cascadeReadiness(db, "consignmentOrderId", anyOrders);
-  const undone = documents.filter((doc) => doc.rolledBack.length > 0);
-  await Promise.all(
-    dealToLanes(undone, save.lanes.length).map(async (lane, i) => {
-      for (const doc of lane) await cascadeRolledBack(save.c, save.lanes[i], doc);
-    }),
-  );
+  for (const doc of documents) await cascadeRolledBack(save.c, doc);
 
   if (stampFailure) throw stampFailure;
   for (const row of saved) outcomes[row.index] = { ok: true, movementErrors: row.movementErrors };
@@ -5624,7 +5523,7 @@ async function preloadPostings(save: PoSave, moving: SavingCard[]): Promise<Post
  * not void the card the operator saved).
  */
 async function postWip(save: PoSave, rows: SavingCard[]): Promise<void> {
-  const [db] = save.lanes;
+  const db = save.c.var.DB;
   if (rows.length === 1) return postCardWip(save.c, db, rows[0]);
   const moved = rows.filter(({ body, change }) => change.jcRow.status !== body.status);
   const claim = (some: SavingCard[]) =>
@@ -5646,27 +5545,27 @@ async function postWip(save: PoSave, rows: SavingCard[]): Promise<void> {
     }
   }
   const planning = moved.filter(({ change }) => claimed.has(change.jcRow.id));
-  const planned = new Map<SavingCard, WipMove[]>();
-  await Promise.all(
-    dealToLanes(planning, save.lanes.length).map(async (lane, i) => {
-      for (const row of lane) {
-        const { body, existing, cards, change: { jcRow, updated } } = row;
-        const refreshed = cards.map((j) => (j.id === updated.id ? updated : j));
-        try {
-          planned.set(
-            row,
-            await planWipMoves(save.lanes[i], existing, updated, body.status ?? "", refreshed, jcRow.status),
-          );
-        } catch (err) {
-          logWipFailure(row, err);
-        }
-      }
-    }),
-  );
-  const plans = planning.flatMap((row) => {
-    const moves = planned.get(row);
-    return moves ? [{ row, moves }] : [];
-  });
+  const sewing = planning.filter(({ change }) => isFabSew(change.updated)).map(({ existing }) => existing);
+  let fabric: FabricCards | null = null;
+  try {
+    fabric = await loadFabricCards(db, sewing);
+  } catch (err) {
+    console.error("[loadFabricCards] failed", errorText(err));
+  }
+  const plans: { row: SavingCard; moves: WipMove[] }[] = [];
+  for (const row of planning) {
+    const { body, existing, cards, change: { jcRow, updated } } = row;
+    const refreshed = cards.map((j) => (j.id === updated.id ? updated : j));
+    try {
+      const mine = fabric ?? (await loadFabricCards(db, isFabSew(updated) ? [existing] : []));
+      plans.push({
+        row,
+        moves: await planWipMoves(db, existing, updated, body.status ?? "", refreshed, jcRow.status, mine),
+      });
+    } catch (err) {
+      logWipFailure(row, err);
+    }
+  }
   const all = plans.flatMap(({ moves }) => moves);
   // One transaction only when every move adds: a `draw` or `empty` depends on
   // what the moves before it left, so then every card is written move by move.
@@ -5902,36 +5801,23 @@ async function cascadeReadiness(
 // SO cascades.  Wrapped in try/catch for the same reason as the WIP +
 // labor cascades above (Bug 3, 2026-04-26): a downstream cascade failure
 // must not void the JC + PO scalar UPDATEs that already committed.
-async function cascadeCompleted(
-  db: D1Database,
-  doc: DocumentCascade,
-): Promise<void> {
-  const { salesOrderId, consignmentOrderId, id: anyId } = doc.anyOrder;
+async function cascadeCompleted(db: D1Database, orders: ProductionOrderRow[]): Promise<void> {
+  if (orders.length === 0) return;
   try {
-    await cascadePoCompletionToSO(db, salesOrderId);
+    await cascadePoCompletionToSO(db, orders.map((po) => po.salesOrderId));
+    // CO-parity twin: a CO's orders carry consignmentOrderId instead.
+    await cascadePoCompletionToCO(db, orders.map((po) => po.consignmentOrderId));
   } catch (err) {
-    console.error("[cascadePoCompletionToSO] cascade failed", {
-      poId: anyId,
-      soId: salesOrderId,
-      err: err instanceof Error ? err.message : String(err),
-    });
-  }
-  // CO-parity twin — POs from a CO carry consignmentOrderId set instead of
-  // salesOrderId, so the SO branch above no-oped. Same try/catch contract.
-  if (consignmentOrderId) {
-    try {
-      await cascadePoCompletionToCO(db, consignmentOrderId);
-    } catch (err) {
-      console.error("[cascadePoCompletionToCO] cascade failed", {
-        poId: anyId,
-        coId: consignmentOrderId,
-        err: err instanceof Error ? err.message : String(err),
-      });
+    // One at a time, so a document that cannot move costs only itself.
+    if (orders.length > 1) {
+      for (const po of orders) await cascadeCompleted(db, [po]);
+      return;
     }
+    console.error("[cascadePoCompletion] cascade failed", { poId: orders[0].id, err: errorText(err) });
   }
 }
 
-async function cascadeRolledBack(c: Context<Env>, db: D1Database, doc: DocumentCascade): Promise<void> {
+async function cascadeRolledBack(c: Context<Env>, doc: DocumentCascade): Promise<void> {
   // BUG-2026-04-27-020: SO-rollback companion. Fires only when this save
   // moved a UPHOLSTERY JC out of a DONE state. Defensive try/catch — same
   // contract as the cascades above: a rollback bookkeeping miss must not
@@ -5941,7 +5827,7 @@ async function cascadeRolledBack(c: Context<Env>, db: D1Database, doc: DocumentC
       const actorUserId =
         (c.get as unknown as (k: string) => string | undefined)("userId") ??
         null;
-      await cascadeUpholsteryRollbackToSO(db, id, actorUserId ?? "System");
+      await cascadeUpholsteryRollbackToSO(c.var.DB, id, actorUserId ?? "System");
     } catch (err) {
       console.error("[cascadeUpholsteryRollbackToSO] cascade failed", {
         poId: id,
