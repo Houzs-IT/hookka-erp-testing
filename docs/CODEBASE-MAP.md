@@ -2606,10 +2606,10 @@ and gets it right — cite it in the fix.
 > **Line counts are `wc -l`.** Editors that count a final unterminated line report +1.
 
 **All eight routers are LIVE** (mounted in `src/api/worker.ts`). Every mount below sits
-*after* the global gate `app.use("/api/*", authMiddleware)` (`src/api/worker.ts:1002`), so a
+*after* the global gate `app.use("/api/*", authMiddleware)` (`src/api/worker.ts:1201`), so a
 route is public only when its path is listed in `PUBLIC_PATHS` / `PUBLIC_PREFIXES` inside
 `src/api/lib/auth-middleware.ts`. `customerScopeMiddleware` (`src/api/worker.ts:29`),
-`tenantMiddleware` (`src/api/worker.ts:1252`) and `apiRateLimit` (`src/api/worker.ts:1267`)
+`tenantMiddleware` (`src/api/worker.ts:1224`) and `apiRateLimit` (`src/api/worker.ts:1239`)
 run after it, so **public routes still pass through the rate limiter** but reach the
 handler with no `userId`, no `userRole` and no orgId on the context.
 
