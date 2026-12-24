@@ -7230,7 +7230,6 @@ export default function ProductionPage({
             <Button
               size="sm"
               variant="outline"
-              disabled={ordersFetching()}
               onClick={() => setSearchMore({ q: fltSearch.trim(), rows: (ordersResp?.limit ?? 0) + 200 })}
             >
               Load more
