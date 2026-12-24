@@ -272,10 +272,22 @@ async function withConnRetry<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-// One plain `ALTER TABLE t ADD COLUMN IF NOT EXISTS c <type>`; a comma, a
-// second statement or a quoted name does not match, so it is sent untouched.
+// Keep in step with ADD_COLUMN in self-apply.ts (the wider rule, on pre-translation SQL).
 const ADD_COLUMN_IF_MISSING =
-  /^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)\s[^,;'"]*;?\s*$/i
+  /^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)\s([\s\S]*)$/i
+
+/** [table, column] when `pgSql` is ONE `ADD COLUMN IF NOT EXISTS` and nothing else; null when in any doubt. */
+function singleAddColumn(pgSql: string): [string, string] | null {
+  const m = ADD_COLUMN_IF_MISSING.exec(pgSql)
+  if (!m) return null
+  const tail = m[3].replace(/;\s*$/, '')
+  // A second statement, or syntax that could hide a quote from the strip below.
+  if (/;|[$\\]|--|\/\*/.test(tail)) return null
+  const bare = tail.replace(/'(?:[^']|'')*'/g, '').replace(/\([^()]*\)/g, '')
+  // A comma left over is a second action; a quote or bracket left over was not understood.
+  if (/[,'"()]/.test(bare)) return null
+  return [m[1].toLowerCase(), m[2].toLowerCase()]
+}
 
 /**
  * BUG-2026-12-24-861: Postgres takes ACCESS EXCLUSIVE for every ALTER TABLE,
@@ -286,12 +298,12 @@ const ADD_COLUMN_IF_MISSING =
  * cheaper than the ALTER it replaces.
  */
 async function isAddOfExistingColumn(sql: Sql, pgSql: string): Promise<boolean> {
-  const m = ADD_COLUMN_IF_MISSING.exec(pgSql)
-  if (!m) return false
+  const target = singleAddColumn(pgSql)
+  if (!target) return false
   try {
     const rows = await sql.unsafe(
       'SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2',
-      [m[1].toLowerCase(), m[2].toLowerCase()],
+      target,
     )
     return rows.length > 0
   } catch {

@@ -5,7 +5,9 @@
 // Postgres takes ACCESS EXCLUSIVE for every ALTER TABLE, even one that changes
 // nothing: it queues behind running reads and every later query on the table
 // queues behind it. Two hand-rolled memos on the dashboard read path sent one
-// per cold request; the adapter now refuses to send a no-op one for any caller.
+// per cold request. The adapter now skips a single ADD COLUMN IF NOT EXISTS
+// sent through run() when the column exists; batch()/.all()/.first()/.raw(),
+// multi-action ALTERs and CREATE INDEX are not covered.
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -115,6 +117,19 @@ test("adapter: ADD COLUMN IF NOT EXISTS for an existing column is not sent", asy
   assert.deepEqual(viaBind.results, []);
 });
 
+test("adapter: a quoted default or a (p,s) type is still one ADD COLUMN, so it is not sent", async () => {
+  for (const stmt of [
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a TEXT NOT NULL DEFAULT 'CONFIRMED'",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a NUMERIC(10,2) DEFAULT 0",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a TEXT DEFAULT 'a,b'",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a TEXT DEFAULT 'it''s, fine';",
+  ]) {
+    const sql = fakeSql(["t.a"]);
+    await new SupabaseAdapter(sql).prepare(stmt).run();
+    assert.deepEqual(alters(sql.sent), [], stmt);
+  }
+});
+
 test("adapter: a camelCase column is looked up under the name Postgres stores", async () => {
   const sql = fakeSql(["sales_orders.customer_id"]);
   await new SupabaseAdapter(sql).prepare("ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS customerId TEXT").run();
@@ -145,7 +160,10 @@ test("adapter: anything but one plain ADD COLUMN IF NOT EXISTS runs untouched, w
   for (const stmt of [
     "ALTER TABLE t ADD COLUMN a TEXT",
     "ALTER TABLE t ADD COLUMN IF NOT EXISTS a TEXT, ADD COLUMN IF NOT EXISTS c TEXT",
-    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a NUMERIC(10,2)",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a TEXT, ADD COLUMN IF NOT EXISTS c TEXT DEFAULT 'x'",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a TEXT DEFAULT 'x', ALTER COLUMN b SET DEFAULT 'y'",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a TEXT DEFAULT $$it's$$, ADD COLUMN IF NOT EXISTS c TEXT DEFAULT 'x', ADD COLUMN IF NOT EXISTS d TEXT DEFAULT $$y'$$",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS a TEXT -- it's\n, ADD COLUMN IF NOT EXISTS c TEXT DEFAULT 'x'",
     "ALTER TABLE t ADD COLUMN IF NOT EXISTS a TEXT; DROP TABLE t",
     "ALTER TABLE t DROP COLUMN IF EXISTS a",
     "CREATE INDEX IF NOT EXISTS i ON t (a)",
