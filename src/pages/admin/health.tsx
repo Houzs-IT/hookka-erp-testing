@@ -1265,16 +1265,16 @@ export default function AdminHealthPage() {
                       <thead className="sticky top-0 bg-white">
                         <tr className="text-left text-[#8B8580] border-b border-[#E2DDD8]">
                           <th className="py-1.5 font-medium">Endpoint</th>
-                          <th className="py-1.5 font-medium text-right">Hits</th>
-                          <th className="py-1.5 font-medium text-right">Read</th>
+                          <th className="py-1.5 font-medium text-right pl-2 whitespace-nowrap">Hits</th>
+                          <th className="py-1.5 font-medium text-right pl-2 whitespace-nowrap">Read</th>
                         </tr>
                       </thead>
                       <tbody>
                         {egress.byRoute.map((r) => (
                           <tr key={r.route} className="border-b border-[#F5F2EE]">
-                            <td className="py-1.5 font-mono text-[11px] text-[#1F1D1B] truncate max-w-[260px]" title={r.route}>{r.route}</td>
-                            <td className="py-1.5 text-right text-[#5A5550]">{r.hits.toLocaleString("en-MY")}</td>
-                            <td className="py-1.5 text-right font-semibold text-[#5A5550]">{megabytes(r.bytes)}</td>
+                            <td className="py-1.5 font-mono text-[11px] text-[#1F1D1B] truncate max-w-[150px] sm:max-w-[260px]" title={r.route}>{r.route}</td>
+                            <td className="py-1.5 pl-2 whitespace-nowrap text-right text-[#5A5550]">{r.hits.toLocaleString("en-MY")}</td>
+                            <td className="py-1.5 pl-2 whitespace-nowrap text-right font-semibold text-[#5A5550]">{megabytes(r.bytes)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1286,17 +1286,17 @@ export default function AdminHealthPage() {
                         <tr className="text-left text-[#8B8580] border-b border-[#E2DDD8]">
                           <th className="py-1.5 font-medium">Table (large reads only)</th>
                           <th className="py-1.5 font-medium">Mostly from</th>
-                          <th className="py-1.5 font-medium text-right">Rows</th>
-                          <th className="py-1.5 font-medium text-right">Read</th>
+                          <th className="py-1.5 font-medium text-right pl-2 whitespace-nowrap">Rows</th>
+                          <th className="py-1.5 font-medium text-right pl-2 whitespace-nowrap">Read</th>
                         </tr>
                       </thead>
                       <tbody>
                         {egress.byTable.map((t) => (
                           <tr key={t.table} className="border-b border-[#F5F2EE]">
                             <td className="py-1.5 font-mono text-[11px] text-[#1F1D1B]">{t.table}</td>
-                            <td className="py-1.5 font-mono text-[11px] text-[#5A5550] truncate max-w-[90px] sm:max-w-[200px]" title={t.topRoute}>{t.topRoute}</td>
-                            <td className="py-1.5 text-right text-[#5A5550]">{t.rows.toLocaleString("en-MY")}</td>
-                            <td className="py-1.5 text-right font-semibold text-[#5A5550]">{megabytes(t.bytes)}</td>
+                            <td className="py-1.5 font-mono text-[11px] text-[#5A5550] truncate max-w-[64px] sm:max-w-[200px]" title={t.topRoute}>{t.topRoute}</td>
+                            <td className="py-1.5 pl-2 whitespace-nowrap text-right text-[#5A5550]">{t.rows.toLocaleString("en-MY")}</td>
+                            <td className="py-1.5 pl-2 whitespace-nowrap text-right font-semibold text-[#5A5550]">{megabytes(t.bytes)}</td>
                           </tr>
                         ))}
                       </tbody>
