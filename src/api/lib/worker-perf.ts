@@ -29,6 +29,7 @@
 // ---------------------------------------------------------------------------
 
 import { freshReads } from "./db-reads";
+import { memoizeSelfApply, runSelfApply } from "./self-apply";
 import { getSourceSignature } from "./snapshot-freshness";
 import { ensureSourceRowsColumn, pickSourceRows } from "./snapshot";
 import {
@@ -42,7 +43,7 @@ type DbLike = D1Database;
 
 // ───────────────────────── 1. runtime self-apply ─────────────────────────
 
-let _perfIndicesMig = false;
+let _perfIndicesMig: Promise<void> | null = null;
 /**
  * Self-apply the worker-portal perf indices (migration 0197). Memoized per
  * isolate; awaited at the top of /history + /payslips. CREATE INDEX IF NOT
@@ -55,20 +56,19 @@ let _perfIndicesMig = false;
  * piece_pics(job_card_id) is NOT added here — idx_piece_pics_jc already covers
  * it (verified against 0001_init.sql).
  */
-export async function ensureWorkerPerfIndices(db: DbLike): Promise<void> {
-  if (_perfIndicesMig) return;
-
-  await db
-    .prepare(
-      "CREATE INDEX IF NOT EXISTS idx_job_cards_completed_date ON job_cards (completed_date)",
-    )
-    .run();
-  await db
-    .prepare(
-      "CREATE INDEX IF NOT EXISTS idx_attendance_employee_date ON attendance_records (employee_id, date)",
-    )
-    .run();
-  _perfIndicesMig = true;
+export function ensureWorkerPerfIndices(db: DbLike): Promise<void> {
+  // BUG-2026-12-24-861: runSelfApply reads the catalog, so a warm database gets no CREATE INDEX.
+  return memoizeSelfApply(
+    () => _perfIndicesMig,
+    (p) => {
+      _perfIndicesMig = p;
+    },
+    () =>
+      runSelfApply(db, "worker-perf-indices", [
+        "CREATE INDEX IF NOT EXISTS idx_job_cards_completed_date ON job_cards (completed_date)",
+        "CREATE INDEX IF NOT EXISTS idx_attendance_employee_date ON attendance_records (employee_id, date)",
+      ]),
+  );
 }
 
 let _snapTablesMig = false;

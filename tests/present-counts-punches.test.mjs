@@ -20,8 +20,8 @@ test("Present counts people with a clock-in in the range, in the whole-company v
   assert.ok(src.indexOf("clockIn IS NOT NULL") < src.indexOf("const employedPresent = new Set<string>()"), "punched ids are added before the employed set is built");
 });
 
-test("the cached payload is keyed v4 and a punch invalidates it", () => {
-  assert.match(src, /const cacheKey = `v4&from=/);
+test("the cached payload is keyed v5 and a punch invalidates it", () => {
+  assert.match(src, /const cacheKey = `v5&from=/);
   assert.match(src, /sourceTables: \[[^\]]*"attendance_records"[^\]]*\]/);
 });
 

@@ -853,8 +853,8 @@ export default function KpiPage() {
                   </div>
                   <span className="block text-[#9CA3AF]">
                     {deptEffScopes.length
-                      ? `Scored on the workers of ${scopeLabel(deptEffScopes.join(","), "department_efficiency")}, combined, as Dashboard Experimental shows it.`
-                      : "Nothing ticked: the whole floor. Tick one or more departments to score only their workers, combined."}
+                      ? `Scored on the work done in ${scopeLabel(deptEffScopes.join(","), "department_efficiency")}, combined, whoever did it.`
+                      : "Nothing ticked: the whole floor. Tick one or more departments to score only the work done there, combined."}
                   </span>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {allDepts.map((d) => {

@@ -157,7 +157,7 @@ const EXCLUSION_REASONS = [
   /^mass import from a spreadsheet/,
   /^replaces the master template list from the body/,
   /^replaces the whole room and its closure dates/,
-  /^re-sends each patch as its own request outside the connector's checks/,
+  /^one call changes any number of job cards, and the connector's checks would not see each job-card body/,
   /^sends the notice to the customer by email \/ WhatsApp, outside the company/,
   /^runs an agent now, and that is not only suggestions/,
   /^rewrites the note's items and invoice allocations whole/,

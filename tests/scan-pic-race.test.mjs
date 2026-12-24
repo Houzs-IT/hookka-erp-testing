@@ -47,7 +47,7 @@ function makeDb({ slots = [], cards = [], workers = [] } = {}) {
       Object.assign(row, { pic2Id: a[0], pic2Name: a[1], lastScanAt: a[2] });
       return meta(1);
     }
-    if (s === "SELECT * FROM piece_pics WHERE jobCardId = ?" || s === "SELECT pic1Id, pic2Id FROM piece_pics WHERE jobCardId = ?") {
+    if (s === "SELECT * FROM piece_pics WHERE jobCardId = ?" || s === "SELECT jobCardId, pic1Id, pic2Id FROM piece_pics WHERE jobCardId IN (?)") {
       return { results: state.slots.filter((x) => x.jobCardId === a[0]).map((x) => ({ ...x })) };
     }
     if (/^UPDATE job_cards SET status = \?.* WHERE id = \? AND status NOT IN \('COMPLETED','TRANSFERRED'\)$/.test(s)) {
@@ -66,8 +66,11 @@ function makeDb({ slots = [], cards = [], workers = [] } = {}) {
       const jc = state.cards.find((x) => x.id === a[0]);
       return { first: jc ? { ...jc } : null };
     }
-    if (/^SELECT COUNT\(\*\) AS n FROM cost_ledger WHERE type = 'LABOR_POSTED'/.test(s)) {
-      return { first: { n: state.ledger.filter((r) => r.refId === a[0]).length } };
+    if (/^SELECT DISTINCT refId FROM cost_ledger WHERE type = 'LABOR_POSTED'/.test(s)) {
+      return { results: state.ledger.filter((r) => a.includes(r.refId)).map((r) => ({ refId: r.refId })) };
+    }
+    if (/^SELECT id, productionOrderId.* FROM job_cards WHERE id IN \(\?\)$/.test(s)) {
+      return { results: state.cards.filter((x) => a.includes(x.id)).map((x) => ({ ...x })) };
     }
     if (s.startsWith("SELECT value FROM kv_config")) return { first: null };
     if (s.startsWith("SELECT id, basicSalarySen")) {
@@ -81,9 +84,11 @@ function makeDb({ slots = [], cards = [], workers = [] } = {}) {
       return meta(1);
     }
     if (s.startsWith("INSERT INTO cost_ledger")) {
-      // 14 values per row, in the order of LABOR_INSERT.
-      for (let i = 0; i < a.length; i += 14) state.ledger.push({ refId: a[i + 11], totalCostSen: a[i + 9], workerId: a[i + 13] ?? null });
-      return meta(1);
+      // Nine values per ledger row.
+      for (let i = 0; i < a.length; i += 9) {
+        state.ledger.push({ refId: a[i + 6], totalCostSen: a[i + 5], workerId: a[i + 8] ?? null });
+      }
+      return meta(a.length / 9);
     }
     throw new Error(`unstubbed SQL: ${s}`);
   }

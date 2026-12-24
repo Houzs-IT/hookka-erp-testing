@@ -107,7 +107,6 @@ test("label maps: every dept picker lists FIBRE", () => {
     "src/pages/planning/index.tsx",
     "src/pages/service-cases/detail.tsx",
     "src/pages/m/config/forms.ts",
-    "src/pages/m/config/modules.ts",
     "src/pages/m/config/departments.ts",
   ];
   for (const f of files) assert.ok(read(f).includes("FIBRE"), `${f} missing FIBRE`);

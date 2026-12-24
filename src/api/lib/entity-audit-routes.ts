@@ -74,23 +74,57 @@ export function productionOrderWatch(d: DB, poId: string, includeOrderRow = true
         rows(d, "SELECT * FROM job_cards WHERE productionOrderId = ?", poId),
         rows(d, "SELECT * FROM piece_pics WHERE jobCardId IN (SELECT id FROM job_cards WHERE productionOrderId = ?)", poId),
       ]);
-      const labels = jobCardLabels(cards);
-      const out: Tracked[] = po.map((r) => ({ key: "po", group: poId, label: null, fields: r }));
-      for (const r of cards) out.push({ key: `jc:${str(r.id)}`, group: poId, label: labels.get(str(r.id)) ?? str(r.id), fields: r });
-      for (const r of pieces) {
-        const jc = str(pick(r, "jobCardId", "job_card_id"));
-        const no = str(pick(r, "pieceNo", "piece_no"));
-        out.push({
-          key: `piece:${jc}:${no}`,
-          group: poId,
-          label: `${labels.get(jc) ?? jc} piece ${no}`,
-          fields: r,
-          createFields: ["pic1Name", "pic2Name", "completedAt"],
-        });
-      }
-      return out;
+      return trackOrder(poId, po, cards, pieces);
     },
   };
+}
+
+/** The same rows for many orders, three reads in all (/bulk-patch). */
+export function productionOrdersWatch(d: DB, poIds: string[]): Watch {
+  return {
+    resource: "production-orders",
+    load: async () => {
+      const ph = poIds.map(() => "?").join(", ");
+      // In a transaction: Hyperdrive may answer the second snapshot from its cache.
+      const [po, cards, pieces] = (
+        await d.batch<Obj>([
+          d.prepare(`SELECT * FROM production_orders WHERE id IN (${ph})`).bind(...poIds),
+          d.prepare(`SELECT * FROM job_cards WHERE productionOrderId IN (${ph})`).bind(...poIds),
+          d
+            .prepare(`SELECT * FROM piece_pics WHERE jobCardId IN (SELECT id FROM job_cards WHERE productionOrderId IN (${ph}))`)
+            .bind(...poIds),
+        ])
+      ).map((res) => (res.results ?? []) as Obj[]);
+      const orderOf = new Map(cards.map((r) => [str(r.id), str(pick(r, "productionOrderId", "production_order_id"))]));
+      const byOrder = (list: Obj[], key: (r: Obj) => string) => {
+        const out = new Map<string, Obj[]>(poIds.map((id) => [id, []]));
+        for (const r of list) out.get(key(r))?.push(r);
+        return out;
+      };
+      const orders = byOrder(po, (r) => str(r.id));
+      const cardsBy = byOrder(cards, (r) => orderOf.get(str(r.id)) ?? "");
+      const piecesBy = byOrder(pieces, (r) => orderOf.get(str(pick(r, "jobCardId", "job_card_id"))) ?? "");
+      return poIds.flatMap((id) => trackOrder(id, orders.get(id) ?? [], cardsBy.get(id) ?? [], piecesBy.get(id) ?? []));
+    },
+  };
+}
+
+function trackOrder(poId: string, po: Obj[], cards: Obj[], pieces: Obj[]): Tracked[] {
+  const labels = jobCardLabels(cards);
+  const out: Tracked[] = po.map((r) => ({ key: "po", group: poId, label: null, fields: r }));
+  for (const r of cards) out.push({ key: `jc:${str(r.id)}`, group: poId, label: labels.get(str(r.id)) ?? str(r.id), fields: r });
+  for (const r of pieces) {
+    const jc = str(pick(r, "jobCardId", "job_card_id"));
+    const no = str(pick(r, "pieceNo", "piece_no"));
+    out.push({
+      key: `piece:${jc}:${no}`,
+      group: poId,
+      label: `${labels.get(jc) ?? jc} piece ${no}`,
+      fields: r,
+      createFields: ["pic1Name", "pic2Name", "completedAt"],
+    });
+  }
+  return out;
 }
 
 // ── delivery orders ──────────────────────────────────────────────────────────
@@ -225,6 +259,11 @@ export function registerEntityAudit(app: Hono<Env>): void {
 
   // Production orders: office edits (PO fields, job-card status / PIC / dates / rack / sent) …
   app.use("/api/production-orders/:id", watchWrites(["PUT", "PATCH"], plan((c) => ({ watches: [productionOrderWatch(db(c), c.req.param("id") ?? "")] }))));
+  app.use("/api/production-orders/bulk-patch", watchWrites(["POST"], async (c) => {
+    const patches = (await body(c)).patches;
+    const ids = [...new Set((Array.isArray(patches) ? patches : []).map((p) => str((p as Obj | null)?.poId)).filter(Boolean))];
+    return ids.length ? { watches: [productionOrdersWatch(db(c), ids)] } : null;
+  }));
   // … worker and office scans (stage completions, per piece) …
   for (const p of ["scan-complete", "scan-complete-dept", "scan-complete-shared"]) {
     app.use(`/api/production-orders/:id/${p}`, watchWrites(["POST"], plan((c) => ({ watches: [productionOrderWatch(db(c), c.req.param("id") ?? "")], action: "scan", source: "scan" }))));

@@ -53,10 +53,47 @@ export async function invalidateProductionListCaches(
   orgId: string,
 ): Promise<void> {
   await bumpPoListCacheVersion(c, orgId);
+  await markOwnPoWrite(c, orgId);
   await c.var.DB
     .prepare(`DELETE FROM production_orders_list_snapshot WHERE org_id = ?`)
     .bind(orgId)
     .run();
+}
+
+// Read-your-own-writes. The list serves the previous body after a write and
+// rebuilds behind it, so whoever just saved reloaded into the pre-save list.
+// Their version is kept per user; the list route never serves them an older one.
+function ownWriteKey(c: Context<Env>, orgId: string): string | null {
+  const userId = (c.get as (k: string) => string | undefined)("userId");
+  return userId ? `pos:wrote:${orgId}:${userId}` : null;
+}
+
+async function markOwnPoWrite(c: Context<Env>, orgId: string): Promise<void> {
+  const kv = c.env.SESSION_CACHE;
+  const key = ownWriteKey(c, orgId);
+  if (!kv || !key) return;
+  try {
+    // 300 = PO_LIST_BODY_TTL_S: no older body survives longer than that.
+    await kv.put(key, await poListCacheVersion(c, orgId), { expirationTtl: 300 });
+  } catch (err) {
+    console.error("[markOwnPoWrite] kv write failed", err);
+  }
+}
+
+export async function predatesOwnPoWrite(
+  c: Context<Env>,
+  orgId: string,
+  bodyVersion: string | undefined,
+): Promise<boolean> {
+  const kv = c.env.SESSION_CACHE;
+  const key = ownWriteKey(c, orgId);
+  if (!kv || !key) return false;
+  try {
+    const wrote = await kv.get(key);
+    return !!wrote && Number(bodyVersion ?? 0) < Number(wrote);
+  } catch {
+    return false;
+  }
 }
 
 export async function bumpPoListCacheVersion(

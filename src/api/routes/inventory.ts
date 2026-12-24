@@ -712,6 +712,9 @@ app.get("/fg-stock", async (c) => {
   const { withSnapshot, FG_STOCK_SNAPSHOT } = await import("../lib/snapshot");
   // Shown right after a Stock Adjustment, so nothing here may be a cached read.
   const live = freshReads(db);
+  // Outside the snapshot, so a piece just put in or used shows at once. Read
+  // first: one connection per request, and a slow probe below must not hold it.
+  const dead = await deadStockQtyByProduct(live, orgId);
   const data = await withSnapshot(
     live,
     FG_STOCK_SNAPSHOT,
@@ -734,11 +737,9 @@ app.get("/fg-stock", async (c) => {
     },
     "",
     c,
-    { staleWhileRevalidate: true },
+    { staleWhileRevalidate: true, probeDb: freshReads(db) },
   );
 
-  // Read live, outside the snapshot: a piece just put in or used shows at once.
-  const dead = await deadStockQtyByProduct(live, orgId);
   const counts = data.counts.map((r) => ({ ...r, deadStockQty: dead.get(r.id) ?? 0 }));
   return c.json({ success: true, data: { ...data, counts } });
 });

@@ -187,7 +187,7 @@ export function AllOverviewView({
   // /dashboard reads, derived with the same formulas (dashboard-widgets-lib.ts).
   const wp = widgetPeriod(period);
   const wpLabel = widgetPeriodLabel(period);
-  const { data: ovRaw, loading: ovLoading } = useCachedJson<Overview>(`/api/dashboard/overview?period=${wp}`);
+  const { data: ovRaw, loading: ovLoading } = useCachedJson<Overview>(`/api/dashboard/overview?period=${wp}`, 300, { retryStale: true });
   const ovData = ovRaw && ovRaw.success !== false ? ovRaw : null;
   const { data: compRaw, loading: compLoading, failure: compFailure } =
     useCachedJson<ComplianceResp>("/api/reports/compliance.json");

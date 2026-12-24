@@ -49,14 +49,15 @@ export function OutOrders({ lines, onConfirm, onClose }: { lines: OutLine[]; onC
                         <td className="py-1.5"><input type="checkbox" aria-label={`${o.poNo} ${o.wipCode}`} disabled={!!why} checked={picked.get(l.line)!.has(o.jobCardId)} onChange={() => toggle(l.line, o.jobCardId)} /></td>
                         <td className="py-1.5 pr-2"><b className="font-medium">{o.poNo}</b> {o.customer}</td>
                         <td className="py-1.5 pr-2 whitespace-nowrap">{dmy(o.deliveryDate)}</td>
-                        <td className="py-1.5 pr-2">{o.wipCode}{why && <><br />{why}</>}</td>
+                        <td className="py-1.5 pr-2">{o.wipCode}{o.otherSpecial && <><br /><span className="text-[#9A3A2D]">Other special: {o.otherSpecial}</span></>}{why && <><br />{why}</>}</td>
                         <td className="py-1.5 pr-3 text-right">{o.qty}</td>
                         <td className="py-1.5">{dmy(o.madeOn)} {o.madeBy}</td>
                       </tr>
                     );
                   })}</tbody>
                 </table>
-                {!l.orders.length && <p className="py-2 text-[12px] text-[#6B7280]">No order holds this piece.</p>}
+                {!l.orders.length && <p className="py-2 text-[12px] text-[#6B7280]">No order holds this piece. Check the part, size, fabric and Special.</p>}
+                {l.orders.some((o) => o.otherSpecial) && <p className="py-2 text-[12px] text-[#6B7280]">Pieces marked "Other special" are not what the line says. Tick one only if it is the piece in your hand.</p>}
               </section>
             );
           })}

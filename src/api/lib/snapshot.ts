@@ -322,8 +322,16 @@ export function isSnapshotFresh(
 // ---------------------------------------------------------------------------
 const inFlightComputes = new Map<string, Promise<Record<string, unknown>>>();
 
-function flightKey(tableName: string, orgId: string, cacheKey: string): string {
-  return `${tableName}::${orgId}::${cacheKey}`;
+// The signature is part of the key: a caller that sees newer source data must
+// not join a compute that started before that data was written.
+function flightKey(
+  tableName: string,
+  orgId: string,
+  cacheKey: string,
+  currentMax: string | null,
+  sourceRows: number | null,
+): string {
+  return `${tableName}::${orgId}::${cacheKey}::${currentMax}::${sourceRows}`;
 }
 
 // A watermark as ISO, or null. The values may arrive as Date objects
@@ -346,7 +354,7 @@ async function computeAndStore<T extends Record<string, unknown>>(
   sourceRows: number | null,
   shouldStore?: (data: T) => boolean,
 ): Promise<T> {
-  const key = flightKey(config.tableName, orgId, cacheKey);
+  const key = flightKey(config.tableName, orgId, cacheKey, currentMax, sourceRows);
   const existing = inFlightComputes.get(key);
   if (existing) return existing as Promise<T>;
   const p = (async () => {
@@ -381,6 +389,7 @@ const PROBE_BUDGET_MS = 3_000;
 function withinBudget<T>(p: Promise<T>, ms: number): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => {
+    // eslint-disable-next-line no-restricted-syntax -- Worker code, not a component; cleared in finally below
     timer = setTimeout(() => resolve(null), ms);
   });
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
@@ -442,6 +451,10 @@ export async function withSnapshot<T extends Record<string, unknown>>(
     // rebuild has landed (owner 2026-11-10, src/lib/stale-refresh.ts).
     onServedStale?: (copy: { builtFrom: string | null; sourceMax: string | null }) => void;
     probeBudgetMs?: number;
+    // The handle for the freshness probe when `db` is freshReads(...): that one
+    // sends reads started together as ONE transaction, so the copy would arrive
+    // only with the probe and the budget would mean nothing (BUG-2026-12-24-904).
+    probeDb?: D1Database;
   },
 ): Promise<T> {
   // The executionCtx getter throws outside a Worker (tests, local node).
@@ -458,7 +471,7 @@ export async function withSnapshot<T extends Record<string, unknown>>(
   // One socket per request: the copy is read first so it never queues behind
   // the probe.
   const snapRead = readSnapshot(db, config, orgId, cacheKey);
-  const probe = getSourceSignature(db, config.sourceTables);
+  const probe = getSourceSignature(opts?.probeDb ?? db, config.sourceTables);
   const [snap, probed] = await Promise.all([
     snapRead,
     waitUntil ? withinBudget(probe, opts?.probeBudgetMs ?? PROBE_BUDGET_MS) : probe,
@@ -479,7 +492,8 @@ export async function withSnapshot<T extends Record<string, unknown>>(
     console.warn(`[${config.tableName}] revalidate failed:`, e);
   // Only the request that starts the rebuild fires onRevalidated.
   const startRefreshUnlessRunning = async (sig: SourceSignature): Promise<void> => {
-    if (inFlightComputes.has(flightKey(config.tableName, orgId, cacheKey))) return;
+    const key = flightKey(config.tableName, orgId, cacheKey, sig.maxUpdatedAt, sig.rowCount);
+    if (inFlightComputes.has(key)) return;
     await computeAndStore(
       db,
       config,

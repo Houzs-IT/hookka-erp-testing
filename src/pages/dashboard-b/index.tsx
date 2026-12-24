@@ -764,6 +764,8 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
     useCachedJson<SoStats>(needs("kpis", "pipeline") ? "/api/sales-orders/stats" : null);
   const { data: ovRaw, loading: ovL } = useCachedJson<Overview>(
     `/api/dashboard/overview?period=${period}`,
+    300,
+    { retryStale: true },
   );
   // Bedframe / Sofa split of the Revenue chart + Department Revenue (owner
   // 2026-10-15). Separate, fresh endpoint: the overview payload above is

@@ -55,6 +55,18 @@ export async function isDeadStockOrder(db: D1Database, poId: string): Promise<bo
   return poIdOf(row) === poId;
 }
 
+/** Which of these production orders are finished dead stock. */
+export async function deadStockOrdersAmong(db: D1Database, poIds: string[]): Promise<Set<string>> {
+  const ids = [...new Set(poIds)];
+  if (ids.length === 0) return new Set();
+  await ensureDeadStockTable(db);
+  const res = await db
+    .prepare(`SELECT po_id FROM dead_stock_orders WHERE po_id IN (${ids.map(() => "?").join(",")})`)
+    .bind(...ids)
+    .all<MarkRow>();
+  return new Set((res.results ?? []).map(poIdOf).filter(Boolean));
+}
+
 export async function loadDeadStockOrderIds(db: D1Database): Promise<Set<string>> {
   await ensureDeadStockTable(db);
   const res = await db.prepare("SELECT po_id FROM dead_stock_orders WHERE out_adjustment_id IS NULL").all<MarkRow>();

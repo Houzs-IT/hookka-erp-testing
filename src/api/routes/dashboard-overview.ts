@@ -29,11 +29,9 @@ import {
   getDashboardSignature,
   isSnapshotFresh,
   ensureFeedSnapshotTable,
-  FEED_SNAPSHOT_TABLE,
-  pruneFeedSnapshots,
+  readOverviewFeed,
   TRACKED_TABLES,
 } from "../lib/dashboard-snapshot";
-import { withSnapshot } from "../lib/snapshot";
 import {
   writeStateSnapshot,
   readStateSnapshotForMonth,
@@ -210,7 +208,10 @@ app.get("/", async (c) => {
   // v23 (2026-08-14, BUG-2026-08-13-142): payload gained `customerConcentration`.
   // A pre-fix body has no such key, and the card would render "—" until the 60s
   // TTL rolled; bumping the version makes that window zero.
-  const kvKey = `dashboard:overview:${orgId}:${overviewV}:${period}`;
+  // A reader that cannot ask again (board report, MCP summaries) sends dayCopy=1:
+  // it gets today's copy of a closed period, in a KV entry of its own.
+  const crossDayCopy = isPastMonth && c.req.query("dayCopy") !== "1";
+  const kvKey = `dashboard:overview:${orgId}:${overviewV}:${period}${isPastMonth && !crossDayCopy ? ":day" : ""}`;
   const computeOverview = async () => {
     const db = c.var.DB;
     // Malaysia's date at 00:00 (Workers' local clock is UTC) — owner 2026-11-20.
@@ -2252,22 +2253,20 @@ app.get("/", async (c) => {
   // saved copy in the database behind the KV copy, reused until a source table
   // changes: a cold one cost ~2.3s (measured on staging 2026-10-22). "all" has
   // its own snapshot above. Keyed by day because the payload has "today"
-  // figures.
+  // figures; a closed period keeps one copy across days (readOverviewFeed).
   const useFeedSnapshot = dp.kind !== "all";
   const data = await cached(c, kvKey, 60, async () => {
     if (!useFeedSnapshot) return computeOverview();
     await ensureFeedSnapshotTable(c.var.DB);
-    return withSnapshot(
+    // `stale` rides in the KV copy too, which onRevalidated drops once the
+    // rebuild lands (same as the prototype feed).
+    return readOverviewFeed(
       c.var.DB,
-      { tableName: FEED_SNAPSHOT_TABLE, sourceTables: OVERVIEW_SOURCE_TABLES },
       orgId,
-      async () => {
-        await pruneFeedSnapshots(c.var.DB, orgId);
-        return computeOverview();
-      },
-      `overview:${overviewV}:${period}:${todayISOTop}`,
+      { version: overviewV, period, todayYmd: todayISOTop, closed: crossDayCopy, sourceTables: OVERVIEW_SOURCE_TABLES },
+      computeOverview,
       c,
-      { staleWhileRevalidate: true, onRevalidated: () => invalidate(c, kvKey) },
+      () => invalidate(c, kvKey),
     );
   });
 

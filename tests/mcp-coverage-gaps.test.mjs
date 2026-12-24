@@ -244,7 +244,7 @@ test("tiers: money, payroll, company details and outside sends are high; the exc
     ["POST", "/api/presence", /typing-presence/],
     ["POST", "/api/agents/gate", /agent console control/],
     ["POST", "/api/admin/fix-ready-to-ship", /repair script/],
-    ["POST", "/api/production-orders/bulk-patch", /outside the connector's checks/],
+    ["POST", "/api/production-orders/bulk-patch", /connector's checks would not see each job-card body/],
     ["POST", "/api/delivery-orders/:id/notify-customer", /outside the company/],
     ["POST", "/api/delivery-orders/:id/resend-notice", /outside the company/],
     ["POST", "/api/consignment-notes/:id/notify-customer", /outside the company/],

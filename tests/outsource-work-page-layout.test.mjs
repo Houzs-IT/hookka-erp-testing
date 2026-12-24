@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { rowMatchesSearch, searchWords } from "../src/lib/grid-search.ts";
 
 const readLf = (path) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
 const page = readLf("src/pages/production/outsource-issue.tsx");
@@ -33,7 +34,7 @@ test("columns: Product & Item merged, Piece hidden by default, Actions pinned la
   assert.ok(!page.includes('label: "Item"'));
   assert.match(page, /label: "Piece",[^}]*defaultHidden: true/);
   assert.ok(page.includes("shortWorkerName(row.workerName)"));
-  assert.ok(page.includes('gridId="outsource-issue-tracking-v4"'));
+  assert.ok(page.includes('gridId="outsource-issue-tracking-v5"'));
   assert.match(page, /label: "Actions",[\s\S]*?stickyEnd: true[\s\S]*?\n {4}\},\n {2}\];/);
   assert.ok(page.includes("[&_td.sticky.right-0]:border-l"));
 });
@@ -65,4 +66,22 @@ test("Actions: an Incomplete row gets a Delete button that confirms before undoi
   assert.match(page, /await confirm\(\{[\s\S]*?danger: true[\s\S]*?\}\);\s*if \(ok\) await issue\.undoIssue\(row\)/);
   assert.match(page, /message: row\.workDone\s*\?[^:]*cannot be issued again/);
   assert.match(page, /aria-label=\{`Delete \$\{describeIssue\(row\)\}`\}/);
+});
+
+test("PO no column displays customerPoNo instead of the SO-based poNo (HK-0227)", () => {
+  assert.match(page, /key:\s*"customerPoNo",\s*label:\s*"PO no"[\s\S]*?<NumericText value=\{row\.customerPoNo \|\| "—"\}/);
+  const mobileCard = readLf("src/pages/m/screens/outsource/os-tracking.tsx");
+  const mobileDetail = readLf("src/pages/m/screens/outsource/os-detail.tsx");
+  assert.match(mobileCard, /\{item\.customerPoNo \|\| "—"\}/);
+  assert.match(mobileDetail, /k:\s*"PO number",\s*v:\s*item\.customerPoNo/);
+});
+
+test("desktop search keeps a row found by our SO number, which no column shows (HK-0227)", () => {
+  const keys = page.match(/SEARCH_KEYS = (\[[^\]]*\])/);
+  assert.ok(keys, "SEARCH_KEYS is missing");
+  assert.match(page, /alwaysSearchKeys=\{SEARCH_KEYS\}/);
+  const row = { poNo: "SO-2612-060-01", customerPoNo: "PO-009002" };
+  for (const query of [row.poNo, row.customerPoNo]) {
+    assert.ok(rowMatchesSearch(row, JSON.parse(keys[1]), searchWords(query), (r, key) => r[key]), query);
+  }
 });

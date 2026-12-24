@@ -3,6 +3,7 @@
 // The print window opens on the click and waits for the number, because a
 // window opened after a server call is blocked by the browser.
 import { barcodeDataUrl } from "@/lib/barcode-image";
+import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { createOrder } from "@/pages/work-orders/shared";
 import type { WorkOrderNumbers } from "@/lib/work-order-types";
 
@@ -13,6 +14,7 @@ export const PRINT_WHEN_READY = "(function go(n){ if (window.__ready || n > 80) 
 /** The production order of each card that is on one; read in parts, so a whole
  *  department's sheet can be asked for. */
 export async function loadNumbers(cardIds: string[]): Promise<WorkOrderNumbers> {
+  if (!PRODUCTION_ORDERS_ON) return {};
   const parts: string[][] = [];
   for (let i = 0; i < cardIds.length; i += 1000) parts.push(cardIds.slice(i, i + 1000));
   const found = await Promise.all(parts.map(async (jobCardIds) => {
@@ -27,7 +29,7 @@ export type LinkResult = { ok: true; orderNo: string | null; alsoSent: string[] 
 export async function linkPrintToOrder(w: Window | null, input: { dept: string; cardIds: string[]; sendIds: string[]; requestId: string }): Promise<LinkResult> {
   let result: LinkResult = { ok: true, orderNo: null, alsoSent: [] };
   let orders: { orderNo: string; barcode: string }[] = [];
-  if (input.sendIds.length) {
+  if (PRODUCTION_ORDERS_ON && input.sendIds.length) {
     const j = await createOrder({ requestId: input.requestId, dept: input.dept, source: "SCHEDULE", markSent: true, lines: [{ jobCardIds: input.sendIds }] });
     result = j.success ? { ok: true, orderNo: j.data?.orderNo ?? null, alsoSent: j.data?.alsoSent ?? [] } : { ok: false, error: j.error ?? "The production order was not created." };
   }

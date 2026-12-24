@@ -22,6 +22,7 @@ import { timedFn } from "./step-timing";
 import { ensureInvoicePoLinkColumn } from "./invoice-po-link";
 import { ensureInvoiceSoItemLinkColumn } from "./invoice-so-item-link";
 import { ensureProductionOrderSourceLine, PRODUCTION_ORDER_LINE_SQL } from "./production-order-line";
+import { selfApplyForRead } from "./self-apply";
 
 // ONE RULE (owner 2026-11-20 「帮我统一全套系统的 这类型算法」): this is
 // Department Revenue's rule (dept-revenue.ts loadDeptRevenue) for UPHOLSTERY,
@@ -108,11 +109,14 @@ function newestLiveInvoicePrice(link: "production_order_id" | "so_item_id", only
 
 // The price joins read three self-applied columns; every reader awaits this.
 export async function ensureProductionOrderPriceColumns(db: D1Database): Promise<void> {
-  await Promise.all([
-    ensureProductionOrderSourceLine(db),
-    ensureInvoicePoLinkColumn(db),
-    ensureInvoiceSoItemLinkColumn(db),
-  ]);
+  // Readers only: a round that lost a lock race must not 500 a dashboard.
+  await selfApplyForRead("production-order-price-columns", async () => {
+    await Promise.all([
+      ensureProductionOrderSourceLine(db),
+      ensureInvoicePoLinkColumn(db),
+      ensureInvoiceSoItemLinkColumn(db),
+    ]);
+  });
 }
 
 export type ProductionCategory = "SOFA" | "BEDFRAME" | "ACCESSORY";

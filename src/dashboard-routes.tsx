@@ -6,6 +6,7 @@
 // Each entry is also reused to build the <Route> JSX list that
 // <Routes location={path}> consumes inside TabbedOutlet.
 // ---------------------------------------------------------------------------
+import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, type RouteObject } from 'react-router-dom'
 import { ErrorBoundary } from './components/ui/error-boundary'
@@ -305,9 +306,13 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
   // Production; without these, /folders would match /production/:id below.
   { path: '/production/folders', element: <Navigate to="/production" replace /> },
   { path: '/production/folders/:id', element: <Navigate to="/production" replace /> },
-  { path: '/production/orders', element: <S><ProductionOrders /></S> },
-  { path: '/production/orders/new', element: <S><NewProductionOrder /></S> },
-  { path: '/production/orders/:id', element: <S><ProductionOrderDetail /></S> },
+  ...(PRODUCTION_ORDERS_ON ? [
+    { path: '/production/orders', element: <S><ProductionOrders /></S> },
+    { path: '/production/orders/new', element: <S><NewProductionOrder /></S> },
+    { path: '/production/orders/:id', element: <S><ProductionOrderDetail /></S> },
+  ] : [
+    { path: '/production/orders/*', element: <Navigate to="/production" replace /> },
+  ]),
   // Per-department split routes — each renders the shared ProductionPage
   // with mode="dept" and narrows the backend fetch to that dept's JCs only.
   { path: '/production/fab-cut', element: <S><ProductionDeptPage /></S> },

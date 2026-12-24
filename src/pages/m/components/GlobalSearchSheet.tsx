@@ -21,7 +21,7 @@ import { Sheet } from "./Sheet";
 import { StatusPill } from "./StatusPill";
 import { M } from "../theme";
 import { cachedFetchJson, peekCache } from "@/lib/cached-fetch";
-import { MODULE_CONFIGS } from "../config/modules";
+import { ALL_SOURCE_URLS, MODULE_CONFIGS } from "../config/modules";
 import { useDebounced } from "../lib/use-debounced";
 import type { DataSource, ModuleConfig, RawRow, RowVM } from "../config/types";
 
@@ -38,12 +38,6 @@ type Props = { open: boolean; onClose: () => void };
 
 // Max hits shown per module source (keeps the sheet scannable).
 const PER_SOURCE = 6;
-
-// Every distinct list endpoint across all module sources — warmed on open so
-// even modules the operator hasn't visited yet are searchable.
-const ALL_SOURCE_URLS: string[] = Array.from(
-  new Set(MODULE_CONFIGS.flatMap((c) => c.sources.map((s) => s.url))),
-);
 
 /** Read a warmed endpoint payload out of the cache and pull its rows via the
  * source's own `select` (the exact unwrap the list uses). Never throws. */

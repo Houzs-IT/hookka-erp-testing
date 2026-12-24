@@ -1,3 +1,4 @@
+import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { Link, useLocation } from "react-router-dom";
 import { useState, useEffect, useCallback } from "react";
 import { useInterval } from "@/lib/scheduler";
@@ -133,7 +134,7 @@ export const navigationGroups: NavGroup[] = [
         { name: "Packing", href: "/production/packing", icon: Package },
       ]},
       { name: "Planning", href: "/planning", icon: Calendar },
-      { name: "Production Orders", href: "/production/orders", icon: ClipboardList },
+      ...(PRODUCTION_ORDERS_ON ? [{ name: "Production Orders", href: "/production/orders", icon: ClipboardList }] : []),
       { name: "Outsource Work", href: "/production/outsource-issue", icon: PackageOpen },
       // "Scanner" (/production/scan) removed from the menu 2026-06-21 (owner) —
       // the route + page stay live because printed job-card sticker QRs land there.

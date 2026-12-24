@@ -172,6 +172,8 @@ export type Env = {
   Variables: {
     DB: D1Database;
     dbTimer: import("./lib/observability").DbTimer;
+    /** Set by a streamed list that already dropped other salespeople's rows. */
+    rowsCustomerScoped?: true;
   };
 };
 
@@ -328,44 +330,6 @@ app.use("*", async (c, next) => {
 
 // DB injection — wraps the Hyperdrive-pooled Supabase client in a D1-compatible
 // adapter and exposes it as `c.var.DB`.  Routes use this instead of raw D1.
-// Per-env Hyperdrive routing (Option C, 2026-05-01).
-//
-// Cloudflare Pages locks BOTH `[[hyperdrive]]` and plaintext `[vars]`
-// to wrangler.toml top-level once it's involved — confirmed
-// 2026-05-02 by dashboard tooltips ("Bindings managed through
-// wrangler.toml" + "Only Secrets can be managed via the Dashboard").
-// `[env.preview.vars]` overrides are also silently ignored: a deploy
-// of commit 2d60ab2 still returned env="production" from /api/health.
-//
-// So neither dashboard nor [env.preview.*] can flip ENVIRONMENT per
-// deploy. The only reliable runtime signal is the request hostname —
-// production is `hookka-erp-testing.pages.dev` exactly; preview deploys
-// are `<commit-hash>.hookka-erp-testing.pages.dev` or
-// `<branch-alias>.hookka-erp-testing.pages.dev`. Detect from there.
-//
-// Exception (2026-09-23): PR canaries (`canary-<PR>.…`) use the PRODUCTION
-// DB. On staging data a canary could not answer "are the real figures right"
-// (canary-490, dashboard revenue). A canary write is a real prod write, and
-// its runtime self-apply DDL runs against prod too.
-function isPreviewHostname(requestUrl: string): boolean {
-  try {
-    const host = new URL(requestUrl).hostname.toLowerCase();
-    if (host === "hookka-erp-testing.pages.dev") return false; // prod
-    if (host.startsWith("canary-")) return false; // PR canary → prod DB
-    if (host.endsWith(".hookka-erp-testing.pages.dev")) return true; // preview
-    return false; // custom domain → treat as prod
-  } catch {
-    return false;
-  }
-}
-
-function pickDbUrl(env: Env["Bindings"], requestUrl: string): string | undefined {
-  if (isPreviewHostname(requestUrl) && env.HYPERDRIVE_STAGING?.connectionString) {
-    return env.HYPERDRIVE_STAGING.connectionString;
-  }
-  return env.HYPERDRIVE?.connectionString ?? env.DATABASE_URL;
-}
-
 // Staging/preview gets its own slice of the shared SESSION_CACHE namespace
 // (see lib/kv-prefix.ts). Before auth, which caches sessions in KV. c.env is
 // replaced per request, never mutated: the bindings object is isolate-wide.
@@ -377,6 +341,7 @@ app.use("/api/*", async (c, next) => {
   await next();
 });
 
+// Which database: see lib/db-url.ts.
 // Must run before authMiddleware (which itself hits the DB to verify tokens).
 // The adapter is further wrapped in instrumentD1 so every prepare/all/first/
 // run/batch emits a [slow-query] line when it exceeds SLOW_QUERY_MS.
@@ -634,19 +599,7 @@ app.post("/api/internal/warm-lists", async (c) => {
   const t0 = Date.now();
   const { DEFAULT_ORG_ID } = await import("./lib/tenant");
   const out: Record<string, unknown> = {};
-  // 1. Delivery page's PO list — the 20MB / ~25s cold-recompute one.
-  try {
-    const { warmPoListDeliveryVariant } = await import(
-      "./routes/production-orders"
-    );
-    const r = await warmPoListDeliveryVariant(c, DEFAULT_ORG_ID);
-    out.poList = { ok: true, rows: r.rows };
-  } catch (e) {
-    console.error("[warm-lists] poList failed:", e);
-    out.poList = { ok: false };
-  }
-  // 1b. Planning page's PO list variant (excludeCompleted=true) — a DIFFERENT
-  // snapshot key, previously unwarmed → cold ~10MB/~8s block on first load.
+  // 1. Planning page's PO list variant (excludeCompleted=true), previously unwarmed → cold ~10MB/~8s block on first load.
   try {
     const { warmPoListPlanningVariant } = await import(
       "./routes/production-orders"
@@ -658,7 +611,7 @@ app.post("/api/internal/warm-lists", async (c) => {
     out.poListPlanning = { ok: false };
   }
   // 1c. Per-DEPT sheet snapshots (Fab Cut / Fab Sew / … / Packing) — each is a
-  // DISTINCT snapshot key the two variants above don't cover, so the first
+  // DISTINCT snapshot key the variant above doesn't cover, so the first
   // operator to open a dept sheet post-deploy paid a ~5–8s cold recompute
   // ("打开卡很久"). Pre-build each here (best-effort per dept). 2026-07-31.
   try {
@@ -1874,6 +1827,7 @@ app.route("/api/assistant", assistant);
 // import dispatchReport from ./routes/reports without a cycle at runtime.
 import agentConsole from "./routes/agent-console";
 import { BUILD_COMMIT } from "./build-stamp";
+import { isPreviewHostname, pickDbUrl } from "./lib/db-url";
 import mcp, { wellKnown as mcpWellKnown, setMcpApp } from "./routes/mcp";
 import mcpAdmin from "./routes/mcp-admin";
 import { internal as mcpProactiveInternal, publicRoutes as mcpProactivePublic, me as mcpProactiveMe } from "./routes/mcp-proactive";

@@ -145,8 +145,8 @@ test('cascade consume is unclamped — no MAX(0, stockQty - qty)', () => {
   // unclamped subtraction form on wip_items.
   assert.match(
     src,
-    /UPDATE wip_items SET stockQty = stockQty - \?/,
-    'cascade consume still subtracts from stockQty (just without the MAX clamp)',
+    /UPDATE wip_items SET stockQty = stockQty \+ \? WHERE code = \?/,
+    'the signed quantity is added as it is (just without the MAX clamp)',
   );
 });
 

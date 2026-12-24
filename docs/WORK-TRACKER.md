@@ -360,7 +360,7 @@ Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod �
 - [x] `/api/work-orders`: need per department, open (order cards first, extras as stock pieces), list, detail, send, cancel, bulk, print details, numbers for reprinting. Phone: `/api/worker/work-order` and `/complete`.
 - [x] A finished extra enters spare WIP once and is offered to waiting orders, earliest delivery first; undo takes it back or is refused.
 - [ ] Screens (separate work), then the owner's test on staging. The defect fixes below have not run against Postgres yet.
-- [x] Audit and staging defects (BUG-2026-12-24-852 to 861): edits refused while pieces are on an open order, stock offered to waiting orders, cancelled extras keep their finished steps, Google Sheet, Sent, 50 pieces in one report, fresh reads.
+- [x] Audit and staging defects (BUG-2026-12-24-896, 897, 854 to 860, 898): edits refused while pieces are on an open order, stock offered to waiting orders, cancelled extras keep their finished steps, Google Sheet, Sent, 50 pieces in one report, fresh reads.
 - [x] F1 take pieces off an open order; F2 office completion with date and PIC 1 / 2; F3 second worker on the phone; F4 material check before opening; F5 cards already Sent without an order; F6 order id and number for the production sheet; F7 overdue and counts; F8 bulk finish-by date; F9/F10 several people at once (tests); F11 chosen cards off, `held` on a refused edit; F12 pieces on hold. Not run against Postgres yet.
 - [x] Swap (finished piece to another order) and Damaged (stock adjustment on an order's piece), server side: `/api/order-pieces`, `jobCardId` on `/api/stock-adjustments/wip-bulk`. Not run against Postgres yet.
 - [ ] Owner to decide: after Damaged, the first piece leaves the worker's output and efficiency (they read the job card). The labour ledger and a history row keep it.
@@ -374,6 +374,9 @@ Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod �
 - [ ] Owner to load the first spare pieces after release.
 ## 🔵 Production Folders removed (owner 2026-12-24, unused feature, chore/remove-production-folders)
 - [ ] Folders pages, `/api/production-folders`, "Save to Folder" on the batch toolbar, sidebar entry, AI Connector actions and guides removed. `/production/folders` and `/production/folders/:id` redirect to `/production`. Tables `production_folders` / `folder_job_cards` and their data are kept. Draft PR, not merged, not deployed.
+## 2026-12-24: customer price list
+
+- [ ] Customer price list PDF (Customers, Export Quotation): remove Description, show the product photo. Photos come from Products, Catalog (one cover per model). Built for every customer; the owner sees the PDF on staging before it goes live.
 
 ## 🔵 Every department locked by the BOM on every product; nothing waits for Fibre (owner 2026-12-23, fix/lock-looks-through-fibre, BUG-2026-12-23-849)
 
@@ -3449,8 +3452,7 @@ owner 两问「side bar 很多功能重复是吗？」「能像 2990 那样 expo
   AP Invoices 每行 `pay` 深链 `?pay=<PI|AP>:<id>:<partyId>` 直开表单并勾满该单。
 - 守卫 `tests/pv-ap-payment.test.mjs` 9 断言（两个 builder 各恰好 2 个调用点、AP 不走 pvPostingStatements、reservation 只算未过账、
   lifecycle 顺序、restate 拒、schema fixture）；money-input 守卫登记 `if (apMoneyError)` 闸 + `apSen` 预算；全套 4706 绿。
-- 顺手：docs/WORK-TRACKER.md 顶部残留的 `<<<<<<< HEAD` 冲突标记（上一轮 rebase 遗留，已在 main）清掉。
-
+- 顺手：docs/WORK-TRACKER.md 顶部残留的 `
 **prod 已验（#465 merge cba0fcdb，deploy ✓，1 sen 两条路各走完整梯子后立即作废）**：①other creditor 路（Houzs Century OCB-2606-002）：draft 带勾单、open-bills 立刻显示 reserved 1 sen（available 119,999）、0 分录 0 结算行；prepare→check 铸 HPV-2609-046 仍 0 分录、bill 未动；approve → Other Creditor Payments 出现 HPV-2609-046（ACTIVE，1 sen，310-0010）、bill paid 1/outstanding 119,999、GL DR 405-0000 1 / CR 310-0010 1（sourceType other_party_payment）；从 PV 页 void → 结算单 lifecycle VOID、bill paid 归 0、PV 读 VOID。②supplier 路（OCEAN SKY PI-2608-091）：check 铸 HPV-2609-047 → approve → Supplier Payment 页出现同号（ACTIVE，1 行）、PI paid 1 / PARTIAL_PAID、GL DR 400-0000 1 / CR 310-0010 1；void → PI paid 0 / CONFIRMED、supplier payment VOID、PV VOID。UI：深链 ?pay=AP:opb-ced66add-2:op-1bcbd71b 直开 New AP Payment、债主已选、OCB-2606-002 勾满 1,200.00；芯片 ALL/DRAFT/PREPARED/CHECKED/APPROVED 91/ADVANCE OPEN/CANCELLED 7；两张测试凭证带 AP 标签灰显。
 
 ---
@@ -8289,6 +8291,8 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 - [ ] A dropped connection must not show "0 to make" (BUG-2026-12-24-892); leg has to be picked; staging
 - [ ] A finished order from stock is found in the sheet's own Search box; SO ID is the customer's order (BUG-2026-12-24-893); staging
 - [ ] Inventory product panel: pieces on hand per variant with their orders; total value RMNaN (BUG-2026-12-24-894, also on production); staging, then main on the owner's OK
+<<<<<<< HEAD
+- [ ] Owner approved for the live system: list items 1 to 5, 8 and 10 (stock in and out, WIP and FG, adjustments, stock take, inventory, Swap, Damaged, retry). Production Orders (6) and MRP WIP by department (7) stay on staging only (`src/lib/production-orders-switch.ts`). 9 (search and stock date in the production sheet) approved later the same day, "except MRP and WIP by department". Asked: whether that opens 6 too; kept off until he answers
 - [ ] A step filled from stock says COMPLETED but has no Completion date and no PIC (SO-2612-409, BUG-2026-12-24-895); staging
 - [ ] Stock Take: WIP can be narrowed by category (Bedframe, Sofa) and part (Base, Cushion, Armrest, Divan, Headboard); Finished Products by category; two rows with the same name must show what differs; staging
 - [ ] Fastest way to count stock for every situation: propose a design

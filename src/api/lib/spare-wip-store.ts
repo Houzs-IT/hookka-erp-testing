@@ -1236,6 +1236,18 @@ export function describeReturn(p: SpareReturnPlan): string[] {
 // ---------------------------------------------------------------------------
 // Reading
 // ---------------------------------------------------------------------------
+/** Which of these job cards were filled from WIP stock and still hold the piece. */
+export async function cardsFilledFromSpare(db: D1Database, jobCardIds: string[]): Promise<Set<string>> {
+  const ids = [...new Set(jobCardIds)];
+  if (ids.length === 0) return new Set();
+  await ensureSpareWipTables(db);
+  const res = await freshReads(db)
+    .prepare(`SELECT job_card_id AS "id" FROM spare_wip_use_cards WHERE active = 1 AND job_card_id IN (${ids.map(() => "?").join(",")})`)
+    .bind(...ids)
+    .all<{ id: string }>();
+  return new Set((res.results ?? []).map((r) => r.id));
+}
+
 export type SpareMark = { useId: string; spareId: string; jobCardId: string; poId: string; wipKey: string; wipCode: string; deptCode: string; deptName: string; qty: number };
 
 /** Which cards of these orders were finished from spare, and by which piece. */

@@ -10,6 +10,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import type { Env } from "../worker";
 import { parseWorkOrderCode, splitWorkOrderCode } from "../../lib/work-order-code";
 import type { WorkerWorkOrder, WorkOrderBulkResult, WorkOrderCreateBody, WorkOrderMaterialsBody } from "../../lib/work-order-types";
+import { productionOrdersOn } from "../../lib/production-orders-switch";
 import { todayYmdMY } from "../../lib/utils";
 import { emitAudit } from "../lib/audit";
 import { freshReads } from "../lib/db-reads";
@@ -47,6 +48,12 @@ const fresh: MiddlewareHandler<Env> = async (c, next) => {
   c.set("DB", db);
   await next();
 };
+/** Not approved for the live system yet: nothing can be opened or changed there. */
+const switchedOn: MiddlewareHandler<Env> = async (c, next) =>
+  productionOrdersOn(new URL(c.req.url).hostname)
+    ? next()
+    : c.json({ success: false, code: "NOT_AVAILABLE", error: "Production orders are not switched on in this system yet." }, 404);
+app.use("*", switchedOn);
 app.use("*", fresh);
 
 const readBody = async (c: Context<Env>): Promise<Record<string, unknown>> => {
@@ -389,6 +396,7 @@ app.post("/bulk", async (c) => {
 // The worker's phone. /api/worker/* has no office session: the token decides.
 // ---------------------------------------------------------------------------
 const worker = new Hono<Env>();
+worker.use("*", switchedOn);
 worker.use("*", fresh);
 
 type Phone = { order: OrderRow; lineNo: number | null; workerId: string };
