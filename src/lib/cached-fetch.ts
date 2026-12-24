@@ -434,9 +434,10 @@ function joinInflight<T>(url: string, reuseUnchanged = false): Promise<T> {
   return promise;
 }
 
-function releaseInflight(url: string): void {
+function releaseInflight(url: string, own: Promise<unknown>): void {
   const entry = inflight.get(url);
-  if (!entry) return;
+  // A newer request may hold the URL by now; only our own ref is ours to drop.
+  if (!entry || entry.promise !== own) return;
   entry.refs--;
   if (entry.refs <= 0) {
     entry.controller.abort();
@@ -711,7 +712,8 @@ export function useCachedJson<T = unknown>(
     const t0 = performance.now();
     const joinedUrl = url;
     fetchingRef.current = true;
-    joinInflight<T>(joinedUrl, reuseUnchanged)
+    const mine = joinInflight<T>(joinedUrl, reuseUnchanged);
+    mine
       .then((raw) => {
         if (cancelled) return;
         // Client-side timing — anything over 500ms gets a warn so slow
@@ -776,7 +778,7 @@ export function useCachedJson<T = unknown>(
 
     return () => {
       cancelled = true;
-      releaseInflight(joinedUrl);
+      releaseInflight(joinedUrl, mine);
       // A pending stale retry dies with this run (URL change, unmount, or a
       // refetch from elsewhere — whose answer decides again).
       if (staleTimer.current) {

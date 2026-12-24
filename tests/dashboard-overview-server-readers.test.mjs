@@ -1,4 +1,4 @@
-// HK-0225 follow-up: a closed month's overview copy is reused across days for
+// HK-0225 follow-up: an overview copy is reused across days for
 // the dashboard page, which re-asks when the copy is marked stale. The readers
 // inside the Worker (board report, MCP summaries) read once and never re-ask,
 // so they pass `dayCopy=1` and keep the day-keyed copy they had before.
@@ -12,17 +12,26 @@ import dashboardOverview from "../src/api/routes/dashboard-overview.ts";
 const CLOSED = "2025-01";
 
 // Every query answers no rows; the bound values and the KV keys are recorded.
-async function read(query) {
+// `stored` is the payload a saved feed copy holds, built yesterday.
+async function read(query, stored) {
   const binds = [];
+  const stateWrites = [];
   const kvKeys = [];
   const background = [];
   const db = {
-    prepare() {
+    prepare(sql) {
+      let bound = [];
       const stmt = {
-        bind: (...a) => { binds.push(...a); return stmt; },
+        bind: (...a) => { bound = a; binds.push(...a); return stmt; },
         all: async () => ({ results: [], success: true }),
-        first: async () => null,
-        run: async () => ({ success: true, meta: { changes: 0 } }),
+        first: async () =>
+          stored && sql.includes("FROM dashboard_feed_snapshot")
+            ? { data: JSON.stringify(stored), built_from: "", built_at: new Date(Date.now() - 86_400_000).toISOString() }
+            : null,
+        run: async () => {
+          if (sql.includes("INTO dashboard_state_snapshots")) stateWrites.push(JSON.parse(bound[5]));
+          return { success: true, meta: { changes: 0 } };
+        },
         raw: async () => [],
       };
       return stmt;
@@ -41,10 +50,10 @@ async function read(query) {
   app.route("/api/dashboard/overview", dashboardOverview);
   const res = await app.request(`/api/dashboard/overview?${query}`, undefined, { SESSION_CACHE: kv }, { waitUntil: (p) => background.push(Promise.resolve(p).catch(() => {})), passThroughOnException() {} });
   assert.equal(res.status, 200, await res.clone().text());
-  await Promise.all(background);
+  for (let i = 0; i < background.length; i++) await background[i];
   const feedKeys = [...new Set(binds.filter((b) => typeof b === "string" && b.startsWith("overview:")))];
   const overviewKv = [...new Set(kvKeys.filter((k) => k.startsWith("dashboard:overview:")))];
-  return { feedKeys, overviewKv };
+  return { feedKeys, overviewKv, stateWrites, body: await res.json() };
 }
 
 test("the page reads a closed month from the cross-day copy", async () => {
@@ -63,11 +72,21 @@ test("dayCopy=1 reads a closed month from today's copy, under its own KV key", a
   assert.match(overviewKv[0], /:2025-01:day$/);
 });
 
-test("dayCopy=1 changes nothing for the current month", async () => {
+test("the current month follows the same rule", async () => {
   const thisMonth = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 7);
   const page = await read(`period=${thisMonth}`);
   const server = await read(`period=${thisMonth}&dayCopy=1`);
-  assert.deepEqual(server, page);
+  assert.match(page.feedKeys[0], new RegExp(`:${thisMonth}:closed$`));
+  assert.match(server.feedKeys[0], /:\d{4}-\d{2}-\d{2}$/);
+  assert.notDeepEqual(server.overviewKv, page.overviewKv);
+});
+
+test("yesterday's stored copy is shown but never saved as today's backlog", async () => {
+  const thisMonth = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 7);
+  const { body, stateWrites } = await read(`period=${thisMonth}`, { production: { backlogMin: 777 } });
+  assert.equal(body.production.backlogMin, 777, "answered with the stored copy");
+  assert.ok(body.stale);
+  assert.deepEqual(stateWrites.map((w) => w.backlogMin), [0], "only the rebuilt payload is saved");
 });
 
 test("the server-side readers of the overview pass dayCopy=1", () => {

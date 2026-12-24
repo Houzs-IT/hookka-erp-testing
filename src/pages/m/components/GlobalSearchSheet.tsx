@@ -6,13 +6,13 @@
 // Config-driven: instead of hand-listing fields per module (which silently
 // drifted — only 7 of 20 modules were covered, the rest returned nothing), it
 // reuses the SAME MODULE_CONFIGS the lists are built from. For each module it
-//   • warms that module's list endpoint on open (best-effort, cache-backed),
+//   • loads that module's list endpoint on open (see ../lib/search-all),
 //   • matches the query against that source's declared text columns (the
 //     module's real "search matches" from the spec's Filter·Sort·Search table),
 //   • renders the match via the source's own toVM (correct code / title / items)
 //     and navigates via the module's own detailPath.
 // So every module is searchable, with the right fields, and it stays in sync as
-// configs change. No new backend — pure client-side over the cache we prime.
+// configs change. No new backend — pure client-side over the lists it loads.
 // ============================================================================
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -20,114 +20,34 @@ import { Search, X } from "lucide-react";
 import { Sheet } from "./Sheet";
 import { StatusPill } from "./StatusPill";
 import { M } from "../theme";
-import { cachedFetchJson, peekCache } from "@/lib/cached-fetch";
-import { ALL_SOURCE_URLS, MODULE_CONFIGS } from "../config/modules";
+import {
+  loadSearchLists,
+  searchAll,
+  SEARCH_URLS,
+  type Group,
+  type SearchLists,
+} from "../lib/search-all";
 import { useDebounced } from "../lib/use-debounced";
-import type { DataSource, ModuleConfig, RawRow, RowVM } from "../config/types";
-
-type Hit = {
-  key: string;
-  moduleTitle: string;
-  path: string | null;
-  vm: RowVM;
-};
-
-type Group = { moduleTitle: string; results: Hit[] };
 
 type Props = { open: boolean; onClose: () => void };
-
-// Max hits shown per module source (keeps the sheet scannable).
-const PER_SOURCE = 6;
-
-/** Read a warmed endpoint payload out of the cache and pull its rows via the
- * source's own `select` (the exact unwrap the list uses). Never throws. */
-function rowsOf(src: DataSource): RawRow[] {
-  const cached = peekCache<unknown>(src.url);
-  if (cached == null) return [];
-  try {
-    const rows = src.select(cached);
-    return Array.isArray(rows) ? rows : [];
-  } catch {
-    return [];
-  }
-}
-
-/** The searchable haystack for one row = its declared text columns (the
- * module's real "search matches"). Cheap: just the column getters. */
-function matchesQuery(src: DataSource, row: RawRow, ql: string): boolean {
-  for (const col of src.columns) {
-    if (col.type !== "text") continue;
-    try {
-      const v = col.value(row);
-      if (typeof v === "string" && v.toLowerCase().includes(ql)) return true;
-    } catch {
-      /* skip a bad column getter */
-    }
-  }
-  return false;
-}
-
-/** Fallback haystack when a source declares no text columns — match the VM's
- * own code/title/items so the module is never silently un-searchable. */
-function vmMatches(vm: RowVM, ql: string): boolean {
-  return (
-    vm.code.toLowerCase().includes(ql) ||
-    vm.title.toLowerCase().includes(ql) ||
-    (vm.items ?? vm.subLine ?? "").toLowerCase().includes(ql)
-  );
-}
-
-function searchModule(cfg: ModuleConfig, ql: string): Hit[] {
-  const out: Hit[] = [];
-  const seen = new Set<string>();
-  for (const src of cfg.sources) {
-    const hasTextCol = src.columns.some((c) => c.type === "text");
-    let count = 0;
-    for (const row of rowsOf(src)) {
-      if (count >= PER_SOURCE) break;
-      let vm: RowVM;
-      try {
-        vm = src.toVM(row);
-      } catch {
-        continue;
-      }
-      const hit = hasTextCol
-        ? matchesQuery(src, row, ql)
-        : vmMatches(vm, ql);
-      if (!hit) continue;
-      const path = cfg.detailPath?.(vm, row) ?? `/m/${cfg.slug}`;
-      const dedupe = `${cfg.slug}:${vm.id}`;
-      if (seen.has(dedupe)) continue;
-      seen.add(dedupe);
-      out.push({ key: dedupe, moduleTitle: cfg.title, path, vm });
-      count++;
-    }
-  }
-  return out;
-}
 
 export function GlobalSearchSheet({ open, onClose }: Props) {
   const navigate = useNavigate();
   const [q, setQ] = useState("");
-  // Bumped as each cold endpoint warms so freshly-fetched modules appear in the
-  // results without the operator re-typing.
-  const [warmTick, setWarmTick] = useState(0);
+  // Every list body received, held here so a result never depends on the read
+  // cache keeping it.
+  const [lists, setLists] = useState<SearchLists>(new Map());
+  const [failed, setFailed] = useState(false);
 
-  // Warm every module's list endpoint when the sheet opens. Cache-backed +
-  // deduped by cached-fetch, so already-visited modules are instant and cold
-  // ones fetch once. Best-effort — a failed warm just leaves that module out.
+  // Load every searchable list when the sheet opens (deduped by cached-fetch).
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    for (const url of ALL_SOURCE_URLS) {
-      void cachedFetchJson(url)
-        .then(() => {
-          if (alive) setWarmTick((t) => t + 1);
-        })
-        .catch(() => {
-          /* silent — module just won't have results until next visit */
-        });
-    }
+    loadSearchLists((url, data, ok) => {
+      if (!alive) return;
+      setLists((prev) => new Map(prev).set(url, data));
+      if (!ok) setFailed(true);
+    });
     return () => {
       alive = false;
     };
@@ -138,16 +58,17 @@ export function GlobalSearchSheet({ open, onClose }: Props) {
   const dq = useDebounced(q);
   const groups: Group[] = useMemo(() => {
     const ql = dq.trim().toLowerCase();
-    if (!open || !ql) return [];
-    const out: Group[] = [];
-    for (const cfg of MODULE_CONFIGS) {
-      const results = searchModule(cfg, ql);
-      if (results.length > 0) out.push({ moduleTitle: cfg.title, results });
-    }
-    return out;
-    // warmTick is an intentional dep: re-run as cold endpoints finish warming.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, dq, warmTick]);
+    return open && ql ? searchAll(ql, lists) : [];
+  }, [open, dq, lists]);
+
+  // `dq !== q`: the typed query has not been searched yet.
+  const loading = dq !== q || SEARCH_URLS.some((url) => !lists.has(url));
+  // "No matches" is only true once every list has arrived.
+  const note = loading
+    ? "Still searching…"
+    : failed
+      ? "Some lists could not be loaded. Close and reopen to retry."
+      : "";
 
   const totalHits = useMemo(
     () => groups.reduce((n, g) => n + g.results.length, 0),
@@ -159,7 +80,11 @@ export function GlobalSearchSheet({ open, onClose }: Props) {
   const [lastOpen, setLastOpen] = useState(open);
   if (open !== lastOpen) {
     setLastOpen(open);
-    if (!open && q) setQ("");
+    if (!open) {
+      setQ("");
+      setLists(new Map());
+      setFailed(false);
+    }
   }
 
   return (
@@ -247,6 +172,7 @@ export function GlobalSearchSheet({ open, onClose }: Props) {
           many modules, so the operator knows the search spans everything. */}
       {q.trim() ? (
         <div
+          role="status"
           style={{
             padding: "2px 20px 6px",
             fontSize: 11.5,
@@ -255,8 +181,8 @@ export function GlobalSearchSheet({ open, onClose }: Props) {
           }}
         >
           {totalHits === 0
-            ? "No matches across all modules"
-            : `${totalHits} result${totalHits === 1 ? "" : "s"} in ${groups.length} module${groups.length === 1 ? "" : "s"}`}
+            ? note || "No matches across all modules"
+            : `${totalHits} result${totalHits === 1 ? "" : "s"} in ${groups.length} module${groups.length === 1 ? "" : "s"}${note && ` · ${note}`}`}
         </div>
       ) : null}
 
@@ -289,7 +215,7 @@ export function GlobalSearchSheet({ open, onClose }: Props) {
               textAlign: "center",
             }}
           >
-            No matches. Try a document number, customer, or reference.
+            {note || "No matches. Try a document number, customer, or reference."}
           </div>
         ) : (
           groups.map((g) => (

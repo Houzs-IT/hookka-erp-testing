@@ -16,8 +16,8 @@
 // rail + Stock alerts + Orders-due). Everything else now loads ON DEMAND:
 //   • Module lists (Sales / Delivery / Procurement / …) — each
 //     ModuleListScreen fetches its own source via useCachedJson on VISIT.
-//   • Global Search — GlobalSearchSheet already warms every module endpoint
-//     itself when the sheet OPENS (ALL_SOURCE_URLS), so search is unaffected.
+//   • Global Search — GlobalSearchSheet already warms every searchable list
+//     itself when the sheet OPENS (SEARCH_URLS), so search is unaffected.
 // Both paths are cache-backed + deduped, so the first real interaction warms
 // them; the persistent localStorage cache still primes the operator's next
 // visit. Net: far less contention at boot, faster dashboard on weak wifi, zero
@@ -28,6 +28,7 @@
 // ============================================================================
 import { cachedFetchJson, peekCache } from "@/lib/cached-fetch";
 import { hasPermissionIn } from "@/lib/use-permission";
+import { HOME_FEED_URL } from "../screens/dashboard/types";
 
 /** How many Orders-due cards the /m Home renders (sent to the server as ?top=). */
 export const ORDERS_DUE_TOP = 6;
@@ -63,7 +64,7 @@ function buildEndpoints(): string[] {
     // ---- Home v10 first paint: the two feeds its Sales view opens on (the month
     // list + problem tiles, and the month's totals). Orders-due and Stock alerts
     // belonged to the old Home presentation and are no longer drawn on /m. ----
-    "/api/dashboard/prototype",
+    HOME_FEED_URL,
     `/api/dashboard/overview?period=${ym}`,
   ];
 }

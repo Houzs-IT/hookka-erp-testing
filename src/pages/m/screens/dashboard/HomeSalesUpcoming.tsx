@@ -13,7 +13,7 @@ import type { UpcomingDueDate, UpcomingDueOrder, UpcomingDueSummary } from "@/ap
 import { fmtN } from "../../../dashboards/dashboard-shared-lib";
 import { orderStages } from "../../../dashboards/ops-floor-lib";
 import { M } from "../../theme";
-import { DASHBOARD_FEED_URL } from "./types";
+import { HOME_FEED_URL } from "./types";
 import { useDeptColors } from "./dept-colors";
 import { G, GPanel } from "./sales-glass";
 import { TNUM } from "./home-style";
@@ -90,7 +90,7 @@ function DateGroup({ group, asOf, categorySets, open, onToggle, colorOf, onOpenO
 
 export function UpcomingDueCard({ enabled }: { enabled: boolean }) {
   // HK-0212: built from the overdue rows, so it changes when a DO is dispatched; ask again while the feed is stale.
-  const { data, loading, error } = useCachedJson<Feed>(enabled ? DASHBOARD_FEED_URL : null, 300, { retryStale: true });
+  const { data, loading, error } = useCachedJson<Feed>(enabled ? HOME_FEED_URL : null, 300, { retryStale: true });
   const navigate = useNavigate();
   const { hasPermission } = usePermissions();
   const colorOf = useDeptColors(enabled);

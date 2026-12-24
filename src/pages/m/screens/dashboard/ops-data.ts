@@ -14,6 +14,7 @@ import {
   type ComplianceData, type CostStructure, type OpsFeed, type OpsOverview, type Pi, type SplitResp, type Status,
 } from "./ops-lib";
 import { costingFocusMonth } from "./home-lib";
+import { HOME_FEED_URL } from "./types";
 
 /** What this user may read, from usePermissions (client-side; the server still decides). */
 export type OpsAccess = {
@@ -28,7 +29,6 @@ export type OpsAccess = {
   payslips: boolean;      // GET /api/pay-rules (labour inputs)
 };
 
-export const FEED_URL = "/api/dashboard/prototype";
 type Slot<T> = { data: T | null; loading: boolean; failure: CachedFetchFailure | null };
 const EMPTY_REV = new Map<string, { total: number }>();
 
@@ -105,14 +105,14 @@ export function useOpsData(a: { periodKey: string; period: Period; sub: "overvie
   const overviewSub = sub === "overview";
 
   // ---- the shared feed (also read by useProblemTiles; one cache entry) ------
-  const feed = useCachedJson<OpsFeed>(on ? FEED_URL : null);
+  const feed = useCachedJson<OpsFeed>(on ? HOME_FEED_URL : null, 300, { retryStale: true });
   const feedStatus = slotStatus(feed as Slot<OpsFeed>, on);
   const production = sectionStatus(feedStatus, feed.data?.production, feed.data?.availability?.production);
   const lim = sectionStatus(feedStatus, feed.data?.lim, feed.data?.availability?.lim);
   const inventory = sectionStatus(feedStatus, feed.data?.inventory, feed.data?.availability?.inventory);
 
   // ---- overview (Plant Load, Backlog, Purchasing, Fabric) -------------------
-  const overview = useCachedJson<OpsOverview>(on ? `/api/dashboard/overview?period=${periodKey}` : null);
+  const overview = useCachedJson<OpsOverview>(on ? `/api/dashboard/overview?period=${periodKey}` : null, 300, { retryStale: true });
   const overviewS = slotStatus(overview as Slot<OpsOverview>, on);
 
   // ---- Department Revenue ---------------------------------------------------

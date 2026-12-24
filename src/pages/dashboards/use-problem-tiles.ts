@@ -38,8 +38,9 @@ const LOW_EFF_PCT = 75;
 // latest attendance day, that day's efficiency, service cases overdue. A fifth,
 // customer sets overdue (sets not yet dispatched past the customer's date), was
 // added 2026-11-05.
-export function useProblemTiles(visibleTabs: readonly string[]): Tile[] {
-  const { data } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+// `feedUrl`: the phone Home passes its own cut of the feed, so its tiles share the one download the Home makes.
+export function useProblemTiles(visibleTabs: readonly string[], feedUrl = "/api/dashboard/prototype"): Tile[] {
+  const { data } = useCachedJson<Feed>(feedUrl, 300, { retryStale: true });
   return useMemo<Tile[]>(() => {
     if (!data) return [];
     const out: Tile[] = [];

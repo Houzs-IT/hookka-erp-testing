@@ -297,37 +297,41 @@ export async function ensureFeedSnapshotTable(db: D1Database): Promise<void> {
     .run();
 }
 
-// A closed period (ended before this month) keeps ONE copy across days.
-// maxAgeMs = time since Malaysia midnight: a copy built before today is still
-// answered, then rebuilt behind, because its Past 30d / Next 30d columns and
-// delivery buckets count from today.
+// Three days covers a weekend. A rebuild that keeps failing is never saved, so
+// past this age the viewer waits for the live result and sees the failure.
+export const FEED_MAX_STALE_MS = 3 * 86_400_000;
+
+// The page keeps ONE copy per period across days (crossDay). maxAgeMs = time
+// since Malaysia midnight: a copy built before today is still answered, then
+// rebuilt behind, because the payload counts from today. The key ends in
+// `:closed` for the current month too, so a month keeps its copy when it ends.
 export function overviewFeedCopy(
   version: string,
   period: string,
   todayYmd: string,
-  closed: boolean,
+  crossDay: boolean,
   nowMs: number = Date.now(),
 ): { cacheKey: string; maxAgeMs: number | undefined } {
-  if (!closed) return { cacheKey: `overview:${version}:${period}:${todayYmd}`, maxAgeMs: undefined };
+  if (!crossDay) return { cacheKey: `overview:${version}:${period}:${todayYmd}`, maxAgeMs: undefined };
   return {
     cacheKey: `overview:${version}:${period}:closed`,
     maxAgeMs: nowMs - Date.parse(`${todayYmd}T00:00:00+08:00`),
   };
 }
 
-// The month / quarter / year overview through its saved copy. A closed period
-// answered with a copy that is being rebuilt carries `stale`, so the page asks
-// again and swaps in the rebuilt one (src/lib/stale-refresh.ts), as the
-// prototype feed does. The current month is answered as before, unmarked.
+// The month / quarter / year overview through its saved copy. A copy that is
+// being rebuilt carries `stale`, so the page asks again and swaps in the rebuilt
+// one (src/lib/stale-refresh.ts), as the prototype feed does. A reader that
+// cannot ask again passes crossDay: false and never gets a copy from before today.
 export async function readOverviewFeed<T extends Record<string, unknown>>(
   db: D1Database,
   orgId: string,
-  feed: { version: string; period: string; todayYmd: string; closed: boolean; sourceTables: readonly string[] },
+  feed: { version: string; period: string; todayYmd: string; crossDay: boolean; sourceTables: readonly string[]; maxStaleMs?: number },
   compute: () => Promise<T>,
   c?: Parameters<typeof withSnapshot>[5],
   onRevalidated?: () => void | Promise<void>,
 ): Promise<T & { stale?: StaleCopy }> {
-  const copy = overviewFeedCopy(feed.version, feed.period, feed.todayYmd, feed.closed);
+  const copy = overviewFeedCopy(feed.version, feed.period, feed.todayYmd, feed.crossDay);
   let servedStale: StaleCopy | undefined;
   const data = await withSnapshot(
     db,
@@ -342,24 +346,25 @@ export async function readOverviewFeed<T extends Record<string, unknown>>(
     {
       staleWhileRevalidate: true,
       maxAgeMs: copy.maxAgeMs,
+      maxStaleMs: feed.maxStaleMs,
       onRevalidated,
       onServedStale: (s) => {
         servedStale = s;
       },
     },
   );
-  return servedStale && feed.closed ? { ...data, stale: servedStale } : data;
+  return servedStale && feed.crossDay ? { ...data, stale: servedStale } : data;
 }
 
-// A day key is never read again once the day is over, so the table holds about
-// two days of those rows, not one 5 MB row per day forever. A closed period's
-// copy stays 35 days, so last month is still stored when it is next opened.
+// A key ending in a date is never read again once the day is over, so the table
+// holds about two days of those rows. Every other copy is reused across days and
+// stays 35 days, so last month is still stored when it is next opened.
 export async function pruneFeedSnapshots(db: D1Database, orgId: string): Promise<void> {
   try {
     await db
       .prepare(
         `DELETE FROM dashboard_feed_snapshot WHERE org_id = ?
-           AND (built_at < ? OR (built_at < ? AND cache_key NOT LIKE '%:closed'))`,
+           AND (built_at < ? OR (built_at < ? AND cache_key LIKE '%:____-__-__'))`,
       )
       .bind(orgId, subDays(new Date(), 35).toISOString(), subDays(new Date(), 2).toISOString())
       .run();
