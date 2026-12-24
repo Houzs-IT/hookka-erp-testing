@@ -181,9 +181,9 @@ export const DEPT_DONE_CTES = `
             AND COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) IS NOT NULL
           GROUP BY COALESCE(cpo.salesOrderId, cpo.consignmentOrderId), cpo.itemCategory, cj.departmentCode
          HAVING SUM(CASE WHEN cj.wipLabel LIKE '%+%' OR cj.wipQty > cpo.quantity THEN 1 ELSE 0 END) > 0
-            AND SUM(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
+            AND MIN(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
                               AND cj.completedDate IS NOT NULL
-                         THEN 1 ELSE 0 END) = COUNT(*)
+                         THEN 1 ELSE 0 END) > 0
        ),
        dept_done AS (
          SELECT productionOrderId, departmentCode, done_at FROM per_po_dept
@@ -207,14 +207,7 @@ export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: s
   await ensureProductionOrderPriceColumns(db);
   const res = await db
     .prepare(
-      `WITH ${DEPT_DONE_CTES},
-       po_wip AS MATERIALIZED (
-         SELECT productionOrderId,
-                MAX(CASE WHEN UPPER(wipType) = 'HEADBOARD' THEN 1 ELSE 0 END) AS has_hb,
-                MAX(CASE WHEN UPPER(wipType) = 'DIVAN' THEN 1 ELSE 0 END) AS has_divan
-           FROM job_cards
-          GROUP BY productionOrderId
-       )
+      `WITH ${DEPT_DONE_CTES}
        SELECT d.departmentCode AS "deptCode",
               substr(d.done_at::text, 1, 10) AS "day",
               po.itemCategory AS "category",
@@ -227,7 +220,12 @@ export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: s
                    ELSE 'UNKNOWN' END AS "bedPiece"
          FROM dept_done d
          JOIN production_orders po ON po.id = d.productionOrderId
-         LEFT JOIN po_wip w ON w.productionOrderId = po.id
+         LEFT JOIN LATERAL (
+           SELECT MAX(CASE WHEN UPPER(wj.wipType) = 'HEADBOARD' THEN 1 ELSE 0 END) AS has_hb,
+                  MAX(CASE WHEN UPPER(wj.wipType) = 'DIVAN' THEN 1 ELSE 0 END) AS has_divan
+             FROM job_cards wj
+            WHERE wj.productionOrderId = po.id
+         ) w ON TRUE
          ${PRODUCTION_ORDER_PRICE_JOINS_SQL}
         WHERE po.orgId = ?
           AND po.itemCategory IN ('SOFA','BEDFRAME','ACCESSORY')
