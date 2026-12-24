@@ -63,3 +63,16 @@ test("lint stays non-blocking and outside the deploy", () => {
   assert.doesNotMatch(wf, /run: npm run lint/);
   assert.match(read(".github/workflows/lint.yml"), /name: Lint \(app\)\n\s+continue-on-error: true\n\s+run: npm run lint:app/);
 });
+
+test("main typechecks everything; only a pull request starts from a saved state", () => {
+  const steps = job("typecheck").split("\n      - ").slice(1);
+  const restore = steps.filter((s) => /cache\/restore@|actions\/cache@/.test(s));
+  assert.equal(restore.length, 1);
+  assert.match(restore[0], /if: github\.event_name == 'pull_request'\n/);
+  const save = steps.filter((s) => /cache\/save@/.test(s));
+  assert.equal(save.length, 1);
+  assert.match(save[0], /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'\n/);
+  const file = read("tsconfig.app.json").match(/"tsBuildInfoFile": "\.\/([^"]+)"/)[1];
+  assert.doesNotMatch(file, /node_modules/, "worktrees can share node_modules, not each other's state");
+  for (const s of [...restore, ...save]) assert.ok(s.includes(`path: ${file}\n`), "the file the compiler writes");
+});

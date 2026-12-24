@@ -13,7 +13,7 @@
 This file organizes key documentation so implementation and operations are easy to navigate.
 
 ## Start Here
-- `docs/CODEBASE-MAP.md` — **THE code map**: find any module by file:line. Read before touching code; never `grep`/`glob` the whole repo (it times out).
+- `docs/CODEBASE-MAP.md` — **THE code map**: find any module by file:line. 0.8 MB: `node scripts/find-docs.mjs "words"` names the lines to read, `git grep` finds code.
 - `docs/HOME.md` — Obsidian home note: open `docs/` as a vault and navigate the graph via `[[wikilinks]]`.
 - `README.md` — project overview, local run commands, module map.
 - `docs/SETUP.md` — development environment setup and troubleshooting.
@@ -28,7 +28,7 @@ This file organizes key documentation so implementation and operations are easy 
 - `docs/DEV-OPERATING-FRAMEWORK.md` — **the operating manual (read first)**: when to review-all vs not (快·准·省 + risk tiers), the high-risk areas that always need deep review, and the durable task-tracking cadence.
 - `docs/BUG-CLASSES.md` — **the recurring bug CLASSES and every known instance**. `BUG-HISTORY` is by date, so "the same class" lived only in memory — and three classes were each "fixed" three times, repairing one instance at a time. Read this before fixing any bug; fix every open row in the class, not just yours.
 - `docs/context-packs/HOOKKA-GOTCHAS.md` — hard-won Hookka-specific traps (migration self-apply, snake_case rename-map, build:strict). Read before any schema/money/SQL/ship work — these are the real time-savers.
-- `docs/WORK-TRACKER.md` — living list of assigned / in-progress / shipped work so nothing is forgotten across a long session.
+- `docs/work/` — one file per ask of the owner; `node scripts/work.mjs` lists what is open. Before 2026-12-25: `docs/WORK-TRACKER.md` — living list of assigned / in-progress / shipped work so nothing is forgotten across a long session.
 - `docs/LLM-CONTEXT-STRATEGY.md` — token-saving workflow for Claude/Codex sessions; start here before asking an assistant to inspect the repo.
 - `docs/context-packs/` — small task-specific file maps so AI sessions can load only the relevant frontend, backend, DB, or security slice.
 - `docs/ENGINEERING-ONBOARDING-SOP.md` — onboarding and change-impact workflow for engineers and AI assistants.
