@@ -11,8 +11,8 @@
 > source. `[[HOOKKA-GOTCHAS]]` resolves to `docs/context-packs/HOOKKA-GOTCHAS.md` (the
 > Obsidian wikilink works; the old root-level path did not).
 
-New here (human or AI)? This repo is large and `grep`/`glob` over the whole tree **time out**.
-You never need them. Read your way in through these layers instead:
+New here (human or AI)? This repo is large: search it (`node scripts/find-docs.mjs "words"` for the docs, `git grep` for the code), never read whole files.
+Read your way in through these layers:
 
 ```
 L1  CODEBASE-MAP  →  which module owns it, where the files are
