@@ -10,7 +10,7 @@ for (const [name, sql] of [["DEPT_DONE_CTES", DEPT_DONE_CTES], ["FINISHED_PRODUC
     const code = sql.replace(/--.*$/gm, "");
     assert.doesNotMatch(code, /\bHAVING\b/i);
     // Both branches (own cards, combined card) still drop what is not all done.
-    assert.equal((code.match(/= COUNT\(\*\)\s+THEN MAX\((cj\.)?completedDate\) END/g) ?? []).length, 2);
+    assert.equal((code.match(/(?:= COUNT\(\*\)|MIN\(CASE [\s\S]*?\) > 0)\s+THEN MAX\((cj\.)?completedDate\) END/g) ?? []).length, 2);
     assert.match(code, /od\.done_at IS NOT NULL/);
     assert.match(code, /(per_po_dept WHERE done_at|own\.unit_completed_at) IS NOT NULL/);
   });

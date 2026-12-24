@@ -37,7 +37,7 @@ repo — it times out at this size.
 - **API** — Hono 4, deployed as a Cloudflare Pages Function
 - **Database** — Supabase Postgres via Cloudflare Hyperdrive (`postgres` driver)
 - **File storage** — Supabase Storage
-- **Errors** — Sentry (browser) + toucan-js (worker)
+- **Errors** — `/api/fe-rum/event` (browser) + worker logs. Sentry is not working yet, see `docs/OBSERVABILITY.md`
 - **Icons** — lucide-react
 - **Date maths** — date-fns
 

@@ -8322,3 +8322,7 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 - [ ] Found, not fixed: the warm-lists job (every 5 minutes) stores the department and Planning lists under a name without the `v4&` the page asks with (`production-orders.ts:1188` against `deptWarmCacheKey` and `warmPoListPlanningVariant` in `_helpers.ts`), so its copies are never read; its test compares without the prefix too. The GitHub run of 2026-12-24 10:48 UTC ended in HTTP 503
 - [ ] Found: every read of a stored list fetches the whole body from the database before it knows whether it is current (`snapshot.ts` withSnapshot)
 - [ ] Found: Hookka and The Conts have no egress counter; Houzs ERP and Houzs Connect use `@houzs-it/egress-tracking`
+
+## 2026-12-25 (night) - warm-up job
+- [x] The warm-lists job no longer builds production list copies that no page can read (BUG-2026-12-25-940)
+- [ ] After the department sheet is smaller: decide whether to warm it again, with the route's own key
