@@ -322,8 +322,16 @@ export function isSnapshotFresh(
 // ---------------------------------------------------------------------------
 const inFlightComputes = new Map<string, Promise<Record<string, unknown>>>();
 
-function flightKey(tableName: string, orgId: string, cacheKey: string): string {
-  return `${tableName}::${orgId}::${cacheKey}`;
+// The signature is part of the key: a caller that sees newer source data must
+// not join a compute that started before that data was written.
+function flightKey(
+  tableName: string,
+  orgId: string,
+  cacheKey: string,
+  currentMax: string | null,
+  sourceRows: number | null,
+): string {
+  return `${tableName}::${orgId}::${cacheKey}::${currentMax}::${sourceRows}`;
 }
 
 // A watermark as ISO, or null. The values may arrive as Date objects
@@ -346,7 +354,7 @@ async function computeAndStore<T extends Record<string, unknown>>(
   sourceRows: number | null,
   shouldStore?: (data: T) => boolean,
 ): Promise<T> {
-  const key = flightKey(config.tableName, orgId, cacheKey);
+  const key = flightKey(config.tableName, orgId, cacheKey, currentMax, sourceRows);
   const existing = inFlightComputes.get(key);
   if (existing) return existing as Promise<T>;
   const p = (async () => {
@@ -479,7 +487,8 @@ export async function withSnapshot<T extends Record<string, unknown>>(
     console.warn(`[${config.tableName}] revalidate failed:`, e);
   // Only the request that starts the rebuild fires onRevalidated.
   const startRefreshUnlessRunning = async (sig: SourceSignature): Promise<void> => {
-    if (inFlightComputes.has(flightKey(config.tableName, orgId, cacheKey))) return;
+    const key = flightKey(config.tableName, orgId, cacheKey, sig.maxUpdatedAt, sig.rowCount);
+    if (inFlightComputes.has(key)) return;
     await computeAndStore(
       db,
       config,
