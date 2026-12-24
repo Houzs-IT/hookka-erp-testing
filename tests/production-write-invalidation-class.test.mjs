@@ -95,3 +95,9 @@ test("BUG-884: dead stock, Swap and Damaged clear both sheet caches, not only th
     assert.doesNotMatch(src, /bumpPoListCacheVersion/, `${f}: the snapshot row would still serve the old sheet`);
   }
 });
+
+test("BUG-884: after a Swap the sheet reads the swapped orders fresh, not only the list", () => {
+  const page = readFileSync(resolve(process.cwd(), "src/pages/production/index.tsx"), "utf8");
+  const call = page.split("<SwapPieces ")[1]?.split("/>}")[0] ?? "";
+  assert.match(call, /mergeFreshPOs\(/, "the list answers with the old body while it rebuilds");
+});

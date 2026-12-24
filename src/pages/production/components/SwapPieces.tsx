@@ -16,7 +16,7 @@ const post = async <T,>(url: string, body: object): Promise<{ ok: boolean; data?
   } catch { return { ok: false, error: "Network problem. Press Swap again: nothing is moved twice." }; }
 };
 
-export function SwapPieces({ jobCardIds, onClose, onSwapped }: { jobCardIds: string[]; onClose: () => void; onSwapped: () => void }) {
+export function SwapPieces({ jobCardIds, onClose, onSwapped }: { jobCardIds: string[]; onClose: () => void; onSwapped: (jobCardIds: string[]) => void }) {
   const { toast } = useToast();
   const [rows, setRows] = useState<SwapCandidates[] | null>(null);
   const [error, setError] = useState("");
@@ -50,7 +50,7 @@ export function SwapPieces({ jobCardIds, onClose, onSwapped }: { jobCardIds: str
     }
     const n = r.data?.swapped.length ?? pairs.length;
     toast.success(`${n} piece${n === 1 ? "" : "s"} swapped. Please change the order number on the piece${n === 1 ? "" : "s"}.`);
-    onSwapped();
+    onSwapped(pairs.flatMap((p) => [p.toJobCardId, p.fromJobCardId]));
   }
 
   return (
