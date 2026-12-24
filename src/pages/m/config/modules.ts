@@ -4275,8 +4275,3 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
   rdConfig,
   logisticsConfig,
 ];
-
-// Every distinct list endpoint across all module sources; Search All fetches each once on open.
-export const ALL_SOURCE_URLS: string[] = Array.from(
-  new Set(MODULE_CONFIGS.flatMap((c) => c.sources.map((s) => s.url))),
-);
