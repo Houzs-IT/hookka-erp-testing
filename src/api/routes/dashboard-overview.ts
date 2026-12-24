@@ -208,7 +208,10 @@ app.get("/", async (c) => {
   // v23 (2026-08-14, BUG-2026-08-13-142): payload gained `customerConcentration`.
   // A pre-fix body has no such key, and the card would render "—" until the 60s
   // TTL rolled; bumping the version makes that window zero.
-  const kvKey = `dashboard:overview:${orgId}:${overviewV}:${period}`;
+  // A reader that cannot ask again (board report, MCP summaries) sends dayCopy=1:
+  // it gets today's copy of a closed period, in a KV entry of its own.
+  const crossDayCopy = isPastMonth && c.req.query("dayCopy") !== "1";
+  const kvKey = `dashboard:overview:${orgId}:${overviewV}:${period}${isPastMonth && !crossDayCopy ? ":day" : ""}`;
   const computeOverview = async () => {
     const db = c.var.DB;
     // Malaysia's date at 00:00 (Workers' local clock is UTC) — owner 2026-11-20.
@@ -2260,7 +2263,7 @@ app.get("/", async (c) => {
     return readOverviewFeed(
       c.var.DB,
       orgId,
-      { version: overviewV, period, todayYmd: todayISOTop, closed: isPastMonth, sourceTables: OVERVIEW_SOURCE_TABLES },
+      { version: overviewV, period, todayYmd: todayISOTop, closed: crossDayCopy, sourceTables: OVERVIEW_SOURCE_TABLES },
       computeOverview,
       c,
       () => invalidate(c, kvKey),

@@ -199,7 +199,7 @@ export async function loadBoardSources(c: Context<Env>, month: string, todayYmd:
     get<{ data?: PlPayload }>(accounting, `/pl?period=${w.prev}`).then(dataOf),
     get<{ data?: CfPayload }>(accounting, `/cashflow-statement?period=${month}`).then(dataOf),
     get<{ data?: CfPayload }>(accounting, `/cashflow-forecast?period=${w.running}`).then(dataOf),
-    get<OverviewPayload>(overview, `/?period=${month}`).then(bodyOf),
+    get<OverviewPayload>(overview, `/?period=${month}&dayCopy=1`).then(bodyOf),
     get<RevSplitPayload>(overview, `/revenue-split?period=${month}`).then(bodyOf),
     get<RevSplitPayload>(overview, `/revenue-split?period=${w.prev}`).then(bodyOf),
     get<{ data?: NewModelsPayload }>(products, `/new-models?from=${w.newModelsFrom}&to=${w.newModelsTo}`).then(dataOf),
