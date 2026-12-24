@@ -815,16 +815,17 @@ export async function loadMonthPerfDays(db: Context<Env>["var"]["DB"], orgId: st
 }
 
 /**
- * Department efficiency: the /employees > Department Performance figure for
- * the assignment's departments and month — the DEPARTMENT is scored, not the
+ * Department efficiency for the assignment's departments and month, helpers left
+ * out on days they scanned nothing — the DEPARTMENT is scored, not the
  * people who belong to it (owner 2026-12-04: "KPI 也要根据department perfomance
  * 啊 不是看人的 是看部门"). Hours clocked IN the department and job cards
- * completed IN the department, whoever did them; helpers handled the same way.
+ * completed IN the department, whoever did them.
  *
  * Calls computeDepartmentPerformance (routes/department-performance.ts), the
- * code behind that tab, so the two screens cannot disagree. Several departments
+ * code behind the Department Performance tab; the tab shows Overall (helpers in),
+ * so the two can differ. Several departments
  * (or dept:category parts) = earned and clocked minutes summed across them. No
- * departments = all production departments, the tab with no department picked.
+ * departments = all production departments.
  *
  * Before 2026-12-04 this pooled the workers whose HOME department was assigned,
  * across every department they clocked in (Upholstery Nov 2026: 97.1% here vs

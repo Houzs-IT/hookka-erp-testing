@@ -507,11 +507,11 @@ export const KPI_CATALOG: KpiDef[] = [
   },
   {
     // DEV-36, owner 2026-10-06: an office lead (R&D, Upholstery …) is scored
-    // on their own department's efficiency as Dashboard Experimental shows it.
+    // on their own department's efficiency.
     // Kept apart from production_efficiency, which stays the payslip figure.
     key: "department_efficiency",
     label: "Department efficiency",
-    detail: "The Department Performance efficiency of the departments you are assigned. 100% is the norm",
+    detail: "The efficiency of the departments you are assigned, with helpers left out on days they scanned nothing. 100% is the norm",
     shape: "RATIO",
     direction: "HIGHER_IS_BETTER",
     unit: "%",
@@ -523,13 +523,13 @@ export const KPI_CATALOG: KpiDef[] = [
     efficiencyFloorScore: 0,
     efficiencyZeroPct: 0,
     purpose:
-      "A department lead answers for how well the department's paid hours turn into finished work. The department is scored, not the people on its list: it is the number they already watch on Employees > Department Performance, so the score never comes as a surprise.",
+      "A department lead answers for how well the department's paid hours turn into finished work. The department is scored, not the people on its list.",
     definition:
-      "For the assigned department(s): the standard time earned by job cards completed in that department, divided by the hours clocked in that department, as a percentage — whoever did the work. Helpers (杂工) are left out on the days they scanned no job card (HK-0226 follow-up, 24 Dec 2026). Employees > Department Performance shows this figure beside its Overall figure, which keeps helpers in.",
+      "For the assigned department(s): the standard time earned by job cards completed in that department, divided by the hours clocked in that department, as a percentage — whoever did the work. Helpers (杂工) are left out on the days they scanned no job card (HK-0226 follow-up, 24 Dec 2026). Employees > Department Performance shows the Overall figure, which keeps helpers in, so the two can differ.",
     measurement: [
       "Department: the hours and job cards recorded IN the assigned department, by anyone who worked there. With several departments assigned, earned and clocked time are added up across them. With no department assigned, all production departments.",
       "Earned time: each job card completed or transferred in the department during the month, valued at its standard time, plus approved extra production time. Only people who clocked hours that day earn time.",
-      "Clocked time: hours logged against the department during the month. A helper's hours count only on days he scanned a job card; his other days are left out.",
+      "Clocked time: hours logged against the department during the month. A helper's hours count only on days he scanned a job card, in any department; his other days are left out.",
       "Efficiency % = earned time ÷ clocked time × 100, over the whole month.",
       "The score is the efficiency itself: 1% is 1 point, so 50% scores 50 and 79% scores 79. 100% or better scores the full 100.",
     ],
