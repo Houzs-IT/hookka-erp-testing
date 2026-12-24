@@ -31,6 +31,7 @@ import {
   loadLaborReads,
   postJobCardLabor,
   postJobCardsLabor,
+  type ConsumeAsk,
   type ConsumeReads,
   type ConsumeResult,
   type LaborReads,
@@ -4678,16 +4679,19 @@ export async function applyPoUpdates(
   for (const group of groupChunks(chunks, rows)) {
     if (outOfTime()) continue;
     const groupSaved: SavingRow[] = [];
+    const draws: MaterialDraw[] = [];
     try {
       const reads = await loadGroup(db, group.flat().map((index) => rows[index]));
       for (const chunk of group) {
         if (outOfTime()) break;
         const chunkStartedAt = Date.now();
-        groupSaved.push(...(await writeChunk(save, reads, chunk.map((index) => ({ index, ...rows[index] })), outcomes)));
+        const chunkSaved = await writeChunk(save, reads, chunk.map((index) => ({ index, ...rows[index] })), outcomes);
+        groupSaved.push(...chunkSaved);
+        draws.push(...materialDraws(reads, chunkSaved));
         longestChunkMs = Math.max(longestChunkMs, Date.now() - chunkStartedAt, 1);
       }
       const postStartedAt = Date.now();
-      stampFailure ??= await postSaved(save, groupSaved);
+      stampFailure ??= await postSaved(save, groupSaved, draws);
       longestPostMs = Math.max(longestPostMs, Date.now() - postStartedAt);
     } catch (err) {
       failRows(save, group.flat(), err, outcomes);
@@ -5033,7 +5037,7 @@ async function tryWriteChunk(
 /** Everything that follows from the saved cards of one group: rack, scan stamps,
  *  events, labour, WIP, material. `saved` is in the order the cards were written.
  *  Answers why a single PATCH could not write its scan stamps, if so. */
-async function postSaved(save: PoSave, saved: SavingRow[]): Promise<unknown> {
+async function postSaved(save: PoSave, saved: SavingRow[], draws: MaterialDraw[]): Promise<unknown> {
   const db = save.c.var.DB;
   const cards = saved.filter(hasCard);
   if (cards.length === 0) return undefined;
@@ -5088,7 +5092,9 @@ async function postSaved(save: PoSave, saved: SavingRow[]): Promise<unknown> {
   }
   await postWip(save, moving);
   for (const row of moving) await postCardLabor(db, row, labor);
-  await postMaterial(db, moving.filter(isFinished), save.consume);
+  // Without the preload (one card), or in PREVIEW, finishing the order asks for its rest itself.
+  const live = save.consume?.mode === "LIVE";
+  await postMaterial(db, draws.filter(({ jobCard }) => jobCard || live), save.consume);
   return stampFailure;
 }
 
@@ -5868,6 +5874,29 @@ async function postCardLabor(db: D1Database, row: SavingCard, labor: LaborReads 
   }
 }
 
+type MaterialDraw = ConsumeAsk & { row: SavingCard };
+
+/** What one chunk takes from stock, in turn: its finished cards, then what is left
+ *  of the orders they finish. The next chunk comes after both, so it is this order
+ *  that decides who gets the last of a cheap batch. */
+export function materialDraws(reads: Pick<GroupReads, "cards" | "newer">, rows: SavingRow[]): MaterialDraw[] {
+  const done = rows.filter(hasCard).filter(isFinished);
+  const documents = new Map<string, MaterialDraw[]>(rows.map(({ existing }) => [documentIdOf(existing), []]));
+  for (const row of done) {
+    const { existing } = row;
+    const cards = (reads.cards.get(existing.id) ?? []).map((card) => reads.newer.get(card.id) ?? card);
+    const { after } = deriveRollUp(existing, cards);
+    if (after?.status !== "COMPLETED") continue;
+    documents
+      .get(documentIdOf(existing))
+      ?.push({ row, poId: existing.id, jobCard: null, completedDate: after.completedDate });
+  }
+  return [
+    ...done.map((row) => ({ row, poId: row.existing.id, jobCard: row.change.updated })),
+    ...[...documents.values()].flat(),
+  ];
+}
+
 /**
  * F1 — RM consumption, PER WIP (owner 2026-11-23: 「完成了就扣 每个wip
  * 完成的就扣」). Every JC completion deducts only the BOM lines owned by
@@ -5882,24 +5911,20 @@ async function postCardLabor(db: D1Database, row: SavingCard, labor: LaborReads 
  */
 async function postMaterial(
   db: D1Database,
-  rows: SavingCard[],
+  draws: MaterialDraw[],
   reads: ConsumeReads | undefined,
 ): Promise<void> {
-  if (rows.length === 0) return;
+  if (draws.length === 0) return;
   let results: ConsumeResult[];
   try {
-    results = await consumeRawMaterials(
-      db,
-      rows.map(({ existing, change: { updated } }) => ({ poId: existing.id, jobCard: updated })),
-      { reads },
-    );
+    results = await consumeRawMaterials(db, draws, { reads });
   } catch (err) {
-    if (rows.length > 1) {
+    if (draws.length > 1) {
       // Nothing was written: in smaller groups, down to the card at fault.
-      for (const half of halves(rows)) await postMaterial(db, half, reads);
+      for (const half of halves(draws)) await postMaterial(db, half, reads);
       return;
     }
-    const [{ existing, change: { updated }, movementErrors }] = rows;
+    const [{ row: { existing, change: { updated }, movementErrors } }] = draws;
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[consumeRawMaterials] cascade failed", {
       poId: existing.id,
@@ -5922,7 +5947,7 @@ async function postMaterial(
   // it did. Same discarded-shortfall shape as the FG side, which
   // /api/reports/cogs-integrity.json now measures.
   for (const [i, { shortages }] of results.entries()) {
-    for (const sh of shortages) rows[i].movementErrors.push(shortageText(sh));
+    for (const sh of shortages) draws[i].row.movementErrors.push(shortageText(sh));
   }
 }
 
@@ -5976,6 +6001,8 @@ type DocumentCascade = {
   anyOrder: ProductionOrderRow;
 };
 
+const documentIdOf = (po: ProductionOrderRow): string => po.salesOrderId || po.consignmentOrderId || po.id;
+
 /** Every SO / CO of the saved rows, once. */
 function planDocumentCascades(
   save: PoSave,
@@ -5991,7 +6018,7 @@ function planDocumentCascades(
     // One row posts finished goods again on every save, as it always has. The
     // posting is idempotent, so a bulk due date need not repeat it per order.
     const statusMoved = save.solo || !!body.status || !!rollUp?.statusChanged;
-    const docId = existing.salesOrderId || existing.consignmentOrderId || existing.id;
+    const docId = documentIdOf(existing);
     const doc = documents.get(docId) ?? { completed: [], rolledBack: [], anyOrder: existing };
     if (change && effectiveStatus === "COMPLETED" && statusMoved && !doc.completed.some((po) => po.id === existing.id)) {
       doc.completed.push(existing);

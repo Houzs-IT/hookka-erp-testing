@@ -1504,6 +1504,25 @@ test("one card whose material cannot be posted costs a few retries, not one per 
   assert.ok(tries <= 13, `${tries} tries`);
 });
 
+test("an order finished by the first 100 cards takes its material before the cards after them", async () => {
+  const w = fabricOrders(101, [200, 1000]);
+  w.sqlite.exec(`
+    UPDATE production_orders SET completedDate = '2026-10-10' WHERE id = 'po0';
+    UPDATE job_cards SET status = 'COMPLETED', completedDate = '2026-11-30' WHERE id = 'jc0'`);
+  const [, ...cuts] = patchAll(101, DONE);
+  const { body } = await w.save([{ poId: "po0", jobCardId: "pk0", ...DONE }, ...cuts]);
+  assert.deepEqual(body.results.filter((r) => !r.success || r.movementErrors), []);
+  // 99 cut cards, then po0, share the 200 m at 1.00; the 101st row is in the next 100.
+  assert.deepEqual(
+    w.rows("SELECT refId, batchId, qty, substr(date, 1, 10) day FROM cost_ledger WHERE type = 'RM_ISSUE' AND refId = 'po0' OR batchId = 'b1' ORDER BY refId"),
+    [
+      { refId: "po0", batchId: "b0", qty: 2, day: "2026-12-01" },
+      { refId: "po100", batchId: "b1", qty: 2, day: new Date().toISOString().slice(0, 10) },
+    ],
+  );
+  assert.equal(w.count("SELECT COUNT(*) n FROM cost_ledger WHERE type = 'RM_ISSUE'"), 101, "each order once");
+});
+
 test("material that runs out while an order finishes is reported on the card that finished it", async () => {
   const build = () => {
     const w = finishing(3);
