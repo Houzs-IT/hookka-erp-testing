@@ -190,7 +190,6 @@ test("no module-level Map caches promises across requests", () => {
   // as known follow-ups so they cannot be copied silently.
   const KNOWN = new Set([
     "src/api/lib/snapshot.ts:inFlightComputes",
-    "src/api/lib/worker-perf.ts:effMemo",
   ]);
   const bad = [];
   for (const file of walk("src/api")) {
