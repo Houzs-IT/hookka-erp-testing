@@ -150,10 +150,9 @@ export const DEPT_DONE_CTES = `
            FROM job_cards
           WHERE departmentCode IS NOT NULL
           GROUP BY productionOrderId, departmentCode
-         HAVING COUNT(*) > 0
-            AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
+         HAVING MIN(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
                               AND completedDate IS NOT NULL
-                         THEN 1 ELSE 0 END) = COUNT(*)
+                         THEN 1 ELSE 0 END) > 0
        ),
        -- ONE RULE FOR EVERY DEPARTMENT: a COMBINED card covers its sibling
        -- modules. Some cards are made once for several production orders of the
@@ -209,7 +208,7 @@ export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: s
   const res = await db
     .prepare(
       `WITH ${DEPT_DONE_CTES},
-       po_wip AS (
+       po_wip AS MATERIALIZED (
          SELECT productionOrderId,
                 MAX(CASE WHEN UPPER(wipType) = 'HEADBOARD' THEN 1 ELSE 0 END) AS has_hb,
                 MAX(CASE WHEN UPPER(wipType) = 'DIVAN' THEN 1 ELSE 0 END) AS has_divan
