@@ -113,9 +113,9 @@ for normal single-module features/bugs. This is the default for most work.
 The owner sends many requests across a long session; without a durable record,
 items slip. Three layers:
 
-1. **`docs/WORK-TRACKER.md`** is the living, cross-session list of every assigned /
-   in-progress / parked / shipped task (one line each, newest first). **Update it
-   when a task is assigned, when it ships, when it's parked.**
+1. **`docs/work/`** holds one file per ask, across sessions: `node scripts/work.mjs new "title"`
+   starts it, `node scripts/work.mjs` lists what is open. **Update it when a task is
+   assigned, when it ships, when it's parked.** (`docs/WORK-TRACKER.md`: entries from before 2026-12-25.)
 2. **In-session:** > **UNVERIFIED ASSERTION** (as of 2026-08-13): the tool names
    `TaskCreate`/`TaskUpdate` are not checkable from this repo's source and depend on the
    agent harness in use; treat as owner intent, not fact. The intent — mirror the tracker
@@ -124,8 +124,8 @@ items slip. Three layers:
    for the current session. Code work in progress lives on a **branch/worktree** —
    a durable artifact, not just chat memory.
 3. **Periodic self-review (the cadence):** at the **START of each session** and
-   **BEFORE reporting "done"**, re-read the `MEMORY.md` index + `WORK-TRACKER.md`
-   so no assigned item is dropped. If the owner gives 2+ asks in one message, log
+   **BEFORE reporting "done"**, re-read the `MEMORY.md` index and run
+   `node scripts/work.mjs` so no assigned item is dropped. If the owner gives 2+ asks in one message, log
    each into the tracker immediately before starting.
 
 ---
@@ -141,7 +141,7 @@ items slip. Three layers:
 | `docs/CODEBASE-MAP.md` + `docs/modules/*.md` | the authoritative code map + the 15 per-module guides (added 2026-08-13 — this table predates both) |
 | `docs/UI-CONVENTIONS.md` (+ fold in `UI-DATA-DOCUMENT-STANDARDS.md`) | UI/PDF/grid standards |
 | `docs/BUG-HISTORY.md` | living bug log — source of truth |
-| `docs/WORK-TRACKER.md` | durable task tracker |
+| `docs/work/` | durable task tracker, one file per ask |
 
 `ENGINEERING-ONBOARDING-SOP.md` + the PR template describe a human-team flow we
 don't use (solo + AI, direct-to-main) — keep for reference, don't enforce.
