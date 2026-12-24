@@ -30,6 +30,8 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { emitCounter } from "./observability";
 import { changedFields } from "./audit-diff";
+import { tryGetOrgId } from "./tenant";
+import { deadLetterAudit, type FailedAudit } from "./audit-dead-letter";
 
 export type AuditAction =
   | "create"
@@ -180,6 +182,7 @@ export async function emitAudit(
   c: Context<Env>,
   event: AuditEvent,
 ): Promise<void> {
+  let row: FailedAudit | null = null;
   try {
     const get = (c as unknown as { get: (k: string) => string | undefined }).get;
     const actorUserId = get.call(c, "userId") ?? null;
@@ -213,6 +216,15 @@ export async function emitAudit(
     const beforeJson = snap.before == null ? null : JSON.stringify(snap.before);
     const afterJson = snap.after == null ? null : JSON.stringify(snap.after);
     const source: AuditSource = event.source ?? (viaConnector(c) ? "ai-connector" : "ui");
+
+    // Kept aside so a failed INSERT can be replayed later.
+    row = {
+      id, actorUserId, actorUserName, actorRole,
+      resource: event.resource, resourceId: event.resourceId, action: String(event.action),
+      beforeJson, afterJson, source, ipAddress: ip, userAgent: ua,
+      orgId: tryGetOrgId(c) ?? "hookka",
+      ts: new Date().toISOString(),
+    };
 
     await c.var.DB
       .prepare(
@@ -250,6 +262,8 @@ export async function emitAudit(
       `[audit] failed to emit resource=${event.resource} id=${event.resourceId} action=${event.action}:`,
       e,
     );
+    if (row) await deadLetterAudit(c.var.DB, row, e);
+    emitCounter(c as unknown as Context, "audit_events.failed", { resource: event.resource, action: String(event.action) });
   }
 }
 
