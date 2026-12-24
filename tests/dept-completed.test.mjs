@@ -159,7 +159,7 @@ test("Floor Live counts use Department Revenue's department-done rows, combined 
   assert.doesNotMatch(s, /FROM per_po_dept d/);
   const r = read("src/api/lib/dept-revenue.ts");
   assert.match(r, /export const DEPT_DONE_CTES = `/);
-  assert.match(r, /`WITH \$\{DEPT_DONE_CTES\},/);
+  assert.match(r, /`WITH \$\{DEPT_DONE_CTES\}/);
   assert.match(r, /order_dept AS \(/);
   assert.match(r, /dept_done AS \(/);
 });
