@@ -66,6 +66,9 @@ function schemaDb() {
     CREATE TABLE IF NOT EXISTS component_bom_lines (
       id TEXT PRIMARY KEY, org_id TEXT, parent_code TEXT, parent_name TEXT, child_code TEXT,
       child_name TEXT, qty_per REAL, waste_pct REAL, created_at TEXT);
+    CREATE TABLE IF NOT EXISTS co_status_changes (
+      id TEXT PRIMARY KEY, co_id TEXT, from_status TEXT, to_status TEXT, changed_by TEXT, timestamp TEXT NOT NULL,
+      notes TEXT, auto_actions TEXT, org_id TEXT NOT NULL DEFAULT 'hookka');
     CREATE TABLE IF NOT EXISTS labor_post_marks (job_card_id TEXT PRIMARY KEY, created_at TEXT);
     ALTER TABLE wip_items ADD COLUMN org_id TEXT NOT NULL DEFAULT 'hookka';
     CREATE UNIQUE INDEX uniq_wip_items_org_code ON wip_items (org_id, code);
@@ -142,6 +145,9 @@ function world(orders, cards, { audit = false } = {}) {
   }
   for (const id of new Set(orders.map((o) => o.salesOrderId).filter(Boolean))) {
     insert("sales_orders", { id, customerId: "c1", customerName: "Demo", status: "IN_PRODUCTION", companySOId: id });
+  }
+  for (const id of new Set(orders.map((o) => o.consignmentOrderId).filter(Boolean))) {
+    insert("consignment_orders", { id, customerId: "c1", customerName: "Demo", status: "IN_PRODUCTION", companyCOId: id });
   }
   for (const c of cards) {
     insert("job_cards", { sequence: 1, status: "WAITING", wipKey: "K", wipQty: 1, branchKey: "", ...c });
@@ -775,7 +781,6 @@ test("a save leaves alone the order fields it was not sent", async () => {
   assert.equal(w.count("SELECT COUNT(*) n FROM production_orders WHERE rackingNumber = 'Rack 9' AND stockedIn = 1"), 2);
 });
 
-// markStaleReadiness restates when cascadeUpholsteryToSO would write.
 for (const [name, soStatus, stocked, upStatus, fields] of [
   ["rolls a ready sales order back", "READY_TO_SHIP", 1, "COMPLETED", { status: "WAITING", completedDate: "" }],
   ["stocks in an order of an already ready sales order", "READY_TO_SHIP", 0, "COMPLETED", { dueDate: "2027-01-15" }],
@@ -802,6 +807,98 @@ for (const [name, soStatus, stocked, upStatus, fields] of [
     assert.deepEqual(await run(true), await run(false));
   });
 }
+
+// Upholstery done, Packing still open: ready to ship, but not finished.
+const upholstered = (n) =>
+  each(n, (i) => [
+    { id: `jc${i}`, productionOrderId: `po${i}`, departmentCode: "UPHOLSTERY", wipCode: `W${i}`, ...DONE },
+    { id: `pk${i}`, productionOrderId: `po${i}`, departmentCode: "PACKING", sequence: 9, wipCode: `W${i}` },
+  ]).flat();
+
+test("a due-date save readies 23 sales orders with one write, and never looks at consignments", async () => {
+  const w = world(
+    each(23, (i) => order(i)),
+    upholstered(23),
+  );
+  const { body } = await w.save(patchAll(23, { dueDate: "2027-01-15" }));
+  assert.deepEqual(body.results.filter((r) => !r.success), []);
+  assert.equal(w.count("SELECT COUNT(*) n FROM sales_orders WHERE status = 'READY_TO_SHIP'"), 23);
+  assert.equal(w.count("SELECT COUNT(*) n FROM production_orders WHERE stockedIn = 1"), 23);
+  assert.equal(w.db.log.filter((sql) => /UPDATE sales_orders/.test(sql)).length, 1);
+  assert.deepEqual(w.db.log.filter((sql) => /consignment_orders/.test(sql)), []);
+  assert.ok(w.db.trips < 50, `${w.db.trips} statements`);
+});
+
+// Two consignments of two orders each.
+const consignments = (status, stockedIn) => {
+  const w = world(
+    each(4, (i) => ({ id: `po${i}`, consignmentOrderId: `co${i % 2}`, itemCategory: "BEDFRAME", stockedIn })),
+    upholstered(4),
+  );
+  w.sqlite.exec(`UPDATE consignment_orders SET status = '${status}'`);
+  return w;
+};
+const consigned = (w) => ({
+  orders: w.rows("SELECT id, status FROM consignment_orders ORDER BY id").map((r) => r.status),
+  stocked: w.rows("SELECT stockedIn FROM production_orders ORDER BY id").map((r) => r.stockedIn),
+  history: w.rows("SELECT co_id, from_status, to_status, changed_by, notes, auto_actions FROM co_status_changes ORDER BY co_id"),
+});
+
+test("a bulk save readies consignments, each with its history row", async () => {
+  const w = consignments("IN_PRODUCTION", 0);
+  await w.save(patchAll(4, { dueDate: "2027-01-15" }));
+  assert.deepEqual(consigned(w), {
+    orders: ["READY_TO_SHIP", "READY_TO_SHIP"],
+    stocked: [1, 1, 1, 1],
+    history: [0, 1].map((i) => ({
+      co_id: `co${i}`, from_status: "IN_PRODUCTION", to_status: "READY_TO_SHIP", changed_by: "System",
+      notes: "All sibling COs' UPH job cards completed",
+      auto_actions: `["PO po${i} UPH completion bumped CO to READY_TO_SHIP"]`,
+    })),
+  });
+});
+
+test("un-completing Upholstery pulls its consignment back and clears only that order's stock flag", async () => {
+  const w = consignments("READY_TO_SHIP", 1);
+  await w.save([{ poId: "po0", jobCardId: "jc0", status: "WAITING", completedDate: "" }, { poId: "po1", jobCardId: "jc1", dueDate: "2027-01-15" }]);
+  assert.deepEqual(consigned(w), {
+    orders: ["IN_PRODUCTION", "READY_TO_SHIP"],
+    stocked: [0, 1, 1, 1],
+    history: [{
+      co_id: "co0", from_status: "READY_TO_SHIP", to_status: "IN_PRODUCTION", changed_by: "System",
+      notes: "UPH job card rolled back to non-DONE",
+      auto_actions: `["PO po0 UPH rolled back — CO no longer fully upholstered"]`,
+    }],
+  });
+});
+
+test("a consignment shipped between the check and the write is left alone, without a history row", async () => {
+  const w = consignments("IN_PRODUCTION", 0);
+  w.db.before = (sql) => {
+    if (/UPDATE consignment_orders/.test(sql)) w.sqlite.exec("UPDATE consignment_orders SET status = 'SHIPPED' WHERE id = 'co0'");
+  };
+  await w.save(patchAll(4, { dueDate: "2027-01-15" }));
+  const { orders, history } = consigned(w);
+  assert.deepEqual(orders, ["SHIPPED", "READY_TO_SHIP"]);
+  assert.deepEqual(history.map((h) => h.co_id), ["co1"]);
+});
+
+test("a readiness write that fails is retried sales order by sales order", async () => {
+  const w = world(
+    each(3, (i) => order(i)),
+    upholstered(3),
+  );
+  let failed = false;
+  w.db.before = (sql) => {
+    if (!failed && /UPDATE sales_orders/.test(sql)) {
+      failed = true;
+      throw new Error("deadlock");
+    }
+  };
+  const { body } = await w.save(patchAll(3, { dueDate: "2027-01-15" }));
+  assert.deepEqual(body.results.map((r) => r.success), [true, true, true]);
+  assert.equal(w.count("SELECT COUNT(*) n FROM sales_orders WHERE status = 'READY_TO_SHIP'"), 3);
+});
 
 test("only rows the server reports saved are painted as saved", () => {
   const patches = [{ jobCardId: "a" }, { jobCardId: "b" }, { jobCardId: "c" }];

@@ -3838,236 +3838,201 @@ export function siblingUphGateDone(
 type GateCard = Pick<JobCardRow, "productionOrderId" | "status" | "departmentCode" | "wipType">;
 type GateOrder = Pick<
   ProductionOrderRow,
-  "id" | "status" | "itemCategory" | "specialOrder" | "productCode" | "productName"
+  | "id" | "status" | "itemCategory" | "specialOrder" | "productCode" | "productName"
+  | "stockedIn" | "salesOrderId" | "consignmentOrderId"
 >;
 
-/** Is every order of one SO / CO through Upholstery, and which of them have
- *  their own Upholstery cards all done. `cards` are those before PACKING. */
-function uphReadiness<Order extends GateOrder>(
-  siblings: Order[],
+/** What the Upholstery progress of one SO / CO changes. The one place that
+ *  decides it. `siblings` are all its orders, `cards` theirs before PACKING. */
+function decideReadiness(
+  status: string,
+  siblings: GateOrder[],
   cards: GateCard[],
-): { everyUphDone: boolean; uphDone: Order[] } {
+): { moveTo: "READY_TO_SHIP" | "IN_PRODUCTION" | null; stockIn: string[]; stockOut: string[] } {
+  const nothing = { moveTo: null, stockIn: [], stockOut: [] };
+  // HK-0118: an SO with no card before PACKING still runs the rollback half,
+  // or un-completing its cards leaves it READY_TO_SHIP with nothing finished.
+  // Pillow-only SOs reach READY_TO_SHIP here, before PACKING (isPillow).
+  if (cards.length === 0 && status !== "READY_TO_SHIP") return nothing;
   const isDone = (j: GateCard) => j.status === "COMPLETED" || j.status === "TRANSFERRED";
   // HB-only sibling POs: drop their DIVAN UPHOLSTERY JCs so the readiness
   // check doesn't wait for divan pieces the customer never ordered. See
   // filterJcsForCompletionGate above for full context.
-  const cardsOf = (po: Order, all: GateCard[]) =>
-    filterJcsForCompletionGate(po, all.filter((j) => j.productionOrderId === po.id));
-  const uph = cards.filter((j) => j.departmentCode === "UPHOLSTERY");
-  return {
-    everyUphDone: siblings.every((p) => siblingUphGateDone(p, cardsOf(p, cards))),
-    uphDone: siblings.filter((p) => {
-      const mine = cardsOf(p, uph);
-      return mine.length > 0 && mine.every(isDone);
+  const cardsOf = (po: GateOrder) =>
+    filterJcsForCompletionGate(po, cards.filter((j) => j.productionOrderId === po.id));
+  const uphDone = new Set(
+    siblings.flatMap((po) => {
+      const uph = cardsOf(po).filter((j) => j.departmentCode === "UPHOLSTERY");
+      return uph.length > 0 && uph.every(isDone) ? [po.id] : [];
     }),
+  );
+  if (siblings.every((po) => siblingUphGateDone(po, cardsOf(po)))) {
+    return {
+      // Forward only (BUG-2026-10-17): never pull a shipped / delivered /
+      // invoiced / closed / held order back to READY_TO_SHIP.
+      moveTo: canAdvanceToReadyToShip(status) ? "READY_TO_SHIP" : null,
+      stockIn: siblings.filter((po) => uphDone.has(po.id) && !po.stockedIn).map((po) => po.id),
+      stockOut: [],
+    };
+  }
+  if (status !== "READY_TO_SHIP") return nothing;
+  return {
+    // 2026-04-28: cascade rollback now drops back to IN_PRODUCTION, matching
+    // the new "any confirm = in production" semantics. Previously fell back
+    // to CONFIRMED, which was a steady state that no longer exists.
+    moveTo: "IN_PRODUCTION",
+    stockIn: [],
+    stockOut: siblings.filter((po) => po.stockedIn && !uphDone.has(po.id)).map((po) => po.id),
   };
 }
 
 // ---------------------------------------------------------------------------
-// Cascade Upholstery completion → SO READY_TO_SHIP + stockedIn flags.
-// Mirrors the in-memory cascadeUpholsteryToSO().
+// Cascade Upholstery completion → SO / CO READY_TO_SHIP + stockedIn flags.
+// POs originating from a CO carry consignmentOrderId set + salesOrderId NULL,
+// so the CO half no-ops on SO-sourced POs and the SO half on CO-sourced POs:
+// callers run both, exactly one fires per PO.
+//
+// Forward path: every sibling PO has all UPH JCs COMPLETED/TRANSFERRED →
+// the SO / CO flips to READY_TO_SHIP and stockedIn=1 is stamped on each
+// fully-UPH PO.
+// Rollback path: any UPH JC drops back to non-DONE while the SO / CO is at
+// READY_TO_SHIP → it drops back to IN_PRODUCTION.
 // ---------------------------------------------------------------------------
-// A new write here needs the same condition in markStaleReadiness, or bulk saves skip it.
-export async function cascadeUpholsteryToSO(
-  db: D1Database,
-  poId: string,
-): Promise<void> {
+export async function cascadeUpholsteryToSO(db: D1Database, poId: string): Promise<void> {
   const po = await db
     .prepare("SELECT * FROM production_orders WHERE id = ?")
     .bind(poId)
     .first<ProductionOrderRow>();
-  if (!po || !po.salesOrderId) return;
-  const so = await db
-    .prepare("SELECT id, status FROM sales_orders WHERE id = ?")
-    .bind(po.salesOrderId)
-    .first<{ id: string; status: string }>();
-  if (!so) return;
-
-  const siblings = await db
-    .prepare("SELECT * FROM production_orders WHERE salesOrderId = ?")
-    .bind(so.id)
-    .all<ProductionOrderRow>();
-  const siblingPOs = siblings.results ?? [];
-  if (siblingPOs.length === 0) return;
-
-  // Load every sibling card before PACKING in one go (UPHOLSTERY ones also
-  // drive stockedIn below).
-  const sibIds = siblingPOs.map((p) => p.id);
-  const placeholders = sibIds.map(() => "?").join(",");
-  const jcRes = await db
-    .prepare(
-      `SELECT * FROM job_cards WHERE departmentCode <> 'PACKING' AND productionOrderId IN (${placeholders})`,
-    )
-    .bind(...sibIds)
-    .all<JobCardRow>();
-  const preJcs = jcRes.results ?? [];
-  // HK-0118: an SO with no card before PACKING still runs the rollback half,
-  // or un-completing its cards leaves it READY_TO_SHIP with nothing finished.
-  // Pillow-only SOs reach READY_TO_SHIP here, before PACKING (isPillow).
-  if (preJcs.length === 0 && so.status !== "READY_TO_SHIP") return;
-  const { everyUphDone, uphDone } = uphReadiness(siblingPOs, preJcs);
-
-  const now = new Date().toISOString();
-  if (everyUphDone) {
-    for (const p of uphDone) {
-      await db
-        .prepare("UPDATE production_orders SET stockedIn = 1 WHERE id = ?")
-        .bind(p.id)
-        .run();
-    }
-    // Forward only (BUG-2026-10-17): never pull a shipped / delivered /
-    // invoiced / closed / held order back to READY_TO_SHIP.
-    if (canAdvanceToReadyToShip(so.status)) {
-      await db
-        .prepare(
-          `UPDATE sales_orders SET status = 'READY_TO_SHIP', updated_at = ? WHERE id = ? AND ${READY_TO_SHIP_FROM_SQL}`,
-        )
-        .bind(now, so.id)
-        .run();
-    }
-  } else if (so.status === "READY_TO_SHIP") {
-    // 2026-04-28: cascade rollback now drops back to IN_PRODUCTION, matching
-    // the new "any confirm = in production" semantics. Previously fell back
-    // to CONFIRMED, which was a steady state that no longer exists.
-    await db
-      .prepare(
-        "UPDATE sales_orders SET status = 'IN_PRODUCTION', updated_at = ? WHERE id = ?",
-      )
-      .bind(now, so.id)
-      .run();
-  }
+  if (po) await applyReadiness(db, "salesOrderId", [po]);
 }
 
-// ---------------------------------------------------------------------------
-// CO-parity twin of cascadeUpholsteryToSO. POs originating from a CO carry
-// consignmentOrderId set + salesOrderId NULL, so this branch no-ops on
-// SO-sourced POs and the SO branch no-ops on CO-sourced POs — both cascades
-// run unconditionally from the JC-update site, exactly one fires per PO.
-//
-// Forward path: every sibling CO PO has all UPH JCs COMPLETED/TRANSFERRED →
-// CO flips to READY_TO_SHIP and stockedIn=1 is stamped on each fully-UPH PO.
-// Rollback path: any UPH JC drops back to non-DONE while CO is at
-// READY_TO_SHIP → CO drops back to IN_PRODUCTION (same "any confirm = in
-// production" semantics as the SO twin). No status_changes audit row yet —
-// consignment_order_status_changes table is still TODO (see /status-changes
-// stub in routes/consignment-orders.ts).
-// ---------------------------------------------------------------------------
-// A new write here needs the same condition in markStaleReadiness, or bulk saves skip it.
-export async function cascadeUpholsteryToCO(
-  db: D1Database,
-  poId: string,
-): Promise<void> {
-  // The status UPDATE below is batched with an INSERT into co_status_changes;
-  // ensure that table exists (idempotent, memoized) or the whole batch fails
-  // and the CO never advances. See ensureCoStatusChangesTable.
-  await ensureCoStatusChangesTable(db);
+export async function cascadeUpholsteryToCO(db: D1Database, poId: string): Promise<void> {
   const po = await db
     .prepare("SELECT * FROM production_orders WHERE id = ?")
     .bind(poId)
     .first<ProductionOrderRow>();
-  if (!po || !po.consignmentOrderId) return;
-  const co = await db
-    .prepare("SELECT id, status FROM consignment_orders WHERE id = ?")
-    .bind(po.consignmentOrderId)
-    .first<{ id: string; status: string }>();
-  if (!co) return;
+  if (po) await applyReadiness(db, "consignmentOrderId", [po]);
+}
 
-  const siblings = await db
-    .prepare("SELECT * FROM production_orders WHERE consignmentOrderId = ?")
-    .bind(co.id)
-    .all<ProductionOrderRow>();
-  const siblingPOs = siblings.results ?? [];
-  if (siblingPOs.length === 0) return;
+/** The same for many SOs, or many COs: `orders` holds one order of each. */
+async function applyReadiness(
+  db: D1Database,
+  parentKey: "salesOrderId" | "consignmentOrderId",
+  orders: ProductionOrderRow[],
+): Promise<void> {
+  // SO / CO id -> the order a CO's history row names.
+  const poIdOf = new Map<string, string>();
+  for (const po of orders) {
+    const parentId = po[parentKey];
+    if (parentId) poIdOf.set(parentId, po.id);
+  }
+  if (poIdOf.size === 0) return;
+  const isConsignment = parentKey === "consignmentOrderId";
+  const table = isConsignment ? "consignment_orders" : "sales_orders";
+  // The CO status UPDATE below is batched with an INSERT into co_status_changes;
+  // ensure that table exists (idempotent, memoized) or the whole batch fails
+  // and the CO never advances. See ensureCoStatusChangesTable.
+  if (isConsignment) await ensureCoStatusChangesTable(db);
 
-  // Load every sibling card before PACKING in one go (UPHOLSTERY ones also
-  // drive stockedIn below).
-  const sibIds = siblingPOs.map((p) => p.id);
-  const placeholders = sibIds.map(() => "?").join(",");
-  const jcRes = await db
-    .prepare(
-      `SELECT * FROM job_cards WHERE departmentCode <> 'PACKING' AND productionOrderId IN (${placeholders})`,
-    )
-    .bind(...sibIds)
-    .all<JobCardRow>();
-  const preJcs = jcRes.results ?? [];
-  // HK-0118: see the SO twin.
-  if (preJcs.length === 0 && co.status !== "READY_TO_SHIP") return;
-  const { everyUphDone, uphDone } = uphReadiness(siblingPOs, preJcs);
+  const parentIds = [...poIdOf.keys()];
+  const [parentRes, orderRes, cardRes] = await db.batch<unknown>([
+    db.prepare(`SELECT id, status FROM ${table} WHERE id IN (${marks(parentIds)})`).bind(...parentIds),
+    db
+      .prepare(
+        `SELECT id, status, itemCategory, specialOrder, productCode, productName, stockedIn, salesOrderId, consignmentOrderId
+           FROM production_orders WHERE ${parentKey} IN (${marks(parentIds)})`,
+      )
+      .bind(...parentIds),
+    db
+      .prepare(
+        `SELECT jc.productionOrderId, jc.status, jc.departmentCode, jc.wipType
+           FROM job_cards jc JOIN production_orders po ON po.id = jc.productionOrderId
+          WHERE jc.departmentCode <> 'PACKING' AND po.${parentKey} IN (${marks(parentIds)})`,
+      )
+      .bind(...parentIds),
+  ]);
+  const siblings = orderRes.results as GateOrder[];
+  const cards = cardRes.results as GateCard[];
 
   const now = new Date().toISOString();
-  if (everyUphDone) {
-    for (const p of uphDone) {
-      await db
-        .prepare("UPDATE production_orders SET stockedIn = 1 WHERE id = ?")
-        .bind(p.id)
-        .run();
-    }
-    if (canAdvanceToReadyToShip(co.status)) {
-      await db.batch([
-        db
-          .prepare(
-            `UPDATE consignment_orders SET status = 'READY_TO_SHIP', updated_at = ? WHERE id = ? AND ${READY_TO_SHIP_FROM_SQL}`,
-          )
-          .bind(now, co.id),
-        db
-          .prepare(
-            `INSERT INTO co_status_changes
-               (id, co_id, from_status, to_status, changed_by, timestamp, notes, auto_actions)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .bind(
-            `cosc-${crypto.randomUUID().slice(0, 8)}`,
-            co.id,
-            co.status,
-            "READY_TO_SHIP",
-            "System",
-            now,
-            "All sibling COs' UPH job cards completed",
-            JSON.stringify([
-              `PO ${poId} UPH completion bumped CO to READY_TO_SHIP`,
-            ]),
-          ),
-      ]);
-    }
-  } else if (co.status === "READY_TO_SHIP") {
-    // Mirror the SO twin: rollback drops back to IN_PRODUCTION + clears
-    // stockedIn on every PO whose UPH set is no longer fully done. Without
-    // the stockedIn clear, the SO twin's BUG-2026-04-27-020 fix (line
-    // ~2148) would be one-sided — CO POs would keep stockedIn=1 forever
-    // after a UPH undo.
-    await db.batch([
+  const stockIn: string[] = [];
+  const stockOut: string[] = [];
+  const ready: string[] = [];
+  const back: string[] = [];
+  const history: string[][] = [];
+  for (const { id, status } of parentRes.results as { id: string; status: string }[]) {
+    const mine = siblings.filter((po) => po[parentKey] === id);
+    const ids = new Set(mine.map((po) => po.id));
+    const decided = decideReadiness(status, mine, cards.filter((j) => ids.has(j.productionOrderId)));
+    stockIn.push(...decided.stockIn);
+    // An SO's flags are cleared by cascadeUpholsteryRollbackToSO, for the
+    // un-completed order only. A CO has no such companion: without this its POs
+    // would keep stockedIn=1 forever after a UPH undo (BUG-2026-04-27-020).
+    if (isConsignment) stockOut.push(...decided.stockOut);
+    if (!decided.moveTo) continue;
+    const forward = decided.moveTo === "READY_TO_SHIP";
+    (forward ? ready : back).push(id);
+    const poId = poIdOf.get(id) ?? "";
+    history.push([
+      `cosc-${crypto.randomUUID().slice(0, 8)}`,
+      id,
+      status,
+      decided.moveTo,
+      forward ? "All sibling COs' UPH job cards completed" : "UPH job card rolled back to non-DONE",
+      JSON.stringify([
+        forward
+          ? `PO ${poId} UPH completion bumped CO to READY_TO_SHIP`
+          : `PO ${poId} UPH rolled back — CO no longer fully upholstered`,
+      ]),
+    ]);
+  }
+
+  const writes: D1PreparedStatement[] = [];
+  if (stockIn.length > 0) {
+    writes.push(
+      db.prepare(`UPDATE production_orders SET stockedIn = 1 WHERE id IN (${marks(stockIn)})`).bind(...stockIn),
+    );
+  }
+  if (stockOut.length > 0) {
+    writes.push(
+      db.prepare(`UPDATE production_orders SET stockedIn = 0 WHERE id IN (${marks(stockOut)})`).bind(...stockOut),
+    );
+  }
+  if (ready.length > 0) {
+    writes.push(
       db
         .prepare(
-          "UPDATE consignment_orders SET status = 'IN_PRODUCTION', updated_at = ? WHERE id = ?",
+          `UPDATE ${table} SET status = 'READY_TO_SHIP', updated_at = ? WHERE id IN (${marks(ready)}) AND ${READY_TO_SHIP_FROM_SQL}`,
         )
-        .bind(now, co.id),
+        .bind(now, ...ready),
+    );
+  }
+  if (back.length > 0) {
+    writes.push(
       db
         .prepare(
+          `UPDATE ${table} SET status = 'IN_PRODUCTION', updated_at = ? WHERE id IN (${marks(back)}) AND status = 'READY_TO_SHIP'`,
+        )
+        .bind(now, ...back),
+    );
+  }
+  if (isConsignment && history.length > 0) {
+    writes.push(
+      db
+        .prepare(
+          // updated_at = this save's instant: only COs the guarded UPDATEs above
+          // moved get a history row, not one somebody else shipped meanwhile.
           `INSERT INTO co_status_changes
              (id, co_id, from_status, to_status, changed_by, timestamp, notes, auto_actions)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+           SELECT v.column1, v.column2, v.column3, v.column4, 'System', co.updated_at, v.column5, v.column6
+             FROM (VALUES ${tuples(history)}) AS v
+             JOIN consignment_orders co ON co.id = v.column2
+            WHERE co.status = v.column4 AND co.updated_at = ?`,
         )
-        .bind(
-          `cosc-${crypto.randomUUID().slice(0, 8)}`,
-          co.id,
-          "READY_TO_SHIP",
-          "IN_PRODUCTION",
-          "System",
-          now,
-          "UPH job card rolled back to non-DONE",
-          JSON.stringify([
-            `PO ${poId} UPH rolled back — CO no longer fully upholstered`,
-          ]),
-        ),
-    ]);
-    for (const p of siblingPOs) {
-      if (!p.stockedIn || uphDone.includes(p)) continue;
-      await db
-        .prepare("UPDATE production_orders SET stockedIn = 0 WHERE id = ?")
-        .bind(p.id)
-        .run();
-    }
+        .bind(...history.flat(), now),
+    );
   }
+  if (writes.length > 0) await db.batch(writes);
 }
 
 // ---------------------------------------------------------------------------
@@ -5038,16 +5003,6 @@ async function saveChunk(
     });
   }
   const documents = planDocumentCascades(save, saved, rollUps);
-  // A single PATCH runs the cascades themselves, which is what
-  // tests/bulk-patch-any-size.test.mjs holds markStaleReadiness to.
-  if (!save.solo) {
-    try {
-      await markStaleReadiness(db, documents);
-    } catch (err) {
-      // Every document stays marked, so each is checked on its own.
-      console.error("[markStaleReadiness] failed", err instanceof Error ? err.message : String(err));
-    }
-  }
   const finished = documents.flatMap((doc) => doc.completed);
   if (reads.consume && finished.length > 0) {
     // The date the roll-up just stored is the date of the ledger rows.
@@ -5065,10 +5020,20 @@ async function saveChunk(
     }
   }
   // Only those with work, or the busy ones can all land on one connection.
-  const busy = documents.filter((doc) => doc.completed.length + doc.rolledBack.length > 0 || doc.checkReadiness);
+  const finishing = documents.filter((doc) => doc.completed.length > 0);
   await Promise.all(
-    dealToLanes(busy, save.lanes.length).map(async (lane, i) => {
-      for (const doc of lane) await cascadeDocument(save.c, save.lanes[i], doc, reads.consume);
+    dealToLanes(finishing, save.lanes.length).map(async (lane, i) => {
+      for (const doc of lane) await cascadeCompleted(save.lanes[i], doc, reads.consume);
+    }),
+  );
+  // After the finished orders: this check can take back the READY_TO_SHIP they set.
+  const anyOrders = documents.map((doc) => doc.anyOrder);
+  await cascadeReadiness(db, "salesOrderId", anyOrders);
+  await cascadeReadiness(db, "consignmentOrderId", anyOrders);
+  const undone = documents.filter((doc) => doc.rolledBack.length > 0);
+  await Promise.all(
+    dealToLanes(undone, save.lanes.length).map(async (lane, i) => {
+      for (const doc of lane) await cascadeRolledBack(save.c, save.lanes[i], doc);
     }),
   );
 
@@ -5894,16 +5859,12 @@ async function writeOrderFields(db: D1Database, rows: SavingRow[], nowIso: strin
 
 /** The orders of one SO / CO whose finished state may have moved. */
 type DocumentCascade = {
-  /** The SO or CO id; the order's own id when it has neither. */
-  docId: string;
   /** Orders now COMPLETED: post finished goods and check the SO / CO. */
   completed: ProductionOrderRow[];
   /** Orders whose UPHOLSTERY card was un-completed. */
   rolledBack: ProductionOrderRow[];
   /** Any order of the document: the upholstery check reads its siblings. */
   anyOrder: ProductionOrderRow;
-  /** Run the upholstery check. */
-  checkReadiness: boolean;
 };
 
 /** Every SO / CO of the saved rows, once. */
@@ -5920,13 +5881,7 @@ function planDocumentCascades(
     // posting is idempotent, so a bulk due date need not repeat it per order.
     const statusMoved = save.solo || !!body.status || !!rollUp?.statusChanged;
     const docId = existing.salesOrderId || existing.consignmentOrderId || existing.id;
-    const doc = documents.get(docId) ?? {
-      docId,
-      completed: [],
-      rolledBack: [],
-      anyOrder: existing,
-      checkReadiness: true,
-    };
+    const doc = documents.get(docId) ?? { completed: [], rolledBack: [], anyOrder: existing };
     if (change && effectiveStatus === "COMPLETED" && statusMoved && !doc.completed.includes(existing)) {
       doc.completed.push(existing);
     }
@@ -5936,68 +5891,28 @@ function planDocumentCascades(
   return [...documents.values()];
 }
 
-/** Leave `checkReadiness` on only where cascadeUpholsteryToSO / ToCO would
- *  change something, so 386 due dates do not re-check 386 sales orders.
- *  The filter below restates their write conditions: change them together
- *  (parity test in tests/bulk-patch-any-size.test.mjs). */
-async function markStaleReadiness(db: D1Database, documents: DocumentCascade[]): Promise<void> {
-  const soIds = documents.flatMap(({ anyOrder }) => anyOrder.salesOrderId ?? []);
-  const coIds = documents.flatMap(({ anyOrder }) => (anyOrder.salesOrderId ? [] : (anyOrder.consignmentOrderId ?? [])));
-  // An id list may be empty; NULL matches nothing.
-  const soMarks = marks(soIds) || "NULL";
-  const coMarks = marks(coIds) || "NULL";
-  const siblingsWhere = `(po.salesOrderId IN (${soMarks}) OR po.consignmentOrderId IN (${coMarks}))`;
-  const [headRes, orderRes, cardRes] = await db.batch<unknown>([
-    db
-      .prepare(
-        `SELECT id, status FROM sales_orders WHERE id IN (${soMarks})
-         UNION ALL SELECT id, status FROM consignment_orders WHERE id IN (${coMarks})`,
-      )
-      .bind(...soIds, ...coIds),
-    db
-      .prepare(
-        `SELECT po.id, po.status, po.itemCategory, po.specialOrder, po.productCode, po.productName, po.stockedIn,
-                po.salesOrderId, po.consignmentOrderId
-           FROM production_orders po WHERE ${siblingsWhere}`,
-      )
-      .bind(...soIds, ...coIds),
-    db
-      .prepare(
-        `SELECT jc.productionOrderId, jc.status, jc.departmentCode, jc.wipType
-           FROM job_cards jc JOIN production_orders po ON po.id = jc.productionOrderId
-          WHERE jc.departmentCode <> 'PACKING' AND ${siblingsWhere}`,
-      )
-      .bind(...soIds, ...coIds),
-  ]);
-  const statusOf = new Map((headRes.results as { id: string; status: string }[]).map((h) => [h.id, h.status]));
-  type Sibling = GateOrder & Pick<ProductionOrderRow, "stockedIn" | "salesOrderId" | "consignmentOrderId">;
-  const siblings = orderRes.results as Sibling[];
-  const cards = cardRes.results as GateCard[];
-  for (const doc of documents) {
-    const { salesOrderId, consignmentOrderId } = doc.anyOrder;
-    const status = statusOf.get(doc.docId);
-    const mine = siblings.filter((p) =>
-      salesOrderId ? p.salesOrderId === salesOrderId : p.consignmentOrderId === consignmentOrderId,
-    );
-    if (!status) {
-      doc.checkReadiness = false;
-      continue;
+/** Upholstery check for the SO, or the CO, of each order. One that fails costs
+ *  only its own document. */
+async function cascadeReadiness(
+  db: D1Database,
+  parentKey: "salesOrderId" | "consignmentOrderId",
+  orders: ProductionOrderRow[],
+): Promise<void> {
+  try {
+    await applyReadiness(db, parentKey, orders);
+  } catch (err) {
+    if (orders.length > 1) {
+      for (const po of orders) await cascadeReadiness(db, parentKey, [po]);
+      return;
     }
-    const ids = new Set(mine.map((p) => p.id));
-    const { everyUphDone, uphDone } = uphReadiness(mine, cards.filter((j) => ids.has(j.productionOrderId)));
-    doc.checkReadiness =
-      doc.completed.length > 0 ||
-      (everyUphDone
-        ? canAdvanceToReadyToShip(status) || uphDone.some((p) => !p.stockedIn)
-        : status === "READY_TO_SHIP");
+    console.error("[applyReadiness] cascade failed", { poId: orders[0]?.id, parentKey, err: errorText(err) });
   }
 }
 
 // SO cascades.  Wrapped in try/catch for the same reason as the WIP +
 // labor cascades above (Bug 3, 2026-04-26): a downstream cascade failure
 // must not void the JC + PO scalar UPDATEs that already committed.
-async function cascadeDocument(
-  c: Context<Env>,
+async function cascadeCompleted(
   db: D1Database,
   doc: DocumentCascade,
   reads: ConsumeReads | undefined,
@@ -6016,52 +5931,31 @@ async function cascadeDocument(
       });
     }
   }
-  if (doc.completed.length > 0) {
-    try {
-      await cascadePoCompletionToSO(db, salesOrderId);
-    } catch (err) {
-      console.error("[cascadePoCompletionToSO] cascade failed", {
-        poId: anyId,
-        soId: salesOrderId,
-        err: err instanceof Error ? err.message : String(err),
-      });
-    }
-    // CO-parity twin — POs from a CO carry consignmentOrderId set instead of
-    // salesOrderId, so the SO branch above no-oped. Same try/catch contract.
-    if (consignmentOrderId) {
-      try {
-        await cascadePoCompletionToCO(db, consignmentOrderId);
-      } catch (err) {
-        console.error("[cascadePoCompletionToCO] cascade failed", {
-          poId: anyId,
-          coId: consignmentOrderId,
-          err: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
+  try {
+    await cascadePoCompletionToSO(db, salesOrderId);
+  } catch (err) {
+    console.error("[cascadePoCompletionToSO] cascade failed", {
+      poId: anyId,
+      soId: salesOrderId,
+      err: err instanceof Error ? err.message : String(err),
+    });
   }
-  if (doc.checkReadiness) {
+  // CO-parity twin — POs from a CO carry consignmentOrderId set instead of
+  // salesOrderId, so the SO branch above no-oped. Same try/catch contract.
+  if (consignmentOrderId) {
     try {
-      await cascadeUpholsteryToSO(db, anyId);
+      await cascadePoCompletionToCO(db, consignmentOrderId);
     } catch (err) {
-      console.error("[cascadeUpholsteryToSO] cascade failed", {
+      console.error("[cascadePoCompletionToCO] cascade failed", {
         poId: anyId,
-        err: err instanceof Error ? err.message : String(err),
-      });
-    }
-    // CO-parity twin — internally short-circuits on SO-sourced POs (and vice
-    // versa for the SO twin). Wrapped separately so a failure in one twin
-    // doesn't strand the other.
-    try {
-      await cascadeUpholsteryToCO(db, anyId);
-    } catch (err) {
-      console.error("[cascadeUpholsteryToCO] cascade failed", {
-        poId: anyId,
+        coId: consignmentOrderId,
         err: err instanceof Error ? err.message : String(err),
       });
     }
   }
+}
 
+async function cascadeRolledBack(c: Context<Env>, db: D1Database, doc: DocumentCascade): Promise<void> {
   // BUG-2026-04-27-020: SO-rollback companion. Fires only when this save
   // moved a UPHOLSTERY JC out of a DONE state. Defensive try/catch — same
   // contract as the cascades above: a rollback bookkeeping miss must not
