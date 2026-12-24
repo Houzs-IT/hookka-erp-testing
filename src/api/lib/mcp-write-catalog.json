@@ -16384,7 +16384,7 @@
    "method": "PUT",
    "path": "/api/stock-count/uom-factor",
    "module": "stock-count",
-   "file": "src/api/routes/stock-count.ts:360",
+   "file": "src/api/routes/stock-count.ts:363",
    "permissions": [
     "inventory:create"
    ],

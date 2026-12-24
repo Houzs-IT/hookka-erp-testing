@@ -29,7 +29,7 @@ import { dropFgStockSnapshot } from "../lib/snapshot";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
-import { bumpPoListCacheVersion } from "../lib/po-list-cache";
+import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { offerStockToOrders, spareActor } from "../lib/spare-wip-hooks";
 import { applyShelfCount, loadShelf, type ShelfCountLine } from "../lib/stock-take-shelf";
 import {
@@ -300,7 +300,10 @@ app.post("/shelf", async (c) => {
       after: { kind, counted: (body?.lines as ShelfCountLine[]).length, adjustments: out.adjNos },
     });
     if (kind === "FG") {
-      await bumpPoListCacheVersion(c, orgId);
+      // The count is saved: a failed cache wipe must not turn it into an error.
+      await invalidateProductionListCaches(c, orgId).catch((e: unknown) => {
+        console.error("[stock-count] saved, but the sheets could not be refreshed", e);
+      });
       await dropFgStockSnapshot(c.var.DB, orgId);
     }
     await offerStockToOrders(c, { codes: out.cameIn ?? [] });
