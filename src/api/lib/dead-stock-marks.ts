@@ -10,6 +10,7 @@
 //
 // No imports from the routes: production, costing and delivery all read this.
 // ---------------------------------------------------------------------------
+import { mytYmd } from "./on-time-delivery";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
 
 export const DEAD_STOCK_DDL: string[] = [
@@ -58,6 +59,28 @@ export async function loadDeadStockOrderIds(db: D1Database): Promise<Set<string>
   await ensureDeadStockTable(db);
   const res = await db.prepare("SELECT po_id FROM dead_stock_orders WHERE out_adjustment_id IS NULL").all<MarkRow>();
   return new Set((res.results ?? []).map(poIdOf).filter(Boolean));
+}
+
+/** Each finished dead stock order and the day (Malaysia) its customer order took
+ *  the piece, or the day it was put in while it is on the shelf. For the screen
+ *  only: completed_date stays empty, or pay, output and the P&L would count it. */
+export async function loadDeadStockDays(db: D1Database): Promise<Map<string, string>> {
+  await ensureDeadStockTable(db);
+  const rows = (await db
+    .prepare(`SELECT po_id AS "poId", in_use AS "inUse", created_at AS "createdAt" FROM dead_stock_orders WHERE out_adjustment_id IS NULL`)
+    .all<{ poId: string; inUse: number; createdAt: string }>()).results ?? [];
+  const days = new Map(rows.map((r) => [r.poId, mytYmd(String(r.createdAt ?? ""))]));
+  // The table of allocations exists once a piece was given.
+  if (!rows.some((r) => Number(r.inUse) === 1)) return days;
+  const taken = await db
+    .prepare(
+      `SELECT a.source_po_id AS "poId", MAX(a.occurred_at) AS "at" FROM stock_allocations a
+         JOIN dead_stock_orders d ON d.po_id = a.source_po_id
+        WHERE a.action = 'ALLOCATE' AND d.in_use = 1 AND d.out_adjustment_id IS NULL GROUP BY a.source_po_id`,
+    )
+    .all<{ poId: string; at: string }>();
+  for (const r of taken.results ?? []) if (r.at) days.set(r.poId, mytYmd(String(r.at)));
+  return days;
 }
 
 /** Rides the batch that gives the piece to an order. No row, no effect. */

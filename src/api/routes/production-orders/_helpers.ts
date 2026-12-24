@@ -564,6 +564,8 @@ export type MinimalJobCardOut = {
   // WIP code of the spare piece that finished this card; absent when a person
   // did. Stamped by attachCustomerSO at the route boundary.
   fromSpare?: string;
+  /** Finished dead stock only: the day the order took it (completedDate stays empty). */
+  fromSpareOn?: string;
   /** Who made that piece and when, if a production order made it. */
   fromSpareBy?: string;
   fromSpareAt?: string;
@@ -1399,7 +1401,7 @@ export async function attachCustomerSO(
     holdReason?: string;
     heldBy?: string;
     heldAt?: string;
-    jobCards?: Array<{ id: string; fromSpare?: string; fromSpareBy?: string; fromSpareAt?: string }>;
+    jobCards?: Array<{ id: string; fromSpare?: string; fromSpareOn?: string; fromSpareBy?: string; fromSpareAt?: string }>;
   }>,
 ): Promise<void> {
   if (pos.length === 0) return;

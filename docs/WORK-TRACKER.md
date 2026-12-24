@@ -8289,6 +8289,8 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 - [ ] A dropped connection must not show "0 to make" (BUG-2026-12-24-892); leg has to be picked; staging
 - [ ] A finished order from stock is found in the sheet's own Search box; SO ID is the customer's order (BUG-2026-12-24-893); staging
 - [ ] Inventory product panel: pieces on hand per variant with their orders; total value RMNaN (BUG-2026-12-24-894, also on production); staging, then main on the owner's OK
+- [ ] A step filled from stock says COMPLETED but has no Completion date and no PIC (SO-2612-409, BUG-2026-12-24-895); staging
+- [ ] Stock Take: WIP can be narrowed by category (Bedframe, Sofa) and part (Base, Cushion, Armrest, Divan, Headboard); Finished Products by category; two rows with the same name must show what differs; staging
 - [ ] Fastest way to count stock for every situation: propose a design
 - [ ] Review the UI of all functions and check the rest of the system for problems
 - [ ] FG out of a piece an order owns; a lower Stock Take count of pieces orders own

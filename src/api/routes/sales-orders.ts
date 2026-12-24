@@ -13,7 +13,7 @@
 import { cascadePoCompletionToSO } from "./production-orders/_helpers";
 import { parseRepairScope } from "../../lib/repair-scope";
 import {
-  DEAD_STOCK_RACE_ERROR, ensureDeadStockTable, isDeadStockRace, loadDeadStockOrderIds, NOT_DEAD_STOCK_SQL,
+  DEAD_STOCK_RACE_ERROR, ensureDeadStockTable, isDeadStockRace, loadDeadStockDays, loadDeadStockOrderIds, NOT_DEAD_STOCK_SQL,
 } from "../lib/dead-stock-marks";
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono } from "hono";
@@ -3325,7 +3325,7 @@ app.get("/:id", async (c) => {
   // Looked up by card id, and these cards are already scoped to this order.
   const [spareMarks, deadStock] = await Promise.all([
     loadSpareMarks(c.var.DB, null, { salesOrderId: id }),
-    loadDeadStockOrderIds(c.var.DB),
+    loadDeadStockDays(c.var.DB),
   ]);
   for (const jc of stagesRes.results ?? []) {
     // HK-0125: raw per-card state for the timeline, from the SAME rows as `stages`.
@@ -3334,7 +3334,7 @@ app.get("/:id", async (c) => {
       departmentCode: jc.departmentCode ?? "",
       status: jc.status ?? "",
       dueDate: jc.dueDate ?? "",
-      completedDate: jc.completedDate ?? null,
+      completedDate: jc.completedDate || deadStock.get(jc.productionOrderId) || null,
       // The spare piece that finished this card, when no worker did. On an
       // order that is itself finished dead stock, every card.
       fromSpare: spareMarks.get(jc.id)?.wipCode ?? (deadStock.has(jc.productionOrderId) ? "Finished" : undefined),
@@ -3347,7 +3347,7 @@ app.get("/:id", async (c) => {
     if (!byDept) stagesByPo.set(jc.productionOrderId, (byDept = new Map()));
     const s = byDept.get(dept);
     const due = jc.dueDate || null;
-    const fin = jc.completedDate || null;
+    const fin = jc.completedDate || deadStock.get(jc.productionOrderId) || null;
     if (!s) {
       byDept.set(dept, { departmentCode: dept, done, dueDate: due, completedDate: done ? fin : null });
       continue;

@@ -71,8 +71,12 @@ t("confirm uses the exact piece by itself: nothing is produced, order is ready, 
   const out = await fetchPO(db, pos[0].id);
   await attachCustomerSO(db, [out]).catch(() => {});
   assert.ok(out.jobCards.length > 5 && out.jobCards.every((j) => j.status === "COMPLETED" && j.fromSpare === "1003-(K)"));
+  // The screen shows the day the order took it; the stored date stays empty (pay, output, P&L).
+  assert.ok(out.jobCards.every((j) => /^\d{4}-\d\d-\d\d$/.test(j.fromSpareOn) && !j.completedDate), "BUG-2026-12-24-895");
+  assert.equal(one(db, "SELECT COUNT(completed_date) AS n FROM job_cards WHERE production_order_id = '" + pos[0].id + "'").n, 0);
   const so = (await call("GET", "/so/a")).body;
   assert.ok(so.linkedPOs[0].jobCards.every((j) => j.status === "COMPLETED" && j.fromSpare === "Finished"), "the order screen says it too");
+  assert.ok(so.linkedPOs[0].jobCards.every((j) => j.completedDate === out.jobCards[0].fromSpareOn));
 });
 
 t("an order for two takes one and produces one", async (db, call) => {
