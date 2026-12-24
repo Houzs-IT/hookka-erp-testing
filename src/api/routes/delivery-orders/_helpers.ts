@@ -697,6 +697,63 @@ export function genDoItemId(): string {
   return `doi-${crypto.randomUUID().slice(0, 8)}`;
 }
 
+// HK-0225: every line of a DO save in one INSERT. The adapter's batch() sends
+// each statement as its own round trip, so one INSERT per line made the save
+// slower by one trip per line. Same rows, same order, same transaction.
+type DoItemInsertRow = {
+  id: string;
+  productionOrderId: string;
+  poNo: string;
+  productCode: string;
+  productName: string;
+  sizeLabel: string;
+  fabricCode: string;
+  quantity: number;
+  itemM3: number;
+  rackingNumber: string;
+  packingStatus: string;
+  salesOrderNo: string;
+};
+const DO_ITEM_INSERT_CHUNK = 200; // rows per statement, as do-cost-cascade.ts (HK-0128)
+function buildDoItemInsertStatements(
+  db: D1Database,
+  doId: string,
+  items: DoItemInsertRow[],
+): D1PreparedStatement[] {
+  const statements: D1PreparedStatement[] = [];
+  for (let i = 0; i < items.length; i += DO_ITEM_INSERT_CHUNK) {
+    const chunk = items.slice(i, i + DO_ITEM_INSERT_CHUNK);
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO delivery_order_items (
+             id, deliveryOrderId, productionOrderId, poNo, productCode,
+             productName, sizeLabel, fabricCode, quantity, itemM3,
+             rackingNumber, packingStatus, salesOrderNo
+           ) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
+        )
+        .bind(
+          ...chunk.flatMap((item) => [
+            item.id,
+            doId,
+            item.productionOrderId,
+            item.poNo,
+            item.productCode,
+            item.productName,
+            item.sizeLabel,
+            item.fabricCode,
+            item.quantity,
+            item.itemM3,
+            item.rackingNumber,
+            item.packingStatus,
+            item.salesOrderNo,
+          ]),
+        ),
+    );
+  }
+  return statements;
+}
+
 // Async sequential DO number — DO-YYMM-NNN, NNN = max-existing-suffix-in-YYMM + 1.
 // Was random `DO-YYMM-XXXX` hash before 2026-04-27 (user request: numbering
 // rule in Settings says DO-YYMM-NNN sequential). Mirrors the SO generator
@@ -3452,29 +3509,7 @@ export async function createDeliveryOrderForPOs(
         now,
         now,
       ),
-      ...items.map((item) =>
-        c.var.DB.prepare(
-          `INSERT INTO delivery_order_items (
-             id, deliveryOrderId, productionOrderId, poNo, productCode,
-             productName, sizeLabel, fabricCode, quantity, itemM3,
-             rackingNumber, packingStatus, salesOrderNo
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).bind(
-          item.id,
-          id,
-          item.productionOrderId,
-          item.poNo,
-          item.productCode,
-          item.productName,
-          item.sizeLabel,
-          item.fabricCode,
-          item.quantity,
-          item.itemM3,
-          item.rackingNumber,
-          item.packingStatus,
-          item.salesOrderNo,
-        ),
-      ),
+      ...buildDoItemInsertStatements(c.var.DB, id, items),
     ];
 
     // Mirror the old impl: stamp the SO's hookkaDeliveryOrder so the SO view
@@ -5330,31 +5365,7 @@ export async function applyDeliveryOrderUpdate(
           "DELETE FROM delivery_order_items WHERE deliveryOrderId = ?",
         ).bind(id),
       );
-      for (const item of newItems) {
-        statements.push(
-          c.var.DB.prepare(
-            `INSERT INTO delivery_order_items (
-               id, deliveryOrderId, productionOrderId, poNo, productCode,
-               productName, sizeLabel, fabricCode, quantity, itemM3,
-               rackingNumber, packingStatus, salesOrderNo
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).bind(
-            item.id,
-            id,
-            item.productionOrderId,
-            item.poNo,
-            item.productCode,
-            item.productName,
-            item.sizeLabel,
-            item.fabricCode,
-            item.quantity,
-            item.itemM3,
-            item.rackingNumber,
-            item.packingStatus,
-            item.salesOrderNo,
-          ),
-        );
-      }
+      statements.push(...buildDoItemInsertStatements(c.var.DB, id, newItems));
     }
 
     // -------------------------------------------------------------------
