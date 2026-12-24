@@ -11,7 +11,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Plus, Lock, ExternalLink, Filter, ChevronDown } from "lucide-react";
 import { DataGrid } from "@/components/ui/data-grid";
 import type { Column, ContextMenuItem } from "@/components/ui/data-grid";
-import { getQRCodeDataURL, generateStickerData } from "@/lib/qr-utils";
+import { getQRCodeSvgURL, generateStickerData } from "@/lib/qr-utils";
 import { appOrigin } from "@/lib/app-origin";
 import { todayYmdMY } from "@/lib/utils";
 import { deriveBarcodeToken } from "@/lib/job-card-id";
@@ -155,7 +155,7 @@ type OverviewSort = { key: OverviewSortKey; dir: "asc" | "desc" } | null;
 // too-wide complaint was a long id). The ENCODED VALUE is unchanged
 // (deriveBarcodeToken), so the scanner's parseJobCardBarcode + the worker.ts /
 // public-rack-qr.ts dept-scoped re-derivation resolve it with zero change, and
-// the sticker QR flows (getQRCodeDataURL) are untouched — only the schedule's 1D
+// the sticker QR flows are untouched — only the schedule's 1D
 // column reverts.
 //
 // JsBarcode draws synchronously to the canvas, so there is no await before
@@ -1767,7 +1767,7 @@ export default function ProductionPage({
     pieceNo: number;
     totalPieces: number;
     // Raw data the QR should encode (a URL to /production/scan). Preview
-    // tiles render this through <QRImg> which generates the PNG in-browser
+    // tiles render this through <QRImg> which generates the QR in-browser
     // — no api.qrserver.com round-trips, so scrolling the preview grid
     // doesn't stall the page.
     qrPayload: string;
@@ -4556,7 +4556,7 @@ export default function ProductionPage({
   // The preview uses the external qrserver.com URL (only a handful of tiles
   // are visible at once, so rate-limits are not a concern). The batch-print
   // path in `handlePrintJobCardStickers` regenerates every QR locally via
-  // `getQRCodeDataURL` so the print preview does NOT depend on hundreds of
+  // `getQRCodeSvgURL` so the print preview does NOT depend on hundreds of
   // external HTTP calls completing in time.
   // When a dept sub-tab is active, the Production Sheet DataGrid does its
   // own in-component filtering (search + per-column value/text filters).
@@ -4830,7 +4830,7 @@ export default function ProductionPage({
       const batch: JobCardSticker[] = await Promise.all(
         onScreenStickers.map(async (s) => ({
           ...s,
-          qrDataUrl: await getQRCodeDataURL(s.qrPayload, 600),
+          qrDataUrl: await getQRCodeSvgURL(s.qrPayload),
         })),
       );
       setFgStickers([]); // never mix modes in one print job
@@ -4887,7 +4887,7 @@ export default function ProductionPage({
       const batch: JobCardSticker[] = await Promise.all(
         source.map(async (s) => ({
           ...s,
-          qrDataUrl: await getQRCodeDataURL(s.qrPayload, 600),
+          qrDataUrl: await getQRCodeSvgURL(s.qrPayload),
         })),
       );
       setFgStickers([]); // never mix modes in one print job
@@ -5197,7 +5197,7 @@ export default function ProductionPage({
           if (!part.fromPacking) posWithoutPackingData.add(sticker.poNo);
           return {
             ...sticker,
-            qrDataUrl: await getQRCodeDataURL(sticker.qrPayload, 600),
+            qrDataUrl: await getQRCodeSvgURL(sticker.qrPayload),
             fibre: {
               header: part.header,
               componentLabel: componentBadgeLabel(sticker, getVariantsConfigSync()?.wipTypes),

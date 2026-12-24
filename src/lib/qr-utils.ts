@@ -6,7 +6,7 @@ import { appOrigin, canonicalizeOrigin } from "./app-origin";
 
 /**
  * Generate a QR code image URL using the free qrserver.com API.
- * Kept as a fallback; prefer `getQRCodeDataURL` below for batch prints,
+ * Kept as a fallback; prefer `getQRCodeSvgURL` below for batch prints,
  * which generates locally and avoids hundreds of network round-trips.
  */
 export function getQRCodeUrl(data: string, size: number = 150): string {
@@ -49,12 +49,18 @@ export async function getQRCodeDataURL(
 }
 
 /**
- * Bitmap width to draw a QR at. Print (eager) QRs keep the 600px source so a
- * small printed QR still has sharp, even modules; on-screen tiles stay at the
- * display size to keep generation cheap. The <img> display size is unchanged.
+ * The same QR as an SVG data URL, for stickers printed through <img>. A vector
+ * stays sharp at any printed size and skips the PNG encode, which froze the page
+ * for seconds on a few hundred stickers. jsPDF callers need the PNG above.
  */
-export function qrBitmapPx(displayPx: number, eager: boolean): number {
-  return eager ? Math.max(displayPx, 600) : displayPx;
+export async function getQRCodeSvgURL(data: string): Promise<string> {
+  const svg = await QRCode.toString(data, {
+    type: "svg",
+    width: 600, // the <img>'s natural size, as the 600px PNG had
+    margin: 2,
+    errorCorrectionLevel: "Q",
+  });
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 // ============================================================

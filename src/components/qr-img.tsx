@@ -1,20 +1,19 @@
 // ---------------------------------------------------------------------------
 // Client-side QR rendered into an <img>. Replaces `<img src={getQRCodeUrl(..)}>`
-// so the QR PNG is generated in-browser via the `qrcode` package — the old
+// so the QR is generated in-browser via the `qrcode` package — the old
 // path fetched every tile from api.qrserver.com and the page stalled on
 // network round-trips (especially on the Production Overview / Detail pages
 // that render dozens of tiles at once, or when the factory's internet is
 // spotty).
 //
 // IntersectionObserver gate: the Production page can easily mount 300+ tiles
-// at once, and `QRCode.toDataURL` is a synchronous CPU burn (~10ms each on a
-// commodity laptop). Generating all of them on mount freezes the main thread
-// for seconds. We only kick off generation when a tile approaches the viewport
+// at once, and QR generation is synchronous CPU work. Generating all of them
+// on mount freezes the main thread. We only kick off generation when a tile approaches the viewport
 // (rootMargin 400px so scroll feels instant) and unobserve after — identical
-// inputs still reuse the memoised data URL from qrcode.toDataURL's own cache.
+// inputs produce the same data URL.
 // ---------------------------------------------------------------------------
 import { useEffect, useRef, useState, memo } from "react";
-import { getQRCodeDataURL, qrBitmapPx } from "@/lib/qr-utils";
+import { getQRCodeSvgURL } from "@/lib/qr-utils";
 
 type QRImgProps = {
   data: string;
@@ -80,7 +79,7 @@ function QRImgBase({ data, size = 200, className, alt = "QR", eager = false }: Q
       setSrc("");
       return;
     }
-    getQRCodeDataURL(data, qrBitmapPx(size, eager))
+    getQRCodeSvgURL(data)
       .then((url) => {
         if (!cancelled) setSrc(url);
       })
@@ -90,7 +89,7 @@ function QRImgBase({ data, size = 200, className, alt = "QR", eager = false }: Q
     return () => {
       cancelled = true;
     };
-  }, [data, size, eager, shouldRender]);
+  }, [data, shouldRender]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   if (!src) {
