@@ -1638,7 +1638,7 @@ is not evidence. Read such a column through `Number()` / `num()`.
 
 | # | surface | state |
 |---|---|---|
-| 1 | Stock Breakdown, finished goods Total Value (`fgUnitCostSen`) | ✅ 2026-12-24 (BUG-2026-12-24-894) |
+| 1 | Stock Breakdown, finished goods Total Value (`fgUnitCostSen`) | ✅ 2026-12-24 (BUG-2026-12-25-941) |
 | 2 | `cost-ledger.ts` `e.totalCostSen` sums | ✅ 2026-12-24, converted in the sums and the row mapper; not seen wrong |
 | 3 | every other `+` on `unitCostSen` / `totalCostSen` in `src` | ✅ swept 2026-12-24: the rest multiply first or already convert |
 | 4 | other decimal columns (prices, quantities) | ⬜ unswept |

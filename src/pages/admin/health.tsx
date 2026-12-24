@@ -1294,7 +1294,7 @@ export default function AdminHealthPage() {
                         {egress.byTable.map((t) => (
                           <tr key={t.table} className="border-b border-[#F5F2EE]">
                             <td className="py-1.5 font-mono text-[11px] text-[#1F1D1B]">{t.table}</td>
-                            <td className="py-1.5 font-mono text-[11px] text-[#5A5550] truncate max-w-[200px]" title={t.topRoute}>{t.topRoute}</td>
+                            <td className="py-1.5 font-mono text-[11px] text-[#5A5550] truncate max-w-[90px] sm:max-w-[200px]" title={t.topRoute}>{t.topRoute}</td>
                             <td className="py-1.5 text-right text-[#5A5550]">{t.rows.toLocaleString("en-MY")}</td>
                             <td className="py-1.5 text-right font-semibold text-[#5A5550]">{megabytes(t.bytes)}</td>
                           </tr>

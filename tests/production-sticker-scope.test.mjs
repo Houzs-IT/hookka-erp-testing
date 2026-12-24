@@ -82,3 +82,10 @@ test("FE: Fab Sew + Foam sticker loaders fetch scoped, not the whole org", () =>
   );
 });
 
+
+// HK-0225: the server answers ?q= before it looks at ?scope=, so sending both
+// returned only the search matches and dropped the ticked order's other lines.
+test("packing stickers: ticked rows are fetched by scope alone, never with the search term", () => {
+  assert.match(PAGE, /\? `\$\{FETCH_BASE\}&scope=\$\{encodeURIComponent\(scopeTokens\.join\(","\)\)\}`/);
+  assert.doesNotMatch(PAGE, /\$\{searchFrag\}&scope=/);
+});

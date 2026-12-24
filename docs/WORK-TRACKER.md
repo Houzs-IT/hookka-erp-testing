@@ -8290,7 +8290,7 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 - [ ] Production order: choose the production date when it is opened, change it later (list, order, bulk); Print from the list; MRP hides what is already ordered; "Orders due up to"; staging
 - [ ] A dropped connection must not show "0 to make" (BUG-2026-12-24-892); leg has to be picked; staging
 - [ ] A finished order from stock is found in the sheet's own Search box; SO ID is the customer's order (BUG-2026-12-24-920); staging
-- [ ] Inventory product panel: pieces on hand per variant with their orders; total value RMNaN (BUG-2026-12-24-894, also on production); staging, then main on the owner's OK
+- [ ] Inventory product panel: pieces on hand per variant with their orders; total value RMNaN (BUG-2026-12-25-941, also on production); staging, then main on the owner's OK
 - [ ] Owner approved for the live system: list items 1 to 5, 8 and 10 (stock in and out, WIP and FG, adjustments, stock take, inventory, Swap, Damaged, retry). Production Orders (6) and MRP WIP by department (7) stay on staging only (`src/lib/production-orders-switch.ts`). 9 (search and stock date in the production sheet) approved later the same day, "except MRP and WIP by department". Asked: whether that opens 6 too; kept off until he answers
 - [ ] A step filled from stock says COMPLETED but has no Completion date and no PIC (SO-2612-409, BUG-2026-12-24-895); staging
 - [ ] Stock Take: WIP can be narrowed by category (Bedframe, Sofa) and part (Base, Cushion, Armrest, Divan, Headboard); Finished Products by category; two rows with the same name must show what differs; staging

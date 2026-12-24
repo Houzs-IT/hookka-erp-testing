@@ -5514,8 +5514,7 @@ export default function ProductionPage({
       // Scoped fetch (2026-06-24 perf): pull only what the active scope needs,
       // not the whole org. Ticked rows → their SO/CO/po identifiers (a sofa's
       // companySOId pulls all its compartments); visible grid → the visible po
-      // ids. The free-text Search path matches any field, so it can't be
-      // pre-scoped — it keeps the full fetch.
+      // ids.
       const searchFrag = q ? `&q=${encodeURIComponent(q)}` : "";
       const FETCH_BASE =
         "/api/production-orders?fields=minimal&include=jobCards";
@@ -5528,12 +5527,13 @@ export default function ProductionPage({
       if (hasSelectionScope) scopeTokens = Array.from(selSoIds);
       else if (!q && hasGridScope)
         scopeTokens = [...visibleRows.map((r) => r.poId || "").filter(Boolean), ...visibleSoIds];
+      // The server answers ?q= before ?scope=, so ticked rows go by scope alone.
       // A typed search is matched on the server and never widens to the whole
       // org. If the server had to cut the matches, stop: a short packing run
       // is worse than asking the user to narrow the search.
       const url =
         scopeTokens.length > 0
-          ? `${FETCH_BASE}${searchFrag}&scope=${encodeURIComponent(scopeTokens.join(","))}`
+          ? `${FETCH_BASE}&scope=${encodeURIComponent(scopeTokens.join(","))}`
           : `${FETCH_BASE}${searchFrag}`;
       const res = await fetch(url, { credentials: "include" });
       const json = (await res.json().catch(() => null)) as
