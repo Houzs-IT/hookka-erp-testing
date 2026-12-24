@@ -22,7 +22,9 @@ import { deriveBarcodeToken } from "@/lib/job-card-id";
 // this adds no new chunk. Its toCanvas(canvas, text, opts, cb) overload runs
 // fully synchronously when a callback is passed (see jobCardQrDataUrl below).
 import { barcodeDataUrl } from "@/lib/barcode-image";
-import { ORDER_NO_SLOT, PRINT_WHEN_READY, linkPrintToOrder } from "./print-order-number";
+import { ORDER_NO_SLOT, PRINT_WHEN_READY, linkPrintToOrder, loadNumbers } from "./print-order-number";
+import { createOrder } from "@/pages/work-orders/shared";
+import type { WorkOrderNumbers } from "@/lib/work-order-types";
 import { QRImg } from "@/components/qr-img";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 // useTimeout — P4.3 effect-replacement (still referenced at L2386+).
@@ -3607,6 +3609,23 @@ export default function ProductionPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orders, filteredOrders, mode, mode === "full" ? null : activeTab]);
 
+  // The production order (PRD-…) of each card on this sheet: a separate, light
+  // read, so the sheet itself never waits for it.
+  const [workOrderNumbers, setWorkOrderNumbers] = useState<WorkOrderNumbers>({});
+  const [numbersNonce, setNumbersNonce] = useState(0);
+  const numberIds = useMemo(
+    () => (activeTab === "ALL" ? "" : baseRows.filter((r) => r._deptCode === activeTab).map((r) => r.jobCardId).sort().join(",")),
+    [baseRows, activeTab],
+  );
+  useEffect(() => {
+    if (!numberIds) return;
+    let stale = false;
+    loadNumbers(numberIds.split(","))
+      .then((n) => { if (!stale) setWorkOrderNumbers(n); })
+      .catch(() => undefined); // the column stays as it was
+    return () => { stale = true; };
+  }, [numberIds, numbersNonce]);
+
   const deptRows = useMemo<DeptRow[]>(() => {
     if (activeTab === "ALL") return [];
     // Live editable-field overlay (owner 2026-06-26 "填进去会一瞬间不见"). The
@@ -3651,7 +3670,8 @@ export default function ProductionPage({
         const { _deptCode: _drop, ...clean } = r;
         void _drop;
         const jc = liveJc.get(clean.jobCardId);
-        if (!jc) return { ...clean, rowNo: i + 1 };
+        const workOrderNo = workOrderNumbers[clean.jobCardId]?.orderNo ?? "";
+        if (!jc) return { ...clean, rowNo: i + 1, workOrderNo };
         // Mirror baserows-core.ts's exact field formulas so the overlay equals
         // what the worker would produce (identical when idle, instant on edit).
         const distributedAt =
@@ -3659,6 +3679,7 @@ export default function ProductionPage({
         return {
           ...clean,
           rowNo: i + 1,
+          workOrderNo,
           rack: ((jc.rackingNumber as string) || "") as DeptRow["rack"],
           dueDate: (jc.dueDate as string) || "",
           completedDate: (jc.completedDate as string) || "",
@@ -3688,7 +3709,7 @@ export default function ProductionPage({
       const lay = layoutFor(r, cutLookups.layouts, cutLookups.markers);
       return { ...r, layout: lay?.name ?? "", layoutMetres: lay?.metres ?? "" };
     });
-  }, [baseRows, activeTab, filteredOrders, workers, cutLookups]);
+  }, [baseRows, activeTab, filteredOrders, workers, cutLookups, workOrderNumbers]);
 
   // Force-show allowlist passed to the dept <DataGrid>. Two sources unioned:
   //   1. forceShowCompletedIds — rows the operator just flipped to COMPLETED
@@ -4197,6 +4218,21 @@ export default function ProductionPage({
         );
       },
     },
+    {
+      key: "workOrderNo",
+      label: "Production Order",
+      type: "docno",
+      width: "130px",
+      sortable: true,
+      render: (_v, row) => {
+        const id = workOrderNumbers[row.jobCardId]?.id;
+        return row.workOrderNo && id ? (
+          <button type="button" className="doc-number truncate text-[#6B5C32] hover:underline" onClick={(e) => { e.stopPropagation(); navigate(`/production/orders/${id}`); }} onDoubleClick={(e) => e.stopPropagation()}>
+            {row.workOrderNo}
+          </button>
+        ) : <span>{row.workOrderNo}</span>;
+      },
+    },
     // Stock (MRP, 2026-11-23): are the raw materials THIS department issues for
     // this WIP covered (per dept since 2026-11-25)? READY =
     // all from stock, WAITING PO = the rest is on an open PO, SHORT = not
@@ -4493,7 +4529,7 @@ export default function ProductionPage({
         );
       },
     },
-  ], [activeTab, upstreamDepts, isTablet, stockStatus]);
+  ], [activeTab, upstreamDepts, isTablet, stockStatus, workOrderNumbers]);
 
   const activeDept = DEPARTMENTS.find((d) => d.code === activeTab);
 
@@ -5804,9 +5840,30 @@ export default function ProductionPage({
       for (const r of sent) patchJobCardRef.current(r.poId, r.jobCardId, { distributedAt: now });
       saveAllNow();
       invalidateCachePrefix("/api/work-orders");
-      toast.success(`${res.orderNo ? `Production order ${res.orderNo} created. ` : ""}Marked ${sent.length} item(s) as Sent`);
+      setNumbersNonce((n) => n + 1);
+      toast.success(`${res.orderNo ? `Production order ${res.orderNo} created. ` : ""}Marked ${sent.length} item(s) as Sent${res.alsoSent.length ? `. ${res.alsoSent.join(", ")} was waiting and is now sent too, with all its pieces` : ""}`);
     });
   }, [activeTab, saveAllNow, toast]);
+
+  // The same for picked rows, without printing. Rows ticked Sent before
+  // production orders existed get their number this way and stay Sent.
+  const orderRequest = useRef({ key: "", id: "" });
+  const createOrderForSelected = useCallback(async () => {
+    const picked = new Set(selectedDeptRows.map((r) => r.jobCardId));
+    const rows = deptRows.filter((r) => picked.has(r.jobCardId) && !r.workOrderNo && !["COMPLETED", "TRANSFERRED"].includes(r.status));
+    if (!rows.length) { toast.error("The selected rows are finished or already on a production order."); return; }
+    const sent = rows.filter((r) => r.distributedAt).length;
+    if (sent && sent < rows.length) { toast.error(`${sent} of these rows are already Sent and ${rows.length - sent} are not. Please pick only one kind.`); return; }
+    const jobCardIds = rows.map((r) => r.jobCardId);
+    const key = `${activeTab}|${jobCardIds.join(",")}`;
+    if (orderRequest.current.key !== key) orderRequest.current = { key, id: crypto.randomUUID() };
+    const j = await createOrder({ requestId: orderRequest.current.id, dept: activeTab, source: "SCHEDULE", markSent: sent > 0, lines: [{ jobCardIds }] });
+    if (!j.success) { toast.error(j.error ?? "The production order was not created."); return; }
+    orderRequest.current = { key: "", id: "" };
+    invalidateCachePrefix("/api/work-orders");
+    setNumbersNonce((n) => n + 1);
+    toast.success(j.data?.orderNo ? `Production order ${j.data.orderNo} created for ${rows.length} row${rows.length === 1 ? "" : "s"}.` : "These rows are already on a production order.");
+  }, [selectedDeptRows, deptRows, activeTab, toast]);
 
   const handlePrintSchedule = useCallback((markDecision: boolean | null = null, asExcel = false) => {
     const today = new Date().toLocaleDateString("en-MY", {
@@ -7722,6 +7779,7 @@ export default function ProductionPage({
             onApplyDate={() => setBatchDateOpen(true)}
             onApplyDueDate={() => setBatchDueDateOpen(true)}
             onApplyPic={() => setBatchPicOpen(true)}
+            onProductionOrder={() => void createOrderForSelected()}
           />
         </div>
       )}

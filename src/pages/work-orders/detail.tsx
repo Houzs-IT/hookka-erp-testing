@@ -8,6 +8,8 @@ import { useToast } from "@/components/ui/toast";
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { invalidateCachePrefix, isUnknownOutcome, useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
+import type { WorkOrderReduceBody } from "@/lib/work-order-types";
+import { CompletePieces } from "./CompletePieces";
 import { openPaper, printOrders } from "./print";
 import { SOURCE, STATUS, TOUCHED, dmy, type OrderDetail } from "./shared";
 
@@ -23,6 +25,9 @@ export default function ProductionOrderDetailPage() {
   const { data, loading, failure, refresh } = useCachedJson<{ data?: OrderDetail; error?: string }>(`/api/work-orders/${encodeURIComponent(id)}`, 15);
   const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  // New quantity by line while quantities are being changed; null = not changing.
+  const [edit, setEdit] = useState<Record<number, string> | null>(null);
   const o = data?.data;
   if (!o && !loading && failure && isUnknownOutcome(failure))
     return <RecordLoadError subject="production order" failure={failure} onRetry={refresh} backTo="/production/orders" backLabel="Back to Production Orders" />;
@@ -30,19 +35,30 @@ export default function ProductionOrderDetailPage() {
   const live = o.status !== "DONE" && o.status !== "CANCELLED";
   const short = o.materials.filter((m) => m.short > 0);
 
-  async function act(action: "send" | "cancel", done: string) {
+  const target = (l: OrderDetail["lines"][number]) => (edit?.[l.lineNo] === undefined ? l.qty : Number(edit[l.lineNo] || 0));
+  const changed = o.lines.filter((l) => target(l) !== l.qty).map((l) => ({ lineNo: l.lineNo, qty: target(l) }));
+  const badEdit = o.lines.some((l) => !Number.isInteger(target(l)) || target(l) < l.doneQty || target(l) > l.qty);
+  const taken = o.lines.reduce((n, l) => n + l.qty - target(l), 0);
+
+  function saved() { for (const p of TOUCHED) invalidateCachePrefix(p); refresh(); }
+  async function act(action: "send" | "cancel" | "reduce", done: string, body?: WorkOrderReduceBody): Promise<boolean> {
     setBusy(true);
     try {
-      const res = await fetch(`/api/work-orders/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+      const res = await fetch(`/api/work-orders/${encodeURIComponent(id)}/${action}`, { method: "POST", ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
       const j = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !j.success) { toast.error(j.error ?? "Couldn't save. Nothing was changed."); return; }
+      if (!res.ok || !j.success) { toast.error(j.error ?? "Couldn't save. Nothing was changed."); return false; }
       toast.success(done);
-      for (const p of TOUCHED) invalidateCachePrefix(p);
-      refresh();
-    } catch { toast.error("Network problem. Please check the order and try again."); } finally { setBusy(false); }
+      saved();
+      return true;
+    } catch { toast.error("Network problem. Please check the order and try again."); return false; } finally { setBusy(false); }
   }
   async function cancel() {
     if (await confirm({ title: `Cancel ${o!.orderNo}?`, message: `The ${o!.qty - o!.doneQty} unfinished pieces go back to "to make". Finished pieces stay finished.`, confirmLabel: "Cancel production order" })) await act("cancel", `${o!.orderNo} cancelled.`);
+  }
+
+  async function reduce() {
+    if (await confirm({ title: `Take ${taken} piece${taken === 1 ? "" : "s"} off ${o!.orderNo}?`, message: `Pieces for stock go first, then the latest deliveries. The rest go back to "to make".${o!.sentAt ? " Please print the order again for the floor." : ""}`, confirmLabel: "Save quantities" })
+      && await act("reduce", `${o!.orderNo} updated.`, { lines: changed })) setEdit(null);
   }
 
   return (
@@ -51,16 +67,28 @@ export default function ProductionOrderDetailPage() {
         <Button variant="ghost" size="sm" aria-label="Back" onClick={() => navigate("/production/orders")}><ArrowLeft className="h-4 w-4" /></Button>
         <div className="mr-auto">
           <h1 className="flex items-center gap-2 text-xl font-bold text-[#1F1D1B]">{o.orderNo}<span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS[o.status].cls}`}>{STATUS[o.status].label}</span></h1>
-          <p className="text-xs text-[#6B7280]">{o.deptName} · {o.doneQty} of {o.qty} done · opened from {SOURCE[o.source]} on {dmy(o.createdAt)} by {o.createdByName}{o.sentAt ? ` · sent ${dmy(o.sentAt)}` : ""}</p>
+          <p className="text-xs text-[#6B7280]">{o.deptName} · {o.doneQty} of {o.qty} done · opened from {SOURCE[o.source]} on {dmy(o.createdAt)} by {o.createdByName}{o.dueDate ? ` · finish by ${dmy(o.dueDate)}` : ""}{o.sentAt ? ` · sent ${dmy(o.sentAt)}${o.sentByName ? ` by ${o.sentByName}` : ""}` : ""}{o.cancelledAt ? ` · cancelled ${dmy(o.cancelledAt)}${o.cancelledByName ? ` by ${o.cancelledByName}` : ""}` : ""}</p>
         </div>
+        {canEdit && live && !completing && !edit && <Button variant="outline" size="sm" disabled={busy} onClick={() => setCompleting(true)}>Complete pieces</Button>}
+        {canEdit && live && !completing && !edit && <Button variant="outline" size="sm" disabled={busy} onClick={() => setEdit({})}>Change quantity</Button>}
         {canEdit && live && <Button variant="outline" size="sm" disabled={busy} onClick={() => void cancel()}>Cancel order</Button>}
         {canEdit && live && !o.sentAt && <Button variant="outline" size="sm" disabled={busy} onClick={() => void act("send", `${o.orderNo} marked sent.`)}>Mark sent</Button>}
         <Button size="sm" onClick={() => { const w = openPaper(); if (w) printOrders(w, [o]); else toast.error("The browser blocked the print window. Allow pop-ups for this site."); }} className="bg-[#6B5C32] text-white hover:bg-[#5a4d2a]"><Printer className="mr-1 h-4 w-4" />Print</Button>
       </div>
+      {live && o.dueDate && o.firstDue && o.firstDue < o.dueDate && <p className="rounded-md border border-[#E6C3BC] bg-[#FBF2F0] px-3 py-2 text-sm text-[#9A3A2D]">A piece must be delivered on {dmy(o.firstDue)}, before this order's finish-by date {dmy(o.dueDate)}. Change the date in the Production Orders list.</p>}
+      {live && o.heldQty > 0 && <p className="rounded-md border border-[#E8D9A8] bg-[#FAEFCB] px-3 py-2 text-sm text-[#7A5B12]">{o.heldQty} piece{o.heldQty === 1 ? "" : "s"} can't be made now because the sales order is on hold. Open a line to see which.</p>}
       {live && short.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E8D9A8] bg-[#FAEFCB] px-3 py-2 text-sm text-[#7A5B12]">
           {short.length} raw material{short.length === 1 ? " is" : "s are"} short for this order.
           <Button variant="outline" size="sm" onClick={() => navigate("/planning/mrp")}>Open MRP to Proceed PO</Button>
+        </div>
+      )}
+      {completing && <CompletePieces orders={[o]} onClose={() => setCompleting(false)} onSaved={saved} />}
+      {edit && (
+        <div className="flex flex-wrap items-center justify-end gap-2 rounded-md border border-[#C9A227] bg-[#FFF8E6] px-3 py-2 text-sm">
+          <span className="mr-auto">Lower a quantity, or set it to 0 to remove the line. To make more, open a new production order.</span>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => setEdit(null)}>Close</Button>
+          <Button size="sm" disabled={busy || badEdit || changed.length === 0} onClick={() => void reduce()} className="bg-[#6B5C32] text-white hover:bg-[#5a4d2a]">Save quantities</Button>
         </div>
       )}
       <Card>
@@ -73,13 +101,13 @@ export default function ProductionOrderDetailPage() {
                 <Fragment key={l.lineNo}>
                   <tr className="border-t border-[#F0ECE8]">
                     <td className={td}>{l.lineNo}</td>
-                    <td className={td}><button type="button" aria-expanded={open === l.lineNo} onClick={() => setOpen(open === l.lineNo ? null : l.lineNo)} className="flex items-center gap-1 text-left font-medium">{open === l.lineNo ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}{l.wipCode}{l.fabricCode && <span className="font-normal text-[#6B7280]">{l.fabricCode}</span>}</button></td>
-                    <td className={`${td} ${num} font-semibold`}>{l.qty}</td><td className={`${td} ${num}`}>{l.doneQty}</td><td className={`${td} ${num}`}>{l.forOrdersQty}</td><td className={`${td} ${num}`}>{l.stockQty}</td>
+                    <td className={td}><button type="button" aria-expanded={open === l.lineNo} onClick={() => setOpen(open === l.lineNo ? null : l.lineNo)} className="flex items-center gap-1 text-left font-medium">{open === l.lineNo ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}{l.wipCode}{l.fabricCode && <span className="font-normal text-[#6B7280]">{l.fabricCode}</span>}{l.special && <span className="text-xs font-medium text-[#9A3A2D]">{l.special}</span>}</button></td>
+                    <td className={`${td} ${num} font-semibold`}>{edit ? <input type="number" min={l.doneQty} max={l.qty} disabled={busy || l.doneQty === l.qty} aria-label={`Quantity of line ${l.lineNo}`} value={edit[l.lineNo] ?? String(l.qty)} onChange={(e) => setEdit({ ...edit, [l.lineNo]: e.target.value })} className="h-8 w-20 rounded-md border border-[#D8D1C3] px-2 text-right" /> : l.qty}</td><td className={`${td} ${num}`}>{l.doneQty}</td><td className={`${td} ${num}`}>{l.forOrdersQty}</td><td className={`${td} ${num}`}>{l.stockQty}</td>
                   </tr>
                   {open === l.lineNo && l.cards.map((c) => (
                     <tr key={c.jobCardId} className="bg-[#FAF9F7] text-xs text-[#6B7280]">
                       <td /><td className="px-2 py-1 pl-8" colSpan={2}><b className="text-[#1F1D1B]">{c.isStock ? "For stock" : c.poNo}</b> {c.isStock ? c.poNo : c.customer}</td>
-                      <td className="px-2 py-1" colSpan={3}>{FINISHED.includes(c.status) ? `Done ${dmy(c.completedDate)}${c.workerName ? ` by ${c.workerName}` : ""}` : c.due ? `Due ${dmy(c.due)}` : "To make"}</td>
+                      <td className="px-2 py-1" colSpan={3}>{FINISHED.includes(c.status) ? `Done ${dmy(c.completedDate)}${c.workerName ? ` by ${c.workerName}` : ""}` : `${c.blocked ? "Sales order on hold. " : ""}${c.due ? `Due ${dmy(c.due)}` : "To make"}`}</td>
                     </tr>
                   ))}
                 </Fragment>

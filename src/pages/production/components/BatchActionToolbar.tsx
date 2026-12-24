@@ -18,7 +18,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { X, Calendar, CalendarClock, User } from "lucide-react";
+import { X, Calendar, CalendarClock, ClipboardList, User } from "lucide-react";
 import { todayYmdMY } from "@/lib/utils";
 
 export type BatchActionToolbarProps = {
@@ -35,6 +35,9 @@ export type BatchActionToolbarProps = {
   // related JC's due date forward 7 days).
   onApplyDueDate: () => void;
   onApplyPic: () => void;
+  // Puts the selected cards on one production order (also cards that were
+  // already marked Sent before production orders existed).
+  onProductionOrder?: () => void;
 };
 
 export function BatchActionToolbar({
@@ -44,6 +47,7 @@ export function BatchActionToolbar({
   onApplyDate,
   onApplyDueDate,
   onApplyPic,
+  onProductionOrder,
 }: BatchActionToolbarProps) {
   if (count === 0) return null;
   const hrs = (prodTimeTotalMin / 60).toFixed(1);
@@ -62,6 +66,9 @@ export function BatchActionToolbar({
         </div>
       )}
       <div className="flex-1" />
+      {onProductionOrder && <Button size="sm" variant="outline" onClick={onProductionOrder} title="Open one production order for the selected rows">
+        <ClipboardList className="h-3.5 w-3.5 mr-1" /> Create Production Order
+      </Button>}
       <Button size="sm" variant="outline" onClick={onApplyDueDate} title="Set the due (schedule) date on every selected row">
         <CalendarClock className="h-3.5 w-3.5 mr-1" /> Apply Due Date
       </Button>

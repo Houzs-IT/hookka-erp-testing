@@ -215,6 +215,7 @@ export type DeptRow = {
   // rows by sent-state. Without this the filter sees only the
   // ISO-timestamp string and dumps every row into "(blank)".
   sent: "Yes" | "No";
+  workOrderNo?: string;  // production order (PRD-…) this card is on
   // Predicted fabric meters for this WIP, computed server-side by
   // walking the parent PO's BOM template (bom_templates.wipComponents)
   // and summing FAB_CUT-node fabric materials × node.quantity ×

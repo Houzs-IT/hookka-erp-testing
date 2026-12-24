@@ -18,7 +18,9 @@ import {
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { usePermissions } from "@/lib/use-permission";
 import { canMakeStock } from "@/lib/work-order-code";
+import { splitLines } from "@/lib/work-order-split";
 import { DEPTS, TOUCHED, createOrder, deptLabel, dmy, type CreateLine, type NeedOrder, type NeedResponse, type NeedRow } from "./shared";
+import type { WorkOrderMaterialsResult } from "@/lib/work-order-types";
 
 type Extra = { uid: number; dept: string; pick: SparePick; qty: string };
 /** What was typed for one row; kept while other departments are open. */
@@ -40,11 +42,14 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
   const [typed, setTyped] = useState<Record<string, Typed>>({});
   const [allExtras, setExtras] = useState<Extra[]>([]);
   const [dueDate, setDueDate] = useState("");
+  const [split, setSplit] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // One id per exact set of lines: a retry is not created twice.
   const sent = useRef(new Map<string, string>());
   const uid = useRef(0);
+  // The rows left by the grid's own search and column filters.
+  const shown = useRef<Row[] | null>(null);
   const { data, loading, refresh } = useCachedJson<NeedResponse>(`/api/work-orders/need?dept=${dept}`, 30);
   const allowStock = canMakeStock(dept);
   const extras = allExtras.filter((x) => x.dept === dept);
@@ -121,31 +126,64 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
     navigate(created);
   }, [created, navigate]);
 
-  function changeDept(next: string) {
-    setDept(next); setOpen(null);
+  const linesOf = (code: string): CreateLine[] => [
+    ...picked.filter((t) => t.dept === code).map((t) => ({ needKey: t.key, qty: Number(t.qty) })),
+    ...allExtras.filter((x) => x.dept === code).map((x) => ({ pick: wipLine(x.pick), qty: Number(x.qty) })),
+  ];
+  // The check is about exactly these pieces: gone as soon as one changes.
+  const [checked, setChecked] = useState<{ key: string; found: { dept: string; result: WorkOrderMaterialsResult }[] } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const planKey = JSON.stringify(plan.map((d) => [d.code, linesOf(d.code)]));
+  const materials = checked?.key === planKey ? checked.found : null;
+  async function checkMaterials() {
+    setChecking(true);
+    try {
+      const found = [];
+      for (const { code } of plan) {
+        const res = await fetch("/api/work-orders/materials", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dept: code, lines: linesOf(code) }) });
+        const j = (await res.json()) as { data?: WorkOrderMaterialsResult; error?: string };
+        if (!res.ok || !j.data) { toast.error(`${deptLabel(code)}: ${j.error ?? "the materials could not be checked."}`); return; }
+        found.push({ dept: code, result: j.data });
+      }
+      setChecked({ key: planKey, found });
+    } catch { toast.error("Network problem. The materials were not checked."); } finally { setChecking(false); }
   }
 
-  /** One production order per department; a department that fails keeps its lines. */
+  function changeDept(next: string) {
+    shown.current = null; setDept(next); setOpen(null);
+  }
+
+  // How many orders this makes: per department, and per `split` pieces.
+  const jobs = plan.flatMap(({ code }) => splitLines(linesOf(code), whole(split) ?? 0).map((lines) => ({ code, lines })));
+
+  /** Takes what was just ordered off the typed counts. */
+  function ordered(code: string, lines: CreateLine[]) {
+    const got = new Map<string, number>();
+    for (const l of lines) { const k = l.needKey ?? JSON.stringify(l.pick); got.set(k, (got.get(k) ?? 0) + (l.qty ?? 0)); }
+    const left = (k: string, qty: string) => { const take = Math.min(Number(qty), got.get(k) ?? 0); got.set(k, (got.get(k) ?? 0) - take); return Number(qty) - take; };
+    setTyped((t) => Object.fromEntries(Object.entries(t).flatMap(([id, v]) => { const n = v.dept === code ? left(v.key, v.qty) : 1; return n > 0 ? [[id, v.dept === code ? { ...v, qty: String(n) } : v]] : []; })));
+    setExtras((p) => p.flatMap((x) => { if (x.dept !== code) return [x]; const n = left(JSON.stringify(wipLine(x.pick)), x.qty); return n > 0 ? [{ ...x, qty: String(n) }] : []; }));
+  }
+
+  /** One production order per department (or more, when split); a department
+   *  that fails keeps its lines and the others go on. */
   async function submit(markSent: boolean) {
     setSaving(true);
-    const done: { id: string; orderNo: string }[] = [], failed: string[] = [];
-    for (const { code } of plan) {
-      const lines: CreateLine[] = [
-        ...picked.filter((t) => t.dept === code).map((t) => ({ needKey: t.key, qty: Number(t.qty) })),
-        ...allExtras.filter((x) => x.dept === code).map((x) => ({ pick: wipLine(x.pick), qty: Number(x.qty) })),
-      ];
+    const done: { id: string; orderNo: string }[] = [], failed: string[] = [], stopped = new Set<string>();
+    for (const { code, lines } of jobs) {
+      if (stopped.has(code)) continue;
       const input = { dept: code, source, markSent, ...(dueDate ? { dueDate } : {}), lines };
       const body = JSON.stringify(input);
       if (!sent.current.has(body)) sent.current.set(body, crypto.randomUUID());
       const j = await createOrder({ ...input, requestId: sent.current.get(body)! });
       if (!j.success || !j.data?.id) {
+        stopped.add(code);
         failed.push(`${deptLabel(code)}: ${j.success ? "every piece is already on another production order." : [j.error, ...(j.errors ?? []).map((e) => `Line ${e.line}: ${e.message}`)].filter(Boolean).join(" ")}`);
         continue;
       }
       sent.current.delete(body);
       done.push({ id: j.data.id, orderNo: j.data.orderNo ?? "" });
-      setTyped((t) => Object.fromEntries(Object.entries(t).filter(([, v]) => v.dept !== code)));
-      setExtras((p) => p.filter((x) => x.dept !== code));
+      ordered(code, lines);
     }
     setSaving(false);
     for (const p of TOUCHED) invalidateCachePrefix(p);
@@ -159,6 +197,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
       <button type="button" className="text-left text-sm font-medium text-[#1F1D1B] hover:underline" aria-expanded={open === r.key} onClick={() => setOpen(open === r.key ? null : r.key)}>{r.wipCode}</button>
     ) },
     { key: "model", label: "Model", width: "90px", sortable: true },
+    { key: "special", label: "Special order", width: "150px", sortable: true, render: (_v, r) => <span className="text-xs font-medium text-[#9A3A2D]">{r.special}</span> },
     { key: "sizeLabel", label: "Size", width: "80px", sortable: true },
     { key: "fabricCode", label: "Fabric", width: "110px", sortable: true, defaultHidden: allowStock },
     { key: "needQty", label: "Orders need", width: "100px", align: "right", sortable: true },
@@ -195,9 +234,11 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
             {canCreate && (
               <div className="flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-1.5 text-xs text-[#6B7280]">Finish by <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="h-8 w-36 text-xs" /></label>
-                <Button variant="outline" size="sm" disabled={saving || !rows.some((r) => r.toMakeQty)} onClick={() => rows.filter((r) => r.toMakeQty).forEach((r) => type(r, String(r.toMakeQty)))}>Fill in all to make</Button>
-                <Button variant="outline" size="sm" disabled={saving || wrong || !total} onClick={() => void submit(false)}>{plan.length > 1 ? `Create ${plan.length} orders` : "Create"}</Button>
-                <Button size="sm" disabled={saving || wrong || !total} onClick={() => void submit(true)} className="bg-[#6B5C32] text-white hover:bg-[#5a4d2a]">{saving ? "Creating…" : plan.length > 1 ? `Create ${plan.length} and mark sent (${total})` : `Create and mark sent (${total})`}</Button>
+                <label className="flex items-center gap-1.5 text-xs text-[#6B7280]" title="Leave empty for one order">Pieces per order <Input type="number" min="1" value={split} placeholder="All" onChange={(e) => setSplit(e.target.value)} className="h-8 w-20 text-xs" /></label>
+                <Button variant="outline" size="sm" disabled={saving || !rows.some((r) => r.toMakeQty)} onClick={() => (shown.current ?? rows).filter((r) => r.toMakeQty).forEach((r) => type(r, String(r.toMakeQty)))}>Fill in all to make</Button>
+                <Button variant="outline" size="sm" disabled={saving || checking || wrong || !total} onClick={() => void checkMaterials()}>{checking ? "Checking…" : "Check materials"}</Button>
+                <Button variant="outline" size="sm" disabled={saving || wrong || !total} onClick={() => void submit(false)}>{jobs.length > 1 ? `Create ${jobs.length} orders` : "Create"}</Button>
+                <Button size="sm" disabled={saving || wrong || !total} onClick={() => void submit(true)} className="bg-[#6B5C32] text-white hover:bg-[#5a4d2a]">{saving ? "Creating…" : jobs.length > 1 ? `Create ${jobs.length} and mark sent (${total})` : `Create and mark sent (${total})`}</Button>
               </div>
             )}
           </div>
@@ -205,10 +246,11 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
         <CardContent className="space-y-3">
           <p className="text-xs text-[#6B7280]">
             {allowStock ? "You can make more than the orders need. The rest goes to stock and the next order that fits uses it." : `${deptLabel(dept)} follows the order, so only pieces for orders can be made.`}
-            {plan.length > 1 && <span className="ml-1">One order per department: {plan.map((d) => `${deptLabel(d.code)} ${d.pieces}`).join(", ")}.</span>}
+            {plan.length > 1 && <span className="ml-1">Each department gets its own: {plan.map((d) => `${deptLabel(d.code)} ${d.pieces}`).join(", ")}.</span>}
             {toStock > 0 && <b className="ml-1 text-[#6B5C32]">{toStock} will go to stock.</b>}
           </p>
-          {data?.error ? <p className="text-sm text-[#9A3A2D]">{data.error}</p> : loading && !rows.length ? <p className="text-xs text-[#6B7280]">Loading…</p> : <DataGrid columns={columns} data={rows} keyField="key" gridId="work-order-need" />}
+          {materials?.map(({ dept: d, result }) => <MaterialCheck key={d} name={deptLabel(d)} result={result} />)}
+          {data?.error ? <p className="text-sm text-[#9A3A2D]">{data.error}</p> : loading && !rows.length ? <p className="text-xs text-[#6B7280]">Loading…</p> : <DataGrid columns={columns} data={rows} keyField="key" gridId="work-order-need" onFilteredDataChange={(r) => { shown.current = r; }} />}
           {detail && (
             <div className="rounded-md border border-[#E2DDD8] p-3">
               <div className="mb-2 flex items-center justify-between text-sm font-semibold">{detail.wipCode}: orders<button type="button" aria-label="Close" onClick={() => setOpen(null)}><X className="h-4 w-4" /></button></div>
@@ -256,6 +298,25 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
           {canCreate && allowStock && <Button variant="outline" size="sm" disabled={!catalog || saving} onClick={addExtra}><Plus className="mr-1 h-3.5 w-3.5" />Add a piece not listed</Button>}
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+/** What the pieces about to be ordered use; the short ones first. */
+function MaterialCheck({ name, result }: { name: string; result: WorkOrderMaterialsResult }) {
+  const short = result.materials.filter((m) => m.short > 0);
+  const n2 = (n: number) => Math.round(n * 100) / 100;
+  return (
+    <div className={`rounded-md border p-3 text-sm ${short.length ? "border-[#E8D9A8] bg-[#FAEFCB] text-[#7A5B12]" : "border-[#D5E3C4] bg-[#EEF3E4] text-[#4F7C3A]"}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <b>{name}: {short.length ? `${short.length} raw material${short.length === 1 ? " is" : "s are"} short` : result.materials.length ? "every raw material is in stock or on a purchase order" : "no raw material is listed for these pieces"}</b>
+        {short.length > 0 && <a href="/planning/mrp" target="_blank" rel="noreferrer" className="rounded-md border border-[#D8D1C3] bg-white px-3 py-1 text-xs font-medium text-[#1F1D1B]">Open MRP to Proceed PO</a>}
+      </div>
+      {short.length > 0 && (
+        <table className="mt-2 w-full text-xs"><thead><tr className="text-left"><th className="py-1 font-medium">Material</th><th className="text-right font-medium">Needed</th><th className="text-right font-medium">In stock</th><th className="text-right font-medium">On purchase order</th><th className="text-right font-medium">Short</th></tr></thead>
+          <tbody>{short.map((m) => <tr key={m.code} className="border-t border-[#E8D9A8]"><td className="py-1"><b>{m.code}</b> {m.description}</td>{[m.needed, m.stock, m.onPurchaseOrder, m.short].map((v, i) => <td key={i} className="text-right tabular-nums">{n2(v)} {i === 0 && m.uom}</td>)}</tr>)}</tbody></table>
+      )}
+      {result.notIncluded.map((x) => <p key={x.line} className="mt-1 text-xs">Line {x.line} is not in this check: {x.reason}</p>)}
     </div>
   );
 }
