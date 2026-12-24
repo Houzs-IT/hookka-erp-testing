@@ -19,7 +19,7 @@ test("a part this department does not have never empties the list", () => {
   assert.equal(narrowShelf(lines, "BEDFRAME", "Base").shown.length, 2);
 });
 
-test("a step filled by a finished piece from stock shows the day it was taken (BUG-2026-12-24-895)", () => {
+test("a step filled by a finished piece from stock shows the day it was taken (BUG-2026-12-24-987)", () => {
   const card = { id: "j", departmentCode: "WEBBING", status: "COMPLETED", completedDate: null, fromSpare: "X", fromSpareOn: "2026-12-24", dueDate: "" };
   assert.equal(buildSched(card, "2026-12-25", "p").completed, "2026-12-24");
   assert.equal(buildSched({ ...card, completedDate: "2026-12-20" }, "2026-12-25", "p").completed, "2026-12-20");

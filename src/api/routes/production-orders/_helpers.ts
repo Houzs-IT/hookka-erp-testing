@@ -2060,7 +2060,7 @@ export async function* fetchMinimalPOBatches(
 export async function fetchFilteredPOs(
   ...args: Parameters<typeof preparePoList>
 ): Promise<ProductionOrderOut[] | MinimalPOOut[]> {
-  const [db, orgId, , includeJobCards, , minimal = false, deptFilter = null] = args;
+  const [db, orgId, , includeJobCards, includeArchive = false, minimal = false, deptFilter = null] = args;
   const {
     poStmt, jcSource, jcWhereDept, jcWhereBinds, jcRowNarrow, jcNarrowWhere, jcNarrowBinds, hasFilter, hasScope, searching,
     leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode,
@@ -2086,10 +2086,10 @@ export async function fetchFilteredPOs(
   // progress display. It scopes by jobCardId IN (...) so the cost is bound
   // by the JC set we already loaded, not the full piece_pics table.
   if (minimal) {
-    if (deptFilter && searching) {
-      // A search names a few orders, and those already passed the department
-      // test in poWhereSql: read only their cards. The branch below reads the
-      // whole department's (13 MB) to keep a handful (BUG-2026-12-24-920).
+    if (deptFilter && (searching || !includeArchive)) {
+      // These orders already passed the department test in poWhereSql: read only
+      // their cards. Asking the department test again on the cards reads those of
+      // every order ever made to keep a part of them (BUG-2026-12-25-945).
       const poRows = (await poStmt.all<ProductionOrderRow>()).results ?? [];
       const jcs = await fetchInChunks<JobCardRow>(
         db,
@@ -2097,6 +2097,7 @@ export async function fetchFilteredPOs(
         poRows.map((p) => p.id),
         [],
         jcRowNarrow ? [orgId, deptFilter, deptFilter, deptFilter] : [orgId],
+        500, // one connection per request: fewer, longer lists
       );
       const piecesDoneByJc = await fetchPiecesDoneByJc(db, orgId, jcs.map((j) => j.id));
       const jcByPoId = groupJobCardsByPoId(jcs);
@@ -2104,6 +2105,7 @@ export async function fetchFilteredPOs(
         rowToMinimalPO(p, jcs, piecesDoneByJc, leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode, deptFilter, null, jcByPoId),
       );
     }
+    // Only the archive list still comes here: its orders and its department test read different tables.
     if (deptFilter) {
       // Binds come from jcWhereBinds (8 for FAB_CUT, 11 for every other
       // dept) so the SQL and its placeholders can't drift — see the

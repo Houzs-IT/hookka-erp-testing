@@ -1,6 +1,8 @@
 # Production Order module
 
-Owner, 2026-12-24. Status: being built for staging; nothing goes to main before the owner has tested it there.
+> **Last verified: 2026-12-25** against `src/lib/production-orders-switch.ts` and `src/api/routes/work-orders.ts`
+
+Owner, 2026-12-24. Status: on the test site only. The code ships to main switched off (`src/lib/production-orders-switch.ts`) until the owner has tested it.
 
 ## What the owner asked for
 - One module where production orders are opened. Three ways in: from the WIP need in MRP, from Print Schedule with Mark Sent, and by hand in bulk (30 or 50 at once).
