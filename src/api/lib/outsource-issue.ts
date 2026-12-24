@@ -154,6 +154,7 @@ export interface OutsourceIssue {
 export interface OutsourceIssueWithDone extends OutsourceIssue {
   workDone: boolean;
   payrollPeriod: string;
+  customerPoNo: string;
 }
 
 export interface IssueWorker {
@@ -490,17 +491,33 @@ async function loadIssueSlots(db: Runner, issueIds: string[]): Promise<Map<strin
   return byIssue;
 }
 
+async function loadCustomerPoNos(db: Runner, orderIds: string[]): Promise<Map<string, string>> {
+  if (orderIds.length === 0) return new Map();
+  const rows = await freshAll<Row>(
+    db,
+    db
+      .prepare(`SELECT id, customer_po_id FROM production_orders WHERE id IN (${placeholders(orderIds.length)})`)
+      .bind(...orderIds),
+  );
+  return new Map(rows.map((row) => [text(row.id), text(row.customerPOId, row.customer_po_id).trim()]));
+}
+
 async function attachDone(db: Runner, issues: OutsourceIssue[]): Promise<OutsourceIssueWithDone[]> {
   if (issues.length === 0) return [];
   const slotsByIssue = await loadIssueSlots(db, issues.map((issue) => issue.id));
   const done = await loadDoneSlots(db, [...slotsByIssue.values()].flat());
-  const periods = await loadRecordedPeriods(db, [...new Set(issues.map((issue) => issue.productionOrderId))]);
+  const orderIds = [...new Set(issues.map((issue) => issue.productionOrderId))];
+  const [periods, customerPoNos] = await Promise.all([
+    loadRecordedPeriods(db, orderIds),
+    loadCustomerPoNos(db, orderIds),
+  ]);
   return issues.map((issue) => {
     const slots = slotsByIssue.get(issue.id) ?? [];
     return {
       ...issue,
       workDone: slots.length > 0 && slots.every((slot) => done.has(slotKey(slot))),
       payrollPeriod: periods.get(issue.productionOrderId) ?? "",
+      customerPoNo: customerPoNos.get(issue.productionOrderId) ?? "",
     };
   });
 }
@@ -578,9 +595,9 @@ function issueWhere(orgId: string, filter: IssueFilter): { conditions: string[];
   if (search) {
     const pattern = `%${search}%`;
     conditions.push(
-      `(LOWER(po_no) LIKE ? OR LOWER(COALESCE(product_name, '')) LIKE ? OR LOWER(COALESCE(product_code, '')) LIKE ? OR LOWER(COALESCE(item_label, '')) LIKE ? OR LOWER(COALESCE(worker_name, '')) LIKE ?)`,
+      `(LOWER(po_no) LIKE ? OR production_order_id IN (SELECT id FROM production_orders WHERE LOWER(COALESCE(customer_po_id, '')) LIKE ?) OR LOWER(COALESCE(product_name, '')) LIKE ? OR LOWER(COALESCE(product_code, '')) LIKE ? OR LOWER(COALESCE(item_label, '')) LIKE ? OR LOWER(COALESCE(worker_name, '')) LIKE ?)`,
     );
-    params.push(pattern, pattern, pattern, pattern, pattern);
+    params.push(pattern, pattern, pattern, pattern, pattern, pattern);
   }
   return { conditions, params };
 }
