@@ -1996,9 +1996,10 @@ async function preparePoList(
   // group key (which is `${SO|CO}::${baseModel}::${fabricCode}`).
   // Perf 2026-05-22 — run the lead-time, BOM and sofa-siblings queries as
   // ONE parallel batch instead of three serial Hyperdrive round-trips.
+  // Other sheets get their Fab Cut cards slim, without the metres (BUG-2026-12-25-954).
   const [leadTimeMap, [bomByProductCode, siblingsIdx]] = await Promise.all([
     leadTimeP,
-    minimal
+    minimal && (!deptFilter || deptFilter === "FAB_CUT")
       ? Promise.all([
           fetchBomWipComponentsByCode(db),
           fetchSofaSiblingsByGroupKey(db, orgId),
@@ -2374,7 +2375,7 @@ export async function fetchPaginatedPOs(
   // usage compute is O(1) lookup. Only on the minimal path; full payload
   // skips them. Sibling index also carries productCode → baseModel for
   // group-key resolution (key = `{SO|CO}::{baseModel}::{fabricCode}`).
-  const [bomByProductCode, siblingsIdx] = minimal
+  const [bomByProductCode, siblingsIdx] = minimal && (!deptFilter || deptFilter === "FAB_CUT")
     ? await Promise.all([
         fetchBomWipComponentsByCode(db),
         fetchSofaSiblingsByGroupKey(db, orgId),
