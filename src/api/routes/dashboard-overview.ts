@@ -31,6 +31,7 @@ import {
   ensureFeedSnapshotTable,
   FEED_SNAPSHOT_TABLE,
   pruneFeedSnapshots,
+  overviewFeedCopy,
   TRACKED_TABLES,
 } from "../lib/dashboard-snapshot";
 import { withSnapshot } from "../lib/snapshot";
@@ -2252,11 +2253,12 @@ app.get("/", async (c) => {
   // saved copy in the database behind the KV copy, reused until a source table
   // changes: a cold one cost ~2.3s (measured on staging 2026-10-22). "all" has
   // its own snapshot above. Keyed by day because the payload has "today"
-  // figures.
+  // figures; a closed period keeps one copy across days (overviewFeedCopy).
   const useFeedSnapshot = dp.kind !== "all";
   const data = await cached(c, kvKey, 60, async () => {
     if (!useFeedSnapshot) return computeOverview();
     await ensureFeedSnapshotTable(c.var.DB);
+    const feedCopy = overviewFeedCopy(overviewV, period, todayISOTop, isPastMonth);
     return withSnapshot(
       c.var.DB,
       { tableName: FEED_SNAPSHOT_TABLE, sourceTables: OVERVIEW_SOURCE_TABLES },
@@ -2265,9 +2267,9 @@ app.get("/", async (c) => {
         await pruneFeedSnapshots(c.var.DB, orgId);
         return computeOverview();
       },
-      `overview:${overviewV}:${period}:${todayISOTop}`,
+      feedCopy.cacheKey,
       c,
-      { staleWhileRevalidate: true, onRevalidated: () => invalidate(c, kvKey) },
+      { staleWhileRevalidate: true, onRevalidated: () => invalidate(c, kvKey), maxAgeMs: feedCopy.maxAgeMs },
     );
   });
 

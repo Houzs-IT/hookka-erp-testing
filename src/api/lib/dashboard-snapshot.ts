@@ -295,13 +295,35 @@ export async function ensureFeedSnapshotTable(db: D1Database): Promise<void> {
     .run();
 }
 
-// A day key is never read again once the day is over. Run on every rebuild so
-// the table holds about two days of rows, not one 5 MB row per day forever.
+// HK-0225: a closed period (ended before this month) keeps ONE copy across
+// days, so switching back to it answers at once; keyed by day it was rebuilt on
+// the first view every day (7.8 s on prod). maxAgeMs = time since Malaysia
+// midnight: a copy built before today is still answered, then rebuilt behind,
+// because its Past 30d / Next 30d columns count from today.
+export function overviewFeedCopy(
+  version: string,
+  period: string,
+  todayYmd: string,
+  closed: boolean,
+): { cacheKey: string; maxAgeMs: number | undefined } {
+  if (!closed) return { cacheKey: `overview:${version}:${period}:${todayYmd}`, maxAgeMs: undefined };
+  return {
+    cacheKey: `overview:${version}:${period}:closed`,
+    maxAgeMs: Date.now() - Date.parse(`${todayYmd}T00:00:00+08:00`),
+  };
+}
+
+// A day key is never read again once the day is over, so the table holds about
+// two days of those rows, not one 5 MB row per day forever. A closed period's
+// copy stays 35 days, so last month is still stored when it is next opened.
 export async function pruneFeedSnapshots(db: D1Database, orgId: string): Promise<void> {
   try {
     await db
-      .prepare("DELETE FROM dashboard_feed_snapshot WHERE org_id = ? AND built_at < ?")
-      .bind(orgId, subDays(new Date(), 2).toISOString())
+      .prepare(
+        `DELETE FROM dashboard_feed_snapshot WHERE org_id = ?
+           AND (built_at < ? OR (built_at < ? AND cache_key NOT LIKE '%:closed'))`,
+      )
+      .bind(orgId, subDays(new Date(), 35).toISOString(), subDays(new Date(), 2).toISOString())
       .run();
   } catch (e) {
     console.warn("[dashboard-feed-snapshot] prune failed:", e);
