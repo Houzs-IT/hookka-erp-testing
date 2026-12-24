@@ -10,13 +10,13 @@ import { ensureMailSchema, ingestInboundEmail } from "../src/api/routes/mail-cen
 // Minimal D1-shaped adapter. ensureMailSchema's Postgres-only statements
 // (ADD COLUMN IF NOT EXISTS) fail here and are swallowed by its own try/catch.
 // It runs once per process (module flag), so later databases copy its tables.
-// node:sqlite needs Node 22.13+; CI runs Node 20, so the ingest tests skip
-// there and run locally (same pattern as tests/fibre-department.test.mjs).
+// node:sqlite needs Node 22.13+; on an older Node the ingest tests skip
+// (same pattern as tests/fibre-department.test.mjs).
 let DatabaseSync = null;
 try {
   ({ DatabaseSync } = await import("node:sqlite"));
 } catch {
-  /* Node 20 */
+  /* older Node */
 }
 const sqliteSkip = DatabaseSync ? false : "node:sqlite is not available on this Node version";
 let schema = null;
