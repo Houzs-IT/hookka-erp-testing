@@ -1,9 +1,10 @@
-// "Clear all" on /production asks for the list WITHOUT excludeCompleted. On prod
+// "Load all history" on /production asks for the list WITHOUT excludeCompleted. On prod
 // (2026-12-24: 7,851 orders, 105,093 job cards) that 500'd with
 // `RangeError: Invalid string length`: the whole reply was built as one string.
 // The engine limit is faked here by capping what JSON.stringify may return.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 
 const { default: productionOrders } = await import("../src/api/routes/production-orders.ts");
@@ -116,4 +117,15 @@ test("a database that is down from the start answers 5xx, not a broken 200", asy
 
 test("a database that dies halfway cuts the reply off instead of ending it as valid JSON", async () => {
   await assert.rejects(get("?fields=minimal", { fail: (_sql, nth) => nth >= 2 }), /db down/);
+});
+
+// Loading the whole history takes ~18 s on prod (75.8 MB), so "Clear all" only
+// resets filters; a separate button asks for the history.
+test("Clear all does not ask for the whole history; Load all history does", () => {
+  const page = readFileSync(new URL("../src/pages/production/index.tsx", import.meta.url), "utf8");
+  assert.match(page, /const fullHistory = loadHistory && !serverSearch;/);
+  assert.match(page, /onClick=\{clearEveryFilter\}/);
+  assert.match(page, /clearEveryFilter\(\);\s*(?:\/\/[^\n]*\s*)*startTransition\(\(\) => setLoadHistory\(true\)\);/);
+  assert.match(page, /const clearEveryFilter = \(\) => \{[^;]*?setLoadHistory\(false\);/);
+  assert.equal((page.match(/setLoadHistory\(true\)/g) ?? []).length, 1);
 });
