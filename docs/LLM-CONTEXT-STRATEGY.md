@@ -46,12 +46,10 @@ Before loading many files, classify the task using `docs/AI-DEVELOPMENT-MODES.md
 
 1. Read `README.md`, `docs/DOCS-INDEX.md`, and `docs/ARCHITECTURE.md` only when the task is broad or architectural.
 2. For a feature request, read the matching context pack first, then only the page, route, lib, migration, and test files named by that pack.
-3. Prefer the MAP over search — `docs/CODEBASE-MAP.md` then `docs/API.md` hand you
-   `file:line` directly. **Do NOT `rg` across `src`/`tests` as a whole: it times out on
-   this repo (2,122 tracked files), which is what `ONBOARDING-PATH.md:50`,
-   `DOCS-INDEX.md:16` and `HOME.md:11` all say. This line used to recommend exactly
-   that whole-tree search — corrected 2026-08-14.** If you must search, scope it to one
-   module:
+3. `node scripts/find-docs.mjs "words"` names the lines of the map, the guides and the bug files that
+   speak about it: read those lines, never a whole doc. For code, `git grep -n "<symbol>" -- src tests`
+   takes under a second (measured 2026-12-25; "it times out" was true for a plain `grep -r`, which walks
+   `node_modules`). One module only:
    - `rg -n "<symbol>" src/pages/<module> src/api/routes/<module>*.ts`
    - `rg --files src/pages/<module> src/api/routes tests | sort`
 4. Do not ask the model to "read everything" unless the deliverable is an audit report. For implementation, ask it to read the smallest module slice.

@@ -52,6 +52,7 @@ const STAMP_EXEMPT = [
   /^docs\/archive\//,
   /^docs\/BUG-HISTORY\.md$/,
   /^docs\/bugs\//,
+  /^docs\/work\//,
   /CHANGELOG(-\w+)?\.md$/,
 ];
 
@@ -59,6 +60,8 @@ const args = process.argv.slice(2);
 const stampsOnly = args.includes("--stamps");
 const baseIdx = args.indexOf("--base");
 const base = baseIdx >= 0 ? args[baseIdx + 1] : "origin/main";
+const headIdx = args.indexOf("--head");
+const head = headIdx >= 0 ? args[headIdx + 1] : "HEAD";
 
 const sh = (cmd) => {
   try {
@@ -154,7 +157,7 @@ if (stale.length) {
 
 // ---- 2. PAIRING ----------------------------------------------------------
 if (!stampsOnly) {
-  const range = sh(`git rev-parse --verify ${base}`) ? `${base}...HEAD` : "";
+  const range = sh(`git rev-parse --verify ${base}`) ? `${base}...${head}` : "";
   const changed = range ? sh(`git diff --name-only ${range}`).split("\n").filter(Boolean) : [];
 
   if (changed.length) {
