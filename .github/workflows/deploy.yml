@@ -40,8 +40,49 @@ concurrency:
   group: deploy-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Tests and typecheck run side by side; `deploy` waits for both. One job ran them
+# in a row until 2026-12-25: 495-762 s per PR run, 672-813 s per main run.
+# Lint is in lint.yml: it blocks nothing, so nothing here waits for it.
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every file runs in exactly one part. More parts = more numbers here,
+        # nothing else (tests/deploy-workflow-gates.test.mjs checks the list).
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node-modules
+      # The same command as `npm test`, plus which part of the files to run.
+      - name: Tests
+        run: node --import tsx/esm --test --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} tests/*.test.mjs
+
+  # BLOCKING — any TS error fails the deploy. Paired with `strict: true` in
+  # tsconfig.app.json (TS.E), this is the graduated form of P1.6 in
+  # docs/archive/UPGRADE-CONTROL-BOARD.md: no `continue-on-error`, no opt-out.
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node-modules
+      - run: npm run typecheck:app
+        env:
+          # app typecheck needs ~2.5 GB; Node's default heap is ~2 GB
+          NODE_OPTIONS: --max-old-space-size=4096
+
   deploy:
+    needs: [test, typecheck]
+    # Runs even when one of them failed and stops at its first step: a skipped
+    # `deploy` check would not be red.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # main → "production", staging → "staging" in the repo home page's
     # "Deployments" sidebar: in progress while it builds/deploys, then Active /
@@ -57,39 +98,16 @@ jobs:
       # canary deploy posts a comment on the PR with the preview URL
       pull-requests: write
     steps:
+      - name: Stop unless tests and typecheck passed
+        if: needs.test.result != 'success' || needs.typecheck.result != 'success'
+        run: |
+          echo "::error::Not deployed: tests ${{ needs.test.result }}, typecheck ${{ needs.typecheck.result }}."
+          exit 1
+
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 20
-          cache: npm
+      - uses: ./.github/actions/setup-node-modules
 
-      - run: npm ci
-
-      # Lint — non-blocking (P2). ~92 known errors documented in
-      # docs/KNOWN-ISSUES.md (most: react-hooks/set-state-in-effect on the
-      # idiomatic fetch->setState pattern, pre-React-Query migration). Until
-      # those are triaged, lint as a deploy gate would fail every PR. Sprint
-      # 6 flipped bundle-size to blocking (above) but kept lint non-blocking
-      # — to be promoted once the known errors are cleared.
-      - name: Lint (app)
-        run: npm run lint:app
-        continue-on-error: true
-
-      - run: npm test
-
-      # Strict build: runs `typecheck:app && vite build`. The typecheck gate
-      # is BLOCKING — any TS error fails the deploy. Paired with `strict: true`
-      # in tsconfig.app.json (TS.E), this is the graduated form of P1.6 in
-      # docs/archive/UPGRADE-CONTROL-BOARD.md: no `continue-on-error`, no opt-out.
-      #
-      # VITE_SENTRY_DSN is injected at build time so the bundled JS knows
-      # where to report client-side errors. The DSN is public-safe per
-      # Sentry docs (event-submission only, no data read), so we keep it
-      # in the workflow file rather than as a GH secret — keeps the
-      # Sentry pipeline self-healing across forks / new clones / new CI
-      # runners. Mirrors the wrangler.toml `[vars] SENTRY_DSN` for the
-      # worker side.
       # ---------------------------------------------------------------------
       # Stale-chunk root cause: a Pages deployment serves ONLY its own files.
       # Vite fingerprints every chunk, so the moment a deploy lands, the chunk
@@ -130,11 +148,10 @@ jobs:
           restore-keys: |
             asset-history-${{ github.ref_name }}-
 
-      - run: npm run build:strict
+      # The typecheck half of build:strict is the `typecheck` job above.
+      - run: npm run build
         env:
-          # app typecheck needs ~2.5 GB; Node's default heap is ~2 GB
           NODE_OPTIONS: --max-old-space-size=4096
-          VITE_SENTRY_DSN: https://0b81e5f99dab7b31f74514a5bb9f6f62@o4511302465814528.ingest.us.sentry.io/4511302481346560
 
       - name: Bundle size budget
         run: node scripts/check-bundle-size.mjs

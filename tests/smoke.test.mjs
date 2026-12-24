@@ -62,12 +62,3 @@ test('department-performance route is mounted in api worker', () => {
   assert.match(apiWorker, /app\.route\(\s*["']\/api\/department-performance["']\s*,\s*departmentPerformance\s*\)/);
   assert.ok(existsSync(resolve(root, 'src/api/routes/department-performance.ts')));
 });
-
-test('deploy workflow runs tests before build', () => {
-  const deployWorkflow = read('.github/workflows/deploy.yml');
-  const testStep = deployWorkflow.indexOf('- run: npm test');
-  const buildStep = deployWorkflow.indexOf('- run: npm run build');
-  assert.ok(testStep > -1, 'npm test step should exist');
-  assert.ok(buildStep > -1, 'npm run build step should exist');
-  assert.ok(testStep < buildStep, 'npm test should run before npm run build');
-});
