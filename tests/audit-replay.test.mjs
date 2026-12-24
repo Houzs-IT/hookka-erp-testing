@@ -3,54 +3,77 @@
 // record got the time of the replay and no company.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
 import { replayAuditDlq } from "../src/api/lib/audit-replay.ts";
 
 const AT = "2026-01-02T03:04:05.000Z";
 
-/** D1-shaped wrapper over in-memory SQLite; batch is one transaction. */
-function makeDB({ failDoneMark = false } = {}) {
-  const sql = new DatabaseSync(":memory:");
-  // The 0080 shape: the first run has to add `attempts` itself.
-  sql.exec(`CREATE TABLE audit_dlq (id TEXT PRIMARY KEY, original_payload TEXT NOT NULL, error_message TEXT NOT NULL DEFAULT '', error_kind TEXT NOT NULL DEFAULT 'unknown', attempted_at TEXT NOT NULL, replayed_at TEXT)`);
-  sql.exec(`CREATE TABLE audit_events (id TEXT PRIMARY KEY, actorUserId TEXT, actorUserName TEXT, actorRole TEXT, resource TEXT, resourceId TEXT, action TEXT, beforeJson TEXT, afterJson TEXT, source TEXT, ipAddress TEXT, userAgent TEXT, ts TEXT DEFAULT CURRENT_TIMESTAMP, orgId TEXT)`);
-  sql.exec(`CREATE TABLE job_card_events (id TEXT PRIMARY KEY, jobCardId TEXT, productionOrderId TEXT, eventType TEXT, payload TEXT, actorUserId TEXT, actorName TEXT, source TEXT, ts TEXT)`);
-  const stmt = (text, binds = []) => {
-    const q = () => sql.prepare(text.replace("ADD COLUMN IF NOT EXISTS", "ADD COLUMN"));
-    return {
-      bind: (...b) => stmt(text, b),
-      all: async () => ({ results: q().all(...binds) }),
-      first: async () => q().get(...binds) ?? null,
-      run: async () => {
-        if (failDoneMark && /SET replayed_at/.test(text)) throw new Error("connection lost");
-        q().run(...binds);
-        return { success: true };
-      },
-    };
+/**
+ * D1-shaped fake that keeps rows (no node:sqlite on the CI Node). batch is one
+ * transaction. The select filters and sorts only as far as its SQL asks to.
+ */
+function makeDB({ failDoneMark = false, failAuditInsert = false } = {}) {
+  const tables = { audit_dlq: [], audit_events: [], job_card_events: [] };
+  const pending = () => tables.audit_dlq.filter((r) => r.replayed_at === null);
+  const run = (text, binds) => {
+    const insert = text.match(/INSERT INTO (\w+)\s*\(([^)]*)\)/);
+    if (insert) {
+      const [, table, list] = insert;
+      if (failAuditInsert && table === "audit_events") throw new Error("insert refused");
+      const row = Object.fromEntries(list.split(",").map((c, i) => [c.trim(), binds[i]]));
+      row.ts ??= "time of the replay";
+      if (tables[table].some((r) => r.id === row.id)) {
+        if (/ON CONFLICT \(id\) DO NOTHING/.test(text)) return;
+        throw new Error("duplicate id");
+      }
+      tables[table].push(row);
+    } else if (/SET replayed_at/.test(text)) {
+      if (failDoneMark) throw new Error("connection lost");
+      tables.audit_dlq.find((r) => r.id === binds[1]).replayed_at = binds[0];
+    } else if (/SET attempts = attempts \+ 1/.test(text)) {
+      tables.audit_dlq.find((r) => r.id === binds[0]).attempts += 1;
+    }
   };
+  const select = (text, binds) => {
+    if (!/FROM audit_dlq/.test(text)) return [];
+    let rows = pending();
+    if (/attempts < \?/.test(text)) rows = rows.filter((r) => r.attempts < binds[0]);
+    const byTries = /ORDER BY attempts/.test(text);
+    rows.sort((a, b) => (byTries && a.attempts - b.attempts) || a.attempted_at.localeCompare(b.attempted_at));
+    return rows.slice(0, binds.at(-1)).map((r) => ({ ...r }));
+  };
+  const stmt = (text, binds = []) => ({
+    bind: (...b) => stmt(text, b),
+    all: async () => ({ results: select(text, binds) }),
+    first: async () => ({ n: pending().filter((r) => r.attempts >= binds[0]).length }),
+    run: async () => {
+      run(text, binds);
+      return { success: true };
+    },
+  });
   return {
-    sql,
+    tables,
     prepare: (text) => stmt(text),
     batch: async (statements) => {
-      sql.exec("BEGIN");
+      const before = structuredClone(tables);
       try {
         for (const s of statements) await s.run();
-        sql.exec("COMMIT");
       } catch (e) {
-        sql.exec("ROLLBACK");
+        Object.assign(tables, before);
         throw e;
       }
     },
   };
 }
 
-function park(db, id, payload, kind = "audit_events.insert_failed", at = AT) {
-  db.sql.prepare("INSERT INTO audit_dlq (id, original_payload, error_kind, attempted_at) VALUES (?, ?, ?, ?)")
-    .run(id, JSON.stringify(payload), kind, at);
+function park(db, id, payload, kind = "audit_events.insert_failed", at = AT, attempts = 0) {
+  db.tables.audit_dlq.push({
+    id, original_payload: JSON.stringify(payload), error_kind: kind,
+    attempted_at: at, replayed_at: null, attempts,
+  });
 }
 const audit = (id, extra = {}) => ({ id, resource: "sales-orders", resourceId: "so-1", action: "update", ...extra });
-const all = (db, table) => db.sql.prepare(`SELECT * FROM ${table}`).all();
-const dlq = (db, id) => db.sql.prepare("SELECT * FROM audit_dlq WHERE id = ?").get(id);
+const all = (db, table) => db.tables[table];
+const dlq = (db, id) => db.tables.audit_dlq.find((r) => r.id === id);
 
 async function quiet(fn) {
   const warn = console.warn;
@@ -78,16 +101,13 @@ test("an audit record keeps its original time and company, and is written once",
 
 test("job card events keep the original time", async () => {
   const db = makeDB();
-  await ensureColumn(db);
   park(db, "d1", [{ jobCardId: "jc", productionOrderId: "po", eventType: "SCAN" }], "job_card_events.batch_failed");
   await replayAuditDlq(db);
   assert.equal(all(db, "job_card_events")[0].ts, AT);
 });
 
 test("an insert that fails is not marked done and counts an attempt", async () => {
-  const db = makeDB();
-  await ensureColumn(db);
-  db.sql.exec("DROP TABLE audit_events");
+  const db = makeDB({ failAuditInsert: true });
   park(db, "d1", audit("aud-1"));
   const res = await quiet(() => replayAuditDlq(db));
   assert.equal(res.failed, 1);
@@ -97,9 +117,7 @@ test("an insert that fails is not marked done and counts an attempt", async () =
 
 test("rows that used up their tries do not block a good one", async () => {
   const db = makeDB();
-  await ensureColumn(db);
-  for (let i = 0; i < 100; i++) park(db, `bad-${i}`, {}, "nope", "2025-01-01T00:00:00.000Z");
-  db.sql.exec("UPDATE audit_dlq SET attempts = 10");
+  for (let i = 0; i < 100; i++) park(db, `bad-${i}`, {}, "nope", "2025-01-01T00:00:00.000Z", 10);
   park(db, "good", audit("aud-1"));
   const res = await replayAuditDlq(db);
   assert.equal(res.replayed, 1);
@@ -108,7 +126,6 @@ test("rows that used up their tries do not block a good one", async () => {
 
 test("when the done mark fails, the record is not written either", async () => {
   const db = makeDB({ failDoneMark: true });
-  await ensureColumn(db);
   park(db, "d1", audit("aud-1"));
   const res = await quiet(() => replayAuditDlq(db));
   assert.equal(res.failed, 1);
@@ -117,15 +134,9 @@ test("when the done mark fails, the record is not written either", async () => {
 
 test("an unknown kind counts an attempt and the others go through", async () => {
   const db = makeDB();
-  await ensureColumn(db);
   park(db, "odd", {}, "something.else", "2025-01-01T00:00:00.000Z");
   park(db, "good", audit("aud-1"));
   const res = await quiet(() => replayAuditDlq(db));
   assert.deepEqual([res.replayed, res.failed], [1, 1]);
   assert.equal(dlq(db, "odd").attempts, 1);
 });
-
-// The self-apply runs once per process, so later databases get the column here.
-async function ensureColumn(db) {
-  db.sql.exec("ALTER TABLE audit_dlq ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
-}
