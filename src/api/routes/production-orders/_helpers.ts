@@ -706,13 +706,12 @@ export function rowToMinimalJobCard(
   siblings: SiblingPo[] | null = null,
   // When a dept tab is active, the frontend only renders the OTHER-dept
   // JCs as date-pill cells (renderDeptSchedCell — production/index.tsx
-  // L2221). Those cells only read id, departmentCode, dueDate, completed-
-  // Date, status, wipKey, branchKey, prerequisiteMet, expectedDueDate.
+  // L2221). Those cells and the padlock only read id, departmentCode, dueDate,
+  // completedDate, status, sequence, wipKey, wipType, branchKey.
   // Sending the full ~25-field JC for every PACKING / WOOD_CUT / FOAM
   // row on a 700-PO sheet was ~7 MB of wire payload that the FE never
   // looked at. activeDeptCode='UPHOLSTERY' (etc.) opts into a slim
-  // shape: full for the active dept + FAB_CUT (FC row needs PIC, prod-
-  // Time, fabricUsage), slim for the rest. activeDeptCode=null (overview
+  // shape: full for the active dept, slim for the rest. activeDeptCode=null (overview
   // mode) keeps the full shape for every dept — the matrix needs them.
   activeDeptCode: string | null = null,
 ): MinimalJobCardOut {
@@ -731,18 +730,14 @@ export function rowToMinimalJobCard(
     !!siblings &&
     siblings.length > 0 &&
     !!bomByProductCode;
-  // Slim path: non-active, non-FC JC on a dept-filtered request only
+  // Slim path: another department's JC on a dept-filtered request only
   // renders as a date pill in the row's `sched_<DEPT>.sortKey` column.
   // Drop fields the renderer never reads (wipCode, wipLabel,
   // wipQty, pic1Id/pic1Name/pic2Id/pic2Name, productionTimeMinutes,
   // estMinutes, category, rackingNumber, piecesTotal/piecesDone,
   // distributedAt, fabricUsageMeters). Saves ~70% per JC on the wire,
   // which is dominant on wide-range fetches (~10k other-dept JCs).
-  if (
-    activeDeptCode !== null &&
-    r.departmentCode !== activeDeptCode &&
-    r.departmentCode !== "FAB_CUT"
-  ) {
+  if (activeDeptCode !== null && r.departmentCode !== activeDeptCode) {
     // Slim shape — JSON.stringify drops `undefined` so the wire payload
     // omits ~12 fields the FE's renderDeptSchedCell never reads. Each
     // dropped field saves ~15-25 bytes after key+separator; on a 9k-JC
@@ -762,21 +757,16 @@ export function rowToMinimalJobCard(
       sequence: r.sequence,
       status: r.status,
       dueDate: r.dueDate ?? "",
-      expectedDueDate: computeExpectedDueDate(
-        parentTargetEndDate,
-        parentItemCategory,
-        r.departmentCode,
-        leadTimeMap,
-      ),
       wipKey: r.wipKey ?? undefined,
       // The padlock reads it: a divan's frame does not hold its Upholstery.
       wipType: r.wipType ?? undefined,
       branchKey: r.branchKey ?? undefined,
-      prerequisiteMet: Boolean(r.prerequisiteMet),
       completedDate: r.completedDate,
       // Wire-drop these (FE tolerates undefined). Cast through unknown so
       // the slim record still satisfies the full MinimalJobCardOut type
       // without polluting the wire JSON with empty placeholders.
+      expectedDueDate: undefined as unknown as string,
+      prerequisiteMet: undefined as unknown as boolean,
       pic1Id: undefined as unknown as null,
       pic1Name: undefined as unknown as string,
       pic2Id: undefined as unknown as null,

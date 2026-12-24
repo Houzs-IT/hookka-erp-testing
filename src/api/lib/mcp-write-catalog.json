@@ -12520,7 +12520,7 @@
    "method": "PATCH",
    "path": "/api/production-orders/:id",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3867",
+   "file": "src/api/routes/production-orders.ts:3868",
    "permissions": [
     "production-orders:update"
    ],
@@ -12543,7 +12543,7 @@
    "method": "PUT",
    "path": "/api/production-orders/:id",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3857",
+   "file": "src/api/routes/production-orders.ts:3858",
    "permissions": [
     "production-orders:update"
    ],
@@ -12566,7 +12566,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/cancel",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3911",
+   "file": "src/api/routes/production-orders.ts:3912",
    "permissions": [
     "production-orders:update"
    ],
@@ -12588,7 +12588,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/hold",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3897",
+   "file": "src/api/routes/production-orders.ts:3898",
    "permissions": [
     "production-orders:update"
    ],
@@ -12610,7 +12610,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/resume",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3904",
+   "file": "src/api/routes/production-orders.ts:3905",
    "permissions": [
     "production-orders:update"
    ],
@@ -12632,7 +12632,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/scan-complete",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:2026",
+   "file": "src/api/routes/production-orders.ts:2027",
    "permissions": [
     "production-orders:create"
    ],
@@ -12654,7 +12654,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/scan-complete-dept",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:2636",
+   "file": "src/api/routes/production-orders.ts:2637",
    "permissions": [
     "production-orders:create"
    ],
@@ -12678,7 +12678,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/scan-complete-shared",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:2922",
+   "file": "src/api/routes/production-orders.ts:2923",
    "permissions": [
     "production-orders:create"
    ],
@@ -12698,7 +12698,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/uncancel",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3925",
+   "file": "src/api/routes/production-orders.ts:3926",
    "permissions": [
     "production-orders:update"
    ],
@@ -12720,7 +12720,7 @@
    "method": "POST",
    "path": "/api/production-orders/bulk-patch",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3636",
+   "file": "src/api/routes/production-orders.ts:3637",
    "permissions": [
     "production-orders:update"
    ],
@@ -12737,7 +12737,7 @@
    "method": "POST",
    "path": "/api/production-orders/packing-rack-tokens",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:1837",
+   "file": "src/api/routes/production-orders.ts:1838",
    "permissions": [
     "production-orders:read"
    ],
@@ -12756,7 +12756,7 @@
    "method": "POST",
    "path": "/api/production-orders/resync-po-numbers",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:1715",
+   "file": "src/api/routes/production-orders.ts:1716",
    "permissions": [
     "production-orders:update"
    ],
@@ -12773,7 +12773,7 @@
    "method": "POST",
    "path": "/api/production-orders/stock",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:1516",
+   "file": "src/api/routes/production-orders.ts:1517",
    "permissions": [
     "production-orders:create"
    ],

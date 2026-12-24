@@ -25,7 +25,8 @@ export const shownOrderNo = (row: { soId: string; salesOrderNo: string }): strin
 
 /** What an empty sheet says. "No job cards" only once the answer is in: the
  *  number is asked from the server a moment after the last key. */
-export function sheetEmptyMessage(s: { dept: string; typed: string; asked: string; loading: boolean; searching: boolean; failed: boolean }): string {
+export function sheetEmptyMessage(s: { dept: string; typed: string; asked: string; loading: boolean; searching: boolean; failed: boolean; unread: boolean }): string {
+  if (s.unread) return `Could not load ${s.dept}. Reload the page.`;
   if (s.loading) return `Loading ${s.dept}…`;
   const term = orderNumberTerm(s.typed);
   if (term && (term !== s.asked || s.searching)) return `Searching ${term}…`;

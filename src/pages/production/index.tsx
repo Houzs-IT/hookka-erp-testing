@@ -7677,7 +7677,9 @@ export default function ProductionPage({
             <h2 className="text-sm font-semibold text-[#1F1D1B]">
               {activeDept.name} — Production Sheet
               <span className="ml-2 text-xs font-normal text-[#8A7F73]">
-                {loading && deptRows.length === 0
+                {ordersLoadFailed && orders.length === 0
+                  ? "(not loaded)"
+                  : (baserowsPending || !ordersObserved) && deptRows.length === 0
                   ? "(loading…)"
                   : (
                   <>
@@ -7709,7 +7711,9 @@ export default function ProductionPage({
             maxHeight="calc(100vh - 300px)"
             emptyMessage={sheetEmptyMessage({
               dept: activeDept.name, typed: gridSearch, asked: numberTerm,
-              loading, searching: finding || baserowsPending, failed: !!findError,
+              loading: baserowsPending || !ordersObserved,
+              searching: finding, failed: !!findError,
+              unread: ordersLoadFailed && orders.length === 0,
             })}
             onDoubleClick={(row) => {
               if (row.salesOrderId) navigate(`/sales/${row.salesOrderId}`);
