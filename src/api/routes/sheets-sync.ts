@@ -221,15 +221,18 @@ app.post("/apps-script-webhook", async (c) => {
     !newCompletionDate &&
     (jc.status === "COMPLETED" || jc.status === "TRANSFERRED")
   ) {
-    // An extra piece made for stock comes out of stock first, or the undo is
-    // refused because an order already used it (same rule as applyPoUpdate).
-    const taken = await takeStockPieceBack(db, orgId, jc.id, sheet);
-    if (!taken.ok) return c.json({ success: false, code: "STOCK_PIECE_USED", error: taken.error }, 409);
     // A step filled from spare WIP gives its piece back, with every step the
     // piece covered (same rule as applyPoUpdate).
     const back = await planSpareReturn(
       db, orgId, { jobCardId: jc.id }, "Completion date cleared in the Google Sheet", sheet,
     );
+    if (back.refusal) {
+      return c.json({ success: false, code: "UNDO_LATER_STEP_FIRST", error: back.refusal }, 409);
+    }
+    // An extra piece made for stock comes out of stock, or the undo is
+    // refused because an order already used it (same rule as applyPoUpdate). After the other check: this writes.
+    const taken = await takeStockPieceBack(db, orgId, jc.id, sheet);
+    if (!taken.ok) return c.json({ success: false, code: "STOCK_PIECE_USED", error: taken.error }, 409);
     if (back.statements.length > 0) await db.batch(back.statements);
     backInStock = back.returned.map((r) => r.wipCode);
     // Reverting from DONE -> not-done.  Pick WAITING vs IN_PROGRESS based

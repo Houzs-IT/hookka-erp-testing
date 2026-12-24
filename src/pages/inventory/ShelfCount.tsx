@@ -82,9 +82,9 @@ export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boo
     if (sent.current?.body !== body) sent.current = { body, id: crypto.randomUUID() };
     try {
       const res = await fetch("/api/stock-count/shelf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId: sent.current.id, kind, lines }) });
-      const j = (await res.json()) as { success?: boolean; error?: string; data?: { adjusted: number }; errors?: { id: string; message: string }[] };
+      const j = (await res.json()) as { success?: boolean; error?: string; data?: { adjusted: number; notes?: string[] }; errors?: { id: string; message: string }[] };
       if (!res.ok || !j.success) { setRefused(Object.fromEntries((j.errors ?? []).map((e) => [e.id, e.message]))); toast.error(j.error ?? "Couldn't save the count. Nothing was changed."); return; }
-      toast.success(`${j.data?.adjusted ?? 0} adjusted.`);
+      toast.success(`${j.data?.adjusted ?? 0} adjusted.`); for (const n of j.data?.notes ?? []) toast.warning(n);
       setCounted({});
       for (const p of ["/api/stock-count/shelf", "/api/inventory", "/api/stock-adjustments", "/api/production-orders", "/api/delivery-orders"]) invalidateCachePrefix(p);
       refresh();

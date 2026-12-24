@@ -78,12 +78,15 @@ export async function planReduce(rawDb: D1Database, order: OrderRow, body: Recor
       if (qty > total) return bad(`Line ${lineNo} has ${total} only. Open a new production order for more pieces.`, 409);
       if (qty < done) return bad(`Line ${lineNo} has ${done} finished already, so it cannot go below ${done}.`, 409);
       let left = total - qty;
+      let blocked = 0;
       for (const p of line.filter((x) => !x.done)) {
         if (left === 0) break;
-        if (p.qty > left) return bad(`Line ${lineNo}: these are made in sets of ${p.qty}. Take off a multiple of ${p.qty}.`);
+        // A card is never split: pass over one that is too big for what is left.
+        if (p.qty > left) { blocked = blocked ? Math.min(blocked, p.qty) : p.qty; continue; }
         off.push(p);
         left -= p.qty;
       }
+      if (left > 0) return bad(`Line ${lineNo}: the next order has ${blocked} together. Enter ${qty + left} or ${qty + left - blocked}.`);
     }
   }
   if (off.some((p) => p.reporting)) {

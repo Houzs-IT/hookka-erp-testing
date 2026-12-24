@@ -279,7 +279,7 @@ export async function completeCounts(
         const met = left <= 0;
         if ((met && i > lastMine) || stopped || result.more) break;
         if (r.done) continue;
-        if (!met && r.qty > left) { setOf = r.qty; break; }
+        if (!met && r.qty > left) { setOf = setOf ? Math.min(setOf, r.qty) : r.qty; continue; } // a card is never split
         const wait = waits.get(r.cardId) ?? heldReason(r.soStatus);
         if (wait) {
           refuse(r.poNo, wait);
@@ -335,7 +335,7 @@ export async function completeCounts(
       if (left <= 0) continue;
       if (result.more) result.remaining.push({ lineNo, qty: left });
       else if (stopped) refuse("", stopped);
-      else if (setOf > 0) refuse("", `These are made in sets of ${setOf}. ${left} left over ${left === 1 ? "was" : "were"} not counted.`);
+      else if (setOf > 0) refuse("", `The next order needs ${setOf} together. ${left} left over ${left === 1 ? "was" : "were"} not counted.`);
       else if (left > refusedQty) {
         const over = left - refusedQty;
         refuse("", `${over} more than what is still open on this line ${over === 1 ? "was" : "were"} not counted.`);
@@ -367,7 +367,7 @@ function pickTogether(counts: ScanCount[], lines: Map<number, Open[]>, bulk: Bul
     for (const r of cards) {
       if (left <= 0) break;
       if (r.done) continue;
-      if (r.qty > left) break;
+      if (r.qty > left) continue;
       if (heldReason(r.soStatus)) continue;
       const v = bulk.verdict(r.cardId);
       if (v.kind === "refused") {

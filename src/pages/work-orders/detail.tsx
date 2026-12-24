@@ -22,7 +22,10 @@ export default function ProductionOrderDetailPage() {
   const { toast } = useToast();
   const { confirm } = useConfirm();
   const canEdit = usePermissions().hasPermission("production-orders", "update");
-  const { data, loading, failure, refresh } = useCachedJson<{ data?: OrderDetail; error?: string }>(`/api/work-orders/${encodeURIComponent(id)}`, 15);
+  // The materials take a whole MRP plan to work out, so they follow the order.
+  const url = `/api/work-orders/${encodeURIComponent(id)}`;
+  const { data, loading, failure, refresh } = useCachedJson<{ data?: OrderDetail; error?: string }>(`${url}?materials=0`, 15);
+  const plan = useCachedJson<{ data?: OrderDetail; error?: string }>(url, 15);
   const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [completing, setCompleting] = useState(false);
@@ -33,14 +36,16 @@ export default function ProductionOrderDetailPage() {
     return <RecordLoadError subject="production order" failure={failure} onRetry={refresh} backTo="/production/orders" backLabel="Back to Production Orders" />;
   if (!o) return <p className="p-4 text-sm text-[#6B7280]">{loading ? "Loading…" : data?.error ?? "Production order not found."}</p>;
   const live = o.status !== "DONE" && o.status !== "CANCELLED";
-  const short = o.materials.filter((m) => m.short > 0);
+  const materials = plan.data?.data?.materials ?? [];
+  const materialsError = plan.data?.data?.materialsError ?? (!plan.data?.data && !plan.loading ? "The materials could not be checked. Reload to try again." : undefined);
+  const short = materials.filter((m) => m.short > 0);
 
   const target = (l: OrderDetail["lines"][number]) => (edit?.[l.lineNo] === undefined ? l.qty : Number(edit[l.lineNo] || 0));
   const changed = o.lines.filter((l) => target(l) !== l.qty).map((l) => ({ lineNo: l.lineNo, qty: target(l) }));
   const badEdit = o.lines.some((l) => !Number.isInteger(target(l)) || target(l) < l.doneQty || target(l) > l.qty);
   const taken = o.lines.reduce((n, l) => n + l.qty - target(l), 0);
 
-  function saved() { for (const p of TOUCHED) invalidateCachePrefix(p); refresh(); }
+  function saved() { for (const p of TOUCHED) invalidateCachePrefix(p); refresh(); plan.refresh(); }
   async function act(action: "send" | "cancel" | "reduce", done: string, body?: WorkOrderReduceBody): Promise<boolean> {
     setBusy(true);
     try {
@@ -119,10 +124,10 @@ export default function ProductionOrderDetailPage() {
       <Card>
         <CardHeader className="pb-2"><CardTitle>Raw materials</CardTitle></CardHeader>
         <CardContent className="overflow-x-auto">
-          {o.materialsError ? <p className="text-sm text-[#9A3A2D]">{o.materialsError}</p> : o.materials.length === 0 ? <p className="text-sm text-[#6B7280]">No raw material is left to use for these pieces, or their BOM lists none for this department.</p> : (
+          {!plan.data?.data && plan.loading ? <p className="text-sm text-[#6B7280]">Checking the materials…</p> : materialsError ? <p className="text-sm text-[#9A3A2D]">{materialsError}</p> : materials.length === 0 ? <p className="text-sm text-[#6B7280]">No raw material is left to use for these pieces, or their BOM lists none for this department.</p> : (
             <table className="w-full min-w-[640px]">
               <thead><tr><th className={th}>Material</th><th className={`${th} text-right`}>Needed</th><th className={`${th} text-right`}>In stock</th><th className={`${th} text-right`}>On purchase order</th><th className={`${th} text-right`}>Short</th></tr></thead>
-              <tbody>{o.materials.map((m) => (
+              <tbody>{materials.map((m) => (
                 <tr key={m.code} className="border-t border-[#F0ECE8]"><td className={td}><b className="font-medium">{m.code}</b> <span className="text-[#6B7280]">{m.description}</span></td>{[m.needed, m.stock, m.onPurchaseOrder].map((n, i) => <td key={i} className={`${td} ${num}`}>{Math.round(n * 100) / 100} {i === 0 && m.uom}</td>)}<td className={`${td} ${num} ${m.short > 0 ? "font-semibold text-[#9A3A2D]" : ""}`}>{Math.round(m.short * 100) / 100}</td></tr>
               ))}</tbody>
             </table>

@@ -26,6 +26,15 @@ export type FgStockPO = {
   jobCards: Array<{ departmentCode: string; status: string }>;
 };
 
+/** Is this order's product finished? Every Upholstery card done. A piece entered
+ *  as finished dead stock is finished even when its product has no Upholstery
+ *  step. The Stock Take uses this same rule, so the two screens always tally. */
+export function isFinishedPiece(po: FgStockPO, deadStockIds?: ReadonlySet<string>): boolean {
+  const uph = po.jobCards.filter((jc) => jc.departmentCode === "UPHOLSTERY");
+  if (uph.length === 0) return deadStockIds?.has(po.id) ?? false;
+  return uph.every((jc) => jc.status === "COMPLETED" || jc.status === "TRANSFERRED");
+}
+
 // poStatusByDO: PO id → coarse warehouse state.
 //   DISPATCHED → out of warehouse, don't count anywhere
 //   DRAFT      → still ours but earmarked → reservedQty bucket
@@ -34,6 +43,7 @@ export function deriveFGStock(
   products: Product[],
   productionOrders: FgStockPO[],
   poStatusByDO: Map<string, "DRAFT" | "DISPATCHED">,
+  deadStockIds?: ReadonlySet<string>,
 ): FGItem[] {
   const fgMap = new Map<string, FGItem>();
   for (const p of products) {
@@ -69,16 +79,7 @@ export function deriveFGStock(
   };
 
   for (const po of productionOrders) {
-    const uphCards = po.jobCards.filter(
-      (jc) => jc.departmentCode === "UPHOLSTERY",
-    );
-    if (uphCards.length === 0) continue;
-    if (
-      !uphCards.every(
-        (jc) => jc.status === "COMPLETED" || jc.status === "TRANSFERRED",
-      )
-    )
-      continue;
+    if (!isFinishedPiece(po, deadStockIds)) continue;
 
     const doState = poStatusByDO.get(po.id);
     if (doState === "DISPATCHED") continue; // already out the door

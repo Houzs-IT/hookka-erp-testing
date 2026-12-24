@@ -581,6 +581,30 @@ export async function invalidateSnapshot(
   }
 }
 
+/** The Inventory finished goods list (GET /api/inventory/fg-stock). */
+export const FG_STOCK_SNAPSHOT: SnapshotConfig = {
+  tableName: "inventory_fg_stock_snapshot",
+  sourceTables: [
+    "production_orders",
+    "job_cards",
+    "delivery_order_items",
+    "delivery_orders",
+    "consignment_items",
+    "consignment_notes",
+  ],
+};
+
+/** After finished dead stock was put in or taken off: the list serves its old
+ *  copy once while it rebuilds, and the person is looking at it now. The save
+ *  already stands, so a failure here (no copy yet) is only logged. */
+export async function dropFgStockSnapshot(db: D1Database, orgId: string): Promise<void> {
+  try {
+    await invalidateSnapshot(db, FG_STOCK_SNAPSHOT, orgId);
+  } catch (e) {
+    console.warn("[fg-stock] old copy not cleared", e instanceof Error ? e.message : e);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Belt-and-braces explicit invalidation for the snapshots that render hub /
 // branch / customer-state fields. Called after a successful

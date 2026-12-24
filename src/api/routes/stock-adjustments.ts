@@ -35,6 +35,8 @@
 // ---------------------------------------------------------------------------
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
+import { freshReads } from "../lib/worker-perf";
+import { dropFgStockSnapshot } from "../lib/snapshot";
 import { idempotent } from "../lib/idempotency";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
@@ -226,7 +228,7 @@ app.get("/spare-options", async (c) => {
 app.get("/spare-on-hand", async (c) => {
   const denied = await requirePermission(c, "inventory", "read");
   if (denied) return denied;
-  return c.json({ success: true, data: await loadSpareOnHand(c.var.DB, getOrgId(c)) });
+  return c.json({ success: true, data: await loadSpareOnHand(freshReads(c.var.DB), getOrgId(c)) });
 });
 
 async function auditSpare(c: Context<Env>, requestId: string, out: SpareAdjustmentOutcome): Promise<void> {
@@ -251,7 +253,7 @@ app.post("/wip-bulk", async (c) => {
   const body = (await c.req.json().catch(() => null)) as { requestId?: unknown; lines?: unknown } | null;
   if (!body) return c.json({ success: false, error: "Invalid request body", errors: [] }, 400);
   const requestId = String(body.requestId ?? "");
-  const out = await applySpareAdjustments(c.var.DB, {
+  const out = await applySpareAdjustments(freshReads(c.var.DB), {
     orgId: getOrgId(c),
     actor: await spareActor(c),
     requestId,
@@ -283,7 +285,7 @@ app.get("/fg-options", async (c) => {
 app.get("/fg-shelf", async (c) => {
   const denied = await requirePermission(c, "inventory", "read");
   if (denied) return denied;
-  return c.json({ success: true, data: await loadDeadStockShelf(c.var.DB, getOrgId(c)) });
+  return c.json({ success: true, data: await loadDeadStockShelf(freshReads(c.var.DB), getOrgId(c)) });
 });
 
 app.post("/fg-bulk", async (c) => {
@@ -292,7 +294,7 @@ app.post("/fg-bulk", async (c) => {
   const body = (await c.req.json().catch(() => null)) as { requestId?: unknown; lines?: unknown } | null;
   if (!body) return c.json({ success: false, error: "Invalid request body", errors: [] }, 400);
   const requestId = String(body.requestId ?? "");
-  const out = await applyDeadStockFg(c.var.DB, {
+  const out = await applyDeadStockFg(freshReads(c.var.DB), {
     orgId: getOrgId(c),
     actor: await spareActor(c),
     requestId,
@@ -305,6 +307,7 @@ app.post("/fg-bulk", async (c) => {
       after: { type: "FG", deadStock: out.saved },
     });
     await bumpPoListCacheVersion(c, getOrgId(c));
+    await dropFgStockSnapshot(c.var.DB, getOrgId(c));
   }
   return c.json({ success: true, data: out.saved, replayed: out.replayed }, out.replayed ? 200 : 201);
 });
@@ -398,7 +401,8 @@ app.post("/", idempotent(), async (c) => {
     // off is limited to the spare: the rest belongs to orders.
     if (type === "WIP") {
       const requestId = c.req.header("Idempotency-Key") || crypto.randomUUID();
-      const out = await applySpareAdjustments(c.var.DB, {
+      const db = freshReads(c.var.DB);
+      const out = await applySpareAdjustments(db, {
         orgId: getOrgId(c),
         actor: await spareActor(c),
         requestId,
@@ -415,7 +419,7 @@ app.post("/", idempotent(), async (c) => {
       }
       await auditSpare(c, requestId, out);
       await offerStockIn(c, out);
-      const row = await c.var.DB
+      const row = await db
         .prepare("SELECT * FROM stock_adjustments WHERE id = ?")
         .bind(out.saved[0].id)
         .first<StockAdjustmentRow>();

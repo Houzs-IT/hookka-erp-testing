@@ -76,7 +76,40 @@ t("a king divan pair is not split", async (db, call) => {
   const row = (await call("GET", "/api/work-orders/need?dept=WOOD_CUT")).body.data.find((r) => r.needQty === 2);
   const doc = ok(await create(call, { dept: "WOOD_CUT", lines: [{ needKey: row.key, qty: 2 }] }));
   const r = await reduce(call, doc, { lines: [{ lineNo: 1, qty: 1 }] });
-  assert.deepEqual([r.status, /sets of 2/.test(r.body.error)], [400, true]);
+  assert.deepEqual([r.status, /has 2 together. Enter 2 or 0/.test(r.body.error)], [400, true]);
+});
+
+t("orders that need 2 beside orders that need 1: a smaller order further down is used", async (db, call) => {
+  const pos = await orders(db, 4);
+  const cards = pos.map((p) => arms(db, p, "WOOD_CUT").id);
+  for (const c of [cards[1], cards[2]]) db.raw.prepare("UPDATE job_cards SET wip_qty = 2 WHERE id = ?").run(c);
+  const row = await need(call, "WOOD_CUT");
+  assert.equal(row.needQty, 6);
+  // 1 + 2, then the last one passes over the second order of 2.
+  const doc = await make(call, "WOOD_CUT", 4);
+  assert.deepEqual([doc.qty, doc.stockQty, cardIds(doc, false)], [4, 0, [cards[0], cards[1], cards[3]]]);
+  // Two off: the latest is 1, the order of 2 is passed over, then the first.
+  const three = ok(await reduce(call, doc, { lines: [{ lineNo: 1, qty: 2 }] }));
+  assert.deepEqual(cardIds(three, false), [cards[1]]);
+});
+
+t("a count on the phone passes over an order that needs more than what is left", async (db, call) => {
+  const pos = await orders(db, 3);
+  const cards = pos.map((p) => arms(db, p, "WOOD_CUT").id);
+  db.raw.prepare("UPDATE job_cards SET wip_qty = 2 WHERE id = ?").run(cards[1]);
+  const doc = await make(call, "WOOD_CUT", 4, { markSent: true });
+  punchIn(db, "w1", "WOOD_CUT");
+  const two = ok(await report(call, doc, rid(), [{ lineNo: 1, qty: 2 }]));
+  assert.deepEqual([two.completed, two.refused, cards.map((c) => status(db, c) === "COMPLETED")], [2, [], [true, false, true]]);
+  const one = ok(await report(call, doc, rid(), [{ lineNo: 1, qty: 1 }]));
+  assert.deepEqual([one.completed, /needs 2 together/.test(one.refused[0].reason)], [0, true]);
+});
+
+t("an order opens without its materials when asked", async (db, call) => {
+  await orders(db, 1);
+  const doc = await make(call, "WEBBING", 1);
+  assert.ok(doc.materials.length > 0);
+  assert.deepEqual(ok(await call("GET", `/api/work-orders/${doc.id}?materials=0`)), { ...doc, materials: [] });
 });
 
 t("a customer piece taken off can use stock at once", async (db, call) => {

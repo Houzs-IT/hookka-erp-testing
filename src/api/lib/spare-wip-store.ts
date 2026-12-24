@@ -32,6 +32,7 @@ import {
   isSoloBedModel,
   normalizeSizeCode,
   normalizeSpecial,
+  neverMatchesReason,
   type OrderPart,
   type SpareBom,
   type SpareLineError,
@@ -374,6 +375,8 @@ export type SpareAdjustmentLine = Partial<SpareLinePick> & {
   /** Either a picked piece (category + model + partId + deptCode + ...) or a
    *  row already in the WIP list. */
   wipItemId?: string;
+  /** With `wipItemId`: only the pieces with this special ("" = none). */
+  onlySpecial?: string;
   category?: string;
   model?: string;
   /** Read only together with `specs`: where this one line came from. */
@@ -386,6 +389,8 @@ export type SpareAdjustmentLine = Partial<SpareLinePick> & {
 export type SpareBatchError = SpareLineError & { line: number };
 export type SpareAdjustmentSaved = {
   line: number; id: string; adjNo: string; wipCode: string; direction: "IN" | "OUT"; qty: number; autoMatch: boolean;
+  /** Pieces put in that no order will ever get by itself: why. */
+  noMatchReason?: string;
 };
 export type SpareAdjustmentInput = {
   orgId: string;
@@ -464,10 +469,10 @@ async function specOfExistingCode(
   return found.size === 1 ? [...found.values()][0] : null;
 }
 
-const unmatchedSpec = (item: WipItem): SpareSpec => ({
+const unmatchedSpec = (item: WipItem, special: string): SpareSpec => ({
   category: "", model: "", productCode: "", productSpecific: false,
   wipType: item.type, partName: "", deptCode: item.dept, sizeCode: "", sizeLabel: "",
-  anySize: false, special: "", fabricCode: "", divanHeightInches: null, totalHeightInches: null,
+  anySize: false, special, fabricCode: "", divanHeightInches: null, totalHeightInches: null,
   autoMatch: false, wipCode: item.code,
 });
 
@@ -585,16 +590,36 @@ export async function applySpareAdjustments(
 
     let spec: SpareSpec | null = null;
     let matchByCode = false;
+    /** Set when the line says which special it is about. */
+    let special: string | undefined;
     if (input.specs) {
       spec = input.specs[i];
     } else if (l.wipItemId) {
       const item = items.get(l.wipItemId);
       if (!item) { err("item", "This WIP item no longer exists."); continue; }
-      const cacheKey = `${item.id}|${normalizeSpecial((l.specials ?? []).join(";"))}`;
-      if (!specCache.has(cacheKey)) {
-        specCache.set(cacheKey, await specOfExistingCode(db, catalog, item, l.specials ?? [], config.sofaSizes));
+      if (l.onlySpecial !== undefined) special = normalizeSpecial(str(l.onlySpecial));
+      else if ((l.specials ?? []).length > 0) special = normalizeSpecial((l.specials ?? []).join(";"));
+      // The pieces already in stock under this code say what it is. Only when
+      // there are none is it worked out from the orders that made it.
+      const same = [...rowByKey.values()].filter(
+        (r) => r.wipCode === item.code && r.category && (special === undefined || r.special === special),
+      );
+      const held = same.filter((r) => (left.get(r.id) ?? 0) > 0);
+      const known = held.length > 0 ? held : same;
+      if (l.direction === "IN" && new Set(known.map((r) => r.special)).size > 1) {
+        err("special", `${item.code} is in dead stock with different special orders. Say which one these pieces have.`);
+        continue;
       }
-      spec = specCache.get(cacheKey) ?? unmatchedSpec(item);
+      spec = known.reduce<SpareRow | null>(
+        (a, b) => (a && (left.get(a.id) ?? 0) >= (left.get(b.id) ?? 0) ? a : b), null,
+      );
+      if (!spec) {
+        const cacheKey = `${item.id}|${special ?? ""}`;
+        if (!specCache.has(cacheKey)) {
+          specCache.set(cacheKey, await specOfExistingCode(db, catalog, item, special ? [special] : [], config.sofaSizes));
+        }
+        spec = specCache.get(cacheKey) ?? unmatchedSpec(item, special ?? "");
+      }
       matchByCode = true;
     } else {
       if (!l.category || !l.model) { err("model", "Pick a product model."); continue; }
@@ -634,7 +659,7 @@ export async function applySpareAdjustments(
       // A row picked from the WIP list stands for the code, so any spare with
       // that code may go; a built-up line stands for that exact piece.
       const pool = matchByCode
-        ? [...rowByKey.values()].filter((r) => r.wipCode === spec!.wipCode)
+        ? [...rowByKey.values()].filter((r) => r.wipCode === spec!.wipCode && (special === undefined || r.special === special))
         : [rowByKey.get(key)].filter((r): r is SpareRow => !!r);
       const have = pool.reduce((n, r) => n + (left.get(r.id) ?? 0), 0);
       if (have < qty) {
@@ -684,6 +709,7 @@ export async function applySpareAdjustments(
     saved = adj.map((a) => ({
       line: a.line, id: a.id, adjNo: a.adjNo, wipCode: a.spec.wipCode,
       direction: a.direction, qty: a.qty, autoMatch: a.spec.autoMatch,
+      ...(a.direction === "IN" && neverMatchesReason(a.spec) ? { noMatchReason: neverMatchesReason(a.spec)! } : {}),
     }));
     const byCode = new Map<string, { spec: SpareSpec; delta: number }>();
     const bySpare = new Map<string, number>();
@@ -1058,6 +1084,8 @@ export type SpareReturnPlan = {
   cardIds: string[];
   returned: { useId: string; wipCode: string; qty: number }[];
   notReturned: { useId: string; wipCode: string; qty: number }[];
+  /** Undo of one step only: why it cannot be undone yet. Then nothing is planned. */
+  refusal?: string;
 };
 
 /**
@@ -1068,6 +1096,9 @@ export type SpareReturnPlan = {
  * A piece a later step has already taken is not on the shelf any more, so it is
  * not returned; that is recorded instead of guessed. The return row's id is the
  * use's id, so a second return of one use fails on the primary key.
+ *
+ * Undoing ONE step (`jobCardId`) is refused instead (`refusal`): the later step
+ * can be undone first, and then the piece comes back. The caller must check it.
  */
 export async function planSpareReturn(
   db: D1Database,
@@ -1113,9 +1144,15 @@ export async function planSpareReturn(
     const poCards = cards.filter((c) => c.productionOrderId === g("po_id"));
     const target = poCards.find((c) => c.id === g("target_card_id"));
     const cascade = wipCascadeCards({ id: g("po_id") }, poCards);
-    const takenOn =
-      !target || !isWipDone(target.status) ||
-      wipDownstreamCards(target, cascade).some((c) => !own.has(c.id) && isWipActive(c.status));
+    const later = target
+      ? wipDownstreamCards(target, cascade).filter((c) => !own.has(c.id) && isWipActive(c.status))
+      : [];
+    if ("jobCardId" in where && later.length > 0) {
+      const depts = [...new Set(later.map((c) => spareDeptName(str(c.departmentCode))))].join(", ");
+      plan.refusal = `This step was filled from dead stock and ${depts} has already used the piece. Undo the later step (${depts}) first.`;
+      return plan;
+    }
+    const takenOn = !target || !isWipDone(target.status) || later.length > 0;
     const entry = { useId, wipCode: g("wip_code"), qty };
     const move = (kind: string, why: string) =>
       db
