@@ -5,7 +5,7 @@
 export type JobCard = {
   id: string; departmentId: string; departmentCode: string; departmentName: string; sequence: number;
   status: "WAITING"|"IN_PROGRESS"|"PAUSED"|"COMPLETED"|"TRANSFERRED"|"BLOCKED";
-  dueDate: string; prerequisiteMet: boolean;
+  dueDate: string; prerequisiteMet?: boolean;
   pic1Id: string|null; pic1Name: string; pic2Id: string|null; pic2Name: string;
   completedDate: string|null; estMinutes: number; actualMinutes: number|null;
   category: string; productionTimeMinutes: number; overdue: string;

@@ -1184,10 +1184,11 @@ app.get("/", async (c) => {
     // Delivery page kept reading a payload that had neither — the same
     // BUG-2026-09-23-184 symptom a second time, from a different cause.
     // v4 (2026-12-23): other departments' cards carry wipType (divan padlock).
+    // v5 (2026-12-25): other departments' cards lost expectedDueDate and prerequisiteMet, Fab Cut cards became slim.
     // Bump this on ANY payload shape change; `overdueCountsCacheKey` carries
     // its own vN for exactly this reason.
     const snapshotCacheKey =
-      "v4&" +
+      "v5&" +
       new URL(c.req.url).searchParams.toString().split("&").sort().join("&");
     return withSnapshot<{
       success: true;

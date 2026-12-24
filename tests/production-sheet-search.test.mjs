@@ -2,6 +2,7 @@
 // Packing sheet's own Search box (BUG-2026-12-24-985).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { foundByNumber, orderNumberTerm, sheetEmptyMessage, shownOrderNo } from "../src/pages/production/sheet-search.ts";
 import { fetchFilteredPOs } from "../src/api/routes/production-orders/_helpers.ts";
 
@@ -27,13 +28,24 @@ test("a bed from stock shows the customer's order number", () => {
 });
 
 test("an empty sheet says it is searching until the answer is in", () => {
-  const s = { dept: "Packing", typed: "2612-394", asked: "2612-394", loading: false, searching: false, failed: false };
+  const s = { dept: "Packing", typed: "2612-394", asked: "2612-394", loading: false, searching: false, failed: false, unread: false };
   assert.equal(sheetEmptyMessage(s), "No job cards in Packing.");
   assert.equal(sheetEmptyMessage({ ...s, searching: true }), "Searching 2612-394…");
   assert.equal(sheetEmptyMessage({ ...s, asked: "" }), "Searching 2612-394…"); // typed a moment ago
   assert.match(sheetEmptyMessage({ ...s, failed: true }), /Could not search/);
   assert.equal(sheetEmptyMessage({ ...s, typed: "houzs", asked: "", searching: true }), "No job cards in Packing.");
   assert.equal(sheetEmptyMessage({ ...s, loading: true }), "Loading Packing…");
+  assert.equal(sheetEmptyMessage({ ...s, loading: true, typed: "409" }), "Loading Packing…");
+  assert.equal(sheetEmptyMessage({ ...s, loading: true, unread: true }), "Could not load Packing. Reload the page.");
+});
+
+test("the sheet says loading until its rows are worked out (BUG-2026-12-25-992)", () => {
+  const page = readFileSync(new URL("../src/pages/production/index.tsx", import.meta.url), "utf8");
+  const call = page.slice(page.indexOf("emptyMessage={sheetEmptyMessage("), page.indexOf("onDoubleClick", page.indexOf("emptyMessage={sheetEmptyMessage(")));
+  assert.match(call, /loading: sheetWaiting,/);
+  const waiting = page.split("\n").find((l) => l.includes("const sheetWaiting =")) ?? "";
+  for (const part of ["baserowsPending", "!ordersObserved", "(ordersResp?.data?.length ?? 0) > 0"]) assert.ok(waiting.includes(part), part);
+  assert.match(call, /unread: ordersLoadFailed && orders\.length === 0/);
 });
 
 test("a search on a department page reads the cards of the found orders only", async () => {
