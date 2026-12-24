@@ -356,6 +356,10 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 2026-12-24: customer price list
+
+- [ ] Customer price list PDF (Customers, Export Quotation): remove Description, show the product photo. Photos come from Products, Catalog (one cover per model). Built for every customer; the owner sees the PDF on staging before it goes live.
+
 ## 🔵 Every department locked by the BOM on every product; nothing waits for Fibre (owner 2026-12-23, fix/lock-looks-through-fibre, BUG-2026-12-23-849)
 
 ## 🔵 Sequence lock covers the bedframe line (owner 2026-12-23 「bedframe 也lock」, feat/bedframe-sequence-lock)

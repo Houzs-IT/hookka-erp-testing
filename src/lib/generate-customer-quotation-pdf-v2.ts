@@ -27,6 +27,8 @@ import { fmtRM, fmtDate, drawLetterhead } from "@/lib/pdf-utils";
 import { sofaSeatHeights, sofaSeatLabel } from "./sofa-seat-heights";
 import { getVariantsConfigSync } from "./kv-config";
 import { bedframePrice3Sen } from "./utils";
+import { familyOf } from "./product-family";
+import type { ModelPhoto } from "./model-photos";
 
 // ---------------------------------------------------------------------------
 // Envelope types — must match the GET /api/customer-quotation response.
@@ -89,6 +91,8 @@ export type QuotationEnvelope = {
   sofaCombos: QuotationSofaCombo[];
   maintenanceConfig: QuotationMaintenanceBlob;
   letterhead?: LetterheadConfig;
+  /** Cover photo by model (lib/model-photos.ts). */
+  photos?: Record<string, ModelPhoto>;
 };
 
 // ---------------------------------------------------------------------------
@@ -142,6 +146,11 @@ export function seatHeightColumns(products: QuotationProductRow[]): string[] {
   }
   return [...configured, ...sortHeights([...extra])];
 }
+// Photo box beside a model's prices, in mm.
+const PHOTO_W = 40;
+const PHOTO_H = 28;
+const SOFA_PHOTO_W = 52;
+const SOFA_PHOTO_H = 36;
 const TIERS_ORDER = ["PRICE_1", "PRICE_2", "PRICE_3"] as const;
 const TIER_LABEL: Record<string, string> = {
   PRICE_1: "P1",
@@ -154,6 +163,9 @@ function rmOrDash(sen: number | null | undefined): string {
   if (sen == null || sen <= 0) return DASH;
   return fmtRM(sen);
 }
+
+/** A sofa price without "RM": the table heading says it once. */
+const sofaMoney = (sen: number | null | undefined): string => rmOrDash(sen).replace(/^RM\s*/, "");
 
 function nthTierForHeight(
   rows: QuotationProductRow["seatHeightPrices"],
@@ -383,6 +395,24 @@ export default function generateCustomerQuotationPdfV2(
     y += 4;
   }
 
+  /** The model's photo inside a w x h box at (x, top), centred. */
+  function drawPhoto(family: string, x: number, top: number, w: number, h: number) {
+    const photo = env.photos?.[family];
+    doc.setDrawColor(226, 221, 216);
+    doc.setLineWidth(0.3);
+    doc.rect(x, top, w, h);
+    if (!photo) {
+      doc.setFontSize(6.5);
+      doc.setFont("helvetica", "normal");
+      doc.setTextColor(160, 160, 160);
+      doc.text("No photo", x + w / 2, top + h / 2 + 1, { align: "center" });
+      return;
+    }
+    const scale = Math.min((w - 1) / photo.width, (h - 1) / photo.height);
+    const pw = photo.width * scale, ph = photo.height * scale;
+    doc.addImage(photo.dataUrl, "JPEG", x + (w - pw) / 2, top + (h - ph) / 2, pw, ph, family, "FAST");
+  }
+
   function advanceYAfterTable() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     y = (doc as any).lastAutoTable.finalY + 8;
@@ -482,7 +512,6 @@ export default function generateCustomerQuotationPdfV2(
               modelRows.push({
                 ...pair.lhf,
                 code: `${model}-${baseSuffix}(LHF/RHF)`,
-                name: pair.lhf.name.replace(/\s*\(LHF\)\s*$/, "").trim() + " (LHF/RHF)",
               });
             } else {
               if (pair.lhf) modelRows.push(pair.lhf);
@@ -500,7 +529,7 @@ export default function generateCustomerQuotationPdfV2(
             "L", "CNR", "STOOL",
           ];
           const orderIdx = (code: string) => {
-            const suffix = code.replace(/^\d+-/, "").replace(/\(LHF\/?RHF?\)$/, "");
+            const suffix = code.replace(/^\d+-/, "").replace(/\((LHF|RHF|LHF\/RHF)\)$/, "");
             const i = SUFFIX_ORDER.indexOf(suffix);
             return i === -1 ? 999 : i;
           };
@@ -511,99 +540,95 @@ export default function generateCustomerQuotationPdfV2(
             return a.code.localeCompare(b.code);
           });
 
-          // Build matrix body (all 5 heights), then drop empty columns.
-          // Wei Siang 2026-05-09: Code column dropped — Description already
-          // contains the same info ("SOFA 5531 1A (LHF/RHF)" carries the
-          // model + suffix). Indices 0/1 are Description/Tier; 2..6 are seat
-          // heights.
-          // The last column is "Base Price": a sofa SKU priced only by its
-          // base price (no seat-height prices) used to be skipped here yet
-          // still counted in the "(n)" header — a priced SKU missing from
-          // the quotation (BUG-2026-11-30-636). It now prints one row with
-          // its base price; the column hides when no SKU needs it.
-          const fullBody: string[][] = [];
-          const printed = new Set<string>();
+          // One row per piece (owner 2026-12-24: a different layout per
+          // category, no Description). Its price tiers are stacked inside the
+          // row, so the code is printed once. The last column is "Base Price":
+          // a SKU priced only by its base price must still be printed
+          // (BUG-2026-11-30-636). Columns nobody has a price in are left out.
+          const body: string[][] = [];
           for (const p of modelRows) {
             if (!p.seatHeightPrices || p.seatHeightPrices.length === 0) {
               if (p.basePriceSen != null && p.basePriceSen > 0) {
-                fullBody.push([
-                  p.name, DASH,
-                  ...SEAT_HEIGHTS.map(() => DASH),
-                  fmtRM(p.basePriceSen),
-                ]);
-                printed.add(p.code);
+                body.push([p.code, DASH, ...SEAT_HEIGHTS.map(() => DASH), sofaMoney(p.basePriceSen)]);
               }
               continue;
             }
-            for (const tier of TIERS_ORDER) {
-              const row: string[] = [p.name, TIER_LABEL[tier] ?? tier];
-              let any = false;
-              for (const h of SEAT_HEIGHTS) {
-                const sen = nthTierForHeight(p.seatHeightPrices, h, tier);
-                if (sen != null && sen > 0) any = true;
-                row.push(sen != null && sen > 0 ? fmtRM(sen) : DASH);
-              }
-              row.push(DASH); // Base Price column
-              if (any) {
-                fullBody.push(row);
-                printed.add(p.code);
-              }
-            }
+            const tiers = TIERS_ORDER.filter((tier) =>
+              SEAT_HEIGHTS.some((h) => (nthTierForHeight(p.seatHeightPrices, h, tier) ?? 0) > 0));
+            if (tiers.length === 0) continue;
+            body.push([
+              p.code,
+              tiers.map((tier) => TIER_LABEL[tier] ?? tier).join("\n"),
+              ...SEAT_HEIGHTS.map((h) => {
+                const cell = tiers.map((tier) => sofaMoney(nthTierForHeight(p.seatHeightPrices, h, tier)));
+                return cell.every((v) => v === DASH) ? DASH : cell.join("\n");
+              }),
+              DASH,
+            ]);
           }
-          if (fullBody.length === 0) continue;
+          if (body.length === 0) continue;
 
-          // Drop seat-height (and Base Price) columns whose every body cell
-          // is DASH. Indices 0/1 are Description/Tier — always kept.
           const valueCols = [...SEAT_HEIGHTS.map(sofaSeatLabel), "Base Price"];
-          const colUsed = valueCols.map((_, i) =>
-            fullBody.some((r) => r[2 + i] !== DASH),
-          );
-          const matrixBody = fullBody.map((r) => [
-            r[0], r[1],
-            ...valueCols.map((_, i) => r[2 + i]).filter((_, i) => colUsed[i]),
-          ]);
-          const matrixHead = [
-            "Description", "Tier",
-            ...valueCols.filter((_, i) => colUsed[i]),
-          ];
-          const rightAligned: Record<number, { halign: "right" }> = {};
-          for (let i = 2; i < matrixHead.length; i++) rightAligned[i] = { halign: "right" };
+          const used = valueCols.map((_, i) => i).filter((i) => body.some((r) => r[2 + i] !== DASH));
+          const right: Record<number, { halign: "right" }> = {};
+          used.forEach((_, i) => { right[2 + i] = { halign: "right" }; });
 
-          // Sub-header for this model + a small gap before the table.
-          ensureRoom(14);
-          y += 1.5;
-          doc.setFontSize(8);
+          // Title bar over the photo and the table.
+          ensureRoom(SOFA_PHOTO_H + 16);
+          y += 2;
+          doc.setFillColor(243, 240, 235);
+          doc.rect(margin, y, pageW - margin * 2, 7, "F");
+          doc.setFontSize(10);
           doc.setFont("helvetica", "bold");
-          doc.setTextColor(80, 80, 80);
-          doc.text(`${model}  (${printed.size})`, margin, y);
-          y += 1.5;
-
+          doc.setTextColor(31, 29, 27);
+          doc.text(`${model}  (${body.length})`, margin + 2.5, y + 4.9);
+          doc.setFontSize(7);
+          doc.setFont("helvetica", "normal");
+          doc.setTextColor(120, 120, 120);
+          doc.text("Prices in RM, by seat size", pageW - margin - 2.5, y + 4.7, { align: "right" });
+          y += 9;
+          const top = y;
+          const page = doc.getNumberOfPages();
+          drawPhoto(familyOf(model) || model, margin, top, SOFA_PHOTO_W, SOFA_PHOTO_H);
           autoTable(doc, {
-            startY: y,
-            margin: { left: margin, right: margin },
-            head: [matrixHead],
-            body: matrixBody,
-            styles: sharedStyles,
-            headStyles: sharedHead,
-            alternateRowStyles: sharedAlt,
-            columnStyles: {
-              ...rightAligned,          // seat heights + Base Price
-              0: { cellWidth: "auto" }, // Description
-              1: { cellWidth: 14 },     // Tier
+            startY: top,
+            margin: { left: margin + SOFA_PHOTO_W + 3, right: margin, bottom: 18 },
+            head: [["Code", "Tier", ...used.map((i) => valueCols[i])]],
+            body: body.map((r) => [r[0], r[1], ...used.map((i) => r[2 + i])]),
+            theme: "plain",
+            rowPageBreak: "avoid",
+            styles: { ...sharedStyles, fontSize: 7, cellPadding: 1.5, valign: "middle", lineWidth: { bottom: 0.2 } },
+            headStyles: { ...sharedHead, fontSize: 7.5, fillColor: [255, 255, 255], lineWidth: { bottom: 0.4 } },
+            columnStyles: { ...right, 0: { cellWidth: 28, fontStyle: "bold" }, 1: { cellWidth: 10, textColor: [120, 120, 120] } },
+            didParseCell: ({ section, column, cell }) => {
+              if (section === "head" && column.index > 1) cell.styles.halign = "right";
             },
           });
           advanceYAfterTable();
+          // A short table must not pull the next model up beside this photo.
+          if (doc.getNumberOfPages() === page) y = Math.max(y, top + SOFA_PHOTO_H + 6);
           // Extra gap between model sub-tables for visual separation.
           y += 2;
         }
       } else if (cat === "BEDFRAME") {
+        // One block per model: its photo on the left, its sizes on the right.
+        const byFamily = new Map<string, typeof rows>();
+        for (const p of rows) {
+          const family = familyOf(p.code) || p.code;
+          byFamily.set(family, [...(byFamily.get(family) ?? []), p]);
+        }
+        y += 1.5;
+        for (const [family, own] of byFamily) {
+        ensureRoom(PHOTO_H + 4);
+        const top = y;
+        const page = doc.getNumberOfPages();
+        drawPhoto(family, margin, top, PHOTO_W, PHOTO_H);
         autoTable(doc, {
-          startY: y,
-          margin: { left: margin, right: margin },
-          head: [["Code", "Description", "Size", "Price 3", "Price 2", "Price 1"]],
-          body: rows.map((p) => [
+          startY: top,
+          margin: { left: margin + PHOTO_W + 3, right: margin, bottom: 18 },
+          head: [["Code", "Size", "Price 3", "Price 2", "Price 1"]],
+          body: own.map((p) => [
             p.code,
-            p.name,
             p.sizeLabel || p.sizeCode || DASH,
             rmOrDash(bedframePrice3Sen(p.basePriceSen)),
             rmOrDash(p.basePriceSen),
@@ -613,38 +638,44 @@ export default function generateCustomerQuotationPdfV2(
           headStyles: sharedHead,
           alternateRowStyles: sharedAlt,
           columnStyles: {
-            0: { cellWidth: 26 },
-            1: { cellWidth: "auto" },
-            2: { cellWidth: 22 },
+            0: { cellWidth: "auto" },
+            1: { cellWidth: 24 },
+            2: { cellWidth: 24, halign: "right" },
             3: { cellWidth: 24, halign: "right" },
             4: { cellWidth: 24, halign: "right" },
-            5: { cellWidth: 24, halign: "right" },
           },
         });
         advanceYAfterTable();
+        y -= 4;
+        // A short table must not pull the next model up beside this photo.
+        if (doc.getNumberOfPages() === page) y = Math.max(y, top + PHOTO_H + 4);
+        }
+        y += 4;
       } else {
-        // ACCESSORY
-        autoTable(doc, {
-          startY: y,
-          margin: { left: margin, right: margin },
-          head: [["Code", "Description", "Size", "Base Price"]],
-          body: rows.map((p) => [
-            p.code,
-            p.name,
-            p.sizeLabel || p.sizeCode || DASH,
-            rmOrDash(p.basePriceSen),
-          ]),
-          styles: sharedStyles,
-          headStyles: sharedHead,
-          alternateRowStyles: sharedAlt,
-          columnStyles: {
-            0: { cellWidth: 26 },
-            1: { cellWidth: "auto" },
-            2: { cellWidth: 24 },
-            3: { cellWidth: 28, halign: "right" },
-          },
+        // ACCESSORY: photo cards, three across.
+        const gap = 4;
+        const cardW = (pageW - margin * 2 - gap * 2) / 3;
+        const photoH = 34;
+        const cardH = photoH + 15;
+        y += 1.5;
+        rows.forEach((p, i) => {
+          const col = i % 3;
+          if (col === 0) ensureRoom(cardH);
+          const x = margin + col * (cardW + gap);
+          drawPhoto(familyOf(p.code) || p.code, x, y, cardW, photoH);
+          doc.setDrawColor(226, 221, 216);
+          doc.rect(x, y, cardW, cardH);
+          doc.setFontSize(8);
+          doc.setFont("helvetica", "bold");
+          doc.setTextColor(31, 29, 27);
+          doc.text(doc.splitTextToSize(p.code, cardW - 5)[0] as string, x + 2.5, y + photoH + 5);
+          doc.text(rmOrDash(p.basePriceSen), x + cardW - 2.5, y + photoH + 11, { align: "right" });
+          doc.setFont("helvetica", "normal");
+          doc.setTextColor(107, 114, 128);
+          doc.text(p.sizeLabel || p.sizeCode || "", x + 2.5, y + photoH + 11);
+          if (col === 2 || i === rows.length - 1) y += cardH + gap;
         });
-        advanceYAfterTable();
+        y += 4;
       }
     }
   }
