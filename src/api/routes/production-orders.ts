@@ -90,6 +90,7 @@ import { getOrgId } from "../lib/tenant";
 import {
   poListCacheVersion,
   bumpPoListCacheVersion,
+  predatesOwnPoWrite,
 } from "../lib/po-list-cache";
 import { loadLeadTimeSettings } from "../lib/lead-times";
 import { refreshCurrentDepartment } from "../lib/po-current-department";
@@ -1180,6 +1181,7 @@ app.get("/", async (c) => {
   let cacheKeyForWrite: string | null = null;
   let bodyKeyForWrite: string | null = null;
   let versionAtRead: string | null = null;
+  let afterOwnWrite = false;
   if (kvCache && !isCustomerScoped(c)) {
     const version = await poListCacheVersion(c, orgId);
     versionAtRead = version;
@@ -1191,8 +1193,10 @@ app.get("/", async (c) => {
           value: string | null;
           metadata: { v?: string; h?: string } | null;
         } | null;
-        if (got && got.value !== null) {
-          const isFresh = got.metadata?.v === version;
+        const isFresh = got?.metadata?.v === version;
+        afterOwnWrite =
+          !isFresh && (await predatesOwnPoWrite(c, orgId, got?.metadata?.v));
+        if (got && got.value !== null && !afterOwnWrite) {
           if (!isFresh) {
             schedulePoListBodyRefresh(c, orgId, bodyKey, () =>
               buildListPayload(false),
@@ -1239,7 +1243,7 @@ app.get("/", async (c) => {
     // auto-recomputes. The KV layer above sits in front as the edge cache;
     // since 2026-07-03 it stores the body under a stable key with the org
     // version in metadata so version mismatches serve stale instantly.
-    const cached = await buildListPayload(true);
+    const cached = await buildListPayload(!afterOwnWrite);
     const body = JSON.stringify(cached);
     const h = await poListBodyHash(body);
     if (bodyKeyForWrite && kvCache) {
