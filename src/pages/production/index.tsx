@@ -1988,12 +1988,14 @@ export default function ProductionPage({
       if (draftsRef.current.size > 0) return;
       // A refresh cancels the running request, so a list slower than 8 s never landed.
       if (ordersFetching()) return;
+      // "Clear all" loads the whole history (tens of MB, never cached): no polling it.
+      if (clearAllActive) return;
       lastFetchAtRef.current = Date.now();
       fetchOrders();
     };
     const id = setInterval(tick, POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [fetchOrders, ordersFetching]);
+  }, [fetchOrders, ordersFetching, clearAllActive]);
 
   // Warn the operator if they try to leave the page with unsaved drafts in
   // the buffer (closing tab, navigating away, hitting back). Modern browsers

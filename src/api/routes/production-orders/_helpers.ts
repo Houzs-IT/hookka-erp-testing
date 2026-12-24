@@ -1283,10 +1283,10 @@ export async function fetchInChunks<R>(
 export async function fetchPiecesDoneByJc(
   db: D1Database,
   orgId: string,
-  jcIds: string[],
+  jcIds: string[] | null, // null = keep every count (the streamed list)
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
-  if (jcIds.length === 0) return out;
+  if (jcIds?.length === 0) return out;
   // Phase B+ (2026-05-08): the chunked IN(...) variant fanned 12 k JC IDs
   // into 122 parallel `IN (?,?,?,...)` queries via Hyperdrive — Hyperdrive's
   // pool serialises beyond a small concurrency, so the 100/chunk batches
@@ -1297,8 +1297,7 @@ export async function fetchPiecesDoneByJc(
   // entitled to in the same request, and Postgres collapses the count
   // server-side. We still scope by orgId so cross-tenant counts can't leak.
   // Result rows that aren't in jcIds get dropped during the Map fill below.
-  void jcIds;
-  const wanted = new Set(jcIds);
+  const wanted = jcIds && new Set(jcIds);
   const stmt = db
     .prepare(
       `SELECT jobCardId, COUNT(*) AS "piecesDone"
@@ -1310,7 +1309,7 @@ export async function fetchPiecesDoneByJc(
     .bind(orgId);
   const res = await stmt.all<{ jobCardId: string; piecesDone: number }>();
   for (const r of res.results ?? []) {
-    if (!wanted.has(r.jobCardId)) continue;
+    if (wanted && !wanted.has(r.jobCardId)) continue;
     out.set(r.jobCardId, Number(r.piecesDone) || 0);
   }
   return out;
@@ -1633,6 +1632,9 @@ export async function fetchFilteredPOs(
   // Top-bar search (HK-0225): match the nine searchable fields in SQL. Null = no search.
   searchTerm: string | null = null,
   searchLimit: number = SEARCH_ROW_CAP,
+  // Minimal + job cards only: hand the orders over PO_BATCH at a time and return
+  // [], so the history list never holds every job card (or its JSON) at once.
+  onBatch: ((batch: MinimalPOOut[]) => Promise<void>) | null = null,
 ): Promise<ProductionOrderOut[] | MinimalPOOut[]> {
   // Load the (category, deptCode) → days map once per request. Drives the
   // derived `expectedDueDate` field on each JC — the FE compares it
@@ -2011,6 +2013,29 @@ export async function fetchFilteredPOs(
   // progress display. It scopes by jobCardId IN (...) so the cost is bound
   // by the JC set we already loaded, not the full piece_pics table.
   if (minimal) {
+    if (onBatch) {
+      const PO_BATCH = 500;
+      const poRows = (await poStmt.all<ProductionOrderRow>()).results ?? [];
+      const piecesDoneByJc = await fetchPiecesDoneByJc(db, orgId, null);
+      for (let i = 0; i < poRows.length; i += PO_BATCH) {
+        const slice = poRows.slice(i, i + PO_BATCH);
+        const holes = slice.map(() => "?").join(",");
+        const jcSql = deptFilter
+          ? `SELECT * FROM ${jcSource}${jcWhereDept} AND jc.productionOrderId IN (${holes})`
+          : `SELECT * FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes})`;
+        const jcs = await db
+          .prepare(jcSql)
+          .bind(...(deptFilter ? jcWhereBinds : [orgId]), ...slice.map((p) => p.id))
+          .all<JobCardRow>();
+        const jcByPoId = groupJobCardsByPoId(jcs.results ?? []);
+        await onBatch(
+          slice.map((p) =>
+            rowToMinimalPO(p, [], piecesDoneByJc, leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode, deptFilter, null, jcByPoId),
+          ),
+        );
+      }
+      return [];
+    }
     if (deptFilter) {
       // Binds come from jcWhereBinds (8 for FAB_CUT, 11 for every other
       // dept) so the SQL and its placeholders can't drift — see the

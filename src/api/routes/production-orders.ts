@@ -1079,6 +1079,50 @@ app.get("/", async (c) => {
     return c.json({ success: true, data, total: data.length });
   }
 
+  // History list ("Clear all" drops excludeCompleted): every order ever made
+  // with its cards. As one string it failed on prod (`Invalid string length`,
+  // 7,851 orders / 105k cards, 2026-12-24), so it is streamed in batches and
+  // skips the snapshot + KV caches, which both need the whole body.
+  if (!paginate && minimal && includeJobCards && !jobCardsLite && !excludeCompleted) {
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = writable.getWriter();
+    const enc = new TextEncoder();
+    const write = (s: string) => writer.write(enc.encode(s));
+    const pump = async () => {
+      let total = 0;
+      try {
+        await write('{"success":true,"data":[');
+        await fetchFilteredPOs(
+          c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,
+          deptFilter, dueFrom, dueTo, catFilter, excludeCompleted, null,
+          poCustomerScope, null, undefined,
+          async (batch) => {
+            await attachCustomerSO(
+              c.var.DB,
+              batch as Array<{ salesOrderId: string; consignmentOrderId: string; customerSO: string }>,
+            );
+            const json = JSON.stringify(batch).slice(1, -1);
+            await write(total > 0 ? `,${json}` : json);
+            total += batch.length;
+          },
+        );
+        await write(`],"total":${total}}`);
+        await writer.close();
+      } catch (err) {
+        // The 200 has already left; a cut-off body makes the client's parse fail.
+        console.error("[poList stream] failed", err);
+        await writer.abort(err).catch(() => {});
+      }
+    };
+    const done = pump();
+    try {
+      c.executionCtx.waitUntil(done);
+    } catch {
+      /* no ExecutionContext (tests): the reader drives the stream */
+    }
+    return new Response(readable, { headers: { "Content-Type": "application/json" } });
+  }
+
   // Builds the full non-paginated list payload through the snapshot layer.
   // `swr` selects serve-stale-while-revalidate: true on the user-facing path
   // (a stale snapshot returns instantly, refresh runs in background); false
