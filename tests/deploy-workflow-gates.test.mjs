@@ -28,6 +28,12 @@ test("every part of the test suite is listed, 1 to N", () => {
   assert.match(job("test"), /fail-fast: false/);
 });
 
+test("CI runs a Node with node:sqlite, so the tests on real SQL are not skipped there", () => {
+  const action = read(".github/actions/setup-node-modules/action.yml");
+  assert.ok(Number(action.match(/node-version: (\d+)/)[1]) >= 24);
+  assert.match(action, /-node24-/, "packages built for another Node must not be restored");
+});
+
 test("a part runs the npm test command, only split", () => {
   const run = job("test").match(/run: (node .*)/)[1];
   const split = " --test-shard=${{ matrix.shard }}/${{ strategy.job-total }}";
