@@ -311,7 +311,7 @@ async function loadVariantsConfig(db: D1Database): Promise<string | null> {
 }
 
 export async function loadBomResolveCache(db: D1Database): Promise<BomResolveCache> {
-  const [vers, tpls, rms, comps, variantsConfig] = await Promise.all([
+  const [vers, tpls, rms, comps, variantsConfig, kitsByParent] = await Promise.all([
     db
       .prepare("SELECT id, productId, productCode, status, tree FROM bom_versions WHERE status = 'ACTIVE'")
       .all<BomVersionRow>(),
@@ -323,6 +323,7 @@ export async function loadBomResolveCache(db: D1Database): Promise<BomResolveCac
     db.prepare("SELECT * FROM raw_materials").all<Record<string, unknown>>(),
     db.prepare(`SELECT ${BOM_COMPONENT_COLUMNS} FROM bom_components`).all<BomComponentRow>(),
     loadVariantsConfig(db),
+    loadAllKits(db),
   ]);
   const cache: BomResolveCache = {
     versionsByProductId: new Map(),
@@ -330,7 +331,7 @@ export async function loadBomResolveCache(db: D1Database): Promise<BomResolveCac
     templatesByProductCode: new Map(),
     rmByItemCode: new Map(),
     rmByDescriptionLower: new Map(),
-    kitsByParent: new Map(),
+    kitsByParent,
     componentsByProductId: new Map(),
     variantsConfig,
   };
@@ -356,7 +357,6 @@ export async function loadBomResolveCache(db: D1Database): Promise<BomResolveCac
     const desc = String(r.description ?? "").toLowerCase();
     if (desc && !cache.rmByDescriptionLower.has(desc)) cache.rmByDescriptionLower.set(desc, r);
   }
-  cache.kitsByParent = await loadAllKits(db);
   return cache;
 }
 
@@ -728,14 +728,13 @@ const HARDCODED_FILLER_SHEET = { length: 96, width: 48 };
 async function loadSheetDefaults(
   db: D1Database,
 ): Promise<Record<string, { length: number; width: number }>> {
+  return parseSheetDefaults(await loadVariantsConfig(db).catch(() => null));
+}
+function parseSheetDefaults(variantsConfig: string | null): Record<string, { length: number; width: number }> {
   const out: Record<string, { length: number; width: number }> = {};
   try {
-    const row = await db
-      .prepare("SELECT value FROM kv_config WHERE key = ?")
-      .bind("variants-config")
-      .first<{ value: string }>();
-    if (row?.value) {
-      const parsed = JSON.parse(row.value) as {
+    if (variantsConfig) {
+      const parsed = JSON.parse(variantsConfig) as {
         sheetDefaults?: Record<string, { length?: unknown; width?: unknown }>;
       };
       const sd = parsed?.sheetDefaults;
@@ -1089,10 +1088,8 @@ export type ConsumeReads = {
 };
 
 export async function loadConsumeSettings(db: D1Database): Promise<Pick<ConsumeReads, "mode" | "bom">> {
-  return {
-    mode: await getRmConsumptionMode(db),
-    bom: { cache: await loadBomResolveCache(db), sheetDefaults: await loadSheetDefaults(db) },
-  };
+  const [mode, cache] = await Promise.all([getRmConsumptionMode(db), loadBomResolveCache(db)]);
+  return { mode, bom: { cache, sheetDefaults: parseSheetDefaults(cache.variantsConfig) } };
 }
 
 export type ConsumeResult = {
