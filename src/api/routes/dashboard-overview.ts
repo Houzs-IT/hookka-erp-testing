@@ -2389,8 +2389,9 @@ app.get("/revenue-split", async (c) => {
 
 // The last working day's miss, or null. The warm-lists job calls this every 5
 // minutes, so the department-revenue query does not run inside a viewer's
-// request, and the answer lasts the day it is keyed on.
-export async function warmMissedTarget(c: Context<Env>, orgId: string) {
+// request. The job recomputes it every 30 minutes; viewers may read the stored
+// answer for up to a day.
+export async function warmMissedTarget(c: Context<Env>, orgId: string, opts?: { awaitStale?: boolean }) {
   const { cached } = await import("../lib/kv-cache");
   const { loadDeptRevenue } = await import("../lib/dept-revenue");
   const { missedTargetDay, missedTargetFrom } = await import("../lib/production-target-alert");
@@ -2398,14 +2399,14 @@ export async function warmMissedTarget(c: Context<Env>, orgId: string) {
   return cached(
     c,
     `dashboard:missed-target:${orgId}:${today}`,
-    300,
+    1800,
     async () => {
       const yesterday = new Date(`${today}T00:00:00Z`);
       yesterday.setUTCDate(yesterday.getUTCDate() - 1);
       const rows = await loadDeptRevenue(c.var.DB, orgId, missedTargetFrom(today), yesterday.toISOString().slice(0, 10));
       return missedTargetDay(rows, today);
     },
-    { staleSeconds: 86_400 },
+    { ...opts, staleSeconds: 86_400 },
   );
 }
 

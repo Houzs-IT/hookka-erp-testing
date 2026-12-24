@@ -44,10 +44,26 @@ test("after a warm-up, a viewer reads the stored answer and runs no query", asyn
 
   await warmMissedTarget(c, "hookka");
   assert.equal(queries, 1);
+
+  // Past its 30 minutes: a background refresh is cancelled 30 s after the
+  // response, so the warm-up job must finish the query before it replies.
+  const [key, raw] = [...store][0];
+  const expire = () => store.set(key, JSON.stringify({ ...JSON.parse(raw), soft: 0 }));
+  expire();
+  pending.length = 0;
+  await warmMissedTarget(c, "hookka", { awaitStale: true });
+  assert.equal(queries, 2);
+  assert.equal(pending.length, 0);
+  assert.ok(JSON.parse(store.get(key)).soft > Date.now());
+
+  // A viewer still gets the stored answer at once.
+  expire();
+  await warmMissedTarget(c, "hookka");
+  assert.equal(pending.length, 1);
 });
 
 test("the warm-lists job warms it", () => {
   const worker = readFileSync(new URL("../src/api/worker.ts", import.meta.url), "utf8");
   const job = worker.slice(worker.indexOf('"/api/internal/warm-lists"'), worker.indexOf('"/api/internal/process-email-outbox"'));
-  assert.match(job, /await warmMissedTarget\(c, DEFAULT_ORG_ID\)/);
+  assert.match(job, /await warmMissedTarget\(c, DEFAULT_ORG_ID, \{ awaitStale: true \}\)/);
 });

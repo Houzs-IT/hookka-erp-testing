@@ -660,7 +660,7 @@ app.post("/api/internal/warm-lists", async (c) => {
   // of the day ran the department-revenue query past the client's timeout.
   try {
     const { warmMissedTarget } = await import("./routes/dashboard-overview");
-    await warmMissedTarget(c, DEFAULT_ORG_ID);
+    await warmMissedTarget(c, DEFAULT_ORG_ID, { awaitStale: true });
     out.missedTarget = { ok: true };
   } catch (e) {
     console.error("[warm-lists] missedTarget failed:", e);
