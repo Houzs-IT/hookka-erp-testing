@@ -60,7 +60,7 @@ Two traps: a card put back needs a `wip_cascade_log` row, or its next completion
 
 ## Stock in and out (owner 2026-12-24)
 - **WIP in:** spare pieces go to open orders by earliest expected date. **WIP out** is the mirror: spare pieces first, then pieces of orders, latest delivery proposed first; the steps go back and the piece is given to nobody. `POST /api/stock-adjustments/wip-out-orders` lists the orders to pick from.
-- **Finished goods in** (`src/api/lib/fg-offer.ts`): open orders with exactly that build get the piece when nothing was made for them and their Fabric Cutting is not Sent. Sent in other departments does not matter. A sofa set is given whole or not at all. The order's own production order is cancelled; release or cancel sends the piece back and builds it again.
+- **Finished goods in** (`src/api/lib/fg-offer.ts`): open orders with exactly that build get the piece when nothing was made for them and their Fabric Cutting is not Sent. Sent in other departments does not matter, and pieces it has on a production order come off it (print that one again). A sofa set is given whole or not at all. The order's own production order is cancelled; release or cancel sends the piece back and builds it again.
 - **Finished goods out** takes the exact build from the shelf. Pieces an order owns: release them first.
 - **MRP, WIP to Make:** tick rows to fill or share them. "Share ticked between 2 orders" gives two production orders, each with its own barcode; without it, two people can scan the same barcode and each report their own count.
 - A line merges every order that needs the same piece, whatever the date. "Orders due up to" counts only the orders due by that day. A line leaves the list once nothing is left to order; a tick shows the rest.

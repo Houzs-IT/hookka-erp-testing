@@ -101,9 +101,6 @@ export async function offerStockToOrders(c: Context<Env>, pick: StockOffer): Pro
   }
 }
 
-/** After pieces moved or were written off: the orders' status and department,
- *  the sheets, then stock for the orders that need a piece again. The change is
- *  saved already, so nothing here may fail it. */
 /** The found finished pieces go to the open orders that wait for them. The
  *  stock is saved already: a failure here is logged, never shown as an error. */
 export async function offerFinishedToOrders(c: Context<Env>): Promise<FinishedGiven[]> {
@@ -120,6 +117,9 @@ export async function offerFinishedToOrders(c: Context<Env>): Promise<FinishedGi
   }
 }
 
+/** After pieces moved or were written off: the orders' status and department,
+ *  the sheets, then stock for the orders that need a piece again. The change is
+ *  saved already, so nothing here may fail it. */
 export async function refreshAfterPieces(c: Context<Env>, poIds: string[], wantedBy: string[]): Promise<void> {
   const db = freshReads(c.var.DB);
   try {

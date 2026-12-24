@@ -442,7 +442,8 @@ export default function StockAdjustmentsPage() {
       bulkIds.current.set(draft, requestId);
       try {
         const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId, lines }) });
-        const j = (await res.json()) as { success?: boolean; error?: string; errors?: { line: number; message: string }[] };
+        const j = (await res.json()) as { success?: boolean; error?: string; notes?: string[]; errors?: { line: number; message: string }[] };
+        for (const n of j.notes ?? []) toast.success(n);
         const ok = res.ok && !!j.success;
         const why = new Map<string, string>();
         for (const e of j.errors ?? []) { const uid = own[e.line - 1]?.uid ?? ""; why.set(uid, [why.get(uid), e.message].filter(Boolean).join(" ")); }
@@ -548,7 +549,7 @@ export default function StockAdjustmentsPage() {
         <p className="text-xs text-[#6B7280]">
           Correct on-hand quantities for RM / WIP / FG. Add as many rows as
           needed and submit them in one batch. WIP and FG going in are dead
-          stock: the next order that fits takes them. WIP going out comes off
+          stock: an open order that fits takes them at once, else the next one. WIP going out comes off
           dead stock first, then off the orders with the latest delivery.
         </p>
       </div>
