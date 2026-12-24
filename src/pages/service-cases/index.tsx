@@ -20,7 +20,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   useCachedJson,
-  cachedFetchJson,
   invalidateCachePrefix,
 } from "@/lib/cached-fetch";
 import { serviceCaseCountedIn, validPeriod } from "@/lib/kpi-drill";
@@ -40,6 +39,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
+import { scopeUrls, useScopedRows } from "@/lib/use-scoped-rows";
 import { DataGrid, type Column } from "@/components/ui/data-grid";
 import { getCurrentUser } from "@/lib/auth";
 import { compressImage } from "@/lib/image-compress";
@@ -267,11 +267,8 @@ export default function ServiceCasesListPage() {
 
   // Delivery + production dates feed the Case Pipeline derivation for EVERY
   // row (the Stage / Status Days columns), matched by salesOrderId against
-  // each case's SV order ids — never fetched per-row. Delivery orders come off
-  // the one shared cached list already used across the app; production orders
-  // are SCOPED (see below) because the unscoped list is an order of magnitude
-  // heavier.
-  const { data: doResp } = useCachedJson<{ data?: DeliveryOrderApi[] }>("/api/delivery-orders");
+  // each case's SV order ids — never fetched per-row. Both are SCOPED (see
+  // below) because the unscoped lists are an order of magnitude heavier.
 
   // Production orders are fetched SCOPED to the cases' SV order ids — never
   // bare. `?fields=minimal&include=jobCards` with no scope is the whole org
@@ -294,52 +291,19 @@ export default function ServiceCasesListPage() {
   //
   // Chunked because this page scopes to EVERY case's SV orders, not one
   // case's: the id list is unbounded, and a single query string would grow
-  // past sane URL limits. 100 ids ≈ 3.7 KB of URL; the chunks run in parallel
-  // and each is cached on its own key (cachedFetchJson is the non-hook SWR
-  // entry point, so a fixed number of hooks still covers a variable number of
-  // requests).
-  const poScopeUrls = useMemo(() => {
+  // past sane URL limits (useScopedRows, 100 ids a request).
+  const svIds = useMemo(() => {
     const ids = new Set<string>();
-    for (const c of cases) {
-      for (const o of c.orders) {
-        if (o.isSv && o.id) ids.add(o.id);
-      }
-    }
-    // Sorted so the chunk URLs (hence their cache keys) are stable across
-    // renders and re-orderings of the case list.
-    const sorted = Array.from(ids).sort();
-    const CHUNK = 100;
-    const urls: string[] = [];
-    for (let i = 0; i < sorted.length; i += CHUNK) {
-      urls.push(
-        "/api/production-orders?fields=minimal&include=jobCards&scope=" +
-          sorted
-            .slice(i, i + CHUNK)
-            .map(encodeURIComponent)
-            .join(","),
-      );
-    }
-    return urls;
+    for (const c of cases) for (const o of c.orders) if (o.isSv && o.id) ids.add(o.id);
+    return ids;
   }, [cases]);
-  const [scopedPos, setScopedPos] = useState<ProductionOrderApi[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    // No SV orders anywhere → Promise.all([]) settles on a microtask and
-    // clears the list. Deliberately NOT an early `setScopedPos([])` — a
-    // synchronous setState in an effect body cascades renders (and the lint
-    // rule rejects it).
-    void Promise.all(
-      poScopeUrls.map((url) =>
-        cachedFetchJson<{ data?: ProductionOrderApi[] }>(url),
-      ),
-    ).then((results) => {
-      if (cancelled) return;
-      setScopedPos(results.flatMap((r) => r?.data ?? []));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [poScopeUrls]);
+  const { rows: scopedPos, failed: posFailed } = useScopedRows<ProductionOrderApi>(
+    useMemo(() => scopeUrls("/api/production-orders?fields=minimal&include=jobCards&scope=", svIds), [svIds]),
+  );
+  // Same narrow read as the case detail page (fields=case-pipeline).
+  const { rows: scopedDos, failed: dosFailed } = useScopedRows<DeliveryOrderApi>(
+    useMemo(() => scopeUrls("/api/delivery-orders?fields=case-pipeline&scope=", svIds), [svIds]),
+  );
 
   const [createOpen, setCreateOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<CaseStatus | "ALL">("ALL");
@@ -400,7 +364,7 @@ export default function ServiceCasesListPage() {
   // rather than scanning the full lists per case.
   const dosBySo = useMemo(() => {
     const m = new Map<string, DeliveryOrderApi[]>();
-    for (const d of doResp?.data ?? []) {
+    for (const d of scopedDos) {
       const so = d.salesOrderId;
       if (!so) continue;
       const arr = m.get(so);
@@ -408,7 +372,7 @@ export default function ServiceCasesListPage() {
       else m.set(so, [d]);
     }
     return m;
-  }, [doResp]);
+  }, [scopedDos]);
   const posBySo = useMemo(() => {
     const m = new Map<string, ProductionOrderApi[]>();
     for (const p of scopedPos) {
@@ -813,6 +777,11 @@ export default function ServiceCasesListPage() {
           and the shared look. valueFilterKey scopes the grid's sticky
           column-filter session per status chip so switching chips never
           inherits a stale filter that blanks the grid. */}
+      {(posFailed || dosFailed) && (
+        <p role="status" className="text-xs text-[#9A3A2D]">
+          Some stage data could not be loaded, so Stage and Status Days may be incomplete. Refresh the page to try again.
+        </p>
+      )}
       <Card>
         <CardContent>
           <DataGrid<CaseRow>
