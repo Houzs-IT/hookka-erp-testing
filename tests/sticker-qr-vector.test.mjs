@@ -17,6 +17,6 @@ test("sticker QR is an SVG with error correction Q and a 2-module quiet zone", a
 
 test("the sticker print paths draw no PNG QR", () => {
   for (const file of ["src/pages/production/index.tsx", "src/components/qr-img.tsx"]) {
-    assert.doesNotMatch(readFileSync(file, "utf8"), /await getQRCodeDataURL|getQRCodeDataURL\(data/, file);
+    assert.doesNotMatch(readFileSync(file, "utf8"), /getQRCodeDataURL\(/, file);
   }
 });

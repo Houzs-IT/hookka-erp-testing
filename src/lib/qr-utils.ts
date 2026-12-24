@@ -15,9 +15,7 @@ export function getQRCodeUrl(data: string, size: number = 150): string {
 
 /**
  * Generate a QR code as a base64 data URL entirely on the client.
- * Use this for batch sticker printing where dozens/hundreds of QRs are
- * rendered at once — hitting an external QR API for each one causes
- * rate-limits, timeouts, and blank print previews.
+ * For callers that need a raster (jsPDF, popup prints).
  *
  * Returns a Promise<string> of the form `data:image/png;base64,...`.
  */

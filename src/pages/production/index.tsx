@@ -1771,7 +1771,7 @@ export default function ProductionPage({
     // — no api.qrserver.com round-trips, so scrolling the preview grid
     // doesn't stall the page.
     qrPayload: string;
-    // Pre-rendered base64 PNG populated only when Print is clicked. Kept
+    // Pre-rendered SVG data URL populated only when Print is clicked. Kept
     // separate from qrPayload so the preview path doesn't await a batch
     // QR generation just to show the thumbnails.
     qrDataUrl?: string;

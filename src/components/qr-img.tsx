@@ -71,7 +71,7 @@ function QRImgBase({ data, size = 200, className, alt = "QR", eager = false }: Q
 
   // Async data-URL generation. The promise resolves with a value the React
   // tree needs (the <img src>); the cancelled flag prevents a stale write
-  // when `data`/`size` change mid-flight.
+  // when `data` changes mid-flight.
   useEffect(() => {
     if (!shouldRender) return;
     let cancelled = false;
