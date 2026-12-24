@@ -14,7 +14,7 @@ import { employedOnParams, employedOnSql } from "../../lib/employment";
 import { loadDeptCompletedByDay, loadUpholsterySofaSets, type DeptDayCount } from "../lib/dept-completed";
 import type { SetCount } from "../lib/dept-revenue";
 import { todayYmdMY } from "../../lib/utils";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { parseDashPeriod } from "../lib/dash-period";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
@@ -2387,6 +2387,28 @@ app.get("/revenue-split", async (c) => {
   return c.json({ success: true, ...data });
 });
 
+// The last working day's miss, or null. The warm-lists job calls this every 5
+// minutes, so the department-revenue query does not run inside a viewer's
+// request, and the answer lasts the day it is keyed on.
+export async function warmMissedTarget(c: Context<Env>, orgId: string) {
+  const { cached } = await import("../lib/kv-cache");
+  const { loadDeptRevenue } = await import("../lib/dept-revenue");
+  const { missedTargetDay, missedTargetFrom } = await import("../lib/production-target-alert");
+  const today = myTodayISO();
+  return cached(
+    c,
+    `dashboard:missed-target:${orgId}:${today}`,
+    300,
+    async () => {
+      const yesterday = new Date(`${today}T00:00:00Z`);
+      yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+      const rows = await loadDeptRevenue(c.var.DB, orgId, missedTargetFrom(today), yesterday.toISOString().slice(0, 10));
+      return missedTargetDay(rows, today);
+    },
+    { staleSeconds: 86_400 },
+  );
+}
+
 // GET /missed-target — the last working day, if it ended under the Daily
 // production revenue card's average line and this user has not closed its
 // alert yet (lib/production-target-alert.ts). Same gate as /revenue-split, so
@@ -2397,16 +2419,8 @@ app.get("/missed-target", async (c) => {
   const db = c.var.DB;
   const orgId = getOrgId(c);
   const userId = String((c as unknown as { get: (k: string) => unknown }).get("userId") ?? "");
-  const { cached } = await import("../lib/kv-cache");
-  const { loadDeptRevenue } = await import("../lib/dept-revenue");
-  const { ensureTargetAlertSeenTable, missedTargetDay, missedTargetFrom } = await import("../lib/production-target-alert");
-  const today = myTodayISO();
-  const missed = await cached(c, `dashboard:missed-target:${orgId}:${today}`, 300, async () => {
-    const yesterday = new Date(`${today}T00:00:00Z`);
-    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-    const rows = await loadDeptRevenue(db, orgId, missedTargetFrom(today), yesterday.toISOString().slice(0, 10));
-    return missedTargetDay(rows, today);
-  });
+  const { ensureTargetAlertSeenTable } = await import("../lib/production-target-alert");
+  const missed = await warmMissedTarget(c, orgId);
   if (!missed || !userId) return c.json({ success: true, alert: null });
   await ensureTargetAlertSeenTable(db);
   const seen = await db
