@@ -99,3 +99,16 @@ t("nobody without the right may take an order's piece", async (db, call) => {
   assert.equal(arms(db, a, "FRAMING").status, "COMPLETED");
 
 });
+
+// BUG-2026-12-24-905: a typed note on an order cannot be picked as a special.
+t("a piece made with another special is listed with it, never picked, and can be taken by hand", async (db, call) => {
+  const po = await sofa(db, "noted", 10);
+  await stockIn(call, "WEBBING", 1);
+  db.raw.prepare("UPDATE production_orders SET special_order = 'OTHER: ALTAY LEG' WHERE id = ?").run(po);
+  const [got] = await look(call, [await lineOf(call, "WEBBING", 1)]);
+  assert.deepEqual(got.picked, []);
+  assert.deepEqual(got.orders.map((o) => [o.reason, o.otherSpecial]), [["", "OTHER: ALTAY LEG"]]);
+  const res = await post(call, [take(got.orders[0].jobCardId)]);
+  assert.equal(res.status, 201);
+  assert.equal(arms(db, po, "WEBBING").status, "WAITING");
+});

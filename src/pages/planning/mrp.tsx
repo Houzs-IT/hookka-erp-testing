@@ -12,6 +12,7 @@
 // Tabs = merged material groups (src/lib/mrp-groups.ts). Dates dd/mm/yyyy.
 // No KPI tiles (owner: 「这些不需要」).
 // ---------------------------------------------------------------------------
+import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { Fragment, useCallback, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -522,14 +523,14 @@ export default function MRPPage() {
   const input = "h-8 rounded-lg border border-[#D8D1C3] bg-white px-2 text-xs text-[#111827]";
   const primary = "inline-flex h-[34px] items-center gap-1.5 rounded-lg bg-[#6B5C32] px-4 text-sm font-bold text-white cursor-pointer disabled:opacity-60";
 
-  const viewTabs = (
+  const viewTabs = PRODUCTION_ORDERS_ON && (
     <div className="flex gap-1 border-b border-[#E2DDD8]" role="tablist" aria-label="MRP view">
       {([["raw", "Raw materials"], ["wip", "WIP by department"]] as const).map(([k, label]) => (
         <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)} className={`-mb-px border-b-2 px-3.5 py-2 text-sm cursor-pointer ${view === k ? "border-[#6B5C32] font-bold text-[#6B5C32]" : "border-transparent text-[#374151]"}`}>{label}</button>
       ))}
     </div>
   );
-  if (view === "wip") {
+  if (PRODUCTION_ORDERS_ON && view === "wip") {
     return (
       <div className="space-y-3">
         <div className="text-[11px] font-bold tracking-[.12em] text-[#6B7280]">— PLANNING</div>

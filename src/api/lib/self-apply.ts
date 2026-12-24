@@ -80,6 +80,7 @@ type Runner = {
 // does not recognise run as before, and if the catalog read itself fails the
 // whole list runs as before.
 // ---------------------------------------------------------------------------
+// Keep in step with ADD_COLUMN_IF_MISSING in supabase-compat.ts (the narrower rule the adapter applies in run()).
 const ADD_COLUMN = /^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+"?(\w+)"?/i;
 const DROP_COLUMN = /^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?\s+DROP\s+COLUMN\s+IF\s+EXISTS\s+"?(\w+)"?\s*;?\s*$/i;
 const COLUMN_TYPE_TEXT = /^\s*ALTER\s+TABLE\s+"?(\w+)"?\s+ALTER\s+COLUMN\s+"?(\w+)"?\s+TYPE\s+TEXT\b/i;

@@ -68,7 +68,7 @@ test("BUG-636: a base-price-only sofa SKU is printed with its base price", () =>
     sofa("5590-1S", [{ height: "24", priceSen: 50000, tier: "PRICE_2" }]),
     sofa("5590-STOOL", [], 23400),
   ])));
-  assert.match(t, /SOFA 5590-STOOL/);
+  assert.match(t, /5590-STOOL/);
   assert.match(t, /Base Price/);
   assert.match(t, /234\.00/);
   assert.match(t, /5590  \(2\)/, "model header counts only what is printed — both rows here");

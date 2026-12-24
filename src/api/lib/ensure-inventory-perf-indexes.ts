@@ -1,5 +1,5 @@
 import type { Env } from "../worker";
-import { SELF_APPLY_DONE } from "./self-apply";
+import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "./self-apply";
 
 // ---------------------------------------------------------------------------
 // ensure-inventory-perf-indexes.ts — fg-stock hot-path indexes.
@@ -27,13 +27,12 @@ import { SELF_APPLY_DONE } from "./self-apply";
 // as ensure-finance-org.ts. Using camelCase would create an index on a
 // non-existent column (or nothing) and silently defeat the fix.
 //
-// Idempotent (`CREATE INDEX IF NOT EXISTS`, cheap no-op once built) and each
-// statement is wrapped in try/catch so a missing table / column or a
-// no-DDL-perms environment degrades gracefully (the endpoint just keeps using
-// today's slower path) rather than failing the request. Memoised per isolate.
+// Sent through runSelfApply, which reads the catalog first: CREATE INDEX takes
+// its table lock before it finds the index already there, so an index that
+// exists must not be sent at all (BUG-2026-12-24-890).
 // ---------------------------------------------------------------------------
 
-const INVENTORY_PERF_INDEX_STATEMENTS: readonly string[] = [
+const INVENTORY_PERF_INDEX_STATEMENTS: string[] = [
   // Cold whole-org compute — the two full-scanned big tables + the products read.
   "CREATE INDEX IF NOT EXISTS idx_job_cards_org_id ON job_cards (org_id)",
   "CREATE INDEX IF NOT EXISTS idx_piece_pics_org_jc_done ON piece_pics (org_id, job_card_id) WHERE pic1_id IS NOT NULL",
@@ -42,9 +41,6 @@ const INVENTORY_PERF_INDEX_STATEMENTS: readonly string[] = [
   "CREATE INDEX IF NOT EXISTS idx_job_cards_updated_at ON job_cards (updated_at)",
   "CREATE INDEX IF NOT EXISTS idx_production_orders_updated_at ON production_orders (updated_at)",
   "CREATE INDEX IF NOT EXISTS idx_delivery_orders_updated_at ON delivery_orders (updated_at)",
-  "CREATE INDEX IF NOT EXISTS idx_delivery_order_items_updated_at ON delivery_order_items (updated_at)",
-  "CREATE INDEX IF NOT EXISTS idx_consignment_notes_updated_at ON consignment_notes (updated_at)",
-  "CREATE INDEX IF NOT EXISTS idx_consignment_items_updated_at ON consignment_items (updated_at)",
 ];
 
 let inventoryPerfIndexPromise: Promise<void> | null = null;
@@ -52,20 +48,11 @@ let inventoryPerfIndexPromise: Promise<void> | null = null;
 export function ensureInventoryPerfIndexes(
   db: Env["Variables"]["DB"],
 ): Promise<void> {
-  if (inventoryPerfIndexPromise) return SELF_APPLY_DONE;
-  return (async () => {
-    let hadFailure = false;
-    for (const sql of INVENTORY_PERF_INDEX_STATEMENTS) {
-      try {
-        await db.prepare(sql).run();
-      } catch {
-        // Best-effort: table/column missing or no DDL perms. The fg-stock
-        // endpoint keeps working via its existing (unindexed) path.
-        hadFailure = true;
-      }
-    }
-    // Only a clean round is remembered, and only once it has settled: an
-    // in-flight promise must never be shared across requests (BUG-2026-11-24-553).
-    if (!hadFailure) inventoryPerfIndexPromise = SELF_APPLY_DONE;
-  })();
+  return selfApplyForRead("inventory-perf-indexes", () =>
+    memoizeSelfApply(
+      () => inventoryPerfIndexPromise,
+      (p) => { inventoryPerfIndexPromise = p; },
+      () => runSelfApply(db, "inventory-perf-indexes", INVENTORY_PERF_INDEX_STATEMENTS),
+    ),
+  );
 }

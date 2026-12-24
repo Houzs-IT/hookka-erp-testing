@@ -100,6 +100,7 @@ import { buildOnePickerEntry, buildBaseRows, type PickerByDept } from "./baserow
 import { CellBox } from "./components/CellBox";
 import { WorkOrderCard } from "./components/OverviewCards";
 import { CheckboxMultiSelect } from "@/components/checkbox-multi-select";
+import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { DeadStockMark } from "./components/DeadStockMark";
 import { ProductDetailLine } from "./components/ProductDetailLine";
 import { CreateStockPODialog } from "./components/CreateStockPODialog";
@@ -1145,6 +1146,8 @@ export default function ProductionPage({
   // what returned 500 on prod. A 1-character term stays client-side.
   const searchActive = fltSearch.trim().length > 0;
   const serverSearch = fltSearch.trim().length >= 2;
+  // A search after "Clear all" is a small list again.
+  const fullHistory = clearAllActive && !serverSearch;
   // "Load more" raises the row limit for the term it was clicked on; a new
   // term starts again at the server's default.
   const [searchMore, setSearchMore] = useState({ q: "", rows: 0 });
@@ -1975,12 +1978,14 @@ export default function ProductionPage({
       if (draftsRef.current.size > 0) return;
       // A refresh cancels the running request, so a list slower than 8 s never landed.
       if (ordersFetching()) return;
+      // "Clear all" loads the whole history (tens of MB): no polling it.
+      if (fullHistory) return;
       lastFetchAtRef.current = Date.now();
       fetchOrders();
     };
     const id = setInterval(tick, POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [fetchOrders, ordersFetching]);
+  }, [fetchOrders, ordersFetching, fullHistory]);
 
   // Warn the operator if they try to leave the page with unsaved drafts in
   // the buffer (closing tab, navigating away, hitting back). Modern browsers
@@ -2010,6 +2015,8 @@ export default function ProductionPage({
       // almost never fired, so the sheet sat stale. 3s still de-bounces rapid tab
       // flips; in-flight PATCHes are already skipped above, drafts via fetchOrders.
       if (Date.now() - lastFetchAtRef.current < 3_000) return;
+      // Same two guards as the poll above.
+      if (fullHistory || ordersFetching()) return;
       lastFetchAtRef.current = Date.now();
       fetchOrders();
     };
@@ -2017,7 +2024,7 @@ export default function ProductionPage({
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [fetchOrders]);
+  }, [fetchOrders, ordersFetching, fullHistory]);
 
   // Sync cached orders response into local state so optimistic PATCHes keep
   // working. When refetch lands while an optimistic PATCH is still in-flight
@@ -2848,6 +2855,8 @@ export default function ProductionPage({
   // no orders — licenses the number 0. `isUnknownOutcome` is the repo's single
   // decision for (3) and is reused here rather than inventing a second one.
   const ordersLoadFailed = ordersUrl != null && isUnknownOutcome(ordersFailure);
+  // The failure Retry was last pressed on; a new failure is a new object.
+  const [retriedFailure, setRetriedFailure] = useState<typeof ordersFailure>(null);
   const ordersObserved =
     ordersUrl != null && (orders.length > 0 || (!loading && !ordersLoadFailed));
   // Why the figures are unsourceable, in the operator's words — a count that
@@ -4235,7 +4244,7 @@ export default function ProductionPage({
         );
       },
     },
-    {
+    ...((PRODUCTION_ORDERS_ON ? [{
       key: "workOrderNo",
       label: "Production Order",
       type: "docno",
@@ -4249,7 +4258,7 @@ export default function ProductionPage({
           </button>
         ) : <span>{row.workOrderNo}</span>;
       },
-    },
+    } satisfies Column<DeptRow>] : []) as Column<DeptRow>[]),
     // Stock (MRP, 2026-11-23): are the raw materials THIS department issues for
     // this WIP covered (per dept since 2026-11-25)? READY =
     // all from stock, WAITING PO = the rest is on an open PO, SHORT = not
@@ -7286,6 +7295,21 @@ export default function ProductionPage({
       {/* Filter bar — applies to Overview matrix AND all dept sub-tabs.
           While the response is in-flight the page shows a spinner below.
           The "Refresh" button forces a re-fetch. */}
+      {fullHistory && ordersLoadFailed && orders.length > 0 && (
+        <div role="alert" className="text-xs text-amber-700 flex items-center gap-2">
+          Couldn't load the full history. The rows below are from an earlier load.
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setRetriedFailure(ordersFailure);
+              fetchOrders();
+            }}
+          >
+            {retriedFailure === ordersFailure ? "Loading…" : "Retry"}
+          </Button>
+        </div>
+      )}
       {ordersResp?.truncated === true && (
         <div className="text-xs text-amber-700 flex items-center gap-2">
           {`Showing the newest ${ordersResp?.limit ?? ""} matches. Type more to narrow the search.`}
@@ -7293,7 +7317,6 @@ export default function ProductionPage({
             <Button
               size="sm"
               variant="outline"
-              disabled={ordersFetching()}
               onClick={() => setSearchMore({ q: fltSearch.trim(), rows: (ordersResp?.limit ?? 0) + 200 })}
             >
               Load more
@@ -7801,7 +7824,7 @@ export default function ProductionPage({
             onApplyDate={() => setBatchDateOpen(true)}
             onApplyDueDate={() => setBatchDueDateOpen(true)}
             onApplyPic={() => setBatchPicOpen(true)}
-            onProductionOrder={() => void createOrderForSelected()}
+            onProductionOrder={PRODUCTION_ORDERS_ON ? () => void createOrderForSelected() : undefined}
             onSwap={canMakeStock(activeTab) ? () => setSwapIds(selectedDeptRows.map((r) => r.jobCardId)) : undefined}
           />
         </div>

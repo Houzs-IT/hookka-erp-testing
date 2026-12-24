@@ -64,7 +64,7 @@ export function IssueDetail({ item, worker, access, wide, onBack, onAsk }: {
   ];
   return (
     <section aria-label="Issue detail" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", background: X.bg, animation: wide ? "none" : "os-page .2s ease-out" }}>
-      <OsHeader title={item.poNo || "Issue"} left={wide ? null : "back"} onLeft={onBack} />
+      <OsHeader title={item.customerPoNo || "Issue"} left={wide ? null : "back"} onLeft={onBack} />
       <div className={wide ? "os-scroll" : undefined}
         style={{ flex: 1, minHeight: 0, overflowY: wide ? "auto" : undefined, scrollbarWidth: "none", padding: `2px 16px ${wide ? 20 : showActs ? 100 : 24}px`, display: "grid", alignContent: "start", gridTemplateColumns: "minmax(0,1fr)", gridAutoRows: "max-content", gap: 12 }}>
         <section style={{ borderRadius: 20, padding: 14, background: X.card, boxShadow: CARD_SH }}>
@@ -99,7 +99,7 @@ export function IssueDetail({ item, worker, access, wide, onBack, onAsk }: {
           </OsNote>
         ) : null}
         <Group t="Work" icon={Package} rows={[
-          { k: "PO number", v: item.poNo, icon: FileText },
+          { k: "PO number", v: item.customerPoNo, icon: FileText },
           { k: "Product", v: productLine(item), icon: Sofa },
           { k: "Item", v: item.itemLabel, icon: Puzzle },
         ]} />

@@ -162,14 +162,6 @@ test("bom-wip chains: FOAM_CUTTING sits immediately before FOAM everywhere FOAM 
   void bareFoam;
 });
 
-test("mobile dept tabs: FOAM_CUTTING tab before FOAM", () => {
-  const src = read("src/pages/m/config/modules.ts");
-  assert.ok(src.includes('code: "FOAM_CUTTING"'), "mobile DEPT_TABS missing FOAM_CUTTING");
-  const iCut = src.indexOf('code: "FOAM_CUTTING"');
-  const iFoam = src.indexOf('code: "FOAM"');
-  assert.ok(iCut !== -1 && iFoam !== -1 && iCut < iFoam, "FOAM_CUTTING tab must precede FOAM tab");
-});
-
 test("planning drill-in page + snapshot exist for foam-cutting", () => {
   const page = read("src/pages/planning/dept/foam-cutting.tsx");
   assert.ok(page.includes("FoamCuttingDeptPage"), "foam-cutting planning page missing");

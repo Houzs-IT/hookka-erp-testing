@@ -1,5 +1,5 @@
-export const SOFA_PO = { id: "po-sofa", poNo: "PO-SOFA", productName: "Sofa 1A", productCode: "5530-1A", sizeLabel: "", salesOrderNo: "SO-1", quantity: 1 };
-export const BED_PO = { id: "po-bed", poNo: "PO-BED", productName: "Bedframe", productCode: "1013", sizeLabel: "King", salesOrderNo: "SO-2", quantity: 2 };
+export const SOFA_PO = { id: "po-sofa", poNo: "PO-SOFA", customerPOId: "PO-009001", productName: "Sofa 1A", productCode: "5530-1A", sizeLabel: "", salesOrderNo: "SO-1", quantity: 1 };
+export const BED_PO = { id: "po-bed", poNo: "PO-BED", customerPOId: "PO-009002", productName: "Bedframe", productCode: "1013", sizeLabel: "King", salesOrderNo: "SO-2", quantity: 2 };
 export const OFFICE_USER = { id: "u-office", displayName: "Office Amy" };
 
 export const WIP = {
@@ -212,6 +212,11 @@ export function makeFakeDb({ cards = defaultCards(), slots = [], workers = defau
         .filter((c) => c.departmentCode === "FAB_SEW" && args.includes(c.productionOrderId))
         .map((c) => ({ production_order_id: c.productionOrderId, wip_label: c.wipLabel }));
     }
+    if (/^SELECT id, customer_po_id FROM production_orders WHERE id IN/i.test(text)) {
+      return orders
+        .filter((o) => args.includes(o.id))
+        .map((o) => ({ id: o.id, customer_po_id: o.customerPOId ?? null }));
+    }
     if (/^SELECT id, po_no, sales_order_no, customer_po_id, product_code, quantity FROM production_orders WHERE org_id = [?] AND id IN/i.test(text)) {
       return orders
         .filter((o) => args.slice(1).includes(o.id))
@@ -246,6 +251,15 @@ export function makeFakeDb({ cards = defaultCards(), slots = [], workers = defau
       // Aliases come back camelCased, as the Postgres adapter (db-pg.ts toCamel) returns them.
       const aliases = [...text.matchAll(/AS (\w+)/gi)].map((m) => m[1].replace(/_([a-z])/g, (_, c) => c.toUpperCase()));
       return [Object.fromEntries(aliases.map((alias, i) => [alias, String(values[i])]))];
+    }
+    if (/^SELECT \* FROM outsource_issues WHERE org_id = \? AND \(LOWER\(po_no\) LIKE/i.test(text)) {
+      const term = args[1].replaceAll("%", "");
+      const searchesCustomerPo = /production_order_id IN \(SELECT id FROM production_orders WHERE LOWER\(COALESCE\(customer_po_id/i.test(text);
+      return state.issues.filter((i) => {
+        const order = orders.find((o) => o.id === i.production_order_id);
+        const cells = [i.po_no, i.product_name, i.product_code, i.item_label, i.worker_name, searchesCustomerPo ? order?.customerPOId : ""];
+        return cells.some((cell) => String(cell ?? "").toLowerCase().includes(term));
+      });
     }
     if (/^SELECT \* FROM outsource_issues WHERE/i.test(text)) {
       return state.issues.filter((i) => i.org_id === args[0]);

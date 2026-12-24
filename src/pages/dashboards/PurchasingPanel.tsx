@@ -64,7 +64,7 @@ export function PurchasingPanel({ period }: { period: Period }) {
   const trendMonths = useMemo(() => Array.from({ length: 6 }, (_, i) => shiftMonth(lastYm, i - 5)), [lastYm]);
   const revMonths = useMemo(() => [...new Set([...[1, 2, 3].map((i) => shiftMonth(trendMonths[0], -i)), ...trendMonths, ...months, ...prevMonths])].filter((m) => m <= today.slice(0, 7)).sort(), [trendMonths, months, prevMonths, today]);
 
-  const { data: ov } = useCachedJson<Overview>(`/api/dashboard/overview?period=${key}`);
+  const { data: ov } = useCachedJson<Overview>(`/api/dashboard/overview?period=${key}`, 300, { retryStale: true });
   const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices");
   // Raw-material stock = the P&L's closing stock from the latest stock take
   // (GET /api/accounting/cost-structure, the source Costing uses).

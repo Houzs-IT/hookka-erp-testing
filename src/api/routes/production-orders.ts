@@ -68,7 +68,8 @@ import { type SequenceCard } from "../lib/sequence-lock";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
 import { runGroupedInOrder } from "../lib/ordered-batch";
 import { isRecordingGap, type UnlockReasonCode } from "../lib/sequence-unlock-reasons";
-import { salesOrderScopeSql, isCustomerScoped } from "../lib/customer-scope";
+import { filterPayload, foreignCustomerIds, isCustomerScoped, salesOrderScopeSql } from "../lib/customer-scope";
+import type { CustomerScope } from "../lib/customer-scope";
 import {
   ensureStockOrderSchema,
   stockPieceStatements,
@@ -91,6 +92,7 @@ import { getOrgId } from "../lib/tenant";
 import {
   poListCacheVersion,
   bumpPoListCacheVersion,
+  predatesOwnPoWrite,
 } from "../lib/po-list-cache";
 import { loadLeadTimeSettings } from "../lib/lead-times";
 import { refreshCurrentDepartment } from "../lib/po-current-department";
@@ -117,6 +119,7 @@ import {
   ensurePiecePicsForJc,
   fetchAllPOs,
   fetchFilteredPOs,
+  fetchMinimalPOBatches,
   fetchFreshMinimalPO,
   fetchPO,
   fetchPaginatedPOs,
@@ -137,6 +140,7 @@ import {
 } from "./production-orders/_helpers";
 import type {
   JobCardRow,
+  MinimalPOOut,
   OverdueBreakdownRow,
   OverduePoRow,
   PiecePicRow,
@@ -922,6 +926,30 @@ app.get("/report-summary", async (c) => {
   });
 });
 
+// The list reply as JSON text, one chunk per batch of orders.
+async function* poListJson(
+  db: D1Database,
+  batches: AsyncIterable<MinimalPOOut[]>,
+  scope: CustomerScope | null,
+): AsyncGenerator<string> {
+  let json = '{"success":true,"data":[';
+  let total = 0;
+  for await (const batch of batches) {
+    await attachCustomerSO(
+      db,
+      batch as Array<{ salesOrderId: string; consignmentOrderId: string; customerSO: string }>,
+    );
+    // The filter customerScopeMiddleware applies to whole replies: the SQL scope
+    // goes by sales order, so it keeps another salesperson's consignment orders.
+    const rows = scope ? (filterPayload(batch, scope, false).value as MinimalPOOut[]) : batch;
+    if (rows.length === 0) continue;
+    yield json + (total > 0 ? "," : "") + JSON.stringify(rows).slice(1, -1);
+    json = "";
+    total += rows.length;
+  }
+  yield `${json}],"total":${total}}`;
+}
+
 app.get("/", async (c) => {
   const statusParam = c.req.query("status");
   const statuses = statusParam
@@ -1080,6 +1108,48 @@ app.get("/", async (c) => {
     return c.json({ success: true, data, total: data.length });
   }
 
+  // History list ("Clear all" drops excludeCompleted): every order ever made
+  // with its cards. As one string it failed on prod (`Invalid string length`,
+  // 7,851 orders / 105k cards, 2026-12-24), so it is streamed in batches and
+  // skips the snapshot + KV caches, which both need the whole body.
+  if (!paginate && minimal && includeJobCards && !jobCardsLite && !excludeCompleted) {
+    const chunks = poListJson(
+      c.var.DB,
+      fetchMinimalPOBatches(
+        c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,
+        deptFilter, dueFrom, dueTo, catFilter, excludeCompleted, null, poCustomerScope,
+      ),
+      await foreignCustomerIds(c),
+    );
+    // Read the first batch before the 200 leaves, so a dead database still answers 5xx.
+    const first = await chunks.next();
+    const enc = new TextEncoder();
+    c.set("rowsCustomerScoped", true); // done per batch in poListJson
+    let cancelled = false;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start: (ctl) => ctl.enqueue(enc.encode(first.value ?? "")),
+        async pull(ctl) {
+          try {
+            const { value, done } = await chunks.next();
+            if (done) ctl.close();
+            else ctl.enqueue(enc.encode(value));
+          } catch (err) {
+            if (cancelled) return;
+            // The 200 has already left; a cut-off body makes the client's parse fail.
+            console.error("[poList stream] failed", err);
+            ctl.error(err);
+          }
+        },
+        async cancel() {
+          cancelled = true;
+          await chunks.return(undefined);
+        },
+      }),
+      { headers: { "Content-Type": "application/json" } },
+    );
+  }
+
   // Builds the full non-paginated list payload through the snapshot layer.
   // `swr` selects serve-stale-while-revalidate: true on the user-facing path
   // (a stale snapshot returns instantly, refresh runs in background); false
@@ -1181,6 +1251,7 @@ app.get("/", async (c) => {
   let cacheKeyForWrite: string | null = null;
   let bodyKeyForWrite: string | null = null;
   let versionAtRead: string | null = null;
+  let afterOwnWrite = false;
   if (kvCache && !isCustomerScoped(c)) {
     const version = await poListCacheVersion(c, orgId);
     versionAtRead = version;
@@ -1192,8 +1263,10 @@ app.get("/", async (c) => {
           value: string | null;
           metadata: { v?: string; h?: string } | null;
         } | null;
-        if (got && got.value !== null) {
-          const isFresh = got.metadata?.v === version;
+        const isFresh = got?.metadata?.v === version;
+        afterOwnWrite =
+          !isFresh && (await predatesOwnPoWrite(c, orgId, got?.metadata?.v));
+        if (got && got.value !== null && !afterOwnWrite) {
           if (!isFresh) {
             schedulePoListBodyRefresh(c, orgId, bodyKey, () =>
               buildListPayload(false),
@@ -1240,7 +1313,7 @@ app.get("/", async (c) => {
     // auto-recomputes. The KV layer above sits in front as the edge cache;
     // since 2026-07-03 it stores the body under a stable key with the org
     // version in metadata so version mismatches serve stale instantly.
-    const cached = await buildListPayload(true);
+    const cached = await buildListPayload(!afterOwnWrite);
     const body = JSON.stringify(cached);
     const h = await poListBodyHash(body);
     if (bodyKeyForWrite && kvCache) {
@@ -3921,7 +3994,6 @@ export {
   cascadeCNReversalToCO,
   ensurePiecePicsRackingColumn,
   rowToMinimalPO,
-  warmPoListDeliveryVariant,
   warmPoListPlanningVariant,
   warmPoListDeptVariant,
 } from "./production-orders/_helpers";

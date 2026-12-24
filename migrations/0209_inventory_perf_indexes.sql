@@ -15,9 +15,8 @@
 --     fetchPiecesDoneByJc GROUP BY over the largest table (partial: matches the
 --     `pic1_id IS NOT NULL` predicate exactly, keeps the index small).
 --   • products(org_id, status)             — the ACTIVE-products read.
---   • {job_cards, production_orders, delivery_orders, delivery_order_items,
---      consignment_notes, consignment_items}(updated_at) — the every-request
---     freshness probe's per-table MAX(updated_at).
+--   • {job_cards, production_orders, delivery_orders}(updated_at) — the
+--     every-request freshness probe's per-table MAX(updated_at).
 --
 -- NOTE: Hookka deploys do NOT replay migration files — this file is INERT on
 -- prod. The indices reach prod ONLY via the runtime self-apply in
@@ -42,12 +41,3 @@ CREATE INDEX IF NOT EXISTS idx_production_orders_updated_at
 
 CREATE INDEX IF NOT EXISTS idx_delivery_orders_updated_at
   ON delivery_orders (updated_at);
-
-CREATE INDEX IF NOT EXISTS idx_delivery_order_items_updated_at
-  ON delivery_order_items (updated_at);
-
-CREATE INDEX IF NOT EXISTS idx_consignment_notes_updated_at
-  ON consignment_notes (updated_at);
-
-CREATE INDEX IF NOT EXISTS idx_consignment_items_updated_at
-  ON consignment_items (updated_at);

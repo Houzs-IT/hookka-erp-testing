@@ -397,7 +397,10 @@ export async function listFinishedPieces(
 /** The orders that hold the pieces of each OUT line the stock without an order
  *  is too short for. An IN gives to the earliest delivery first, so an OUT takes
  *  from the latest first; pieces under the line's own code go before shared ones.
- *  `picked` is that choice, `orders` everything that could be chosen. */
+ *  `picked` is that choice, `orders` everything that could be chosen. A piece
+ *  with the line's code and another special order is listed last and only a
+ *  person picks it: a note typed on the order ("OTHER: …") cannot be chosen as
+ *  the line's special at all (BUG-2026-12-24-905). */
 export async function loadOutOrders(rawDb: D1Database, orgId: string, short: ShortLine[], taken: string[]): Promise<OutOrders[]> {
   const db = freshReads(rawDb);
   await ensureTables(db);
@@ -416,17 +419,24 @@ export async function loadOutOrders(rawDb: D1Database, orgId: string, short: Sho
     const key = spareKey(spec);
     const orders = pieces.flatMap(({ o, card, spec: own, want }) => {
       if (card.departmentCode !== spec.deptCode) return [];
-      if (!(own && spareKey(own) === key) && !(want && spareFits(spec, want))) return [];
+      const same = (own && spareKey(own) === key) || (want && spareFits(spec, want));
+      if (!same && card.wipLabel !== spec.wipCode) return [];
       const reason = taken.includes(card.id) ? "Already on another line" : outProblem(o, card);
-      return [{ piece: finished(book, o, card, reason), shared: card.wipLabel !== spec.wipCode && o.fromStock.get(card.id)?.wipCode !== spec.wipCode }];
+      const piece = finished(book, o, card, reason);
+      if (!same) {
+        // What is left of a set goes to dead stock under the line's special, which is not this piece's.
+        const whole = reason || (piece.qty > need ? `Take all ${piece.qty} together` : "");
+        return [{ piece: { ...piece, reason: whole, otherSpecial: str(col(o.row, "special_order")) || "No special order" }, other: true, shared: true }];
+      }
+      return [{ piece, other: false, shared: card.wipLabel !== spec.wipCode && o.fromStock.get(card.id)?.wipCode !== spec.wipCode }];
     });
-    orders.sort((x, y) => Number(!!x.piece.reason) - Number(!!y.piece.reason) || Number(x.shared) - Number(y.shared) ||
+    orders.sort((x, y) => Number(x.other) - Number(y.other) || Number(!!x.piece.reason) - Number(!!y.piece.reason) || Number(x.shared) - Number(y.shared) ||
       (y.piece.deliveryDate ?? "9999").localeCompare(x.piece.deliveryDate ?? "9999") || y.piece.poNo.localeCompare(x.piece.poNo));
     const picked: string[] = [];
     let left = need;
-    for (const { piece } of orders) {
+    for (const { piece, other } of orders) {
       if (left <= 0) break;
-      if (piece.reason || used.has(piece.jobCardId)) continue;
+      if (other || piece.reason || used.has(piece.jobCardId)) continue;
       picked.push(piece.jobCardId);
       used.add(piece.jobCardId);
       left -= piece.qty;

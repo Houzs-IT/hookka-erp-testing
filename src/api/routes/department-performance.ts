@@ -41,7 +41,7 @@ import {
   writeEmployeeStateSnapshot,
   type EmployeeStateMetrics,
 } from "../lib/employee-state-snapshot";
-import { helperWorkerIds } from "../lib/efficiency-allowance";
+import { helperScanDays, helperWorkerIds, loadApprovedExtraTime } from "../lib/efficiency-allowance";
 
 const app = new Hono<Env>();
 
@@ -277,7 +277,8 @@ app.get("/", async (c) => {
   // v2 (2026-11-21): workerCount = employed people present (one employment rule).
   // v3 (2026-12-09): efficiencyPct became Overall — old v2 rows carry the helpers-out figure.
   // v4 (2026-12-20): workerCount (Present) also counts people who punched in.
-  const cacheKey = `v4&from=${fromStr}&to=${toStr}&dept=${departmentCode ?? ""}&cat=${category ?? ""}`;
+  // v5 (2026-12-24): isHelper looks at the whole day, not one department.
+  const cacheKey = `v5&from=${fromStr}&to=${toStr}&dept=${departmentCode ?? ""}&cat=${category ?? ""}`;
   const _snap_check = await Promise.all([
     readSnapshot(c.var.DB, snapConfig, orgId, cacheKey),
     getSourceSignature(c.var.DB, snapConfig.sourceTables),
@@ -373,7 +374,7 @@ app.get("/", async (c) => {
 
 // ---------------------------------------------------------------------------
 // The computation behind GET / — exported so the KPI "Department efficiency"
-// (src/api/lib/kpi-metrics.ts) reads EXACTLY this figure for a department and
+// (src/api/lib/kpi-metrics.ts) takes its minutes from here for a department and
 // month (owner 2026-12-04: "KPI 也要根据department perfomance … 是看部门"). Pure
 // read: no snapshot read/write, no employee-state capture — the route does those.
 // ---------------------------------------------------------------------------
@@ -805,6 +806,9 @@ export async function computeDepartmentPerformance(
   // Helpers / 杂工 (owner 2026-11-11): kept in the hours, left out of production
   // efficiency, no personal efficiency. Before is_helper exists: nobody.
   const helperIds = await helperWorkerIds(c.var.DB);
+  // Unreadable extra time: card scans alone, so the KPI page still loads.
+  const extraTime = await loadApprovedExtraTime(c.var.DB, fromStr, toStr).catch(() => []);
+  const scanDays = await helperScanDays(c.var.DB, helperIds, fromStr, toStr, extraTime);
   // Production efficiency (helpers out) and Overall (everyone), % to one decimal.
 // Owner 2026-12-09 「全场都show overall helper 也要有output的」: Overall everywhere — helpers count on both sides and have their own efficiency.
   // efficiencyPct is therefore the Overall figure; the helper minutes stay as data.
@@ -828,8 +832,8 @@ export async function computeDepartmentPerformance(
             w.workingMinutes > 0
               ? Math.round((w.productionMinutes / w.workingMinutes) * 1000) / 10
               : 0,
-          // A helper who scanned that day is a worker that day (owner 2026-11-18).
-          ...(helperIds.has(w.workerId) && w.productionMinutes <= 0 ? { isHelper: true } : {}),
+          // A helper who scanned that day, in any department, is a worker that day (owner 2026-11-18).
+          ...(helperIds.has(w.workerId) && !scanDays.has(`${w.workerId}|${date.slice(0, 10)}`) ? { isHelper: true } : {}),
           jobs: w.jobs
             .slice()
             .sort((a, b) => b.productionMinutes - a.productionMinutes),

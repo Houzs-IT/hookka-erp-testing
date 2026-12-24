@@ -374,6 +374,9 @@ Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod �
 - [ ] Owner to load the first spare pieces after release.
 ## 🔵 Production Folders removed (owner 2026-12-24, unused feature, chore/remove-production-folders)
 - [ ] Folders pages, `/api/production-folders`, "Save to Folder" on the batch toolbar, sidebar entry, AI Connector actions and guides removed. `/production/folders` and `/production/folders/:id` redirect to `/production`. Tables `production_folders` / `folder_job_cards` and their data are kept. Draft PR, not merged, not deployed.
+## 2026-12-24: customer price list
+
+- [ ] Customer price list PDF (Customers, Export Quotation): remove Description, show the product photo. Photos come from Products, Catalog (one cover per model). Built for every customer; the owner sees the PDF on staging before it goes live.
 
 ## 🔵 Every department locked by the BOM on every product; nothing waits for Fibre (owner 2026-12-23, fix/lock-looks-through-fibre, BUG-2026-12-23-849)
 
@@ -8289,6 +8292,7 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 - [ ] A dropped connection must not show "0 to make" (BUG-2026-12-24-892); leg has to be picked; staging
 - [ ] A finished order from stock is found in the sheet's own Search box; SO ID is the customer's order (BUG-2026-12-24-893); staging
 - [ ] Inventory product panel: pieces on hand per variant with their orders; total value RMNaN (BUG-2026-12-24-894, also on production); staging, then main on the owner's OK
+- [ ] Owner approved for the live system: list items 1 to 5, 8 and 10 (stock in and out, WIP and FG, adjustments, stock take, inventory, Swap, Damaged, retry). Production Orders (6) and MRP WIP by department (7) stay on staging only (`src/lib/production-orders-switch.ts`). 9 (search and stock date in the production sheet) approved later the same day, "except MRP and WIP by department". Asked: whether that opens 6 too; kept off until he answers
 - [ ] Fastest way to count stock for every situation: propose a design
 - [ ] Review the UI of all functions and check the rest of the system for problems
 - [ ] FG out of a piece an order owns; a lower Stock Take count of pieces orders own

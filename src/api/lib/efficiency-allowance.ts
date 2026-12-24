@@ -65,6 +65,13 @@ export type WorkerMonthlyEfficiency = {
    * figures (KPI production efficiency) leave them out.
    */
   isHelper?: boolean;
+  /**
+   * The production hours that count toward the pooled KPIs (production and
+   * department efficiency, HK-0226 follow-up 24 Dec 2026): all of prodHours for
+   * a worker, but for a helper only the days he scanned. A helper's unscanned
+   * days are out, as they are for his own figure.
+   */
+  countedProdHours: number;
 };
 
 /**
@@ -243,6 +250,40 @@ export async function loadApprovedExtraTime(
 }
 
 /**
+ * The days (`workerId|YYYY-MM-DD`) each helper completed a job card or had
+ * approved extra time, in ANY department: on those days he counts as a worker
+ * everywhere he clocked (owner 2026-11-18).
+ */
+export async function helperScanDays(
+  db: DbLike,
+  helpers: ReadonlySet<string>,
+  periodStart: string,
+  periodEnd: string,
+  extraTime: PerfExtraTimeRow[],
+): Promise<Set<string>> {
+  const days = new Set<string>();
+  if (!helpers.size) return days;
+  const ids = [...helpers];
+  const ph = ids.map(() => "?").join(",");
+  const scans = await db
+    .prepare(
+      `SELECT pic1Id, pic2Id, completedDate FROM job_cards
+        WHERE status IN ('COMPLETED','TRANSFERRED') AND completedDate >= ? AND completedDate <= ?
+          AND (pic1Id IN (${ph}) OR pic2Id IN (${ph}))`,
+    )
+    .bind(periodStart, periodEnd, ...ids, ...ids)
+    .all<{ pic1Id: string | null; pic2Id: string | null; completedDate: string | null }>();
+  for (const r of scans.results ?? []) {
+    const d = String(r.completedDate ?? "").slice(0, 10);
+    for (const id of [r.pic1Id, r.pic2Id]) if (id && helpers.has(id)) days.add(`${id}|${d}`);
+  }
+  for (const x of extraTime) {
+    if (x.workerId && helpers.has(x.workerId)) days.add(`${x.workerId}|${String(x.date ?? "").slice(0, 10)}`);
+  }
+  return days;
+}
+
+/**
  * Month-cumulative efficiency per worker for [periodStart, periodEnd]
  * (inclusive YYYY-MM-DD). Returns one entry per worker seen in either the
  * job-card or working-hour data for the window.
@@ -318,26 +359,9 @@ export async function computeMonthlyEfficiencyByWorker(
   // is a worker on a day he scanned — those days' hours are his efficiency's
   // denominator; a day with no scan is a helper day and stays out.
   const helpers = await helperWorkerIds(db);
-  const helperScanDays = new Set<string>();
-  if (helpers.size) {
-    const ids = [...helpers];
-    const ph = ids.map(() => "?").join(",");
-    const scans = await db
-      .prepare(
-        `SELECT pic1Id, pic2Id, completedDate FROM job_cards
-          WHERE status IN ('COMPLETED','TRANSFERRED') AND completedDate >= ? AND completedDate <= ?
-            AND (pic1Id IN (${ph}) OR pic2Id IN (${ph}))`,
-      )
-      .bind(periodStart, periodEnd, ...ids, ...ids)
-      .all<{ pic1Id: string | null; pic2Id: string | null; completedDate: string | null }>();
-    for (const r of scans.results ?? []) {
-      const d = String(r.completedDate ?? "").slice(0, 10);
-      for (const id of [r.pic1Id, r.pic2Id]) if (id && helpers.has(id)) helperScanDays.add(`${id}|${d}`);
-    }
-    for (const x of await loadApprovedExtraTime(db, periodStart, periodEnd)) {
-      if (x.workerId && helpers.has(x.workerId)) helperScanDays.add(`${x.workerId}|${String(x.date ?? "").slice(0, 10)}`);
-    }
-  }
+  // Not caught: payslips read this, and a lost scan day would drop hours but keep their minutes.
+  const extraTime = helpers.size ? await loadApprovedExtraTime(db, periodStart, periodEnd) : [];
+  const scanDays = await helperScanDays(db, helpers, periodStart, periodEnd, extraTime);
   const prodHoursByWorker = new Map<string, number>();
   // A helper's production hours on the days he scanned: his efficiency's
   // denominator (prodHours keeps every hour — Production Hours are unchanged).
@@ -352,7 +376,7 @@ export async function computeMonthlyEfficiencyByWorker(
     days.add(r.date);
     if (productionDeptCodes.has(r.departmentCode)) {
       const h = typeof r.hours === "number" ? r.hours : Number(r.hours) || 0;
-      if (helpers.has(r.workerId) && helperScanDays.has(`${r.workerId}|${String(r.date).slice(0, 10)}`)) {
+      if (helpers.has(r.workerId) && scanDays.has(`${r.workerId}|${String(r.date).slice(0, 10)}`)) {
         helperScanHours.set(r.workerId, (helperScanHours.get(r.workerId) ?? 0) + h);
       }
       prodHoursByWorker.set(
@@ -383,7 +407,7 @@ export async function computeMonthlyEfficiencyByWorker(
       !isHelper && effHours > 0 && daysWithEntries > 0
         ? (prodMinutes / (effHours * 60)) * 100
         : null;
-    out.set(wid, { prodMinutes, prodHours, daysWithEntries, pct, isHelper });
+    out.set(wid, { prodMinutes, prodHours, daysWithEntries, pct, isHelper, countedProdHours: effHours });
   }
   return out;
 }

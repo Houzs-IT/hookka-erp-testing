@@ -1,13 +1,20 @@
+import { memoizeSelfApply, runSelfApply } from "./self-apply";
+
 export const PRODUCTION_ORDER_LINE_SQL = "COALESCE(po.source_line_no, po.lineNo)";
 
-let isSourceLineColumnEnsured = false;
+let sourceLineMemo: Promise<void> | null = null;
 
-export async function ensureProductionOrderSourceLine(db: D1Database): Promise<void> {
-  if (isSourceLineColumnEnsured) return;
-  await db
-    .prepare("ALTER TABLE production_orders ADD COLUMN IF NOT EXISTS source_line_no INTEGER")
-    .run();
-  isSourceLineColumnEnsured = true;
+export function ensureProductionOrderSourceLine(db: D1Database): Promise<void> {
+  return memoizeSelfApply(
+    () => sourceLineMemo,
+    (p) => {
+      sourceLineMemo = p;
+    },
+    () =>
+      runSelfApply(db, "production-order-source-line", [
+        "ALTER TABLE production_orders ADD COLUMN IF NOT EXISTS source_line_no INTEGER",
+      ]),
+  );
 }
 
 export interface OrderLineItem {

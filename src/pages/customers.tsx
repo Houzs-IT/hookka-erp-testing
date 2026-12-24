@@ -87,6 +87,7 @@ import { useDiscardGuard, useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { figureOrDash } from "@/lib/loading-figure";
 import { CheckboxMultiSelect } from "@/components/checkbox-multi-select";
 import { pickQuotationModels, quotationModelOptions } from "@/lib/quotation-model-filter";
+import { familyOf } from "@/lib/product-family";
 
 type CustomerMutationResponse =
   | { success: true; data: Customer }
@@ -693,10 +694,10 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
       const { default: generateCustomerQuotationPdfV2 } = await import(
         "@/lib/generate-customer-quotation-pdf-v2"
       );
-      const doc = generateCustomerQuotationPdfV2({
-        ...pickQuotationModels(json.data, quotationModels, productById),
-        letterhead,
-      });
+      const picked = pickQuotationModels(json.data, quotationModels, productById);
+      const { loadModelPhotos } = await import("@/lib/model-photos");
+      const photos = await loadModelPhotos(picked.products.map((p) => familyOf(p.code) || p.code));
+      const doc = generateCustomerQuotationPdfV2({ ...picked, letterhead, photos });
       const safeCode = (json.data.customer.code || customerName).replace(
         /[^a-zA-Z0-9_-]+/g,
         "_",
@@ -815,10 +816,10 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
       const { default: generateCustomerQuotationPdfV2 } = await import(
         "@/lib/generate-customer-quotation-pdf-v2"
       );
-      const doc = generateCustomerQuotationPdfV2({
-        ...pickQuotationModels(json.data, quotationModels, productById),
-        letterhead,
-      });
+      const picked = pickQuotationModels(json.data, quotationModels, productById);
+      const { loadModelPhotos } = await import("@/lib/model-photos");
+      const photos = await loadModelPhotos(picked.products.map((p) => familyOf(p.code) || p.code));
+      const doc = generateCustomerQuotationPdfV2({ ...picked, letterhead, photos });
       const safeCode = (json.data.customer.code || customerName).replace(
         /[^a-zA-Z0-9_-]+/g,
         "_",
