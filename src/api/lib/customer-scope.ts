@@ -212,6 +212,9 @@ export async function customerScopeMiddleware(
 
   const scope = await foreignCustomerIds(c);
   if (scope === null) return; // unscoped role — untouched
+  // A streamed list ran filterPayload on each batch itself: re-reading it here
+  // would build the one big string the stream exists to avoid.
+  if ((c as unknown as { get: (k: string) => unknown }).get("rowsCustomerScoped") === true) return;
 
   const res = c.res;
   if (!res || res.status !== 200) return;

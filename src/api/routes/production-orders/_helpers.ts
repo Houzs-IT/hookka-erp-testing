@@ -1604,7 +1604,8 @@ export async function attachSofaGroupSpecials(db: D1Database, pos: SofaGroupPo[]
   }
 }
 
-export async function fetchFilteredPOs(
+// The queries and lookup maps fetchFilteredPOs and fetchMinimalPOBatches share.
+async function preparePoList(
   db: D1Database,
   orgId: string,
   statuses: string[] | null,
@@ -1632,10 +1633,7 @@ export async function fetchFilteredPOs(
   // Top-bar search (HK-0225): match the nine searchable fields in SQL. Null = no search.
   searchTerm: string | null = null,
   searchLimit: number = SEARCH_ROW_CAP,
-  // Minimal + job cards only: hand the orders over PO_BATCH at a time and return
-  // [], so the history list never holds every job card (or its JSON) at once.
-  onBatch: ((batch: MinimalPOOut[]) => Promise<void>) | null = null,
-): Promise<ProductionOrderOut[] | MinimalPOOut[]> {
+) {
   // Load the (category, deptCode) → days map once per request. Drives the
   // derived `expectedDueDate` field on each JC — the FE compares it
   // against the persisted `dueDate` to flip the Production overview cell
@@ -1992,6 +1990,54 @@ export async function fetchFilteredPOs(
   ]);
   const siblingsByGroupKey = siblingsIdx?.byGroupKey ?? null;
   const baseModelByProductCode = siblingsIdx?.baseModelByProductCode ?? null;
+  return {
+    poStmt, jcSource, jcWhereDept, jcWhereBinds, jcNarrowWhere, jcNarrowBinds, hasFilter, hasScope,
+    leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode,
+  };
+}
+
+// The minimal list with job cards, PO_BATCH orders at a time, so the history
+// list never holds every job card (or its JSON) at once. Orders and piece
+// counts are read once up front, the cards per batch.
+export async function* fetchMinimalPOBatches(
+  ...args: Parameters<typeof preparePoList>
+): AsyncGenerator<MinimalPOOut[]> {
+  const PO_BATCH = 500;
+  const [db, orgId, , , , , deptFilter = null] = args;
+  const {
+    poStmt, jcSource, jcWhereDept, jcWhereBinds,
+    leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode,
+  } = await preparePoList(...args);
+  const poRows = (await poStmt.all<ProductionOrderRow>()).results ?? [];
+  const piecesDoneByJc = await fetchPiecesDoneByJc(db, orgId, null);
+  for (let i = 0; i < poRows.length; i += PO_BATCH) {
+    const slice = poRows.slice(i, i + PO_BATCH);
+    const jcs = await fetchInChunks<JobCardRow>(
+      db,
+      (holes) =>
+        deptFilter
+          ? `SELECT * FROM ${jcSource}${jcWhereDept} AND jc.productionOrderId IN (${holes})`
+          : `SELECT * FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes})`,
+      slice.map((p) => p.id),
+      deptFilter ? jcWhereBinds : [orgId],
+      [],
+      PO_BATCH,
+    );
+    const jcByPoId = groupJobCardsByPoId(jcs);
+    yield slice.map((p) =>
+      rowToMinimalPO(p, [], piecesDoneByJc, leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode, deptFilter, null, jcByPoId),
+    );
+  }
+}
+
+export async function fetchFilteredPOs(
+  ...args: Parameters<typeof preparePoList>
+): Promise<ProductionOrderOut[] | MinimalPOOut[]> {
+  const [db, orgId, , includeJobCards, , minimal = false, deptFilter = null] = args;
+  const {
+    poStmt, jcSource, jcWhereDept, jcWhereBinds, jcNarrowWhere, jcNarrowBinds, hasFilter, hasScope,
+    leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode,
+  } = await preparePoList(...args);
 
   if (!includeJobCards) {
     const pos = await poStmt.all<ProductionOrderRow>();
@@ -2013,29 +2059,6 @@ export async function fetchFilteredPOs(
   // progress display. It scopes by jobCardId IN (...) so the cost is bound
   // by the JC set we already loaded, not the full piece_pics table.
   if (minimal) {
-    if (onBatch) {
-      const PO_BATCH = 500;
-      const poRows = (await poStmt.all<ProductionOrderRow>()).results ?? [];
-      const piecesDoneByJc = await fetchPiecesDoneByJc(db, orgId, null);
-      for (let i = 0; i < poRows.length; i += PO_BATCH) {
-        const slice = poRows.slice(i, i + PO_BATCH);
-        const holes = slice.map(() => "?").join(",");
-        const jcSql = deptFilter
-          ? `SELECT * FROM ${jcSource}${jcWhereDept} AND jc.productionOrderId IN (${holes})`
-          : `SELECT * FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes})`;
-        const jcs = await db
-          .prepare(jcSql)
-          .bind(...(deptFilter ? jcWhereBinds : [orgId]), ...slice.map((p) => p.id))
-          .all<JobCardRow>();
-        const jcByPoId = groupJobCardsByPoId(jcs.results ?? []);
-        await onBatch(
-          slice.map((p) =>
-            rowToMinimalPO(p, [], piecesDoneByJc, leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode, deptFilter, null, jcByPoId),
-          ),
-        );
-      }
-      return [];
-    }
     if (deptFilter) {
       // Binds come from jcWhereBinds (8 for FAB_CUT, 11 for every other
       // dept) so the SQL and its placeholders can't drift — see the
@@ -5641,77 +5664,8 @@ export function slimJobCardsToPlanningLite(pos: unknown[]): void {
   }
 }
 
-// ── Pre-warm the delivery page's heavy PO-list snapshot (perf 2026-07-13) ─────
-// The delivery page fetches `/api/production-orders?fields=minimal&include=jobCards`.
-// When its snapshot row is EMPTY (right after a deploy busts the caches, or the
-// very first read of the day) the handler cold-computes fetchFilteredPOs over
-// every PO + job card — ~20MB, ~25s — as a BLOCKING request. Once a stale
-// snapshot exists the read is instant (serve-stale + background refresh), so the
-// only 25s hit is the empty-snapshot case. A cron calls this every few minutes
-// so a snapshot always exists and users never hit the empty-blocking recompute.
-//
-// The stored payload is BYTE-IDENTICAL to the live handler: same fetchFilteredPOs
-// with the delivery variant's exact params, same attachCustomerSO, same snapshot
-// table + cache key. No figure changes — only the timing of the recompute moves
-// off the request path (owner red line: input/output figures must stay exact).
-// withSnapshot with
-// no SWR option = compute-fresh-and-store when stale/empty, return cached when
-// already fresh, so a warm tick is a cheap no-op when nothing changed.
-export async function warmPoListDeliveryVariant(
-  c: Context<Env>,
-  orgId: string,
-): Promise<{ rows: number }> {
-  const { withSnapshot } = await import("../../lib/snapshot");
-  // Must equal the delivery page's request key. snapshotCacheKey is the sorted
-  // "&"-joined query string of `?fields=minimal&include=jobCards`.
-  const snapshotCacheKey = "fields=minimal&include=jobCards";
-  const result = await withSnapshot<{
-    success: true;
-    data: unknown[];
-    total: number;
-  }>(
-    c.var.DB,
-    {
-      tableName: "production_orders_list_snapshot",
-      sourceTables: ["production_orders", "job_cards", "sales_orders", "consignment_orders"],
-    },
-    orgId,
-    async () => {
-      const data = await fetchFilteredPOs(
-        c.var.DB,
-        orgId,
-        null, // statuses
-        true, // includeJobCards
-        false, // includeArchive
-        true, // minimal
-        null, // deptFilter
-        null, // dueFrom
-        null, // dueTo
-        null, // catFilter
-        false, // excludeCompleted
-      );
-      await attachCustomerSO(
-        c.var.DB,
-        data as Array<{
-          salesOrderId: string;
-          consignmentOrderId: string;
-          customerSO: string;
-        }>,
-      );
-      return { success: true, data, total: data.length };
-    },
-    snapshotCacheKey,
-    c,
-    // No SWR: force the compute+store on the cron (this IS the off-request path).
-    undefined,
-  );
-  return { rows: result?.total ?? 0 };
-}
-
 // ── Pre-warm the PLANNING page's PO-list snapshot (perf 2026-07-14) ───────────
-// Planning fetches `?fields=minimal&include=jobCards&excludeCompleted=true` — a
-// DIFFERENT snapshot key from the delivery variant above (excludeCompleted flips
-// it), so warmPoListDeliveryVariant does NOT keep it warm. Its snapshot went
+// Planning fetches `?fields=minimal&include=jobCards&excludeCompleted=true`. Its snapshot went
 // empty/stale between production writes → the first planning load of the window
 // cold-computed ~10MB / ~8s as a BLOCKING request (measured on prod 2026-07-14).
 // Warming this exact variant every cron tick means planning always finds a

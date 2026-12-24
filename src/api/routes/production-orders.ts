@@ -67,7 +67,8 @@ import { type SequenceCard } from "../lib/sequence-lock";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
 import { runGroupedInOrder } from "../lib/ordered-batch";
 import { isRecordingGap, type UnlockReasonCode } from "../lib/sequence-unlock-reasons";
-import { salesOrderScopeSql, isCustomerScoped } from "../lib/customer-scope";
+import { filterPayload, foreignCustomerIds, isCustomerScoped, salesOrderScopeSql } from "../lib/customer-scope";
+import type { CustomerScope } from "../lib/customer-scope";
 import {
   ensureStockOrderSchema,
   STOCK_CUSTOMER_ID,
@@ -116,6 +117,7 @@ import {
   ensurePiecePicsForJc,
   fetchAllPOs,
   fetchFilteredPOs,
+  fetchMinimalPOBatches,
   fetchFreshMinimalPO,
   fetchPO,
   fetchPaginatedPOs,
@@ -136,6 +138,7 @@ import {
 } from "./production-orders/_helpers";
 import type {
   JobCardRow,
+  MinimalPOOut,
   OverdueBreakdownRow,
   OverduePoRow,
   PiecePicRow,
@@ -921,6 +924,30 @@ app.get("/report-summary", async (c) => {
   });
 });
 
+// The list reply as JSON text, one chunk per batch of orders.
+async function* poListJson(
+  db: D1Database,
+  batches: AsyncIterable<MinimalPOOut[]>,
+  scope: CustomerScope | null,
+): AsyncGenerator<string> {
+  let json = '{"success":true,"data":[';
+  let total = 0;
+  for await (const batch of batches) {
+    await attachCustomerSO(
+      db,
+      batch as Array<{ salesOrderId: string; consignmentOrderId: string; customerSO: string }>,
+    );
+    // The filter customerScopeMiddleware applies to whole replies: the SQL scope
+    // goes by sales order, so it keeps another salesperson's consignment orders.
+    const rows = scope ? (filterPayload(batch, scope, false).value as MinimalPOOut[]) : batch;
+    if (rows.length === 0) continue;
+    yield json + (total > 0 ? "," : "") + JSON.stringify(rows).slice(1, -1);
+    json = "";
+    total += rows.length;
+  }
+  yield `${json}],"total":${total}}`;
+}
+
 app.get("/", async (c) => {
   const statusParam = c.req.query("status");
   const statuses = statusParam
@@ -1084,43 +1111,38 @@ app.get("/", async (c) => {
   // 7,851 orders / 105k cards, 2026-12-24), so it is streamed in batches and
   // skips the snapshot + KV caches, which both need the whole body.
   if (!paginate && minimal && includeJobCards && !jobCardsLite && !excludeCompleted) {
-    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-    const writer = writable.getWriter();
+    const chunks = poListJson(
+      c.var.DB,
+      fetchMinimalPOBatches(
+        c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,
+        deptFilter, dueFrom, dueTo, catFilter, excludeCompleted, null, poCustomerScope,
+      ),
+      await foreignCustomerIds(c),
+    );
+    // Read the first batch before the 200 leaves, so a dead database still answers 5xx.
+    const first = await chunks.next();
     const enc = new TextEncoder();
-    const write = (s: string) => writer.write(enc.encode(s));
-    const pump = async () => {
-      let total = 0;
-      try {
-        await write('{"success":true,"data":[');
-        await fetchFilteredPOs(
-          c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,
-          deptFilter, dueFrom, dueTo, catFilter, excludeCompleted, null,
-          poCustomerScope, null, undefined,
-          async (batch) => {
-            await attachCustomerSO(
-              c.var.DB,
-              batch as Array<{ salesOrderId: string; consignmentOrderId: string; customerSO: string }>,
-            );
-            const json = JSON.stringify(batch).slice(1, -1);
-            await write(total > 0 ? `,${json}` : json);
-            total += batch.length;
-          },
-        );
-        await write(`],"total":${total}}`);
-        await writer.close();
-      } catch (err) {
-        // The 200 has already left; a cut-off body makes the client's parse fail.
-        console.error("[poList stream] failed", err);
-        await writer.abort(err).catch(() => {});
-      }
-    };
-    const done = pump();
-    try {
-      c.executionCtx.waitUntil(done);
-    } catch {
-      /* no ExecutionContext (tests): the reader drives the stream */
-    }
-    return new Response(readable, { headers: { "Content-Type": "application/json" } });
+    c.set("rowsCustomerScoped", true); // done per batch in poListJson
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start: (ctl) => ctl.enqueue(enc.encode(first.value ?? "")),
+        async pull(ctl) {
+          try {
+            const { value, done } = await chunks.next();
+            if (done) ctl.close();
+            else ctl.enqueue(enc.encode(value));
+          } catch (err) {
+            // The 200 has already left; a cut-off body makes the client's parse fail.
+            console.error("[poList stream] failed", err);
+            ctl.error(err);
+          }
+        },
+        async cancel() {
+          await chunks.return(undefined);
+        },
+      }),
+      { headers: { "Content-Type": "application/json" } },
+    );
   }
 
   // Builds the full non-paginated list payload through the snapshot layer.
@@ -4121,7 +4143,6 @@ export {
   cascadeCNReversalToCO,
   ensurePiecePicsRackingColumn,
   rowToMinimalPO,
-  warmPoListDeliveryVariant,
   warmPoListPlanningVariant,
   warmPoListDeptVariant,
 } from "./production-orders/_helpers";

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { Hono } from "hono";
 
 const { default: productionOrders } = await import("../src/api/routes/production-orders.ts");
+const { customerScopeMiddleware } = await import("../src/api/lib/customer-scope.ts");
 
 const ORDERS = Array.from({ length: 1201 }, (_, i) => ({
   id: `po-${i}`,
@@ -14,6 +15,8 @@ const ORDERS = Array.from({ length: 1201 }, (_, i) => ({
   status: "COMPLETED",
   orgId: "hookka",
   quantity: 1,
+  // The first 600 belong to another salesperson's customer: a whole batch and part of the next.
+  customerName: i < 600 ? "Theirs" : "Mine",
 }));
 const cardsFor = (poId) =>
   ["FAB_CUT", "FOAM"].map((dept, sequence) => ({
@@ -24,10 +27,16 @@ const cardsFor = (poId) =>
     status: "COMPLETED",
   }));
 
+let failWhen = () => false; // (sql, nth job-card query) => throw?
+let cardQueries = 0;
+
 const db = {
   prepare(sql) {
     let args = [];
     const rows = () => {
+      if (/^SELECT \* FROM job_cards/.test(sql)) cardQueries++;
+      if (failWhen(sql, cardQueries)) throw new Error("db down");
+      if (/FROM customers WHERE salesperson_user_id/.test(sql)) return [{ id: "c-theirs", name: "Theirs" }];
       if (/^SELECT \* FROM production_orders WHERE/.test(sql)) return ORDERS;
       if (/^SELECT \* FROM job_cards/.test(sql)) {
         const ids = args.filter((a) => String(a).startsWith("po-"));
@@ -48,14 +57,19 @@ const db = {
   batch: async () => [],
 };
 
-async function get(query) {
+async function get(query, { role = "OFFICE", fail = () => false } = {}) {
+  failWhen = fail;
+  cardQueries = 0;
   const app = new Hono();
   app.use("*", async (c, next) => {
     c.set("DB", db);
     c.set("orgId", "hookka");
+    c.set("userRole", role);
+    c.set("userId", "u1");
     await next();
   });
-  app.route("/", productionOrders);
+  app.use("*", customerScopeMiddleware);
+  app.route("/api/production-orders", productionOrders);
 
   const real = JSON.stringify;
   JSON.stringify = (...a) => {
@@ -64,7 +78,7 @@ async function get(query) {
     return s;
   };
   try {
-    const res = await app.request(`/${query}`, {}, {});
+    const res = await app.request(`/api/production-orders${query}`, {}, {});
     return { status: res.status, text: await res.text() };
   } finally {
     JSON.stringify = real;
@@ -83,3 +97,23 @@ for (const query of ["?fields=minimal", "?fields=minimal&dept=FAB_CUT"]) {
     assert.ok(body.data.every((o) => o.jobCards.length === 2), "every order keeps its cards");
   });
 }
+
+test("a salesperson gets the full history without the other salesperson's orders", async () => {
+  const { status, text } = await get("?fields=minimal", { role: "SALES" });
+  assert.equal(status, 200, text.slice(0, 200));
+  const body = JSON.parse(text);
+  assert.equal(body.total, 601);
+  assert.equal(body.data.length, 601);
+  assert.ok(body.data.every((o) => o.customerName === "Mine"));
+});
+
+test("a database that is down from the start answers 5xx, not a broken 200", async () => {
+  const { status } = await get("?fields=minimal", {
+    fail: (sql) => /^SELECT \* FROM production_orders WHERE/.test(sql),
+  });
+  assert.ok(status >= 500, `got ${status}`);
+});
+
+test("a database that dies halfway cuts the reply off instead of ending it as valid JSON", async () => {
+  await assert.rejects(get("?fields=minimal", { fail: (_sql, nth) => nth >= 2 }), /db down/);
+});

@@ -1988,7 +1988,7 @@ export default function ProductionPage({
       if (draftsRef.current.size > 0) return;
       // A refresh cancels the running request, so a list slower than 8 s never landed.
       if (ordersFetching()) return;
-      // "Clear all" loads the whole history (tens of MB, never cached): no polling it.
+      // "Clear all" loads the whole history (tens of MB): no polling it.
       if (clearAllActive) return;
       lastFetchAtRef.current = Date.now();
       fetchOrders();
@@ -2025,6 +2025,8 @@ export default function ProductionPage({
       // almost never fired, so the sheet sat stale. 3s still de-bounces rapid tab
       // flips; in-flight PATCHes are already skipped above, drafts via fetchOrders.
       if (Date.now() - lastFetchAtRef.current < 3_000) return;
+      // Same two guards as the poll above.
+      if (clearAllActive || ordersFetching()) return;
       lastFetchAtRef.current = Date.now();
       fetchOrders();
     };
@@ -2032,7 +2034,7 @@ export default function ProductionPage({
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [fetchOrders]);
+  }, [fetchOrders, ordersFetching, clearAllActive]);
 
   // Sync cached orders response into local state so optimistic PATCHes keep
   // working. When refetch lands while an optimistic PATCH is still in-flight
@@ -2861,6 +2863,8 @@ export default function ProductionPage({
   // no orders — licenses the number 0. `isUnknownOutcome` is the repo's single
   // decision for (3) and is reused here rather than inventing a second one.
   const ordersLoadFailed = ordersUrl != null && isUnknownOutcome(ordersFailure);
+  // The failure Retry was last pressed on; a new failure is a new object.
+  const [retriedFailure, setRetriedFailure] = useState<typeof ordersFailure>(null);
   const ordersObserved =
     ordersUrl != null && (orders.length > 0 || (!loading && !ordersLoadFailed));
   // Why the figures are unsourceable, in the operator's words — a count that
@@ -7225,6 +7229,22 @@ export default function ProductionPage({
       {/* Filter bar — applies to Overview matrix AND all dept sub-tabs.
           While the response is in-flight the page shows a spinner below.
           The "Refresh" button forces a re-fetch. */}
+      {clearAllActive && ordersLoadFailed && orders.length > 0 && (
+        <div role="alert" className="text-xs text-amber-700 flex items-center gap-2">
+          Couldn't load the full history. The rows below are from before you pressed Clear all.
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={retriedFailure === ordersFailure}
+            onClick={() => {
+              setRetriedFailure(ordersFailure);
+              fetchOrders();
+            }}
+          >
+            {retriedFailure === ordersFailure ? "Loading…" : "Retry"}
+          </Button>
+        </div>
+      )}
       {ordersResp?.truncated === true && (
         <div className="text-xs text-amber-700 flex items-center gap-2">
           {`Showing the newest ${ordersResp?.limit ?? ""} matches. Type more to narrow the search.`}
