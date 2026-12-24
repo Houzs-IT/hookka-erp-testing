@@ -81,6 +81,8 @@ function schemaDb() {
 function d1(sqlite) {
   const db = {
     trips: 0,
+    /** What went wrong inside `allOrNothing`: Postgres then refuses the COMMIT. */
+    failure: null,
     /** Every statement run, in order. */
     log: [],
     /** Test hook: called before each statement runs. */
@@ -100,15 +102,20 @@ function d1(sqlite) {
           return { success: true, results: [], meta: { changes: 0 } };
         }
         db.trips++;
-        db.before(sql);
-        db.log.push(sql);
-        // Row locks are Postgres only; SQLite has one writer at a time.
-        const st = sqlite.prepare(sql.replace(/ FOR UPDATE$/, ""));
-        if (isRead || /\bRETURNING\b/i.test(sql)) {
-          const results = st.all(...args);
-          return { success: true, results, meta: { changes: results.length } };
+        try {
+          db.before(sql);
+          db.log.push(sql);
+          // Row locks are Postgres only; SQLite has one writer at a time.
+          const st = sqlite.prepare(sql.replace(/ FOR UPDATE$/, ""));
+          if (isRead || /\bRETURNING\b/i.test(sql)) {
+            const results = st.all(...args);
+            return { success: true, results, meta: { changes: results.length } };
+          }
+          return { success: true, results: [], meta: { changes: Number(st.run(...args).changes) } };
+        } catch (e) {
+          db.failure ??= e;
+          throw e;
         }
-        return { success: true, results: [], meta: { changes: Number(st.run(...args).changes) } };
       };
       const read = (args) => {
         if (!db.cache || !isRead) return exec(args);
@@ -134,6 +141,20 @@ function d1(sqlite) {
         return out;
       } catch (e) {
         sqlite.exec("ROLLBACK TO b; RELEASE b");
+        throw e;
+      }
+    },
+    async allOrNothing(fn) {
+      db.trips += 2;
+      db.failure = null;
+      sqlite.exec("SAVEPOINT t");
+      try {
+        const out = await fn(db);
+        if (db.failure) throw db.failure;
+        sqlite.exec("RELEASE t");
+        return out;
+      } catch (e) {
+        sqlite.exec("ROLLBACK TO t; RELEASE t");
         throw e;
       }
     },
@@ -625,6 +646,53 @@ const between = (w, act) => {
     return batch(statements);
   };
 };
+
+/** Everything a completion posts, without the ids and times that differ per run. */
+const posted = (w) => ({
+  ...material(w),
+  cards: w.rows("SELECT id, status, completedDate FROM job_cards ORDER BY id"),
+  wip: w.rows("SELECT code, stockQty, status FROM wip_items ORDER BY code"),
+  claims: w.rows("SELECT job_card_id, from_status, to_status FROM wip_cascade_log ORDER BY 1"),
+  ledger: w.rows("SELECT type, itemType, refId, qty, totalCostSen FROM cost_ledger ORDER BY 1, 2, 3, 4, 5"),
+  lots: w.rows("SELECT productionOrderId, originalQty, unitCostSen FROM fg_batches ORDER BY 1"),
+  boxes: w.rows("SELECT poId, COUNT(*) n, COUNT(batchId) inLot FROM fg_units GROUP BY poId ORDER BY 1"),
+  orders: w.rows("SELECT id, status, progress, stockedIn FROM production_orders ORDER BY id"),
+  sales: w.rows("SELECT id, status FROM sales_orders ORDER BY id"),
+});
+
+test("a save killed at any statement is made whole by applying it again, and a third time changes nothing", async (t) => {
+  t.mock.method(console, "error", () => {});
+  t.mock.method(console, "warn", () => {});
+  const patches = each(2, (i) => ["jc", "pk"].map((card) => ({ poId: `po${i}`, jobCardId: `${card}${i}`, ...DONE }))).flat();
+  const whole = fabricOrders(2);
+  await whole.save(patches);
+  const expected = posted(whole);
+  assert.equal(expected.lots.length, 2, "the save finishes both orders");
+  const wrong = [];
+  let killed = true;
+  for (let last = 1; killed; last++) {
+    const w = fabricOrders(2);
+    let ran = 0;
+    let at = null;
+    w.db.before = (sql) => {
+      if (++ran <= last) return;
+      at ??= sql.trim().split("\n")[0].slice(0, 60);
+      throw new Error("CONNECTION_CLOSED");
+    };
+    await w.save(patches).catch(() => {});
+    killed = at !== null;
+    w.db.before = () => {};
+    for (const time of ["second", "third"]) {
+      await w.save(patches);
+      try {
+        assert.deepEqual(posted(w), expected);
+      } catch (e) {
+        wrong.push(`${last} ${at} (${time}): ${e.message.split("\n").filter((l) => /^[+-] /.test(l)).join(" ").slice(0, 160)}`);
+      }
+    }
+  }
+  assert.deepEqual(wrong, []);
+});
 
 test("orders that share a fabric batch take from it in turn, oldest batch first", async () => {
   const w = fabricOrders(3);
@@ -1236,6 +1304,7 @@ test("orders saved before the time ran out, or before a chunk that failed, are f
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T00:00:00Z") });
   for (const spoil of [() => t.mock.timers.tick(10_000), (nth) => { if (nth > 2) throw new Error("connection lost"); }]) {
     const w = finishing(250);
+    w.db.allOrNothing = undefined; // the step-by-step way, which keeps the chunks before the failed one
     let writes = 0;
     w.db.before = (sql) => {
       if (/^\s*UPDATE job_cards SET\s+status/.test(sql)) spoil(++writes);
@@ -1256,6 +1325,20 @@ test("one order that cannot finish costs a few retries, not one per order", asyn
   assert.equal(w.count("SELECT COUNT(*) n FROM fg_batches"), 63);
   const tries = w.db.log.filter((sql) => /INSERT INTO fg_batches/.test(sql)).length;
   assert.ok(tries <= 13, `${tries} tries`);
+});
+
+test("cards and their stock are stored together: a group that fails half way stores nothing", async () => {
+  const w = finishing(250);
+  let writes = 0;
+  w.db.before = (sql) => {
+    if (/^\s*UPDATE job_cards SET\s+status/.test(sql) && ++writes > 2) throw new Error("connection lost");
+  };
+  const { body } = await w.save(pack(upTo(250)));
+  assert.deepEqual([...new Set(body.results.map((r) => r.error))], ["connection lost"]);
+  assert.equal(w.count("SELECT COUNT(*) n FROM job_cards WHERE departmentCode = 'PACKING' AND status = 'COMPLETED'"), 0);
+  w.db.before = () => {};
+  assert.deepEqual((await w.save(pack(upTo(250)))).body.results.filter((r) => !r.success), []);
+  assert.equal(w.count("SELECT COUNT(*) n FROM fg_batches"), 250);
 });
 
 /** `finishing`, with a warehouse: a Floor and rack A1. */
@@ -1360,7 +1443,10 @@ const afterWrite = (w, nth, act) => {
       const answer = await statement.all();
       if (++writes === nth) {
         w.db.prepare = prepare;
+        // Somebody else's connection: what fails there is not ours.
+        const { failure } = w.db;
         await act();
+        w.db.failure = failure;
       }
       return answer;
     },
@@ -1405,6 +1491,7 @@ test("a change that lands between the read and the write is kept, one card or ma
 
 test("a failed second look costs only the card it was for", async () => {
   const w = manyOrders(3);
+  w.db.allOrNothing = undefined; // the step-by-step way: in one transaction the group is simply written again
   let reads = 0;
   w.db.before = (sql) => {
     if (/^\s*UPDATE job_cards/.test(sql)) w.sqlite.exec("UPDATE job_cards SET dueDate = '2027-05-05' WHERE id = 'jc0'");

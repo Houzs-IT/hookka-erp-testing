@@ -10,6 +10,7 @@ import type { Context } from "hono";
 import { canAdvanceToReadyToShip, READY_TO_SHIP_FROM_SQL } from "../../lib/ready-to-ship-guard";
 import { cardsBeforePackingDone, isPillow } from "../../../lib/delivery-pipeline";
 import { runSelfApply, memoizeSelfApply } from "../../lib/self-apply";
+import type { SupabaseAdapter } from "../../lib/supabase-compat";
 import {
   transitionConsumesUpstream,
   blockerMessage,
@@ -4659,13 +4660,7 @@ export async function applyPoUpdates(
   // More than one chunk: rows a previous try already saved go last, so
   // applying again after the time guard reaches the rest.
   const held = rows.length > chunkRows ? await rowsAlreadyHeld(db, rows) : new Set<number>();
-  const waves: number[][] = [];
-  for (const isHeld of [false, true]) {
-    const part = rows.flatMap((_, index) => (held.has(index) === isHeld ? [index] : []));
-    for (const wave of await planWaves(db, part.map((index) => rows[index]))) {
-      waves.push(wave.map((at) => part[at]));
-    }
-  }
+  const waves = await planWaves(db, rows);
   const outOfTime = (): boolean => {
     const elapsed = Date.now() - startedAt;
     return (
@@ -4673,25 +4668,51 @@ export async function applyPoUpdates(
       (elapsed > LAST_CHUNK_START_MS || elapsed + longestChunkMs + longestPostMs > LAST_CHUNK_END_MS)
     );
   };
-  const chunks = waves.flatMap((wave) =>
-    Array.from({ length: Math.ceil(wave.length / chunkRows) }, (_, n) => wave.slice(n * chunkRows, (n + 1) * chunkRows)),
+  const cut = (wave: number[]): number[][] =>
+    Array.from({ length: Math.ceil(wave.length / chunkRows) }, (_, n) => wave.slice(n * chunkRows, (n + 1) * chunkRows));
+  const chunks = [false, true].flatMap((isHeld) =>
+    waves.flatMap((wave) => cut(wave.filter((index) => held.has(index) === isHeld))),
   );
+  /** The chunk each row is in when nothing is held: its turn at the material. */
+  const turnOf = new Map(waves.flatMap(cut).flatMap((chunk, turn) => chunk.map((index) => [index, turn] as const)));
+  /** Write the cards of one group, their scan stamps, events and WIP stock. */
+  const writeGroup = async (
+    group: number[][],
+    groupSaved: SavingRow[],
+    draws: MaterialDraw[],
+  ): Promise<void> => {
+    const reads = await loadGroup(c.var.DB, group.flat().map((index) => rows[index]));
+    for (const chunk of group) {
+      if (outOfTime()) break;
+      const chunkStartedAt = Date.now();
+      const chunkSaved = await writeChunk(save, reads, chunk.map((index) => ({ index, ...rows[index] })), outcomes);
+      groupSaved.push(...chunkSaved);
+      longestChunkMs = Math.max(longestChunkMs, Date.now() - chunkStartedAt, 1);
+    }
+    draws.push(...materialDraws(reads, groupSaved, turnOf));
+    stampFailure ??= await stampAndLog(save, groupSaved.filter(hasCard));
+    await postWip(save, groupSaved.filter(isMoving));
+  };
   for (const group of groupChunks(chunks, rows)) {
     if (outOfTime()) continue;
     const groupSaved: SavingRow[] = [];
     const draws: MaterialDraw[] = [];
     try {
-      const reads = await loadGroup(db, group.flat().map((index) => rows[index]));
-      for (const chunk of group) {
-        if (outOfTime()) break;
-        const chunkStartedAt = Date.now();
-        const chunkSaved = await writeChunk(save, reads, chunk.map((index) => ({ index, ...rows[index] })), outcomes);
-        groupSaved.push(...chunkSaved);
-        draws.push(...materialDraws(reads, chunkSaved));
-        longestChunkMs = Math.max(longestChunkMs, Date.now() - chunkStartedAt, 1);
+      const together =
+        postsStock &&
+        rows.length > 1 &&
+        (await inOneTransaction(c, group.flat().flatMap((index) => rows[index].body.jobCardId ?? []), () =>
+          writeGroup(group, groupSaved, draws),
+        ));
+      if (!together) {
+        // Nothing was written: again without the transaction, so only the row at fault fails.
+        for (const index of group.flat()) delete outcomes[index];
+        groupSaved.length = 0;
+        draws.length = 0;
+        await writeGroup(group, groupSaved, draws);
       }
       const postStartedAt = Date.now();
-      stampFailure ??= await postSaved(save, groupSaved, draws);
+      await postSaved(save, groupSaved, draws);
       longestPostMs = Math.max(longestPostMs, Date.now() - postStartedAt);
     } catch (err) {
       failRows(save, group.flat(), err, outcomes);
@@ -4750,6 +4771,36 @@ export async function applyPoUpdates(
     }
   }
   return outcomes;
+}
+
+/**
+ * Run `write` so that all of it is stored or none: a card is never COMPLETED
+ * without its stamps, events and WIP stock, which applying again could not tell
+ * from a card that was posted long ago. Answers false when nothing was stored.
+ */
+async function inOneTransaction(c: Context<Env>, cardIds: string[], write: () => Promise<void>): Promise<boolean> {
+  const db = c.var.DB as D1Database & Partial<Pick<SupabaseAdapter, "allOrNothing">>;
+  if (!db.allOrNothing || cardIds.length === 0) return false;
+  // Its DDL must not run, and be undone, inside the transaction.
+  await ensurePendingMigrations(db);
+  try {
+    await db.allOrNothing(async (tx) => {
+      // The request has one connection: a query beside the transaction would wait for it forever.
+      c.set("DB", tx as unknown as D1Database);
+      // In one order, so two saves of the same cards wait for each other instead of deadlocking.
+      await c.var.DB
+        .prepare(`SELECT id FROM job_cards WHERE id IN (${marks(cardIds)}) ORDER BY id FOR UPDATE`)
+        .bind(...cardIds)
+        .all();
+      await write();
+    });
+    return true;
+  } catch (err) {
+    console.error("[inOneTransaction] undone, writing step by step", errorText(err));
+    return false;
+  } finally {
+    c.set("DB", db);
+  }
 }
 
 export async function applyPoUpdate(
@@ -5034,17 +5085,36 @@ async function tryWriteChunk(
   return { saved, heldBack };
 }
 
-/** Everything that follows from the saved cards of one group: rack, scan stamps,
- *  events, labour, WIP, material. `saved` is in the order the cards were written.
- *  Answers why a single PATCH could not write its scan stamps, if so. */
-async function postSaved(save: PoSave, saved: SavingRow[], draws: MaterialDraw[]): Promise<unknown> {
+/** What else follows from the saved cards of one group: rack, labour, material.
+ *  Applying again posts whatever is missing of it. */
+async function postSaved(save: PoSave, saved: SavingRow[], draws: MaterialDraw[]): Promise<void> {
   const db = save.c.var.DB;
   const cards = saved.filter(hasCard);
-  if (cards.length === 0) return undefined;
-  let stampFailure: unknown;
+  if (cards.length === 0) return;
 
   for (const row of cards) await writeSentAuditAndRack(save.c, row);
 
+  const moving = cards.filter(isMoving);
+  const labor = await preloadPostings(save, moving);
+  if (labor) {
+    try {
+      await postJobCardsLabor(db, labor);
+    } catch (err) {
+      // Nothing was written: postCardLabor posts these card by card.
+      console.error("[postJobCardsLabor] failed", err instanceof Error ? err.message : String(err));
+    }
+  }
+  for (const row of moving) await postCardLabor(db, row, labor);
+  // Without the preload (one card), or in PREVIEW, finishing the order asks for its rest itself.
+  const live = save.consume?.mode === "LIVE";
+  await postMaterial(db, draws.filter(({ jobCard }) => jobCard || live), save.consume);
+}
+
+/** The scan stamps and the event log of the cards just written. Answers why a single PATCH's stamps failed. */
+async function stampAndLog(save: PoSave, cards: SavingCard[]): Promise<unknown> {
+  if (cards.length === 0) return undefined;
+  const db = save.c.var.DB;
+  let stampFailure: unknown;
   // The cards are committed: a failed scan-stamp write must not also cost them
   // their stock postings. Retry card by card; a single PATCH reports the failure
   // after those postings.
@@ -5079,22 +5149,6 @@ async function postSaved(save: PoSave, saved: SavingRow[], draws: MaterialDraw[]
       }),
     ),
   );
-
-  const moving = cards.filter((row) => row.body.status);
-  const labor = await preloadPostings(save, moving);
-  if (labor) {
-    try {
-      await postJobCardsLabor(db, labor);
-    } catch (err) {
-      // Nothing was written: postCardLabor posts these card by card.
-      console.error("[postJobCardsLabor] failed", err instanceof Error ? err.message : String(err));
-    }
-  }
-  await postWip(save, moving);
-  for (const row of moving) await postCardLabor(db, row, labor);
-  // Without the preload (one card), or in PREVIEW, finishing the order asks for its rest itself.
-  const live = save.consume?.mode === "LIVE";
-  await postMaterial(db, draws.filter(({ jobCard }) => jobCard || live), save.consume);
   return stampFailure;
 }
 
@@ -5164,6 +5218,7 @@ async function finishOrdersOf(save: PoSave, saved: SavingRow[]): Promise<void> {
 
 const ORDER_FIELDS = ["targetEndDate", "rackingNumber", "stockedIn"] as const;
 const setsOrderFields = (body: PoUpdateBody): boolean => ORDER_FIELDS.some((field) => body[field] !== undefined);
+const isMoving = (row: SavingRow): row is SavingCard => hasCard(row) && !!row.body.status;
 const hasCard = (row: SavingRow): row is SavingCard => row.change !== null;
 const isLocked = (po: ProductionOrderRow | undefined): boolean => po?.status === "ON_HOLD" || po?.status === "CANCELLED";
 const isFinished = ({ body }: SavingRow): boolean => body.status === "COMPLETED" || body.status === "TRANSFERRED";
@@ -5876,25 +5931,44 @@ async function postCardLabor(db: D1Database, row: SavingCard, labor: LaborReads 
 
 type MaterialDraw = ConsumeAsk & { row: SavingCard };
 
-/** What one chunk takes from stock, in turn: its finished cards, then what is left
- *  of the orders they finish. The next chunk comes after both, so it is this order
- *  that decides who gets the last of a cheap batch. */
-export function materialDraws(reads: Pick<GroupReads, "cards" | "newer">, rows: SavingRow[]): MaterialDraw[] {
-  const done = rows.filter(hasCard).filter(isFinished);
-  const documents = new Map<string, MaterialDraw[]>(rows.map(({ existing }) => [documentIdOf(existing), []]));
+/** What the cards of a group take from stock, chunk by chunk as the rows were sent: a
+ *  chunk's finished cards, then what is left of the orders they finish. This order
+ *  decides who gets the last of a cheap batch, so it must be the same when a save is
+ *  applied again and its cards are COMPLETED already. */
+export function materialDraws(
+  reads: Pick<GroupReads, "cards" | "newer">,
+  rows: SavingRow[],
+  turnOf: Map<number, number> = new Map(),
+): MaterialDraw[] {
+  const turn = ({ index }: SavingRow): number => turnOf.get(index) ?? 0;
+  const sent = [...rows].sort((a, b) => turn(a) - turn(b) || a.index - b.index);
+  const done = sent.filter(hasCard).filter(isFinished);
+  // The row that finishes the order: the last one this save completed, or, applied again, the last one sent.
+  const finishing = new Map<string, SavingCard>();
   for (const row of done) {
-    const { existing } = row;
-    const cards = (reads.cards.get(existing.id) ?? []).map((card) => reads.newer.get(card.id) ?? card);
-    const { after } = deriveRollUp(existing, cards);
-    if (after?.status !== "COMPLETED") continue;
-    documents
-      .get(documentIdOf(existing))
-      ?.push({ row, poId: existing.id, jobCard: null, completedDate: after.completedDate });
+    const last = finishing.get(row.existing.id);
+    if (!last || !row.change.jcWasCompleted || last.change.jcWasCompleted) finishing.set(row.existing.id, row);
   }
-  return [
-    ...done.map((row) => ({ row, poId: row.existing.id, jobCard: row.change.updated })),
-    ...[...documents.values()].flat(),
-  ];
+  return [...new Set(done.map(turn))].flatMap((now) => {
+    const taking = done.filter((row) => turn(row) === now);
+    const documents = new Map<string, MaterialDraw[]>(
+      sent.filter((row) => turn(row) === now).map(({ existing }) => [documentIdOf(existing), []]),
+    );
+    for (const row of taking) {
+      const { existing } = row;
+      if (finishing.get(existing.id) !== row) continue;
+      const cards = (reads.cards.get(existing.id) ?? []).map((card) => reads.newer.get(card.id) ?? card);
+      const { after } = deriveRollUp(existing, cards);
+      if (after?.status !== "COMPLETED") continue;
+      documents
+        .get(documentIdOf(existing))
+        ?.push({ row, poId: existing.id, jobCard: null, completedDate: after.completedDate });
+    }
+    return [
+      ...taking.map((row) => ({ row, poId: row.existing.id, jobCard: row.change.updated })),
+      ...[...documents.values()].flat(),
+    ];
+  });
 }
 
 /**

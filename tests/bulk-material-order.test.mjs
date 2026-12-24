@@ -41,3 +41,25 @@ test("finished cards take first, then the orders they finish, sales order by sal
   );
   assert.equal(draws[4].row, rows[3], "a shortage is reported on the card that finished the order");
 });
+
+test("applied again after a crash, the cards take material in the turn they had the first time", () => {
+  // Sent in two chunks: x1 y1, then x2. Order x is finished by x2, order y by y1.
+  const done = (id, po) => card(id, po, "COMPLETED", "2026-12-01");
+  const cards = new Map([["x", [done("x1", "x"), done("x2", "x")]], ["y", [done("y1", "y")]]]);
+  const row = (index, po, id, jcWasCompleted) => {
+    const base = saving(po, `s-${po}`, done(id, po));
+    return { ...base, index, change: { ...base.change, jcWasCompleted } };
+  };
+  const turnOf = new Map([[0, 0], [1, 0], [2, 1]]);
+  const turn = (rows) =>
+    materialDraws({ cards, newer: new Map() }, rows, turnOf).map(({ poId, jobCard }) => `${poId} ${jobCard?.id ?? "the rest"}`);
+  const asFirstSaved = ["x x1", "y y1", "y the rest", "x x2", "x the rest"];
+  assert.deepEqual(turn([row(0, "x", "x1", false), row(1, "y", "y1", false), row(2, "x", "x2", false)]), asFirstSaved);
+  // Every card is COMPLETED already, and written in another order (rows already held go last).
+  assert.deepEqual(turn([row(1, "y", "y1", true), row(0, "x", "x1", true), row(2, "x", "x2", true)]), asFirstSaved);
+  // x2 was finished long ago: x is finished by x1.
+  assert.deepEqual(
+    turn([row(0, "x", "x1", false), row(1, "y", "y1", false), row(2, "x", "x2", true)]),
+    ["x x1", "y y1", "x the rest", "y the rest", "x x2"],
+  );
+});
