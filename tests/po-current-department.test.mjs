@@ -6,8 +6,8 @@ import { frontierDept, refreshCurrentDepartment } from "../src/api/lib/po-curren
 
 const FC_KEY = "SO-2611-001::5547::BO315-2::FAB_CUT";
 
-// Minimal fake: answers the statements refreshCurrentDepartment sends. Card reads
-// and department writes name every order they cover in one IN list.
+// Minimal fake: answers the statements refreshCurrentDepartment sends. A card read
+// names every order it covers in one IN list, a write in [order, department] pairs.
 // Sibling rows are what the sibling SELECT returns (the SQL filter itself runs
 // on the real database, not here).
 function fakeDb({ cards, siblingIds }) {
@@ -29,8 +29,8 @@ function fakeDb({ cards, siblingIds }) {
               throw new Error(`unexpected SQL ${sql}`);
             },
             async run() {
-              const [dept, , ...ids] = args;
-              writes.push(...ids.map((id) => ({ id, dept })));
+              const [, ...pairs] = args;
+              for (let i = 0; i < pairs.length; i += 2) writes.push({ id: pairs[i], dept: pairs[i + 1] });
               return { meta: { changes: 1 } };
             },
           };

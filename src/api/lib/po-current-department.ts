@@ -25,27 +25,26 @@ export function frontierDept(cards: CardState[]): string {
 const marks = (values: unknown[]) => values.map(() => "?").join(", ");
 
 /** Store each order's current department, read from its own cards. */
-async function storeDepartments(db: D1Database, poIds: string[], nowIso: string) {
+async function storeDepartments(db: D1Database, poIds: string[], nowIso: string, read?: OrderCard[]) {
   const cards = new Map<string, OrderCard[]>(poIds.map((id) => [id, []]));
-  const rows = await freshAll<OrderCard>(
-    db,
-    db
-      .prepare(`SELECT productionOrderId, departmentCode, status, wipKey FROM job_cards WHERE productionOrderId IN (${marks(poIds)})`)
-      .bind(...poIds),
-  );
+  const rows =
+    read ??
+    (await freshAll<OrderCard>(
+      db,
+      db
+        .prepare(`SELECT productionOrderId, departmentCode, status, wipKey FROM job_cards WHERE productionOrderId IN (${marks(poIds)})`)
+        .bind(...poIds),
+    ));
   for (const row of rows) cards.get(row.productionOrderId)?.push(row);
 
-  const idsByDept = new Map<string, string[]>();
-  for (const [id, own] of cards) {
-    const dept = frontierDept(own);
-    idsByDept.set(dept, [...(idsByDept.get(dept) ?? []), id]);
-  }
-  for (const [dept, ids] of idsByDept) {
-    await db
-      .prepare(`UPDATE production_orders SET currentDepartment = ?, updated_at = ? WHERE id IN (${marks(ids)})`)
-      .bind(dept, nowIso, ...ids)
-      .run();
-  }
+  const values = [...cards].flatMap(([id, own]) => [id, frontierDept(own)]);
+  await db
+    .prepare(
+      `UPDATE production_orders SET currentDepartment = v.column2, updated_at = ?
+         FROM (VALUES ${poIds.map(() => "(?, ?)").join(", ")}) AS v WHERE production_orders.id = v.column1`,
+    )
+    .bind(nowIso, ...values)
+    .run();
   return cards;
 }
 
@@ -60,13 +59,15 @@ export async function refreshCurrentDepartment(
   return frontierDept(cards.get(poId) ?? []);
 }
 
-/** The same for many orders at once. Returns the cards it read, by order. */
+/** The same for many orders at once (each id once). `read`: their cards, when the
+ *  caller has them fresh. Returns the cards by order. */
 export async function refreshCurrentDepartments(
   db: D1Database,
   poIds: string[],
   nowIso: string,
+  read?: OrderCard[],
 ): Promise<Map<string, OrderCard[]>> {
-  const cards = await storeDepartments(db, poIds, nowIso);
+  const cards = await storeDepartments(db, poIds, nowIso, read);
 
   // aggregateFcSlots (production-builder.ts) puts ONE FAB_CUT card on a sofa
   // set's anchor order, keyed `{SO}::{baseModel}::{fabric}::FAB_CUT`; the

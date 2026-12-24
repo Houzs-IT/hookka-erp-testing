@@ -32,8 +32,6 @@ const { savedJcIds } = await import("../src/lib/bulk-patch-result.ts");
 const MANY = 386;
 // 30 s browser timeout / 17 ms per statement (prod, 12 single-order reads, 2026-12-24)
 // = 1,764 in a row on the one connection. Half of that leaves room for slow queries.
-// Counted here with everything on ONE connection. In the Worker finished orders
-// are dealt over up to 5; WIP, labour and raw material always use one.
 const MAX_TRIPS = 882;
 
 function schemaDb() {
@@ -1131,6 +1129,68 @@ test("30 orders finish in as many finished-goods statements as 5", async () => {
     return w.db.log.filter((sql) => /fg_units|fg_batches|fg_stock_events|FROM products|delivery_hubs|(FG|WIP)_COMPLETED/.test(sql)).length;
   };
   assert.equal(await statements(30), await statements(5));
+});
+
+// n finished-but-for-three-steps orders: Framing, Webbing and Packing in a row,
+// so completing all three is three waves.
+const STEPS = ["FRAMING", "WEBBING", "PACKING"];
+const threeSteps = (n) => {
+  const w = finishing(n);
+  w.sqlite.exec("DELETE FROM job_cards WHERE departmentCode = 'PACKING'");
+  const add = w.sqlite.prepare(`INSERT INTO job_cards (id, productionOrderId, departmentCode, sequence, status, wipKey, branchKey, wipQty, wipCode,
+                                  wipLabel, estMinutes, productionTimeMinutes) VALUES (?, ?, ?, ?, 'WAITING', 'K', '', 1, ?, ?, 10, 10)`);
+  for (const i of upTo(n)) STEPS.forEach((dept, s) => add.run(`${dept}${i}`, `po${i}`, dept, s + 2, `W${i}`, `${dept} W${i}`));
+  return w;
+};
+const step = (dept, n, more) => each(n, (i) => ({ poId: `po${i}`, jobCardId: `${dept}${i}`, ...DONE, pic1Id: "w1", ...more }));
+
+test("orders finished by the third of three waves are finished once, dated by their last card", async () => {
+  const endOfSave = async (waves) => {
+    const w = threeSteps(3);
+    if (waves === 1) w.sqlite.exec("UPDATE job_cards SET status = 'COMPLETED', completedDate = '2026-11-30' WHERE departmentCode IN ('FRAMING', 'WEBBING')");
+    const steps = STEPS.slice(-waves);
+    const { body } = await w.save(steps.flatMap((dept) => step(dept, 3, { completedDate: dept === "PACKING" ? "2026-12-02" : "2026-12-01" })));
+    assert.deepEqual(body.results.filter((r) => !r.success), []);
+    assert.deepEqual(w.rows("SELECT productionOrderId po, substr(id, 1, 13) lot, completedDate, laborCostSen FROM fg_batches ORDER BY 2"),
+      each(3, (i) => ({ po: `po${i}`, lot: `FGB-261202-0${i + 1}`, completedDate: "2026-12-02", laborCostSen: waves * 141 })));
+    return w.db.log.filter((sql) => /UPDATE production_orders|UPDATE sales_orders|FROM sales_orders|fg_units|fg_batches/.test(sql)).length;
+  };
+  assert.equal(await endOfSave(3), await endOfSave(1));
+});
+
+test("order fields sent with two cards of one order are all kept", async () => {
+  const w = twoSteps();
+  await w.save([
+    { ...done("cut"), targetEndDate: "2027-01-15", rackingNumber: "Rack 1" },
+    { ...done("frame"), rackingNumber: "Rack 2" },
+  ]);
+    assert.deepEqual(w.rows("SELECT targetEndDate, rackingNumber FROM production_orders"), [{ targetEndDate: "2027-01-15", rackingNumber: "Rack 2" }]);
+});
+
+test("orders saved before the time ran out, or before a chunk that failed, are finished all the same", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T00:00:00Z") });
+  for (const spoil of [() => t.mock.timers.tick(10_000), (nth) => { if (nth > 2) throw new Error("connection lost"); }]) {
+    const w = finishing(250);
+    let writes = 0;
+    w.db.before = (sql) => {
+      if (/^\s*UPDATE job_cards SET\s+status/.test(sql)) spoil(++writes);
+    };
+    const { body } = await w.save(pack(upTo(250)));
+    assert.deepEqual(body.results.map((r) => r.success), each(250, (i) => i < 200));
+    assert.equal(w.count("SELECT COUNT(*) n FROM fg_batches"), 200);
+    assert.equal(w.count("SELECT COUNT(*) n FROM production_orders WHERE status = 'COMPLETED'"), 200);
+  }
+});
+
+test("one order that cannot finish costs a few retries, not one per order", async () => {
+  const w = finishing(64);
+  w.sqlite.exec(`CREATE TRIGGER refuse BEFORE INSERT ON fg_batches WHEN NEW.productionOrderId = 'po40'
+                 BEGIN SELECT RAISE(ABORT, 'lot refused'); END`);
+  const { body } = await w.save(pack(upTo(64)));
+  assert.deepEqual(body.movementErrors, ["Finished goods not posted: lot refused"]);
+  assert.equal(w.count("SELECT COUNT(*) n FROM fg_batches"), 63);
+  const tries = w.db.log.filter((sql) => /INSERT INTO fg_batches/.test(sql)).length;
+  assert.ok(tries <= 13, `${tries} tries`);
 });
 
 /** `finishing`, with a warehouse: a Floor and rack A1. */

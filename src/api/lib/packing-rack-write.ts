@@ -24,6 +24,7 @@
 import { isPillow } from "../../lib/delivery-pipeline";
 import { packingPieceIdentity } from "./packing-piece-identity";
 import { todayYmdMY } from "../../lib/utils";
+import { halves } from "./halves";
 import { freshAll } from "./worker-penalties";
 
 // Runtime self-apply for the per-PIECE rack column (mig 0192). A migration file
@@ -184,7 +185,7 @@ export async function rackPackingCardsOnFloor(db: D1Database, poIds: string[]): 
       console.warn("[rackPackingCardsOnFloor] skipped for order", poIds[0], err);
       return;
     }
-    for (const id of poIds) await rackPackingCardsOnFloor(db, [id]);
+    for (const half of halves(poIds)) await rackPackingCardsOnFloor(db, half);
   }
 }
 

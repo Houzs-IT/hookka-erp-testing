@@ -11,6 +11,7 @@
 // ---------------------------------------------------------------------------
 import { loadFgOrders, loadFgProducts, planFgUnits, type FgOrder, type FgProduct } from "../routes/fg-units";
 import { todayYmdMY } from "../../lib/utils";
+import { halves } from "./halves";
 import { rackPackingCardsOnFloor } from "./packing-rack-write";
 import { buildFgUnitBatchStampStatement } from "./fg-batch-link";
 import { consumeRawMaterials, genLedgerId, type ConsumeReads } from "./po-cost-cascade";
@@ -41,11 +42,11 @@ export async function postProductionOrdersCompletion(
     failed = await finishOrders(db, poIds, reads);
   } catch (err) {
     if (poIds.length === 1) return new Map([[poIds[0], err]]);
-    // Nothing was written for any of them: order by order, so only the bad one fails.
-    console.error("[postProductionOrdersCompletion] retrying order by order", err);
+    // Nothing was written for any of them: in smaller groups, down to the bad one.
+    console.error("[postProductionOrdersCompletion] retrying in halves", err);
     failed = new Map();
-    for (const id of poIds) {
-      for (const [poId, reason] of await postProductionOrdersCompletion(db, [id], reads)) failed.set(poId, reason);
+    for (const half of halves(poIds)) {
+      for (const [poId, reason] of await postProductionOrdersCompletion(db, half, reads)) failed.set(poId, reason);
     }
     return failed;
   }
