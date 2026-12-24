@@ -10,7 +10,7 @@
 import { mytYymm } from "../../lib/doc-number";
 import { todayYmdMY } from "../../lib/utils";
 import {
-  canMakeStock, formatWorkOrderCode, MAX_WORK_ORDER_LINES, newWorkOrderToken,
+  canMakeStock, formatWorkOrderCode, MAX_REQUEST_LINES, MAX_WORK_ORDER_CARDS, MAX_WORK_ORDER_LINES, newWorkOrderToken,
 } from "../../lib/work-order-code";
 import type {
   WorkOrderCard, WorkOrderCounts, WorkOrderCreateBody, WorkOrderCreateLine, WorkOrderCreateResult, WorkOrderDetail, WorkOrderHeader,
@@ -43,8 +43,8 @@ import {
 import { col, ensureWorkOrderTables, num, str, type Row } from "./work-order-tables";
 
 export const MAX_STOCK_PIECES = 100;
-const MAX_CARDS = 1000;
-const MAX_REQUEST_LINES = 500;
+/** A check saves nothing, so it may ask about a whole department at once. */
+const MAX_CHECK_LINES = 5000;
 export const isWorkOrderDept = (d: string): boolean => d in SPARE_DEPT_NAMES;
 
 const chunks = <T,>(list: T[], n: number): T[][] =>
@@ -149,7 +149,7 @@ export async function createWorkOrder(
 }
 
 async function planLines(
-  db: D1Database, orgId: string, dept: string, input: WorkOrderCreateLine[],
+  db: D1Database, orgId: string, dept: string, input: WorkOrderCreateLine[], oneOrder = true,
 ): Promise<{ lines: Line[]; skipped: WorkOrderSkipped[]; errors: WorkOrderLineError[]; departments: Map<string, { id: string; name: string }> }> {
   const errors: WorkOrderLineError[] = [];
   const skipped: WorkOrderSkipped[] = [];
@@ -292,9 +292,9 @@ async function planLines(
     }
   }
   const all = [...out.values()];
-  if (all.length > MAX_WORK_ORDER_LINES) errors.push({ line: 1, field: "line", message: `One production order holds at most ${MAX_WORK_ORDER_LINES} lines.` });
-  if (all.reduce((n, l) => n + l.orderCards.length + (l.stock?.pos ?? 0), 0) > MAX_CARDS) {
-    errors.push({ line: 1, field: "line", message: `One production order holds at most ${MAX_CARDS} job cards. Split it.` });
+  if (oneOrder && all.length > MAX_WORK_ORDER_LINES) errors.push({ line: 1, field: "line", message: `One production order holds at most ${MAX_WORK_ORDER_LINES} lines.` });
+  if (oneOrder && all.reduce((n, l) => n + l.orderCards.length + (l.stock?.pos ?? 0), 0) > MAX_WORK_ORDER_CARDS) {
+    errors.push({ line: 1, field: "line", message: `One production order holds at most ${MAX_WORK_ORDER_CARDS} job cards. Split it.` });
   }
   return { lines: all, skipped, errors, departments };
 }
@@ -949,9 +949,9 @@ export async function previewMaterials(
   const bad = (error: string, errors: WorkOrderLineError[] = []) => ({ ok: false as const, error, errors });
   if (!isWorkOrderDept(dept)) return bad("Pick a department.");
   if (!Array.isArray(lines) || lines.length === 0) return bad("Add at least one line.");
-  if (lines.length > MAX_REQUEST_LINES) return bad(`Check at most ${MAX_REQUEST_LINES} lines at once.`);
+  if (lines.length > MAX_CHECK_LINES) return bad(`Check at most ${MAX_CHECK_LINES} lines at once.`);
   await ensureWorkOrderTables(db);
-  const plan = await planLines(db, orgId, dept, lines);
+  const plan = await planLines(db, orgId, dept, lines, false);
   if (plan.errors.length > 0) return bad("Some lines need fixing before their materials can be checked.", plan.errors);
 
   const notIncluded = new Map<string, { line: number; reason: string }>();

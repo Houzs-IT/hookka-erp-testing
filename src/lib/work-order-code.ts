@@ -30,6 +30,9 @@ const PREFIX = "90";
 const TOKEN_RE = /^\d{10}$/;
 const CODE_RE = /^90\d{14}$/;
 export const MAX_WORK_ORDER_LINES = 999;
+/** Most job cards on one order, and most lines in one request to create it. */
+export const MAX_WORK_ORDER_CARDS = 1000;
+export const MAX_REQUEST_LINES = 500;
 
 /** Luhn check digit: catches any single wrong digit. */
 function checkDigit(body: string): string {
