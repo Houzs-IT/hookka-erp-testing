@@ -811,7 +811,9 @@ export async function loadWorkOrders(rawDb: D1Database, orgId: string, ids: stri
     db
       .prepare(
         `SELECT w.work_order_id, w.line_no, w.job_card_id, w.is_stock, w.qty, w.closed_reason,
-                CASE WHEN w.closed_reason = 'FREED' THEN 'CANCELLED' ELSE jc.status END AS card_status,
+                CASE WHEN w.closed_reason = 'FREED' THEN 'CANCELLED'
+                     WHEN w.closed_reason = 'DONE' AND jc.status NOT IN ('COMPLETED', 'TRANSFERRED') THEN 'DONE_BEFORE'
+                     ELSE jc.status END AS card_status,
                 CASE WHEN ${HELD_SQL} THEN 1 ELSE 0 END AS held,
                 jc.completed_date, jc.pic1_name, jc.pic2_name, po.po_no, po.customer_name, po.target_end_date
            FROM work_order_cards w
@@ -843,7 +845,7 @@ export async function loadWorkOrders(rawDb: D1Database, orgId: string, ids: stri
         if (rows.length === 0) return []; // every piece was taken off or cancelled
         const sum = (pick: (r: Row) => boolean) => rows.filter(pick).reduce((n, r) => n + num(r.qty), 0);
         const isStock = (r: Row) => num(col(r, "is_stock")) === 1;
-        const isDone = (r: Row) => ["COMPLETED", "TRANSFERRED"].includes(str(col(r, "card_status")));
+        const isDone = (r: Row) => ["COMPLETED", "TRANSFERRED", "DONE_BEFORE"].includes(str(col(r, "card_status")));
         return [{
           lineNo, wipCode: str(col(l, "wip_code")), partName: str(col(l, "part_name")), sizeLabel: str(col(l, "size_label")),
           fabricCode: str(col(l, "fabric_code")), special: str(l.special), qty: sum(() => true), doneQty: sum(isDone),

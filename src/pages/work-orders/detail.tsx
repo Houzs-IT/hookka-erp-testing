@@ -112,7 +112,7 @@ export default function ProductionOrderDetailPage() {
                   {open === l.lineNo && l.cards.map((c) => (
                     <tr key={c.jobCardId} className="bg-[#FAF9F7] text-xs text-[#6B7280]">
                       <td /><td className="px-2 py-1 pl-8" colSpan={2}><b className="text-[#1F1D1B]">{c.isStock ? "For stock" : c.poNo}</b> {c.isStock ? c.poNo : c.customer}</td>
-                      <td className="px-2 py-1" colSpan={3}>{FINISHED.includes(c.status) ? `Done ${dmy(c.completedDate)}${c.workerName ? ` by ${c.workerName}` : ""}` : `${c.blocked ? "Sales order on hold. " : ""}${c.due ? `Due ${dmy(c.due)}` : "To make"}`}</td>
+                      <td className="px-2 py-1" colSpan={3}>{c.status === "DONE_BEFORE" ? "Was done here, has to be made again" : FINISHED.includes(c.status) ? `Done ${dmy(c.completedDate)}${c.workerName ? ` by ${c.workerName}` : ""}` : `${c.blocked ? "Sales order on hold. " : ""}${c.due ? `Due ${dmy(c.due)}` : "To make"}`}</td>
                     </tr>
                   ))}
                 </Fragment>

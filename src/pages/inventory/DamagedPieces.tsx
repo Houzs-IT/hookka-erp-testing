@@ -32,7 +32,7 @@ export function DamagedPieces({ taken, onAdd, onClose }: { taken: Set<string>; o
         </form>
         <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full min-w-[640px] text-[12px]">
-            <thead><tr className="text-left text-[#6B7280]"><th className="w-8" /><th className="pb-1 font-medium">Order</th><th className="pb-1 font-medium">Piece</th><th className="pb-1 font-medium">Qty</th><th className="pb-1 font-medium">Made</th></tr></thead>
+            <thead><tr className="text-left text-[#6B7280]"><th className="w-8" /><th className="pb-1 font-medium">Order</th><th className="pb-1 font-medium">Piece</th><th className="pb-1 pr-3 text-right font-medium">Qty</th><th className="pb-1 font-medium">Made</th></tr></thead>
             <tbody>{rows.map((p) => {
               const why = p.reason || (taken.has(p.jobCardId) ? "Already on the list" : "");
               return (
@@ -40,7 +40,7 @@ export function DamagedPieces({ taken, onAdd, onClose }: { taken: Set<string>; o
                   <td className="py-1.5"><input type="checkbox" aria-label={`${p.poNo} ${p.wipCode}`} disabled={!!why} checked={picked.has(p.jobCardId)} onChange={() => toggle(p)} /></td>
                   <td className="py-1.5 pr-2"><b className="font-medium">{p.poNo}</b> {p.customer}<br />Due {dmy(p.deliveryDate)}</td>
                   <td className="py-1.5 pr-2">{p.wipCode}<br />{why || p.deptName}</td>
-                  <td className="py-1.5 pr-2">{p.qty}</td>
+                  <td className="py-1.5 pr-3 text-right">{p.qty}</td>
                   <td className="py-1.5">{dmy(p.madeOn)}<br />{p.madeBy}</td>
                 </tr>
               );

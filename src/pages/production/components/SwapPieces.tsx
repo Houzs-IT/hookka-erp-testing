@@ -74,7 +74,7 @@ export function SwapPieces({ jobCardIds, onClose, onSwapped }: { jobCardIds: str
                       {why ? <span className="text-[#6B7280]">{why}</span> : (
                         <select aria-label={`Take the piece for ${to.poNo} from`} value={pick[to.jobCardId] ?? ""} disabled={busy} onChange={(e) => setPick((p) => ({ ...p, [to.jobCardId]: e.target.value }))} className="w-full rounded border border-[#D4CFC7] bg-white px-2 py-1">
                           <option value="">Don't swap</option>
-                          {free.map((f) => <option key={f.jobCardId} value={f.jobCardId} disabled={Object.entries(pick).some(([k, v]) => k !== to.jobCardId && v === f.jobCardId)}>{`${f.poNo} · ${f.customer} · due ${dmy(f.deliveryDate)}`}</option>)}
+                          {free.map((f) => <option key={f.jobCardId} value={f.jobCardId} disabled={Object.entries(pick).some(([k, v]) => k !== to.jobCardId && v === f.jobCardId)}>{`${f.poNo} · ${f.customer} · due ${dmy(f.deliveryDate) || "no date"}${f.wipCode === to.wipCode ? "" : ` · ${f.wipCode}`}`}</option>)}
                         </select>
                       )}
                       {refused[to.jobCardId] && <p className="mt-1 text-[#9A3A2D]">{refused[to.jobCardId]}</p>}

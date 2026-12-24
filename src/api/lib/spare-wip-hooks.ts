@@ -8,7 +8,7 @@ import { getOrgId } from "./tenant";
 import { loadDeadStockOrderIds } from "./dead-stock-marks";
 import { refreshCurrentDepartment } from "./po-current-department";
 import { invalidateOrderCascadeSnapshots } from "./snapshot";
-import { bumpPoListCacheVersion } from "./po-list-cache";
+import { invalidateProductionListCaches } from "./po-list-cache";
 import { loadSpareMakers, offerStock, type StockOffer } from "./work-order-stock";
 import { freshReads } from "./worker-perf";
 import {
@@ -57,7 +57,7 @@ export async function giveSpareToOrder(
     });
     if (result.used.length > 0) {
       await invalidateOrderCascadeSnapshots(db, orgId, "sales");
-      await bumpPoListCacheVersion(c, orgId);
+      await invalidateProductionListCaches(c, orgId);
     }
   } catch (e) {
     console.error(`[spare-wip] SO ${salesOrderId}: order saved, spare step failed`, e);
@@ -91,7 +91,7 @@ export async function offerStockToOrders(c: Context<Env>, pick: StockOffer): Pro
   if (pick.codes?.length === 0 || pick.wantedBy?.length === 0) return [];
   try {
     const out = await offerStock(c.var.DB, getOrgId(c), await spareActor(c), pick);
-    if (out.used.length > 0) await bumpPoListCacheVersion(c, getOrgId(c));
+    if (out.used.length > 0) await invalidateProductionListCaches(c, getOrgId(c));
     return describeAllocation(out);
   } catch (e) {
     console.error("[spare-wip] the stock could not be offered to waiting orders", e);
@@ -113,7 +113,7 @@ export async function refreshAfterPieces(c: Context<Env>, poIds: string[], wante
     }
     await offerStockToOrders(c, { wantedBy: [...new Set(wantedBy)] });
     await invalidateOrderCascadeSnapshots(db, getOrgId(c), "sales");
-    await bumpPoListCacheVersion(c, getOrgId(c));
+    await invalidateProductionListCaches(c, getOrgId(c));
   } catch (e) {
     console.error("[order-pieces] saved, but the orders could not be refreshed", e);
   }
