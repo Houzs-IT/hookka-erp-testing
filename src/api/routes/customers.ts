@@ -24,6 +24,7 @@ import {
   backfillCustomerNames,
 } from "../lib/party-name-propagate";
 import { parseDebtorCode } from "../../lib/debtor";
+import { operatorSafeError } from "../../lib/humanize-error";
 import { resolveCompanyCode } from "../../lib/company-dimension";
 import { normalisePartyCurrency, partyText } from "../../lib/party-finance";
 
@@ -505,8 +506,10 @@ app.post("/", async (c) => {
       );
     }
     return c.json({ success: true, data: rowToCustomer(created, []) }, 201);
-  } catch {
-    return c.json({ success: false, error: "Invalid request body" }, 400);
+  } catch (err) {
+    if (err instanceof SyntaxError) return c.json({ success: false, error: "Invalid request body" }, 400);
+    console.error("[POST /api/customers] failed:", err);
+    return c.json({ success: false, error: operatorSafeError(err, "The customer was not created. Please try again.") }, 500);
   }
 });
 
@@ -570,6 +573,7 @@ app.put("/:id", async (c) => {
   await ensureCustomerStageColumns(c.var.DB);
   await ensureCustomerFinanceColumns(c.var.DB);
   const id = c.req.param("id");
+  let saved = false;
   try {
     await ensureCustomerGroupColumn(c.var.DB);
     await ensureCustomerOemColumn(c.var.DB);
@@ -689,7 +693,8 @@ app.put("/:id", async (c) => {
           : String(body.salespersonUserId ?? body.salesperson_user_id ?? "").trim() || null,
     };
 
-    await c.var.DB.prepare(
+    const statements: D1PreparedStatement[] = [];
+    statements.push(c.var.DB.prepare(
       `UPDATE customers SET
          code = ?, name = ?, ssmNo = ?, companyAddress = ?, creditTerms = ?,
          creditLimitSen = ?, outstandingSen = ?, isActive = ?,
@@ -717,8 +722,7 @@ app.put("/:id", async (c) => {
         merged.currency,
         merged.bank_account,
         id,
-      )
-      .run();
+      ));
 
     // ---- Sync delivery_hubs ----
     // Frontend sends the FULL hub array on every customer save (the customers
@@ -763,11 +767,10 @@ app.put("/:id", async (c) => {
           )
         : [];
       for (const delId of deletedHubIds) {
-        await c.var.DB.prepare(
+        statements.push(c.var.DB.prepare(
           "DELETE FROM delivery_hubs WHERE id = ? AND customerId = ?",
         )
-          .bind(delId, id)
-          .run();
+          .bind(delId, id));
       }
 
       // New hubs inherit the customer's org so org-scoped readers (scan-PO
@@ -780,7 +783,7 @@ app.put("/:id", async (c) => {
 
       for (const h of incoming) {
         if (deletedHubIds.includes(h.id as string)) continue;
-        await c.var.DB.prepare(
+        statements.push(c.var.DB.prepare(
           `INSERT INTO delivery_hubs
              (id, customerId, code, shortName, state, address, contactName, phone, email, isDefault, orgId)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -806,10 +809,13 @@ app.put("/:id", async (c) => {
             h.email ?? null,
             h.isDefault ? 1 : 0,
             custOrgId,
-          )
-          .run();
+          ));
       }
     }
+
+    // Customer and hubs land together, or nothing does.
+    await c.var.DB.batch(statements);
+    saved = true;
 
     // A rename must reach the 21 tables that snapshotted customer_name at
     // create time — their read paths don't join customers, so without this the
@@ -817,16 +823,21 @@ app.put("/:id", async (c) => {
     // order / schedule row / rack label (owner 2026-08-01). 14 are keyed by
     // customer_id; the other 7 carry no id and are matched on the old name.
     // Owner ruling: propagate to financial documents too.
-    if (merged.name !== existing.name) {
-      const prop = await propagateCustomerName(
-        c.var.DB as unknown as Parameters<typeof propagateCustomerName>[0],
-        id,
-        existing.name,
-        merged.name,
-      );
-      console.info(
-        `[PUT /api/customers/${id}] renamed "${prop.oldName}" → "${prop.newName}": ${prop.totalRows} row(s) across ${prop.tables.filter((t) => t.updated !== null).length} table(s)`,
-      );
+    // The customer is saved by now, so a failed copy must not read as a failed save.
+    try {
+      if (merged.name !== existing.name) {
+        const prop = await propagateCustomerName(
+          c.var.DB as unknown as Parameters<typeof propagateCustomerName>[0],
+          id,
+          existing.name,
+          merged.name,
+        );
+        console.info(
+          `[PUT /api/customers/${id}] renamed "${prop.oldName}" → "${prop.newName}": ${prop.totalRows} row(s) across ${prop.tables.filter((t) => t.updated !== null).length} table(s)`,
+        );
+      }
+    } catch (err) {
+      console.error(`[PUT /api/customers/${id}] rename not fully copied to other tables:`, err);
     }
 
     const hubsRes = await c.var.DB.prepare(
@@ -838,8 +849,13 @@ app.put("/:id", async (c) => {
       success: true,
       data: rowToCustomer({ ...existing, ...merged, id }, hubsRes.results ?? []),
     });
-  } catch {
-    return c.json({ success: false, error: "Invalid request body" }, 400);
+  } catch (err) {
+    if (err instanceof SyntaxError) return c.json({ success: false, error: "Invalid request body" }, 400);
+    console.error(`[PUT /api/customers/${id}] failed:`, err);
+    const text = saved
+      ? "Customer saved, but the answer could not be read back. Reload to check."
+      : operatorSafeError(err, "The customer was not saved. Nothing was changed. Please try again.");
+    return c.json({ success: false, error: text }, 500);
   }
 });
 

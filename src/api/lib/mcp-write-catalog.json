@@ -5136,7 +5136,7 @@
    "method": "POST",
    "path": "/api/customers",
    "module": "customers",
-   "file": "src/api/routes/customers.ts:401",
+   "file": "src/api/routes/customers.ts:402",
    "permissions": [
     "customers:create"
    ],
@@ -5172,7 +5172,7 @@
    "method": "DELETE",
    "path": "/api/customers/:id",
    "module": "customers",
-   "file": "src/api/routes/customers.ts:850",
+   "file": "src/api/routes/customers.ts:866",
    "permissions": [
     "customers:delete"
    ],
@@ -5188,7 +5188,7 @@
    "method": "PUT",
    "path": "/api/customers/:id",
    "module": "customers",
-   "file": "src/api/routes/customers.ts:566",
+   "file": "src/api/routes/customers.ts:569",
    "permissions": [
     "customers:update"
    ],
@@ -5238,7 +5238,7 @@
    "method": "POST",
    "path": "/api/customers/_backfill-snapshot-names",
    "module": "customers",
-   "file": "src/api/routes/customers.ts:543",
+   "file": "src/api/routes/customers.ts:546",
    "permissions": [
     "customers:update"
    ],
