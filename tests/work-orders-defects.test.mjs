@@ -1,5 +1,5 @@
 // Production orders: one test per defect of the audit of 2026-12-24
-// (docs/bugs/BUG-2026-12-24-852.md and the ones after it).
+// (docs/bugs/BUG-2026-12-24-896.md and the ones after it).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";

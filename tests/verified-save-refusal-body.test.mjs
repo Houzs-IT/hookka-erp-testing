@@ -1,4 +1,4 @@
-// BUG-2026-12-24-887: a long JSON refusal was cut at 300 characters, so the
+// BUG-2026-12-24-900: a long JSON refusal was cut at 300 characters, so the
 // "Take off and save" question never opened.
 import test from "node:test";
 import assert from "node:assert/strict";
