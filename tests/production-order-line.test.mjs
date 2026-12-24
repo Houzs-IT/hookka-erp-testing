@@ -71,7 +71,8 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf
 const PRICE_LOOKUP_FILES = [
   "src/api/lib/production-revenue.ts",
   "src/api/lib/dept-revenue.ts",
-  "src/api/routes/dashboard-overview.ts",
+  // the overview (dashboard-overview.ts) prices through this loader
+  "src/api/lib/finished-orders-by-day.ts",
   // working-hour-entries.ts no longer prices itself — its revenue comes from
   // loadProductionRevenue / loadDeptRevenue (owner 2026-11-20, one rule).
   "src/api/routes/dashboard-prototype.ts",
@@ -89,6 +90,7 @@ test("everyPriceLookupMatchesTheRealLineNotThePieceNumber", () => {
     assert.match(source, /\$\{PRODUCTION_ORDER_PRICE_JOINS_SQL\}/, `${file} must use the shared price joins`);
     assert.match(source, /await ensureProductionOrderPriceColumns\(|await ensureProductionOrderSourceLine\(/, `${file} must make sure the columns exist`);
   }
+  assert.doesNotMatch(read("src/api/routes/dashboard-overview.ts"), /line(No|_no) = po\.line(No|_no)/, "the overview joins on the piece number");
 });
 
 test("newProductionOrdersStoreTheirRealLine", () => {
