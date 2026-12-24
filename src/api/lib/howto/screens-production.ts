@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // howto/screens-production.ts — screen map for PRODUCTION (board, department
-// sheets, scanners, outsource, folders), PLANNING, QUALITY, the worker phone
+// sheets, scanners, outsource), PLANNING, QUALITY, the worker phone
 // app (/worker/*) and the public QR pages (/d, /r, /p). Written from the page
 // code; see screen-types.ts for the rules tests/mcp-screen-map.test.mjs checks.
 //
@@ -123,12 +123,6 @@ const DEPT_COMMON: ScreenAction[] = [
     does: `Batch toolbar. Opens "Apply PIC" with PIC 1 / PIC 2 dropdowns ("Show all departments" widens the list), "Clear PIC 1", "Clear PIC 2", and "Apply to" N rows — saved with POST /api/production-orders/bulk-patch.`,
     permission: "production-orders:update",
     sideEffects: "Changes the credited workers on every ticked job card.",
-  },
-  {
-    label: "Save to Folder",
-    kind: "button",
-    does: `Batch toolbar. Opens "Save to Folder": choose "Existing folder" or "New folder" (name it) and "Save" — creates the folder with POST /api/production-folders or adds the job cards with POST /api/production-folders/:id/add-jcs. Folders are kept under PRODUCTION → Folders.`,
-    permission: "production-orders:update",
   },
   {
     label: "Clear selection",
@@ -349,7 +343,7 @@ export const SCREENS: ScreenEntry[] = [
   },
 
   // =========================================================================
-  // PRODUCTION — scanners, outsource, folders
+  // PRODUCTION — scanners, outsource
   // =========================================================================
   {
     path: "/production/scan",
@@ -525,51 +519,6 @@ export const SCREENS: ScreenEntry[] = [
       "外包", "外发", "发外包", "外包审批",
       "kerja luar", "pekerja luar", "sub-kontrak", "lulus",
     ],
-  },
-  {
-    path: "/production/folders",
-    title: "Production Folders",
-    purpose: "Archive of saved groups of job cards (for example a printed paper schedule) so they can be found again. Folders are created from a department sheet: tick rows → Save to Folder.",
-    sidebar: "PRODUCTION → Folders",
-    sections: ["Production Folders"],
-    actions: [
-      { label: "Refresh", kind: "button", does: "Reloads the folder list (GET /api/production-folders).", permission: "production-orders:read" },
-      { label: "Open folder", kind: "row-action", does: "Opens the folder's job cards (/production/folders/:id)." },
-      { label: "Rename", kind: "row-action", does: "Renames the folder (PATCH /api/production-folders/:id).", permission: "production-orders:update" },
-      {
-        label: "Delete folder",
-        kind: "row-action",
-        does: "Deletes the folder after a confirm (DELETE /api/production-folders/:id).",
-        permission: "production-orders:update",
-        sideEffects: "Only the folder is removed; the job cards themselves are not touched.",
-      },
-    ],
-    detail: "basic",
-    keywords: ["folder", "saved schedule", "文件夹", "folder", "simpan"],
-  },
-  {
-    path: "/production/folders/:id",
-    title: "Production Folder (detail)",
-    purpose: "The job cards saved in one folder, with live status, due date, completion and PIC, a printable paper schedule and the same batch tools as the department sheet.",
-    sidebar: "PRODUCTION → Folders, then the Open folder icon on a folder row.",
-    sections: [],
-    actions: [
-      { label: "Refresh", kind: "button", does: "Reloads the folder and its rows." },
-      { label: "Print Schedule", kind: "button", does: "Prints this folder as a paper schedule with supervisor / floor-lead signature lines." },
-      {
-        label: "Delete Folder",
-        kind: "button",
-        does: "Deletes this folder (DELETE /api/production-folders/:id).",
-        permission: "production-orders:update",
-        sideEffects: "Job cards are not touched.",
-      },
-      { label: "Apply Due Date", kind: "button", does: "Batch toolbar after ticking rows: sets the due date on the ticked job cards (POST /api/production-orders/bulk-patch).", permission: "production-orders:update" },
-      { label: "Apply Completion", kind: "button", does: "Batch toolbar: stamps a completion date and marks the ticked job cards COMPLETED.", permission: "production-orders:update", sideEffects: "Completes job cards without worker scans." },
-      { label: "Apply PIC", kind: "button", does: "Batch toolbar: sets PIC 1 / PIC 2 on the ticked job cards.", permission: "production-orders:update" },
-      { label: "Remove from Folder", kind: "button", does: "Takes the ticked job cards out of this folder (POST /api/production-folders/:id/remove-jcs).", permission: "production-orders:update" },
-    ],
-    detail: "basic",
-    keywords: ["folder", "文件夹", "folder"],
   },
 
   // =========================================================================

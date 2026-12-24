@@ -115,7 +115,6 @@ export const MCP_PREFIX_RESOURCES: Record<string, string[]> = {
   "/api/mrp": ["mrp"],
   // Production
   "/api/production-orders": ["production-orders"],
-  "/api/production-folders": ["production-orders"],
   "/api/production/order-lines": ["production-orders"],
   "/api/production-leadtimes": ["production-leadtimes"],
   "/api/production/leadtimes": ["production-leadtimes"],

@@ -12,9 +12,9 @@ export function printOrders(w: Window, orders: OrderDetail[]): void {
   const page = (o: OrderDetail) => { const lines = o.lines.map((l) => {
     const due = l.cards.map((c) => c.due).filter(Boolean).sort()[0];
     const pos = [...new Set(l.cards.filter((c) => !c.isStock).map((c) => c.poNo))];
-    return `<tr><td class="n">${l.lineNo}</td><td class="bc"><img src="${barcodeDataUrl(l.barcode)}" alt="${esc(l.barcode)}"></td><td><b>${esc(l.wipCode)}</b><br><small>${esc([l.partName, l.sizeLabel, l.fabricCode].filter(Boolean).join(" · "))}</small></td><td class="q">${l.qty}</td><td class="n">${l.forOrdersQty}</td><td class="n">${l.stockQty}</td><td>${dmy(due)}</td><td><small>${esc(pos.join(", "))}</small></td></tr>`;
+    return `<tr><td class="n">${l.lineNo}</td><td class="bc"><img src="${barcodeDataUrl(l.barcode)}" alt="${esc(l.barcode)}"></td><td><b>${esc(l.wipCode)}</b><br><small>${esc([l.partName, l.sizeLabel, l.fabricCode].filter(Boolean).join(" · "))}</small>${l.special ? `<br><b class="sp">${esc(l.special)}</b>` : ""}</td><td class="q">${l.qty}</td><td class="n">${l.forOrdersQty}</td><td class="n">${l.stockQty}</td><td>${dmy(due)}</td><td><small>${esc(pos.join(", "))}</small></td></tr>`;
   }).join("");
-    return `<section><div class="h"><div><h1>${esc(o.orderNo)} · ${esc(deptLabel(o.dept))}</h1><p>${o.qty} pieces${o.firstDue ? ` · first due ${dmy(o.firstDue)}` : ""}</p><p>Created ${dmy(o.createdAt)} by ${esc(o.createdByName)}</p></div><img src="${barcodeDataUrl(o.barcode)}" alt="${esc(o.barcode)}"></div>
+    return `<section><div class="h"><div><h1>${esc(o.orderNo)} · ${esc(deptLabel(o.dept))}</h1><p>${o.qty} pieces${o.dueDate ? ` · <b>finish by ${dmy(o.dueDate)}</b>` : ""}${o.firstDue ? ` · first due ${dmy(o.firstDue)}` : ""}</p><p>Created ${dmy(o.createdAt)} by ${esc(o.createdByName)}</p></div><img src="${barcodeDataUrl(o.barcode)}" alt="${esc(o.barcode)}"></div>
 <table><thead><tr><th>#</th><th>Scan when finished</th><th>WIP</th><th>Make</th><th>For orders</th><th>For stock</th><th>Due</th><th>Orders</th></tr></thead><tbody>${lines}</tbody></table></section>`;
   };
   w.document.open();
@@ -23,7 +23,7 @@ export function printOrders(w: Window, orders: OrderDetail[]): void {
 .h{display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid #000;padding-bottom:6px;margin-bottom:8px}
 .h h1{font-size:20px;margin:0}.h p{margin:2px 0}.h img{width:260px;height:56px;display:block}
 table{width:100%;border-collapse:collapse}th,td{border:.5px solid #333;padding:5px 7px;text-align:left;vertical-align:middle}th{font-size:9px;text-transform:uppercase}
-.n,.q{text-align:right}.q{font-size:16px;font-weight:700}.bc{width:150px}.bc img{width:140px;height:34px;display:block}tr{page-break-inside:avoid}thead{display:table-header-group}
+.sp{border:1px solid #000;padding:0 3px;display:inline-block;margin-top:2px}.n,.q{text-align:right}.q{font-size:16px;font-weight:700}.bc{width:150px}.bc img{width:140px;height:34px;display:block}tr{page-break-inside:avoid}thead{display:table-header-group}
 </style></head><body>${orders.map(page).join("")}</body></html>`);
   w.document.close();
   w.focus();

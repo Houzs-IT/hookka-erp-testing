@@ -400,6 +400,18 @@ const dict: Dict = {
     zh: '全部填上',
     my: 'အားလုံးဖြည့်ပါ',
   },
+  'scan.woSecond': {
+    en: 'Second person',
+    ms: 'Orang kedua',
+    zh: '第二个人',
+    my: 'ဒုတိယလူ',
+  },
+  'scan.woAlone': {
+    en: 'None, I did it alone',
+    ms: 'Tiada, saya buat sendiri',
+    zh: '没有，我一个人做',
+    my: 'မရှိပါ၊ ကျွန်ုပ်တစ်ယောက်တည်း လုပ်ခဲ့သည်',
+  },
   'scan.deptScanHint': {
     en: 'Your hours count here from now. Scan again when you switch line or department; punching out ends it.',
     ms: 'Jam kerja anda dikira di sini mulai sekarang. Imbas semula bila bertukar barisan atau jabatan; daftar keluar menamatkannya.',

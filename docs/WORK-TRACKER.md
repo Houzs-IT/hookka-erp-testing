@@ -361,6 +361,8 @@ Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod �
 - [ ] Pages, after the owner approves the design: Stock Adjustments picker (resizable columns, widths remembered, text not cut off), Inventory WIP ("Made for orders" / spare / total, history), order notice, small "Dead stock" mark next to COMPLETED on the Production sheet (own row, department pills, phone, print; no column, no row colour, no filter), phone screens.
 - [ ] Separate PR later: Stock Take for WIP and Finished Products (saved count per month, who and when, link to the adjustments it made). It calls `applySpareAdjustments` with `source`.
 - [ ] Owner to load the first spare pieces after release.
+## 🔵 Production Folders removed (owner 2026-12-24, unused feature, chore/remove-production-folders)
+- [ ] Folders pages, `/api/production-folders`, "Save to Folder" on the batch toolbar, sidebar entry, AI Connector actions and guides removed. `/production/folders` and `/production/folders/:id` redirect to `/production`. Tables `production_folders` / `folder_job_cards` and their data are kept. Draft PR, not merged, not deployed.
 
 ## 🔵 Every department locked by the BOM on every product; nothing waits for Fibre (owner 2026-12-23, fix/lock-looks-through-fibre, BUG-2026-12-23-849)
 
@@ -2475,6 +2477,21 @@ Verified: `tsc -p tsconfig.app.json` exit 0; `npm test` all pass. NOT verified o
 4. 🔵 **Bug-id collisions — followed `main`:** main's numbers stand; staging's colliding entries renumbered after main's max (194) and every staging-side reference (code comments, tests, docs, short forms) moved with them: 09-23-184→196, 185→197; 09-24-182→198, 183→199, 184→200, 185→201, 186→202 (186b→202b), 187→203, 188→204, 189→205, 190→206, 191→207; rack-scan 09-25-193→195.
 tsc strict 0; `npm test` 5047 pass / 0 fail.
 ---
+
+## 2026-12-24 - 🔵 Production Order + dead stock: staging round 2 (owner: check all scenarios, complete the feature)
+Two audits plus live tests on staging. Everything below goes to staging first; nothing to main before the owner's test.
+- 🔵 Defects, production orders (bugs 852+): SO edit under a sent order, waiting orders not offered new stock, extras before customers, cancel loses finished steps, Google Sheets path, stale reads for 60 s after a write (C29), phone scan about 2 s per piece.
+- 🔵 Defects, dead stock (bugs 870+): P&L moves, cancel / undo cancel / release / edit of an order holding a piece, stock take additions, undo of an early step.
+- ⚪ Additions: remove a line or lower a quantity, office completion in bulk with date and PIC 1 / PIC 2, PIC 2 on the phone, material check before creating, production order for rows already Sent, production order number on the schedule, special order text on screen, paper and phone.
+- ⚪ Owner 2026-12-24, "many people, many orders, batch": Overdue tab and count, bulk finish-by date, bulk completion of whole orders, pick and print more than 50, one pick split into several orders (e.g. 300 pieces into 6 x 50), typed quantities kept when leaving the page, tests for two people working on the same order at once.
+- ⚪ Owner 2026-12-24, "what may change mid-way": take only one sales order's pieces off a production order (from the sales order screen too), show pieces blocked by an order on hold, warn when a delivery date moves before the finish-by date, check that stock made under an old BOM still matches.
+- ⚪ Ruled 2026-12-24 (advisory https://claude.ai/artifact/JapFHVk5rhvaXqbUNtfRUG):
+  - Swap: the office gives a finished piece of one order to another. No urgent flag. A piece whose order is delivered within 5 days cannot be taken. The five shared departments (Wood Cut, Foam Cutting, Foam Bonding, Framing, Webbing) all start together.
+  - Made wrong: done as a Stock Adjustment, no worker report and no approval step. Kept separate from worker penalties.
+  - Known: a QC FAIL on a WIP piece resets the card but moves no WIP stock and takes no material again.
+- ✅ Ruled 2026-12-24: anyone who may edit production may cancel or change a production order (as now).
+- ✅ Ruled 2026-12-24: headboard Wood Cut stock needs the same size as well as the same height (only 3FT = 3.5FT), as built.
+
 
 ## 2026-10-01 — ✅ Payment Vouchers: ONE Scan (owner「不能做一起吗？」→「就是一个 ocr … 多张 receipt 转一张 payment voucher, 支持一次性开多张 voucher」→「不保留，做」)(#673 639ae341, prod-verified; branch `feat/pv-scan-one-button`)
 

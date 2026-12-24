@@ -1615,18 +1615,6 @@
    },
    "beforePath": "/api/production-leadtimes"
   },
-  "POST /api/production-folders": {
-   "body": {
-    "name": "string",
-    "description": "string",
-    "jobCardIds": "string[]"
-   }
-  },
-  "POST /api/production-folders/:id/add-jcs": {
-   "body": {
-    "jobCardIds": "string[]"
-   }
-  },
   "PUT /api/wip-times": {
    "beforePath": "/api/wip-times",
    "beforePick": {"deptCode": "{deptCode}", "wipLabel": "{wipLabel}"},
@@ -2046,12 +2034,6 @@
     ],
     "displayName": "string",
     "pltMetres": "number"
-   }
-  },
-  "PATCH /api/production-folders/:id": {
-   "body": {
-    "name": "string",
-    "description": "string"
    }
   },
   "PUT /api/raw-materials/:id": {

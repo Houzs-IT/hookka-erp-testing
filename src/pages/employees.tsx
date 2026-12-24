@@ -21,6 +21,7 @@ import {
   payrollDayRateSen,
   payrollHourDivisor,
   payrollHourRateSen,
+  sundayOtMultiplierPaid,
   DEFAULT_PAY_RULES,
   minToHhmm,
   type PayRuleVersion,
@@ -7675,6 +7676,9 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
     const h = amountSen / (rateSen * mult);
     return h >= 0.005 ? h.toFixed(2) : String(storedHrs);
   };
+  // Sunday OT was 2x until 2026-12-10 and is 1.5x after; the line shows the one paid.
+  const sundayMult = (r: PayslipData) =>
+    sundayOtMultiplierPaid(payRuleVersionList, period, r.otSundayHours, r.otSundayAmount, r.hourlyRate);
   // Print-only money: no "RM " prefix. Ten money columns x ~22px of repeated
   // prefix is what pushed the payroll sheet off the page; the unit is stated
   // once in the report subtitle instead.
@@ -8072,7 +8076,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
                                     Weekday OT: {otHrsLabel(r.otWeekdayHours, r.otWeekdayAmount, r.hourlyRate, 1.5)} hrs x {fmtSen(r.hourlyRate)} x 1.5 = <span className="font-semibold">{fmtSen(r.otWeekdayAmount)}</span>
                                   </p>
                                   <p>
-                                    Sunday OT: {otHrsLabel(r.otSundayHours, r.otSundayAmount, r.hourlyRate, 2.0)} hrs x {fmtSen(r.hourlyRate)} x 2.0 = <span className="font-semibold">{fmtSen(r.otSundayAmount)}</span>
+                                    Sunday OT: {otHrsLabel(r.otSundayHours, r.otSundayAmount, r.hourlyRate, sundayMult(r))} hrs x {fmtSen(r.hourlyRate)} x {sundayMult(r).toFixed(2).replace(/0$/, "")} = <span className="font-semibold">{fmtSen(r.otSundayAmount)}</span>
                                   </p>
                                   <p>
                                     PH OT: {otHrsLabel(r.otPHHours, r.otPHAmount, r.hourlyRate, 3.0)} hrs x {fmtSen(r.hourlyRate)} x 3.0 = <span className="font-semibold">{fmtSen(r.otPHAmount)}</span>

@@ -6,9 +6,10 @@ import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, AlertTriangle } from "lucide-react";
 import { workerFetch } from "@/layouts/WorkerLayout";
 import { useT } from "@/lib/worker-i18n";
+import { completeInRounds, type CompleteAnswer } from "@/lib/work-order-complete";
 
-type Line = { lineNo: number; wipCode: string; partName: string; sizeLabel: string; fabricCode: string; qty: number; doneQty: number };
-type Order = { orderNo: string; dept: string; deptName: string; lines: Line[]; lineNo: number | null };
+type Line = { lineNo: number; wipCode: string; partName: string; sizeLabel: string; fabricCode: string; special?: string; qty: number; doneQty: number };
+type Order = { orderNo: string; dept: string; deptName: string; lines: Line[]; lineNo: number | null; workers?: { id: string; name: string }[] };
 type Done = { completed: number; refused: { lineNo: number; poNo: string; reason: string }[] };
 
 /** Mount with key={code}: every scan starts fresh. */
@@ -20,7 +21,9 @@ export function WorkOrderScan({ code, onClose }: { code: string; onClose: () => 
   const [error, setError] = useState("");
   const [done, setDone] = useState<Done | null>(null);
   // Kept until an answer arrives, so a retry is not counted twice.
-  const request = useRef<{ key: string; id: string } | null>(null);
+  const ids = useRef(new Map<string, string>());
+  const [pic2, setPic2] = useState("");
+  const [saved, setSaved] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -47,16 +50,26 @@ export function WorkOrderScan({ code, onClose }: { code: string; onClose: () => 
 
   async function complete() {
     if (!lines.length || wrong) return;
-    const key = `${code}|${JSON.stringify(lines)}`;
-    if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
-    setBusy(true); setError("");
-    try {
-      const res = await workerFetch("/api/worker/work-order/complete", { method: "POST", body: JSON.stringify({ code, lines, requestId: request.current.id }) });
-      const j = (await res.json()) as { success?: boolean; data?: Done; error?: string };
-      if (!res.ok || !j.data) { setError(j.error ?? t("common.error")); return; }
-      request.current = null;
-      setDone(j.data);
-    } catch { setError(t("common.error")); } finally { setBusy(false); }
+    setBusy(true); setError(""); setSaved(0);
+    const out = await completeInRounds(lines, `${code}|${pic2}`, ids.current, async (part, requestId) => {
+      try {
+        const res = await workerFetch("/api/worker/work-order/complete", { method: "POST", body: JSON.stringify({ code, lines: part, requestId, pic2Id: pic2 || null }) });
+        const j = (await res.json()) as CompleteAnswer;
+        return res.ok ? j : { error: j.error ?? t("common.error") };
+      } catch { return { error: t("common.error") }; }
+    }, setSaved);
+    setBusy(false);
+    if (out.error) {
+      setError(out.error);
+      // What was saved is saved: show only what is left to report.
+      if (out.completed > 0) {
+        const got = (l: Line) => (lines.find((x) => x.lineNo === l.lineNo)?.qty ?? 0) - (out.left.find((x) => x.lineNo === l.lineNo)?.qty ?? 0) - out.refused.filter((r) => r.lineNo === l.lineNo).length;
+        setOrder((o) => o && { ...o, lines: o.lines.map((l) => ({ ...l, doneQty: Math.min(l.qty, l.doneQty + Math.max(0, got(l))) })) });
+        setQty(Object.fromEntries(out.left.map((l) => [l.lineNo, String(l.qty)])));
+      }
+      return;
+    }
+    setDone({ completed: out.completed, refused: out.refused });
   }
 
   const close = <button type="button" onClick={onClose} className="w-full py-2 text-sm text-[#5A5550]">{t(done ? "common.back" : "common.cancel")}</button>;
@@ -85,13 +98,22 @@ export function WorkOrderScan({ code, onClose }: { code: string; onClose: () => 
             <div key={l.lineNo} className="flex items-center justify-between gap-3 rounded-lg border border-[#E2DDD8] p-3">
               <span className="min-w-0 font-medium text-[#1F1D1B]">{l.wipCode}
                 <span className="block text-xs font-normal text-[#5A5550]">{[l.sizeLabel, l.fabricCode].filter(Boolean).join(" · ")}{l.sizeLabel || l.fabricCode ? " · " : ""}{l.doneQty} / {l.qty}</span>
+                {l.special && <span className="block text-sm font-semibold text-[#9A3A2D]">{l.special}</span>}
                 {tooMany(l) && l.doneQty < l.qty && <span className="block text-xs font-normal text-[#9A3A2D]">{t("scan.woMax").replace("{n}", String(l.qty - l.doneQty))}</span>}
               </span>
               {l.doneQty >= l.qty ? <CheckCircle2 className="h-6 w-6 shrink-0 text-[#2A6B4A]" /> :
                 <input type="number" inputMode="numeric" min={0} max={l.qty - l.doneQty} aria-label={`${t("scan.woHowMany")} ${l.wipCode}`} value={qty[l.lineNo] ?? ""} disabled={busy} onChange={(e) => setQty((q) => ({ ...q, [l.lineNo]: e.target.value }))} className="h-12 w-20 shrink-0 rounded-lg border border-[#D8D1C3] px-2 text-center text-xl font-bold tabular-nums" />}
             </div>
           ))}
-          <button type="button" disabled={busy || !total || wrong} onClick={() => void complete()} className="h-14 w-full rounded-lg bg-[#3E6570] text-lg font-semibold text-white disabled:opacity-60">{busy ? t("common.loading") : `${t("scan.complete")}${total ? ` (${total})` : ""}`}</button>
+          {(order.workers?.length ?? 0) > 0 && (
+            <label className="block text-sm font-medium text-[#1F1D1B]">{t("scan.woSecond")}
+              <select value={pic2} disabled={busy} onChange={(e) => setPic2(e.target.value)} className="mt-1 h-12 w-full rounded-lg border border-[#D8D1C3] bg-white px-3 text-base">
+                <option value="">{t("scan.woAlone")}</option>
+                {order.workers!.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              </select>
+            </label>
+          )}
+          <button type="button" disabled={busy || !total || wrong} onClick={() => void complete()} className="h-14 w-full rounded-lg bg-[#3E6570] text-lg font-semibold text-white disabled:opacity-60">{busy ? (saved ? `${saved} / ${total}` : t("common.loading")) : `${t("scan.complete")}${total ? ` (${total})` : ""}`}</button>
         </>
       ))}
       {close}
