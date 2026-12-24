@@ -22,3 +22,13 @@ export function foundByNumber<T extends Numbers>(found: T[], term: string, loade
  *  the customer's order. */
 export const shownOrderNo = (row: { soId: string; salesOrderNo: string }): string =>
   row.soId.startsWith("SOH-") && row.salesOrderNo ? row.salesOrderNo : row.soId;
+
+/** What an empty sheet says. "No job cards" only once the answer is in: the
+ *  number is asked from the server a moment after the last key. */
+export function sheetEmptyMessage(s: { dept: string; typed: string; asked: string; loading: boolean; searching: boolean; failed: boolean }): string {
+  if (s.loading) return `Loading ${s.dept}…`;
+  const term = orderNumberTerm(s.typed);
+  if (term && (term !== s.asked || s.searching)) return `Searching ${term}…`;
+  if (term && s.failed) return "Could not search finished orders. Type the number again.";
+  return `No job cards in ${s.dept}.`;
+}

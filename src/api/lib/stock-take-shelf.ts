@@ -31,12 +31,15 @@ export type ShelfRow = {
   systemQty: number;
   /** Order numbers behind forOrdersQty. */
   orders: string[];
+  /** WIP: which part it is, e.g. Base, Cushion, Divan. */
+  wipType?: string;
+  category?: string;
   /** The BOM makes this piece in pairs. */
   step?: 2;
 };
 type FgRow = ShelfRow & { build: DeadStockBuild };
 /** `special`: the special order of every piece on this line, when known. */
-type WipRow = ShelfRow & { wipItemId: string; special?: string };
+type WipRow = ShelfRow & { wipItemId: string; special?: string; specialOrder?: string };
 type Holder = { nos: Set<string>; bySpecial: Map<string, { qty: number; nos: Set<string> }> };
 
 const soOf = (poNo: string) => poNo.replace(/-\d+$/, "");
@@ -102,14 +105,14 @@ async function loadWipShelf(db: D1Database, orgId: string): Promise<WipRow[]> {
     const told = [...standing.values()].reduce((n, s) => n + s.qty, 0) === r.ordersQty;
     const specials = new Set([...dead.keys(), ...(told ? standing.keys() : [])]);
     const base = {
-      wipItemId: r.id, code: r.wipCode, name: [r.wipType, r.relatedProduct].filter(Boolean).join(", "), dept: r.completedBy,
+      wipItemId: r.id, code: r.wipCode, name: [r.wipType, r.relatedProduct].filter(Boolean).join(", "), dept: r.completedBy, category: r.category, wipType: r.wipType,
       ...(r.inPairs ? { step: 2 as const } : {}),
     };
     if (specials.size < 2) {
       return [{
         ...base, id: r.id, forOrdersQty: r.ordersQty, deadStockQty: r.spareQty, systemQty: r.totalQty,
         orders: r.ordersQty === 0 ? [] : sorted(holder?.nos ?? []),
-        ...(specials.size === 1 ? { special: [...specials][0] } : {}),
+        ...(specials.size === 1 ? { special: [...specials][0], specialOrder: [...specials][0] } : {}),
       }];
     }
     if (!told && r.ordersQty !== 0) specials.add("");
@@ -117,7 +120,7 @@ async function loadWipShelf(db: D1Database, orgId: string): Promise<WipRow[]> {
       const forOrdersQty = told ? standing.get(special)?.qty ?? 0 : special === "" ? r.ordersQty : 0;
       const deadStockQty = dead.get(special) ?? 0;
       return {
-        ...base, id: `${r.id}#${special}`, special, name: [base.name, special || "no special order"].filter(Boolean).join(", "),
+        ...base, id: `${r.id}#${special}`, special, specialOrder: special || (told ? "No special order" : "Not known"), name: [base.name, special || "no special order"].filter(Boolean).join(", "),
         forOrdersQty, deadStockQty, systemQty: forOrdersQty + deadStockQty,
         orders: forOrdersQty === 0 ? [] : sorted((told ? standing.get(special)?.nos : holder?.nos) ?? []),
       };

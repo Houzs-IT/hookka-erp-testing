@@ -13,10 +13,25 @@ import { invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import type { FgVariant } from "@/lib/fg-stock";
 import { fgVariantColumns } from "./fg-variant-columns";
+import { narrowShelf } from "./shelf-filter";
 import { SPARE_WIP_DEPT_LABEL as DEPT } from "@/lib/spare-wip-options";
 
-type ShelfRow = Partial<FgVariant> & { id: string; code: string; name: string; dept: string; forOrdersQty: number; deadStockQty: number | null; systemQty: number; orders: string[]; step?: number };
+type ShelfRow = Partial<FgVariant> & { id: string; code: string; name: string; dept: string; forOrdersQty: number; deadStockQty: number | null; systemQty: number; orders: string[]; step?: number; wipType?: string };
 type Row = ShelfRow & { diff: number | null };
+
+/** One row of filter buttons with how many lines each one leaves. */
+function Chips({ label, value, options, onPick }: { label: string; value: string; options: [string, string, number][]; onPick: (v: string) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="w-[70px] text-xs font-medium text-[#6B7280]">{label}</span>
+      {options.map(([v, text, n]) => (
+        <button key={v} type="button" aria-pressed={value === v} onClick={() => onPick(v)} className={`rounded-full border px-2.5 py-0.5 text-xs ${value === v ? "border-[#6B5C32] bg-[#6B5C32] text-white" : "border-[#E2DDD8] bg-white text-[#6B7280] hover:bg-[#F0ECE9]"}`}>
+          {text} <span className="opacity-70">({n})</span>
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boolean }) {
   const { toast } = useToast();
@@ -24,6 +39,8 @@ export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boo
   const navigate = useNavigate();
   const { data, loading, failure, refresh } = useCachedJson<{ data?: ShelfRow[] }>(`/api/stock-count/shelf?kind=${kind}`, 30);
   const [dept, setDept] = useState("WOOD_CUT");
+  const [category, setCategory] = useState("");
+  const [part, setPart] = useState("");
   const [counted, setCounted] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState<Record<string, string>>({});
@@ -44,11 +61,12 @@ export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boo
     }
     return "";
   };
-  const rows: Row[] = all
-    .filter((r) => kind === "FG" || r.dept === dept)
+  const { shown, categories, parts } = narrowShelf(kind === "WIP" ? all.filter((r) => r.dept === dept) : all, category, part);
+  const rows: Row[] = shown
     .map((r) => ({ ...r, diff: !counted[r.id]?.trim() || bad(r) ? null : Number(counted[r.id]) - r.systemQty }));
   const typed = Object.values(counted).filter((v) => v.trim()).length;
-  const errors = all.filter((r) => bad(r)).length;
+  const wrongRows = all.filter((r) => bad(r));
+  const errors = wrongRows.length;
   const changes = all.filter((r) => counted[r.id]?.trim() && !bad(r) && Number(counted[r.id]) !== r.systemQty);
   useNavGuard(typed > 0 && !saving, "You have counted quantities that are not saved. Leave without saving?");
 
@@ -65,6 +83,9 @@ export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boo
     { key: "code", label: "Item", width: "290px", sortable: true, render: (_v, r) => <span className="text-sm font-medium text-[#1F1D1B]">{r.code}{kind === "FG" && <span className="ml-2 text-xs font-normal text-[#6B7280]">{r.productName}</span>}</span> },
     ...(kind === "FG" ? fgVariantColumns<Row>() : []),
     ...(kind === "WIP" ? [
+      { key: "category", label: "Category", width: "105px", sortable: true },
+      { key: "wipType", label: "Part", width: "110px", sortable: true },
+      { key: "specialOrder", label: "Special", width: "170px", sortable: true, render: (_v: unknown, r: Row) => <span className="text-sm text-[#4B5563]">{r.specialOrder || "—"}</span> },
       { key: "forOrdersQty", label: "Made for orders", width: "130px", align: "right" as const, sortable: true },
       { key: "deadStockQty", label: "Dead stock", width: "110px", align: "right" as const, sortable: true },
     ] : []),
@@ -97,16 +118,11 @@ export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boo
 
   return (
     <>
-      {kind === "WIP" && (
-        <Card><CardContent className="pt-4 flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-[#6B7280] mr-1">Finished at</span>
-          {depts.map((d) => (
-            <button key={d} type="button" aria-pressed={dept === d} onClick={() => setDept(d)} className={`rounded-full border px-2.5 py-0.5 text-xs ${dept === d ? "border-[#6B5C32] bg-[#6B5C32] text-white" : "border-[#E2DDD8] bg-white text-[#6B7280] hover:bg-[#F0ECE9]"}`}>
-              {DEPT[d]} <span className="opacity-70">({all.filter((r) => r.dept === d).length})</span>
-            </button>
-          ))}
-        </CardContent></Card>
-      )}
+      <Card><CardContent className="space-y-2 pt-4">
+        {kind === "WIP" && <Chips label="Finished at" value={dept} onPick={setDept} options={depts.map((d) => [d, DEPT[d], all.filter((r) => r.dept === d).length])} />}
+        <Chips label="Category" value={category} onPick={(v) => { setCategory(v); setPart(""); }} options={categories} />
+        {kind === "WIP" && <Chips label="Part" value={part} onPick={setPart} options={parts} />}
+      </CardContent></Card>
       <Card>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
@@ -119,6 +135,7 @@ export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boo
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-xs text-[#6B7280]">Type what is on the shelf; 0 when there is none. A blank means not counted.</p>
+          {errors > 0 && <p className="text-xs text-[#9A3A2D]">Cannot be saved yet: {wrongRows.slice(0, 5).map((r) => r.dept ? `${r.code} (${DEPT[r.dept] ?? r.dept})` : r.code).join(", ")}{errors > 5 ? ` and ${errors - 5} more` : ""}</p>}
           {!data && !loading && failure ? <LoadFailed onRetry={refresh} /> : loading && !all.length ? <p className="text-xs text-[#6B7280]">Loading…</p> : <DataGrid columns={columns} data={rows} keyField="id" gridId={`stock-take-${kind.toLowerCase()}`} />}
         </CardContent>
       </Card>

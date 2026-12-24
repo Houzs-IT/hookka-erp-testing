@@ -9,3 +9,8 @@ export function DeadStockMark({ className = "", title = "Completed by a piece fr
     </span>
   );
 }
+
+/** Completion / PIC of a finished piece from stock: shown, not edited. */
+export function StockCell({ text, title }: { text: string; title: string }) {
+  return <span title={title} className="flex w-full items-center justify-center rounded-sm bg-[#E0EDF0] px-1.5 py-[2px] text-[10px] font-semibold leading-tight text-[#3E6570] whitespace-nowrap">{text}</span>;
+}

@@ -564,6 +564,8 @@ export type MinimalJobCardOut = {
   // WIP code of the spare piece that finished this card; absent when a person
   // did. Stamped by attachCustomerSO at the route boundary.
   fromSpare?: string;
+  /** Finished dead stock only: the day the order took it (completedDate stays empty). */
+  fromSpareOn?: string;
   /** Who made that piece and when, if a production order made it. */
   fromSpareBy?: string;
   fromSpareAt?: string;
@@ -1398,7 +1400,7 @@ export async function attachCustomerSO(
     holdReason?: string;
     heldBy?: string;
     heldAt?: string;
-    jobCards?: Array<{ id: string; fromSpare?: string; fromSpareBy?: string; fromSpareAt?: string }>;
+    jobCards?: Array<{ id: string; fromSpare?: string; fromSpareOn?: string; fromSpareBy?: string; fromSpareAt?: string }>;
   }>,
 ): Promise<void> {
   if (pos.length === 0) return;
@@ -1937,6 +1939,23 @@ async function preparePoList(
   // FC-related PO set — restores the pre-d8ec903 behaviour for THIS page
   // only; every other dept page keeps the slim wipKey narrow + payload win.
   const skipRowNarrow = deptFilter === "FAB_CUT";
+  const jcRowNarrow = skipRowNarrow
+    ? ""
+    : `
+        AND (
+          jc.departmentCode = ?
+          OR jc.departmentCode = 'FAB_CUT'
+          OR (jc.wipKey IS NOT NULL AND EXISTS (
+                SELECT 1 FROM ${jcSource} jcm
+                WHERE jcm.productionOrderId = jc.productionOrderId
+                  AND jcm.departmentCode = ?
+                  AND jcm.wipKey = jc.wipKey))
+          OR EXISTS (
+                SELECT 1 FROM ${jcSource} jcfg
+                WHERE jcfg.productionOrderId = jc.productionOrderId
+                  AND jcfg.departmentCode = ?
+                  AND jcfg.wipKey = 'FG')
+        )`;
   const jcWhereDept = deptFilter
     ? ` jc WHERE jc.orgId = ? AND jc.productionOrderId IN (
           SELECT po.id FROM production_orders po
@@ -1951,23 +1970,7 @@ async function preparePoList(
                       JOIN ${jcSource} jc3 ON jc3.productionOrderId = po3.id
                       WHERE jc3.orgId = ? AND jc3.departmentCode = ? AND po3.companyCOId IS NOT NULL)))
         )` +
-      (skipRowNarrow
-        ? ""
-        : `
-        AND (
-          jc.departmentCode = ?
-          OR jc.departmentCode = 'FAB_CUT'
-          OR (jc.wipKey IS NOT NULL AND EXISTS (
-                SELECT 1 FROM ${jcSource} jcm
-                WHERE jcm.productionOrderId = jc.productionOrderId
-                  AND jcm.departmentCode = ?
-                  AND jcm.wipKey = jc.wipKey))
-          OR EXISTS (
-                SELECT 1 FROM ${jcSource} jcfg
-                WHERE jcfg.productionOrderId = jc.productionOrderId
-                  AND jcfg.departmentCode = ?
-                  AND jcfg.wipKey = 'FG')
-        )`)
+      jcRowNarrow
     : "";
   // Positional binds for jcWhereDept, kept in lockstep with the SQL above
   // so the two call sites below can't drift. 8 binds for the PO-set
@@ -2004,7 +2007,7 @@ async function preparePoList(
   const siblingsByGroupKey = siblingsIdx?.byGroupKey ?? null;
   const baseModelByProductCode = siblingsIdx?.baseModelByProductCode ?? null;
   return {
-    poStmt, jcSource, jcWhereDept, jcWhereBinds, jcNarrowWhere, jcNarrowBinds, hasFilter, hasScope,
+    poStmt, jcSource, jcWhereDept, jcWhereBinds, jcRowNarrow, jcNarrowWhere, jcNarrowBinds, hasFilter, hasScope, searching: !!search,
     leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode,
   };
 }
@@ -2048,7 +2051,7 @@ export async function fetchFilteredPOs(
 ): Promise<ProductionOrderOut[] | MinimalPOOut[]> {
   const [db, orgId, , includeJobCards, , minimal = false, deptFilter = null] = args;
   const {
-    poStmt, jcSource, jcWhereDept, jcWhereBinds, jcNarrowWhere, jcNarrowBinds, hasFilter, hasScope,
+    poStmt, jcSource, jcWhereDept, jcWhereBinds, jcRowNarrow, jcNarrowWhere, jcNarrowBinds, hasFilter, hasScope, searching,
     leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode,
   } = await preparePoList(...args);
 
@@ -2072,6 +2075,24 @@ export async function fetchFilteredPOs(
   // progress display. It scopes by jobCardId IN (...) so the cost is bound
   // by the JC set we already loaded, not the full piece_pics table.
   if (minimal) {
+    if (deptFilter && searching) {
+      // A search names a few orders, and those already passed the department
+      // test in poWhereSql: read only their cards. The branch below reads the
+      // whole department's (13 MB) to keep a handful (BUG-2026-12-24-893).
+      const poRows = (await poStmt.all<ProductionOrderRow>()).results ?? [];
+      const jcs = await fetchInChunks<JobCardRow>(
+        db,
+        (ph) => `SELECT * FROM ${jcSource} jc WHERE jc.productionOrderId IN (${ph}) AND jc.orgId = ?${jcRowNarrow}`,
+        poRows.map((p) => p.id),
+        [],
+        jcRowNarrow ? [orgId, deptFilter, deptFilter, deptFilter] : [orgId],
+      );
+      const piecesDoneByJc = await fetchPiecesDoneByJc(db, orgId, jcs.map((j) => j.id));
+      const jcByPoId = groupJobCardsByPoId(jcs);
+      return poRows.map((p) =>
+        rowToMinimalPO(p, jcs, piecesDoneByJc, leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode, deptFilter, null, jcByPoId),
+      );
+    }
     if (deptFilter) {
       // Binds come from jcWhereBinds (8 for FAB_CUT, 11 for every other
       // dept) so the SQL and its placeholders can't drift — see the
