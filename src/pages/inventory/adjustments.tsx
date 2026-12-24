@@ -30,6 +30,8 @@ import { getCurrentUser } from "@/lib/auth";
 import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { Plus, Trash2, History, Save } from "lucide-react";
 import { useNavGuard } from "@/lib/use-nav-guard";
+import type { FinishedPiece } from "@/lib/order-piece-types";
+import { DamagedPieces } from "./DamagedPieces";
 import { ResizableTh } from "@/components/ui/resizable-th";
 import { useThWidths } from "@/lib/use-th-widths";
 import {
@@ -127,6 +129,8 @@ type DraftRow = {
   notes: string;
   /** WIP and finished pieces going in: picked from the BOM lists (no free text). */
   spare?: SparePick;
+  /** A damaged finished piece of an order: the whole piece goes. */
+  piece?: FinishedPiece;
   // submit-state per row so the user can see "Row 3 failed: not enough stock"
   status: "draft" | "saving" | "saved" | "error";
   errorMsg?: string;
@@ -202,6 +206,7 @@ export default function StockAdjustmentsPage() {
 
   const [rows, setRows] = useState<DraftRow[]>([newDraftRow()]);
   const [submitting, setSubmitting] = useState(false);
+  const [damaged, setDamaged] = useState(false);
   const cols = useThWidths(WIDTHS);
   // Leaving by menu, link, Back or phone swipe with a row typed but not
   // posted asks "Leave without saving?" (review pass 2 H3-1 follow-up). A
@@ -259,6 +264,13 @@ export default function StockAdjustmentsPage() {
   }
   function addRow() {
     setRows((prev) => [...prev, newDraftRow()]);
+  }
+  function addDamaged(pieces: FinishedPiece[]) {
+    setDamaged(false);
+    setRows((prev) => [
+      ...prev.filter((r) => r.itemId || r.spare || r.piece || r.qty || r.notes),
+      ...pieces.map((piece): DraftRow => ({ ...newDraftRow(), type: "WIP", itemId: piece.jobCardId, qty: String(piece.qty), reason: "DAMAGED", piece })),
+    ]);
   }
   function cloneRow(uid: string) {
     setRows((prev) => {
@@ -332,6 +344,7 @@ export default function StockAdjustmentsPage() {
     uom: string;
   } | null {
     if (!row.itemId && !row.spare) return null;
+    if (row.piece) return { code: row.piece.wipCode, name: row.piece.poNo, qty: row.piece.qty, uom: "pc" };
     if (row.type === "RM") {
       const r = rmList.find((x) => x.id === row.itemId);
       return r
@@ -411,7 +424,7 @@ export default function StockAdjustmentsPage() {
         for (const r of group) bulkResults.push({ uid: r.uid, ok: false, msg: humanizeError(e, "Network problem — please try again.") });
       }
     };
-    await postGroup(ready.filter((r) => r.type === "WIP"), "/api/stock-adjustments/wip-bulk", (r) => (r.spare ? wipLine(r.spare) : { wipItemId: r.itemId }));
+    await postGroup(ready.filter((r) => r.type === "WIP"), "/api/stock-adjustments/wip-bulk", (r) => (r.piece ? { jobCardId: r.piece.jobCardId } : r.spare ? wipLine(r.spare) : { wipItemId: r.itemId }));
     await postGroup(ready.filter((r) => r.type === "FG"), "/api/stock-adjustments/fg-bulk", (r) => (r.spare && catalog ? fgLine(catalog.fg, r.spare) : { shelfKey: r.itemId }));
     const others: { uid: string; ok: boolean; msg?: string; code?: string }[] = await Promise.all(
       ready.filter((r) => r.type === "RM").map(async (row) => {
@@ -481,6 +494,8 @@ export default function StockAdjustmentsPage() {
     invalidateCachePrefix("/api/inventory");
     invalidateCachePrefix("/api/stock-adjustments");
     invalidateCachePrefix("/api/stock-count");
+    invalidateCachePrefix("/api/order-pieces");
+    invalidateCachePrefix("/api/work-orders");
     invalidateCachePrefix("/api/delivery-orders");
     invalidateCachePrefix("/api/production-orders");
     refreshHistory();
@@ -508,6 +523,9 @@ export default function StockAdjustmentsPage() {
           <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle>New Adjustments ({rows.length})</CardTitle>
             <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => setDamaged(true)} disabled={submitting} title="Pick finished pieces of orders that cannot be used">
+                Damaged piece
+              </Button>
               <Button variant="outline" size="sm" onClick={addRow} disabled={submitting}>
                 <Plus className="h-3.5 w-3.5" /> Add Row
               </Button>
@@ -549,7 +567,7 @@ export default function StockAdjustmentsPage() {
                           onChangeType(row.uid, e.target.value as AdjustmentType)
                         }
                         className={sel}
-                        disabled={submitting}
+                        disabled={submitting || !!row.piece}
                       >
                         {TYPE_OPTIONS.map((t) => (
                           <option key={t} value={t}>{t}</option>
@@ -557,7 +575,7 @@ export default function StockAdjustmentsPage() {
                       </select>
                     </td>
                     <td className="py-1 px-1">
-                      {row.spare ? (
+                      {row.piece ? <span>{row.piece.deptName}</span> : row.spare ? (
                         <select aria-label="Category" value={row.spare.category} onChange={(e) => pickSpare(row, { category: e.target.value })} className={sel} disabled={submitting}>
                           {(catalog ? categoriesFor(catalog, row.spare.finished) : []).map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c] ?? c}</option>)}
                         </select>
@@ -586,7 +604,11 @@ export default function StockAdjustmentsPage() {
                       </select>
                       </>)}
                     </td>
-                    {row.spare ? SPARE_COLS.map(({ key, label }) => {
+                    {row.piece ? (
+                      <td className="py-1 px-1" colSpan={SPARE_COLS.length}>
+                        <b className="font-medium">{row.piece.wipCode}</b> · {row.piece.poNo} · {row.piece.customer} · made by {row.piece.madeBy || "—"}
+                      </td>
+                    ) : row.spare ? SPARE_COLS.map(({ key, label }) => {
                       const spare = row.spare!;
                       if (key === "specials") {
                         const known = catalog ? specialsFor(catalog, spare) : [];
@@ -664,7 +686,7 @@ export default function StockAdjustmentsPage() {
                           changeDirection(row, e.target.value as "IN" | "OUT")
                         }
                         className={sel}
-                        disabled={submitting}
+                        disabled={submitting || !!row.piece}
                       >
                         <option value="IN">+ In</option>
                         <option value="OUT">− Out</option>
@@ -679,7 +701,7 @@ export default function StockAdjustmentsPage() {
                         onChange={(e) => patchRow(row.uid, { qty: e.target.value })}
                         placeholder="0"
                         className="h-7 text-xs px-2"
-                        disabled={submitting}
+                        disabled={submitting || !!row.piece}
                       />
                     </td>
                     <td className="py-1 px-1">
@@ -702,7 +724,7 @@ export default function StockAdjustmentsPage() {
                           patchRow(row.uid, { reason: e.target.value as AdjustmentReason })
                         }
                         className={sel}
-                        disabled={submitting}
+                        disabled={submitting || !!row.piece}
                       >
                         {REASON_OPTIONS.map((r) => (
                           <option key={r.value} value={r.value}>{r.label}</option>
@@ -733,7 +755,7 @@ export default function StockAdjustmentsPage() {
                         <button
                           type="button"
                           onClick={() => cloneRow(row.uid)}
-                          disabled={submitting}
+                          disabled={submitting || !!row.piece}
                           title="Duplicate row"
                           className="text-[#9CA3AF] hover:text-[#1F1D1B]"
                         >
@@ -797,6 +819,8 @@ export default function StockAdjustmentsPage() {
           )}
         </CardContent>
       </Card>
+
+      {damaged && <DamagedPieces taken={new Set(rows.flatMap((r) => (r.piece ? [r.piece.jobCardId] : [])))} onAdd={addDamaged} onClose={() => setDamaged(false)} />}
 
       {/* ---------- History ---------- */}
       <Card>
