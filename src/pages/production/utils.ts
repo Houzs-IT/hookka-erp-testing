@@ -146,6 +146,28 @@ export type FabCutGroupOrder<J extends { departmentCode: string }> = {
   jobCards?: J[];
 };
 
+const fabCutGroupId = (o: FabCutGroupOrder<{ departmentCode: string }>): string =>
+  o.companySOId || o.salesOrderId || o.companyCOId || o.consignmentOrderId || "";
+
+// Positions of each group's orders, built once per list: the Overview asks for
+// every order, and re-scanning 7,900 orders each time took up to 0.5 s.
+// Keyed on the array itself, so a list must be replaced, never edited in place.
+const fabCutGroups = new WeakMap<object, Map<string, number[]>>();
+function positionsByGroup(allOrders: FabCutGroupOrder<{ departmentCode: string }>[]): Map<string, number[]> {
+  let groups = fabCutGroups.get(allOrders);
+  if (!groups) {
+    groups = new Map();
+    for (const [i, o] of allOrders.entries()) {
+      const id = fabCutGroupId(o);
+      const at = groups.get(id);
+      if (at) at.push(i);
+      else groups.set(id, [i]);
+    }
+    fabCutGroups.set(allOrders, groups);
+  }
+  return groups;
+}
+
 // A SOFA set's FAB_CUT is ONE merged JC on the anchor PO; the
 // siblings have zero FC JCs of their own. For an order with no FC card, walk
 // same-(SO|CO)/same-baseModel/same-fabric siblings and return the anchor's FC
@@ -158,15 +180,14 @@ export function sharedFabCutCards<J extends { departmentCode: string }>(
   allOrders: FabCutGroupOrder<J>[],
 ): J[] {
   if ((order.jobCards ?? []).some((j) => j.departmentCode === "FAB_CUT")) return [];
-  const groupId = (o: FabCutGroupOrder<J>) =>
-    o.companySOId || o.salesOrderId || o.companyCOId || o.consignmentOrderId || "";
-  const myGroupId = groupId(order);
+  const myGroupId = fabCutGroupId(order);
   if (!myGroupId) return [];
   const isSofa = order.itemCategory === "SOFA";
   const myBase = (order.productCode || "").split("-")[0];
   const myFabric = order.fabricCode || "";
-  for (const sib of allOrders) {
-    if (sib.id === order.id || groupId(sib) !== myGroupId) continue;
+  for (const i of positionsByGroup(allOrders).get(myGroupId) ?? []) {
+    const sib = allOrders[i];
+    if (sib.id === order.id) continue;
     if (isSofa) {
       if ((sib.fabricCode || "") !== myFabric) continue;
       if ((sib.productCode || "").split("-")[0] !== myBase) continue;
