@@ -91,11 +91,14 @@ export const jobCardEventRow = (evt: JobCardEventInput): unknown[] => [
 // event write in its main batch alongside the UPDATE job_cards SET.
 export function buildJobCardEventStatement(
   db: D1Database,
-  evt: JobCardEventInput,
+  ...events: JobCardEventInput[]
 ): D1PreparedStatement {
   return db
-    .prepare(`INSERT INTO job_card_events (${JOB_CARD_EVENT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(...jobCardEventRow(evt));
+    .prepare(
+      `INSERT INTO job_card_events (${JOB_CARD_EVENT_COLUMNS})
+       VALUES ${events.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
+    )
+    .bind(...events.flatMap(jobCardEventRow));
 }
 
 // Convenience wrapper that builds + runs the statement. Use when the
@@ -116,7 +119,7 @@ export async function recordJobCardEvents(
 ): Promise<void> {
   if (events.length === 0) return;
   try {
-    await db.batch(events.map((event) => buildJobCardEventStatement(db, event)));
+    await db.batch([buildJobCardEventStatement(db, ...events)]);
   } catch (batchError) {
     console.error("[jc-events] append failed — DLQ-ing", batchError);
     await deadLetterJobCardEvents(db, events, batchError);

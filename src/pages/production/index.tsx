@@ -1,6 +1,7 @@
 import { useDebounced } from "@/pages/m/lib/use-debounced";
 import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage } from "./sheet-search";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
+import { savedJcIds } from "@/lib/bulk-patch-result";
 import { usePermissions } from "@/lib/use-permission";
 import { createPortal } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -2275,8 +2276,9 @@ export default function ProductionPage({
         mode === "dept" && deptCode
           ? `&dept=${encodeURIComponent(deptCode)}`
           : "";
-      await Promise.all(
-        Array.from(byPo.entries()).map(async ([poId, jcIdSet]) => {
+      // 6 reads at a time: a bulk edit can touch hundreds of orders.
+      const queue = Array.from(byPo.entries());
+      const readBack = async ([poId, jcIdSet]: [string, Set<string>]) => {
           let fresh: ProductionOrder | null = null;
           try {
             const res = await fetch(
@@ -2347,6 +2349,10 @@ export default function ProductionPage({
             // protects it if it later reappears.
             return replaced ? next : prev;
           });
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(6, queue.length) }, async () => {
+          for (let next = queue.shift(); next; next = queue.shift()) await readBack(next);
         }),
       );
     },
@@ -3366,7 +3372,7 @@ export default function ProductionPage({
       // Optimistic local write so the new dates show before the refetch lands —
       // mirrors the dept-sheet batch handler. Then drop the cached matrix +
       // refetch so any server-side recompute (overdue colouring) reconciles.
-      const patchedJcIds = new Set(patches.map((p) => p.jobCardId));
+      const patchedJcIds = savedJcIds(patches, j.results);
       setOrders((prev) =>
         prev.map((po) => {
           if (!patches.some((p) => p.poId === po.id)) return po;
@@ -7892,7 +7898,7 @@ export default function ProductionPage({
             // until KV cache fully propagates. The 20s auto-poll catches
             // cross-operator changes; bumpPoListCacheVersion on the BE
             // already invalidates for next genuine refetch.
-            const patchedJcIds = new Set(patches.map((p) => p.jobCardId));
+            const patchedJcIds = savedJcIds(patches, j.results);
             setOrders((prev) =>
               prev.map((po) => {
                 if (!patches.some((p) => p.poId === po.id)) return po;
@@ -7979,7 +7985,7 @@ export default function ProductionPage({
               const verb = date ? "Set due date on" : "Cleared due date on";
               toast.success(`${verb} ${patches.length} job card${patches.length === 1 ? "" : "s"}.`);
             }
-            const patchedJcIds = new Set(patches.map((p) => p.jobCardId));
+            const patchedJcIds = savedJcIds(patches, j.results);
             setOrders((prev) =>
               prev.map((po) => {
                 if (!patches.some((p) => p.poId === po.id)) return po;
@@ -8049,7 +8055,7 @@ export default function ProductionPage({
             // Keep selection + optimistic-write PIC fields so the operator
             // can chain into the next batch action. See the Apply Date
             // branch above for the rationale.
-            const patchedJcIds = new Set(patches.map((p) => p.jobCardId));
+            const patchedJcIds = savedJcIds(patches, j.results);
             const pic1Name = pic1 ? pic1.name : "";
             const pic2Name = pic2 ? pic2.name : "";
             setOrders((prev) =>

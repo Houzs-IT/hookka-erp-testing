@@ -109,16 +109,12 @@ test('changing a stays-completed card PIC propagates the swap to piece_pics (old
     'must snapshot the old PICs BEFORE the body change is applied',
   );
   assert.ok(
-    /jcWasCompleted &&[\s\S]{0,80}updated\.pic1Id !== oldPic1Id/.test(PO),
+    /updated\.completedDate && jcWasCompleted\) \{\s*if \(oldPic1Id && updated\.pic1Id !== oldPic1Id\)/.test(PO),
     'must branch on a card that stays completed whose PIC changed',
   );
   assert.ok(
-    PO.includes(
-      'UPDATE piece_pics SET pic1Id = ?, pic1Name = ? WHERE jobCardId = ? AND pic1Id = ?',
-    ) &&
-      PO.includes(
-        'UPDATE piece_pics SET pic2Id = ?, pic2Name = ? WHERE jobCardId = ? AND pic2Id = ?',
-      ),
+    /UPDATE piece_pics SET pic1Id = v\.column3[\s\S]{0,200}piece_pics\.jobCardId = v\.column1 AND piece_pics\.pic1Id = v\.column2/.test(PO) &&
+      /UPDATE piece_pics SET pic2Id = v\.column3[\s\S]{0,200}piece_pics\.jobCardId = v\.column1 AND piece_pics\.pic2Id = v\.column2/.test(PO),
     'must swap OLD pic -> NEW pic in piece_pics, scoped to the old pic so other scanners are untouched',
   );
 });

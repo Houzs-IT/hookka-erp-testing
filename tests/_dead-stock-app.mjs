@@ -38,6 +38,7 @@ CREATE TABLE so_status_changes (id TEXT, so_id TEXT, from_status TEXT, to_status
 CREATE TABLE cost_ledger (id TEXT, date TEXT, type TEXT, item_type TEXT, item_id TEXT, batch_id TEXT, qty REAL, direction TEXT, unit_cost_sen INTEGER, total_cost_sen INTEGER, ref_type TEXT, ref_id TEXT, notes TEXT, org_id TEXT DEFAULT 'hookka');
 CREATE TABLE audit_events (id TEXT, org_id TEXT, actor_user_id TEXT, actor_user_name TEXT, actor_role TEXT, resource TEXT, resource_id TEXT, action TEXT, before_json TEXT, after_json TEXT, source TEXT, ts TEXT, ip_address TEXT, user_agent TEXT);
 CREATE TABLE inventory_fg_stock_snapshot (org_id TEXT, cache_key TEXT NOT NULL DEFAULT '', data TEXT, built_at TEXT, refresh_count INTEGER DEFAULT 0, built_from TEXT, source_rows INTEGER, updated_at TEXT, PRIMARY KEY (org_id, cache_key));
+CREATE TABLE IF NOT EXISTS workers (id TEXT, name TEXT, status TEXT);
 ALTER TABLE products ADD COLUMN pieces TEXT;
 ALTER TABLE products ADD COLUMN unit_m3 REAL;
 ALTER TABLE production_orders ADD COLUMN org_id TEXT DEFAULT 'hookka';

@@ -1,8 +1,10 @@
 // Ranking by DEPT_ORDER (not DB row order, which has no ORDER BY) keeps
 // currentDepartment moving monotonically down the chain.
 import { DEPT_ORDER } from "./lead-times";
+import { freshAll } from "./worker-penalties";
 
 type CardState = { departmentCode: string | null; status: string };
+type OrderCard = CardState & { productionOrderId: string; wipKey: string | null };
 
 const isDone = (c: CardState) => c.status === "COMPLETED" || c.status === "TRANSFERRED";
 
@@ -20,19 +22,31 @@ export function frontierDept(cards: CardState[]): string {
   return frontier?.departmentCode || "PACKING";
 }
 
-async function cardsOf(db: D1Database, poId: string) {
-  const res = await db
-    .prepare("SELECT departmentCode, status, wipKey FROM job_cards WHERE productionOrderId = ?")
-    .bind(poId)
-    .all<CardState & { wipKey: string | null }>();
-  return res.results ?? [];
-}
+const marks = (values: unknown[]) => values.map(() => "?").join(", ");
 
-async function writeDept(db: D1Database, poId: string, dept: string, nowIso: string) {
-  await db
-    .prepare("UPDATE production_orders SET currentDepartment = ?, updated_at = ? WHERE id = ?")
-    .bind(dept, nowIso, poId)
-    .run();
+/** Store each order's current department, read from its own cards. */
+async function storeDepartments(db: D1Database, poIds: string[], nowIso: string) {
+  const cards = new Map<string, OrderCard[]>(poIds.map((id) => [id, []]));
+  const rows = await freshAll<OrderCard>(
+    db,
+    db
+      .prepare(`SELECT productionOrderId, departmentCode, status, wipKey FROM job_cards WHERE productionOrderId IN (${marks(poIds)})`)
+      .bind(...poIds),
+  );
+  for (const row of rows) cards.get(row.productionOrderId)?.push(row);
+
+  const idsByDept = new Map<string, string[]>();
+  for (const [id, own] of cards) {
+    const dept = frontierDept(own);
+    idsByDept.set(dept, [...(idsByDept.get(dept) ?? []), id]);
+  }
+  for (const [dept, ids] of idsByDept) {
+    await db
+      .prepare(`UPDATE production_orders SET currentDepartment = ?, updated_at = ? WHERE id IN (${marks(ids)})`)
+      .bind(dept, nowIso, ...ids)
+      .run();
+  }
+  return cards;
 }
 
 /** Recompute and store currentDepartment for this order and, when it holds a
@@ -42,39 +56,52 @@ export async function refreshCurrentDepartment(
   poId: string,
   nowIso: string,
 ): Promise<string> {
-  const cards = await cardsOf(db, poId);
-  const dept = frontierDept(cards);
-  await writeDept(db, poId, dept, nowIso);
+  const cards = await refreshCurrentDepartments(db, [poId], nowIso);
+  return frontierDept(cards.get(poId) ?? []);
+}
+
+/** The same for many orders at once. Returns the cards it read, by order. */
+export async function refreshCurrentDepartments(
+  db: D1Database,
+  poIds: string[],
+  nowIso: string,
+): Promise<Map<string, OrderCard[]>> {
+  const cards = await storeDepartments(db, poIds, nowIso);
 
   // aggregateFcSlots (production-builder.ts) puts ONE FAB_CUT card on a sofa
   // set's anchor order, keyed `{SO}::{baseModel}::{fabric}::FAB_CUT`; the
   // siblings have none. They start at FAB_CUT (builder) and move on here once
   // that card is done. While it is open they are left alone.
-  const fc = cards.find((c) => c.departmentCode === "FAB_CUT" && (c.wipKey ?? "").split("::").length === 4);
-  if (!fc || !isDone(fc)) return dept;
-  const [, baseModel, fabricCode] = (fc.wipKey ?? "").split("::");
+  const anchors: string[][] = [];
+  for (const [id, own] of cards) {
+    const fc = own.find((c) => c.departmentCode === "FAB_CUT" && (c.wipKey ?? "").split("::").length === 4);
+    if (!fc || !isDone(fc)) continue;
+    const [, baseModel, fabricCode] = (fc.wipKey ?? "").split("::");
+    anchors.push([id, fabricCode, baseModel]);
+  }
+  if (anchors.length === 0) return cards;
   // Sibling = same SO/CO, SOFA, same fabric, same baseModel (resolved the way
   // the builder does: newest ACTIVE BOM first, else productCode), no FC card.
   const sibs = await db
     .prepare(
-      `SELECT po.id FROM production_orders po
-         JOIN production_orders a ON a.id = ?
-        WHERE po.id <> a.id
+      `SELECT DISTINCT po.id
+         FROM (VALUES ${anchors.map(() => "(?, ?, ?)").join(", ")}) AS v
+         JOIN production_orders a ON a.id = v.column1
+         JOIN production_orders po ON po.id <> a.id
+        WHERE po.fabricCode = v.column2
           AND a.itemCategory = 'SOFA' AND po.itemCategory = 'SOFA'
           AND COALESCE(po.salesOrderId, po.consignmentOrderId) = COALESCE(a.salesOrderId, a.consignmentOrderId)
           AND po.status NOT IN ('COMPLETED', 'CANCELLED')
-          AND po.fabricCode = ?
           AND COALESCE((SELECT bt.baseModel FROM bom_templates bt
                          WHERE bt.productCode = po.productCode
                          ORDER BY CASE WHEN bt.versionStatus = 'ACTIVE' THEN 0 ELSE 1 END, bt.effectiveFrom DESC
-                         LIMIT 1), po.productCode) = ?
+                         LIMIT 1), po.productCode) = v.column3
           AND NOT EXISTS (SELECT 1 FROM job_cards j
                            WHERE j.productionOrderId = po.id AND j.departmentCode = 'FAB_CUT')`,
     )
-    .bind(poId, fabricCode, baseModel)
+    .bind(...anchors.flat())
     .all<{ id: string }>();
-  for (const sib of sibs.results ?? []) {
-    await writeDept(db, sib.id, frontierDept(await cardsOf(db, sib.id)), nowIso);
-  }
-  return dept;
+  const sibIds = (sibs.results ?? []).map((s) => s.id);
+  if (sibIds.length > 0) await storeDepartments(db, sibIds, nowIso);
+  return cards;
 }

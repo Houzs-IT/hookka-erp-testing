@@ -134,7 +134,7 @@ test("the gated paths call the ONE shared gate, and the count is pinned", () => 
 
   // One definition.
   assert.equal((helpers.match(/export async function gateJobCardSequence\(/g) ?? []).length, 1);
-  // Desktop: applyPoUpdate covers the grid AND bulk-patch, which loops back into it.
+  // Desktop: applyPoUpdates covers the grid's single save AND bulk-patch.
   assert.equal((helpers.match(/await gateJobCardSequence\(db, c, \{/g) ?? []).length, 1);
   assert.match(helpers, /if \(transitionConsumesUpstream\(body\.status\)\) \{/);
   // Shop floor: the sticker scan directly, both fan-outs through the thin wrapper.
@@ -200,7 +200,7 @@ test("the non-completion writers only ever write CANCELLED / BLOCKED / the undo"
     const src = read(rel);
     for (const w of statusWrites(src)) {
       // The gated file also holds the cancel/undo pair; skip its gated write.
-      if (rel in GATED && /status = \?, completedDate = \?/.test(w.setClause)) continue;
+      if (rel in GATED && /status = v\.column2, completedDate = v\.column3/.test(w.setClause)) continue;
       assert.match(w.setClause, allowed, `${rel}: ${w.setClause.slice(0, 80)}`);
     }
   }

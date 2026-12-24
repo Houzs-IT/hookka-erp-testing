@@ -752,7 +752,7 @@ test("cascade: material filter runs before consumption, keyed off the PO's stamp
   );
   assert.match(cascadeSrc, /SELECT \* FROM production_orders WHERE id = \?/);
   const filterIdx = cascadeSrc.indexOf("materialLineInScope(line, rm?.itemGroup ?? null, repairScope)");
-  const fifoIdx = cascadeSrc.indexOf("fifoConsume(batches, required)");
+  const fifoIdx = cascadeSrc.indexOf("fifoConsume(batchesByRm.get(rm.id) ?? [], required)");
   assert.ok(filterIdx > 0, "materialLineInScope call must exist");
   assert.ok(fifoIdx > filterIdx, "scope filter must run before fifoConsume");
   // Class lookup source: raw_materials.itemGroup rides on resolveRmFromBom.
@@ -882,7 +882,7 @@ test("builder: component filter runs AFTER the dept filter, stale picks throw, s
 
 test("cascade: component gate + qty scale run BEFORE the FIFO walk; owner tag rides the tree walk", () => {
   const scaleIdx = cascadeSrc.indexOf("repairComponentScale(line, repairScope)");
-  const fifoIdx = cascadeSrc.indexOf("fifoConsume(batches, required)");
+  const fifoIdx = cascadeSrc.indexOf("fifoConsume(batchesByRm.get(rm.id) ?? [], required)");
   assert.ok(scaleIdx > 0, "repairComponentScale call must exist");
   assert.ok(fifoIdx > scaleIdx, "component gate must run before fifoConsume");
   // The scale multiplies into the required qty (shortage report included).

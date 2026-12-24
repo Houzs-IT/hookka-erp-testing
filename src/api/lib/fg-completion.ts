@@ -33,6 +33,7 @@ import {
   backfillFGBatchCost,
   consumeRawMaterialsForPO,
   postWIPCompletionMarker,
+  type ConsumeReads,
 } from "./po-cost-cascade";
 
 // Default packing → Floor (owner 2026-07-11): once a PO is fully produced,
@@ -81,6 +82,7 @@ async function defaultUnrackedPackingCardsToFloor(
 export async function postProductionOrderCompletion(
   db: D1Database,
   poId: string,
+  opts?: { reads?: ConsumeReads },
 ): Promise<{
   fgUnitsGenerated: boolean;
   fgBatchCreated: boolean;
@@ -235,7 +237,7 @@ export async function postProductionOrderCompletion(
   // slices that have NOT been deducted yet (rm_consume_marks), e.g. a dept
   // the BOM names but no job card was built for. Already-deducted slices and
   // POs deducted under the old whole-PO rule are skipped — no double deduct.
-  const rmResult = await consumeRawMaterialsForPO(db, poId);
+  const rmResult = await consumeRawMaterialsForPO(db, poId, opts);
   const fgCostResult = await backfillFGBatchCost(db, poId);
   // Light WIP marker — full tracking is TODO(wip-phase-2).
   await postWIPCompletionMarker(db, poId, quantity);

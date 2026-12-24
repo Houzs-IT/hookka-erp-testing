@@ -328,44 +328,7 @@ app.use("*", async (c, next) => {
 
 // DB injection — wraps the Hyperdrive-pooled Supabase client in a D1-compatible
 // adapter and exposes it as `c.var.DB`.  Routes use this instead of raw D1.
-// Per-env Hyperdrive routing (Option C, 2026-05-01).
-//
-// Cloudflare Pages locks BOTH `[[hyperdrive]]` and plaintext `[vars]`
-// to wrangler.toml top-level once it's involved — confirmed
-// 2026-05-02 by dashboard tooltips ("Bindings managed through
-// wrangler.toml" + "Only Secrets can be managed via the Dashboard").
-// `[env.preview.vars]` overrides are also silently ignored: a deploy
-// of commit 2d60ab2 still returned env="production" from /api/health.
-//
-// So neither dashboard nor [env.preview.*] can flip ENVIRONMENT per
-// deploy. The only reliable runtime signal is the request hostname —
-// production is `hookka-erp-testing.pages.dev` exactly; preview deploys
-// are `<commit-hash>.hookka-erp-testing.pages.dev` or
-// `<branch-alias>.hookka-erp-testing.pages.dev`. Detect from there.
-//
-// Exception (2026-09-23): PR canaries (`canary-<PR>.…`) use the PRODUCTION
-// DB. On staging data a canary could not answer "are the real figures right"
-// (canary-490, dashboard revenue). A canary write is a real prod write, and
-// its runtime self-apply DDL runs against prod too.
-function isPreviewHostname(requestUrl: string): boolean {
-  try {
-    const host = new URL(requestUrl).hostname.toLowerCase();
-    if (host === "hookka-erp-testing.pages.dev") return false; // prod
-    if (host.startsWith("canary-")) return false; // PR canary → prod DB
-    if (host.endsWith(".hookka-erp-testing.pages.dev")) return true; // preview
-    return false; // custom domain → treat as prod
-  } catch {
-    return false;
-  }
-}
-
-function pickDbUrl(env: Env["Bindings"], requestUrl: string): string | undefined {
-  if (isPreviewHostname(requestUrl) && env.HYPERDRIVE_STAGING?.connectionString) {
-    return env.HYPERDRIVE_STAGING.connectionString;
-  }
-  return env.HYPERDRIVE?.connectionString ?? env.DATABASE_URL;
-}
-
+// Which database: see lib/db-url.ts.
 // Must run before authMiddleware (which itself hits the DB to verify tokens).
 // The adapter is further wrapped in instrumentD1 so every prepare/all/first/
 // run/batch emits a [slow-query] line when it exceeds SLOW_QUERY_MS.
@@ -1846,6 +1809,7 @@ app.route("/api/assistant", assistant);
 // import dispatchReport from ./routes/reports without a cycle at runtime.
 import agentConsole from "./routes/agent-console";
 import { BUILD_COMMIT } from "./build-stamp";
+import { isPreviewHostname, pickDbUrl } from "./lib/db-url";
 import mcp, { wellKnown as mcpWellKnown, setMcpApp } from "./routes/mcp";
 import mcpAdmin from "./routes/mcp-admin";
 import { internal as mcpProactiveInternal, publicRoutes as mcpProactivePublic, me as mcpProactiveMe } from "./routes/mcp-proactive";

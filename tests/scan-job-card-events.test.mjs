@@ -64,6 +64,11 @@ const completedCard = {
   pic1Name: "ZIN MIN NWE",
 };
 
+// One INSERT for all events of a save, nine values per event.
+const eventRows = (db) => {
+  const [{ values }] = db.batches[0];
+  return Array.from({ length: values.length / 9 }, (_, i) => values.slice(i * 9, (i + 1) * 9));
+};
 const eventTypeIndex = 3;
 const actorUserIdIndex = 5;
 const actorNameIndex = 6;
@@ -76,7 +81,7 @@ test("a scan that completes a card logs status, date and PIC with source scan", 
     sessionUserId: undefined,
   });
   assert.equal(db.batches.length, 1);
-  const rows = db.batches[0].map((statement) => statement.values);
+  const rows = eventRows(db);
   assert.deepEqual(
     rows.map((values) => values[eventTypeIndex]),
     ["STATUS_CHANGED", "COMPLETED_DATE_SET", "PIC_ASSIGNED"],
@@ -94,8 +99,9 @@ test("an office scanner logged in on the dashboard is recorded as the actor user
     workerName: "ZIN MIN NWE",
     sessionUserId: "user-ec21ff02",
   });
-  for (const statement of db.batches[0]) {
-    assert.equal(statement.values[actorUserIdIndex], "user-ec21ff02");
+  assert.equal(eventRows(db).length, 3);
+  for (const values of eventRows(db)) {
+    assert.equal(values[actorUserIdIndex], "user-ec21ff02");
   }
 });
 
