@@ -8303,3 +8303,7 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 ## 2026-12-25 (night) - owner: egress counter first, then the warm-up job
 - [ ] Egress counter: bytes read per page and table, on System Health; test site first, then main
 - [ ] Warm-up job: stop building list copies no page can read
+
+## 2026-12-25 (night) - warm-up job
+- [x] The warm-lists job no longer builds production list copies that no page can read (BUG-2026-12-25-940)
+- [ ] After the department sheet is smaller: decide whether to warm it again, with the route's own key

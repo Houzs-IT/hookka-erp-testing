@@ -67,12 +67,6 @@ test("the overdue-counts key day is the Malaysia day (since #1217)", async () =>
   // this one function, so they still agree; the only cost was one cold
   // snapshot the day it shipped. Pinned so the two never drift apart again.
   assert.equal(overdueTodayUtc(), new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10));
-  const helpers = flat("src/api/routes/production-orders/_helpers.ts");
-  assert.match(
-    helpers,
-    /8 \* 60 \* 60 \* 1000/,
-    "the dept-sheet helper uses the MYT shift too",
-  );
 });
 
 // ---------------------------------------------------------------------------
