@@ -2035,9 +2035,58 @@ export async function* fetchMinimalPOBatches(
       PO_BATCH,
     );
     const jcByPoId = groupJobCardsByPoId(jcs);
-    yield slice.map((p) =>
+    const batch = slice.map((p) =>
       rowToMinimalPO(p, [], piecesDoneByJc, leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode, deptFilter, null, jcByPoId),
     );
+    await attachCustomerSO(db, batch);
+    yield batch;
+  }
+}
+
+// The same list for the Overview grid (`cards=overview`), which reads ten fields of a
+// card. Decoding card rows is most of this request's time, so only those are read.
+export async function* fetchOverviewPOBatches(
+  ...args: Parameters<typeof preparePoList>
+): AsyncGenerator<object[]> {
+  const PO_BATCH = 500;
+  const [db, orgId] = args;
+  args[5] = false; // minimal: would load BOMs and sofa siblings, which no Overview field uses
+  const { poStmt, jcSource, leadTimeMap } = await preparePoList(...args);
+  const poRows = (await poStmt.all<ProductionOrderRow>()).results ?? [];
+  const orders = poRows.map((p) => rowToMinimalPO(p));
+  await attachCustomerSO(db, orders);
+  const dates: Record<string, string> = {}; // ~100k cards share few dates
+  for (let i = 0; i < poRows.length; i += PO_BATCH) {
+    const slice = poRows.slice(i, i + PO_BATCH);
+    const jcs = await fetchInChunks<JobCardRow>(
+      db,
+      (holes) =>
+        `SELECT id, productionOrderId, departmentCode, sequence, status, dueDate, completedDate, wipType, wipQty, productionTimeMinutes, estMinutes FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes})`,
+      slice.map((p) => p.id),
+      [orgId],
+      [],
+      PO_BATCH,
+    );
+    const jcByPoId = groupJobCardsByPoId(jcs);
+    // A copy per order: writing the cards into `orders` would keep every card in memory.
+    yield slice.map((p, k) => ({
+      ...orders[i + k],
+      jobCards: (jcByPoId.get(p.id) ?? [])
+        .sort((a, b) => a.sequence - b.sequence)
+        .map((j) => ({
+          id: j.id,
+          departmentCode: j.departmentCode ?? "",
+          status: j.status,
+          dueDate: j.dueDate ?? "",
+          expectedDueDate: (dates[`${p.targetEndDate}|${p.itemCategory}|${j.departmentCode}`] ??=
+            computeExpectedDueDate(p.targetEndDate, p.itemCategory, j.departmentCode, leadTimeMap)),
+          completedDate: j.completedDate,
+          wipType: j.wipType ?? undefined,
+          wipQty: j.wipQty ?? undefined,
+          productionTimeMinutes: j.productionTimeMinutes,
+          estMinutes: j.estMinutes,
+        })),
+    }));
   }
 }
 
@@ -6346,167 +6395,6 @@ export function slimJobCardsToPlanningLite(pos: unknown[]): void {
       wipQty: jc.wipQty,
     })) as unknown as MinimalJobCardOut[];
   }
-}
-
-// ── Pre-warm the PLANNING page's PO-list snapshot (perf 2026-07-14) ───────────
-// Planning fetches `?fields=minimal&include=jobCards&excludeCompleted=true`. Its snapshot went
-// empty/stale between production writes → the first planning load of the window
-// cold-computed ~10MB / ~8s as a BLOCKING request (measured on prod 2026-07-14).
-// Warming this exact variant every cron tick means planning always finds a
-// snapshot → serve-stale (instant) + background refresh, never the 8s block.
-//
-// BYTE-IDENTICAL to the live handler: same fetchFilteredPOs params planning's
-// request drives (excludeCompleted=true) + same attachCustomerSO + same snapshot
-// table + the exact sorted request key. No figure changes — only the timing of
-// the recompute moves off the request path.
-export async function warmPoListPlanningVariant(
-  c: Context<Env>,
-  orgId: string,
-): Promise<{ rows: number }> {
-  const { withSnapshot } = await import("../../lib/snapshot");
-  // Must equal the planning page's request key: the sorted "&"-joined query
-  // string of `?fields=minimal&include=jobCards-lite&excludeCompleted=true`.
-  const snapshotCacheKey =
-    "excludeCompleted=true&fields=minimal&include=jobCards-lite";
-  const result = await withSnapshot<{
-    success: true;
-    data: unknown[];
-    total: number;
-  }>(
-    c.var.DB,
-    {
-      tableName: "production_orders_list_snapshot",
-      sourceTables: ["production_orders", "job_cards", "sales_orders", "consignment_orders"],
-    },
-    orgId,
-    async () => {
-      const data = await fetchFilteredPOs(
-        c.var.DB,
-        orgId,
-        null, // statuses
-        true, // includeJobCards
-        false, // includeArchive
-        true, // minimal
-        null, // deptFilter
-        null, // dueFrom
-        null, // dueTo
-        null, // catFilter
-        true, // excludeCompleted — the planning variant
-      );
-      await attachCustomerSO(
-        c.var.DB,
-        data as Array<{
-          salesOrderId: string;
-          consignmentOrderId: string;
-          customerSO: string;
-        }>,
-      );
-      // Slim jobCards to the Planning board's 12 read fields — the warmed
-      // snapshot must match the live jobCards-lite request byte-for-byte.
-      slimJobCardsToPlanningLite(data);
-      return { success: true, data, total: data.length };
-    },
-    snapshotCacheKey,
-    c,
-    // No SWR: force the compute+store on the cron (this IS the off-request path).
-    undefined,
-  );
-  return { rows: result?.total ?? 0 };
-}
-
-// Today's date in Malaysia (UTC+8, no DST) — mirrors todayISO() in
-// src/pages/production/utils.ts. The dept page seeds its cold-start date
-// window from that exact function, so the warmer must agree on the day or the
-// key drifts by one at the UTC boundary.
-export function todayMytISO(): string {
-  return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
-}
-
-// The snapshot key for a dept sheet's cold open. Built the same way the
-// handler builds it: sorted, "&"-joined query params. Exported so the
-// regression test can compare it against the FE's URL construction.
-export function deptWarmCacheKey(dept: string, today: string): string {
-  return [
-    `fields=minimal`,
-    `dept=${encodeURIComponent(dept)}`,
-    `excludeCompleted=true`,
-    `dueFrom=${encodeURIComponent(today)}`,
-    `dueTo=${encodeURIComponent(today)}`,
-  ]
-    .sort()
-    .join("&");
-}
-
-// Warm ONE per-DEPT sheet snapshot (Fab Cut / Fab Sew / … / Packing), so the
-// first operator to open a dept sheet doesn't pay the ~5-8s cold recompute
-// (owner-reported "打开卡很久" on Fab Cut; health 2026-08-01 measured
-// /api/production-orders at P50 8s / P95 30s).
-//
-// ATTEMPT 1 (be17d4b4) SHIPPED A KEY THAT NEVER MATCHED and was reverted in
-// 071fcee7. It assumed the dept page sends no date window. It does: on a cold
-// open `useColdStartTodayFallback` seeds dueFrom=dueTo=todayISO() (MYT), so the
-// live request is
-//   fields=minimal&dept=<D>&excludeCompleted=true&dueFrom=<today>&dueTo=<today>
-// while the warmer stored `dept=<D>&excludeCompleted=true&fields=minimal`.
-// Result: a snapshot nobody ever read, plus wasted cron time per dept.
-//
-// The key here is now built by the SAME rule the handler uses — the request's
-// query string, sorted and "&"-joined (see production-orders.ts:
-// `new URL(c.req.url).searchParams.toString().split("&").sort().join("&")`) —
-// with the same today-MYT window the page seeds. deptWarmCacheKey() below is
-// the single place that shape is defined, and the test asserts it against the
-// FE's own construction so this cannot silently drift a third time.
-//
-// The rows we compute MUST also be filtered by that same window, or the
-// snapshot would hold more rows than the key promises.
-export async function warmPoListDeptVariant(
-  c: Context<Env>,
-  orgId: string,
-  dept: string,
-): Promise<{ rows: number }> {
-  const { withSnapshot } = await import("../../lib/snapshot");
-  const today = todayMytISO();
-  const snapshotCacheKey = deptWarmCacheKey(dept, today);
-  const result = await withSnapshot<{
-    success: true;
-    data: unknown[];
-    total: number;
-  }>(
-    c.var.DB,
-    {
-      tableName: "production_orders_list_snapshot",
-      sourceTables: ["production_orders", "job_cards", "sales_orders", "consignment_orders"],
-    },
-    orgId,
-    async () => {
-      const data = await fetchFilteredPOs(
-        c.var.DB,
-        orgId,
-        null, // statuses
-        true, // includeJobCards — the dept sheet inlines full jobCards
-        false, // includeArchive
-        true, // minimal
-        dept, // deptFilter
-        today, // dueFrom — MUST mirror the key's window (cold open seeds today)
-        today, // dueTo
-        null, // catFilter
-        true, // excludeCompleted — dept pages always send it
-      );
-      await attachCustomerSO(
-        c.var.DB,
-        data as Array<{
-          salesOrderId: string;
-          consignmentOrderId: string;
-          customerSO: string;
-        }>,
-      );
-      return { success: true, data, total: data.length };
-    },
-    snapshotCacheKey,
-    c,
-    undefined, // no SWR — force compute+store on the cron
-  );
-  return { rows: result?.total ?? 0 };
 }
 
 // After a worker QR scan completes job cards, the operator-facing production

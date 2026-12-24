@@ -41,6 +41,7 @@ export async function ensureInvoicePoLinkColumn(db: D1Database): Promise<void> {
       () =>
         runSelfApply(db, "invoice-po-link", [
           "ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS production_order_id TEXT",
+          "CREATE INDEX IF NOT EXISTS idx_invoice_items_production_order_id ON invoice_items (production_order_id)",
         ]),
     );
   } catch (err) {
