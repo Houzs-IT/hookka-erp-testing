@@ -65,6 +65,13 @@ export type WorkerMonthlyEfficiency = {
    * figures (KPI production efficiency) leave them out.
    */
   isHelper?: boolean;
+  /**
+   * The production hours that count toward the pooled KPIs (production and
+   * department efficiency, HK-0226 follow-up 24 Dec 2026): all of prodHours for
+   * a worker, but for a helper only the days he scanned. A helper's unscanned
+   * days are out, as they are for his own figure.
+   */
+  countedProdHours: number;
 };
 
 /**
@@ -383,7 +390,7 @@ export async function computeMonthlyEfficiencyByWorker(
       !isHelper && effHours > 0 && daysWithEntries > 0
         ? (prodMinutes / (effHours * 60)) * 100
         : null;
-    out.set(wid, { prodMinutes, prodHours, daysWithEntries, pct, isHelper });
+    out.set(wid, { prodMinutes, prodHours, daysWithEntries, pct, isHelper, countedProdHours: effHours });
   }
   return out;
 }

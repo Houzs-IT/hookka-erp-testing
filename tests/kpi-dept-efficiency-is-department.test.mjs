@@ -129,12 +129,13 @@ test("the KPI's one-line subtitle names Department Performance too", () => {
   assert.doesNotMatch(entry, /Dashboard Experimental/);
 });
 
-test("owner 2026-12-09: the KPI is the Overall figure — helpers count on both sides", async () => {
+test("HK-0226 follow-up (24 Dec 2026): a helper who scanned keeps his day in the KPI", async () => {
   helperIds = ["W-SEW"];
   try {
     const r = await departmentEfficiency(ctx(), "2026-11", [{ dept: "UPH" }]);
     // W-SEW is a helper but scanned J2 that day, so the day still counts for him;
-    // Overall = 12 h earned ÷ 16 h clocked, helper in.
+    // 12 h earned ÷ 16 h clocked = 75. (A helper's unscanned day is left out:
+    // see kpi-helpers-out-of-efficiency.test.mjs.)
     assert.equal(r.actual, 75);
     const tab = await computeDepartmentPerformance(ctx(), "2026-11-01", "2026-11-30", "UPH", null);
     const t = tab._snap_payload.data.totals;
@@ -146,7 +147,8 @@ test("owner 2026-12-09: the KPI is the Overall figure — helpers count on both 
 
 test("source: department + production efficiency KPIs no longer drop helpers", () => {
   const src = readFileSync(new URL("../src/api/lib/kpi-metrics.ts", import.meta.url), "utf8");
-  assert.match(src, /actual: pct1\(tot\.prod, tot\.work\),/);
+  assert.match(src, /actual,\n\s+sampleSize: daily\.length,/);
+  assert.match(src, /const actual = excludingHelpersPct\(tot\.prod, tot\.work, tot\.hp, tot\.hw\);/);
   const pe = src.slice(src.indexOf("export async function productionEfficiency"), src.indexOf("export async function loadMonthPerfDays"));
   assert.doesNotMatch(pe, /if \(w\.isHelper\) continue;/);
 });

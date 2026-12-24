@@ -748,12 +748,13 @@ export async function productionEfficiency(
   let hours = 0;
   let counted = 0;
   for (const w of byWorker.values()) {
-    if (!(w.prodHours > 0)) continue;
-    // Owner 2026-12-09 「lim的KPI 也是用overall的」: the KPI is the Overall
-    // figure — helpers (杂工) count on both sides, as in "Overall xx% (incl.
-    // helpers)". Each worker's own allowance figure is unchanged.
+    // HK-0226 follow-up (24 Dec 2026): a helper's hours count only on the days
+    // he scanned (countedProdHours), so helper days with no scan leave the
+    // figure. This replaces the 2026-12-09 "helpers in" rule for this KPI only;
+    // the Overall figure on the Department Performance tab is unchanged.
+    if (!(w.countedProdHours > 0)) continue;
     minutes += w.prodMinutes;
-    hours += w.prodHours;
+    hours += w.countedProdHours;
     counted += 1;
   }
   if (hours <= 0) {
@@ -763,7 +764,7 @@ export async function productionEfficiency(
   return {
     actual: pct,
     sampleSize: counted,
-    detail: `${Math.round(minutes).toLocaleString()} standard minutes earned on ${Math.round(hours).toLocaleString()} production hours, across ${counted} workers${where}`,
+    detail: `${Math.round(minutes).toLocaleString()} standard minutes earned on ${Math.round(hours).toLocaleString()} production hours (helpers left out on days they scanned nothing), across ${counted} workers${where}`,
   };
 }
 
@@ -868,8 +869,6 @@ export async function departmentEfficiency(
     tot.hw += a.hw;
     tot.hp += a.hp;
   }
-  const pct1 = (num: number, den: number) => Math.round((num / den) * 1000) / 10;
-
   const where = scope?.length ? ` in ${formatEfficiencyScope(scope)}` : "";
   if (tot.work <= 0) {
     return { actual: null, sampleSize: 0, detail: `No production hours clocked${where} this month` };
@@ -877,20 +876,33 @@ export async function departmentEfficiency(
   const daily = [...byDay.entries()]
     .filter(([, a]) => a.work > 0)
     .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
-    .map(([date, a]) => ({ date, pct: pct1(a.prod, a.work) }));
+    .map(([date, a]) => ({ date, pct: excludingHelpersPct(a.prod, a.work, a.hp, a.hw) }))
+    .filter((d): d is { date: string; pct: number } => d.pct !== null);
   const hm = (min: number) => `${Math.floor(min / 60).toLocaleString()}h${String(Math.round(min % 60)).padStart(2, "0")}m`;
+  const actual = excludingHelpersPct(tot.prod, tot.work, tot.hp, tot.hw);
+  // HK-0226 follow-up (24 Dec 2026): helper days with no scan are left out of
+  // the KPI. The Overall figure (helpers in) is named beside it when the
+  // department has helpers.
+  const overall = Math.round((tot.prod / tot.work) * 1000) / 10;
   return {
-    actual: pct1(tot.prod, tot.work),
+    actual,
     sampleSize: daily.length,
     daily,
-    // Overall (helpers in); the production-only figure is named beside it
-    // when the department has helpers.
     detail:
-      `${hm(tot.prod)} earned on ${hm(tot.work)} worked over ${daily.length} days${where} (incl. helpers)` +
-      (tot.hw > 0 && tot.work - tot.hw > 0
-        ? ` · Production ${pct1(tot.prod - tot.hp, tot.work - tot.hw)}% (excl. helpers ${hm(tot.hw)})`
-        : ""),
+      `${hm(tot.prod)} earned on ${hm(tot.work - tot.hw)} worked over ${daily.length} days${where} (helpers left out on days they scanned nothing)` +
+      (tot.hw > 0 ? ` · Overall ${overall}% incl. helpers (${hm(tot.hw)} helper hours)` : ""),
   };
+}
+
+/**
+ * Efficiency with helper minutes taken out of both sides: earned ÷ worked, where
+ * `helperWorked` (and `helperEarned`) are the helpers' minutes on the days they
+ * scanned nothing. Null when nothing is left to measure. Rounded to 0.1.
+ */
+export function excludingHelpersPct(earned: number, worked: number, helperEarned: number, helperWorked: number): number | null {
+  const den = worked - helperWorked;
+  if (!(den > 0)) return null;
+  return Math.round(((earned - helperEarned) / den) * 1000) / 10;
 }
 
 /**
