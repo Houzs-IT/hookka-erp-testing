@@ -44,6 +44,8 @@ const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
   { key: "ALL", label: "All" },
 ];
 
+const SEARCH_KEYS = ["poNo", "customerPoNo"];
+
 const FEEDBACK_STYLES: Record<FeedbackTone, string> = {
   success: "bg-[#EEF3E4] border-[#C6DBA8] text-[#3F6430]",
   warning: "bg-[#FAEFCB] border-[#E8D597] text-[#8A5F14]",
@@ -225,11 +227,9 @@ function buildColumns(review: ReviewPermissions): Column<OutsourceIssueWithDone>
     {
       key: "customerPoNo",
       label: "PO no",
-      width: "108px",
+      width: "130px",
       sortable: true,
       render: (_value, row) => <NumericText value={row.customerPoNo || "—"} />,
-      exportValue: (row) => row.customerPoNo,
-      filterAccessor: (row) => row.customerPoNo,
     },
     {
       key: "productName",
@@ -659,12 +659,13 @@ function TrackingLedger({ issue, review }: { issue: UseOutsourceIssueResult; rev
           maxHeight="calc(100dvh - 260px)"
           loading={issue.isListLoading}
           emptyMessage="No issues match these filters."
-          gridId="outsource-issue-tracking-v4"
+          gridId="outsource-issue-tracking-v5"
           hideToolbarCount
           exportName="outsource-work"
           toolbarStart={<StatusTabs issue={issue} />}
           toolbarSecondRow={<TrackingFilters issue={issue} />}
           searchPlaceholder="Search PO no, product, or item…"
+          alwaysSearchKeys={SEARCH_KEYS}
           onSearchChange={(query) => issue.setFilters({ query })}
         />
       </div>

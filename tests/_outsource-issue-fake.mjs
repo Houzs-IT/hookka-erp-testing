@@ -252,6 +252,15 @@ export function makeFakeDb({ cards = defaultCards(), slots = [], workers = defau
       const aliases = [...text.matchAll(/AS (\w+)/gi)].map((m) => m[1].replace(/_([a-z])/g, (_, c) => c.toUpperCase()));
       return [Object.fromEntries(aliases.map((alias, i) => [alias, String(values[i])]))];
     }
+    if (/^SELECT \* FROM outsource_issues WHERE org_id = \? AND \(LOWER\(po_no\) LIKE/i.test(text)) {
+      const term = args[1].replaceAll("%", "");
+      const searchesCustomerPo = /production_order_id IN \(SELECT id FROM production_orders WHERE LOWER\(COALESCE\(customer_po_id/i.test(text);
+      return state.issues.filter((i) => {
+        const order = orders.find((o) => o.id === i.production_order_id);
+        const cells = [i.po_no, i.product_name, i.product_code, i.item_label, i.worker_name, searchesCustomerPo ? order?.customerPOId : ""];
+        return cells.some((cell) => String(cell ?? "").toLowerCase().includes(term));
+      });
+    }
     if (/^SELECT \* FROM outsource_issues WHERE/i.test(text)) {
       return state.issues.filter((i) => i.org_id === args[0]);
     }
