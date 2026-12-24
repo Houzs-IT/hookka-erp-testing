@@ -110,10 +110,24 @@ export async function offerFinishedToOrders(c: Context<Env>): Promise<FinishedGi
     for (const id of new Set(given.map((g) => g.salesOrderId))) {
       await emitAudit(c, { resource: "sales-orders", resourceId: id, action: "dead-stock-used", after: { given: given.filter((g) => g.salesOrderId === id) } });
     }
+    if (given.length > 0) await warmPendingDelivery(c);
     return given;
   } catch (e) {
     console.error("[fg-offer] the finished pieces stay on the shelf", e);
     return [];
+  }
+}
+
+/** Pending Delivery shows its older copy once after a change. Read it here,
+ *  behind the answer, so the next person sees the filled orders. The copy is
+ *  never deleted: building it again takes about 25 seconds. */
+async function warmPendingDelivery(c: Context<Env>): Promise<void> {
+  try {
+    const ctx = c.executionCtx;
+    const { loadDeliveryReadyPlanning } = await import("../routes/delivery-orders");
+    ctx.waitUntil(loadDeliveryReadyPlanning(c).catch((e) => console.error("[fg-offer] Pending Delivery not refreshed", e)));
+  } catch {
+    /* No Worker runtime (tests): the next view refreshes it. */
   }
 }
 

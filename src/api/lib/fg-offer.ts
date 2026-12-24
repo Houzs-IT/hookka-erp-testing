@@ -166,11 +166,6 @@ export async function offerFinished(rawDb: D1Database, orgId: string, actor: Spa
     given.push(...names);
     await cascadePoCompletionToSO(db, soId);
   }
-  if (given.length > 0) {
-    await invalidateOrderCascadeSnapshots(rawDb, orgId, "sales");
-    // Served stale once by design: the first look at Pending Delivery after the
-    // save would still show the order under Planning.
-    await rawDb.prepare("DELETE FROM delivery_ready_planning_snapshot WHERE org_id = ?").bind(orgId).run().catch(() => undefined);
-  }
+  if (given.length > 0) await invalidateOrderCascadeSnapshots(rawDb, orgId, "sales");
   return given;
 }

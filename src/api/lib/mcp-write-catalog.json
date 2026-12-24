@@ -11135,7 +11135,7 @@
    "method": "POST",
    "path": "/api/mrp",
    "module": "mrp",
-   "file": "src/api/routes/mrp.ts:944",
+   "file": "src/api/routes/mrp.ts:946",
    "permissions": [
     "mrp:create"
    ],
@@ -11151,7 +11151,7 @@
    "method": "PUT",
    "path": "/api/mrp/lead-times",
    "module": "mrp",
-   "file": "src/api/routes/mrp.ts:444",
+   "file": "src/api/routes/mrp.ts:446",
    "permissions": [
     "mrp:create"
    ],
@@ -11173,7 +11173,7 @@
    "method": "POST",
    "path": "/api/mrp/proceed-po",
    "module": "mrp",
-   "file": "src/api/routes/mrp.ts:533",
+   "file": "src/api/routes/mrp.ts:535",
    "permissions": [
     "purchase-orders:create"
    ],

@@ -1,5 +1,6 @@
 // Finished stock, one row per exact build instead of one per product. The same
 // rows the Stock Take counts, so the two always tally.
+import { LoadFailed } from "@/components/load-failed";
 import { useMemo } from "react";
 import { DataGrid, type Column } from "@/components/ui/data-grid";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -20,7 +21,7 @@ const columns: Column<Row>[] = [
 ];
 
 export function FgByVariant({ category, search }: { category: string; search: string }) {
-  const { data, loading } = useCachedJson<{ data?: Row[]; error?: string }>("/api/stock-count/shelf?kind=FG", 30);
+  const { data, loading, failure, refresh } = useCachedJson<{ data?: Row[]; error?: string }>("/api/stock-count/shelf?kind=FG", 30);
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (data?.data ?? []).filter((r) =>
@@ -28,6 +29,7 @@ export function FgByVariant({ category, search }: { category: string; search: st
       (!q || [r.code, r.productName, r.fabricCode, r.specialOrder, ...r.orders].some((v) => v.toLowerCase().includes(q))));
   }, [data, category, search]);
   if (loading && !data) return <p className="text-xs text-[#6B7280]">Loading…</p>;
+  if (!data && failure) return <LoadFailed onRetry={refresh} />;
   if (data?.error) return <p className="text-xs text-[#9A3A2D]">{data.error}</p>;
   return <DataGrid columns={columns} data={rows} keyField="id" gridId="inventory-fg-variant" virtualize />;
 }

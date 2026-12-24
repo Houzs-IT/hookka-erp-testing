@@ -18,6 +18,7 @@
 // allRuns so the UI still renders the "no runs yet" state. POST computes
 // everything on the fly and returns the freshly-built MRPRun.
 // ---------------------------------------------------------------------------
+import { isTransientDbError } from "../lib/supabase-compat";
 import { Hono } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
@@ -427,7 +428,8 @@ app.get("/plan", async (c) => {
     // Never a silent empty plan: a failed calculation must look failed.
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[mrp/plan] failed", msg);
-    return c.json({ success: false, error: `MRP calculation failed: ${msg}` }, 500);
+    // 503 = a dropped connection: the screen asks again by itself.
+    return c.json({ success: false, error: `MRP calculation failed: ${msg}` }, isTransientDbError(err) ? 503 : 500);
   }
 });
 
