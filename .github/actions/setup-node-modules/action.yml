@@ -1,12 +1,12 @@
 name: Node and node_modules
-description: Node 20 plus node_modules, restored whole while package-lock.json is unchanged (npm ci took 44-70 s in every job).
+description: Node 24 plus node_modules, restored whole while package-lock.json is unchanged (npm ci took 44-70 s in every job).
 
 runs:
   using: composite
   steps:
     - uses: actions/setup-node@v7
       with:
-        node-version: 20
+        node-version: 24
         package-manager-cache: false
 
     - name: Restore node_modules
@@ -14,7 +14,7 @@ runs:
       uses: actions/cache/restore@v6
       with:
         path: node_modules
-        key: node-modules-${{ runner.os }}-${{ runner.arch }}-node20-${{ hashFiles('package-lock.json') }}
+        key: node-modules-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('package-lock.json') }}
 
     - name: npm ci
       if: steps.modules.outputs.cache-hit != 'true'
