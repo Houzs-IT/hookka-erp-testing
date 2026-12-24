@@ -96,6 +96,7 @@ export const buildSchedAgg = (
     jobCardId: first.id,
     deptCode: first.departmentCode,
     wipKey: first.wipKey || "",
+    fromDeadStock: allDone && cards.some((c) => c.fromSpare),
     locked: false,
   };
 };
@@ -142,6 +143,7 @@ export const buildSched = (
     deptCode: card.departmentCode,
     wipKey: card.wipKey || "",
     locked,
+    fromDeadStock: isDone && !!card.fromSpare,
   };
 };
 
@@ -515,6 +517,7 @@ export const buildBaseRows = (
         hookkaExpectedDD:
           (o as { hookkaExpectedDD?: string }).hookkaExpectedDD || "",
         completedDate: jc.completedDate || "",
+        fromDeadStock: !!jc.fromSpare,
         // Surface per-piece progress so renderCompletionCell can show
         // "X/Y" when a multi-piece JC is partially scanned. Floor
         // piecesTotal at max(1, wipQty) to mirror the API contract;

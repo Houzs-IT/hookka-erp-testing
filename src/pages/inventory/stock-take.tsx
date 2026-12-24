@@ -10,6 +10,7 @@
 //   3. Usage — last month's count + purchased − this month's count, per item.
 // API: src/api/routes/stock-count.ts · helpers: src/lib/stock-count.ts
 // ---------------------------------------------------------------------------
+import { ShelfCount } from "./ShelfCount";
 import { useMemo, useRef, useState } from "react";
 import { Download, Upload, RefreshCw, Pencil, Check, X } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
@@ -94,6 +95,7 @@ export default function StockTakePage() {
   const { confirm } = useConfirm();
   const { hasPermission } = usePermissions();
   const canSave = hasPermission("inventory", "create");
+  const [shelf, setShelf] = useState<"RM" | "WIP" | "FG">("RM");
   const [ym, setYm] = useState(() => todayYmdMY().slice(0, 7));
   const validYm = /^\d{4}-(0[1-9]|1[0-2])$/.test(ym);
 
@@ -321,6 +323,21 @@ export default function StockTakePage() {
         }
       />
 
+      <div className="flex border-b border-[#E2DDD8] overflow-x-auto" role="group" aria-label="What to count">
+        {([["RM", "Raw Materials"], ["WIP", "WIP"], ["FG", "Finished Products"]] as const).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            aria-pressed={shelf === k}
+            onClick={() => setShelf(k)}
+            className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${shelf === k ? "border-[#6B5C32] text-[#6B5C32]" : "border-transparent text-[#6B7280] hover:text-[#1F1D1B] hover:border-[#D1CBC5]"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {shelf !== "RM" ? <ShelfCount key={shelf} kind={shelf} canSave={canSave} /> : <>
       {/* Types — shared by the count sheet and the usage table. */}
       <Card>
         <CardContent className="pt-4">
@@ -608,6 +625,7 @@ export default function StockTakePage() {
           ) : null}
         </CardContent>
       </Card>
+      </>}
     </div>
   );
 }

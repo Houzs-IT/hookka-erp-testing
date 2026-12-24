@@ -4,13 +4,12 @@
 // DataGrid checkbox column. Provides:
 //   - Apply Completion Date   → bulk stamp completedDate (+ status=COMPLETED)
 //   - Apply PIC                → bulk assign pic1 across the selection
-//   - Save to Folder           → snapshot the selection into a named folder
 //   - Clear / X                → drop the selection
 //
 // Designed 2026-05-12 per Wei Siang request:
 //   "我可以点选需要的 schedule，然后通过 multi-select 的方式 + 批量操作
-//    设置 Schedule Date / 完成时间 + 直接进入一个专门给我存档的 Production
-//    Schedule (类似 Create Folder)"
+//    设置 Schedule Date / 完成时间"
+// (The "Save to Folder" half of that ask was removed 2026-12-24, owner: unused.)
 //
 // The toolbar is just UI — every action delegates to a parent-provided
 // callback so the page owns the network calls + optimistic state updates.
@@ -19,7 +18,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { X, Calendar, CalendarClock, User, FolderPlus, Trash2 } from "lucide-react";
+import { X, Calendar, CalendarClock, ClipboardList, User } from "lucide-react";
 import { todayYmdMY } from "@/lib/utils";
 
 export type BatchActionToolbarProps = {
@@ -36,10 +35,9 @@ export type BatchActionToolbarProps = {
   // related JC's due date forward 7 days).
   onApplyDueDate: () => void;
   onApplyPic: () => void;
-  onSaveToFolder: () => void;
-  // Optional — used by the folder detail page where "remove from folder"
-  // makes sense. When omitted the button is hidden.
-  onRemoveFromFolder?: () => void;
+  // Puts the selected cards on one production order (also cards that were
+  // already marked Sent before production orders existed).
+  onProductionOrder?: () => void;
 };
 
 export function BatchActionToolbar({
@@ -49,8 +47,7 @@ export function BatchActionToolbar({
   onApplyDate,
   onApplyDueDate,
   onApplyPic,
-  onSaveToFolder,
-  onRemoveFromFolder,
+  onProductionOrder,
 }: BatchActionToolbarProps) {
   if (count === 0) return null;
   const hrs = (prodTimeTotalMin / 60).toFixed(1);
@@ -69,6 +66,9 @@ export function BatchActionToolbar({
         </div>
       )}
       <div className="flex-1" />
+      {onProductionOrder && <Button size="sm" variant="outline" onClick={onProductionOrder} title="Open one production order for the selected rows">
+        <ClipboardList className="h-3.5 w-3.5 mr-1" /> Create Production Order
+      </Button>}
       <Button size="sm" variant="outline" onClick={onApplyDueDate} title="Set the due (schedule) date on every selected row">
         <CalendarClock className="h-3.5 w-3.5 mr-1" /> Apply Due Date
       </Button>
@@ -78,14 +78,6 @@ export function BatchActionToolbar({
       <Button size="sm" variant="outline" onClick={onApplyPic} title="Set PIC 1 on every selected row">
         <User className="h-3.5 w-3.5 mr-1" /> Apply PIC
       </Button>
-      <Button size="sm" variant="outline" onClick={onSaveToFolder} title="Save these rows into a folder for later retrieval">
-        <FolderPlus className="h-3.5 w-3.5 mr-1" /> Save to Folder
-      </Button>
-      {onRemoveFromFolder && (
-        <Button size="sm" variant="outline" onClick={onRemoveFromFolder} title="Remove these rows from this folder">
-          <Trash2 className="h-3.5 w-3.5 mr-1" /> Remove from Folder
-        </Button>
-      )}
       <Button size="sm" variant="ghost" onClick={onClear} title="Clear selection">
         <X className="h-3.5 w-3.5" />
       </Button>
@@ -357,105 +349,6 @@ export function ApplyBatchPicDialog({ open, count, workers, allWorkers, onCancel
           <Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
           <Button size="sm" onClick={() => onApply({ pic1, pic2 })} disabled={!canApply}>
             Apply to {count}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ===========================================================================
-// Save-to-Folder dialog — pick existing folder OR create new with name input.
-// ===========================================================================
-// `jc_count` is a SQL alias, so the pg shim camelCases it to `jcCount` on the
-// LIST endpoint while the POST response hand-builds the snake_case spelling.
-// Read dual-keyed. (BUG-2026-08-13-032)
-type FolderOption = {
-  id: string;
-  name: string;
-  jcCount?: number;
-  jc_count?: number;
-};
-type SaveToFolderDialogProps = {
-  open: boolean;
-  count: number;
-  existing: FolderOption[];
-  onCancel: () => void;
-  // mode='existing' → folderId is set, name unused.
-  // mode='new'      → folderId is unset, name is the new folder's name.
-  onSave: (args: { mode: "existing"; folderId: string } | { mode: "new"; name: string }) => void;
-};
-
-export function SaveToFolderDialog({ open, count, existing, onCancel, onSave }: SaveToFolderDialogProps) {
-  const [mode, setMode] = useState<"existing" | "new">(existing.length > 0 ? "existing" : "new");
-  const [folderId, setFolderId] = useState<string>("");
-  const [newName, setNewName] = useState<string>("");
-  if (!open) return null;
-  const canSave =
-    (mode === "existing" && folderId !== "") ||
-    (mode === "new" && newName.trim().length > 0);
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
-      <div className="rounded-md border border-[#E6E0D9] bg-white p-4 shadow-lg w-[420px]">
-        <h3 className="mb-2 text-[14px] font-semibold text-[#3A2E22]">Save to Folder</h3>
-        <p className="mb-3 text-[12px] text-[#6B5E50]">
-          Saves <strong>{count}</strong> selected job card{count === 1 ? "" : "s"} into a folder for later retrieval.
-        </p>
-        <div className="mb-2 flex items-center gap-3 text-[12px]">
-          <label className="flex items-center gap-1">
-            <input
-              type="radio"
-              checked={mode === "existing"}
-              onChange={() => setMode("existing")}
-              disabled={existing.length === 0}
-            />
-            Existing folder
-          </label>
-          <label className="flex items-center gap-1">
-            <input
-              type="radio"
-              checked={mode === "new"}
-              onChange={() => setMode("new")}
-            />
-            New folder
-          </label>
-        </div>
-        {mode === "existing" ? (
-          <select
-            value={folderId}
-            onChange={(e) => setFolderId(e.target.value)}
-            className="w-full rounded border border-[#D4CFC7] bg-white px-2 py-1 text-[12px]"
-            autoFocus
-          >
-            <option value="">— select folder —</option>
-            {existing.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name} ({Number(f.jcCount ?? f.jc_count ?? 0)})
-              </option>
-            ))}
-          </select>
-        ) : (
-          <input
-            type="text"
-            placeholder="e.g. 2026-05-13 Wood Cut Sheet"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            className="w-full rounded border border-[#D4CFC7] bg-white px-2 py-1 text-[12px]"
-            autoFocus
-            maxLength={200}
-          />
-        )}
-        <div className="mt-4 flex justify-end gap-2">
-          <Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
-          <Button
-            size="sm"
-            disabled={!canSave}
-            onClick={() => {
-              if (mode === "existing") onSave({ mode: "existing", folderId });
-              else onSave({ mode: "new", name: newName.trim() });
-            }}
-          >
-            Save
           </Button>
         </div>
       </div>

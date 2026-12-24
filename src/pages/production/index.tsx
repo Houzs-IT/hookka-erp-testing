@@ -20,7 +20,10 @@ import { deriveBarcodeToken } from "@/lib/job-card-id";
 // pop-up blocker. `qrcode` is already a dependency (the sticker QRs use it), so
 // this adds no new chunk. Its toCanvas(canvas, text, opts, cb) overload runs
 // fully synchronously when a callback is passed (see jobCardQrDataUrl below).
-import JsBarcode from "jsbarcode";
+import { barcodeDataUrl } from "@/lib/barcode-image";
+import { ORDER_NO_SLOT, PRINT_WHEN_READY, linkPrintToOrder, loadNumbers } from "./print-order-number";
+import { createOrder } from "@/pages/work-orders/shared";
+import type { WorkOrderNumbers } from "@/lib/work-order-types";
 import { QRImg } from "@/components/qr-img";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 // useTimeout — P4.3 effect-replacement (still referenced at L2386+).
@@ -95,6 +98,7 @@ import { buildOnePickerEntry, buildBaseRows, type PickerByDept } from "./baserow
 import { CellBox } from "./components/CellBox";
 import { WorkOrderCard } from "./components/OverviewCards";
 import { CheckboxMultiSelect } from "@/components/checkbox-multi-select";
+import { DeadStockMark } from "./components/DeadStockMark";
 import { ProductDetailLine } from "./components/ProductDetailLine";
 import { CreateStockPODialog } from "./components/CreateStockPODialog";
 import { FibreStickerPage } from "./components/FibreStickerPage";
@@ -113,7 +117,6 @@ import {
   ApplyBatchDateDialog,
   ApplyBatchDueDateDialog,
   ApplyBatchPicDialog,
-  SaveToFolderDialog,
 } from "./components/BatchActionToolbar";
 // PatchFailureModal removed 2026-05-12 — see flushDrafts toast.error branch.
 
@@ -161,29 +164,6 @@ type OverviewSort = { key: OverviewSortKey; dir: "asc" | "desc" } | null;
 // JsBarcode draws synchronously to the canvas, so there is no await before
 // window.open and the pop-up blocker is never tripped. "" on failure so a bad
 // row never blocks the print.
-function jobCardBarcodeDataUrl(token: string): string {
-  try {
-    const canvas = document.createElement("canvas");
-    JsBarcode(canvas, token, {
-      format: "CODE128",
-      // RENDER resolution (canvas px per module) — NOT the print width. The
-      // print CSS (td.bc img, ~116px) sets the DISPLAY size, so a HIGH value here
-      // only makes the source bitmap crisp; a low value printed blurry /
-      // unscannable (owner 2026-06-25 "很模糊?會敏感嗎?"). 4px/module = sharp +
-      // gun-scannable; the displayed barcode stays the same narrow ~116px.
-      width: 4,
-      height: 100,
-      // The human WIP caption prints below the cell (.bccode), so the bars need
-      // no embedded text.
-      displayValue: false,
-      // Quiet zone — REQUIRED for a scanner to lock on; survives edge clipping.
-      margin: 8,
-    });
-    return canvas.toDataURL("image/png");
-  } catch {
-    return "";
-  }
-}
 
 const OVERVIEW_FIXED_COLS = ["soId", "product", "customer", "customerPO", "specialOrder", "qty", "customerDD", "ourExpectedDD"] as const;
 const OVERVIEW_DEFAULT_WIDTHS: Record<string, number> = {
@@ -1626,19 +1606,13 @@ export default function ProductionPage({
   // Batch-action selection state — populated when the operator ticks the
   // checkbox column on the dept grid. The toolbar (rendered just under
   // the grid) reads from `selectedDeptRows` and dispatches into the bulk-
-  // patch endpoint or the production-folders endpoint. Per Wei Siang's
-  // 2026-05-12 ask: multi-select rows → batch Apply Date / Apply PIC /
-  // Save into a Folder so paper-schedule sheets are easy to find again.
+  // patch endpoint. Per Wei Siang's 2026-05-12 ask: multi-select rows →
+  // batch Apply Date / Apply PIC.
   type DeptRowLite = { id: string; poId: string; jobCardId: string; prodTime: number; soId: string };
   const [selectedDeptRows, setSelectedDeptRows] = useState<DeptRowLite[]>([]);
   const [batchDateOpen, setBatchDateOpen] = useState(false);
   const [batchDueDateOpen, setBatchDueDateOpen] = useState(false);
   const [batchPicOpen, setBatchPicOpen] = useState(false);
-  const [batchFolderOpen, setBatchFolderOpen] = useState(false);
-  // Dual-keyed: the LIST endpoint camelCases the `jc_count` SQL alias to
-  // `jcCount`, the POST response hand-builds `jc_count`. (BUG-2026-08-13-032)
-  type FolderOption = { id: string; name: string; jcCount?: number; jc_count?: number };
-  const [folderList, setFolderList] = useState<FolderOption[]>([]);
   // Wei Siang 2026-05-13: bumping this counter forces the DataGrid to
   // remount with a fresh `key`, which causes it to re-read its
   // sessionStorage-backed filter state. Combined with wiping the
@@ -1683,19 +1657,19 @@ export default function ProductionPage({
   // COMPLETED via "Apply Completion". Passed to <DataGrid forceShowKeys> so
   // those rows STAY VISIBLE (showing the completion) even though the default
   // "hide COMPLETED" Status value-filter would otherwise drop them — matching
-  // what a single-cell completion edit and the Folder already do. Lives in
+  // what a single-cell completion edit already does. Lives in
   // component state only (NOT sessionStorage) so it survives in-session re-
   // renders / polls but resets on a full page reload: the long-term active
   // list stays clean. CRITICAL: it does NOT feed the grid `key`, so updating
   // it never remounts the grid — the checkbox selection + BatchActionToolbar
-  // + Apply-Completion→Apply-PIC→Save-to-Folder chaining all survive. Only
+  // + Apply-Completion→Apply-PIC chaining all survive. Only
   // "Apply Completion" populates it; Apply Due Date / Apply PIC don't change
   // status (no hide) so they leave it alone.
   const [forceShowCompletedIds, setForceShowCompletedIds] = useState<ReadonlySet<string>>(() => new Set());
   // Single-row completion (the per-row completion cell + the Status-cell flip)
   // feeds the SAME force-show allowlist the batch "Apply Completion" uses, so a
   // row completed one-at-a-time ALSO stays visible until reload instead of
-  // vanishing on the next ~20s poll — keeps single, batch and folder behaviour
+  // vanishing on the next ~20s poll — keeps single and batch behaviour
   // consistent (BUG-2026-06-23-004 follow-up). Updating the Set never remounts
   // the grid, so it's cheap.
   const markRowCompletedVisible = useCallback(
@@ -1717,7 +1691,6 @@ export default function ProductionPage({
     setBatchDateOpen(false);
     setBatchDueDateOpen(false);
     setBatchPicOpen(false);
-    setBatchFolderOpen(false);
     // Tab change resets Clear All — re-entering a dept gets the
     // default-hide behaviour back.
     setClearAllActive(false);
@@ -3317,7 +3290,7 @@ export default function ProductionPage({
   }, [visibleOrders]);
 
   // Batch Due Date apply — reuses the EXACT endpoint + patch shape the dept
-  // sheet + planning tracker + folder detail page use:
+  // sheet + planning tracker use:
   //   POST /api/production-orders/bulk-patch { patches: [{ poId, jobCardId, dueDate }] }
   // Builds one patch per (selected order × matching department job card),
   // scoped to overviewBatchDept ("ALL" → every dept job card on the order).
@@ -3635,6 +3608,23 @@ export default function ProductionPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orders, filteredOrders, mode, mode === "full" ? null : activeTab]);
 
+  // The production order (PRD-…) of each card on this sheet: a separate, light
+  // read, so the sheet itself never waits for it.
+  const [workOrderNumbers, setWorkOrderNumbers] = useState<WorkOrderNumbers>({});
+  const [numbersNonce, setNumbersNonce] = useState(0);
+  const numberIds = useMemo(
+    () => (activeTab === "ALL" ? "" : baseRows.filter((r) => r._deptCode === activeTab).map((r) => r.jobCardId).sort().join(",")),
+    [baseRows, activeTab],
+  );
+  useEffect(() => {
+    if (!numberIds) return;
+    let stale = false;
+    loadNumbers(numberIds.split(","))
+      .then((n) => { if (!stale) setWorkOrderNumbers(n); })
+      .catch(() => undefined); // the column stays as it was
+    return () => { stale = true; };
+  }, [numberIds, numbersNonce]);
+
   const deptRows = useMemo<DeptRow[]>(() => {
     if (activeTab === "ALL") return [];
     // Live editable-field overlay (owner 2026-06-26 "填进去会一瞬间不见"). The
@@ -3679,7 +3669,8 @@ export default function ProductionPage({
         const { _deptCode: _drop, ...clean } = r;
         void _drop;
         const jc = liveJc.get(clean.jobCardId);
-        if (!jc) return { ...clean, rowNo: i + 1 };
+        const workOrderNo = workOrderNumbers[clean.jobCardId]?.orderNo ?? "";
+        if (!jc) return { ...clean, rowNo: i + 1, workOrderNo };
         // Mirror baserows-core.ts's exact field formulas so the overlay equals
         // what the worker would produce (identical when idle, instant on edit).
         const distributedAt =
@@ -3687,6 +3678,7 @@ export default function ProductionPage({
         return {
           ...clean,
           rowNo: i + 1,
+          workOrderNo,
           rack: ((jc.rackingNumber as string) || "") as DeptRow["rack"],
           dueDate: (jc.dueDate as string) || "",
           completedDate: (jc.completedDate as string) || "",
@@ -3716,7 +3708,7 @@ export default function ProductionPage({
       const lay = layoutFor(r, cutLookups.layouts, cutLookups.markers);
       return { ...r, layout: lay?.name ?? "", layoutMetres: lay?.metres ?? "" };
     });
-  }, [baseRows, activeTab, filteredOrders, workers, cutLookups]);
+  }, [baseRows, activeTab, filteredOrders, workers, cutLookups, workOrderNumbers]);
 
   // Force-show allowlist passed to the dept <DataGrid>. Two sources unioned:
   //   1. forceShowCompletedIds — rows the operator just flipped to COMPLETED
@@ -3810,6 +3802,7 @@ export default function ProductionPage({
       >
         <span className={`${base} ${cls}`}>
           <span className="opacity-80">{word}</span>
+          {s.fromDeadStock && <DeadStockMark className="-mx-1 !px-0.5 !text-[8px] tracking-tight" />}
           <span>{fmtShortDate(date)}</span>
         </span>
       </div>
@@ -3907,6 +3900,7 @@ export default function ProductionPage({
           className={`absolute inset-0 m-1 flex items-center justify-center text-[10px] font-semibold rounded pointer-events-none ${cls}`}
         >
           {s || "—"}
+          {isDoneRow && row.fromDeadStock && <DeadStockMark className="ml-1" />}
         </div>
         {waitingFor.length > 0 && (
           <div
@@ -4223,6 +4217,21 @@ export default function ProductionPage({
         );
       },
     },
+    {
+      key: "workOrderNo",
+      label: "Production Order",
+      type: "docno",
+      width: "130px",
+      sortable: true,
+      render: (_v, row) => {
+        const id = workOrderNumbers[row.jobCardId]?.id;
+        return row.workOrderNo && id ? (
+          <button type="button" className="doc-number truncate text-[#6B5C32] hover:underline" onClick={(e) => { e.stopPropagation(); navigate(`/production/orders/${id}`); }} onDoubleClick={(e) => e.stopPropagation()}>
+            {row.workOrderNo}
+          </button>
+        ) : <span>{row.workOrderNo}</span>;
+      },
+    },
     // Stock (MRP, 2026-11-23): are the raw materials THIS department issues for
     // this WIP covered (per dept since 2026-11-25)? READY =
     // all from stock, WAITING PO = the rest is on an open PO, SHORT = not
@@ -4519,7 +4528,7 @@ export default function ProductionPage({
         );
       },
     },
-  ], [activeTab, upstreamDepts, isTablet, stockStatus]);
+  ], [activeTab, upstreamDepts, isTablet, stockStatus, workOrderNumbers]);
 
   const activeDept = DEPARTMENTS.find((d) => d.code === activeTab);
 
@@ -5820,6 +5829,41 @@ export default function ProductionPage({
     return () => { cancelled = true; };
   }, [activeTab, cutLookupsTick]);
 
+  // Marking the printout as Sent opens one production order for its cards and
+  // puts the number on the paper (docs/PRODUCTION-ORDER-MODULE.md, rule 8).
+  const linkPrint = useCallback((w: Window | null, cardIds: string[], sent: DeptRow[]) => {
+    void linkPrintToOrder(w, { dept: activeTab, cardIds, sendIds: sent.map((r) => r.jobCardId), requestId: crypto.randomUUID() }).then((res) => {
+      if (!res.ok) { toast.error(`Not marked as Sent. ${res.error}`); return; }
+      if (!sent.length) return;
+      const now = new Date().toISOString();
+      for (const r of sent) patchJobCardRef.current(r.poId, r.jobCardId, { distributedAt: now });
+      saveAllNow();
+      invalidateCachePrefix("/api/work-orders");
+      setNumbersNonce((n) => n + 1);
+      toast.success(`${res.orderNo ? `Production order ${res.orderNo} created. ` : ""}Marked ${sent.length} item(s) as Sent${res.alsoSent.length ? `. ${res.alsoSent.join(", ")} was waiting and is now sent too, with all its pieces` : ""}`);
+    });
+  }, [activeTab, saveAllNow, toast]);
+
+  // The same for picked rows, without printing. Rows ticked Sent before
+  // production orders existed get their number this way and stay Sent.
+  const orderRequest = useRef({ key: "", id: "" });
+  const createOrderForSelected = useCallback(async () => {
+    const picked = new Set(selectedDeptRows.map((r) => r.jobCardId));
+    const rows = deptRows.filter((r) => picked.has(r.jobCardId) && !r.workOrderNo && !["COMPLETED", "TRANSFERRED"].includes(r.status));
+    if (!rows.length) { toast.error("The selected rows are finished or already on a production order."); return; }
+    const sent = rows.filter((r) => r.distributedAt).length;
+    if (sent && sent < rows.length) { toast.error(`${sent} of these rows are already Sent and ${rows.length - sent} are not. Please pick only one kind.`); return; }
+    const jobCardIds = rows.map((r) => r.jobCardId);
+    const key = `${activeTab}|${jobCardIds.join(",")}`;
+    if (orderRequest.current.key !== key) orderRequest.current = { key, id: crypto.randomUUID() };
+    const j = await createOrder({ requestId: orderRequest.current.id, dept: activeTab, source: "SCHEDULE", markSent: sent > 0, lines: [{ jobCardIds }] });
+    if (!j.success) { toast.error(j.error ?? "The production order was not created."); return; }
+    orderRequest.current = { key: "", id: "" };
+    invalidateCachePrefix("/api/work-orders");
+    setNumbersNonce((n) => n + 1);
+    toast.success(j.data?.orderNo ? `Production order ${j.data.orderNo} created for ${rows.length} row${rows.length === 1 ? "" : "s"}.` : "These rows are already on a production order.");
+  }, [selectedDeptRows, deptRows, activeTab, toast]);
+
   const handlePrintSchedule = useCallback((markDecision: boolean | null = null, asExcel = false) => {
     const today = new Date().toLocaleDateString("en-MY", {
       year: "numeric", month: "short", day: "numeric",
@@ -5867,6 +5911,8 @@ export default function ProductionPage({
     // jobCards directly while Dept already has the per-jc total
     // (DeptRow.prodTime = productionTimeMinutes × wipQty) materialised.
     let totalProdMinutes = 0;
+    let printedIds: string[] = [];
+    let toSend: DeptRow[] = [];
     if (activeTab === "ALL") {
       // Overview matrix: one row per filtered order × 8 dept columns.
       for (const o of visibleOrders) {
@@ -5961,20 +6007,14 @@ export default function ProductionPage({
       // save before printing — the optimistic state already ticks the checkboxes
       // and the printout is built from in-memory rows.
       const unsentPrintRows = printRows.filter((r) => !r.distributedAt && r.jobCardId);
+      printedIds = printRows.map((r) => r.jobCardId).filter(Boolean);
       if (unsentPrintRows.length > 0) {
         if (markDecision === null) {
           setPrintSentPrompt({ count: unsentPrintRows.length, which: asExcel ? "excel" : "schedule" });
           return;
         }
         if (markDecision === true) {
-          const now = new Date().toISOString();
-          for (const r of unsentPrintRows) {
-            patchJobCardRef.current(r.poId, r.jobCardId, { distributedAt: now });
-          }
-          // Flush the staged distributedAt writes now rather than waiting for
-          // the 2s debounce, so the "Sent" state persists right after print.
-          saveAllNow();
-          toast.success(`Marked ${unsentPrintRows.length} item(s) as Sent`);
+          toSend = unsentPrintRows;
         }
       }
       // Sum the per-jc prodTime (productionTimeMinutes × wipQty) on the
@@ -6118,6 +6158,7 @@ export default function ProductionPage({
         }
         const stamp = todayYmdMY();
         void exportReportXlsx(`production-schedule-${activeTab.toLowerCase()}-${stamp}.xlsx`, "Schedule", aoa);
+        if (toSend.length) linkPrint(null, printedIds, toSend);
         return;
       }
       const showScan = orderedColumns.some((c) => c.key === "scanCode");
@@ -6131,7 +6172,7 @@ export default function ProductionPage({
             // alike, no id migration. (Owner 2026-06-25: the floor scans the
             // schedule with a barcode GUN, so 1D Code 128, not a QR.)
             const token = deriveBarcodeToken(r.jobCardId, activeTab);
-            barcodeByJc.set(r.jobCardId, jobCardBarcodeDataUrl(token));
+            barcodeByJc.set(r.jobCardId, barcodeDataUrl(token));
           }
         }
       }
@@ -6353,13 +6394,14 @@ export default function ProductionPage({
     <div class="meta">
       <div class="t">${title}</div>
       <div>Generated: ${today} · ${rowCount} item(s)</div>
+      ${ORDER_NO_SLOT}
     </div>
   </div>
   ${filterLine}
   ${body}
   ${totalProdMinutes > 0 ? `<div class="totals">Total Production Time: ${totalProdMinutes.toLocaleString()} min<span class="hours">(${(totalProdMinutes / 60).toFixed(1)} h)</span></div>` : ""}
   <div class="footer">Hookka Manufacturing ERP — Production Schedule · Printed ${today}</div>
-  <script>setTimeout(function(){ window.print(); }, 300);</${''}script>
+  <script>${PRINT_WHEN_READY}</${''}script>
 </body>
 </html>`;
 
@@ -6368,12 +6410,13 @@ export default function ProductionPage({
     w.document.open();
     w.document.write(html);
     w.document.close();
+    linkPrint(w, printedIds, toSend);
   }, [
     activeTab, activeDept, visibleOrders, deptRows, deptColumns,
     filteredOrders.length,
     fltSearch, fltCustomer, fltState, fltCategory, fltDueFrom, fltDueTo, incompleteOnly,
     gridFilterIdSet, gridFilteredDeptRows,
-    saveAllNow, toast, cutGroupByColour, cutLookups.markers,
+    linkPrint, cutGroupByColour, cutLookups.markers,
   ]);
 
   // "Total Listing" — sibling to handlePrintSchedule. Same filter inputs,
@@ -6443,6 +6486,8 @@ export default function ProductionPage({
     // shift / capacity against the schedule at a glance. Mirrors
     // handlePrintSchedule's totals; computed per branch.
     let totalProdMinutes = 0;
+    let printedIds: string[] = [];
+    let toSend: DeptRow[] = [];
 
     if (activeTab === "ALL") {
       // Overview merge: group by (productCode, sizeLabel, fabricCode).
@@ -6550,18 +6595,14 @@ export default function ProductionPage({
       // this handler with the decision from its own button gesture). See the
       // identical gate in handlePrintSchedule for the pop-up-blocker rationale.
       const unsentPrintRows = printRows.filter((r) => !r.distributedAt && r.jobCardId);
+      printedIds = printRows.map((r) => r.jobCardId).filter(Boolean);
       if (unsentPrintRows.length > 0) {
         if (markDecision === null) {
           setPrintSentPrompt({ count: unsentPrintRows.length, which: "total" });
           return;
         }
         if (markDecision === true) {
-          const now = new Date().toISOString();
-          for (const r of unsentPrintRows) {
-            patchJobCardRef.current(r.poId, r.jobCardId, { distributedAt: now });
-          }
-          saveAllNow();
-          toast.success(`Marked ${unsentPrintRows.length} item(s) as Sent`);
+          toSend = unsentPrintRows;
         }
       }
       // Mirror the dept branch in handlePrintSchedule: DeptRow.prodTime
@@ -6767,13 +6808,14 @@ export default function ProductionPage({
     <div class="meta">
       <div class="t">${title}</div>
       <div>Generated: ${today} · ${mergedCount} unique item(s)</div>
+      ${ORDER_NO_SLOT}
     </div>
   </div>
   ${filterLine}
   ${body}
   ${totalProdMinutes > 0 ? `<div class="totals">Total Production Time: ${totalProdMinutes.toLocaleString()} min<span class="hours">(${(totalProdMinutes / 60).toFixed(1)} h)</span></div>` : ""}
   <div class="footer">Hookka Manufacturing ERP — Production Schedule (Total Listing) · Merged from ${sourceCount} source rows into ${mergedCount} unique items · Total qty across all items: ${totalQty} · Printed ${today}</div>
-  <script>setTimeout(function(){ window.print(); }, 300);</${''}script>
+  <script>${PRINT_WHEN_READY}</${''}script>
 </body>
 </html>`;
 
@@ -6782,10 +6824,11 @@ export default function ProductionPage({
     w.document.open();
     w.document.write(html);
     w.document.close();
+    linkPrint(w, printedIds, toSend);
   }, [
     activeTab, activeDept, visibleOrders, deptRows,
     fltSearch, fltCustomer, fltState, fltCategory, fltDueFrom, fltDueTo, incompleteOnly, gridFilterIdSet, deptColumns,
-    saveAllNow, toast,
+    linkPrint,
   ]);
 
   // NOTE: loading is intentionally NOT an early-return — that previously
@@ -7735,18 +7778,7 @@ export default function ProductionPage({
             onApplyDate={() => setBatchDateOpen(true)}
             onApplyDueDate={() => setBatchDueDateOpen(true)}
             onApplyPic={() => setBatchPicOpen(true)}
-            onSaveToFolder={async () => {
-              // Load folders fresh each open so a folder created in another
-              // tab is visible. Fast endpoint (<100ms) so no UX cost.
-              try {
-                const res = await fetch("/api/production-folders", { credentials: "include" });
-                if (res.ok) {
-                  const j = (await res.json()) as { success: boolean; data: FolderOption[] };
-                  if (j.success) setFolderList(j.data || []);
-                }
-              } catch {/* show dialog with empty existing list — operator can still create new */}
-              setBatchFolderOpen(true);
-            }}
+            onProductionOrder={() => void createOrderForSelected()}
           />
         </div>
       )}
@@ -7793,12 +7825,12 @@ export default function ProductionPage({
               // BUG-2026-06-23-004: these rows just flipped to COMPLETED and
               // would normally vanish under the default hide-COMPLETED filter.
               // The toast tells the operator they're saved AND kept on screen.
-              toast.success(`Marked ${patches.length} job card${patches.length === 1 ? "" : "s"} Completed — saved & kept visible (they hide on next reload; also in the Folder).`);
+              toast.success(`Marked ${patches.length} job card${patches.length === 1 ? "" : "s"} Completed — saved & kept visible (they hide on next reload).`);
             } else {
               toast.success(`Cleared completion date on ${patches.length} job card${patches.length === 1 ? "" : "s"}.`);
             }
             // Wei Siang 2026-05-13: operator wants to chain batch ops
-            // (Apply Date → Apply PIC → Save to Folder) without re-selecting
+            // (Apply Date → Apply PIC) without re-selecting
             // every time. Optimistic-write the patched fields to local
             // state + KEEP the selection. fetchOrders() removed because
             // it would (a) trigger a DataGrid re-render that drops the
@@ -7864,7 +7896,7 @@ export default function ProductionPage({
           // scheduled-completion target, not the actual progress flag.
           // Mirroring the Apply Completion handler otherwise: optimistic
           // local write + keep selection so operator can chain
-          // (Apply Due → Apply PIC → Save to Folder) without re-selecting.
+          // (Apply Due → Apply PIC) without re-selecting.
           const patches = selectedDeptRows.map((r) => ({
             poId: r.poId,
             jobCardId: r.jobCardId,
@@ -8001,41 +8033,6 @@ export default function ProductionPage({
             );
           } catch (err) {
             toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }}
-      />
-      <SaveToFolderDialog
-        open={batchFolderOpen}
-        count={selectedDeptRows.length}
-        existing={folderList}
-        onCancel={() => setBatchFolderOpen(false)}
-        onSave={async (args) => {
-          setBatchFolderOpen(false);
-          const jobCardIds = selectedDeptRows.map((r) => r.jobCardId);
-          try {
-            if (args.mode === "new") {
-              const res = await fetch("/api/production-folders", {
-                method: "POST",
-                headers: csrfHeaders(),
-                body: JSON.stringify({ name: args.name, jobCardIds }),
-                credentials: "include",
-              });
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
-              toast.success(`Saved ${jobCardIds.length} job card${jobCardIds.length === 1 ? "" : "s"} into "${args.name}".`);
-            } else {
-              const res = await fetch(`/api/production-folders/${encodeURIComponent(args.folderId)}/add-jcs`, {
-                method: "POST",
-                headers: csrfHeaders(),
-                body: JSON.stringify({ jobCardIds }),
-                credentials: "include",
-              });
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
-              const folder = folderList.find((f) => f.id === args.folderId);
-              toast.success(`Added ${jobCardIds.length} job card${jobCardIds.length === 1 ? "" : "s"} to "${folder?.name ?? "folder"}".`);
-            }
-            setSelectedDeptRows([]);
-          } catch (err) {
-            toast.error(`Save to folder failed: ${err instanceof Error ? err.message : String(err)}`);
           }
         }}
       />
@@ -8281,7 +8278,7 @@ export default function ProductionPage({
             department's due date to set (or all). (Wei Siang 2026-06-03) */}
         {/* Batch Due Date bar — ONLY the department scope picker + Apply Due
             Date + Clear (Wei Siang 2026-06-03: the Overview needs just these;
-            Completion / PIC / Save-to-Folder live on the dept sheet). */}
+            Completion / PIC live on the dept sheet). */}
         {selectedOverviewOrders.length > 0 && (
           <div className="sticky bottom-3 left-3 right-3 z-30 flex flex-wrap items-center gap-2 rounded-md border border-[#C9A227] bg-[#FFF8E6] px-3 py-2 shadow-md">
             <span className="text-[12px] font-semibold text-[#5A4500]">
@@ -9567,7 +9564,7 @@ export default function ProductionPage({
               Printing this schedule hands the work to the floor. Mark all{" "}
               <strong>{printSentPrompt.count}</strong> item
               {printSentPrompt.count === 1 ? "" : "s"} in it as{" "}
-              <strong>Sent</strong> (distributed to the department)?
+              <strong>Sent</strong> (distributed to the department)? This opens one production order for them.
             </p>
             <div className="flex justify-end gap-2">
               <Button

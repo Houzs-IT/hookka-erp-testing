@@ -171,6 +171,12 @@ test("a cost prefill comes from the cost price, never the sell price", () => {
       `${rel}: unitCostSen prefilled from basePriceSen values a stock ` +
         "movement at the SELLING price. Use costPriceSen.",
     );
+    // Stock Adjustments no longer prefills a finished product's cost: the
+    // product is picked by variant and the server decides its value.
+    if (rel.endsWith("adjustments.tsx")) {
+      assert.ok(!/basePriceSen/.test(src), `${rel}: the sell price has no use here.`);
+      continue;
+    }
     assert.ok(
       /unitCostSen:\s*\w+\.costPriceSen/.test(src),
       `${rel}: the unit-cost prefill must read costPriceSen.`,

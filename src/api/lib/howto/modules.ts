@@ -70,7 +70,7 @@ export const MODULES: ModuleOverview[] = [
   {
     id: "production",
     section: "PRODUCTION",
-    oneLine: "Production orders and job cards per department, planning, outsource work and folders.",
+    oneLine: "Production orders and job cards per department, planning and outsource work.",
     purpose: "Make what was sold: follow each order through the departments (Fab Cut to Packing), plan the work and send work to outsourcers.",
     pages: [
       { name: "Overview", path: "/production" },
@@ -86,7 +86,6 @@ export const MODULES: ModuleOverview[] = [
       { name: "Packing", path: "/production/packing" },
       { name: "Planning", path: "/planning" },
       { name: "Outsource Work", path: "/production/outsource-issue" },
-      { name: "Folders", path: "/production/folders" },
     ],
     usedBy: "Production / factory managers and department leaders; floor workers use the worker app (/worker) to scan.",
     links: [

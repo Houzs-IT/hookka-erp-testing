@@ -53,9 +53,7 @@ export function readCsrfCookie(): string | null {
  * helper stays infallible at the call site).
  *
  * Lives here so that the verified-save helper + any new code can reuse
- * the same logic instead of redefining it per-module (Production page,
- * folders page, folder-detail page all had separate copies — they now
- * import from here).
+ * the same logic instead of redefining it per-module.
  */
 export function csrfHeaders(extra?: Record<string, string>): Record<string, string> {
   const h: Record<string, string> = { "Content-Type": "application/json", ...(extra || {}) };
