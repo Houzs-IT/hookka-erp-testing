@@ -27,17 +27,18 @@ test("the order-finished rule is written only in the shared module, apart from t
 
 test("the shared rule reaches Postgres as snake_case, with Department Revenue's combined-card step (owner 2026-11-20)", () => {
   const ownCards = `per_po AS (
-         SELECT production_order_id,
-                MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completed_date IS NOT NULL
-                         THEN completed_date END) AS unit_completed_at
-           FROM job_cards
-          WHERE department_code = 'UPHOLSTERY'
-          GROUP BY production_order_id
-         HAVING COUNT(*) > 0
-            AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completed_date IS NOT NULL
-                         THEN 1 ELSE 0 END) = COUNT(*)`;
+         SELECT own.production_order_id, own.unit_completed_at
+           FROM (
+             SELECT production_order_id,
+                    CASE WHEN SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
+                                            AND completed_date IS NOT NULL
+                                       THEN 1 ELSE 0 END) = COUNT(*)
+                         THEN MAX(completed_date) END AS unit_completed_at
+               FROM job_cards
+              WHERE department_code = 'UPHOLSTERY'
+              GROUP BY production_order_id
+           ) own
+          WHERE own.unit_completed_at IS NOT NULL`;
   const squash = (sql) => translateSql(sql).replace(/\s+/g, " ").trim();
   const cte = squash(FINISHED_PRODUCTION_ORDERS_CTE);
   assert.ok(cte.startsWith(squash(ownCards)), "the PO's own Upholstery cards, as before");

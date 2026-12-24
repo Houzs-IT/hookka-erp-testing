@@ -139,21 +139,22 @@ export function countSets(rows: DeptRevenueRow[]): SetCount {
  * card covers (see below). Floor Live used to count without the combined
  * cards, so a bedframe whose Wood Cutting / Framing / Webbing card sat on its
  * sibling PO never counted there (owner 2026-11-20, item 6).
+ *
+ * "Not all done" is a NULL done_at filtered later, never a HAVING: Postgres
+ * guesses 1 row out of these HAVINGs and then compares every production order
+ * with every combined card, 58 s on staging (BUG-2026-12-24-906).
  */
 export const DEPT_DONE_CTES = `
        per_po_dept AS (
          SELECT productionOrderId,
                 departmentCode,
-                MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN completedDate END) AS done_at
+                CASE WHEN SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
+                                        AND completedDate IS NOT NULL
+                                   THEN 1 ELSE 0 END) = COUNT(*)
+                     THEN MAX(completedDate) END AS done_at
            FROM job_cards
           WHERE departmentCode IS NOT NULL
           GROUP BY productionOrderId, departmentCode
-         HAVING COUNT(*) > 0
-            AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN 1 ELSE 0 END) = COUNT(*)
        ),
        -- ONE RULE FOR EVERY DEPARTMENT: a COMBINED card covers its sibling
        -- modules. Some cards are made once for several production orders of the
@@ -173,27 +174,26 @@ export const DEPT_DONE_CTES = `
          SELECT COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) AS order_id,
                 cpo.itemCategory AS category,
                 cj.departmentCode AS dept,
-                MAX(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
-                              AND cj.completedDate IS NOT NULL
-                         THEN cj.completedDate END) AS done_at
+                CASE WHEN SUM(CASE WHEN cj.wipLabel LIKE '%+%' OR cj.wipQty > cpo.quantity THEN 1 ELSE 0 END) > 0
+                      AND SUM(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
+                                        AND cj.completedDate IS NOT NULL
+                                   THEN 1 ELSE 0 END) = COUNT(*)
+                     THEN MAX(cj.completedDate) END AS done_at
            FROM job_cards cj
            JOIN production_orders cpo ON cpo.id = cj.productionOrderId
           WHERE cj.departmentCode IS NOT NULL
             AND COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) IS NOT NULL
           GROUP BY COALESCE(cpo.salesOrderId, cpo.consignmentOrderId), cpo.itemCategory, cj.departmentCode
-         HAVING SUM(CASE WHEN cj.wipLabel LIKE '%+%' OR cj.wipQty > cpo.quantity THEN 1 ELSE 0 END) > 0
-            AND SUM(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
-                              AND cj.completedDate IS NOT NULL
-                         THEN 1 ELSE 0 END) = COUNT(*)
        ),
        dept_done AS (
-         SELECT productionOrderId, departmentCode, done_at FROM per_po_dept
+         SELECT productionOrderId, departmentCode, done_at FROM per_po_dept WHERE done_at IS NOT NULL
          UNION ALL
          SELECT spo.id AS productionOrderId, od.dept AS departmentCode, od.done_at
            FROM production_orders spo
            JOIN order_dept od ON od.order_id = COALESCE(spo.salesOrderId, spo.consignmentOrderId)
                              AND od.category = spo.itemCategory
-          WHERE spo.status <> 'CANCELLED'
+          WHERE od.done_at IS NOT NULL
+            AND spo.status <> 'CANCELLED'
             AND NOT EXISTS (SELECT 1 FROM job_cards sj
                              WHERE sj.productionOrderId = spo.id AND sj.departmentCode = od.dept)
        )`;

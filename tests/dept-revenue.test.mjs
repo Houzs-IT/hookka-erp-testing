@@ -167,6 +167,6 @@ test("one rule for every department: a combined card covers its sibling modules 
   assert.match(src, /cj\.wipLabel LIKE '%\+%' OR cj\.wipQty > cpo\.quantity/);
   assert.match(src, /AND od\.category = spo\.itemCategory/);
   assert.match(src, /NOT EXISTS \(SELECT 1 FROM job_cards sj\s+WHERE sj\.productionOrderId = spo\.id AND sj\.departmentCode = od\.dept\)/);
-  assert.match(src, /WHERE spo\.status <> 'CANCELLED'/);
+  assert.match(src, /WHERE od\.done_at IS NOT NULL\s+AND spo\.status <> 'CANCELLED'/);
   assert.match(src, /FROM dept_done d\s+JOIN production_orders po/);
 });

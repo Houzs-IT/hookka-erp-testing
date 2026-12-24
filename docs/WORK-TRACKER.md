@@ -8296,6 +8296,7 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 - [ ] A step filled from stock says COMPLETED but has no Completion date and no PIC (SO-2612-409, BUG-2026-12-24-895); staging
 - [ ] Stock Take: WIP can be narrowed by category (Bedframe, Sofa) and part (Base, Cushion, Armrest, Divan, Headboard); Finished Products by category; two rows with the same name must show what differs; staging
 - [ ] Owner 2026-12-24: find the pages that load slowly or have bugs, fix them, then play the whole system through and improve it. First opens measured on staging before the main merge: Packing over 20 s, Upholstery requests up to the 30 s timeout. Measure again after it; changes to a screen or a way of working need his choice first
+- [ ] Slow pages, cause 1 (BUG-2026-12-24-906): the department revenue query (every page asks it) 58 s on staging; rewritten, 11.6 s to 1.1 s locally. Re-measure on staging after the deploy
 - [ ] Fastest way to count stock for every situation: propose a design
 - [ ] Review the UI of all functions and check the rest of the system for problems
 - [ ] FG out of a piece an order owns; a lower Stock Take count of pieces orders own
