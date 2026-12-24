@@ -13058,7 +13058,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -13074,7 +13074,7 @@
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": "/api/products/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -13112,7 +13112,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/products/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
      "bom_components",
@@ -13150,7 +13150,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": "",
    "mergeLists": {
@@ -13200,7 +13200,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -16153,7 +16153,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -16169,7 +16169,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -16193,7 +16193,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/sofa-combos",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "normal",
    "reason": "",
    "beforePick": {
@@ -16219,7 +16219,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },

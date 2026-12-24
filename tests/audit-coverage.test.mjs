@@ -212,6 +212,20 @@ test("customers and suppliers: POST, PUT and DELETE emit audit events", () => {
   }
 });
 
+test("sofa combos, products and master prices emit audit events", () => {
+  const combos = read("sofa-combos.ts");
+  pinAudit(combos, 'app.post("/",', "create", "sofa-combos.ts");
+  pinAudit(combos, 'app.post("/copy-from-master",', "copy", "sofa-combos.ts");
+  pinAudit(combos, 'app.put("/:id",', "update", "sofa-combos.ts");
+  pinAudit(combos, 'app.delete("/:id",', "delete", "sofa-combos.ts");
+  const products = read("products.ts");
+  pinAudit(products, 'app.post("/",', "create", "products.ts");
+  pinAudit(products, 'app.put("/:id",', "update", "products.ts");
+  pinAudit(products, 'app.delete("/:id",', "delete", "products.ts");
+  pinAudit(products, 'app.post("/:productId/prices",', "create", "products.ts");
+  pinAudit(products, 'app.delete("/price-row/:priceRowId",', "delete", "products.ts");
+});
+
 // ---------------------------------------------------------------------------
 // 9. The redundant silent catches are gone.
 //
