@@ -1285,7 +1285,7 @@ export default function AdminHealthPage() {
                       <thead className="sticky top-0 bg-white">
                         <tr className="text-left text-[#8B8580] border-b border-[#E2DDD8]">
                           <th className="py-1.5 font-medium">Table (large reads only)</th>
-                          <th className="py-1.5 font-medium">Mostly from</th>
+                          <th className="hidden sm:table-cell py-1.5 font-medium">Mostly from</th>
                           <th className="py-1.5 font-medium text-right pl-2 whitespace-nowrap">Rows</th>
                           <th className="py-1.5 font-medium text-right pl-2 whitespace-nowrap">Read</th>
                         </tr>
@@ -1293,8 +1293,12 @@ export default function AdminHealthPage() {
                       <tbody>
                         {egress.byTable.map((t) => (
                           <tr key={t.table} className="border-b border-[#F5F2EE]">
-                            <td className="py-1.5 font-mono text-[11px] text-[#1F1D1B]">{t.table}</td>
-                            <td className="py-1.5 font-mono text-[11px] text-[#5A5550] truncate max-w-[64px] sm:max-w-[200px]" title={t.topRoute}>{t.topRoute}</td>
+                            <td className="py-1.5 font-mono text-[11px] text-[#1F1D1B]">
+                              {t.table}
+                              {/* On a phone there is no room for its own column. */}
+                              <div className="sm:hidden truncate max-w-[110px] text-[#8B8580]">{t.topRoute}</div>
+                            </td>
+                            <td className="hidden sm:table-cell py-1.5 font-mono text-[11px] text-[#5A5550] truncate max-w-[200px]" title={t.topRoute}>{t.topRoute}</td>
                             <td className="py-1.5 pl-2 whitespace-nowrap text-right text-[#5A5550]">{t.rows.toLocaleString("en-MY")}</td>
                             <td className="py-1.5 pl-2 whitespace-nowrap text-right font-semibold text-[#5A5550]">{megabytes(t.bytes)}</td>
                           </tr>
