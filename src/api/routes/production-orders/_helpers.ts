@@ -4670,7 +4670,8 @@ const marks = (values: unknown[]): string => values.map(() => "?").join(", ");
 /** `(?, ?), (?, ?)` for a VALUES list. Postgres reads its columns as text. */
 const tuples = (rows: unknown[][]): string => rows.map((r) => `(${marks(r)})`).join(", ");
 
-const CHUNK_ROWS = 200;
+// Postgres allows 65,534 parameters; a card write takes 14 per row.
+const CHUNK_ROWS = 1000;
 // An order that finishes posts its finished goods one by one, so a chunk of
 // completions is the slow kind: smaller chunks let the time guard stop closer
 // to the limit.
@@ -4861,7 +4862,9 @@ async function rowsAlreadyHeld(
 
 /**
  * Row numbers grouped into waves that run one after another. Two rows of one
- * order never share a wave, so "complete the earlier step too" finishes the
+ * card, or two that set the same order's own fields, never share a wave, so the
+ * last one sent wins. When a row moves a status, two rows of one order never do
+ * either, so "complete the earlier step too" finishes the
  * earlier step, stock included, before the later one starts (PRD T-013 R6).
  * The same goes for Fab Cut / Fab Sew cards of one sofa set and fabric: they
  * draw from one merged cut, and each posting looks at which of the others are
@@ -4889,11 +4892,14 @@ async function planWaves(
       if (card.doc) cutOf.set(card.id, `cut:${card.doc}|${card.fabricCode ?? ""}`);
     }
   }
+  const movesStatus = rows.some(({ body }) => body.status);
   const waves: number[][] = [];
   const nextWave = new Map<string, number>();
   rows.forEach(({ id, body }, index) => {
     const cut = cutOf.get(body.jobCardId ?? "");
-    const keys = cut ? [id, cut] : [id];
+    const keys = [`card:${body.jobCardId ?? ""}`];
+    if (movesStatus || setsOrderFields(body)) keys.push(`order:${id}`);
+    if (cut) keys.push(cut);
     const wave = Math.max(...keys.map((key) => nextWave.get(key) ?? 0));
     for (const key of keys) nextWave.set(key, wave + 1);
     (waves[wave] ??= []).push(index);
@@ -4901,7 +4907,7 @@ async function planWaves(
   return waves;
 }
 
-/** Save rows of DISTINCT orders together. Fills `outcomes` for every row. */
+/** Save one wave's rows together (see planWaves). Fills `outcomes` for every row. */
 async function saveChunk(
   save: PoSave,
   rows: { index: number; id: string; body: PoUpdateBody }[],
@@ -5005,7 +5011,7 @@ async function saveChunk(
     if (save.solo) throw err;
     console.error("[writeOrderFields] failed", errorText(err));
     for (const { body, movementErrors } of saved) {
-      if (body.targetEndDate !== undefined || body.rackingNumber !== undefined || body.stockedIn !== undefined) {
+      if (setsOrderFields(body)) {
         movementErrors.push(`Order fields not saved: ${errorText(err)}`);
       }
     }
@@ -5070,6 +5076,8 @@ async function saveChunk(
   for (const row of saved) outcomes[row.index] = { ok: true, movementErrors: row.movementErrors };
 }
 
+const setsOrderFields = ({ targetEndDate, rackingNumber, stockedIn }: PoUpdateBody): boolean =>
+  targetEndDate !== undefined || rackingNumber !== undefined || stockedIn !== undefined;
 const hasCard = (row: SavingRow): row is SavingCard => row.change !== null;
 const isFinished = ({ body }: SavingRow): boolean => body.status === "COMPLETED" || body.status === "TRANSFERRED";
 
@@ -5851,8 +5859,14 @@ async function postMaterial(
 /** PO-level scalar fields. Only what a body supplies is written: a scan may set
  *  rackingNumber or stockedIn while a large save is running. */
 async function writeOrderFields(db: D1Database, rows: SavingRow[], nowIso: string): Promise<void> {
+  // One row per order: UPDATE ... FROM would pick any of several. planWaves
+  // leaves at most one that sets something.
+  const perOrder = new Map<string, SavingRow>();
+  for (const row of rows) {
+    if (!perOrder.has(row.existing.id) || setsOrderFields(row.body)) perOrder.set(row.existing.id, row);
+  }
   // [id, then (value, supplied) per column]
-  const values = rows.map(({ body, existing }) => [
+  const values = [...perOrder.values()].map(({ body, existing }) => [
     existing.id,
     body.targetEndDate ?? null,
     body.targetEndDate !== undefined ? 1 : 0,
@@ -5913,7 +5927,9 @@ function planDocumentCascades(
       anyOrder: existing,
       checkReadiness: true,
     };
-    if (change && effectiveStatus === "COMPLETED" && statusMoved) doc.completed.push(existing);
+    if (change && effectiveStatus === "COMPLETED" && statusMoved && !doc.completed.includes(existing)) {
+      doc.completed.push(existing);
+    }
     if (change?.uphRollback) doc.rolledBack.push(existing);
     documents.set(docId, doc);
   }

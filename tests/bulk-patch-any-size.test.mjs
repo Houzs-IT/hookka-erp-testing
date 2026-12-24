@@ -385,6 +385,35 @@ test("two patches for one card apply in the order they were sent", async () => {
   assert.equal(w.card("jc0").dueDate, "2027-02-20");
 });
 
+test("386 due dates on 250 orders are one card write", async () => {
+  const w = world(
+    each(250, (i) => order(i)),
+    each(MANY, (i) => ({ id: `jc${i}`, productionOrderId: `po${i % 250}`, departmentCode: "FAB_CUT", wipCode: `W${i}` })),
+  );
+  const { body } = await w.save(each(MANY, (i) => ({ poId: `po${i % 250}`, jobCardId: `jc${i}`, dueDate: "2027-01-15" })));
+  assert.deepEqual(body.results.filter((r) => !r.success), []);
+  assert.equal(w.count("SELECT COUNT(*) n FROM job_cards WHERE dueDate = '2027-01-15'"), MANY);
+  assert.equal(w.count("SELECT COUNT(*) n FROM job_card_events"), MANY);
+  assert.equal(cardWrites(w), 1);
+});
+
+test("a rack sent with one card of an order is kept when its other cards are saved too", async () => {
+  for (const at of [0, 1, 2]) {
+    const w = world([order(0)], each(3, (i) => ({ id: `jc${i}`, productionOrderId: "po0", departmentCode: "FAB_CUT", wipCode: `W${i}` })));
+    await w.save(each(3, (i) => ({
+      poId: "po0", jobCardId: `jc${i}`, dueDate: "2027-01-15", ...(i === at && { rackingNumber: "Rack 9" }),
+    })));
+    assert.deepEqual(w.rows("SELECT rackingNumber FROM production_orders"), [{ rackingNumber: "Rack 9" }]);
+    assert.equal(cardWrites(w), 1);
+  }
+});
+
+test("two racks sent for one order end with the last one", async () => {
+  const w = world([order(0)], each(2, (i) => ({ id: `jc${i}`, productionOrderId: "po0", departmentCode: "FAB_CUT", wipCode: `W${i}` })));
+  await w.save(each(2, (i) => ({ poId: "po0", jobCardId: `jc${i}`, rackingNumber: `Rack ${i + 1}` })));
+  assert.deepEqual(w.rows("SELECT rackingNumber FROM production_orders"), [{ rackingNumber: "Rack 2" }]);
+});
+
 test("two cards of one order in one save finish the order", async () => {
   const w = twoSteps();
   await w.save([done("cut"), done("frame")]);
