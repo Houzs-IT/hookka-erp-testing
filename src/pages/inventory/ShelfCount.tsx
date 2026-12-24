@@ -1,7 +1,7 @@
 // WIP / Finished Products stock take: type what is on the shelf, see the
 // difference, confirm. Every difference is posted to Stock Adjustments.
 import { LoadFailed } from "@/components/load-failed";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState, type MutableRefObject } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -32,8 +32,9 @@ function Chips({ label, value, options, onPick }: { label: string; value: string
   );
 }
 
-export function ShelfCount({ kind, canSave, counted, setCounted }: {
+export function ShelfCount({ kind, canSave, counted, setCounted, saving, setSaving, sentRef }: {
   kind: "WIP" | "FG"; canSave: boolean; counted: Record<string, string>; setCounted: (change: (c: Record<string, string>) => Record<string, string>) => void;
+  saving: boolean; setSaving: (v: boolean) => void; sentRef: MutableRefObject<Record<"WIP" | "FG", { body: string; id: string } | null>>;
 }) {
   const { toast } = useToast();
   const { confirm } = useConfirm();
@@ -42,10 +43,7 @@ export function ShelfCount({ kind, canSave, counted, setCounted }: {
   const [dept, setDept] = useState("WOOD_CUT");
   const [category, setCategory] = useState("");
   const [part, setPart] = useState("");
-  const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState<Record<string, string>>({});
-  // The id belongs to these exact counts: a retry is not saved twice.
-  const sent = useRef<{ body: string; id: string } | null>(null);
   const all = useMemo(() => data?.data ?? [], [data]);
   const depts = Object.keys(DEPT);
   const bad = (r: ShelfRow) => {
@@ -102,9 +100,10 @@ export function ShelfCount({ kind, canSave, counted, setCounted }: {
     setSaving(true);
     const lines = changes.map((r) => ({ id: r.id, counted: Number(counted[r.id]), systemQty: r.systemQty }));
     const body = JSON.stringify(lines);
-    if (sent.current?.body !== body) sent.current = { body, id: crypto.randomUUID() };
+    // The id belongs to these exact counts: a retry is not saved twice.
+    if (sentRef.current[kind]?.body !== body) sentRef.current[kind] = { body, id: crypto.randomUUID() };
     try {
-      const res = await fetch("/api/stock-count/shelf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId: sent.current.id, kind, lines }) });
+      const res = await fetch("/api/stock-count/shelf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId: sentRef.current[kind].id, kind, lines }) });
       const j = (await res.json()) as { success?: boolean; error?: string; data?: { adjusted: number; notes?: string[] }; errors?: { id: string; message: string }[] };
       if (!res.ok || !j.success) {
         const errs = j.errors ?? [];

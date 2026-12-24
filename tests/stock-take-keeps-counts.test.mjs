@@ -25,3 +25,13 @@ test("the counts live in the page, not in the tab", () => {
   assert.ok(!tab.includes("Nothing was changed; please try again"));
   assert.ok(!tab.includes("useNavGuard"));
 });
+
+test("a running save and its request id survive a tab change", () => {
+  const page = read("stock-take.tsx");
+  assert.ok(page.includes("disabled={shelfSaving}"));
+  assert.ok(page.includes("saving={shelfSaving} setSaving={setShelfSaving} sentRef={shelfSent}"));
+  const tab = read("ShelfCount.tsx");
+  assert.ok(!tab.includes("useRef"));
+  assert.ok(!tab.includes("[saving, setSaving]"));
+  assert.ok(tab.includes("requestId: sentRef.current[kind].id"));
+});

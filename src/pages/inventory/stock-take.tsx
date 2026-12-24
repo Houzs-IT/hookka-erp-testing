@@ -100,6 +100,9 @@ export default function StockTakePage() {
   const [shelf, setShelf] = useState<"RM" | "WIP" | "FG">("RM");
   // Kept here, not in the tab: changing tabs must not lose what was typed.
   const [shelfCounts, setShelfCounts] = useState<Record<"WIP" | "FG", Record<string, string>>>({ WIP: {}, FG: {} });
+  // Also kept here: a remounted tab must not send a running save a second time.
+  const [shelfSaving, setShelfSaving] = useState(false);
+  const shelfSent = useRef<Record<"WIP" | "FG", { body: string; id: string } | null>>({ WIP: null, FG: null });
   useNavGuard(anyTyped(shelfCounts), "You have counted quantities that are not saved. Leave without saving?");
   const [ym, setYm] = useState(() => todayYmdMY().slice(0, 7));
   const validYm = /^\d{4}-(0[1-9]|1[0-2])$/.test(ym);
@@ -334,6 +337,7 @@ export default function StockTakePage() {
             key={k}
             type="button"
             aria-pressed={shelf === k}
+            disabled={shelfSaving}
             onClick={() => setShelf(k)}
             className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${shelf === k ? "border-[#6B5C32] text-[#6B5C32]" : "border-transparent text-[#6B7280] hover:text-[#1F1D1B] hover:border-[#D1CBC5]"}`}
           >
@@ -342,7 +346,7 @@ export default function StockTakePage() {
         ))}
       </div>
 
-      {shelf !== "RM" ? <ShelfCount key={shelf} kind={shelf} canSave={canSave} counted={shelfCounts[shelf]} setCounted={(change) => setShelfCounts((s) => ({ ...s, [shelf]: change(s[shelf]) }))} /> : <>
+      {shelf !== "RM" ? <ShelfCount key={shelf} kind={shelf} canSave={canSave} counted={shelfCounts[shelf]} setCounted={(change) => setShelfCounts((s) => ({ ...s, [shelf]: change(s[shelf]) }))} saving={shelfSaving} setSaving={setShelfSaving} sentRef={shelfSent} /> : <>
       {/* Types — shared by the count sheet and the usage table. */}
       <Card>
         <CardContent className="pt-4">
