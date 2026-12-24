@@ -1627,6 +1627,24 @@ the two builders that existed, and nothing stops the third.
 
 ---
 
+## C34 — a decimal column read as text, then added
+
+Decimal (NUMERIC) columns come back from Postgres as text. `*` turns text into a
+number, `+` joins it: "0.0000" + "0.0000" is "0.00000.0000", shown as RMNaN. The
+live database has decimals where migration 0001 says INTEGER, so the migration
+is not evidence. Read such a column through `Number()` / `num()`.
+
+| # | surface | state |
+|---|---|---|
+| 1 | Stock Breakdown, finished goods Total Value (`fgUnitCostSen`) | ✅ 2026-12-24 (BUG-2026-12-24-894) |
+| 2 | `cost-ledger.ts` `e.totalCostSen` sums | ✅ 2026-12-24, converted in the sums and the row mapper; not seen wrong |
+| 3 | every other `+` on `unitCostSen` / `totalCostSen` in `src` | ✅ swept 2026-12-24: the rest multiply first or already convert |
+| 4 | other decimal columns (prices, quantities) | ⬜ unswept |
+
+Test: `tests/adjust-leg-pick.test.mjs` (row 1).
+
+---
+
 ## When you fix something here
 
 1. Find its class above. If there isn't one, add it.

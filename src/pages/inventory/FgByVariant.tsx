@@ -7,13 +7,13 @@ import { useCachedJson } from "@/lib/cached-fetch";
 import type { FgVariant } from "@/lib/fg-stock";
 import { fgVariantColumns } from "./fg-variant-columns";
 
-type Row = FgVariant & { id: string; code: string; forOrdersQty: number; deadStockQty: number; systemQty: number; orders: string[] };
+export type FgShelfRow = FgVariant & { id: string; code: string; forOrdersQty: number; deadStockQty: number; systemQty: number; orders: string[] };
 
-const columns: Column<Row>[] = [
+const columns: Column<FgShelfRow>[] = [
   { key: "code", label: "Code", width: "150px", sortable: true, render: (_v, r) => <span className="doc-number font-medium">{r.code}</span> },
   { key: "productName", label: "Name", width: "210px", sortable: true },
   { key: "category", label: "Category", width: "100px", sortable: true },
-  ...fgVariantColumns<Row>(),
+  ...fgVariantColumns<FgShelfRow>(),
   { key: "forOrdersQty", label: "Made for orders", width: "120px", align: "right", sortable: true, total: "sum" },
   { key: "deadStockQty", label: "Dead stock", width: "100px", align: "right", sortable: true, total: "sum" },
   { key: "systemQty", label: "Qty", width: "70px", align: "right", sortable: true, total: "sum" },
@@ -21,7 +21,7 @@ const columns: Column<Row>[] = [
 ];
 
 export function FgByVariant({ category, search }: { category: string; search: string }) {
-  const { data, loading, failure, refresh } = useCachedJson<{ data?: Row[]; error?: string }>("/api/stock-count/shelf?kind=FG", 30);
+  const { data, loading, failure, refresh } = useCachedJson<{ data?: FgShelfRow[]; error?: string }>("/api/stock-count/shelf?kind=FG", 30);
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (data?.data ?? []).filter((r) =>

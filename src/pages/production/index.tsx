@@ -1,3 +1,5 @@
+import { useDebounced } from "@/pages/m/lib/use-debounced";
+import { foundByNumber, orderNumberTerm, shownOrderNo } from "./sheet-search";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
 import { usePermissions } from "@/lib/use-permission";
 import { createPortal } from "react-dom";
@@ -1174,6 +1176,16 @@ export default function ProductionPage({
     // same object so an unchanged poll costs no re-render (see cached-fetch.ts).
     { reuseUnchanged: true },
   );
+  // An order number typed in the sheet's own Search box: finished orders are
+  // not loaded, so they are asked for by that number (sheet-search.ts).
+  const [gridSearch, setGridSearch] = useState("");
+  const numberTerm = orderNumberTerm(useDebounced(gridSearch, 400));
+  const { data: foundResp } = useCachedJson<{ data?: ProductionOrder[] }>(
+    mode === "dept" && deptCode && datesSeeded && numberTerm && !serverSearch
+      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}&q=${encodeURIComponent(numberTerm)}`
+      : null,
+    60,
+  );
   // Date-filter-INDEPENDENT fetch used solely by the "Total Overdue SO"
   // header chip + drill-down panel. Pulls ALL POs (no dueFrom/dueTo, no
   // dept narrowing) so the count reflects the system-wide overdue state,
@@ -2019,11 +2031,13 @@ export default function ProductionPage({
     lastFetchAtRef.current = Date.now();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const d: any = ordersResp;
-    const fresh: ProductionOrder[] = d?.success
+    const listed: ProductionOrder[] = d?.success
       ? d.data
       : Array.isArray(d)
         ? d
         : [];
+    const found = foundByNumber(foundResp?.data ?? [], numberTerm, new Set(listed.map((o) => o.id)));
+    const fresh = found.length ? [...listed, ...found] : listed;
     const pending = pendingJcPatchesRef.current;
     // BUG-2026-05-12: previously this only checked `pending` (in-flight
     // PATCHes). Drafts staged in the debounce buffer but not yet flushed are
@@ -2096,7 +2110,7 @@ export default function ProductionPage({
         }));
       });
     });
-  }, [ordersResp]);
+  }, [ordersResp, foundResp, numberTerm]);
 
   // Fetch the 20 warehouse racks once so the Packing Rack dropdown is populated.
   const [lastSeenWarehouseResp, setLastSeenWarehouseResp] = useState<typeof warehouseResp>(null);
@@ -3732,11 +3746,13 @@ export default function ProductionPage({
   //      grid is byte-identical. Does NOT feed the grid `key`, so it never
   //      remounts the grid (selection + batch toolbar survive).
   const deptForceShowKeys = useMemo<ReadonlySet<string>>(() => {
-    if (!searchActive) return forceShowCompletedIds;
+    // A number in the sheet's own Search box shows its finished rows too: the
+    // grid still drops every row that does not have the number.
+    if (!searchActive && !numberTerm) return forceShowCompletedIds;
     const next = new Set<string>(forceShowCompletedIds);
     for (const r of deptRows) next.add(r.id);
     return next;
-  }, [searchActive, forceShowCompletedIds, deptRows]);
+  }, [searchActive, numberTerm, forceShowCompletedIds, deptRows]);
 
   // Per-dept pill renderer. Click anywhere on the pill to fill the
   // completion date for that department's underlying JobCard. Filling
@@ -4191,12 +4207,12 @@ export default function ProductionPage({
                     navigate(parentRoute);
                   }}
                   onDoubleClick={(e) => e.stopPropagation()}
-                  title={`Open ${row.salesOrderId ? "Sales" : "Consignment"} Order ${row.soId}`}
+                  title={`Open ${row.salesOrderId ? "Sales" : "Consignment"} Order ${shownOrderNo(row)}${shownOrderNo(row) === row.soId ? "" : `, from stock ${row.soId}`}`}
                 >
-                  {row.soId}
+                  {shownOrderNo(row)}
                 </button>
               ) : (
-                <span className="doc-number truncate">{row.soId}</span>
+                <span className="doc-number truncate">{shownOrderNo(row)}</span>
               )}
               {pillLabel && (
                 <span
@@ -7717,6 +7733,8 @@ export default function ProductionPage({
             // TRANSFERRED order that the seeded hide would otherwise drop, while
             // a non-matching search reveals nothing (empty deptRows).
             forceShowKeys={deptForceShowKeys}
+            onSearchChange={setGridSearch}
+            alwaysSearchKeys={["salesOrderNo"]}
             // Re-enabled 2026-05-10 after measuring a 5.4s React-render
             // block on Fab Sew (~1.4k rows × 25 cols) immediately after
             // clearing the From-date filter — operator's "卡着 needs refresh"
