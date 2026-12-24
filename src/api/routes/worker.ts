@@ -41,7 +41,6 @@ import {
 import {
   ensureWorkerPerfIndices,
   ensureWorkerSnapshotTables,
-  memoizedMonthlyEfficiency,
   withWorkerSnapshot,
   loadActiveBomRowsMemoized,
 } from "../lib/worker-perf";
@@ -2040,11 +2039,7 @@ app.get("/history", async (c) => {
   // production depts and who has no non-prod/ADD_PROD split sees ~the same
   // number as before. Returned as a 1-decimal figure (matching the Overview's
   // toFixed(1)); the phone renders `${efficiencyPct}%` unchanged.
-  const effByWorkerRange = await memoizedMonthlyEfficiency(
-    db,
-    fromStr,
-    toStr,
-  );
+  const effByWorkerRange = await computeMonthlyEfficiencyByWorker(db, fromStr, toStr, undefined, workerId);
   const myEff = effByWorkerRange.get(workerId);
   const efficiencyPct =
     myEff && myEff.pct !== null ? Math.round(myEff.pct * 10) / 10 : 0;
