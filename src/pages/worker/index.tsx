@@ -730,14 +730,17 @@ export default function WorkerHomePage() {
           setLocPopup(true);
           return;
         }
-        setClockErr(j?.error || t("home.punchFailed"));
+        // An unreadable reply (gateway error) is not a refusal: the punch may be saved.
+        if (!j) await refreshToday().catch(() => {});
+        setClockErr(j ? j.error || t("home.punchFailed") : t("home.punchUnclear"));
         return;
       }
       // Re-fetch both — a fresh clock event shifts daily/attendance too
       await Promise.all([refreshToday(), refreshHistory(from, to)]);
     } catch {
-      // Network drop / timeout — the punch did NOT record; say so plainly.
-      setClockErr(t("home.punchFailed"));
+      // Dropped or timed out: the punch may be saved. Read the server first, then say so.
+      await refreshToday().catch(() => {});
+      setClockErr(t("home.punchUnclear"));
     } finally {
       setClocking(false);
     }
