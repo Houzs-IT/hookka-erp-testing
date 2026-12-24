@@ -19,6 +19,18 @@ export function openOrFinishedOn(day: string): OwnCardFilter {
   };
 }
 
+/**
+ * Cards finished from one day to another, both included. COLLATE "C" is plain
+ * character order, so the database and the check in the route agree on any text.
+ */
+export function finishedBetween(from: string, to: string): OwnCardFilter {
+  const day = 'substr(completedDate,1,10) COLLATE "C"';
+  return {
+    sql: `status IN ('COMPLETED','TRANSFERRED') AND ${day} >= ? AND ${day} <= ?`,
+    binds: [from, to],
+  };
+}
+
 /** The worker's cards that pass `filter`: by PIC slot first, then by piece only. */
 export async function loadOwnCards<T extends { id: string }>(
   db: DbLike,

@@ -45,7 +45,7 @@ import {
   withWorkerSnapshot,
   loadActiveBomRowsMemoized,
 } from "../lib/worker-perf";
-import { loadOwnCards, openOrFinishedOn } from "../lib/worker-own-cards";
+import { finishedBetween, loadOwnCards, openOrFinishedOn } from "../lib/worker-own-cards";
 import { maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
 // Shared with POST /api/attendance so both punch surfaces clear the unmeasured
 // metric columns through ONE definition (BUG-2026-08-13-103).
@@ -1751,39 +1751,8 @@ app.get("/history", async (c) => {
   });
 
   // ---- completed job cards in range ----
-  // First: every JC the worker touches that's COMPLETED/TRANSFERRED inside
-  // [fromStr, toStr].  Two paths to "mine" (legacy + piecePics).
-  const myJcsLegacy = await db.prepare(
-    `SELECT * FROM job_cards
-       WHERE (pic1Id = ? OR pic2Id = ?)
-         AND status IN ('COMPLETED','TRANSFERRED')`,
-  )
-    .bind(workerId, workerId)
-    .all<JobCardRow>();
-
-  const myPicsRes = await db.prepare(
-    "SELECT * FROM piece_pics WHERE pic1Id = ? OR pic2Id = ?",
-  )
-    .bind(workerId, workerId)
-    .all<PiecePicRow>();
-  const myPics = myPicsRes.results ?? [];
-
-  const legacyIds = new Set((myJcsLegacy.results ?? []).map((j) => j.id));
-  const extraJcIds = Array.from(
-    new Set(myPics.map((p) => p.jobCardId).filter((id) => !legacyIds.has(id))),
-  );
-  let extraJcs: JobCardRow[] = [];
-  if (extraJcIds.length > 0) {
-    const placeholders = extraJcIds.map(() => "?").join(",");
-    const r = await db.prepare(
-      `SELECT * FROM job_cards WHERE id IN (${placeholders})
-         AND status IN ('COMPLETED','TRANSFERRED')`,
-    )
-      .bind(...extraJcIds)
-      .all<JobCardRow>();
-    extraJcs = r.results ?? [];
-  }
-  const allJcs = [...(myJcsLegacy.results ?? []), ...extraJcs];
+  // Every card he finished inside [fromStr, toStr], by his PIC slot or by a piece.
+  const allJcs = await loadOwnCards<JobCardRow>(db, workerId, finishedBetween(fromStr, toStr));
 
   // Filter by completedDate range; load all piece_pics for these JCs so the
   // share calc has full picCount info.
