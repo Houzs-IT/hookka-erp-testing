@@ -72,11 +72,11 @@ test("what is undone depends on how far the card got", () => {
     FN.indexOf("double-consume guard"),
   );
   // Only a COMPLETED card produced its own row or could have settled the order.
-  assert.match(branch, /if \(wasDone\) \{\s*\n\s*await unsettlePoTerminalWip/);
-  assert.match(branch, /if \(isUpholstery && !wasDone\) return;/);
+  assert.match(branch, /if \(wasDone\) \{\s*\n\s*moves\.push\(\.\.\.unsettlePoTerminalWip/);
+  assert.match(branch, /if \(isUpholstery && !wasDone\) return moves;/);
   assert.match(
     branch,
-    /if \(wasDone\) \{[\s\S]{0,200}stockQty = stockQty - \? WHERE code = \?/,
+    /if \(wasDone\) \{\s*\n\s*moves\.push\(\{ kind: "add", code: wipLabel, qty: -refundQty \}\)/,
     "the own-row subtract is completed-only",
   );
 });
@@ -117,5 +117,6 @@ test("still NOT fixed, and deliberately so: the writes are not org-scoped", () =
   // HTTP surface does not expose. Recorded here so the gap is visible rather
   // than forgotten.
   const unscoped = SRC.match(/UPDATE wip_items SET stockQty[^`"]*WHERE code = \?/g) ?? [];
-  assert.ok(unscoped.length >= 6, `still ${unscoped.length} unscoped writes — this test is the reminder`);
+  // One statement per kind of move since the cascade plans its moves first.
+  assert.ok(unscoped.length >= 2, `still ${unscoped.length} unscoped writes — this test is the reminder`);
 });

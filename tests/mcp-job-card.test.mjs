@@ -119,7 +119,7 @@ test("confirm: only that card changes, the other 13 are untouched; the audit row
   assert.equal(h.audits[0].after.tool, "propose_job_card_complete");
   // The route itself keys its job_cards UPDATE on the one card id (applyPoUpdate).
   const src = readFileSync(new URL("../src/api/routes/production-orders/_helpers.ts", import.meta.url), "utf8");
-  assert.match(src, /UPDATE job_cards SET\s+status = \?, completedDate = \?[\s\S]{0,400}WHERE id = \?\$\{sequenceGuardSql/);
+  assert.match(src, /UPDATE job_cards SET\s+status = v\.column2, completedDate = v\.column3[\s\S]{0,600}WHERE job_cards\.id = v\.column1\$\{sequenceGuardPairsSql/);
 });
 
 test("stale confirm: the card changed since the proposal = refused, nothing written", async () => {

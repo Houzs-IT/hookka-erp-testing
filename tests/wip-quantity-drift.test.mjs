@@ -102,6 +102,11 @@ function makeDb(jobCards = []) {
         return null;
       },
       async all() {
+        // The claim answers with the cards it admitted.
+        if (/^INSERT INTO wip_cascade_log/i.test(s)) {
+          const { meta } = await obj.run();
+          return { results: meta.changes > 0 ? [{ jcId: b[1] }] : [] };
+        }
         return { results: [] };
       },
       async run() {

@@ -180,7 +180,7 @@ test("class guard (C28): no READY_TO_SHIP gate in _helpers.ts treats zero UPHOLS
     !/mine\.length === 0\)\s*return true/.test(src),
     "use siblingUphGateDone instead of a vacuous-true empty UPHOLSTERY set",
   );
-  assert.equal(src.match(/siblingUphGateDone\(/g)?.length, 4, "definition + SO forward + CO forward + SO rollback");
+  assert.equal(src.match(/siblingUphGateDone\(/g)?.length, 3, "definition + uphReadiness (SO + CO forward) + SO rollback");
 });
 
 test("CO twin: same gate for consignment orders", async () => {

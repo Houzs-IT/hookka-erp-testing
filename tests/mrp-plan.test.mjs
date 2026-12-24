@@ -71,7 +71,7 @@ test("each WIP deducts its own materials when its job card completes (consume de
 test("every job-card completion path deducts per WIP, not only Fab Cut", () => {
   const helpers = readFileSync(new URL("../src/api/routes/production-orders/_helpers.ts", import.meta.url), "utf8");
   assert.doesNotMatch(helpers, /if \(updated\.departmentCode === "FAB_CUT"\) \{\s*try \{\s*const rm = await consume/);
-  assert.match(helpers, /consumeRawMaterialsForJobCard\(db, existing\.id, \{/);
+  assert.match(helpers, /results = await consumeRawMaterials\(/);
   const scans = readFileSync(new URL("../src/api/routes/production-orders.ts", import.meta.url), "utf8");
   // all four scan completion sites (postJobCardLabor) also deduct RM
   assert.equal((scans.match(/await consumeRmForScannedJc\(/g) ?? []).length, 4);
@@ -80,11 +80,9 @@ test("every job-card completion path deducts per WIP, not only Fab Cut", () => {
 test("a PO deducted under the old whole-PO rule is never deducted again", () => {
   const src = readFileSync(new URL("../src/api/lib/po-cost-cascade.ts", import.meta.url), "utf8");
   assert.match(src, /if \(issued\.has\(id\) && st\.consumed\.size === 0\) st\.legacyConsumed = true;/);
-  assert.match(src, /ON CONFLICT \(po_id, wip_key, dept_code\) DO NOTHING/);
-  // the slice is claimed BEFORE any stock write
-  const claimAt = src.indexOf("await claimSlice(");
-  const fifoAt = src.indexOf("await fifoConsumeLines(db, po, claimed)");
-  assert.ok(claimAt > 0 && fifoAt > claimAt);
+  // the slice marks (unique per po + wip + dept) head the SAME transaction as the
+  // stock writes, so a slice someone else took rolls all of it back
+  assert.match(src, /await db\.batch\(\[\s*db\s*\.prepare\(\s*`INSERT INTO rm_consume_marks[\s\S]{0,400}\.\.\.taken\.statements,/);
 });
 
 test("BUG-548: an open PO in another unit (ROLL vs MTR) is shown, never netted as metres", async () => {

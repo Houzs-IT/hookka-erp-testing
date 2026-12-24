@@ -5,9 +5,6 @@
 // Runs the real routes on an in-memory SQLite built from migrations/, so any
 // way of writing the save (row by row or grouped) is judged by what it stored.
 // Not covered: Postgres-only SQL, Hyperdrive, KV throttling, real latency.
-//
-// RED = what "done" means. Delete the marker when the feature lands.
-// GUARD = holds today and must still hold afterwards.
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -21,15 +18,17 @@ register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 const { Hono } = await import("hono");
 const routes = (await import("../src/api/routes/production-orders.ts")).default;
 
-const RED = { todo: "bulk-patch still has the 50 cap and one loopback request per row" };
 const MANY = 386;
 // 30 s browser timeout / 17 ms per statement (prod, 12 single-order reads, 2026-12-24)
 // = 1,764 in a row on the one connection. Half of that leaves room for slow queries.
+// Counted here with everything on ONE connection. In the Worker finished orders
+// are dealt over up to 5; WIP, labour and raw material always use one.
 const MAX_TRIPS = 882;
 
 function schemaDb() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.function("NOW", () => new Date().toISOString());
+  sqlite.function("GREATEST", (a, b) => Math.max(a, b));
   for (const f of readdirSync("migrations").filter((f) => f.endsWith(".sql")).sort()) {
     try {
       sqlite.exec(readFileSync(`migrations/${f}`, "utf8"));
@@ -53,6 +52,10 @@ function schemaDb() {
     CREATE TABLE IF NOT EXISTS rm_consume_marks (
       id TEXT PRIMARY KEY, po_id TEXT, wip_key TEXT, dept_code TEXT, job_card_id TEXT, created_at TEXT,
       UNIQUE (po_id, wip_key, dept_code));
+    CREATE TABLE IF NOT EXISTS component_bom_lines (
+      id TEXT PRIMARY KEY, org_id TEXT, parent_code TEXT, parent_name TEXT, child_code TEXT,
+      child_name TEXT, qty_per REAL, waste_pct REAL, created_at TEXT);
+    CREATE TABLE IF NOT EXISTS labor_post_marks (job_card_id TEXT PRIMARY KEY, created_at TEXT);
     ALTER TABLE wip_items ADD COLUMN org_id TEXT NOT NULL DEFAULT 'hookka';
     CREATE UNIQUE INDEX uniq_wip_items_org_code ON wip_items (org_id, code);
   `);
@@ -65,6 +68,10 @@ function schemaDb() {
 function d1(sqlite) {
   const db = {
     trips: 0,
+    /** Every statement run, in order. */
+    log: [],
+    /** Test hook: called before each statement runs. */
+    before: () => {},
     prepare(sql) {
       const setup = /^\s*(CREATE|ALTER)\b|information_schema|pg_indexes/i.test(sql);
       const isRead = /^\s*(SELECT|WITH)\b/i.test(sql);
@@ -78,6 +85,8 @@ function d1(sqlite) {
           return { success: true, results: [], meta: { changes: 0 } };
         }
         db.trips++;
+        db.before(sql);
+        db.log.push(sql);
         const st = sqlite.prepare(sql);
         if (isRead || /\bRETURNING\b/i.test(sql)) {
           const results = st.all(...args);
@@ -148,9 +157,24 @@ function world(orders, cards) {
   });
   app.route("/api/production-orders", routes);
 
+  const send = async (method, path, body, role) => {
+    const res = await app.request(
+      `http://local.test/api/production-orders/${path}`,
+      { method, headers: { Cookie: role }, body: JSON.stringify(body) },
+      env,
+      ctx,
+    );
+    await Promise.allSettled(pending);
+    return { status: res.status, body: await res.json() };
+  };
+
   return {
     db,
+    sqlite,
     kvPuts,
+    rows: (sql) => sqlite.prepare(sql).all().map((r) => ({ ...r })),
+    /** The single-card save. */
+    patch: (poId, body) => send("PATCH", poId, body, "SUPER_ADMIN"),
     loopbacks: 0,
     card: (id) => sqlite.prepare("SELECT * FROM job_cards WHERE id = ?").get(id),
     count: (sql) => sqlite.prepare(sql).get().n,
@@ -161,14 +185,7 @@ function world(orders, cards) {
         return app.request(String(url), init, env, ctx);
       };
       try {
-        const res = await app.request(
-          "http://local.test/api/production-orders/bulk-patch",
-          { method: "POST", headers: { Cookie: role }, body: JSON.stringify({ patches }) },
-          env,
-          ctx,
-        );
-        await Promise.allSettled(pending);
-        return { status: res.status, body: await res.json() };
+        return await send("POST", "bulk-patch", { patches }, role);
       } finally {
         globalThis.fetch = realFetch;
       }
@@ -200,7 +217,7 @@ const ACTIONS = {
 };
 
 for (const [name, [fields, stored]] of Object.entries(ACTIONS)) {
-  test(`RED ${name}: ${MANY} cards save in one request, each with its history row`, RED, async () => {
+  test(`${name}: ${MANY} cards save in one request, each with its history row`, async () => {
     const w = manyOrders(MANY);
     const { status, body } = await w.save(patchAll(MANY, fields));
     assert.equal(status, 200, body.error);
@@ -214,7 +231,7 @@ for (const [name, [fields, stored]] of Object.entries(ACTIONS)) {
     }
   });
 
-  test(`RED ${name}: ${MANY} cards stay within ${MAX_TRIPS} database statements`, RED, async () => {
+  test(`${name}: ${MANY} cards stay within ${MAX_TRIPS} database statements`, async () => {
     const w = manyOrders(MANY);
     const { status, body } = await w.save(patchAll(MANY, fields));
     assert.equal(status, 200, body.error);
@@ -222,13 +239,13 @@ for (const [name, [fields, stored]] of Object.entries(ACTIONS)) {
   });
 }
 
-test("RED no row goes out as its own HTTP request", RED, async () => {
+test("no row goes out as its own HTTP request", async () => {
   const w = manyOrders(3);
   await w.save(patchAll(3, { dueDate: "2027-01-15" }));
   assert.equal(w.loopbacks, 0);
 });
 
-test("RED the list-cache version is written once per save, not once per row", RED, async () => {
+test("the list-cache version is written once per save, not once per row", async () => {
   const w = manyOrders(3);
   await w.save(patchAll(3, { dueDate: "2027-01-15" }));
   assert.equal(w.kvPuts.filter((k) => k === "pos:version:hookka").length, 1);
@@ -244,7 +261,7 @@ const twoSteps = () =>
   );
 const done = (jobCardId) => ({ poId: "po", jobCardId, status: "COMPLETED", completedDate: "2026-12-01" });
 
-test("GUARD a later step is refused while the earlier step is open", async () => {
+test("a later step is refused while the earlier step is open", async () => {
   const w = twoSteps();
   const { body } = await w.save([done("frame")]);
   const [r] = body.results;
@@ -255,14 +272,14 @@ test("GUARD a later step is refused while the earlier step is open", async () =>
   assert.equal(w.card("frame").status, "WAITING");
 });
 
-test("GUARD earlier step then later step, same order, same save: both complete", async () => {
+test("earlier step then later step, same order, same save: both complete", async () => {
   const w = twoSteps();
   const { body } = await w.save([done("cut"), done("frame")]);
   assert.deepEqual(body.results.map((r) => r.success), [true, true]);
   assert.equal(w.card("frame").status, "COMPLETED");
 });
 
-test("GUARD one bad row fails alone, and results keep the request order", async () => {
+test("one bad row fails alone, and results keep the request order", async () => {
   const w = world(
     [{ id: "a" }, { id: "held", status: "ON_HOLD" }, { id: "b" }],
     ["a", "held", "b"].map((id) => ({ id: `jc-${id}`, productionOrderId: id, departmentCode: "FAB_CUT" })),
@@ -275,9 +292,334 @@ test("GUARD one bad row fails alone, and results keep the request order", async 
   assert.equal(w.card("jc-b").dueDate, "2027-01-15");
 });
 
-test("GUARD a read-only user is refused and nothing is saved", async () => {
+test("a read-only user is refused and nothing is saved", async () => {
   const w = manyOrders(2);
   const { status } = await w.save(patchAll(2, { dueDate: "2027-01-15" }), "READ_ONLY");
   assert.equal(status, 403);
   assert.equal(w.card("jc0").dueDate, null);
+});
+
+const DONE = { status: "COMPLETED", completedDate: "2026-12-01" };
+const cardWrites = (w) => w.db.log.filter((sql) => /^\s*UPDATE job_cards/.test(sql)).length;
+const order = (i, more) => ({ id: `po${i}`, salesOrderId: `so${i}`, itemCategory: "BEDFRAME", ...more });
+const each = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+
+test("completing cards that already have a PIC stamps every piece, with one insert", async () => {
+  const w = world(
+    each(30, (i) => order(i)),
+    each(30, (i) => ({
+      id: `jc${i}`, productionOrderId: `po${i}`, departmentCode: "FAB_CUT", wipCode: `W${i}`, wipQty: 2,
+      pic1Id: "w1", pic1Name: "Demo Worker",
+    })),
+  );
+  // One piece was scanned earlier by somebody else: that scan stays.
+  w.sqlite.exec("INSERT INTO piece_pics (jobCardId, pieceNo, pic1Id, pic1Name) VALUES ('jc0', 1, 'w9', 'Scanner')");
+  // One slot exists but nobody scanned it: it is filled, not duplicated.
+  w.sqlite.exec("INSERT INTO piece_pics (jobCardId, pieceNo) VALUES ('jc1', 1)");
+  const { body } = await w.save(patchAll(30, { completedDate: "2026-12-01" }));
+  assert.deepEqual(body.results.filter((r) => !r.success), []);
+  assert.equal(w.count("SELECT COUNT(*) n FROM piece_pics"), 60);
+  assert.equal(w.count("SELECT COUNT(*) n FROM piece_pics WHERE pic1Id = 'w1' AND completedAt = '2026-12-01'"), 59);
+  assert.equal(w.count("SELECT COUNT(*) n FROM piece_pics WHERE pic1Id = 'w9'"), 1);
+  assert.equal(w.db.log.filter((sql) => /INSERT INTO piece_pics/.test(sql)).length, 1);
+});
+
+test("changing the PIC on completed cards moves their own piece stamps only", async () => {
+  const w = world(
+    each(3, (i) => order(i)),
+    each(3, (i) => ({
+      id: `jc${i}`, productionOrderId: `po${i}`, departmentCode: "FAB_CUT", wipCode: `W${i}`, ...DONE,
+      pic1Id: "w8", pic1Name: "Old", pic2Id: "w7", pic2Name: "Helper",
+    })),
+  );
+  for (const i of [0, 1, 2]) {
+    w.sqlite.exec(`INSERT INTO piece_pics (jobCardId, pieceNo, pic1Id, pic1Name, pic2Id, pic2Name) VALUES
+      ('jc${i}', 1, 'w8', 'Old', 'w7', 'Helper'), ('jc${i}', 2, 'w9', 'Scanner', NULL, NULL)`);
+  }
+  await w.save([
+    { poId: "po0", jobCardId: "jc0", pic1Id: "w1" },
+    { poId: "po1", jobCardId: "jc1", pic2Id: null },
+  ]);
+  assert.deepEqual(
+    w.rows("SELECT jobCardId, pieceNo, pic1Id, pic1Name, pic2Id FROM piece_pics ORDER BY jobCardId, pieceNo"),
+    [
+      { jobCardId: "jc0", pieceNo: 1, pic1Id: "w1", pic1Name: "Demo Worker", pic2Id: "w7" },
+      { jobCardId: "jc0", pieceNo: 2, pic1Id: "w9", pic1Name: "Scanner", pic2Id: null },
+      { jobCardId: "jc1", pieceNo: 1, pic1Id: "w8", pic1Name: "Old", pic2Id: null },
+      { jobCardId: "jc1", pieceNo: 2, pic1Id: "w9", pic1Name: "Scanner", pic2Id: null },
+      { jobCardId: "jc2", pieceNo: 1, pic1Id: "w8", pic1Name: "Old", pic2Id: "w7" },
+      { jobCardId: "jc2", pieceNo: 2, pic1Id: "w9", pic1Name: "Scanner", pic2Id: null },
+    ],
+  );
+});
+
+test("clearing the PIC on open cards frees their piece slots", async () => {
+  const w = world([order(0)], [
+    { id: "jc0", productionOrderId: "po0", departmentCode: "FAB_CUT", pic1Id: "w8", pic1Name: "Old" },
+  ]);
+  w.sqlite.exec("INSERT INTO piece_pics (jobCardId, pieceNo, pic1Id, pic1Name) VALUES ('jc0', 1, 'w8', 'Old')");
+  await w.save([{ poId: "po0", jobCardId: "jc0", pic1Id: null }]);
+  assert.deepEqual(w.rows("SELECT pic1Id, pic1Name FROM piece_pics"), [{ pic1Id: null, pic1Name: null }]);
+  assert.equal(w.card("jc0").pic1Id, null);
+});
+
+test("two patches for one card apply in the order they were sent", async () => {
+  const w = manyOrders(2);
+  await w.save([
+    { poId: "po0", jobCardId: "jc0", dueDate: "2027-01-15" },
+    { poId: "po0", jobCardId: "jc0", dueDate: "2027-02-20" },
+  ]);
+  assert.equal(w.card("jc0").dueDate, "2027-02-20");
+});
+
+test("two cards of one order in one save finish the order", async () => {
+  const w = twoSteps();
+  await w.save([done("cut"), done("frame")]);
+  const [po] = w.rows("SELECT status, progress, completedDate FROM production_orders");
+  assert.deepEqual(po, { status: "COMPLETED", progress: 100, completedDate: "2026-12-01" });
+});
+
+const lastPacking = (n) =>
+  world(
+    each(n, (i) => order(i)),
+    each(n, (i) => [
+      { id: `up${i}`, productionOrderId: `po${i}`, departmentCode: "UPHOLSTERY", sequence: 1, wipCode: `U${i}`, ...DONE },
+      { id: `jc${i}`, productionOrderId: `po${i}`, departmentCode: "PACKING", sequence: 9, wipCode: `W${i}` },
+    ]).flat(),
+  );
+
+test("the last Packing cards of many orders complete the orders and ready their sales orders", async () => {
+  const w = lastPacking(40);
+  const { body } = await w.save(patchAll(40, DONE));
+  assert.deepEqual(body.results.filter((r) => !r.success), []);
+  assert.equal(w.count("SELECT COUNT(*) n FROM production_orders WHERE status = 'COMPLETED' AND progress = 100"), 40);
+  assert.equal(w.count("SELECT COUNT(*) n FROM sales_orders WHERE status = 'READY_TO_SHIP'"), 40);
+});
+
+test("a step re-opened between the check and the write holds back only its own card", async () => {
+  const w = world(
+    [{ id: "po0" }, { id: "po1" }],
+    ["po0", "po1"].flatMap((po) => [
+      { id: `cut-${po}`, productionOrderId: po, departmentCode: "WOOD_CUT", sequence: 1, ...DONE },
+      { id: `frame-${po}`, productionOrderId: po, departmentCode: "FRAMING", sequence: 2 },
+    ]),
+  );
+  w.db.before = (sql) => {
+    if (/^\s*UPDATE job_cards/.test(sql)) w.sqlite.exec("UPDATE job_cards SET status = 'WAITING' WHERE id = 'cut-po0'");
+  };
+  const { body } = await w.save(["po0", "po1"].map((po) => ({ poId: po, jobCardId: `frame-${po}`, ...DONE })));
+  assert.deepEqual(body.results.map((r) => r.success), [false, true]);
+  assert.equal(body.results[0].code, "UPSTREAM_INCOMPLETE");
+  assert.equal(w.card("frame-po0").status, "WAITING");
+  assert.equal(w.card("frame-po1").status, "COMPLETED");
+  assert.equal(w.count("SELECT COUNT(*) n FROM job_card_events WHERE jobCardId = 'frame-po0'"), 0);
+});
+
+test("a single PATCH answers with the order, and names a stock movement that failed", async () => {
+  const w = manyOrders(2);
+  const ok = await w.patch("po0", { jobCardId: "jc0", ...DONE });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(Object.keys(ok.body), ["success", "data"]);
+  assert.equal(ok.body.data.jobCards.find((j) => j.id === "jc0").status, "COMPLETED");
+
+  w.sqlite.exec("DROP TABLE rm_consume_marks");
+  const partial = await w.patch("po1", { jobCardId: "jc1", ...DONE });
+  assert.equal(partial.status, 200);
+  assert.equal(partial.body.success, true);
+  assert.match(partial.body.movementErrors.join(), /Raw-material consumption failed/);
+  assert.equal(w.card("jc1").status, "COMPLETED");
+});
+
+test("a save that would outlive the browser stops between chunks and says so per row", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T00:00:00Z") });
+  const w = manyOrders(250);
+  // Each chunk takes 12 s: the third could only end after the browser gave up.
+  w.db.before = (sql) => {
+    if (/^\s*UPDATE job_cards/.test(sql)) t.mock.timers.tick(12_000);
+  };
+  const { status, body } = await w.save(patchAll(250, DONE));
+  assert.equal(status, 200);
+  assert.equal(body.results.length, 250);
+  assert.deepEqual(body.results.map((r) => r.success), each(250, (i) => i < 200));
+  assert.match(body.results[249].error, /Apply it again/);
+  assert.equal(w.card("jc249").status, "WAITING");
+});
+
+test("a chunk that cannot be written fails its rows, not the request", async () => {
+  const w = manyOrders(3);
+  w.db.before = (sql) => {
+    if (/^\s*UPDATE job_cards/.test(sql)) throw new Error("connection lost");
+  };
+  const { status, body } = await w.save(patchAll(3, { dueDate: "2027-01-15" }));
+  assert.equal(status, 200);
+  assert.deepEqual(body.results.map((r) => r.error), each(3, () => "connection lost"));
+});
+
+test("Fab Sew cards of one sofa set and fabric are saved one after another", async () => {
+  const sofaSet = (fabrics) =>
+    world(
+      fabrics.map((fabricCode, i) => order(i, { salesOrderId: "so", itemCategory: "SOFA", fabricCode })),
+      fabrics.map((_, i) => ({ id: `jc${i}`, productionOrderId: `po${i}`, departmentCode: "FAB_SEW", wipCode: `W${i}` })),
+    );
+  const same = sofaSet(["F1", "F1"]);
+  await same.save(patchAll(2, DONE));
+  assert.equal(cardWrites(same), 2);
+  const different = sofaSet(["F1", "F2"]);
+  await different.save(patchAll(2, DONE));
+  assert.equal(cardWrites(different), 1);
+});
+
+test("a bulk save leaves the same stock, labour and order rows as saving one by one", async () => {
+  const build = () => {
+    const w = world(
+      each(6, (i) => order(i, { salesOrderId: `so${i % 3}`, productCode: "P1", quantity: 2 })),
+      each(6, (i) => [
+        { id: `jc${i}`, productionOrderId: `po${i}`, departmentCode: "UPHOLSTERY", sequence: 1, wipCode: "SHARED",
+          wipLabel: "SHARED", wipQty: 2, estMinutes: 30, productionTimeMinutes: 30, pic1Id: "w1", pic1Name: "Demo Worker" },
+        { id: `pk${i}`, productionOrderId: `po${i}`, departmentCode: "PACKING", sequence: 9, wipCode: "SHARED",
+          wipLabel: "SHARED", wipQty: 2, estMinutes: 10, productionTimeMinutes: 10 },
+      ]).flat(),
+    );
+    w.sqlite.exec("UPDATE workers SET basicSalarySen = 200000, workingHoursPerDay = 9, workingDaysPerMonth = 26");
+    return w;
+  };
+  const stored = (w) => ({
+    cards: w.rows("SELECT id, status, completedDate, pic1Id, pic1Name, overdue FROM job_cards ORDER BY id"),
+    pieces: w.rows("SELECT jobCardId, pieceNo, pic1Id, completedAt FROM piece_pics ORDER BY 1, 2"),
+    stock: w.rows("SELECT code, stockQty, status FROM wip_items ORDER BY code"),
+    ledger: w.rows("SELECT type, refType, refId, qty, unitCostSen, totalCostSen FROM cost_ledger ORDER BY 1, 2, 3, 6"),
+    orders: w.rows("SELECT id, status, progress, completedDate, currentDepartment, stockedIn FROM production_orders ORDER BY id"),
+    sales: w.rows("SELECT id, status FROM sales_orders ORDER BY id"),
+    events: w.rows("SELECT jobCardId, eventType, payload FROM job_card_events ORDER BY 1, 2, 3"),
+  });
+  const steps = [
+    each(6, (i) => ({ poId: `po${i}`, jobCardId: `jc${i}`, ...DONE })),
+    each(6, (i) => ({ poId: `po${i}`, jobCardId: `pk${i}`, ...DONE, pic1Id: "w1" })),
+    // Un-complete two again.
+    each(2, (i) => ({ poId: `po${i}`, jobCardId: `jc${i}`, status: "WAITING", completedDate: null })),
+  ];
+  const bulk = build();
+  const single = build();
+  for (const patches of steps) {
+    const { body } = await bulk.save(patches);
+    assert.deepEqual(body.results.filter((r) => !r.success), []);
+    for (const { poId, ...fields } of patches) assert.equal((await single.patch(poId, fields)).status, 200);
+  }
+  assert.ok(stored(single).ledger.length > 0, "the fixture posts labour");
+  assert.deepEqual(stored(bulk), stored(single));
+});
+
+// Orders of 2 pieces, 1 m of fabric each: 2 m an order. The old batch holds 3 m.
+const fabricOrders = (n, stock = [3, 10]) => {
+  const w = world(
+    each(n, (i) => order(i, { productCode: "P1", productId: "p1", quantity: 2 })),
+    each(n, (i) => [
+      { id: `jc${i}`, productionOrderId: `po${i}`, departmentCode: "FAB_CUT", wipKey: "", wipCode: `W${i}` },
+      { id: `pk${i}`, productionOrderId: `po${i}`, departmentCode: "PACKING", sequence: 9, wipCode: `W${i}` },
+    ]).flat(),
+  );
+  const bom = [{ wipCode: "HB", wipType: "HEADBOARD", quantity: 1, processes: [{ deptCode: "FAB_CUT", minutes: 1 }],
+    materials: [{ code: "FAB", name: "Fabric", inventoryCode: "FAB", qty: 1, unit: "M" }] }];
+  w.sqlite
+    .prepare(`INSERT INTO bom_templates (id, productCode, baseModel, category, l1Processes, wipComponents, version, versionStatus, effectiveFrom)
+              VALUES ('b1', 'P1', 'P1', 'BEDFRAME', '[]', ?, '1', 'ACTIVE', '2026-01-01')`)
+    .run(JSON.stringify(bom));
+  w.sqlite
+    .prepare(`INSERT INTO raw_materials (id, itemCode, description, baseUOM, itemGroup, isActive, balanceQty)
+              VALUES ('fab', 'FAB', 'Fabric', 'M', 'FABRIC', 1, ?)`)
+    .run(stock[0] + stock[1]);
+  stock.forEach((qty, i) =>
+    w.sqlite
+      .prepare(`INSERT INTO rm_batches (id, rmId, source, receivedDate, originalQty, remainingQty, unitCostSen, created_at)
+                VALUES (?, 'fab', 'GRN', ?, ?, ?, ?, '2026-01-01')`)
+      .run(`b${i}`, `2026-0${i + 1}-01`, qty, qty, 100 * (i + 1)),
+  );
+  return w;
+};
+const material = (w) => ({
+  batches: w.rows("SELECT id, remainingQty FROM rm_batches ORDER BY id"),
+  balance: w.rows("SELECT balanceQty FROM raw_materials"),
+  issued: w.rows("SELECT refId, batchId, qty, totalCostSen FROM cost_ledger WHERE type = 'RM_ISSUE' ORDER BY 1, 2"),
+  marks: w.count("SELECT COUNT(*) n FROM rm_consume_marks"),
+});
+/** Run `act` once, after the fabric batches are read and before they are written. */
+const between = (w, act) => {
+  let read = false;
+  w.db.before = (sql) => {
+    if (/FROM rm_batches/.test(sql)) read = true;
+  };
+  const batch = w.db.batch;
+  w.db.batch = async (statements) => {
+    if (read) {
+      w.db.batch = batch;
+      act();
+    }
+    return batch(statements);
+  };
+};
+
+test("orders that share a fabric batch take from it in turn, oldest batch first", async () => {
+  const w = fabricOrders(3);
+  await w.save(patchAll(3, DONE));
+  assert.deepEqual(material(w), {
+    batches: [{ id: "b0", remainingQty: 0 }, { id: "b1", remainingQty: 7 }],
+    balance: [{ balanceQty: 7 }],
+    issued: [
+      { refId: "po0", batchId: "b0", qty: 2, totalCostSen: 200 },
+      { refId: "po1", batchId: "b0", qty: 1, totalCostSen: 100 },
+      { refId: "po1", batchId: "b1", qty: 1, totalCostSen: 200 },
+      { refId: "po2", batchId: "b1", qty: 2, totalCostSen: 400 },
+    ],
+    marks: 3,
+  });
+  const single = fabricOrders(3);
+  for (const { poId, ...fields } of patchAll(3, DONE)) await single.patch(poId, fields);
+  assert.deepEqual(material(single), material(w));
+});
+
+test("fabric another save takes at the same moment is not taken twice", async () => {
+  const w = fabricOrders(3);
+  between(w, () => w.sqlite.exec("UPDATE rm_batches SET remainingQty = 0 WHERE id = 'b0'; UPDATE raw_materials SET balanceQty = 10"));
+  await w.save(patchAll(3, DONE));
+  const { batches, balance, marks } = material(w);
+  assert.deepEqual(batches, [{ id: "b0", remainingQty: 0 }, { id: "b1", remainingQty: 4 }]);
+  assert.deepEqual(balance, [{ balanceQty: 4 }]);
+  assert.equal(marks, 3);
+});
+
+test("an order whose fabric another save just issued is skipped, the others are not", async () => {
+  const w = fabricOrders(3);
+  // The other save's mark names the slice exactly as this one would.
+  const probe = fabricOrders(1);
+  await probe.save(patchAll(1, DONE));
+  const [{ wip_key }] = probe.rows("SELECT wip_key FROM rm_consume_marks");
+  between(w, () =>
+    w.sqlite.prepare("INSERT INTO rm_consume_marks (id, po_id, wip_key, dept_code) VALUES ('other', 'po0', ?, 'FAB_CUT')").run(wip_key),
+  );
+  await w.save(patchAll(3, DONE));
+  assert.deepEqual([...new Set(material(w).issued.map((r) => r.refId))], ["po1", "po2"]);
+  assert.deepEqual(material(w).balance, [{ balanceQty: 9 }]);
+});
+
+test("a single PATCH that runs out of fabric says how much is missing", async () => {
+  const w = fabricOrders(1, [1, 0]);
+  const { body } = await w.patch("po0", { jobCardId: "jc0", ...DONE });
+  assert.equal(body.success, true);
+  assert.match(body.movementErrors[0], /Not enough Fabric in stock — 1 short/);
+});
+
+test("a due-date save readies an order whose Upholstery was already done, and only that one", async () => {
+  const w = world(
+    each(3, (i) => order(i, { salesOrderId: `so${i}` })),
+    each(3, (i) => [
+      { id: `up${i}`, productionOrderId: `po${i}`, departmentCode: "UPHOLSTERY", status: i === 1 ? "COMPLETED" : "WAITING" },
+      { id: `jc${i}`, productionOrderId: `po${i}`, departmentCode: "PACKING", sequence: 9 },
+    ]).flat(),
+  );
+  await w.save(patchAll(3, { dueDate: "2027-01-15" }));
+  assert.deepEqual(w.rows("SELECT stockedIn FROM production_orders ORDER BY id").map((r) => r.stockedIn), [0, 1, 0]);
+  assert.deepEqual(w.rows("SELECT status FROM sales_orders ORDER BY id").map((r) => r.status), [
+    "IN_PRODUCTION", "READY_TO_SHIP", "IN_PRODUCTION",
+  ]);
+  assert.equal(w.db.log.filter((sql) => /SET stockedIn/.test(sql)).length, 1);
 });

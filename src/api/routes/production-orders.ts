@@ -65,7 +65,6 @@ import { workerCoversDept } from "../../lib/worker";
 import { requirePermission } from "../lib/rbac";
 import { type SequenceCard } from "../lib/sequence-lock";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
-import { runGroupedInOrder } from "../lib/ordered-batch";
 import { isRecordingGap, type UnlockReasonCode } from "../lib/sequence-unlock-reasons";
 import { filterPayload, foreignCustomerIds, isCustomerScoped, salesOrderScopeSql } from "../lib/customer-scope";
 import type { CustomerScope } from "../lib/customer-scope";
@@ -104,6 +103,7 @@ import {
   PO_LIST_BODY_TTL_S,
   applyPoStatusChange,
   applyPoUpdate,
+  applyPoUpdates,
   gateJobCardSequence,
   resolveSequenceActor,
   applyWipInventoryChange,
@@ -120,6 +120,7 @@ import {
   fetchFilteredPOs,
   fetchMinimalPOBatches,
   fetchFreshMinimalPO,
+  fetchInChunks,
   fetchPO,
   fetchPaginatedPOs,
   fireAndForgetSyncJc,
@@ -136,6 +137,7 @@ import {
   scheduleFireAndForget,
   schedulePoListBodyRefresh,
   slimJobCardsToPlanningLite,
+  type PoUpdateBody,
 } from "./production-orders/_helpers";
 import type {
   JobCardRow,
@@ -3781,29 +3783,9 @@ app.get("/:id", async (c) => {
 // PUT /api/production-orders/:id
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// POST /bulk-patch — Phase 2.5-B: batch endpoint for the frontend's debounced
-// draft queue. Accepts an array of { poId, jobCardId, ...patchFields }, runs
-// each as a self-loopback PATCH so the entire applyPoUpdate flow (auth,
-// audit, cascade, cache bump) executes per-patch exactly as it would for a
-// direct client request, and returns a per-patch success/error array.
-//
-// Why loopback fetch instead of refactoring applyPoUpdate to take body as a
-// parameter:
-//   * applyPoUpdate is 480 lines + threads Context for c.var.DB, getOrgId(c),
-//     c.executionCtx, audit context, etc. A clean param-passing refactor is
-//     ~1 day of careful surgery, with a real risk of regressing 153 audit
-//     emissions and the SO/CO cascade hooks. Not worth it for the marginal
-//     gain over loopback.
-//   * Worker → Worker subrequests are intra-isolate (sub-100ms each), so
-//     N loopbacks ≈ 1 outer HTTP + N intra-isolate work. The frontend
-//     latency win is the round-trip avoidance, which loopback delivers.
-//   * Cookie forwarding preserves auth so the loopback request lands at
-//     authMiddleware → requirePermission → applyPoUpdate exactly as the
-//     original direct PATCH would.
-//
-// Limits: max 50 patches per batch (Worker subrequest limit on Pro is 1000;
-// 50 is conservative + matches typical UX — operators almost never batch
-// more than 10-20 cells at a time).
+// POST /bulk-patch — save any number of cards in one request. Takes an array of
+// { poId, jobCardId, ...patchFields } and returns a success/error per patch.
+// Saves through applyPoUpdates, the same path as PATCH /:id, in this request.
 //
 // The /bulk-patch URL is mounted BEFORE /:id so Hono doesn't route
 // "bulk-patch" into the PUT/PATCH /:id handler as poId="bulk-patch".
@@ -3812,11 +3794,7 @@ app.post("/bulk-patch", async (c) => {
   if (denied) return denied;
   await ensurePendingMigrations(c.var.DB);
 
-  type IncomingPatch = {
-    poId: string;
-    jobCardId: string;
-    [k: string]: unknown;
-  };
+  type IncomingPatch = PoUpdateBody & { poId?: string };
   type RawBody = { patches?: unknown };
 
   let parsed: RawBody;
@@ -3825,97 +3803,61 @@ app.post("/bulk-patch", async (c) => {
   } catch {
     return c.json({ success: false, error: "invalid JSON body" }, 400);
   }
-  const patches = Array.isArray(parsed.patches) ? (parsed.patches as IncomingPatch[]) : [];
+  const patches = Array.isArray(parsed.patches)
+    ? parsed.patches.map((p: IncomingPatch | null): IncomingPatch => p ?? {})
+    : [];
   if (patches.length === 0) {
     return c.json({ success: false, error: "patches: non-empty array required" }, 400);
   }
-  if (patches.length > 50) {
-    return c.json({ success: false, error: "max 50 patches per batch" }, 400);
+
+  type RowResult = {
+    poId?: string;
+    jobCardId?: string;
+    success: boolean;
+    error?: string;
+    code?: string;
+    blockedBy?: unknown;
+    canSelfUnlock?: boolean;
+  };
+  const results: RowResult[] = patches.map(({ poId, jobCardId }) => ({
+    poId,
+    jobCardId,
+    success: false,
+    error: "poId and jobCardId required",
+  }));
+  const rows: { index: number; id: string; body: PoUpdateBody }[] = [];
+  patches.forEach(({ poId, ...body }, index) => {
+    if (!poId || typeof poId !== "string" || !body.jobCardId || typeof body.jobCardId !== "string") return;
+    rows.push({ index, id: poId, body });
+  });
+  const outcomes = await applyPoUpdates(c, rows);
+  for (const [i, { index, id: poId, body }] of rows.entries()) {
+    const outcome = outcomes[i];
+    const { jobCardId } = body;
+    if (outcome.ok) {
+      results[index] = { poId, jobCardId, success: true };
+      continue;
+    }
+    // The sequence lock's refusal is STRUCTURED — which departments, and
+    // whether this user may release it. Flattening it to a string here
+    // would leave the grid unable to tell "waiting on Framing" from a
+    // network blip, and the operator would get "error 409" on a batch of
+    // twenty. Carry the shape through; the client parses it in one place
+    // (src/lib/sequence-unlock.ts).
+    const { error, code, blockedBy, canSelfUnlock } = await outcome.response.json<Partial<RowResult>>();
+    results[index] = {
+      poId,
+      jobCardId,
+      success: false,
+      error: error ?? `HTTP ${outcome.response.status}`,
+      code,
+      blockedBy,
+      canSelfUnlock,
+    };
   }
 
-  const baseUrl = new URL(c.req.url).origin;
-  // Forward the Cookie header so the loopback request authenticates as the
-  // same operator. Authorization header is also forwarded for any bearer-token
-  // callers (worker-portal scan flow uses Bearer). X-CSRF-Token must also
-  // forward — the inner PATCH /:id is a mutating method and the auth
-  // middleware enforces the double-submit check (cookie + header must match);
-  // without forwarding, every loopback fails 403 "CSRF token missing or
-  // invalid". Operator hit this on a FAB_SEW PIC patch 2026-05-12.
-  const cookie = c.req.header("Cookie") ?? "";
-  const authHeader = c.req.header("Authorization") ?? "";
-  const csrfHeader = c.req.header("X-CSRF-Token") ?? c.req.header("x-csrf-token") ?? "";
-
-  // In order per production order, not all at once (PRD T-013 R6). The
-  // "complete the earlier step too" remedy sends the upstream card first and
-  // the blocked card second, and the whole point is that the first FINISHES
-  // before the second starts — otherwise the downstream consume can land
-  // before the upstream produce and the remedy creates the negative WIP row
-  // the lock exists to prevent. Orders are independent of each other (the
-  // lock is per order), so different orders still run side by side.
-  const results = await runGroupedInOrder(
-    patches,
-    (p) => String(p.poId ?? ""),
-    async (p) => {
-      const { poId, jobCardId } = p;
-      if (!poId || typeof poId !== "string" || !jobCardId || typeof jobCardId !== "string") {
-        return { poId, jobCardId, success: false, error: "poId and jobCardId required" };
-      }
-      // Extract patch fields (everything except poId).
-      const subBody: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(p)) {
-        if (k === "poId") continue;
-        subBody[k] = v;
-      }
-      try {
-        const headers: Record<string, string> = { "Content-Type": "application/json" };
-        if (cookie) headers["Cookie"] = cookie;
-        if (authHeader) headers["Authorization"] = authHeader;
-        if (csrfHeader) headers["X-CSRF-Token"] = csrfHeader;
-        const res = await fetch(`${baseUrl}/api/production-orders/${encodeURIComponent(poId)}`, {
-          method: "PATCH",
-          headers,
-          body: JSON.stringify(subBody),
-        });
-        if (res.ok) {
-          return { poId, jobCardId, success: true };
-        }
-        let msg = `HTTP ${res.status}`;
-        // The sequence lock's refusal is STRUCTURED — which departments, and
-        // whether this user may release it. Flattening it to a string here
-        // would leave the grid unable to tell "waiting on Framing" from a
-        // network blip, and the operator would get "error 409" on a batch of
-        // twenty. Carry the shape through; the client parses it in one place
-        // (src/lib/sequence-unlock.ts).
-        let code: string | undefined;
-        let blockedBy: unknown;
-        let canSelfUnlock: boolean | undefined;
-        try {
-          const errBody = (await res.json()) as
-            | { error?: string; code?: string; blockedBy?: unknown; canSelfUnlock?: boolean }
-            | null;
-          if (errBody && typeof errBody.error === "string") msg = errBody.error;
-          if (errBody && typeof errBody.code === "string") code = errBody.code;
-          if (errBody && Array.isArray(errBody.blockedBy)) blockedBy = errBody.blockedBy;
-          if (errBody && typeof errBody.canSelfUnlock === "boolean") {
-            canSelfUnlock = errBody.canSelfUnlock;
-          }
-        } catch {
-          /* non-json error body */
-        }
-        return { poId, jobCardId, success: false, error: msg, code, blockedBy, canSelfUnlock };
-      } catch (err) {
-        return {
-          poId,
-          jobCardId,
-          success: false,
-          error: err instanceof Error ? err.message : "network error",
-        };
-      }
-    },
-  );
-
   // ── Verify-readback (Wei Siang verifiedSave 2026-05-25 rule) ────────────
-  // After the PATCH loop succeeds for a row, the only thing that proves
+  // After the save reports success for a row, the only thing that proves
   // the write actually persisted is a fresh SELECT from job_cards. The
   // batch Apply PIC silent-overwrite bug (BUG-2026-05-26-001) was
   // exactly this: PATCH returned 200, FE flipped to green, then the
@@ -3923,15 +3865,25 @@ app.post("/bulk-patch", async (c) => {
   // back to old PIC. With this readback, success: true here only
   // survives when the new value is what's actually in the DB.
   //
-  // Heavy SELECT vs N+1: ONE query for every successful row in this
-  // batch, columns scoped to the patchable fields. At max 50 patches
-  // that's a single SELECT WHERE id IN (50 placeholders). Cheap.
+  // One query per 1000 successful rows, columns scoped to the patchable fields.
   const successfulPatches = patches.filter((p, i) => results[i].success);
   if (successfulPatches.length > 0) {
-    const ids = successfulPatches.map((p) => p.jobCardId);
-    const placeholders = ids.map(() => "?").join(",");
-    const readbackRes = await c.var.DB
-      .prepare(
+    const readback = await fetchInChunks<{
+      id: string;
+      status: string | null;
+      dueDate: string | null;
+      completedDate: string | null;
+      pic1Id: string | null;
+      pic1Name: string | null;
+      pic2Id: string | null;
+      pic2Name: string | null;
+      actualMinutes: number | null;
+      rackingNumber: string | null;
+      overdue: number | null;
+      distributedAt: string | null;
+    }>(
+      c.var.DB,
+      (placeholders) =>
         // The readback MUST list every column applyPoUpdate can write,
         // otherwise the diff loop below reads `undefined` for an omitted
         // column and reports a false "verify-readback mismatch — X: tried
@@ -3942,25 +3894,12 @@ app.post("/bulk-patch", async (c) => {
         `SELECT id, status, dueDate, completedDate, pic1Id, pic1Name, pic2Id, pic2Name,
                 actualMinutes, rackingNumber, overdue, distributedAt
            FROM job_cards WHERE id IN (${placeholders})`,
-      )
-      .bind(...ids)
-      .all<{
-        id: string;
-        status: string | null;
-        dueDate: string | null;
-        completedDate: string | null;
-        pic1Id: string | null;
-        pic1Name: string | null;
-        pic2Id: string | null;
-        pic2Name: string | null;
-        actualMinutes: number | null;
-        rackingNumber: string | null;
-        overdue: number | null;
-        distributedAt: string | null;
-      }>();
-    const byId = new Map(
-      (readbackRes.results ?? []).map((r) => [r.id, r] as const),
+      successfulPatches.map((p) => p.jobCardId ?? ""),
+      [],
+      [],
+      1000,
     );
+    const byId = new Map(readback.map((r) => [r.id, r] as const));
     // null / undefined / "" all mean "empty" — same loose-equality rule as
     // verified-save.ts so a backend that returns "" for cleared text
     // matches a request that sent null.
@@ -3989,11 +3928,8 @@ app.post("/bulk-patch", async (c) => {
 
     // First pass: walk every successful row and collect the ones whose
     // readback doesn't match. We do NOT fail them yet — the first SELECT
-    // runs on the OUTER request's connection, which Hyperdrive can serve
-    // from its read query cache: the loopback PATCH that wrote pic2_id ran
-    // as a SEPARATE subrequest on a DIFFERENT connection, so the outer read
-    // can land on a cached pre-write snapshot of the row (the textbook
-    // read-after-write race across two connections). Symptom: the SECOND PIC
+    // can be served from Hyperdrive's read query cache, so it can land on a
+    // cached pre-write snapshot of the row. Symptom: the SECOND PIC
     // set on a card ("set PIC1 → ok, then set PIC2") spuriously reverts with
     // `pic2Id: tried "...", db has null`, and clicking again works — the
     // signature of a nondeterministic cache race, NOT a write bug.
@@ -4003,7 +3939,8 @@ app.post("/bulk-patch", async (c) => {
       const r = results[i];
       if (!r.success) continue;
       const req = patches[i] as Record<string, unknown>;
-      const actual = byId.get(r.jobCardId);
+      const jcId = r.jobCardId ?? "";
+      const actual = byId.get(jcId);
       if (!actual) {
         results[i] = {
           ...r,
@@ -4014,7 +3951,7 @@ app.post("/bulk-patch", async (c) => {
       }
       const diffs = diffPatch(req, actual);
       if (diffs.length > 0) {
-        mismatched.push({ idx: i, jcId: r.jobCardId, firstDiffs: diffs });
+        mismatched.push({ idx: i, jcId, firstDiffs: diffs });
       }
     }
 
@@ -4026,7 +3963,7 @@ app.post("/bulk-patch", async (c) => {
     // write failures and get flipped to success:false — a true unpersisted
     // write surfaces exactly as before, while the read-after-write lag is
     // absorbed by the single retry. (No tight loop: one extra read is enough;
-    // the lag is the cross-connection cache, not Postgres replication.)
+    // the lag is the query cache, not Postgres replication.)
     if (mismatched.length > 0) {
       const reIds = mismatched.map((m) => m.jcId);
       const rePlaceholders = reIds.map(() => "?").join(",");

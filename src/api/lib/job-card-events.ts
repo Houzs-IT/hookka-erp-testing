@@ -69,33 +69,33 @@ function newEventId(): string {
   return `evt_${hex}`;
 }
 
-// Build the D1 prepared statement for an event. Callers either await
+// Build the D1 prepared statement for one event or many (one INSERT). Callers either await
 // .run() on it or pass it into db.batch([...]). Kept separate from
 // appendJobCardEvent so the PATCH handler can atomically include the
 // event write in its main batch alongside the UPDATE job_cards SET.
 export function buildJobCardEventStatement(
   db: D1Database,
-  evt: JobCardEventInput,
+  ...events: JobCardEventInput[]
 ): D1PreparedStatement {
-  const id = newEventId();
-  const ts = evt.ts ?? new Date().toISOString();
   return db
     .prepare(
       `INSERT INTO job_card_events
          (id, jobCardId, productionOrderId, eventType, payload,
           actorUserId, actorName, source, ts)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES ${events.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
     )
     .bind(
-      id,
-      evt.jobCardId,
-      evt.productionOrderId,
-      evt.eventType,
-      JSON.stringify(evt.payload ?? {}),
-      evt.actorUserId ?? null,
-      evt.actorName ?? null,
-      evt.source ?? null,
-      ts,
+      ...events.flatMap((evt) => [
+        newEventId(),
+        evt.jobCardId,
+        evt.productionOrderId,
+        evt.eventType,
+        JSON.stringify(evt.payload ?? {}),
+        evt.actorUserId ?? null,
+        evt.actorName ?? null,
+        evt.source ?? null,
+        evt.ts ?? new Date().toISOString(),
+      ]),
     );
 }
 
@@ -117,7 +117,7 @@ export async function recordJobCardEvents(
 ): Promise<void> {
   if (events.length === 0) return;
   try {
-    await db.batch(events.map((event) => buildJobCardEventStatement(db, event)));
+    await db.batch([buildJobCardEventStatement(db, ...events)]);
   } catch (batchError) {
     console.error("[jc-events] append failed — DLQ-ing", batchError);
     await deadLetterJobCardEvents(db, events, batchError);
