@@ -1123,19 +1123,19 @@ export default function ProductionPage({
   // defaultExcludedValues passes through as undefined so the grid mounts
   // with truly empty filter state. Resets on dept-tab change so navigating
   // to a different dept restores the first-visit hide-COMPLETED default.
-  // Moved up from line ~1149 on 2026-05-24 because the fetch URL below
-  // also needs to honour it (Phase 4: skip COMPLETED at SQL level).
   const [clearAllActive, setClearAllActive] = useState(false);
+  // The whole history is ~76 MB and ~18 s on prod, so only the "Load all
+  // history" button asks for it. "Clear all" resets filters and nothing else.
+  const [loadHistory, setLoadHistory] = useState(false);
   // Phase 4 (2026-05-24): drop COMPLETED / TRANSFERRED / CANCELLED rows at
   // SQL level by default. The Production grid's defaultExcludedValues
   // already hides those statuses client-side — shipping them just to
   // discard them after JSON.parse wastes ~60% of the wire payload + ~1.3s
   // of main-thread parse on tab switch (measured 2026-05-24 on /production/
-  // fab-sew: 7.6 MB decompressed → ~3 MB after this slim). When operator
-  // hits "Clear all" (clearAllActive=true) they explicitly want history →
-  // drop the flag so the refetch ships completed rows too.
-  // When the operator is searching (top-bar search active) OR has hit "Clear
-  // all", drop the server-side excludeCompleted flag so a COMPLETED / old
+  // fab-sew: 7.6 MB decompressed → ~3 MB after this slim). "Load all history"
+  // drops the flag so the refetch ships completed rows too.
+  // When the operator is searching (top-bar search active) OR has loaded all
+  // history, drop the server-side excludeCompleted flag so a COMPLETED / old
   // order can come back in the payload and be found client-side. The search is
   // purely client-side over haystackByPo, so the matching order MUST be in the
   // fetched payload first (gate 1 of 3 — see also dueFrag for gate 2, and on
@@ -1147,8 +1147,8 @@ export default function ProductionPage({
   // what returned 500 on prod. A 1-character term stays client-side.
   const searchActive = fltSearch.trim().length > 0;
   const serverSearch = fltSearch.trim().length >= 2;
-  // A search after "Clear all" is a small list again.
-  const fullHistory = clearAllActive && !serverSearch;
+  // A search over the loaded history is a small list again.
+  const fullHistory = loadHistory && !serverSearch;
   // "Load more" raises the row limit for the term it was clicked on; a new
   // term starts again at the server's default.
   const [searchMore, setSearchMore] = useState({ q: "", rows: 0 });
@@ -1156,7 +1156,7 @@ export default function ProductionPage({
   const serverSearchFrag = serverSearch ? `&q=${encodeURIComponent(fltSearch.trim())}` : "";
   const searchLimitFrag = serverSearch && searchRows ? `&searchLimit=${searchRows}` : "";
   const excludeCompletedFrag =
-    clearAllActive || serverSearch ? "" : "&excludeCompleted=true";
+    loadHistory || serverSearch ? "" : "&excludeCompleted=true";
   // Same reasoning for the date window: on standalone dept routes the cold
   // start seeds from=to=today, which would drop a non-today order the operator
   // is searching for. Send NO date window while a search is active so the
@@ -1639,9 +1639,6 @@ export default function ProductionPage({
   // experience that the operator asked for: "彻彻底底、干干净净地把
   // Filter 都清掉".
   const [gridResetNonce, setGridResetNonce] = useState(0);
-  // clearAllActive moved up near the fetch URL — declared above so the
-  // server-side excludeCompleted flag can flip when the operator wants
-  // history. See its first use in `excludeCompletedFrag` above.
   // 2026-05-24 — keep the defaultExcludedValues object STABLE across
   // renders. An inline literal was breaking the column-filter OK click
   // because DataGrid's seed effect re-fires whenever this prop changes
@@ -1702,6 +1699,53 @@ export default function ProductionPage({
     },
     [],
   );
+  const clearEveryFilter = () => {
+    // Back to the normal list: clearing a search or date must never re-download
+    // the history. "Load all history" turns it on again after this.
+    setLoadHistory(false);
+    // 1. Page-level filter bar (search / customer / state / category
+    //    / date range) — URL-state-backed, atomic write.
+    setUrlBatch({ q: "", state: "", customer: "", cat: "", from: "", to: "" });
+    setFltSearchInput("");
+    setIncompleteOnly(false);
+    setPicShowAll(false);
+    clearAllOverviewFilters();
+    setOverduePanelMode(null);
+    // 2. DataGrid's INTERNAL filter state for every dept tab —
+    //    Wei Siang 2026-05-13: "Clear All 应该把下面 Listing 在内
+    //    的整个内容、彻彻底底干干净净地把 Filter 都清掉". The grid
+    //    stashes search-text / per-column text filters / value
+    //    filters in sessionStorage under
+    //    `datagrid-filters-${gridId}-${userKey()}` (see
+    //    src/components/ui/data-grid.tsx L1013). Wiping every
+    //    production-dept-* key here covers all 8 dept tabs in one
+    //    pass, even ones the operator hasn't visited this session.
+    if (typeof window !== "undefined") {
+      try {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < sessionStorage.length; i++) {
+          const k = sessionStorage.key(i);
+          if (k && k.startsWith("datagrid-filters-production-dept-")) {
+            keysToRemove.push(k);
+          }
+        }
+        for (const k of keysToRemove) sessionStorage.removeItem(k);
+      } catch { /* sessionStorage disabled — best-effort clear */ }
+    }
+    // 3. Force the visible DataGrid to remount so its in-memory
+    //    filter state (searchText / columnFilters / columnValueFilters)
+    //    re-seeds from the now-empty sessionStorage. Without this
+    //    bump the existing instance keeps its React state and the
+    //    operator still sees stale filters until a tab switch.
+    setGridResetNonce((n) => n + 1);
+    // 4. Also flip the "bypass default-hide" flag on so the grid's
+    //    defaultExcludedValues useEffect doesn't immediately re-
+    //    apply the hide-COMPLETED Status filter on remount. The
+    //    flag resets on dept-tab change so navigating away +
+    //    back restores the first-visit default.
+    setClearAllActive(true);
+  };
+
   // Reset selection + close batch dialogs when the dept tab changes.
   /* eslint-disable react-hooks/set-state-in-effect -- reset on tab change */
   useEffect(() => {
@@ -1712,6 +1756,7 @@ export default function ProductionPage({
     // Tab change resets Clear All — re-entering a dept gets the
     // default-hide behaviour back.
     setClearAllActive(false);
+    setLoadHistory(false);
     // Switching dept = a fresh sheet; drop the force-show reveal so the new
     // dept opens with the clean default-hide view.
     setForceShowCompletedIds((prev) => (prev.size === 0 ? prev : new Set()));
@@ -1979,7 +2024,7 @@ export default function ProductionPage({
       if (draftsRef.current.size > 0) return;
       // A refresh cancels the running request, so a list slower than 8 s never landed.
       if (ordersFetching()) return;
-      // "Clear all" loads the whole history (tens of MB): no polling it.
+      // The whole history is tens of MB: no polling it.
       if (fullHistory) return;
       lastFetchAtRef.current = Date.now();
       fetchOrders();
@@ -5468,8 +5513,7 @@ export default function ProductionPage({
       // Scoped fetch (2026-06-24 perf): pull only what the active scope needs,
       // not the whole org. Ticked rows → their SO/CO/po identifiers (a sofa's
       // companySOId pulls all its compartments); visible grid → the visible po
-      // ids. The free-text Search path matches any field, so it can't be
-      // pre-scoped — it keeps the full fetch.
+      // ids.
       const searchFrag = q ? `&q=${encodeURIComponent(q)}` : "";
       const FETCH_BASE =
         "/api/production-orders?fields=minimal&include=jobCards";
@@ -5482,12 +5526,13 @@ export default function ProductionPage({
       if (hasSelectionScope) scopeTokens = Array.from(selSoIds);
       else if (!q && hasGridScope)
         scopeTokens = [...visibleRows.map((r) => r.poId || "").filter(Boolean), ...visibleSoIds];
+      // The server answers ?q= before ?scope=, so ticked rows go by scope alone.
       // A typed search is matched on the server and never widens to the whole
       // org. If the server had to cut the matches, stop: a short packing run
       // is worse than asking the user to narrow the search.
       const url =
         scopeTokens.length > 0
-          ? `${FETCH_BASE}${searchFrag}&scope=${encodeURIComponent(scopeTokens.join(","))}`
+          ? `${FETCH_BASE}&scope=${encodeURIComponent(scopeTokens.join(","))}`
           : `${FETCH_BASE}${searchFrag}`;
       const res = await fetch(url, { credentials: "include" });
       const json = (await res.json().catch(() => null)) as
@@ -7483,54 +7528,28 @@ export default function ProductionPage({
             filter in a single atomic URL write. */}
         <button
           type="button"
-          onClick={() => {
-            // 1. Page-level filter bar (search / customer / state / category
-            //    / date range) — URL-state-backed, atomic write.
-            setUrlBatch({ q: "", state: "", customer: "", cat: "", from: "", to: "" });
-            setFltSearchInput("");
-            setIncompleteOnly(false);
-            setPicShowAll(false);
-            clearAllOverviewFilters();
-            setOverduePanelMode(null);
-            // 2. DataGrid's INTERNAL filter state for every dept tab —
-            //    Wei Siang 2026-05-13: "Clear All 应该把下面 Listing 在内
-            //    的整个内容、彻彻底底干干净净地把 Filter 都清掉". The grid
-            //    stashes search-text / per-column text filters / value
-            //    filters in sessionStorage under
-            //    `datagrid-filters-${gridId}-${userKey()}` (see
-            //    src/components/ui/data-grid.tsx L1013). Wiping every
-            //    production-dept-* key here covers all 8 dept tabs in one
-            //    pass, even ones the operator hasn't visited this session.
-            if (typeof window !== "undefined") {
-              try {
-                const keysToRemove: string[] = [];
-                for (let i = 0; i < sessionStorage.length; i++) {
-                  const k = sessionStorage.key(i);
-                  if (k && k.startsWith("datagrid-filters-production-dept-")) {
-                    keysToRemove.push(k);
-                  }
-                }
-                for (const k of keysToRemove) sessionStorage.removeItem(k);
-              } catch { /* sessionStorage disabled — best-effort clear */ }
-            }
-            // 3. Force the visible DataGrid to remount so its in-memory
-            //    filter state (searchText / columnFilters / columnValueFilters)
-            //    re-seeds from the now-empty sessionStorage. Without this
-            //    bump the existing instance keeps its React state and the
-            //    operator still sees stale filters until a tab switch.
-            setGridResetNonce((n) => n + 1);
-            // 4. Also flip the "bypass default-hide" flag on so the grid's
-            //    defaultExcludedValues useEffect doesn't immediately re-
-            //    apply the hide-COMPLETED Status filter on remount. The
-            //    flag resets on dept-tab change so navigating away +
-            //    back restores the first-visit default.
-            setClearAllActive(true);
-          }}
+          onClick={clearEveryFilter}
           className="text-[10px] px-2 py-1 rounded border border-[#E6E0D9] text-[#6B5C32] hover:bg-[#FAF8F4]"
           title="Clear every filter on the page, including search + per-column filters in the grid below"
         >
           Clear all
         </button>
+        {(!fullHistory || loading) && (
+          <button
+            type="button"
+            disabled={fullHistory}
+            onClick={() => {
+              clearEveryFilter();
+              // Same transition as the URL filters, or one render fetches the
+              // history with the old filters still on.
+              startTransition(() => setLoadHistory(true));
+            }}
+            className="text-[10px] px-2 py-1 rounded border border-[#E6E0D9] text-[#6B5C32] hover:bg-[#FAF8F4] disabled:opacity-60"
+            title="Also load older completed, transferred and cancelled orders. Large download, takes a while."
+          >
+            {fullHistory ? "Loading history…" : "Load all history"}
+          </button>
+        )}
         <span className="ml-auto text-[10px] text-[#8A7F73]">
           {updatingHint ? (
             <span className="text-[#9C6F1E] font-semibold">Updating…</span>

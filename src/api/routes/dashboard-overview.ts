@@ -14,7 +14,7 @@ import { employedOnParams, employedOnSql } from "../../lib/employment";
 import { loadDeptCompletedByDay, loadUpholsterySofaSets, type DeptDayCount } from "../lib/dept-completed";
 import type { SetCount } from "../lib/dept-revenue";
 import { todayYmdMY } from "../../lib/utils";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { parseDashPeriod } from "../lib/dash-period";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
@@ -2347,13 +2347,27 @@ function withFloorLiveSets<T extends { code: string; sets: SetCount; setsByBucke
   });
 }
 
+// This month and last month: the warm-lists job computes them, so the
+// department-revenue query does not run inside a viewer's request.
+export function revenueSplitWarmPeriods(todayISO: string): [string, string] {
+  const d = new Date(`${todayISO.slice(0, 7)}-01T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() - 1);
+  return [todayISO.slice(0, 7), d.toISOString().slice(0, 7)];
+}
+
 app.get("/revenue-split", async (c) => {
   const denied = await requireReadOrDashboardTab(c, "dashboard", "operations");
   if (denied) return denied;
   const orgId = getOrgId(c);
-  const { cached } = await import("../lib/kv-cache");
   const period = parseDashPeriod(c.req.query("period") ?? "all").key;
-  const data = await cached(c, `dashboard:revenue-split:${orgId}:v4:${period}`, 60, async () => {
+  return c.json({ success: true, ...(await warmRevenueSplit(c, orgId, period)) });
+});
+
+export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: string, opts?: { awaitStale?: boolean }) {
+  const { cached } = await import("../lib/kv-cache");
+  // A warmed period is recomputed every 30 minutes and may be read for a day.
+  const warmed = revenueSplitWarmPeriods(myTodayISO()).includes(period);
+  return cached(c, `dashboard:revenue-split:${orgId}:v4:${period}`, warmed ? 1800 : 60, async () => {
     const db = c.var.DB;
     // Same "today" as the main overview: Malaysia time (owner 2026-11-20).
     const todayISO = myTodayISO();
@@ -2366,7 +2380,7 @@ app.get("/revenue-split", async (c) => {
     // Sets = Floor Live's count (owner 2026-11-20 「active 和 completed set 全套系统
     // 都一样」 + 「床架就是1个sku算一个」): bedframe = every bedframe SKU × qty, sofa
     // = 1 set on the day the order's LAST sofa piece is done in that department.
-    const setDays = await cached(c, `dept-completed:byday:${orgId}`, 120, () => loadDeptCompletedByDay(db, orgId));
+    const setDays = await cached(c, `dept-completed:byday:${orgId}`, 120, () => loadDeptCompletedByDay(db, orgId), opts && { ...opts, staleSeconds: 86_400 });
     const so = allocateDocsByCategory(soLines, buckets, bucketOf);
     const inv = allocateDocsByCategory(invLines, buckets, bucketOf);
     const prod = productionByCategory(deptRows, buckets, bucketOf);
@@ -2383,9 +2397,31 @@ app.get("/revenue-split", async (c) => {
       })),
       departments: withFloorLiveSets(summarizeDeptRevenue(deptRows, buckets, bucketOf), setDays, from, to, buckets, bucketOf),
     };
-  });
-  return c.json({ success: true, ...data });
-});
+  }, warmed ? { ...opts, staleSeconds: 86_400 } : opts);
+}
+
+// The last working day's miss, or null. The warm-lists job calls this every 5
+// minutes, so the department-revenue query does not run inside a viewer's
+// request. The job recomputes it every 30 minutes; viewers may read the stored
+// answer for up to a day.
+export async function warmMissedTarget(c: Context<Env>, orgId: string, opts?: { awaitStale?: boolean }) {
+  const { cached } = await import("../lib/kv-cache");
+  const { loadDeptRevenue } = await import("../lib/dept-revenue");
+  const { missedTargetDay, missedTargetFrom } = await import("../lib/production-target-alert");
+  const today = myTodayISO();
+  return cached(
+    c,
+    `dashboard:missed-target:${orgId}:${today}`,
+    1800,
+    async () => {
+      const yesterday = new Date(`${today}T00:00:00Z`);
+      yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+      const rows = await loadDeptRevenue(c.var.DB, orgId, missedTargetFrom(today), yesterday.toISOString().slice(0, 10));
+      return missedTargetDay(rows, today);
+    },
+    { ...opts, staleSeconds: 86_400 },
+  );
+}
 
 // GET /missed-target — the last working day, if it ended under the Daily
 // production revenue card's average line and this user has not closed its
@@ -2397,16 +2433,8 @@ app.get("/missed-target", async (c) => {
   const db = c.var.DB;
   const orgId = getOrgId(c);
   const userId = String((c as unknown as { get: (k: string) => unknown }).get("userId") ?? "");
-  const { cached } = await import("../lib/kv-cache");
-  const { loadDeptRevenue } = await import("../lib/dept-revenue");
-  const { ensureTargetAlertSeenTable, missedTargetDay, missedTargetFrom } = await import("../lib/production-target-alert");
-  const today = myTodayISO();
-  const missed = await cached(c, `dashboard:missed-target:${orgId}:${today}`, 300, async () => {
-    const yesterday = new Date(`${today}T00:00:00Z`);
-    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-    const rows = await loadDeptRevenue(db, orgId, missedTargetFrom(today), yesterday.toISOString().slice(0, 10));
-    return missedTargetDay(rows, today);
-  });
+  const { ensureTargetAlertSeenTable } = await import("../lib/production-target-alert");
+  const missed = await warmMissedTarget(c, orgId);
   if (!missed || !userId) return c.json({ success: true, alert: null });
   await ensureTargetAlertSeenTable(db);
   const seen = await db

@@ -7,7 +7,7 @@ const read = (p) => readFileSync(p, "utf8");
 test("Department Revenue sets = Floor Live's counts (bedframe SKU × qty, sofa set on its last piece)", () => {
   const s = read("src/api/routes/dashboard-overview.ts");
   assert.match(s, /departments: withFloorLiveSets\(summarizeDeptRevenue\(deptRows, buckets, bucketOf\), setDays, from, to, buckets, bucketOf\)/);
-  assert.match(s, /cached\(c, `dept-completed:byday:\$\{orgId\}`, 120, \(\) => loadDeptCompletedByDay\(db, orgId\)\)/);
+  assert.match(s, /cached\(c, `dept-completed:byday:\$\{orgId\}`, 120, \(\) => loadDeptCompletedByDay\(db, orgId\), opts && \{ \.\.\.opts, staleSeconds: 86_400 \}\)/);
 });
 
 test("Command Center + operations report count sofa sets by Floor Live's rule (owner 2026-11-20: 9 vs 7)", () => {
