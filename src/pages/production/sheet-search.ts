@@ -23,6 +23,20 @@ export function foundByNumber<T extends Numbers>(found: T[], term: string, loade
 export const shownOrderNo = (row: { soId: string; salesOrderNo: string }): string =>
   row.soId.startsWith("SOH-") && row.salesOrderNo ? row.salesOrderNo : row.soId;
 
+/** What the sheet's rows were worked out from: the list posted to the worker,
+ *  and the department it was posted for (null when all of them). */
+export type RowsSource = { input: unknown; scope: string | null };
+
+/** True while the sheet's rows do not yet answer what is on screen. Compared
+ *  while rendering: a flag set by an effect is always one paint late. */
+export function sheetIsWaiting(s: { pending: boolean; observed: boolean; unread: boolean; orders: number; replyCount: number; input: unknown; scope: string | null; madeFrom: RowsSource | null }): boolean {
+  if (s.unread) return false;
+  if (s.pending || !s.observed) return true;
+  // The reply lands a render before its rows are copied into `orders`.
+  if (s.orders === 0) return s.replyCount > 0;
+  return !s.madeFrom || s.madeFrom.input !== s.input || s.madeFrom.scope !== s.scope;
+}
+
 /** What an empty sheet says. "No job cards" only once the answer is in: the
  *  number is asked from the server a moment after the last key. */
 export function sheetEmptyMessage(s: { dept: string; typed: string; asked: string; loading: boolean; searching: boolean; failed: boolean; unread: boolean }): string {

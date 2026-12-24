@@ -1,5 +1,5 @@
 import { useDebounced } from "@/pages/m/lib/use-debounced";
-import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage } from "./sheet-search";
+import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage, sheetIsWaiting, type RowsSource } from "./sheet-search";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
 import { savedJcIds } from "@/lib/bulk-patch-result";
 import { usePermissions } from "@/lib/use-permission";
@@ -841,6 +841,10 @@ export default function ProductionPage({
   // True between posting inputs to the worker and receiving the matching
   // reply. Wired to the existing "Updating…" hint in the filter row.
   const [baserowsPending, setBaserowsPending] = useState(false);
+  // What `baseRows` was made from (see sheetIsWaiting), and whether the worker died.
+  const baserowsPostedRef = useRef<RowsSource | null>(null);
+  const [rowsMadeFrom, setRowsMadeFrom] = useState<RowsSource | null>(null);
+  const [rowsFailed, setRowsFailed] = useState(false);
 
   // When mounted at /production/<code>, lock activeTab to that dept code
   // immediately so the first render skips the Overview matrix. overview.tsx
@@ -2910,8 +2914,6 @@ export default function ProductionPage({
   const [retriedFailure, setRetriedFailure] = useState<typeof ordersFailure>(null);
   const ordersObserved =
     ordersUrl != null && (orders.length > 0 || (!loading && !ordersLoadFailed));
-  // The reply lands a render before its rows are copied into `orders`.
-  const sheetWaiting = baserowsPending || !ordersObserved || (orders.length === 0 && (ordersResp?.data?.length ?? 0) > 0);
   // Why the figures are unsourceable, in the operator's words — a count that
   // cannot be produced has to say which of the three cases it is in, otherwise
   // "—" is only a prettier lie than "0".
@@ -3153,6 +3155,12 @@ export default function ProductionPage({
     // it in the deps the memo retains stale results when the route changes.
     activeTab,
   ]);
+  const sheetUnread = rowsFailed || (ordersLoadFailed && orders.length === 0);
+  const sheetWaiting = sheetIsWaiting({
+    pending: baserowsPending, observed: ordersObserved, unread: sheetUnread,
+    orders: orders.length, replyCount: ordersResp?.data?.length ?? 0,
+    input: filteredOrders, scope: mode === "full" ? null : activeTab, madeFrom: rowsMadeFrom,
+  });
 
   // Per-category overdue counts. Pre-aggregated server-side (see
   // /api/production-orders/overdue-counts above). The endpoint applies the same
@@ -3623,6 +3631,12 @@ export default function ProductionPage({
       // Drop stale replies: a newer post has already superseded this one.
       if (reqId !== baserowsReqRef.current) return;
       setBaseRows(rows);
+      setRowsMadeFrom(baserowsPostedRef.current);
+      setRowsFailed(false);
+      setBaserowsPending(false);
+    };
+    worker.onerror = () => {
+      setRowsFailed(true);
       setBaserowsPending(false);
     };
     return () => {
@@ -3664,6 +3678,7 @@ export default function ProductionPage({
     // fresh set.
     const dirtyPoIds = Array.from(pendingDirtyPoIdsRef.current);
     pendingDirtyPoIdsRef.current = new Set();
+    baserowsPostedRef.current = { input: filteredOrders, scope: mode === "full" ? null : activeTab };
     worker.postMessage({
       reqId,
       filteredOrders,
@@ -7679,7 +7694,7 @@ export default function ProductionPage({
             <h2 className="text-sm font-semibold text-[#1F1D1B]">
               {activeDept.name} — Production Sheet
               <span className="ml-2 text-xs font-normal text-[#8A7F73]">
-                {ordersLoadFailed && orders.length === 0
+                {sheetUnread
                   ? "(not loaded)"
                   : sheetWaiting && deptRows.length === 0
                   ? "(loading…)"
@@ -7715,7 +7730,7 @@ export default function ProductionPage({
               dept: activeDept.name, typed: gridSearch, asked: numberTerm,
               loading: sheetWaiting,
               searching: finding, failed: !!findError,
-              unread: ordersLoadFailed && orders.length === 0,
+              unread: sheetUnread,
             })}
             onDoubleClick={(row) => {
               if (row.salesOrderId) navigate(`/sales/${row.salesOrderId}`);
@@ -8586,7 +8601,7 @@ export default function ProductionPage({
         </div>
         {onScreenStickers.length === 0 ? (
           <div className="px-4 py-8 text-center text-xs text-[#9A918A]">
-            No job cards match the current filter.
+            {sheetUnread ? "Could not load. Reload the page." : sheetWaiting ? "Loading…" : "No job cards match the current filter."}
           </div>
         ) : !showQRStrip ? (
           <div className="px-4 py-6 text-center text-xs text-[#9A918A]">

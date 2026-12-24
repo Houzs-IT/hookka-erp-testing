@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { foundByNumber, orderNumberTerm, sheetEmptyMessage, shownOrderNo } from "../src/pages/production/sheet-search.ts";
+import { foundByNumber, orderNumberTerm, sheetEmptyMessage, sheetIsWaiting, shownOrderNo } from "../src/pages/production/sheet-search.ts";
 import { fetchFilteredPOs } from "../src/api/routes/production-orders/_helpers.ts";
 
 test("only a number is asked from the server", () => {
@@ -39,13 +39,28 @@ test("an empty sheet says it is searching until the answer is in", () => {
   assert.equal(sheetEmptyMessage({ ...s, loading: true, unread: true }), "Could not load Packing. Reload the page.");
 });
 
-test("the sheet says loading until its rows are worked out (BUG-2026-12-25-992)", () => {
+test("the sheet says loading until its rows are worked out (BUG-2026-12-25-992, -993)", () => {
+  const list = [{}];
+  const s = { pending: false, observed: true, unread: false, orders: 1, replyCount: 1, input: list, scope: "FAB_SEW", madeFrom: { input: list, scope: "FAB_SEW" } };
+  assert.equal(sheetIsWaiting(s), false); // rows are for what is on screen: "No job cards" is true
+  assert.equal(sheetIsWaiting({ ...s, pending: true }), true);
+  assert.equal(sheetIsWaiting({ ...s, observed: false }), true);
+  assert.equal(sheetIsWaiting({ ...s, orders: 0 }), true); // reply in, not copied into orders
+  assert.equal(sheetIsWaiting({ ...s, orders: 0, replyCount: 0 }), false); // really empty
+  assert.equal(sheetIsWaiting({ ...s, madeFrom: null }), true); // orders in, no rows yet
+  assert.equal(sheetIsWaiting({ ...s, madeFrom: { input: [], scope: "FAB_SEW" } }), true); // rows still from the former list
+  assert.equal(sheetIsWaiting({ ...s, scope: "FOAM" }), true); // department changed, rows are the old one's
+  assert.equal(sheetIsWaiting({ ...s, unread: true, observed: false }), false); // says "could not load" instead
+});
+
+test("heading, grid and QR panel all use that decision", () => {
   const page = readFileSync(new URL("../src/pages/production/index.tsx", import.meta.url), "utf8");
-  const call = page.slice(page.indexOf("emptyMessage={sheetEmptyMessage("), page.indexOf("onDoubleClick", page.indexOf("emptyMessage={sheetEmptyMessage(")));
-  assert.match(call, /loading: sheetWaiting,/);
-  const waiting = page.split("\n").find((l) => l.includes("const sheetWaiting =")) ?? "";
-  for (const part of ["baserowsPending", "!ordersObserved", "(ordersResp?.data?.length ?? 0) > 0"]) assert.ok(waiting.includes(part), part);
-  assert.match(call, /unread: ordersLoadFailed && orders\.length === 0/);
+  assert.match(page, /const sheetWaiting = sheetIsWaiting\(\{/);
+  assert.match(page, /input: filteredOrders, scope: mode === "full" \? null : activeTab, madeFrom: rowsMadeFrom/);
+  assert.match(page, /setRowsMadeFrom\(baserowsPostedRef\.current\)/);
+  assert.match(page, /: sheetWaiting && deptRows\.length === 0\s+\? "\(loading…\)"/); // heading
+  assert.match(page, /loading: sheetWaiting,/); // grid
+  assert.match(page, /sheetWaiting \? "Loading…" : "No job cards match the current filter\."/); // QR panel
 });
 
 test("a search on a department page reads the cards of the found orders only", async () => {
