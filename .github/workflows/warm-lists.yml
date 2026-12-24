@@ -53,9 +53,9 @@ jobs:
           fi
           echo "Warming: $URL"
 
-          # 90s max-time covers a cold ~25s snapshot recompute + connection warm.
+          # The dashboard steps can recompute three ~30s queries on one tick.
           response=$(curl --silent --show-error --write-out '\nHTTP_STATUS:%{http_code}' \
-            --max-time 90 \
+            --max-time 240 \
             --request POST \
             --header "Content-Type: application/json" \
             --header "x-cron-secret: $CRON_SECRET" \
