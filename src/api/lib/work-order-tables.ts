@@ -18,6 +18,8 @@
 //
 // Migration 0270 is the record; this is what runs.
 // ---------------------------------------------------------------------------
+import { freshReads } from "./db-reads";
+import type { WorkOrderHeld } from "../../lib/work-order-types";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
 
 export const WORK_ORDER_DDL: string[] = [
@@ -114,6 +116,13 @@ export const str = (v: unknown): string => (v == null ? "" : String(v));
 export const col = (r: Row, snake: string): unknown =>
   r[snake] !== undefined ? r[snake] : r[snake.replace(/_([a-z])/g, (_, ch: string) => ch.toUpperCase())];
 
+/** A statement that breaks its whole transaction when `condition` is true: it
+ *  then writes a row without the request id the table insists on. */
+export const abortIf = (db: D1Database, condition: string, binds: unknown[] = []): D1PreparedStatement =>
+  db
+    .prepare(`INSERT INTO work_order_scans (org_id, request_id, payload, created_at) SELECT 'guard', NULL, '', '' WHERE ${condition}`)
+    .bind(...binds);
+
 /** SQL, true for a production order that is NOT a stock piece made for a work
  *  order. Such a piece stops at one department (a webbed frame): it is never a
  *  finished product, although its production order ends COMPLETED. */
@@ -157,3 +166,48 @@ export async function loadHeldCards(db: D1Database, poIds: string[]): Promise<Se
     .all<Row>();
   return new Set((res.results ?? []).map((r) => str(col(r, "job_card_id"))));
 }
+
+/**
+ * The open production orders that unfinished cards of an order (or of some of
+ * its production orders, or some cards) are on. A change that rebuilds or
+ * removes those cards must be refused: the paper on the floor would then ask
+ * for pieces nobody needs, or show the order as cancelled.
+ */
+export async function openOrdersHolding(
+  db: D1Database,
+  of: { salesOrderId: string } | { consignmentOrderId: string } | { poIds: string[] } | { jobCardIds: string[] },
+): Promise<WorkOrderHeld[]> {
+  const [cond, binds]: [string, string[]] =
+    "salesOrderId" in of ? ["po.sales_order_id = ?", [of.salesOrderId]]
+    : "consignmentOrderId" in of ? ["po.consignment_order_id = ?", [of.consignmentOrderId]]
+    : "poIds" in of ? [`po.id IN (${of.poIds.map(() => "?").join(",")})`, of.poIds]
+    : [`w.job_card_id IN (${of.jobCardIds.map(() => "?").join(",")})`, of.jobCardIds];
+  if (binds.length === 0) return [];
+  await ensureWorkOrderTables(db);
+  const res = await freshReads(db)
+    .prepare(
+      `SELECT o.id, o.order_no, w.job_card_id FROM work_order_cards w
+         JOIN work_orders o ON o.id = w.work_order_id
+         JOIN job_cards jc ON jc.id = w.job_card_id
+         JOIN production_orders po ON po.id = w.production_order_id
+        WHERE w.active = 1 AND o.cancelled_at IS NULL
+          AND jc.status NOT IN ('COMPLETED', 'TRANSFERRED', 'CANCELLED') AND ${cond}
+        ORDER BY o.order_no, w.job_card_id`,
+    )
+    .bind(...binds)
+    .all<Row>();
+  const out = new Map<string, WorkOrderHeld>();
+  for (const r of res.results ?? []) {
+    const id = str(r.id);
+    const held = out.get(id) ?? { id, orderNo: str(col(r, "order_no")), jobCardIds: [] };
+    held.jobCardIds.push(str(col(r, "job_card_id")));
+    out.set(id, held);
+  }
+  return [...out.values()];
+}
+
+export const heldByOrders = (held: WorkOrderHeld[]): string =>
+  `These pieces are on production order ${held.map((h) => h.orderNo).join(", ")}. Take them off ${held.length === 1 ? "that production order" : "those production orders"} first, then change this. The other pieces on it stay.`;
+
+export const onProductionOrder = (held: WorkOrderHeld[]) =>
+  ({ success: false, code: "ON_PRODUCTION_ORDER", error: heldByOrders(held), held }) as const;

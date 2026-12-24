@@ -144,7 +144,7 @@ import type {
   ProductionOrderRow,
 } from "./production-orders/_helpers";
 import { todayYmdMY, mytWallClock } from "../../lib/utils";
-import { checkWorkerScanGate } from "../lib/scan-gate";
+import { checkWorkerScanGate, loadWorkersAtDept, PIC2_NOT_READY } from "../lib/scan-gate";
 import { resolveSewingScope } from "../lib/sewing-scope";
 import {
   checkIssueHandover,
@@ -2079,6 +2079,13 @@ app.post("/:id/scan-complete", async (c) => {
   if (!worker) {
     return c.json({ success: false, error: "Worker not found" }, 400);
   }
+  // Two people reported on one phone (production order barcode): the second
+  // passes the same check as if they had scanned the card themselves.
+  const pic2Id = body?.completeWholeCard === true && typeof body.pic2Id === "string" ? body.pic2Id : "";
+  const second = pic2Id && pic2Id !== worker.id
+    ? (await loadWorkersAtDept(db, scannedJc.departmentCode ?? "")).find((w) => w.id === pic2Id)
+    : undefined;
+  if (pic2Id && !second) return c.json({ success: false, ...PIC2_NOT_READY }, 409);
 
   // Upstream-lock disabled (2026-04-26, user request) — same reasoning as
   // the PATCH guard above: the flat DEPT_ORDER + wipKey predicate doesn't
@@ -2351,6 +2358,7 @@ app.post("/:id/scan-complete", async (c) => {
       const took = await claimPieceSlot(db, s.id, worker, nowIso);
       if (took === 1) filledPic1++;
       else if (took === 2) filledPic2++;
+      if (took === 1 && second) await claimPieceSlot(db, s.id, second, nowIso);
     }
     const filledNow = filledPic1 + filledPic2;
     wholeCardAlreadyComplete = filledNow === 0;

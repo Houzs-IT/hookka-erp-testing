@@ -66,7 +66,8 @@ import {
 } from "../lib/snapshot";
 import { bumpPoListCacheVersion } from "../lib/po-list-cache";
 import { describeReturn, ensureSpareWipTables, loadSpareMarks, NOT_FROM_SPARE_SQL, planSpareReturn } from "../lib/spare-wip-store";
-import { giveSpareToOrder, spareActor, type SpareResult } from "../lib/spare-wip-hooks";
+import { giveSpareToOrder, offerStockToOrders, spareActor, type SpareResult } from "../lib/spare-wip-hooks";
+import { onProductionOrder, openOrdersHolding } from "../lib/work-order-tables";
 import { loadDeliveredItemsValueSen } from "../lib/do-value";
 import {
   buildProductionRebuild,
@@ -4173,6 +4174,22 @@ app.put("/:id", async (c) => {
         }
         keepProduction = true;
       }
+      // Cards on an open production order may not be rebuilt under it. Checked
+      // here, before anything is written, like the finished goods above. An
+      // edit that changes nothing production is built from needs no rebuild.
+      const held = keepProduction ? [] : await openOrdersHolding(c.var.DB, { salesOrderId: id });
+      if (held.length > 0) {
+        if (
+          productionLinesChanged ||
+          soProductionHeaderChanged(existing, {
+            customerId, customerState, reference: merged.reference, customerPOId: merged.customerPOId,
+            companySODate: merged.companySODate,
+          })
+        ) {
+          return c.json(onProductionOrder(held), 409);
+        }
+        keepProduction = true;
+      }
     }
 
     statements.push(
@@ -4443,11 +4460,16 @@ app.put("/:id", async (c) => {
 
     await c.var.DB.batch(statements);
 
-    // A new or revived order takes the spare pieces that fit.
+    // A new, revived or resumed order takes the spare pieces that fit.
     let spare: SpareResult | null = null;
-    if (isDraftToConfirmed || (existing.status === "CANCELLED" && newStatus !== "CANCELLED")) {
+    if (
+      isDraftToConfirmed || (existing.status === "CANCELLED" && newStatus !== "CANCELLED") ||
+      (existing.status === "ON_HOLD" && newStatus !== "ON_HOLD" && newStatus !== "CANCELLED")
+    ) {
       spare = await giveSpareToOrder(c, id, pendingStatusChangeId);
     }
+    // What a cancelled order gave back goes to the next order waiting for it.
+    await offerStockToOrders(c, { codes: cascade?.backInStock ?? [] });
 
     // ---------------------------------------------------------------------
     // Cache invalidation for the ON_HOLD / CANCELLED / RESUME cascade.
@@ -4586,6 +4608,7 @@ app.put("/:id", async (c) => {
         createdProductionOrders = built.created;
         spare = await giveSpareToOrder(c, id);
         spare.notes.unshift(...describeReturn(back));
+        await offerStockToOrders(c, { codes: back.returned.map((r) => r.wipCode) });
       }
     }
 
@@ -6145,6 +6168,17 @@ app.patch("/:id/fabric", async (c) => {
         409,
       );
     }
+
+    // The paper of an open production order names the fabric of these cards.
+    const held = await openOrdersHolding(db, {
+      jobCardIds: cards
+        .filter((jc, i) =>
+          affected.includes(jc) ||
+          (poIdSet.has(String(jcs[i].productionOrderId ?? jcs[i].production_order_id)) &&
+            ["FAB_CUT", "FAB_SEW", "UPHOLSTERY", "PACKING"].includes(jc.departmentCode ?? "")))
+        .map((jc) => jc.id),
+    });
+    if (held.length > 0) return c.json(onProductionOrder(held), 409);
 
     // A sofa's FAB_CUT card is shared per (SO, model, fabric); if the new key is
     // already taken by another card, the two would need merging — not done here.

@@ -127,7 +127,11 @@ export async function loadShelf(db: D1Database, orgId: string, kind: ShelfKind):
 export type ShelfCountLine = { id: string; counted: number; systemQty: number };
 export type ShelfCountError = { id: string; message: string };
 export type ShelfCountOutcome =
-  | { ok: true; replayed: boolean; adjusted: number; adjNos: string[] }
+  | {
+      ok: true; replayed: boolean; adjusted: number; adjNos: string[];
+      /** WIP codes the count found more of. */
+      cameIn?: string[];
+    }
   | { ok: false; status: 400 | 409; error: string; errors: ShelfCountError[] };
 
 export async function applyShelfCount(
@@ -225,5 +229,8 @@ export async function applyShelfCount(
       id: idOf[e.line - 1], message: `${rowOf.get(idOf[e.line - 1])?.code ?? ""}: ${e.message}`,
     })), out.status);
   }
-  return { ok: true, replayed: out.replayed, adjusted: out.saved.length, adjNos: out.saved.map((s) => s.adjNo) };
+  return {
+    ok: true, replayed: out.replayed, adjusted: out.saved.length, adjNos: out.saved.map((s) => s.adjNo),
+    cameIn: out.saved.flatMap((s) => (kind === "WIP" && "wipCode" in s && s.direction === "IN" ? [s.wipCode] : [])),
+  };
 }

@@ -47,7 +47,7 @@ import {
   applySpareAdjustments, loadSpareCatalog, loadSpareOnHand, loadSpareVariantConfig, modelOptions, spareModels,
   type SpareAdjustmentLine, type SpareAdjustmentOutcome,
 } from "../lib/spare-wip-store";
-import { spareActor } from "../lib/spare-wip-hooks";
+import { offerStockToOrders, spareActor } from "../lib/spare-wip-hooks";
 import { isDeadStockOrder } from "../lib/dead-stock-marks";
 import { applyDeadStockFg, loadDeadStockOptions, loadDeadStockShelf, type DeadStockLine } from "../lib/dead-stock-fg";
 import { bumpPoListCacheVersion } from "../lib/po-list-cache";
@@ -239,6 +239,12 @@ async function auditSpare(c: Context<Env>, requestId: string, out: SpareAdjustme
   });
 }
 
+/** What was put in goes to the orders waiting for it. */
+async function offerStockIn(c: Context<Env>, out: SpareAdjustmentOutcome): Promise<void> {
+  if (!out.ok || out.replayed) return;
+  await offerStockToOrders(c, { codes: out.saved.filter((s) => s.direction === "IN").map((s) => s.wipCode) });
+}
+
 app.post("/wip-bulk", async (c) => {
   const denied = await requirePermission(c, "inventory", "create");
   if (denied) return denied;
@@ -253,6 +259,7 @@ app.post("/wip-bulk", async (c) => {
   });
   if (!out.ok) return c.json({ success: false, error: out.error, errors: out.errors }, out.status);
   await auditSpare(c, requestId, out);
+  await offerStockIn(c, out);
   return c.json({ success: true, data: out.saved, replayed: out.replayed }, out.replayed ? 200 : 201);
 });
 
@@ -407,6 +414,7 @@ app.post("/", idempotent(), async (c) => {
         return c.json({ success: false, error: out.errors[0]?.message ?? out.error }, out.status);
       }
       await auditSpare(c, requestId, out);
+      await offerStockIn(c, out);
       const row = await c.var.DB
         .prepare("SELECT * FROM stock_adjustments WHERE id = ?")
         .bind(out.saved[0].id)

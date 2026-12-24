@@ -343,6 +343,22 @@ async function findOverlappingIssues(
   return issueRows.map(toIssue);
 }
 
+/** Which of these cards were ever issued to an outsource worker. `db` must
+ *  read fresh (lib/db-reads.ts). */
+export async function loadIssuedCards(db: Runner, orgId: string, cardIds: string[]): Promise<Set<string>> {
+  if (cardIds.length === 0) return new Set();
+  const res = await withTable(db, () =>
+    db
+      .prepare(
+        `SELECT DISTINCT job_card_id FROM outsource_issue_cards
+          WHERE org_id = ? AND job_card_id IN (${placeholders(cardIds.length)})`,
+      )
+      .bind(orgId, ...cardIds)
+      .all<Row>(),
+  );
+  return new Set((res.results ?? []).map((row) => text(row.jobCardId, row.job_card_id)));
+}
+
 async function findIssueById(db: Runner, orgId: string, id: string): Promise<OutsourceIssue | null> {
   const row = await freshFirst<Row>(
     db,

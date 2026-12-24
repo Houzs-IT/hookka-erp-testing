@@ -69,6 +69,22 @@ function newEventId(): string {
   return `evt_${hex}`;
 }
 
+export const JOB_CARD_EVENT_COLUMNS =
+  "id, jobCardId, productionOrderId, eventType, payload, actorUserId, actorName, source, ts";
+
+/** One event as the values of JOB_CARD_EVENT_COLUMNS. */
+export const jobCardEventRow = (evt: JobCardEventInput): unknown[] => [
+  newEventId(),
+  evt.jobCardId,
+  evt.productionOrderId,
+  evt.eventType,
+  JSON.stringify(evt.payload ?? {}),
+  evt.actorUserId ?? null,
+  evt.actorName ?? null,
+  evt.source ?? null,
+  evt.ts ?? new Date().toISOString(),
+];
+
 // Build the D1 prepared statement for an event. Callers either await
 // .run() on it or pass it into db.batch([...]). Kept separate from
 // appendJobCardEvent so the PATCH handler can atomically include the
@@ -77,26 +93,9 @@ export function buildJobCardEventStatement(
   db: D1Database,
   evt: JobCardEventInput,
 ): D1PreparedStatement {
-  const id = newEventId();
-  const ts = evt.ts ?? new Date().toISOString();
   return db
-    .prepare(
-      `INSERT INTO job_card_events
-         (id, jobCardId, productionOrderId, eventType, payload,
-          actorUserId, actorName, source, ts)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      id,
-      evt.jobCardId,
-      evt.productionOrderId,
-      evt.eventType,
-      JSON.stringify(evt.payload ?? {}),
-      evt.actorUserId ?? null,
-      evt.actorName ?? null,
-      evt.source ?? null,
-      ts,
-    );
+    .prepare(`INSERT INTO job_card_events (${JOB_CARD_EVENT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(...jobCardEventRow(evt));
 }
 
 // Convenience wrapper that builds + runs the statement. Use when the

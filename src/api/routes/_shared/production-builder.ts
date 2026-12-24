@@ -25,6 +25,7 @@
 // a parallel wrapper for ConsignmentOrderRow.
 // ---------------------------------------------------------------------------
 
+import { abortIf, ensureWorkOrderTables } from "../../lib/work-order-tables";
 import {
   ensureLeadTimesSeeded,
   loadLeadTimes,
@@ -1081,8 +1082,18 @@ export async function buildProductionRebuild(
   } catch (e) {
     console.warn(`[production rebuild ${order.sourceType}] preserve packing qr_token to archive skipped`, e);
   }
+  await ensureWorkOrderTables(db);
   return {
     statements: [
+      // The callers refuse this with a message. Here it only stops a card that
+      // went on a production order a moment ago.
+      abortIf(
+        db,
+        `EXISTS (SELECT 1 FROM work_order_cards w JOIN job_cards jc ON jc.id = w.job_card_id
+                  WHERE w.active = 1 AND jc.status NOT IN ('COMPLETED', 'TRANSFERRED', 'CANCELLED')
+                    AND jc.production_order_id IN (SELECT id FROM production_orders WHERE ${order.sourceType === "SO" ? "sales_order_id" : "consignment_order_id"} = ?))`,
+        [order.id],
+      ),
       db.prepare(`DELETE FROM fg_units WHERE po_id IN (SELECT id FROM production_orders WHERE ${fk} = ?)`).bind(order.id),
       db.prepare(`DELETE FROM job_cards WHERE productionOrderId IN (SELECT id FROM production_orders WHERE ${fk} = ?)`).bind(order.id),
       db.prepare(`DELETE FROM production_orders WHERE ${fk} = ?`).bind(order.id),

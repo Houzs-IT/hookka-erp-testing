@@ -28,7 +28,7 @@ import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import { bumpPoListCacheVersion } from "../lib/po-list-cache";
-import { spareActor } from "../lib/spare-wip-hooks";
+import { offerStockToOrders, spareActor } from "../lib/spare-wip-hooks";
 import { applyShelfCount, loadShelf, type ShelfCountLine } from "../lib/stock-take-shelf";
 import {
   buildUsage,
@@ -298,6 +298,7 @@ app.post("/shelf", async (c) => {
       after: { kind, counted: (body?.lines as ShelfCountLine[]).length, adjustments: out.adjNos },
     });
     if (kind === "FG") await bumpPoListCacheVersion(c, orgId);
+    await offerStockToOrders(c, { codes: out.cameIn ?? [] });
   }
   // Nothing is ever re-opened by a count: see lib/stock-take-shelf.ts.
   return c.json({ success: true, data: { adjusted: out.adjusted, reopened: [] as string[], adjNos: out.adjNos } });

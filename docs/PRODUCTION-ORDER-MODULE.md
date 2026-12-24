@@ -28,3 +28,13 @@ An order line's record in `production_orders` keeps its name and number (SO-2612
 12. **Unchanged:** the P&L method for WIP and finished goods.
 13. **One order, one department** (owner 2026-12-24), as a purchase order has one supplier. Creating for several departments at once opens one order for each.
 14. **Everything works in bulk** (owner 2026-12-24): create, print, mark sent, cancel (`/bulk`, up to 100, each order on its own), and one scan can report many lines, each with its own count.
+15. **An order edit that would rebuild or remove cards on an open production order is refused** and names it, with the cards (`held`), so the screen can take just those pieces off and save. Price and date edits still save. An order with a started or finished step cannot be edited at all, as before.
+16. **Stock is offered when it comes in, from anywhere** (stock-in, stock count, undo, cancel), and when an order becomes free to take it. Customers by delivery date first, extra pieces last, never back to the production order that just gave it up.
+17. **A cancelled extra piece** keeps the furthest finished step of each branch as WIP stock. It cannot be reopened. A production order with nothing unfinished cannot be cancelled.
+18. **A phone report** saves its plain pieces in one transaction; the unusual ones go one by one. If time runs out, the answer says what is left.
+19. **Pieces can be taken off** an open order (`/reduce`): a lower total per line (extras first, then the latest delivery) or chosen cards. Finished pieces stay, a set is one card and is never split, and a piece being reported on a phone is refused. The piece is needed again and may take stock at once. With nothing left the order is cancelled. More pieces = a new order.
+20. **The office can finish pieces** on the order with a date, PIC 1 and an optional PIC 2 (`/complete`), by the production sheet's rules. The people need not be at the department now. Several orders: one call per order; phones and offices at the same moment share the card claims, so no piece is counted twice.
+21. **Two people on a phone report.** The second must pass the same check as if they scanned: punched in and last department scan today here. Labour is shared as usual. No outsource workers.
+22. **Overdue** = not finished and past the finish-by date, or past the first delivery when there is none. `/bulk` `due` changes only the production order's date.
+23. **On hold** pieces stay on the order and are shown (`heldQty`, `blocked`); a cancelled sales order's unfinished pieces leave it.
+24. **Materials before opening** (`/materials`): the MRP plan with the extra pieces added. Slow, so on a button.

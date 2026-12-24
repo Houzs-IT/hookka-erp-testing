@@ -1,14 +1,14 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 805,
-  "normal": 217,
+  "routes": 808,
+  "normal": 219,
   "high": 258,
-  "never": 330,
+  "never": 331,
   "neverDelete": 122,
-  "neverDeletesRows": 10,
-  "noOwnAudit": 484,
-  "afterOnlyAudit": 152,
+  "neverDeletesRows": 11,
+  "noOwnAudit": 485,
+  "afterOnlyAudit": 154,
   "noBeforeReader": 3
  },
  "routes": [
@@ -2595,7 +2595,7 @@
    "method": "POST",
    "path": "/api/admin/archive/run",
    "module": "admin",
-   "file": "src/api/routes/admin.ts:158",
+   "file": "src/api/routes/admin.ts:159",
    "permissions": [
     "users:create"
    ],
@@ -2624,7 +2624,7 @@
    "method": "POST",
    "path": "/api/admin/backfill-config-only-specials",
    "module": "admin",
-   "file": "src/api/routes/admin.ts:2189",
+   "file": "src/api/routes/admin.ts:2195",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -2641,7 +2641,7 @@
    "method": "POST",
    "path": "/api/admin/backfill-invoice-po-link",
    "module": "admin",
-   "file": "src/api/routes/admin.ts:1504",
+   "file": "src/api/routes/admin.ts:1510",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -2658,7 +2658,7 @@
    "method": "POST",
    "path": "/api/admin/backfill-invoice-prices",
    "module": "admin",
-   "file": "src/api/routes/admin.ts:1108",
+   "file": "src/api/routes/admin.ts:1114",
    "permissions": [
     "users:create"
    ],
@@ -2674,7 +2674,7 @@
    "method": "POST",
    "path": "/api/admin/backfill-so-prices",
    "module": "admin",
-   "file": "src/api/routes/admin.ts:999",
+   "file": "src/api/routes/admin.ts:1005",
    "permissions": [
     "users:create"
    ],
@@ -2690,7 +2690,7 @@
    "method": "POST",
    "path": "/api/admin/backfill-special-order-surcharge",
    "module": "admin",
-   "file": "src/api/routes/admin.ts:1882",
+   "file": "src/api/routes/admin.ts:1888",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -2707,7 +2707,7 @@
    "method": "POST",
    "path": "/api/admin/dedupe-invoices",
    "module": "admin",
-   "file": "src/api/routes/admin.ts:864",
+   "file": "src/api/routes/admin.ts:870",
    "permissions": [
     "users:create"
    ],
@@ -2723,7 +2723,7 @@
    "method": "POST",
    "path": "/api/admin/ensure-perf-indexes",
    "module": "admin",
-   "file": "src/api/routes/admin.ts:828",
+   "file": "src/api/routes/admin.ts:834",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -2739,7 +2739,7 @@
    "method": "POST",
    "path": "/api/admin/fix-ready-to-ship",
    "module": "admin",
-   "file": "src/api/routes/admin.ts:2315",
+   "file": "src/api/routes/admin.ts:2321",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -2788,7 +2788,7 @@
    "method": "POST",
    "path": "/api/admin/rebuild-all-pos",
    "module": "admin",
-   "file": "src/api/routes/admin.ts:566",
+   "file": "src/api/routes/admin.ts:572",
    "permissions": [
     "users:create"
    ],
@@ -2812,7 +2812,7 @@
    "method": "POST",
    "path": "/api/admin/rebuild-pos/:soId",
    "module": "admin",
-   "file": "src/api/routes/admin.ts:682",
+   "file": "src/api/routes/admin.ts:688",
    "permissions": [
     "users:create"
    ],
@@ -4382,7 +4382,7 @@
    "method": "POST",
    "path": "/api/consignment-orders",
    "module": "consignment-orders",
-   "file": "src/api/routes/consignment-orders.ts:658",
+   "file": "src/api/routes/consignment-orders.ts:659",
    "permissions": [
     "consignments:create"
    ],
@@ -4411,7 +4411,7 @@
    "method": "DELETE",
    "path": "/api/consignment-orders/:id",
    "module": "consignment-orders",
-   "file": "src/api/routes/consignment-orders.ts:2965",
+   "file": "src/api/routes/consignment-orders.ts:2968",
    "permissions": [
     "consignments:delete"
    ],
@@ -4427,7 +4427,7 @@
    "method": "PUT",
    "path": "/api/consignment-orders/:id",
    "module": "consignment-orders",
-   "file": "src/api/routes/consignment-orders.ts:1803",
+   "file": "src/api/routes/consignment-orders.ts:1804",
    "permissions": [
     "consignments:update"
    ],
@@ -4487,7 +4487,7 @@
    "method": "POST",
    "path": "/api/consignment-orders/:id/cancel",
    "module": "consignment-orders",
-   "file": "src/api/routes/consignment-orders.ts:2487",
+   "file": "src/api/routes/consignment-orders.ts:2490",
    "permissions": [
     "consignments:update"
    ],
@@ -4505,7 +4505,7 @@
    "method": "POST",
    "path": "/api/consignment-orders/:id/confirm",
    "module": "consignment-orders",
-   "file": "src/api/routes/consignment-orders.ts:1686",
+   "file": "src/api/routes/consignment-orders.ts:1687",
    "permissions": [
     "consignments:create"
    ],
@@ -4521,7 +4521,7 @@
    "method": "PATCH",
    "path": "/api/consignment-orders/:id/hub",
    "module": "consignment-orders",
-   "file": "src/api/routes/consignment-orders.ts:2630",
+   "file": "src/api/routes/consignment-orders.ts:2633",
    "permissions": [
     "consignments:update"
    ],
@@ -4559,7 +4559,7 @@
    "method": "POST",
    "path": "/api/consignment-orders/:id/override-edit-lock",
    "module": "consignment-orders",
-   "file": "src/api/routes/consignment-orders.ts:1317",
+   "file": "src/api/routes/consignment-orders.ts:1318",
    "permissions": [
     "consignments:create"
    ],
@@ -7099,7 +7099,7 @@
    "method": "POST",
    "path": "/api/import/apply-fabric-code-fixes",
    "module": "import",
-   "file": "src/api/routes/import-completion/fg-fabric.ts:1019",
+   "file": "src/api/routes/import-completion/fg-fabric.ts:1028",
    "permissions": [
     "production-orders:update"
    ],
@@ -7131,7 +7131,7 @@
    "method": "POST",
    "path": "/api/import/audit-orphan-fabric-codes",
    "module": "import",
-   "file": "src/api/routes/import-completion/fg-fabric.ts:873",
+   "file": "src/api/routes/import-completion/fg-fabric.ts:882",
    "permissions": [
     "production-orders:update"
    ],
@@ -7163,7 +7163,7 @@
    "method": "POST",
    "path": "/api/import/backfill-5543-co2606002",
    "module": "import",
-   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:517",
+   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:518",
    "permissions": [
     "production-orders:update"
    ],
@@ -7182,7 +7182,7 @@
    "method": "POST",
    "path": "/api/import/backfill-complete-stray-jc-co2606002",
    "module": "import",
-   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:669",
+   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:670",
    "permissions": [
     "gate:requireAdmin"
    ],
@@ -7217,7 +7217,7 @@
    "method": "POST",
    "path": "/api/import/backfill-downstream-product-names",
    "module": "import",
-   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:767",
+   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:768",
    "permissions": [
     "sales-orders:update"
    ],
@@ -7233,7 +7233,7 @@
    "method": "POST",
    "path": "/api/import/backfill-fab-cut-merge",
    "module": "import",
-   "file": "src/api/routes/import-completion/fg-fabric.ts:14",
+   "file": "src/api/routes/import-completion/fg-fabric.ts:15",
    "permissions": [
     "gate:requireAdmin"
    ],
@@ -7256,7 +7256,7 @@
    "method": "POST",
    "path": "/api/import/backfill-fabcut-rm-issue",
    "module": "import",
-   "file": "src/api/routes/import-completion/wip-fixes.ts:1867",
+   "file": "src/api/routes/import-completion/wip-fixes.ts:1868",
    "permissions": [
     "production-orders:update"
    ],
@@ -7284,7 +7284,7 @@
    "method": "POST",
    "path": "/api/import/backfill-fc-label-refresh",
    "module": "import",
-   "file": "src/api/routes/import-completion/fg-fabric.ts:294",
+   "file": "src/api/routes/import-completion/fg-fabric.ts:297",
    "permissions": [
     "production-orders:update"
    ],
@@ -7332,7 +7332,7 @@
    "method": "POST",
    "path": "/api/import/backfill-jc-production-time-from-bom",
    "module": "import",
-   "file": "src/api/routes/import-completion/wip-fixes.ts:2002",
+   "file": "src/api/routes/import-completion/wip-fixes.ts:2003",
    "permissions": [
     "production-orders:update"
    ],
@@ -7348,7 +7348,7 @@
    "method": "POST",
    "path": "/api/import/backfill-ocr-so-fields",
    "module": "import",
-   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:975",
+   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:976",
    "permissions": [
     "sales-orders:update"
    ],
@@ -7364,7 +7364,7 @@
    "method": "POST",
    "path": "/api/import/backfill-pillow-packing-jc",
    "module": "import",
-   "file": "src/api/routes/import-completion/fg-fabric.ts:1481",
+   "file": "src/api/routes/import-completion/fg-fabric.ts:1490",
    "permissions": [
     "production-orders:update"
    ],
@@ -7443,7 +7443,7 @@
    "method": "POST",
    "path": "/api/import/backfill-so-expected-dd",
    "module": "import",
-   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:416",
+   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:417",
    "permissions": [
     "sales-orders:update"
    ],
@@ -7459,7 +7459,7 @@
    "method": "POST",
    "path": "/api/import/backfill-so-item-product-name",
    "module": "import",
-   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:456",
+   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:457",
    "permissions": [
     "sales-orders:update"
    ],
@@ -7475,7 +7475,7 @@
    "method": "POST",
    "path": "/api/import/backfill-so-reference",
    "module": "import",
-   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:852",
+   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:853",
    "permissions": [
     "sales-orders:update"
    ],
@@ -7507,7 +7507,7 @@
    "method": "POST",
    "path": "/api/import/backfill-split-multi-qty",
    "module": "import",
-   "file": "src/api/routes/import-completion/fg-fabric.ts:527",
+   "file": "src/api/routes/import-completion/fg-fabric.ts:530",
    "permissions": [
     "production-orders:update"
    ],
@@ -7633,7 +7633,7 @@
    "method": "POST",
    "path": "/api/import/cleanup-headboard-only-divans",
    "module": "import",
-   "file": "src/api/routes/import-completion/wip-fixes.ts:2762",
+   "file": "src/api/routes/import-completion/wip-fixes.ts:2766",
    "permissions": [
     "production-orders:update"
    ],
@@ -7696,7 +7696,7 @@
    "method": "POST",
    "path": "/api/import/correct-so-line-qty-cascade",
    "module": "import",
-   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:1509",
+   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:1515",
    "permissions": [
     "sales-orders:update"
    ],
@@ -7731,7 +7731,7 @@
    "method": "POST",
    "path": "/api/import/dedupe-wip-items",
    "module": "import",
-   "file": "src/api/routes/import-completion/wip-fixes.ts:910",
+   "file": "src/api/routes/import-completion/wip-fixes.ts:911",
    "permissions": [
     "production-orders:update"
    ],
@@ -7754,7 +7754,7 @@
    "method": "POST",
    "path": "/api/import/delete-fg-units-by-ids",
    "module": "import",
-   "file": "src/api/routes/import-completion/fg-fabric.ts:1202",
+   "file": "src/api/routes/import-completion/fg-fabric.ts:1211",
    "permissions": [
     "production-orders:update"
    ],
@@ -7777,7 +7777,7 @@
    "method": "POST",
    "path": "/api/import/delete-jcs-by-ids",
    "module": "import",
-   "file": "src/api/routes/import-completion/wip-fixes.ts:2648",
+   "file": "src/api/routes/import-completion/wip-fixes.ts:2649",
    "permissions": [
     "production-orders:update"
    ],
@@ -7816,7 +7816,7 @@
    "method": "POST",
    "path": "/api/import/fab-cut-pofold-backfill",
    "module": "import",
-   "file": "src/api/routes/import-completion/wip-fixes.ts:303",
+   "file": "src/api/routes/import-completion/wip-fixes.ts:304",
    "permissions": [
     "gate:requireAdmin"
    ],
@@ -7896,7 +7896,7 @@
    "method": "POST",
    "path": "/api/import/merge-raw-material-codes",
    "module": "import",
-   "file": "src/api/routes/import-completion/wip-fixes.ts:2933",
+   "file": "src/api/routes/import-completion/wip-fixes.ts:2939",
    "permissions": [
     "production-orders:update"
    ],
@@ -7912,7 +7912,7 @@
    "method": "POST",
    "path": "/api/import/migrate-do-from-excel",
    "module": "import",
-   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:30",
+   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:31",
    "permissions": [
     "gate:requireAdmin"
    ],
@@ -7988,7 +7988,7 @@
    "method": "POST",
    "path": "/api/import/rebuild-production-orders-from-soi",
    "module": "import",
-   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:1233",
+   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:1234",
    "permissions": [
     "sales-orders:update"
    ],
@@ -8016,7 +8016,7 @@
    "method": "POST",
    "path": "/api/import/rebuild-wip-from-jcs",
    "module": "import",
-   "file": "src/api/routes/import-completion/wip-fixes.ts:1243",
+   "file": "src/api/routes/import-completion/wip-fixes.ts:1244",
    "permissions": [
     "production-orders:update"
    ],
@@ -8089,7 +8089,7 @@
    "method": "POST",
    "path": "/api/import/refresh-jcs-by-id",
    "module": "import",
-   "file": "src/api/routes/import-completion/wip-fixes.ts:2291",
+   "file": "src/api/routes/import-completion/wip-fixes.ts:2292",
    "permissions": [
     "production-orders:update"
    ],
@@ -8137,7 +8137,7 @@
    "method": "POST",
    "path": "/api/import/refund-backfill-overconsume",
    "module": "import",
-   "file": "src/api/routes/import-completion/wip-fixes.ts:614",
+   "file": "src/api/routes/import-completion/wip-fixes.ts:615",
    "permissions": [
     "production-orders:update"
    ],
@@ -8153,7 +8153,7 @@
    "method": "POST",
    "path": "/api/import/regen-fg-units",
    "module": "import",
-   "file": "src/api/routes/import-completion/fg-fabric.ts:1318",
+   "file": "src/api/routes/import-completion/fg-fabric.ts:1327",
    "permissions": [
     "production-orders:update"
    ],
@@ -8229,7 +8229,7 @@
    "method": "POST",
    "path": "/api/import/revert-dos-to-draft",
    "module": "import",
-   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:347",
+   "file": "src/api/routes/import-completion/so-co-do-backfills.ts:348",
    "permissions": [
     "delivery-orders:update"
    ],
@@ -8293,7 +8293,7 @@
    "method": "POST",
    "path": "/api/import/uph-pofold-backfill",
    "module": "import",
-   "file": "src/api/routes/import-completion/wip-fixes.ts:18",
+   "file": "src/api/routes/import-completion/wip-fixes.ts:19",
    "permissions": [
     "gate:requireAdmin"
    ],
@@ -8309,7 +8309,7 @@
    "method": "POST",
    "path": "/api/import/zero-out-negative-wips",
    "module": "import",
-   "file": "src/api/routes/import-completion/wip-fixes.ts:1183",
+   "file": "src/api/routes/import-completion/wip-fixes.ts:1184",
    "permissions": [
     "production-orders:update"
    ],
@@ -12488,7 +12488,7 @@
    "method": "PATCH",
    "path": "/api/production-orders/:id",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3846",
+   "file": "src/api/routes/production-orders.ts:3854",
    "permissions": [
     "production-orders:update"
    ],
@@ -12523,7 +12523,7 @@
    "method": "PUT",
    "path": "/api/production-orders/:id",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3836",
+   "file": "src/api/routes/production-orders.ts:3844",
    "permissions": [
     "production-orders:update"
    ],
@@ -12558,7 +12558,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/cancel",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3890",
+   "file": "src/api/routes/production-orders.ts:3898",
    "permissions": [
     "production-orders:update"
    ],
@@ -12580,7 +12580,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/hold",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3876",
+   "file": "src/api/routes/production-orders.ts:3884",
    "permissions": [
     "production-orders:update"
    ],
@@ -12602,7 +12602,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/resume",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3883",
+   "file": "src/api/routes/production-orders.ts:3891",
    "permissions": [
     "production-orders:update"
    ],
@@ -12631,6 +12631,7 @@
    "bodyKeys": [
     "completeWholeCard",
     "jobCardId",
+    "pic2Id",
     "pieceNo",
     "workerId"
    ],
@@ -12645,7 +12646,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/scan-complete-dept",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:2555",
+   "file": "src/api/routes/production-orders.ts:2563",
    "permissions": [
     "production-orders:create"
    ],
@@ -12669,7 +12670,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/scan-complete-shared",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:2841",
+   "file": "src/api/routes/production-orders.ts:2849",
    "permissions": [
     "production-orders:create"
    ],
@@ -12689,7 +12690,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/uncancel",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3904",
+   "file": "src/api/routes/production-orders.ts:3912",
    "permissions": [
     "production-orders:update"
    ],
@@ -12711,7 +12712,7 @@
    "method": "POST",
    "path": "/api/production-orders/bulk-patch",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3575",
+   "file": "src/api/routes/production-orders.ts:3583",
    "permissions": [
     "production-orders:update"
    ],
@@ -14988,7 +14989,7 @@
    "method": "POST",
    "path": "/api/sales-orders",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:1795",
+   "file": "src/api/routes/sales-orders.ts:1796",
    "permissions": [
     "sales-orders:create"
    ],
@@ -15026,7 +15027,7 @@
    "method": "DELETE",
    "path": "/api/sales-orders/:id",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6303",
+   "file": "src/api/routes/sales-orders.ts:6337",
    "permissions": [
     "sales-orders:delete"
    ],
@@ -15042,7 +15043,7 @@
    "method": "PUT",
    "path": "/api/sales-orders/:id",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:3379",
+   "file": "src/api/routes/sales-orders.ts:3380",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15110,7 +15111,7 @@
    "method": "POST",
    "path": "/api/sales-orders/:id/confirm",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:2560",
+   "file": "src/api/routes/sales-orders.ts:2561",
    "permissions": [
     "sales-orders:confirm"
    ],
@@ -15129,7 +15130,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/customer",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:5388",
+   "file": "src/api/routes/sales-orders.ts:5411",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15168,7 +15169,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/dates",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:5940",
+   "file": "src/api/routes/sales-orders.ts:5963",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15206,7 +15207,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/fabric",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6063",
+   "file": "src/api/routes/sales-orders.ts:6086",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15244,7 +15245,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/hub",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:4697",
+   "file": "src/api/routes/sales-orders.ts:4720",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15282,7 +15283,7 @@
    "method": "POST",
    "path": "/api/sales-orders/:id/override-edit-lock",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:1579",
+   "file": "src/api/routes/sales-orders.ts:1580",
    "permissions": [],
    "bodyKeys": [
     "reason"
@@ -15302,7 +15303,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/prices",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6228",
+   "file": "src/api/routes/sales-orders.ts:6262",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15340,7 +15341,7 @@
    "method": "POST",
    "path": "/api/sales-orders/backfill-hub-by-state",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:856",
+   "file": "src/api/routes/sales-orders.ts:857",
    "permissions": [
     "sales-orders:edit"
    ],
@@ -15356,7 +15357,7 @@
    "method": "POST",
    "path": "/api/sales-orders/batch-company",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6791",
+   "file": "src/api/routes/sales-orders.ts:6825",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15376,7 +15377,7 @@
    "method": "POST",
    "path": "/api/sales-orders/check-customer-pos",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:794",
+   "file": "src/api/routes/sales-orders.ts:795",
    "permissions": [
     "sales-orders:read"
    ],
@@ -15398,7 +15399,7 @@
    "method": "POST",
    "path": "/api/sales-orders/copy-for-service-order",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6409",
+   "file": "src/api/routes/sales-orders.ts:6443",
    "permissions": [
     "sales-orders:create"
    ],
@@ -16029,7 +16030,7 @@
    "method": "POST",
    "path": "/api/sheets-sync/apps-script-webhook",
    "module": "sheets-sync",
-   "file": "src/api/routes/sheets-sync.ts:75",
+   "file": "src/api/routes/sheets-sync.ts:77",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -16043,7 +16044,7 @@
    "method": "POST",
    "path": "/api/sheets-sync/backfill",
    "module": "sheets-sync",
-   "file": "src/api/routes/sheets-sync.ts:365",
+   "file": "src/api/routes/sheets-sync.ts:378",
    "permissions": [
     "production-orders:update"
    ],
@@ -16151,7 +16152,7 @@
    "method": "POST",
    "path": "/api/stock-adjustments",
    "module": "stock-adjustments",
-   "file": "src/api/routes/stock-adjustments.ts:344",
+   "file": "src/api/routes/stock-adjustments.ts:351",
    "permissions": [
     "inventory:create"
    ],
@@ -16177,7 +16178,7 @@
    "method": "POST",
    "path": "/api/stock-adjustments/fg-bulk",
    "module": "stock-adjustments",
-   "file": "src/api/routes/stock-adjustments.ts:282",
+   "file": "src/api/routes/stock-adjustments.ts:289",
    "permissions": [
     "inventory:create"
    ],
@@ -16210,7 +16211,7 @@
    "method": "POST",
    "path": "/api/stock-adjustments/wip-bulk",
    "module": "stock-adjustments",
-   "file": "src/api/routes/stock-adjustments.ts:242",
+   "file": "src/api/routes/stock-adjustments.ts:248",
    "permissions": [
     "inventory:create"
    ],
@@ -16346,7 +16347,7 @@
    "method": "PUT",
    "path": "/api/stock-count/uom-factor",
    "module": "stock-count",
-   "file": "src/api/routes/stock-count.ts:354",
+   "file": "src/api/routes/stock-count.ts:355",
    "permissions": [
     "inventory:create"
    ],
@@ -17513,7 +17514,7 @@
    "method": "POST",
    "path": "/api/work-orders",
    "module": "work-orders",
-   "file": "src/api/routes/work-orders.ts:117",
+   "file": "src/api/routes/work-orders.ts:144",
    "permissions": [
     "production-orders:create"
    ],
@@ -17529,7 +17530,7 @@
    "method": "POST",
    "path": "/api/work-orders/:id/cancel",
    "module": "work-orders",
-   "file": "src/api/routes/work-orders.ts:192",
+   "file": "src/api/routes/work-orders.ts:259",
    "permissions": [
     "production-orders:update"
    ],
@@ -17543,9 +17544,53 @@
   },
   {
    "method": "POST",
+   "path": "/api/work-orders/:id/complete",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts:281",
+   "permissions": [
+    "production-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": "/api/work-orders/:id",
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "work_order_scans"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "work_order_scans"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
+  },
+  {
+   "method": "POST",
+   "path": "/api/work-orders/:id/reduce",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts:265",
+   "permissions": [
+    "production-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": "/api/work-orders/:id",
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
    "path": "/api/work-orders/:id/send",
    "module": "work-orders",
-   "file": "src/api/routes/work-orders.ts:186",
+   "file": "src/api/routes/work-orders.ts:253",
    "permissions": [
     "production-orders:update"
    ],
@@ -17561,7 +17606,7 @@
    "method": "POST",
    "path": "/api/work-orders/bulk",
    "module": "work-orders",
-   "file": "src/api/routes/work-orders.ts:200",
+   "file": "src/api/routes/work-orders.ts:324",
    "permissions": [
     "production-orders:update"
    ],
@@ -17569,7 +17614,7 @@
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
      "work_order_scans"
@@ -17589,7 +17634,23 @@
    "method": "POST",
    "path": "/api/work-orders/details",
    "module": "work-orders",
-   "file": "src/api/routes/work-orders.ts:98",
+   "file": "src/api/routes/work-orders.ts:117",
+   "permissions": [
+    "production-orders:read"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/work-orders/materials",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts:127",
    "permissions": [
     "production-orders:read"
    ],
@@ -17605,7 +17666,7 @@
    "method": "POST",
    "path": "/api/work-orders/numbers",
    "module": "work-orders",
-   "file": "src/api/routes/work-orders.ts:89",
+   "file": "src/api/routes/work-orders.ts:108",
    "permissions": [
     "production-orders:read"
    ],
@@ -18036,7 +18097,7 @@
    "method": "POST",
    "path": "/api/worker/work-order/complete",
    "module": "worker",
-   "file": "src/api/routes/work-orders.ts:261",
+   "file": "src/api/routes/work-orders.ts:427",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,

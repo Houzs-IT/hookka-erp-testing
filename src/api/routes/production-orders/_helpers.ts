@@ -51,8 +51,9 @@ import { sentTransition } from "../../lib/job-card-sent";
 import { applyPackingRack } from "../../lib/packing-rack-write";
 import { getOrgId, tryGetOrgId, DEFAULT_ORG_ID } from "../../lib/tenant";
 import { describeReturn, planSpareReturn } from "../../lib/spare-wip-store";
-import { giveSpareToOrder, spareActor, stampSpareMarks } from "../../lib/spare-wip-hooks";
-import { syncStockPiece, takeStockPieceBack } from "../../lib/work-order-stock";
+import { giveSpareToOrder, offerStockToOrders, spareActor, stampSpareMarks } from "../../lib/spare-wip-hooks";
+import { cancelIntoSpare, finishedSteps, syncStockPiece, takeStockPieceBack } from "../../lib/work-order-stock";
+import { isPartStockOrder } from "../../lib/work-order-tables";
 import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../../lib/dead-stock-marks";
 import {
   poListCacheVersion,
@@ -2968,14 +2969,16 @@ export async function applyWipInventoryChange(
   }
 }
 
-async function applyCardWipChange(
+/** `alsoDone`: Fab Sew cards that complete in the same transaction before this
+ *  one and are not in the table as done yet (lib/scan-bulk.ts). */
+export async function applyCardWipChange(
   db: D1Database,
   poRow: ProductionOrderRow,
   jcRow: JobCardRow,
   newStatus: string,
   allJcRows: JobCardRow[],
   prevStatus: string | null,
-  options: { orgId?: string; source?: string },
+  options: { orgId?: string; source?: string; alsoDone?: string[] },
 ): Promise<void> {
   // BUG-2026-04-27-005: a PATCH that re-sends the same status (e.g. duplicate
   // form submit, refresh + retry, two operators racing the same JC) used to
@@ -3457,6 +3460,9 @@ async function applyCardWipChange(
         // dedup works regardless of order origin.
         const parentDocKey =
           poRow.companySOId || poRow.companyCOId || "";
+        const alsoDone = options.alsoDone ?? [];
+        const orAlsoDone = (column: string) =>
+          alsoDone.length > 0 ? ` OR ${column} IN (${alsoDone.map(() => "?").join(", ")})` : "";
         const sibQ = isSofa
           ? await db
               .prepare(
@@ -3464,13 +3470,14 @@ async function applyCardWipChange(
                    JOIN production_orders po2 ON po2.id = jc2.productionOrderId
                   WHERE jc2.id != ?
                     AND jc2.departmentCode = 'FAB_SEW'
-                    AND (jc2.status = 'COMPLETED' OR jc2.status = 'TRANSFERRED')
+                    AND (jc2.status = 'COMPLETED' OR jc2.status = 'TRANSFERRED'${orAlsoDone("jc2.id")})
                     AND (po2.companySOId = ? OR po2.companyCOId = ?)
                     AND ? <> ''
                     AND po2.fabricCode = ?`,
               )
               .bind(
                 jcRow.id,
+                ...alsoDone,
                 parentDocKey,
                 parentDocKey,
                 parentDocKey,
@@ -3483,9 +3490,9 @@ async function applyCardWipChange(
                   WHERE id != ?
                     AND productionOrderId = ?
                     AND departmentCode = 'FAB_SEW'
-                    AND (status = 'COMPLETED' OR status = 'TRANSFERRED')`,
+                    AND (status = 'COMPLETED' OR status = 'TRANSFERRED'${orAlsoDone("id")})`,
               )
-              .bind(jcRow.id, jcRow.productionOrderId)
+              .bind(jcRow.id, jcRow.productionOrderId, ...alsoDone)
               .first<{ n: number }>();
         const siblingDone = Number(sibQ?.n ?? 0) > 0;
         if (siblingDone) {
@@ -3803,6 +3810,39 @@ export function siblingUphGateDone(
   return po !== undefined && isPillow(po) && cardsBeforePackingDone(cards);
 }
 
+/** What finished cards mean for the order's stock and status, both ways. The
+ *  rule of cascadeUpholsteryToSO, on rows already read: `orders` is every
+ *  production order of the SO, `preJcs` their cards before PACKING. */
+export function upholsteryOutcome(
+  soStatus: string,
+  orders: ProductionOrderRow[],
+  preJcs: JobCardRow[],
+): { stockedIn: string[]; status: "READY_TO_SHIP" | "IN_PRODUCTION" | null } {
+  const none = { stockedIn: [], status: null };
+  // HK-0118: an SO with no card before PACKING still runs the rollback half,
+  // or un-completing its cards leaves it READY_TO_SHIP with nothing finished.
+  // Pillow-only SOs reach READY_TO_SHIP here, before PACKING (isPillow).
+  if (orders.length === 0 || (preJcs.length === 0 && soStatus !== "READY_TO_SHIP")) return none;
+  // HB-only sibling POs: drop their DIVAN cards so the readiness check doesn't
+  // wait for divan pieces the customer never ordered (filterJcsForCompletionGate).
+  const cardsOf = (p: ProductionOrderRow) =>
+    filterJcsForCompletionGate(p, preJcs.filter((j) => j.productionOrderId === p.id));
+  if (!orders.every((p) => siblingUphGateDone(p, cardsOf(p)))) {
+    // 2026-04-28: drops back to IN_PRODUCTION, matching the "any confirm = in
+    // production" semantics.
+    return { stockedIn: [], status: soStatus === "READY_TO_SHIP" ? "IN_PRODUCTION" : null };
+  }
+  const stockedIn = orders
+    .filter((p) => {
+      const uph = cardsOf(p).filter((j) => j.departmentCode === "UPHOLSTERY");
+      return uph.length > 0 && uph.every((j) => j.status === "COMPLETED" || j.status === "TRANSFERRED");
+    })
+    .map((p) => p.id);
+  // Forward only (BUG-2026-10-17): never pull a shipped / delivered / invoiced
+  // / closed / held order back to READY_TO_SHIP.
+  return { stockedIn, status: canAdvanceToReadyToShip(soStatus) ? "READY_TO_SHIP" : null };
+}
+
 // ---------------------------------------------------------------------------
 // Cascade Upholstery completion → SO READY_TO_SHIP + stockedIn flags.
 // Mirrors the in-memory cascadeUpholsteryToSO().
@@ -3840,58 +3880,22 @@ export async function cascadeUpholsteryToSO(
     .bind(...sibIds)
     .all<JobCardRow>();
   const preJcs = jcRes.results ?? [];
-  // HK-0118: an SO with no card before PACKING still runs the rollback half,
-  // or un-completing its cards leaves it READY_TO_SHIP with nothing finished.
-  // Pillow-only SOs reach READY_TO_SHIP here, before PACKING (isPillow).
-  if (preJcs.length === 0 && so.status !== "READY_TO_SHIP") return;
-  const uphJcs = preJcs.filter((j) => j.departmentCode === "UPHOLSTERY");
-
-  // HB-only sibling POs: drop their DIVAN UPHOLSTERY JCs so the readiness
-  // check doesn't wait for divan pieces the customer never ordered. See
-  // filterJcsForCompletionGate above for full context.
-  const poById = new Map(siblingPOs.map((p) => [p.id, p]));
-  const filteredUphFor = (poId: string): JobCardRow[] => {
-    const mine = uphJcs.filter((j) => j.productionOrderId === poId);
-    return filterJcsForCompletionGate(poById.get(poId), mine);
-  };
-  const gateCardsFor = (poId: string): JobCardRow[] =>
-    filterJcsForCompletionGate(
-      poById.get(poId),
-      preJcs.filter((j) => j.productionOrderId === poId),
-    );
-
-  const everyUphDone = siblingPOs.every((p) =>
-    siblingUphGateDone(p, gateCardsFor(p.id)),
-  );
-
+  const outcome = upholsteryOutcome(so.status, siblingPOs, preJcs);
   const now = new Date().toISOString();
-  if (everyUphDone) {
-    for (const p of siblingPOs) {
-      const mine = filteredUphFor(p.id);
-      if (
-        mine.length > 0 &&
-        mine.every((j) => j.status === "COMPLETED" || j.status === "TRANSFERRED")
-      ) {
-        await db
-          .prepare("UPDATE production_orders SET stockedIn = 1 WHERE id = ?")
-          .bind(p.id)
-          .run();
-      }
-    }
-    // Forward only (BUG-2026-10-17): never pull a shipped / delivered /
-    // invoiced / closed / held order back to READY_TO_SHIP.
-    if (canAdvanceToReadyToShip(so.status)) {
-      await db
-        .prepare(
-          `UPDATE sales_orders SET status = 'READY_TO_SHIP', updated_at = ? WHERE id = ? AND ${READY_TO_SHIP_FROM_SQL}`,
-        )
-        .bind(now, so.id)
-        .run();
-    }
-  } else if (so.status === "READY_TO_SHIP") {
-    // 2026-04-28: cascade rollback now drops back to IN_PRODUCTION, matching
-    // the new "any confirm = in production" semantics. Previously fell back
-    // to CONFIRMED, which was a steady state that no longer exists.
+  for (const id of outcome.stockedIn) {
+    await db
+      .prepare("UPDATE production_orders SET stockedIn = 1 WHERE id = ?")
+      .bind(id)
+      .run();
+  }
+  if (outcome.status === "READY_TO_SHIP") {
+    await db
+      .prepare(
+        `UPDATE sales_orders SET status = 'READY_TO_SHIP', updated_at = ? WHERE id = ? AND ${READY_TO_SHIP_FROM_SQL}`,
+      )
+      .bind(now, so.id)
+      .run();
+  } else if (outcome.status === "IN_PRODUCTION") {
     await db
       .prepare(
         "UPDATE sales_orders SET status = 'IN_PRODUCTION', updated_at = ? WHERE id = ?",
@@ -4397,6 +4401,47 @@ export async function cascadeCNReversalToCO(
 // Track F cost cascade lives in ../lib/po-cost-cascade.ts and is wired
 // through postProductionOrderCompletion() + postJobCardLabor() below.
 
+type ProgressCard = {
+  status: string;
+  completedDate: string | null;
+  wipQty: number | null;
+  wipType: string | null;
+};
+
+/** Status, progress and completion date of a production order, read off its
+ *  cards. `dateGuessed`: finished, but no card says when. */
+export function derivePoProgress(
+  poRow: { completedDate: string | null; itemCategory: string | null; specialOrder: string | null },
+  cards: ProgressCard[],
+): { status: "PENDING" | "IN_PROGRESS" | "COMPLETED"; progress: number; completedDate: string | null; dateGuessed: boolean } {
+  // HB-only PO: drop DIVAN job cards from the completion gate so the HB
+  // pieces alone can flip the PO to COMPLETED. Leaves the rows in the DB
+  // untouched (per forward-only fix policy) — they just don't block status.
+  const allJcs = filterJcsForCompletionGate(poRow, cards);
+  const isDone = (s: string) => s === "COMPLETED" || s === "TRANSFERRED";
+  let status: "PENDING" | "IN_PROGRESS" | "COMPLETED" = "PENDING";
+  if (allJcs.length > 0) {
+    if (allJcs.every((j) => isDone(j.status))) status = "COMPLETED";
+    else if (allJcs.some((j) => j.status === "IN_PROGRESS" || j.status === "PAUSED")) status = "IN_PROGRESS";
+  }
+  // Piece-level progress so the dashboard / production page agree.
+  let pieces = 0;
+  let donePieces = 0;
+  for (const j of allJcs) {
+    const t = Math.max(1, j.wipQty ?? 1);
+    pieces += t;
+    if (isDone(j.status)) donePieces += t;
+  }
+  const progress = pieces > 0 ? Math.round((donePieces / pieces) * 100) : 0;
+  if (status !== "COMPLETED") return { status, progress, completedDate: poRow.completedDate ?? null, dateGuessed: false };
+  const last = allJcs.map((j) => j.completedDate || "").filter(Boolean).sort().at(-1);
+  return {
+    status, progress,
+    completedDate: last ?? poRow.completedDate ?? todayYmdMY(),
+    dateGuessed: !last && !poRow.completedDate,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // recomputePoStatusAndProgress — single source of truth for PO.status +
 // PO.progress + PO.completedDate roll-up off the JC view.
@@ -4476,44 +4521,12 @@ export async function recomputePoStatusAndProgress(
       sequence: number;
       wipType: string | null;
     }>();
-  // HB-only PO: drop DIVAN job cards from the completion gate so the HB
-  // pieces alone can flip the PO to COMPLETED. Leaves the rows in the DB
-  // untouched (per forward-only fix policy) — they just don't block status.
-  const allJcs = filterJcsForCompletionGate(poRow, sibs.results ?? []);
-
-  const isDone = (s: string) => s === "COMPLETED" || s === "TRANSFERRED";
-  const isInProgress = (s: string) => s === "IN_PROGRESS" || s === "PAUSED";
-
-  let derivedStatus: "PENDING" | "IN_PROGRESS" | "COMPLETED" = "PENDING";
-  if (allJcs.length > 0) {
-    if (allJcs.every((j) => isDone(j.status))) derivedStatus = "COMPLETED";
-    else if (allJcs.some((j) => isInProgress(j.status))) derivedStatus = "IN_PROGRESS";
-  }
-
-  // Piece-level progress so the dashboard / production page agree.
-  let pieces = 0;
-  let donePieces = 0;
-  for (const j of allJcs) {
-    const t = Math.max(1, j.wipQty ?? 1);
-    pieces += t;
-    if (isDone(j.status)) donePieces += t;
-  }
-  const newProgress = pieces > 0 ? Math.round((donePieces / pieces) * 100) : 0;
-
-  let newCompletedDate: string | null = poRow.completedDate ?? null;
-  if (derivedStatus === "COMPLETED") {
-    const dates = allJcs
-      .map((j) => j.completedDate || "")
-      .filter(Boolean)
-      .sort();
-    newCompletedDate =
-      dates.length > 0
-        ? dates[dates.length - 1]
-        : (poRow.completedDate ?? todayYmdMY());
-    // Finished dead stock has no completion date on purpose: a date would put
-    // it in the P&L as goods completed that day (lib/dead-stock-fg.ts).
-    if (dates.length === 0 && !poRow.completedDate && (await isDeadStockOrder(db, poId))) newCompletedDate = null;
-  }
+  const derived = derivePoProgress(poRow, sibs.results ?? []);
+  const { status: derivedStatus, progress: newProgress } = derived;
+  let newCompletedDate = derived.completedDate;
+  // Finished dead stock has no completion date on purpose: a date would put
+  // it in the P&L as goods completed that day (lib/dead-stock-fg.ts).
+  if (derived.dateGuessed && (await isDeadStockOrder(db, poId))) newCompletedDate = null;
 
   const statusChanged = poRow.status !== derivedStatus;
   const progressChanged = (poRow.progress ?? 0) !== newProgress;
@@ -4625,6 +4638,8 @@ export async function applyPoUpdate(
   // fires after the JC + PO UPDATEs commit. Set inside the body.jobCardId
   // block, consumed near the existing cascadeUpholsteryToSO call below.
   let uphRollbackTriggered = false;
+  /** Spare pieces the undo below puts back, for the other orders. */
+  let backInStock: string[] = [];
 
   if (body.jobCardId) {
     const found = allJcRows.find((j) => j.id === body.jobCardId);
@@ -4679,6 +4694,7 @@ export async function applyPoUpdate(
         db, getOrgId(c), { jobCardId: jcRow.id }, "Completion undone", await spareActor(c),
       );
       if (back.statements.length > 0) await db.batch(back.statements);
+      backInStock = back.returned.map((r) => r.wipCode);
       if (back.cardIds.length > 0) {
         const again = await db
           .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
@@ -4774,7 +4790,11 @@ export async function applyPoUpdate(
 
     // Capture whether this card was completed BEFORE the operator's edit, so an
     // explicit "remove completion date" can also wipe the scan stamps below.
-    const jcWasCompleted = !!updated.completedDate;
+    // Read after the status branch above, so a save with status AND date takes a
+    // fresh completion for an old one and stamps no pieces: its labour is then
+    // posted without a worker. `stampPieces` (production orders) asks for the
+    // state before the edit. The sheet itself is unchanged until the owner decides.
+    const jcWasCompleted = body.stampPieces === true ? !!jcRow.completedDate : !!updated.completedDate;
     if (body.completedDate !== undefined) {
       // Guard (owner data-tally audit 2026-07-11): never store a FUTURE
       // completion date — work can't be completed in the future, and a stray
@@ -5375,6 +5395,7 @@ export async function applyPoUpdate(
     }
   }
 
+  await offerStockToOrders(c, { codes: backInStock, notTo: [id] });
   const fresh = await fetchPO(db, id);
 
   // Invalidate every cached GET / read for this org so the operator's own
@@ -5998,6 +6019,11 @@ export async function applyPoStatusChange(
 
   // A dead stock piece leaves or returns through Stock Adjustments only.
   if (await isDeadStockOrder(db, id)) return c.json(DEAD_STOCK_LOCKED, 409);
+  // An extra piece's finished steps went into stock when it was cancelled.
+  const isExtra = (next === "CANCELLED" || next === "UNCANCEL") && (await isPartStockOrder(db, id));
+  if (isExtra && next === "UNCANCEL") {
+    return c.json({ success: false, error: "This was an extra piece for stock. Open a new production order for it instead." }, 409);
+  }
 
   const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
   const reason =
@@ -6053,6 +6079,8 @@ export async function applyPoStatusChange(
   // rest below.
   let spareNotes: string[] = [];
   let spareCards = 0;
+  let steps: Awaited<ReturnType<typeof finishedSteps>> = [];
+  const backInStock: string[] = [];
   if (next === "CANCELLED") {
     const back = await planSpareReturn(
       db, getOrgId(c), { poIds: [id] }, "Production order cancelled", await spareActor(c),
@@ -6060,6 +6088,8 @@ export async function applyPoStatusChange(
     statements.push(...back.statements);
     spareNotes = describeReturn(back);
     spareCards = back.cardIds.length;
+    if (isExtra) steps = await finishedSteps(db, getOrgId(c), id, back.cardIds);
+    backInStock.push(...back.returned.map((r) => r.wipCode), ...steps.map((s) => s.spec.wipCode));
   }
 
   // Un-cancel restores whatever the PO was BEFORE the cancel. Rows cancelled
@@ -6166,10 +6196,20 @@ export async function applyPoStatusChange(
     }
   }
 
-  await db.batch(statements);
+  if (steps.length > 0) {
+    const saved = await cancelIntoSpare(db, getOrgId(c), id, steps, await spareActor(c), statements);
+    if (!saved.ok) return c.json({ success: false, error: saved.error }, 409);
+    spareNotes.push(...steps.map((s) => `Put into spare: ${s.spec.wipCode} x${s.qty}.`));
+  } else {
+    await db.batch(statements);
+  }
   jcCascadeCount += spareCards;
   if (next === "UNCANCEL" && existing.salesOrderId) {
     spareNotes = (await giveSpareToOrder(c, existing.salesOrderId)).notes;
+  } else if (next === "CANCELLED") {
+    spareNotes.push(...(await offerStockToOrders(c, { codes: backInStock, notTo: [id] })));
+  } else if (next === "PENDING") {
+    spareNotes = await offerStockToOrders(c, { wantedBy: [id] });
   }
 
   // Audit trail — single row capturing the before/after PO snapshot plus

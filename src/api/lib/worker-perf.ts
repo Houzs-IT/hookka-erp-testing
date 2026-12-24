@@ -28,6 +28,7 @@
 //      rebuild. nightly-wipe philosophy carries from the shared snapshot layer.
 // ---------------------------------------------------------------------------
 
+import { freshReads } from "./db-reads";
 import { getSourceSignature } from "./snapshot-freshness";
 import { ensureSourceRowsColumn, pickSourceRows } from "./snapshot";
 import {
@@ -286,39 +287,9 @@ function isFresh(
 //     served as fresh until something else touches a source table.
 // On staging (few writes) that pinned a worker's /history day at clock-in state
 // for hours. `batch` runs inside a transaction, which Hyperdrive does not cache
-// (same mechanism as freshAll in worker-penalties.ts). `run` and `batch` pass
-// through. A DB without `batch` (tests, old stubs) is returned unchanged.
-type AnyStmt = {
-  bind(...args: unknown[]): AnyStmt;
-  all<T = unknown>(): Promise<{ results?: T[] }>;
-  first<T = unknown>(): Promise<T | null>;
-  run(): Promise<unknown>;
-};
-
-export function freshReads(db: DbLike): DbLike {
-  const raw = db as unknown as {
-    prepare(sql: string): AnyStmt;
-    batch?: (stmts: unknown[]) => Promise<Array<{ results?: unknown[] }>>;
-  };
-  if (typeof raw.batch !== "function") return db;
-  const batch = raw.batch.bind(raw);
-  const wrap = (stmt: AnyStmt): AnyStmt => ({
-    bind: (...args: unknown[]) => wrap(stmt.bind(...args)),
-    all: async <T>() => {
-      const [res] = await batch([stmt]);
-      return { results: (res?.results ?? []) as T[] };
-    },
-    first: async <T>() => {
-      const [res] = await batch([stmt]);
-      return ((res?.results ?? [])[0] ?? null) as T | null;
-    },
-    run: () => stmt.run(),
-  });
-  return {
-    prepare: (sql: string) => wrap(raw.prepare(sql)),
-    batch,
-  } as unknown as DbLike;
-}
+// (same mechanism as freshAll in worker-penalties.ts).
+// It lives in db-reads.ts now, shared with the production order module.
+export { freshReads };
 
 /**
  * Cache-aside read-through for a worker-portal payload.

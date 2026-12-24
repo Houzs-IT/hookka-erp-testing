@@ -29,6 +29,7 @@ function makeDb() {
     const sql = raw.trim().replace(/\s+/g, " ");
     let b = [];
     const s = {
+      sql,
       bind: (...a) => ((b = a), s),
       run: async () => (writes.push({ sql, b }), { success: true, meta: { changes: 1 } }),
       first: async () =>
@@ -41,7 +42,7 @@ function makeDb() {
     };
     return s;
   }
-  return { writes, prepare, batch: async (stmts) => { for (const st of stmts) await st.run(); return stmts.map(() => ({ success: true })); } };
+  return { writes, prepare, batch: async (stmts) => { const out = []; for (const st of stmts) out.push(/^SELECT/i.test(st.sql) ? await st.all() : await st.run()); return out; } };
 }
 
 function post(db, body) {

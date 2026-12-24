@@ -9,7 +9,7 @@ import { loadDeadStockOrderIds } from "./dead-stock-marks";
 import { refreshCurrentDepartment } from "./po-current-department";
 import { invalidateOrderCascadeSnapshots } from "./snapshot";
 import { bumpPoListCacheVersion } from "./po-list-cache";
-import { loadSpareMakers } from "./work-order-stock";
+import { loadSpareMakers, offerStock, type StockOffer } from "./work-order-stock";
 import {
   allocateSpareToOrder, describeAllocation, loadSpareMarks,
   type SpareActor, type SpareAllocation,
@@ -78,6 +78,23 @@ export async function giveSpareToOrder(
     }
   }
   return { ...result, notes };
+}
+
+/**
+ * After stock came in, came back, or an order became free to take some: offer
+ * it to everybody waiting. Returns a line per piece given, for the screen or
+ * the order's history. Never throws: what happened before it is saved.
+ */
+export async function offerStockToOrders(c: Context<Env>, pick: StockOffer): Promise<string[]> {
+  if (pick.codes?.length === 0 || pick.wantedBy?.length === 0) return [];
+  try {
+    const out = await offerStock(c.var.DB, getOrgId(c), await spareActor(c), pick);
+    if (out.used.length > 0) await bumpPoListCacheVersion(c, getOrgId(c));
+    return describeAllocation(out);
+  } catch (e) {
+    console.error("[spare-wip] the stock could not be offered to waiting orders", e);
+    return ["Spare WIP could not be offered to the waiting orders. Check the need list."];
+  }
 }
 
 type MarkedCard = { id: string; fromSpare?: string; fromSpareBy?: string; fromSpareAt?: string };
