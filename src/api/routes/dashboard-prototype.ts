@@ -68,11 +68,12 @@ import { collectOverdueSetsRows, summarizeOverdueSets, summarizeUpcomingDue, tod
 import { poInPlanning, poReadyForDelivery, type PipelinePO } from "../../lib/delivery-pipeline";
 import { loadPoValueMap, loadDoValueMap } from "../lib/do-value";
 import { buildDailySlice } from "../lib/dashboard-daily-slice";
+import { pickFeedSections } from "../lib/dashboard-feed-sections";
 import { buildPerfDays, num, dayKey } from "../lib/workforce-perf";
 import { ensureProductionOrderPriceColumns, FINISHED_PRODUCTION_ORDERS_CTE, PRODUCTION_ORDER_PRICE_JOINS_SQL, PRODUCTION_ORDER_UNIT_PRICE_SQL } from "../lib/production-revenue";
 import { helperWorkerIds, loadApprovedExtraTime } from "../lib/efficiency-allowance";
 import { withSnapshot } from "../lib/snapshot";
-import { ensureFeedSnapshotTable, FEED_SNAPSHOT_TABLE, pruneFeedSnapshots } from "../lib/dashboard-snapshot";
+import { ensureFeedSnapshotTable, FEED_MAX_STALE_MS, FEED_SNAPSHOT_TABLE, pruneFeedSnapshots } from "../lib/dashboard-snapshot";
 
 // Every table the feed reads, here and in the helpers it calls. A write to any
 // of them makes the saved copy stale.
@@ -1929,9 +1930,9 @@ app.get("/", async (c) => {
 
   // Behind the 60s KV copy, a saved copy in the database that is reused until
   // one of the source tables changes, so a cold KV no longer means the full
-  // ~2.8s rebuild (measured on staging 2026-10-22). Keyed by day because the
-  // payload carries "today" figures, and rebuilt each half hour for the live
-  // hours. A copy with a failed section is not saved.
+  // ~2.8s rebuild (measured on staging 2026-10-22). One copy across days:
+  // maxAgeMs below refreshes it each half hour, midnight included. A copy with a
+  // failed section is not saved.
   const db = c.var.DB;
   // Asked before the feed so it never queues behind a slow freshness probe on
   // the request's one socket (HK-0225).
@@ -1951,7 +1952,7 @@ app.get("/", async (c) => {
         await pruneFeedSnapshots(db, orgId);
         return computePrototype();
       },
-      `prototype:${PROTOTYPE_FEED_V}:${dayKey(new Date().toISOString())}`,
+      `prototype:${PROTOTYPE_FEED_V}`,
       c,
       {
         staleWhileRevalidate: true,
@@ -1959,6 +1960,7 @@ app.get("/", async (c) => {
         // built before the current half hour began is stale. MYT is UTC+8, so
         // the half hours line up with UTC ones.
         maxAgeMs: Date.now() % 1_800_000,
+        maxStaleMs: FEED_MAX_STALE_MS,
         onRevalidated: () => invalidate(c, kvKey),
         shouldStore: (p) => Object.values(p.availability).every((s) => s.live !== false),
         onServedStale: (copy) => {
@@ -2042,7 +2044,8 @@ app.get("/", async (c) => {
     },
   };
 
-  return c.json(payload);
+  // Cut after the permission redaction above, from the same cached copy.
+  return c.json(pickFeedSections(payload, c.req.query("sections")));
 });
 
 export default app;

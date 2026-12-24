@@ -444,7 +444,7 @@ test("PRODUCTION: Operations opens, Daily Report / P&L / invoices are denied rat
 
 test("endpoints are the desktop's and none is new", () => {
   const data = read("ops-data.ts");
-  for (const url of ["/api/dashboard/prototype", "/api/dashboard/overview?period=", "/api/dashboard/overview/revenue-split?period=", "/api/reports/compliance.json", "/api/accounting/cost-structure", "/api/purchase-invoices"]) {
+  for (const url of ["HOME_FEED_URL", "/api/dashboard/overview?period=", "/api/dashboard/overview/revenue-split?period=", "/api/reports/compliance.json", "/api/accounting/cost-structure", "/api/purchase-invoices"]) {
     assert.ok(data.includes(url), url);
   }
   assert.ok(read("HomeOpsC.tsx").includes("/api/purchase-orders"));

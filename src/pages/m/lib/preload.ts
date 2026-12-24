@@ -28,6 +28,7 @@
 // ============================================================================
 import { cachedFetchJson, peekCache } from "@/lib/cached-fetch";
 import { hasPermissionIn } from "@/lib/use-permission";
+import { HOME_FEED_URL } from "../screens/dashboard/types";
 
 /** How many Orders-due cards the /m Home renders (sent to the server as ?top=). */
 export const ORDERS_DUE_TOP = 6;
@@ -63,7 +64,7 @@ function buildEndpoints(): string[] {
     // ---- Home v10 first paint: the two feeds its Sales view opens on (the month
     // list + problem tiles, and the month's totals). Orders-due and Stock alerts
     // belonged to the old Home presentation and are no longer drawn on /m. ----
-    "/api/dashboard/prototype",
+    HOME_FEED_URL,
     `/api/dashboard/overview?period=${ym}`,
   ];
 }
