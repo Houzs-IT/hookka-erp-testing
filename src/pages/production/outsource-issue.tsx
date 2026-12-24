@@ -223,11 +223,13 @@ function buildColumns(review: ReviewPermissions): Column<OutsourceIssueWithDone>
     },
     { key: "departmentName", label: "Department", width: "100px", sortable: true, defaultHidden: true },
     {
-      key: "poNo",
+      key: "customerPoNo",
       label: "PO no",
       width: "108px",
       sortable: true,
-      render: (_value, row) => <NumericText value={row.poNo} />,
+      render: (_value, row) => <NumericText value={row.customerPoNo || "—"} />,
+      exportValue: (row) => row.customerPoNo,
+      filterAccessor: (row) => row.customerPoNo,
     },
     {
       key: "productName",

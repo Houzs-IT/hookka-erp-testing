@@ -1,5 +1,5 @@
-export const SOFA_PO = { id: "po-sofa", poNo: "PO-SOFA", productName: "Sofa 1A", productCode: "5530-1A", sizeLabel: "", salesOrderNo: "SO-1", quantity: 1 };
-export const BED_PO = { id: "po-bed", poNo: "PO-BED", productName: "Bedframe", productCode: "1013", sizeLabel: "King", salesOrderNo: "SO-2", quantity: 2 };
+export const SOFA_PO = { id: "po-sofa", poNo: "PO-SOFA", customerPOId: "PO-009001", productName: "Sofa 1A", productCode: "5530-1A", sizeLabel: "", salesOrderNo: "SO-1", quantity: 1 };
+export const BED_PO = { id: "po-bed", poNo: "PO-BED", customerPOId: "PO-009002", productName: "Bedframe", productCode: "1013", sizeLabel: "King", salesOrderNo: "SO-2", quantity: 2 };
 export const OFFICE_USER = { id: "u-office", displayName: "Office Amy" };
 
 export const WIP = {
@@ -211,6 +211,11 @@ export function makeFakeDb({ cards = defaultCards(), slots = [], workers = defau
       return state.cards
         .filter((c) => c.departmentCode === "FAB_SEW" && args.includes(c.productionOrderId))
         .map((c) => ({ production_order_id: c.productionOrderId, wip_label: c.wipLabel }));
+    }
+    if (/^SELECT id, customer_po_id FROM production_orders WHERE id IN/i.test(text)) {
+      return orders
+        .filter((o) => args.includes(o.id))
+        .map((o) => ({ id: o.id, customer_po_id: o.customerPOId ?? null }));
     }
     if (/^SELECT id, po_no, sales_order_no, customer_po_id, product_code, quantity FROM production_orders WHERE org_id = [?] AND id IN/i.test(text)) {
       return orders

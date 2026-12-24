@@ -66,3 +66,11 @@ test("Actions: an Incomplete row gets a Delete button that confirms before undoi
   assert.match(page, /message: row\.workDone\s*\?[^:]*cannot be issued again/);
   assert.match(page, /aria-label=\{`Delete \$\{describeIssue\(row\)\}`\}/);
 });
+
+test("PO no column displays customerPoNo instead of the SO-based poNo (HK-0227)", () => {
+  assert.match(page, /key:\s*"customerPoNo",\s*label:\s*"PO no"[\s\S]*?<NumericText value=\{row\.customerPoNo \|\| "—"\}/);
+  const mobileCard = readLf("src/pages/m/screens/outsource/os-tracking.tsx");
+  const mobileDetail = readLf("src/pages/m/screens/outsource/os-detail.tsx");
+  assert.match(mobileCard, /\{item\.customerPoNo \|\| "—"\}/);
+  assert.match(mobileDetail, /k:\s*"PO number",\s*v:\s*item\.customerPoNo/);
+});

@@ -52,9 +52,9 @@ function IssueCard({ item, selected, access, onOpen, onAsk }: {
     <div style={{ position: "relative", overflow: "hidden", background: X.card, borderRadius: 16, boxShadow: selected ? `0 0 0 2px ${BRAND},0 12px 28px -16px ${X.shd}` : `0 0 0 1px ${X.ring},0 12px 28px -16px ${X.shd}` }}>
       <span aria-hidden="true" style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 4, background: st.c }} />
       <div role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } }}
-        aria-label={`${item.poNo} ${item.itemLabel}, ${st.l}`} style={{ padding: "12px 14px 10px 17px", cursor: "pointer" }}>
+        aria-label={`${item.customerPoNo || item.poNo} ${item.itemLabel}, ${st.l}`} style={{ padding: "12px 14px 10px 17px", cursor: "pointer" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-          <span style={{ fontSize: 13.5, fontWeight: 700, minWidth: 0, ...ELLIPSIS, ...NUM }}>{item.poNo}</span>
+          <span style={{ fontSize: 13.5, fontWeight: 700, minWidth: 0, ...ELLIPSIS, ...NUM }}>{item.customerPoNo || "—"}</span>
           <StatusPill status={item.status} />
           {needsCheck ? <CheckPill /> : null}
           <span style={{ flex: 1 }} />

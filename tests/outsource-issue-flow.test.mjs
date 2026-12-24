@@ -594,3 +594,12 @@ test("the approval migration matches the runtime setup", () => {
     assert.ok(Issue.OUTSOURCE_ISSUE_DDL.some((statement) => statement.includes(`ADD COLUMN IF NOT EXISTS ${column}`)), column);
   }
 });
+
+test("lists: tracking rows carry the customer PO number from production_orders (HK-0227)", async () => {
+  const { db } = makeFakeDb();
+  await issue(db, ALI, divanQr(1));
+  const rows = await Issue.listIssues(db, { orgId: ORG, filter: {} });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].poNo, BED_PO.poNo);
+  assert.equal(rows[0].customerPoNo, BED_PO.customerPOId);
+});
