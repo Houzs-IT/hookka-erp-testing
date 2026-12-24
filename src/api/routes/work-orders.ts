@@ -134,7 +134,7 @@ app.post("/materials", async (c) => {
 app.get("/:id", async (c) => {
   const denied = await requirePermission(c, "production-orders", "read");
   if (denied) return denied;
-  const data = await loadWorkOrderDetail(c.var.DB, getOrgId(c), c.req.param("id"));
+  const data = await loadWorkOrderDetail(c.var.DB, getOrgId(c), c.req.param("id"), c.req.query("materials") !== "0");
   return data ? c.json({ success: true, data }) : c.json({ success: false, error: "Production order not found." }, 404);
 });
 

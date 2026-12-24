@@ -239,18 +239,23 @@ async function planLines(
       open.sort((a, b) => Number(a.covered) - Number(b.covered));
     }
 
-    // The orders' own pieces first.
+    // The orders' own pieces first. A card is never split, so one that needs
+    // more than what is left is passed over for a later one that fits.
     let left = qty;
     let blocked = 0;
     const mine: OpenCard[] = [];
     for (const o of open) {
       if (left === 0) break;
       if (taken.has(o.card.id)) continue;
-      if (o.card.qty > left) { blocked = o.card.qty; break; }
+      if (o.card.qty > left) { blocked = blocked ? Math.min(blocked, o.card.qty) : o.card.qty; continue; }
       mine.push(o);
       left -= o.card.qty;
     }
-    if (blocked > 0) { err("qty", `These are made in sets of ${blocked}. Enter a multiple of ${blocked}.`); continue; }
+    if (blocked > 0 && left > 0) {
+      const less = qty - left;
+      err("qty", `The next order needs ${blocked} together. Enter ${less > 0 ? `${less} or ` : ""}${less + blocked}.`);
+      continue;
+    }
 
     // The rest is extra.
     let stock: Stock | null = null;
@@ -859,10 +864,11 @@ export async function loadWorkOrders(rawDb: D1Database, orgId: string, ids: stri
   });
 }
 
-export async function loadWorkOrderDetail(db: D1Database, orgId: string, id: string): Promise<WorkOrderDetail | null> {
+/** `withMaterials` false: at once, without the MRP plan (over a second). */
+export async function loadWorkOrderDetail(db: D1Database, orgId: string, id: string, withMaterials = true): Promise<WorkOrderDetail | null> {
   const [order] = await loadWorkOrders(db, orgId, [id]);
   if (!order) return null;
-  if (order.status === "DONE" || order.status === "CANCELLED") return { ...order, materials: [] };
+  if (!withMaterials || order.status === "DONE" || order.status === "CANCELLED") return { ...order, materials: [] };
   try {
     return { ...order, materials: await orderMaterials(db, order.dept, id) };
   } catch (e) {
