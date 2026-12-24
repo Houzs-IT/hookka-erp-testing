@@ -10,10 +10,14 @@
 // ---------------------------------------------------------------------------
 import { loadFgStockInputs } from "../routes/inventory";
 import { loadWipRows } from "../routes/inventory-wip";
+import { isFinishedPiece } from "../../lib/fg-stock";
 import { applyDeadStockFg, buildKeyOf, loadDeadStockShelf, type DeadStockBuild, type DeadStockLine } from "./dead-stock-fg";
-import { normalizeSizeCode } from "./spare-wip";
+import { loadDeadStockOrderIds } from "./dead-stock-marks";
+import { normalizeSizeCode, normalizeSpecial } from "./spare-wip";
 import { poWipStanding, type WipJobCardLike, type WipProductionOrderLike } from "./wip-expected";
-import { applySpareAdjustments, ensureSpareWipTables, type SpareActor, type SpareAdjustmentLine } from "./spare-wip-store";
+import {
+  applySpareAdjustments, ensureSpareWipTables, loadSpareRows, type SpareActor, type SpareAdjustmentLine,
+} from "./spare-wip-store";
 
 export type ShelfKind = "WIP" | "FG";
 export type ShelfRow = {
@@ -31,12 +35,16 @@ export type ShelfRow = {
   step?: 2;
 };
 type FgRow = ShelfRow & { build: DeadStockBuild };
+/** `special`: the special order of every piece on this line, when known. */
+type WipRow = ShelfRow & { wipItemId: string; special?: string };
+type Holder = { nos: Set<string>; bySpecial: Map<string, { qty: number; nos: Set<string> }> };
 
 const soOf = (poNo: string) => poNo.replace(/-\d+$/, "");
 
-/** Which open orders hold each WIP code right now: the step is done and the
- *  next one has not taken the piece (the rule reconcile uses). */
-async function ordersHoldingWip(db: D1Database, orgId: string): Promise<Map<string, string[]>> {
+/** Which open orders hold each WIP code right now, and with which special order:
+ *  the step is done and the next one has not taken the piece (the rule reconcile
+ *  uses). */
+async function ordersHoldingWip(db: D1Database, orgId: string): Promise<Map<string, Holder>> {
   const open = "po.orgId = ? AND po.status NOT IN ('COMPLETED', 'CANCELLED')";
   const [posRes, cardRes] = await Promise.all([
     db
@@ -59,34 +67,69 @@ async function ordersHoldingWip(db: D1Database, orgId: string): Promise<Map<stri
   ]);
   const cards = new Map<string, WipJobCardLike[]>();
   for (const j of cardRes.results ?? []) cards.set(j.productionOrderId, [...(cards.get(j.productionOrderId) ?? []), j]);
-  const out = new Map<string, Set<string>>();
+  const out = new Map<string, Holder>();
   for (const po of posRes.results ?? []) {
     for (const w of poWipStanding(po, cards.get(po.id) ?? [])) {
-      out.set(w.label, (out.get(w.label) ?? new Set()).add(po.companySOId || po.companyCOId || soOf(po.poNo)));
+      const no = po.companySOId || po.companyCOId || soOf(po.poNo);
+      const special = normalizeSpecial(po.specialOrder);
+      const h = out.get(w.label) ?? { nos: new Set<string>(), bySpecial: new Map() };
+      const s = h.bySpecial.get(special) ?? { qty: 0, nos: new Set<string>() };
+      s.qty += w.qty;
+      s.nos.add(no);
+      h.bySpecial.set(special, s);
+      h.nos.add(no);
+      out.set(w.label, h);
     }
   }
-  return new Map([...out].map(([code, nos]) => [code, [...nos].sort()]));
+  return out;
 }
 
-async function loadWipShelf(db: D1Database, orgId: string): Promise<ShelfRow[]> {
-  const [rows, holders] = await Promise.all([loadWipRows(db, orgId), ordersHoldingWip(db, orgId)]);
-  return rows.map((r) => ({
-    id: r.id,
-    code: r.wipCode,
-    name: [r.wipType, r.relatedProduct].filter(Boolean).join(", "),
-    dept: r.completedBy,
-    forOrdersQty: r.ordersQty,
-    deadStockQty: r.spareQty,
-    systemQty: r.totalQty,
-    orders: r.ordersQty === 0 ? [] : holders.get(r.wipCode.trim()) ?? [],
-    ...(r.inPairs ? { step: 2 as const } : {}),
-  }));
+/** One line per WIP code. The code does not name the special order, so when the
+ *  pieces under one code have different specials there is one line for each:
+ *  otherwise nobody could say which kind was found or is missing. */
+async function loadWipShelf(db: D1Database, orgId: string): Promise<WipRow[]> {
+  const [rows, holders, spares] = await Promise.all([
+    loadWipRows(db, orgId), ordersHoldingWip(db, orgId), loadSpareRows(db, orgId, { withStockOnly: true }),
+  ]);
+  const sorted = (s: Iterable<string>) => [...s].sort();
+  return rows.flatMap((r): WipRow[] => {
+    const holder = holders.get(r.wipCode.trim());
+    const dead = new Map<string, number>();
+    for (const s of spares) if (s.wipCode === r.wipCode) dead.set(s.special, (dead.get(s.special) ?? 0) + s.qty);
+    // The job cards can only say which special the order pieces have when they
+    // add up to the stock balance.
+    const standing = holder?.bySpecial ?? new Map<string, { qty: number; nos: Set<string> }>();
+    const told = [...standing.values()].reduce((n, s) => n + s.qty, 0) === r.ordersQty;
+    const specials = new Set([...dead.keys(), ...(told ? standing.keys() : [])]);
+    const base = {
+      wipItemId: r.id, code: r.wipCode, name: [r.wipType, r.relatedProduct].filter(Boolean).join(", "), dept: r.completedBy,
+      ...(r.inPairs ? { step: 2 as const } : {}),
+    };
+    if (specials.size < 2) {
+      return [{
+        ...base, id: r.id, forOrdersQty: r.ordersQty, deadStockQty: r.spareQty, systemQty: r.totalQty,
+        orders: r.ordersQty === 0 ? [] : sorted(holder?.nos ?? []),
+        ...(specials.size === 1 ? { special: [...specials][0] } : {}),
+      }];
+    }
+    if (!told && r.ordersQty !== 0) specials.add("");
+    return sorted(specials).map((special) => {
+      const forOrdersQty = told ? standing.get(special)?.qty ?? 0 : special === "" ? r.ordersQty : 0;
+      const deadStockQty = dead.get(special) ?? 0;
+      return {
+        ...base, id: `${r.id}#${special}`, special, name: [base.name, special || "no special order"].filter(Boolean).join(", "),
+        forOrdersQty, deadStockQty, systemQty: forOrdersQty + deadStockQty,
+        orders: forOrdersQty === 0 ? [] : sorted((told ? standing.get(special)?.nos : holder?.nos) ?? []),
+      };
+    });
+  });
 }
 
-/** One row per exact build. The same pieces Inventory calls finished stock,
- *  plus dead stock that has no Upholstery step (Inventory cannot see those). */
+/** One row per exact build: the same pieces Inventory calls finished stock. */
 async function loadFgShelf(db: D1Database, orgId: string): Promise<FgRow[]> {
-  const [{ pos, poStatusByDO }, shelf] = await Promise.all([loadFgStockInputs(db, orgId), loadDeadStockShelf(db, orgId)]);
+  const [{ pos, poStatusByDO }, shelf, deadStockIds] = await Promise.all([
+    loadFgStockInputs(db, orgId), loadDeadStockShelf(db, orgId), loadDeadStockOrderIds(db),
+  ]);
   const free = new Set(shelf.flatMap((s) => s.orders.map((o) => o.poId)));
   const out = new Map<string, FgRow>();
   const rowFor = (b: DeadStockBuild): FgRow => {
@@ -108,8 +151,7 @@ async function loadFgShelf(db: D1Database, orgId: string): Promise<FgRow[]> {
   for (const s of shelf) rowFor(s).deadStockQty += s.qty;
   for (const po of pos) {
     if (free.has(po.id) || poStatusByDO.get(po.id) === "DISPATCHED") continue;
-    const uph = po.jobCards.filter((j) => j.departmentCode === "UPHOLSTERY");
-    if (uph.length === 0 || !uph.every((j) => j.status === "COMPLETED" || j.status === "TRANSFERRED")) continue;
+    if (!isFinishedPiece(po, deadStockIds)) continue;
     const row = rowFor(po);
     row.forOrdersQty += po.quantity;
     const no = po.companySOId || po.companyCOId || soOf(po.poNo);
@@ -120,7 +162,7 @@ async function loadFgShelf(db: D1Database, orgId: string): Promise<FgRow[]> {
 }
 
 export async function loadShelf(db: D1Database, orgId: string, kind: ShelfKind): Promise<ShelfRow[]> {
-  if (kind === "WIP") return loadWipShelf(db, orgId);
+  if (kind === "WIP") return (await loadWipShelf(db, orgId)).map(({ wipItemId: _id, special: _special, ...r }) => r);
   return (await loadFgShelf(db, orgId)).map(({ build: _build, ...r }) => r);
 }
 
@@ -129,10 +171,17 @@ export type ShelfCountError = { id: string; message: string };
 export type ShelfCountOutcome =
   | {
       ok: true; replayed: boolean; adjusted: number; adjNos: string[];
+      /** What the person must be told, e.g. pieces no order can ever use. */
+      notes: string[];
       /** WIP codes the count found more of. */
       cameIn?: string[];
     }
   | { ok: false; status: 400 | 409; error: string; errors: ShelfCountError[] };
+
+type SavedLine = { adjNo: string; wipCode?: string; qty?: number; noMatchReason?: string };
+const notesOf = (saved: SavedLine[]): string[] =>
+  saved.filter((s) => s.noMatchReason).map((s) =>
+    `${s.wipCode}: the ${s.qty} extra went into dead stock, but no order will be given them automatically: ${s.noMatchReason}.`);
 
 export async function applyShelfCount(
   db: D1Database,
@@ -158,13 +207,14 @@ export async function applyShelfCount(
     .bind(orgId, kind === "FG" ? `fg:${requestId}` : requestId)
     .first<{ resultJson: string }>();
   if (seen) {
-    const saved = JSON.parse(seen.resultJson) as { adjNo: string }[];
-    return { ok: true, replayed: true, adjusted: saved.length, adjNos: saved.map((s) => s.adjNo) };
+    const saved = JSON.parse(seen.resultJson) as SavedLine[];
+    return { ok: true, replayed: true, adjusted: saved.length, adjNos: saved.map((s) => s.adjNo), notes: notesOf(saved) };
   }
 
   const wip = kind === "WIP" ? await loadWipShelf(db, orgId) : [];
   const fg = kind === "FG" ? await loadFgShelf(db, orgId) : [];
   const rowOf = new Map<string, ShelfRow>([...wip, ...fg].map((r) => [r.id, r]));
+  const wipOf = new Map(wip.map((r) => [r.id, r]));
   const buildOf = new Map(fg.map((r) => [r.id, r.build]));
   const moved: ShelfCountError[] = [];
   const errors: ShelfCountError[] = [];
@@ -206,9 +256,10 @@ export async function applyShelfCount(
     };
     idOf.push(l.id);
     const b = buildOf.get(l.id);
-    if (!b) wipLines.push({ ...line, wipItemId: l.id });
-    else if (diff < 0) fgLines.push({ ...line, shelfKey: l.id });
-    else {
+    const w = wipOf.get(l.id);
+    if (w) wipLines.push({ ...line, wipItemId: w.wipItemId, ...(w.special === undefined ? {} : { onlySpecial: w.special }) });
+    else if (b && diff < 0) fgLines.push({ ...line, shelfKey: l.id });
+    else if (b) {
       fgLines.push({
         ...line, productCode: b.productCode, fabricCode: b.fabricCode,
         seatSize: b.itemCategory.toUpperCase() === "SOFA" ? normalizeSizeCode(b.sizeCode || b.sizeLabel) : "",
@@ -219,7 +270,7 @@ export async function applyShelfCount(
   }
   if (moved.length > 0) return bad("Stock changed since this page was opened. Nothing was saved. Reload and check the count.", moved, 409);
   if (errors.length > 0) return bad(`${errors.length} item${errors.length === 1 ? "" : "s"} cannot be saved. Nothing was saved.`, errors);
-  if (idOf.length === 0) return { ok: true, replayed: false, adjusted: 0, adjNos: [] };
+  if (idOf.length === 0) return { ok: true, replayed: false, adjusted: 0, adjNos: [], notes: [] };
 
   const out = kind === "WIP"
     ? await applySpareAdjustments(db, { orgId, actor, requestId, lines: wipLines, source: { type: "STOCK_TAKE", ref: given } })
@@ -231,6 +282,7 @@ export async function applyShelfCount(
   }
   return {
     ok: true, replayed: out.replayed, adjusted: out.saved.length, adjNos: out.saved.map((s) => s.adjNo),
+    notes: notesOf(out.saved),
     cameIn: out.saved.flatMap((s) => (kind === "WIP" && "wipCode" in s && s.direction === "IN" ? [s.wipCode] : [])),
   };
 }

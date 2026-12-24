@@ -18,6 +18,7 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
+import { freshReads } from "../lib/worker-perf";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { fetchFilteredPOs } from "./production-orders";
@@ -26,6 +27,7 @@ import { isUomAllowed } from "../../lib/material-variants";
 import { deriveFGStock, splitFgDeltas, type FgStockPO } from "../../lib/fg-stock";
 import { todayYmdMY } from "../../lib/utils";
 import { deadStockQtyByProduct, type DeadStockBuild } from "../lib/dead-stock-fg";
+import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
 
 const app = new Hono<Env>();
 
@@ -707,27 +709,23 @@ app.get("/fg-stock", async (c) => {
     void ensureInventoryPerfIndexes(db);
   }
 
-  const { withSnapshot } = await import("../lib/snapshot");
+  const { withSnapshot, FG_STOCK_SNAPSHOT } = await import("../lib/snapshot");
+  // Shown right after a Stock Adjustment, so nothing here may be a cached read.
+  const live = freshReads(db);
   const data = await withSnapshot(
-    db,
-    {
-      tableName: "inventory_fg_stock_snapshot",
-      sourceTables: [
-        "production_orders",
-        "job_cards",
-        "delivery_order_items",
-        "delivery_orders",
-        "consignment_items",
-        "consignment_notes",
-      ],
-    },
+    live,
+    FG_STOCK_SNAPSHOT,
     orgId,
     async () => {
-      const { products, pos, poStatusByDO } = await loadFgStockInputs(db, orgId);
+      const [{ products, pos, poStatusByDO }, deadStockIds] = await Promise.all([
+        loadFgStockInputs(live, orgId),
+        loadDeadStockOrderIds(live),
+      ]);
       const fgItems = deriveFGStock(
         products as unknown as Parameters<typeof deriveFGStock>[0],
         pos,
         poStatusByDO,
+        deadStockIds,
       );
 
       // Deltas only: ship the ~few dozen rows that carry stock, split into
@@ -740,7 +738,7 @@ app.get("/fg-stock", async (c) => {
   );
 
   // Read live, outside the snapshot: a piece just put in or used shows at once.
-  const dead = await deadStockQtyByProduct(db, orgId);
+  const dead = await deadStockQtyByProduct(live, orgId);
   const counts = data.counts.map((r) => ({ ...r, deadStockQty: dead.get(r.id) ?? 0 }));
   return c.json({ success: true, data: { ...data, counts } });
 });

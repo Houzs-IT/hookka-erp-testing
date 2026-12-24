@@ -33,6 +33,7 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
+import { freshReads } from "../lib/worker-perf";
 import { laborRateForDate } from "../../lib/costing";
 import { requirePermission, requireSuperAdmin } from "../lib/rbac";
 import { emitAudit } from "../lib/audit";
@@ -180,7 +181,7 @@ app.get("/", async (c) => {
   const denied = await requirePermission(c, "inventory", "read");
   if (denied) return denied;
 
-  return c.json({ success: true, data: await loadWipRows(c.var.DB, getOrgId(c)) });
+  return c.json({ success: true, data: await loadWipRows(freshReads(c.var.DB), getOrgId(c)) });
 });
 
 /** The WIP list. The stock take counts against the same rows. */
@@ -714,7 +715,7 @@ app.get("/spare-history", async (c) => {
   const code = (c.req.query("code") ?? "").trim();
   if (!code) return c.json({ success: false, error: "code is required" }, 400);
   await ensureSpareWipTables(c.var.DB);
-  return c.json({ success: true, data: await loadSpareHistory(c.var.DB, getOrgId(c), code) });
+  return c.json({ success: true, data: await loadSpareHistory(freshReads(c.var.DB), getOrgId(c), code) });
 });
 
 // A cancelled order holds no WIP: nobody can be given its next step, so its

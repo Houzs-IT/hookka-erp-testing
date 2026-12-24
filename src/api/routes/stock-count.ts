@@ -24,6 +24,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
+import { freshReads } from "../lib/worker-perf";
+import { dropFgStockSnapshot } from "../lib/snapshot";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
@@ -275,7 +277,7 @@ app.get("/shelf", async (c) => {
   if (denied) return denied;
   const kind = c.req.query("kind");
   if (kind !== "WIP" && kind !== "FG") return c.json({ success: false, error: "kind must be WIP or FG" }, 400);
-  return c.json({ success: true, data: await loadShelf(c.var.DB, getOrgId(c), kind) });
+  return c.json({ success: true, data: await loadShelf(freshReads(c.var.DB), getOrgId(c), kind) });
 });
 
 // POST /api/stock-count/shelf {requestId, kind, lines:[{id, counted, systemQty}]}
@@ -288,7 +290,7 @@ app.post("/shelf", async (c) => {
   if (kind !== "WIP" && kind !== "FG") return c.json({ success: false, error: "kind must be WIP or FG", errors: [] }, 400);
   const orgId = getOrgId(c);
   const requestId = String(body?.requestId ?? "");
-  const out = await applyShelfCount(c.var.DB, {
+  const out = await applyShelfCount(freshReads(c.var.DB), {
     orgId, actor: await spareActor(c), requestId, kind, lines: body?.lines as ShelfCountLine[],
   });
   if (!out.ok) return c.json({ success: false, error: out.error, errors: out.errors }, out.status);
@@ -297,11 +299,14 @@ app.post("/shelf", async (c) => {
       resource: "stock-count", resourceId: requestId, action: "create",
       after: { kind, counted: (body?.lines as ShelfCountLine[]).length, adjustments: out.adjNos },
     });
-    if (kind === "FG") await bumpPoListCacheVersion(c, orgId);
+    if (kind === "FG") {
+      await bumpPoListCacheVersion(c, orgId);
+      await dropFgStockSnapshot(c.var.DB, orgId);
+    }
     await offerStockToOrders(c, { codes: out.cameIn ?? [] });
   }
   // Nothing is ever re-opened by a count: see lib/stock-take-shelf.ts.
-  return c.json({ success: true, data: { adjusted: out.adjusted, reopened: [] as string[], adjNos: out.adjNos } });
+  return c.json({ success: true, data: { adjusted: out.adjusted, reopened: [] as string[], adjNos: out.adjNos, notes: out.notes } });
 });
 
 // GET /api/stock-count/usage?ym=YYYY-MM — per item of every type: last
