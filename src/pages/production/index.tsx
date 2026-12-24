@@ -2910,6 +2910,8 @@ export default function ProductionPage({
   const [retriedFailure, setRetriedFailure] = useState<typeof ordersFailure>(null);
   const ordersObserved =
     ordersUrl != null && (orders.length > 0 || (!loading && !ordersLoadFailed));
+  // The reply lands a render before its rows are copied into `orders`.
+  const sheetWaiting = baserowsPending || !ordersObserved || (orders.length === 0 && (ordersResp?.data?.length ?? 0) > 0);
   // Why the figures are unsourceable, in the operator's words — a count that
   // cannot be produced has to say which of the three cases it is in, otherwise
   // "—" is only a prettier lie than "0".
@@ -7679,7 +7681,7 @@ export default function ProductionPage({
               <span className="ml-2 text-xs font-normal text-[#8A7F73]">
                 {ordersLoadFailed && orders.length === 0
                   ? "(not loaded)"
-                  : (baserowsPending || !ordersObserved) && deptRows.length === 0
+                  : sheetWaiting && deptRows.length === 0
                   ? "(loading…)"
                   : (
                   <>
@@ -7711,7 +7713,7 @@ export default function ProductionPage({
             maxHeight="calc(100vh - 300px)"
             emptyMessage={sheetEmptyMessage({
               dept: activeDept.name, typed: gridSearch, asked: numberTerm,
-              loading: baserowsPending || !ordersObserved,
+              loading: sheetWaiting,
               searching: finding, failed: !!findError,
               unread: ordersLoadFailed && orders.length === 0,
             })}

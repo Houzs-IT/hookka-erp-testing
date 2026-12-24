@@ -42,7 +42,9 @@ test("an empty sheet says it is searching until the answer is in", () => {
 test("the sheet says loading until its rows are worked out (BUG-2026-12-25-992)", () => {
   const page = readFileSync(new URL("../src/pages/production/index.tsx", import.meta.url), "utf8");
   const call = page.slice(page.indexOf("emptyMessage={sheetEmptyMessage("), page.indexOf("onDoubleClick", page.indexOf("emptyMessage={sheetEmptyMessage(")));
-  assert.match(call, /loading: baserowsPending \|\| !ordersObserved,/);
+  assert.match(call, /loading: sheetWaiting,/);
+  const waiting = page.split("\n").find((l) => l.includes("const sheetWaiting =")) ?? "";
+  for (const part of ["baserowsPending", "!ordersObserved", "(ordersResp?.data?.length ?? 0) > 0"]) assert.ok(waiting.includes(part), part);
   assert.match(call, /unread: ordersLoadFailed && orders\.length === 0/);
 });
 
