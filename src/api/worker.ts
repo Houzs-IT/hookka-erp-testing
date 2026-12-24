@@ -656,6 +656,16 @@ app.post("/api/internal/warm-lists", async (c) => {
     console.error("[warm-lists] reports failed:", e);
     out.compliance = { ok: false };
   }
+  // 4. Missed-target alert — every dashboard open asks for it, and the first ask
+  // of the day ran the department-revenue query past the client's timeout.
+  try {
+    const { warmMissedTarget } = await import("./routes/dashboard-overview");
+    await warmMissedTarget(c, DEFAULT_ORG_ID, { awaitStale: true });
+    out.missedTarget = { ok: true };
+  } catch (e) {
+    console.error("[warm-lists] missedTarget failed:", e);
+    out.missedTarget = { ok: false };
+  }
   return c.json({ ok: true, elapsedMs: Date.now() - t0, ...out });
 });
 

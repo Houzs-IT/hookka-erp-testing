@@ -60,7 +60,9 @@ export async function cached<T>(
   fetcher: () => Promise<T>,
   /** How long a stale value may still be served (instantly, refreshed in the
    *  background) before it hard-expires. Default: hardTtl(ttlSeconds). */
-  opts?: { staleSeconds?: number },
+  // awaitStale: recompute a stale value before returning, for a cron whose work
+  // outlasts the 30 s a Worker gives waitUntil.
+  opts?: { staleSeconds?: number; awaitStale?: boolean },
 ): Promise<T> {
   const kv = c.env.SESSION_CACHE;
   if (!kv) return fetcher();
@@ -94,6 +96,11 @@ export async function cached<T>(
 
   if (isEnvelope<T>(hit)) {
     if (Date.now() < hit.soft) return hit.v; // fresh
+    if (opts?.awaitStale) {
+      const value = await fetcher();
+      await store(value);
+      return value;
+    }
     revalidate(); // stale → serve now, refresh in background
     return hit.v;
   }
