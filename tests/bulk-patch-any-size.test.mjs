@@ -1034,6 +1034,86 @@ test("30 orders finish in as many finished-goods statements as 5", async () => {
   assert.equal(await statements(30), await statements(5));
 });
 
+/** `finishing`, with a warehouse: a Floor and rack A1. */
+const racking = (n) => {
+  const w = finishing(n);
+  w.sqlite.exec(`
+    INSERT INTO rack_locations (id, rack, position, status, reserved) VALUES ('floor', 'Floor', '1', 'EMPTY', 0), ('a1', 'A1', '1', 'EMPTY', 0);
+    UPDATE production_orders SET salesOrderNo = salesOrderId`);
+  return w;
+};
+const racks = (w) => ({
+  cards: w.rows("SELECT id, rackingNumber FROM job_cards WHERE departmentCode = 'PACKING' ORDER BY id").map((r) => `${r.id} ${r.rackingNumber}`),
+  orders: w.rows("SELECT id, rackingNumber FROM production_orders ORDER BY id").map((r) => `${r.id} ${r.rackingNumber}`),
+  items: w.rows("SELECT rackLocationId, productionOrderId, productName, qty, notes FROM rack_items ORDER BY productionOrderId, id"),
+  slots: w.rows("SELECT id, status FROM rack_locations ORDER BY id").map((r) => `${r.id} ${r.status}`),
+});
+const boxOf = (i, more) => ({ rackLocationId: "floor", productionOrderId: `po${i}`, productName: "P1", qty: 1, notes: `SO so${i}`, ...more });
+
+test("goods finished without a rack land on the Floor, once; a rack already picked stays", async () => {
+  const w = racking(4);
+  // po1 was racked by hand; po2's box stands on A1 but its card lost the rack.
+  w.sqlite.exec(`
+    UPDATE job_cards SET rackingNumber = 'A1' WHERE id = 'pk1';
+    UPDATE rack_locations SET status = 'OCCUPIED' WHERE id = 'a1';
+    INSERT INTO rack_items (rackLocationId, productionOrderId, productName, qty, notes) VALUES ('a1', 'po2', 'P1', 1, 'SO so2')`);
+  await w.save(pack(upTo(4)));
+  const after = {
+    cards: ["pk0 Floor", "pk1 A1", "pk2 Floor", "pk3 Floor"],
+    orders: ["po0 Floor", "po1 null", "po2 Floor", "po3 Floor"],
+    items: [boxOf(0), boxOf(2), boxOf(3)],
+    slots: ["a1 EMPTY", "floor OCCUPIED"],
+  };
+  assert.deepEqual(racks(w), after);
+  for (const { poId, ...fields } of pack(upTo(4))) await w.patch(poId, fields);
+  assert.deepEqual(racks(w), after);
+});
+
+test("a rack picked by hand while the order finishes is kept", async () => {
+  const w = racking(2);
+  w.db.before = (sql) => {
+    if (/^\s*UPDATE job_cards SET rackingNumber/.test(sql)) w.sqlite.exec("UPDATE job_cards SET rackingNumber = 'A1' WHERE id = 'pk0'");
+  };
+  await w.save(pack(upTo(2)));
+  assert.deepEqual(racks(w).cards, ["pk0 A1", "pk1 Floor"]);
+  assert.deepEqual(racks(w).items, [boxOf(1)]);
+});
+
+test("the order's other pillows follow the carton to the Floor, unless they have a sticker or a rack", async () => {
+  const w = racking(6);
+  w.sqlite.exec(`
+    ALTER TABLE job_cards ADD COLUMN qr_token TEXT;
+    UPDATE production_orders SET salesOrderId = 'so0', salesOrderNo = 'so0', productName = 'Pillow ' || id WHERE id <> 'po4';
+    UPDATE production_orders SET salesOrderId = 'so0', salesOrderNo = 'so0', productName = 'Bed' WHERE id = 'po4';
+    UPDATE production_orders SET status = 'CANCELLED' WHERE id = 'po5';
+    UPDATE job_cards SET qr_token = 't' WHERE id = 'pk2';
+    UPDATE job_cards SET rackingNumber = 'A1' WHERE id = 'pk3'`);
+  await w.save(pack([0]));
+  assert.deepEqual(racks(w).cards, ["pk0 Floor", "pk1 Floor", "pk2 null", "pk3 A1", "pk4 null", "pk5 null"]);
+  assert.deepEqual(racks(w).items.map((r) => r.productName), ["Pillow po0", "Pillow po1"]);
+});
+
+test("a warehouse write that fails never fails the finish, and costs only its own order", async () => {
+  const w = racking(3);
+  w.sqlite.exec(`CREATE TRIGGER refuse BEFORE INSERT ON rack_items WHEN NEW.productionOrderId = 'po1'
+                 BEGIN SELECT RAISE(ABORT, 'rack refused'); END`);
+  const { body } = await w.save(pack(upTo(3)));
+  assert.equal(body.movementErrors, undefined);
+  assert.equal(finishedGoods(w).lots.length, 3);
+  assert.deepEqual(racks(w).cards.filter((r) => !r.startsWith("pk1")), ["pk0 Floor", "pk2 Floor"]);
+  assert.deepEqual(racks(w).items, [boxOf(0), boxOf(2)]);
+});
+
+test("60 cards go to the Floor in as many statements as 5", async () => {
+  const statements = async (n) => {
+    const w = racking(n);
+    await w.save(pack(upTo(n)));
+    assert.equal(w.count("SELECT COUNT(*) n FROM rack_items WHERE rackLocationId = 'floor'"), n);
+    return w.db.log.filter((sql) => /rack_locations|rack_items|rackingNumber/.test(sql) && !/SET status = v\./.test(sql)).length;
+  };
+  assert.equal(await statements(60), await statements(5));
+});
+
 test("only rows the server reports saved are painted as saved", () => {
   const patches = [{ jobCardId: "a" }, { jobCardId: "b" }, { jobCardId: "c" }];
   assert.deepEqual([...savedJcIds(patches, [{ success: true }, { success: false }, { success: true }])], ["a", "c"]);

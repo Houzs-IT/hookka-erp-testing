@@ -24,6 +24,7 @@
 import { isPillow } from "../../lib/delivery-pipeline";
 import { packingPieceIdentity } from "./packing-piece-identity";
 import { todayYmdMY } from "../../lib/utils";
+import { freshAll } from "./worker-penalties";
 
 // Runtime self-apply for the per-PIECE rack column (mig 0192). A migration file
 // is INERT on prod (deploys do NOT replay migrations-postgres/*.sql) — the
@@ -127,6 +128,163 @@ export async function rackCartonRiders(
   } catch (e) {
     console.warn("[rackCartonRiders] pillow carton fan-out skipped", e);
   }
+}
+
+const marks = (values: unknown[]): string => values.map(() => "?").join(", ");
+const tuples = (rows: unknown[][]): string => rows.map((row) => `(${marks(row)})`).join(", ");
+
+/** Same rule as the DO dispatch: an emptied rack turns EMPTY / RESERVED again. */
+function rackStatusStatement(db: D1Database, rackIds: string[]): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE rack_locations SET status = CASE
+         WHEN reserved = 1 THEN 'RESERVED'
+         WHEN (EXISTS(SELECT 1 FROM rack_items WHERE rackLocationId = rack_locations.id)
+               OR productCode IS NOT NULL) THEN 'OCCUPIED'
+         ELSE 'EMPTY' END
+       WHERE id IN (${marks(rackIds)})`,
+    )
+    .bind(...rackIds);
+}
+
+type UnrackedCard = {
+  cardId: string;
+  wipLabel: string | null;
+  poNo: string | null;
+  productName: string | null;
+  productCode: string | null;
+  sizeLabel: string | null;
+  salesOrderNo: string | null;
+  salesOrderId: string | null;
+  consignmentOrderId: string | null;
+};
+
+const UNRACKED_CARDS = `
+  SELECT jc.id AS "cardId", jc.wipLabel AS "wipLabel", po.poNo AS "poNo",
+         po.productName AS "productName", po.productCode AS "productCode", po.sizeLabel AS "sizeLabel",
+         po.salesOrderNo AS "salesOrderNo", po.salesOrderId AS "salesOrderId", po.consignmentOrderId AS "consignmentOrderId"
+    FROM job_cards jc JOIN production_orders po ON po.id = jc.productionOrderId
+   WHERE jc.departmentCode = 'PACKING' AND (jc.rackingNumber IS NULL OR jc.rackingNumber = '')`;
+
+/**
+ * Default packing → Floor (owner 2026-07-11): the PACKING cards of finished
+ * orders that nobody racked go to the "Floor" staging location, so the goods
+ * show in the warehouse straight away; the operator picks the real rack later.
+ * A pillow takes the order's sticker-less pillows along, as rackCartonRiders does.
+ *
+ * Only blank cards are touched, so a rack picked by hand stays. Best-effort: a
+ * warehouse hiccup must never block the completion.
+ */
+export async function rackPackingCardsOnFloor(db: D1Database, poIds: string[]): Promise<void> {
+  if (poIds.length === 0) return;
+  try {
+    await rackOnFloor(db, poIds);
+  } catch (err) {
+    if (poIds.length === 1) {
+      console.warn("[rackPackingCardsOnFloor] skipped for order", poIds[0], err);
+      return;
+    }
+    for (const id of poIds) await rackPackingCardsOnFloor(db, [id]);
+  }
+}
+
+async function rackOnFloor(db: D1Database, poIds: string[]): Promise<void> {
+  const floor = await db
+    .prepare("SELECT id, rack FROM rack_locations WHERE LOWER(rack) = 'floor' ORDER BY position LIMIT 1")
+    .first<{ id: string; rack: string }>();
+  if (!floor) return;
+  const own = await freshAll<UnrackedCard>(
+    db,
+    db.prepare(`${UNRACKED_CARDS} AND po.id IN (${marks(poIds)}) ORDER BY jc.id`).bind(...poIds),
+  );
+  if (own.length === 0) return;
+  const cards = new Map([...own, ...(await unrackedRiders(db, own))].map((card) => [card.cardId, card]));
+  const cardIds = [...cards.keys()];
+  // One warehouse row per piece identity: [card, name, notes].
+  const pieces = new Map<string, string[]>();
+  for (const card of cards.values()) {
+    const { description, notes } = packingPieceIdentity(card);
+    const key = JSON.stringify([description, notes]);
+    if (!pieces.has(key)) pieces.set(key, [card.cardId, description, notes]);
+  }
+  const boxes = [...pieces.values()];
+  const standing = await freshAll<{ id: number; rackLocationId: string; cardId: string }>(
+    db,
+    db
+      .prepare(
+        `SELECT r.id AS "id", r.rackLocationId AS "rackLocationId", v.column1 AS "cardId"
+           FROM rack_items r JOIN (VALUES ${tuples(boxes)}) AS v ON r.productName = v.column2 AND r.notes = v.column3
+          ORDER BY r.id`,
+      )
+      .bind(...boxes.flat()),
+  );
+  // A piece's newest row is where it stands now.
+  const moving = [...new Map(standing.map((item) => [item.cardId, item])).values()].filter(
+    (item) => item.rackLocationId !== floor.id,
+  );
+  const leaving = moving.map((item) => [String(item.id), item.cardId]);
+
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE job_cards SET rackingNumber = ?
+          WHERE id IN (${marks(cardIds)}) AND (rackingNumber IS NULL OR rackingNumber = '')`,
+      )
+      .bind(floor.rack, ...cardIds),
+    // From here on only cards that are on the Floor: a rack picked by hand since
+    // the read above keeps its card, its order and its warehouse row.
+    db
+      .prepare(
+        `UPDATE production_orders SET rackingNumber = ?, updated_at = ?
+          WHERE id IN (SELECT jc.productionOrderId FROM job_cards jc WHERE jc.id IN (${marks(cardIds)}) AND jc.rackingNumber = ?)`,
+      )
+      .bind(floor.rack, new Date().toISOString(), ...cardIds, floor.rack),
+    ...(leaving.length === 0
+      ? []
+      : [
+          db
+            .prepare(
+              `DELETE FROM rack_items WHERE id IN (
+                 SELECT CAST(v.column1 AS BIGINT) FROM (VALUES ${tuples(leaving)}) AS v
+                   JOIN job_cards jc ON jc.id = v.column2 AND jc.rackingNumber = ?)`,
+            )
+            .bind(...leaving.flat(), floor.rack),
+        ]),
+    db
+      .prepare(
+        `INSERT INTO rack_items (rackLocationId, productionOrderId, productCode, productName,
+           sizeLabel, customerName, qty, stockedInDate, notes)
+         SELECT ?, jc.productionOrderId, '', v.column2, '', '', 1, ?, v.column3
+           FROM (VALUES ${tuples(boxes)}) AS v
+           JOIN job_cards jc ON jc.id = v.column1 AND jc.rackingNumber = ?
+          WHERE NOT EXISTS (SELECT 1 FROM rack_items r
+                             WHERE r.productName = v.column2 AND r.notes = v.column3 AND r.rackLocationId = ?)`,
+      )
+      .bind(floor.id, todayYmdMY(), ...boxes.flat(), floor.rack, floor.id),
+    rackStatusStatement(db, [...new Set([floor.id, ...moving.map((item) => item.rackLocationId)])]),
+  ]);
+}
+
+/** The sticker-less, unracked pillows of the same SO / CO as these pillows. */
+async function unrackedRiders(db: D1Database, cards: UnrackedCard[]): Promise<UnrackedCard[]> {
+  const pillows = cards.filter(isPillow);
+  const soIds = pillows.flatMap((po) => po.salesOrderId || []);
+  const coIds = pillows.flatMap((po) => (po.salesOrderId ? [] : po.consignmentOrderId || []));
+  const parents = [
+    ...(soIds.length > 0 ? [`po.salesOrderId IN (${marks(soIds)})`] : []),
+    ...(coIds.length > 0 ? [`po.consignmentOrderId IN (${marks(coIds)})`] : []),
+  ];
+  if (parents.length === 0) return [];
+  const siblings = await freshAll<UnrackedCard>(
+    db,
+    db
+      .prepare(
+        `${UNRACKED_CARDS} AND po.status <> 'CANCELLED' AND (jc.qr_token IS NULL OR jc.qr_token = '')
+           AND (${parents.join(" OR ")}) ORDER BY jc.id`,
+      )
+      .bind(...soIds, ...coIds),
+  );
+  return siblings.filter(isPillow);
 }
 
 async function applyPackingRackOne(
@@ -319,20 +477,7 @@ async function applyPackingRackOne(
             affected.add(loc.id);
           }
         }
-        for (const rid of affected) {
-          stmts.push(
-            db
-              .prepare(
-                `UPDATE rack_locations SET status = CASE
-                   WHEN reserved = 1 THEN 'RESERVED'
-                   WHEN (EXISTS(SELECT 1 FROM rack_items WHERE rackLocationId = ?)
-                         OR productCode IS NOT NULL) THEN 'OCCUPIED'
-                   ELSE 'EMPTY' END
-                 WHERE id = ?`,
-              )
-              .bind(rid, rid),
-          );
-        }
+        if (affected.size > 0) stmts.push(rackStatusStatement(db, [...affected]));
         if (stmts.length > 0) await db.batch(stmts);
       } catch (e) {
         console.warn("[applyPackingRack] per-piece occupancy mirror skipped", e);
@@ -454,20 +599,7 @@ async function applyPackingRackOne(
       }
       // Recompute each affected rack's status (mirror the DO-dispatch CASE so
       // an emptied rack flips EMPTY/RESERVED and the new rack flips OCCUPIED).
-      for (const rid of affected) {
-        stmts.push(
-          db
-            .prepare(
-              `UPDATE rack_locations SET status = CASE
-                 WHEN reserved = 1 THEN 'RESERVED'
-                 WHEN (EXISTS(SELECT 1 FROM rack_items WHERE rackLocationId = ?)
-                       OR productCode IS NOT NULL) THEN 'OCCUPIED'
-                 ELSE 'EMPTY' END
-               WHERE id = ?`,
-            )
-            .bind(rid, rid),
-        );
-      }
+      if (affected.size > 0) stmts.push(rackStatusStatement(db, [...affected]));
       if (stmts.length > 0) await db.batch(stmts);
     } catch (e) {
       console.warn("[applyPackingRack] occupancy mirror skipped", e);

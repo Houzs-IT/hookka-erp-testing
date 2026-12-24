@@ -4637,9 +4637,9 @@ const tuples = (rows: unknown[][]): string => rows.map((r) => `(${marks(r)})`).j
 
 // Postgres allows 65,534 parameters; a card write takes 14 per row.
 const CHUNK_ROWS = 1000;
-// An order that finishes posts its finished goods one by one, so a chunk of
-// completions is the slow kind: smaller chunks let the time guard stop closer
-// to the limit.
+// An order that finishes settles its sales or consignment order on its own, so a
+// chunk of completions is the slow kind: smaller chunks let the time guard stop
+// closer to the limit.
 const COMPLETION_CHUNK_ROWS = 100;
 // The browser gives up at 30 s. A chunk that started always finishes, so do not
 // start one that could end after that. The margin covers the middleware before

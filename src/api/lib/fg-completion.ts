@@ -11,53 +11,10 @@
 // ---------------------------------------------------------------------------
 import { loadFgOrders, loadFgProducts, planFgUnits, type FgOrder, type FgProduct } from "../routes/fg-units";
 import { todayYmdMY } from "../../lib/utils";
-import { applyPackingRack } from "./packing-rack-write";
+import { rackPackingCardsOnFloor } from "./packing-rack-write";
 import { buildFgUnitBatchStampStatement } from "./fg-batch-link";
 import { consumeRawMaterials, genLedgerId, type ConsumeReads } from "./po-cost-cascade";
 import { freshAll } from "./worker-penalties";
-
-// Default packing → Floor (owner 2026-07-11): once a PO is fully produced,
-// every PACKING card that hasn't been assigned a rack lands on the "Floor"
-// staging location by default so the packed goods appear in the warehouse
-// straight away; the operator reassigns to a specific rack afterward. Runs
-// through applyPackingRack (the ONE validated + idempotent rack writer) so the
-// rack_items occupancy mirror is written exactly like a manual pick. Only
-// touches cards whose rackingNumber is still blank, so it NEVER overrides a
-// manual pick (or a Floor default already applied) and is safe to replay with
-// postProductionOrderCompletion. Best-effort: a warehouse hiccup must never
-// block the completion cascade.
-async function defaultUnrackedPackingCardsToFloor(
-  db: D1Database,
-  poId: string,
-): Promise<void> {
-  try {
-    const floor = await db
-      .prepare("SELECT rack FROM rack_locations WHERE LOWER(rack) = 'floor' LIMIT 1")
-      .first<{ rack: string }>();
-    if (!floor?.rack) return; // no Floor location configured → nothing to default to
-    const unracked = await db
-      .prepare(
-        `SELECT id FROM job_cards
-           WHERE productionOrderId = ? AND departmentCode = 'PACKING'
-             AND (rackingNumber IS NULL OR rackingNumber = '')`,
-      )
-      .bind(poId)
-      .all<{ id: string }>();
-    for (const card of unracked.results ?? []) {
-      try {
-        await applyPackingRack(db, card.id, floor.rack);
-      } catch (e) {
-        console.warn(
-          "[postProductionOrderCompletion] Floor default skipped for card",
-          card.id,
-          e,
-        );
-      }
-    }
-  } catch (e) {
-    console.warn("[postProductionOrderCompletion] Floor default step skipped", e);
-  }
-}
 
 const marks = (values: unknown[]): string => values.map(() => "?").join(", ");
 const tuples = (rows: unknown[][]): string => rows.map((row) => `(${marks(row)})`).join(", ");
@@ -92,9 +49,7 @@ export async function postProductionOrdersCompletion(
     }
     return failed;
   }
-  for (const id of poIds) {
-    if (!failed.has(id)) await defaultUnrackedPackingCardsToFloor(db, id);
-  }
+  await rackPackingCardsOnFloor(db, poIds.filter((id) => !failed.has(id)));
   return failed;
 }
 
