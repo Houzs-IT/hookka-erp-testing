@@ -60,7 +60,7 @@ jobs:
       - uses: ./.github/actions/setup-node-modules
       # The same command as `npm test`, plus which part of the files to run.
       - name: Tests
-        run: node --import tsx/esm --test --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} tests/*.test.mjs
+        run: node --import ./tests/_tsx-own-cache.mjs --test --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} tests/*.test.mjs
 
   # BLOCKING — any TS error fails the deploy. Paired with `strict: true` in
   # tsconfig.app.json (TS.E), this is the graduated form of P1.6 in
@@ -153,9 +153,33 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=4096
 
+      # The sizes of main's last deploy, saved below (a pull request can read
+      # main's caches). Until 2026-12-25 they were a file in git that a robot
+      # committed after every merge.
+      - name: Restore main's bundle sizes
+        uses: actions/cache/restore@v6
+        with:
+          path: .bundle-baseline.json
+          key: bundle-sizes-${{ github.run_id }}
+          restore-keys: |
+            bundle-sizes-
+
       - name: Bundle size budget
         run: node scripts/check-bundle-size.mjs
         continue-on-error: true
+
+      - name: Record main's bundle sizes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: node scripts/check-bundle-size.mjs --write-baseline
+        continue-on-error: true
+
+      - name: Save main's bundle sizes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: .bundle-baseline.json
+          key: bundle-sizes-${{ github.run_id }}
 
       # Fill in every asset a previous deploy served that this build no longer
       # emits. `cp -n` never overwrites, so the new build always wins for names

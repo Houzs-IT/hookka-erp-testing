@@ -19,7 +19,7 @@
 //   - request/response body shapes (no schema layer covers every route)
 //
 // Usage:  node scripts/gen-api-docs.mjs          # writes docs/API.md
-//         node scripts/gen-api-docs.mjs --check  # exit 1 if API.md is stale
+//         node scripts/gen-api-docs.mjs --check  # exit 1 if API.md is stale (line numbers aside)
 // ---------------------------------------------------------------------------
 import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -216,8 +216,8 @@ computed prefix, will not appear. Where a mount shows no paths, read the file.
 ## Mount table
 
 The small number after each path is the **line in that route file where the handler is
-registered**, so you can Read straight at the offset. It is regenerated with the file,
-which is the whole point — the hand-maintained predecessor of this table
+registered**, so you can Read near the offset: it is rewritten whenever a path is added,
+removed or moved, and can be some lines off in between. The hand-maintained predecessor of this table
 (\`docs/SYMBOLS.md\`, deleted 2026-08-13) had drifted to 25% accuracy, with 94 of its 891
 offsets pointing past the end of their own file.
 
@@ -277,10 +277,14 @@ if (process.argv.includes("--check")) {
   // disagreed permanently, and the local one was always the false alarm. A gate
   // that cries wolf on one platform is a gate people learn to ignore, which is
   // worse than not having it. (Recorded as J15 in the 2026-08-19 docs audit.)
+  //
+  // Line numbers are ignored too: they move with almost every change, and 20 of
+  // the last 26 robot commits to main (2026-12-25) changed nothing else.
   const strip = (s) =>
     s
       .replace(/\r\n/g, "\n")
-      .replace(/\*\*Last generated: \d{4}-\d{2}-\d{2}\*\*/, "");
+      .replace(/\*\*Last generated: \d{4}-\d{2}-\d{2}\*\*/, "")
+      .replace(/<sub>:\d+<\/sub>/g, "");
   if (strip(current) !== strip(md)) {
     console.error("docs/API.md is stale — run: node scripts/gen-api-docs.mjs");
     process.exit(1);
