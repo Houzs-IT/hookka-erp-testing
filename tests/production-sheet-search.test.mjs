@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { foundByNumber, orderNumberTerm, sheetEmptyMessage, sheetIsWaiting, shownOrderNo } from "../src/pages/production/sheet-search.ts";
+import { foundByNumber, orderNumberTerm, sheetEmptyMessage, sheetHeadingNote, sheetIsWaiting, shownOrderNo } from "../src/pages/production/sheet-search.ts";
 import { fetchFilteredPOs } from "../src/api/routes/production-orders/_helpers.ts";
 
 test("only a number is asked from the server", () => {
@@ -41,8 +41,9 @@ test("an empty sheet says it is searching until the answer is in", () => {
 
 test("the sheet says loading until its rows are worked out (BUG-2026-12-25-992, -993)", () => {
   const list = [{}];
-  const s = { pending: false, observed: true, unread: false, orders: 1, replyCount: 1, input: list, scope: "FAB_SEW", madeFrom: { input: list, scope: "FAB_SEW" } };
+  const s = { fetching: false, pending: false, observed: true, unread: false, orders: 1, replyCount: 1, input: list, scope: "FAB_SEW", madeFrom: { input: list, scope: "FAB_SEW" } };
   assert.equal(sheetIsWaiting(s), false); // rows are for what is on screen: "No job cards" is true
+  assert.equal(sheetIsWaiting({ ...s, fetching: true }), true); // new address asked, former orders still on screen
   assert.equal(sheetIsWaiting({ ...s, pending: true }), true);
   assert.equal(sheetIsWaiting({ ...s, observed: false }), true);
   assert.equal(sheetIsWaiting({ ...s, orders: 0 }), true); // reply in, not copied into orders
@@ -53,12 +54,21 @@ test("the sheet says loading until its rows are worked out (BUG-2026-12-25-992, 
   assert.equal(sheetIsWaiting({ ...s, unread: true, observed: false }), false); // says "could not load" instead
 });
 
+test("the heading never says loading or not loaded above visible rows (BUG-2026-12-25-993)", () => {
+  assert.equal(sheetHeadingNote({ unread: false, waiting: true, rows: 0 }), "(loading…)");
+  assert.equal(sheetHeadingNote({ unread: false, waiting: true, rows: 3 }), null);
+  assert.equal(sheetHeadingNote({ unread: false, waiting: false, rows: 0 }), null); // "(0 items)" is true
+  assert.equal(sheetHeadingNote({ unread: true, waiting: false, rows: 0 }), "(not loaded)");
+  assert.equal(sheetHeadingNote({ unread: true, waiting: false, rows: 3 }), "(not up to date)");
+});
+
 test("heading, grid and QR panel all use that decision", () => {
   const page = readFileSync(new URL("../src/pages/production/index.tsx", import.meta.url), "utf8");
   assert.match(page, /const sheetWaiting = sheetIsWaiting\(\{/);
   assert.match(page, /input: filteredOrders, scope: mode === "full" \? null : activeTab, madeFrom: rowsMadeFrom/);
   assert.match(page, /setRowsMadeFrom\(baserowsPostedRef\.current\)/);
-  assert.match(page, /: sheetWaiting && deptRows\.length === 0\s+\? "\(loading…\)"/); // heading
+  assert.match(page, /fetching: loading, pending: baserowsPending/);
+  assert.match(page, /sheetHeadingNote\(\{ unread: sheetUnread, waiting: sheetWaiting, rows: deptRows\.length \}\) \?\?/); // heading
   assert.match(page, /loading: sheetWaiting,/); // grid
   assert.match(page, /sheetWaiting \? "Loading…" : "No job cards match the current filter\."/); // QR panel
 });

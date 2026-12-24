@@ -28,13 +28,21 @@ export const shownOrderNo = (row: { soId: string; salesOrderNo: string }): strin
 export type RowsSource = { input: unknown; scope: string | null };
 
 /** True while the sheet's rows do not yet answer what is on screen. Compared
- *  while rendering: a flag set by an effect is always one paint late. */
-export function sheetIsWaiting(s: { pending: boolean; observed: boolean; unread: boolean; orders: number; replyCount: number; input: unknown; scope: string | null; madeFrom: RowsSource | null }): boolean {
+ *  while rendering: a flag set by an effect is always one paint late.
+ *  `fetching` is the hook's `loading`: nothing is known yet for the present
+ *  address. The former orders stay on screen meanwhile; a poll never sets it. */
+export function sheetIsWaiting(s: { fetching: boolean; pending: boolean; observed: boolean; unread: boolean; orders: number; replyCount: number; input: unknown; scope: string | null; madeFrom: RowsSource | null }): boolean {
   if (s.unread) return false;
-  if (s.pending || !s.observed) return true;
+  if (s.fetching || s.pending || !s.observed) return true;
   // The reply lands a render before its rows are copied into `orders`.
   if (s.orders === 0) return s.replyCount > 0;
   return !s.madeFrom || s.madeFrom.input !== s.input || s.madeFrom.scope !== s.scope;
+}
+
+/** What the heading says in place of the number of items; null = show the number. */
+export function sheetHeadingNote(s: { unread: boolean; waiting: boolean; rows: number }): string | null {
+  if (s.unread) return s.rows > 0 ? "(not up to date)" : "(not loaded)";
+  return s.waiting && s.rows === 0 ? "(loading…)" : null;
 }
 
 /** What an empty sheet says. "No job cards" only once the answer is in: the

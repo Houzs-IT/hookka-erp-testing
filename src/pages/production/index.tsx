@@ -1,5 +1,5 @@
 import { useDebounced } from "@/pages/m/lib/use-debounced";
-import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage, sheetIsWaiting, type RowsSource } from "./sheet-search";
+import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage, sheetHeadingNote, sheetIsWaiting, type RowsSource } from "./sheet-search";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
 import { savedJcIds } from "@/lib/bulk-patch-result";
 import { usePermissions } from "@/lib/use-permission";
@@ -3157,7 +3157,7 @@ export default function ProductionPage({
   ]);
   const sheetUnread = rowsFailed || (ordersLoadFailed && orders.length === 0);
   const sheetWaiting = sheetIsWaiting({
-    pending: baserowsPending, observed: ordersObserved, unread: sheetUnread,
+    fetching: loading, pending: baserowsPending, observed: ordersObserved, unread: sheetUnread,
     orders: orders.length, replyCount: ordersResp?.data?.length ?? 0,
     input: filteredOrders, scope: mode === "full" ? null : activeTab, madeFrom: rowsMadeFrom,
   });
@@ -7694,11 +7694,7 @@ export default function ProductionPage({
             <h2 className="text-sm font-semibold text-[#1F1D1B]">
               {activeDept.name} — Production Sheet
               <span className="ml-2 text-xs font-normal text-[#8A7F73]">
-                {sheetUnread
-                  ? "(not loaded)"
-                  : sheetWaiting && deptRows.length === 0
-                  ? "(loading…)"
-                  : (
+                {sheetHeadingNote({ unread: sheetUnread, waiting: sheetWaiting, rows: deptRows.length }) ?? (
                   <>
                     ({(gridFilteredDeptRows ?? deptRows).length}
                     {gridFilteredDeptRows && gridFilteredDeptRows.length !== deptRows.length
