@@ -8233,3 +8233,7 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 3. ⬜ Tie WIP and finished goods into Stock Take and Stock Adjustments (count, difference, adjustment).
 4. 🟡 Due date can be changed by hand after Sent is ticked (replaces the 2026-08-03 refusal); automatic re-dating still skips Sent cards. Same branch as 1.
 5. 🟡 Production sheets: a column and colour for cards filled from dead stock. Branch feat/spare-wip.
+
+## 2026-12-25 (night) - warm-up job
+- [x] The warm-lists job no longer builds production list copies that no page can read (BUG-2026-12-25-918)
+- [ ] After the department sheet is smaller: decide whether to warm it again, with the route's own key
