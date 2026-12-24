@@ -4,6 +4,7 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { getSql } from "./db-pg";
 import { pickDbUrl } from "./db-url";
+import { meteredSql } from "./egress";
 import { instrumentD1 } from "./observability";
 import { SupabaseAdapter } from "./supabase-compat";
 
@@ -22,7 +23,7 @@ export async function openDbLanes(c: Context<Env>): Promise<DbLanes> {
   const sqls = Array.from({ length: EXTRA_LANES }, () => getSql(url));
   const probed = await Promise.all(
     sqls.map(async (sql) => {
-      const adapter = new SupabaseAdapter(sql) as unknown as D1Database;
+      const adapter = new SupabaseAdapter(meteredSql(sql, c.get("egressMeter"))) as unknown as D1Database;
       const db = instrumentD1(adapter, new URL(c.req.url).pathname, c.get("dbTimer"), c.env);
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timedOut = new Promise<never>((_, reject) => {

@@ -20,6 +20,8 @@
 // Tune thresholds below. Start loud; turn down once the noisy offenders are fixed.
 // ---------------------------------------------------------------------------
 import type { Context, Next } from "hono";
+import { isPreviewHostname } from "./db-url";
+import { EgressMeter } from "./egress";
 import { stepTimingEntries, withStepTiming, type StepMark } from "./step-timing";
 
 export const SLOW_REQUEST_MS = 200;
@@ -51,7 +53,13 @@ function isValidTraceparent(v: string): boolean {
 //   `req` events (P6.2 — written from timingMiddleware after every request):
 //     indexes:  ["req|{route}|{status}"]
 //     blobs:    ["req", route, String(status), traceparent]
-//     doubles:  [dur_ms, db_dur_ms, db_count]
+//     doubles:  [dur_ms, db_dur_ms, db_count, first_query_ms, db_bytes]
+//     blobs 5-7: method, error text, "production" | "staging"
+//
+//   `egress` events (egress.ts: the largest tables a request read):
+//     indexes:  ["egress|{table}"]
+//     blobs:    ["egress", route, table, "production" | "staging", "" | "late"]
+//     doubles:  [bytes, rows, queries]
 //
 //   counter events (P6.3 — emitted via emitCounter()):
 //     indexes:  ["{kind}"]                 // e.g. "audit_events.created"
@@ -172,6 +180,17 @@ export async function timingMiddleware(c: Context, next: Next): Promise<void> {
   // every .all/.first/.run/.raw/.batch credits its duration here.
   const dbTimer: DbTimer = { total: 0, count: 0, issued: 0, firstMs: 0 };
   c.set("dbTimer", dbTimer);
+  // One dataset holds both sites, so every point says which one wrote it.
+  const site = isPreviewHostname(c.req.url) ? "staging" : "production";
+  const route = new URL(c.req.url).pathname;
+  const egress = new EgressMeter((p) => {
+    getMetrics(c.env)?.writeDataPoint?.({
+      indexes: [`egress|${p.table}`],
+      blobs: ["egress", route, p.table, site, p.late ? "late" : ""],
+      doubles: [p.bytes, p.rows, p.queries],
+    });
+  });
+  c.set("egressMeter", egress);
 
   // P6.1 — read incoming W3C Trace Context. If the caller didn't send one,
   // mint a placeholder so internal cron / curl traffic is still grep-able.
@@ -206,6 +225,7 @@ export async function timingMiddleware(c: Context, next: Next): Promise<void> {
     );
   }
   const dur = Date.now() - start;
+  const dbBytes = egress.finish();
   const path = new URL(c.req.url).pathname;
   const method = c.req.method;
   // If next() threw, Hono's onError will respond 500 later but c.res.status
@@ -290,8 +310,9 @@ export async function timingMiddleware(c: Context, next: Next): Promise<void> {
           traceparent,
           method,
           errMsg,
+          site,
         ],
-        doubles: [dur, dbTimer.total, dbTimer.count, dbTimer.firstMs],
+        doubles: [dur, dbTimer.total, dbTimer.count, dbTimer.firstMs, dbBytes],
       });
     } catch { /* swallow */ }
     if (responseStatus >= 500) emitCounter(c, "req.5xx", { resource: path });

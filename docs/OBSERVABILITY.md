@@ -129,6 +129,14 @@ Two operational traps, both learned the hard way:
 
 `GET /api/admin/health/kpis-diag` (`admin-health.ts:382-392`) reports whether each credential is set, its length, and a short prefix — use it before assuming the page is lying.
 
+## Bytes read from the database (egress)
+
+`src/api/lib/egress.ts` estimates how many bytes each request reads: the total goes into the `req` event as `double5`, and each table over 64 KB goes out as an `egress` event with its route. Large reads made after the response (`waitUntil`, streams) are marked `late`. `GET /api/admin/health/egress?range=24h|7d|30d|90d` adds them up for the site it is asked on; System Health shows the result.
+
+- It is an estimate of what the app received: long results are sampled (200 rows). Reads that Hyperdrive answers from its own cache are counted although Supabase did not send them. Backups and Supabase Storage are not in it.
+- `@houzs-it/egress-tracking` was not used here: it runs `JSON.stringify` on every result, a second copy in memory, and the department sheets already reach the Worker limit.
+- `blob7` of a `req` event and `blob4` of an `egress` event say `production` or `staging`; both sites write to one dataset.
+
 ## Verifying writes (when AE is enabled)
 
 ```bash
