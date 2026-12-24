@@ -22,6 +22,8 @@ export type WorkOrderNeedRow = {
   partName: string;
   sizeLabel: string;
   fabricCode: string;
+  /** The order's special text, as every card on this line has it; "" for none. */
+  special: string;
   needQty: number;
   stockQty: number;
   onOrderQty: number;
@@ -44,6 +46,12 @@ export type WorkOrderHeader = {
   createdAt: string;
   createdByName: string;
   sentAt: string | null;
+  sentByName: string;
+  cancelledAt: string | null;
+  cancelledByName: string;
+  /** The date asked for when it was opened, YYYY-MM-DD. */
+  dueDate: string | null;
+  /** The earliest delivery date of its pieces. */
   firstDue: string | null;
 };
 
@@ -64,6 +72,7 @@ export type WorkOrderLine = {
   partName: string;
   sizeLabel: string;
   fabricCode: string;
+  special: string;
   qty: number;
   doneQty: number;
   forOrdersQty: number;
@@ -141,6 +150,9 @@ export type WorkOrderCreateResult = {
   orderNo: string | null;
   barcode: string | null;
   skipped: WorkOrderSkipped[];
+  /** Order numbers of open orders that were not sent yet and that skipped cards
+   *  are on: with `markSent` they were sent too, each as a whole. */
+  alsoSent: string[];
 };
 
 export type WorkOrderLineError = { line: number; field: string; message: string };
@@ -151,7 +163,7 @@ export type WorkerWorkOrder = {
   deptName: string;
   lines: Pick<
     WorkOrderLine,
-    "lineNo" | "wipCode" | "partName" | "sizeLabel" | "fabricCode" | "qty" | "doneQty"
+    "lineNo" | "wipCode" | "partName" | "sizeLabel" | "fabricCode" | "special" | "qty" | "doneQty"
   >[];
   lineNo: number | null;
 };
@@ -166,4 +178,8 @@ export type WorkerWorkOrderComplete = {
   completed: number;
   /** `poNo` is empty when the reason is about the whole line. */
   refused: { lineNo: number; poNo: string; reason: string }[];
+  /** The count was cut short to answer in time: send `remaining` again with a
+   *  new requestId. Those pieces are not listed as refused. */
+  more: boolean;
+  remaining: { lineNo: number; qty: number }[];
 };

@@ -11,18 +11,19 @@ import type { Env } from "../worker";
 import { parseWorkOrderCode, splitWorkOrderCode } from "../../lib/work-order-code";
 import type { WorkerWorkOrder, WorkOrderBulkResult, WorkOrderCreateBody } from "../../lib/work-order-types";
 import { emitAudit } from "../lib/audit";
+import { freshReads } from "../lib/db-reads";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { requirePermission } from "../lib/rbac";
 import { invalidateOrderCascadeSnapshots } from "../lib/snapshot";
 import { SPARE_DEPT_NAMES, spareDeptName } from "../lib/spare-wip";
-import { giveSpareToOrder, spareActor } from "../lib/spare-wip-hooks";
+import { offerStockToOrders, spareActor } from "../lib/spare-wip-hooks";
 import { DEFAULT_ORG_ID, getOrgId } from "../lib/tenant";
 import { loadNeed } from "../lib/work-order-need";
 import { completeCounts, readCounts } from "../lib/work-order-scan";
 import { settleStockPieces } from "../lib/work-order-stock";
 import {
-  closeWorkOrder, createWorkOrder, findWorkOrder, isWorkOrderDept, listWorkOrders, loadWorkOrderDetail,
-  loadWorkOrderNumbers, loadWorkOrders, openStockOrders, sendWorkOrder, type OrderRow,
+  closeWorkOrder, createWorkOrder, findWorkOrder, hasOpenCards, isWorkOrderDept, listWorkOrders, loadWorkOrderDetail,
+  loadWorkOrderNumbers, loadWorkOrders, openCustomerOrders, openStockOrders, sendWorkOrder, type OrderRow,
 } from "../lib/work-orders";
 import { applyPoStatusChange, ensurePendingMigrations } from "./production-orders/_helpers";
 import { resolveWorkerToken } from "./worker-auth";
@@ -32,6 +33,12 @@ const MAX_DETAILS = 50;
 const MAX_NUMBERS = 5000;
 
 const app = new Hono<Env>();
+// What is shown right after a save must be what was saved, not a cached read
+// from a minute ago (bug class C29).
+app.use("*", async (c, next) => {
+  c.set("DB", freshReads(c.var.DB));
+  await next();
+});
 
 const readBody = async (c: Context<Env>): Promise<Record<string, unknown>> => {
   const body: unknown = await c.req.json().catch(() => null);
@@ -122,11 +129,13 @@ app.post("/", async (c) => {
   const body = (await readBody(c)) as unknown as WorkOrderCreateBody;
   const out = await createWorkOrder(db, { orgId, actor: await spareActor(c), body });
   if (!out.ok) return c.json({ success: false, error: out.error, errors: out.errors }, out.status);
+  if (!out.replayed && (out.result.id || out.sentOrders.length > 0)) await refreshSheets(c, orgId);
+  for (const o of out.sentOrders) await auditSent(c, o);
   if (!out.replayed && out.result.id) {
-    // Earlier steps of the extra pieces use what is already in stock.
-    for (const soId of out.stockSoIds) await giveSpareToOrder(c, soId);
     await settleStockPieces(db, orgId).catch((e) => console.error("[work-order] finished extras could not be settled", e));
-    await refreshSheets(c, orgId);
+    // The earlier steps of the extra pieces can use what is in stock, after the
+    // customers waiting for the same pieces.
+    await offerStockToOrders(c, { wantedBy: out.stockSoIds });
     await emitAudit(c, {
       resource: "work-orders", resourceId: out.result.id, action: "create",
       after: { ...out.result, dept: body.dept, source: body.source, sent: !!body.markSent, jobCardIds: out.cardIds },
@@ -137,13 +146,16 @@ app.post("/", async (c) => {
 
 type Step = { ok: true } | { ok: false; status: 404 | 409; error: string };
 
-async function send(c: Context<Env>, order: OrderRow): Promise<Step> {
-  if (order.cancelled) return { ok: false, status: 409, error: `${order.orderNo} is cancelled.` };
-  await sendWorkOrder(c.var.DB, order, await spareActor(c));
-  await emitAudit(c, {
+const auditSent = (c: Context<Env>, order: OrderRow): Promise<void> =>
+  emitAudit(c, {
     resource: "work-orders", resourceId: order.id, action: "send",
     before: { sentAt: order.sentAt || null }, after: { orderNo: order.orderNo, sent: true },
   });
+
+async function send(c: Context<Env>, order: OrderRow): Promise<Step> {
+  if (order.cancelled) return { ok: false, status: 409, error: `${order.orderNo} is cancelled.` };
+  await sendWorkOrder(c.var.DB, order, await spareActor(c));
+  await auditSent(c, order);
   return { ok: true };
 }
 
@@ -151,6 +163,10 @@ async function cancel(c: Context<Env>, order: OrderRow): Promise<Step> {
   if (order.cancelled) return { ok: true };
   const db = c.var.DB;
   await ensurePendingMigrations(db);
+  if (!(await hasOpenCards(db, order.id))) {
+    return { ok: false, status: 409, error: `${order.orderNo} is finished, so there is nothing left to cancel.` };
+  }
+  const freed = await openCustomerOrders(db, order.id);
   // The unfinished extra pieces first, through the normal cancel. If one is
   // refused the order stays open, and cancelling again carries on from there.
   for (const poId of await openStockOrders(db, order.id)) {
@@ -163,6 +179,8 @@ async function cancel(c: Context<Env>, order: OrderRow): Promise<Step> {
     }
   }
   await closeWorkOrder(db, order, await spareActor(c));
+  // The customers' pieces are waiting again, so they can take stock again.
+  await offerStockToOrders(c, { wantedBy: freed });
   await emitAudit(c, {
     resource: "work-orders", resourceId: order.id, action: "cancel",
     before: { cancelled: false }, after: { orderNo: order.orderNo, cancelled: true },
@@ -233,14 +251,23 @@ app.post("/bulk", async (c) => {
 // The worker's phone. /api/worker/* has no office session: the token decides.
 // ---------------------------------------------------------------------------
 const worker = new Hono<Env>();
+const rawDbs = new WeakMap<object, D1Database>();
+worker.use("*", async (c, next) => {
+  const db = freshReads(c.var.DB);
+  rawDbs.set(db, c.var.DB);
+  c.set("DB", db);
+  await next();
+});
 
 type Phone = { order: OrderRow; lineNo: number | null; workerId: string };
 async function openOnPhone(c: Context<Env>, code: unknown): Promise<Phone | Response> {
-  const workerId = await resolveWorkerToken(c.var.DB, c.req.header("x-worker-token"));
-  if (!workerId) return c.json({ success: false, error: "Sign in again." }, 401);
   const parts = parseWorkOrderCode(String(code ?? "")) ? splitWorkOrderCode(String(code)) : null;
+  const [workerId, order] = await Promise.all([
+    resolveWorkerToken(c.var.DB, c.req.header("x-worker-token")),
+    parts ? findWorkOrder(c.var.DB, DEFAULT_ORG_ID, { token: parts.token }) : null,
+  ]);
+  if (!workerId) return c.json({ success: false, error: "Sign in again." }, 401);
   if (!parts) return c.json({ success: false, error: "This is not a production order barcode." }, 400);
-  const order = await findWorkOrder(c.var.DB, DEFAULT_ORG_ID, { token: parts.token });
   if (!order) return c.json({ success: false, error: "Production order not found." }, 404);
   if (order.cancelled) return c.json({ success: false, error: `${order.orderNo} is cancelled.` }, 409);
   return { order, lineNo: parts.lineNo, workerId };
@@ -252,8 +279,8 @@ worker.get("/", async (c) => {
   const [full] = await loadWorkOrders(c.var.DB, DEFAULT_ORG_ID, [open.order.id]);
   const data: WorkerWorkOrder = {
     orderNo: full.orderNo, dept: full.dept, deptName: spareDeptName(full.dept), lineNo: open.lineNo,
-    lines: full.lines.map(({ lineNo, wipCode, partName, sizeLabel, fabricCode, qty, doneQty }) =>
-      ({ lineNo, wipCode, partName, sizeLabel, fabricCode, qty, doneQty })),
+    lines: full.lines.map(({ lineNo, wipCode, partName, sizeLabel, fabricCode, special, qty, doneQty }) =>
+      ({ lineNo, wipCode, partName, sizeLabel, fabricCode, special, qty, doneQty })),
   };
   return c.json({ success: true, data });
 });
@@ -266,7 +293,9 @@ worker.post("/complete", async (c) => {
   if (!requestId || requestId.length > 100) return c.json({ success: false, error: "requestId is required." }, 400);
   const counts = readCounts(body.lines);
   if (typeof counts === "string") return c.json({ success: false, error: counts }, 400);
-  const out = await completeCounts(c, { orgId: DEFAULT_ORG_ID, order: open.order, workerId: open.workerId, requestId, counts });
+  const out = await completeCounts(c, {
+    orgId: DEFAULT_ORG_ID, order: open.order, workerId: open.workerId, requestId, counts, rawDb: rawDbs.get(c.var.DB) ?? c.var.DB,
+  });
   if (!out.ok) return c.json({ success: false, code: out.code, error: out.error }, out.status);
   return c.json({ success: true, data: out.result });
 });

@@ -64,7 +64,11 @@ export function openDb() {
       },
       all: async () => ({ results: skip ? [] : raw.prepare(text).all(...vals).map(camel) }),
       first: async () => (skip ? null : camel(raw.prepare(text).get(...vals)) ?? null),
-      exec: () => (skip ? null : /^\s*SELECT/i.test(text) ? raw.prepare(text).all(...vals) : raw.prepare(text).run(...vals)),
+      text,
+      reads: !skip && /^\s*(SELECT|WITH)/i.test(text),
+      exec: () => (skip ? { results: [] }
+        : /^\s*(SELECT|WITH)/i.test(text) ? { results: raw.prepare(text).all(...vals).map(camel) }
+        : { results: [], meta: { changes: Number(raw.prepare(text).run(...vals).changes) } }),
     };
   };
   const db = {
@@ -74,19 +78,21 @@ export function openDb() {
     failBatch: null,
     prepare: (sql) => stmt(sql),
     batch: async (stmts) => {
-      const hook = db.beforeBatch;
-      db.beforeBatch = null;
+      // Fresh reads travel in a batch too (lib/db-reads.ts): those are no commit.
+      const writes = stmts.some((s) => !s.reads);
+      const hook = writes ? db.beforeBatch : null;
+      if (hook) db.beforeBatch = null;
       if (hook) await hook();
-      if (db.failBatch) throw db.failBatch;
+      if (writes && db.failBatch) throw db.failBatch;
       raw.exec("BEGIN");
       try {
-        for (const s of stmts) s.exec();
+        const out = stmts.map((s) => s.exec());
         raw.exec("COMMIT");
+        return out;
       } catch (e) {
         raw.exec("ROLLBACK");
         throw e;
       }
-      return [];
     },
   };
   return db;

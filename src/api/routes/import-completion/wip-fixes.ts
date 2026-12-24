@@ -1,4 +1,5 @@
 import { ensureWorkOrderTables, notPartStockSql } from "../../lib/work-order-tables";
+import { heldByOrders, openOrdersHolding } from "../../lib/work-order-tables";
 import { Hono } from "hono";
 import type { Env } from "../../worker";
 import { requirePermission, requireAdmin } from "../../lib/rbac";
@@ -2702,6 +2703,9 @@ app.post("/delete-jcs-by-ids", async (c) => {
     );
   }
 
+  const held = await openOrdersHolding(db, { jobCardIds: ids });
+  if (held.length > 0) return c.json({ success: false, error: heldByOrders(held) }, 409);
+
   if (dryRun) {
     return c.json({
       success: true,
@@ -2860,10 +2864,12 @@ app.post("/cleanup-headboard-only-divans", async (c) => {
     eligibleSOs++;
 
     const deletedPieces: string[] = [];
+    const held = (await openOrdersHolding(db, { jobCardIds: divanJcs.map((jc) => jc.id) })).length > 0;
 
     for (const jc of divanJcs) {
-      // Production-lock: COMPLETED is real factory work — never delete.
-      if (jc.status === "COMPLETED") {
+      // Production-lock: COMPLETED is real factory work — never delete. Nor a
+      // card on an open production order: cancel that order first.
+      if (jc.status === "COMPLETED" || held) {
         skippedJcs++;
         continue;
       }

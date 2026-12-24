@@ -1,0 +1,121 @@
+// Many cards of one phone report saved together (src/api/lib/scan-bulk.ts) must
+// leave the database as completing them one by one does, and must stay cheap.
+import assert from "node:assert/strict";
+import { all, appFor, ARM, arms, balance, count, frames, make, ok, openWorkOrderDb, order, punchIn, report, status, t, webbing } from "./_work-order-db.mjs";
+
+const BED = { code: "1003-(K)", divan: 8, gap: 12, leg: 2, size: "K", label: "6FT" };
+const TABLES = ["job_cards", "piece_pics", "production_orders", "sales_orders", "wip_items", "raw_materials", "rm_batches", "cost_ledger",
+  "rm_consume_marks", "labor_post_marks", "wip_cascade_log", "job_card_events", "spare_wip", "spare_wip_moves", "work_order_cards"];
+// Ids made up on the way, clock times, and the report's own claim.
+const LOOSE = /(^|_)(id|at|seq|ts|round)$|^(id|claim_id|payload|adjustment_id|spare_id|ref_id|spare_round)$|date$/;
+
+/** Only the bulk save claims its cards inside a transaction. */
+const isBulkSave = (l) => l.some((s) => /UPDATE work_order_cards SET claim_id/i.test(s.text ?? ""));
+
+/** Every table without what differs between two runs of the same thing. */
+function picture(db) {
+  const names = new Map(all(db, "SELECT id, po_no FROM production_orders").map((p) => [p.id, p.po_no]));
+  const cards = new Map(all(db, "SELECT id, production_order_id AS p, wip_key, department_code AS d FROM job_cards").map((x) => [x.id, `${names.get(x.p)}/${x.wip_key}/${x.d}`]));
+  const label = (v) => v.replace(/(?:pord|jc)-[\w-]+/g, (id) => cards.get(id) ?? names.get(id) ?? id);
+  return Object.fromEntries(TABLES.map((name) => [name, all(db, `SELECT * FROM ${name}`).map((r) => JSON.stringify(
+    Object.fromEntries(Object.entries(r).flatMap(([k, v]) => {
+      const named = typeof v === "string" ? label(v) : v;
+      return LOOSE.test(k) && named === v ? [[k, v === null || v === "" ? "empty" : "set"]] : [[k, named]];
+    })),
+  )).sort()]));
+}
+
+const CASES = [
+  { name: "wood cut", dept: "WOOD_CUT", item: ARM, orders: 3, qty: 3 },
+  { name: "wood cut with extras", dept: "WOOD_CUT", item: ARM, orders: 2, qty: 4 },
+  { name: "webbing, with materials", dept: "WEBBING", item: ARM, orders: 3, qty: 4, before: frames },
+  { name: "fabric cutting of a sofa set", dept: "FAB_CUT", item: ARM, orders: 2, qty: 2, part: null },
+  { name: "bed fabric cutting", dept: "FAB_CUT", item: BED, orders: 2, qty: 2, part: null },
+  { name: "bed wood cut", dept: "WOOD_CUT", item: BED, orders: 2, qty: 2, part: null },
+];
+for (const x of CASES) {
+  t(`together or one by one, the same result: ${x.name}`, async () => {
+    const run = async (oneByOne) => {
+      const db = openWorkOrderDb();
+      const call = appFor(db);
+      for (let i = 1; i <= x.orders; i++) await order(db, `o${i}`, `2027-01-0${i}`, [x.item]);
+      const part = x.part === null ? (await call("GET", `/api/work-orders/need?dept=${x.dept}`)).body.data[0].partName : undefined;
+      const doc = await make(call, x.dept, x.qty, { part });
+      if (x.before) await x.before(call, db, doc);
+      punchIn(db, "w1", x.dept);
+      let batches = 0;
+      const batch = db.batch;
+      db.batch = async (l) => {
+        const mine = isBulkSave(l);
+        if (mine && oneByOne) throw new Error("not together");
+        if (mine) batches++;
+        return batch(l);
+      };
+      const out = ok(await report(call, doc, "r", [{ lineNo: 1, qty: x.qty }]));
+      assert.equal(out.completed, x.qty, JSON.stringify(out));
+      assert.equal(batches > 0, !oneByOne, "the two runs really went different ways");
+      assert.deepEqual(await balance(db), []);
+      return picture(db);
+    };
+    const [slow, fast] = [await run(true), await run(false)];
+    for (const name of TABLES) assert.deepEqual(fast[name], slow[name], name);
+  });
+}
+
+t("50 pieces cost about as much as one", async (db, call) => {
+  for (let i = 1; i <= 51; i++) await order(db, `o${i}`, `2027-01-${String(1 + (i % 28)).padStart(2, "0")}`, [ARM]);
+  const doc = await make(call, "WOOD_CUT", 51);
+  punchIn(db, "w1", "WOOD_CUT");
+  let trips = 0;
+  const batch = db.batch;
+  const prepare = db.prepare;
+  db.batch = (l) => { trips += l.length + 2; return batch(l); };
+  db.prepare = (sql) => { const st = prepare(sql); const run = st.run; st.run = (...a) => { trips++; return run(...a); }; return st; };
+  const cost = async (id, qty) => {
+    trips = 0;
+    assert.equal(ok(await report(call, doc, id, [{ lineNo: 1, qty }])).completed, qty);
+    return trips;
+  };
+  const single = await cost("warm", 1);
+  const many = await cost("many", 50);
+  assert.ok(many <= 100, `${many} round trips for 50 pieces (${single} for the first one)`);
+});
+
+t("the lock: a piece whose earlier step is open is refused, the rest is saved together", async (db, call) => {
+  const pos = [];
+  for (let i = 1; i <= 3; i++) pos.push((await order(db, `o${i}`, `2027-01-0${i}`, [ARM]))[0]);
+  const doc = await make(call, "WEBBING", 3);
+  await frames(call, db, doc);
+  punchIn(db, "w1", "WEBBING");
+  db.raw.prepare("UPDATE job_cards SET status = 'WAITING' WHERE id = ?").run(arms(db, pos[1], "FRAMING").id);
+  const out = ok(await report(call, doc, "r", [{ lineNo: 1, qty: 3 }]));
+  assert.equal(out.completed, 2);
+  assert.deepEqual(out.refused.map((r) => r.poNo), ["SO-o2-01"]);
+  assert.match(out.refused[0].reason, /must be completed first/);
+  assert.equal(webbing(db), 96);
+});
+
+t("a card that moved while saving: nothing is counted twice, the rest is done one by one", async (db, call) => {
+  const pos = [];
+  for (let i = 1; i <= 3; i++) pos.push((await order(db, `o${i}`, `2027-01-0${i}`, [ARM]))[0]);
+  const doc = await make(call, "WEBBING", 3);
+  await frames(call, db, doc);
+  punchIn(db, "w1", "WEBBING");
+  const batch = db.batch;
+  let armed = true;
+  db.batch = async (l) => {
+    if (armed && isBulkSave(l)) {
+      armed = false;
+      db.raw.prepare("UPDATE production_orders SET status = 'ON_HOLD' WHERE id = ?").run(pos[0]);
+    }
+    return batch(l);
+  };
+  const out = ok(await report(call, doc, "r", [{ lineNo: 1, qty: 3 }]));
+  assert.equal(armed, false);
+  assert.equal(out.completed, 2);
+  assert.deepEqual(out.refused.map((r) => r.poNo), ["SO-o1-01"]);
+  assert.equal(status(db, arms(db, pos[0], "WEBBING").id), "WAITING");
+  assert.equal(webbing(db), 96);
+  assert.equal(count(db, "cost_ledger WHERE type = 'RM_ISSUE'"), 2);
+  assert.deepEqual(await balance(db), []);
+});

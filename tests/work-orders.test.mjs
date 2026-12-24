@@ -1,54 +1,16 @@
 // Production orders (PRD-YYMM-NNN) through the real endpoints and the real scan
 // completion, on a real SQL engine. Rules: docs/PRODUCTION-ORDER-MODULE.md.
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hasSqlite } from "./_spare-wip-db.mjs";
-import { all, appFor, balance, one, openWorkOrderDb, order, punchIn } from "./_work-order-db.mjs";
+import {
+  all, appFor, ARM, arms, balance, cardIds, count, create, frames, make, need, ok, one, order, patch, poOf, punchIn, rid, spare, status, t, T1, T2,
+  webbing,
+} from "./_work-order-db.mjs";
 import { formatWorkOrderCode, parseWorkOrderCode, splitWorkOrderCode, STOCK_DEPTS } from "../src/lib/work-order-code.ts";
 import { attachCustomerSO, fetchPO } from "../src/api/routes/production-orders/_helpers.ts";
 import { traceSpareUses } from "../src/api/lib/work-order-stock.ts";
-
-const ARM = { code: "5531-1A(LHF)", size: "28" };
-const T1 = { "x-worker-token": "t1" };
-const T2 = { "x-worker-token": "t2" };
-let n = 0;
-const rid = () => `req-${++n}`;
-
-const t = (name, fn) =>
-  test(name, { skip: !hasSqlite && "needs node:sqlite" }, async () => {
-    const db = openWorkOrderDb();
-    await fn(db, appFor(db));
-  });
-
-const ok = (r) => { assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 1500)); return r.body.data; };
-const need = async (call, dept, part = "Left Arm") =>
-  (await call("GET", `/api/work-orders/need?dept=${dept}`)).body.data.find((r) => r.partName === part);
-const create = (call, body) => call("POST", "/api/work-orders", { requestId: rid(), source: "MRP", ...body });
-/** Order `qty` of a part by its line on the need list. */
-const make = async (call, dept, qty, more = {}) => {
-  const row = await need(call, dept, more.part);
-  const d = ok(await create(call, { dept, lines: [{ needKey: row.key, qty }], markSent: more.markSent, dueDate: more.dueDate }));
-  return ok(await call("GET", `/api/work-orders/${d.id}`));
-};
-const arms = (db, poId, dept) =>
-  one(db, "SELECT * FROM job_cards WHERE production_order_id = ? AND wip_type = 'SOFA_ARMREST' AND wip_label LIKE '%Left Arm%' AND department_code = ?", poId, dept);
-const poOf = (db, cardId) => one(db, "SELECT production_order_id AS p FROM job_cards WHERE id = ?", cardId).p;
-const patch = (call, db, cardId, status, more = {}) =>
-  call("PATCH", `/api/production-orders/${poOf(db, cardId)}`, { jobCardId: cardId, status, completedDate: status === "COMPLETED" ? "2026-12-24" : "", ...more });
-/** Finish the wood and frame steps under every webbing card of an order. */
-async function frames(call, db, doc) {
-  for (const card of doc.lines.flatMap((l) => l.cards)) {
-    for (const d of ["WOOD_CUT", "FRAMING"]) {
-      const c = arms(db, poOf(db, card.jobCardId), d);
-      if (c.status !== "COMPLETED") ok(await patch(call, db, c.id, "COMPLETED"));
-    }
-  }
-}
-const status = (db, id) => one(db, "SELECT status FROM job_cards WHERE id = ?", id).status;
-const webbing = (db) => one(db, "SELECT balance_qty AS q FROM raw_materials WHERE id = 'rm1'").q;
-const spare = (db) => one(db, "SELECT COALESCE(SUM(qty), 0) AS q FROM spare_wip").q;
-const count = (db, sql, ...a) => one(db, `SELECT COUNT(*) AS n FROM ${sql}`, ...a).n;
-const cardIds = (doc, stock) => doc.lines.flatMap((l) => l.cards).filter((c) => c.isStock === stock).map((c) => c.jobCardId);
 
 // --- what goes on an order ---------------------------------------------------
 t("10 needed, 30 ordered: the 10 order cards, earliest delivery first, and 20 extras", async (db, call) => {
@@ -245,12 +207,13 @@ t("pieces already in stock count against the need, and the extras use stocked fr
   const line = { category: "SOFA", model: "5531", partId: o.parts.find((p) => p.partName === "Left Arm").id, direction: "IN", reason: "FOUND", qty: 2 };
   const add = (deptCode) => call("POST", "/adj/wip-bulk", { requestId: rid(), lines: [{ ...line, deptCode }] });
   assert.equal((await add("FRAMING")).status, 201);
-  assert.deepEqual([(await need(call, "FRAMING")).stockQty, (await need(call, "FRAMING")).toMakeQty], [2, 0], "1 is needed, 2 stand ready");
+  assert.equal(await need(call, "FRAMING"), undefined, "the waiting order took a frame at once");
+  assert.equal(spare(db), 1);
   assert.equal((await need(call, "WEBBING")).toMakeQty, 1, "a frame is not a webbed frame");
   const doc = await make(call, "WEBBING", 2);
   const [extra] = cardIds(doc, true);
   assert.deepEqual([status(db, arms(db, poOf(db, extra), "FRAMING").id), status(db, extra)], ["COMPLETED", "WAITING"]);
-  assert.equal(spare(db), 1, "the frame in stock is used, the other one waits for the customer order");
+  assert.equal(spare(db), 0, "one frame went to the customer order, the other to the extra piece");
   assert.deepEqual(await balance(db), []);
 });
 
@@ -339,8 +302,8 @@ t("the phone opens the order or the line, and completes a count, earliest delive
   assert.equal(locked.refused[0].poNo, "SO-soon-01");
 
   await frames(call, db, doc);
-  assert.deepEqual(ok(await complete("c2", 1)), { completed: 1, refused: [] });
-  assert.deepEqual(ok(await complete("c2", 1)), { completed: 1, refused: [] }, "the same report counts once");
+  assert.deepEqual(ok(await complete("c2", 1)), { completed: 1, refused: [], more: false, remaining: [] });
+  assert.deepEqual(ok(await complete("c2", 1)), { completed: 1, refused: [], more: false, remaining: [] }, "the same report counts once");
   assert.equal((await complete("c2", 2)).status, 409);
   let now = ok(await call("GET", `/api/work-orders/${doc.id}`));
   assert.deepEqual(now.lines[0].cards.map((c) => [c.customer, c.status, c.workerName]), [
@@ -378,7 +341,7 @@ t("a report cut off half way carries on; a card that was saved counts even if a 
   punchIn(db, "w1", "WEBBING");
   const go = () => call("POST", "/api/worker/work-order/complete", { code: doc.barcode, requestId: "cut", lines: [{ lineNo: 1, qty: 2 }] }, T1);
   db.raw.exec("ALTER TABLE workers RENAME COLUMN basic_salary_sen TO gone");
-  assert.deepEqual(ok(await go()), { completed: 2, refused: [] });
+  assert.deepEqual(ok(await go()), { completed: 2, refused: [], more: false, remaining: [] });
   db.raw.exec("ALTER TABLE workers RENAME COLUMN gone TO basic_salary_sen");
   // As if the server stopped after the first card: no answer stored yet.
   const second = doc.lines[0].cards[1].jobCardId;
@@ -387,7 +350,7 @@ t("a report cut off half way carries on; a card that was saved counts even if a 
   const early = await go();
   assert.deepEqual([early.status, early.body.code], [409, "STILL_SAVING"]);
   db.raw.exec("UPDATE work_order_scans SET created_at = '2026-01-01T00:00:00.000Z'");
-  assert.deepEqual(ok(await go()), { completed: 2, refused: [] });
+  assert.deepEqual(ok(await go()), { completed: 2, refused: [], more: false, remaining: [] });
   assert.equal(count(db, "job_cards WHERE department_code = 'WEBBING' AND status = 'COMPLETED'"), 2);
 });
 
@@ -423,10 +386,8 @@ t("cancel frees the unfinished cards and cancels unfinished extras; finished pie
   assert.deepEqual([out.status, out.qty, out.doneQty], ["CANCELLED", 3, 1]);
   assert.equal(one(db, "SELECT status FROM production_orders WHERE id = ?", poOf(db, y)).status, "CANCELLED");
   assert.equal(status(db, x), "COMPLETED");
-  assert.equal(spare(db), 1);
   assert.equal(one(db, "SELECT distributed_at AS d FROM job_cards WHERE id = ?", own).d, null);
-  const row = await need(call, "WEBBING");
-  assert.deepEqual(row.orders.map((o) => o.status), ["OPEN"]);
+  assert.deepEqual([status(db, own), spare(db)], ["COMPLETED", 0], "the freed order takes the finished extra piece");
   assert.deepEqual(ok(await call("POST", "/api/work-orders/numbers", { jobCardIds: [own, x] })), {});
   ok(await call("POST", `/api/work-orders/${doc.id}/cancel`, {}));
   assert.equal((await call("POST", `/api/work-orders/${doc.id}/send`, {})).status, 409);

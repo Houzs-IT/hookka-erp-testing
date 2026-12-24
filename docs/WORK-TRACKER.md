@@ -359,8 +359,10 @@ Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod �
 ## 🔵 Production Order module, server side (owner 2026-12-24, feat/production-order-module, not merged)
 - [x] `/api/work-orders`: need per department, open (order cards first, extras as stock pieces), list, detail, send, cancel, bulk, print details, numbers for reprinting. Phone: `/api/worker/work-order` and `/complete`.
 - [x] A finished extra enters spare WIP once and is offered to waiting orders, earliest delivery first; undo takes it back or is refused.
-- [ ] Screens (separate work), then the owner's test on staging. Never run against a real Postgres yet.
-- [ ] Open question: cancelling any production order leaves its finished earlier steps in the WIP balance, so reconcile shows a difference. Existing behaviour, not changed.
+- [ ] Screens (separate work), then the owner's test on staging. The defect fixes below have not run against Postgres yet.
+- [x] Audit and staging defects (BUG-2026-12-24-852 to 861): edits refused while pieces are on an open order, stock offered to waiting orders, cancelled extras keep their finished steps, Google Sheet, Sent, 50 pieces in one report, fresh reads.
+- [ ] F1 take pieces off an open order; F2 office completion with date and PIC 1 / 2; F3 second worker on the phone; F4 material check before opening; F5 cards already Sent without an order; F6 order number on the production sheet.
+- [ ] Open question: cancelling a customer's production order leaves its finished earlier steps in the WIP balance, so reconcile shows a difference. Existing behaviour, not changed.
 
 ## 🔵 Spare WIP / dead stock (owner 2026-12-23, feat/spare-wip, PR waits for the owner's review)
 - [x] Record, picker data from the BOMs, matching rules, many-line adjustment, automatic use on a new order, return on cancel / edit / undo, reconcile and reset keep spare.

@@ -19,6 +19,7 @@ import type {
 } from "../../lib/work-order-types";
 import { archiveUnionSource } from "./archive-union";
 import { breakBomIntoJobCardWips } from "./bom-wip-breakdown";
+import { freshReads } from "./db-reads";
 import { docNoGuardStatements, withDocNoRetry } from "./doc-no-guard";
 import { parseL1Processes } from "./expected-job-cards";
 import { loadLeadTimeSettings } from "./lead-times";
@@ -34,6 +35,7 @@ import {
 import {
   ensureStockOrderSchema, stockPieceStatements, stockSalesOrderStatements, type StockCard, type StockPiece,
 } from "./stock-orders";
+import { specOfCard } from "./work-order-stock";
 import {
   kindOfCard, lineKind, loadNeed, NEED_CARD_COLUMNS, toNeedCard, toNeedOrder,
   type LineKind, type NeedCard, type NeedGroup, type NeedOrder, type OpenCard,
@@ -55,7 +57,11 @@ const isClash = (e: unknown): boolean =>
 // Open a production order
 // ---------------------------------------------------------------------------
 export type CreateOutcome =
-  | { ok: true; replayed: boolean; result: WorkOrderCreateResult; stockSoIds: string[]; cardIds: string[] }
+  | {
+      ok: true; replayed: boolean; result: WorkOrderCreateResult; stockSoIds: string[]; cardIds: string[];
+      /** Orders sent because skipped cards are on them. */
+      sentOrders: OrderRow[];
+    }
   | { ok: false; status: 400 | 409; error: string; errors: WorkOrderLineError[] };
 
 type Stock = { spec: SpareSpec; piece: StockPiece; label: string; cards: Omit<StockCard, "id" | "dueDate">[]; setQty: number; pos: number };
@@ -64,9 +70,10 @@ type Line = { kind: LineKind; orderCards: NeedCard[]; dues: string[]; stock: Sto
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 export async function createWorkOrder(
-  db: D1Database,
+  rawDb: D1Database,
   input: { orgId: string; actor: SpareActor; body: WorkOrderCreateBody },
 ): Promise<CreateOutcome> {
+  const db = freshReads(rawDb);
   const { orgId, actor, body } = input;
   const bad = (error: string, errors: WorkOrderLineError[] = [], status: 400 | 409 = 400): CreateOutcome =>
     ({ ok: false, status, error, errors });
@@ -92,7 +99,7 @@ export async function createWorkOrder(
     if (str(col(seen, "request_json")) !== requestJson) {
       return bad("This production order was changed after it had already been saved. Reload the page before saving again.", [], 409);
     }
-    return { ok: true, replayed: true, result: JSON.parse(str(col(seen, "result_json"))) as WorkOrderCreateResult, stockSoIds: [], cardIds: [] };
+    return { ok: true, replayed: true, result: { alsoSent: [], ...JSON.parse(str(col(seen, "result_json"))) } as WorkOrderCreateResult, stockSoIds: [], cardIds: [], sentOrders: [] };
   };
 
   const picksByNeed = lines.some((l) => !l?.jobCardIds);
@@ -104,14 +111,25 @@ export async function createWorkOrder(
       const n = new Set(plan.errors.map((e) => e.line)).size;
       return bad(`${plural(n, "line")} need${n === 1 ? "s" : ""} fixing. Nothing was saved.`, plan.errors);
     }
+    // "Sent" is about every piece picked, also one an unsent order already has.
+    const toSend = body.markSent ? await loadUnsent(db, orgId, plan.skipped.map((s) => s.jobCardId)) : [];
+    const alsoSent = toSend.map((o) => o.orderNo);
     if (plan.lines.length === 0) {
+      // Nothing is stored for the request. Sending twice changes nothing, so a
+      // retry only finds the order sent already and says so by an empty list.
+      if (toSend.length > 0) {
+        const { ensurePendingMigrations } = await import("../routes/production-orders/_helpers");
+        await ensurePendingMigrations(db);
+        const nowIso = new Date().toISOString();
+        await db.batch(toSend.flatMap((o) => sendStatements(db, o.id, actor, nowIso)));
+      }
       return {
-        ok: true, replayed: false, stockSoIds: [], cardIds: [],
-        result: { id: null, orderNo: null, barcode: null, skipped: plan.skipped },
+        ok: true, replayed: false, stockSoIds: [], cardIds: [], sentOrders: toSend,
+        result: { id: null, orderNo: null, barcode: null, skipped: plan.skipped, alsoSent },
       };
     }
     try {
-      return await withDocNoRetry(() => writeOrder(db, { orgId, actor, dept, requestId, requestJson, body, ...plan }));
+      return await withDocNoRetry(() => writeOrder(db, { orgId, actor, dept, requestId, requestJson, body, toSend, ...plan }));
     } catch (e) {
       if (!isClash(e)) throw e;
       const done = await replay();
@@ -316,19 +334,8 @@ async function buildStock(
     const { card, order } = sample;
     const f = (k: string) => col(order.row, k);
     const cannot = { field: "qty", error: `No extra pieces of ${card.wipLabel} can be made: the system could not match them to an order later. Order only what is waiting.` };
-    const part = partFromWipKey(card.wipKey, order.model);
-    const options = modelOptions(catalog, order.category, order.model, p.config.sofaSizes);
-    const option = part && options.parts.find(
-      (o) => o.wipType === part.wipType && o.partName === part.partName && o.products.some((x) => x.code === str(f("product_code"))),
-    );
-    if (!part || !option) return cannot;
-    const want = orderPartOf(order.row, part, order.model, dept);
-    const r = resolveSpareLine(options, catalog.boms, {
-      partId: option.id, deptCode: dept, sizeCode: want.sizeCode, specials: [want.specialOrder ?? ""], fabricCode: want.fabricCode,
-      divanHeightInches: want.divanHeightInches, totalHeightInches: want.totalHeightInches,
-    });
-    if (!("spec" in r) || r.spec.wipCode !== card.wipLabel || !spareFits(r.spec, want)) return cannot;
-    spec = r.spec;
+    spec = specOfCard(catalog, p.config, order.row, card);
+    if (!spec) return cannot;
     source = {
       productCode: str(f("product_code")), itemCategory: order.category, sizeCode: str(f("size_code")),
       sizeLabel: str(f("size_label")), fabricCode: str(f("fabric_code")), gapInches: num(f("gap_inches")),
@@ -385,7 +392,7 @@ async function writeOrder(
   db: D1Database,
   p: {
     orgId: string; actor: SpareActor; dept: string; requestId: string; requestJson: string; body: WorkOrderCreateBody;
-    lines: Line[]; skipped: WorkOrderSkipped[];
+    lines: Line[]; skipped: WorkOrderSkipped[]; toSend: OrderRow[];
   },
 ): Promise<CreateOutcome> {
   // Loaded here because production-orders/_helpers.ts uses the stock half.
@@ -403,7 +410,7 @@ async function writeOrder(
   const orderNo = `${prefix}${String(seq + 1).padStart(3, "0")}`;
   const id = `wo-${crypto.randomUUID()}`;
   const token = newWorkOrderToken();
-  const result: WorkOrderCreateResult = { id, orderNo, barcode: formatWorkOrderCode(token), skipped: p.skipped };
+  const result: WorkOrderCreateResult = { id, orderNo, barcode: formatWorkOrderCode(token), skipped: p.skipped, alsoSent: p.toSend.map((o) => o.orderNo) };
   const sentAt = p.body.markSent ? nowIso : null;
 
   const orderCardIds = p.lines.flatMap((l) => l.orderCards.map((c) => c.id));
@@ -491,8 +498,9 @@ async function writeOrder(
         )
         .bind(...part.flat())),
     ...(sentAt ? stampSent(db, id, p.actor, nowIso) : []),
+    ...p.toSend.flatMap((o) => sendStatements(db, o.id, p.actor, nowIso)),
   ]);
-  return { ok: true, replayed: false, result, stockSoIds, cardIds };
+  return { ok: true, replayed: false, result, stockSoIds, cardIds, sentOrders: p.toSend };
 }
 
 /** Tick Sent on the order's open cards. A card already sent keeps its stamp. */
@@ -512,30 +520,51 @@ function stampSent(db: D1Database, id: string, actor: SpareActor, nowIso: string
 // Send, cancel
 // ---------------------------------------------------------------------------
 export type OrderRow = { id: string; orderNo: string; token: string; dept: string; cancelled: boolean; sentAt: string };
-export async function findWorkOrder(db: D1Database, orgId: string, by: { id: string } | { token: string }): Promise<OrderRow | null> {
+const ORDER_COLUMNS = "o.id, o.order_no, o.barcode_token, o.dept_code, o.cancelled_at, o.sent_at";
+const toOrder = (r: Row): OrderRow => ({
+  id: str(r.id), orderNo: str(col(r, "order_no")), token: str(col(r, "barcode_token")), dept: str(col(r, "dept_code")),
+  cancelled: !!col(r, "cancelled_at"), sentAt: str(col(r, "sent_at")),
+});
+
+/** The open orders, not sent yet, that these cards are on. */
+async function loadUnsent(db: D1Database, orgId: string, jobCardIds: string[]): Promise<OrderRow[]> {
+  const out = new Map<string, OrderRow>();
+  for (const part of chunks(jobCardIds, 500)) {
+    const res = await db
+      .prepare(
+        `SELECT DISTINCT ${ORDER_COLUMNS} FROM work_orders o JOIN work_order_cards w ON w.work_order_id = o.id
+          WHERE o.org_id = ? AND o.cancelled_at IS NULL AND o.sent_at IS NULL AND w.active = 1 AND w.job_card_id IN (${marks(part)})`,
+      )
+      .bind(orgId, ...part)
+      .all<Row>();
+    for (const r of res.results ?? []) out.set(str(r.id), toOrder(r));
+  }
+  return [...out.values()].sort((a, b) => a.orderNo.localeCompare(b.orderNo));
+}
+
+export async function findWorkOrder(rawDb: D1Database, orgId: string, by: { id: string } | { token: string }): Promise<OrderRow | null> {
+  const db = freshReads(rawDb);
   await ensureWorkOrderTables(db);
   const [field, value] = "id" in by ? ["id", by.id] : ["barcode_token", by.token];
   const r = await db
-    .prepare(`SELECT id, order_no, barcode_token, dept_code, cancelled_at, sent_at FROM work_orders WHERE org_id = ? AND ${field} = ?`)
+    .prepare(`SELECT ${ORDER_COLUMNS} FROM work_orders o WHERE o.org_id = ? AND o.${field} = ?`)
     .bind(orgId, value)
     .first<Row>();
-  return r
-    ? {
-        id: str(r.id), orderNo: str(col(r, "order_no")), token: str(col(r, "barcode_token")), dept: str(col(r, "dept_code")),
-        cancelled: !!col(r, "cancelled_at"), sentAt: str(col(r, "sent_at")),
-      }
-    : null;
+  return r ? toOrder(r) : null;
 }
 
 /** Marks the order and its open cards Sent, all in one transaction. */
 export async function sendWorkOrder(db: D1Database, order: OrderRow, actor: SpareActor): Promise<void> {
   const { ensurePendingMigrations } = await import("../routes/production-orders/_helpers");
   await ensurePendingMigrations(db);
-  const nowIso = new Date().toISOString();
-  await db.batch([
+  await db.batch(sendStatements(db, order.id, actor, new Date().toISOString()));
+}
+
+function sendStatements(db: D1Database, id: string, actor: SpareActor, nowIso: string): D1PreparedStatement[] {
+  return [
     db
       .prepare("UPDATE work_orders SET sent_by_name = COALESCE(sent_by_name, ?), sent_at = COALESCE(sent_at, ?) WHERE id = ? AND cancelled_at IS NULL")
-      .bind(actor.name, nowIso, order.id),
+      .bind(actor.name, nowIso, id),
     db
       .prepare(
         `UPDATE work_order_cards SET stamped_sent = 1
@@ -543,14 +572,38 @@ export async function sendWorkOrder(db: D1Database, order: OrderRow, actor: Spar
             AND job_card_id IN (SELECT jc.id FROM job_cards jc
                                  WHERE COALESCE(jc.distributed_at, '') = '' AND jc.status NOT IN ('COMPLETED', 'TRANSFERRED', 'CANCELLED'))`,
       )
-      .bind(order.id),
-    ...stampSent(db, order.id, actor, nowIso),
-  ]);
+      .bind(id),
+    ...stampSent(db, id, actor, nowIso),
+  ];
+}
+
+/** Does it still have a piece to make? A finished order cannot be cancelled. */
+export async function hasOpenCards(rawDb: D1Database, workOrderId: string): Promise<boolean> {
+  const r = await freshReads(rawDb)
+    .prepare(
+      `SELECT COUNT(*) AS n FROM work_order_cards w JOIN job_cards jc ON jc.id = w.job_card_id
+        WHERE w.work_order_id = ? AND w.active = 1 AND jc.status NOT IN ('COMPLETED', 'TRANSFERRED')`,
+    )
+    .bind(workOrderId)
+    .first<Row>();
+  return num(r?.n) > 0;
+}
+
+/** The customers' production orders whose unfinished cards it holds. */
+export async function openCustomerOrders(rawDb: D1Database, workOrderId: string): Promise<string[]> {
+  const res = await freshReads(rawDb)
+    .prepare(
+      `SELECT DISTINCT w.production_order_id FROM work_order_cards w JOIN job_cards jc ON jc.id = w.job_card_id
+        WHERE w.work_order_id = ? AND w.active = 1 AND w.is_stock = 0 AND jc.status = 'WAITING'`,
+    )
+    .bind(workOrderId)
+    .all<Row>();
+  return (res.results ?? []).map((r) => str(col(r, "production_order_id")));
 }
 
 /** The unfinished production orders of its extra pieces. */
-export async function openStockOrders(db: D1Database, workOrderId: string): Promise<string[]> {
-  const res = await db
+export async function openStockOrders(rawDb: D1Database, workOrderId: string): Promise<string[]> {
+  const res = await freshReads(rawDb)
     .prepare(
       `SELECT w.production_order_id FROM work_order_cards w
          JOIN job_cards jc ON jc.id = w.job_card_id
@@ -612,6 +665,7 @@ const COUNTS_SQL = "(w.closed_reason IS NOT NULL OR (jc.id IS NOT NULL AND jc.st
 async function headerSql(db: D1Database): Promise<string> {
   const { cards, pos } = await sources(db);
   return `SELECT o.id, o.org_id, o.order_no, o.barcode_token, o.dept_code, o.source, o.created_at, o.created_by_name, o.sent_at,
+                 o.sent_by_name, o.cancelled_at, o.cancelled_by_name, o.due_date,
                  COALESCE(a.qty, 0) AS qty, COALESCE(a.done_qty, 0) AS done_qty, COALESCE(a.stock_qty, 0) AS stock_qty, a.first_due,
                  CASE WHEN o.cancelled_at IS NOT NULL OR COALESCE(a.qty, 0) = 0 THEN 'CANCELLED'
                       WHEN a.done_qty >= a.qty THEN 'DONE'
@@ -647,13 +701,18 @@ const toHeader = (r: Row): WorkOrderHeader => ({
   createdAt: str(col(r, "created_at")),
   createdByName: str(col(r, "created_by_name")),
   sentAt: str(col(r, "sent_at")) || null,
+  sentByName: str(col(r, "sent_by_name")),
+  cancelledAt: str(col(r, "cancelled_at")) || null,
+  cancelledByName: str(col(r, "cancelled_by_name")),
+  dueDate: str(col(r, "due_date")).slice(0, 10) || null,
   firstDue: str(col(r, "first_due")).slice(0, 10) || null,
 });
 
 export async function listWorkOrders(
-  db: D1Database, orgId: string,
+  rawDb: D1Database, orgId: string,
   f: { status: string; dept: string; q: string; page: number; limit: number },
 ): Promise<{ data: WorkOrderHeader[]; total: number }> {
+  const db = freshReads(rawDb);
   await ensureWorkOrderTables(db);
   const { cards: _cards, pos } = await sources(db);
   const where = ["t.org_id = ?"];
@@ -684,7 +743,8 @@ export async function listWorkOrders(
 }
 
 /** Many orders with their lines and cards, in the order asked for. */
-export async function loadWorkOrders(db: D1Database, orgId: string, ids: string[]): Promise<WorkOrderPrint[]> {
+export async function loadWorkOrders(rawDb: D1Database, orgId: string, ids: string[]): Promise<WorkOrderPrint[]> {
+  const db = freshReads(rawDb);
   await ensureWorkOrderTables(db);
   if (ids.length === 0) return [];
   const src = await sources(db);
@@ -727,7 +787,7 @@ export async function loadWorkOrders(db: D1Database, orgId: string, ids: string[
         const isDone = (r: Row) => ["COMPLETED", "TRANSFERRED"].includes(str(col(r, "card_status")));
         return {
           lineNo, wipCode: str(col(l, "wip_code")), partName: str(col(l, "part_name")), sizeLabel: str(col(l, "size_label")),
-          fabricCode: str(col(l, "fabric_code")), qty: sum(() => true), doneQty: sum(isDone),
+          fabricCode: str(col(l, "fabric_code")), special: str(l.special), qty: sum(() => true), doneQty: sum(isDone),
           forOrdersQty: sum((r) => !isStock(r)), stockQty: sum(isStock), barcode: formatWorkOrderCode(token, lineNo),
           cards: rows.map((r): WorkOrderCard => {
             const freed = str(col(r, "closed_reason")) === "FREED";
@@ -804,7 +864,8 @@ async function loadMaterials(db: D1Database, dept: string, workOrderId: string):
   });
 }
 
-export async function loadWorkOrderNumbers(db: D1Database, orgId: string, jobCardIds: string[]): Promise<WorkOrderNumbers> {
+export async function loadWorkOrderNumbers(rawDb: D1Database, orgId: string, jobCardIds: string[]): Promise<WorkOrderNumbers> {
+  const db = freshReads(rawDb);
   await ensureWorkOrderTables(db);
   const out: WorkOrderNumbers = {};
   for (const part of chunks([...new Set(jobCardIds)], 500)) {

@@ -28,3 +28,7 @@ An order line's record in `production_orders` keeps its name and number (SO-2612
 12. **Unchanged:** the P&L method for WIP and finished goods.
 13. **One order, one department** (owner 2026-12-24), as a purchase order has one supplier. Creating for several departments at once opens one order for each.
 14. **Everything works in bulk** (owner 2026-12-24): create, print, mark sent, cancel (`/bulk`, up to 100, each order on its own), and one scan can report many lines, each with its own count.
+15. **An order edit that would rebuild or remove cards on an open production order is refused** and names it: cancel the production order first. Price and date edits still save.
+16. **Stock is offered when it comes in, from anywhere** (stock-in, stock count, undo, cancel), and when an order becomes free to take it. Customers by delivery date first, extra pieces last, never back to the production order that just gave it up.
+17. **A cancelled extra piece** keeps the furthest finished step of each branch as WIP stock. It cannot be reopened. A production order with nothing unfinished cannot be cancelled.
+18. **A phone report** saves its plain pieces in one transaction; the unusual ones go one by one. If time runs out, the answer says what is left.

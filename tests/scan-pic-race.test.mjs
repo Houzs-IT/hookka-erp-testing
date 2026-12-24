@@ -81,7 +81,8 @@ function makeDb({ slots = [], cards = [], workers = [] } = {}) {
       return meta(1);
     }
     if (s.startsWith("INSERT INTO cost_ledger")) {
-      state.ledger.push({ refId: a[6], totalCostSen: a[5], workerId: a[8] ?? null });
+      // 14 values per row, in the order of LABOR_INSERT.
+      for (let i = 0; i < a.length; i += 14) state.ledger.push({ refId: a[i + 11], totalCostSen: a[i + 9], workerId: a[i + 13] ?? null });
       return meta(1);
     }
     throw new Error(`unstubbed SQL: ${s}`);

@@ -1,10 +1,13 @@
 // The spare WIP test database plus what the production order routes and the real
 // scan completion touch, and an app with both mounted.
+import test from "node:test";
+import assert from "node:assert/strict";
 import { Hono } from "hono";
-import { confirmOrder, openDb, seed } from "./_spare-wip-db.mjs";
+import { confirmOrder, hasSqlite, openDb, seed } from "./_spare-wip-db.mjs";
 import { workOrdersAdmin, workOrdersWorker } from "../src/api/routes/work-orders.ts";
 import productionOrders from "../src/api/routes/production-orders.ts";
 import adjustments from "../src/api/routes/stock-adjustments.ts";
+import sheetsSync from "../src/api/routes/sheets-sync.ts";
 import { todayYmdMalaysia } from "../src/api/lib/worker-penalties.ts";
 import { reconcileWip } from "../src/api/lib/wip-expected.ts";
 import { loadSpareRows, spareByCode } from "../src/api/lib/spare-wip-store.ts";
@@ -35,6 +38,7 @@ INSERT INTO purchase_order_items VALUES ('pi1', 'pu1', 'WEB', 'WEB - Elastic web
 CREATE TABLE supplier_material_bindings (supplier_id TEXT, material_code TEXT, is_main_supplier INTEGER, unit_price REAL, lead_time_days INTEGER, moq REAL);
 CREATE TABLE suppliers (id TEXT, name TEXT);
 CREATE TABLE job_card_events (id TEXT, job_card_id TEXT, production_order_id TEXT, event_type TEXT, payload TEXT, actor_user_id TEXT, actor_name TEXT, source TEXT, ts TEXT);
+CREATE TABLE outsource_issue_cards (issue_id TEXT, job_card_id TEXT, piece_no INTEGER, org_id TEXT);
 CREATE TABLE audit_events (id TEXT, actor_user_id TEXT, actor_user_name TEXT, actor_role TEXT, resource TEXT, resource_id TEXT, action TEXT, before_json TEXT, after_json TEXT, source TEXT, ip_address TEXT, user_agent TEXT);
 CREATE TABLE attendance_records (employee_id TEXT, date TEXT, clock_in TEXT, clock_out TEXT);
 CREATE TABLE dept_scan_events (workerid TEXT, date TEXT, departmentcode TEXT, atmin INTEGER, createdat TEXT);
@@ -83,10 +87,11 @@ export function appFor(db, { role = "SUPER_ADMIN" } = {}) {
   app.route("/api/work-orders", workOrdersAdmin);
   app.route("/api/production-orders", productionOrders);
   app.route("/adj", adjustments);
+  app.route("/sheets", sheetsSync);
   return async (method, path, body, headers = {}) => {
     const res = await app.request(
       path, { method, headers: { "Content-Type": "application/json", ...headers }, body: body && JSON.stringify(body) },
-      {}, { waitUntil(p) { p?.catch?.(() => {}); }, passThroughOnException() {} },
+      { SHEETS_SYNC_SECRET: "k" }, { waitUntil(p) { p?.catch?.(() => {}); }, passThroughOnException() {} },
     );
     return { status: res.status, body: await res.json() };
   };
@@ -117,3 +122,56 @@ export async function balance(db) {
     camel(all(db, "SELECT id, code, stock_qty FROM wip_items")), spareByCode(await loadSpareRows(db, "hookka")),
   ).rows;
 }
+
+// --- shortcuts the tests share ----------------------------------------------
+export const ARM = { code: "5531-1A(LHF)", size: "28" };
+export const T1 = { "x-worker-token": "t1" };
+export const T2 = { "x-worker-token": "t2" };
+let n = 0;
+export const rid = () => `req-${++n}`;
+
+export const t = (name, fn) =>
+  test(name, { skip: !hasSqlite && "needs node:sqlite" }, async () => {
+    const db = openWorkOrderDb();
+    await fn(db, appFor(db));
+  });
+
+export const ok = (r) => { assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 1500)); return r.body.data; };
+export const need = async (call, dept, part = "Left Arm") =>
+  (await call("GET", `/api/work-orders/need?dept=${dept}`)).body.data.find((r) => r.partName === part);
+export const create = (call, body) => call("POST", "/api/work-orders", { requestId: rid(), source: "MRP", ...body });
+/** Order `qty` of a part by its line on the need list. */
+export const make = async (call, dept, qty, more = {}) => {
+  const row = await need(call, dept, more.part);
+  const d = ok(await create(call, { dept, lines: [{ needKey: row.key, qty }], markSent: more.markSent, dueDate: more.dueDate }));
+  return ok(await call("GET", `/api/work-orders/${d.id}`));
+};
+export const arms = (db, poId, dept) =>
+  one(db, "SELECT * FROM job_cards WHERE production_order_id = ? AND wip_type = 'SOFA_ARMREST' AND wip_label LIKE '%Left Arm%' AND department_code = ?", poId, dept);
+export const poOf = (db, cardId) => one(db, "SELECT production_order_id AS p FROM job_cards WHERE id = ?", cardId).p;
+export const patch = (call, db, cardId, status, more = {}) =>
+  call("PATCH", `/api/production-orders/${poOf(db, cardId)}`, { jobCardId: cardId, status, completedDate: status === "COMPLETED" ? "2026-12-24" : "", ...more });
+/** Finish the wood and frame steps under every webbing card of an order. */
+export async function frames(call, db, doc) {
+  for (const card of doc.lines.flatMap((l) => l.cards)) {
+    for (const d of ["WOOD_CUT", "FRAMING"]) {
+      const c = arms(db, poOf(db, card.jobCardId), d);
+      if (c.status !== "COMPLETED") ok(await patch(call, db, c.id, "COMPLETED"));
+    }
+  }
+}
+export const status = (db, id) => one(db, "SELECT status FROM job_cards WHERE id = ?", id).status;
+export const webbing = (db) => one(db, "SELECT balance_qty AS q FROM raw_materials WHERE id = 'rm1'").q;
+export const spare = (db) => one(db, "SELECT COALESCE(SUM(qty), 0) AS q FROM spare_wip").q;
+export const count = (db, sql, ...a) => one(db, `SELECT COUNT(*) AS n FROM ${sql}`, ...a).n;
+export const cardIds = (doc, stock) => doc.lines.flatMap((l) => l.cards).filter((c) => c.isStock === stock).map((c) => c.jobCardId);
+/** Put pieces of the left arm into WIP stock by hand. */
+export async function stockIn(call, deptCode, qty) {
+  const o = (await call("GET", "/adj/spare-options?category=SOFA&model=5531")).body.data;
+  const r = await call("POST", "/adj/wip-bulk", { requestId: rid(), lines: [{
+    category: "SOFA", model: "5531", partId: o.parts.find((p) => p.partName === "Left Arm").id, direction: "IN", reason: "FOUND", qty, deptCode,
+  }] });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+}
+export const report = (call, doc, requestId, lines, h = T1) =>
+  call("POST", "/api/worker/work-order/complete", { code: doc.barcode, requestId, lines }, h);

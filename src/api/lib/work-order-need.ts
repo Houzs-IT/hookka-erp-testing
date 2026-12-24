@@ -11,6 +11,7 @@
 // ---------------------------------------------------------------------------
 import { HARD_DEPTS, STOCK_DEPTS } from "../../lib/work-order-code";
 import type { WorkOrderNeedRow } from "../../lib/work-order-types";
+import { freshReads } from "./db-reads";
 import { orderPartOf, loadProductModels } from "./order-part";
 import {
   cardsCoveredBy, isSoloBedModel, normalizeSpecial, partFromWipKey, spareFits,
@@ -111,7 +112,8 @@ export const byDue = (a: NeedOrder, b: NeedOrder): number =>
 const DONE = new Set(["COMPLETED", "TRANSFERRED"]);
 const GONE = new Set([...DONE, "CANCELLED"]);
 
-export async function loadNeed(db: D1Database, orgId: string): Promise<Map<string, NeedGroup>> {
+export async function loadNeed(rawDb: D1Database, orgId: string): Promise<Map<string, NeedGroup>> {
+  const db = freshReads(rawDb);
   await ensureWorkOrderTables(db);
   const [poRes, cardRes, soRes, onRes, models, partStock, spares] = await Promise.all([
     db.prepare("SELECT * FROM production_orders WHERE status IN ('PENDING', 'IN_PROGRESS')").all<Row>(),
@@ -229,7 +231,7 @@ export async function loadNeed(db: D1Database, orgId: string): Promise<Map<strin
           kind, open: [], sample: { card, order },
           row: {
             key: kind.key, wipCode: kind.wipCode, category: kind.category, model: kind.model, partName: kind.partName,
-            sizeLabel: kind.sizeLabel, fabricCode: kind.fabricCode, needQty: 0, stockQty: 0, onOrderQty: 0,
+            sizeLabel: kind.sizeLabel, fabricCode: kind.fabricCode, special: kind.special, needQty: 0, stockQty: 0, onOrderQty: 0,
             toMakeQty: 0, firstDue: null, orders: [],
           },
         };

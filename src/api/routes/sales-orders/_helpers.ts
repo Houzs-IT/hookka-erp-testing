@@ -793,6 +793,8 @@ export type SOCascadeResult = {
   actions: string[];
   affectedPoCount: number;
   affectedJcCount: number;
+  /** Spare pieces a cancel puts back, for the orders waiting for them. */
+  backInStock?: string[];
 };
 
 export async function cascadeSOStatusToPOs(
@@ -1032,6 +1034,7 @@ export async function cascadeSOStatusToPOs(
     const back = await planSpareReturn(db, by.orgId, { poIds }, "Order cancelled", by.actor);
     result.statements.push(...back.statements);
     result.actions.push(...describeReturn(back));
+    result.backInStock = back.returned.map((r) => r.wipCode);
     for (const p of affected) {
       result.statements.push(
         db

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { heldByOrders, openOrdersHolding } from "../../lib/work-order-tables";
 import type { Env } from "../../worker";
 import { requirePermission, requireAdmin } from "../../lib/rbac";
 import { generateFGUnitsForPO } from "../fg-units";
@@ -232,6 +233,8 @@ app.post("/backfill-fab-cut-merge", async (c) => {
   const errors: { mergeKey: string; error: string }[] = [];
   for (const plan of plans) {
     try {
+      const held = await openOrdersHolding(db, { jobCardIds: [plan.anchorJcId, ...plan.siblingJcIds] });
+      if (held.length > 0) throw new Error(heldByOrders(held));
       const stmts: D1PreparedStatement[] = [
         db
           // completedAt travels with completedDate in every statement that
@@ -765,6 +768,12 @@ app.post("/backfill-split-multi-qty", async (c) => {
     const items = itemsRes.results ?? [];
     if (items.length === 0) {
       skipped.push({ ...plan, skipReason: "Source SO has no items" });
+      continue;
+    }
+
+    const held = await openOrdersHolding(db, { salesOrderId: plan.sourceId });
+    if (held.length > 0) {
+      skipped.push({ ...plan, skipReason: heldByOrders(held) });
       continue;
     }
 
@@ -1602,6 +1611,8 @@ app.post("/backfill-pillow-packing-jc", async (c) => {
     }
 
     try {
+      const held = await openOrdersHolding(db, { jobCardIds: existing.map((jc) => jc.id) });
+      if (held.length > 0) throw new Error(heldByOrders(held));
       const stmts: D1PreparedStatement[] = [];
       // DELETE existing per-PO PACKING JCs.
       for (const jc of existing) {

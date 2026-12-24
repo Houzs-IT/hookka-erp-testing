@@ -46,6 +46,7 @@ import { ensureLaborPostMarksTable, ensureRmConsumeMarksTable } from "./po-cost-
 import { ensureJobCardCompletedAt } from "./job-card-completed-at";
 import { ensureWorkOrderTables, loadHeldCards } from "./work-order-tables";
 import { orderPartOf } from "./order-part";
+import { freshReads } from "./db-reads";
 import { docNoGuardStatements, withDocNoRetry } from "./doc-no-guard";
 import { mytYymm } from "../../lib/doc-number";
 import { todayYmdMY } from "../../lib/utils";
@@ -375,6 +376,8 @@ export type SpareAdjustmentLine = Partial<SpareLinePick> & {
   wipItemId?: string;
   category?: string;
   model?: string;
+  /** Read only together with `specs`: where this one line came from. */
+  ref?: string;
   direction: "IN" | "OUT";
   qty: number;
   reason: string;
@@ -395,6 +398,8 @@ export type SpareAdjustmentInput = {
   /** Server only, never from a request: the piece behind each line, already
    *  checked when it was ordered (an extra piece of a production order). */
   specs?: SpareSpec[];
+  /** More writes for the same transaction. Not run on a replay. */
+  also?: (saved: SpareAdjustmentSaved[]) => D1PreparedStatement[];
 };
 export type SpareAdjustmentOutcome =
   | { ok: true; replayed: boolean; saved: SpareAdjustmentSaved[] }
@@ -480,7 +485,7 @@ const isQtyRace = (e: unknown): boolean =>
   /CHECK constraint|check constraint/i.test(e instanceof Error ? e.message : String(e));
 
 /** Add to / take from a WIP balance, creating the row when there is none. */
-function wipDelta(
+export function wipDelta(
   db: D1Database, orgId: string, w: { code: string; type: string; dept: string; product: string }, delta: number,
 ): D1PreparedStatement {
   return db
@@ -501,9 +506,10 @@ function wipDelta(
  * its own `source`; it needs no other entry point.
  */
 export async function applySpareAdjustments(
-  db: D1Database,
+  rawDb: D1Database,
   input: SpareAdjustmentInput,
 ): Promise<SpareAdjustmentOutcome> {
+  const db = freshReads(rawDb);
   const { orgId, actor, lines } = input;
   const bad = (error: string, errors: SpareBatchError[] = [], status: 400 | 409 = 400) =>
     ({ ok: false as const, status, error, errors });
@@ -748,11 +754,12 @@ export async function applySpareAdjustments(
             )
             .bind(
               newId("spm"), orgId, orgId, keyOf.get(m.spareId) ?? "", a.direction, Math.abs(m.delta), a.id, a.reason,
-              a.notes || null, input.source?.type ?? "STOCK_ADJUSTMENT", input.source?.ref ?? a.adjNo,
+              a.notes || null, input.source?.type ?? "STOCK_ADJUSTMENT", (input.specs && lines[a.line - 1].ref) || input.source?.ref || a.adjNo,
               nowIso, actor.id, actor.name,
             ),
         ),
       ),
+      ...(input.also?.(saved) ?? []),
     ]);
   };
   try {
@@ -826,25 +833,30 @@ export function fabCutFor<
  * comes back in `failures` and the caller puts it on the order.
  */
 export async function allocateSpareToOrder(
-  db: D1Database,
-  input: { orgId: string; salesOrderId: string; actor: SpareActor; afterPo?: (poId: string) => Promise<void> },
+  rawDb: D1Database,
+  input: {
+    orgId: string; salesOrderId: string; actor: SpareActor; afterPo?: (poId: string) => Promise<void>;
+    /** Give to these production orders of it only. */
+    onlyPoIds?: string[];
+  },
 ): Promise<SpareAllocation> {
+  const db = freshReads(rawDb);
   const out: SpareAllocation = { used: [], failures: [] };
   try {
-    let spares = (await loadSpareRows(db, input.orgId, { withStockOnly: true })).filter((s) => s.autoMatch);
+    const [stock, so, poRes] = await Promise.all([
+      loadSpareRows(db, input.orgId, { withStockOnly: true }),
+      db.prepare(`SELECT * FROM sales_orders WHERE id = ?`).bind(input.salesOrderId).first<Row>(),
+      db
+        .prepare("SELECT * FROM production_orders WHERE salesOrderId = ? ORDER BY id")
+        .bind(input.salesOrderId)
+        .all<Row>(),
+    ]);
+    let spares = stock.filter((s) => s.autoMatch);
     if (spares.length === 0) return out;
-    const so = await db
-      .prepare(`SELECT * FROM sales_orders WHERE id = ?`)
-      .bind(input.salesOrderId)
-      .first<Row>();
     const soFlag = so ? so.isServiceOrder ?? pick(so, "is_service_order") : null;
     if (!so || ["CANCELLED", "ON_HOLD"].includes(str(so.status)) || soFlag === true || soFlag === 1) return out;
     const soNo = str(so.companySOId ?? pick(so, "company_so_id"));
 
-    const poRes = await db
-      .prepare("SELECT * FROM production_orders WHERE salesOrderId = ? ORDER BY id")
-      .bind(input.salesOrderId)
-      .all<Row>();
     const pos = (poRes.results ?? []).filter(
       (p) =>
         ["PENDING", "IN_PROGRESS"].includes(str(p.status)) &&
@@ -855,16 +867,19 @@ export async function allocateSpareToOrder(
     const field = (p: Row, camel: string): unknown =>
       p[camel] ?? p[camel.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`)];
     await ensureWorkOrderTables(db);
-    const cards = await loadCards(db, pos.map((p) => str(p.id)));
-    const held = await loadHeldCards(db, pos.map((p) => str(p.id)));
+    const [cards, held, catalog] = await Promise.all([
+      loadCards(db, pos.map((p) => str(p.id))),
+      loadHeldCards(db, pos.map((p) => str(p.id))),
+      loadSpareCatalog(db, input.orgId, {
+        productCodes: [...new Set(pos.map((p) => str(field(p, "productCode"))).filter(Boolean))],
+      }),
+    ]);
     /** Sent, or on an open production order: the floor is making it. */
     const onFloor = (c: Card): boolean => c.sent || held.has(c.id);
-    const catalog = await loadSpareCatalog(db, input.orgId, {
-      productCodes: [...new Set(pos.map((p) => str(field(p, "productCode"))).filter(Boolean))],
-    });
 
     for (const po of pos) {
       const poId = str(po.id);
+      if (input.onlyPoIds && !input.onlyPoIds.includes(poId)) continue;
       const poNo = str(field(po, "poNo"));
       const productCode = str(field(po, "productCode"));
       const product = catalog.products.find((p) => p.code === productCode);
@@ -1064,6 +1079,8 @@ export async function planSpareReturn(
   const plan: SpareReturnPlan = { statements: [], cardIds: [], returned: [], notReturned: [] };
   if ("poIds" in where && where.poIds.length === 0) return plan;
   await ensureSpareWipTables(db);
+  // The statements go into the caller's batch, so only the reads are wrapped.
+  const reads = freshReads(db);
   const [cond, binds]: [string, string[]] =
     "salesOrderId" in where
       ? ["u.sales_order_id = ?", [where.salesOrderId]]
@@ -1071,7 +1088,7 @@ export async function planSpareReturn(
         ? [`u.po_id IN (${where.poIds.map(() => "?").join(",")})`, where.poIds]
         : ["u.id IN (SELECT use_id FROM spare_wip_use_cards WHERE active = 1 AND job_card_id = ?)", [where.jobCardId]];
   const uses = (
-    await db
+    await reads
       .prepare(`SELECT u.* FROM spare_wip_uses u WHERE u.org_id = ? AND u.active = 1 AND ${cond}`)
       .bind(orgId, ...binds)
       .all<Row>()
@@ -1080,12 +1097,12 @@ export async function planSpareReturn(
 
   const useIds = uses.map((u) => str(u.id));
   const links = (
-    await db
+    await reads
       .prepare(`SELECT use_id, job_card_id FROM spare_wip_use_cards WHERE active = 1 AND use_id IN (${useIds.map(() => "?").join(",")})`)
       .bind(...useIds)
       .all<Row>()
   ).results ?? [];
-  const cards = await loadCards(db, [...new Set(uses.map((u) => str(pick(u, "po_id"))))]);
+  const cards = await loadCards(reads, [...new Set(uses.map((u) => str(pick(u, "po_id"))))]);
   const nowIso = new Date().toISOString();
 
   for (const u of uses) {
