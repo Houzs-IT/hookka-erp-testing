@@ -92,9 +92,8 @@ export function cachedAt(url: string | null): number | null {
 // dept sheet (measured), so ~60 MB at most. Lower it if tablets run short.
 const memCache = new Map<string, CacheEntry<unknown>>();
 const MEM_CACHE_MAX = 9;
-// Chrome's limit for a whole site, in characters. A longer body can never be
-// stored, so turning it back into a string only froze the page (~0.4 s for the
-// 76 MB production history).
+// Chrome's limit for a whole site, in characters. Stringifying a longer body
+// froze the page for a write that always fails.
 const LOCAL_STORAGE_MAX_CHARS = 5 * 1024 * 1024;
 
 function dropMemPrefix(prefix: string): void {

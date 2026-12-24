@@ -1139,7 +1139,7 @@ export default function ProductionPage({
   // with truly empty filter state. Resets on dept-tab change so navigating
   // to a different dept restores the first-visit hide-COMPLETED default.
   const [clearAllActive, setClearAllActive] = useState(false);
-  // The whole history is ~76 MB and ~18 s on prod, so only the "Load all
+  // The whole history is the slowest request here, so only the "Load all
   // history" button asks for it. "Clear all" resets filters and nothing else.
   const [loadHistory, setLoadHistory] = useState(false);
   // Phase 4 (2026-05-24): drop COMPLETED / TRANSFERRED / CANCELLED rows at
@@ -1177,9 +1177,8 @@ export default function ProductionPage({
   // is searching for. Send NO date window while a search is active so the
   // match survives the server's dueFrom/dueTo filter (gate 2 of 3).
   const dueFrag = serverSearch ? "" : dueQueryFrag;
-  // Overview draws only a few card fields; the server leaves the rest out of the
-  // whole history (about half of 76 MB). Overview mode only: "full" mode's
-  // department tabs draw this same list and need every field.
+  // Overview mode only: "full" mode's department tabs draw this same list and
+  // need every card field.
   const cardsFrag = fullHistory && mode === "overview" ? "&cards=overview" : "";
   const baseUrl =
     mode === "dept" && deptCode

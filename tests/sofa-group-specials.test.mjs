@@ -42,7 +42,7 @@ test("group key = parent doc + base model + fabric", () => {
 test("Fab Cut row, its sticker and the API read the group special", () => {
   const core = readFileSync(new URL("../src/pages/production/baserows-core.ts", import.meta.url), "utf8");
   assert.match(core, /jc\.departmentCode === "FAB_CUT" && o\.groupSpecialOrder\) \|\| o\.specialOrder/);
-  // The sticker is built from that row; the Overview copy nothing drew was removed 2026-12-25.
+  // The sticker is built from that row.
   const stickers = readFileSync(new URL("../src/lib/jobcard-stickers.ts", import.meta.url), "utf8");
   assert.match(stickers, /specialOrder: \w+\.specialOrder/);
   const helpers = readFileSync(new URL("../src/api/routes/production-orders/_helpers.ts", import.meta.url), "utf8");

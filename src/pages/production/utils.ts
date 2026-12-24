@@ -149,8 +149,8 @@ export type FabCutGroupOrder<J extends { departmentCode: string }> = {
 const fabCutGroupId = (o: FabCutGroupOrder<{ departmentCode: string }>): string =>
   o.companySOId || o.salesOrderId || o.companyCOId || o.consignmentOrderId || "";
 
-// Positions of each group's orders, built once per list: the Overview asks for
-// every order, and re-scanning 7,900 orders each time took up to 0.5 s.
+// Positions of each group's orders, built once per list, because the Overview
+// asks for every order.
 // Keyed on the array itself, so a list must be replaced, never edited in place.
 const fabCutGroups = new WeakMap<object, Map<string, number[]>>();
 function positionsByGroup(allOrders: FabCutGroupOrder<{ departmentCode: string }>[]): Map<string, number[]> {

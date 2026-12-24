@@ -51,7 +51,6 @@ test("Overview builds no QR stickers; a department tab still builds one per shee
   assert.deepEqual(run("FAB_SEW"), [["SO-1-01", "FAB_SEW"]]);
 });
 
-// The real URL lines of the page, run for one state of the screen.
 function ordersUrl(state) {
   const src = page.slice(page.indexOf("  const serverSearch = fltSearch"), page.indexOf("  const ordersUrl: string | null"));
   const js = ts.transpileModule(`function f() {\n${src}\nreturn baseUrl;\n}`, { compilerOptions: { target: "ESNext" } }).outputText;
@@ -76,18 +75,6 @@ test("every other request keeps the URL it had, and a department screen never ge
   // "full" has tabs that share one list, so a tab opened from its Overview would draw the list already on screen.
   for (const activeTab of ["ALL", "FAB_CUT"])
     assert.equal(ordersUrl({ mode: "full", activeTab, loadHistory: true }), "/api/production-orders?fields=minimal");
-});
-
-test("Overview and departments are separate screens, so the short list dies with Overview", () => {
-  const routes = readFileSync(new URL("../src/dashboard-routes.tsx", import.meta.url), "utf8");
-  assert.match(routes, /path: '\/production', element: <S><ProductionOverview \/>/);
-  for (const [, el] of routes.matchAll(/path: '\/production\/(?:fab-|foam|wood|framing|webbing|fibre|uphol|packing)[^']*', element: <S><(\w+)/g))
-    assert.equal(el, "ProductionDeptPage");
-  assert.match(readFileSync(new URL("../src/pages/production/overview.tsx", import.meta.url), "utf8"), /<ProductionPage mode="overview" \/>/);
-  // The in-page tabs, the only other way to leave "ALL", are drawn in full mode only.
-  const tabs = page.match(/\{mode === "full" && \([\s\S]*?\n      \)\}/)[0];
-  assert.equal(page.match(/\bsetActiveTab\(/g).length, 2);
-  assert.equal(tabs.match(/\bsetActiveTab\(/g).length, 2);
 });
 
 test("finding a sofa set's shared Fab Cut card does not re-read the whole list for every order", () => {

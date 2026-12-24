@@ -1,6 +1,5 @@
 // A body over the localStorage quota (the /production history is 76 MB) used to be turned into
 // a string only for the write to fail, ~0.4 s of frozen page. It must go straight to memory.
-// Renders the real hook with react-dom in node, like production-poll-skip-inflight.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
 
