@@ -44,6 +44,7 @@ import {
   invoicePriceEditSeed,
 } from "@/lib/invoice-line-price";
 import { useToast } from "@/components/ui/toast";
+import { loadInvoicePrintExtras } from "@/lib/print-invoice";
 import { moneyFieldToSen, firstMoneyFieldError } from "@/lib/money-field";
 // Review C1-5: photos / videos / PDFs on the invoice and on each line (a line
 // also shows its DO line's and SO line's files, read-only).
@@ -286,21 +287,14 @@ export default function InvoiceDetailPage() {
   // (Print / Download / Open in new tab) — no popup, so nothing to block.
   const printInvoicePdf = async (mode: "download" | "view" = "download") => {
     if (!invoice) return;
-    let extras: import("@/lib/generate-invoice-pdf").InvoicePrintExtras = {};
     try {
-      const r = await fetch(
-        `/api/invoices/${encodeURIComponent(String(id))}/print-extras`,
-      );
-      const j = (await r.json()) as {
-        success?: boolean;
-        data?: import("@/lib/generate-invoice-pdf").InvoicePrintExtras;
-      };
-      if (j?.success && j.data) extras = j.data;
-    } catch {
-      /* graceful — PDF still renders without extras */
+      const extras = (await loadInvoicePrintExtras(String(id))) ?? {};
+      const { downloadUnifiedInvoicePdf } = await import("@/lib/unified-doc-download");
+      await downloadUnifiedInvoicePdf(invoice, extras, mode);
+    } catch (e) {
+      console.error("[invoice] PDF failed:", e);
+      setToast("The PDF was not made. Please try again.");
     }
-    const { downloadUnifiedInvoicePdf } = await import("@/lib/unified-doc-download");
-    await downloadUnifiedInvoicePdf(invoice, extras, mode);
   };
 
   const sendInvoice = async () => {

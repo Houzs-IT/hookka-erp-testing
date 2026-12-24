@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useEffect } from "react";
+import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { isInvoiceableDo } from "@/lib/invoiceable-do";
@@ -34,6 +34,7 @@ import { useToast } from "@/components/ui/toast";
 import { paymentRefusalText } from "@/lib/humanize-error";
 import { moneyFieldToSen, firstMoneyFieldError } from "@/lib/money-field";
 import { buildInvoiceDetailRows } from "@/lib/invoice-detail-export";
+import { loadInvoiceForPrint, printInvoiceById, type InvoicePrintItem } from "@/lib/print-invoice";
 import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { DocImportDialog } from "@/components/doc-import-dialog";
 
@@ -531,51 +532,26 @@ export default function InvoicesPage() {
       const ordered = [...selectedInvoices].sort((a, b) =>
         String(a.invoiceNo || "").localeCompare(String(b.invoiceNo || ""))
       );
-      type CombinedItem = Parameters<
-        typeof import("@/lib/unified-doc-download").downloadCombinedUnifiedInvoicePdf
-      >[0][number];
-      const items: CombinedItem[] = [];
+      const items: InvoicePrintItem[] = [];
+      const failed: string[] = [];
       const CHUNK = 5;
       for (let i = 0; i < ordered.length; i += CHUNK) {
-        const fetched = await Promise.all(
-          ordered.slice(i, i + CHUNK).map(async (sel) => {
-            const [invRes, exRes] = await Promise.all([
-              fetch(`/api/invoices/${encodeURIComponent(sel.id)}`, {
-                credentials: "include",
-              }),
-              fetch(
-                `/api/invoices/${encodeURIComponent(sel.id)}/print-extras`,
-                { credentials: "include" }
-              ),
-            ]);
-            const invJson = (await invRes.json()) as {
-              data?: CombinedItem["invoice"];
-            };
-            const invoice = invJson?.data ?? null;
-            let extras: CombinedItem["extras"] = undefined;
-            try {
-              const ej = (await exRes.json()) as {
-                success?: boolean;
-                data?: CombinedItem["extras"];
-              };
-              if (ej?.success && ej.data) extras = ej.data;
-            } catch {
-              /* extras are optional — PDF still renders without them */
-            }
-            return invoice ? { invoice, extras } : null;
-          })
-        );
-        for (const f of fetched) if (f) items.push(f);
+        const part = ordered.slice(i, i + CHUNK);
+        const got = await Promise.allSettled(part.map((sel) => loadInvoiceForPrint(sel.id)));
+        got.forEach((r, k) => {
+          if (r.status === "fulfilled") items.push(r.value);
+          else failed.push(part[k].invoiceNo || part[k].id);
+        });
       }
-      if (items.length === 0) return;
-      const { downloadCombinedUnifiedInvoicePdf } = await import(
-        "@/lib/unified-doc-download"
-      );
-      await downloadCombinedUnifiedInvoicePdf(
-        items,
-        `Invoices-${items.length}.pdf`
-      );
-    } catch {
+      if (items.length > 0) {
+        const { downloadCombinedUnifiedInvoicePdf } = await import("@/lib/unified-doc-download");
+        await downloadCombinedUnifiedInvoicePdf(items, `Invoices-${items.length}.pdf`);
+      }
+      if (failed.length > 0) {
+        toast.error(`${items.length > 0 ? "Not in the file" : "No file was made. Could not load"}: ${failed.join(", ")}. Please print them again.`);
+      }
+    } catch (e) {
+      console.error("[invoices] bulk PDF failed:", e);
       toast.error("Couldn't make the PDF. Please try again.");
     } finally {
       setDownloadingPdf(false);
@@ -691,9 +667,23 @@ export default function InvoicesPage() {
     { key: "status", label: "Status", type: "status", width: "110px", sortable: true },
   ], []);
 
+  const printingId = useRef<string | null>(null);
+  const printRow = useCallback(async (row: Invoice) => {
+    if (printingId.current) return; // a second click while one is being made
+    printingId.current = row.id;
+    try {
+      await printInvoiceById(row.id, "view");
+    } catch (e) {
+      console.error("[invoices] PDF failed:", e);
+      toast.error(`${row.invoiceNo}: the PDF was not made. Please try again.`);
+    } finally {
+      printingId.current = null;
+    }
+  }, [toast]);
+
   const invoiceGridContextMenu = useCallback((row: Invoice): ContextMenuItem[] => [
     { label: "View", action: () => navigate(`/invoices/${row.id}`) },
-    { label: "Print Invoice", action: () => navigate(`/invoices/${row.id}`) },
+    { label: "Print Invoice", action: () => void printRow(row) },
     { label: "", separator: true, action: () => {} },
     { label: "Record Payment", action: () => {
         const balance = row.totalSen - row.paidAmount;
@@ -711,7 +701,7 @@ export default function InvoicesPage() {
     },
     { label: "", separator: true, action: () => {} },
     { label: "Refresh", action: () => { refreshInvoices(); refreshInvStats(); } },
-  ], [navigate, refreshInvoices, refreshInvStats]);
+  ], [navigate, refreshInvoices, refreshInvStats, printRow]);
 
   // 2026-06-04: removed the full-page `if (loading) return <Loading…>` gate.
   // It blanked the WHOLE page (no header / KPI cards / tabs) on cold load.
