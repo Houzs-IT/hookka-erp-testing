@@ -2,7 +2,8 @@
 // Packing sheet's own Search box (BUG-2026-12-24-893).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { foundByNumber, orderNumberTerm, shownOrderNo } from "../src/pages/production/sheet-search.ts";
+import { foundByNumber, orderNumberTerm, sheetEmptyMessage, shownOrderNo } from "../src/pages/production/sheet-search.ts";
+import { fetchFilteredPOs } from "../src/api/routes/production-orders/_helpers.ts";
 
 test("only a number is asked from the server", () => {
   assert.equal(orderNumberTerm(" 2612-394 "), "2612-394");
@@ -23,4 +24,42 @@ test("a bed from stock shows the customer's order number", () => {
   assert.equal(shownOrderNo({ soId: "SOH-2612-020-01", salesOrderNo: "SO-2612-394" }), "SO-2612-394");
   assert.equal(shownOrderNo({ soId: "SOH-2612-020-01", salesOrderNo: "" }), "SOH-2612-020-01");
   assert.equal(shownOrderNo({ soId: "SO-2612-394-01", salesOrderNo: "SO-2612-394" }), "SO-2612-394-01");
+});
+
+test("an empty sheet says it is searching until the answer is in", () => {
+  const s = { dept: "Packing", typed: "2612-394", asked: "2612-394", loading: false, searching: false, failed: false };
+  assert.equal(sheetEmptyMessage(s), "No job cards in Packing.");
+  assert.equal(sheetEmptyMessage({ ...s, searching: true }), "Searching 2612-394…");
+  assert.equal(sheetEmptyMessage({ ...s, asked: "" }), "Searching 2612-394…"); // typed a moment ago
+  assert.match(sheetEmptyMessage({ ...s, failed: true }), /Could not search/);
+  assert.equal(sheetEmptyMessage({ ...s, typed: "houzs", asked: "", searching: true }), "No job cards in Packing.");
+  assert.equal(sheetEmptyMessage({ ...s, loading: true }), "Loading Packing…");
+});
+
+test("a search on a department page reads the cards of the found orders only", async () => {
+  for (const [dept, cardBinds] of [["PACKING", ["po-1", "hookka", "PACKING", "PACKING", "PACKING"]], ["FAB_CUT", ["po-1", "hookka"]]]) {
+    const ran = [];
+    const db = {
+      prepare(sql) {
+        let binds = [];
+        const st = {
+          bind(...b) { binds = b; return st; },
+          async all() {
+            ran.push({ sql, binds });
+            assert.equal((sql.match(/\?/g) ?? []).length, binds.length, sql);
+            if (/^SELECT \* FROM production_orders WHERE/.test(sql)) return { results: [{ id: "po-1", poNo: "SOH-2612-020-01", status: "COMPLETED", quantity: 1 }] };
+            if (/^SELECT \* FROM job_cards/.test(sql)) return { results: [{ id: "jc-1", productionOrderId: "po-1", departmentCode: dept, status: "COMPLETED" }] };
+            return { results: [] };
+          },
+          async first() { return null; },
+        };
+        return st;
+      },
+    };
+    const out = await fetchFilteredPOs(db, "hookka", null, true, false, true, dept, null, null, null, false, null, null, "2612-394", 200);
+    assert.deepEqual(out.map((o) => [o.id, o.jobCards.map((j) => j.id)]), [["po-1", ["jc-1"]]]);
+    const cards = ran.filter((r) => /^SELECT \* FROM job_cards/.test(r.sql));
+    assert.equal(cards.length, 1);
+    assert.deepEqual(cards[0].binds, cardBinds);
+  }
 });

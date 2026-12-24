@@ -1,5 +1,5 @@
 import { useDebounced } from "@/pages/m/lib/use-debounced";
-import { foundByNumber, orderNumberTerm, shownOrderNo } from "./sheet-search";
+import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage } from "./sheet-search";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
 import { usePermissions } from "@/lib/use-permission";
 import { createPortal } from "react-dom";
@@ -1180,7 +1180,7 @@ export default function ProductionPage({
   // not loaded, so they are asked for by that number (sheet-search.ts).
   const [gridSearch, setGridSearch] = useState("");
   const numberTerm = orderNumberTerm(useDebounced(gridSearch, 400));
-  const { data: foundResp } = useCachedJson<{ data?: ProductionOrder[] }>(
+  const { data: foundResp, loading: finding, error: findError } = useCachedJson<{ data?: ProductionOrder[] }>(
     mode === "dept" && deptCode && datesSeeded && numberTerm && !serverSearch
       ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}&q=${encodeURIComponent(numberTerm)}`
       : null,
@@ -7659,7 +7659,10 @@ export default function ProductionPage({
             keyField="id"
             stickyHeader
             maxHeight="calc(100vh - 300px)"
-            emptyMessage={loading ? `Loading ${activeDept.name}…` : `No job cards in ${activeDept.name}.`}
+            emptyMessage={sheetEmptyMessage({
+              dept: activeDept.name, typed: gridSearch, asked: numberTerm,
+              loading, searching: finding || baserowsPending, failed: !!findError,
+            })}
             onDoubleClick={(row) => {
               if (row.salesOrderId) navigate(`/sales/${row.salesOrderId}`);
               else if (row.consignmentOrderId) navigate(`/consignment/${row.consignmentOrderId}`);
