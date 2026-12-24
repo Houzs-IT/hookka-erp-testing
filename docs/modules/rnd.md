@@ -44,10 +44,10 @@ Tracks new-model development as **R&D Projects** moving through a staged pipelin
 - **Every physical column is snake_case** (`tests/db-schema.json`): `actual_cost`, `product_category`, `project_type`, `production_bom`, `source_price_sen`, `target_selling_price_sen`, `target_material_cost_sen`, `started_at`, `manual_labour_cost_sen`, and on `rd_team_members` `employment_type` / `hourly_rate_sen` / `monthly_fixed_cost_sen`. What is camelCase is the **identifier the route SQL writes** (`SET actualCost = ?`), which `src/api/lib/column-rename-map.json` rewrites to the snake_case column — the pricing-target cols simply have no camelCase alias and are written snake_case directly.
 
 ## Core flows
-1. **Create project** — `app.post("/")` `rd-projects.ts:383`. Seeds `milestones` from the stage list; writes pricing-target snake_case cols. Surfaced from `CreateProjectDialog` (`index.tsx:986`).
+1. **Create project** — `app.post("/")` `rd-projects.ts:400`. Seeds `milestones` from the stage list; writes pricing-target snake_case cols. Surfaced from `CreateProjectDialog` (`index.tsx:986`).
 2. **Status transitions** — dedicated endpoints, NOT raw PUT: start `:796` (sets `status=ACTIVE`, `started_at`), hold `:862`, resume `:915`, complete `:976`, move-to-draft `:1038` (clears `started_at`), reopen `:1098`. Status model: DRAFT / ACTIVE / ON_HOLD / COMPLETED / CANCELLED.
-3. **Issue material** — `app.post("/:id/issue-material")` `rd-projects.ts:1157` (and issuances `:1403`, batch `:1555`). Inserts `stock_movements` (`:1224`, `:1460`, `:1699`), inserts `rd_material_issuances`, then recomputes `actualCost` from the table sum (`UPDATE rd_projects SET actualCost` at `:1281`, `:1512`, `:1768` — one per entry point).
-4. **Reverse issuance** — `app.delete("/:id/issuances/:issuanceId")` `rd-projects.ts:1807`. Reversing `stock_movement` (`:1852`) + deletes the issuance row + recomputes `actualCost` (`:1883`).
+3. **Issue material** — `app.post("/:id/issue-material")` `rd-projects.ts:1179` (and issuances `:1403`, batch `:1555`). Inserts `stock_movements` (`:1224`, `:1460`, `:1699`), inserts `rd_material_issuances`, then recomputes `actualCost` from the table sum (`UPDATE rd_projects SET actualCost` at `:1281`, `:1512`, `:1768` — one per entry point).
+4. **Reverse issuance** — `app.delete("/:id/issuances/:issuanceId")` `rd-projects.ts:1829`. Reversing `stock_movement` (`:1852`) + deletes the issuance row + recomputes `actualCost` (`:1883`).
 5. **Labour cost** — `computeLabourCostSummary` `rd-projects.ts:259` derives `laborCostSen` (FT hours*rate) + `partTimeFixedCostSen` (distinct PT `monthlyFixedCostSen`); `manual_labour_cost_sen` overrides via `app.patch("/:id/labour-cost")` `:2172`. Log via `app.post("/:id/labour-hours")` `:2048`.
 
 ## Key functions / sections (locate-to-function)
@@ -62,13 +62,13 @@ Tracks new-model development as **R&D Projects** moving through a staged pipelin
 | `makeBlankIssuanceLine` / `MilestoneStatusChip` | `src/pages/rd/detail.tsx:135 / 154` | Issuance-line factory + milestone chip |
 | `getProjectHealth` / `getMilestoneHealth` | `src/pages/rd/health.ts:63 / 103` | Schedule/budget health scoring |
 | `RDMaintenancePage` | `src/pages/rd/maintenance.tsx:94` | Team Members CRUD grid |
-| `app.post("/")` (create) | `src/api/routes/rd-projects.ts:383` | Create project + seed milestones |
-| `app.put("/:id")` (edit) | `src/api/routes/rd-projects.ts:543` | Edit project (actualCost owned by issuance endpoints) |
-| start/hold/resume/complete/move-to-draft/reopen | `rd-projects.ts:796 / 862 / 915 / 976 / 1038 / 1098` | Status transitions (keep audit + started_at consistent) |
-| `app.post("/:id/issue-material")` | `src/api/routes/rd-projects.ts:1157` | Issue material → stock_movements + actualCost |
-| `app.delete("/:id/issuances/:issuanceId")` | `src/api/routes/rd-projects.ts:1807` | Reverse issuance (clean rollback) |
+| `app.post("/")` (create) | `src/api/routes/rd-projects.ts:400` | Create project + seed milestones |
+| `app.put("/:id")` (edit) | `src/api/routes/rd-projects.ts:561` | Edit project (actualCost owned by issuance endpoints) |
+| start/hold/resume/complete/move-to-draft/reopen | `rd-projects.ts:818 / 884 / 937 / 998 / 1060 / 1120` | Status transitions (keep audit + started_at consistent) |
+| `app.post("/:id/issue-material")` | `src/api/routes/rd-projects.ts:1179` | Issue material → stock_movements + actualCost |
+| `app.delete("/:id/issuances/:issuanceId")` | `src/api/routes/rd-projects.ts:1829` | Reverse issuance (clean rollback) |
 | `computeLabourCostSummary` | `src/api/routes/rd-projects.ts:259` | FT-hourly + PT-fixed labour summary |
-| `app.patch("/:id/labour-cost")` | `src/api/routes/rd-projects.ts:2172` | Set/clear manual labour override |
+| `app.patch("/:id/labour-cost")` | `src/api/routes/rd-projects.ts:2194` | Set/clear manual labour override |
 | R&D Team Members CRUD | `src/api/routes/rd-team-members.ts:61 / 77 / 180 / 275` | GET / POST / PUT / DELETE |
 
 ## Gotchas
@@ -82,7 +82,7 @@ Tracks new-model development as **R&D Projects** moving through a staged pipelin
 - **No automated tests cover R&D** — verify lifecycle + issuance changes manually on prod (read AND write path) before shipping.
 
 ## Common tasks (mini-playbook)
-- **Add a field to a project** → snake_case column (+ `column-rename-map.json` if camelCase); persist in `app.post("/")` (`rd-projects.ts:383`) and `app.put("/:id")` (`:543`); surface in `rowToProject` (`:115`); render in `detail.tsx:226` and the Edit Project modal (`detail.tsx:2454`).
+- **Add a field to a project** → snake_case column (+ `column-rename-map.json` if camelCase); persist in `app.post("/")` (`rd-projects.ts:400`) and `app.put("/:id")` (`:543`); surface in `rowToProject` (`:115`); render in `detail.tsx:226` and the Edit Project modal (`detail.tsx:2454`).
 - **Add / change a status transition** → add a dedicated `app.post("/:id/<action>")` endpoint alongside `:796-1098`; keep `started_at` + audit consistent; wire a status button in the action block at `detail.tsx:1795-1860` (handlers `handleComplete` `:450`, `handleHold` `:483`, `handleResume` `:489`). Never mutate status via raw PUT.
 - **Touch material issuance** → edit `issue-material` (`:1157`) / issuances (`:1403`) / reversal (`:1807`); ALWAYS pair the `stock_movements` write with the `rd_material_issuances` row and the `actualCost` recompute — all three or none.
 - **Adjust labour cost rules** → change `computeLabourCostSummary` (`rd-projects.ts:259`); team-member rates live in `rd-team-members.ts` (GET `:61` / POST `:77` / PUT `:180` / DELETE `:275`) + grid `maintenance.tsx:94`.
