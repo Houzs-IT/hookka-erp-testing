@@ -395,16 +395,9 @@ function rowToApi(
   row: ServiceCaseRow,
   orders: ServiceOrderRow[] = [],
   svOrders: SvOrderRow[] = [],
-  // issue_photos is a JSON array of base64 data URIs — 500 cases of these is
-  // ~13 MB on the LIST endpoint (perf audit 2026-07-31), and the list never
-  // renders full photos (only the detail page does). omitPhotos drops them from
-  // the list payload (a photoCount is still surfaced so the UI can show "N
-  // photos" if it wants). The detail endpoint calls rowToApi WITHOUT this, so
-  // the full photos still load when a case is opened.
-  opts: { omitPhotos?: boolean } = {},
 ) {
   let photos: string[] = [];
-  if (!opts.omitPhotos && row.issuePhotos) {
+  if (row.issuePhotos) {
     try {
       const parsed = JSON.parse(row.issuePhotos);
       if (Array.isArray(parsed)) photos = parsed.map(String);
@@ -527,6 +520,13 @@ function rowToApi(
 // ---------------------------------------------------------------------------
 // GET /api/service-cases
 // ---------------------------------------------------------------------------
+// base64 photos must not leave the database (BUG-2026-12-24-891). Physical names.
+const LIST_COLUMNS_WITHOUT_PHOTOS = `id, case_no, source_type, source_id, source_no, customer_id, customer_name,
+  customer_state, issue_description, action_log, root_cause_category, root_cause_notes,
+  root_cause_details, responsibleunit, investigatingat, rootcauses, affected_product_ids,
+  prevention_action, prevention_status, prevention_owner, status, pre_cancel_status,
+  external_ref, created_by, created_by_name, created_at, closed_at, notes`;
+
 app.get("/", async (c) => {
   const status = c.req.query("status");
   const customerId = c.req.query("customerId");
@@ -554,8 +554,10 @@ app.get("/", async (c) => {
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
 
+  // The column list names runtime-added columns, so they must exist first.
+  await ensureCaseLinkColumns(c.var.DB);
   const [caseRes, orderRes, svOrders] = await Promise.all([
-    c.var.DB.prepare(`SELECT * FROM service_cases ${where} ORDER BY created_at DESC LIMIT 501`)
+    c.var.DB.prepare(`SELECT ${LIST_COLUMNS_WITHOUT_PHOTOS} FROM service_cases ${where} ORDER BY created_at DESC LIMIT 501`)
       .bind(...params)
       .all<ServiceCaseRow>(),
     c.var.DB.prepare("SELECT id, serviceOrderNo, caseId, sourceType, sourceId, sourceNo, customerId, customerName, mode, status, createdBy, createdByName, created_at as createdAt, closedAt, notes FROM service_orders").all<ServiceOrderRow>(),
@@ -564,9 +566,7 @@ app.get("/", async (c) => {
   const caseRows = capList(c, caseRes.results, 500);
   const poBySource = await loadCustomerPoBySource(c.var.DB, caseRows);
   const data = caseRows.map((r) => ({
-    // omitPhotos: the list never renders full photos (only the detail page
-    // does), and 500 cases of base64 issue_photos was ~13 MB (perf 2026-07-31).
-    ...rowToApi(r, orderRes.results ?? [], svOrders, { omitPhotos: true }),
+    ...rowToApi(r, orderRes.results ?? [], svOrders),
     customerPO: poBySource.get(r.sourceId ?? "") ?? "",
   }));
   return c.json({ success: true, data, total: data.length });
