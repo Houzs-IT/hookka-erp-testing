@@ -39,6 +39,7 @@ import {
   serializeCustomSpecials,
 } from "./sales-orders/_helpers";
 import { emitAudit, buildAuditStatement } from "../lib/audit";
+import { lineFields } from "../lib/audit-lines";
 import { requirePermission } from "../lib/rbac";
 import { customerScopeSql } from "../lib/customer-scope";
 import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
@@ -263,6 +264,12 @@ function rowToCO(row: ConsignmentOrderRow, items: ConsignmentOrderItemRow[]) {
       .sort((a, b) => a.lineNo - b.lineNo)
       .map(rowToItem),
   };
+}
+
+/** What the history keeps: the header, and one field per line. */
+function coForHistory(row: ConsignmentOrderRow, items: ConsignmentOrderItemRow[]) {
+  const { items: lines, ...head } = rowToCO(row, items);
+  return { ...head, ...lineFields(lines, (l) => `Line ${l.lineNo} ${l.productCode}`, ["fabricCode", "sizeLabel", "quantity", "unitPriceSen", "discountSen", "lineTotalSen", "specialOrder", "notes"]) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1007,6 +1014,7 @@ app.post("/", async (c) => {
         500,
       );
     }
+    await emitAudit(c, { resource: "consignment-orders", resourceId: id, action: "create", after: coForHistory(created, itemRows) });
     return c.json({ success: true, data: rowToCO(created, itemRows) }, 201);
   } catch (err) {
     // Surface the real failure — DB constraint violations, missing FKs,
@@ -1780,6 +1788,9 @@ app.post("/:id/confirm", async (c) => {
   if (stmts.length > 0) {
     await c.var.DB.batch(stmts);
   }
+  if (!result.preExisting) {
+    await emitAudit(c, { resource: "consignment-orders", resourceId: id, action: "confirm", before: { status: orderRow.status }, after: { status: "CONFIRMED" } });
+  }
 
   return c.json({
     success: true,
@@ -1820,6 +1831,12 @@ app.put("/:id", async (c) => {
         404,
       );
     }
+
+    // Read only for the history, so a failure here never stops the save: null = lines left out.
+    const itemsBefore = await c.var.DB.prepare("SELECT * FROM consignment_order_items WHERE consignmentOrderId = ?")
+      .bind(id)
+      .all<ConsignmentOrderItemRow>()
+      .then((r) => r.results ?? [], () => null);
 
     const body = await c.req.json();
     const isStatusOnly =
@@ -2455,6 +2472,11 @@ app.put("/:id", async (c) => {
         500,
       );
     }
+    await emitAudit(c, {
+      resource: "consignment-orders", resourceId: id, action: "update",
+      before: coForHistory(existing, itemsBefore ?? []),
+      after: coForHistory(updated, itemsBefore ? (items.results ?? []) : []),
+    });
     return c.json({
       success: true,
       data: rowToCO(updated, items.results ?? []),
@@ -2605,6 +2627,7 @@ app.post("/:id/cancel", async (c) => {
       500,
     );
   }
+  await emitAudit(c, { resource: "consignment-orders", resourceId: id, action: "cancel", before: { status: existing.status }, after: { status: updated.status } });
   return c.json({
     success: true,
     data: rowToCO(updated, items.results ?? []),
@@ -2970,10 +2993,10 @@ app.delete("/:id", async (c) => {
   // does, so without an org predicate a foreign id would fall through to the
   // unconditional `DELETE ... WHERE id = ?` at the bottom.
   const existing = await c.var.DB.prepare(
-    "SELECT status FROM consignment_orders WHERE id = ? AND orgId = ?",
+    "SELECT * FROM consignment_orders WHERE id = ? AND orgId = ?",
   )
     .bind(id, getOrgId(c))
-    .first<{ status: string }>();
+    .first<ConsignmentOrderRow>();
   if (!existing) {
     return c.json(
       { success: false, error: "Consignment order not found" },
@@ -2992,6 +3015,7 @@ app.delete("/:id", async (c) => {
   await c.var.DB.prepare("DELETE FROM consignment_orders WHERE id = ?")
     .bind(id)
     .run();
+  await emitAudit(c, { resource: "consignment-orders", resourceId: id, action: "delete", before: coForHistory(existing, []) });
   return c.json({ success: true });
 });
 

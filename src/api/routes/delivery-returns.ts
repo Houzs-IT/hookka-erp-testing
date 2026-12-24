@@ -17,6 +17,7 @@ import { requirePermission } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
 import { customerScopeSql } from "../lib/customer-scope";
 import { getOrgId } from "../lib/tenant";
+import { emitAudit } from "../lib/audit";
 import { reverseFGForDeliveryReturn, undoFGForDeliveryReturn } from "../lib/do-cost-cascade";
 import {
   buildFgStockEventStatements,
@@ -288,6 +289,7 @@ app.post("/", idempotent(), async (c) => {
       .bind(created.id)
       .first<ReturnHeaderRow>();
     const itemRows = await loadItems(c.var.DB, created.id);
+    if (header) await emitAudit(c, { resource: "delivery-returns", resourceId: created.id, action: "create", after: rowToReturn(header, itemRows) });
     return c.json(
       { success: true, data: header ? rowToReturn(header, itemRows) : null },
       201,
@@ -555,6 +557,7 @@ app.post("/:id/return-to-stock", async (c) => {
 
   const lost = await runFlip(c, statements, id, header.status);
   if (lost) return lost;
+  await emitAudit(c, { resource: "delivery-returns", resourceId: id, action: "return-to-stock", before: { status: header.status }, after: { status: "RETURNED_TO_STOCK" } });
   return c.json({ success: true, reversedCogsSen });
 });
 
@@ -624,6 +627,7 @@ app.post("/:id/set-outcome", async (c) => {
   );
   const lost = await runFlip(c, statements, id, header.status);
   if (lost) return lost;
+  await emitAudit(c, { resource: "delivery-returns", resourceId: id, action: "set-outcome", before: { status: header.status }, after: { status, returnType: type } });
   return c.json({ success: true });
 });
 
@@ -659,6 +663,7 @@ app.post("/:id/mark-redelivered", async (c) => {
     h.status,
   );
   if (lost) return lost;
+  await emitAudit(c, { resource: "delivery-returns", resourceId: id, action: "mark-redelivered", before: { status: h.status }, after: { status: "REDELIVERED" } });
   return c.json({ success: true });
 });
 
@@ -713,6 +718,7 @@ app.post("/:id/cancel", async (c) => {
       }
       throw err;
     }
+    await emitAudit(c, { resource: "delivery-returns", resourceId: id, action: "cancel", before: { status: h.status }, after: { status: "CANCELLED" } });
     return c.json({ success: true, undoneCogsSen: undo.undoneCogsSen });
   }
   const now = new Date().toISOString();
@@ -730,5 +736,6 @@ app.post("/:id/cancel", async (c) => {
     h.status,
   );
   if (lost) return lost;
+  await emitAudit(c, { resource: "delivery-returns", resourceId: id, action: "cancel", before: { status: h.status }, after: { status: "CANCELLED" } });
   return c.json({ success: true });
 });

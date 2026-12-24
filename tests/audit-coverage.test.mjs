@@ -226,6 +226,25 @@ test("sofa combos, products and master prices emit audit events", () => {
   pinAudit(products, 'app.delete("/price-row/:priceRowId",', "delete", "products.ts");
 });
 
+test("consignment orders, delivery returns and purchase returns emit audit events", () => {
+  const co = read("consignment-orders.ts");
+  pinAudit(co, 'app.post("/",', "create", "consignment-orders.ts");
+  pinAudit(co, 'app.post("/:id/confirm",', "confirm", "consignment-orders.ts");
+  pinAudit(co, 'app.put("/:id",', "update", "consignment-orders.ts");
+  pinAudit(co, 'app.post("/:id/cancel",', "cancel", "consignment-orders.ts");
+  pinAudit(co, 'app.delete("/:id",', "delete", "consignment-orders.ts");
+  const dr = read("delivery-returns.ts");
+  pinAudit(dr, 'app.post("/",', "create", "delivery-returns.ts");
+  for (const a of ["return-to-stock", "set-outcome", "mark-redelivered", "cancel"]) {
+    pinAudit(dr, `app.post("/:id/${a}",`, a, "delivery-returns.ts");
+  }
+  const pr = read("purchase-returns.ts");
+  pinAudit(pr, 'app.post("/",', "create", "purchase-returns.ts");
+  pinAudit(pr, 'app.post("/:id/confirm",', "confirm", "purchase-returns.ts");
+  pinAudit(pr, 'app.post("/:id/issue-dn",', "issue-dn", "purchase-returns.ts");
+  pinAudit(pr, 'app.delete("/:id",', "delete", "purchase-returns.ts");
+});
+
 // ---------------------------------------------------------------------------
 // 9. The redundant silent catches are gone.
 //

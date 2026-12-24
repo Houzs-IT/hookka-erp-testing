@@ -91,8 +91,8 @@ Owns the customer-facing order lifecycle: **Sales Orders** (SO) and their line i
 | `createLinePricer` | `src/api/lib/line-pricer.ts:75` | Tier-aware line base price for SO/CO POST+PUT (BUG-2026-11-30-640) |
 | `applySofaCombos` | `src/api/lib/sofa-combo.ts:209` | Pure combo matcher/renegotiator |
 | `findComboSubset` | `src/api/lib/sofa-combo.ts:98` | Subset-match lines against a combo rule (module-private) |
-| `app.post("/")` (CO create) | `src/api/routes/consignment-orders.ts:654` | Consignment Order create |
-| `app.get("/status-changes")` (CO) | `src/api/routes/consignment-orders.ts:1148` | co_status_changes read |
+| `app.post("/")` (CO create) | `src/api/routes/consignment-orders.ts:665` | Consignment Order create |
+| `app.get("/status-changes")` (CO) | `src/api/routes/consignment-orders.ts:1153` | co_status_changes read |
 | `ConsignmentNotePage` | `src/pages/consignment/note.tsx:462` | CN workspace, all 3 tabs inline |
 
 ## Gotchas
