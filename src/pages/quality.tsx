@@ -54,6 +54,7 @@ import {
   ChevronRight,
   RefreshCw,
   FileText,
+  X,
 } from "lucide-react";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -1059,6 +1060,7 @@ function HistoryTab() {
   // only exist behind a click, so there has to BE a click.
   const [openId, setOpenId] = useState<string | null>(null);
   const open = inspections.find((i) => i.id === openId) ?? null;
+  const [photo, setPhoto] = useState<{ src: string; label: string } | null>(null);
 
   const cols = useMemo<Column<Inspection>[]>(
     () => [
@@ -1175,13 +1177,19 @@ function HistoryTab() {
                       {it.notes && <p className="text-xs text-muted-foreground">{it.notes}</p>}
                     </div>
                     {it.photoUrl ? (
-                      <a href={it.photoUrl} target="_blank" rel="noreferrer" className="shrink-0">
+                      // Base64 photos do not open from a link in a new tab; they open in this page.
+                      <button
+                        type="button"
+                        title="Open photo"
+                        className="shrink-0 cursor-zoom-in"
+                        onClick={() => setPhoto({ src: it.photoUrl!, label: `Photo of ${it.itemName}` })}
+                      >
                         <img
                           src={it.photoUrl}
-                          alt=""
+                          alt={`Photo of ${it.itemName}`}
                           className="h-16 w-20 rounded border object-cover"
                         />
-                      </a>
+                      </button>
                     ) : (
                       <span className="shrink-0 text-[11px] text-muted-foreground">no photo</span>
                     )}
@@ -1192,6 +1200,24 @@ function HistoryTab() {
           </div>
         )}
       </CardContent>
+      {photo && (
+        <div
+          role="dialog"
+          aria-label={photo.label}
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
+          onClick={() => setPhoto(null)}
+        >
+          <img
+            src={photo.src}
+            alt={photo.label}
+            className="max-h-full max-w-full rounded object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
+          <button type="button" aria-label="Close" onClick={() => setPhoto(null)} className="absolute right-4 top-4 rounded-full bg-white p-2 text-[#1F1D1B]">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      )}
     </Card>
   );
 }
