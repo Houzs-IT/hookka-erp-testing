@@ -2863,17 +2863,20 @@ async function loadFabricCards(db: D1Database, orders: ProductionOrderRow[]): Pr
   const select = `SELECT jc.id, jc.productionOrderId, jc.departmentCode, jc.wipKey, jc.wipLabel, jc.wipQty,
                          po.companySOId, po.companyCOId, po.fabricCode
                     FROM job_cards jc JOIN production_orders po ON po.id = jc.productionOrderId`;
-  const cards = await db
-    .prepare(
-      `${select} WHERE jc.departmentCode = 'FAB_CUT' AND jc.wipKey IN (${marks(keys)})
-       UNION ALL
-       ${select} WHERE (po.id IN (${marks(ids)}) ${inDocs})
-          AND (jc.departmentCode = 'FAB_CUT'
-               OR (jc.departmentCode = 'FAB_SEW' AND jc.status IN ('COMPLETED', 'TRANSFERRED')))`,
-    )
-    .bind(...keys, ...ids, ...docs, ...docs)
-    .all<FabricCard>();
-  for (const card of cards.results ?? []) {
+  // Past Hyperdrive's cache: which sewing is done was just changed by this save.
+  const cards = await freshAll<FabricCard>(
+    db,
+    db
+      .prepare(
+        `${select} WHERE jc.departmentCode = 'FAB_CUT' AND jc.wipKey IN (${marks(keys)})
+         UNION ALL
+         ${select} WHERE (po.id IN (${marks(ids)}) ${inDocs})
+            AND (jc.departmentCode = 'FAB_CUT'
+                 OR (jc.departmentCode = 'FAB_SEW' AND jc.status IN ('COMPLETED', 'TRANSFERRED')))`,
+      )
+      .bind(...keys, ...ids, ...docs, ...docs),
+  );
+  for (const card of cards) {
     (card.departmentCode === "FAB_CUT" ? fabric.cuts : fabric.sewn).push(card);
   }
   return fabric;
@@ -3020,7 +3023,7 @@ export async function applyWipInventoryChange(
   newStatus: string,
   allJcRows: JobCardRow[],
   prevStatus: string | null = null,
-  options: { orgId?: string; source?: string } = {},
+  options: { orgId?: string; source?: string; writtenAt?: number | null } = {},
 ): Promise<void> {
   // BUG-2026-04-27-005: a PATCH that re-sends the same status (e.g. duplicate
   // form submit, refresh + retry, two operators racing the same JC) used to
@@ -3032,17 +3035,22 @@ export async function applyWipInventoryChange(
   // orgId (legacy code paths we haven't audited yet, plus the unit tests)
   // skip the guard and behave like before. Once every caller is updated
   // we can flip this to require orgId.
+  let overtaken = false;
   if (options.orgId) {
-    const claimed = await claimWipTransitions(db, [{ jcId: jcRow.id, from: prevStatus, to: newStatus }], options);
+    const claimed = await claimWipTransitions(
+      db,
+      [{ jcId: jcRow.id, from: prevStatus, to: newStatus, writtenAt: options.writtenAt ?? null }],
+      options,
+    );
     // This exact event was the last thing we applied to this card (or a
     // concurrent caller just claimed it). Side effects already applied —
     // skip to keep wip_items balanced.
     if (!claimed.has(jcRow.id)) return;
+    overtaken = claimed.get(jcRow.id) ?? false;
   }
   const fabric = await loadFabricCards(db, isFabSew(jcRow) ? [poRow] : []);
-  for (const move of await planWipMoves(db, poRow, jcRow, newStatus, allJcRows, prevStatus, fabric)) {
-    await writeWipMove(db, move);
-  }
+  const moves = await planWipMoves(db, poRow, jcRow, newStatus, allJcRows, prevStatus, fabric);
+  for (const move of overtaken ? moves.map(onlyIfThere) : moves) await writeWipMove(db, move);
 }
 
 /** One change to a wip_items row. */
@@ -3058,6 +3066,10 @@ export type WipMove =
 
 type AddingMove = Extract<WipMove, { kind: "add" | "take" | "make" }>;
 const isAdding = (move: WipMove): move is AddingMove => move.kind !== "empty" && move.kind !== "draw";
+/** For a card moved on by someone else before this was posted: their move took
+ *  nothing from a row that is not there, so this one must not create it. */
+const onlyIfThere = (move: WipMove): WipMove =>
+  isAdding(move) ? { kind: "add", code: move.code, qty: move.qty } : move;
 
 async function writeWipMove(db: D1Database, move: WipMove): Promise<void> {
   switch (move.kind) {
@@ -3186,7 +3198,8 @@ async function writeWipMoves(db: D1Database, moves: AddingMove[]): Promise<void>
   if (statements.length > 0) await db.batch(statements);
 }
 
-type WipTransition = { jcId: string; from: string | null; to: string };
+/** `writtenAt`: when the card itself was written (CardChange), null = now. */
+type WipTransition = { jcId: string; from: string | null; to: string; writtenAt: number | null };
 
 // BUG-2026-05-12: structural fix for the FOAM 326 inflation. BUG-005 only
 // catches duplicates within ONE PATCH request — it does NOT catch the same
@@ -3229,14 +3242,23 @@ type WipTransition = { jcId: string; from: string | null; to: string };
 //     in the log it may call a genuine event a replay and skip it. That
 //     under-applies, which leaves a row too high; it can never create the
 //     negative rows this change exists to stop.
-/** Claim the transitions not applied yet. Returns the ids of their cards. */
+//
+// A bulk save claims after its last card write, so another user may have moved
+// a card on, and claimed that, in between. Its rows are logged at the time the
+// CARD was written, and what matters is the first entry since: a real next move
+// starts from where this one ended, so the very same (from → to) there is this
+// event again.
+/** Claim the transitions not applied yet. Returns the ids of their cards, each
+ *  with whether a later move of that card was already claimed. */
 async function claimWipTransitions(
   db: D1Database,
   moved: WipTransition[],
   options: { orgId?: string; source?: string },
-): Promise<Set<string>> {
-  if (moved.length === 0) return new Set();
-  const rows = moved.map(({ jcId, from, to }) => [options.orgId, jcId, from, to, options.source || "PATCH"]);
+): Promise<Map<string, boolean>> {
+  if (moved.length === 0) return new Map();
+  const rows = moved.map(({ jcId, from, to, writtenAt }) => [
+    options.orgId, jcId, from, to, options.source || "PATCH", writtenAt,
+  ]);
   try {
     // Migrations do NOT auto-apply on deploy — `attempt` / `seq` reach prod
     // only through this runtime self-apply, and it has to be awaited BEFORE
@@ -3246,28 +3268,41 @@ async function claimWipTransitions(
     await ensurePendingMigrations(db);
     const claimed = await db
       .prepare(
-        `INSERT INTO wip_cascade_log (org_id, job_card_id, from_status, to_status, source, attempt)
-         SELECT v.column1, v.column2, v.column3, v.column4, v.column5,
+        `INSERT INTO wip_cascade_log (org_id, job_card_id, from_status, to_status, source, applied_at, attempt)
+         SELECT v.column1, v.column2, v.column3, v.column4, v.column5, v.written_at,
                 (SELECT COUNT(*) FROM wip_cascade_log prior
                   WHERE prior.org_id = v.column1
                     AND prior.job_card_id = v.column2
                     AND prior.from_status IS NOT DISTINCT FROM v.column3
                     AND prior.to_status = v.column4)
-           FROM (VALUES ${tuples(rows)}) AS v
-          WHERE (
+           FROM (SELECT t.*, COALESCE(to_timestamp(CAST(t.column6 AS DOUBLE PRECISION)), NOW()) AS written_at
+                   FROM (VALUES ${tuples(rows)}) AS t) AS v
+          WHERE CASE WHEN v.column6 IS NULL THEN (
                   SELECT latest.to_status || '>' || COALESCE(latest.from_status, '~')
                     FROM wip_cascade_log latest
                    WHERE latest.org_id = v.column1
                      AND latest.job_card_id = v.column2
                    ORDER BY latest.applied_at DESC, latest.seq DESC
                    LIMIT 1
-                ) IS DISTINCT FROM (v.column4 || '>' || COALESCE(v.column3, '~'))
+                ) ELSE (
+                  SELECT next.to_status || '>' || COALESCE(next.from_status, '~')
+                    FROM wip_cascade_log next
+                   WHERE next.org_id = v.column1
+                     AND next.job_card_id = v.column2
+                     AND next.applied_at >= v.written_at
+                   ORDER BY next.applied_at, next.seq
+                   LIMIT 1
+                ) END IS DISTINCT FROM (v.column4 || '>' || COALESCE(v.column3, '~'))
          ON CONFLICT DO NOTHING
-         RETURNING job_card_id AS "jcId"`,
+         RETURNING job_card_id AS "jcId",
+                   (SELECT COUNT(*) FROM wip_cascade_log later
+                     WHERE later.org_id = wip_cascade_log.org_id
+                       AND later.job_card_id = wip_cascade_log.job_card_id
+                       AND later.applied_at > wip_cascade_log.applied_at) AS "laterMoves"`,
       )
       .bind(...rows.flat())
-      .all<{ jcId: string }>();
-    return new Set(claimed.results.map((r) => r.jcId));
+      .all<{ jcId: string; laterMoves: number }>();
+    return new Map(claimed.results.map((r) => [r.jcId, r.laterMoves > 0]));
   } catch (err) {
     // If the claim insert itself fails (DB error, table missing because
     // migration hasn't landed yet), log and proceed without guard rather
@@ -3277,7 +3312,7 @@ async function claimWipTransitions(
       jcIds: moved.map(({ jcId }) => jcId),
       err: err instanceof Error ? err.message : String(err),
     });
-    return new Set(moved.map(({ jcId }) => jcId));
+    return new Map(moved.map(({ jcId }) => [jcId, false]));
   }
 }
 
@@ -3932,17 +3967,9 @@ async function applyReadiness(
     ]);
   }
 
+  // The SO / CO before its production orders: the SO screens lock them in that
+  // order, and the other way round deadlocks with them.
   const writes: D1PreparedStatement[] = [];
-  if (stockIn.length > 0) {
-    writes.push(
-      db.prepare(`UPDATE production_orders SET stockedIn = 1 WHERE id IN (${marks(stockIn)})`).bind(...stockIn),
-    );
-  }
-  if (stockOut.length > 0) {
-    writes.push(
-      db.prepare(`UPDATE production_orders SET stockedIn = 0 WHERE id IN (${marks(stockOut)})`).bind(...stockOut),
-    );
-  }
   if (ready.length > 0) {
     writes.push(
       db
@@ -3959,6 +3986,16 @@ async function applyReadiness(
           `UPDATE ${table} SET status = 'IN_PRODUCTION', updated_at = ? WHERE id IN (${marks(back)}) AND status = 'READY_TO_SHIP'`,
         )
         .bind(now, ...back),
+    );
+  }
+  if (stockIn.length > 0) {
+    writes.push(
+      db.prepare(`UPDATE production_orders SET stockedIn = 1 WHERE id IN (${marks(stockIn)})`).bind(...stockIn),
+    );
+  }
+  if (stockOut.length > 0) {
+    writes.push(
+      db.prepare(`UPDATE production_orders SET stockedIn = 0 WHERE id IN (${marks(stockOut)})`).bind(...stockOut),
     );
   }
   if (isConsignment && history.length > 0) {
@@ -4542,6 +4579,8 @@ type CardChange = {
   oldPic2Id: string | null;
   uphRollback: boolean;
   guardIds: string[];
+  /** When the card was written, in seconds by the database's clock. */
+  writtenAt: number | null;
 };
 
 type SavingRow = {
@@ -4557,6 +4596,8 @@ type SavingRow = {
   movementErrors: string[];
 };
 type SavingCard = SavingRow & { change: CardChange };
+
+type ChunkRow = { index: number; id: string; body: PoUpdateBody };
 
 /** What the chunks of one request share. */
 type PoSave = {
@@ -4576,7 +4617,7 @@ const marks = (values: unknown[]): string => values.map(() => "?").join(", ");
 /** `(?, ?), (?, ?)` for a VALUES list. Postgres reads its columns as text. */
 const tuples = (rows: unknown[][]): string => rows.map((r) => `(${marks(r)})`).join(", ");
 
-// Postgres allows 65,534 parameters; a card write takes 14 per row.
+// Postgres allows 65,534 parameters; a card write takes 22 per row.
 const CHUNK_ROWS = 1000;
 // Completions are written in smaller chunks, so the time guard can stop closer
 // to the limit. Their stock and cost is posted per CHUNK_ROWS.
@@ -4590,6 +4631,7 @@ const LAST_CHUNK_END_MS = 21_000;
 // shortcut: one Sheets sync per card, capped at the old bulk maximum (Google
 // allows about 60 writes a minute). Batch the writes per tab to lift it.
 const SHEET_SYNC_CAP = 50;
+const MAX_WRITE_ATTEMPTS = 3;
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -4655,7 +4697,9 @@ export async function applyPoUpdates(
         try {
           await writeChunk(save, reads, chunk.map((index) => ({ index, ...rows[index] })), outcomes);
         } catch (err) {
-          failed(chunk, err);
+          // The cards written before a failed second look are saved.
+          const written = new Set(save.saved.map(({ index }) => index));
+          failed(chunk.filter((index) => !written.has(index)), err);
         }
         longestChunkMs = Math.max(longestChunkMs, Date.now() - chunkStartedAt, 1);
       }
@@ -4868,8 +4912,8 @@ type GroupReads = {
   cards: Map<string, JobCardRow[]>;
   /** The same plus the merged cut that covers them, for orders the lock looks at. */
   lockCards: Map<string, SequenceCard[]>;
-  /** Cards the group has written since, by id. */
-  written: Map<string, JobCardRow>;
+  /** Cards written, or read again, since then, by id. */
+  newer: Map<string, JobCardRow>;
 };
 
 async function loadGroup(db: D1Database, rows: { id: string; body: PoUpdateBody }[]): Promise<GroupReads> {
@@ -4887,18 +4931,51 @@ async function loadGroup(db: D1Database, rows: { id: string; body: PoUpdateBody 
     orders: new Map((orderRes.results as ProductionOrderRow[]).map((po) => [po.id, po])),
     cards,
     lockCards: await withCoveringFabCuts(db, new Map(gated.map(({ id }) => [id, cards.get(id) ?? []]))),
-    written: new Map(),
+    newer: new Map(),
   };
 }
 
-/** Check and write the cards of one chunk. Fills `outcomes` for the rows it
- *  refuses, `save.saved` and `reads.written` with the rest. */
+/** Check and write the cards of one chunk. A card somebody else changed since it
+ *  was read is not written: it is read, checked and written again, so neither
+ *  save is lost. Fills `outcomes` for the rows it refuses. */
 async function writeChunk(
   save: PoSave,
   reads: GroupReads,
-  rows: { index: number; id: string; body: PoUpdateBody }[],
+  rows: ChunkRow[],
   outcomes: PoUpdateOutcome[],
 ): Promise<void> {
+  const { c } = save;
+  let left = rows;
+  for (let attempt = 1; ; attempt++) {
+    const heldBack = await tryWriteChunk(save, reads, left, outcomes);
+    if (heldBack.length === 0) return;
+    left = heldBack.map(({ index, existing, body }) => ({ index, id: existing.id, body }));
+    const fresh = await loadGroup(c.var.DB, left);
+    for (const [id, order] of fresh.orders) reads.orders.set(id, order);
+    for (const card of [...fresh.cards.values()].flat()) reads.newer.set(card.id, card);
+    for (const { index, existing, change: { jcRow } } of heldBack) {
+      const now = fresh.cards.get(existing.id)?.find((card) => card.id === jcRow.id);
+      const changed = !now || isLocked(fresh.orders.get(existing.id)) || GUARDED.some((k) => (now[k] ?? null) !== (jcRow[k] ?? null));
+      if (!changed) outcomes[index] = { ok: false, response: await sequenceRaceRefusal(c.var.DB, c, jcRow) };
+      else if (attempt === MAX_WRITE_ATTEMPTS) {
+        outcomes[index] = refuse(c, 409, {
+          code: "CARD_CHANGED",
+          error: "Not saved: someone else is changing this card. Reload and try again.",
+        });
+      }
+    }
+    left = left.filter(({ index }) => !outcomes[index]);
+    if (left.length === 0) return;
+  }
+}
+
+/** One try. Answers the cards the write left out. */
+async function tryWriteChunk(
+  save: PoSave,
+  reads: GroupReads,
+  rows: ChunkRow[],
+  outcomes: PoUpdateOutcome[],
+): Promise<SavingCard[]> {
   const db = save.c.var.DB;
   const nowIso = new Date().toISOString();
   // `today` still feeds completed_date, which is date-only BY DESIGN and stays
@@ -4907,18 +4984,17 @@ async function writeChunk(
   const today = todayYmdMY();
 
   const checked = await checkRows(save, reads, rows, { nowIso, today }, outcomes);
-  if (checked.length === 0) return;
   const writing = checked.filter(hasCard);
-  let refusedIds = new Set<string>();
+  let written = new Map<string, number>();
   try {
-    refusedIds = await writeJobCards(db, writing);
+    written = await writeJobCards(db, writing);
   } catch (err) {
     if (save.solo) throw err;
     // One bad value fails the whole statement and nothing is written: write card
     // by card, so only its row fails.
     for (const row of writing) {
       try {
-        for (const id of await writeJobCards(db, [row])) refusedIds.add(id);
+        for (const [id, at] of await writeJobCards(db, [row])) written.set(id, at);
       } catch (rowErr) {
         outcomes[row.index] = refuse(save.c, 500, { error: errorText(rowErr) });
       }
@@ -4927,16 +5003,19 @@ async function writeChunk(
   const heldBack: SavingCard[] = [];
   for (const row of checked) {
     if (outcomes[row.index]) continue;
-    if (hasCard(row) && refusedIds.has(row.change.updated.id)) {
-      heldBack.push(row);
-      continue;
+    if (hasCard(row)) {
+      const { updated } = row.change;
+      const writtenAt = written.get(updated.id);
+      if (writtenAt === undefined) {
+        heldBack.push(row);
+        continue;
+      }
+      row.change.writtenAt = writtenAt;
+      reads.newer.set(updated.id, updated);
     }
     save.saved.push(row);
-    if (row.change) reads.written.set(row.change.updated.id, row.change.updated);
   }
-  for (const { index, change } of heldBack) {
-    outcomes[index] = { ok: false, response: await sequenceRaceRefusal(db, save.c, change.jcRow) };
-  }
+  return heldBack;
 }
 
 /** Everything that follows from the saved cards of one group: rack, scan stamps,
@@ -5045,11 +5124,14 @@ async function finishOrdersOf(save: PoSave, saved: SavingRow[]): Promise<void> {
   }
   const documents = planDocumentCascades(save, saved, rollUps);
   const finished = documents.flatMap((doc) => doc.completed);
-  const unfinished = await postProductionOrdersCompletion(db, finished.map((po) => po.id), save.consume);
-  for (const [poId, err] of unfinished) {
+  const { failed, shortages } = await postProductionOrdersCompletion(db, finished.map((po) => po.id), save.consume);
+  // The row that finished an order is its last one.
+  const report = (poId: string, ...errors: string[]) =>
+    cards.findLast((row) => row.existing.id === poId)?.movementErrors.push(...errors);
+  for (const [poId, short] of shortages) report(poId, ...short.map(shortageText));
+  for (const [poId, err] of failed) {
     console.error("[postProductionOrdersCompletion] failed", { poId, err: errorText(err) });
-    // The row that finished it is its last one.
-    cards.findLast((row) => row.existing.id === poId)?.movementErrors.push(`Finished goods not posted: ${errorText(err)}`);
+    report(poId, `Finished goods not posted: ${errorText(err)}`);
   }
   await cascadeCompleted(db, finished);
   // After the finished orders: this check can take back the READY_TO_SHIP they set.
@@ -5062,19 +5144,20 @@ async function finishOrdersOf(save: PoSave, saved: SavingRow[]): Promise<void> {
 const ORDER_FIELDS = ["targetEndDate", "rackingNumber", "stockedIn"] as const;
 const setsOrderFields = (body: PoUpdateBody): boolean => ORDER_FIELDS.some((field) => body[field] !== undefined);
 const hasCard = (row: SavingRow): row is SavingCard => row.change !== null;
+const isLocked = (po: ProductionOrderRow | undefined): boolean => po?.status === "ON_HOLD" || po?.status === "CANCELLED";
 const isFinished = ({ body }: SavingRow): boolean => body.status === "COMPLETED" || body.status === "TRANSFERRED";
 
 /** Refuse what may not be saved, work out the rest. */
 async function checkRows(
   save: PoSave,
   reads: GroupReads,
-  rows: { index: number; id: string; body: PoUpdateBody }[],
+  rows: ChunkRow[],
   now: { nowIso: string; today: string },
   outcomes: PoUpdateOutcome[],
 ): Promise<SavingRow[]> {
   const { c } = save;
   const db = c.var.DB;
-  const { orders, written } = reads;
+  const { orders, newer } = reads;
   const checked: SavingRow[] = [];
   for (const { index, id, body } of rows) {
     const existing = orders.get(id);
@@ -5100,7 +5183,7 @@ async function checkRows(
         continue;
       }
     }
-    const cards = (reads.cards.get(id) ?? []).map((card) => written.get(card.id) ?? card);
+    const cards = (reads.cards.get(id) ?? []).map((card) => newer.get(card.id) ?? card);
     const row: SavingRow = { index, body, existing, cards, change: null, movementErrors: [] };
     if (!body.jobCardId) {
       checked.push(row);
@@ -5117,7 +5200,7 @@ async function checkRows(
     // from this endpoint. Mirrors the scan-complete guard so the shop floor
     // and admin PATCH path agree: paused/cancelled work cannot advance until
     // the SO supervisor resumes or reopens the order.
-    if (existing.status === "ON_HOLD" || existing.status === "CANCELLED") {
+    if (isLocked(existing)) {
       outcomes[index] = refuse(c, 409, {
         code: "PO_LOCKED",
         error: `Cannot modify job card — parent PO is ${existing.status}.`,
@@ -5151,7 +5234,7 @@ async function checkRows(
       const gate = await gateJobCardSequence(db, c, {
         productionOrderId: id,
         cards: [jcRow],
-        siblings: reads.lockCards.get(id)?.map((card) => written.get(card.id) ?? card),
+        siblings: reads.lockCards.get(id)?.map((card) => newer.get(card.id) ?? card),
         siblingsHaveFabCut: true,
         body,
         actor: save.actor,
@@ -5169,7 +5252,7 @@ async function checkRows(
     }
     checked.push({
       ...row,
-      change: { ...changeCard(jcRow, body, { ...now, workerNames: save.workerNames, sentBy: save.sentBy ?? null }), guardIds },
+      change: { ...changeCard(jcRow, body, { ...now, workerNames: save.workerNames, sentBy: save.sentBy ?? null }), guardIds, writtenAt: null },
     });
   }
   return checked;
@@ -5180,7 +5263,7 @@ function changeCard(
   jcRow: JobCardRow,
   body: PoUpdateBody,
   ctx: { nowIso: string; today: string; workerNames: Map<string, string>; sentBy: string | null },
-): Omit<CardChange, "guardIds"> {
+): Omit<CardChange, "guardIds" | "writtenAt"> {
   const { nowIso, today, workerNames, sentBy } = ctx;
   // BUG-2026-04-27-020: true when this edit rolls a UPHOLSTERY JC out of a DONE
   // state, so the SO-rollback companion to cascadeUpholsteryToSO fires after
@@ -5321,9 +5404,17 @@ function changeCard(
   return { jcRow, updated, sentMove, distributedBy, jcWasCompleted, oldPic1Id, oldPic2Id, uphRollback };
 }
 
-/** Write the cards in one statement. Returns the ids the sequence guard held back. */
-async function writeJobCards(db: D1Database, cards: SavingCard[]): Promise<Set<string>> {
-  if (cards.length === 0) return new Set();
+// What a save is decided on and then writes. The other columns it writes follow
+// from these: a name from its id, overdue and completedAt from status and date.
+const GUARDED = [
+  "status", "completedDate", "pic1Id", "pic2Id", "actualMinutes", "dueDate", "rackingNumber", "distributedAt",
+] as const;
+
+/** Write the cards in one statement. Answers the ids written, with when. A card
+ *  is left out when it is no longer as it was read, its order was put on hold or
+ *  cancelled, or an earlier step was reopened. */
+async function writeJobCards(db: D1Database, cards: SavingCard[]): Promise<Map<string, number>> {
+  if (cards.length === 0) return new Map();
   // Coerce every nullable column to `null` because the Postgres
   // driver rejects `undefined` with UNDEFINED_VALUE. Undefined
   // creeps in for two reasons: (a) a JC row fetched via SELECT *
@@ -5333,7 +5424,7 @@ async function writeJobCards(db: D1Database, cards: SavingCard[]): Promise<Set<s
   // assigned in `if (body.X !== undefined)` branches, and an
   // unrelated PATCH path may not initialize them on `updated`
   // at all.
-  const values = cards.map(({ change: { updated, distributedBy } }) => [
+  const values = cards.map(({ change: { jcRow, updated, distributedBy } }) => [
     updated.id,
     updated.status,
     updated.completedDate ?? null,
@@ -5348,7 +5439,12 @@ async function writeJobCards(db: D1Database, cards: SavingCard[]): Promise<Set<s
     updated.overdue ?? null,
     updated.distributedAt ?? null,
     distributedBy,
+    ...GUARDED.map((field) => jcRow[field] ?? null),
   ]);
+  const asRead = GUARDED.map((field, i) => {
+    const column = `v.column${15 + i}`;
+    return ` AND job_cards.${field} IS NOT DISTINCT FROM ${field === "actualMinutes" ? `CAST(${column} AS INTEGER)` : column}`;
+  }).join("");
   const guards = cards.flatMap(({ change }) => change.guardIds.map((id) => [change.updated.id, id]));
   const written = await db
     .prepare(
@@ -5365,12 +5461,11 @@ async function writeJobCards(db: D1Database, cards: SavingCard[]): Promise<Set<s
       // the date — the two must never be able to disagree. See
       // tests/job-card-completed-at.test.mjs, which fails a completedDate
       // write that leaves completedAt out of the same statement.
-      // The sequence gate above read the upstream cards a moment ago; this
-      // re-checks them INSIDE the write (PRD T-013 R13). If QC reopened an
-      // upstream card in between, the predicate is false, no row changes, and
-      // writeChunk answers 409 instead of saving a card that passed a lock that
-      // no longer holds. Empty guard = nothing to re-check (not a consuming
-      // transition, or the operator released the lock and that is audited).
+      // Everything was read and checked a moment ago; this re-checks it INSIDE
+      // the write, the upstream cards included (PRD T-013 R13). If one of them
+      // was reopened in between, writeChunk answers 409. Empty guard = nothing
+      // upstream to re-check (not a consuming transition, or the operator
+      // released the lock and that is audited).
       `UPDATE job_cards SET
          status = v.column2, completedDate = v.column3, completedAt = v.column4,
          pic1Id = v.column5, pic1Name = v.column6, pic2Id = v.column7, pic2Name = v.column8,
@@ -5379,13 +5474,14 @@ async function writeJobCards(db: D1Database, cards: SavingCard[]): Promise<Set<s
          distributedAt = v.column13, distributed_by = v.column14,
          updated_at = NOW()
        FROM (VALUES ${tuples(values)}) AS v
-       WHERE job_cards.id = v.column1${sequenceGuardPairsSql(guards)}
-       RETURNING job_cards.id`,
+       WHERE job_cards.id = v.column1${sequenceGuardPairsSql(guards)}${asRead}
+         AND NOT EXISTS (SELECT 1 FROM production_orders po
+                          WHERE po.id = job_cards.productionOrderId AND po.status IN ('ON_HOLD', 'CANCELLED'))
+       RETURNING job_cards.id, NOW() AS "writtenAt"`,
     )
     .bind(...values.flat(), ...guards.flat())
-    .all<{ id: string }>();
-  const writtenIds = new Set((written.results ?? []).map((r) => r.id));
-  return new Set(guards.map(([cardId]) => cardId).filter((id) => !writtenIds.has(id)));
+    .all<{ id: string; writtenAt: string | Date }>();
+  return new Map((written.results ?? []).map((r) => [r.id, new Date(r.writtenAt).getTime() / 1000]));
 }
 
 async function writeSentAuditAndRack(c: Context<Env>, row: SavingCard): Promise<void> {
@@ -5637,16 +5733,16 @@ async function postWip(save: PoSave, rows: SavingCard[]): Promise<void> {
   const claim = (some: SavingCard[]) =>
     claimWipTransitions(
       db,
-      some.map(({ body, change }) => ({ jcId: change.jcRow.id, from: change.jcRow.status, to: body.status ?? "" })),
+      some.map(({ body, change: { jcRow, writtenAt } }) => ({ jcId: jcRow.id, from: jcRow.status, to: body.status ?? "", writtenAt })),
       { orgId: getOrgId(save.c), source: "PATCH" },
     );
-  let claimed = new Set<string>();
+  let claimed = new Map<string, boolean>();
   try {
     claimed = await claim(moved);
   } catch {
     for (const row of moved) {
       try {
-        for (const id of await claim([row])) claimed.add(id);
+        for (const [id, overtaken] of await claim([row])) claimed.set(id, overtaken);
       } catch (err) {
         logWipFailure(row, err);
       }
@@ -5666,13 +5762,11 @@ async function postWip(save: PoSave, rows: SavingCard[]): Promise<void> {
     const refreshed = cards.map((j) => (j.id === updated.id ? updated : j));
     try {
       const mine = fabric ?? (await loadFabricCards(db, isFabSew(updated) ? [existing] : []));
-      plans.push({
-        row,
-        moves: await planWipMoves(db, existing, updated, body.status ?? "", refreshed, jcRow.status, {
-          ...mine,
-          sewn: isFabSew(updated) ? sewnBefore(rows.slice(rows.indexOf(row) + 1), mine.sewn) : [],
-        }),
+      const moves = await planWipMoves(db, existing, updated, body.status ?? "", refreshed, jcRow.status, {
+        ...mine,
+        sewn: isFabSew(updated) ? sewnBefore(rows.slice(rows.indexOf(row) + 1), mine.sewn) : [],
       });
+      plans.push({ row, moves: claimed.get(jcRow.id) ? moves.map(onlyIfThere) : moves });
     } catch (err) {
       logWipFailure(row, err);
     }
@@ -5709,7 +5803,7 @@ function logWipFailure({ body, existing, change: { updated } }: SavingCard, err:
 }
 
 async function postCardWip(c: Context<Env>, db: D1Database, row: SavingCard): Promise<void> {
-  const { body, existing, change: { jcRow, updated } } = row;
+  const { body, existing, change: { jcRow, updated, writtenAt } } = row;
   // The one-card path. Logged and swallowed like postWip below (Bug 3): the
   // card is already saved.
   if (body.status) {
@@ -5725,7 +5819,7 @@ async function postCardWip(c: Context<Env>, db: D1Database, row: SavingCard): Pr
         body.status,
         refreshed,
         jcRow.status,
-        { orgId: getOrgId(c), source: "PATCH" },
+        { orgId: getOrgId(c), source: "PATCH", writtenAt },
       );
     } catch (err) {
       logWipFailure(row, err);
@@ -5786,8 +5880,8 @@ async function postMaterial(
     );
   } catch (err) {
     if (rows.length > 1) {
-      // Nothing was written. One at a time, only the card at fault fails.
-      for (const row of rows) await postMaterial(db, [row], undefined);
+      // Nothing was written: in smaller groups, down to the card at fault.
+      for (const half of halves(rows)) await postMaterial(db, half, reads);
       return;
     }
     const [{ existing, change: { updated }, movementErrors }] = rows;
@@ -5813,13 +5907,12 @@ async function postMaterial(
   // it did. Same discarded-shortfall shape as the FG side, which
   // /api/reports/cogs-integrity.json now measures.
   for (const [i, { shortages }] of results.entries()) {
-    for (const sh of shortages) {
-      rows[i].movementErrors.push(
-        `Not enough ${sh.materialName} in stock — ${sh.shortageQty} short, so this job is under-costed.`,
-      );
-    }
+    for (const sh of shortages) rows[i].movementErrors.push(shortageText(sh));
   }
 }
+
+const shortageText = (sh: ConsumeResult["shortages"][number]): string =>
+  `Not enough ${sh.materialName} in stock — ${sh.shortageQty} short, so this job is under-costed.`;
 
 /** PO-level scalar fields. Only what a body supplies is written: a scan may set
  *  rackingNumber or stockedIn while a large save is running. */
@@ -5875,6 +5968,8 @@ function planDocumentCascades(
   rollUps: Map<string, PoRollUp>,
 ): DocumentCascade[] {
   const documents = new Map<string, DocumentCascade>();
+  // The last thing this save did to each card: one undone and done again is done.
+  const endedAs = new Map(rows.filter(hasCard).map(({ change: { updated } }) => [updated.id, updated.status]));
   for (const { body, existing, change } of rows) {
     const rollUp = rollUps.get(existing.id);
     const effectiveStatus = rollUp?.after?.status ?? existing.status;
@@ -5886,7 +5981,7 @@ function planDocumentCascades(
     if (change && effectiveStatus === "COMPLETED" && statusMoved && !doc.completed.some((po) => po.id === existing.id)) {
       doc.completed.push(existing);
     }
-    if (change?.uphRollback) doc.rolledBack.push(existing);
+    if (change?.uphRollback && !SEQUENCE_DONE.has(endedAs.get(change.updated.id) ?? "")) doc.rolledBack.push(existing);
     documents.set(docId, doc);
   }
   return [...documents.values()];

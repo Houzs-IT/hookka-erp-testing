@@ -38,6 +38,7 @@ function schemaDb() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.function("NOW", () => new Date().toISOString());
   sqlite.function("GREATEST", (a, b) => Math.max(a, b));
+  sqlite.function("to_timestamp", (seconds) => (seconds === null ? null : new Date(seconds * 1000).toISOString()));
   for (const f of readdirSync("migrations").filter((f) => f.endsWith(".sql")).sort()) {
     try {
       sqlite.exec(readFileSync(`migrations/${f}`, "utf8"));
@@ -84,6 +85,8 @@ function d1(sqlite) {
     log: [],
     /** Test hook: called before each statement runs. */
     before: () => {},
+    /** Set to a Map to answer a repeated plain SELECT from it, as Hyperdrive may. */
+    cache: null,
     prepare(sql) {
       const setup = /^\s*(CREATE|ALTER)\b|information_schema|pg_indexes/i.test(sql);
       const isRead = /^\s*(SELECT|WITH)\b/i.test(sql);
@@ -107,12 +110,18 @@ function d1(sqlite) {
         }
         return { success: true, results: [], meta: { changes: Number(st.run(...args).changes) } };
       };
+      const read = (args) => {
+        if (!db.cache || !isRead) return exec(args);
+        const key = JSON.stringify([sql, args]);
+        if (!db.cache.has(key)) db.cache.set(key, exec(args));
+        return structuredClone(db.cache.get(key));
+      };
       const bound = (args) => ({
         exec: () => exec(args),
         bind: (...a) => bound(a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v))),
-        all: async () => exec(args),
+        all: async () => read(args),
         run: async () => exec(args),
-        first: async () => exec(args).results[0] ?? null,
+        first: async () => read(args).results[0] ?? null,
       });
       return bound([]);
     },
@@ -1338,6 +1347,209 @@ test("60 cards go to the Floor in as many statements as 5", async () => {
     return w.db.log.filter((sql) => /rack_locations|rack_items|rackingNumber/.test(sql) && !/SET status = v\./.test(sql)).length;
   };
   assert.equal(await statements(60), await statements(5));
+});
+
+/** Run `act` right after the nth card write of the next save. */
+const afterWrite = (w, nth, act) => {
+  const prepare = w.db.prepare;
+  let writes = 0;
+  const spied = (statement) => ({
+    ...statement,
+    bind: (...args) => spied(statement.bind(...args)),
+    all: async () => {
+      const answer = await statement.all();
+      if (++writes === nth) {
+        w.db.prepare = prepare;
+        await act();
+      }
+      return answer;
+    },
+  });
+  w.db.prepare = (sql) => (/^\s*UPDATE job_cards SET\s+status/.test(sql) ? spied(prepare(sql)) : prepare(sql));
+};
+const UNDONE = { status: "WAITING", completedDate: null };
+
+test("what another user saves on a card while a large save runs is kept", async () => {
+  const w = manyOrders(250);
+  await w.patch("po242", { jobCardId: "jc242", ...DONE });
+  afterWrite(w, 1, async () => {
+    await w.patch("po240", { jobCardId: "jc240", dueDate: "2027-05-05" });
+    await w.patch("po241", { jobCardId: "jc241", pic1Id: "w1" });
+    await w.patch("po242", { jobCardId: "jc242", ...UNDONE });
+    w.sqlite.exec("UPDATE production_orders SET status = 'ON_HOLD' WHERE id = 'po243'");
+  });
+  const { body } = await w.save(patchAll(250, DONE));
+  assert.deepEqual(body.results.filter((r) => !r.success).map((r) => [r.jobCardId, r.code]), [["jc243", "PO_LOCKED"]]);
+  assert.equal(w.card("jc240").dueDate, "2027-05-05");
+  assert.equal(w.card("jc241").pic1Id, "w1");
+  assert.equal(w.card("jc243").status, "WAITING");
+  assert.equal(w.count("SELECT COUNT(*) n FROM job_cards WHERE departmentCode = 'FAB_CUT' AND status = 'COMPLETED'"), 249);
+  assert.equal(w.count("SELECT SUM(stockQty) n FROM wip_items"), 249, "the undone card is completed again, stock included");
+});
+
+test("a change that lands between the read and the write is kept, one card or many", async () => {
+  for (const n of [1, 3]) {
+    const w = manyOrders(3);
+    let landed = false;
+    w.db.before = (sql) => {
+      if (landed || !/^\s*UPDATE job_cards/.test(sql)) return;
+      landed = true;
+      w.sqlite.exec("UPDATE job_cards SET dueDate = '2027-05-05', pic2Id = 'w9', pic2Name = 'Other' WHERE id = 'jc0'");
+    };
+    if (n === 1) assert.equal((await w.patch("po0", { jobCardId: "jc0", pic1Id: "w1" })).status, 200);
+    else assert.deepEqual((await w.save(patchAll(n, { pic1Id: "w1" }))).body.results.map((r) => r.success), [true, true, true]);
+    const { dueDate, pic1Id, pic2Id } = w.card("jc0");
+    assert.deepEqual([dueDate, pic1Id, pic2Id], ["2027-05-05", "w1", "w9"]);
+  }
+});
+
+test("a failed second look costs only the card it was for", async () => {
+  const w = manyOrders(3);
+  let reads = 0;
+  w.db.before = (sql) => {
+    if (/^\s*UPDATE job_cards/.test(sql)) w.sqlite.exec("UPDATE job_cards SET dueDate = '2027-05-05' WHERE id = 'jc0'");
+    if (/^\s*SELECT \* FROM job_cards WHERE productionOrderId/.test(sql) && ++reads === 2) throw new Error("read refused");
+  };
+  const { body } = await w.save(patchAll(3, DONE));
+  assert.deepEqual(body.results.map((r) => r.error ?? null), ["read refused", null, null]);
+  assert.deepEqual([0, 1, 2].map((i) => w.card(`jc${i}`).status), ["WAITING", "COMPLETED", "COMPLETED"]);
+});
+
+test("a card that changes at every try is refused, and says why", async () => {
+  const w = manyOrders(2);
+  let minute = 0;
+  w.db.before = (sql) => {
+    if (/^\s*UPDATE job_cards/.test(sql)) w.sqlite.exec(`UPDATE job_cards SET actualMinutes = ${++minute} WHERE id = 'jc0'`);
+  };
+  const { body } = await w.save(patchAll(2, DONE));
+  assert.deepEqual(body.results.map((r) => r.success), [false, true]);
+  assert.match(body.results[0].error, /someone else is changing this card/i);
+  assert.equal(w.card("jc0").status, "WAITING");
+});
+
+for (const start of [null, 0, 10]) {
+  test(`a card undone while its save still runs leaves no stock, and counts when completed again (row at ${start})`, async () => {
+    const w = manyOrders(250);
+    if (start !== null) {
+      await w.patch("po5", { jobCardId: "jc5", ...DONE });
+      await w.patch("po5", { jobCardId: "jc5", ...UNDONE });
+      w.sqlite.exec(`UPDATE wip_items SET stockQty = ${start}`);
+    }
+    afterWrite(w, 2, () => w.patch("po5", { jobCardId: "jc5", ...UNDONE }));
+    await w.save(patchAll(250, DONE));
+    const stock = () => w.rows("SELECT stockQty FROM wip_items WHERE code LIKE 'W5 %'")[0]?.stockQty ?? 0;
+    assert.equal(w.card("jc5").status, "WAITING");
+    assert.equal(stock(), start ?? 0);
+    await w.patch("po5", { jobCardId: "jc5", ...DONE });
+    assert.equal(stock(), (start ?? 0) + 1);
+  });
+}
+
+test("a card undone and done again by someone else while its save runs counts once", async () => {
+  const w = manyOrders(250);
+  await w.patch("po5", { jobCardId: "jc5", ...DONE });
+  await w.patch("po5", { jobCardId: "jc5", ...UNDONE });
+  afterWrite(w, 2, async () => {
+    await w.patch("po5", { jobCardId: "jc5", ...UNDONE });
+    await w.patch("po5", { jobCardId: "jc5", ...DONE });
+  });
+  await w.save(patchAll(250, DONE));
+  assert.deepEqual(w.rows("SELECT stockQty FROM wip_items WHERE code LIKE 'W5 %'"), [{ stockQty: 1 }]);
+});
+
+test("Upholstery undone and done again in one save leaves the order stocked in", async () => {
+  const run = async (bulk) => {
+    const w = world([order(0, { stockedIn: 1 })], upholstered(1));
+    w.sqlite.exec("UPDATE sales_orders SET status = 'READY_TO_SHIP'");
+    const patches = [UNDONE, DONE].map((fields) => ({ poId: "po0", jobCardId: "jc0", ...fields }));
+    if (bulk) await w.save(patches);
+    else for (const { poId, ...fields } of patches) await w.patch(poId, fields);
+    return [w.rows("SELECT stockedIn FROM production_orders"), w.rows("SELECT status FROM sales_orders")];
+  };
+  assert.deepEqual(await run(true), [[{ stockedIn: 1 }], [{ status: "READY_TO_SHIP" }]]);
+  assert.deepEqual(await run(false), await run(true));
+});
+
+test("1000 cards of 9 materials each stay under Postgres's parameter limit", async () => {
+  const w = fabricOrders(1000, [1, 0]);
+  const codes = each(9, (i) => `M${i}`);
+  w.sqlite.prepare("UPDATE bom_templates SET wipComponents = json_set(wipComponents, '$[0].materials', json(?))")
+    .run(JSON.stringify(codes.map((code) => ({ code, name: code, inventoryCode: code, qty: 1, unit: "M" }))));
+  for (const code of codes) {
+    w.sqlite.exec(`
+      INSERT INTO raw_materials (id, itemCode, description, baseUOM, itemGroup, isActive, balanceQty) VALUES ('${code}', '${code}', '${code}', 'M', 'FABRIC', 1, 5000);
+      INSERT INTO rm_batches (id, rmId, source, receivedDate, originalQty, remainingQty, unitCostSen, created_at)
+        VALUES ('b${code}', '${code}', 'GRN', '2026-01-01', 5000, 5000, 100, '2026-01-01')`);
+  }
+  w.db.before = (sql) => {
+    if (sql.split("?").length - 1 > 65_534) throw new Error("MAX_PARAMETERS_EXCEEDED");
+  };
+  const { body } = await w.save(patchAll(1000, DONE));
+  assert.deepEqual(body.results.filter((r) => !r.success || r.movementErrors), []);
+  assert.equal(w.count("SELECT COUNT(*) n FROM cost_ledger WHERE type = 'RM_ISSUE'"), 9000);
+  assert.deepEqual(w.rows("SELECT DISTINCT remainingQty FROM rm_batches WHERE id LIKE 'bM%'"), [{ remainingQty: 3000 }]);
+  assert.equal(w.db.log.filter((sql) => /INTO rm_consume_marks/.test(sql)).length, 1, "no retry");
+});
+
+test("one card whose material cannot be posted costs a few retries, not one per card", async () => {
+  const w = fabricOrders(64, [1000, 0]);
+  w.sqlite.exec(`CREATE TRIGGER refuse BEFORE INSERT ON cost_ledger WHEN NEW.type = 'RM_ISSUE' AND NEW.refId = 'po40'
+                 BEGIN SELECT RAISE(ABORT, 'ledger refused'); END`);
+  const { body } = await w.save(patchAll(64, DONE));
+  assert.deepEqual(body.results.flatMap((r) => (r.movementErrors ? [[r.jobCardId, r.movementErrors]] : [])), [
+    ["jc40", ["Raw-material consumption failed: ledger refused"]],
+  ]);
+  assert.equal(w.count("SELECT COUNT(*) n FROM cost_ledger WHERE type = 'RM_ISSUE'"), 63);
+  const tries = w.db.log.filter((sql) => /INTO rm_consume_marks/.test(sql)).length;
+  assert.ok(tries <= 13, `${tries} tries`);
+});
+
+test("material that runs out while an order finishes is reported on the card that finished it", async () => {
+  const build = () => {
+    const w = finishing(3);
+    w.sqlite.exec("UPDATE rm_batches SET remainingQty = CASE id WHEN 'b0' THEN 3 ELSE 0 END");
+    return w;
+  };
+  const w = build();
+  const { body } = await w.save(pack(upTo(3)));
+  assert.deepEqual(body.results.map((r) => r.movementErrors ?? []), [
+    [],
+    ["Not enough Fabric in stock — 1 short, so this job is under-costed."],
+    ["Not enough Fabric in stock — 2 short, so this job is under-costed."],
+  ]);
+  assert.equal(finishedGoods(w).lots.length, 3, "the orders still finish");
+  const one = build();
+  one.sqlite.exec("UPDATE rm_batches SET remainingQty = 0");
+  assert.match((await one.patch("po0", { jobCardId: "pk0", ...DONE })).body.movementErrors.join(), /Not enough Fabric in stock — 2 short/);
+});
+
+test("undoing the sewing hands the cut back although a cached read says it is still sewn", async () => {
+  const w = world(
+    [{ id: "po0", salesOrderId: "so", companySOId: "so", productCode: "BED", itemCategory: "BEDFRAME", fabricCode: "F1" }],
+    [
+      cutCard("cut", "po0", "po0::BED::F1::FAB_CUT", 2),
+      ...["hb", "dv"].map((id) => ({ id, productionOrderId: "po0", departmentCode: "FAB_SEW", wipKey: id, wipCode: id, wipLabel: id })),
+      ...["hb", "dv"].map((id) => ({ id: `up-${id}`, productionOrderId: "po0", departmentCode: "UPHOLSTERY", sequence: 9, wipKey: id, wipLabel: `U-${id}` })),
+    ],
+  );
+  w.db.cache = new Map();
+  const both = (fields) => w.save(["hb", "dv"].map((jobCardId) => ({ poId: "po0", jobCardId, ...fields })));
+  await both(DONE);
+  assert.deepEqual(cutStock(w), [{ code: "cut (FC)", stockQty: -2 }]);
+  await both(UNDONE);
+  assert.deepEqual(cutStock(w), [{ code: "cut (FC)", stockQty: 0 }]);
+});
+
+test("readiness locks the sales order before its production orders, as the sales order screens do", async () => {
+  for (const [w, parent] of [
+    [world(each(2, (i) => order(i)), upholstered(2)), "sales_orders"],
+    [consignments("IN_PRODUCTION", 0), "consignment_orders"],
+  ]) {
+    await w.save(patchAll(2, { dueDate: "2027-01-15" }));
+    const at = (sql) => w.db.log.findIndex((ran) => sql.test(ran));
+    const parentAt = at(new RegExp(`UPDATE ${parent}`));
+    assert.ok(parentAt >= 0 && parentAt < at(/SET stockedIn = 1/), parent);
+  }
 });
 
 test("only rows the server reports saved are painted as saved", () => {

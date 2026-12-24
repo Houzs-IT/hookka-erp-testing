@@ -1150,6 +1150,15 @@ type OpenAsk = {
 };
 
 const MAX_TAKE_ATTEMPTS = 3;
+// Postgres allows 65,534 parameters a statement, SQLite (the tests) 32,766; the
+// widest row here has 9.
+const INSERT_ROWS = 3500;
+/** One INSERT per INSERT_ROWS rows. `row` is the SQL of one row's values. */
+const insertRows = (db: D1Database, into: string, row: string, rows: unknown[][]): D1PreparedStatement[] =>
+  Array.from({ length: Math.ceil(rows.length / INSERT_ROWS) }, (_, n) => {
+    const part = rows.slice(n * INSERT_ROWS, (n + 1) * INSERT_ROWS);
+    return db.prepare(`INSERT INTO ${into} VALUES ${part.map(() => row).join(", ")}`).bind(...part.flat());
+  });
 
 /**
  * Take the raw material of many finished cards / orders out of stock, FIFO, in
@@ -1232,12 +1241,12 @@ export async function consumeRawMaterials(
     const marks = [...slices].sort(([a], [b]) => a.localeCompare(b)).map(([, mark]) => mark);
     try {
       await db.batch([
-        db
-          .prepare(
-            `INSERT INTO rm_consume_marks (id, po_id, wip_key, dept_code, job_card_id, created_at)
-             VALUES ${marks.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")}`,
-          )
-          .bind(...marks.flat()),
+        ...insertRows(
+          db,
+          "rm_consume_marks (id, po_id, wip_key, dept_code, job_card_id, created_at)",
+          "(?, ?, ?, ?, ?, ?)",
+          marks,
+        ),
         ...taken.statements,
       ]);
     } catch (err) {
@@ -1341,19 +1350,13 @@ async function planFifo(
     .filter(([, before, after]) => before !== after)
     .sort(([a], [b]) => String(a).localeCompare(String(b)));
   const balances = [...consumedByRm].sort(([a], [b]) => a.localeCompare(b));
-  const statements: D1PreparedStatement[] = [];
-  if (ledger.length > 0) {
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO cost_ledger
-             (id, date, type, itemType, itemId, batchId, qty, direction,
-              unitCostSen, totalCostSen, refType, refId, notes)
-           VALUES ${ledger.map(() => "(?, ?, 'RM_ISSUE', 'RM', ?, ?, ?, 'OUT', ?, ?, 'PRODUCTION_ORDER', ?, ?)").join(", ")}`,
-        )
-        .bind(...ledger.flat()),
-    );
-  }
+  const statements = insertRows(
+    db,
+    `cost_ledger (id, date, type, itemType, itemId, batchId, qty, direction,
+                  unitCostSen, totalCostSen, refType, refId, notes)`,
+    "(?, ?, 'RM_ISSUE', 'RM', ?, ?, ?, 'OUT', ?, ?, 'PRODUCTION_ORDER', ?, ?)",
+    ledger,
+  );
   if (moved.length > 0) {
     statements.push(
       db

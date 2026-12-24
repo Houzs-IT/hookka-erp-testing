@@ -82,7 +82,7 @@ test("a PO deducted under the old whole-PO rule is never deducted again", () => 
   assert.match(src, /if \(issued\.has\(id\) && st\.consumed\.size === 0\) st\.legacyConsumed = true;/);
   // the slice marks (unique per po + wip + dept) head the SAME transaction as the
   // stock writes, so a slice someone else took rolls all of it back
-  assert.match(src, /await db\.batch\(\[\s*db\s*\.prepare\(\s*`INSERT INTO rm_consume_marks[\s\S]{0,400}\.\.\.taken\.statements,/);
+  assert.match(src, /await db\.batch\(\[\s*\.\.\.insertRows\(\s*db,\s*"rm_consume_marks[\s\S]{0,400}\.\.\.taken\.statements,/);
 });
 
 test("BUG-548: an open PO in another unit (ROLL vs MTR) is shown, never netted as metres", async () => {
