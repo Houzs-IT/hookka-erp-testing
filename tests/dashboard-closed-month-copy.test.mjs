@@ -8,20 +8,20 @@ import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
 const lib = (p) => import(pathToFileURL(resolve(process.cwd(), p)).href);
-const { withSnapshot } = await lib("src/api/lib/snapshot.ts");
-const { overviewFeedCopy, pruneFeedSnapshots, FEED_SNAPSHOT_TABLE } = await lib(
+const { overviewFeedCopy, readOverviewFeed, pruneFeedSnapshots } = await lib(
   "src/api/lib/dashboard-snapshot.ts",
 );
 
-const CONFIG = { tableName: FEED_SNAPSHOT_TABLE, sourceTables: ["sales_orders"] };
 const DAY_MS = 86_400_000;
 const ymdMY = (ms) => new Date(ms + 8 * 3_600_000).toISOString().slice(0, 10);
 
-// Rows live in a Map by cache_key; the source tables never change.
+// Rows live in a Map by cache_key; `sourceMax` is the newest source-table change.
 function makeDb() {
   const rows = new Map();
-  return {
+  const db = {
     rows,
+    deletes: [],
+    sourceMax: "2020-01-01T00:00:00.000Z",
     prepare(sql) {
       let binds = [];
       return {
@@ -36,7 +36,7 @@ function makeDb() {
           if (sql.includes("information_schema")) {
             return { results: [{ tableName: "sales_orders", columnName: "updated_at" }] };
           }
-          if (sql.includes("AS t")) return { results: [{ t: "2020-01-01T00:00:00.000Z" }] };
+          if (sql.includes("AS t")) return { results: [{ t: db.sourceMax }] };
           return { results: [] };
         },
         async run() {
@@ -45,6 +45,7 @@ function makeDb() {
             rows.set(cacheKey, { data, builtFrom, builtAt, refreshCount: 1 });
           }
           if (sql.startsWith("DELETE")) {
+            db.deletes.push(sql);
             const keepsClosed = sql.includes(":closed");
             for (const [key, row] of rows) {
               const cutoff = keepsClosed && key.endsWith(":closed") ? binds[1] : binds[binds.length - 1];
@@ -56,17 +57,20 @@ function makeDb() {
       };
     },
   };
+  return db;
 }
 
 // One request for the overview of `period`, as the route makes it.
 async function request(db, period, closed, todayYmd, compute) {
   const background = [];
   const c = { env: {}, executionCtx: { waitUntil: (p) => background.push(p) } };
-  const copy = overviewFeedCopy("v1", period, todayYmd, closed);
-  const data = await withSnapshot(db, CONFIG, "org1", compute, copy.cacheKey, c, {
-    staleWhileRevalidate: true,
-    maxAgeMs: copy.maxAgeMs,
-  });
+  const data = await readOverviewFeed(
+    db,
+    "org1",
+    { version: "v1", period, todayYmd, closed, sourceTables: ["sales_orders"] },
+    compute,
+    c,
+  );
   return { data, background };
 }
 
@@ -89,12 +93,30 @@ test("a closed month viewed yesterday is answered from its stored copy today", a
     return { built: "today" };
   });
 
-  assert.deepEqual(data, { built: "yesterday" }, "answered with the stored copy");
+  assert.equal(data.built, "yesterday", "answered with the stored copy");
   assert.equal(finished, false, "the answer did not wait for a rebuild");
-  // Its Past 30d / Next 30d columns count from today, so the copy is rebuilt behind.
+  // Its Past 30d / Next 30d columns count from today: the copy says it is
+  // stale, so the page asks again, and it is rebuilt behind.
+  assert.ok(data.stale, "yesterday's copy is marked stale");
   await Promise.all(background);
   const again = await request(db, "2026-11", true, ymdMY(now), async () => ({ built: "never" }));
-  assert.deepEqual(again.data, { built: "today" });
+  assert.deepEqual(again.data, { built: "today" }, "the rebuilt copy is current: no stale mark");
+});
+
+test("the current month is never marked stale", async () => {
+  const db = makeDb();
+  const today = ymdMY(Date.now());
+  await request(db, "2026-12", false, today, async () => ({ built: "first" }));
+  db.sourceMax = new Date(Date.now() + 60_000).toISOString();
+  const { data, background } = await request(db, "2026-12", false, today, async () => ({ built: "second" }));
+  assert.deepEqual(data, { built: "first" });
+  await Promise.all(background);
+});
+
+test("a closed copy counts as old from Malaysia midnight, not UTC midnight", () => {
+  const halfPastMidnightMY = Date.parse("2026-12-23T16:30:00.000Z");
+  const copy = overviewFeedCopy("v1", "2026-11", "2026-12-24", true, halfPastMidnightMY);
+  assert.equal(copy.maxAgeMs, 30 * 60_000);
 });
 
 test("the current month still gets a new copy each day", async () => {
@@ -114,5 +136,6 @@ test("pruning keeps a closed month's copy for 35 days, a day copy for 2", async 
   db.rows.set("overview:v1:2026-12:2026-12-21", ago(3));
   db.rows.set("overview:v1:2026-12:2026-12-24", ago(0));
   await pruneFeedSnapshots(db, "org1");
+  assert.match(db.deletes[0], /cache_key NOT LIKE '%:closed'/);
   assert.deepEqual([...db.rows.keys()].sort(), ["overview:v1:2026-11:closed", "overview:v1:2026-12:2026-12-24"]);
 });

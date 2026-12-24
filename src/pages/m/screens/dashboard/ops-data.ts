@@ -112,7 +112,7 @@ export function useOpsData(a: { periodKey: string; period: Period; sub: "overvie
   const inventory = sectionStatus(feedStatus, feed.data?.inventory, feed.data?.availability?.inventory);
 
   // ---- overview (Plant Load, Backlog, Purchasing, Fabric) -------------------
-  const overview = useCachedJson<OpsOverview>(on ? `/api/dashboard/overview?period=${periodKey}` : null);
+  const overview = useCachedJson<OpsOverview>(on ? `/api/dashboard/overview?period=${periodKey}` : null, 300, { retryStale: true });
   const overviewS = slotStatus(overview as Slot<OpsOverview>, on);
 
   // ---- Department Revenue ---------------------------------------------------

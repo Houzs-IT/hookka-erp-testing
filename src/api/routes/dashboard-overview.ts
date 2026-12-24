@@ -29,12 +29,9 @@ import {
   getDashboardSignature,
   isSnapshotFresh,
   ensureFeedSnapshotTable,
-  FEED_SNAPSHOT_TABLE,
-  pruneFeedSnapshots,
-  overviewFeedCopy,
+  readOverviewFeed,
   TRACKED_TABLES,
 } from "../lib/dashboard-snapshot";
-import { withSnapshot } from "../lib/snapshot";
 import {
   writeStateSnapshot,
   readStateSnapshotForMonth,
@@ -2253,23 +2250,20 @@ app.get("/", async (c) => {
   // saved copy in the database behind the KV copy, reused until a source table
   // changes: a cold one cost ~2.3s (measured on staging 2026-10-22). "all" has
   // its own snapshot above. Keyed by day because the payload has "today"
-  // figures; a closed period keeps one copy across days (overviewFeedCopy).
+  // figures; a closed period keeps one copy across days (readOverviewFeed).
   const useFeedSnapshot = dp.kind !== "all";
   const data = await cached(c, kvKey, 60, async () => {
     if (!useFeedSnapshot) return computeOverview();
     await ensureFeedSnapshotTable(c.var.DB);
-    const feedCopy = overviewFeedCopy(overviewV, period, todayISOTop, isPastMonth);
-    return withSnapshot(
+    // `stale` rides in the KV copy too, which onRevalidated drops once the
+    // rebuild lands (same as the prototype feed).
+    return readOverviewFeed(
       c.var.DB,
-      { tableName: FEED_SNAPSHOT_TABLE, sourceTables: OVERVIEW_SOURCE_TABLES },
       orgId,
-      async () => {
-        await pruneFeedSnapshots(c.var.DB, orgId);
-        return computeOverview();
-      },
-      feedCopy.cacheKey,
+      { version: overviewV, period, todayYmd: todayISOTop, closed: isPastMonth, sourceTables: OVERVIEW_SOURCE_TABLES },
+      computeOverview,
       c,
-      { staleWhileRevalidate: true, onRevalidated: () => invalidate(c, kvKey), maxAgeMs: feedCopy.maxAgeMs },
+      () => invalidate(c, kvKey),
     );
   });
 

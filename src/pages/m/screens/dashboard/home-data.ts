@@ -67,7 +67,7 @@ type Slot<T> = { data: T | null; loading: boolean; failure: CachedFetchFailure |
 
 export function useSalesData(periodKey: string, access: SalesAccess) {
   const proto = useCachedJson<ProtoFeed>(access.view ? "/api/dashboard/prototype" : null);
-  const overview = useCachedJson<Overview>(access.view ? `/api/dashboard/overview?period=${periodKey}` : null);
+  const overview = useCachedJson<Overview>(access.view ? `/api/dashboard/overview?period=${periodKey}` : null, 300, { retryStale: true });
   const split = useCachedJson<RevenueSplitResp>(access.view ? `/api/dashboard/overview/revenue-split?period=${periodKey}` : null);
   const soStats = useCachedJson<SoStats>(access.view ? "/api/sales-orders/stats" : null);
   const pending = useCachedJson<PendingValue>(access.view && access.delivery ? "/api/delivery-orders/pending-value" : null);

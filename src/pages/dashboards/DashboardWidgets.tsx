@@ -38,7 +38,7 @@ function ok<T extends { success?: boolean }>(r: Loaded<T>): T | null {
 }
 
 function useOverview(period: Period) {
-  return useCachedJson<Overview>(`/api/dashboard/overview?period=${widgetPeriod(period)}`);
+  return useCachedJson<Overview>(`/api/dashboard/overview?period=${widgetPeriod(period)}`, 300, { retryStale: true });
 }
 
 function CardShell({ title, sub, right, children }: { title: string; sub?: string; right?: React.ReactNode; children: React.ReactNode }) {
