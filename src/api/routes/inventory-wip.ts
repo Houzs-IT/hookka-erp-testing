@@ -14,8 +14,9 @@
 //
 //   POSITIVE rows:
 //     completedBy   ← latest COMPLETED JC's department
-//     sources[]     ← every COMPLETED JC's PO (poNo + qty + ageDays)
-//     oldestAgeDays ← max ageDays across those completed JCs
+//     sources[]     ← the open POs holding the pieces now: this step done, the
+//                     next not (poWipStanding, the rule reconcile uses)
+//     oldestAgeDays ← max ageDays across those POs
 //     unit cost     ← labor rate × cumulative dept minutes per unit
 //                     (matches the legacy edge-detection cost roll-up)
 //
@@ -39,7 +40,7 @@ import { requirePermission, requireSuperAdmin } from "../lib/rbac";
 import { emitAudit } from "../lib/audit";
 import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
 import { planWipReset, wipItemType, type StoredWipRow } from "../lib/wip-reset";
-import { reconcileWip, type WipJobCardLike } from "../lib/wip-expected";
+import { poWipStanding, reconcileWip, type WipJobCardLike } from "../lib/wip-expected";
 import { inBranchOrder, isSideStart } from "../lib/branch-upstream";
 import { getOrgId } from "../lib/tenant";
 import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
@@ -410,6 +411,10 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
     return mins;
   };
 
+  // The finished cards whose piece is still here. Every other finished card of
+  // the same code has been used up, so its order is not a source of the stock.
+  const holding = new Set(pos.flatMap((p) => poWipStanding(p, jcsByPo.get(p.id) ?? []).map((w) => w.card.id)));
+
   const isDone = (j: JCLite) =>
     j.status === "COMPLETED" || j.status === "TRANSFERRED";
 
@@ -634,20 +639,22 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
             )
           : 0;
         const qty = cj.wipQty || po.quantity || 0;
-        sources.push({
-          poCode: po.poNo,
-          jobCardId: cj.id,
-          quantity: qty,
-          completedDate,
-          ageDays,
-          fabricCode: po.fabricCode || "",
-        });
+        if (holding.has(cj.id)) {
+          sources.push({
+            poCode: po.poNo,
+            jobCardId: cj.id,
+            quantity: qty,
+            completedDate,
+            ageDays,
+            fabricCode: po.fabricCode || "",
+          });
+          oldestAgeDays = Math.max(oldestAgeDays ?? 0, ageDays);
+        }
         sourceCount++;
         if ((po.itemCategory || "") === "SOFA") sofaSourceCount++;
         if (ageDays > bestAge) {
           bestAge = ageDays;
           bestCompletedJc = cj;
-          oldestAgeDays = ageDays;
         }
 
         // Per-unit cost (labor only — material BOM cost is 0 until

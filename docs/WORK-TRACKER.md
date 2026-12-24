@@ -8271,3 +8271,9 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 - [ ] Remove the Production Folders feature ("这个功能没用")
 - [ ] Production Order module: one numbered order per department, made from MRP (WIP per department), from Print Schedule / Mark Sent, or by hand in bulk (30, 50); extra pieces go to stock and the next order takes them; MRP, schedule and stock all linked. Workflow drawn 2026-12-24, waiting for the owner's OK, then a design before building
 - [ ] After the staging test: load the counted dead-stock pieces on the live system
+
+## 2026-12-24 - owner: Inventory WIP list
+- [ ] "Source POs" shows only the orders holding the stock now, and the age follows them (BUG-2026-12-24-888); on staging, then main
+- [ ] Total quantity at the bottom of the list, following the filters
+- [ ] "Item Type" column (Base, Armrest, Cushion, Divan, Headboard)
+- [ ] Waiting for the owner: should Fibre hold Upholstery (A) or stay as ruled 2026-12-23 (B)

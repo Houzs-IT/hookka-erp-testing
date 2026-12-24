@@ -57,7 +57,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `InventoryPage` | `src/pages/inventory/index.tsx:1087` | 3-tab grid host |
+| `InventoryPage` | `src/pages/inventory/index.tsx:1098` | 3-tab grid host |
 | `StockBreakdownDrawer` | `src/pages/inventory/StockBreakdownDrawer.tsx` | The per-item panel — opened by a ROW CLICK on any tab |
 | `mergeRmReceipts` / `fgProductDetails` | `src/lib/stock-breakdown.ts` | RM lots+inbound-movements merge; the FG product-details field list |
 | `deriveWIPFromPO` | `src/pages/inventory/index.tsx:346` | Client WIP derivation across dept stages |
