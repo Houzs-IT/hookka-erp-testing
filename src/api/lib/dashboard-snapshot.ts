@@ -297,6 +297,10 @@ export async function ensureFeedSnapshotTable(db: D1Database): Promise<void> {
     .run();
 }
 
+// Three days covers a weekend. A rebuild that keeps failing is never saved, so
+// past this age the viewer waits for the live result and sees the failure.
+export const FEED_MAX_STALE_MS = 3 * 86_400_000;
+
 // The page keeps ONE copy per period across days (crossDay). maxAgeMs = time
 // since Malaysia midnight: a copy built before today is still answered, then
 // rebuilt behind, because the payload counts from today. The key ends in
@@ -322,7 +326,7 @@ export function overviewFeedCopy(
 export async function readOverviewFeed<T extends Record<string, unknown>>(
   db: D1Database,
   orgId: string,
-  feed: { version: string; period: string; todayYmd: string; crossDay: boolean; sourceTables: readonly string[] },
+  feed: { version: string; period: string; todayYmd: string; crossDay: boolean; sourceTables: readonly string[]; maxStaleMs?: number },
   compute: () => Promise<T>,
   c?: Parameters<typeof withSnapshot>[5],
   onRevalidated?: () => void | Promise<void>,
@@ -342,6 +346,7 @@ export async function readOverviewFeed<T extends Record<string, unknown>>(
     {
       staleWhileRevalidate: true,
       maxAgeMs: copy.maxAgeMs,
+      maxStaleMs: feed.maxStaleMs,
       onRevalidated,
       onServedStale: (s) => {
         servedStale = s;

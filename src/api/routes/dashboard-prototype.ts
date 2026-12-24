@@ -73,7 +73,7 @@ import { buildPerfDays, num, dayKey } from "../lib/workforce-perf";
 import { ensureProductionOrderPriceColumns, FINISHED_PRODUCTION_ORDERS_CTE, PRODUCTION_ORDER_PRICE_JOINS_SQL, PRODUCTION_ORDER_UNIT_PRICE_SQL } from "../lib/production-revenue";
 import { helperWorkerIds, loadApprovedExtraTime } from "../lib/efficiency-allowance";
 import { withSnapshot } from "../lib/snapshot";
-import { ensureFeedSnapshotTable, FEED_SNAPSHOT_TABLE, pruneFeedSnapshots } from "../lib/dashboard-snapshot";
+import { ensureFeedSnapshotTable, FEED_MAX_STALE_MS, FEED_SNAPSHOT_TABLE, pruneFeedSnapshots } from "../lib/dashboard-snapshot";
 
 // Every table the feed reads, here and in the helpers it calls. A write to any
 // of them makes the saved copy stale.
@@ -1960,6 +1960,7 @@ app.get("/", async (c) => {
         // built before the current half hour began is stale. MYT is UTC+8, so
         // the half hours line up with UTC ones.
         maxAgeMs: Date.now() % 1_800_000,
+        maxStaleMs: FEED_MAX_STALE_MS,
         onRevalidated: () => invalidate(c, kvKey),
         shouldStore: (p) => Object.values(p.availability).every((s) => s.live !== false),
         onServedStale: (copy) => {

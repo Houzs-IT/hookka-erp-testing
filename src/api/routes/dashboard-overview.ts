@@ -29,6 +29,7 @@ import {
   getDashboardSignature,
   isSnapshotFresh,
   ensureFeedSnapshotTable,
+  FEED_MAX_STALE_MS,
   readOverviewFeed,
   TRACKED_TABLES,
 } from "../lib/dashboard-snapshot";
@@ -2272,7 +2273,7 @@ app.get("/", async (c) => {
     return readOverviewFeed(
       c.var.DB,
       orgId,
-      { version: overviewV, period, todayYmd: todayISOTop, crossDay: crossDayCopy, sourceTables: OVERVIEW_SOURCE_TABLES },
+      { version: overviewV, period, todayYmd: todayISOTop, crossDay: crossDayCopy, sourceTables: OVERVIEW_SOURCE_TABLES, maxStaleMs: isPastMonth ? undefined : FEED_MAX_STALE_MS },
       computeLive,
       c,
       () => invalidate(c, kvKey),

@@ -229,3 +229,28 @@ test("every page that reads the overview or the shared feed asks again while the
   assert.ok(readers.phone >= 10 && readers.desktop >= 9, `found ${JSON.stringify(readers)}`);
   assert.deepEqual(missing, []);
 });
+
+// A rebuild with a failed section is not saved, so the old copy would otherwise
+// be served for as long as that section keeps failing.
+test("a feed copy older than the cap is not served: the viewer gets the live result", async () => {
+  const { withSnapshot } = await lib("src/api/lib/snapshot.ts");
+  const read = (db, compute) => {
+    const background = [];
+    const c = { env: {}, executionCtx: { waitUntil: (p) => background.push(p) } };
+    return withSnapshot(db, { tableName: "dashboard_feed_snapshot", sourceTables: ["sales_orders"] }, "org1", compute, "prototype:v1", c, {
+      staleWhileRevalidate: true,
+      maxAgeMs: 60_000,
+      maxStaleMs: 3 * DAY_MS,
+      shouldStore: (d) => d.built !== "partial",
+    }).then(async (data) => (await Promise.all(background), data.built));
+  };
+  const db = makeDb();
+  await read(db, async () => ({ built: "good" }));
+  aDayPasses(db);
+  assert.equal(await read(db, async () => ({ built: "partial" })), "good", "a day old: still shown");
+  for (let i = 0; i < 3; i++) aDayPasses(db);
+  assert.equal(await read(db, async () => ({ built: "partial" })), "partial", "over the cap: the failure is visible");
+  assert.match(readFileSync("src/api/routes/dashboard-prototype.ts", "utf8"), /maxStaleMs: FEED_MAX_STALE_MS/);
+  // A past month barely moves, so it keeps its copy however old.
+  assert.match(readFileSync("src/api/routes/dashboard-overview.ts", "utf8"), /maxStaleMs: isPastMonth \? undefined : FEED_MAX_STALE_MS/);
+});
