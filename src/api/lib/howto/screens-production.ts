@@ -411,7 +411,7 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/production/orders",
     title: "Production Orders",
-    purpose: "Every production order (PRD number): what one department was told to make, for customer orders and for stock, whether it was sent and how much is done. One order is for one department.",
+    purpose: "On the test site only for now. Every production order (PRD number): what one department was told to make, for customer orders and for stock, whether it was sent and how much is done. One order is for one department.",
     sidebar: "PRODUCTION → Production → Production Orders",
     sections: ["Production Orders", "Open", "Done", "Cancelled", "All", "Department", "For stock", "Expected DD", "Opened from"],
     actions: [
@@ -428,7 +428,7 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/production/orders/new",
     title: "New Production Order",
-    purpose: "Create production orders by hand: type how many of each WIP to make, in one or several departments. Each department gets its own order. The same table is in MRP under WIP by department.",
+    purpose: "On the test site only for now. Create production orders by hand: type how many of each WIP to make, in one or several departments. Each department gets its own order. The same table is in MRP under WIP by department.",
     sidebar: "PRODUCTION → Production → Production Orders → New production order",
     sections: ["New Production Order", "Orders need", "In stock", "On order", "To make", "Expected DD", "Customer DD", "Make now"],
     actions: [
@@ -444,7 +444,7 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/production/orders/:id",
     title: "Production Order",
-    purpose: "One production order: its pieces, which sales order each piece is for, who finished it and when, and whether its raw materials are in stock, on a purchase order or short.",
+    purpose: "On the test site only for now. One production order: its pieces, which sales order each piece is for, who finished it and when, and whether its raw materials are in stock, on a purchase order or short.",
     sidebar: "PRODUCTION → Production → Production Orders → open a row",
     sections: ["Pieces", "Raw materials", "Needed", "In stock", "On purchase order", "Short"],
     actions: [
