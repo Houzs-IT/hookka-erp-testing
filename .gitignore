@@ -27,6 +27,9 @@ dist-ssr
 .claude/
 .data/
 
+# Bundle sizes of main's last deploy (scripts/check-bundle-size.mjs), kept in the Actions cache
+.bundle-baseline.json
+
 # tsc --noEmit scratch output
 .tsc-out.txt
 tsc-out.txt
