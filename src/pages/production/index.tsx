@@ -7788,7 +7788,7 @@ export default function ProductionPage({
           />
         </div>
       )}
-      {swapIds && <SwapPieces jobCardIds={swapIds} onClose={() => setSwapIds(null)} onSwapped={() => { setSwapIds(null); setSelectedDeptRows([]); setSwapToken((n) => n + 1); setNumbersNonce((n) => n + 1); invalidateCachePrefix("/api/work-orders"); invalidateCachePrefix("/api/production-orders"); void fetchOrders(); }} />}
+      {swapIds && <SwapPieces jobCardIds={swapIds} onClose={() => setSwapIds(null)} onSwapped={(jcIds) => { setSwapIds(null); setSelectedDeptRows([]); setSwapToken((n) => n + 1); setNumbersNonce((n) => n + 1); invalidateCachePrefix("/api/work-orders"); invalidateCachePrefix("/api/production-orders"); void fetchOrders(); void mergeFreshPOs(orders.flatMap((o) => { const mine = o.jobCards.filter((j) => jcIds.includes(j.id)).map((j) => j.id); return mine.length ? [{ poId: o.id, jcIds: mine }] : []; })); }} />}
 
       {/* Batch dialogs — mounted at page level so they overlay everything */}
       <ApplyBatchDateDialog
