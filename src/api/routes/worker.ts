@@ -45,6 +45,7 @@ import {
   withWorkerSnapshot,
   loadActiveBomRowsMemoized,
 } from "../lib/worker-perf";
+import { loadOwnCards, openOrFinishedOn } from "../lib/worker-own-cards";
 import { maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
 // Shared with POST /api/attendance so both punch surfaces clear the unmeasured
 // metric columns through ONE definition (BUG-2026-08-13-103).
@@ -586,66 +587,25 @@ app.get("/today", async (c) => {
     .bind(workerId, today)
     .first<AttendanceRow>();
 
-  // Pull every JC the worker is on.  Two paths to "mine":
-  //   1. JC-level pic1Id / pic2Id (legacy A-flow)
-  //   2. piecePics row pointing at this worker (B-flow — per-piece)
-  // Then for each JC we recompute using the same logic as the mock.
-  const myJcsViaLegacy = await c.var.DB.prepare(
-    "SELECT * FROM job_cards WHERE pic1Id = ? OR pic2Id = ?",
-  )
-    .bind(workerId, workerId)
-    .all<JobCardRow>();
-
-  const myPicsRes = await c.var.DB.prepare(
-    "SELECT * FROM piece_pics WHERE pic1Id = ? OR pic2Id = ?",
-  )
-    .bind(workerId, workerId)
-    .all<PiecePicRow>();
-  const myPics = myPicsRes.results ?? [];
-
-  // Resolve any JCs reachable only through piece_pics (B-flow with no
-  // legacy pic on the JC itself).
-  const legacyJcIds = new Set((myJcsViaLegacy.results ?? []).map((j) => j.id));
-  const extraJcIds = Array.from(
-    new Set(myPics.map((p) => p.jobCardId).filter((id) => !legacyJcIds.has(id))),
-  );
-  let extraJcs: JobCardRow[] = [];
-  if (extraJcIds.length > 0) {
-    const placeholders = extraJcIds.map(() => "?").join(",");
-    const r = await c.var.DB.prepare(
-      `SELECT * FROM job_cards WHERE id IN (${placeholders})`,
-    )
-      .bind(...extraJcIds)
-      .all<JobCardRow>();
-    extraJcs = r.results ?? [];
-  }
-  const allJcs = [...(myJcsViaLegacy.results ?? []), ...extraJcs];
-
-  // Group piece_pics by jobCardId for the per-piece walk below.
-  const picsByJc = new Map<string, PiecePicRow[]>();
-  for (const p of myPics) {
-    const arr = picsByJc.get(p.jobCardId) ?? [];
-    arr.push(p);
-    picsByJc.set(p.jobCardId, arr);
-  }
-  // Also fetch ALL piece_pics rows for these JCs so we can tell whether a
-  // piece is "shared" with another worker (this drives the share count).
-  let allPicsForMyJcs: PiecePicRow[] = [];
-  if (allJcs.length > 0) {
-    const ids = allJcs.map((j) => j.id);
-    const placeholders = ids.map(() => "?").join(",");
-    const r = await c.var.DB.prepare(
-      `SELECT * FROM piece_pics WHERE jobCardId IN (${placeholders})`,
-    )
-      .bind(...ids)
-      .all<PiecePicRow>();
-    allPicsForMyJcs = r.results ?? [];
-  }
+  // Only the cards counted below: open ones, and those finished today.
+  const allJcs = await loadOwnCards<JobCardRow>(c.var.DB, workerId, openOrFinishedOn(today));
+  // ALL pieces of the finished ones: a card can be shared, and only his own
+  // pieces count.
+  const finishedIds = allJcs
+    .filter((j) => j.status === "COMPLETED" || j.status === "TRANSFERRED")
+    .map((j) => j.id);
   const allPicsByJc = new Map<string, PiecePicRow[]>();
-  for (const p of allPicsForMyJcs) {
-    const arr = allPicsByJc.get(p.jobCardId) ?? [];
-    arr.push(p);
-    allPicsByJc.set(p.jobCardId, arr);
+  if (finishedIds.length > 0) {
+    const r = await c.var.DB.prepare(
+      `SELECT * FROM piece_pics WHERE jobCardId IN (${finishedIds.map(() => "?").join(",")})`,
+    )
+      .bind(...finishedIds)
+      .all<PiecePicRow>();
+    for (const p of r.results ?? []) {
+      const arr = allPicsByJc.get(p.jobCardId) ?? [];
+      arr.push(p);
+      allPicsByJc.set(p.jobCardId, arr);
+    }
   }
 
   let pending = 0;
