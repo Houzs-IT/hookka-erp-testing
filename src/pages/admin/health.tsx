@@ -1294,9 +1294,9 @@ export default function AdminHealthPage() {
                         {egress.byTable.map((t) => (
                           <tr key={t.table} className="border-b border-[#F5F2EE]">
                             <td className="py-1.5 font-mono text-[11px] text-[#1F1D1B]">
-                              {t.table}
-                              {/* On a phone there is no room for its own column. */}
-                              <div className="sm:hidden truncate max-w-[110px] text-[#8B8580]">{t.topRoute}</div>
+                              {/* Long names and row counts in millions must still fit a phone. */}
+                              <div className="break-all max-w-[104px] sm:max-w-none">{t.table}</div>
+                              <div className="sm:hidden truncate max-w-[104px] text-[#8B8580]">{t.topRoute}</div>
                             </td>
                             <td className="hidden sm:table-cell py-1.5 font-mono text-[11px] text-[#5A5550] truncate max-w-[200px]" title={t.topRoute}>{t.topRoute}</td>
                             <td className="py-1.5 pl-2 whitespace-nowrap text-right text-[#5A5550]">{t.rows.toLocaleString("en-MY")}</td>
