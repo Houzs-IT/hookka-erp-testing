@@ -2759,7 +2759,7 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
     } else if (name === "sales_summary") {
       const period = normalisePeriod(args.period, myToday());
       target = `sales:${period}`;
-      const ov = await readValue(c, token, "/api/dashboard/overview", { period });
+      const ov = await readValue(c, token, "/api/dashboard/overview", { period, dayCopy: 1 });
       const q = quickResult(ov.ok ? summariseSales(ov.value, period) : null, [ov]);
       result = q.result;
       status = q.status;
@@ -2778,7 +2778,7 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
           readValue(c, token, "/api/working-hour-entries/production-revenue", range),
           readValue(c, token, "/api/working-hour-entries/production-revenue", prevRange),
           // The Dashboard's live block (units completed, workforce, backlog) covers one month.
-          sameMonth ? readValue(c, token, "/api/dashboard/overview", { period: range.from.slice(0, 7) }) : Promise.resolve(null),
+          sameMonth ? readValue(c, token, "/api/dashboard/overview", { period: range.from.slice(0, 7), dayCopy: 1 }) : Promise.resolve(null),
         ]);
         // Only the range itself must succeed; the comparison and the live block are extras.
         const q = quickResult(
@@ -2793,7 +2793,7 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
       target = "order_backlog";
       const [st, ov] = await Promise.all([
         readValue(c, token, "/api/sales-orders/stats", undefined),
-        readValue(c, token, "/api/dashboard/overview", { period: myToday().slice(0, 7) }),
+        readValue(c, token, "/api/dashboard/overview", { period: myToday().slice(0, 7), dayCopy: 1 }),
       ]);
       const q = quickResult(st.ok ? summariseOrders(st.value, ov.ok ? ov.value : null) : null, [st]);
       result = q.result;

@@ -38,7 +38,8 @@ import {
   getSourceSignature,
 } from "./snapshot-freshness";
 import { subDays } from "date-fns";
-import { ensureSourceRowsColumn, pickSourceRows } from "./snapshot";
+import { ensureSourceRowsColumn, pickSourceRows, withSnapshot } from "./snapshot";
+import type { StaleCopy } from "../../lib/stale-refresh";
 
 // Source tables whose MAX(updated_at) feeds the Layer 2 freshness check.
 //
@@ -274,7 +275,8 @@ export async function invalidateSnapshot(
 
 // Saved copies of GET /api/dashboard/prototype and the month / quarter / year
 // overview, read through withSnapshot (snapshot.ts). The cache key carries the
-// payload version and the day, so there is one row per feed and day.
+// payload version and the day, so there is one row per feed and day; a closed
+// overview period has one row for all days (overviewFeedCopy).
 export const FEED_SNAPSHOT_TABLE = "dashboard_feed_snapshot";
 
 // Runtime self-apply (migrations do not run on deploy), same shape as
@@ -295,13 +297,71 @@ export async function ensureFeedSnapshotTable(db: D1Database): Promise<void> {
     .run();
 }
 
-// A day key is never read again once the day is over. Run on every rebuild so
-// the table holds about two days of rows, not one 5 MB row per day forever.
+// A closed period (ended before this month) keeps ONE copy across days.
+// maxAgeMs = time since Malaysia midnight: a copy built before today is still
+// answered, then rebuilt behind, because its Past 30d / Next 30d columns and
+// delivery buckets count from today.
+export function overviewFeedCopy(
+  version: string,
+  period: string,
+  todayYmd: string,
+  closed: boolean,
+  nowMs: number = Date.now(),
+): { cacheKey: string; maxAgeMs: number | undefined } {
+  if (!closed) return { cacheKey: `overview:${version}:${period}:${todayYmd}`, maxAgeMs: undefined };
+  return {
+    cacheKey: `overview:${version}:${period}:closed`,
+    maxAgeMs: nowMs - Date.parse(`${todayYmd}T00:00:00+08:00`),
+  };
+}
+
+// The month / quarter / year overview through its saved copy. A closed period
+// answered with a copy that is being rebuilt carries `stale`, so the page asks
+// again and swaps in the rebuilt one (src/lib/stale-refresh.ts), as the
+// prototype feed does. The current month is answered as before, unmarked.
+export async function readOverviewFeed<T extends Record<string, unknown>>(
+  db: D1Database,
+  orgId: string,
+  feed: { version: string; period: string; todayYmd: string; closed: boolean; sourceTables: readonly string[] },
+  compute: () => Promise<T>,
+  c?: Parameters<typeof withSnapshot>[5],
+  onRevalidated?: () => void | Promise<void>,
+): Promise<T & { stale?: StaleCopy }> {
+  const copy = overviewFeedCopy(feed.version, feed.period, feed.todayYmd, feed.closed);
+  let servedStale: StaleCopy | undefined;
+  const data = await withSnapshot(
+    db,
+    { tableName: FEED_SNAPSHOT_TABLE, sourceTables: feed.sourceTables },
+    orgId,
+    async () => {
+      await pruneFeedSnapshots(db, orgId);
+      return compute();
+    },
+    copy.cacheKey,
+    c,
+    {
+      staleWhileRevalidate: true,
+      maxAgeMs: copy.maxAgeMs,
+      onRevalidated,
+      onServedStale: (s) => {
+        servedStale = s;
+      },
+    },
+  );
+  return servedStale && feed.closed ? { ...data, stale: servedStale } : data;
+}
+
+// A day key is never read again once the day is over, so the table holds about
+// two days of those rows, not one 5 MB row per day forever. A closed period's
+// copy stays 35 days, so last month is still stored when it is next opened.
 export async function pruneFeedSnapshots(db: D1Database, orgId: string): Promise<void> {
   try {
     await db
-      .prepare("DELETE FROM dashboard_feed_snapshot WHERE org_id = ? AND built_at < ?")
-      .bind(orgId, subDays(new Date(), 2).toISOString())
+      .prepare(
+        `DELETE FROM dashboard_feed_snapshot WHERE org_id = ?
+           AND (built_at < ? OR (built_at < ? AND cache_key NOT LIKE '%:closed'))`,
+      )
+      .bind(orgId, subDays(new Date(), 35).toISOString(), subDays(new Date(), 2).toISOString())
       .run();
   } catch (e) {
     console.warn("[dashboard-feed-snapshot] prune failed:", e);
