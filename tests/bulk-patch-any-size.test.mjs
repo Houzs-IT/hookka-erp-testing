@@ -733,6 +733,11 @@ test("a merged cut is taken once by its sofa set, by the first card sewn, and ha
   assert.deepEqual(cutStock(w), [{ code: "cut (FC)", stockQty: -3 }]);
   await w.save([{ poId: "po2", jobCardId: "jc2", status: "WAITING", completedDate: null }]);
   assert.deepEqual(cutStock(w), [{ code: "cut (FC)", stockQty: 0 }]);
+  // The same, all three undone in one save.
+  await w.save(patchAll(3, DONE));
+  assert.deepEqual(cutStock(w), [{ code: "cut (FC)", stockQty: -3 }]);
+  await w.save(patchAll(3, { status: "WAITING", completedDate: null }));
+  assert.deepEqual(cutStock(w), [{ code: "cut (FC)", stockQty: 0 }]);
 });
 
 test("material from a flat component list, or a leg bound to its height, costs no read per order", async () => {
@@ -1156,6 +1161,57 @@ test("orders finished by the third of three waves are finished once, dated by th
     return w.db.log.filter((sql) => /UPDATE production_orders|UPDATE sales_orders|FROM sales_orders|fg_units|fg_batches/.test(sql)).length;
   };
   assert.equal(await endOfSave(3), await endOfSave(1));
+});
+
+test("three waves are read once and posted once, and leave what one by one leaves", async () => {
+  const stored = (w) => [
+    w.rows("SELECT code, stockQty, status, deptStatus FROM wip_items ORDER BY code"),
+    w.rows("SELECT type, refType, refId, qty, unitCostSen, totalCostSen FROM cost_ledger WHERE type <> 'FG_COMPLETED' ORDER BY 1, 2, 3, 6"),
+    w.rows("SELECT jobCardId, eventType, payload FROM job_card_events ORDER BY 1, 2, 3"),
+    w.rows("SELECT id, status, completedDate, pic1Id, overdue FROM job_cards ORDER BY id"),
+    w.rows("SELECT id, status, progress, completedDate, currentDepartment FROM production_orders ORDER BY id"),
+  ];
+  const patches = STEPS.flatMap((dept) => step(dept, 3));
+  const bulk = threeSteps(3);
+  const { body } = await bulk.save(patches);
+  assert.deepEqual(body.results.filter((r) => !r.success), []);
+  const single = threeSteps(3);
+  for (const { poId, ...fields } of patches) await single.patch(poId, fields);
+  assert.deepEqual(stored(bulk), stored(single));
+  const times = (sql) => bulk.db.log.filter((ran) => sql.test(ran)).length;
+  assert.equal(times(/^\s*UPDATE job_cards SET\s+status/), 3);
+  for (const once of [/SELECT \* FROM job_cards WHERE productionOrderId/, /INTO job_card_events/, /INTO wip_cascade_log/, /INTO labor_post_marks/]) {
+    assert.equal(times(once), 1, String(once));
+  }
+});
+
+test("a later step sent with an earlier one that was not saved is refused, and posts nothing", async () => {
+  const w = twoSteps();
+  w.sqlite.exec(`CREATE TRIGGER refuse BEFORE UPDATE ON job_cards WHEN NEW.id = 'cut' BEGIN SELECT RAISE(ABORT, 'bad value'); END`);
+  const { body } = await w.save([done("cut"), done("frame")]);
+  assert.equal(body.results[0].error, "bad value");
+  assert.equal(body.results[1].code, "UPSTREAM_INCOMPLETE");
+  assert.deepEqual(body.results[1].blockedBy.map((b) => b.id), ["cut"]);
+  assert.equal(w.card("frame").status, "WAITING");
+  for (const table of ["wip_cascade_log", "job_card_events", "labor_post_marks"]) assert.equal(w.count(`SELECT COUNT(*) n FROM ${table}`), 0);
+});
+
+test("a card finished, undone and finished again in one save posts each move", async () => {
+  const run = async (bulk) => {
+    const w = finishing(2);
+    const patches = [DONE, { status: "WAITING", completedDate: null }, DONE].flatMap((fields) => pack(upTo(2)).map((p) => ({ ...p, ...fields })));
+    if (bulk) await w.save(patches);
+    else for (const { poId, ...fields } of patches) await w.patch(poId, fields);
+    return [
+      w.rows("SELECT job_card_id, from_status, to_status, attempt FROM wip_cascade_log ORDER BY 1, 4, 3"),
+      w.rows("SELECT code, stockQty FROM wip_items ORDER BY code"),
+      w.rows("SELECT id, status FROM job_cards ORDER BY id"),
+      w.count("SELECT COUNT(*) n FROM cost_ledger WHERE type = 'LABOR_POSTED'"),
+    ];
+  };
+  const bulk = await run(true);
+  assert.equal(bulk[0].length, 6);
+  assert.deepEqual(bulk, await run(false));
 });
 
 test("order fields sent with two cards of one order are all kept", async () => {

@@ -2881,6 +2881,22 @@ async function loadFabricCards(db: D1Database, orders: ProductionOrderRow[]): Pr
 
 const isFabSew = (card: JobCardRow): boolean => (card.departmentCode || "").toUpperCase() === "FAB_SEW";
 
+/** The done Fab Sew cards as they were before `later`, cards saved since. */
+function sewnBefore(later: SavingCard[], sewn: FabricCard[]): FabricCard[] {
+  const changed = later.filter(({ change }) => isFabSew(change.jcRow));
+  const ids = new Set(changed.map(({ change }) => change.jcRow.id));
+  const undone = changed.filter(({ change }) => SEQUENCE_DONE.has(change.jcRow.status));
+  return [
+    ...sewn.filter(({ id }) => !ids.has(id)),
+    ...undone.map(({ existing: { companySOId, companyCOId, fabricCode }, change }) => ({
+      ...change.jcRow,
+      companySOId,
+      companyCOId,
+      fabricCode,
+    })),
+  ];
+}
+
 /** Is another Fab Sew card of this one's merged cut already done? The set takes
  *  the cut once. Per order (BF / ACC), or per SO / CO and fabric (SOFA). */
 function cutAlreadyTaken(po: ProductionOrderRow, card: JobCardRow, { sewn }: FabricCards): boolean {
@@ -4562,10 +4578,10 @@ const tuples = (rows: unknown[][]): string => rows.map((r) => `(${marks(r)})`).j
 
 // Postgres allows 65,534 parameters; a card write takes 14 per row.
 const CHUNK_ROWS = 1000;
-// Completions post labour, WIP and material per chunk: smaller chunks let the
-// time guard stop closer to the limit.
+// Completions are written in smaller chunks, so the time guard can stop closer
+// to the limit. Their stock and cost is posted per CHUNK_ROWS.
 const COMPLETION_CHUNK_ROWS = 100;
-// The browser gives up at 30 s. A chunk that started always finishes, so do not
+// The browser gives up at 30 s. A chunk that started is always posted, so do not
 // start one that could end after that. The margin covers the middleware before
 // the clock starts, finishing the orders after the last chunk, and the read-back
 // and audit reads after the save.
@@ -4592,6 +4608,7 @@ export async function applyPoUpdates(
   const postsStock = rows.some((r) => r.body.status);
   const outcomes: PoUpdateOutcome[] = [];
   let longestChunkMs = 0;
+  let longestPostMs = 0;
   let saveFailed = false;
   const save: PoSave = {
     c,
@@ -4610,34 +4627,43 @@ export async function applyPoUpdates(
       waves.push(wave.map((at) => part[at]));
     }
   }
-  for (const wave of waves) {
-    for (let at = 0; at < wave.length; at += chunkRows) {
-      const chunk = wave.slice(at, at + chunkRows);
-      const chunkStartedAt = Date.now();
-      const elapsed = chunkStartedAt - startedAt;
-      if (
-        longestChunkMs > 0 &&
-        (elapsed > LAST_CHUNK_START_MS || elapsed + longestChunkMs > LAST_CHUNK_END_MS)
-      ) {
-        for (const index of chunk) {
-          outcomes[index] = held.has(index)
-            ? { ok: true, movementErrors: [] }
-            : refuse(c, 503, {
-                error: "Not saved: this selection is too large for one go. Apply it again to finish the rest.",
-              });
+  const outOfTime = (): boolean => {
+    const elapsed = Date.now() - startedAt;
+    return (
+      longestChunkMs > 0 &&
+      (elapsed > LAST_CHUNK_START_MS || elapsed + longestChunkMs + longestPostMs > LAST_CHUNK_END_MS)
+    );
+  };
+  const failed = (indexes: number[], err: unknown): void => {
+    if (single) throw err;
+    saveFailed = true;
+    const error = errorText(err);
+    console.error("[applyPoUpdates] chunk failed", { rows: indexes.length, err: error });
+    for (const index of indexes) outcomes[index] ??= refuse(c, 500, { error });
+  };
+  const chunks = waves.flatMap((wave) =>
+    Array.from({ length: Math.ceil(wave.length / chunkRows) }, (_, n) => wave.slice(n * chunkRows, (n + 1) * chunkRows)),
+  );
+  for (const group of groupChunks(chunks, rows)) {
+    if (outOfTime()) continue;
+    const before = save.saved.length;
+    try {
+      const reads = await loadGroup(db, group.flat().map((index) => rows[index]));
+      for (const chunk of group) {
+        if (outOfTime()) break;
+        const chunkStartedAt = Date.now();
+        try {
+          await writeChunk(save, reads, chunk.map((index) => ({ index, ...rows[index] })), outcomes);
+        } catch (err) {
+          failed(chunk, err);
         }
-        continue;
+        longestChunkMs = Math.max(longestChunkMs, Date.now() - chunkStartedAt, 1);
       }
-      try {
-        await saveChunk(save, chunk.map((index) => ({ index, ...rows[index] })), outcomes);
-      } catch (err) {
-        if (single) throw err;
-        saveFailed = true;
-        const error = errorText(err);
-        console.error("[applyPoUpdates] chunk failed", { rows: chunk.length, err: error });
-        for (const index of chunk) outcomes[index] ??= refuse(c, 500, { error });
-      }
-      longestChunkMs = Math.max(longestChunkMs, Date.now() - chunkStartedAt, 1);
+      const postStartedAt = Date.now();
+      await postSaved(save, save.saved.slice(before));
+      longestPostMs = Math.max(longestPostMs, Date.now() - postStartedAt);
+    } catch (err) {
+      failed(group.flat(), err);
     }
   }
   // Once for the whole request, so an order whose cards sat in several waves is
@@ -4656,6 +4682,14 @@ export async function applyPoUpdates(
     }
   }
   if (save.stampFailure) throw save.stampFailure;
+  // No outcome by now: the time ran out before its chunk.
+  for (const index of rows.keys()) {
+    outcomes[index] ??= held.has(index)
+      ? { ok: true, movementErrors: [] }
+      : refuse(c, 503, {
+          error: "Not saved: this selection is too large for one go. Apply it again to finish the rest.",
+        });
+  }
   // Google Sheets sync — fire-and-forget. Push the freshly-updated JC
   // row to its dept tab so the spreadsheet stays mirror-accurate. Helper
   // silently no-ops when GOOGLE_SHEETS_SA_KEY is missing; failures are
@@ -4807,10 +4841,61 @@ async function planWaves(
   return waves;
 }
 
-/** Save one wave's rows together (see planWaves) and post their stock and cost.
- *  Fills `outcomes` for the rows it refuses, `save.saved` with the rest. */
-async function saveChunk(
+/** Chunks that are read once and posted once, together. Two rows of one card never
+ *  share a group: the second is judged on what the first one posted. */
+function groupChunks(chunks: number[][], rows: { body: PoUpdateBody }[]): number[][][] {
+  const groups: number[][][] = [];
+  let cards = new Set<string>();
+  let size = 0;
+  for (const chunk of chunks) {
+    const ids = chunk.flatMap((index) => rows[index].body.jobCardId ?? []);
+    if (groups.length === 0 || size + chunk.length > CHUNK_ROWS || ids.some((id) => cards.has(id))) {
+      groups.push([]);
+      cards = new Set();
+      size = 0;
+    }
+    groups[groups.length - 1].push(chunk);
+    for (const id of ids) cards.add(id);
+    size += chunk.length;
+  }
+  return groups;
+}
+
+/** What the chunks of a group are judged against. */
+type GroupReads = {
+  orders: Map<string, ProductionOrderRow>;
+  /** Every card of each order: for the wip cascade and the sequence lock. */
+  cards: Map<string, JobCardRow[]>;
+  /** The same plus the merged cut that covers them, for orders the lock looks at. */
+  lockCards: Map<string, SequenceCard[]>;
+  /** Cards the group has written since, by id. */
+  written: Map<string, JobCardRow>;
+};
+
+async function loadGroup(db: D1Database, rows: { id: string; body: PoUpdateBody }[]): Promise<GroupReads> {
+  const ids = [...new Set(rows.map((r) => r.id))];
+  // In a transaction: an earlier group of this request may have just written
+  // these rows, and Hyperdrive can answer a plain repeated SELECT from its cache.
+  const [orderRes, cardRes] = await db.batch<unknown>([
+    db.prepare(`SELECT * FROM production_orders WHERE id IN (${marks(ids)})`).bind(...ids),
+    db.prepare(`SELECT * FROM job_cards WHERE productionOrderId IN (${marks(ids)})`).bind(...ids),
+  ]);
+  const cards = new Map<string, JobCardRow[]>(ids.map((id) => [id, []]));
+  for (const card of cardRes.results as JobCardRow[]) cards.get(card.productionOrderId)?.push(card);
+  const gated = rows.filter(({ body }) => body.jobCardId && transitionConsumesUpstream(body.status));
+  return {
+    orders: new Map((orderRes.results as ProductionOrderRow[]).map((po) => [po.id, po])),
+    cards,
+    lockCards: await withCoveringFabCuts(db, new Map(gated.map(({ id }) => [id, cards.get(id) ?? []]))),
+    written: new Map(),
+  };
+}
+
+/** Check and write the cards of one chunk. Fills `outcomes` for the rows it
+ *  refuses, `save.saved` and `reads.written` with the rest. */
+async function writeChunk(
   save: PoSave,
+  reads: GroupReads,
   rows: { index: number; id: string; body: PoUpdateBody }[],
   outcomes: PoUpdateOutcome[],
 ): Promise<void> {
@@ -4821,7 +4906,7 @@ async function saveChunk(
   // stored, in job_cards.completed_at.
   const today = todayYmdMY();
 
-  const checked = await checkRows(save, rows, { nowIso, today }, outcomes);
+  const checked = await checkRows(save, reads, rows, { nowIso, today }, outcomes);
   if (checked.length === 0) return;
   const writing = checked.filter(hasCard);
   let refusedIds = new Set<string>();
@@ -4839,18 +4924,27 @@ async function saveChunk(
       }
     }
   }
-  const saved: SavingRow[] = [];
+  const heldBack: SavingCard[] = [];
   for (const row of checked) {
     if (outcomes[row.index]) continue;
-    if (row.change && refusedIds.has(row.change.updated.id)) {
-      outcomes[row.index] = { ok: false, response: await sequenceRaceRefusal(db, save.c, row.change.jcRow) };
-    } else {
-      saved.push(row);
+    if (hasCard(row) && refusedIds.has(row.change.updated.id)) {
+      heldBack.push(row);
+      continue;
     }
+    save.saved.push(row);
+    if (row.change) reads.written.set(row.change.updated.id, row.change.updated);
   }
-  if (saved.length === 0) return;
-  save.saved.push(...saved);
+  for (const { index, change } of heldBack) {
+    outcomes[index] = { ok: false, response: await sequenceRaceRefusal(db, save.c, change.jcRow) };
+  }
+}
+
+/** Everything that follows from the saved cards of one group: rack, scan stamps,
+ *  events, labour, WIP, material. `saved` is in the order the cards were written. */
+async function postSaved(save: PoSave, saved: SavingRow[]): Promise<void> {
+  const db = save.c.var.DB;
   const cards = saved.filter(hasCard);
+  if (cards.length === 0) return;
 
   for (const row of cards) await writeSentAuditAndRack(save.c, row);
 
@@ -4970,34 +5064,17 @@ const setsOrderFields = (body: PoUpdateBody): boolean => ORDER_FIELDS.some((fiel
 const hasCard = (row: SavingRow): row is SavingCard => row.change !== null;
 const isFinished = ({ body }: SavingRow): boolean => body.status === "COMPLETED" || body.status === "TRANSFERRED";
 
-/** Load the orders and cards, refuse what may not be saved, work out the rest. */
+/** Refuse what may not be saved, work out the rest. */
 async function checkRows(
   save: PoSave,
+  reads: GroupReads,
   rows: { index: number; id: string; body: PoUpdateBody }[],
   now: { nowIso: string; today: string },
   outcomes: PoUpdateOutcome[],
 ): Promise<SavingRow[]> {
   const { c } = save;
   const db = c.var.DB;
-  const ids = rows.map((r) => r.id);
-  // In a transaction: an earlier wave of this request may have just written
-  // these rows, and Hyperdrive can answer a plain repeated SELECT from its cache.
-  const [orderRes, cardRes] = await db.batch<unknown>([
-    db.prepare(`SELECT * FROM production_orders WHERE id IN (${marks(ids)})`).bind(...ids),
-    // Every card of each order — used for the wip cascade and the sequence lock.
-    db.prepare(`SELECT * FROM job_cards WHERE productionOrderId IN (${marks(ids)})`).bind(...ids),
-  ]);
-  const orders = new Map((orderRes.results as ProductionOrderRow[]).map((po) => [po.id, po]));
-  const cardsByOrder = new Map<string, JobCardRow[]>(ids.map((id) => [id, []]));
-  for (const card of cardRes.results as JobCardRow[]) {
-    cardsByOrder.get(card.productionOrderId)?.push(card);
-  }
-  const gated = rows.filter(({ body }) => body.jobCardId && transitionConsumesUpstream(body.status));
-  const lockCards = await withCoveringFabCuts(
-    db,
-    new Map(gated.map(({ id }) => [id, cardsByOrder.get(id) ?? []])),
-  );
-
+  const { orders, written } = reads;
   const checked: SavingRow[] = [];
   for (const { index, id, body } of rows) {
     const existing = orders.get(id);
@@ -5023,7 +5100,7 @@ async function checkRows(
         continue;
       }
     }
-    const cards = cardsByOrder.get(id) ?? [];
+    const cards = (reads.cards.get(id) ?? []).map((card) => written.get(card.id) ?? card);
     const row: SavingRow = { index, body, existing, cards, change: null, movementErrors: [] };
     if (!body.jobCardId) {
       checked.push(row);
@@ -5074,7 +5151,7 @@ async function checkRows(
       const gate = await gateJobCardSequence(db, c, {
         productionOrderId: id,
         cards: [jcRow],
-        siblings: lockCards.get(id),
+        siblings: reads.lockCards.get(id)?.map((card) => written.get(card.id) ?? card),
         siblingsHaveFabCut: true,
         body,
         actor: save.actor,
@@ -5291,7 +5368,7 @@ async function writeJobCards(db: D1Database, cards: SavingCard[]): Promise<Set<s
       // The sequence gate above read the upstream cards a moment ago; this
       // re-checks them INSIDE the write (PRD T-013 R13). If QC reopened an
       // upstream card in between, the predicate is false, no row changes, and
-      // saveChunk answers 409 instead of saving a card that passed a lock that
+      // writeChunk answers 409 instead of saving a card that passed a lock that
       // no longer holds. Empty guard = nothing to re-check (not a consuming
       // transition, or the operator released the lock and that is audited).
       `UPDATE job_cards SET
@@ -5591,7 +5668,10 @@ async function postWip(save: PoSave, rows: SavingCard[]): Promise<void> {
       const mine = fabric ?? (await loadFabricCards(db, isFabSew(updated) ? [existing] : []));
       plans.push({
         row,
-        moves: await planWipMoves(db, existing, updated, body.status ?? "", refreshed, jcRow.status, mine),
+        moves: await planWipMoves(db, existing, updated, body.status ?? "", refreshed, jcRow.status, {
+          ...mine,
+          sewn: isFabSew(updated) ? sewnBefore(rows.slice(rows.indexOf(row) + 1), mine.sewn) : [],
+        }),
       });
     } catch (err) {
       logWipFailure(row, err);
