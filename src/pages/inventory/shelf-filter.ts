@@ -1,5 +1,5 @@
-// Stock Take: narrow the list to one category (Bedframe, Sofa…) and one part
-// (Base, Cushion, Divan…). Only what is in the list is offered.
+// Stock Take: narrow the list to one category (Bedframe, Sofaâ€¦) and one part
+// (Base, Cushion, Divanâ€¦). Only what is in the list is offered.
 type Line = { category?: string; wipType?: string };
 /** value, text on the button, how many lines it leaves. */
 export type ShelfOption = [string, string, number];
