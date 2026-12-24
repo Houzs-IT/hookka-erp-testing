@@ -99,6 +99,26 @@ export async function offerStockToOrders(c: Context<Env>, pick: StockOffer): Pro
   }
 }
 
+/** After pieces moved or were written off: the orders' status and department,
+ *  the sheets, then stock for the orders that need a piece again. The change is
+ *  saved already, so nothing here may fail it. */
+export async function refreshAfterPieces(c: Context<Env>, poIds: string[], wantedBy: string[]): Promise<void> {
+  const db = freshReads(c.var.DB);
+  try {
+    // Loaded here because production-orders/_helpers.ts uses this file too.
+    const { recomputePoStatusAndProgress } = await import("../routes/production-orders/_helpers");
+    for (const poId of new Set(poIds)) {
+      await recomputePoStatusAndProgress(db, poId);
+      await refreshCurrentDepartment(db, poId, new Date().toISOString());
+    }
+    await offerStockToOrders(c, { wantedBy: [...new Set(wantedBy)] });
+    await invalidateOrderCascadeSnapshots(db, getOrgId(c), "sales");
+    await bumpPoListCacheVersion(c, getOrgId(c));
+  } catch (e) {
+    console.error("[order-pieces] saved, but the orders could not be refreshed", e);
+  }
+}
+
 type MarkedCard = { id: string; fromSpare?: string; fromSpareBy?: string; fromSpareAt?: string };
 type MarkedOrder = { id?: string; productCode?: string; jobCards?: MarkedCard[] };
 

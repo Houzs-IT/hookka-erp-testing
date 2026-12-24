@@ -38,3 +38,22 @@ An order line's record in `production_orders` keeps its name and number (SO-2612
 22. **Overdue** = not finished and past the finish-by date, or past the first delivery when there is none. `/bulk` `due` changes only the production order's date.
 23. **On hold** pieces stay on the order and are shown (`heldQty`, `blocked`); a cancelled sales order's unfinished pieces leave it.
 24. **Materials before opening** (`/materials`): the MRP plan with the extra pieces added. Slow, so on a button.
+
+## Swap and damaged pieces
+Owner 2026-12-24. Code: `src/api/lib/order-pieces.ts`, `/api/order-pieces`, types in `src/lib/order-piece-types.ts`. Only Wood Cut, Foam Cutting, Foam Bonding, Framing and Webbing. Many at once, all or nothing, with a reason per line.
+
+**Swap: give a finished piece of order A to order B.**
+- A keeps its pieces when its delivery is within 5 days (today + 5 included) or late. The earlier of the customer's date and Hookka's date counts; no date = allowed. Also refused: a later step has started, on a delivery order, from dead stock, at an outsource worker, service order, an extra piece, or earlier steps that include fabric work (a headboard's Foam Bonding).
+- B must be open, not on hold, not started at that step or later, and the piece must fit by the dead stock rules.
+- The step lock is checked on both orders as they will be: a piece finished ahead of its earlier steps is refused.
+- The two orders **exchange** what is recorded on the piece's steps: who, when, minutes, labour rows. Nothing is added, so nothing is lost or counted twice. A step B had already finished goes to A, and must fit A.
+- Material: the mark and the issue rows go with the piece. B takes nothing for it; A takes material when it makes its piece again. B therefore carries what was really used, also when the two orders list different material. If the issue rows cannot be told apart, the cost stays on A. Orders issued as a whole in the old way keep their marks: each order still takes one piece's material.
+- Production order: A's card takes B's place, so the quantity stays. If the two codes differ, or A's card was on that order before, the swap is refused and names the order.
+- The sticker on the piece still names order A. It must be relabelled.
+
+**Damaged: a stock adjustment OUT with reason DAMAGED on an order's finished piece** (`jobCardId` on a `/api/stock-adjustments/wip-bulk` line). The whole card is written off, not part of it. A piece a later step has used is refused, and the message says which step to pick.
+- The piece leaves WIP, does not enter dead stock, and its steps are needed again. Its old production order stays finished; the new piece goes on a new one.
+- Material and labour of the first piece stay on the order; making it again adds both again.
+- Numbers for the worker: the labour ledger keeps both pieces. **Output and efficiency read the job card, so the first piece drops out of them** and the remake counts for whoever makes it. Who made the first piece, when and the minutes are kept in `job_card_events` (`COMPLETED_DATE_CLEARED`, reason `DAMAGED`).
+
+Two traps: a card put back needs a `wip_cascade_log` row, or its next completion is taken for a replay and adds no WIP; an order with issued material but no mark counts as fully issued, so a mark that leaves must leave another behind.

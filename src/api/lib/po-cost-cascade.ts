@@ -1792,16 +1792,18 @@ export async function backfillFGBatchCost(
   const materialCostSen = matSum?.s ?? 0;
 
   // Labor entries are refType='JOB_CARD'. Join via job_cards.productionOrderId.
+  // 'damaged:' = work on a piece that was written off and made again
+  // (order-pieces.ts); its material is on this order too.
   const labSum = await db
     .prepare(
       `SELECT COALESCE(SUM(cl.totalCostSen),0) AS s
          FROM cost_ledger cl
-         INNER JOIN job_cards jc ON jc.id = cl.refId
+         LEFT JOIN job_cards jc ON jc.id = cl.refId
          WHERE cl.type = 'LABOR_POSTED'
            AND cl.refType = 'JOB_CARD'
-           AND jc.productionOrderId = ?`,
+           AND (jc.productionOrderId = ? OR (cl.itemId = ? AND cl.refId LIKE 'damaged:%'))`,
     )
-    .bind(poId)
+    .bind(poId, poId)
     .first<{ s: number }>();
   const laborCostSen = labSum?.s ?? 0;
 
