@@ -66,6 +66,7 @@ import { requirePermission } from "../lib/rbac";
 import { type SequenceCard } from "../lib/sequence-lock";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
 import { runGroupedInOrder } from "../lib/ordered-batch";
+import { BULK_PATCH_MAX } from "../../lib/bulk-patch";
 import { isRecordingGap, type UnlockReasonCode } from "../lib/sequence-unlock-reasons";
 import { salesOrderScopeSql, isCustomerScoped } from "../lib/customer-scope";
 import {
@@ -3728,9 +3729,8 @@ app.get("/:id", async (c) => {
 //     authMiddleware → requirePermission → applyPoUpdate exactly as the
 //     original direct PATCH would.
 //
-// Limits: max 50 patches per batch (Worker subrequest limit on Pro is 1000;
-// 50 is conservative + matches typical UX — operators almost never batch
-// more than 10-20 cells at a time).
+// Limits: max BULK_PATCH_MAX (50) patches per request — one sub-request each.
+// A bigger selection is split by the client (src/lib/bulk-patch.ts).
 //
 // The /bulk-patch URL is mounted BEFORE /:id so Hono doesn't route
 // "bulk-patch" into the PUT/PATCH /:id handler as poId="bulk-patch".
@@ -3756,8 +3756,8 @@ app.post("/bulk-patch", async (c) => {
   if (patches.length === 0) {
     return c.json({ success: false, error: "patches: non-empty array required" }, 400);
   }
-  if (patches.length > 50) {
-    return c.json({ success: false, error: "max 50 patches per batch" }, 400);
+  if (patches.length > BULK_PATCH_MAX) {
+    return c.json({ success: false, error: `max ${BULK_PATCH_MAX} patches per batch` }, 400);
   }
 
   const baseUrl = new URL(c.req.url).origin;

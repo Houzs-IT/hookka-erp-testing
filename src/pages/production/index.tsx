@@ -52,6 +52,7 @@ import { labelPrintCss } from "@/lib/label-print-css";
 import { type SequenceCard, type SequenceBlocker } from "@/api/lib/sequence-lock";
 import { coveringFabCut, enforcedSequenceBlockers, isMergedFabCut, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
 import { asSequenceLockRefusal, type SequenceLockRefusal } from "@/lib/sequence-unlock";
+import { bulkPatch } from "@/lib/bulk-patch";
 import { SequenceUnlockDialog } from "@/components/sequence-unlock-dialog";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
 
@@ -2279,80 +2280,83 @@ export default function ProductionPage({
         mode === "dept" && deptCode
           ? `&dept=${encodeURIComponent(deptCode)}`
           : "";
-      await Promise.all(
-        Array.from(byPo.entries()).map(async ([poId, jcIdSet]) => {
-          let fresh: ProductionOrder | null = null;
-          try {
-            const res = await fetch(
-              `/api/production-orders/${encodeURIComponent(poId)}?fresh=1${deptFrag}`,
-              { credentials: "include" },
-            );
-            if (!res.ok) return;
-            const j = (await res.json()) as {
-              success?: boolean;
-              data?: ProductionOrder;
-            };
-            if (!j.success || !j.data) return;
-            fresh = j.data;
-          } catch {
-            // Network blip on the read-back — leave the optimistic value + pin
-            // in place; the poll will reconcile. Never erase the write.
-            return;
-          }
-          const freshPo = fresh;
-          // Pin each just-written JC to the FRESH DB value so the next LIST
-          // refetch (still stale for 1-3 min) can't pop the old value back.
-          // Releases early the moment the list catches up to this value
-          // (caughtUp in the cache merger), else after PATCH_PIN_MS.
-          const freshJcById = new Map<string, JobCard>();
-          for (const jc of freshPo.jobCards) freshJcById.set(jc.id, jc);
-          for (const jcId of jcIdSet) {
-            const fjc = freshJcById.get(jcId);
-            if (!fjc) continue;
-            recentlyPatchedRef.current.set(jcId, {
-              expiry: Date.now() + PATCH_PIN_MS,
-              expect: {
-                pic1Id: fjc.pic1Id,
-                pic1Name: fjc.pic1Name,
-                pic2Id: fjc.pic2Id,
-                pic2Name: fjc.pic2Name,
-                completedDate: fjc.completedDate,
-                status: fjc.status,
-              },
-            });
-          }
-          // Replace the one PO with the fresh row, but keep any JC that still
-          // has an unsent draft / in-flight write (a concurrent edit on a
-          // DIFFERENT cell of the same PO) so the read-back can't stomp it.
-          setOrders((prev) => {
-            const prevPo = prev.find((o) => o.id === poId);
-            const merged: ProductionOrder = prevPo
-              ? {
-                  ...freshPo,
-                  jobCards: freshPo.jobCards.map((jc) => {
-                    const stillLocal =
-                      (pendingJcPatchesRef.current.has(jc.id) ||
-                        draftsRef.current.has(jc.id)) &&
-                      !jcIdSet.has(jc.id);
-                    if (!stillLocal) return jc;
-                    const prevJc = prevPo.jobCards.find((p) => p.id === jc.id);
-                    return prevJc ?? jc;
-                  }),
-                }
-              : freshPo;
-            let replaced = false;
-            const next = prev.map((o) => {
-              if (o.id !== poId) return o;
-              replaced = true;
-              return merged;
-            });
-            // PO wasn't in the current slice (e.g. filtered out) — don't inject
-            // it; the merged row would violate the active filter. The pin still
-            // protects it if it later reappears.
-            return replaced ? next : prev;
+      const readBack = async ([poId, jcIdSet]: [string, Set<string>]) => {
+        let fresh: ProductionOrder | null = null;
+        try {
+          const res = await fetch(
+            `/api/production-orders/${encodeURIComponent(poId)}?fresh=1${deptFrag}`,
+            { credentials: "include" },
+          );
+          if (!res.ok) return;
+          const j = (await res.json()) as {
+            success?: boolean;
+            data?: ProductionOrder;
+          };
+          if (!j.success || !j.data) return;
+          fresh = j.data;
+        } catch {
+          // Network blip on the read-back — leave the optimistic value + pin
+          // in place; the poll will reconcile. Never erase the write.
+          return;
+        }
+        const freshPo = fresh;
+        // Pin each just-written JC to the FRESH DB value so the next LIST
+        // refetch (still stale for 1-3 min) can't pop the old value back.
+        // Releases early the moment the list catches up to this value
+        // (caughtUp in the cache merger), else after PATCH_PIN_MS.
+        const freshJcById = new Map<string, JobCard>();
+        for (const jc of freshPo.jobCards) freshJcById.set(jc.id, jc);
+        for (const jcId of jcIdSet) {
+          const fjc = freshJcById.get(jcId);
+          if (!fjc) continue;
+          recentlyPatchedRef.current.set(jcId, {
+            expiry: Date.now() + PATCH_PIN_MS,
+            expect: {
+              pic1Id: fjc.pic1Id,
+              pic1Name: fjc.pic1Name,
+              pic2Id: fjc.pic2Id,
+              pic2Name: fjc.pic2Name,
+              completedDate: fjc.completedDate,
+              status: fjc.status,
+            },
           });
-        }),
-      );
+        }
+        // Replace the one PO with the fresh row, but keep any JC that still
+        // has an unsent draft / in-flight write (a concurrent edit on a
+        // DIFFERENT cell of the same PO) so the read-back can't stomp it.
+        setOrders((prev) => {
+          const prevPo = prev.find((o) => o.id === poId);
+          const merged: ProductionOrder = prevPo
+            ? {
+                ...freshPo,
+                jobCards: freshPo.jobCards.map((jc) => {
+                  const stillLocal =
+                    (pendingJcPatchesRef.current.has(jc.id) ||
+                      draftsRef.current.has(jc.id)) &&
+                    !jcIdSet.has(jc.id);
+                  if (!stillLocal) return jc;
+                  const prevJc = prevPo.jobCards.find((p) => p.id === jc.id);
+                  return prevJc ?? jc;
+                }),
+              }
+            : freshPo;
+          let replaced = false;
+          const next = prev.map((o) => {
+            if (o.id !== poId) return o;
+            replaced = true;
+            return merged;
+          });
+          // PO wasn't in the current slice (e.g. filtered out) — don't inject
+          // it; the merged row would violate the active filter. The pin still
+          // protects it if it later reappears.
+          return replaced ? next : prev;
+        });
+      };
+      // Ten orders at a time: a large batch can touch hundreds of them.
+      const entries = Array.from(byPo.entries());
+      for (let i = 0; i < entries.length; i += 10) {
+        await Promise.all(entries.slice(i, i + 10).map(readBack));
+      }
     },
     [mode, deptCode],
   );
@@ -3340,13 +3344,7 @@ export default function ProductionPage({
       return;
     }
     try {
-      const res = await fetch("/api/production-orders/bulk-patch", {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: JSON.stringify({ patches }),
-        credentials: "include",
-      });
-      const j = (await res.json()) as { results?: Array<{ success: boolean; error?: string }>; error?: string; missingPermission?: string };
+      const { res, j } = await bulkPatch(patches, toast);
       if (!res.ok) {
         toast.error(
           j.missingPermission
@@ -3368,7 +3366,7 @@ export default function ProductionPage({
       // Optimistic local write so the new dates show before the refetch lands —
       // mirrors the dept-sheet batch handler. Then drop the cached matrix +
       // refetch so any server-side recompute (overdue colouring) reconciles.
-      const patchedJcIds = new Set(patches.map((p) => p.jobCardId));
+      const patchedJcIds = new Set(patches.filter((_, i) => j.results?.[i]?.success).map((p) => p.jobCardId));
       setOrders((prev) =>
         prev.map((po) => {
           if (!patches.some((p) => p.poId === po.id)) return po;
@@ -3382,7 +3380,7 @@ export default function ProductionPage({
       );
       invalidateCachePrefix("/api/production-orders");
       refreshOrders();
-      setSelectedOverviewIds(new Set());
+      if (failed.length === 0) setSelectedOverviewIds(new Set()); // keep the ticks for a retry
     } catch (err) {
       toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -7770,13 +7768,7 @@ export default function ProductionPage({
           const completedRowIds = date ? selectedDeptRows.map((r) => r.id) : [];
           const clearedRowIds = date ? [] : selectedDeptRows.map((r) => r.id);
           try {
-            const res = await fetch("/api/production-orders/bulk-patch", {
-              method: "POST",
-              headers: csrfHeaders(),
-              body: JSON.stringify({ patches }),
-              credentials: "include",
-            });
-            const j = (await res.json()) as { success?: boolean; results?: Array<{ success: boolean; error?: string }>; error?: string; missingPermission?: string };
+            const { res, j } = await bulkPatch(patches, toast);
             if (!res.ok) {
               toast.error(
                 j.missingPermission
@@ -7805,7 +7797,7 @@ export default function ProductionPage({
             // until KV cache fully propagates. The 20s auto-poll catches
             // cross-operator changes; bumpPoListCacheVersion on the BE
             // already invalidates for next genuine refetch.
-            const patchedJcIds = new Set(patches.map((p) => p.jobCardId));
+            const patchedJcIds = new Set(patches.filter((_, i) => j.results?.[i]?.success).map((p) => p.jobCardId));
             setOrders((prev) =>
               prev.map((po) => {
                 if (!patches.some((p) => p.poId === po.id)) return po;
@@ -7870,13 +7862,7 @@ export default function ProductionPage({
             dueDate: date,
           }));
           try {
-            const res = await fetch("/api/production-orders/bulk-patch", {
-              method: "POST",
-              headers: csrfHeaders(),
-              body: JSON.stringify({ patches }),
-              credentials: "include",
-            });
-            const j = (await res.json()) as { success?: boolean; results?: Array<{ success: boolean; error?: string }>; error?: string; missingPermission?: string };
+            const { res, j } = await bulkPatch(patches, toast);
             if (!res.ok) {
               toast.error(
                 j.missingPermission
@@ -7892,7 +7878,7 @@ export default function ProductionPage({
               const verb = date ? "Set due date on" : "Cleared due date on";
               toast.success(`${verb} ${patches.length} job card${patches.length === 1 ? "" : "s"}.`);
             }
-            const patchedJcIds = new Set(patches.map((p) => p.jobCardId));
+            const patchedJcIds = new Set(patches.filter((_, i) => j.results?.[i]?.success).map((p) => p.jobCardId));
             setOrders((prev) =>
               prev.map((po) => {
                 if (!patches.some((p) => p.poId === po.id)) return po;
@@ -7937,13 +7923,7 @@ export default function ProductionPage({
             return p;
           });
           try {
-            const res = await fetch("/api/production-orders/bulk-patch", {
-              method: "POST",
-              headers: csrfHeaders(),
-              body: JSON.stringify({ patches }),
-              credentials: "include",
-            });
-            const j = (await res.json()) as { success?: boolean; results?: Array<{ success: boolean; error?: string }>; error?: string; missingPermission?: string };
+            const { res, j } = await bulkPatch(patches, toast);
             if (!res.ok) {
               toast.error(
                 j.missingPermission
@@ -7962,7 +7942,7 @@ export default function ProductionPage({
             // Keep selection + optimistic-write PIC fields so the operator
             // can chain into the next batch action. See the Apply Date
             // branch above for the rationale.
-            const patchedJcIds = new Set(patches.map((p) => p.jobCardId));
+            const patchedJcIds = new Set(patches.filter((_, i) => j.results?.[i]?.success).map((p) => p.jobCardId));
             const pic1Name = pic1 ? pic1.name : "";
             const pic2Name = pic2 ? pic2.name : "";
             setOrders((prev) =>

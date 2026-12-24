@@ -1,4 +1,5 @@
 import { isPickableWorker } from "@/lib/worker";
+import { bulkPatch } from "@/lib/bulk-patch";
 import { useEffect, useState, useCallback, useMemo, startTransition } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { useNavigate } from "react-router-dom";
@@ -1443,13 +1444,7 @@ export default function PlanningPage() {
       return;
     }
     try {
-      const res = await fetch("/api/production-orders/bulk-patch", {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: JSON.stringify({ patches }),
-        credentials: "include",
-      });
-      const j = (await res.json()) as { results?: Array<{ success: boolean; error?: string }>; error?: string; missingPermission?: string };
+      const { res, j } = await bulkPatch(patches, toast);
       if (!res.ok) {
         toast.error(
           j.missingPermission
@@ -1472,7 +1467,7 @@ export default function PlanningPage() {
       // dates show. Same invalidate prefix the production page uses.
       invalidateCachePrefix("/api/production-orders");
       refreshOrders();
-      setSelectedTrackerIds(new Set());
+      if (failed.length === 0) setSelectedTrackerIds(new Set()); // keep the ticks for a retry
     } catch (err) {
       toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
     }
