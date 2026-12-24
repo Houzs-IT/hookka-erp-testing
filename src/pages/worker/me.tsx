@@ -31,6 +31,7 @@ import {
 } from "./announcement-media";
 import { AnnouncementCategoryBadge } from "@/components/announcement-category-badge";
 import { ask, isLastAsked, replyOrder } from "./reply-order";
+import { signedInWorkerId } from "./phone-memory";
 import {
   ANNOUNCEMENT_CATEGORIES,
   ANNOUNCEMENT_CATEGORY_ORDER,
@@ -389,7 +390,7 @@ export default function WorkerMePage() {
   const stdOrder = useRef(replyOrder());
   const loadStandardTimes = useCallback(async (dept?: string) => {
     const n = ask(stdOrder.current);
-    const cacheKey = dept ?? "";
+    const cacheKey = `${signedInWorkerId()}|${dept ?? ""}`;
     const applyPayload = (p: StdTimesPayload) => {
       if (Array.isArray(p.rows)) setStdRows(p.rows);
       if (Array.isArray(p.departmentCodes)) setStdDepts(p.departmentCodes);

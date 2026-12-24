@@ -40,6 +40,8 @@ import { z } from "zod";
 import { DeptDayCard, type DeptDay } from "./dept-day-card";
 import { OutsourceTaskTile } from "./outsource-task-tile";
 import { ask, isLastAsked, replyOrder, takeUnlessOlder } from "./reply-order";
+import { dropOldCopies, ownMarks, readCopy, signedInWorkerId, writeCopy } from "./phone-memory";
+import { todayYmdMY } from "@/lib/utils";
 
 // workerFetch handles auth + 401 redirect, but we still want runtime-typed
 // JSON parsing on top — cast through a passthrough envelope schema.
@@ -253,29 +255,18 @@ async function getPunchLocation(
 // through this — and the punch handler already calls refreshToday() right after
 // a successful punch, which overwrites BOTH state and this cache, so a worker
 // always sees their own fresh punch, never a stale "not clocked in".
-const TODAY_CACHE_KEY = "hookka.worker.todayCache";
-const ANN_CACHE_KEY = "hookka.worker.annCache";
-function readCache<T>(key: string): T | null {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw) return JSON.parse(raw) as T;
-  } catch {
-    /* ignore corrupt/unavailable storage */
-  }
-  return null;
-}
-function writeCache(key: string, val: unknown): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(val));
-  } catch {
-    /* ignore quota / private-mode */
-  }
+const TODAY_COPY_KEY = "hookka.worker.todayCopy";
+const ANN_COPY_KEY = "hookka.worker.annCopy";
+/** Only today's copy: yesterday's clock times would pass for today's. */
+function readTodayCopy(): TodayData | null {
+  const kept = readCopy<TodayData>(TODAY_COPY_KEY);
+  return kept?.date === todayYmdMY() ? kept : null;
 }
 
 const SEEN_ANN_KEY = "hookka.worker.seenAnnouncements";
 function readSeenAnnouncements(): Set<string> {
   try {
-    const raw = localStorage.getItem(SEEN_ANN_KEY);
+    const raw = localStorage.getItem(ownMarks(SEEN_ANN_KEY));
     if (raw) {
       const arr = JSON.parse(raw);
       if (Array.isArray(arr)) return new Set(arr.filter((x) => typeof x === "string"));
@@ -289,7 +280,7 @@ function writeSeenAnnouncements(ids: Set<string>): void {
   try {
     // Cap the stored set so it can't grow unbounded over months of posts.
     const arr = Array.from(ids).slice(-200);
-    localStorage.setItem(SEEN_ANN_KEY, JSON.stringify(arr));
+    localStorage.setItem(ownMarks(SEEN_ANN_KEY), JSON.stringify(arr));
   } catch {
     /* ignore */
   }
@@ -319,7 +310,7 @@ const ACK_ANN_KEY = "hookka.worker.ackAnnouncements";
 function readAckAnnouncements(): Map<string, number> {
   const out = new Map<string, number>();
   try {
-    const raw = localStorage.getItem(ACK_ANN_KEY);
+    const raw = localStorage.getItem(ownMarks(ACK_ANN_KEY));
     if (!raw) return out;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
@@ -342,7 +333,7 @@ function writeAckAnnouncements(m: Map<string, number>): void {
     // Cap the stored map so it can't grow unbounded over months of posts —
     // keep the most-recently-acked 200 entries.
     const entries = Array.from(m.entries()).slice(-200);
-    localStorage.setItem(ACK_ANN_KEY, JSON.stringify(Object.fromEntries(entries)));
+    localStorage.setItem(ownMarks(ACK_ANN_KEY), JSON.stringify(Object.fromEntries(entries)));
   } catch {
     /* ignore */
   }
@@ -486,12 +477,8 @@ export default function WorkerHomePage() {
   // Seed from cache for instant paint; only show the full-page spinner when we
   // have nothing cached yet. refreshToday() (on mount + after every punch)
   // revalidates and rewrites the cache.
-  const [data, setData] = useState<TodayData | null>(() =>
-    readCache<TodayData>(TODAY_CACHE_KEY),
-  );
-  const [loading, setLoading] = useState(
-    () => readCache<TodayData>(TODAY_CACHE_KEY) === null,
-  );
+  const [data, setData] = useState<TodayData | null>(readTodayCopy);
+  const [loading, setLoading] = useState(() => readTodayCopy() === null);
   const [clocking, setClocking] = useState(false);
   // Inline punch feedback (e.g. "take a photo first"). Cleared on next attempt.
   const [clockErr, setClockErr] = useState<string | null>(null);
@@ -512,7 +499,7 @@ export default function WorkerHomePage() {
 
   // ---- Announcements (Feature A) ----
   const [announcements, setAnnouncements] = useState<Announcement[]>(
-    () => readCache<Announcement[]>(ANN_CACHE_KEY) ?? [],
+    () => readCopy<Announcement[]>(ANN_COPY_KEY) ?? [],
   );
   // Per-announcement collapse (owner 2026-06-26: long announcements eat the
   // screen — tap the header to fold/unfold, same as the Standard Times card).
@@ -550,13 +537,15 @@ export default function WorkerHomePage() {
   const historyOrder = useRef(replyOrder());
   const refreshToday = useCallback(async () => {
     const n = ask(todayOrder.current);
+    const me = signedInWorkerId();
     try {
       const res = await workerFetch("/api/worker/today");
       const raw = await res.json();
       const j = TodayEnvelope.parse(raw);
-      if (j.success && takeUnlessOlder(todayOrder.current, n)) {
+      // Somebody else can have signed in on this phone while the answer was on its way.
+      if (j.success && me === signedInWorkerId() && takeUnlessOlder(todayOrder.current, n)) {
         setData(j.data as TodayData);
-        writeCache(TODAY_CACHE_KEY, j.data);
+        writeCopy(TODAY_COPY_KEY, me, j.data);
       }
     } finally {
       setLoading(false);
@@ -601,14 +590,15 @@ export default function WorkerHomePage() {
   //     legitimate re-pop (office "Remind") is decided in the popup gate by
   //     comparing each notice's server `remindedAt` against the local ack time.
   const refreshAnnouncements = useCallback(async () => {
+    const me = signedInWorkerId();
     try {
       const res = await workerFetch("/api/worker/announcements");
       const raw = await res.json();
       const j = AnnouncementsEnvelope.parse(raw);
-      if (j.success && Array.isArray(j.data)) {
+      if (j.success && Array.isArray(j.data) && me === signedInWorkerId()) {
         const list = j.data as Announcement[];
         setAnnouncements(list);
-        writeCache(ANN_CACHE_KEY, list);
+        writeCopy(ANN_COPY_KEY, me, list);
         const serverAcked = (j as { ackedIds?: unknown }).ackedIds;
         if (Array.isArray(serverAcked)) {
           const serverIds = serverAcked.filter(
@@ -654,6 +644,7 @@ export default function WorkerHomePage() {
   }, []);
 
   useEffect(() => {
+    dropOldCopies();
     refreshToday();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot mount data load; refresh* are stable useCallbacks
     refreshAnnouncements();
