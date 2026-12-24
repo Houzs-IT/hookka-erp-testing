@@ -356,9 +356,18 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Every department locked by the BOM on every product; nothing waits for Fibre (owner 2026-12-23, fix/lock-looks-through-fibre, BUG-2026-12-23-849)
+
+## 🔵 Sequence lock covers the bedframe line (owner 2026-12-23 「bedframe 也lock」, feat/bedframe-sequence-lock)
+- Bedframe Upholstery waits for Webbing and (headboard) Foam Bonding; Foam Bonding waits for Foam Cutting where the BOM has it. Webbing already waited for Framing. Accessory unchanged. PR open, not deployed.
+
+## ✅ Sequence lock covers the sofa line (owner 2026-12-23, #1846; padlocks seen live on Webbing, Foam Bonding, Upholstery)
+- SOFA orders only: Webbing waits for Framing; Foam Bonding waits for Webbing and Foam Cutting; the step after Foam Bonding waits for it. Foam Cutting waits for nothing. Bedframe and accessory unchanged. PR open, not merged, not deployed.
+
 ## 🔵 Packing list numbers its lines 1..n across DOs (owner 2026-12-23 「这些顺着123456789 item 不用新的DO 重新跳」, fix/container-list-numbering)
 
 ## 🔵 WIP inventory tallies with the physical count (owner 2026-12-23 「做」, fix/foam-cutting-parallel)
+- Cancelled orders hold no WIP (BUG-2026-12-23-848, fix/wip-skip-cancelled); run the reset again once live.
 - Foam Cutting is cut first: it no longer waits for Webbing or uses up its stock; Foam Bonding takes both (BUG-2026-12-23-846).
 - `POST /api/inventory/wip/reset` (SUPER_ADMIN, dry run unless `{"confirm": true}`) sets every WIP balance to what the job cards say; old figures stay in `wip_stock_resets`. Not run yet.
 - 38 STOOL / CSL sofa BOMs got a 20-minute Foam Cutting step (production data, done 2026-12-23).
@@ -8212,3 +8221,11 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 3. ✅ Notifications: dot on the hamburger, row in the drawer, entry (with count) in the tablet rail; one shared read. 825.
 4. ✅ Finance: period arrows 44 px hit area; Back through `useBack`; voucher loading Back works. 825.
 5. ⏸ Not changed (reasons in the bug file): Book-at half-hour rows, Week-view block height, expanded rail row height, Finance / Home chips, Meetings In person / Online toggle (36 px), tablet Scan customer PO (36 px wide).
+
+## Owner 2026-12-23 (night): divan Upholstery and dead stock
+
+1. 🟡 Divan Upholstery is not held by the divan frame (Wood Cut / Framing / Webbing); Fab Sew still holds it. Branch fix/divan-upholstery-not-locked-by-webbing.
+2. 🟡 Spare WIP: Stock Adjustments takes WIP picked from the BOM (many lines, every category and variant); a new order uses it automatically. Branch feat/spare-wip.
+3. ⬜ Tie WIP and finished goods into Stock Take and Stock Adjustments (count, difference, adjustment).
+4. 🟡 Due date can be changed by hand after Sent is ticked (replaces the 2026-08-03 refusal); automatic re-dating still skips Sent cards. Same branch as 1.
+5. 🟡 Production sheets: a column and colour for cards filled from dead stock. Branch feat/spare-wip.

@@ -282,6 +282,8 @@ const PRODUCTION_ORDER_BY_WIP_TYPE: Record<string, readonly string[]> = {
   SOFA_CUSHION:  ["FAB_CUT", "FAB_SEW", "WOOD_CUT", "FRAMING", "WEBBING", "FOAM_CUTTING", "FOAM", "FIBRE", "UPHOLSTERY", "PACKING"],
   SOFA_ARMREST:  ["FAB_CUT", "FAB_SEW", "WOOD_CUT", "FRAMING", "WEBBING", "FOAM_CUTTING", "FOAM", "FIBRE", "UPHOLSTERY", "PACKING"],
   SOFA_HEADREST: ["FAB_CUT", "FAB_SEW", "WOOD_CUT", "FRAMING", "WEBBING", "FOAM_CUTTING", "FOAM", "FIBRE", "UPHOLSTERY", "PACKING"],
+  // Sandback (SB01-03): same tree as a sofa part, foam goes on the webbed frame.
+  SANDBACK:      ["FAB_CUT", "FAB_SEW", "WOOD_CUT", "FRAMING", "WEBBING", "FOAM_CUTTING", "FOAM", "FIBRE", "UPHOLSTERY", "PACKING"],
 };
 
 // Sort a set of process entries by per-wipType chain when known, falling

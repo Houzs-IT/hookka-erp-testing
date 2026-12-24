@@ -41,7 +41,7 @@
 // to `number`.
 // ---------------------------------------------------------------------------
 
-import { isSideStart } from "./branch-upstream";
+import { inBranchOrder, isSideStart } from "./branch-upstream";
 import {
   collectOverdueData,
   type OverdueRow,
@@ -1083,7 +1083,8 @@ async function checkProcessSkips(
     }
 
     const rows: ProcessSkipRow[] = [];
-    for (const arr of groups.values()) {
+    for (const group of groups.values()) {
+      const arr = inBranchOrder(group);
       // Sort by sequence ascending so "earlier" = lower index.
       arr.sort((a, b) => a.sequence - b.sequence);
       for (let i = 0; i < arr.length; i++) {

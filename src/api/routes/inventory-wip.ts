@@ -39,7 +39,7 @@ import { emitAudit } from "../lib/audit";
 import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
 import { planWipReset, wipItemType, type StoredWipRow } from "../lib/wip-reset";
 import { reconcileWip, type WipJobCardLike } from "../lib/wip-expected";
-import { isSideStart } from "../lib/branch-upstream";
+import { inBranchOrder, isSideStart } from "../lib/branch-upstream";
 
 const app = new Hono<Env>();
 
@@ -325,6 +325,7 @@ app.get("/", async (c) => {
     if (arr) arr.push(jc);
     else jcsByPo.set(jc.productionOrderId, [jc]);
   }
+  for (const [id, cards] of jcsByPo) jcsByPo.set(id, inBranchOrder(cards));
 
   // Group every JC by its wipLabel — both producer (same code) and
   // upstream (some other JC's code that this JC consumes from). Used
@@ -671,7 +672,10 @@ app.get("/", async (c) => {
   return c.json({ success: true, data: rows });
 });
 
-// Every PO and every job card — the derivation is a whole-ledger statement,
+// A cancelled order holds no WIP: nobody can be given its next step, so its
+// finished cards must not count as stock (owner 2026-12-23, BUG-2026-12-23-848).
+// Its job cards are still read; without their order they justify nothing.
+// Every other PO and every job card — the derivation is a whole-ledger statement,
 // and a code shared across POs (a third of the balance is) can only be judged
 // by summing all of them. Quoted camelCase aliases: an unquoted `AS wipLabel`
 // comes back folded to lowercase.
@@ -681,7 +685,8 @@ async function loadWipReconcile(db: D1Database) {
       .prepare(
         `SELECT id, quantity, itemCategory AS "itemCategory",
                 specialOrder AS "specialOrder"
-           FROM production_orders`,
+           FROM production_orders
+          WHERE COALESCE(status, '') <> 'CANCELLED'`,
       )
       .all<{
         id: string;

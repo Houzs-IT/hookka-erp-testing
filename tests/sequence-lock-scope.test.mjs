@@ -15,9 +15,11 @@ import { readFileSync } from "node:fs";
 import {
   coveringFabCut,
   enforcedSequenceBlockers,
-  SEQUENCE_LOCK_ENFORCED_UPSTREAM,
+  SEQUENCE_LOCK_NOT_ENFORCED_UPSTREAM,
   SEQUENCE_UNLOCK_ROLES,
 } from "../src/api/lib/sequence-lock-scope.ts";
+import { directUpstreamInBranch } from "../src/api/lib/branch-upstream.ts";
+import { gateJobCardSequence, rowToMinimalJobCard } from "../src/api/routes/production-orders/_helpers.ts";
 
 const card = (id, departmentCode, sequence, status, branchKey = "", wipKey = "SOFA", wipType = "") => ({
   id,
@@ -30,8 +32,9 @@ const card = (id, departmentCode, sequence, status, branchKey = "", wipKey = "SO
 });
 const depts = (blockers) => blockers.map((b) => b.departmentCode).sort();
 
-test("exactly the three cleaned departments are enforced", () => {
-  assert.deepEqual([...SEQUENCE_LOCK_ENFORCED_UPSTREAM].sort(), ["FAB_CUT", "FAB_SEW", "WOOD_CUT"]);
+// Owner 2026-12-23: 「全套系统的WIP 都根据BOM 来lock」, only Fibre holds nothing.
+test("every department is enforced on every product, except Fibre", () => {
+  assert.deepEqual([...SEQUENCE_LOCK_NOT_ENFORCED_UPSTREAM], ["FIBRE"]);
 });
 
 test("Fabric Sewing waits for Fabric Cutting", () => {
@@ -55,30 +58,17 @@ test("Framing waits for Wood Cutting", () => {
   assert.deepEqual(depts(enforcedSequenceBlockers(cards[1], cards)), ["WOOD_CUT"]);
 });
 
-test("a step waiting only on a department not cleaned yet is NOT held", () => {
-  // Upholstery converges the fabric branch (terminal FAB_SEW, done) and the
-  // frame branch (terminal WEBBING, open). Webbing is not enforced yet.
-  const cards = [
-    card("s", "FAB_SEW", 1, "COMPLETED", "F"),
-    card("w", "WOOD_CUT", 0, "COMPLETED", "W"),
-    card("wb", "WEBBING", 2, "WAITING", "W"),
-    card("u", "UPHOLSTERY", 3, "WAITING", ""),
-  ];
-  assert.equal(enforcedSequenceBlockers(cards[3], cards).length, 0);
-});
-
 test("a convergence step is held when an enforced branch terminal is open", () => {
   const cards = [
     card("s", "FAB_SEW", 1, "WAITING", "F"),
     card("wb", "WEBBING", 2, "WAITING", "W"),
     card("u", "UPHOLSTERY", 3, "WAITING", ""),
   ];
-  assert.deepEqual(depts(enforcedSequenceBlockers(cards[2], cards)), ["FAB_SEW"]);
+  assert.deepEqual(depts(enforcedSequenceBlockers(cards[2], cards)), ["FAB_SEW", "WEBBING"]);
 });
 
 // Owner 2026-12-18: lock bedframe Framing too. Bedframe BOM (DIVAN, HEADBOARD):
-// WOOD_CUT -> FRAMING -> WEBBING (bom-wip-breakdown.ts:275-277). Sofa BOM has the
-// same FRAMING step (bom-wip-breakdown.ts:281-284), so the edge is bedframe-only.
+// WOOD_CUT -> FRAMING -> WEBBING.
 test("bedframe: the step after Framing waits for Framing", () => {
   const cards = [
     card("w", "WOOD_CUT", 0, "COMPLETED", "W", "B", "DIVAN"),
@@ -90,12 +80,153 @@ test("bedframe: the step after Framing waits for Framing", () => {
   assert.equal(enforcedSequenceBlockers(cards[2], cards).length, 0);
 });
 
-test("sofa: Framing is not an enforced edge, so a sofa Webbing is not held by it", () => {
-  const cards = [
-    card("fr", "FRAMING", 1, "IN_PROGRESS", "W", "S", "SOFA_BASE"),
-    card("wb", "WEBBING", 2, "WAITING", "W", "S", "SOFA_BASE"),
+// The sofa BOM as bom-wip-breakdown.ts stamps it; `open` = the cards not done.
+const SOFA_LINE = [
+  ["FAB_SEW", 1, "fabric"], ["WOOD_CUT", 2, "foam"], ["FRAMING", 3, "foam"], ["WEBBING", 4, "foam"],
+  ["FOAM_CUTTING", 5, "foam"], ["FOAM", 6, "foam"], ["UPHOLSTERY", 8, ""], ["PACKING", 9, ""],
+];
+const line = (steps, wipType, open) =>
+  steps.map(([d, seq, branch]) => card(d, d, seq, open.includes(d) ? "WAITING" : "COMPLETED", branch, "K", wipType));
+const held = (dept, cards) =>
+  depts(enforcedSequenceBlockers(cards.find((c) => c.id === dept), cards));
+
+test("sofa: Webbing waits for Framing", () => {
+  for (const wipType of ["SOFA_BASE", "SOFA_CUSHION", "SOFA_ARMREST", "SOFA_HEADREST"]) {
+    assert.deepEqual(held("WEBBING", line(SOFA_LINE, wipType, ["FRAMING", "WEBBING"])), ["FRAMING"], wipType);
+    assert.deepEqual(held("WEBBING", line(SOFA_LINE, wipType, ["WEBBING"])), [], wipType);
+  }
+});
+
+test("sofa: Foam Bonding waits for Webbing AND Foam Cutting", () => {
+  const foam = (...open) => held("FOAM", line(SOFA_LINE, "SOFA_BASE", [...open, "FOAM"]));
+  assert.deepEqual(foam("WEBBING", "FOAM_CUTTING"), ["FOAM_CUTTING", "WEBBING"]);
+  assert.deepEqual(foam("WEBBING"), ["WEBBING"]);
+  assert.deepEqual(foam("FOAM_CUTTING"), ["FOAM_CUTTING"]);
+  assert.deepEqual(foam(), []);
+});
+
+test("sofa: Foam Cutting is never held, even with the whole frame line open", () => {
+  const cards = line(SOFA_LINE, "SOFA_BASE", SOFA_LINE.map(([d]) => d));
+  assert.deepEqual(held("FOAM_CUTTING", cards), []);
+});
+
+test("sofa: Upholstery waits for Foam Bonding; Packing waits for Upholstery", () => {
+  assert.deepEqual(held("UPHOLSTERY", line(SOFA_LINE, "SOFA_BASE", ["FOAM", "UPHOLSTERY"])), ["FOAM"]);
+  assert.deepEqual(held("PACKING", line(SOFA_LINE, "SOFA_BASE", ["UPHOLSTERY", "PACKING"])), ["UPHOLSTERY"]);
+});
+
+// BUG-2026-12-23-849: every back cushion has a FIBRE card between Foam Bonding and
+// Upholstery. Nothing waits for Fibre, and it used to hide the whole branch.
+test("sofa back cushion: Upholstery waits for every earlier step except Fibre", () => {
+  const CUSHION = [...SOFA_LINE.slice(0, 6), ["FIBRE", 7, "foam"], ...SOFA_LINE.slice(6)];
+  const uph = (...open) => held("UPHOLSTERY", line(CUSHION, "SOFA_CUSHION", [...open, "UPHOLSTERY"]));
+  assert.deepEqual(uph("FOAM", "FIBRE"), ["FOAM"]);
+  assert.deepEqual(uph("WEBBING", "FOAM", "FIBRE"), ["FOAM", "WEBBING"]);
+  for (const d of ["FAB_SEW", "WOOD_CUT", "FRAMING", "WEBBING", "FOAM_CUTTING", "FOAM"]) {
+    assert.deepEqual(uph(d), [d], `${d} alone still open holds Upholstery`);
+  }
+  assert.deepEqual(uph("FAB_SEW", "FOAM", "FIBRE"), ["FAB_SEW", "FOAM"]);
+  assert.deepEqual(uph("FOAM"), ["FOAM"], "Fibre done early does not free it");
+  assert.deepEqual(uph("FIBRE"), [], "Fibre itself never holds it");
+  assert.deepEqual(held("FIBRE", line(CUSHION, "SOFA_CUSHION", ["FOAM", "FIBRE"])), ["FOAM"]);
+  assert.deepEqual(held("FIBRE", line(CUSHION, "SOFA_CUSHION", ["FIBRE"])), []);
+});
+
+test("bedframe headboard: the whole line is held, Packing too", () => {
+  // Headboard: FAB_SEW -> FOAM_CUTTING -> FOAM beside WOOD_CUT -> FRAMING -> WEBBING.
+  const HEADBOARD = [
+    ["FAB_SEW", 1, "foam"], ["FOAM_CUTTING", 2, "foam"], ["FOAM", 3, "foam"], ["WOOD_CUT", 5, "frame"],
+    ["FRAMING", 6, "frame"], ["WEBBING", 7, "frame"], ["UPHOLSTERY", 8, ""], ["PACKING", 9, ""],
   ];
-  assert.equal(enforcedSequenceBlockers(cards[1], cards).length, 0);
+  const all = (open) => line(HEADBOARD, "HEADBOARD", open);
+  assert.deepEqual(held("WEBBING", all(["FRAMING", "WEBBING"])), ["FRAMING"]);
+  assert.deepEqual(held("FOAM", all(["FOAM_CUTTING", "FOAM"])), ["FOAM_CUTTING"]);
+  assert.deepEqual(held("FOAM", all(["WEBBING", "FOAM"])), []);
+  assert.deepEqual(held("UPHOLSTERY", all(["FOAM", "WEBBING", "UPHOLSTERY"])), ["FOAM", "WEBBING"]);
+  assert.deepEqual(held("UPHOLSTERY", all(["UPHOLSTERY"])), []);
+  assert.deepEqual(held("PACKING", all(["UPHOLSTERY", "PACKING"])), ["UPHOLSTERY"]);
+});
+
+// Owner 2026-12-23: a divan frame fits any order, so Upholstery takes a finished one.
+const DIVAN = [
+  ["FAB_SEW", 1, "fabric"], ["WOOD_CUT", 2, "frame"], ["FRAMING", 3, "frame"], ["WEBBING", 4, "frame"],
+  ["UPHOLSTERY", 5, ""], ["PACKING", 6, ""],
+];
+test("divan: Upholstery and Packing never wait for the frame, only for Fab Sew / Upholstery", () => {
+  const headboard = card("hb-foam", "FOAM", 2, "WAITING", "foam", "HB", "HEADBOARD");
+  const run = (dept, ...open) => held(dept, [...line(DIVAN, "DIVAN", [...open, dept]), headboard]);
+  assert.deepEqual(run("UPHOLSTERY", "WEBBING"), []);
+  assert.deepEqual(run("UPHOLSTERY", "WOOD_CUT", "FRAMING", "WEBBING"), []);
+  assert.deepEqual(run("UPHOLSTERY", "FAB_SEW", "WEBBING"), ["FAB_SEW"]);
+  assert.deepEqual(run("PACKING", "WEBBING"), []);
+  assert.deepEqual(run("PACKING", "WEBBING", "UPHOLSTERY"), ["UPHOLSTERY"]);
+  assert.deepEqual(run("WEBBING", "FRAMING"), ["FRAMING"], "the frame keeps its own order");
+  assert.deepEqual(held("UPHOLSTERY", line(DIVAN, "HEADBOARD", ["WEBBING", "UPHOLSTERY"])), ["WEBBING"]);
+});
+
+test("divan: the server gate lets Upholstery through and its write guard skips the frame", async () => {
+  const cards = line(DIVAN, "DIVAN", ["WEBBING", "UPHOLSTERY"]);
+  const db = { prepare: () => ({ bind: () => ({ first: async () => null, all: async () => ({ results: cards }) }) }) };
+  const c = { get: () => undefined, json: (body, status) => ({ body, status }) };
+  const { wipType: _drop, ...uph } = cards.find((x) => x.id === "UPHOLSTERY");
+  const res = await gateJobCardSequence(db, c, {
+    productionOrderId: "po", cards: [uph], body: null, actor: { kind: "WORKER", id: "w", name: null },
+  });
+  assert.equal(res.response, null);
+  assert.deepEqual(res.guardIds, ["FAB_SEW"]);
+});
+
+test("the Upholstery sheet gets the divan tag, so its padlock agrees with the server", () => {
+  const rows = line(DIVAN, "DIVAN", ["WEBBING", "UPHOLSTERY"]);
+  const sent = rows.map((r) =>
+    rowToMinimalJobCard(r, new Map(), null, null, null, null, null, null, null, "UPHOLSTERY"),
+  );
+  assert.ok(sent.every((c) => c.wipType === "DIVAN"));
+  assert.deepEqual(held("UPHOLSTERY", sent), []);
+});
+
+// Sandback has no chain of its own when its cards were numbered, so Foam came
+// before Framing. The BOM puts foam on the webbed frame.
+test("sandback: Framing never waits for foam, Foam Bonding waits for Webbing", () => {
+  const SANDBACK = [
+    ["FAB_SEW", 1, "fabric"], ["WOOD_CUT", 2, "foam"], ["FOAM_CUTTING", 3, "foam"], ["FOAM", 4, "foam"],
+    ["FRAMING", 5, "foam"], ["WEBBING", 6, "foam"], ["UPHOLSTERY", 7, ""],
+  ];
+  const all = (...open) => line(SANDBACK, "SANDBACK", open);
+  assert.deepEqual(held("FRAMING", all("FOAM_CUTTING", "FOAM", "FRAMING")), []);
+  assert.deepEqual(held("FRAMING", all("WOOD_CUT", "FRAMING")), ["WOOD_CUT"]);
+  assert.deepEqual(held("FOAM", all("FOAM_CUTTING", "FOAM", "WEBBING")), ["FOAM_CUTTING", "WEBBING"]);
+  assert.deepEqual(held("UPHOLSTERY", all("FOAM", "UPHOLSTERY")), ["FOAM"]);
+  const cards = all("FOAM", "WEBBING");
+  assert.deepEqual(
+    directUpstreamInBranch(cards.find((c) => c.id === "FRAMING"), cards).map((c) => c.id),
+    ["WOOD_CUT"],
+    "the stock side reads the same order",
+  );
+});
+
+test("pillow: Fibre waits for Fab Sew, Upholstery does not wait for Fibre", () => {
+  const PILLOW = [["FAB_SEW", 1, "p"], ["FIBRE", 2, ""], ["UPHOLSTERY", 3, ""]];
+  assert.deepEqual(held("FIBRE", line(PILLOW, "SOFA_CUSHION", ["FAB_SEW", "FIBRE"])), ["FAB_SEW"]);
+  assert.deepEqual(held("UPHOLSTERY", line(PILLOW, "SOFA_CUSHION", ["FIBRE", "UPHOLSTERY"])), []);
+});
+
+test("the server gate gives the same rule to the check and the write guard", async () => {
+  const run = async (open) => {
+    const cards = line(SOFA_LINE, "SOFA_CUSHION", open).filter((c) => c.id !== "FAB_SEW");
+    const db = { prepare: () => ({ bind: () => ({ first: async () => null, all: async () => ({ results: cards }) }) }) };
+    const c = { get: () => undefined, json: (body, status) => ({ body, status }) };
+    return gateJobCardSequence(db, c, {
+      productionOrderId: "po", cards: [cards.find((x) => x.id === "FOAM")], body: null,
+      actor: { kind: "WORKER", id: "w", name: null },
+    });
+  };
+  const refused = await run(["WEBBING", "FOAM"]);
+  assert.equal(refused.response.status, 409);
+  assert.deepEqual(refused.response.body.blockedBy.map((b) => b.departmentCode), ["WEBBING"]);
+  const free = await run(["FOAM"]);
+  assert.equal(free.response, null);
+  assert.deepEqual(free.guardIds.sort(), ["FOAM_CUTTING", "FRAMING", "WEBBING", "WOOD_CUT"]);
 });
 
 test("Wood Cutting never waits for the fabric line", () => {
