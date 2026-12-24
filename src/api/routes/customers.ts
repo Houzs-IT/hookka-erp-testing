@@ -405,6 +405,7 @@ app.post("/", async (c) => {
   await ensureCustomerCompanyColumn(c.var.DB);
   await ensureCustomerStageColumns(c.var.DB);
   await ensureCustomerFinanceColumns(c.var.DB);
+  let inserted = false;
   try {
     const body = await c.req.json();
     // Free-text length caps (hardening batch 2026-11-08) — see lib/text-caps.ts.
@@ -493,6 +494,7 @@ app.post("/", async (c) => {
         partyText(body.bankAccount),
       )
       .run();
+    inserted = true;
 
     const created = await c.var.DB.prepare(
       "SELECT * FROM customers WHERE id = ?",
@@ -509,7 +511,10 @@ app.post("/", async (c) => {
   } catch (err) {
     if (err instanceof SyntaxError) return c.json({ success: false, error: "Invalid request body" }, 400);
     console.error("[POST /api/customers] failed:", err);
-    return c.json({ success: false, error: operatorSafeError(err, "The customer was not created. Please try again.") }, 500);
+    const text = inserted
+      ? "Customer created, but the answer could not be read back. Reload to check."
+      : operatorSafeError(err, "The customer was not created. Please try again.");
+    return c.json({ success: false, error: text }, 500);
   }
 });
 

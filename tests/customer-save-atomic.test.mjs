@@ -13,7 +13,7 @@ const NOT_SAVED = "The customer was not saved. Nothing was changed. Please try a
 const UNREAD = "Customer saved, but the answer could not be read back. Reload to check.";
 const PG_TEXT = 'duplicate key value violates unique constraint "delivery_hubs_pkey"';
 
-function makeDB({ batchError, hubReadError } = {}) {
+function makeDB({ batchError, hubReadError, insertError, readBackError } = {}) {
   const log = { batches: [], runs: [] };
   const stmt = (sql, binds = []) => ({
     sql,
@@ -23,8 +23,13 @@ function makeDB({ batchError, hubReadError } = {}) {
       if (/SELECT \* FROM delivery_hubs/i.test(sql) && hubReadError) throw new Error(PG_TEXT);
       return { results: [], success: true };
     },
-    first: async () => (/SELECT \* FROM customers/i.test(sql) ? CUSTOMER : null),
+    first: async () => {
+      if (!/SELECT \* FROM customers/i.test(sql)) return null;
+      if (readBackError) throw new Error(PG_TEXT);
+      return CUSTOMER;
+    },
     run: async () => {
+      if (insertError && /INSERT INTO customers/i.test(sql)) throw new Error(PG_TEXT);
       log.runs.push(sql);
       return { success: true, results: [], meta: { changes: 0 } };
     },
@@ -40,7 +45,7 @@ function makeDB({ batchError, hubReadError } = {}) {
   return { db, log };
 }
 
-async function put(body, opts) {
+async function send(method, path, body, opts) {
   const { db, log } = makeDB(opts);
   const parent = new Hono();
   parent.use("*", async (c, next) => {
@@ -51,13 +56,17 @@ async function put(body, opts) {
     await next();
   });
   parent.route("/api/customers", app);
-  const res = await parent.request("/api/customers/cust-1", {
-    method: "PUT",
+  const res = await parent.request(path, {
+    method,
     headers: { "content-type": "application/json" },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
   return { status: res.status, body: await res.json(), log };
 }
+
+const put = (body, opts) => send("PUT", "/api/customers/cust-1", body, opts);
+// A potential customer needs no creditor code, so no code check runs.
+const post = (opts) => send("POST", "/api/customers", { name: "Beta", customerStage: "POTENTIAL" }, opts);
 
 const HUBS = {
   phone: "012",
@@ -109,4 +118,16 @@ test("a hub left out of the list is not deleted", async () => {
   const res = await put({ deliveryHubs: [{ id: "hub-1" }] });
   assert.equal(res.status, 200);
   assert.equal(saveBatch(res.log)[0].some((s) => /DELETE/.test(s.sql)), false);
+});
+
+test("create: a failed insert says it was not created", async () => {
+  const res = await post({ insertError: true });
+  assert.equal(res.status, 500);
+  assert.equal(res.body.error, "The customer was not created. Please try again.");
+});
+
+test("create: a failed read after the insert says it was created", async () => {
+  const res = await post({ readBackError: true });
+  assert.equal(res.status, 500);
+  assert.equal(res.body.error, "Customer created, but the answer could not be read back. Reload to check.");
 });
