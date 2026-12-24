@@ -62,3 +62,32 @@ test("a superseded request is always aborted, never left to finish unwatched", a
   assert.equal(snap.finished, 0, JSON.stringify(snap));
   assert.equal(snap.aborted, snap.started - 1, JSON.stringify(snap));
 });
+
+// HK-0225: the cleanup released by URL, so a panel whose own request had long
+// settled could abort the retry another panel had just started.
+test("a cleanup releases only its own request, never a newer one for the URL", async () => {
+  const signals = [];
+  globalThis.fetch = (_u, init) => new Promise((resolve, reject) => {
+    signals.push(init.signal);
+    const body = '{"success":true,"data":[1]}';
+    const t = setTimeout(() => resolve({ ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) }), 100);
+    init.signal.addEventListener("abort", () => { clearTimeout(t); reject(new DOMException("Aborted", "AbortError")); });
+  });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  let refreshFirst;
+  const url = "/api/production-orders?test=release";
+  function First() { refreshFirst = useCachedJson(url, 300).refresh; return null; }
+  function Second() { useCachedJson(url, 300); return null; }
+  const root = createRoot(container);
+  const tree = (second) => React.createElement(React.Fragment, null,
+    React.createElement(First, { key: "a" }), second ? React.createElement(Second, { key: "b" }) : null);
+  root.render(tree(true));
+  await wait(200); // the shared first request has settled
+  refreshFirst();
+  await wait(20);
+  root.render(tree(false));
+  await wait(20);
+  assert.equal(signals.length, 2);
+  assert.equal(signals[1].aborted, false);
+  root.unmount();
+});

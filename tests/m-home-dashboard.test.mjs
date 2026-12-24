@@ -307,7 +307,7 @@ test("Coming Soon and Not available are different states with their own copy", (
 
 test("Sales endpoints are the desktop's and each is skipped without the matching permission", () => {
   const src = read("screens/dashboard/home-data.ts");
-  for (const url of ["/api/dashboard/prototype", "/api/dashboard/overview?period=", "/api/dashboard/overview/revenue-split?period=", "/api/sales-orders/stats", "/api/delivery-orders/pending-value", "/api/delivery-orders/stats", "/api/invoices", "/api/accounting/forecast"]) {
+  for (const url of ["HOME_FEED_URL", "/api/dashboard/overview?period=", "/api/dashboard/overview/revenue-split?period=", "/api/sales-orders/stats", "/api/delivery-orders/pending-value", "/api/delivery-orders/stats", "/api/invoices", "/api/accounting/forecast"]) {
     assert.ok(src.includes(url), url);
   }
   assert.match(src, /access\.view && access\.invoices \? "\/api\/invoices" : null/);
@@ -317,7 +317,7 @@ test("Sales endpoints are the desktop's and each is skipped without the matching
 
 test("the landing warm-up only fetches the dashboard feeds, and only for a user the cached permissions allow", () => {
   const src = read("lib/preload.ts");
-  assert.match(src, /"\/api\/dashboard\/prototype",\s*\n\s*`\/api\/dashboard\/overview\?period=\$\{ym\}`,/);
+  assert.match(src, /HOME_FEED_URL,\s*\n\s*`\/api\/dashboard\/overview\?period=\$\{ym\}`,/);
   assert.doesNotMatch(src.slice(src.indexOf("function buildEndpoints")), /ORDERS_DUE_URL,\s*\n\s*STOCK_ALERTS_URL, \/\/ Stock/, "the old Home cards are not warmed any more");
   assert.match(src, /function mayWarmDashboard\(\)/);
   assert.match(src, /peekCache<[^>]*>\("\/api\/auth\/me\/permissions"\)/);

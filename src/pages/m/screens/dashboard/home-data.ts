@@ -8,6 +8,7 @@ import { useCachedJson, type CachedFetchFailure } from "@/lib/cached-fetch";
 import type { RevenueSplitResp } from "@/pages/dashboard-b/revenue-split";
 import type { StateKpis } from "@/pages/dashboards/dashboard-widgets-lib";
 import type { Aov, MonthAov, StateCatRow } from "./home-lib";
+import { HOME_FEED_URL } from "./types";
 
 type Slice = {
   totalSen: number; customerCount: number; largestName: string | null; largestPct: number | null; largestSen: number;
@@ -66,8 +67,8 @@ export type SalesAccess = {
 type Slot<T> = { data: T | null; loading: boolean; failure: CachedFetchFailure | null; error: string | null };
 
 export function useSalesData(periodKey: string, access: SalesAccess) {
-  const proto = useCachedJson<ProtoFeed>(access.view ? "/api/dashboard/prototype" : null);
-  const overview = useCachedJson<Overview>(access.view ? `/api/dashboard/overview?period=${periodKey}` : null);
+  const proto = useCachedJson<ProtoFeed>(access.view ? HOME_FEED_URL : null, 300, { retryStale: true });
+  const overview = useCachedJson<Overview>(access.view ? `/api/dashboard/overview?period=${periodKey}` : null, 300, { retryStale: true });
   const split = useCachedJson<RevenueSplitResp>(access.view ? `/api/dashboard/overview/revenue-split?period=${periodKey}` : null);
   const soStats = useCachedJson<SoStats>(access.view ? "/api/sales-orders/stats" : null);
   const pending = useCachedJson<PendingValue>(access.view && access.delivery ? "/api/delivery-orders/pending-value" : null);

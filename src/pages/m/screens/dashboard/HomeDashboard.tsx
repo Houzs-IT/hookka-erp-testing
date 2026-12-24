@@ -30,7 +30,7 @@ import {
   monthLabel, quarterKeyOf, quarterPeriod, widgetPeriod, widgetPeriodLabel, yearsWithData, type Period,
 } from "../../../dashboards/dashboard-shared-lib";
 import { DASHBOARD_NAV_HREF } from "./dashboard-m-lib";
-import { DASHBOARD_FEED_URL } from "./types";
+import { HOME_FEED_URL } from "./types";
 import { useDashboardPeriod, useDashboardSub } from "./hooks";
 import { writePeriod } from "./dashboard-m-lib";
 import { useSalesData, type ProtoFeed, type SalesAccess } from "./home-data";
@@ -607,8 +607,8 @@ function Dashboard() {
   const { sub: rawSub, setSub } = useDashboardSub("operations");
   const opsSub: HomeOpsSub = rawSub === "production" ? "production" : rawSub === "floor" ? "floor" : "overview";
 
-  // The month list drives the period model; it is the prototype feed the desktop page reads.
-  const proto = useCachedJson<ProtoFeed>((onSales && base.view) || (onOps && opsView) || (onPeople && peopleView) ? DASHBOARD_FEED_URL : null);
+  // The month list drives the period model; it rides in the Home's cut of the prototype feed.
+  const proto = useCachedJson<ProtoFeed>((onSales && base.view) || (onOps && opsView) || (onPeople && peopleView) ? HOME_FEED_URL : null, 300, { retryStale: true });
   const months = useMemo(() => proto.data?.meta?.monthsWithSales ?? proto.data?.meta?.months ?? [], [proto.data]);
   const { period: rawPeriod, setPeriod } = useDashboardPeriod(months, view ?? "sales", rawSub);
   const period = effectivePeriod(view ?? "sales", rawPeriod);
@@ -621,7 +621,7 @@ function Dashboard() {
   const data = useSalesData(periodKey, { ...access, view: access.view && ready });
 
   // Service cases overdue is not shown on the phone Home (owner 2026-11-20); the desktop strip keeps it.
-  const tiles = useProblemTiles(allowed).filter((t) => t.key !== "svc");
+  const tiles = useProblemTiles(allowed, HOME_FEED_URL).filter((t) => t.key !== "svc");
   const [viewsOpen, setViewsOpen] = useState(false);
   const [problem, setProblem] = useState<Tile | null>(null);
   // A tile that scrolls to a card: once the card is in the page (after the view and the data have rendered) go to it.

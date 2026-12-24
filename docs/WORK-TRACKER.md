@@ -8275,7 +8275,7 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 - [ ] After the staging test: load the counted dead-stock pieces on the live system
 
 ## 2026-12-24 - owner: Inventory WIP list
-- [ ] "Source POs" shows only the orders holding the stock now, and the age follows them (BUG-2026-12-24-888); on staging, then main
+- [ ] "Source POs" shows only the orders holding the stock now, and the age follows them (BUG-2026-12-24-907); on staging, then main
 - [ ] Total quantity at the bottom of the list, following the filters
 - [ ] "Item Type" column (Base, Armrest, Cushion, Divan, Headboard)
 - [ ] Waiting for the owner: should Fibre hold Upholstery (A) or stay as ruled 2026-12-23 (B)
@@ -8291,12 +8291,27 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 - [ ] A dropped connection must not show "0 to make" (BUG-2026-12-24-892); leg has to be picked; staging
 - [ ] A finished order from stock is found in the sheet's own Search box; SO ID is the customer's order (BUG-2026-12-24-893); staging
 - [ ] Inventory product panel: pieces on hand per variant with their orders; total value RMNaN (BUG-2026-12-24-894, also on production); staging, then main on the owner's OK
-<<<<<<< HEAD
 - [ ] Owner approved for the live system: list items 1 to 5, 8 and 10 (stock in and out, WIP and FG, adjustments, stock take, inventory, Swap, Damaged, retry). Production Orders (6) and MRP WIP by department (7) stay on staging only (`src/lib/production-orders-switch.ts`). 9 (search and stock date in the production sheet) approved later the same day, "except MRP and WIP by department". Asked: whether that opens 6 too; kept off until he answers
 - [ ] A step filled from stock says COMPLETED but has no Completion date and no PIC (SO-2612-409, BUG-2026-12-24-895); staging
 - [ ] Stock Take: WIP can be narrowed by category (Bedframe, Sofa) and part (Base, Cushion, Armrest, Divan, Headboard); Finished Products by category; two rows with the same name must show what differs; staging
 - [ ] Owner 2026-12-24: find the pages that load slowly or have bugs, fix them, then play the whole system through and improve it. First opens measured on staging before the main merge: Packing over 20 s, Upholstery requests up to the 30 s timeout. Measure again after it; changes to a screen or a way of working need his choice first
 - [ ] Slow pages, cause 1 (BUG-2026-12-24-906): the department revenue query (every page asks it) 58 s on staging; rewritten, 11.6 s to 1.1 s locally. Re-measure on staging after the deploy
+- [x] Owner 2026-12-25: Production Orders (item 6) stays on the test site for now, with items 7 (MRP, WIP by department). Live release = 1, 2, 3, 4, 5, 8, 9, 10; `PRODUCTION_ORDERS_ON` stays off there
+- [ ] Owner 2026-12-25: page speed audit, read only: N+1 queries, indexes (migration drafts), caching, image lazy loading, optimistic UI; report in Chinese sorted by effect with top 5. No code, no migration before he confirms; then branch + PR
 - [ ] Fastest way to count stock for every situation: propose a design
 - [ ] Review the UI of all functions and check the rest of the system for problems
 - [ ] FG out of a piece an order owns; a lower Stock Take count of pieces orders own
+
+## 2026-12-25 (later) - owner: rehearse every speed change first, then carry it out if nothing breaks
+- [ ] Does a department sheet show other departments' work, on purpose or not; would a change take away something people use
+- [ ] Are all activities recorded (every save, by whom, when), and does the monitoring catch every failure
+- [ ] Prove that no change disturbs normal use: walk each one through real situations per department
+- [ ] What can be a snapshot or a prepared report; what can be done in the browser
+- [ ] How other ERPs solve the same, per module, and the bugs that came with it
+- [ ] Saves that can fail
+- [ ] Caches: when each one refreshes, what refreshes it at once, what cannot
+- [ ] Photos and lazy loading: which could cause bugs
+- [ ] Bugs that followed the speed work in The Conts, Houzs ERP and the other systems
+- [ ] Downloads: direct download where possible, seen as the end user
+- [ ] Every dashboard, cost and report, not only department revenue
+- [ ] Only when all of this holds: carry it out, each item its own branch and PR, test site first

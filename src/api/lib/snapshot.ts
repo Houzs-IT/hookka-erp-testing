@@ -441,14 +441,18 @@ export async function withSnapshot<T extends Record<string, unknown>>(
     // With staleWhileRevalidate the old copy is still served and refreshed
     // behind it. Added 2026-10-19 for the P&L / Balance Sheet snapshots.
     maxAgeMs?: number;
+    // A copy built longer ago than this is never served stale: the request
+    // rebuilds and waits, so a rebuild that is never saved cannot hide for ever.
+    maxStaleMs?: number;
     // Return false to hand the result back without saving it, e.g. a payload
     // with a failed section that must not outlive this request.
     shouldStore?: (data: T) => boolean;
     // Called when this request is answered with the stale copy (the
     // staleWhileRevalidate path), with the source watermark that copy was
     // built from and the newest source change now, both ISO (null when
-    // unreadable). Lets a route tell its page to ask again once the
-    // rebuild has landed (owner 2026-11-10, src/lib/stale-refresh.ts).
+    // unreadable, or when the copy is only past maxAgeMs). Lets a route tell its
+    // page to ask again once the rebuild has landed (owner 2026-11-10,
+    // src/lib/stale-refresh.ts).
     onServedStale?: (copy: { builtFrom: string | null; sourceMax: string | null }) => void;
     probeBudgetMs?: number;
     // The handle for the freshness probe when `db` is freshReads(...): that one
@@ -486,6 +490,11 @@ export async function withSnapshot<T extends Record<string, unknown>>(
   // Judged once, here: a late probe must not find the copy older than it was
   // when it was served.
   const snapTooOld = !!snap && tooOld(snap);
+  // An unreadable build time fails the comparison: rebuild.
+  const servable =
+    !!snap &&
+    (opts?.maxStaleMs === undefined ||
+      Date.now() - new Date(snap.builtAt as unknown as string).getTime() <= opts.maxStaleMs);
   const isCurrent = ({ maxUpdatedAt: currentMax, rowCount: sourceRows }: SourceSignature): boolean =>
     isSnapshotFresh(snap, currentMax, sourceRows) && !!snap && !snapTooOld;
   const warnRevalidate = (e: unknown) =>
@@ -511,7 +520,7 @@ export async function withSnapshot<T extends Record<string, unknown>>(
   // Probe late, copy on hand: answer with the copy and finish the check behind
   // the response. onRevalidated also fires when the copy was current or the
   // probe failed, so the caller drops what it cached as possibly stale.
-  if (!probed && snap && waitUntil) {
+  if (!probed && snap && servable && waitUntil) {
     waitUntil(
       probe
         .then((sig) => (isCurrent(sig) ? opts?.onRevalidated?.() : startRefreshUnlessRunning(sig)))
@@ -547,9 +556,11 @@ export async function withSnapshot<T extends Record<string, unknown>>(
   // runtime → hand back the old copy now and refresh in the background. The
   // refresh is single-flighted; only the request that actually starts it wires
   // up waitUntil + onRevalidated (concurrent stale reads just serve the copy).
-  if (snap && waitUntil) {
+  if (snap && servable && waitUntil) {
     waitUntil(startRefreshUnlessRunning(signature));
-    opts?.onServedStale?.({ builtFrom: isoOrNull(snap.builtFrom), sourceMax: isoOrNull(currentMax) });
+    // A copy that is only too old may already hold the newest source change, so
+    // its watermark would tell the page to stop asking before the rebuild lands.
+    opts?.onServedStale?.({ builtFrom: isoOrNull(snap.builtFrom), sourceMax: snapTooOld ? null : isoOrNull(currentMax) });
     return snap.data as T;
   }
 

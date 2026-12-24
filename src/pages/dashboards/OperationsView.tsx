@@ -59,7 +59,7 @@ type Feed = {
 export function OperationsView({
   period, sub, onPeriodChange,
 }: { period: Period; sub: OpsSub; onPeriodChange: (p: Period) => void }) {
-  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype");
+  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
 
   const production = data?.production;
   const inventory = data?.inventory;
