@@ -14,7 +14,7 @@ import { DASHBOARD_FEED_URL, type DashboardFeed } from "./types";
  * sales, oldest → newest (same list the desktop PeriodPicker is driven by).
  */
 export function useDashboardFeed() {
-  const r = useCachedJson<DashboardFeed>(DASHBOARD_FEED_URL);
+  const r = useCachedJson<DashboardFeed>(DASHBOARD_FEED_URL, 300, { retryStale: true });
   const feed = r.data;
   const months = useMemo(
     () => feed?.meta?.monthsWithSales ?? feed?.meta?.months ?? [],

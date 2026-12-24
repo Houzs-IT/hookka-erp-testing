@@ -54,7 +54,7 @@ test("the route runs a search outside the KV and snapshot caches, and rejects a 
 test("the Production page sends the term as q and drops excludeCompleted while searching", () => {
   const page = read("src/pages/production/index.tsx");
   assert.match(page, /const serverSearch = fltSearch\.trim\(\)\.length >= 2;/);
-  assert.match(page, /clearAllActive \|\| serverSearch \? "" : "&excludeCompleted=true"/);
+  assert.match(page, /loadHistory \|\| serverSearch \? "" : "&excludeCompleted=true"/);
   assert.match(page, /serverSearch \? `&q=\$\{encodeURIComponent\(fltSearch\.trim\(\)\)\}` : ""/);
 });
 

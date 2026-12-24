@@ -156,7 +156,7 @@ export function DeptEfficiencyCard({ employee, period, target }: { employee: Emp
 export function ProductionDailyPanels({
   period, sub, onPeriodChange,
 }: { period: Period; sub: "plan" | "revenue"; onPeriodChange: (p: Period) => void }) {
-  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype");
+  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
   const [metric, setMetric] = useState<"units" | "orders">("units");
   const tPlan = useSeriesToggle();
   const tCum = useSeriesToggle();

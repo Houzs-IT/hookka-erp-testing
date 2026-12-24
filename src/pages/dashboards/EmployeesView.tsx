@@ -40,7 +40,7 @@ type Feed = {
 export function EmployeesView({
   period, sub, onPeriodChange,
 }: { period: Period; sub: PeopleSub; onPeriodChange: (p: Period) => void }) {
-  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype");
+  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
 
   const employee = data?.employee;
   const live = data?.availability?.employee?.live ?? false;

@@ -96,7 +96,7 @@ export default function DashboardPrototypePage() {
   const { data, refresh } = useCachedJson<{
     meta?: { months?: string[]; monthsWithSales?: string[] };
     sales?: { byDay?: { date: string }[] };
-  }>("/api/dashboard/prototype");
+  }>("/api/dashboard/prototype", 300, { retryStale: true });
   // Live figures (today's hours worked so far, efficiency, attendance) step
   // every 30 minutes on the server (owner 2026-10-19: "刷新半小时"); a page
   // left open refetches on the same beat instead of going stale.

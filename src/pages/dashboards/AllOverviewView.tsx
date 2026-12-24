@@ -182,7 +182,7 @@ export function AllOverviewView({
   months: string[];
   onOpenTab: (tab: string, sub: string | undefined) => void;
 }) {
-  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype");
+  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
   // Invoices KPI + Daily Report tile — the SAME URLs
   // /dashboard reads, derived with the same formulas (dashboard-widgets-lib.ts).
   const wp = widgetPeriod(period);

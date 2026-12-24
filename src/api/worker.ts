@@ -172,6 +172,7 @@ export type Env = {
   Variables: {
     DB: D1Database;
     dbTimer: import("./lib/observability").DbTimer;
+    egressMeter: import("./lib/egress").EgressMeter;
     /** Set by a streamed list that already dropped other salespeople's rows. */
     rowsCustomerScoped?: true;
   };
@@ -349,11 +350,12 @@ app.use("/api/*", async (c, next) => {
   const { SupabaseAdapter } = await import("./lib/supabase-compat");
   const { getSql } = await import("./lib/db-pg");
   const { instrumentD1 } = await import("./lib/observability");
+  const { meteredSql } = await import("./lib/egress");
   // Prefer Hyperdrive binding (production / preview on Cloudflare).  Fall
   // back to DATABASE_URL env var only for local dev without Hyperdrive.
   const url = pickDbUrl(c.env, c.req.url);
   if (!url) throw new Error("No database connection string available (HYPERDRIVE or DATABASE_URL)");
-  const adapter = new SupabaseAdapter(getSql(url)) as unknown as D1Database;
+  const adapter = new SupabaseAdapter(meteredSql(getSql(url), c.get("egressMeter"))) as unknown as D1Database;
   const timer = c.get("dbTimer"); // set by timingMiddleware
   c.set("DB", instrumentD1(adapter, new URL(c.req.url).pathname, timer, c.env));
   // Claude calls made while handling this request (or in its waitUntil work) are
@@ -668,6 +670,16 @@ app.post("/api/internal/warm-lists", async (c) => {
   } catch (e) {
     console.error("[warm-lists] reports failed:", e);
     out.compliance = { ok: false };
+  }
+  // 4. Missed-target alert — every dashboard open asks for it, and the first ask
+  // of the day ran the department-revenue query past the client's timeout.
+  try {
+    const { warmMissedTarget } = await import("./routes/dashboard-overview");
+    await warmMissedTarget(c, DEFAULT_ORG_ID, { awaitStale: true });
+    out.missedTarget = { ok: true };
+  } catch (e) {
+    console.error("[warm-lists] missedTarget failed:", e);
+    out.missedTarget = { ok: false };
   }
   return c.json({ ok: true, elapsedMs: Date.now() - t0, ...out });
 });

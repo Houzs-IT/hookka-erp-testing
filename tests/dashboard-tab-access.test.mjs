@@ -259,3 +259,15 @@ test('dashboard viewers and PRODUCTION (its Sales / Operations tabs) read the ov
     }
   }
 });
+
+// BUG-2026-12-24-862: ?sections= cuts the answer AFTER the per-role redaction.
+test('?sections= returns only the named sections, still redacted for the role', async () => {
+  const whole = await get('FINANCE', '/api/dashboard/prototype');
+  const cut = await get('FINANCE', '/api/dashboard/prototype?sections=sales,employee,nope');
+  assert.equal(cut.status, 200);
+  assert.deepEqual(Object.keys(cut.body).sort(), ['availability', 'employee', 'meta', 'sales', 'success']);
+  assert.equal(cut.body.employee, null, 'FINANCE holds no workers grant: asking by name does not open it');
+  assert.deepEqual(cut.body.sales, whole.body.sales);
+  assert.deepEqual(cut.body.availability, whole.body.availability);
+  assert.equal((await get('WAREHOUSE', '/api/dashboard/prototype?sections=sales')).status, 403);
+});

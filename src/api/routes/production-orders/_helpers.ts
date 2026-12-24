@@ -2089,7 +2089,7 @@ export async function fetchFilteredPOs(
     if (deptFilter && searching) {
       // A search names a few orders, and those already passed the department
       // test in poWhereSql: read only their cards. The branch below reads the
-      // whole department's (13 MB) to keep a handful (BUG-2026-12-24-893).
+      // whole department's (13 MB) to keep a handful (BUG-2026-12-24-920).
       const poRows = (await poStmt.all<ProductionOrderRow>()).results ?? [];
       const jcs = await fetchInChunks<JobCardRow>(
         db,
