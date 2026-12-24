@@ -462,6 +462,7 @@ export default function SalesPage() {
   // T-006 R10 — a retry after a lost response replays the first answer
   // instead of creating a second DO.
   const transferDoIdem = useIdempotencyKey();
+  const transferInvIdem = useIdempotencyKey();
   const [doDeliveryDate, setDoDeliveryDate] = useState("");
   const [doDriverName, setDoDriverName] = useState("");
   const [doVehicleNo, setDoVehicleNo] = useState("");
@@ -1997,8 +1998,8 @@ export default function SalesPage() {
                         } else {
                           toast.error(d.error || "Failed to create Delivery Order.");
                         }
-                      } catch {
-                        toast.error("Failed to create Delivery Order. Please try again.");
+                      } catch (err) {
+                        toast.error(err instanceof Error && err.message ? err.message : "Failed to create Delivery Order.");
                       } finally {
                         setTransferLoading(false);
                       }
@@ -2092,10 +2093,13 @@ export default function SalesPage() {
                     onClick={async () => {
                       setTransferLoading(true);
                       try {
-                        const d = await fetchJson("/api/invoices", InvoiceMutationSchema, {
-                          method: "POST",
-                          body: { deliveryOrderId: matchedDO.id },
-                        });
+                        const d = await transferInvIdem.withKey((key) =>
+                          fetchJson("/api/invoices", InvoiceMutationSchema, {
+                            method: "POST",
+                            headers: { "Idempotency-Key": key },
+                            body: { deliveryOrderId: matchedDO.id },
+                          }),
+                        );
                         if (d.success) {
                           invalidateCachePrefix("/api/invoices");
                           invalidateCachePrefix("/api/delivery-orders");
@@ -2104,8 +2108,8 @@ export default function SalesPage() {
                         } else {
                           toast.error(d.error || "Failed to create Invoice.");
                         }
-                      } catch {
-                        toast.error("Failed to create Invoice. Please try again.");
+                      } catch (err) {
+                        toast.error(err instanceof Error && err.message ? err.message : "Failed to create Invoice.");
                       } finally {
                         setTransferLoading(false);
                       }
