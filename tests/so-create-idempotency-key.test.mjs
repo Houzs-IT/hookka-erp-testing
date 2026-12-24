@@ -68,6 +68,7 @@ test("source: sales/create.tsx sends the held key on create and confirm, no per-
 for (const [page, held] of [
   ["src/pages/consignment/create.tsx", /await coIdem\.withKey\(async \(idemKey\) => \{/],
   ["src/pages/invoices/index.tsx", /invoiceIdem\.withKey\(\(key\) => fetchJson\("\/api\/invoices"/],
+  ["src/pages/sales/index.tsx", /transferInvIdem\.withKey\(\(key\) =>\s*fetchJson\("\/api\/invoices"/],
   ["src/pages/invoices/payments.tsx", /receiptIdem\.withKey\(\(key\) => fetchJson\("\/api\/payments"/],
   ["src/pages/invoices/supplier-payments.tsx", /payIdem\.withKey\("tf", [\s\S]*payIdem\.withKey\(editingNo \? "restate" : "pay", /],
   ["src/pages/accounting/index.tsx", /opIdem\.withKey\(editingNo \? "restate" : "create", \(key\) => fetch\(url,/],
