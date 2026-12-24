@@ -21,27 +21,28 @@
 // read/write of the column.
 // ---------------------------------------------------------------------------
 import type { D1Database } from "@cloudflare/workers-types";
+import { memoizeSelfApply, runSelfApply } from "./self-apply";
 
-let _mig = false;
+let _mig: Promise<void> | null = null;
 
 /**
  * Runtime self-apply for `invoice_items.production_order_id`. Memoised per
- * isolate — the ALTER is idempotent but we don't want it on every request.
- * Best-effort: a transient DDL reject must not block invoicing (the column is
- * additive; a missing value only degrades the printout to its old guess).
+ * isolate, and only once the round has landed. Best-effort: a transient DDL
+ * reject must not block invoicing (the column is additive; a missing value
+ * only degrades the printout to its old guess).
  */
 export async function ensureInvoicePoLinkColumn(db: D1Database): Promise<void> {
-  if (_mig) return;
   try {
-    await db
-      .prepare(
-        "ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS production_order_id TEXT",
-      )
-      .run();
-    // Only on success. The old code cached the promise, so a failed ALTER was
-    // remembered as done and the column was never applied again for the life
-    // of the isolate — the exact shape self-apply.ts exists to prevent.
-    _mig = true;
+    await memoizeSelfApply(
+      () => _mig,
+      (p) => {
+        _mig = p;
+      },
+      () =>
+        runSelfApply(db, "invoice-po-link", [
+          "ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS production_order_id TEXT",
+        ]),
+    );
   } catch (err) {
     console.warn(
       "[invoice-po-link] ensure production_order_id failed:",

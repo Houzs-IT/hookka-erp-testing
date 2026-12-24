@@ -272,6 +272,33 @@ async function withConnRetry<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+// One plain `ALTER TABLE t ADD COLUMN IF NOT EXISTS c <type>`; a comma, a
+// second statement or a quoted name does not match, so it is sent untouched.
+const ADD_COLUMN_IF_MISSING =
+  /^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)\s[^,;'"]*;?\s*$/i
+
+/**
+ * BUG-2026-12-24-861: Postgres takes ACCESS EXCLUSIVE for every ALTER TABLE,
+ * even an ADD COLUMN IF NOT EXISTS that changes nothing, and every query on
+ * the table then queues behind it. True only when the catalog PROVES the
+ * column is there; a failed catalog read sends the ALTER as before.
+ * Not cached: another isolate may drop the column, and one index lookup is
+ * cheaper than the ALTER it replaces.
+ */
+async function isAddOfExistingColumn(sql: Sql, pgSql: string): Promise<boolean> {
+  const m = ADD_COLUMN_IF_MISSING.exec(pgSql)
+  if (!m) return false
+  try {
+    const rows = await sql.unsafe(
+      'SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2',
+      [m[1].toLowerCase(), m[2].toLowerCase()],
+    )
+    return rows.length > 0
+  } catch {
+    return false
+  }
+}
+
 export class PgBoundStatement {
   readonly pgSql: string
   readonly params: unknown[]
@@ -314,6 +341,9 @@ export class PgBoundStatement {
   }
 
   async run(): Promise<{ success: true; meta: D1Meta; results: [] }> {
+    if (await isAddOfExistingColumn(this.sql, this.pgSql)) {
+      return { success: true, meta: { ...emptyMeta }, results: [] }
+    }
     const t0 = Date.now()
     const res = (await withConnRetry(() =>
       this.sql.unsafe(this.pgSql, this.params as never),
