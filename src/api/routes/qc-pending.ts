@@ -77,6 +77,7 @@ import {
   OUR_FAULT_ROOT_CAUSES,
   type FgRiskScore,
 } from "../lib/qc-fg-risk";
+import { QC_WINDOW_DAYS, windowSlots } from "../../lib/qc-slot-window";
 import {
   pickRmTemplate,
   rmFamiliesOnReceipt,
@@ -1836,7 +1837,13 @@ app.get("/", async (c) => {
     .prepare(`SELECT * FROM qc_inspections ${where} ORDER BY scheduledSlotAt DESC, department, stage`)
     .bind(...params)
     .all<InspectionRow>();
-  const inspections = inspRes.results ?? [];
+  // ?days=7|30 sends only the slots the Pending tab shows, cut before the
+  // checklist read. Anything else is the full list.
+  const daysQ = Number(c.req.query("days") ?? "0");
+  const days = QC_WINDOW_DAYS.some((d) => d === daysQ) ? daysQ : 0;
+  const all = inspRes.results ?? [];
+  const win = days > 0 ? windowSlots(all, days) : null;
+  const inspections = win ? win.shown.flatMap((g) => g[1]) : all;
 
   let itemsResults: InspectionItemRow[] = [];
   if (inspections.length > 0) {
@@ -1874,7 +1881,23 @@ app.get("/", async (c) => {
   const data = inspections.map((r) =>
     rowToInspection(r, itemsByInspection.get(r.id) ?? []),
   );
-  return c.json({ success: true, data, total: data.length });
+  return c.json({
+    success: true,
+    data,
+    total: data.length,
+    ...(win
+      ? {
+          window: {
+            days,
+            open: all.length,
+            pending: all.filter((r) => r.status === "PENDING").length,
+            inProgress: all.filter((r) => r.status === "IN_PROGRESS").length,
+            hiddenGroups: win.hiddenGroups,
+            hiddenRows: win.hiddenRows,
+          },
+        }
+      : {}),
+  });
 });
 
 // POST /api/qc-pending/trigger — cron entry.

@@ -35,7 +35,7 @@ import {
   QC_WINDOW_DAYS,
   QC_DEFAULT_WINDOW_DAYS,
   qcWindowLabel,
-  sliceSlotGroups,
+  windowSlots,
   type QcWindowDays,
 } from "@/lib/qc-slot-window";
 import { formatDateDMY } from "@/lib/utils";
@@ -295,8 +295,6 @@ function TabButton({
 // ─── Tab 1: Pending Inspections ──────────────────────────────────────────────
 function PendingTab() {
   const { toast } = useToast();
-  const { data: pendingResp, refresh: refreshPending } = useCachedJson<{ data?: Inspection[] }>("/api/qc-pending");
-  const inspections = useMemo(() => (pendingResp?.data ?? []).filter((i) => i.status !== "COMPLETED"), [pendingResp]);
   const [generating, setGenerating] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   // Owner decision 2026-08-02: default to the recent slots. The cron has been
@@ -305,6 +303,16 @@ function PendingTab() {
   // today's checklist. Nothing is deleted and the badge above still counts
   // every open inspection — this only changes what is on screen first.
   const [windowDays, setWindowDays] = useState<QcWindowDays>(QC_DEFAULT_WINDOW_DAYS);
+
+  const { data: pendingResp, refresh: refreshPending } = useCachedJson<{
+    data?: Inspection[];
+    window?: { open: number; pending: number; inProgress: number; hiddenGroups: number; hiddenRows: number };
+  }>(windowDays > 0 ? `/api/qc-pending?days=${windowDays}` : "/api/qc-pending");
+  // Keep the last answer while another window loads: a blank list would unmount an open row.
+  const [last, setLast] = useState(pendingResp);
+  if (pendingResp && pendingResp !== last) setLast(pendingResp);
+  const resp = pendingResp ?? last;
+  const inspections = useMemo(() => (resp?.data ?? []).filter((i) => i.status !== "COMPLETED"), [resp]);
 
   const onGenerate = useCallback(async () => {
     setGenerating(true);
@@ -348,43 +356,33 @@ function PendingTab() {
     }
   }, [refreshPending, toast]);
 
-  // Group by slot timestamp
-  const grouped = useMemo(() => {
-    const out = new Map<string, Inspection[]>();
-    for (const i of inspections) {
-      const key = i.scheduledSlotAt || "no-slot";
-      if (!out.has(key)) out.set(key, []);
-      out.get(key)!.push(i);
-    }
-    return Array.from(out.entries()).sort((a, b) => b[0].localeCompare(a[0]));
-  }, [inspections]);
-
-  // The window is measured against the NEWEST slot, not the wall clock: if
-  // the cron stops, "last 7 days" must still show the most recent seven days
-  // of slots rather than an empty page.
-  const newestSlotDay = grouped.length > 0 ? String(grouped[0][0]).slice(0, 10) : "";
-  const windowed = useMemo(
-    () => sliceSlotGroups(grouped, windowDays, newestSlotDay),
-    [grouped, windowDays, newestSlotDay],
-  );
+  const windowed = useMemo(() => windowSlots(inspections, windowDays), [inspections, windowDays]);
+  // A cut answer carries the totals of the whole backlog.
+  const totals = resp?.window;
+  const hidden = totals ?? windowed;
+  // A finished or skipped row leaves the list, so the id alone does not mean one is open.
+  const rowOpen = inspections.some((i) => i.id === expandedId);
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <Badge className="text-base">
-            {inspections.length} open
+            {totals?.open ?? inspections.length} open
           </Badge>
           <span className="text-sm text-muted-foreground">
-            {inspections.filter((i) => i.status === "PENDING").length} pending ·{" "}
-            {inspections.filter((i) => i.status === "IN_PROGRESS").length} in progress
+            {totals?.pending ?? inspections.filter((i) => i.status === "PENDING").length} pending ·{" "}
+            {totals?.inProgress ?? inspections.filter((i) => i.status === "IN_PROGRESS").length} in progress
           </span>
         </div>
         <div className="flex items-center gap-2">
+          {resp !== pendingResp && <span className="text-sm text-muted-foreground">Loading...</span>}
           <select
             value={windowDays}
             onChange={(e) => setWindowDays(Number(e.target.value) as QcWindowDays)}
-            className="rounded-md border border-[#E2DDD8] bg-white px-2 py-1.5 text-sm"
+            disabled={rowOpen}
+            title={rowOpen ? "Finish or close the open inspection first" : undefined}
+            className="rounded-md border border-[#E2DDD8] bg-white px-2 py-1.5 text-sm disabled:opacity-60"
             aria-label="Slot window"
           >
             {QC_WINDOW_DAYS.map((d) => (
@@ -398,10 +396,10 @@ function PendingTab() {
         </div>
       </div>
 
-      {windowed.hiddenGroups > 0 && (
+      {hidden.hiddenGroups > 0 && (
         <div className="rounded-md border border-[#E2DDD8] bg-[#FAF9F7] px-3 py-2 text-sm text-muted-foreground">
-          {windowed.hiddenRows} older inspection{windowed.hiddenRows === 1 ? "" : "s"} across{" "}
-          {windowed.hiddenGroups} slot{windowed.hiddenGroups === 1 ? "" : "s"} are outside this
+          {hidden.hiddenRows} older inspection{hidden.hiddenRows === 1 ? "" : "s"} across{" "}
+          {hidden.hiddenGroups} slot{hidden.hiddenGroups === 1 ? "" : "s"} are outside this
           window — switch to <strong>All slots</strong> to work through the backlog.
         </div>
       )}

@@ -80,8 +80,8 @@ is enforced by hand in the handler, not by the middleware.
 |---|---|---|
 | `currentSlotIso` | `src/api/routes/qc-pending.ts:310` | UTC+8 12:00/16:00 slot resolver |
 | `generatePendingForSlot` | `src/api/routes/qc-pending.ts:1699` | Insert one PENDING inspection per active template |
-| `POST /:id/start` | `src/api/routes/qc-pending.ts:1969` | Begin an inspection |
-| `POST /:id/complete` | `src/api/routes/qc-pending.ts:2409` | Record results + write qc_tags on FAIL |
+| `POST /:id/start` | `src/api/routes/qc-pending.ts:1994` | Begin an inspection |
+| `POST /:id/complete` | `src/api/routes/qc-pending.ts:2434` | Record results + write qc_tags on FAIL |
 | `POST /` (inspection create) | `src/api/routes/qc-inspections.ts:263` | Ad-hoc QC inspection CRUD |
 | `POST /` (template create) | `src/api/routes/qc-templates.ts:164` | Checklist template + items |
 | `GET /` (racks list) | `src/api/routes/warehouse.ts:248` | Rack grid + occupancy read |
