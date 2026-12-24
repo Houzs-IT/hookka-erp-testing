@@ -1,7 +1,7 @@
 // Production Orders: every order given to a department, and how far it is.
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Plus } from "lucide-react";
+import { Plus, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { DataGrid, type Column } from "@/components/ui/data-grid";
@@ -13,6 +13,7 @@ import { usePermissions } from "@/lib/use-permission";
 import { todayYmdMY } from "@/lib/utils";
 import type { WorkOrderBulkBody, WorkOrderCounts } from "@/lib/work-order-types";
 import { CompletePieces } from "./CompletePieces";
+import { ProductionDate } from "./ProductionDate";
 import { openPaper, printOrders } from "./print";
 import { DEPTS, SOURCE, STATUS, TOUCHED, dmy, type OrderDetail, type OrderHeader } from "./shared";
 
@@ -57,11 +58,11 @@ export default function ProductionOrdersPage() {
     try { setCompleting(await details(open.map((o) => o.id))); } catch { toast.error("Couldn't load the orders. Please try again."); } finally { setBusy(false); }
   }
   function changed() { for (const p of TOUCHED) invalidateCachePrefix(p); refresh(); }
-  async function print() {
+  async function print(orders: OrderHeader[]) {
     const w = openPaper();
     if (!w) { toast.error("The browser blocked the print window. Allow pop-ups for this site."); return; }
     try {
-      printOrders(w, await details(picked.map((o) => o.id)));
+      printOrders(w, await details(orders.map((o) => o.id)));
     } catch { w.close(); toast.error("Couldn't load the papers. Please try again."); }
   }
   async function bulk(action: WorkOrderBulkBody["action"], orders: OrderHeader[]) {
@@ -72,7 +73,7 @@ export default function ProductionOrdersPage() {
       const res = await fetch("/api/work-orders/bulk", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ids: orders.map((o) => o.id), ...(action === "due" && { dueDate: due || null }) }) });
       const j = (await res.json()) as { data?: { done: string[]; failed: { orderNo: string; error: string }[] }; error?: string };
       if (!res.ok || !j.data) { toast.error(j.error ?? "Couldn't save. Nothing was changed."); return; }
-      if (j.data.done.length) toast.success(`${j.data.done.length} ${action === "send" ? "marked sent" : action === "due" ? "got the new finish-by date" : "cancelled"}.`);
+      if (j.data.done.length) toast.success(`${j.data.done.length} ${action === "send" ? "marked sent" : action === "due" ? "got the new production date" : "cancelled"}.`);
       if (j.data.failed.length) toast.error(j.data.failed.map((f) => `${f.orderNo}: ${f.error}`).join(" "));
       setPicked([]); setToken((t) => t + 1); changed();
     } catch { toast.error("Network problem. Please check the list and try again."); } finally { setBusy(false); }
@@ -86,8 +87,11 @@ export default function ProductionOrdersPage() {
       <div className="flex items-center gap-2"><div className="h-1.5 w-16 overflow-hidden rounded-full bg-[#F0ECE9]"><div className="h-full bg-[#4F7C3A]" style={{ width: `${r.qty ? (r.doneQty / r.qty) * 100 : 0}%` }} /></div><span className="text-xs tabular-nums">{r.doneQty} / {r.qty}</span></div>
     ) },
     { key: "stockQty", label: "For stock", width: "90px", align: "right" },
-    { key: "dueDate", label: "Finish by", width: "100px", render: (_v, r) => <span className={late(r, r.dueDate)}>{dmy(r.dueDate)}</span> },
+    { key: "dueDate", label: "Production date", width: "140px", render: (_v, r) => <ProductionDate key={`${r.id}|${r.dueDate}`} order={r} canEdit={canEdit} onSaved={changed} className={late(r, r.dueDate)} /> },
     { key: "firstDue", label: "Expected DD", width: "100px", render: (_v, r) => <span className={late(r, r.firstDue)}>{dmy(r.firstDue)}</span> },
+    { key: "print", label: "Paper", width: "90px", render: (_v, r) => (
+      <button type="button" aria-label={`Print ${r.orderNo}`} onClick={(e) => { e.stopPropagation(); void print([r]); }} className="flex items-center gap-1 rounded-md border border-[#E2DDD8] bg-white px-2 py-1 text-xs hover:bg-[#F0ECE9]"><Printer className="h-3.5 w-3.5" />Print</button>
+    ) },
     { key: "source", label: "Opened from", width: "120px", render: (_v, r) => SOURCE[r.source] },
     { key: "createdAt", label: "Created", width: "100px", render: (_v, r) => dmy(r.createdAt) },
     { key: "createdByName", label: "By", width: "140px" },
@@ -108,10 +112,10 @@ export default function ProductionOrdersPage() {
         {picked.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 rounded-md bg-[#F0ECE9] px-3 py-2 text-sm">
             <b className="mr-1">{picked.length} selected</b>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => void print()}>Print {picked.length}</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void print(picked)}>Print {picked.length}</Button>
             {canEdit && <Button size="sm" variant="outline" disabled={busy || !waiting.length} onClick={() => void bulk("send", waiting)}>Mark sent ({waiting.length})</Button>}
             {canEdit && <Button size="sm" variant="outline" disabled={busy || !open.length || !oneDept} title={open.length && !oneDept ? "Pick orders of one department" : undefined} onClick={() => void startCompleting()}>Complete ({open.length})</Button>}
-            {canEdit && <span className="flex items-center gap-1"><Input type="date" aria-label="New finish-by date" value={due} onChange={(e) => setDue(e.target.value)} className="h-8 w-36 text-xs" /><Button size="sm" variant="outline" disabled={busy || !open.length || !due} onClick={() => void bulk("due", open)}>Set finish by ({open.length})</Button></span>}
+            {canEdit && <span className="flex items-center gap-1"><Input type="date" aria-label="New production date" value={due} onChange={(e) => setDue(e.target.value)} className="h-8 w-36 text-xs" /><Button size="sm" variant="outline" disabled={busy || !open.length || !due} onClick={() => void bulk("due", open)}>Set production date ({open.length})</Button></span>}
             {canEdit && <Button size="sm" variant="outline" disabled={busy || !open.length} onClick={() => void bulk("cancel", open)}>Cancel ({open.length})</Button>}
           </div>
         )}

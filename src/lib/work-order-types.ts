@@ -12,6 +12,8 @@ export type WorkOrderNeedOrder = {
   due: string | null;
   qty: number;
   status: "OPEN" | "ON_ORDER" | "SENT";
+  /** Open, and a piece in stock or on a production order will fill it. */
+  covered: boolean;
 };
 
 export type WorkOrderNeedRow = {

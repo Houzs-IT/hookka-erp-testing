@@ -63,3 +63,5 @@ Two traps: a card put back needs a `wip_cascade_log` row, or its next completion
 - **Finished goods in** (`src/api/lib/fg-offer.ts`): open orders with exactly that build get the piece when nothing was made for them and their Fabric Cutting is not Sent. Sent in other departments does not matter. A sofa set is given whole or not at all. The order's own production order is cancelled; release or cancel sends the piece back and builds it again.
 - **Finished goods out** takes the exact build from the shelf. Pieces an order owns: release them first.
 - **MRP, WIP to Make:** tick rows to fill or share them. "Share ticked between 2 orders" gives two production orders, each with its own barcode; without it, two people can scan the same barcode and each report their own count.
+- A line merges every order that needs the same piece, whatever the date. "Orders due up to" counts only the orders due by that day. A line leaves the list once nothing is left to order; a tick shows the rest.
+- **Production date** (`due_date`) = the day the department is to make the order. Changed in the list, on the order, or in bulk; the schedule's own dates stay.

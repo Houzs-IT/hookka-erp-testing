@@ -14,7 +14,7 @@ export function printOrders(w: Window, orders: OrderDetail[]): void {
     const pos = [...new Set(l.cards.filter((c) => !c.isStock).map((c) => c.poNo))];
     return `<tr><td class="n">${l.lineNo}</td><td class="bc"><img src="${barcodeDataUrl(l.barcode)}" alt="${esc(l.barcode)}"></td><td><b>${esc(l.wipCode)}</b><br><small>${esc([l.partName, l.sizeLabel, l.fabricCode].filter(Boolean).join(" · "))}</small>${l.special ? `<br><b class="sp">${esc(l.special)}</b>` : ""}</td><td class="q">${l.qty}</td><td class="n">${l.forOrdersQty}</td><td class="n">${l.stockQty}</td><td>${dmy(due)}</td><td><small>${esc(pos.join(", "))}</small></td></tr>`;
   }).join("");
-    return `<section><div class="h"><div><h1>${esc(o.orderNo)} · ${esc(deptLabel(o.dept))}</h1><p>${o.qty} pieces${o.dueDate ? ` · <b>finish by ${dmy(o.dueDate)}</b>` : ""}${o.firstDue ? ` · first due ${dmy(o.firstDue)}` : ""}</p><p>Created ${dmy(o.createdAt)} by ${esc(o.createdByName)}</p></div><img src="${barcodeDataUrl(o.barcode)}" alt="${esc(o.barcode)}"></div>
+    return `<section><div class="h"><div><h1>${esc(o.orderNo)} · ${esc(deptLabel(o.dept))}</h1><p>${o.qty} pieces${o.dueDate ? ` · <b>production date ${dmy(o.dueDate)}</b>` : ""}${o.firstDue ? ` · earliest expected ${dmy(o.firstDue)}` : ""}</p><p>Created ${dmy(o.createdAt)} by ${esc(o.createdByName)}</p></div><img src="${barcodeDataUrl(o.barcode)}" alt="${esc(o.barcode)}"></div>
 <table><thead><tr><th>#</th><th>Scan when finished</th><th>WIP</th><th>Make</th><th>For orders</th><th>For stock</th><th>Due</th><th>Orders</th></tr></thead><tbody>${lines}</tbody></table></section>`;
   };
   w.document.open();

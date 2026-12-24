@@ -336,7 +336,7 @@ app.post("/bulk", async (c) => {
   if (ids.length > MAX_BULK) return c.json({ success: false, error: `At most ${MAX_BULK} production orders at once.` }, 400);
   const dueDate = body.dueDate as string | null;
   if (action === "due" && dueDate !== null && !isDate(dueDate)) {
-    return c.json({ success: false, error: "The finish-by date must be YYYY-MM-DD, or null for none." }, 400);
+    return c.json({ success: false, error: "The production date must be YYYY-MM-DD, or null for none." }, 400);
   }
 
   const data: WorkOrderBulkResult = { done: [], failed: [] };
