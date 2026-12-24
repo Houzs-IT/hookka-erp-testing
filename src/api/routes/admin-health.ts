@@ -43,6 +43,8 @@ import { getOrgId } from "../lib/tenant";
 import { computeHealthStatus, type HealthInputs } from "../../lib/health-status";
 import { keyProblems } from "../../lib/key-probe";
 import { runKeyProbes } from "../lib/key-probes";
+import { isPreviewHostname } from "../lib/db-url";
+import { summariseEgress } from "../lib/egress-summary";
 
 const app = new Hono<Env>();
 
@@ -1223,6 +1225,40 @@ app.get("/slow-sql", async (c) => {
     return out.slice(0, 30);
   });
   return c.json({ success: true, data: data ?? [] });
+});
+
+app.get("/egress", async (c) => {
+  const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
+  const site = isPreviewHostname(c.req.url) ? "staging" : "production";
+  const data = await withAe(c, async (accountId, token) => {
+    const [requests, tables] = await Promise.all([
+      runAeSql(accountId, token, `
+        SELECT blob2 AS route,
+               SUM(_sample_interval * double5) AS bytes,
+               SUM(_sample_interval) AS hits
+        FROM hookka_erp_metrics
+        WHERE blob1 = 'req' AND blob7 = '${site}' AND timestamp > NOW() - ${WINDOW}
+        GROUP BY route
+        ORDER BY bytes DESC
+        LIMIT 5000
+      `),
+      runAeSql(accountId, token, `
+        SELECT blob2 AS route,
+               blob3 AS tbl,
+               blob5 AS late,
+               SUM(_sample_interval * double1) AS bytes,
+               SUM(_sample_interval * double2) AS rowsRead,
+               SUM(_sample_interval * double3) AS queries
+        FROM hookka_erp_metrics
+        WHERE blob1 = 'egress' AND blob4 = '${site}' AND timestamp > NOW() - ${WINDOW}
+        GROUP BY route, tbl, late
+        ORDER BY bytes DESC
+        LIMIT 5000
+      `),
+    ]);
+    return summariseEgress(requests.data ?? [], tables.data ?? []);
+  });
+  return c.json({ success: true, data: data ?? null });
 });
 
 app.get("/long-tasks", async (c) => {
