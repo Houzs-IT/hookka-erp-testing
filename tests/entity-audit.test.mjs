@@ -108,6 +108,19 @@ test("changedFields keeps changed fields only; photos become a marker; noise is 
   assert.deepEqual(d, { before: { status: "DRAFT", photo: null }, after: { status: "DELIVERED", photo: "[photo]" } });
 });
 
+test("changedFields: a change inside a long field or between two photos is kept", () => {
+  const long = (c) => c.repeat(1200);
+  assert.deepEqual(diff.changedFields({ note: long("a") }, { note: long("b") }), {
+    before: { note: "[1200 characters]" },
+    after: { note: "[1200 characters] (changed)" },
+  });
+  assert.deepEqual(diff.changedFields({ photo: "data:image/png;base64,AAAA" }, { photo: "data:image/png;base64,BBBB" }), {
+    before: { photo: "[photo]" },
+    after: { photo: "[photo] (changed)" },
+  });
+  assert.deepEqual(diff.changedFields({ note: long("a"), remark: null }, { note: long("a") }), { before: {}, after: {} });
+});
+
 test("diffTracked: a PO and its job cards / piece slots make ONE entry, children prefixed by their label", () => {
   const before = [
     { key: "po", group: "po-1", label: null, fields: { status: "PENDING" } },
