@@ -1478,12 +1478,11 @@ const DEPT_TABS: { key: string; label: string; code: string }[] = [
 ];
 
 const productionSource: DataSource = {
-  // fields=minimal drops the heavy piece_pics tree + ~20 unused PO fields
-  // (halves the payload to the phone); include=jobCards keeps the per-dept
-  // job cards the dept sub-tabs filter on (hasDept). Same rows + same fields
-  // this config reads — purely a smaller payload. Mirrors dept.tsx / the
-  // bespoke ProductionScreen, which already fetch this way.
-  url: "/api/production-orders?fields=minimal&include=jobCards",
+  // Only Search All reads this (the /m/production route is ProductionScreen). The full list
+  // failed on prod (BUG-2026-12-24-863). Board rows carry no jobCards, so hasDept matches nothing.
+  // shortcut: the board holds live orders only, so Search All misses completed/cancelled ones;
+  // add a server-side search call if users need those.
+  url: "/api/production-orders/board",
   select: selectData,
   // dc13 (line ~1765): code · product · "customer · SO-..." · [Our SO · Cust PO · Cust SO · Ref]
   toVM: (r): RowVM => {
@@ -1725,9 +1724,9 @@ const planningLeadSource: DataSource = {
 };
 
 // Master Tracker — per-SO row showing stage progress (which dept is
-// currently working on it + DD). /api/production-orders carries this.
+// currently working on it + DD). Search All only, same board rows as productionSource.
 const planningMasterSource: DataSource = {
-  url: "/api/production-orders",
+  url: "/api/production-orders/board",
   select: selectData,
   toVM: (r): RowVM => {
     const dept = str(r, "currentDepartment");
@@ -4309,3 +4308,8 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
   rdConfig,
   logisticsConfig,
 ];
+
+// Every distinct list endpoint across all module sources; Search All fetches each once on open.
+export const ALL_SOURCE_URLS: string[] = Array.from(
+  new Set(MODULE_CONFIGS.flatMap((c) => c.sources.map((s) => s.url))),
+);
