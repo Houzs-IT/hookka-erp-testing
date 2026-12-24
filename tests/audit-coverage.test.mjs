@@ -204,6 +204,14 @@ test("credit-notes and debit-notes: PUT /:id emits an audit event", () => {
   pinAudit(read("debit-notes.ts"), 'app.put("/:id",', "update", "debit-notes.ts");
 });
 
+test("customers and suppliers: POST, PUT and DELETE emit audit events", () => {
+  for (const file of ["customers.ts", "suppliers.ts"]) {
+    pinAudit(read(file), 'app.post("/",', "create", file);
+    pinAudit(read(file), 'app.put("/:id",', "update", file);
+    pinAudit(read(file), 'app.delete("/:id",', "delete", file);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // 9. The redundant silent catches are gone.
 //

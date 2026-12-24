@@ -25,6 +25,8 @@ import {
 } from "../lib/party-name-propagate";
 import { parseDebtorCode } from "../../lib/debtor";
 import { operatorSafeError } from "../../lib/humanize-error";
+import { emitAudit } from "../lib/audit";
+import { lineFields } from "../lib/audit-lines";
 import { resolveCompanyCode } from "../../lib/company-dimension";
 import { normalisePartyCurrency, partyText } from "../../lib/party-finance";
 
@@ -338,6 +340,20 @@ function rowToCustomer(row: CustomerRow, hubs: HubRow[] = []) {
   };
 }
 
+/** What the history keeps: one field per hub, and never the bank account itself. */
+function customerForHistory(row: CustomerRow, hubs: HubRow[]) {
+  const { deliveryHubs, bankAccount: _bank, ...rest } = rowToCustomer(row, hubs);
+  return {
+    ...rest,
+    ...lineFields(deliveryHubs, (h) => `Hub ${h.shortName || h.code || h.id}`, ["code", "state", "address", "contactName", "phone", "email", "isDefault"]),
+  };
+}
+const bankOf = (r: CustomerRow) => (r.bankAccount ?? r.bank_account ?? "").trim();
+// Read only for the history, so a failure here never stops the save: null = hubs left out of the record.
+const hubsForHistory = (db: D1Database, id: string) =>
+  db.prepare("SELECT * FROM delivery_hubs WHERE customerId = ?").bind(id).all<HubRow>()
+    .then((r) => r.results ?? [], () => null);
+
 function genId(): string {
   return `cust-${crypto.randomUUID().slice(0, 8)}`;
 }
@@ -507,6 +523,7 @@ app.post("/", async (c) => {
         500,
       );
     }
+    await emitAudit(c, { resource: "customers", resourceId: id, action: "create", after: customerForHistory(created, []) });
     return c.json({ success: true, data: rowToCustomer(created, []) }, 201);
   } catch (err) {
     if (err instanceof SyntaxError) return c.json({ success: false, error: "Invalid request body" }, 400);
@@ -818,6 +835,8 @@ app.put("/:id", async (c) => {
       }
     }
 
+    const hubsBefore = await hubsForHistory(c.var.DB, id);
+
     // Customer and hubs land together, or nothing does.
     await c.var.DB.batch(statements);
     saved = true;
@@ -850,6 +869,19 @@ app.put("/:id", async (c) => {
     )
       .bind(id)
       .all<HubRow>();
+    // Read again: rowToCustomer prefers the camelCase keys, which still hold the old values on a merge.
+    const after = await c.var.DB.prepare("SELECT * FROM customers WHERE id = ?")
+      .bind(id)
+      .first<CustomerRow>()
+      .catch(() => null);
+    if (after) {
+      const bankChanged = bankOf(existing) !== bankOf(after);
+      await emitAudit(c, {
+        resource: "customers", resourceId: id, action: "update",
+        before: { ...customerForHistory(existing, hubsBefore ?? []), ...(bankChanged ? { paymentDetails: "old" } : {}) },
+        after: { ...customerForHistory(after, hubsBefore ? (hubsRes.results ?? []) : []), ...(bankChanged ? { paymentDetails: "changed" } : {}) },
+      });
+    }
     return c.json({
       success: true,
       data: rowToCustomer({ ...existing, ...merged, id }, hubsRes.results ?? []),
@@ -884,7 +916,9 @@ app.delete("/:id", async (c) => {
   if (lockMsg) {
     return c.json(lockedResponse(lockMsg), 409);
   }
+  const hubs = (await hubsForHistory(c.var.DB, id)) ?? [];
   await c.var.DB.prepare("DELETE FROM customers WHERE id = ?").bind(id).run();
+  await emitAudit(c, { resource: "customers", resourceId: id, action: "delete", before: customerForHistory(existing, hubs) });
   return c.json({ success: true, data: rowToCustomer(existing, []) });
 });
 

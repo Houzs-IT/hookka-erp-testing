@@ -5153,7 +5153,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -5169,7 +5169,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/customers/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -5207,7 +5207,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/customers/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
      "delivery_hubs"
@@ -16769,7 +16769,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -16785,7 +16785,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/suppliers/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -16839,7 +16839,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/suppliers/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
      "supplier_materials"
