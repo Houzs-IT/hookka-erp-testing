@@ -1,17 +1,17 @@
-# Labels every PR, from anyone, into main or staging:
+# Labels every PR of this repo's own branches into main or staging:
 #   * base `staging`            -> `staging`
 #   * title type (fix:, feat(x): ...) -> bug / enhancement / documentation /
 #     security / performance / ci / chore
 #
-# Must live on main: pull_request_target always runs the default branch's copy
-# of the workflow, whatever the PR's base is. That is why the staging-only
-# label-staging-prs.yml never ran. It never checks out PR code, so the write
-# token is safe; the title arrives via env, never spliced into the script.
+# `pull_request`, not `pull_request_target`: GitHub refuses the latter on public
+# repos since 2026-12-02, and every run since then failed at start-up. A PR from
+# a fork has a read-only token here, so it is left without labels. The title
+# arrives via env, never spliced into the script.
 # Labels are only added, so a retitled PR keeps its old type label.
 name: Label PRs
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, edited]
     branches: [main, staging]
 
@@ -21,6 +21,7 @@ permissions:
 
 jobs:
   label:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - env:
