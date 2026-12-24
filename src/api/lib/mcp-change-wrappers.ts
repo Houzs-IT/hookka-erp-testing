@@ -20,8 +20,8 @@
 //   propose_public_holiday_add                                  (lib/mcp-approvals.ts)
 //
 // Bulk production dates are one PATCH per production order (each armed on its
-// own). /bulk-patch is not used: it re-calls PATCH /:id over the network with
-// the caller's token, which the connector's write fence refuses by design.
+// own). /bulk-patch is not used: one call would change any number of job cards,
+// and the connector's checks and approval are per order.
 // ---------------------------------------------------------------------------
 import { docOf, getPath, type ChangeDeps, type ChangePayload, type DocWatch } from "./mcp-change";
 import { pickSupplierDateSlot, readSupplierDates, supplierDateLabel } from "../../lib/po-supplier-dates";

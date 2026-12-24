@@ -3124,7 +3124,8 @@ async function writeWipMoves(db: D1Database, moves: AddingMove[]): Promise<void>
       upserts.set(move.code, { type, product, dept, qty, made: move.kind === "make" });
     }
   }
-  // Sorted, so two saves lock the same rows in the same order.
+  // Sorted so the INSERT takes its rows in one order. Postgres does not promise
+  // that for UPDATE ... FROM (VALUES).
   const byCode = ([a]: [string, unknown], [b]: [string, unknown]) => a.localeCompare(b);
   const addRows = [...adds].sort(byCode);
   const upsertRows = [...upserts]
@@ -3866,6 +3867,7 @@ function uphReadiness<Order extends GateOrder>(
 // Cascade Upholstery completion → SO READY_TO_SHIP + stockedIn flags.
 // Mirrors the in-memory cascadeUpholsteryToSO().
 // ---------------------------------------------------------------------------
+// A new write here needs the same condition in markStaleReadiness, or bulk saves skip it.
 export async function cascadeUpholsteryToSO(
   db: D1Database,
   poId: string,
@@ -3950,6 +3952,7 @@ export async function cascadeUpholsteryToSO(
 // consignment_order_status_changes table is still TODO (see /status-changes
 // stub in routes/consignment-orders.ts).
 // ---------------------------------------------------------------------------
+// A new write here needs the same condition in markStaleReadiness, or bulk saves skip it.
 export async function cascadeUpholsteryToCO(
   db: D1Database,
   poId: string,
@@ -4600,8 +4603,9 @@ function deriveRollUp(poRow: RollUpOrder, cards: RollUpCard[]): PoRollUp {
 // ---------------------------------------------------------------------------
 // The one PO-update path: PUT / PATCH /:id save one row through it, /bulk-patch
 // saves any number. Reads and writes are grouped, so a due date costs the same
-// few statements for 1 card or 200; only stock, labour and material still post
-// card by card, spread over a few connections (lib/db-lanes.ts).
+// few statements for 1 card or 200. Sent audit / rack writes run card by card;
+// WIP planning reads and the finished-order cascades are spread over a few
+// connections (lib/db-lanes.ts).
 // ---------------------------------------------------------------------------
 export type PoUpdateBody = {
   jobCardId?: string;
@@ -4642,8 +4646,6 @@ type SavingRow = {
   existing: ProductionOrderRow;
   cards: JobCardRow[];
   change: CardChange | null;
-  /** Same order, same connection. */
-  laneKey: string;
   // Downstream movements that failed AFTER the job card was already committed.
   // The document save is intentionally not rolled back — the cutting physically
   // happened — but a silent failure here is "doc posted, stock never moved",
@@ -4674,15 +4676,22 @@ const CHUNK_ROWS = 200;
 // to the limit.
 const COMPLETION_CHUNK_ROWS = 100;
 // The browser gives up at 30 s. A chunk that started always finishes, so do not
-// start one that could end after that.
-const LAST_CHUNK_START_MS = 22_000;
-const LAST_CHUNK_END_MS = 27_000;
+// start one that could end after that. The margin covers the middleware before
+// the clock starts and the read-back and audit reads after the save.
+const LAST_CHUNK_START_MS = 18_000;
+const LAST_CHUNK_END_MS = 23_000;
+// shortcut: one Sheets sync per card, capped at the old bulk maximum (Google
+// allows about 60 writes a minute). Batch the writes per tab to lift it.
+const SHEET_SYNC_CAP = 50;
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 export async function applyPoUpdates(
   c: Context<Env>,
   rows: { id: string; body: PoUpdateBody }[],
+  // `single` is the PUT / PATCH wrapper: a thrown error is its 500, not a row result.
+  { single = false, startedAt = Date.now() }: { single?: boolean; startedAt?: number } = {},
 ): Promise<PoUpdateOutcome[]> {
-  const startedAt = Date.now();
   const db = c.var.DB;
   // Migrations are inert on deploy (CLAUDE.md) — job_cards.completed_at reaches
   // prod only through this awaited self-apply, and it must land before the
@@ -4690,8 +4699,7 @@ export async function applyPoUpdates(
   await ensureJobCardCompletedAt(db);
 
   const postsStock = rows.some((r) => r.body.status);
-  const solo = rows.length === 1;
-  const lanes = postsStock && !solo ? await openDbLanes(c) : null;
+  const lanes = postsStock && rows.length > 1 ? await openDbLanes(c) : null;
   const outcomes: PoUpdateOutcome[] = [];
   let longestChunkMs = 0;
   let saveFailed = false;
@@ -4699,12 +4707,22 @@ export async function applyPoUpdates(
     const save: PoSave = {
       c,
       lanes: lanes?.dbs ?? [db],
-      solo,
+      solo: single,
       workerNames: await loadWorkerNames(db, rows.map((r) => r.body)),
       sheetRows: [],
     };
     const chunkRows = postsStock ? COMPLETION_CHUNK_ROWS : CHUNK_ROWS;
-    for (const wave of await planWaves(db, rows)) {
+    // More than one chunk: rows a previous try already saved go last, so
+    // applying again after the time guard reaches the rest.
+    const held = rows.length > chunkRows ? await rowsAlreadyHeld(db, rows) : new Set<number>();
+    const waves: number[][] = [];
+    for (const saved of [false, true]) {
+      const part = rows.flatMap((_, index) => (held.has(index) === saved ? [index] : []));
+      for (const wave of await planWaves(db, part.map((index) => rows[index]))) {
+        waves.push(wave.map((at) => part[at]));
+      }
+    }
+    for (const wave of waves) {
       for (let at = 0; at < wave.length; at += chunkRows) {
         const chunk = wave.slice(at, at + chunkRows);
         const chunkStartedAt = Date.now();
@@ -4714,18 +4732,20 @@ export async function applyPoUpdates(
           (elapsed > LAST_CHUNK_START_MS || elapsed + longestChunkMs > LAST_CHUNK_END_MS)
         ) {
           for (const index of chunk) {
-            outcomes[index] = refuse(c, 503, {
-              error: "Not saved: this selection is too large for one go. Apply it again to finish the rest.",
-            });
+            outcomes[index] = held.has(index)
+              ? { ok: true, movementErrors: [] }
+              : refuse(c, 503, {
+                  error: "Not saved: this selection is too large for one go. Apply it again to finish the rest.",
+                });
           }
           continue;
         }
         try {
           await saveChunk(save, chunk.map((index) => ({ index, ...rows[index] })), outcomes);
         } catch (err) {
-          if (solo) throw err;
+          if (single) throw err;
           saveFailed = true;
-          const error = err instanceof Error ? err.message : String(err);
+          const error = errorText(err);
           console.error("[applyPoUpdates] chunk failed", { rows: chunk.length, err: error });
           for (const index of chunk) outcomes[index] ??= refuse(c, 500, { error });
         }
@@ -4736,7 +4756,10 @@ export async function applyPoUpdates(
     // row to its dept tab so the spreadsheet stays mirror-accurate. Helper
     // silently no-ops when GOOGLE_SHEETS_SA_KEY is missing; failures are
     // logged but never void this UPDATE. See docs/SHEETS-SYNC.md.
-    for (const { change, existing } of save.sheetRows) {
+    if (save.sheetRows.length > SHEET_SYNC_CAP) {
+      console.warn(`[sheets-sync] skipped ${save.sheetRows.length - SHEET_SYNC_CAP} of ${save.sheetRows.length} cards`);
+    }
+    for (const { change, existing } of save.sheetRows.slice(0, SHEET_SYNC_CAP)) {
       scheduleFireAndForget(c, fireAndForgetSyncJc(c, change.updated, existing));
     }
   } finally {
@@ -4769,7 +4792,7 @@ export async function applyPoUpdate(
   c: Context<Env>,
   id: string,
 ): Promise<Response> {
-  const [outcome] = await applyPoUpdates(c, [{ id, body: await c.req.json() }]);
+  const [outcome] = await applyPoUpdates(c, [{ id, body: await c.req.json() }], { single: true });
   if (!outcome.ok) return outcome.response;
   const { movementErrors } = outcome;
   const fresh = await fetchPO(c.var.DB, id);
@@ -4802,6 +4825,38 @@ async function loadWorkerNames(
     .bind(...ids)
     .all<{ id: string; name: string }>();
   return new Map((res.results ?? []).map((w) => [w.id, w.name]));
+}
+
+const HELD_FIELDS = [
+  "status", "completedDate", "dueDate", "pic1Id", "pic2Id", "rackingNumber", "actualMinutes", "distributedAt",
+] as const;
+
+/** Rows of orders whose cards already hold every value sent for them. An order
+ *  with any row still to save is left whole, so its rows keep their order. */
+async function rowsAlreadyHeld(
+  db: D1Database,
+  rows: { id: string; body: PoUpdateBody }[],
+): Promise<Set<number>> {
+  const cardIds = rows.flatMap(({ body }) => body.jobCardId ?? []);
+  if (cardIds.length === 0) return new Set();
+  const cards = await freshAll<JobCardRow>(
+    db,
+    db.prepare(`SELECT * FROM job_cards WHERE id IN (${marks(cardIds)})`).bind(...cardIds),
+  );
+  const byId = new Map(cards.map((card) => [card.id, card]));
+  const holds = ({ body }: { body: PoUpdateBody }): boolean => {
+    const card = byId.get(body.jobCardId ?? "");
+    const sent = HELD_FIELDS.filter((k) => body[k] !== undefined);
+    return (
+      !!card &&
+      sent.length > 0 &&
+      body.targetEndDate === undefined &&
+      body.stockedIn === undefined &&
+      sent.every((k) => (card[k] ?? "") === (body[k] ?? ""))
+    );
+  };
+  const pending = new Set(rows.filter((row) => !holds(row)).map((row) => row.id));
+  return new Set(rows.flatMap((row, index) => (pending.has(row.id) ? [] : [index])));
 }
 
 /**
@@ -4861,9 +4916,25 @@ async function saveChunk(
 
   const checked = await checkRows(save, rows, { nowIso, today }, outcomes);
   if (checked.length === 0) return;
-  const refusedIds = await writeJobCards(db, checked.filter(hasCard));
+  const writing = checked.filter(hasCard);
+  let refusedIds = new Set<string>();
+  try {
+    refusedIds = await writeJobCards(db, writing);
+  } catch (err) {
+    if (save.solo) throw err;
+    // One bad value fails the whole statement and nothing is written: write card
+    // by card, so only its row fails.
+    for (const row of writing) {
+      try {
+        for (const id of await writeJobCards(db, [row])) refusedIds.add(id);
+      } catch (rowErr) {
+        outcomes[row.index] = refuse(save.c, 500, { error: errorText(rowErr) });
+      }
+    }
+  }
   const saved: SavingRow[] = [];
   for (const row of checked) {
+    if (outcomes[row.index]) continue;
     if (row.change && refusedIds.has(row.change.updated.id)) {
       outcomes[row.index] = { ok: false, response: await sequenceRaceRefusal(db, save.c, row.change.jcRow) };
     } else {
@@ -4877,12 +4948,21 @@ async function saveChunk(
   for (const row of cards) await writeSentAuditAndRack(save.c, row);
 
   // The cards are committed: a failed scan-stamp write must not also cost them
-  // their stock postings. Finish those, then report the failure.
+  // their stock postings. Retry card by card; a single PATCH reports the failure
+  // after those postings.
   let stampFailure: unknown = null;
   try {
     await writePieceStamps(db, cards);
-  } catch (err) {
-    stampFailure = err;
+  } catch {
+    for (const row of cards) {
+      try {
+        await writePieceStamps(db, [row]);
+      } catch (err) {
+        console.error("[writePieceStamps] failed", { jobCardId: row.change.updated.id, err: errorText(err) });
+        if (save.solo) stampFailure = err;
+        else row.movementErrors.push(`Scan stamps not updated: ${errorText(err)}`);
+      }
+    }
   }
 
   // Phase 6 — parallel event log. Diff the JC snapshot before/after and
@@ -4917,9 +4997,26 @@ async function saveChunk(
   for (const row of moving) await postCardLabor(db, row, reads.labor);
   await postMaterial(db, moving.filter(isFinished), reads.consume);
 
-  await writeOrderFields(db, saved, nowIso);
+  // Same rule for the order writes: the cards are saved, so log and carry on to
+  // the roll-up and the document cascades.
+  try {
+    await writeOrderFields(db, saved, nowIso);
+  } catch (err) {
+    if (save.solo) throw err;
+    console.error("[writeOrderFields] failed", errorText(err));
+    for (const { body, movementErrors } of saved) {
+      if (body.targetEndDate !== undefined || body.rackingNumber !== undefined || body.stockedIn !== undefined) {
+        movementErrors.push(`Order fields not saved: ${errorText(err)}`);
+      }
+    }
+  }
   if (cards.length > 0) {
-    await refreshCurrentDepartments(db, cards.map((row) => row.existing.id), nowIso);
+    try {
+      await refreshCurrentDepartments(db, cards.map((row) => row.existing.id), nowIso);
+    } catch (err) {
+      if (save.solo) throw err;
+      console.error("[refreshCurrentDepartments] failed", errorText(err));
+    }
   }
 
   // Roll-up: derive PO.status + PO.progress + PO.completedDate off the
@@ -4935,6 +5032,8 @@ async function saveChunk(
     });
   }
   const documents = planDocumentCascades(save, saved, rollUps);
+  // A single PATCH runs the cascades themselves, which is what
+  // tests/bulk-patch-any-size.test.mjs holds markStaleReadiness to.
   if (!save.solo) {
     try {
       await markStaleReadiness(db, documents);
@@ -5028,7 +5127,7 @@ async function checkRows(
       }
     }
     const cards = cardsByOrder.get(id) ?? [];
-    const row: SavingRow = { index, body, existing, cards, change: null, laneKey: id, movementErrors: [] };
+    const row: SavingRow = { index, body, existing, cards, change: null, movementErrors: [] };
     if (!body.jobCardId) {
       checked.push(row);
       continue;
@@ -5295,7 +5394,7 @@ async function writeJobCards(db: D1Database, cards: SavingCard[]): Promise<Set<s
       // The sequence gate above read the upstream cards a moment ago; this
       // re-checks them INSIDE the write (PRD T-013 R13). If QC reopened an
       // upstream card in between, the predicate is false, no row changes, and
-      // the 409 below is returned instead of a card that passed a lock that
+      // saveChunk answers 409 instead of saving a card that passed a lock that
       // no longer holds. Empty guard = nothing to re-check (not a consuming
       // transition, or the operator released the lock and that is audited).
       `UPDATE job_cards SET
@@ -5338,8 +5437,8 @@ async function writeSentAuditAndRack(c: Context<Env>, row: SavingCard): Promise<
   // Mirror the rack assignment through the shared writer so the Warehouse
   // rack_items occupancy is populated — the office dropdown now shows the
   // piece under its rack in the Warehouse grid, exactly like the /p/ + worker
-  // scans (owner 2026-06-25 (B): set Rack 9 → not in Warehouse). The inline
-  // UPDATE above already set job_cards.rackingNumber; applyPackingRack
+  // scans (owner 2026-06-25 (B): set Rack 9 → not in Warehouse).
+  // writeJobCards already set job_cards.rackingNumber; applyPackingRack
   // re-affirms it (idempotent), mirrors it onto the PO, and writes/moves/
   // clears the one rack_items row. NOT_PACKING cards are a no-op inside the
   // helper. Best-effort — never block the JC mutation on an occupancy hiccup.
@@ -5503,7 +5602,12 @@ async function buildCompletionStamps(
         .prepare(
           `INSERT INTO piece_pics
              (jobCardId, pieceNo, pic1Id, pic1Name, pic2Id, pic2Name, completedAt, lastScanAt)
-           VALUES ${tuples(rows)}`,
+           VALUES ${tuples(rows)}
+           ON CONFLICT (jobCardId, pieceNo) DO UPDATE SET
+             pic1Id = excluded.pic1Id, pic1Name = excluded.pic1Name, pic2Id = excluded.pic2Id,
+             pic2Name = excluded.pic2Name, completedAt = excluded.completedAt,
+             lastScanAt = excluded.lastScanAt
+           WHERE piece_pics.pic1Id IS NULL`,
         )
         .bind(...rows.flat()),
     );
@@ -5529,10 +5633,11 @@ async function buildCompletionStamps(
 type PostingReads = { labor?: LaborReads; consume?: ConsumeReads };
 
 /** Read once what labour and material posting would read again for every card.
- *  Empty for one row, or when a read fails: each posting then reads for itself. */
+ *  Empty for one card (it would load every BOM to post one), or when a read
+ *  fails: each posting then reads for itself. */
 async function preloadPostings(save: PoSave, moving: SavingCard[]): Promise<PostingReads> {
   const done = moving.filter(isFinished);
-  if (save.solo || done.length === 0) return {};
+  if (done.length < 2) return {};
   const db = save.c.var.DB;
   try {
     save.consumeSettings ??= await loadConsumeSettings(db);
@@ -5550,16 +5655,33 @@ async function preloadPostings(save: PoSave, moving: SavingCard[]): Promise<Post
   }
 }
 
-/** WIP stock for the saved cards, all in one go when there are several. */
+/**
+ * WIP stock for the saved cards: claim, plan, write. A failure is logged and
+ * the save goes on (Bug 3, 2026-04-26: this is inventory bookkeeping and must
+ * not void the card the operator saved).
+ */
 async function postWip(save: PoSave, rows: SavingCard[]): Promise<void> {
   const [db] = save.lanes;
   if (rows.length === 1) return postCardWip(save.c, db, rows[0]);
   const moved = rows.filter(({ body, change }) => change.jcRow.status !== body.status);
-  const claimed = await claimWipTransitions(
-    db,
-    moved.map(({ body, change }) => ({ jcId: change.jcRow.id, from: change.jcRow.status, to: body.status ?? "" })),
-    { orgId: getOrgId(save.c), source: "PATCH" },
-  );
+  const claim = (some: SavingCard[]) =>
+    claimWipTransitions(
+      db,
+      some.map(({ body, change }) => ({ jcId: change.jcRow.id, from: change.jcRow.status, to: body.status ?? "" })),
+      { orgId: getOrgId(save.c), source: "PATCH" },
+    );
+  let claimed = new Set<string>();
+  try {
+    claimed = await claim(moved);
+  } catch {
+    for (const row of moved) {
+      try {
+        for (const id of await claim([row])) claimed.add(id);
+      } catch (err) {
+        logWipFailure(row, err);
+      }
+    }
+  }
   const planning = moved.filter(({ change }) => claimed.has(change.jcRow.id));
   const planned = new Map<SavingCard, WipMove[]>();
   await Promise.all(
@@ -5583,10 +5705,11 @@ async function postWip(save: PoSave, rows: SavingCard[]): Promise<void> {
     return moves ? [{ row, moves }] : [];
   });
   const all = plans.flatMap(({ moves }) => moves);
-  const adding = all.filter(isAdding);
-  if (adding.length === all.length) {
+  // One transaction only when every move adds: a `draw` or `empty` depends on
+  // what the moves before it left, so then every card is written move by move.
+  if (all.every(isAdding)) {
     try {
-      await writeWipMoves(db, adding);
+      await writeWipMoves(db, all);
       return;
     } catch (err) {
       // Nothing was written: write card by card, so only the one at fault fails.
@@ -5614,16 +5737,8 @@ function logWipFailure({ body, existing, change: { updated } }: SavingCard, err:
 
 async function postCardWip(c: Context<Env>, db: D1Database, row: SavingCard): Promise<void> {
   const { body, existing, change: { jcRow, updated } } = row;
-  // Update WIP inventory if status changed.
-  //
-  // Defensive try/catch (Bug 3, 2026-04-26): a runtime exception inside the
-  // WIP cascade — a missing wip_items row, a transient D1 hiccup, a
-  // synthesized-label collision — used to bubble up to Hono's default 500
-  // handler and surface as "Update applied to 0/1 components" in the UI,
-  // even though the job_card UPDATE at line 1383 already committed. The
-  // cascade is supplementary inventory bookkeeping; failing it must NOT
-  // void the operator's primary write. Log + continue so the PATCH still
-  // returns 200 + the updated payload.
+  // The one-card path. Logged and swallowed like postWip below (Bug 3): the
+  // card is already saved.
   if (body.status) {
     const refreshed = row.cards.map((j) => (j.id === updated.id ? updated : j));
     try {
@@ -5648,8 +5763,9 @@ async function postCardWip(c: Context<Env>, db: D1Database, row: SavingCard): Pr
 async function postCardLabor(db: D1Database, row: SavingCard, labor: LaborReads | undefined): Promise<void> {
   const { body, existing, change: { updated } } = row;
   // F2 — labor cost posting on job_card COMPLETED/TRANSFERRED transition.
-  // Idempotent: postJobCardLabor checks cost_ledger for existing LABOR_POSTED
-  // entries keyed by refType='JOB_CARD', refId=jc.id.
+  // Idempotent: postJobCardLabor skips a card that already has LABOR_POSTED in
+  // cost_ledger (refType='JOB_CARD'; a bulk save checks its preloaded copy), and
+  // labor_post_marks stops two saves posting at once.
   //
   // Same defensive wrap as above — a labor-ledger insert failure must not
   // void the JC status flip. The ledger write is recoverable separately
@@ -5732,32 +5848,29 @@ async function postMaterial(
   }
 }
 
-/** PO-level scalar fields. */
+/** PO-level scalar fields. Only what a body supplies is written: a scan may set
+ *  rackingNumber or stockedIn while a large save is running. */
 async function writeOrderFields(db: D1Database, rows: SavingRow[], nowIso: string): Promise<void> {
-  const values = rows.map(({ body, existing }) => {
-    const newTargetEnd =
-      body.targetEndDate !== undefined ? body.targetEndDate : existing.targetEndDate;
-    const newRackingNumber =
-      body.rackingNumber !== undefined
-        ? body.rackingNumber
-        : existing.rackingNumber;
-    const newStockedIn =
-      body.stockedIn !== undefined
-        ? body.stockedIn
-          ? 1
-          : 0
-        : existing.stockedIn;
-    return [existing.id, newTargetEnd, newRackingNumber, newStockedIn];
-  });
-  // Write the operator-supplied scalar fields (target dates, racking,
-  // stocked-in flag). status / progress / completedDate are NOT touched
-  // here — those are derived by recomputePoStatusAndProgress() below off
-  // the fresh JC view, which is the single source of truth for the roll-up.
+  // [id, then (value, supplied) per column]
+  const values = rows.map(({ body, existing }) => [
+    existing.id,
+    body.targetEndDate ?? null,
+    body.targetEndDate !== undefined ? 1 : 0,
+    body.rackingNumber ?? null,
+    body.rackingNumber !== undefined ? 1 : 0,
+    body.stockedIn ? 1 : 0,
+    body.stockedIn !== undefined ? 1 : 0,
+  ]);
+  // status / progress / completedDate are NOT touched here — those are derived
+  // by recomputePoStatusAndProgress() off the fresh JC view, which is the single
+  // source of truth for the roll-up.
   await db
     .prepare(
       `UPDATE production_orders SET
-         targetEndDate = v.column2, rackingNumber = v.column3,
-         stockedIn = CAST(v.column4 AS INTEGER), updated_at = ?
+         targetEndDate = CASE WHEN CAST(v.column3 AS INTEGER) = 1 THEN v.column2 ELSE production_orders.targetEndDate END,
+         rackingNumber = CASE WHEN CAST(v.column5 AS INTEGER) = 1 THEN v.column4 ELSE production_orders.rackingNumber END,
+         stockedIn = CASE WHEN CAST(v.column7 AS INTEGER) = 1 THEN CAST(v.column6 AS INTEGER) ELSE production_orders.stockedIn END,
+         updated_at = ?
        FROM (VALUES ${tuples(values)}) AS v
        WHERE production_orders.id = v.column1`,
     )
@@ -5767,7 +5880,8 @@ async function writeOrderFields(db: D1Database, rows: SavingRow[], nowIso: strin
 
 /** The orders of one SO / CO whose finished state may have moved. */
 type DocumentCascade = {
-  laneKey: string;
+  /** The SO or CO id; the order's own id when it has neither. */
+  docId: string;
   /** Orders now COMPLETED: post finished goods and check the SO / CO. */
   completed: ProductionOrderRow[];
   /** Orders whose UPHOLSTERY card was un-completed. */
@@ -5791,9 +5905,9 @@ function planDocumentCascades(
     // One row posts finished goods again on every save, as it always has. The
     // posting is idempotent, so a bulk due date need not repeat it per order.
     const statusMoved = save.solo || !!body.status || !!rollUp?.statusChanged;
-    const laneKey = existing.salesOrderId || existing.consignmentOrderId || existing.id;
-    const doc = documents.get(laneKey) ?? {
-      laneKey,
+    const docId = existing.salesOrderId || existing.consignmentOrderId || existing.id;
+    const doc = documents.get(docId) ?? {
+      docId,
       completed: [],
       rolledBack: [],
       anyOrder: existing,
@@ -5801,13 +5915,15 @@ function planDocumentCascades(
     };
     if (change && effectiveStatus === "COMPLETED" && statusMoved) doc.completed.push(existing);
     if (change?.uphRollback) doc.rolledBack.push(existing);
-    documents.set(laneKey, doc);
+    documents.set(docId, doc);
   }
   return [...documents.values()];
 }
 
 /** Leave `checkReadiness` on only where cascadeUpholsteryToSO / ToCO would
- *  change something, so 386 due dates do not re-check 386 sales orders. */
+ *  change something, so 386 due dates do not re-check 386 sales orders.
+ *  The filter below restates their write conditions: change them together
+ *  (parity test in tests/bulk-patch-any-size.test.mjs). */
 async function markStaleReadiness(db: D1Database, documents: DocumentCascade[]): Promise<void> {
   const soIds = documents.flatMap(({ anyOrder }) => anyOrder.salesOrderId ?? []);
   const coIds = documents.flatMap(({ anyOrder }) => (anyOrder.salesOrderId ? [] : (anyOrder.consignmentOrderId ?? [])));
@@ -5843,7 +5959,7 @@ async function markStaleReadiness(db: D1Database, documents: DocumentCascade[]):
   const cards = cardRes.results as GateCard[];
   for (const doc of documents) {
     const { salesOrderId, consignmentOrderId } = doc.anyOrder;
-    const status = statusOf.get(doc.laneKey);
+    const status = statusOf.get(doc.docId);
     const mine = siblings.filter((p) =>
       salesOrderId ? p.salesOrderId === salesOrderId : p.consignmentOrderId === consignmentOrderId,
     );

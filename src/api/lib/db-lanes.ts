@@ -1,5 +1,5 @@
-// Extra database connections for one request, so a big save's stock postings
-// run side by side. c.var.DB is a single connection: everything on it queues.
+// Extra database connections for one request, so a big save's WIP planning and
+// finished-order cascades run side by side. c.var.DB is a single connection: everything on it queues.
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { getSql } from "./db-pg";
@@ -48,15 +48,7 @@ export async function openDbLanes(c: Context<Env>): Promise<DbLanes> {
   };
 }
 
-/** Deal items out to `lanes` lists. Items with the same laneKey stay on one
- *  lane, in order. */
-export function dealToLanes<T extends { laneKey: string }>(items: T[], lanes: number): T[][] {
-  const out: T[][] = Array.from({ length: lanes }, () => []);
-  const laneOf = new Map<string, number>();
-  for (const item of items) {
-    const lane = laneOf.get(item.laneKey) ?? laneOf.size % lanes;
-    laneOf.set(item.laneKey, lane);
-    out[lane].push(item);
-  }
-  return out;
+/** Deal items out to `lanes` lists, in turn. */
+export function dealToLanes<T>(items: T[], lanes: number): T[][] {
+  return Array.from({ length: lanes }, (_, lane) => items.filter((_, n) => n % lanes === lane));
 }

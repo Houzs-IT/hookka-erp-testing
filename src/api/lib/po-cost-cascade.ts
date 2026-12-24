@@ -1148,7 +1148,13 @@ export async function consumeRawMaterials(
     (): ConsumeResult => ({ skipped: true, materialCostSen: 0, linesConsumed: 0, shortages: [] }),
   );
   const poIds = [...new Set(asks.map((ask) => ask.poId))];
-  const state = reads?.state ?? (await loadConsumeState(db, poIds));
+  // A preload holds only the orders whose cards were being completed. A missing
+  // entry would read as "never consumed" and take a legacy order's material again.
+  const state = reads?.state ?? new Map<string, PoConsumeState>();
+  const missing = poIds.filter((id) => !state.has(id));
+  if (missing.length > 0) {
+    for (const [id, loaded] of await loadConsumeState(db, missing)) state.set(id, loaded);
+  }
   let mode: RmConsumptionMode | undefined = opts?.forceLive ? "LIVE" : reads?.mode;
 
   const open: OpenAsk[] = [];
@@ -1305,7 +1311,8 @@ async function planFifo(
     return result;
   });
 
-  // Sorted, so two saves lock the same rows in the same order.
+  // Sorted to make two saves likely to lock in one order; Postgres does not
+  // promise it for UPDATE ... FROM (VALUES).
   const moved = [...batchesByRm.values()]
     .flat()
     .map((b) => [b.id, startQty.get(b.id), b.remainingQty])

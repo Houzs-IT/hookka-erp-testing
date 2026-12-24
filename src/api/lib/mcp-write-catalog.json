@@ -7,7 +7,7 @@
   "never": 328,
   "neverDelete": 124,
   "neverDeletesRows": 7,
-  "noOwnAudit": 482,
+  "noOwnAudit": 481,
   "afterOnlyAudit": 150,
   "noBeforeReader": 3
  },
@@ -12599,7 +12599,7 @@
    "method": "PATCH",
    "path": "/api/production-orders/:id",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:4018",
+   "file": "src/api/routes/production-orders.ts:4021",
    "permissions": [
     "production-orders:update"
    ],
@@ -12622,7 +12622,7 @@
    "method": "PUT",
    "path": "/api/production-orders/:id",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:4008",
+   "file": "src/api/routes/production-orders.ts:4011",
    "permissions": [
     "production-orders:update"
    ],
@@ -12645,7 +12645,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/cancel",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:4062",
+   "file": "src/api/routes/production-orders.ts:4065",
    "permissions": [
     "production-orders:update"
    ],
@@ -12667,7 +12667,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/hold",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:4048",
+   "file": "src/api/routes/production-orders.ts:4051",
    "permissions": [
     "production-orders:update"
    ],
@@ -12689,7 +12689,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/resume",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:4055",
+   "file": "src/api/routes/production-orders.ts:4058",
    "permissions": [
     "production-orders:update"
    ],
@@ -12776,7 +12776,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/uncancel",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:4076",
+   "file": "src/api/routes/production-orders.ts:4079",
    "permissions": [
     "production-orders:update"
    ],
@@ -12806,9 +12806,9 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "never",
-   "reason": "re-sends each patch as its own request outside the connector's checks (each job-card body would go unchecked): change job cards one by one",
+   "reason": "one call changes any number of job cards, and the connector's checks would not see each job-card body: change job cards one by one",
    "reviewed": true
   },
   {

@@ -116,7 +116,13 @@ test("still NOT fixed, and deliberately so: the writes are not org-scoped", () =
   // actually hold wip_items rows, and what the default put there), which the
   // HTTP surface does not expose. Recorded here so the gap is visible rather
   // than forgotten.
-  const unscoped = SRC.match(/UPDATE wip_items SET stockQty[^`"]*WHERE code = \?/g) ?? [];
-  // One statement per kind of move since the cascade plans its moves first.
-  assert.ok(unscoped.length >= 2, `still ${unscoped.length} unscoped writes — this test is the reminder`);
+  // Every writer of an existing row: add, empty, draw, and the grouped add.
+  const updates = SRC.match(/UPDATE wip_items\b[\s\S]*?[`"]/g) ?? [];
+  assert.equal(updates.length, 4, "UPDATE wip_items writers");
+  assert.equal(SRC.match(/UPDATE wip_items SET stockQty[^`"]*WHERE code = \?/g)?.length, 2, "add, empty");
+  assert.equal(SRC.match(/WHERE code = \?\s+AND stockQty > 0/g)?.length, 1, "draw");
+  assert.equal(SRC.match(/WHERE wip_items\.code = v\.column1/g)?.length, 1, "grouped add");
+  // take, make, and the grouped upsert.
+  assert.equal(SRC.match(/INSERT INTO wip_items \(/g)?.length, 3, "upserts");
+  assert.ok(updates.every((sql) => !/org_?id/i.test(sql)), "none is org-scoped yet — this test is the reminder");
 });

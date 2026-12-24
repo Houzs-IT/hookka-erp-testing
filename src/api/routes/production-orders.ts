@@ -3790,6 +3790,7 @@ app.get("/:id", async (c) => {
 // The /bulk-patch URL is mounted BEFORE /:id so Hono doesn't route
 // "bulk-patch" into the PUT/PATCH /:id handler as poId="bulk-patch".
 app.post("/bulk-patch", async (c) => {
+  const startedAt = Date.now();
   const denied = await requirePermission(c, "production-orders", "update");
   if (denied) return denied;
   await ensurePendingMigrations(c.var.DB);
@@ -3818,6 +3819,7 @@ app.post("/bulk-patch", async (c) => {
     code?: string;
     blockedBy?: unknown;
     canSelfUnlock?: boolean;
+    movementErrors?: string[];
   };
   const results: RowResult[] = patches.map(({ poId, jobCardId }) => ({
     poId,
@@ -3830,12 +3832,13 @@ app.post("/bulk-patch", async (c) => {
     if (!poId || typeof poId !== "string" || !body.jobCardId || typeof body.jobCardId !== "string") return;
     rows.push({ index, id: poId, body });
   });
-  const outcomes = await applyPoUpdates(c, rows);
+  const outcomes = await applyPoUpdates(c, rows, { startedAt });
   for (const [i, { index, id: poId, body }] of rows.entries()) {
     const outcome = outcomes[i];
     const { jobCardId } = body;
     if (outcome.ok) {
-      results[index] = { poId, jobCardId, success: true };
+      const { movementErrors } = outcome;
+      results[index] = { poId, jobCardId, success: true, ...(movementErrors.length > 0 && { movementErrors }) };
       continue;
     }
     // The sequence lock's refusal is STRUCTURED — which departments, and

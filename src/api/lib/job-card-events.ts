@@ -69,10 +69,8 @@ function newEventId(): string {
   return `evt_${hex}`;
 }
 
-// Build the D1 prepared statement for one event or many (one INSERT). Callers either await
-// .run() on it or pass it into db.batch([...]). Kept separate from
-// appendJobCardEvent so the PATCH handler can atomically include the
-// event write in its main batch alongside the UPDATE job_cards SET.
+// Build the D1 prepared statement for one event or many (one INSERT), for a
+// caller that runs it itself or passes it into db.batch([...]).
 export function buildJobCardEventStatement(
   db: D1Database,
   ...events: JobCardEventInput[]

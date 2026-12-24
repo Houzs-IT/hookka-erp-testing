@@ -6,17 +6,28 @@
 // way of writing the save (row by row or grouped) is judged by what it stored.
 // Not covered: Postgres-only SQL, Hyperdrive, KV throttling, real latency.
 // ---------------------------------------------------------------------------
-import test from "node:test";
+import nodeTest from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { register } from "node:module";
-import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 
+// node:sqlite is Node 22+; the deploy workflow pins 20, so every case skips there.
+let DatabaseSync = null;
+try {
+  ({ DatabaseSync } = await import("node:sqlite"));
+} catch {
+  /* older Node */
+}
+const test = (name, fn) =>
+  nodeTest(name, DatabaseSync ? {} : { skip: "node:sqlite requires Node 22+ (this runtime is older)" }, fn);
+
 const { Hono } = await import("hono");
 const routes = (await import("../src/api/routes/production-orders.ts")).default;
+const { registerEntityAudit } = await import("../src/api/lib/entity-audit-routes.ts");
+const { savedJcIds } = await import("../src/lib/bulk-patch-result.ts");
 
 const MANY = 386;
 // 30 s browser timeout / 17 ms per statement (prod, 12 single-order reads, 2026-12-24)
@@ -119,7 +130,7 @@ function d1(sqlite) {
   return db;
 }
 
-function world(orders, cards) {
+function world(orders, cards, { audit = false } = {}) {
   const sqlite = schemaDb();
   const insert = (table, row) => {
     const k = Object.keys(row);
@@ -155,6 +166,8 @@ function world(orders, cards) {
     c.set("userRole", c.req.header("Cookie") ?? "SUPER_ADMIN");
     await next();
   });
+  // As in worker.ts, ahead of the routes.
+  if (audit) registerEntityAudit(app);
   app.route("/api/production-orders", routes);
 
   const send = async (method, path, body, role) => {
@@ -430,12 +443,12 @@ test("a single PATCH answers with the order, and names a stock movement that fai
   assert.equal(w.card("jc1").status, "COMPLETED");
 });
 
-test("a save that would outlive the browser stops between chunks and says so per row", async (t) => {
+test("a save that would outlive the browser stops between chunks, and applying again finishes it", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T00:00:00Z") });
   const w = manyOrders(250);
-  // Each chunk takes 12 s: the third could only end after the browser gave up.
+  // Each chunk takes 10 s: the third could only end after the browser gave up.
   w.db.before = (sql) => {
-    if (/^\s*UPDATE job_cards/.test(sql)) t.mock.timers.tick(12_000);
+    if (/^\s*UPDATE job_cards/.test(sql)) t.mock.timers.tick(10_000);
   };
   const { status, body } = await w.save(patchAll(250, DONE));
   assert.equal(status, 200);
@@ -443,6 +456,10 @@ test("a save that would outlive the browser stops between chunks and says so per
   assert.deepEqual(body.results.map((r) => r.success), each(250, (i) => i < 200));
   assert.match(body.results[249].error, /Apply it again/);
   assert.equal(w.card("jc249").status, "WAITING");
+
+  const again = await w.save(patchAll(250, DONE));
+  assert.deepEqual(again.body.results.filter((r) => !r.success), []);
+  assert.equal(w.card("jc249").status, "COMPLETED");
 });
 
 test("a chunk that cannot be written fails its rows, not the request", async () => {
@@ -622,4 +639,135 @@ test("a due-date save readies an order whose Upholstery was already done, and on
     "IN_PRODUCTION", "READY_TO_SHIP", "IN_PRODUCTION",
   ]);
   assert.equal(w.db.log.filter((sql) => /SET stockedIn/.test(sql)).length, 1);
+});
+
+// The journal both ways must say the same; only the instants differ.
+const journal = (w) =>
+  w
+    .rows("SELECT resource, resourceId, action, actorUserId, source, beforeJson, afterJson FROM audit_events ORDER BY resourceId")
+    .map((r) => ({
+      ...r,
+      beforeJson: JSON.parse(r.beforeJson),
+      afterJson: JSON.parse(r.afterJson.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<t>")),
+    }));
+
+test("bulk-patch writes the same audit rows as PATCH", async () => {
+  const build = () => {
+    const w = world(
+      each(3, (i) => order(i)),
+      each(3, (i) => [
+        { id: `jc${i}`, productionOrderId: `po${i}`, departmentCode: "FAB_CUT", wipCode: `W${i}`, wipQty: 2 },
+        { id: `pk${i}`, productionOrderId: `po${i}`, departmentCode: "PACKING", sequence: 9, wipCode: `W${i}` },
+      ]).flat(),
+      { audit: true },
+    );
+    return w;
+  };
+  const fields = { ...DONE, pic1Id: "w1", dueDate: "2027-01-15" };
+  const single = build();
+  for (let i = 0; i < 3; i++) await single.patch(`po${i}`, { jobCardId: `jc${i}`, ...fields });
+  const bulk = build();
+  await bulk.save(patchAll(3, fields));
+  assert.equal(journal(single).length, 3);
+  assert.deepEqual(journal(bulk), journal(single));
+});
+
+test("a legacy order outside the completed rows is not issued its material twice", async () => {
+  const w = fabricOrders(3, [10, 10]);
+  // po0: taken under the old whole-order rule (RM_ISSUE, no marks); cards done, stored status stale.
+  w.sqlite.exec("UPDATE job_cards SET status = 'COMPLETED', completedDate = '2026-11-01' WHERE productionOrderId = 'po0'");
+  w.sqlite.exec(`INSERT INTO cost_ledger (id, date, type, itemType, itemId, qty, direction, unitCostSen, totalCostSen, refType, refId)
+                 VALUES ('old', '2026-11-01', 'RM_ISSUE', 'RM', 'fab', 2, 'OUT', 100, 200, 'PRODUCTION_ORDER', 'po0')`);
+  const { body } = await w.save([
+    { poId: "po0", jobCardId: "jc0", dueDate: "2027-01-15" },
+    // Two completions, so the postings preload what they read.
+    { poId: "po1", jobCardId: "jc1", ...DONE },
+    { poId: "po2", jobCardId: "jc2", ...DONE },
+  ]);
+  assert.deepEqual(body.results.map((r) => r.success), [true, true, true]);
+  assert.deepEqual(material(w).issued.filter((r) => r.refId === "po0").map((r) => r.qty), [2]);
+});
+
+test("a value the database refuses fails its own row only", async () => {
+  const w = manyOrders(3);
+  const patches = patchAll(3, { dueDate: "2027-01-15" });
+  patches[1].status = "BOGUS";
+  const { status, body } = await w.save(patches);
+  assert.equal(status, 200);
+  assert.deepEqual(body.results.map((r) => r.success), [true, false, true]);
+  assert.equal(w.card("jc0").dueDate, "2027-01-15");
+  assert.equal(w.card("jc1").dueDate, null);
+  const alone = await w.save([patches[1]]);
+  assert.equal(alone.status, 200);
+  assert.equal(alone.body.results[0].success, false);
+});
+
+test("a failed order write after the cards are saved is not a failed row, and the roll-up still runs", async () => {
+  const w = manyOrders(3);
+  w.db.before = (sql) => {
+    if (/targetEndDate = CASE/.test(sql)) throw new Error("deadlock");
+  };
+  const { body } = await w.save(patchAll(3, DONE));
+  assert.deepEqual(body.results.map((r) => r.success), [true, true, true]);
+  assert.equal(w.count("SELECT COUNT(*) n FROM production_orders WHERE progress = 50"), 3);
+});
+
+test("a scan stamp write that fails is retried card by card", async () => {
+  const w = manyOrders(3);
+  w.sqlite.exec("UPDATE job_cards SET wipQty = 2");
+  let failed = false;
+  w.db.before = (sql) => {
+    if (!failed && /INSERT INTO piece_pics/.test(sql)) {
+      failed = true;
+      throw new Error("connection lost");
+    }
+  };
+  // A date without a status is the body that writes stamps.
+  const { body } = await w.save(patchAll(3, { completedDate: "2026-12-01", pic1Id: "w1" }));
+  assert.deepEqual(body.results.map((r) => r.success), [true, true, true]);
+  assert.equal(w.count("SELECT COUNT(*) n FROM piece_pics WHERE pic1Id = 'w1'"), 6);
+});
+
+test("a save leaves alone the order fields it was not sent", async () => {
+  const w = manyOrders(2);
+  // A rack scan lands while the save is running.
+  w.db.before = (sql) => {
+    if (/^\s*UPDATE job_cards/.test(sql)) w.sqlite.exec("UPDATE production_orders SET rackingNumber = 'Rack 9', stockedIn = 1");
+  };
+  await w.save(patchAll(2, { dueDate: "2027-01-15" }));
+  assert.equal(w.count("SELECT COUNT(*) n FROM production_orders WHERE rackingNumber = 'Rack 9' AND stockedIn = 1"), 2);
+});
+
+// markStaleReadiness restates when cascadeUpholsteryToSO would write.
+for (const [name, soStatus, stocked, upStatus, fields] of [
+  ["rolls a ready sales order back", "READY_TO_SHIP", 1, "COMPLETED", { status: "WAITING", completedDate: "" }],
+  ["stocks in an order of an already ready sales order", "READY_TO_SHIP", 0, "COMPLETED", { dueDate: "2027-01-15" }],
+  ["advances a sales order whose Upholstery is done", "IN_PRODUCTION", 0, "COMPLETED", { dueDate: "2027-01-15" }],
+]) {
+  test(`bulk ${name}, as one by one does`, async () => {
+    const run = async (bulk) => {
+      const w = world(
+        each(2, (i) => order(i, { salesOrderId: `so${i}`, stockedIn: stocked })),
+        each(2, (i) => [
+          { id: `up${i}`, productionOrderId: `po${i}`, departmentCode: "UPHOLSTERY", status: upStatus,
+            completedDate: "2026-12-01" },
+        ]).flat(),
+      );
+      w.sqlite.exec(`UPDATE sales_orders SET status = '${soStatus}'`);
+      const patches = each(2, (i) => ({ poId: `po${i}`, jobCardId: `up${i}`, ...fields }));
+      if (bulk) await w.save(patches);
+      else for (const { poId, ...body } of patches) await w.patch(poId, body);
+      return [
+        w.rows("SELECT id, status FROM sales_orders ORDER BY id"),
+        w.rows("SELECT id, stockedIn FROM production_orders ORDER BY id"),
+      ];
+    };
+    assert.deepEqual(await run(true), await run(false));
+  });
+}
+
+test("only rows the server reports saved are painted as saved", () => {
+  const patches = [{ jobCardId: "a" }, { jobCardId: "b" }, { jobCardId: "c" }];
+  assert.deepEqual([...savedJcIds(patches, [{ success: true }, { success: false }, { success: true }])], ["a", "c"]);
+  assert.equal(savedJcIds(patches, undefined).size, 0);
 });

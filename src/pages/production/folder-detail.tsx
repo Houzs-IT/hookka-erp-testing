@@ -10,6 +10,7 @@
 //   - Multi-select + Apply Date / Apply PIC (reuses BatchActionToolbar)
 //   - Remove from Folder (pops a JC out of this folder, doesn't touch the JC)
 //   - Delete the whole folder
+import { savedJcIds } from "@/lib/bulk-patch-result";
 import { isPickableWorker } from "@/lib/worker";
 import { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -675,7 +676,7 @@ export default function ProductionFolderDetailPage() {
             // update so the operator can chain Apply Date → Apply PIC
             // without re-selecting every time. See same change on the
             // production page for full context.
-            const patchedJcIds = new Set(patches.map((p) => p.jobCardId));
+            const patchedJcIds = savedJcIds(patches, j.results);
             setRows((prev) =>
               prev.map((r) =>
                 patchedJcIds.has(r.jobCardId)
@@ -753,7 +754,7 @@ export default function ProductionFolderDetailPage() {
               );
             }
             invalidateCachePrefix("/api/production-orders");
-            const touched = new Set(patches.map((p) => p.jobCardId));
+            const touched = savedJcIds(patches, j.results);
             setRows((prev) =>
               prev.map((r) =>
                 touched.has(r.jobCardId)
@@ -802,7 +803,7 @@ export default function ProductionFolderDetailPage() {
             if (failed.length > 0) toast.error(`${failed.length} of ${patches.length} failed: ${failed[0].error ?? "unknown"}`);
             else toast.success(`${date ? "Set" : "Cleared"} due date on ${patches.length} job card${patches.length === 1 ? "" : "s"}.`);
             invalidateCachePrefix("/api/production-orders");
-            const patchedJcIds = new Set(patches.map((p) => p.jobCardId));
+            const patchedJcIds = savedJcIds(patches, j.results);
             setRows((prev) =>
               prev.map((r) =>
                 patchedJcIds.has(r.jobCardId)
@@ -883,7 +884,7 @@ export default function ProductionFolderDetailPage() {
             // Only PIC 1 is rendered in the folder grid (single PIC column);
             // PIC 2 changes still hit the server but are invisible here
             // until the next genuine refetch.
-            const patchedJcIds = new Set(patches.map((p) => p.jobCardId));
+            const patchedJcIds = savedJcIds(patches, j.results);
             const pic1Name = pic1 ? pic1.name : "";
             setRows((prev) =>
               prev.map((r) => {

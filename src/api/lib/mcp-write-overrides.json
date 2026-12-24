@@ -1555,7 +1555,7 @@
   },
   "POST /api/production-orders/bulk-patch": {
    "tier": "never",
-   "reason": "re-sends each patch as its own request outside the connector's checks (each job-card body would go unchecked): change job cards one by one"
+   "reason": "one call changes any number of job cards, and the connector's checks would not see each job-card body: change job cards one by one"
   },
   "POST /api/production/leadtimes/schedule": {
    "body": {
