@@ -118,7 +118,7 @@ SUPER_ADMIN-only page rendering five KPIs over the last 24 hours:
 
 - `p50`, `p75`, `p95` of `req` `double1` (request duration)
 - `longTaskCount` — count of `req` events with `double1 >= 200`
-- `cacheHitRatio` — **REAL on the AE path** (corrected 2026-08-14): `hits/(hits+misses)` computed by AE SQL over the `cache.hit` / `cache.miss` counters emitted by `withSnapshot` (`src/api/lib/snapshot.ts:419,428`), aggregated at `admin-health.ts:331-348`. Coverage is PARTIAL — only snapshot callers that pass `c` emit — and it returns 0 with no data. It is a fixed placeholder ONLY in the `_mock: true` path (`admin-health.ts:83`).
+- `cacheHitRatio` — **REAL on the AE path** (corrected 2026-08-14): `hits/(hits+misses)` computed by AE SQL over the `cache.hit` / `cache.miss` counters emitted by `withSnapshot` (`src/api/lib/snapshot.ts:529,538`), aggregated at `admin-health.ts:331-348`. Coverage is PARTIAL — only snapshot callers that pass `c` emit — and it returns 0 with no data. It is a fixed placeholder ONLY in the `_mock: true` path (`admin-health.ts:83`).
 
 Backend at `src/api/routes/admin-health.ts` (`GET /api/admin/health/kpis`). The real AE-SQL path **shipped**: the route fetches the Cloudflare Analytics Engine SQL endpoint with `CF_ACCOUNT_ID` + `AE_QUERY_TOKEN`, derives percentiles and `longTaskCount` in JS over the returned samples, and returns `_mock: false` (`admin-health.ts:367-370`). It falls back to the seeded random mock with `_mock: true` (`admin-health.ts:82-95`) only when the binding or either credential is missing.
 

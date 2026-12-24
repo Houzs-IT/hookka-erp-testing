@@ -389,6 +389,7 @@ const PROBE_BUDGET_MS = 3_000;
 function withinBudget<T>(p: Promise<T>, ms: number): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => {
+    // eslint-disable-next-line no-restricted-syntax -- Worker code, not a component; cleared in finally below
     timer = setTimeout(() => resolve(null), ms);
   });
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
