@@ -101,7 +101,7 @@ import { buildOnePickerEntry, buildBaseRows, type PickerByDept } from "./baserow
 import { CellBox } from "./components/CellBox";
 import { WorkOrderCard } from "./components/OverviewCards";
 import { CheckboxMultiSelect } from "@/components/checkbox-multi-select";
-import { DeadStockMark } from "./components/DeadStockMark";
+import { DeadStockMark, StockCell } from "./components/DeadStockMark";
 import { ProductDetailLine } from "./components/ProductDetailLine";
 import { CreateStockPODialog } from "./components/CreateStockPODialog";
 import { FibreStickerPage } from "./components/FibreStickerPage";
@@ -3698,7 +3698,7 @@ export default function ProductionPage({
           workOrderNo,
           rack: ((jc.rackingNumber as string) || "") as DeptRow["rack"],
           dueDate: (jc.dueDate as string) || "",
-          completedDate: (jc.completedDate as string) || "",
+          completedDate: (jc.completedDate as string) || (jc.fromSpareOn as string) || "",
           distributedAt,
           // While a Sent change is in flight the server has not stamped the new
           // sender yet, so show no name rather than the previous sender's.
@@ -4011,6 +4011,7 @@ export default function ProductionPage({
   // cell. Click still opens the same date picker so a user can stamp the
   // whole JC done if they want; the next API refresh will overwrite.
   const renderCompletionCell = (row: DeptRow) => {
+    if (row.finishedFromStock) return <StockCell text={fmtShortDate(row.completedDate)} title="The day the order took this finished piece from stock. Change it in Stock Adjustments." />;
     const has = !!row.completedDate;
     const total = row.piecesTotal;
     const done = row.piecesDone;
@@ -4066,6 +4067,8 @@ export default function ProductionPage({
   // the whole cell so any click lands on it. Keeps native dropdown UX.
   const renderPicCell = (row: DeptRow, slot: 1 | 2) => {
     const currentName = slot === 1 ? row.pic1 : row.pic2;
+    const fromStock = slot === 1 && !currentName && !!row.fromDeadStock;
+    if (row.finishedFromStock) return <StockCell text={slot === 1 ? "From stock" : "—"} title="A finished piece from stock: nobody worked on it for this order." />;
     return (
       <div className="relative w-full h-full min-h-[28px] group">
         <div
@@ -4073,7 +4076,7 @@ export default function ProductionPage({
             currentName ? "text-[#1F1D1B]" : "text-[#BDB4A8]"
           }`}
         >
-          <span className="truncate">{currentName || "— Select —"}</span>
+          <span className="truncate">{currentName || (fromStock ? "From stock" : "— Select —")}</span>
           <span className="text-[#BDB4A8] text-[8px]">▼</span>
         </div>
         <select
@@ -4515,7 +4518,7 @@ export default function ProductionPage({
       key: "status",
       label: "Status",
       type: "status",
-      width: "130px",
+      width: "170px",
       sortable: true,
       render: (_v, row) => renderStatusCell(row),
     },

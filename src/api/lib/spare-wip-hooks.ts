@@ -5,7 +5,7 @@
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { getOrgId } from "./tenant";
-import { loadDeadStockOrderIds } from "./dead-stock-marks";
+import { loadDeadStockDays } from "./dead-stock-marks";
 import { refreshCurrentDepartment } from "./po-current-department";
 import { invalidateOrderCascadeSnapshots } from "./snapshot";
 import { invalidateProductionListCaches } from "./po-list-cache";
@@ -151,7 +151,7 @@ export async function refreshAfterPieces(c: Context<Env>, poIds: string[], wante
   }
 }
 
-type MarkedCard = { id: string; fromSpare?: string; fromSpareBy?: string; fromSpareAt?: string };
+type MarkedCard = { id: string; fromSpare?: string; fromSpareOn?: string; fromSpareBy?: string; fromSpareAt?: string };
 type MarkedOrder = { id?: string; productCode?: string; jobCards?: MarkedCard[] };
 
 /** Sets `fromSpare` (the piece's code), and who made it and when if a production
@@ -161,13 +161,16 @@ type MarkedOrder = { id?: string; productCode?: string; jobCards?: MarkedCard[] 
 export async function stampSpareMarks(db: D1Database, orders: MarkedOrder[]): Promise<void> {
   if (!orders.some((o) => o.jobCards && o.jobCards.length > 0)) return;
   try {
-    const [marks, finished] = await Promise.all([loadSpareMarks(db, null, "ALL"), loadDeadStockOrderIds(db)]);
+    const [marks, finished] = await Promise.all([loadSpareMarks(db, null, "ALL"), loadDeadStockDays(db)]);
     if (marks.size === 0 && finished.size === 0) return;
     const shown = orders.flatMap((o) => o.jobCards ?? []).flatMap((card) => marks.get(card.id) ?? []);
     const makers = await loadSpareMakers(db, shown);
     for (const o of orders) {
       if (o.id && finished.has(o.id)) {
-        for (const card of o.jobCards ?? []) card.fromSpare = o.productCode || "Finished";
+        for (const card of o.jobCards ?? []) {
+          card.fromSpare = o.productCode || "Finished";
+          card.fromSpareOn = finished.get(o.id);
+        }
         continue;
       }
       for (const card of o.jobCards ?? []) {

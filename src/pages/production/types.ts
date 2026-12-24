@@ -42,6 +42,8 @@ export type JobCard = {
   fabricUsageMeters?: number;
   /** The dead-stock piece that completed this step (its code), when no worker did. */
   fromSpare?: string;
+  /** A finished piece from stock: the day the order took it. completedDate is empty then. */
+  fromSpareOn?: string;
 };
 
 export type ProductionOrder = {
@@ -224,6 +226,8 @@ export type DeptRow = {
   // column.
   fabricUsage: number;
   fromDeadStock?: boolean;
+  /** The whole order is a finished piece from stock: the date and PIC cannot be edited. */
+  finishedFromStock?: boolean;
   // HK-0036 Fab Cut Layout / Metres columns (set on the Fab Cut tab only).
   layout?: string;
   layoutMetres?: number | "";
