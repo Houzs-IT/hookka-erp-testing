@@ -10,9 +10,11 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
 import { useNavGuard } from "@/lib/use-nav-guard";
+import type { FgVariant } from "@/lib/fg-stock";
+import { fgVariantColumns } from "./fg-variant-columns";
 import { SPARE_WIP_DEPT_LABEL as DEPT } from "@/lib/spare-wip-options";
 
-type ShelfRow = { id: string; code: string; name: string; dept: string; forOrdersQty: number; deadStockQty: number | null; systemQty: number; orders: string[]; step?: number };
+type ShelfRow = Partial<FgVariant> & { id: string; code: string; name: string; dept: string; forOrdersQty: number; deadStockQty: number | null; systemQty: number; orders: string[]; step?: number };
 type Row = ShelfRow & { diff: number | null };
 
 export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boolean }) {
@@ -59,7 +61,8 @@ export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boo
     return `Take ${-r.diff} off dead stock`;
   };
   const columns: Column<Row>[] = [
-    { key: "code", label: "Item", width: "290px", sortable: true, render: (_v, r) => <span className="text-sm font-medium text-[#1F1D1B]">{r.code}{kind === "FG" && <span className="ml-2 text-xs font-normal text-[#6B7280]">{r.name}</span>}</span> },
+    { key: "code", label: "Item", width: "290px", sortable: true, render: (_v, r) => <span className="text-sm font-medium text-[#1F1D1B]">{r.code}{kind === "FG" && <span className="ml-2 text-xs font-normal text-[#6B7280]">{r.productName}</span>}</span> },
+    ...(kind === "FG" ? fgVariantColumns<Row>() : []),
     ...(kind === "WIP" ? [
       { key: "forOrdersQty", label: "Made for orders", width: "130px", align: "right" as const, sortable: true },
       { key: "deadStockQty", label: "Dead stock", width: "110px", align: "right" as const, sortable: true },

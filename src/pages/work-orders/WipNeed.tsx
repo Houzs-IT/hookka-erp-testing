@@ -18,13 +18,13 @@ import {
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { usePermissions } from "@/lib/use-permission";
 import { canMakeStock } from "@/lib/work-order-code";
-import { splitLines } from "@/lib/work-order-split";
+import { shareLines, splitLines } from "@/lib/work-order-split";
 import { DEPTS, TOUCHED, createOrder, deptLabel, dmy, type CreateLine, type NeedOrder, type NeedResponse, type NeedRow } from "./shared";
 import type { WorkOrderMaterialsResult } from "@/lib/work-order-types";
 
 type Extra = { uid: number; dept: string; pick: SparePick; qty: string };
 /** What was typed for one row; kept while other departments are open. */
-type Typed = { dept: string; key: string; qty: string; toMake: number };
+type Typed = { dept: string; key: string; qty: string; toMake: number; into?: number };
 type Row = NeedRow & { ordersText: string };
 const FIELDS: { key: PickField; label: string }[] = [
   { key: "model", label: "Model" }, { key: "part", label: "Part" }, { key: "size", label: "Size" }, { key: "height", label: "Total height" },
@@ -54,7 +54,18 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
   const allowStock = canMakeStock(dept);
   const extras = allExtras.filter((x) => x.dept === dept);
   const idOf = (key: string) => `${dept}|${key}`;
-  const type = (r: NeedRow, qty: string) => setTyped((t) => ({ ...t, [idOf(r.key)]: { dept, key: r.key, qty, toMake: r.toMakeQty } }));
+  const type = (r: NeedRow, qty: string) => setTyped((t) => ({ ...t, [idOf(r.key)]: { ...t[idOf(r.key)], dept, key: r.key, qty, toMake: r.toMakeQty } }));
+  /** The rows ticked in the list. The buttons above work on these alone. */
+  const [ticked, setTicked] = useState<Row[]>([]);
+  const share = (into: number) => setTyped((t) => {
+    const next = { ...t };
+    for (const r of ticked) {
+      const now = next[idOf(r.key)];
+      const qty = (whole(now?.qty ?? "") ?? 0) > 0 ? now!.qty : String(r.toMakeQty);
+      next[idOf(r.key)] = { dept, key: r.key, qty, toMake: r.toMakeQty, into };
+    }
+    return next;
+  });
 
   const { data: modelsResp } = useCachedJson<{ data?: Pick<SpareCatalog, "models" | "config"> }>(allowStock ? "/api/stock-adjustments/spare-options" : null);
   const { data: fgResp } = useCachedJson<{ data?: FgOptions }>(allowStock ? "/api/stock-adjustments/fg-options" : null);
@@ -150,11 +161,14 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
   }
 
   function changeDept(next: string) {
-    shown.current = null; setDept(next); setOpen(null);
+    shown.current = null; setDept(next); setOpen(null); setTicked([]);
   }
 
   // How many orders this makes: per department, and per `split` pieces.
-  const jobs = plan.flatMap(({ code }) => splitLines(linesOf(code), whole(split) ?? 0).map((lines) => ({ code, lines })));
+  // A row shared between people goes on that many orders, each with its barcode.
+  const jobs = plan.flatMap(({ code }) =>
+    shareLines(linesOf(code).map((line) => ({ line, into: (line.needKey && typed[`${code}|${line.needKey}`]?.into) || 1 })))
+      .flatMap((g) => splitLines(g, whole(split) ?? 0)).map((lines) => ({ code, lines })));
 
   /** Takes what was just ordered off the typed counts. */
   function ordered(code: string, lines: CreateLine[]) {
@@ -204,13 +218,15 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
     { key: "stockQty", label: "In stock", width: "85px", align: "right", sortable: true },
     { key: "onOrderQty", label: "On order", width: "85px", align: "right", sortable: true },
     { key: "toMakeQty", label: "To make", width: "85px", align: "right", sortable: true, render: (_v, r) => <b className={r.toMakeQty ? "text-[#9A3A2D]" : "text-[#4F7C3A]"}>{r.toMakeQty}</b> },
-    { key: "firstDue", label: "First due", width: "100px", sortable: true, render: (_v, r) => dmy(r.firstDue) },
+    { key: "firstDue", label: "Expected DD", width: "110px", sortable: true, render: (_v, r) => dmy(r.firstDue) },
+    { key: "firstDelivery", label: "Customer DD", width: "115px", sortable: true, render: (_v, r) => dmy(r.firstDelivery) },
     ...(canCreate ? [{ key: "make", label: "Make now", width: "170px", render: (_v: unknown, r: Row) => {
       const t = typed[idOf(r.key)], n = whole(t?.qty ?? "") ?? 0, over = n - r.toMakeQty, bad = problem(t);
       return (
         <div onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
           <Input type="number" min="0" inputMode="numeric" aria-label={`Make ${r.wipCode}`} value={t?.qty ?? ""} disabled={saving} onChange={(e) => type(r, e.target.value)} className="h-7 w-20 px-2 text-xs" />
           {bad ? <span className="text-[11px] text-[#9A3A2D]">{bad}</span> : n > 0 && over > 0 ? <span className="text-[11px] text-[#6B5C32]">{over} to stock</span> : null}
+          {n > 1 && (t?.into ?? 1) > 1 && <span className="ml-1 text-[11px] text-[#6B5C32]">on {Math.min(n, t!.into!)} orders</span>}
         </div>
       );
     } } as Column<Row>] : []),
@@ -235,7 +251,13 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
               <div className="flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-1.5 text-xs text-[#6B7280]">Finish by <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="h-8 w-36 text-xs" /></label>
                 <label className="flex items-center gap-1.5 text-xs text-[#6B7280]" title="Leave empty for one order; over 1000 pieces it is split by itself">Pieces per order <Input type="number" min="1" value={split} placeholder="All" onChange={(e) => setSplit(e.target.value)} className="h-8 w-20 text-xs" /></label>
-                <Button variant="outline" size="sm" disabled={saving || !rows.some((r) => r.toMakeQty)} onClick={() => (shown.current ?? rows).filter((r) => r.toMakeQty).forEach((r) => type(r, String(r.toMakeQty)))}>Fill in all to make</Button>
+                <Button variant="outline" size="sm" disabled={saving || !rows.some((r) => r.toMakeQty)} onClick={() => (ticked.length ? ticked : shown.current ?? rows).filter((r) => r.toMakeQty).forEach((r) => type(r, String(r.toMakeQty)))}>{ticked.length ? `Fill in ${ticked.length} ticked` : "Fill in all to make"}</Button>
+                {ticked.length > 0 && (
+                  <label className="flex items-center gap-1.5 text-xs text-[#6B7280]" title="Two people on the same piece: each gets an order with its own barcode">Share ticked between
+                    <select className={sel} value="" disabled={saving} onChange={(e) => share(Number(e.target.value))}>
+                      <option value="" hidden>Pick…</option>{[1, 2, 3, 4, 5].map((k) => <option key={k} value={k}>{k === 1 ? "1 order (together)" : `${k} orders`}</option>)}
+                    </select></label>
+                )}
                 <Button variant="outline" size="sm" disabled={saving || checking || wrong || !total} onClick={() => void checkMaterials()}>{checking ? "Checking…" : "Check materials"}</Button>
                 <Button variant="outline" size="sm" disabled={saving || wrong || !total} onClick={() => void submit(false)}>{jobs.length > 1 ? `Create ${jobs.length} orders` : "Create"}</Button>
                 <Button size="sm" disabled={saving || wrong || !total} onClick={() => void submit(true)} className="bg-[#6B5C32] text-white hover:bg-[#5a4d2a]">{saving ? "Creating…" : jobs.length > 1 ? `Create ${jobs.length} and mark sent (${total})` : `Create and mark sent (${total})`}</Button>
@@ -250,7 +272,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
             {toStock > 0 && <b className="ml-1 text-[#6B5C32]">{toStock} will go to stock.</b>}
           </p>
           {materials?.map(({ dept: d, result }) => <MaterialCheck key={d} name={deptLabel(d)} result={result} />)}
-          {data?.error ? <p className="text-sm text-[#9A3A2D]">{data.error}</p> : loading && !rows.length ? <p className="text-xs text-[#6B7280]">Loading…</p> : <DataGrid columns={columns} data={rows} keyField="key" gridId="work-order-need" onFilteredDataChange={(r) => { shown.current = r; }} />}
+          {data?.error ? <p className="text-sm text-[#9A3A2D]">{data.error}</p> : loading && !rows.length ? <p className="text-xs text-[#6B7280]">Loading…</p> : <DataGrid columns={columns} data={rows} keyField="key" gridId="work-order-need" selectable={canCreate} onSelectionChange={setTicked} onFilteredDataChange={(r) => { shown.current = r; }} />}
           {detail && (
             <div className="rounded-md border border-[#E2DDD8] p-3">
               <div className="mb-2 flex items-center justify-between text-sm font-semibold">{detail.wipCode}: orders<button type="button" aria-label="Close" onClick={() => setOpen(null)}><X className="h-4 w-4" /></button></div>

@@ -129,7 +129,9 @@ function rowToFGUnit(r: FGUnitRow) {
     pieceNo: r.pieceNo ?? 1,
     totalPieces: r.totalPieces ?? 1,
     pieceName: r.pieceName ?? "",
-    customerName: r.customerName ?? "",
+    // A piece from stock belongs to the order that took it, not to the stock
+    // order it was entered under.
+    customerName: (r as { resolvedCustomer?: string | null }).resolvedCustomer || (r.customerName ?? ""),
     mfdDate: r.mfdDate,
     status: r.status,
   };
@@ -607,10 +609,11 @@ app.get("/", async (c) => {
   // SO's chosen hub (or the CO's for consignment-origin units); fall back to the
   // stored value only when the order carries no hub. Makes every sticker reflect
   // the real branch AND follow Sales Order edits, no backfill. (2026-06-05)
-  const sql = `SELECT fg.*, COALESCE(so.hubName, co.hubName) AS "resolvedHub"
+  const sql = `SELECT fg.*, COALESCE(so.hubName, co.hubName) AS "resolvedHub",
+                COALESCE(so.customerName, co.customerName) AS "resolvedCustomer"
          FROM fg_units fg
-         LEFT JOIN sales_orders so ON so.id = fg.soId
          LEFT JOIN production_orders po ON po.id = fg.poId
+         LEFT JOIN sales_orders so ON so.id = COALESCE(po.salesOrderId, fg.soId)
          LEFT JOIN consignment_orders co ON co.id = po.consignmentOrderId
         ${where} ORDER BY fg.id ASC`;
 

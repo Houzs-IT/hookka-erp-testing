@@ -211,7 +211,7 @@ t("a later step started, or an order opened, between the check and the save: ref
   assert.deepEqual([status(db, from), status(db, to)], ["COMPLETED", "WAITING"]);
 });
 
-t("a piece from dead stock is not swapped or written off as an order's piece", async (db, call) => {
+t("a piece from dead stock is not swapped, but it can be written off", async (db, call) => {
   await stockIn(call, "FRAMING", 1);
   const a = await sofa(db, "a", 60);
   const { offerStock } = await import("../src/api/lib/work-order-stock.ts");
@@ -220,7 +220,9 @@ t("a piece from dead stock is not swapped or written off as an order's piece", a
   assert.equal(from.status, "COMPLETED");
   const z = await sofa(db, "z", 1);
   assert.match((await swap(call, arms(db, z, "FRAMING").id, from.id)).body.errors[0].message, /came from dead stock/);
-  assert.match((await damaged(call, from.id)).body.errors[0].message, /came from dead stock/);
+  assert.equal((await damaged(call, from.id)).status, 201);
+  assert.equal(arms(db, a, "FRAMING").status, "WAITING");
+  assert.deepEqual([await balance(db), spare(db)], [[], 0]);
 });
 
 // --- Damaged -------------------------------------------------------------------
@@ -269,7 +271,7 @@ t("damaged: used pieces name the step to pick; lines are saved together or not a
   assert.match(no.body.errors[0].message, /Framing has already used this piece. Pick the Framing piece/);
   assert.equal(status(db, id(z, "WOOD_CUT")), "COMPLETED");
   const line = { jobCardId: id(z, "WOOD_CUT"), direction: "OUT", reason: "DAMAGED" };
-  for (const more of [{ direction: "IN" }, { reason: "FOUND" }, { qty: 2 }]) {
+  for (const more of [{ direction: "IN" }, { reason: "NOPE" }, { qty: 2 }]) {
     assert.equal((await call("POST", "/adj/wip-bulk", { requestId: rid(), lines: [{ ...line, ...more }] })).status, 400);
   }
   const list = await call("GET", "/api/order-pieces/finished?q=so-a");

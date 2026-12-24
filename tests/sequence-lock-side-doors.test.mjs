@@ -81,6 +81,8 @@ const NOT_A_COMPLETION = {
   "src/api/routes/consignment-orders.ts": /status = 'CANCELLED'/,
   "src/api/routes/import-completion/procurement-backfills.ts": /status = 'CANCELLED'/,
   "src/api/routes/qc-pending.ts": /status = 'BLOCKED'/,
+  // An open order got a finished piece from stock: its own untouched production stops.
+  "src/api/lib/fg-offer.ts": /'CANCELLED'/,
   "src/api/routes/sales-orders/_helpers.ts": /status = (COALESCE\(pre_cancel_status|'CANCELLED')/,
   "src/api/routes/production-orders/_helpers.ts": /status = (COALESCE\(pre_cancel_status|'CANCELLED')/,
 };

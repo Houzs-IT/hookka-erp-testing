@@ -87,7 +87,7 @@ export default function ProductionOrdersPage() {
     ) },
     { key: "stockQty", label: "For stock", width: "90px", align: "right" },
     { key: "dueDate", label: "Finish by", width: "100px", render: (_v, r) => <span className={late(r, r.dueDate)}>{dmy(r.dueDate)}</span> },
-    { key: "firstDue", label: "First due", width: "100px", render: (_v, r) => <span className={late(r, r.firstDue)}>{dmy(r.firstDue)}</span> },
+    { key: "firstDue", label: "Expected DD", width: "100px", render: (_v, r) => <span className={late(r, r.firstDue)}>{dmy(r.firstDue)}</span> },
     { key: "source", label: "Opened from", width: "120px", render: (_v, r) => SOURCE[r.source] },
     { key: "createdAt", label: "Created", width: "100px", render: (_v, r) => dmy(r.createdAt) },
     { key: "createdByName", label: "By", width: "140px" },

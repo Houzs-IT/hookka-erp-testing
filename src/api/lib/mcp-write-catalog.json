@@ -1,14 +1,14 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 810,
+  "routes": 811,
   "normal": 221,
-  "high": 258,
+  "high": 259,
   "never": 331,
   "neverDelete": 122,
   "neverDeletesRows": 11,
   "noOwnAudit": 486,
-  "afterOnlyAudit": 155,
+  "afterOnlyAudit": 156,
   "noBeforeReader": 3
  },
  "routes": [
@@ -6529,7 +6529,7 @@
    "method": "POST",
    "path": "/api/fg-units/backfill-batch-link",
    "module": "fg-units",
-   "file": "src/api/routes/fg-units.ts:1001",
+   "file": "src/api/routes/fg-units.ts:1004",
    "permissions": [
     "fg-units:update"
    ],
@@ -6545,7 +6545,7 @@
    "method": "POST",
    "path": "/api/fg-units/backfill-dedupe-fg-units",
    "module": "fg-units",
-   "file": "src/api/routes/fg-units.ts:684",
+   "file": "src/api/routes/fg-units.ts:687",
    "permissions": [
     "fg-units:update"
    ],
@@ -6568,7 +6568,7 @@
    "method": "POST",
    "path": "/api/fg-units/backfill-hub",
    "module": "fg-units",
-   "file": "src/api/routes/fg-units.ts:810",
+   "file": "src/api/routes/fg-units.ts:813",
    "permissions": [
     "fg-units:create"
    ],
@@ -6584,7 +6584,7 @@
    "method": "POST",
    "path": "/api/fg-units/generate/:poId",
    "module": "fg-units",
-   "file": "src/api/routes/fg-units.ts:783",
+   "file": "src/api/routes/fg-units.ts:786",
    "permissions": [
     "fg-units:create"
    ],
@@ -6600,7 +6600,7 @@
    "method": "POST",
    "path": "/api/fg-units/scan",
    "module": "fg-units",
-   "file": "src/api/routes/fg-units.ts:1061",
+   "file": "src/api/routes/fg-units.ts:1064",
    "permissions": [
     "fg-units:create"
    ],
@@ -6620,7 +6620,7 @@
    "method": "POST",
    "path": "/api/fg-units/seed-stock-events",
    "module": "fg-units",
-   "file": "src/api/routes/fg-units.ts:898",
+   "file": "src/api/routes/fg-units.ts:901",
    "permissions": [
     "fg-units:update"
    ],
@@ -16184,7 +16184,7 @@
    "method": "POST",
    "path": "/api/stock-adjustments",
    "module": "stock-adjustments",
-   "file": "src/api/routes/stock-adjustments.ts:370",
+   "file": "src/api/routes/stock-adjustments.ts:404",
    "permissions": [
     "inventory:create"
    ],
@@ -16210,7 +16210,7 @@
    "method": "POST",
    "path": "/api/stock-adjustments/fg-bulk",
    "module": "stock-adjustments",
-   "file": "src/api/routes/stock-adjustments.ts:304",
+   "file": "src/api/routes/stock-adjustments.ts:336",
    "permissions": [
     "inventory:create"
    ],
@@ -16245,7 +16245,7 @@
    "method": "POST",
    "path": "/api/stock-adjustments/wip-bulk",
    "module": "stock-adjustments",
-   "file": "src/api/routes/stock-adjustments.ts:254",
+   "file": "src/api/routes/stock-adjustments.ts:256",
    "permissions": [
     "inventory:create",
     "production-orders:update"
@@ -16253,6 +16253,24 @@
    "bodyKeys": [
     "lines",
     "requestId"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "tier": "high",
+   "reason": "money / payroll"
+  },
+  {
+   "method": "POST",
+   "path": "/api/stock-adjustments/wip-out-orders",
+   "module": "stock-adjustments",
+   "file": "src/api/routes/stock-adjustments.ts:292",
+   "permissions": [
+    "inventory:create"
+   ],
+   "bodyKeys": [
+    "lines"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -16384,7 +16402,7 @@
    "method": "PUT",
    "path": "/api/stock-count/uom-factor",
    "module": "stock-count",
-   "file": "src/api/routes/stock-count.ts:363",
+   "file": "src/api/routes/stock-count.ts:364",
    "permissions": [
     "inventory:create"
    ],

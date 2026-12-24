@@ -413,7 +413,7 @@ export const SCREENS: ScreenEntry[] = [
     title: "Production Orders",
     purpose: "Every production order (PRD number): what one department was told to make, for customer orders and for stock, whether it was sent and how much is done. One order is for one department.",
     sidebar: "PRODUCTION → Production → Production Orders",
-    sections: ["Production Orders", "Open", "Done", "Cancelled", "All", "Department", "For stock", "First due", "Opened from"],
+    sections: ["Production Orders", "Open", "Done", "Cancelled", "All", "Department", "For stock", "Expected DD", "Opened from"],
     actions: [
       { label: "New production order", kind: "button", does: "Opens the page where production orders are created by hand.", permission: "production-orders:create" },
       { label: "All departments", kind: "filter", does: "Shows one department's production orders." },
@@ -430,7 +430,7 @@ export const SCREENS: ScreenEntry[] = [
     title: "New Production Order",
     purpose: "Create production orders by hand: type how many of each WIP to make, in one or several departments. Each department gets its own order. The same table is in MRP under WIP by department.",
     sidebar: "PRODUCTION → Production → Production Orders → New production order",
-    sections: ["New Production Order", "Orders need", "In stock", "On order", "To make", "First due", "Make now"],
+    sections: ["New Production Order", "Orders need", "In stock", "On order", "To make", "Expected DD", "Customer DD", "Make now"],
     actions: [
       { label: "Fill in all to make", kind: "button", does: "Types the still-to-make quantity into every row of the open department.", permission: "production-orders:create" },
       { label: "Finish by", kind: "filter", does: "Due date for pieces made for stock." },

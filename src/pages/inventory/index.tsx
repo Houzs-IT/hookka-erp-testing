@@ -1,3 +1,4 @@
+import { FgByVariant } from "./FgByVariant";
 import { useState, useMemo, useEffect, useRef, startTransition } from "react";
 import { cachedFetchJson, invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
 import { type FGItem, type FgDeltas, mergeFgDeltas } from "@/lib/fg-stock";
@@ -1102,6 +1103,7 @@ export default function InventoryPage() {
 
   // Search & filter state
   const [fgSearch, setFgSearch] = useState("");
+  const [fgByVariant, setFgByVariant] = useState(false);
   const [fgCategoryFilter, setFgCategoryFilter] = useState<string>("ALL");
 
   const [wipSearch, setWipSearch] = useState("");
@@ -2545,12 +2547,17 @@ export default function InventoryPage() {
           <Card>
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between">
-                <CardTitle className="flex items-center gap-2"><Package className="h-5 w-5 text-[#6B5C32]" /> Finished Products ({filteredFG.length})</CardTitle>
-                <p className="text-[11px] uppercase tracking-wide text-[#9CA3AF]">{ROW_CLICK_HINT}</p>
+                <CardTitle className="flex items-center gap-2"><Package className="h-5 w-5 text-[#6B5C32]" /> Finished Products{fgByVariant ? "" : ` (${filteredFG.length})`}</CardTitle>
+                <div className="flex items-center gap-2">
+                  {!fgByVariant && <p className="text-[11px] uppercase tracking-wide text-[#9CA3AF]">{ROW_CLICK_HINT}</p>}
+                  {[["By product", false], ["By variant", true]].map(([label, on]) => (
+                    <button key={String(label)} type="button" aria-pressed={fgByVariant === on} onClick={() => setFgByVariant(on as boolean)} className={`rounded-full border px-2.5 py-0.5 text-xs ${fgByVariant === on ? "border-[#6B5C32] bg-[#6B5C32] text-white" : "border-[#E2DDD8] bg-white text-[#6B7280] hover:bg-[#F0ECE9]"}`}>{label}</button>
+                  ))}
+                </div>
               </div>
             </CardHeader>
             <CardContent>
-              <DataGrid
+              {fgByVariant ? <FgByVariant category={fgCategoryFilter} search={fgSearch} /> : <DataGrid
                 columns={fgColumns}
                 data={filteredFG}
                 keyField="id"
@@ -2560,7 +2567,7 @@ export default function InventoryPage() {
                 onRowClick={(row) => openBreakdown(fgBreakdownTarget(row))}
                 onDoubleClick={(row) => { cancelPendingBreakdown(); handleDoubleClickFG(row); }}
                 onFilteredDataChange={setVisibleFGRows}
-              />
+              />}
             </CardContent>
           </Card>
         </div>

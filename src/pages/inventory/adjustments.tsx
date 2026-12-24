@@ -31,11 +31,15 @@ import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { Plus, Trash2, History, Save } from "lucide-react";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import type { FinishedPiece } from "@/lib/order-piece-types";
+import { TypedPick } from "@/components/typed-pick";
 import { DamagedPieces } from "./DamagedPieces";
+import { AddSet, type SetLine } from "./AddSet";
+import { OutOrders, type OutChoice } from "./OutOrders";
+import type { OutOrders as OutLine } from "@/lib/order-piece-types";
 import { ResizableTh } from "@/components/ui/resizable-th";
 import { useThWidths } from "@/lib/use-th-widths";
 import {
-  categoriesFor, changePick, fgLine, finishedProduct, firstPick, missingField, modelKey, onHandOf, specialsFor, spareChoices, wipLine,
+  categoriesFor, changePick, fgLine, finishedProduct, firstPick, missingField, modelKey, onHandOf, shelfQtyOf, specialsFor, spareChoices, wipLine,
   type FgOptions, type PickField, type SpareCatalog, type SpareConfig, type SpareModel, type SpareOnHand, type SparePick,
 } from "@/lib/spare-wip-options";
 
@@ -207,6 +211,9 @@ export default function StockAdjustmentsPage() {
   const [rows, setRows] = useState<DraftRow[]>([newDraftRow()]);
   const [submitting, setSubmitting] = useState(false);
   const [damaged, setDamaged] = useState(false);
+  const [adding, setAdding] = useState(false);
+  /** OUT rows that need pieces of orders: asked before anything is saved. */
+  const [outAsk, setOutAsk] = useState<{ uids: string[]; lines: OutLine[] } | null>(null);
   const cols = useThWidths(WIDTHS);
   // Leaving by menu, link, Back or phone swipe with a row typed but not
   // posted asks "Leave without saving?" (review pass 2 H3-1 follow-up). A
@@ -272,6 +279,13 @@ export default function StockAdjustmentsPage() {
       ...pieces.map((piece): DraftRow => ({ ...newDraftRow(), type: "WIP", itemId: piece.jobCardId, qty: String(piece.qty), reason: "DAMAGED", piece })),
     ]);
   }
+  function addSet(lines: SetLine[]) {
+    setAdding(false);
+    setRows((prev) => [
+      ...prev.filter((r) => r.itemId || r.spare || r.piece || r.qty || r.notes),
+      ...lines.map((l): DraftRow => ({ ...newDraftRow(), ...l, reason: l.direction === "IN" ? "FOUND" : "COUNT_CORRECTION" })),
+    ]);
+  }
   function cloneRow(uid: string) {
     setRows((prev) => {
       const idx = prev.findIndex((r) => r.uid === uid);
@@ -321,11 +335,6 @@ export default function StockAdjustmentsPage() {
     if (catalog && spare && type === "WIP") void loadModel(catalog, spare.category, spare.model);
     patchRow(uid, { type, itemId: "", category: "", unitCost: "", spare, direction: spare ? "IN" : "OUT", reason: spare ? "FOUND" : "COUNT_CORRECTION", status: "draft", errorMsg: undefined });
   }
-  /** FG in = a new piece picked from the BOM; FG out = pick from what is on the shelf. */
-  function changeDirection(row: DraftRow, direction: "IN" | "OUT") {
-    if (row.type !== "FG" || !catalog) return patchRow(row.uid, { direction });
-    patchRow(row.uid, { direction, itemId: "", category: "", spare: direction === "IN" ? firstPick(catalog, "SOFA", true) : undefined, status: "draft", errorMsg: undefined });
-  }
   function pickSpare(row: DraftRow, change: Partial<SparePick>) {
     if (!catalog || !row.spare) return;
     const spare = change.category ? firstPick(catalog, change.category, row.spare.finished) : changePick(catalog, row.spare, change);
@@ -355,7 +364,7 @@ export default function StockAdjustmentsPage() {
       const p = row.spare;
       if (!p.finished) return { code: p.model, name: p.part, qty: onHandOf(spareOnHand, p), uom: "pc" };
       const code = catalog ? finishedProduct(catalog.fg, p)?.productCode ?? "" : "";
-      return { code, name: p.model, qty: shelfList.filter((f) => f.productCode === code).reduce((n, f) => n + f.qty, 0), uom: "pc" };
+      return { code, name: p.model, qty: catalog ? shelfQtyOf(shelfList, fgLine(catalog.fg, p)) : 0, uom: "pc" };
     }
     if (row.type === "WIP") {
       const w = wipList.find((x) => x.id === row.itemId);
@@ -392,21 +401,40 @@ export default function StockAdjustmentsPage() {
   }, 0);
 
   // ---- submit all ready rows in parallel; per-row state shows pass/fail ----
-  async function handleSubmitAll() {
+  const wipLineOf = (r: DraftRow) => (r.piece ? { jobCardId: r.piece.jobCardId } : r.spare ? wipLine(r.spare) : { wipItemId: r.itemId });
+  const bodyOf = (r: DraftRow, line: object) => ({ ...line, direction: r.direction, qty: Number(r.qty), reason: r.reason, notes: r.notes || undefined });
+
+  /** Out of stock that orders own: say which orders first. True = go on. */
+  async function askOutOrders(ready: DraftRow[]): Promise<boolean> {
+    const group = ready.filter((r) => r.type === "WIP");
+    if (!group.some((r) => r.direction === "OUT" && !r.piece)) return true;
+    try {
+      const res = await fetch("/api/stock-adjustments/wip-out-orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: group.map((r) => bodyOf(r, wipLineOf(r))) }) });
+      const j = (await res.json()) as { success?: boolean; data?: OutLine[] };
+      // A wrong line is refused by the save itself, with the reason on its row.
+      if (!res.ok || !j.data?.length) return true;
+      setOutAsk({ uids: group.map((r) => r.uid), lines: j.data });
+      return false;
+    } catch { return true; }
+  }
+
+  async function handleSubmitAll(chosen?: Map<string, OutChoice>) {
     const ready = rows.filter(rowReady);
     if (ready.length === 0) {
       toast.warning("No complete rows to submit. Fill item / qty / reason (and unit cost for RM stock-in) on at least one row.");
       return;
     }
     setSubmitting(true);
+    if (!chosen && !(await askOutOrders(ready))) { setSubmitting(false); return; }
     setRows((prev) =>
       prev.map((r) => (rowReady(r) ? { ...r, status: "saving" as const } : r)),
     );
     // WIP rows go together and FG rows go together: all of a group is saved, or none.
     const bulkResults: { uid: string; ok: boolean; msg?: string; code?: string }[] = [];
-    const postGroup = async (group: DraftRow[], url: string, toLine: (r: DraftRow) => object) => {
+    const postGroup = async (group: DraftRow[], url: string, toLines: (r: DraftRow) => object[]) => {
       if (!group.length) return;
-      const lines = group.map((r) => ({ ...toLine(r), direction: r.direction, qty: Number(r.qty), reason: r.reason, notes: r.notes || undefined }));
+      const own = group.flatMap((r) => toLines(r).map((line) => ({ uid: r.uid, line })));
+      const lines = own.map((x) => x.line);
       // The id belongs to these exact lines, so a retry after a lost reply is
       // not saved twice and a corrected line is a new save.
       const draft = `${url}|${group.map((r) => r.uid).join(",")}|${JSON.stringify(lines)}`;
@@ -416,16 +444,23 @@ export default function StockAdjustmentsPage() {
         const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId, lines }) });
         const j = (await res.json()) as { success?: boolean; error?: string; errors?: { line: number; message: string }[] };
         const ok = res.ok && !!j.success;
-        const why = new Map<number, string>();
-        for (const e of j.errors ?? []) why.set(e.line, [why.get(e.line), e.message].filter(Boolean).join(" "));
+        const why = new Map<string, string>();
+        for (const e of j.errors ?? []) { const uid = own[e.line - 1]?.uid ?? ""; why.set(uid, [why.get(uid), e.message].filter(Boolean).join(" ")); }
         const rest = why.size ? "Not saved: another row needs fixing first." : j.error ?? "Couldn't save. Please try again.";
-        group.forEach((r, i) => bulkResults.push(ok ? { uid: r.uid, ok } : { uid: r.uid, ok, msg: why.get(i + 1) ?? rest }));
+        group.forEach((r) => bulkResults.push(ok ? { uid: r.uid, ok } : { uid: r.uid, ok, msg: why.get(r.uid) ?? rest }));
       } catch (e) {
         for (const r of group) bulkResults.push({ uid: r.uid, ok: false, msg: humanizeError(e, "Network problem — please try again.") });
       }
     };
-    await postGroup(ready.filter((r) => r.type === "WIP"), "/api/stock-adjustments/wip-bulk", (r) => (r.piece ? { jobCardId: r.piece.jobCardId } : r.spare ? wipLine(r.spare) : { wipItemId: r.itemId }));
-    await postGroup(ready.filter((r) => r.type === "FG"), "/api/stock-adjustments/fg-bulk", (r) => (r.spare && catalog ? fgLine(catalog.fg, r.spare) : { shelfKey: r.itemId }));
+    await postGroup(ready.filter((r) => r.type === "WIP"), "/api/stock-adjustments/wip-bulk", (r) => {
+      const c = chosen?.get(r.uid), line = bodyOf(r, wipLineOf(r));
+      return !c ? [line] : [
+        ...(c.have > 0 ? [{ ...line, qty: c.have }] : []),
+        ...c.jobCardIds.map((jobCardId) => ({ jobCardId, direction: "OUT", reason: r.reason, notes: r.notes || undefined })),
+        ...(c.left > 0 ? [{ ...line, direction: "IN", qty: c.left, reason: "COUNT_CORRECTION", notes: "Left over from a pair taken out" }] : []),
+      ];
+    });
+    await postGroup(ready.filter((r) => r.type === "FG"), "/api/stock-adjustments/fg-bulk", (r) => [bodyOf(r, r.spare && catalog ? fgLine(catalog.fg, r.spare) : { shelfKey: r.itemId })]);
     const others: { uid: string; ok: boolean; msg?: string; code?: string }[] = await Promise.all(
       ready.filter((r) => r.type === "RM").map(async (row) => {
         const sel = rowSelected(row);
@@ -513,7 +548,8 @@ export default function StockAdjustmentsPage() {
         <p className="text-xs text-[#6B7280]">
           Correct on-hand quantities for RM / WIP / FG. Add as many rows as
           needed and submit them in one batch. WIP and FG going in are dead
-          stock: the next order that fits takes them.
+          stock: the next order that fits takes them. WIP going out comes off
+          dead stock first, then off the orders with the latest delivery.
         </p>
       </div>
 
@@ -526,11 +562,14 @@ export default function StockAdjustmentsPage() {
               <Button variant="outline" size="sm" onClick={() => setDamaged(true)} disabled={submitting} title="Pick finished pieces of orders that cannot be used">
                 Damaged piece
               </Button>
+              <Button variant="outline" size="sm" onClick={() => setAdding(true)} disabled={submitting || !catalog} title="Tick all the pieces of a set, pick the size and fabric once">
+                Add set
+              </Button>
               <Button variant="outline" size="sm" onClick={addRow} disabled={submitting}>
                 <Plus className="h-3.5 w-3.5" /> Add Row
               </Button>
               <Button
-                onClick={handleSubmitAll}
+                onClick={() => void handleSubmitAll()}
                 disabled={submitting || readyCount === 0}
                 className="bg-[#6B5C32] text-white hover:bg-[#5a4d2a]"
                 size="sm"
@@ -628,7 +667,9 @@ export default function StockAdjustmentsPage() {
                       const waiting = key === "part" && options.length === 0 && !!spare.model;
                       return (
                         <td key={key} className="py-1 px-1">
-                          {options.length === 0 ? <span className="text-[#9CA3AF]">{waiting ? "Loading…" : "—"}</span> : (
+                          {options.length === 0 ? <span className="text-[#9CA3AF]">{waiting ? "Loading…" : "—"}</span> : key === "fabric" ? (
+                            <TypedPick label={label} value={spare.fabric} options={options} onChange={(fabric) => pickSpare(row, { fabric })} className={sel} disabled={submitting} />
+                          ) : (
                             <select aria-label={label} value={spare[key]} onChange={(e) => pickSpare(row, { [key]: e.target.value })} className={sel} disabled={submitting}>
                               {!options.some((o) => o.value === spare[key]) && <option value="" hidden>Pick…</option>}
                               {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -683,7 +724,7 @@ export default function StockAdjustmentsPage() {
                       <select
                         value={row.direction}
                         onChange={(e) =>
-                          changeDirection(row, e.target.value as "IN" | "OUT")
+                          patchRow(row.uid, { direction: e.target.value as "IN" | "OUT", status: "draft", errorMsg: undefined })
                         }
                         className={sel}
                         disabled={submitting || !!row.piece}
@@ -821,6 +862,13 @@ export default function StockAdjustmentsPage() {
       </Card>
 
       {damaged && <DamagedPieces taken={new Set(rows.flatMap((r) => (r.piece ? [r.piece.jobCardId] : [])))} onAdd={addDamaged} onClose={() => setDamaged(false)} />}
+
+      {adding && catalog && <AddSet catalog={catalog} loadModel={(c, category, model) => void loadModel(c, category, model)} onAdd={addSet} onClose={() => setAdding(false)} />}
+      {outAsk && <OutOrders lines={outAsk.lines} onClose={() => setOutAsk(null)} onConfirm={(c) => {
+        const byRow = new Map([...c].map(([line, choice]) => [outAsk.uids[line - 1], choice]));
+        setOutAsk(null);
+        void handleSubmitAll(byRow);
+      }} />}
 
       {/* ---------- History ---------- */}
       <Card>

@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 import { loadFgStockInputs } from "../routes/inventory";
 import { loadWipRows } from "../routes/inventory-wip";
-import { isFinishedPiece } from "../../lib/fg-stock";
+import { isFinishedPiece, type FgVariant } from "../../lib/fg-stock";
 import { applyDeadStockFg, buildKeyOf, loadDeadStockShelf, type DeadStockBuild, type DeadStockLine } from "./dead-stock-fg";
 import { loadDeadStockOrderIds } from "./dead-stock-marks";
 import { normalizeSizeCode, normalizeSpecial } from "./spare-wip";
@@ -161,9 +161,12 @@ async function loadFgShelf(db: D1Database, orgId: string): Promise<FgRow[]> {
   return [...out.values()].sort((a, b) => a.code.localeCompare(b.code) || a.name.localeCompare(b.name));
 }
 
-export async function loadShelf(db: D1Database, orgId: string, kind: ShelfKind): Promise<ShelfRow[]> {
+export async function loadShelf(db: D1Database, orgId: string, kind: ShelfKind): Promise<(ShelfRow & Partial<FgVariant>)[]> {
   if (kind === "WIP") return (await loadWipShelf(db, orgId)).map(({ wipItemId: _id, special: _special, ...r }) => r);
-  return (await loadFgShelf(db, orgId)).map(({ build: _build, ...r }) => r);
+  return (await loadFgShelf(db, orgId)).map(({ build: b, ...r }) => ({
+    ...r, productName: b.productName, category: b.itemCategory, sizeLabel: b.sizeLabel, fabricCode: b.fabricCode, gapInches: b.gapInches,
+    divanHeightInches: b.divanHeightInches, legHeightInches: b.legHeightInches, specialOrder: b.specialOrder,
+  }));
 }
 
 export type ShelfCountLine = { id: string; counted: number; systemQty: number };

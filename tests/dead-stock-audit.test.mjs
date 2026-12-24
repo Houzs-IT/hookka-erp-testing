@@ -97,6 +97,8 @@ t("release of a sofa module gives the new one its own Fab Cut card", async (db, 
 t("release of a piece given on top of the order's own production builds nothing", async (db, call) => {
   order(db, "a");
   ok(await confirm(call, "a"));
+  // Fabric Cutting is sent, so entering the piece does not give it to this order.
+  db.raw.exec("UPDATE job_cards SET distributed_at = '2026-12-20' WHERE department_code = 'FAB_CUT'");
   await save(call, [BED]);
   ok(await call("POST", "/alloc", { productCode: "1003-(K)", salesOrderId: "a", soItemId: "i-a", quantity: 1 }));
   ok(await release(call, "a"));
@@ -268,6 +270,8 @@ t("an order holding dead stock can be edited: pieces go back and are matched aga
 t("an edit that loses the piece to another order looks again instead of failing", async (db, call) => {
   order(db, "a"); order(db, "b");
   ok(await confirm(call, "a"));
+  // Fabric Cutting is sent, so entering the piece does not give it to this order.
+  db.raw.exec("UPDATE job_cards SET distributed_at = '2026-12-20' WHERE department_code = 'FAB_CUT'");
   await save(call, [BED]);
   // The first batch saves the items; b takes the piece just before the second.
   db.beforeBatch = () => { db.beforeBatch = () => confirm(call, "b"); };
@@ -304,6 +308,8 @@ t("setting the status to CONFIRMED matches finished dead stock like Confirm does
   order(db, "a", { qty: 2 });
   ok(await put(call, "a", { status: "CONFIRMED" }));
   assert.deepEqual([heldBy(db, "a").length, made(db, "a").length], [1, 1]);
+  // Fabric Cutting is sent, so entering the piece does not give it to this order.
+  db.raw.exec("UPDATE job_cards SET distributed_at = '2026-12-20' WHERE department_code = 'FAB_CUT'");
   await save(call, [BED]);
   order(db, "b");
   ok(await put(call, "b", { status: "CONFIRMED" }));

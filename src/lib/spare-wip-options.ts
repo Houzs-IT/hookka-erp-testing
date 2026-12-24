@@ -148,6 +148,18 @@ export const fgLine = (fg: FgOptions, p: SparePick) => {
   };
 };
 
+/** Finished pieces on the shelf that are exactly this build. */
+export const shelfQtyOf = (
+  shelf: { productCode: string; sizeCode?: string; sizeLabel: string; fabricCode: string; gapInches: number | null; divanHeightInches: number | null; legHeightInches: number | null; specialOrder: string; qty: number }[],
+  l: ReturnType<typeof fgLine>,
+): number =>
+  shelf.filter((f) =>
+    f.productCode === l.productCode && f.fabricCode === (l.fabricCode ?? "") &&
+    (!l.seatSize || parseFloat(f.sizeCode || f.sizeLabel) === parseFloat(l.seatSize)) &&
+    (f.divanHeightInches || 0) === (l.divanHeightInches || 0) && (f.gapInches || 0) === (l.gapInches || 0) &&
+    (f.legHeightInches || 0) === (l.legHeightInches || 0) && specialKey(f.specialOrder) === specialKey(l.specials.join(";")),
+  ).reduce((n, f) => n + f.qty, 0);
+
 export type SpareOnHand = { category: string; model: string; partId: string | null; deptCode: string; sizeCode: string; anySize: boolean; special: string; fabricCode: string; divanHeightInches: number | null; totalHeightInches: number | null; qty: number };
 const same = (a: string, b: string): boolean => a.trim().toUpperCase() === b.trim().toUpperCase();
 const specialKey = (s: string): string => s.split(";").map((x) => x.trim().toUpperCase()).filter(Boolean).sort().join(";");

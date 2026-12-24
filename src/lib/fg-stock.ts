@@ -14,6 +14,12 @@ export type FGItem = Product & { stockQty: number; reservedQty: number; deadStoc
 
 // The subset of a production order this derivation reads. ProductionOrderLike
 // (inventory page) / MinimalPOOut (API) both satisfy it structurally.
+/** What makes two finished pieces of one product different. */
+export type FgVariant = {
+  productName: string; category: string; sizeLabel: string; fabricCode: string;
+  gapInches: number | null; divanHeightInches: number | null; legHeightInches: number | null; specialOrder: string;
+};
+
 export type FgStockPO = {
   id: string;
   productId: string;

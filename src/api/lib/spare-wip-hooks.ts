@@ -9,6 +9,8 @@ import { loadDeadStockOrderIds } from "./dead-stock-marks";
 import { refreshCurrentDepartment } from "./po-current-department";
 import { invalidateOrderCascadeSnapshots } from "./snapshot";
 import { invalidateProductionListCaches } from "./po-list-cache";
+import { emitAudit } from "./audit";
+import type { FinishedGiven } from "./fg-offer";
 import { loadSpareMakers, offerStock, type StockOffer } from "./work-order-stock";
 import { freshReads } from "./worker-perf";
 import {
@@ -102,6 +104,22 @@ export async function offerStockToOrders(c: Context<Env>, pick: StockOffer): Pro
 /** After pieces moved or were written off: the orders' status and department,
  *  the sheets, then stock for the orders that need a piece again. The change is
  *  saved already, so nothing here may fail it. */
+/** The found finished pieces go to the open orders that wait for them. The
+ *  stock is saved already: a failure here is logged, never shown as an error. */
+export async function offerFinishedToOrders(c: Context<Env>): Promise<FinishedGiven[]> {
+  try {
+    const { offerFinished } = await import("./fg-offer");
+    const given = await offerFinished(c.var.DB, getOrgId(c), await spareActor(c));
+    for (const id of new Set(given.map((g) => g.salesOrderId))) {
+      await emitAudit(c, { resource: "sales-orders", resourceId: id, action: "dead-stock-used", after: { given: given.filter((g) => g.salesOrderId === id) } });
+    }
+    return given;
+  } catch (e) {
+    console.error("[fg-offer] the finished pieces stay on the shelf", e);
+    return [];
+  }
+}
+
 export async function refreshAfterPieces(c: Context<Env>, poIds: string[], wantedBy: string[]): Promise<void> {
   const db = freshReads(c.var.DB);
   try {

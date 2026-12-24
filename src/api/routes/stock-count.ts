@@ -30,7 +30,7 @@ import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
-import { offerStockToOrders, spareActor } from "../lib/spare-wip-hooks";
+import { offerFinishedToOrders, offerStockToOrders, spareActor } from "../lib/spare-wip-hooks";
 import { applyShelfCount, loadShelf, type ShelfCountLine } from "../lib/stock-take-shelf";
 import {
   buildUsage,
@@ -300,6 +300,7 @@ app.post("/shelf", async (c) => {
       after: { kind, counted: (body?.lines as ShelfCountLine[]).length, adjustments: out.adjNos },
     });
     if (kind === "FG") {
+      await offerFinishedToOrders(c);
       // The count is saved: a failed cache wipe must not turn it into an error.
       await invalidateProductionListCaches(c, orgId).catch((e: unknown) => {
         console.error("[stock-count] saved, but the sheets could not be refreshed", e);

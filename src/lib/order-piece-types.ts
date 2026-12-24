@@ -18,6 +18,11 @@ type OrderPiece = {
 };
 export type FinishedPiece = OrderPiece & { madeOn: string | null; madeBy: string };
 
+/** POST /api/stock-adjustments/wip-out-orders. Saves nothing. One entry per OUT
+ *  line that needs pieces of orders: `need` more than the `have` without one.
+ *  `picked` = the latest deliveries, which is what goes unless changed. */
+export type OutOrders = { line: number; wipCode: string; have: number; need: number; orders: FinishedPiece[]; picked: string[] };
+
 /** POST /api/order-pieces/candidates. Saves nothing. */
 export type SwapCandidatesBody = { toJobCardIds: string[] };
 /** `from`: what can be taken first, then latest delivery first. */

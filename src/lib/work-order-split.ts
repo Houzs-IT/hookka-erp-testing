@@ -3,6 +3,17 @@
 // server takes for one order: a full department is over a thousand pieces.
 import { MAX_REQUEST_LINES, MAX_WORK_ORDER_CARDS } from "./work-order-code";
 
+/** Shares lines between people: a line marked `into: 3` goes a third to each of
+ *  three groups, a line without it stays whole in the first. */
+export function shareLines<T extends { qty?: number }>(lines: { line: T; into: number }[]): T[][] {
+  const groups: T[][] = [];
+  for (const { line, into } of lines) {
+    const qty = line.qty ?? 0, n = Math.max(1, Math.min(into, qty));
+    for (let i = 0; i < n; i++) (groups[i] ??= []).push({ ...line, qty: Math.floor(qty / n) + (i < qty % n ? 1 : 0) });
+  }
+  return groups;
+}
+
 export function splitLines<T extends { qty?: number }>(lines: T[], size: number): T[][] {
   const most = Number.isInteger(size) && size > 0 ? Math.min(size, MAX_WORK_ORDER_CARDS) : MAX_WORK_ORDER_CARDS;
   const out: T[][] = [];
