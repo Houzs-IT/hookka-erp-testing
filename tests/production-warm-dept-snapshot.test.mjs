@@ -3,7 +3,7 @@
 //
 // The warm-lists job used to rebuild the Planning list and all department
 // lists every few minutes and store them without the "v4&" the route puts in
-// front of its key, so no page ever read them (BUG-2026-12-25-918). The old
+// front of its key, so no page ever read them (BUG-2026-12-25-940). The old
 // test compared the two keys without that prefix and passed throughout.
 //
 // The job no longer builds them. If a list warmer comes back, it has to use

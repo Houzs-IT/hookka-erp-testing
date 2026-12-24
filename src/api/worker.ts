@@ -588,7 +588,7 @@ app.post("/api/internal/warm-lists", async (c) => {
   const out: Record<string, unknown> = {};
   // 1. The production lists (Planning, each department sheet) are not built
   // here: the copies were stored under a name no page asks for
-  // (BUG-2026-12-25-918). Bring this back once a department list is small
+  // (BUG-2026-12-25-940). Bring this back once a department list is small
   // enough to rebuild on every tick, with the route's own key.
   // 1b. Overdue counts — every dept page requests this on open, and health
   // 2026-08-01 measured p50 7,990ms / p95 30,010ms on it: half of all calls
