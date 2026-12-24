@@ -231,8 +231,9 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   //
   // Handled HERE rather than per call site so every future route that adopts
   // the field is surfaced automatically. The response is cloned — reading the
-  // body here must not consume it for the caller.
-  if (isApiRequest(url) && response.ok) {
+  // body here must not consume it for the caller. Only writes carry the field;
+  // parsing every GET twice would double the cost of the big lists.
+  if (isApiRequest(url) && response.ok && methodOf(input, init) !== "GET") {
     void (async () => {
       try {
         const ct = response.headers.get("content-type") ?? "";

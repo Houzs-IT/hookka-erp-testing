@@ -170,6 +170,8 @@ export type Env = {
   Variables: {
     DB: D1Database;
     dbTimer: import("./lib/observability").DbTimer;
+    /** Set by a streamed list that already dropped other salespeople's rows. */
+    rowsCustomerScoped?: true;
   };
 };
 
@@ -621,19 +623,7 @@ app.post("/api/internal/warm-lists", async (c) => {
   const t0 = Date.now();
   const { DEFAULT_ORG_ID } = await import("./lib/tenant");
   const out: Record<string, unknown> = {};
-  // 1. Delivery page's PO list — the 20MB / ~25s cold-recompute one.
-  try {
-    const { warmPoListDeliveryVariant } = await import(
-      "./routes/production-orders"
-    );
-    const r = await warmPoListDeliveryVariant(c, DEFAULT_ORG_ID);
-    out.poList = { ok: true, rows: r.rows };
-  } catch (e) {
-    console.error("[warm-lists] poList failed:", e);
-    out.poList = { ok: false };
-  }
-  // 1b. Planning page's PO list variant (excludeCompleted=true) — a DIFFERENT
-  // snapshot key, previously unwarmed → cold ~10MB/~8s block on first load.
+  // 1. Planning page's PO list variant (excludeCompleted=true), previously unwarmed → cold ~10MB/~8s block on first load.
   try {
     const { warmPoListPlanningVariant } = await import(
       "./routes/production-orders"
@@ -645,7 +635,7 @@ app.post("/api/internal/warm-lists", async (c) => {
     out.poListPlanning = { ok: false };
   }
   // 1c. Per-DEPT sheet snapshots (Fab Cut / Fab Sew / … / Packing) — each is a
-  // DISTINCT snapshot key the two variants above don't cover, so the first
+  // DISTINCT snapshot key the variant above doesn't cover, so the first
   // operator to open a dept sheet post-deploy paid a ~5–8s cold recompute
   // ("打开卡很久"). Pre-build each here (best-effort per dept). 2026-07-31.
   try {
