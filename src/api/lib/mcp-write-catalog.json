@@ -1,14 +1,14 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 808,
-  "normal": 219,
+  "routes": 810,
+  "normal": 221,
   "high": 258,
   "never": 331,
   "neverDelete": 122,
   "neverDeletesRows": 11,
-  "noOwnAudit": 485,
-  "afterOnlyAudit": 154,
+  "noOwnAudit": 486,
+  "afterOnlyAudit": 155,
   "noBeforeReader": 3
  },
  "routes": [
@@ -11214,6 +11214,38 @@
   },
   {
    "method": "POST",
+   "path": "/api/order-pieces/candidates",
+   "module": "order-pieces",
+   "file": "src/api/routes/order-pieces.ts:35",
+   "permissions": [
+    "production-orders:read"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/order-pieces/swap",
+   "module": "order-pieces",
+   "file": "src/api/routes/order-pieces.ts:45",
+   "permissions": [
+    "production-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
    "path": "/api/org-chart/auto-wire-production",
    "module": "org-chart",
    "file": "src/api/routes/org-chart.ts:260",
@@ -16152,7 +16184,7 @@
    "method": "POST",
    "path": "/api/stock-adjustments",
    "module": "stock-adjustments",
-   "file": "src/api/routes/stock-adjustments.ts:354",
+   "file": "src/api/routes/stock-adjustments.ts:367",
    "permissions": [
     "inventory:create"
    ],
@@ -16178,7 +16210,7 @@
    "method": "POST",
    "path": "/api/stock-adjustments/fg-bulk",
    "module": "stock-adjustments",
-   "file": "src/api/routes/stock-adjustments.ts:291",
+   "file": "src/api/routes/stock-adjustments.ts:304",
    "permissions": [
     "inventory:create"
    ],
@@ -16213,9 +16245,10 @@
    "method": "POST",
    "path": "/api/stock-adjustments/wip-bulk",
    "module": "stock-adjustments",
-   "file": "src/api/routes/stock-adjustments.ts:250",
+   "file": "src/api/routes/stock-adjustments.ts:254",
    "permissions": [
-    "inventory:create"
+    "inventory:create",
+    "production-orders:update"
    ],
    "bodyKeys": [
     "lines",

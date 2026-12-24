@@ -119,6 +119,8 @@ import {
   ApplyBatchDueDateDialog,
   ApplyBatchPicDialog,
 } from "./components/BatchActionToolbar";
+import { SwapPieces } from "./components/SwapPieces";
+import { canMakeStock } from "@/lib/work-order-code";
 // PatchFailureModal removed 2026-05-12 — see flushDrafts toast.error branch.
 
 // ----- Overdue breakdown row (mirrors /api/production-orders/overdue-counts) -----
@@ -5848,6 +5850,7 @@ export default function ProductionPage({
   // The same for picked rows, without printing. Rows ticked Sent before
   // production orders existed get their number this way and stay Sent.
   const orderRequest = useRef({ key: "", id: "" });
+  const [swapIds, setSwapIds] = useState<string[] | null>(null);
   const createOrderForSelected = useCallback(async () => {
     const picked = new Set(selectedDeptRows.map((r) => r.jobCardId));
     const rows = deptRows.filter((r) => picked.has(r.jobCardId) && !r.workOrderNo && !["COMPLETED", "TRANSFERRED"].includes(r.status));
@@ -7780,9 +7783,11 @@ export default function ProductionPage({
             onApplyDueDate={() => setBatchDueDateOpen(true)}
             onApplyPic={() => setBatchPicOpen(true)}
             onProductionOrder={() => void createOrderForSelected()}
+            onSwap={canMakeStock(activeTab) ? () => setSwapIds(selectedDeptRows.map((r) => r.jobCardId)) : undefined}
           />
         </div>
       )}
+      {swapIds && <SwapPieces jobCardIds={swapIds} onClose={() => setSwapIds(null)} onSwapped={() => { setSwapIds(null); setSelectedDeptRows([]); setNumbersNonce((n) => n + 1); invalidateCachePrefix("/api/work-orders"); invalidateCachePrefix("/api/production-orders"); void fetchOrders(); }} />}
 
       {/* Batch dialogs — mounted at page level so they overlay everything */}
       <ApplyBatchDateDialog

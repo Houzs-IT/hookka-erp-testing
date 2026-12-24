@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { confirmOrder, hasSqlite, openDb, seed } from "./_spare-wip-db.mjs";
 import { workOrdersAdmin, workOrdersWorker } from "../src/api/routes/work-orders.ts";
 import productionOrders from "../src/api/routes/production-orders.ts";
+import orderPieces from "../src/api/routes/order-pieces.ts";
 import adjustments from "../src/api/routes/stock-adjustments.ts";
 import sheetsSync from "../src/api/routes/sheets-sync.ts";
 import { todayYmdMalaysia } from "../src/api/lib/worker-penalties.ts";
@@ -42,6 +43,9 @@ CREATE TABLE outsource_issue_cards (issue_id TEXT, job_card_id TEXT, piece_no IN
 CREATE TABLE audit_events (id TEXT, actor_user_id TEXT, actor_user_name TEXT, actor_role TEXT, resource TEXT, resource_id TEXT, action TEXT, before_json TEXT, after_json TEXT, source TEXT, ip_address TEXT, user_agent TEXT);
 CREATE TABLE attendance_records (employee_id TEXT, date TEXT, clock_in TEXT, clock_out TEXT);
 CREATE TABLE dept_scan_events (workerid TEXT, date TEXT, departmentcode TEXT, atmin INTEGER, createdat TEXT);
+CREATE TABLE consignment_orders (id TEXT, status TEXT, company_co_id TEXT, customer_delivery_date TEXT, hookka_expected_dd TEXT);
+CREATE TABLE delivery_orders (id TEXT, status TEXT);
+CREATE TABLE delivery_order_items (id TEXT, delivery_order_id TEXT, production_order_id TEXT);
 CREATE TABLE production_orders_list_snapshot (org_id TEXT, cache_key TEXT);
 ALTER TABLE production_orders ADD COLUMN pre_cancel_status TEXT;
 ALTER TABLE production_orders ADD COLUMN is_stock INTEGER;
@@ -86,6 +90,7 @@ export function appFor(db, { role = "SUPER_ADMIN" } = {}) {
   app.route("/api/worker/work-order", workOrdersWorker);
   app.route("/api/work-orders", workOrdersAdmin);
   app.route("/api/production-orders", productionOrders);
+  app.route("/api/order-pieces", orderPieces);
   app.route("/adj", adjustments);
   app.route("/sheets", sheetsSync);
   return async (method, path, body, headers = {}) => {

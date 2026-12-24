@@ -95,6 +95,13 @@ const SPARE_PIECE = {
   "src/api/lib/dead-stock-fg.ts": /status = '(COMPLETED|WAITING)'/,
 };
 
+// Swap / Damaged: a finished piece changes orders together with the steps under
+// it, and the shared rule is run on both orders as they will be (pinned below);
+// a damaged piece only goes back to WAITING.
+const ORDER_PIECE = {
+  "src/api/lib/order-pieces.ts": /status = (\?|'WAITING')/,
+};
+
 const files = walk(API).map((p) => relative(ROOT, p).replace(/\\/g, "/"));
 
 test("every job_cards status writer in src/api is accounted for, by name", () => {
@@ -102,7 +109,7 @@ test("every job_cards status writer in src/api is accounted for, by name", () =>
   for (const rel of files) {
     const writes = statusWrites(read(rel));
     if (writes.length === 0) continue;
-    const listed = rel in GATED || rel in ADMIN_ONLY || rel in VIA_CALLER || rel in SCAN_ROLLUP || rel in SPARE_PIECE || rel in NOT_A_COMPLETION;
+    const listed = rel in GATED || rel in ADMIN_ONLY || rel in VIA_CALLER || rel in SCAN_ROLLUP || rel in SPARE_PIECE || rel in ORDER_PIECE || rel in NOT_A_COMPLETION;
     if (!listed) unlisted.push(`${rel}: ${writes.map((w) => w.setClause.slice(0, 60)).join(" | ")}`);
   }
   assert.deepEqual(
@@ -110,6 +117,12 @@ test("every job_cards status writer in src/api is accounted for, by name", () =>
     [],
     "a new file writes job_cards.status — route it through gateJobCardSequence, or list it here with a reason",
   );
+});
+
+test("a swap runs the shared lock rule, and its file writes no other status", () => {
+  const src = read("src/api/lib/order-pieces.ts");
+  assert.match(src, /enforcedSequenceBlockers\(c, cards\)/);
+  for (const w of statusWrites(src)) assert.match(w.setClause, ORDER_PIECE["src/api/lib/order-pieces.ts"]);
 });
 
 test("the gated paths call the ONE shared gate, and the count is pinned", () => {

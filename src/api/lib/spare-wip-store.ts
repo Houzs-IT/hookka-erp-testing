@@ -375,6 +375,9 @@ export type SpareAdjustmentLine = Partial<SpareLinePick> & {
   /** Either a picked piece (category + model + partId + deptCode + ...) or a
    *  row already in the WIP list. */
   wipItemId?: string;
+  /** A finished piece of an order that was made wrong: OUT, DAMAGED, the whole
+   *  job card (order-pieces.ts). */
+  jobCardId?: string;
   /** With `wipItemId`: only the pieces with this special ("" = none). */
   onlySpecial?: string;
   category?: string;
@@ -403,12 +406,17 @@ export type SpareAdjustmentInput = {
   /** Server only, never from a request: the piece behind each line, already
    *  checked when it was ordered (an extra piece of a production order). */
   specs?: SpareSpec[];
+  /** Server only: the pieces behind the lines with a `jobCardId`, by index. */
+  pieces?: ReadonlyMap<number, DamagedPiece>;
   /** More writes for the same transaction. Not run on a replay. */
   also?: (saved: SpareAdjustmentSaved[]) => D1PreparedStatement[];
 };
 export type SpareAdjustmentOutcome =
   | { ok: true; replayed: boolean; saved: SpareAdjustmentSaved[] }
   | { ok: false; status: 400 | 409; error: string; errors: SpareBatchError[] };
+
+/** The piece of an order a line names, or why it is refused. */
+export type DamagedPiece = { error: string } | { spec: SpareSpec; qty: number; poNo: string; cardId: string };
 
 type WipItem = { id: string; code: string; type: string; dept: string; stock: number };
 
@@ -573,7 +581,7 @@ export async function applySpareAdjustments(
   const rowByKey = new Map(spareRows.map((r) => [spareKey(r), r]));
 
   type Move = { spareId: string; delta: number };
-  type Planned = { line: number; spec: SpareSpec; direction: "IN" | "OUT"; qty: number; reason: string; notes: string; moves: Move[] };
+  type Planned = { line: number; spec: SpareSpec; direction: "IN" | "OUT"; qty: number; reason: string; notes: string; moves: Move[]; piece?: { poNo: string; cardId: string } };
   const planned: Planned[] = [];
   const newRows: SpareRow[] = [];
 
@@ -581,6 +589,14 @@ export async function applySpareAdjustments(
     const l = lines[i];
     const line = i + 1;
     const err = (field: string, message: string) => errors.push({ line, field, message });
+    if (l.jobCardId) {
+      const p = input.pieces?.get(i);
+      if (l.direction !== "OUT" || l.reason !== "DAMAGED") err("reason", "A piece of an order can only be taken out as damaged.");
+      else if (!p || "error" in p) err("jobCardId", p?.error ?? "This piece cannot be written off here.");
+      else if (l.qty != null && Number(l.qty) !== p.qty) err("qty", `${p.poNo} has ${p.qty} together. They are written off together.`);
+      else planned.push({ line, spec: p.spec, direction: "OUT", qty: p.qty, reason: l.reason, notes: str(l.notes).slice(0, 500), moves: [], piece: p });
+      continue;
+    }
     const qty = Number(l.qty);
     const okQty = Number.isInteger(qty) && qty > 0 && qty <= 100000;
     if (!okQty) err("qty", "Quantity must be a whole number above 0.");
@@ -756,8 +772,8 @@ export async function applySpareAdjustments(
            totalCostSen, direction, reason, notes, adjustedBy, adjustedByName, adjustedAt, created_at)`,
         17,
         adj.map((a) => [
-          a.id, orgId, a.adjNo, "WIP", adjWip.get(a.spec.wipCode) ?? a.moves[0].spareId, a.spec.wipCode,
-          `Spare, ${spareDeptName(a.spec.deptCode) || "WIP"} done`,
+          a.id, orgId, a.adjNo, "WIP", adjWip.get(a.spec.wipCode) ?? a.piece?.cardId ?? a.moves[0].spareId, a.spec.wipCode,
+          `${a.piece?.poNo ?? "Spare"}, ${spareDeptName(a.spec.deptCode) || "WIP"} done`,
           a.direction === "IN" ? a.qty : -a.qty, 0, 0, a.direction, a.reason, a.notes || null,
           actor.id, actor.name, nowIso, nowIso,
         ]),
@@ -767,7 +783,7 @@ export async function applySpareAdjustments(
         8,
         adj.map((a) => [
           `mv-${a.id}`, a.direction === "IN" ? "STOCK_IN" : "STOCK_OUT", a.spec.wipCode, a.spec.wipType, a.qty,
-          `${a.reason}: spare WIP adjustment ${a.adjNo}${a.notes ? ` - ${a.notes}` : ""}`, actor.name, nowIso,
+          `${a.reason}: ${a.piece ? `piece of ${a.piece.poNo}` : "spare WIP"} adjustment ${a.adjNo}${a.notes ? ` - ${a.notes}` : ""}`, actor.name, nowIso,
         ]),
       ),
       ...adj.flatMap((a) =>
@@ -794,6 +810,9 @@ export async function applySpareAdjustments(
     // The same save arriving twice at once: the second hits the request key.
     const done = await replay();
     if (done) return done;
+    if (input.pieces?.size && /not[ -]null|unique|duplicate|foreign key|deadlock/i.test(e instanceof Error ? e.message : String(e))) {
+      return bad("Somebody just changed one of these pieces. Nothing was saved. Reload and try again.", [], 409);
+    }
     if (isQtyRace(e)) {
       return bad("Another save just took some of this spare stock. Nothing was saved. Reload and try again.", [], 409);
     }
