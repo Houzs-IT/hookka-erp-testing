@@ -668,6 +668,18 @@ app.post("/api/internal/warm-lists", async (c) => {
     console.error("[warm-lists] missedTarget failed:", e);
     out.missedTarget = { ok: false };
   }
+  // 5. The revenue card for this month and last month: a cold call took 20-30 s.
+  try {
+    const { warmRevenueSplit, revenueSplitWarmPeriods } = await import("./routes/dashboard-overview");
+    const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+    for (const period of revenueSplitWarmPeriods(today)) {
+      await warmRevenueSplit(c, DEFAULT_ORG_ID, period, { awaitStale: true });
+    }
+    out.revenueSplit = { ok: true };
+  } catch (e) {
+    console.error("[warm-lists] revenueSplit failed:", e);
+    out.revenueSplit = { ok: false };
+  }
   return c.json({ ok: true, elapsedMs: Date.now() - t0, ...out });
 });
 
