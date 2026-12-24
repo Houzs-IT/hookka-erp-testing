@@ -1,5 +1,5 @@
 // Owner, 2026-12-24: an order filled from stock could not be found in the
-// Packing sheet's own Search box (BUG-2026-12-24-893).
+// Packing sheet's own Search box (BUG-2026-12-24-985).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { foundByNumber, orderNumberTerm, sheetEmptyMessage, shownOrderNo } from "../src/pages/production/sheet-search.ts";

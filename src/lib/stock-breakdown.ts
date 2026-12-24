@@ -671,7 +671,7 @@ function fmtQty(n: number): string {
  */
 export function fgUnitCostSen(
   // The live cost column has 4 decimals and comes back as text: added as it is, the total
-  // read "RMNaN" (BUG-2026-12-24-894).
+  // read "RMNaN" (BUG-2026-12-24-986).
   batchUnitCostSen: number | string | null | undefined,
   productionOrderUnitCostSen: number | string | null | undefined,
 ): number | null {
