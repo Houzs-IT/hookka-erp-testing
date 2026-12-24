@@ -8797,7 +8797,7 @@
    "method": "POST",
    "path": "/api/invoices",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:1779",
+   "file": "src/api/routes/invoices.ts:1764",
    "permissions": [
     "invoices:create"
    ],
@@ -8818,7 +8818,7 @@
    "method": "DELETE",
    "path": "/api/invoices/:id",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:3394",
+   "file": "src/api/routes/invoices.ts:3379",
    "permissions": [
     "invoices:delete"
    ],
@@ -8834,7 +8834,7 @@
    "method": "PUT",
    "path": "/api/invoices/:id",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:2510",
+   "file": "src/api/routes/invoices.ts:2495",
    "permissions": [
     "invoices:update",
     "invoices:post",
@@ -8876,7 +8876,7 @@
    "method": "PUT",
    "path": "/api/invoices/:id/invoice-date",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:2465",
+   "file": "src/api/routes/invoices.ts:2450",
    "permissions": [
     "invoices:update"
    ],
@@ -8894,7 +8894,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-cancel-reversals",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:1001",
+   "file": "src/api/routes/invoices.ts:986",
    "permissions": [
     "invoices:update"
    ],
@@ -8910,7 +8910,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-customer-fields",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:1009",
+   "file": "src/api/routes/invoices.ts:994",
    "permissions": [
     "invoices:update"
    ],
@@ -8926,7 +8926,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-date-from-delivery",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:1152",
+   "file": "src/api/routes/invoices.ts:1137",
    "permissions": [
     "invoices:update"
    ],
@@ -8942,7 +8942,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-po-links",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:746",
+   "file": "src/api/routes/invoices.ts:731",
    "permissions": [
     "invoices:update"
    ],
@@ -8958,7 +8958,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-so-item-links",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:865",
+   "file": "src/api/routes/invoices.ts:850",
    "permissions": [
     "invoices:update"
    ],
