@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import { useTimeout } from "@/lib/scheduler";
 import { buildPriceEditPayload } from "@/lib/invoice-price-edit-payload";
 import { priceComponentApplies } from "@/lib/invoice-line-price";
-import { humanizeError } from "@/lib/humanize-error";
+import { humanizeError, paymentRefusalText } from "@/lib/humanize-error";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { DocumentChainMap } from "@/components/ui/document-chain-map";
 import { useNavigate, useParams } from "react-router-dom";
@@ -398,7 +398,7 @@ export default function InvoiceDetailPage() {
         const j = JSON.parse(result.body) as { error?: string };
         if (j.error) parsedErr = j.error;
       } catch { /* keep raw body */ }
-      setToast(humanizeError({ status: result.status, message: parsedErr }, "Couldn't record the payment. Please try again."));
+      setToast(humanizeError({ status: result.status, message: paymentRefusalText(parsedErr) }, "Couldn't record the payment. Please try again."));
     } else {
       setToast(humanizeError(result.details, "Couldn't save. Please try again."));
     }

@@ -31,6 +31,7 @@ import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { mutationWithData } from "@/lib/schemas/common";
 import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { useToast } from "@/components/ui/toast";
+import { paymentRefusalText } from "@/lib/humanize-error";
 import { moneyFieldToSen, firstMoneyFieldError } from "@/lib/money-field";
 import { buildInvoiceDetailRows } from "@/lib/invoice-detail-export";
 import { fetchAllPages } from "@/lib/fetch-all-pages";
@@ -376,9 +377,9 @@ export default function InvoicesPage() {
         invalidateCachePrefix("/api/sales-orders");
         refreshInvoices();
         refreshInvStats();
-      }
-    } catch {
-      // ignore
+      } else toast.error(paymentRefusalText((data as { error?: string }).error || "Couldn't change the status."));
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : "Couldn't change the status."); refreshInvoices();
     }
   };
 
@@ -575,7 +576,7 @@ export default function InvoicesPage() {
         `Invoices-${items.length}.pdf`
       );
     } catch {
-      /* best-effort; the button returns to idle on failure */
+      toast.error("Couldn't make the PDF. Please try again.");
     } finally {
       setDownloadingPdf(false);
     }
@@ -612,9 +613,13 @@ export default function InvoicesPage() {
         invalidateCachePrefix("/api/sales-orders");
         refreshInvoices();
         refreshInvStats();
-      }
-    } catch {
-      // ignore
+      } else toast.error(paymentRefusalText((data as { error?: string }).error || "Couldn't record the payment."));
+    } catch (err) {
+      // No clear answer may mean it is saved: show the server's latest, keep the form open.
+      invalidateCachePrefix("/api/invoices");
+      refreshInvoices();
+      refreshInvStats();
+      toast.error(paymentRefusalText(err instanceof Error && err.message ? err.message : "Couldn't record the payment."));
     }
     setPaymentSubmitting(false);
   };

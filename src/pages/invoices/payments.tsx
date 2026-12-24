@@ -8,6 +8,7 @@ import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { defaultBankCode } from "@/lib/default-bank";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useToast } from "@/components/ui/toast";
+import { UNCLEAR_SAVE } from "@/lib/humanize-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { LifecycleBadge } from "@/components/accounting/lifecycle-actions";
 import { CreditCard } from "lucide-react";
@@ -242,9 +243,14 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit, copyFrom =
         setAmountStr("");
         afterWrite();
         if (copyFrom) onCancelEdit();
-      }
-    } catch {
-      // ignore
+      } else toast.error((data as { error?: string }).error || "Couldn't save the receipt.");
+    } catch (err) {
+      // Keep the form and the held key: pressing Save again is the same receipt, not a second one.
+      invalidateCachePrefix("/api/payments");
+      invalidateCachePrefix("/api/invoices");
+      invalidateCachePrefix("/api/customers");
+      refreshInvoices();
+      toast.error(err instanceof Error && err.message ? err.message : "Couldn't save the receipt.");
     }
     setCreating(false);
   };
@@ -272,7 +278,7 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit, copyFrom =
         toast.error(j.error || "Failed to update receipt");
       }
     } catch {
-      toast.error("Failed to update receipt");
+      toast.error(UNCLEAR_SAVE);
     }
     setCreating(false);
   };
