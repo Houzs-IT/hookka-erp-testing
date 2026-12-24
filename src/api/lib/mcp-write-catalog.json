@@ -17801,7 +17801,7 @@
    "method": "POST",
    "path": "/api/worker/issues",
    "module": "worker",
-   "file": "src/api/routes/worker.ts:3058",
+   "file": "src/api/routes/worker.ts:3027",
    "permissions": [],
    "bodyKeys": [
     "category",
@@ -17819,7 +17819,7 @@
    "method": "POST",
    "path": "/api/worker/leaves",
    "module": "worker",
-   "file": "src/api/routes/worker.ts:2992",
+   "file": "src/api/routes/worker.ts:2961",
    "permissions": [],
    "bodyKeys": [
     "endDate",
@@ -17838,7 +17838,7 @@
    "method": "POST",
    "path": "/api/worker/nonprod-requests",
    "module": "worker",
-   "file": "src/api/routes/worker.ts:3592",
+   "file": "src/api/routes/worker.ts:3561",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -17878,7 +17878,7 @@
    "method": "PATCH",
    "path": "/api/worker/profile",
    "module": "worker",
-   "file": "src/api/routes/worker.ts:3356",
+   "file": "src/api/routes/worker.ts:3325",
    "permissions": [],
    "bodyKeys": [
     "phone"
@@ -17894,7 +17894,7 @@
    "method": "POST",
    "path": "/api/worker/qc/:id/complete",
    "module": "worker",
-   "file": "src/api/routes/worker.ts:3270",
+   "file": "src/api/routes/worker.ts:3239",
    "permissions": [],
    "bodyKeys": [
     "items",
@@ -17912,7 +17912,7 @@
    "method": "POST",
    "path": "/api/worker/rack-bulk-stock-in",
    "module": "worker",
-   "file": "src/api/routes/worker.ts:4534",
+   "file": "src/api/routes/worker.ts:4503",
    "permissions": [],
    "bodyKeys": [
     "items",
