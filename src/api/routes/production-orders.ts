@@ -120,6 +120,7 @@ import {
   fetchAllPOs,
   fetchFilteredPOs,
   fetchMinimalPOBatches,
+  fetchOverviewPOBatches,
   fetchFreshMinimalPO,
   fetchInChunks,
   fetchPO,
@@ -142,7 +143,6 @@ import {
 } from "./production-orders/_helpers";
 import type {
   JobCardRow,
-  MinimalPOOut,
   OverdueBreakdownRow,
   OverduePoRow,
   PiecePicRow,
@@ -930,20 +930,15 @@ app.get("/report-summary", async (c) => {
 
 // The list reply as JSON text, one chunk per batch of orders.
 async function* poListJson(
-  db: D1Database,
-  batches: AsyncIterable<MinimalPOOut[]>,
+  batches: AsyncIterable<object[]>,
   scope: CustomerScope | null,
 ): AsyncGenerator<string> {
   let json = '{"success":true,"data":[';
   let total = 0;
   for await (const batch of batches) {
-    await attachCustomerSO(
-      db,
-      batch as Array<{ salesOrderId: string; consignmentOrderId: string; customerSO: string }>,
-    );
     // The filter customerScopeMiddleware applies to whole replies: the SQL scope
     // goes by sales order, so it keeps another salesperson's consignment orders.
-    const rows = scope ? (filterPayload(batch, scope, false).value as MinimalPOOut[]) : batch;
+    const rows = scope ? (filterPayload(batch, scope, false).value as object[]) : batch;
     if (rows.length === 0) continue;
     yield json + (total > 0 ? "," : "") + JSON.stringify(rows).slice(1, -1);
     json = "";
@@ -1115,9 +1110,10 @@ app.get("/", async (c) => {
   // 7,851 orders / 105k cards, 2026-12-24), so it is streamed in batches and
   // skips the snapshot + KV caches, which both need the whole body.
   if (!paginate && minimal && includeJobCards && !jobCardsLite && !excludeCompleted) {
+    const fetchBatches =
+      c.req.query("cards") === "overview" && !deptFilter ? fetchOverviewPOBatches : fetchMinimalPOBatches;
     const chunks = poListJson(
-      c.var.DB,
-      fetchMinimalPOBatches(
+      fetchBatches(
         c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,
         deptFilter, dueFrom, dueTo, catFilter, excludeCompleted, null, poCustomerScope,
       ),

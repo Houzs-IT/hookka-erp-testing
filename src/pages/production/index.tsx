@@ -14,7 +14,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Plus, Lock, ExternalLink, Filter, ChevronDown } from "lucide-react";
 import { DataGrid } from "@/components/ui/data-grid";
 import type { Column, ContextMenuItem } from "@/components/ui/data-grid";
-import { getQRCodeDataURL, generateStickerData } from "@/lib/qr-utils";
+import { getQRCodeDataURL } from "@/lib/qr-utils";
 import { appOrigin } from "@/lib/app-origin";
 import { todayYmdMY } from "@/lib/utils";
 import { deriveBarcodeToken } from "@/lib/job-card-id";
@@ -1128,7 +1128,7 @@ export default function ProductionPage({
   // with truly empty filter state. Resets on dept-tab change so navigating
   // to a different dept restores the first-visit hide-COMPLETED default.
   const [clearAllActive, setClearAllActive] = useState(false);
-  // The whole history is ~76 MB and ~18 s on prod, so only the "Load all
+  // The whole history is the slowest request here, so only the "Load all
   // history" button asks for it. "Clear all" resets filters and nothing else.
   const [loadHistory, setLoadHistory] = useState(false);
   // Phase 4 (2026-05-24): drop COMPLETED / TRANSFERRED / CANCELLED rows at
@@ -1166,10 +1166,13 @@ export default function ProductionPage({
   // is searching for. Send NO date window while a search is active so the
   // match survives the server's dueFrom/dueTo filter (gate 2 of 3).
   const dueFrag = serverSearch ? "" : dueQueryFrag;
+  // Overview mode only: "full" mode's department tabs draw this same list and
+  // need every card field.
+  const cardsFrag = fullHistory && mode === "overview" ? "&cards=overview" : "";
   const baseUrl =
     mode === "dept" && deptCode
       ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`
-      : `/api/production-orders?fields=minimal${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`;
+      : `/api/production-orders?fields=minimal${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}${cardsFrag}`;
   const ordersUrl: string | null = datesSeeded ? baseUrl : null;
   // Phase 5 was reverted on 2026-05-24: the worker-parse path added
   // structured-clone overhead that ate the JSON.parse savings on desktop
@@ -3669,7 +3672,9 @@ export default function ProductionPage({
   // a fresh buildPickerIndex entry (entries are per-PO independent).
   useEffect(() => {
     const worker = baserowsWorkerRef.current;
-    if (!worker) return;
+    // Overview shows no department rows. Leave the request id and the dirty
+    // set alone: a reply in flight still lands, and the next tab posts the edits.
+    if (!worker || activeTab === "ALL") return;
     const today = todayYmdMY();
     const reqId = ++baserowsReqRef.current;
     setBaserowsPending(true);
@@ -3694,12 +3699,11 @@ export default function ProductionPage({
     // `orders` is in the deps so a genuine `orders` change re-fires this
     // effect (and the dirty-PO diff above will already have recorded
     // which POs changed); mode + activeTab drive the scopeDept guard
-    // inside buildBaseRows. In "full" mode activeTab does not affect the
-    // result (scopeDept = null), so it's excluded there to avoid a
-    // redundant recompute on every in-page tab switch — mirrors the old
-    // memo deps.
+    // inside buildBaseRows. In "full" mode the department does not affect the
+    // result (scopeDept = null), so there only leaving Overview re-posts —
+    // not every in-page tab switch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orders, filteredOrders, mode, mode === "full" ? null : activeTab]);
+  }, [orders, filteredOrders, mode, mode === "full" ? activeTab === "ALL" : activeTab]);
 
   // The production order (PRD-…) of each card on this sheet: a separate, light
   // read, so the sheet itself never waits for it.
@@ -4630,35 +4634,9 @@ export default function ProductionPage({
 
   const activeDept = DEPARTMENTS.find((d) => d.code === activeTab);
 
-  // Derive a WIP/component name for a job-card sticker. Most departments
-  // produce the Divan / HB component; Packing produces the FG itself.
-  const wipNameFor = useCallback(
-    (jc: JobCard, po: ProductionOrder): string => {
-      const base = po.productName || po.productCode;
-      const dept = jc.departmentCode;
-      if (jc.wipLabel) return jc.wipLabel;
-      if (dept === "PACKING") return base;
-      if (po.itemCategory === "BEDFRAME") {
-        if (dept === "WOOD_CUT" || dept === "FRAMING" || dept === "WEBBING") {
-          return `Divan ${po.sizeLabel || ""}`.trim();
-        }
-        if (dept === "FAB_CUT" || dept === "FAB_SEW" || dept === "UPHOLSTERY") {
-          return `${base} (Fabric)`;
-        }
-        if (dept === "FOAM") return `Foam ${po.sizeLabel || ""}`.trim();
-      }
-      return base;
-    },
-    [],
-  );
-
   // On-screen QR tile list — mirrors the print-sticker shape but always visible
   // below the grid. When a specific dept tab is active, scope to that dept's
   // job cards only (the QRs correspond to whatever the user is staring at).
-  // When Overview is active, show every JC across the filtered POs — but skip
-  // Upholstery + Packing: those two depts use the FG Sticker flow, not the
-  // Job Card sticker flow, so their cards must NEVER appear in the Job Card
-  // tile grid (one dept never carries both sticker types).
   //
   // The preview uses the external qrserver.com URL (only a handful of tiles
   // are visible at once, so rate-limits are not a concern). The batch-print
@@ -4678,57 +4656,7 @@ export default function ProductionPage({
   }, [gridFilteredDeptRows, activeTab]);
 
   const onScreenStickers = useMemo<JobCardSticker[]>(() => {
-    const stickers: JobCardSticker[] = [];
-
-    // Overview: one sticker per job card across every dept, fanned out to
-    // qty physical pieces when the job card covers more than one. Each
-    // piece gets its own QR payload (p=N&t=M) so the worker portal can
-    // reject duplicate scans on the same sticker.
-    if (activeTab === "ALL") {
-      for (const o of filteredOrders) {
-        for (const jc of o.jobCards) {
-          const jcWipQty = (jc as { wipQty?: number }).wipQty;
-          const rowQty = Math.max(1, Math.floor(jcWipQty || o.quantity || 0) || 1);
-          for (let p = 1; p <= rowQty; p++) {
-            stickers.push({
-              key: `${o.id}:${jc.id}:${p}`,
-              poNo: o.poNo,
-              deptCode: jc.departmentCode,
-              jobCardId: jc.id,
-              wipName: wipNameFor(jc, o),
-              wipCode: jc.wipCode,
-              sizeLabel: o.sizeLabel || o.sizeCode || "",
-              qty: rowQty,
-              customerPOId: o.customerPOId || "",
-              customerState: o.customerState || "",
-              customerName: o.customerName || "",
-              customerRef: o.customerReference || "",
-              salesOrderNo: o.companySOId || o.companyCOId || "",
-              model: o.productCode || "",
-              wipType: (jc as { wipType?: string }).wipType || "",
-              category: o.itemCategory || "",
-              colour: o.fabricCode || "",
-              gap: o.itemCategory === "BEDFRAME" && o.gapInches != null ? `${o.gapInches}"` : "",
-              divan: o.itemCategory === "BEDFRAME" && o.divanHeightInches != null ? `${o.divanHeightInches}"` : "",
-              leg: o.legHeightInches != null ? `${o.legHeightInches}"` : "",
-              specialOrder: (jc.departmentCode === "FAB_CUT" && o.groupSpecialOrder) || o.specialOrder || "",
-              pieceNo: p,
-              totalPieces: rowQty,
-              qrPayload: generateStickerData(
-                o.poNo,
-                jc.departmentCode,
-                jc.id,
-                "/worker/scan",
-                rowQty > 1 ? p : undefined,
-                rowQty > 1 ? rowQty : undefined,
-              ),
-            });
-          }
-        }
-      }
-      return stickers;
-    }
-
+    if (activeTab === "ALL") return []; // the sticker panel is not on Overview
     // Dept tab: derive stickers straight from `deptRows`, so the count is
     // always 1:1 with what the user sees in the Production Sheet above —
     // including the FAB_CUT per-PO fabric merge (one merged row → one
@@ -4743,7 +4671,7 @@ export default function ProductionPage({
     const poNoById = new Map(filteredOrders.map((o) => [o.id, o.poNo] as const));
     // Shared with the AI connector's get_sticker_pdf (src/lib/jobcard-stickers.ts).
     return stickersForDeptRows(rowsSource, poNoById, activeTab);
-  }, [filteredOrders, activeTab, wipNameFor, deptRows, gridFilteredDeptRows]);
+  }, [filteredOrders, activeTab, deptRows, gridFilteredDeptRows]);
 
   // FAB_CUT only: load + build the downstream Fabric Sewing (FAB_SEW)
   // stickers for the SAME orders the Fab Cut grid is currently showing.

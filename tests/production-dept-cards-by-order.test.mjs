@@ -4,7 +4,7 @@
 // it is the measure here: both must name the same cards.
 import nodeTest from "node:test";
 import assert from "node:assert/strict";
-import { fetchFilteredPOs, fetchMinimalPOBatches } from "../src/api/routes/production-orders/_helpers.ts";
+import { attachCustomerSO, fetchFilteredPOs, fetchMinimalPOBatches } from "../src/api/routes/production-orders/_helpers.ts";
 
 // node:sqlite is Node 22+; the deploy workflow pins 20, where the last test still runs.
 let DatabaseSync = null;
@@ -23,7 +23,7 @@ function openDb() {
   raw.exec(`
     CREATE TABLE production_orders (id TEXT PRIMARY KEY, orgId TEXT, poNo TEXT, companySOId TEXT, salesOrderId TEXT, companyCOId TEXT,
       consignmentOrderId TEXT, itemCategory TEXT, productCode TEXT, fabricCode TEXT, gapInches REAL, divanHeightInches REAL,
-      legHeightInches REAL, sizeCode TEXT, sizeLabel TEXT, quantity INTEGER, status TEXT, completedDate TEXT, targetEndDate TEXT, created_at TEXT);
+      legHeightInches REAL, sizeCode TEXT, sizeLabel TEXT, quantity INTEGER, status TEXT, completedDate TEXT, targetEndDate TEXT, created_at TEXT, specialOrder TEXT, lineNo INTEGER);
     CREATE TABLE job_cards (id TEXT PRIMARY KEY, orgId TEXT, productionOrderId TEXT, departmentCode TEXT, wipKey TEXT, wipCode TEXT,
       wipType TEXT, branchKey TEXT, sequence INTEGER, status TEXT, dueDate TEXT, completedDate TEXT, pic1Id TEXT, pic1Name TEXT, wipQty INTEGER);
     CREATE TABLE piece_pics (id TEXT PRIMARY KEY, orgId TEXT, jobCardId TEXT, pic1Id TEXT);
@@ -120,6 +120,7 @@ sqlTest("every department and filter names the same orders and cards as the depa
   for (const dept of DEPTS) {
     for (const [name, f] of Object.entries(FILTERS)) {
       const list = await fetchFilteredPOs(...argsFor(db, dept, f));
+      await attachCustomerSO(db, list); // the route does this; the batches do it themselves
       const byRule = [];
       for await (const part of fetchMinimalPOBatches(...argsFor(db, dept, f))) byRule.push(...part);
       assert.ok(list.some((o) => o.jobCards.length > 0), `${dept}, ${name}: nothing to compare`);
