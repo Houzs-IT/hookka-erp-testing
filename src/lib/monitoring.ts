@@ -7,13 +7,11 @@
 //      a screen-share to peer at the DevTools console.
 //   2. Stay dependency-free in OSS / self-host installs that don't want a
 //      Sentry/GlitchTip account. The `init()` call is a no-op when
-//      `VITE_SENTRY_DSN` is unset or empty — production builds in that
-//      mode ship zero error-reporting bytes.
+//      `VITE_SENTRY_DSN` is unset or empty — browsers then never
+//      download the SDK.
 //   3. When a DSN IS present, dynamically import `@sentry/react` so the
-//      ~80KB Sentry SDK loads off the critical path. Wrap the dynamic
-//      import in a try/catch — if the package isn't installed (likely on
-//      a fresh clone before `npm install`), we degrade to a console-only
-//      stub so the build never breaks.
+//      ~80KB Sentry SDK loads off the critical path. If it fails to load,
+//      errors keep going to the console-only stub.
 //
 // Sprint 5, Goal 8 — see PROGRAM-EXECUTION.md.
 // ---------------------------------------------------------------------------
@@ -25,8 +23,8 @@ type SentryLike = {
   setUser: (user: { id?: string; email?: string; username?: string } | null) => void;
 };
 
-// Tiny console-only fallback used when no DSN is set or @sentry/react is
-// not installed. Keeps the `import { captureException } from
+// Tiny console-only fallback used when no DSN is set or @sentry/react
+// fails to load. Keeps the `import { captureException } from
 // "@/lib/monitoring"` surface available in every build.
 const consoleStub: SentryLike = {
   init: () => {},
@@ -46,8 +44,7 @@ let activeClient: SentryLike = consoleStub;
 /**
  * Initialise error reporting. Safe to call at module load time — the
  * function itself is synchronous and dispatches a fire-and-forget dynamic
- * import when a DSN is present. The dynamic import resolves to the
- * console-stub if the SDK package isn't installed.
+ * import when a DSN is present.
  *
  * Call once from `src/main.tsx`, before `createRoot(...).render(...)`.
  */
@@ -62,22 +59,9 @@ export function initMonitoring(): void {
 
   void (async () => {
     try {
-      // Dynamic import keeps the SDK bytes out of the main chunk.
-      // The package is OPTIONAL — if it's not installed we fall back
-      // gracefully rather than failing the build.
-      // Dynamic import via a string variable so TypeScript doesn't try to
-      // resolve `@sentry/react` at compile time — the package is OPTIONAL,
-      // and a fresh clone won't have it installed. Vite still recognises
-      // this as a dynamic import for chunking purposes.
-      const sentryPkg = "@sentry/react";
-      const mod = await import(/* @vite-ignore */ sentryPkg).catch(() => null);
-      if (!mod) {
-        // eslint-disable-next-line no-console
-        console.info(
-          "[monitoring] VITE_SENTRY_DSN is set but @sentry/react is not installed; staying on the console stub.",
-        );
-        return;
-      }
+      // The package name must be a literal: Vite only bundles an import it can
+      // read, and a browser cannot load a bare name (BUG-2026-12-25-921).
+      const mod = await import("@sentry/react");
       const Sentry = mod as unknown as SentryLike & {
         BrowserTracing?: new () => unknown;
       };
