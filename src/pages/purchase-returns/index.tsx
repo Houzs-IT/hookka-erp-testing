@@ -112,10 +112,12 @@ export default function PurchaseReturnsPage() {
     <div className="p-6">
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-2xl font-semibold text-[#1F1D1B] tracking-tight flex items-center gap-2">
-            <Undo2 className="w-6 h-6 text-[#6B5C32]" /> Purchase Returns
-          </h1>
-          <InfoNote label="What a purchase return is">Return goods to a supplier from a Purchase Invoice, a goods receipt, or an old document that is not in the ERP.</InfoNote>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-semibold text-[#1F1D1B] tracking-tight flex items-center gap-2">
+              <Undo2 className="w-6 h-6 text-[#6B5C32]" /> Purchase Returns
+            </h1>
+            <InfoNote label="What a purchase return is">Return goods to a supplier from a Purchase Invoice, a goods receipt, or an old document that is not in the ERP.</InfoNote>
+          </div>
         </div>
         <button onClick={() => setShowNew(true)} className="h-10 px-4 rounded-lg bg-[#1F1D1B] text-white text-sm font-medium hover:bg-[#3a3633] flex items-center gap-2">
           <Plus className="w-4 h-4" /> New Purchase Return

@@ -248,14 +248,16 @@ export default function QualityPage() {
     <div className="space-y-4 p-4">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold">
-            <ShieldCheck className="size-7 text-amber-700" />
-            QA / Quality Management
-          </h1>
-          <InfoNote label="What is checked, and when">
-            Goods received: once for each goods receipt. In production: twice a day for each working department. Before delivery: a sample of
-            finished units, checked against the sales order. Also issue tags and checklists.
-          </InfoNote>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="flex items-center gap-2 text-2xl font-semibold">
+              <ShieldCheck className="size-7 text-amber-700" />
+              QA / Quality Management
+            </h1>
+            <InfoNote label="What is checked, and when">
+              Goods received: once for each goods receipt. In production: twice a day for each working department. Before delivery: a sample of
+              finished units, checked against the sales order. Also issue tags and checklists.
+            </InfoNote>
+          </div>
         </div>
       </div>
 
@@ -504,7 +506,7 @@ function PendingRow({
       >
         {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
         <span className="w-32 font-mono text-xs">{insp.inspectionNo}</span>
-        <Badge className="w-24 text-center">
+        <Badge className="w-32 justify-center whitespace-nowrap text-center">
           {insp.stage ? STAGE_LABEL[insp.stage as Stage] : "—"}
         </Badge>
         <span className="w-32 text-sm">{deptLabel(insp.deptCode || insp.department)}</span>
