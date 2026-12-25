@@ -239,6 +239,13 @@ type SlowSqlRow = {
   p95: number;
   rowsRead: number;
 };
+type EgressSummary = {
+  totalBytes: number;
+  byRoute: { route: string; bytes: number; hits: number }[];
+  byTable: { table: string; bytes: number; rows: number; topRoute: string }[];
+};
+const megabytes = (bytes: number) =>
+  `${(bytes / 1e6).toLocaleString("en-MY", { maximumFractionDigits: 1 })} MB`;
 // Phase-4 FE RUM payloads. Errors aggregate top-N by message + stack;
 // perf aggregates per (route, metric) tuple with P50/P95.
 type FeErrorRow = {
@@ -567,6 +574,11 @@ export default function AdminHealthPage() {
     success: boolean;
     data: SlowSqlRow[];
   }>(`/api/admin/health/slow-sql${rangeQS}`, 60);
+  const { data: egressResp } = useCachedJson<{
+    success: boolean;
+    data: EgressSummary | null;
+  }>(`/api/admin/health/egress${rangeQS}`, 60);
+  const egress = egressResp?.data;
   const { data: feErrorsResp } = useCachedJson<{
     success: boolean;
     data: FeErrorRow[];
@@ -1231,6 +1243,69 @@ export default function AdminHealthPage() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm font-medium text-[#1F1D1B]">
+                Data read from the database ({RANGE_LABEL[range].toLowerCase()}), estimate
+                {egress ? `: ${megabytes(egress.totalBytes)}` : ""}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {!egress || egress.byRoute.length === 0 ? (
+                <p className="text-xs text-[#5A5550]">Nothing counted in this window yet.</p>
+              ) : (
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                    <table className="w-full text-xs">
+                      <thead className="sticky top-0 bg-white">
+                        <tr className="text-left text-[#8B8580] border-b border-[#E2DDD8]">
+                          <th className="py-1.5 font-medium">Endpoint</th>
+                          <th className="py-1.5 font-medium text-right pl-2 whitespace-nowrap">Hits</th>
+                          <th className="py-1.5 font-medium text-right pl-2 whitespace-nowrap">Read</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {egress.byRoute.map((r) => (
+                          <tr key={r.route} className="border-b border-[#F5F2EE]">
+                            <td className="py-1.5 font-mono text-[11px] text-[#1F1D1B] truncate max-w-[150px] sm:max-w-[260px]" title={r.route}>{r.route}</td>
+                            <td className="py-1.5 pl-2 whitespace-nowrap text-right text-[#5A5550]">{r.hits.toLocaleString("en-MY")}</td>
+                            <td className="py-1.5 pl-2 whitespace-nowrap text-right font-semibold text-[#5A5550]">{megabytes(r.bytes)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                    <table className="w-full text-xs">
+                      <thead className="sticky top-0 bg-white">
+                        <tr className="text-left text-[#8B8580] border-b border-[#E2DDD8]">
+                          <th className="py-1.5 font-medium">Table (large reads only)</th>
+                          <th className="hidden sm:table-cell py-1.5 font-medium">Mostly from</th>
+                          <th className="py-1.5 font-medium text-right pl-2 whitespace-nowrap">Rows</th>
+                          <th className="py-1.5 font-medium text-right pl-2 whitespace-nowrap">Read</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {egress.byTable.map((t) => (
+                          <tr key={t.table} className="border-b border-[#F5F2EE]">
+                            <td className="py-1.5 font-mono text-[11px] text-[#1F1D1B]">
+                              {/* Long names and row counts in millions must still fit a phone. */}
+                              <div className="break-all max-w-[104px] sm:max-w-none">{t.table}</div>
+                              <div className="sm:hidden truncate max-w-[104px] text-[#8B8580]">{t.topRoute}</div>
+                            </td>
+                            <td className="hidden sm:table-cell py-1.5 font-mono text-[11px] text-[#5A5550] truncate max-w-[200px]" title={t.topRoute}>{t.topRoute}</td>
+                            <td className="py-1.5 pl-2 whitespace-nowrap text-right text-[#5A5550]">{t.rows.toLocaleString("en-MY")}</td>
+                            <td className="py-1.5 pl-2 whitespace-nowrap text-right font-semibold text-[#5A5550]">{megabytes(t.bytes)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </CardContent>

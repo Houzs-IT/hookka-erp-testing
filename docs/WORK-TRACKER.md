@@ -8234,6 +8234,10 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 4. 🟡 Due date can be changed by hand after Sent is ticked (replaces the 2026-08-03 refusal); automatic re-dating still skips Sent cards. Same branch as 1.
 5. 🟡 Production sheets: a column and colour for cards filled from dead stock. Branch feat/spare-wip.
 
+## 2026-12-25 (night) - owner: egress counter first, then the warm-up job
+- [ ] Egress counter: bytes read per page and table, on System Health; test site first, then main
+- [ ] Warm-up job: stop building list copies no page can read
+
 ## 2026-12-25 (night) - warm-up job
 - [x] The warm-lists job no longer builds production list copies that no page can read (BUG-2026-12-25-940)
 - [ ] After the department sheet is smaller: decide whether to warm it again, with the route's own key
