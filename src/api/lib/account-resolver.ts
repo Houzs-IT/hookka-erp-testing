@@ -1,5 +1,6 @@
 import type { Env } from "../worker";
 import { requestMemo } from "./step-timing";
+import { ifAbsent } from "./absent-schema";
 
 // ---------------------------------------------------------------------------
 // Account-code rename aliases (migration 0157). The immutable ledger
@@ -34,7 +35,7 @@ async function loadAccountResolverFresh(
       for (let i = 0; i < 10 && m.has(c); i++) c = m.get(c)!;
       return c;
     };
-  } catch {
-    return (c) => c;
+  } catch (e) {
+    return ifAbsent((c: string) => c)(e);
   }
 }

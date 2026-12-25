@@ -21,7 +21,7 @@ const css = read("src/styles/finance-v2.css");
 
 test("Monthly P&L: same call, the server's columns in their order, figures and % as sent", () => {
   // The same call; with the Forecast on (2026-11-09) it adds forecast=1.
-  assert.match(mo, /fetch\(`\/api\/accounting\/pl-monthly\?line=\$\{line\}&anchor=\$\{anchor\}\$\{fcOn \? "&forecast=1" : ""\}\$\{basis === "received" \? "&basis=received" : ""\}`\)/);
+  assert.match(mo, /useReport<[\s\S]*?\(\s*`\/api\/accounting\/pl-monthly\?line=\$\{line\}&anchor=\$\{anchor\}\$\{fcOn \? "&forecast=1" : ""\}\$\{basis === "received" \? "&basis=received" : ""\}`\)/);
   assert.match(mo, /const cols = data\?\.columns \?\? \[\];/);
   assert.doesNotMatch(mo, /cols\.(sort|reverse)\(/, "the column order is the server's (Accumulated first, newest month first)");
   assert.match(mo, /const shown = foldStatementRows\(rows, collapsed\);/);
@@ -49,7 +49,7 @@ test("Monthly drill: detail rows, the last one counts them and opens the ledger 
 });
 
 test("Cost Structure: section frames, the server's months, a Total-to-date row", () => {
-  assert.match(cs, /fetch\(`\/api\/accounting\/cost-structure\$\{fy !== null \? `\?fy=\$\{fy\}` : ""\}`\)/);
+  assert.match(cs, /useReport<[\s\S]*?\(\s*`\/api\/accounting\/cost-structure\$\{fy !== null \? `\?fy=\$\{fy\}` : ""\}`\)/);
   assert.match(cs, /const toDate = data \? data\.cols\.map\(\(m, i\) => \(m <= thisMonth \? i : -1\)\)\.filter\(\(i\) => i >= 0\) : \[\];/);
   assert.match(cs, /<td data-cell="num split">\{n\(g\.months\[first\]\.opening\)\}<\/td>/, "opening from the first month");
   assert.match(cs, /<td data-cell="num">\{n\(g\.months\[last\]\.closing\)\}<\/td>/, "closing from the latest month");

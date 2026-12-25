@@ -26,6 +26,8 @@ export function freshnessOf(i: {
   hasData: boolean;
   /** When this phone last received the figures (ms), from the saved copy. */
   fetchedAt: number | null;
+  /** When the server built them, when it answered from a stored copy. */
+  builtAt?: string | null;
   /** The server marked this copy stale: the source watermark it was built from. */
   stale: { builtFrom: string | null } | null;
   /** useCachedJson `updating`: waiting to ask again for the rebuilt copy. */
@@ -35,7 +37,7 @@ export function freshnessOf(i: {
   nowMs: number;
 }): Freshness | null {
   if (!i.hasData) return null;
-  const saved = fmtStamp(i.fetchedAt, i.nowMs);
+  const saved = fmtStamp(i.builtAt, i.nowMs) || fmtStamp(i.fetchedAt, i.nowMs);
   if (i.updating) return { kind: "updating", title: "Updating…", text: "These are the last saved figures; the new ones are being built and will replace them." };
   if (i.refreshFailed) return { kind: "failed", title: "Couldn't refresh.", text: saved ? `Showing the figures saved at ${saved}.` : "Showing the figures saved on this phone." };
   if (i.stale) {
