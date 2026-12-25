@@ -157,11 +157,12 @@ export function InvoicesScreen() {
   const scoped = useMemo(() => applyFilters(inv?.rows ?? [], INVOICE_COLUMNS, filters, ""), [inv, filters]);
   const complete = !!inv?.complete;
   const counts = useMemo(() => (isInv && complete ? statusCounts(scoped) : null), [isInv, complete, scoped]);
-  const sum = useMemo(() => (isInv && complete ? summarize(scoped, chip, today) : null), [isInv, complete, scoped, chip, today]);
   const shownInvoices = useMemo(
     () => (isInv ? applySort(filterInvoices(scoped, { chip, pastDue, q: dq, today }), INVOICE_COLUMNS, sort) : []),
     [isInv, scoped, chip, pastDue, dq, today, sort],
   );
+  // The boxes and the total are of the rows on screen (chip + Past due + search + filters).
+  const sum = useMemo(() => (isInv && complete ? summarize(shownInvoices, "", today) : null), [isInv, complete, shownInvoices, today]);
 
   // AR Aging pipeline: server rows → customer-name filter → summed (as the HTML).
   const aging = useMemo(() => (isAging ? agingList(agingResp.data) : null), [isAging, agingResp.data]);

@@ -16,6 +16,8 @@ import { CC, SH_CARD } from "../cases/case-style";
 import { Btn, Card, Chip, Msg, Pill, SearchField } from "../cases/case-ui";
 import { LEGACY_LIST_CAP, LEGACY_MODE_LABEL, LEGACY_STATUS_LABEL, fmtDM, legacyTone } from "./order-model";
 import { LEGACY_CHIPS, chipCounts, legacyDetailHref, filterLegacy, legacyUnits, normalizeChip, normalizeLegacyOrder, type LegacyOrder } from "./legacy-logic";
+import { MoreRows } from "../../components/MoreRows";
+import { useMoreRows } from "../../lib/use-more-rows";
 
 type CaseLite = { id?: string; caseNo?: string };
 
@@ -53,6 +55,7 @@ export function LegacyOrderList() {
     [all, q, chip, caseNoById],
   );
   const counts = useMemo(() => chipCounts(searched), [searched]);
+  const page = useMoreRows(rows, `${chip}|${q}`);
 
   const showLoading = loading && !data;
   const showError = !data && !!failure;
@@ -115,11 +118,12 @@ export function LegacyOrderList() {
         </div>
       ) : (
         <div role="list" aria-label="Repair orders" style={{ padding: "12px 18px 120px", display: "grid", gridTemplateColumns: mode === "phone" ? "minmax(0,1fr)" : "repeat(2,minmax(0,1fr))", gap: 11 }}>
-          {rows.map((o) => (
+          {page.shown.map((o) => (
             <div role="listitem" key={o.id} style={{ minWidth: 0 }}>
               <OrderCard o={o} caseNo={caseNoOf(o)} onOpen={() => navigate(legacyDetailHref(o.id))} />
             </div>
           ))}
+          <MoreRows hidden={page.hidden} onMore={page.more} />
         </div>
       )}
     </div>

@@ -6,6 +6,7 @@
 // gates it by slug) so the shared SubTabs, which other modules rely on, is
 // left untouched.
 import { M, M_ACCENT } from "../theme";
+import { useShowSelectedChip } from "../lib/use-selected-chip";
 
 type Tab = { key: string; label: string };
 
@@ -18,8 +19,10 @@ type Props = {
 };
 
 export function ChipTabs({ tabs, active, onChange, counts }: Props) {
+  const ref = useShowSelectedChip(active, !!counts && Object.values(counts).some((v) => v > 0));
   return (
     <div
+      ref={ref}
       // Still scrolls sideways; the scrollbar itself is hidden (same Tailwind
       // pattern as components/ui/tabs.tsx).
       className="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden m-hit-row"
@@ -39,6 +42,7 @@ export function ChipTabs({ tabs, active, onChange, counts }: Props) {
           <button
             key={t.key}
             onClick={() => onChange(t.key)}
+            aria-pressed={on}
             style={{
               height: 30,
               padding: "0 13px",

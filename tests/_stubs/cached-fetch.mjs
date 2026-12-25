@@ -21,3 +21,4 @@ export function invalidateCachePrefix() {}
 export function clearAllCache() {}
 export async function cachedFetchJson() { return null; }
 export async function cachedFetchJsonResult() { return { ok: false }; }
+export function cachedAt() { return null; }

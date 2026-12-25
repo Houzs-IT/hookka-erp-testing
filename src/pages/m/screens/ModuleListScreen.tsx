@@ -24,6 +24,8 @@ import { useResponsiveLayout } from "../lib/responsive-layout";
 import { newSalesOrderSpec, type SOCreatePrefill } from "../config/forms";
 import { SubTabs } from "../components/SubTabs";
 import { ChipTabs } from "../components/ChipTabs";
+import { MoreRows } from "../components/MoreRows";
+import { useMoreRows } from "../lib/use-more-rows";
 import { FilterSheet } from "../components/FilterSheet";
 import { M } from "../theme";
 import { type ModuleConfig, type ActiveFilter, type DataSource, type RawRow } from "../config/types";
@@ -42,12 +44,6 @@ import {
 import { useBack } from "../lib/use-back";
 
 type Sort = { key: string; dir: "asc" | "desc" } | null;
-
-// Perf cap — the raw list can hold 1,800+ rows (Inventory). Painting that many
-// cards freezes a phone, so we render in pages and reveal more on demand. This
-// changes ONLY how many of the already-fetched rows are painted; the fetch and
-// the filtered/sorted set are untouched (counts, search, etc. still see all).
-const PAGE_SIZE = 40;
 
 // `embedded` (Employees shell, HK-0125): the parent screen draws its own MobileHeader and section bar, so skip this
 // screen's header and its (then redundant) single-tab pill. Omitted/false = the list exactly as before.
@@ -347,22 +343,12 @@ export function ModuleListScreen({
     if (searchJumpKey && searchJumpKey !== activeTab) setActiveTab(searchJumpKey);
   }
 
-  // How many rows are painted. Reset to the first page whenever the visible set
-  // changes (tab / source / filters / search / sort) so "Show more" never
-  // strands the list mid-scroll on a different dataset. Render-time state reset
-  // (the codebase's endorsed alternative to setState-in-effect).
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
-  const resetKey = `${source.url}|${activeTab}|${debouncedSearch}|${JSON.stringify(
-    filters,
-  )}|${sort ? sort.key + sort.dir : ""}`;
-  const [lastResetKey, setLastResetKey] = useState(resetKey);
-  if (resetKey !== lastResetKey) {
-    setLastResetKey(resetKey);
-    setVisibleCount(PAGE_SIZE);
-  }
-
-  const visibleResults = results.slice(0, visibleCount);
-  const hiddenCount = results.length - visibleResults.length;
+  // Painted 40 at a time (the raw list can hold 1,800+ rows); tab / source / filters /
+  // search / sort start again at the first page.
+  const page = useMoreRows(
+    results,
+    `${source.url}|${activeTab}|${debouncedSearch}|${JSON.stringify(filters)}|${sort ? sort.key + sort.dir : ""}`,
+  );
 
   // Per-tab count badges (design source shows a count on each segment pill).
   // Only the active source's tabs get real counts — tabs from other sources
@@ -621,7 +607,7 @@ export function ModuleListScreen({
             <Msg text="No records match." />
           )
         ) : (
-          visibleResults.map(({ row, src }) => {
+          page.shown.map(({ row, src }) => {
             const vm = src.toVM(row);
             const dest = config.detailPath?.(vm, row) ?? null;
             const isSelected = selectedIds.has(vm.id);
@@ -685,26 +671,7 @@ export function ModuleListScreen({
           })
         )}
 
-        {/* Show more — reveals the next page of the already-fetched rows. */}
-        {hiddenCount > 0 ? (
-          <button
-            onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}
-            style={{
-              marginTop: 3,
-              padding: "12px 0",
-              borderRadius: 12,
-              border: `1px solid ${M.hairline}`,
-              backgroundColor: M.card,
-              color: M.ink,
-              fontSize: 14,
-              fontWeight: 700,
-              cursor: "pointer",
-              WebkitTapHighlightColor: "transparent",
-            }}
-          >
-            Show more ({hiddenCount} more)
-          </button>
-        ) : null}
+        <MoreRows hidden={page.hidden} onMore={page.more} />
       </div>
       )}
 

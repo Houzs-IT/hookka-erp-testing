@@ -19,6 +19,7 @@ import {
   amountBox, dueChip, invoiceTone, payProgress, refChips, statusLabel, statusOf,
   type InvTone, type InvoiceSummary, type RawRow, type RecordCard,
 } from "../../lib/invoices-mobile";
+import { useShowSelectedChip } from "../../lib/use-selected-chip";
 
 // Prototype shadows (Invoices v2.dc.html).
 const SHADOW_CARD = "0 1px 2px rgba(31,29,27,.05),0 12px 28px -16px rgba(31,29,27,.22)";
@@ -93,8 +94,9 @@ export function StatusChips({
   pastDue: boolean;
   onClearPastDue: () => void;
 }) {
+  const ref = useShowSelectedChip(value, !!counts);
   return (
-    <div role="group" aria-label="Status" className={CHIP_ROW_CLASS} style={CHIP_ROW}>
+    <div ref={ref} role="group" aria-label="Status" className={CHIP_ROW_CLASS} style={CHIP_ROW}>
       {pastDue ? (
         <button type="button" onClick={onClearPastDue} aria-label="Remove Past Due filter" style={{ ...chipStyle(true), background: "var(--m-inv-past-fg)" }}>
           Past Due

@@ -56,10 +56,25 @@ export function BreakdownGate({ b }: { b: Breakdown }) {
 export function ServerNotices({ b }: { b: Breakdown }) {
   if (!b.data) return null;
   const list = panelNotices(b.data.header).filter((n) => n.key !== "valuation");
+  const gap = b.data.header.ledgerVsOnHand;
+  // Staff cannot act on the ledger explanation: one line, the rest behind More.
+  const plain = (n: (typeof list)[number]) => {
+    if (n.key !== "ledger" || n.tone !== "warn" || gap?.ledgerClosingQty == null || gap.onHandQty == null) return n.text;
+    const diff = Math.round(Math.abs(gap.ledgerClosingQty - gap.onHandQty) * 100) / 100;
+    return (
+      <>
+        The two stock records differ by {diff} piece(s). Stock on hand is {gap.onHandQty}. Please tell the office.
+        <details>
+          <summary style={{ minHeight: 32, display: "flex", alignItems: "center", cursor: "pointer", fontWeight: 700 }}>More</summary>
+          {n.text}
+        </details>
+      </>
+    );
+  };
   return (
     <>
       {list.map((n) => (
-        <Notice key={n.key} tone={n.tone === "warn" ? "warn" : "info"}>{n.text}</Notice>
+        <Notice key={n.key} tone={n.tone === "warn" ? "warn" : "info"}>{plain(n)}</Notice>
       ))}
     </>
   );
