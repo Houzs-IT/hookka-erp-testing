@@ -18,6 +18,7 @@ import {
   ACTIVE_COLOR,
   resolveUnknownStatus,
 } from "@/lib/design-tokens";
+import { statusLabel } from "@/lib/status-labels";
 
 /**
  * Universal status / enum chip.
@@ -61,7 +62,7 @@ export interface StatusBadgeProps {
   kind: StatusBadgeKind;
   /** The enum value to render. */
   value: string;
-  /** Override the displayed label (default: value with underscores → spaces). */
+  /** Override the displayed label (default: the words from status-labels.ts). */
   label?: React.ReactNode;
   /** sm = 11px tight, md = 12px (default sm for table cells, md for headers). */
   size?: BadgeSize;
@@ -118,7 +119,7 @@ export function StatusBadge({
   if (appearance === "text") {
     return (
       <span className={cn(style.text, "font-medium", className)}>
-        {label ?? value.replace(/_/g, " ")}
+        {label ?? statusLabel(kind, value)}
       </span>
     );
   }
@@ -136,7 +137,7 @@ export function StatusBadge({
         className,
       )}
     >
-      {label ?? value.replace(/_/g, " ")}
+      {label ?? statusLabel(kind, value)}
     </span>
   );
 }

@@ -1,5 +1,6 @@
 import * as React from "react";
 import { cn, getStatusColor } from "@/lib/utils";
+import { statusLabel } from "@/lib/status-labels";
 
 interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   variant?: "default" | "status";
@@ -20,7 +21,7 @@ export function Badge({ className, variant = "default", status, children, ...pro
         )}
         {...props}
       >
-        {children || status.replace(/_/g, " ")}
+        {children || statusLabel(null, status)}
       </span>
     );
   }

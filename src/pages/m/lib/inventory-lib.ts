@@ -22,6 +22,7 @@
 import { mergeFgDeltas, type FgDeltas } from "../../../lib/fg-stock";
 import type { Product } from "../../../types";
 import { productDisplay } from "./products-hub";
+import { deptLabel } from "../../../lib/status-labels";
 
 export type Raw = Record<string, unknown>;
 
@@ -244,17 +245,7 @@ export function toWip(r: Raw): WipRow {
 /** Desktop drops SET rows defensively (the API no longer emits them). */
 export const wipList = (env: unknown): WipRow[] => dataRows(env).map(toWip).filter((w) => w.wipType !== "SET");
 
-export const DEPT_LABEL: Record<string, string> = {
-  FAB_CUT: "Fabric Cutting",
-  FAB_SEW: "Fabric Sewing",
-  WOOD_CUT: "Wood Cutting",
-  FOAM: "Foam Bonding",
-  FRAMING: "Framing",
-  WEBBING: "Webbing",
-  UPHOLSTERY: "Upholstery",
-  PACKING: "Packing",
-};
-export const deptLabel = (code: string) => DEPT_LABEL[code] ?? (code ? titleCase(code) : "—");
+export { deptLabel };
 /** Desktop rule: a SOFA WIP shows only the model before the first "-". */
 export function wipTitle(w: Pick<WipRow, "category" | "relatedProduct" | "wipType">): string {
   const p = w.relatedProduct;
