@@ -859,7 +859,7 @@ export default function SalesOrderDetailPage() {
               ))}
             </ul>
             <p className="text-xs text-[#6B7280]">
-              Please complete their BOM in Products &rarr; BOM first, then retry. The order remains in DRAFT status.
+              Please complete their BOM in Products &rarr; BOM first, then try again. The order remains in DRAFT status.
             </p>
             <div className="flex justify-end gap-3">
               {bomError.incompleteProducts.length === 1 && (
@@ -937,8 +937,8 @@ export default function SalesOrderDetailPage() {
                   disabled
                   title={
                     eligibilityResp?.earliestJcDueDate && eligibilityResp?.cutoffDate
-                      ? `Locked — first JC dueDate ${eligibilityResp.earliestJcDueDate} is within the 2-day cutoff (${eligibilityResp.cutoffDate}).`
-                      : "Locked — within production window."
+                      ? `Locked: the first job card is due on ${eligibilityResp.earliestJcDueDate}, less than 2 days away.`
+                      : "Locked: this order is already close to production."
                   }
                 >
                   <Edit className="h-4 w-4" /> Edit (locked)
@@ -1015,13 +1015,11 @@ export default function SalesOrderDetailPage() {
               </button>
             </div>
             <p className="text-sm text-[#374151]">
-              Earliest JC dueDate is{" "}
+              The first job card is due on{" "}
               <span className="font-mono">{eligibilityResp?.earliestJcDueDate || "—"}</span>
-              , within the 2-day cutoff (
-              <span className="font-mono">{eligibilityResp?.cutoffDate || "—"}</span>
-              ). Editing past this point may cause material orders or cutting
-              plans to drift out of sync with live job cards. Reason for
-              override:
+              , less than 2 days away. If you change the order now, the materials
+              ordered and the cutting plans may no longer match it. Why do you
+              need to change it?
             </p>
             <textarea
               value={overrideModal.reason}

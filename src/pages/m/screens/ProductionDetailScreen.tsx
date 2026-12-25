@@ -446,7 +446,7 @@ export function ProductionDetailScreen() {
       <Sheet open={showDesk} onClose={() => setShowDesk(false)} title="Change production stage">
         <div style={{ fontSize: 13, lineHeight: 1.5, color: "var(--m-inv-body)" }}>
           Stage moves are done on the shop floor (worker scans the job card) or on the desktop Production board — so the
-          job-card cascade stays correct. Open the desktop board to change this order’s stage.
+          job cards that follow stay correct. Open the desktop board to change this order’s stage.
         </div>
         <button
           type="button"

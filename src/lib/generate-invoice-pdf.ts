@@ -11,6 +11,7 @@ import {
 import { invoicePriceBuildUp } from "@/lib/invoice-line-price";
 import { deliverJsPdf, pdfFileName } from "./pdf-preview";
 import { isCancelledStatus, stampCancelledJsPdf } from "./pdf-cancelled-stamp";
+import { specialWords } from "./special-order-surcharge";
 
 // Read-only print enrichment from GET /api/invoices/:id/print-extras.
 // All optional — the PDF still renders if not supplied.
@@ -155,7 +156,7 @@ function describe(
     if (lg) spec.push(`${lg} LEG`);
   }
   if (ex?.specialOrder && String(ex.specialOrder).trim())
-    spec.push(String(ex.specialOrder).trim());
+    spec.push(specialWords(ex.specialOrder).trim());
   if (spec.length) lines.push(spec.join(" / "));
   return lines.join("\n");
 }

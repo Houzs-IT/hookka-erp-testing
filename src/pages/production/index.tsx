@@ -123,7 +123,7 @@ import {
   ApplyBatchDueDateDialog,
   ApplyBatchPicDialog,
 } from "./components/BatchActionToolbar";
-import { statusLabel } from "@/lib/status-labels";
+import { deptLabel, statusLabel } from "@/lib/status-labels";
 import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { SwapPieces } from "./components/SwapPieces";
 import { canMakeStock } from "@/lib/work-order-code";
@@ -2632,8 +2632,8 @@ export default function ProductionPage({
         if (draft.feedback?.flashKey) flashCell(draft.feedback.flashKey, "err");
       } else {
         if (draft.feedback?.flashKey) flashCell(draft.feedback.flashKey, "err");
-        const label = draft.deptCode ? `${draft.deptCode} JC` : "Job card";
-        toast.error(`${label} save failed: ${result.error ?? "unknown"}. Cell reverted — click again to retry.`);
+        const label = draft.deptCode ? `${deptLabel(draft.deptCode)} job card` : "Job card";
+        toast.error(`${label} save failed: ${result.error ?? "unknown"}. The box went back to what it was: click it to try again.`);
         console.error("[flushDrafts] draft failed after retries", {
           jcId: draft.jcId,
           patch: draft.patch,
@@ -5230,7 +5230,7 @@ export default function ProductionPage({
       setJobCardStickers(batch);
     } catch (error) {
       console.error("[handlePrintFibreStickers] failed", error);
-      toast.error("Failed to build Fibre stickers.");
+      toast.error("Could not make the Fibre stickers.");
     } finally {
       setPrintingJobCards(false);
     }
@@ -5762,7 +5762,7 @@ export default function ProductionPage({
       title: "Sync Job Cards from BOM?",
       message:
         "This scans every production order and inserts any job cards that the current BOM expects but the PO is missing. " +
-        "Existing job cards (dueDate, status, PIC) are NOT modified.\n\n" +
+        "Existing job cards (due date, status, person in charge) are NOT changed.\n\n" +
         "Proceed?",
     });
     if (!ok) return;
@@ -7158,7 +7158,7 @@ export default function ProductionPage({
               <>
                 <span className="text-red-700">⚠</span>
                 <span className="font-medium text-red-900">
-                  Network slow — retrying {unsavedCount} change{unsavedCount === 1 ? "" : "s"} automatically…
+                  Network slow — still saving {unsavedCount} change{unsavedCount === 1 ? "" : "s"}, trying again by itself…
                 </span>
                 <span className="text-red-700 text-xs">· your edits are kept</span>
               </>
@@ -8509,7 +8509,7 @@ export default function ProductionPage({
           </div>
         ) : !showQRStrip ? (
           <div className="px-4 py-6 text-center text-xs text-[#9A918A]">
-            {onScreenStickers.length} sticker{onScreenStickers.length === 1 ? "" : "s"} ready · click <span className="font-semibold text-[#6B5C32]">Show QR</span> to render the tiles.
+            {onScreenStickers.length} sticker{onScreenStickers.length === 1 ? "" : "s"} ready · click <span className="font-semibold text-[#6B5C32]">Show QR</span> to see them.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -8846,7 +8846,7 @@ export default function ProductionPage({
             // count from yet. Click Show QR or Print All triggers the
             // load via the on-demand effect above.
             <div className="px-4 py-6 text-center text-xs text-[#9A918A]">
-              Click <span className="font-semibold text-[#6B5C32]">Show QR</span> to render the tiles for this filter.
+              Click <span className="font-semibold text-[#6B5C32]">Show QR</span> to see them for this filter.
             </div>
           ) : visibleFgStickers.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-[#9A918A]">
@@ -8854,7 +8854,7 @@ export default function ProductionPage({
             </div>
           ) : !showFgPreview ? (
             <div className="px-4 py-6 text-center text-xs text-[#9A918A]">
-              {visibleFgStickers.filter((s) => !s.isSyntheticLegs && !s.isSyntheticPillow).length} sticker{visibleFgStickers.filter((s) => !s.isSyntheticLegs && !s.isSyntheticPillow).length === 1 ? "" : "s"} ready · click <span className="font-semibold text-[#6B5C32]">Show QR</span> to render the tiles.
+              {visibleFgStickers.filter((s) => !s.isSyntheticLegs && !s.isSyntheticPillow).length} sticker{visibleFgStickers.filter((s) => !s.isSyntheticLegs && !s.isSyntheticPillow).length === 1 ? "" : "s"} ready · click <span className="font-semibold text-[#6B5C32]">Show QR</span> to see them.
             </div>
           ) : (
             <div className="overflow-x-auto">

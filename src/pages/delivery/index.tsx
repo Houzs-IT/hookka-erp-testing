@@ -5648,7 +5648,7 @@ export default function DeliveryPage() {
                     if (!hub) {
                       return (
                         <p className="text-xs text-rose-600 mt-2">
-                          This customer has no delivery hub configured. Add one before creating a DO.
+                          This customer has no delivery hub yet. Add one before creating a DO.
                         </p>
                       );
                     }
@@ -5810,7 +5810,7 @@ export default function DeliveryPage() {
                               {h.shortName} ({h.state})
                             </option>
                           ))}
-                          {hubs.length === 0 && <option value="">No hubs configured</option>}
+                          {hubs.length === 0 && <option value="">No hubs yet</option>}
                         </select>
                         {/* Address + contact */}
                         <p className="text-[11px] text-[#666] leading-snug mt-1.5">{drop.address}</p>
@@ -7616,8 +7616,8 @@ export default function DeliveryPage() {
                               {/* Per-truck rates are legacy overrides now —
                                   per-state pricing lives on the State Rate
                                   Card. Kept (Phase 1 changes no cost math). */}
-                              <th className="text-right px-2 py-1.5 font-medium">Override Rate/Trip (legacy)</th>
-                              <th className="text-right px-2 py-1.5 font-medium">Override +Drop (legacy)</th>
+                              <th className="text-right px-2 py-1.5 font-medium">Override Rate/Trip (old)</th>
+                              <th className="text-right px-2 py-1.5 font-medium">Override +Drop (old)</th>
                               <th className="text-left px-2 py-1.5 font-medium">Box (L×W×H ft)</th>
                               <th className="text-left px-2 py-1.5 font-medium">Status</th>
                               <th className="text-right px-2 py-1.5 font-medium w-20">Actions</th>
@@ -7707,7 +7707,7 @@ export default function DeliveryPage() {
                             </p>
                           </div>
                           <div>
-                            <label className="text-[10px] text-[#6B7280] font-medium">Override Rate/Trip (RM, legacy)</label>
+                            <label className="text-[10px] text-[#6B7280] font-medium">Override Rate/Trip (RM, old)</label>
                             <input
                               type="number" inputMode="decimal" min={0} onFocus={(e) => e.currentTarget.select()}
                               step="0.01"
@@ -7717,7 +7717,7 @@ export default function DeliveryPage() {
                             />
                           </div>
                           <div>
-                            <label className="text-[10px] text-[#6B7280] font-medium">Override +Drop (RM, legacy)</label>
+                            <label className="text-[10px] text-[#6B7280] font-medium">Override +Drop (RM, old)</label>
                             <input
                               type="number" inputMode="decimal" min={0} onFocus={(e) => e.currentTarget.select()}
                               step="0.01"

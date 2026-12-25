@@ -1,3 +1,4 @@
+import { NUMBERS_NOT_LOADED } from "@/lib/load-failures";
 import { deptName } from "./ops-floor-lib";
 import { useSeriesToggle } from "./use-series-toggle";
 import { useMemo, useState } from "react";
@@ -110,7 +111,7 @@ export function DeptEfficiencyCard({ employee, period, target }: { employee: Emp
         <CardTitle>Daily efficiency by department</CardTitle>
         <p className="text-xs text-[#6B7280]">
           {day ? `${dayLabel(day)}${isLatest ? " (latest day with clocked hours in the period)" : ""}` : "No clocked hours in this period"}
-          {" "}· efficiency = prod hours ÷ production time (clocked), against the {target}% target
+          {" "}· efficiency = production hours ÷ hours clocked, against the {target}% target
         </p>
       </CardHeader>
       <CardContent className="p-0">
@@ -254,7 +255,7 @@ export function ProductionDailyPanels({
   const missingSlice = (what: string) => (
     <Card className="border-[#F0D9AE] bg-[#FDF3E4]">
       <CardContent className="p-3 text-sm text-[#B5701A]">
-        {what} isn't available: {data.availability?.lim?.reason ?? "the feed carries no daily production slice (it may be an older cached response — reload in a minute, or you may lack production-orders access)"}.
+        {what}: {NUMBERS_NOT_LOADED}
       </CardContent>
     </Card>
   );

@@ -212,7 +212,7 @@ export function DeptBacklogCard({ d }: { d: OpsData }) {
                 ];
                 return (
                   <div key={r.dept} style={{ borderTop: i ? `1px solid ${G.rule}` : "none" }}>
-                    <button type="button" aria-expanded={open} aria-label={`${r.dept}, ${stalled ? "stalled" : `${r.shown!.toFixed(1)} days`} to clear. Show queued hours and capacity`} onClick={() => setOpenDept(open ? null : r.dept)}
+                    <button type="button" aria-expanded={open} aria-label={`${r.dept}, ${stalled ? "stalled" : `${r.shown!.toFixed(1)} days`} to clear. Show the hours of work waiting and the capacity`} onClick={() => setOpenDept(open ? null : r.dept)}
                       style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, minHeight: 42, padding: 0, border: "none", background: "none", fontFamily: "inherit", cursor: "pointer", textAlign: "left" }}>
                       <span style={{ flex: "none", width: 92, fontSize: 12.5, fontWeight: 600, color: M.raisin, ...NOWRAP_ELLIPSIS }}>{r.dept}</span>
                       <span aria-hidden="true" style={{ flex: 1, minWidth: 0, display: "flex", gap: 1, height: 8, borderRadius: 999, background: M.divider, overflow: "hidden" }}>
@@ -247,7 +247,7 @@ export function DeptBacklogCard({ d }: { d: OpsData }) {
             </div>
           )}
           {rows.length > 5 ? <PillButton label={all ? "Show fewer" : `Show all ${rows.length}`} expanded={all} onClick={() => setAll((v) => !v)} /> : null}
-          <ONote>Tap a department for queued hours and capacity. Tap a category or delivery month to show or hide it — days recalculate.</ONote>
+          <ONote>Tap a department for its hours of work waiting and its capacity. Tap a category or delivery month to show or hide it — days recalculate.</ONote>
         </>
       )}
     </OGCard>

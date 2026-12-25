@@ -80,7 +80,7 @@ export function useScanQueue<T>({
       const res = await fetch(`/api/scan-queue/batch/${encodeURIComponent(b.batchId)}`, { credentials: "include" });
       const j = (await res.json().catch(() => null)) as { success?: boolean; data?: { items?: { id: string; status: string; fileName: string; rawJson: unknown; error: string | null; sampleId: string | null }[] } } | null;
       if (!res.ok || !j?.success) {
-        if (res.status === 401 || res.status === 403) fail("Your session or permission changed while reading. Sign in again and retry.");
+        if (res.status === 401 || res.status === 403) fail("Your session or permission changed while reading. Sign in and try again.");
         return; // a blip: the next tick asks again
       }
       const item = j.data?.items?.find((i) => i.id === b.rowId);

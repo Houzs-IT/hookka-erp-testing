@@ -1188,7 +1188,7 @@ export default function ProcurementPage() {
         toast.error(`${f.supplierName}: ${f.error}`);
       }
       if (okCount > 0) {
-        toast.warning(`${okCount}/${groups.length} POs created — fix the rest and retry`);
+        toast.warning(`${okCount}/${groups.length} POs created — fix the rest and try again`);
       }
     }
   };
@@ -1500,7 +1500,7 @@ export default function ProcurementPage() {
     .reduce((sum, po) => sum + po.items.reduce((s, it) => s + Math.max(0, it.quantity - (it.receivedQty || 0)), 0), 0);
 
   // ---- 2.5: Low-stock RMs grouped by category ----
-  // Active raw_materials below minStock — feeds both the banner count and
+  // Active raw_materials below the minimum stock — feeds both the banner count and
   // the "Create from low stock" prefill payload. RMs with minStock=0 are
   // excluded (no reorder threshold set yet).
   const lowStockRMs = useMemo(() => {
@@ -1876,7 +1876,7 @@ export default function ProcurementPage() {
               <AlertTriangle className="h-5 w-5 text-[#9C6F1E] mt-0.5 flex-shrink-0" />
               <div>
                 <p className="text-sm font-semibold text-[#1F1D1B]">
-                  {lowStockRMs.length} raw material{lowStockRMs.length === 1 ? "" : "s"} below minStock
+                  {lowStockRMs.length} raw material{lowStockRMs.length === 1 ? "" : "s"} below the minimum stock
                 </p>
                 <p className="text-xs text-[#6B7280] mt-0.5">
                   Click to open a draft PO pre-populated with these items, grouped by category.
@@ -1904,7 +1904,7 @@ export default function ProcurementPage() {
                     Forecasted shortages: {shortageRows.length} item{shortageRows.length === 1 ? "" : "s"} short before {forecastHorizon || "+14 days"}
                   </p>
                   <p className="text-xs text-[#6B7280] mt-0.5">
-                    BOM-driven projection across CONFIRMED + IN_PRODUCTION sales orders, after current balance + open POs.
+                    What confirmed orders and orders in production will need, after the stock we have and the open POs.
                   </p>
                 </div>
               </div>

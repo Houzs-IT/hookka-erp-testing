@@ -849,7 +849,7 @@ export default function CncTemplatesPage() {
                 className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[#CDBf9b] bg-[#FCFBF8] px-3 py-2.5 text-[#6B5C32] hover:bg-[#F3F0EA] transition-colors"
               >
                 <Plus className="h-4 w-4" />
-                <span className="mt-1 text-[11px] font-medium">New config / Combo</span>
+                <span className="mt-1 text-[11px] font-medium">New seat layout / Combo</span>
               </button>
             )}
           </div>

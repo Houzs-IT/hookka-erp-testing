@@ -257,13 +257,13 @@ export default function OrganisationsPage() {
         body: JSON.stringify({ interCompanyConfig: config }),
       });
       if (!res.ok) {
-        toast.error(await responseErrorMessage(res, "Could not save the inter-company config"));
+        toast.error(await responseErrorMessage(res, "Could not save the inter-company settings"));
         return;
       }
       await fetchData();
-      flash("Inter-company config saved");
+      flash("Inter-company settings saved");
     } catch {
-      toast.error("Network error — the inter-company config was not saved");
+      toast.error("Network error — the inter-company settings were not saved");
     } finally {
       setSaving(false);
     }
@@ -285,8 +285,8 @@ export default function OrganisationsPage() {
           </h1>
           <p className="text-sm text-gray-500 mt-1">
             Sister companies whose letterhead can print on a supplier&apos;s
-            Purchase Order. HOOKKA is always the actual buyer / AP entity —
-            this is a frontend letterhead override.
+            Purchase Order. Only the name printed on the PO changes: in the books
+            the buyer is always HOOKKA INDUSTRIES.
           </p>
         </div>
         <div className="flex items-center gap-3">

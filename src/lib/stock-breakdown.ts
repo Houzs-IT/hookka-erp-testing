@@ -908,9 +908,9 @@ export function fgProductDetails(
     txt(label, v === undefined || v === null ? null : String(v));
 
   const advanced: string[] = [];
-  if (row.seatHeightPrices) advanced.push("Seat-height price ladder (sofa tier JSON)");
+  if (row.seatHeightPrices) advanced.push("Sofa prices by seat height");
   if (row.subAssemblies) advanced.push("Sub-assemblies");
-  if (row.pieces) advanced.push("Pieces breakdown");
+  if (row.pieces) advanced.push("Pieces");
 
   return {
     fields: [

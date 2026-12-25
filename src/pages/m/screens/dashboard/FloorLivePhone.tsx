@@ -245,7 +245,7 @@ function Legend() {
     <div role="note" aria-label="Legend" style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", padding: "0 2px", fontSize: 11.5, color: M.ink }}>
       <span style={item}><span style={{ width: 7, height: 7, borderRadius: "50%", backgroundColor: DATA.moss }} />Still in</span>
       <span style={item}><span style={{ width: 7, height: 7, borderRadius: "50%", backgroundColor: M.faint }} />Clocked out</span>
-      <span style={item}><span style={{ width: 12, height: 10, borderRadius: 3, backgroundColor: RED_ROW, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${DATA.red} 22%, ${M.card})` }} />Below 80% / non-prod over 1 h</span>
+      <span style={item}><span style={{ width: 12, height: 10, borderRadius: 3, backgroundColor: RED_ROW, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${DATA.red} 22%, ${M.card})` }} />Below 80% / non-production over 1 h</span>
     </div>
   );
 }
@@ -305,7 +305,7 @@ function FloorDayView({ day, today }: { day: string; today: string }) {
     { icon: UserCheck, label: "Still in", value: `${t.stillIn}`, fg: M.raisin, sub: "", rail: "#4F7C3A", tag: "LIVE" },
     { icon: Package, label: "Pcs done today", value: fmtPcs(t.done), fg: M.raisin, sub: "", rail: "#6B5C32", tag: "TODAY" },
     { icon: Gauge, label: "Floor efficiency", value: effText(t.effPct), fg: effColor(t.effPct), sub: overallText(t.overallPct, t.helperMinutes), rail: "#9C6F1E", tag: "SO FAR" },
-    { icon: Clock, label: "Non-prod 1h+", value: `${t.overHour}`, fg: t.overHour > 0 ? DATA.red : M.raisin, sub: "", rail: "#9A3A2D", tag: "LIVE", wide: true },
+    { icon: Clock, label: "Non-production 1h+", value: `${t.overHour}`, fg: t.overHour > 0 ? DATA.red : M.raisin, sub: "", rail: "#9A3A2D", tag: "LIVE", wide: true },
   ];
 
   return (

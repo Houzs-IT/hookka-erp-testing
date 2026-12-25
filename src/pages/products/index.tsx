@@ -1412,13 +1412,13 @@ function MaintenanceView() {
           see the change without a round-trip through the history fetch. */}
       <div className="flex items-center justify-between">
         <p className="text-xs text-[#6B7280]">
-          Centralized master data for product variants. Used by BOM, Sales Orders, and Production.
+          The lists of options for products. Used by BOM, Sales Orders and Production.
         </p>
         <div className="flex items-center gap-2">
           <button
             onClick={() => setShowHistoryDialog(true)}
             className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 border border-[#E2DDD8] rounded-md text-gray-600 hover:bg-[#FAF9F7]"
-            title="View effective-dated history of master maintenance config"
+            title="See the history of changes to these lists"
           >
             <History className="w-3.5 h-3.5" />
             View History
@@ -1484,7 +1484,7 @@ function MaintenanceView() {
       <MaintenanceConfigHistoryDialog
         open={showHistoryDialog}
         scope="master"
-        title="Master Maintenance — config history"
+        title="Master Maintenance: history of changes"
         onClose={() => setShowHistoryDialog(false)}
       />
 
@@ -2028,9 +2028,8 @@ function MaintenanceView() {
 
       {/* Info footer */}
       <div className="text-xs text-gray-400 bg-[#FAF9F7] border border-[#E2DDD8] rounded-md p-3">
-        Variants are stored server-side in D1 under{' '}
-        <code className="bg-white px-1 rounded">/api/kv-config/{VARIANTS_CONFIG_KEY}</code>.
-        Changes apply the next time BOM, SO, or Production forms are rendered.
+        These lists are shared by everyone. Changes show the next time a BOM,
+        Sales Order or Production form is opened.
       </div>
 
       {/* Toast */}
@@ -3295,7 +3294,7 @@ export default function ProductsPage() {
               title={
                 p.pendingEffectiveFrom
                   ? `Next price change effective ${p.pendingEffectiveFrom}`
-                  : "A future-dated price change is queued"
+                  : "A price change is waiting for a later date"
               }
               className="inline-flex items-center px-1.5 rounded text-[9px] font-medium bg-[#FBE4CE] text-[#B8601A] border border-[#E8B786] flex-shrink-0"
               onClick={(e) => {

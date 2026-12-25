@@ -369,7 +369,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
         });
         setShowBulkSaveDialog(false);
         toast.error(
-          `${failedIds.size} of ${results.length} updates failed: ${codes.join(", ")}. The others were saved. Your edits to the failed ones are kept; press Save to retry.`,
+          `${failedIds.size} of ${results.length} updates failed: ${codes.join(", ")}. The others were saved. Your changes to those are still here: press Save again.`,
         );
         return;
       }
@@ -666,7 +666,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
         | { success: true; data: import("@/lib/generate-customer-quotation-pdf-v2").QuotationEnvelope }
         | { success: false; error?: string };
       if (!json.success) {
-        toast.error(json.error || "Quotation API returned an error.");
+        toast.error(json.error || "The quotation could not be made. Please try again.");
         return;
       }
       // Optional: pull a kv_config('org-letterhead') override so the PDF
@@ -778,7 +778,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
         | { success: true; data: import("@/lib/generate-customer-quotation-pdf-v2").QuotationEnvelope }
         | { success: false; error?: string };
       if (!json.success) {
-        toast.error(json.error || "Quotation API returned an error.");
+        toast.error(json.error || "The quotation could not be made. Please try again.");
         return;
       }
       const defaultEmail = json.data.customer.email?.trim() || "";
@@ -1221,7 +1221,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                               </button>
                               {row.hasPendingPriceChange && (
                                 <span
-                                  title="A future-dated price change is queued for this customer"
+                                  title="A price change is waiting for a later date for this customer"
                                   className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-medium bg-[#FBE4CE] text-[#B8601A] border border-[#E8B786]"
                                 >
                                   Pending
@@ -1813,7 +1813,7 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
       title: "Copy from Master?",
       message:
         `Copy current Master Maintenance values to "${customerName}"?\n\n` +
-        `This will create a customer-specific snapshot. Future master changes will NOT flow through; you'll edit ${customerName}'s prices independently from this point on.`,
+        `This gives ${customerName} its own prices. Later changes to the master list will not change them: from now on you edit ${customerName}'s prices here.`,
     }))) return;
     setCopying(true);
     setErrorMsg("");
@@ -1971,12 +1971,12 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
               <ChevronDown className="h-4 w-4 text-[#6B5C32]" />
             )}
             <Package className="h-5 w-5 text-[#6B5C32]" />
-            {customerName} — Customer Maintenance Config
+            {customerName} : own prices
             {seeded === false && (
-              <Badge className="bg-[#FAEFCB] text-[#9C6F1E] border-[#E8D597] text-[10px]">Not seeded</Badge>
+              <Badge className="bg-[#FAEFCB] text-[#9C6F1E] border-[#E8D597] text-[10px]">No own prices yet</Badge>
             )}
             {seeded === true && (
-              <Badge className="bg-[#EEF3E4] text-[#4F7C3A] border-[#C6DBA8] text-[10px]">Snapshot</Badge>
+              <Badge className="bg-[#EEF3E4] text-[#4F7C3A] border-[#C6DBA8] text-[10px]">Own prices</Badge>
             )}
           </button>
           <div className="flex items-center gap-2 flex-wrap">
@@ -1986,7 +1986,7 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
                   variant="outline"
                   size="sm"
                   onClick={() => setShowHistoryDialog(true)}
-                  title="View effective-dated history of this customer's maintenance config"
+                  title="See the history of price changes for this customer"
                 >
                   <History className="h-3.5 w-3.5 mr-1" />
                   View History
@@ -2050,8 +2050,8 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
           </div>
         ) : seeded === null ? null : seeded === false || !config ? (
           <div className="text-center py-10 text-sm text-[#6B7280] bg-[#FAF9F7] rounded-md border border-dashed border-[#E2DDD8]">
-            <p className="mb-2">{customerName} has no customer-specific Maintenance config yet.</p>
-            <p className="text-xs">Click <strong>Copy from Master Maintenance</strong> above to seed a snapshot. After that, edits stay scoped to this customer only.</p>
+            <p className="mb-2">{customerName} has no own prices yet.</p>
+            <p className="text-xs">Click <strong>Copy from Master Maintenance</strong> above to give it its own prices. After that, your changes apply to this customer only.</p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -2363,7 +2363,7 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
       <MaintenanceConfigHistoryDialog
         open={showHistoryDialog}
         scope={scope}
-        title={`${customerName} — Maintenance config history`}
+        title={`${customerName} : history of price changes`}
         onClose={() => setShowHistoryDialog(false)}
       />
 
@@ -2666,8 +2666,8 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
               No customer-specific sofa combos yet.
             </p>
             <p className="text-xs text-[#9CA3AF]">
-              Click <b>Copy from Master</b> to snapshot the company-wide combo
-              rules into customer-specific copies that you can edit independently.
+              Click <b>Copy from Master</b> to copy the company-wide combo
+              rules for this customer, so you can edit them on their own.
             </p>
           </div>
         ) : (
@@ -4417,7 +4417,7 @@ export default function CustomersPage() {
             </CardHeader>
             <CardContent>
               {(!cust.deliveryHubs || cust.deliveryHubs.length === 0) ? (
-                <p className="text-sm text-[#9CA3AF] py-4 text-center">No delivery hubs configured</p>
+                <p className="text-sm text-[#9CA3AF] py-4 text-center">No delivery hubs yet</p>
               ) : (
                 <div className="space-y-2">
                   {cust.deliveryHubs.map((hub) => (

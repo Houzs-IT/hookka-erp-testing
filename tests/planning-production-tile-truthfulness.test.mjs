@@ -358,7 +358,7 @@ test("wip-times reads `failure` and classifies it with the shared guard", () => 
 test("all four totals tiles render '—' unless the payload was observed", () => {
   const src = wipPage();
   for (const [expr, label] of [
-    ['totals.wips.toLocaleString()', "WIPs in scope"],
+    ['totals.wips.toLocaleString()', "WIPs shown"],
     ['totals.productAppearances.toLocaleString()', "Product appearances"],
     ['fmtMinutes(totals.avgMinutes)', "Avg across WIPs"],
     ['totals.missing.toLocaleString()', "Missing BOM time"],

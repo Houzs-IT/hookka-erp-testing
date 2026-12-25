@@ -58,7 +58,7 @@ export async function uploadCncFiles(
 
   if (res.status === 503) {
     throw new Error(
-      body.error || "File storage isn't configured yet. Ask an admin to set it up.",
+      body.error || "File storage is not set up yet. Ask IT to finish it.",
     );
   }
   if (!res.ok || body.success === false) {
@@ -162,7 +162,7 @@ export async function createCncTemplate(
 
   if (res.status === 503) {
     throw new Error(
-      body.error || "File storage isn't configured yet. Ask an admin to set it up.",
+      body.error || "File storage is not set up yet. Ask IT to finish it.",
     );
   }
   if (!res.ok || body.success === false || !body.data) {

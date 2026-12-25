@@ -2463,7 +2463,7 @@ export default function InventoryPage() {
                 {Boolean(fgForm.seatHeightPrices || fgForm.subAssemblies || fgForm.pieces) && (
                   <div className="mt-3 p-3 rounded border border-dashed border-[#E2DDD8] bg-[#FAF9F7] text-[11px] text-[#6B7280]">
                     <div className="font-semibold text-[#6B5C32] mb-1">Carried over from source (not editable here — adjust on Products page after save):</div>
-                    {fgForm.seatHeightPrices ? <div>· Seat-height price ladder (sofa tier JSON)</div> : null}
+                    {fgForm.seatHeightPrices ? <div>· Sofa prices by seat height</div> : null}
                     {fgForm.subAssemblies ? <div>· Sub-assemblies</div> : null}
                     {fgForm.pieces ? <div>· Pieces breakdown</div> : null}
                   </div>
@@ -3160,8 +3160,8 @@ export default function InventoryPage() {
               </div>
               {Boolean(editFGForm.seatHeightPrices || editFGForm.subAssemblies || editFGForm.pieces) && (
                 <div className="text-xs text-[#6B7280] bg-[#FAF9F7] border border-[#E2DDD8] rounded px-3 py-2">
-                  This product also carries advanced configuration that's preserved on save:
-                  {editFGForm.seatHeightPrices ? <div>· Seat-height price ladder (sofa tier JSON)</div> : null}
+                  These settings of this product are kept when you save:
+                  {editFGForm.seatHeightPrices ? <div>· Sofa prices by seat height</div> : null}
                   {editFGForm.subAssemblies ? <div>· Sub-assemblies</div> : null}
                   {editFGForm.pieces ? <div>· Pieces breakdown</div> : null}
                 </div>
@@ -3884,7 +3884,7 @@ function BatchEditRMDialog({
       return next;
     });
     const scope = selectedIds.size > 0 ? `${selectedIds.size} selected` : `${targets.length} visible`;
-    toast.success(`Queued ${touched}/${targets.length} (${scope}). Click Save to commit.`);
+    toast.success(`Changed ${touched} of ${targets.length} (${scope}). Click Save to keep them.`);
   }
 
   async function handleSave() {

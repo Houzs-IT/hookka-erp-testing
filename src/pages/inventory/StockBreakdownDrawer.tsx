@@ -376,7 +376,7 @@ function RmReceiptsTable({
               {l.qty === null ? (
                 <span
                   className="text-[#B9B2A9]"
-                  title="This receipt has no FIFO layer left in rm_batches, so how much of it remains is not recorded."
+                  title="How much of this delivery is left was not recorded."
                 >
                   &mdash;
                 </span>
@@ -905,8 +905,8 @@ function ProductDetailsSection({
           // An operator who edits from here has to know that what they cannot
           // see is carried through untouched rather than blanked.
           <p className="mt-3 border-t border-[#F0EDE9] pt-2 text-[11px] text-[#6B7280]">
-            This product also carries advanced configuration that is preserved on
-            save: {details.advanced.join(" · ")}
+            These settings of this product are kept when you save:{" "}
+            {details.advanced.join(" · ")}
           </p>
         )}
       </div>

@@ -118,7 +118,7 @@ export function useSalesOrderActions({
           title: "Cannot confirm",
           intro: "These products have no WIP components in their BOM yet:",
           items: bad.map((p) => `${p.productCode}: ${p.productName}`),
-          foot: "Fill in their WIP components under Products → BOM first, then retry. The order stays in DRAFT.",
+          foot: "Fill in their WIP components under Products → BOM first, then try again. The order stays in DRAFT.",
         });
       } else notify(serverWords(r.error, r.status, "Failed to confirm order"), "error");
       return;

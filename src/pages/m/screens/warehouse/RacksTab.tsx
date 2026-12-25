@@ -156,7 +156,7 @@ export function RacksTab({
           {shown.length === 0 ? (
             <MobileCard radius={16} style={{ padding: 20, marginTop: 10 }}>
               <div style={{ color: M.muted, fontSize: 13, textAlign: "center" }}>
-                {loading ? "Loading racks…" : filter === "ALL" ? "No racks configured." : `No ${STATUS_LABEL[filter].toLowerCase()} racks.`}
+                {loading ? "Loading racks…" : filter === "ALL" ? "No racks set up yet." : `No ${STATUS_LABEL[filter].toLowerCase()} racks.`}
               </div>
             </MobileCard>
           ) : (

@@ -2916,7 +2916,7 @@ function EmployeeMasterTab({
       return;
     }
     if (draft.efficiencyThresholdPct < 0 || draft.efficiencyThresholdPct > 100) {
-      toast.error("Efficiency threshold must be between 0 and 100.");
+      toast.error("Efficiency target must be between 0 and 100.");
       return;
     }
     if (draft.efficiencyAllowanceSen < 0) {
@@ -4285,7 +4285,7 @@ function EfficiencyOverviewTab({
               <span className="font-semibold">{row.totalHours.toFixed(1)}h</span>
               <span
                 className="ml-1 text-[10px] text-[#9CA3AF]"
-                title={`${row.daysWithEntries} day${row.daysWithEntries === 1 ? "" : "s"} with working_hour_entries in the selected range`}
+                title={`${row.daysWithEntries} day${row.daysWithEntries === 1 ? "" : "s"} with hours entered in the selected range`}
               >
                 ({row.daysWithEntries}d)
               </span>
@@ -4453,7 +4453,7 @@ function EfficiencyOverviewTab({
                 className="text-[#D1D5DB] tabular-nums"
                 title={
                   row.daysWithEntries === 0
-                    ? "No working_hour_entries logged for this worker in the selected range"
+                    ? "No hours entered for this worker in the selected range"
                     : "All hours in non-production depts (Warehousing / Repair / Maintenance / Shortfall)"
                 }
               >
@@ -4472,7 +4472,7 @@ function EfficiencyOverviewTab({
           return (
             <span
               className={`font-semibold tabular-nums ${cls}`}
-              title={`${formatHours(prodMins)} production (job_cards) / ${prodHours.toFixed(1)}h in production depts (working_hour_entries, ${row.daysWithEntries}d entered)`}
+              title={`${formatHours(prodMins)} of finished job cards / ${prodHours.toFixed(1)}h entered in production departments (${row.daysWithEntries} days)`}
             >
               {pct.toFixed(1)}%
             </span>
@@ -7294,7 +7294,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
       !(await confirm({
         title: `Re-generate payslips for ${months[selectedMonth - 1]} ${selectedYear}?`,
         message:
-          "All current DRAFT rows for this period will be deleted and recomputed from the latest worker master-data (statutory toggles, salary, OT multiplier). APPROVED rows stay untouched.",
+          "All DRAFT payslips for this period will be deleted and worked out again from the latest staff details (statutory settings, salary, OT rate). APPROVED payslips stay as they are.",
         confirmLabel: "Re-generate",
         tone: "danger",
       }))
@@ -7889,7 +7889,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
                   variant="outline"
                   onClick={regeneratePayslips}
                   disabled={generating}
-                  title="Wipe this period's DRAFT rows and recompute from current worker master-data (statutory toggles, salary, OT multiplier). APPROVED rows are protected."
+                  title="Work out this period's DRAFT payslips again from the current staff details (statutory settings, salary, OT rate). APPROVED payslips are protected."
                 >
                   <DollarSign className="h-4 w-4" />
                   {generating ? "Regenerating..." : "Regenerate"}
@@ -8027,7 +8027,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
                             ? <span>−{formatCurrency(r.shortHourDeductionSen ?? 0)}{r.lateDays && r.lateDays.length > 0 ? <span className="text-[10px] text-[#9CA3AF]"> ({r.lateDays.length}d)</span> : null}</span>
                             : "-"}
                         </td>
-                        <td className="h-10 px-3 text-right whitespace-nowrap text-[#9A3A2D]" title="Part-month (legacy months only): payslips stored before the unified rule, paid for days served">
+                        <td className="h-10 px-3 text-right whitespace-nowrap text-[#9A3A2D]" title="Part month (older months only): payslips saved before the single rule, paid for the days worked">
                           {prorationSenOf(r) > 1 ? `−${formatCurrency(prorationSenOf(r))}` : "-"}
                         </td>
                         <td className="h-10 px-2 text-right whitespace-nowrap">{r.otWeekdayHours}h</td>
@@ -8388,13 +8388,13 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
               </div>
               <div>
                 <p className="font-semibold text-[#1F1D1B] mb-1">Allowance & statutory</p>
-                <p>Efficiency allowance: flat amount on target · Leadership allowance: flat amount pro-rated by attendance (both per worker, Employee Master) · EPF {payRulesToday.epfEmployeePct}%/{payRulesToday.epfEmployerPct}% · SOCSO RM{(payRulesToday.socsoEmployeeSen / 100).toFixed(2)}/{(payRulesToday.socsoEmployerSen / 100).toFixed(2)} · EIS RM{(payRulesToday.eisEmployeeSen / 100).toFixed(2)}/{(payRulesToday.eisEmployerSen / 100).toFixed(2)} (per-worker toggle).</p>
+                <p>Efficiency allowance: flat amount on target · Leadership allowance: flat amount pro-rated by attendance (both per worker, Employee Master) · EPF {payRulesToday.epfEmployeePct}%/{payRulesToday.epfEmployerPct}% · SOCSO RM{(payRulesToday.socsoEmployeeSen / 100).toFixed(2)}/{(payRulesToday.socsoEmployerSen / 100).toFixed(2)} · EIS RM{(payRulesToday.eisEmployeeSen / 100).toFixed(2)}/{(payRulesToday.eisEmployerSen / 100).toFixed(2)} (set for each worker).</p>
               </div>
             </div>
             {/* One tidy "where to adjust" strip instead of a 7th box hanging
                 under the grid (owner 2026-06-11: the panel read messy). */}
             <div className="mt-3 border-t border-[#E2DDD8] pt-2 text-xs text-[#4B5563]">
-              <p><b className="text-[#1F1D1B]">Where to adjust</b> — <b>per worker</b> (salary with effective date · Working days/month · Hours/day · OT multiplier · statutory toggles · allowance): Employee Master · <b>public holidays</b>: the Public Holidays panel · <b>everything else</b> (divisor choices, shift, lunch, grace, OT ×, statutory rates): schedule a change below — it takes effect ON its date.</p>
+              <p><b className="text-[#1F1D1B]">Where to adjust</b> — <b>per worker</b> (salary with effective date · Working days/month · Hours/day · OT multiplier · statutory settings · allowance): Employee Master · <b>public holidays</b>: the Public Holidays panel · <b>everything else</b> (divisor choices, shift, lunch, grace, OT ×, statutory rates): schedule a change below — it takes effect ON its date.</p>
             </div>
             <div className="mt-3 border-t border-[#E2DDD8] pt-2 text-xs text-[#4B5563]">
               <div className="flex items-center justify-between flex-wrap gap-2">
@@ -8475,7 +8475,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
                             </select>
                           </label>
                           <label className="text-[11px] text-[#6B7280]">
-                            Fixed ÷ / fallback
+                            Hours to divide by
                             <Input
                               type="number"
                               value={ruleDraft.rateHoursPerDay ?? ""}
@@ -8867,7 +8867,7 @@ function DepartmentsManager({
             <Input type="color" value={draft.color} onChange={(e) => setDraft((d) => ({ ...d, color: e.target.value }))} className="h-8 text-xs" />
           </div>
           <div>
-            <label className="text-xs text-[#6B7280] flex items-center gap-1" title="Production depts require a Sofa/Bedframe/Accessory category on each working_hour_entries row">
+            <label className="text-xs text-[#6B7280] flex items-center gap-1" title="Production departments need a Sofa, Bedframe or Accessory category on every hours entry">
               <input type="checkbox" checked={draft.isProduction} onChange={(e) => setDraft((d) => ({ ...d, isProduction: e.target.checked }))} />
               Production
             </label>
@@ -8959,7 +8959,7 @@ function DepartmentsManager({
         </table>
       </div>
       <p className="mt-2 text-xs text-[#6B7280]">
-        Code is immutable after creation (it's used as a soft FK by workers / working_hour_entries). Delete is blocked if any worker is still assigned to the dept — reassign them first.
+        The code cannot be changed after the department is made: staff and hour records point to it. It cannot be deleted while staff are still in it. Move them first.
       </p>
     </div>
   );
@@ -10493,7 +10493,7 @@ function LaborCostTab({
           )}
           {" "}Total incl. overhead = {formatCurrency(totalLaborCostSen)}.
           {" · "}
-          Revenue is recognized when items complete UPHOLSTERY (production-completion bucket); labor at the day work happens.
+          Revenue is recognized when items complete UPHOLSTERY ; labor at the day work happens.
           Per-row Department Revenue is the order&apos;s full value on the day this department&apos;s last card for it
           closes — the same figure as Dashboard › Department Revenue and Floor Live (each department books the full
           order, so rows do not add up to the total). Treat any single-month ratio as a leading indicator, not a closed P&amp;L.

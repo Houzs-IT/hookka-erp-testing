@@ -134,7 +134,7 @@ export function RawMaterialSelect({
                   <span className="text-[10px] px-1.5 py-0.5 bg-[#E0EDF0] text-[#3E6570] rounded font-semibold border border-[#A8CAD2]">from SO</span>
                   <span className="text-xs font-medium text-[#3E6570]">Fabric (follow sales order)</span>
                 </div>
-                <div className="text-[10px] text-gray-500 mt-0.5">Resolves to SO item fabricCode at production time</div>
+                <div className="text-[10px] text-gray-500 mt-0.5">The fabric is taken from the order line</div>
               </button>
               <button
                 onClick={() => { onSelectAutoDetect!("LEG"); setOpen(false); }}
@@ -144,7 +144,7 @@ export function RawMaterialSelect({
                   <span className="text-[10px] px-1.5 py-0.5 bg-[#E0EDF0] text-[#3E6570] rounded font-semibold border border-[#A8CAD2]">from SO</span>
                   <span className="text-xs font-medium text-[#3E6570]">Leg (follow sales order)</span>
                 </div>
-                <div className="text-[10px] text-gray-500 mt-0.5">Resolves to SO item legHeightInches at production time</div>
+                <div className="text-[10px] text-gray-500 mt-0.5">The leg height is taken from the order line</div>
               </button>
             </div>
           )}

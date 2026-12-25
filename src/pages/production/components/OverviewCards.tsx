@@ -15,6 +15,7 @@ import {
   type StageKind,
 } from "../utils";
 import { ProductDetailLine } from "./ProductDetailLine";
+import { specialWords } from "@/lib/special-order-surcharge";
 
 // Production Overview "Cards" view: one card per work order = a one-line
 // header (order metadata) over a row of stage tiles (label, status pill,
@@ -186,9 +187,9 @@ export function WorkOrderHeader({
         {order.specialOrder && (
           <span
             className="rounded-md bg-[#FBEAE7] px-2 py-0.5 text-[11px] font-semibold text-[#991B1B] truncate max-w-[160px] @max-4xl:max-w-[90px]"
-            title={order.specialOrder}
+            title={specialWords(order.specialOrder)}
           >
-            {order.specialOrder}
+            {specialWords(order.specialOrder)}
           </span>
         )}
         <span className={BADGE}>Qty: <b className="text-[#1F1D1B]">{order.quantity}</b></span>

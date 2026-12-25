@@ -258,7 +258,7 @@ export default function ServiceOrderDetailPage() {
               {statusLabel(null, order.status)}
             </span>
             {order.mode ? (
-              <Badge>{order.mode}</Badge>
+              <Badge>{statusLabel(null, order.mode)}</Badge>
             ) : (
               <span className="text-[10px] uppercase px-2 py-0.5 rounded bg-[#F4EFE3] text-[#6B5C32] border border-[#E2DDD8]">
                 Mode pending
@@ -634,7 +634,7 @@ function ReturnRow({
         {ret.productCode || "—"}
       </td>
       <td className="py-2 px-2">
-        <Badge>{ret.condition}</Badge>
+        <Badge>{statusLabel("returncondition", ret.condition)}</Badge>
         {ret.condition === "REPAIRABLE" && ret.repairedAt && (
           <div className="text-[10px] text-[#6B7280] mt-0.5">
             Repaired {dateLabel(ret.repairedAt)}
@@ -819,9 +819,9 @@ function LogReturnModal({
           />
         </div>
         <div className="text-[11px] text-[#6B7280] bg-[#FAF9F7] border border-[#E2DDD8] rounded p-2">
-          The unit will land as PENDING_DECISION. After inspection, mark it
-          REPAIRABLE (and record the repair) or SCRAPPED (and link to a
-          stock adjustment).
+          The unit is recorded as waiting for a decision. After checking it, mark
+          it as can be repaired (and record the repair) or thrown away (and link
+          to a stock adjustment).
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="outline" size="sm" onClick={onClose} disabled={submitting}>

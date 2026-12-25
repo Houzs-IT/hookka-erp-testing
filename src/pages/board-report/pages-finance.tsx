@@ -223,7 +223,7 @@ export function LabourPage({ r }: P) {
           </div>
           <table className="brp-table">
             <thead>
-              <tr><th>Department</th><th>Labour</th><th>Share of payroll</th><th>% of total prod. revenue</th><th>% of own prod. revenue</th><th>Last month</th><th>Forecast</th><th>vs forecast</th></tr>
+              <tr><th>Department</th><th>Labour</th><th>Share of payroll</th><th>% of total production revenue</th><th>% of own production revenue</th><th>Last month</th><th>Forecast</th><th>vs forecast</th></tr>
             </thead>
             <tbody>
               {d.depts.map((x) => (

@@ -41,6 +41,7 @@ import type { SalesOrder, SOStatus, Customer } from "@/types";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { progressLabel } from "@/lib/order-progress";
 import { deptLabel, statusLabel } from "@/lib/status-labels";
+import { specialWords } from "@/lib/special-order-surcharge";
 
 type LinkedPO = {
   id: string;
@@ -761,7 +762,7 @@ export default function SalesOrderDetailPage() {
   // "production 还没开始 edit 不到"), so say which department holds it.
   const productionStartedLocked = eligibilityResp?.reason === "production_started";
   const productionStartedReason = productionStartedLocked
-    ? `Locked — ${eligibilityResp?.startedDept || "a department"} job card is ${(eligibilityResp?.jcStatus || "started").replace(/_/g, " ").toLowerCase()}${eligibilityResp?.completedAt ? ` (completed ${formatDate(eligibilityResp.completedAt)})` : ""}. Editing would rebuild production orders over that work.`
+    ? `Locked — ${eligibilityResp?.startedDept ? deptLabel(eligibilityResp.startedDept) : "a department"} job card is ${statusLabel("jobcard", eligibilityResp?.jcStatus || "started").toLowerCase()}${eligibilityResp?.completedAt ? ` (completed ${formatDate(eligibilityResp.completedAt)})` : ""}. Editing would rebuild production orders over that work.`
     : "";
 
   // Override-Lock modal state. Only ADMIN / SUPER_ADMIN see the trigger
@@ -1337,7 +1338,7 @@ export default function SalesOrderDetailPage() {
               ))}
             </ul>
             <p className="text-xs text-[#6B7280]">
-              Fill in their WIP components in Products &rarr; BOM first, then retry. The order remains in DRAFT status.
+              Fill in their WIP components in Products &rarr; BOM first, then try again. The order remains in DRAFT status.
             </p>
             <div className="flex justify-end gap-3">
               {bomError.incompleteProducts.length === 1 && (
@@ -1485,8 +1486,8 @@ export default function SalesOrderDetailPage() {
                   disabled
                   title={
                     eligibilityResp?.earliestJcDueDate && eligibilityResp?.cutoffDate
-                      ? `Locked — first JC dueDate ${eligibilityResp.earliestJcDueDate} is within the 2-day cutoff (${eligibilityResp.cutoffDate}).`
-                      : "Locked — within production window."
+                      ? `Locked: the first job card is due on ${eligibilityResp.earliestJcDueDate}, less than 2 days away.`
+                      : "Locked: this order is already close to production."
                   }
                 >
                   <Edit className="h-4 w-4" /> Edit (locked)
@@ -1545,13 +1546,11 @@ export default function SalesOrderDetailPage() {
               </button>
             </div>
             <p className="text-sm text-[#374151]">
-              Earliest JC dueDate is{" "}
+              The first job card is due on{" "}
               <span className="font-mono">{eligibilityResp?.earliestJcDueDate || "—"}</span>
-              , within the 2-day cutoff (
-              <span className="font-mono">{eligibilityResp?.cutoffDate || "—"}</span>
-              ). Editing past this point may cause material orders or cutting
-              plans to drift out of sync with live job cards. Reason for
-              override:
+              , less than 2 days away. If you change the order now, the materials
+              ordered and the cutting plans may no longer match it. Why do you
+              need to change it?
             </p>
             <textarea
               value={overrideModal.reason}
@@ -2193,7 +2192,7 @@ export default function SalesOrderDetailPage() {
                           {(item.gapInches ?? 0) > 0 && <span className="text-xs bg-[#E0EDF0] text-[#3E6570] px-1.5 py-0.5 rounded">Gap {item.gapInches}&quot;</span>}
                           {(item.divanHeightInches ?? 0) > 0 && <span className="text-xs bg-[#F1E6F0] text-[#6B4A6D] px-1.5 py-0.5 rounded">Divan {item.divanHeightInches}&quot;</span>}
                           {(item.legHeightInches ?? 0) > 0 && <span className="text-xs bg-[#FAEFCB] text-[#9C6F1E] px-1.5 py-0.5 rounded">Leg {item.legHeightInches}&quot;</span>}
-                          {item.specialOrder && <span className="text-xs bg-[#F9E1DA] text-[#9A3A2D] px-1.5 py-0.5 rounded">{item.specialOrder.replace(/_/g, " ")}</span>}
+                          {item.specialOrder && <span className="text-xs bg-[#F9E1DA] text-[#9A3A2D] px-1.5 py-0.5 rounded">{specialWords(item.specialOrder)}</span>}
                           {!(item.gapInches && item.gapInches > 0) && !(item.divanHeightInches && item.divanHeightInches > 0) && !(item.legHeightInches && item.legHeightInches > 0) && !item.specialOrder && <span className="text-xs text-[#9CA3AF]">-</span>}
                         </div>
                         {/* Surcharge price annotations */}
@@ -2206,7 +2205,7 @@ export default function SalesOrderDetailPage() {
                               <span className="text-xs text-[#9C6F1E]">{item.divanPriceSen > 0 && "· "}Leg {item.legHeightInches}&quot;: +RM {(item.legPriceSen / 100).toFixed(2)}</span>
                             )}
                             {item.specialOrderPriceSen > 0 && (
-                              <span className="text-xs text-[#9A3A2D]">{(item.divanPriceSen > 0 || item.legPriceSen > 0) && "· "}{item.specialOrder?.replace(/_/g, " ")}: +RM {(item.specialOrderPriceSen / 100).toFixed(2)}</span>
+                              <span className="text-xs text-[#9A3A2D]">{(item.divanPriceSen > 0 || item.legPriceSen > 0) && "· "}{specialWords(item.specialOrder)}: +RM {(item.specialOrderPriceSen / 100).toFixed(2)}</span>
                             )}
                           </div>
                         )}

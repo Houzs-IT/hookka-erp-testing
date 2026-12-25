@@ -816,7 +816,7 @@ export function AssistantSlideOver({ open, onClose }: AssistantSlideOverProps) {
         return;
       }
       if (!res.body) {
-        setError("No response body");
+        setError("No answer came back. Try again in a minute.");
         setBusy(false);
         return;
       }

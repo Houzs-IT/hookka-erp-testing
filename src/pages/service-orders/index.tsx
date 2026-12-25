@@ -151,8 +151,8 @@ export default function ServiceOrdersListPage() {
           <h1 className="text-xl font-bold text-[#1F1D1B]">Repair Orders</h1>
           <p className="text-xs text-[#6B7280]">
             Service Orders — customer-reported defects on shipped Sales / Consignment
-            orders. Three resolution modes: REPRODUCE (new PO), STOCK_SWAP
-            (pull from FG), REPAIR (fix returned unit).
+            orders. Three ways to solve one: Reproduce (make it again), Stock Swap
+            (take one from finished goods), Repair (fix the returned unit).
           </p>
         </div>
         <Button
@@ -268,7 +268,7 @@ export default function ServiceOrdersListPage() {
                         <span className="text-[#5A5550]">{o.sourceNo || "—"}</span>
                       </td>
                       <td className="py-2 px-2">{o.customerName}</td>
-                      <td className="py-2 px-2 text-xs">{o.mode}</td>
+                      <td className="py-2 px-2 text-xs">{statusLabel(null, o.mode)}</td>
                       <td className="py-2 px-2">
                         <span
                           className={`text-[10px] uppercase px-2 py-0.5 rounded ${STATUS_COLOR[o.status] ?? "bg-[#F4EFE3]"}`}
@@ -1128,7 +1128,7 @@ function CreateServiceOrderModal({
               rows={2}
               value={preventionAction}
               onChange={(e) => setPreventionAction(e.target.value)}
-              placeholder="What's the action so the next batch doesn't have this? (e.g. 'Add fabric-code scan to FAB_CUT job-card flow')"
+              placeholder="What's the action so the next batch doesn't have this? (e.g. 'Scan the fabric code before cutting')"
               className="mt-2 w-full rounded border border-[#E2DDD8] bg-white px-2 py-1.5 text-sm"
             />
           </div>

@@ -928,7 +928,7 @@ function CleanupReportCard() {
             )}
             {data.rmWithoutGroup.length > 0 && (
               <div>
-                <p className="text-xs font-semibold text-[#9A3A2D] mb-1">Raw materials with no stock group ({data.rmWithoutGroup.length}) — fall to {data.defaultRmAccount.stock}; set itemGroup:</p>
+                <p className="text-xs font-semibold text-[#9A3A2D] mb-1">Raw materials with no stock group ({data.rmWithoutGroup.length}) — fall to {data.defaultRmAccount.stock}. Set the stock group on each:</p>
                 <div className="flex flex-wrap gap-2">
                   {data.rmWithoutGroup.slice(0, 40).map((r) => (
                     <span key={r.itemCode} className="inline-flex items-center rounded-full border border-[#E2DDD8] bg-white px-2 py-0.5 text-xs"><span className="tabular-nums text-[#6B7280] mr-1">{r.itemCode}</span>{r.name}</span>
@@ -4830,7 +4830,7 @@ function ARTab({ arData, arOpening }: { arData: ARAgingEntry[]; arOpening?: Open
         </ReportToolbar>
       </FinanceTitleActions>
       {at.isPast && (
-        <StatusBanner done={false} title={"As at " + formatDateDMY(at.asOf)} sub={pastLoading ? "Loading…" : "Every invoice rolled back from today by what was received or noted after that date."} />
+        <StatusBanner done={false} title={"As at " + formatDateDMY(at.asOf)} sub={pastLoading ? "Loading…" : "Every invoice as it stood on that date: what was received or noted after it is taken back out."} />
       )}
       <KpiCards
         items={at.isPast ? [
@@ -5800,7 +5800,7 @@ function APTab({ apData }: { apData: APAgingEntry[]; onRefresh: () => void }) {
         </ReportToolbar>
       </FinanceTitleActions>
       {at.isPast && (
-        <StatusBanner done={false} title={"As at " + formatDateDMY(at.asOf)} sub={pastLoading ? "Loading…" : "Every bill and drawdown rolled back from today by what was paid or repaid after that date."} />
+        <StatusBanner done={false} title={"As at " + formatDateDMY(at.asOf)} sub={pastLoading ? "Loading…" : "Every bill and drawdown as it stood on that date: what was paid or repaid after it is taken back out."} />
       )}
       <KpiCards
         items={at.isPast ? [
@@ -12845,7 +12845,7 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
         </Button>
       </FinanceTitleActions>
       {migrationMissing && (
-        <Card><CardContent className="p-4 text-sm text-[#9A3A2D]">Migration 0159 not applied yet — run the paste-version SQL first.</CardContent></Card>
+        <Card><CardContent className="p-4 text-sm text-[#9A3A2D]">This part is not set up yet. Ask IT to finish it.</CardContent></Card>
       )}
       {footerOpen && (
         <Card>
@@ -13270,7 +13270,7 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
                   <section className="rounded-md border border-[#E2DDD8] bg-white">
                     <div className={sectionHead}>
                       <span>Lines</span>
-                      {!editingRow && <ScanPrefillButton label={pendingScanFiles.length ? "Add another receipt (OCR)" : "Scan bill (OCR)"} allDocs onResult={applyScan} />}
+                      {!editingRow && <ScanPrefillButton label={pendingScanFiles.length ? "Add another receipt" : "Scan bill"} allDocs onResult={applyScan} />}
                       <span className="normal-case font-normal text-[#6B7280] tracking-normal">{lines.length} line{lines.length === 1 ? "" : "s"} · total {pvMoneyError ? "—" : formatCurrency(totalSen)}</span>
                     </div>
                     <div className="p-4 space-y-3">
@@ -15134,10 +15134,10 @@ function LaborTab({ accounts }: { accounts: ChartOfAccount[] }) {
       {showMap && (
         <Card>
           <CardContent className="p-4 space-y-3">
-            <p className="text-xs text-[#6B7280]">Each department's labour posts to the chosen account. Departments not listed use the fallback. Add a row by typing the department code exactly as it appears in the preview.</p>
+            <p className="text-xs text-[#6B7280]">Each department's labour posts to the chosen account. Departments not listed use the default account. Add a row by typing the department code exactly as it appears in the preview.</p>
             <div className="flex flex-wrap items-end gap-3">
               <div>
-                <label className="text-xs font-medium text-[#6B7280] mb-1 block">Fallback (all unlisted depts)</label>
+                <label className="text-xs font-medium text-[#6B7280] mb-1 block">Default account (departments not listed)</label>
                 <select value={map.fallback} onChange={(e) => setMap({ ...map, fallback: e.target.value })} className={`${selCls} w-72`}>
                   {costAccounts.map((a) => <option key={a.code} value={a.code}>{a.code} {a.name}</option>)}
                 </select>
@@ -15648,7 +15648,7 @@ function FixedAssetsTab({ accounts }: { accounts: ChartOfAccount[] }) {
         </ReportToolbar>
       </FinanceTitleActions>
       {migrationMissing && (
-        <Card><CardContent className="p-4 text-sm text-[#9A3A2D]">Migration 0161 not applied yet — run the paste-version SQL first.</CardContent></Card>
+        <Card><CardContent className="p-4 text-sm text-[#9A3A2D]">This part is not set up yet. Ask IT to finish it.</CardContent></Card>
       )}
 
       {(faCurrent || showForm) && (
@@ -15909,13 +15909,13 @@ function CashPosTfPanel({ rows, date, scope, onScope }: { rows: CashPosTfRow[]; 
           <button
             onClick={() => onScope(!scope)}
             className="rounded-full border border-[#E2DDD8] px-2 py-0.5 text-[11px] text-[#6B7280] hover:border-[#6B5C32] cursor-pointer"
-            title="Switch scope"
+            title="Switch between due by month end and all outstanding"
           >
             {scope ? "Due by month end" : "All outstanding"} ⇄
           </button>
         </div>
         {rows.length === 0 ? (
-          <div className="px-4 py-5 text-sm text-[#9CA3AF]">Nothing in this scope ✓</div>
+          <div className="px-4 py-5 text-sm text-[#9CA3AF]">Nothing to show ✓</div>
         ) : (
           <table className="w-full text-sm">
             <tbody>
@@ -15997,13 +15997,13 @@ function CashPosPartyPanel({ title, rows, amountOf, scopeLabel, scopeAlt, scope,
           <button
             onClick={() => onScope(!scope)}
             className="rounded-full border border-[#E2DDD8] px-2 py-0.5 text-[11px] text-[#6B7280] hover:border-[#6B5C32] cursor-pointer"
-            title="Switch scope"
+            title="Switch between due by month end and all outstanding"
           >
             {scope ? scopeLabel : scopeAlt} ⇄
           </button>
         </div>
         {months.length === 0 && collapsedCount === 0 ? (
-          <div className="px-4 py-5 text-sm text-[#9CA3AF]">Nothing in this scope ✓</div>
+          <div className="px-4 py-5 text-sm text-[#9CA3AF]">Nothing to show ✓</div>
         ) : (
           <table className="w-full text-sm">
             <tbody>
@@ -16505,7 +16505,7 @@ function DailyCashTab() {
                 <span className={`text-xl font-bold tabular-nums ${netAfterSen >= 0 ? "text-[#27500A]" : "text-[#9A3A2D]"}`}>{formatCurrency(netAfterSen)}</span>
               </div>
               <div className="text-[11px] text-[#9CA3AF] text-right mt-0.5">
-                = available {formatCurrency(cur.totalAvailableSen)} − to repay {formatCurrency(repayShownSen)}{tfShownSen ? ` − trade finance ${formatCurrency(tfShownSen)}` : ""} + to receive {formatCurrency(recvShownSen)} (current scopes)
+                = available {formatCurrency(cur.totalAvailableSen)} − to repay {formatCurrency(repayShownSen)}{tfShownSen ? ` − trade finance ${formatCurrency(tfShownSen)}` : ""} + to receive {formatCurrency(recvShownSen)} (as picked above)
               </div>
             </CardContent>
           </Card>
@@ -17102,7 +17102,7 @@ function CashBookTab({ accounts }: { accounts: ChartOfAccount[] }) {
       </Card>
 
       {data?.migrationMissing && (
-        <Card><CardContent className="p-4 text-sm text-[#9A3A2D]">Migration 0160 not applied yet — run the paste-version SQL first.</CardContent></Card>
+        <Card><CardContent className="p-4 text-sm text-[#9A3A2D]">This part is not set up yet. Ask IT to finish it.</CardContent></Card>
       )}
 
       {preview && (
@@ -17319,10 +17319,10 @@ function CashBookTab({ accounts }: { accounts: ChartOfAccount[] }) {
                 First row is a header
               </label>
               <span className="text-sm text-[#6B7280] pb-2">
-                {parsedRows.length} rows parsed · net {formatCurrency(parsedRows.reduce((s, r) => s + r.amountSen, 0))}
+                {parsedRows.length} rows read · net {formatCurrency(parsedRows.reduce((s, r) => s + r.amountSen, 0))}
                 {unreadableAmtRows > 0 && (
                   <span className="block text-[11px] text-[#9A3A2D]">
-                    {unreadableAmtRows} dated row{unreadableAmtRows === 1 ? "" : "s"} had an amount this parser could not read and {unreadableAmtRows === 1 ? "was" : "were"} skipped — check the column mapping before importing.
+                    {unreadableAmtRows} dated row{unreadableAmtRows === 1 ? "" : "s"} had an amount that could not be read and {unreadableAmtRows === 1 ? "was" : "were"} skipped — check the column mapping before importing.
                   </span>
                 )}
               </span>
@@ -18004,8 +18004,7 @@ function OpeningBalanceTab({ accounts, onRefresh }: { accounts: ChartOfAccount[]
       {data?.migrationMissing && (
         <Card>
           <CardContent className="p-4 text-sm text-[#9A3A2D]">
-            Migration 0158 (isOpening column) has not been applied yet — the AR/AP opening
-            sections will not work until it runs. Ask for the paste-version SQL.
+            The opening balances for money owed to us and by us are not set up yet. Ask IT to finish it.
           </CardContent>
         </Card>
       )}
@@ -18588,7 +18587,7 @@ function GroupByCompanyCard({ period, options }: { period: string; options: Comp
               </div>
             )}
             <p className="mt-2 text-[11px] text-[#B4B2A9]">
-              Each row = that company scoped via ?orgId=. Today all data sits under HOOKKA, so sister companies read near-zero until their books are posted. The consolidated statement below is unchanged.
+              Each row is one company. Today all data sits under HOOKKA, so sister companies read near zero until their books are posted. The combined statement below is unchanged.
             </p>
           </div>
         )}

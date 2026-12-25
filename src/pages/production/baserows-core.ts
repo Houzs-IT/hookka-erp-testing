@@ -11,6 +11,7 @@
 
 import type { JobCard, ProductionOrder, DeptRow, DeptSched, PrevState } from "./types";
 import { jcMinutesTotal } from "../../lib/job-card-minutes";
+import { specialWords } from "@/lib/special-order-surcharge";
 
 // A Fab Cut / Fab Sew row that gets NO sticker of its own: a sofa's Back
 // Cushion / Armrest / Headrest is sewn with the base, so the BASE sticker
@@ -502,7 +503,7 @@ export const buildBaseRows = (
         // badge, the merged cutting-schedule print total). NOT the order
         // quantity.
         piecesToCut: (jc as JobCard & { wipQty?: number }).wipQty ?? o.quantity ?? 0,
-        specialOrder: (jc.departmentCode === "FAB_CUT" && o.groupSpecialOrder) || o.specialOrder || "",
+        specialOrder: specialWords((jc.departmentCode === "FAB_CUT" && o.groupSpecialOrder) || o.specialOrder),
         // Per-jc production time (minutes), TOTAL = per-unit × wipQty so the
         // sheet column shows hours of work, not per-piece. Populated on every
         // dept sheet — the FAB_CUT merge step below aggregates this across

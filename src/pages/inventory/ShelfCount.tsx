@@ -14,6 +14,7 @@ import type { FgVariant } from "@/lib/fg-stock";
 import { fgVariantColumns } from "./fg-variant-columns";
 import { narrowShelf, without } from "./shelf-filter";
 import { SPARE_WIP_DEPT_LABEL as DEPT } from "@/lib/spare-wip-options";
+import { specialWords } from "@/lib/special-order-surcharge";
 
 type ShelfRow = Partial<FgVariant> & { id: string; code: string; name: string; dept: string; forOrdersQty: number; deadStockQty: number | null; systemQty: number; orders: string[]; step?: number; wipType?: string };
 type Row = ShelfRow & { diff: number | null };
@@ -81,7 +82,7 @@ export function ShelfCount({ kind, canSave, counted, setCounted, saving, setSavi
     ...(kind === "WIP" ? [
       { key: "category", label: "Category", width: "105px", sortable: true },
       { key: "wipType", label: "Part", width: "110px", sortable: true },
-      { key: "specialOrder", label: "Special", width: "170px", sortable: true, render: (_v: unknown, r: Row) => <span className="text-sm text-[#4B5563]">{r.specialOrder || "—"}</span> },
+      { key: "specialOrder", label: "Special", width: "170px", sortable: true, render: (_v: unknown, r: Row) => <span className="text-sm text-[#4B5563]">{specialWords(r.specialOrder) || "—"}</span> },
       { key: "forOrdersQty", label: "Made for orders", width: "130px", align: "right" as const, sortable: true },
       { key: "deadStockQty", label: "Dead stock", width: "110px", align: "right" as const, sortable: true },
     ] : []),

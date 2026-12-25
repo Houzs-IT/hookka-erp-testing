@@ -1,3 +1,4 @@
+import { NUMBERS_NOT_LOADED } from "@/lib/load-failures";
 import { useMemo, useState } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -112,7 +113,7 @@ export function ServiceView({
     return (
       <Card>
         <CardContent className="p-3 text-sm text-[#6B7280]">
-          Service data isn't available: {data.availability?.service?.reason ?? "the feed has no service section yet (try again in a minute)."}
+          Service: {NUMBERS_NOT_LOADED}
         </CardContent>
       </Card>
     );

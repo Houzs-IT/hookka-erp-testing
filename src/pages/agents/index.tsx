@@ -319,7 +319,7 @@ export default function AgentConsolePage() {
     const ok = await confirm({
       title: next ? "Pause agent" : "Resume agent",
       message: next
-        ? `${AGENT_LABEL[a.id]} will stop running automatically (cron + generation). You can still trigger runs manually.`
+        ? `${AGENT_LABEL[a.id]} will stop running by itself. You can still start a run yourself.`
         : `${AGENT_LABEL[a.id]} will resume its automatic runs.`,
       confirmLabel: next ? "Pause" : "Resume",
       danger: next,
@@ -522,7 +522,7 @@ export default function AgentConsolePage() {
                 <div className="mt-1 text-[11px] text-[#6B7280]">
                   Your verdicts: {review.production.decisions.approved} approved ·{" "}
                   {review.production.decisions.rejected} rejected ·{" "}
-                  {review.production.decisions.rolledBack} rolled back
+                  {review.production.decisions.rolledBack} undone
                 </div>
               </div>
               <div className="rounded-md border border-[#E2DDD8] bg-[#FAF9F7] px-3 py-2">
@@ -697,7 +697,7 @@ export default function AgentConsolePage() {
                       value: production.today?.pendingProposals ?? 0,
                     },
                     {
-                      label: "Pending parameter proposals",
+                      label: "Suggested settings waiting for you",
                       value: production.pendingConfigProposals,
                     },
                     {
@@ -789,8 +789,8 @@ export default function AgentConsolePage() {
                   </div>
                   {configProposals.length === 0 ? (
                     <div className="text-xs text-[#6B7280]">
-                      None pending — the learning loop raises one when a chain handoff drifts
-                      more than a working day from the configured value.
+                      None waiting. One is suggested when a step between departments takes more than
+                      a working day longer or shorter than the number set.
                     </div>
                   ) : (
                     <div className="overflow-x-auto">
@@ -1008,10 +1008,10 @@ export default function AgentConsolePage() {
                       )}
                       <div className="text-xs text-[#4B5563]">
                         Read-only daily digest{a.employee?.date ? ` · as of ${a.employee.date}` : ""}:
-                        active workers with no clock-in, late arrivals, non-prod / add-prod
-                        requests still awaiting your decision, and workers under{" "}
+                        active workers with no clock-in, late arrivals, requests to record non-production or extra
+                        hours still awaiting your decision, and workers under{" "}
                         {"55%"} production efficiency over the last 7 days. It never edits
-                        attendance, hours or pay — it only surfaces. Runs 07:00 MYT on working
+                        attendance, hours or pay — it only shows them. Runs 07:00 MYT on working
                         days, or on demand.
                       </div>
                     </div>
@@ -1049,9 +1049,9 @@ export default function AgentConsolePage() {
                       <div className="text-xs text-[#4B5563]">
                         Working surface: Delivery page → “Delivery Agent” tab (load plans,
                         invoice gaps, POD chases, AI focus). First run 07:30 MYT, then it
-                        self-schedules extra sweeps when dispatches/deliveries spike — each
-                        run logs its own reason. Transit-drift findings appear above as CS
-                        parameter proposals.
+                        runs again by itself when many orders go out or are delivered, and each
+                        run says why. If delivery times keep running longer or shorter than the
+                        setting, a suggested setting appears above under CS.
                       </div>
                     </div>
                   ) : a.id === "CS" && live ? (
@@ -1086,8 +1086,8 @@ export default function AgentConsolePage() {
                   ) : (
                     <div className="text-xs text-[#9CA3AF]">
                       {a.id === "PROCUREMENT"
-                        ? "Parked until the data-readiness gate passes (supplier lead times ≥90%, PO expected dates ≥90%, MRP ≤7 days old) — see GET /api/cs-agent/procurement/readiness."
-                        : "Planned in the agents blueprint — controls activate when the agent ships."}
+                        ? "Not switched on yet. It starts when supplier lead times and expected dates are at least 90% filled in and the MRP is less than 7 days old."
+                        : "Not ready yet."}
                     </div>
                   )}
                 </CardContent>

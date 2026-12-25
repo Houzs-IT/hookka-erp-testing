@@ -79,8 +79,8 @@ export default function ResetPasswordPage() {
           }}
         >
           <p className="mb-4">
-            This reset link is missing the token. Please use the link from your
-            email, or request a new one.
+            This reset link is not complete. Open the link from your email
+            again, or ask for a new one.
           </p>
           <button
             type="button"

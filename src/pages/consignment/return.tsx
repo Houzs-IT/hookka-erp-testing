@@ -524,10 +524,9 @@ export default function ConsignmentReturnPage() {
               <span className="font-medium text-[#1F1D1B]">
                 Return processing is not tracked.
               </span>{" "}
-              A consignment return is recorded as a single event: the line is
-              flagged returned, the units go back into finished-goods stock and a
-              STOCK_IN movement is written — all at once. There is no inspection,
-              acceptance or restocking status in the database, so none is shown.
+              A consignment return is recorded in one step: the line is marked
+              returned and the goods go back into stock at once. Inspection and
+              restocking are not recorded.
             </p>
             <p>
               <span className="font-medium text-[#1F1D1B]">

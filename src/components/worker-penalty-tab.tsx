@@ -26,6 +26,7 @@ import { DocumentDetailDrawer } from "@/components/ui/document-detail-drawer";
 import { ResourceDocuments } from "@/components/resource-documents";
 import { formatCurrency, roundSen, todayYmdMY } from "@/lib/utils";
 import { useDebounced } from "@/pages/m/lib/use-debounced";
+import { specialWords } from "@/lib/special-order-surcharge";
 
 export type PenaltyWorker = {
   id: string;
@@ -762,7 +763,7 @@ function PenaltyEditor({
                     <Field label="Status" value={order.order.status.replace(/_/g, " ")} />
                     {order.order.sizeLabel && <Field label="Size" value={order.order.sizeLabel} />}
                     {order.order.fabricCode && <Field label="Fabric" value={order.order.fabricCode} />}
-                    {order.order.specialOrder && <Field label="Special Order" value={order.order.specialOrder} wide />}
+                    {order.order.specialOrder && <Field label="Special Order" value={specialWords(order.order.specialOrder)} wide />}
                   </div>
                   {order.jobCards.length > 0 && (
                     <div className="mt-3">

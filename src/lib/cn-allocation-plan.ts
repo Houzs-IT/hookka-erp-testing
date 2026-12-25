@@ -33,7 +33,7 @@ export function parseCnAllocations(raw: unknown): CnAllocInput[] | { error: stri
   for (const r of raw as Array<Record<string, unknown>>) {
     const invoiceId = String(r?.invoiceId ?? "").trim();
     const amountSen = Number(r?.amountSen);
-    if (!invoiceId) return { error: "Each allocation needs an invoiceId." };
+    if (!invoiceId) return { error: "Choose which invoice each amount is for." };
     if (!Number.isInteger(amountSen) || amountSen <= 0) {
       return { error: `Allocation amount must be a positive whole number of sen (got ${r?.amountSen}).` };
     }

@@ -385,7 +385,7 @@ function MessageCard({ m, onImage }: { m: MailMessage; onImage: (a: NonNullable<
       {body.html ? <EmailFrame html={body.html} /> : <div style={{ marginTop: 10, fontSize: 13.5, lineHeight: 1.55, color: C.ink, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{body.text || "(empty)"}</div>}
       {m.deliveryStatus === "queued" ? (
         <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8, padding: "8px 10px", borderRadius: 10, background: C.amberBg, color: C.amber, fontSize: 12, fontWeight: 600 }}>
-          <Clock size={13} strokeWidth={2.2} />Not sent yet. It is queued and will retry within a few minutes.
+          <Clock size={13} strokeWidth={2.2} />Not sent yet. It will be sent again by itself within a few minutes.
         </div>
       ) : null}
       {imgs.length ? (

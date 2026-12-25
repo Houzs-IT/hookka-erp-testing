@@ -556,7 +556,7 @@ export default function PurchaseOrderDetailPage() {
       const purchaseOrgCode = sup?.purchaseOrgCode || "HOOKKA";
       const lh = letterheadForPurchaseOrg(purchaseOrgCode, orgsResp?.organisations);
       const doc = generatePurchaseOrderPdf({ ...po, purchaseOrgCode }, lh, { returnDoc: true });
-      if (!doc) throw new Error("Could not build the PO PDF");
+      if (!doc) throw new Error("Could not make the PO PDF");
       const dataUri = doc.output("datauristring");
       const draft = buildPoEmailDraft({
         poNo: po.poNo,

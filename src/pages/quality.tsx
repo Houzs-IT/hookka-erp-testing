@@ -57,7 +57,8 @@ import {
   FileText,
   X,
 } from "lucide-react";
-import { statusLabel } from "@/lib/status-labels";
+import { DEPT_LABEL, deptLabel, statusLabel } from "@/lib/status-labels";
+import { specialWords } from "@/lib/special-order-surcharge";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 type Stage = "RM" | "WIP" | "FG";
@@ -478,7 +479,7 @@ function PendingRow({
         <Badge className="w-24 text-center">
           {insp.stage ? STAGE_LABEL[insp.stage as Stage].split(" ")[0] : "—"}
         </Badge>
-        <span className="w-32 text-sm">{insp.deptCode || insp.department}</span>
+        <span className="w-32 text-sm">{deptLabel(insp.deptCode || insp.department)}</span>
         <span className="w-24 text-sm">
           {insp.itemCategory ? CATEGORY_LABEL[insp.itemCategory] : "—"}
         </span>
@@ -557,7 +558,7 @@ function SoSpecPanel({ spec }: { spec: SoSpec }) {
     ["Divan height", spec.divanHeightInches != null ? `${spec.divanHeightInches}"` : ""],
     ["Unit", spec.unitNo != null && spec.totalUnits != null ? `${spec.unitNo} of ${spec.totalUnits}` : ""],
     ["Customer", [spec.customerName, spec.customerHub].filter(Boolean).join(" · ")],
-    ["Special order", spec.specialOrder ?? ""],
+    ["Special order", specialWords(spec.specialOrder)],
     ["Line notes", spec.lineNotes ?? ""],
   ];
   const shown = fields.filter(([, v]) => v !== "");
@@ -1024,7 +1025,7 @@ function DoInspectionForm({
           <AlertTriangle className="mr-1 inline size-4" />
           On submit, {failingItems.length} 🔶 issue tag(s) will be created.
           {stage === "WIP" && subjectType === "JOB_CARD" && (
-            <> The job card will also be reset to BLOCKED (status / completedDate / wipQty / actualMinutes cleared).</>
+            <> The job card will also go back to Blocked: its finish date, quantity and time taken are cleared.</>
           )}
         </div>
       )}
@@ -1405,7 +1406,7 @@ function TemplateEditor({
 
   const save = useCallback(async () => {
     if (!form.name.trim()) { toast.error("Name is required"); return; }
-    if (!form.deptCode.trim()) { toast.error("Department code is required"); return; }
+    if (!form.deptCode.trim()) { toast.error("Choose a department."); return; }
     if (form.items.length === 0) { toast.error("At least one check item is required"); return; }
     if (form.stage === "RM" && !form.materialFamily) {
       toast.error("An incoming-material template must name the material family it covers — receipts are routed to checklists by family.");
@@ -1456,8 +1457,11 @@ function TemplateEditor({
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Dept Code</label>
-            <Input value={form.deptCode} onChange={(e) => setForm((f) => ({ ...f, deptCode: e.target.value }))} placeholder="e.g., FAB_CUT" />
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Department</label>
+            <Input value={form.deptCode} onChange={(e) => setForm((f) => ({ ...f, deptCode: e.target.value }))} placeholder="Type or pick a department" list="qc-departments" />
+            <datalist id="qc-departments">
+              {Object.entries(DEPT_LABEL).filter(([code]) => code !== "FOAM_BONDING").map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+            </datalist>
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-muted-foreground">Dept Name (display)</label>

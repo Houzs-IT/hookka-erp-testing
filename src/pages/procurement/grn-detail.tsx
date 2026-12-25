@@ -428,7 +428,7 @@ export default function GRNDetailPage() {
       title: "Adjust received quantities?",
       message:
         grn.status === "POSTED"
-          ? `${stockMsg} A matching cost entry is posted so inventory and cost stay in sync. Continue?`
+          ? `${stockMsg} A matching cost entry is posted so stock and cost stay the same as each other. Continue?`
           : "Update the accepted quantities on this goods receipt?",
       danger: false,
     });

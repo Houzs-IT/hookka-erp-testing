@@ -684,7 +684,7 @@ export default function ServiceCasesListPage() {
           <h1 className="text-xl font-bold text-[#1F1D1B]">Service Cases</h1>
           <p className="text-xs text-[#6B7280] mt-1">
             All customer-facing service interactions. Each case can spawn 0+ Service Orders
-            (REPRODUCE / STOCK_SWAP / REPAIR) for actual rework, or stay record-only for
+            (Reproduce, Stock Swap or Repair) for actual rework, or stay record-only for
             log-only complaints / on-site fixes.
           </p>
         </div>

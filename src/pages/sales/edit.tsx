@@ -1345,7 +1345,7 @@ export default function EditSalesOrderPage() {
                           // entry so the dropdown still pre-fills instead of
                           // going blank.
                           if (item.seatHeight && !opts.some(o => o.value === item.seatHeight)) {
-                            opts.unshift({ value: item.seatHeight, label: `${item.seatHeight} (legacy)` });
+                            opts.unshift({ value: item.seatHeight, label: `${item.seatHeight} (old option)` });
                           }
                           return opts;
                         })()}
@@ -1385,7 +1385,7 @@ export default function EditSalesOrderPage() {
                               ? "No Leg"
                               : `${item.legHeightInches}"`;
                           if (current && !opts.some(o => o.value === current)) {
-                            opts.unshift({ value: current, label: `${current} (legacy)` });
+                            opts.unshift({ value: current, label: `${current} (old option)` });
                           }
                           return opts;
                         })()}

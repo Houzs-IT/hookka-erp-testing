@@ -437,8 +437,8 @@ function CaseDetailInner({ id }: { id: string }) {
                 )}
                 {active && c.sourceType === "EXTERNAL" && perms.createServiceOrder ? (
                   <div style={{ background: M.card, borderRadius: 16, boxShadow: SH_CARD, padding: "13px 15px", marginTop: 10 }}>
-                    <PrimaryButton icon={<Plus size={16} strokeWidth={2.2} />} onClick={() => setLegacyOpen(true)}>New legacy service order</PrimaryButton>
-                    <div style={{ fontSize: 12, lineHeight: 1.45, color: M.ink, marginTop: 8 }}>External case → legacy order. Pick Reproduce, Stock swap or Repair. Reproduce and Stock swap need an approved exchange first.</div>
+                    <PrimaryButton icon={<Plus size={16} strokeWidth={2.2} />} onClick={() => setLegacyOpen(true)}>New repair order</PrimaryButton>
+                    <div style={{ fontSize: 12, lineHeight: 1.45, color: M.ink, marginTop: 8 }}>This case did not come from a sales order, so use a repair order. Pick Reproduce, Stock swap or Repair. Reproduce and Stock swap need an approved exchange first.</div>
                   </div>
                 ) : null}
                 {active && c.sourceType !== "EXTERNAL" && perms.createSalesOrder ? (

@@ -614,7 +614,7 @@ function CreatePurchaseOrderPage() {
       navigate("/procurement");
     } else {
       for (const f of failures) toast.error(`${f.supplierName}: ${f.error}`);
-      if (okCount > 0) toast.warning(`${okCount}/${groups.length} POs created — fix the rest and retry`);
+      if (okCount > 0) toast.warning(`${okCount}/${groups.length} POs created — fix the rest and try again`);
     }
   };
 

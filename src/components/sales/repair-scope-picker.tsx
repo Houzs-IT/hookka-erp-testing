@@ -365,7 +365,7 @@ export function RepairScopePicker({
      its preset via the conditional option below instead of snapping to FULL. */
   return (
     <div>
-      <label className="block text-xs text-[#9CA3AF] mb-1">Repair Scope</label>
+      <label className="block text-xs text-[#9CA3AF] mb-1">What to repair</label>
       <select
         value={scopePresetValue}
         onChange={(e) => handleScopePresetChange(e.target.value)}

@@ -80,7 +80,7 @@ export function DocumentDetailScreen({ config }: { config: ModuleConfig }) {
     return (
       <>
         <MobileHeader title={config.title} onBack={() => goBack()} />
-        <Msg text="No detail configured for this document type." />
+        <Msg text="There is no detail page for this kind of document." />
       </>
     );
   }
@@ -345,7 +345,7 @@ function Inner({
       return;
     }
     void eff.print(doc, id).catch(() =>
-      setToast({ kind: "err", text: "Couldn’t build the PDF. Try again." }),
+      setToast({ kind: "err", text: "Couldn’t make the PDF. Try again." }),
     );
   };
 

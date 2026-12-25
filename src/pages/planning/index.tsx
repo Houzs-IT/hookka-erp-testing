@@ -34,6 +34,7 @@ import { csrfHeaders } from "@/lib/csrf";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
 import { BatchActionToolbar, ApplyBatchDueDateDialog } from "../production/components/BatchActionToolbar";
 import { statusLabel } from "@/lib/status-labels";
+import { specialWords } from "@/lib/special-order-surcharge";
 
 // ── Types matching mock-data ──
 
@@ -762,7 +763,7 @@ export default function PlanningPage() {
       title: "Recalculate all due dates?",
       message:
         "Recalculate due dates on ALL existing production orders?\n\n" +
-        "This will rewrite every job card's dueDate using the current lead " +
+        "This will change every job card's due date using the current lead " +
         "times. Orders mid-production will see their department targets shift.",
       danger: true,
     });
@@ -1956,7 +1957,7 @@ export default function PlanningPage() {
             >
               <CardContent
                 className="p-3"
-                title="Work QUEUED for this scope — every active job due in (or before) the window, overdue included. This is demand, not capacity: compare it against the Daily Capacity card on the left."
+                title="All work waiting for this period: every job due in or before it, late ones included. This is what is asked for, not what the factory can do: compare it with the Daily Capacity card on the left."
               >
                 {/* Relabeled (owner audit 2026-07-11): this figure is the
                     queued LOAD (demand incl. overdue), not capacity — the old
@@ -2024,7 +2025,7 @@ export default function PlanningPage() {
             <Card>
               <CardContent
                 className="p-3"
-                title="Backlog pressure = queued work (incl. overdue) ÷ one scope of rolling capacity. Over 100% simply means more than one scope's worth of work is queued — it is NOT a worker-utilization figure. SOFA/BF share the same factory-wide denominator (they partition the total)."
+                title="Pressure = work waiting (late included) ÷ what the factory can do in this period. Over 100% means more than a full period of work is waiting. It does not show how busy workers are. Sofa and Bedframe are shares of the same total."
               >
                 <p className="text-xs text-[#6B7280] mb-1 flex items-center justify-between">
                   <span>{scopeRange.label}&apos;s Backlog Pressure</span>
@@ -2128,7 +2129,7 @@ export default function PlanningPage() {
                     <div className="grid grid-cols-3 gap-2 items-baseline">
                       <span className="text-[10px] font-semibold text-[#9A3A2D]">SOFA</span>
                       <div>
-                        <span className="text-[9px] text-[#6B7280]" title="Queued work for this category · backlog pressure vs the dept's one-day rolling capacity (whole-dept denominator — >100% = more than a day queued, not overwork)">Queued · Pressure %</span>
+                        <span className="text-[9px] text-[#6B7280]" title="Work waiting for this category, compared with what the whole department does in a day. Over 100% means more than a day of work is waiting, not overwork.">Waiting · Pressure %</span>
                         <p className="font-medium text-[#1F1D1B] tabular-nums">
                           {formatHours(dept.sofaScopeLoad)}
                           <span className={`ml-1.5 ${utilizationColor(dept.sofaScopeUtilization).text}`}>
@@ -2146,7 +2147,7 @@ export default function PlanningPage() {
                     <div className="grid grid-cols-3 gap-2 items-baseline">
                       <span className="text-[10px] font-semibold text-[#3E6570]">BEDFRAME</span>
                       <div>
-                        <span className="text-[9px] text-[#6B7280]" title="Queued work for this category · backlog pressure vs the dept's one-day rolling capacity (whole-dept denominator — >100% = more than a day queued, not overwork)">Queued · Pressure %</span>
+                        <span className="text-[9px] text-[#6B7280]" title="Work waiting for this category, compared with what the whole department does in a day. Over 100% means more than a day of work is waiting, not overwork.">Waiting · Pressure %</span>
                         <p className="font-medium text-[#1F1D1B] tabular-nums">
                           {formatHours(dept.bfScopeLoad)}
                           <span className={`ml-1.5 ${utilizationColor(dept.bfScopeUtilization).text}`}>
@@ -2171,7 +2172,7 @@ export default function PlanningPage() {
                         drilldown. */}
                     <div className="pt-2 border-t border-[#E2DDD8]">
                       <div className="flex items-baseline justify-between mb-1">
-                        <span className="text-[10px] text-[#6B7280]">Backlog (days of work queued)</span>
+                        <span className="text-[10px] text-[#6B7280]">Backlog (days of work waiting)</span>
                         <span className={`text-[10px] font-semibold ${backlogColor}`}>
                           {dept.totalBacklogDays}d
                         </span>
@@ -2283,7 +2284,7 @@ export default function PlanningPage() {
                       {!effShowCombined && <th className="h-9 px-3 text-left font-medium text-[#374151]">Category</th>}
                       <th className="h-9 px-3 text-right font-medium text-[#374151]">Active</th>
                       <th className="h-9 px-3 text-right font-medium text-[#374151]">Completed</th>
-                      <th className="h-9 px-3 text-right font-medium text-[#374151]" title="Spec time of completed JCs in the date range — sum of (actualMinutes ?? estMinutes) × wipQty.">Production Time</th>
+                      <th className="h-9 px-3 text-right font-medium text-[#374151]" title="Standard time of the job cards finished in these dates: minutes per piece (actual, or the estimate where there is none) × pieces.">Production Time</th>
                       <th className="h-9 px-3 text-right font-medium text-[#374151]" title="Hours entered in the Working Hours grid (Employees page) for this dept × category × date range.">Working Hrs</th>
                       <th className="h-9 px-3 text-right font-medium text-[#374151]" title="Production Time ÷ Working Hrs × 100. 100% = produced as much spec time as workers were clocked in for.">Efficiency %</th>
                       <th className="h-9 px-3 text-left font-medium text-[#374151]">Status</th>
@@ -2824,7 +2825,7 @@ export default function PlanningPage() {
                             <td className="px-2 py-1.5 text-right text-[#4B5563]">{order.legHeightInches ?? "-"}</td>
                             <td className="px-2 py-1.5">
                               {order.specialOrder ? (
-                                <span className="text-[10px] bg-[#F9E1DA] text-[#9A3A2D] px-1 py-0.5 rounded">{order.specialOrder.replace(/_/g, " ")}</span>
+                                <span className="text-[10px] bg-[#F9E1DA] text-[#9A3A2D] px-1 py-0.5 rounded">{specialWords(order.specialOrder)}</span>
                               ) : "-"}
                             </td>
                             <td className="px-2 py-1.5 text-[#6B7280] max-w-[80px] truncate" title={order.notes}>{order.notes || "-"}</td>
@@ -3057,7 +3058,7 @@ export default function PlanningPage() {
                     disabled={ltSaving || recalcRunning || !autoScheduleEnabled}
                     title={
                       autoScheduleEnabled
-                        ? "Rewrite every existing production order's job-card dueDates using the saved lead times"
+                        ? "Work out every production order's job card due dates again from the saved lead times"
                         : "Auto-schedule is OFF — existing due dates are left untouched"
                     }
                   >
@@ -3179,7 +3180,7 @@ export default function PlanningPage() {
       <EffectiveDateConfirmModal
         open={showLtSaveModal}
         title="Save lead times"
-        summary="New SO confirms after this date use the saved lead times. Existing POs keep their job-card dueDates unless you click Recalculate Existing POs."
+        summary="Sales orders confirmed after this date use the saved lead times. Existing production orders keep their due dates unless you click Recalculate Existing POs."
         ctaLabel="Save Lead Times"
         notesPlaceholder="e.g. Q3 plant capacity update"
         onClose={() => setShowLtSaveModal(false)}
@@ -3340,7 +3341,7 @@ function ScheduleProposalsTab() {
         // rather than let a silent truncation creep back in.
         if ((j.data?.dropped ?? 0) > 0) {
           throw new Error(
-            `Server dropped ${j.data?.dropped} of ${chunk.length} — batch size is above the API cap.`,
+            `Only ${chunk.length - (j.data?.dropped ?? 0)} of ${chunk.length} were saved. Do them in smaller groups.`,
           );
         }
         done += (action === "approve" ? j.data?.approved : j.data?.rejected) ?? chunk.length;
@@ -3987,7 +3988,7 @@ function DrilldownModal(props: {
                 the Backlog Days arithmetic is visible — operator can
                 see "Total ÷ Daily Capacity = Backlog Days" directly. */}
             <th className="h-9 px-4 text-right font-medium text-[#374151]" title={`Dept's ${ROLLING_WINDOW_DAYS}-day rolling daily output. Backlog ÷ this = Backlog Days.`}>Daily Capacity</th>
-            <th className="h-9 px-4 text-right font-medium text-[#374151]" title={`Total backlog ÷ dept's ${ROLLING_WINDOW_DAYS}-day rolling daily capacity. Wall-clock days the dept needs to clear its queue.`}>Backlog Days</th>
+            <th className="h-9 px-4 text-right font-medium text-[#374151]" title={`All waiting work ÷ what the department did per day over the last ${ROLLING_WINDOW_DAYS} working days: the number of days it needs to finish it.`}>Backlog Days</th>
           </tr>
         </thead>
         <tbody>

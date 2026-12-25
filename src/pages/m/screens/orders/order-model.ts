@@ -90,7 +90,7 @@ export const LEGACY_TRANSITIONS: Record<string, string[]> = {
 export const LEGACY_LIST_CAP = 500; // GET /api/service-orders is LIMIT 500
 
 /** Return condition (service_order_returns.condition). "Repaired" is NOT a condition. */
-export const RETURN_CONDITION_LABEL: Record<string, string> = { PENDING_DECISION: "Pending decision", REPAIRABLE: "Repairable", SCRAPPED: "Scrapped" };
+export { RETURN_CONDITION_LABEL } from "../../../../lib/status-labels";
 
 /** Exchange modes need an APPROVED exchange approval on the parent case (server answers 409 otherwise). */
 export const EXCHANGE_MODES = ["STOCK_SWAP", "REPRODUCE"] as const;

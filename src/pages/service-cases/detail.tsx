@@ -859,7 +859,7 @@ export default function ServiceCaseDetailPage() {
                       </Link>
                     </td>
                     <td className="py-2 px-3 text-xs">
-                      {o.isSv ? "SV" : (o.mode ?? <span className="text-[#9CA3AF]">pending</span>)}
+                      {o.isSv ? "SV" : (statusLabel(null, o.mode) || <span className="text-[#9CA3AF]">pending</span>)}
                     </td>
                     <td className="py-2 px-3 text-xs">{statusLabel(null, o.status)}</td>
                     <td className="py-2 px-3 text-xs text-[#6B7280]">

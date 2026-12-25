@@ -45,6 +45,7 @@ import { buildSoDetailListingAoa } from "@/lib/so-detail-listing";
 import { z } from "zod";
 import { figureOrDash } from "@/lib/loading-figure";
 import { deptLabel, statusLabel } from "@/lib/status-labels";
+import { specialWords } from "@/lib/special-order-surcharge";
 
 const DOListSchema = z
   .object({
@@ -1253,7 +1254,7 @@ export default function SalesPage() {
           <h1 className="text-xl font-bold text-[#1F1D1B]">{soPageTitle(mode)}</h1>
           <p className="text-xs text-[#6B7280]">
             {isServiceOrderMode
-              ? "Aftersales orders cloned from a Sales / Consignment Order. Same production cascade, prices default to 0."
+              ? "Aftersales orders copied from a Sales or Consignment Order. They go through production the same way; prices start at 0."
               : "Manage customer orders from creation to delivery"}
           </p>
         </div>
@@ -2256,7 +2257,7 @@ function DraftItemsReviewModal({
                     <td className="px-2 py-1.5 text-center">
                       {it.gapInches ?? "—"}
                     </td>
-                    <td className="px-2 py-1.5">{it.specialOrder || "—"}</td>
+                    <td className="px-2 py-1.5">{specialWords(it.specialOrder) || "—"}</td>
                     <td className="px-2 py-1.5 text-center font-medium">{it.quantity}</td>
                     <td className="px-2 py-1.5 text-right doc-number">
                       {it.unitPriceSen

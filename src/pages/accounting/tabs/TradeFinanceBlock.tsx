@@ -317,7 +317,7 @@ export function TfSetupCard({ existing, onSaved }: { existing: TfSourceRow | nul
     }).catch(() => null);
     const j = (await res?.json().catch(() => null)) as { success?: boolean; error?: string } | null;
     setSaving(false);
-    if (j?.success) { toast.success("Trade finance configured"); onSaved(); }
+    if (j?.success) { toast.success("Trade finance is set up"); onSaved(); }
     else toast.error(j?.error || "Setup failed");
   };
 

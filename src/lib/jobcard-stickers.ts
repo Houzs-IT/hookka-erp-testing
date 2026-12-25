@@ -8,6 +8,7 @@
 import { travelsWithBaseSticker } from "../pages/production/baserows-core";
 import type { DeptRow } from "../pages/production/types";
 import { generateCompartmentStickerData, generateStickerData } from "./qr-utils";
+import { specialWords } from "./special-order-surcharge";
 
 export type DeptSticker = {
   key: string;
@@ -101,7 +102,7 @@ export function stickersForDeptRows(
         divan: row.divan || "",
         leg: row.leg || "",
         totalHeight: row.totalHeight || "",
-        specialOrder: row.specialOrder || "",
+        specialOrder: specialWords(row.specialOrder),
         pieceNo: p,
         totalPieces: pieceCount,
         qrPayload,

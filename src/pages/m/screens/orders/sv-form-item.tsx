@@ -193,8 +193,8 @@ export function SvItemEditor({ initial, isNew, onBack, onSave, onRemove }: { ini
       ) : null}
 
       <section>
-        <SectionLabel>Repair scope</SectionLabel>
-        <div role="radiogroup" aria-label="Repair scope" style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <SectionLabel>What to repair</SectionLabel>
+        <div role="radiogroup" aria-label="What to repair" style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           {SCOPE_PRESETS.map((p) => <Chip key={p} role="radio" label={SCOPE_PRESET_LABEL[p]} on={l.scope.preset === p} onClick={() => setPreset(p)} />)}
         </div>
         <div style={{ fontSize: 12, color: M.ink, margin: "10px 2px 8px" }}>{scopeNote}</div>

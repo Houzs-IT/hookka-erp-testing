@@ -60,7 +60,7 @@ export const ERRORS: ErrorEntry[] = [
   },
   {
     id: "session-changed-mobile",
-    match: "Your session or permission changed while reading. Sign in again and retry.",
+    match: "Your session or permission changed while reading. Sign in and try again.",
     module: "Mobile app / scanning",
     meaning: "Your sign-in or permissions changed while the phone was reading a QR code.",
     cause: "The server returned 401/403 during the scan lookup, usually because the session expired or an admin changed your role.",

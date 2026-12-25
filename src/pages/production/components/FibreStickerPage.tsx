@@ -1,5 +1,6 @@
 import type { PackingStickerHeader, FibreStickerSetPosition } from "../fibre-sticker-set";
 import { fgModelFontSizePt } from "@/lib/fg-stickers";
+import { specialWords } from "@/lib/special-order-surcharge";
 
 export interface FibreStickerPageProps {
   header: PackingStickerHeader;
@@ -67,7 +68,7 @@ export function FibreStickerPage({ header, qrDataUrl, componentLabel, setPositio
           <div className="flex items-baseline gap-[1mm] mt-[1.5mm]" style={{ fontSize: "14pt", lineHeight: 1.25 }}>
             <span className="font-semibold shrink-0" style={{ width: "30mm", color: "#9A3A2D" }}>Notes</span>
             <span className="flex-1 min-w-0 break-words font-bold" style={{ fontSize: "11pt", color: "#9A3A2D" }}>
-              : ★ {header.specialOrder}
+              : ★ {specialWords(header.specialOrder)}
             </span>
           </div>
         )}

@@ -526,7 +526,7 @@ async function exportPack(
     );
     toast.success("Study pack downloaded");
   } catch {
-    toast.error("Could not build the study pack.");
+    toast.error("Could not make the study pack.");
   } finally {
     setExporting(false);
   }

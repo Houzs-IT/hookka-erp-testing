@@ -22,6 +22,7 @@ import { usePartyAliases, teachPartyAlias } from "@/lib/party-alias-client";
 import { moneyFieldToSen } from "@/lib/money-field";
 import { toConsignmentOrderBody, hasCustomSpecials, type ScanTarget } from "@/lib/scan-po-target";
 import { todayYmdMY } from "@/lib/utils";
+import { specialWords } from "@/lib/special-order-surcharge";
 
 // Background scan queue dispatch — shared with scan-supplier-modal. >2-file
 // drops POST to /api/scan-queue/upload + navigate to /scan-queue/<batchId>
@@ -47,7 +48,7 @@ async function enqueuePoBatch(
   try {
     json = JSON.parse(text) as typeof json;
   } catch {
-    return { ok: false, error: `Non-JSON response: ${text.slice(0, 120)}` };
+    return { ok: false, error: "The server sent something this page cannot read. Try again in a minute." };
   }
   if (!res.ok || !json.success || !json.data?.batchId) {
     return { ok: false, error: serverWords(json.error, res.status) };
@@ -126,7 +127,7 @@ async function fetchScanQueueBatch(
   try {
     json = JSON.parse(text) as typeof json;
   } catch {
-    return { ok: false, error: `Non-JSON response: ${text.slice(0, 120)}` };
+    return { ok: false, error: "The server sent something this page cannot read. Try again in a minute." };
   }
   if (!res.ok || !json.success || !json.data) {
     return { ok: false, error: serverWords(json.error, res.status) };
@@ -644,7 +645,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
         // eslint-disable-next-line no-restricted-syntax -- retry-after backoff sleep inside an async retry loop, not a React render timer
         await new Promise((r) => setTimeout(r, waitSec * 1000));
       }
-      return { kind: "fail", job, error: lastError || "retry exhausted" };
+      return { kind: "fail", job, error: lastError || "It did not work after several tries. Try again later." };
     };
 
     // Concurrency picked to fit the operator's Anthropic tier rate limit
@@ -844,7 +845,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
     const proceed = await confirm({
       title: "Remove this preview?",
       message:
-        "Remove this preview from the list? The original scan stays in the queue.",
+        "Remove this preview from the list? The original scan is kept.",
     });
     if (!proceed) return;
     const snapshot = claudeRows;
@@ -868,7 +869,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
     if (total === 0) return;
     const proceed = await confirm({
       title: `Clear all ${total} previews?`,
-      message: `Clear all ${total} previews? The original scans stay in the queue but won't appear here again.`,
+      message: `Clear all ${total} previews? The original scans are kept but will not appear here again.`,
     });
     if (!proceed) return;
     const toConsume = claudeRows
@@ -1736,7 +1737,7 @@ function UploadStep({
               {pageProgress.total > 0
                 ? `${pageProgress.done} / ${pageProgress.total} pages scanned`
                 : "Preparing pages…"}{" "}
-              — extracting items, fabric, config
+              — reading the items, fabric and options
             </p>
             {files.length > 1 && (
               <p className="text-xs text-[#9CA3AF]">
@@ -1799,7 +1800,7 @@ function UploadStep({
       {/* Info cards */}
       <div className="grid grid-cols-3 gap-3">
         <InfoCard icon="📄" title="Upload PO PDF" desc="Customer purchase order files" />
-        <InfoCard icon="🔍" title="Auto-Parse" desc="Extract items, fabric, config" />
+        <InfoCard icon="🔍" title="Auto-read" desc="Reads items, fabric and options" />
         <InfoCard icon="📋" title={`Create ${docLabel === "Sales Order" ? "SO" : "CO"}`} desc="Review then create as DRAFT" />
       </div>
     </div>
@@ -2041,7 +2042,7 @@ function PreviewStep({
           })}
           {overflowCount > 0 && (
             <div className="px-3 py-1.5 rounded-md text-xs text-[#6B7280] bg-[#F3F4F6] text-center">
-              + {overflowCount} more queued
+              + {overflowCount} more waiting
             </div>
           )}
           {failedQueue.map((it) => (
@@ -2521,7 +2522,7 @@ function ClaudePOCard({
                     ? "bg-amber-100 text-amber-800 border-amber-300"
                     : "bg-white text-[#6B7280] border-[#D1D5DB] hover:border-amber-300"
                 }`}
-                title="Mark this extraction as a gold reference — future OCR calls will use it as a few-shot example"
+                title="Save this as a good example, so the next scan of this kind of document reads better."
               >
                 <Star className={`h-3 w-3 inline mr-0.5 ${row.markedGold ? "fill-amber-500 text-amber-500" : ""}`} />
                 {row.markedGold ? "Gold reference" : "Mark as gold"}
@@ -2962,7 +2963,7 @@ function POCard({
                           ) : (
                             <>H:{item.seatHeight}&quot;</>
                           )}
-                          {item.specialOrder && <Badge className="ml-1 text-xs">{item.specialOrder}</Badge>}
+                          {item.specialOrder && <Badge className="ml-1 text-xs">{specialWords(item.specialOrder)}</Badge>}
                         </td>
                         <td className="px-3 py-2 text-center font-medium">{item.quantity || 1}</td>
                       </tr>

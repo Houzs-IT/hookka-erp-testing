@@ -439,7 +439,7 @@ function SourceSheet({
       {failed ? (
         <div role="alert" style={{ padding: "18px 12px", textAlign: "center" }}>
           <div style={{ fontSize: 14, fontWeight: 700, color: M.raisin }}>Couldn’t load the list</div>
-          <div style={{ fontSize: 12.5, color: M.ink, marginTop: 4 }}>Your photos and notes are kept. Close this list and open it again to retry.</div>
+          <div style={{ fontSize: 12.5, color: M.ink, marginTop: 4 }}>Your photos and notes are kept. Close this list and open it again.</div>
         </div>
       ) : loading ? (
         <div style={{ padding: "18px 12px", textAlign: "center", fontSize: 13, color: M.ink }}>Loading…</div>

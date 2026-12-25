@@ -12,6 +12,7 @@ import { todayYmdMY } from "./utils";
 import { deliverJsPdf, pdfFileName } from "./pdf-preview";
 import { isCancelledStatus, stampCancelledJsPdf } from "./pdf-cancelled-stamp";
 import { warehousePrintName } from "./pdf-warehouse";
+import { specialWords } from "./special-order-surcharge";
 // DO-document rack line: per-component rack groups, NO label prefix, joined by
 // " · " (owner's spec). Shares formatRacksCompact's dedup + numeric sort.
 
@@ -282,7 +283,7 @@ export function describe(
     if (lg) spec.push(`${lg} LEG`);
   }
   if (ex?.specialOrder && String(ex.specialOrder).trim())
-    spec.push(String(ex.specialOrder).trim());
+    spec.push(specialWords(ex.specialOrder).trim());
   if (spec.length) lines.push(spec.join(" / "));
   // Piece composition is its own Quantity column now (not in here).
   return lines.join("\n");
