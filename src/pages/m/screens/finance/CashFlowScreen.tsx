@@ -13,6 +13,7 @@ import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ArrowLeftRight, CalendarX, CloudOff, Info } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { reportStamp } from "@/lib/report-loader";
 import { todayYmdMY } from "@/lib/utils";
 import { COMPANY } from "@/lib/constants";
 import { monthOptions, periodLabel } from "@/lib/finance-reports";
@@ -34,7 +35,7 @@ type CfRow = {
 };
 type CfCol = { key: string; label: string; accum?: boolean; ym?: string; forecast?: boolean; forecastKind?: "docs" | "pnl"; blank?: boolean };
 type CfData = { period: string; columns: CfCol[]; rows: CfRow[] };
-type CfResp = { success?: boolean; error?: string; data?: CfData };
+type CfResp = { success?: boolean; error?: string; builtAt?: string; data?: CfData };
 
 export function CashFlowScreen() {
   const finBack = useBack("/m/finance");
@@ -156,6 +157,7 @@ export function CashFlowScreen() {
         <FinState icon={CalendarX} bg={F.track} c={F.muted} t="No cash flow for selected month" s={<>No cash flow for {label}. Pick another month.</>} />
       ) : (
         <>
+          {fc && fcResp?.builtAt ? <div data-testid="m-cf-fc-at" style={{ fontSize: 11.5, color: F.muted, textAlign: "right", padding: "0 4px" }}>Forecast computed {reportStamp(fcResp.builtAt)}</div> : null}
           {fcFailed ? <FinBanner tone="bad" icon={Info} t="Forecast unavailable." s="The forecast could not be loaded; the actual figures are shown." /> : null}
           <FinHero
             k={`Net cash flow · ${monYear(period)}`}
