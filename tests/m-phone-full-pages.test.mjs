@@ -211,3 +211,8 @@ test("a new line's card is headed by the item box, not by a quantity or a total"
   // A line whose item is already written keeps its words as the title, and a box elsewhere changes nothing.
   assert.equal(cardCells([num("PO No", "PO-1"), { label: "Qty", text: "", hasControl: true, hasBox: true }])[0], "title");
 });
+
+test("the invoice lists open with the list, their explanation behind the small i", () => {
+  const src = read("src/pages/accounting/index.tsx");
+  for (const label of ["What is in AR Invoices", "What is in AP Invoices", "How closing stock is used"]) assert.ok(src.includes(`<InfoNote label="${label}">`), label);
+});
