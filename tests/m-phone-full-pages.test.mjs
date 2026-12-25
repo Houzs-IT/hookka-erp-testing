@@ -8,7 +8,7 @@ import { noticeTarget, toMobilePath } from "../src/pages/m/lib/notification-link
 import { mobileParent, resolveBack } from "../src/pages/m/lib/back-target.ts";
 import { isCurrentRow, MORE_GROUPS, visibleModuleGroups, withRoleGates } from "../src/pages/m/nav.ts";
 import { hiddenNavPrefixes } from "../src/api/lib/nav-permissions.ts";
-import { CARD_FACTS, cardCells } from "../src/pages/m/lib/card-tables.ts";
+import { CARD_FACTS, cardCells, repeatsBar, shortWord } from "../src/pages/m/lib/card-tables.ts";
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const ROUTES = [...new Set([...read("src/dashboard-routes.tsx").matchAll(/path: '(\/[^']*)'/g)].map((m) => m[1]))];
@@ -145,4 +145,23 @@ test("MRP on a phone opens on what is to order; the computer keeps showing all",
   // one set of supplier and cover controls for both layouts
   assert.equal(mrp.split("supplierCell(r, l)").length, 3);
   assert.equal(mrp.split("coveredBy(r, l)").length, 3);
+});
+
+test("a number or a lane never titles a card", () => {
+  const cell = (label, text) => ({ label, text, hasControl: false });
+  assert.deepEqual(cardCells([cell("Score", "100"), cell("Supplier", "A Supplier"), cell("Overdue lines", "0")]), ["fact", "title", "fact"]);
+  assert.deepEqual(cardCells([cell("Lane", "Bedframe"), cell("SO ID", "SO-1")]), ["fact", "title"]);
+  assert.deepEqual(cardCells([cell("Qty", "3")]), ["title"]);
+});
+
+test("a page heading with a record number stays on a phone, the page's own name does not", () => {
+  assert.equal(repeatsBar("Stock Adjustments"), true);
+  assert.equal(repeatsBar("DO-2601-014"), false);
+});
+
+test("an icon button gets a short word", () => {
+  assert.equal(shortWord("Actions — or right-click the row"), "Actions");
+  assert.equal(shortWord("Delete view"), "Delete view");
+  assert.equal(shortWord("Duplicate this whole row for a second time please"), "More");
+  assert.equal(shortWord(""), "More");
 });

@@ -16,15 +16,22 @@ export type CellKind = "tool" | "empty" | "title" | "fact" | "extra";
 
 const BLANK = new Set(["", "—", "-", "–"]);
 
+/** A bare number, amount or share does not say what a row is, and neither does a lane name. */
+const NOT_A_NAME = /^(RM\s*)?[-+]?[\d,.]+%?$/;
+const NOT_NAME_COLUMNS = new Set(["#", "Lane", "Score"]);
+
 /** What each cell of one row is, in order. A tick box or a row menu is a tool; an empty value and a running row
- *  number are not shown; the title is the first value a person can read. */
+ *  number are not shown; the title is the first value that names the row (else the first value at all). */
 export function cardCells(cells: readonly CellFacts[]): CellKind[] {
-  let shown = 0;
-  return cells.map((c) => {
+  const readable = cells.flatMap((c, i) => (c.label === "#" || BLANK.has(c.text) ? [] : [i]));
+  const title = readable.find((i) => !NOT_NAME_COLUMNS.has(cells[i].label) && !NOT_A_NAME.test(cells[i].text)) ?? readable[0];
+  let facts = 0;
+  return cells.map((c, i) => {
     if (c.label === "#") return "empty";
     if (BLANK.has(c.text)) return c.hasControl ? "tool" : "empty";
-    shown += 1;
-    return shown === 1 ? "title" : shown <= CARD_FACTS ? "fact" : "extra";
+    if (i === title) return "title";
+    facts += 1;
+    return facts < CARD_FACTS ? "fact" : "extra";
   });
 }
 
@@ -71,12 +78,33 @@ function markTables(root: HTMLElement): void {
   }
 }
 
+/** A heading that names a record (it has a number in it) stays; the page's own name is already in the bar. */
+export const repeatsBar = (heading: string): boolean => !/\d/.test(heading);
+
+/** The word beside an icon: the first part of its title, or "More" when that is a sentence. */
+export function shortWord(title: string): string {
+  const first = title.split(/ [—·(-] |[(.,:]/)[0].trim();
+  return first && first.length <= 18 ? first : "More";
+}
+
+function tidyPage(root: HTMLElement): void {
+  for (const h1 of root.querySelectorAll("h1")) h1.toggleAttribute("data-repeats-bar", repeatsBar(h1.textContent ?? ""));
+  const ownSearch = [...root.querySelectorAll("input")].some(
+    (i) => !i.closest("[data-grid-search]") && (i.type === "search" || /^search/i.test(i.placeholder)),
+  );
+  for (const box of root.querySelectorAll("[data-grid-search]")) box.toggleAttribute("data-second-search", ownSearch);
+  for (const button of root.querySelectorAll<HTMLButtonElement>("table[data-cards] td button")) {
+    if (!button.textContent?.trim()) button.setAttribute("data-word", shortWord(button.title || button.getAttribute("aria-label") || ""));
+  }
+}
+
 /** Keeps every table under `root` readable as cards. Returns the cleanup. */
 export function watchCardTables(root: HTMLElement): () => void {
   let frame = 0;
   const run = () => {
     frame = 0;
     markTables(root);
+    tidyPage(root);
   };
   const observer = new MutationObserver(() => {
     frame ||= requestAnimationFrame(run);

@@ -13,10 +13,8 @@
 /* The box that used to scroll the table now lets the page scroll. */
 [data-full-page] div:has(> table[data-cards]) { max-height: none !important; overflow: visible !important; }
 
-/* The headings stay as one strip of small buttons: sorting and column filters are on them. */
-[data-full-page] table[data-cards] thead { position: static !important; }
-[data-full-page] table[data-cards] thead tr { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 8px; border: 0; background: transparent; }
-[data-full-page] table[data-cards] thead th { flex: none; width: auto !important; min-width: 0 !important; position: static !important; padding: 8px 10px !important; border: 1px solid #E2DDD8 !important; border-radius: 8px; background: #fff !important; }
+/* A card names its own values, so the heading row goes; a data grid offers "Sort by" instead. */
+[data-full-page] table[data-cards] thead { display: none; }
 
 [data-full-page] table[data-cards] :is(tbody, tfoot) tr {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 12px; align-content: start;
@@ -33,7 +31,7 @@
 [data-full-page] table[data-cards] td[data-label]:not([data-label=""]):not([data-card="title"])::before {
   content: attr(data-label); display: block; font-size: 11px; font-weight: 400; color: #6B7280;
 }
-[data-full-page] table[data-cards] td[data-card="title"] { grid-column: 1 / -1; font-size: 15px; font-weight: 700; }
+[data-full-page] table[data-cards] td[data-card="title"] { order: -1; grid-column: 1 / -1; font-size: 15px; font-weight: 700; }
 [data-full-page] table[data-cards] td[data-card="full"] { grid-column: 1 / -1; }
 [data-full-page] table[data-cards] td[data-card="tool"] { order: 9; min-height: 32px; }
 [data-full-page] table[data-cards] td[data-card="empty"],
@@ -52,3 +50,11 @@ body:has([data-full-page]) [data-bulk-bar] { bottom: calc(96px + env(safe-area-i
 [data-full-page] div:has(> button ~ button),
 [data-full-page] div:has(> select ~ button) { flex-wrap: wrap; }
 [data-full-page] button { min-height: min-content; }
+
+/* A tick box or an icon alone says nothing: each carries its word. */
+[data-full-page] table[data-cards] td[data-card="tool"][data-label=""]:has(input[type="checkbox"])::after { content: "Select"; margin-left: 8px; font-size: 13px; color: #6B7280; vertical-align: middle; }
+[data-full-page] button[data-word]::after { content: attr(data-word); margin-left: 4px; font-size: 13px; }
+/* One search box on a page: the page's own wins over the table's. */
+[data-full-page] [data-second-search] { display: none; }
+/* The bar above already names the page, so its title and description line are not repeated. */
+[data-full-page] h1[data-repeats-bar], [data-full-page] h1[data-repeats-bar] + p { display: none; }
