@@ -18,6 +18,7 @@
 // /me round-trip, but the token itself never touches localStorage.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { invalidateSessionCache, purgeUserSessions } from "../lib/auth-middleware";
 import { permissionsForRole, withDashboardAccess, dashboardTabsForRole } from "../lib/role-policy";
 import { requirePermission } from "../lib/rbac";
 import { getUserOverride } from "../lib/user-permissions";
@@ -471,7 +472,6 @@ app.post("/logout", async (c) => {
     "userId",
   );
   if (token) {
-    const { invalidateSessionCache } = await import("../lib/auth-middleware");
     await Promise.all([
       c.var.DB.prepare("DELETE FROM user_sessions WHERE token = ?")
         .bind(token)
@@ -716,7 +716,8 @@ app.post("/change-password", async (c) => {
   }
   const ok = await verifyPassword(oldPassword, user.passwordHash);
   if (!ok) {
-    return c.json({ success: false, error: "Old password incorrect" }, 401);
+    // 400, not 401: the app treats a 401 as "signed out" and would leave the form.
+    return c.json({ success: false, error: "Your current password is not right. Type it again." }, 400);
   }
 
   // Security hardening 2026-05-27 — replaces the legacy `length < 6` rule
@@ -757,15 +758,10 @@ app.post("/change-password", async (c) => {
     );
   }
 
-  // Security hardening — kill EVERY existing session for this user. If
-  // the old password was leaked (the reason they're rotating), any token
-  // issued under the old credential is also tainted. Logging back in with
-  // the new password mints a fresh session. The current request's session
-  // is included — the caller will be bounced to /login on next nav.
+  // End every session (and connected AI app) for this account, this one
+  // included: the person signs in again with the new password.
   try {
-    await c.var.DB.prepare("DELETE FROM user_sessions WHERE userId = ?")
-      .bind(userId)
-      .run();
+    await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, userId);
   } catch (err) {
     // Best-effort: if session revocation fails the password is still
     // changed (the bigger win). Log and continue.
@@ -1113,14 +1109,21 @@ app.post("/reset-password", async (c) => {
     throw err;
   }
 
-  // Security hardening — kill EVERY active session for this user. The
-  // reason they're resetting is usually "I lost the old password" which
-  // means it might be in someone else's hands. Any token issued under
-  // the old credential is now invalid. User must log in fresh.
+  // The password is now the person's own choice (see change-password).
   try {
-    await c.var.DB.prepare("DELETE FROM user_sessions WHERE userId = ?")
+    await c.var.DB.prepare("UPDATE users SET must_change_password = FALSE WHERE id = ?")
       .bind(user.id)
       .run();
+  } catch (err) {
+    console.warn(
+      "[auth/reset-password] could not clear must_change_password:",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
+  // End every session (and connected AI app) signed in under the old password.
+  try {
+    await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, user.id);
   } catch (err) {
     console.warn(
       "[auth/reset-password] session revoke failed:",
@@ -1304,13 +1307,6 @@ app.post("/accept-invite", async (c) => {
       400,
     );
   }
-  if (password.length < 6) {
-    return c.json(
-      { success: false, error: "password must be at least 6 characters" },
-      400,
-    );
-  }
-
   const nowIso = new Date().toISOString();
   const invite = await c.var.DB.prepare(
     "SELECT * FROM user_invites WHERE token = ? LIMIT 1",
@@ -1319,6 +1315,10 @@ app.post("/accept-invite", async (c) => {
     .first<InviteRow>();
   if (!invite || invite.acceptedAt || invite.expiresAt <= nowIso) {
     return c.json({ success: false, error: "Invalid or expired invite" }, 404);
+  }
+  const strength = validatePasswordStrength(password, invite.email);
+  if (!strength.ok) {
+    return c.json({ success: false, error: strength.error ?? "Password too weak" }, 400);
   }
 
   // Race condition: someone else (re-)created a user with this email between

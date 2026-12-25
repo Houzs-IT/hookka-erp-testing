@@ -369,6 +369,12 @@ export default function LoginPage() {
       // (cleared on browser close) to mirror the cookie's persistence.
       setAuth({ user: json.data.user, rememberMe });
 
+      // A password someone else set is changed before anything else.
+      if (json.data.user.mustChangePassword) {
+        navigate("/change-password", { replace: true });
+        return;
+      }
+
       // 2026-05-27 — Soft 2FA prompt. The server flags SUPER_ADMIN logins
       // that haven't enrolled yet with a severity. We branch BEFORE the
       // normal redirect so the user lands on /setup-2fa (hard / soft) or

@@ -24,6 +24,7 @@
 import { useState } from "react";
 import { X, UserPlus, Eye, EyeOff } from "lucide-react";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { PASSWORD_RULE, validatePasswordStrength } from "@/api/lib/password-strength";
 
 type Props = {
   departments: readonly string[];
@@ -55,11 +56,10 @@ export function AddUserDrawer({ departments, roleOptions, onClose, onCreated }: 
     (ok === null && (department !== "" || role !== initialRole || !mustChange));
   const guard = useDiscardGuard({ open: true, dirty, onClose, busy });
 
-  // Mirrors the server's own floor (users.ts). Checked here too so the operator
-  // is told before the round trip, not after.
-  const tooShort = password.length > 0 && password.length < 6;
-  const canSubmit =
-    !busy && email.trim().includes("@") && password.length >= 6;
+  // The server's own rule (users.ts). Checked here too so the operator is told
+  // before the round trip, not after.
+  const strength = validatePasswordStrength(password, email);
+  const canSubmit = !busy && email.trim().includes("@") && strength.ok;
 
   async function create() {
     setBusy(true);
@@ -258,10 +258,9 @@ export function AddUserDrawer({ departments, roleOptions, onClose, onCreated }: 
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
-            {tooShort && (
-              <p className="mt-1 text-[11px] text-[#9A3A2D]">
-                At least 6 characters.
-              </p>
+            <p className="mt-1 text-[11px] text-[#9CA3AF]">{PASSWORD_RULE}</p>
+            {password && !strength.ok && (
+              <p className="mt-1 text-[11px] text-[#9A3A2D]">{strength.error}</p>
             )}
           </div>
 

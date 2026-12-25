@@ -22,6 +22,7 @@ import { normaliseEmail, normaliseRole, isUniqueViolation } from "../lib/user-in
 import { ensureOrgRoles } from "../lib/ensure-org-roles";
 import { ensureDerivedPermissions } from "../lib/ensure-derived-permissions";
 import { hashPassword } from "../lib/password";
+import { validatePasswordStrength } from "../lib/password-strength";
 import { inviteEmailTemplate, sendMail } from "../lib/email";
 import { enqueueEmail } from "../lib/email-outbox";
 import { emitAudit, viaConnector } from "../lib/audit";
@@ -281,11 +282,10 @@ app.post("/", async (c) => {
     // (the password-reset flow, SET_PASSWORD_TTL_MS). The AI connector can
     // never send a password, so this is the only way it creates an account.
     const setPasswordLink = password === undefined || password === null || password === "";
-    if (!setPasswordLink && (typeof password !== "string" || password.length < 6)) {
-      return c.json(
-        { success: false, error: "password must be at least 6 characters" },
-        400,
-      );
+    if (!setPasswordLink) {
+      if (typeof password !== "string") return c.json({ success: false, error: "The password is not readable. Type it again." }, 400);
+      const strength = validatePasswordStrength(password, newEmail);
+      if (!strength.ok) return c.json({ success: false, error: strength.error ?? "Password too weak" }, 400);
     }
 
     const existing = await c.var.DB.prepare(
@@ -797,13 +797,6 @@ app.post("/:id/reset-password", async (c) => {
       400,
     );
   }
-  if (newPassword.length < 6) {
-    return c.json(
-      { success: false, error: "newPassword must be at least 6 characters" },
-      400,
-    );
-  }
-
   const existing = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
     .bind(id)
     .first<UserRow>();
@@ -811,13 +804,22 @@ app.post("/:id/reset-password", async (c) => {
     return c.json({ success: false, error: "User not found" }, 404);
   }
 
+  const strength = validatePasswordStrength(newPassword, existing.email);
+  if (!strength.ok) {
+    return c.json({ success: false, error: strength.error ?? "Password too weak" }, 400);
+  }
+
   const newHash = await hashPassword(newPassword);
+  // Someone else chose this password, so the person is asked to change it at
+  // their next sign-in (not when an admin resets their own).
+  const callerId = (c as unknown as { get: (k: string) => string | undefined }).get("userId");
+  await ensureUserOrgColumns(c.var.DB);
   // Also purge sessions (DB + KV cache) — force the user to log in again
   // with the new password instead of riding the old token for 5 minutes.
   const { purgeUserSessions } = await import("../lib/auth-middleware");
   await c.var.DB
-    .prepare("UPDATE users SET passwordHash = ? WHERE id = ?")
-    .bind(newHash, id)
+    .prepare("UPDATE users SET passwordHash = ?, must_change_password = ? WHERE id = ?")
+    .bind(newHash, callerId !== id, id)
     .run();
   await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
 

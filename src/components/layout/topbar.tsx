@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { ChevronDown, LogOut, User, Building2, MonitorSmartphone, Sun, Moon, Laptop } from "lucide-react";
 import { readThemePref, setThemePref, type ThemePref } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -38,6 +39,7 @@ const organisations = [
 ];
 
 export function Topbar({ user }: TopbarProps) {
+  const navigate = useNavigate();
   const [orgDropdownOpen, setOrgDropdownOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
@@ -129,9 +131,12 @@ export function Topbar({ user }: TopbarProps) {
         </button>
         {userDropdownOpen && (
           <div className="absolute right-0 top-full mt-1 w-56 rounded-md border border-[#E2DDD8] bg-white shadow-lg py-1 z-50">
-            <button className="flex w-full items-center gap-2 px-4 py-2 text-sm text-[#4B5563] hover:bg-[#F0ECE9]">
+            <button
+              className="flex w-full items-center gap-2 px-4 py-2 text-sm text-[#4B5563] hover:bg-[#F0ECE9]"
+              onClick={() => { setUserDropdownOpen(false); navigate("/change-password"); }}
+            >
               <User className="h-4 w-4" />
-              Profile
+              Profile (change password)
             </button>
             <button
               className="flex w-full items-center gap-2 px-4 py-2 text-sm text-[#4B5563] hover:bg-[#F0ECE9]"

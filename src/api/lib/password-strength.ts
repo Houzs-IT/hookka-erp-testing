@@ -24,6 +24,10 @@ export type PasswordStrengthResult = {
   score: 0 | 1 | 2 | 3 | 4;
 };
 
+/** The rule in one sentence, shown under every "new password" field. */
+export const PASSWORD_RULE =
+  "At least 12 characters, with a capital letter, a small letter, a number and a symbol. Do not use your email name.";
+
 // ---------------------------------------------------------------------------
 // Top common passwords (lowercase). Sources: SecLists rockyou top-200,
 // NCSC top-100, plus a few project-specific obvious ones ("hookka", "sofa",

@@ -71,6 +71,7 @@ import {
   Plus,
 } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
+import { PASSWORD_RULE, validatePasswordStrength } from "@/api/lib/password-strength";
 import { copyText } from "@/lib/copy-text";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 
@@ -894,8 +895,9 @@ export default function UsersPage() {
   const submitReset = async () => {
     if (!resetForUser) return;
     setResetError(null);
-    if (resetPassword.length < 6) {
-      setResetError("Password must be at least 6 characters");
+    const strength = validatePasswordStrength(resetPassword, resetForUser.email);
+    if (!strength.ok) {
+      setResetError(strength.error ?? PASSWORD_RULE);
       return;
     }
     setResetSubmitting(true);
@@ -2572,7 +2574,7 @@ export default function UsersPage() {
             </h2>
             <p className="text-sm text-gray-500 mt-1">
               Set a new password for <strong>{resetForUser.email}</strong>.
-              Their active sessions will be invalidated.
+              They are signed out everywhere and asked to change it when they next sign in.
             </p>
             <div className="mt-4 space-y-2">
               <label className="block text-xs font-medium text-gray-600 uppercase tracking-wide">
@@ -2583,11 +2585,12 @@ export default function UsersPage() {
                 autoFocus
                 value={resetPassword}
                 onChange={(e) => setResetPassword(e.target.value)}
-                placeholder="min 6 characters"
+                placeholder="At least 12 characters"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") submitReset();
                 }}
               />
+              <p className="text-xs text-gray-500">{PASSWORD_RULE}</p>
               {resetError && (
                 <p className="text-xs text-red-600">{resetError}</p>
               )}
