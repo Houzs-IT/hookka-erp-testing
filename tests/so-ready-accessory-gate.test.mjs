@@ -38,6 +38,25 @@ function fakeDb({ orders, pos, jcs }) {
     if (/FROM job_cards\s+WHERE departmentCode <> 'PACKING'/.test(sql)) {
       return { all: jcs.filter((j) => j.departmentCode !== "PACKING" && args.includes(j.productionOrderId)) };
     }
+    // The set-based Upholstery check: every id it names, in one statement.
+    if ((m = /^SELECT id, status FROM (?:sales_orders|consignment_orders) WHERE id IN/.exec(sql))) {
+      return { all: orders.filter((o) => args.includes(o.id)) };
+    }
+    if ((m = /FROM production_orders WHERE (salesOrderId|consignmentOrderId) IN/.exec(sql))) {
+      return { all: pos.filter((p) => args.includes(p[m[1]])) };
+    }
+    if ((m = /FROM job_cards jc JOIN production_orders po .*departmentCode <> 'PACKING' AND po\.(\w+) IN/s.exec(sql))) {
+      const mine = pos.filter((p) => args.includes(p[m[1]])).map((p) => p.id);
+      return { all: jcs.filter((j) => j.departmentCode !== "PACKING" && mine.includes(j.productionOrderId)) };
+    }
+    if ((m = /UPDATE (?:sales|consignment)_orders SET status = '(\w+)'.*WHERE id IN/s.exec(sql))) {
+      for (const o of orders) if (args.includes(o.id)) o.status = m[1];
+      return {};
+    }
+    if ((m = /UPDATE production_orders SET stockedIn = (\d) WHERE id IN/.exec(sql))) {
+      for (const p of pos) if (args.includes(p.id)) p.stockedIn = Number(m[1]);
+      return {};
+    }
     if ((m = /UPDATE (?:sales|consignment)_orders SET status = '(\w+)'.*WHERE id = \?/s.exec(sql))) {
       const o = orders.find((x) => x.id === args[args.length - 1]);
       if (o) o.status = m[1];
@@ -61,7 +80,7 @@ function fakeDb({ orders, pos, jcs }) {
   });
   return {
     prepare: (sql) => stmt(sql),
-    batch: async (stmts) => stmts.map((s) => (s._exec(), { success: true })),
+    batch: async (stmts) => stmts.map((s) => ({ success: true, results: s._exec().all ?? [] })),
     exec: async () => ({}),
   };
 }
@@ -180,7 +199,7 @@ test("class guard (C28): no READY_TO_SHIP gate in _helpers.ts treats zero UPHOLS
     !/mine\.length === 0\)\s*return true/.test(src),
     "use siblingUphGateDone instead of a vacuous-true empty UPHOLSTERY set",
   );
-  assert.equal(src.match(/siblingUphGateDone\(/g)?.length, 3, "definition + uphReadiness (SO + CO forward) + SO rollback");
+  assert.equal(src.match(/siblingUphGateDone\(/g)?.length, 3, "definition + decideReadiness (SO + CO forward) + SO rollback");
 });
 
 test("CO twin: same gate for consignment orders", async () => {

@@ -231,35 +231,22 @@ export async function planFgBatchLinks(
 }
 
 // ---------------------------------------------------------------------------
-// stampFgUnitBatchIdForPo — the WRITE-TIME half.
-//
-// Called from the completion cascade the moment both the units and their lot
-// exist. Only fills a BLANK batch_id, so it never overwrites an established
-// link and is safe to replay. Only stamps the units whose product agrees with
-// the lot's, for the same reason the backfill checks it: the two disagree on
-// real rows today.
-//
-// Returns statements; the caller decides the batch it rides.
+// The WRITE-TIME half: runs in the completion transaction, once the units and
+// their lots exist. Only fills a BLANK batch_id, so it never overwrites an
+// established link and is safe to replay. An order with several lots (145 in
+// the book, replay artefacts) is left alone, and so is a unit whose product is
+// not the lot's (5543-CNR vs 5543-SQCNR): a wrong cost link is worse than none.
 // ---------------------------------------------------------------------------
-export function buildFgUnitBatchStampStatement(
-  db: D1Database,
-  poId: string,
-  batchId: string,
-  lotProductCode: string | null,
-): D1PreparedStatement {
-  if (lotProductCode == null) {
-    return db
-      .prepare(
-        `UPDATE fg_units SET batchId = ?
-          WHERE poId = ? AND (batchId IS NULL OR batchId = '')`,
-      )
-      .bind(batchId, poId);
-  }
+export function buildFgUnitBatchStampStatement(db: D1Database, poIds: string[]): D1PreparedStatement {
   return db
     .prepare(
-      `UPDATE fg_units SET batchId = ?
-        WHERE poId = ? AND (batchId IS NULL OR batchId = '')
-          AND (productCode IS NULL OR productCode = ?)`,
+      `UPDATE fg_units SET batchId = lot.id
+         FROM (SELECT b.productionOrderId AS po, MIN(b.id) AS id, MIN(p.code) AS code
+                 FROM fg_batches b LEFT JOIN products p ON p.id = b.productId
+                WHERE b.productionOrderId IN (${poIds.map(() => "?").join(", ")})
+                GROUP BY b.productionOrderId HAVING COUNT(*) = 1) AS lot
+        WHERE fg_units.poId = lot.po AND (fg_units.batchId IS NULL OR fg_units.batchId = '')
+          AND (lot.code IS NULL OR fg_units.productCode IS NULL OR fg_units.productCode = lot.code)`,
     )
-    .bind(batchId, poId, lotProductCode);
+    .bind(...poIds);
 }

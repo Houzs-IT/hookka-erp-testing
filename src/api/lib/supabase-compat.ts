@@ -453,6 +453,34 @@ export class SupabaseAdapter {
       return fn(db)
     })) as T
   }
+
+  /**
+   * One transaction without savepoints: half the round trips of `transaction()`.
+   * Any failed statement undoes all of it and rejects, also when `fn` caught the
+   * error: Postgres answers the COMMIT of a broken transaction with a silent ROLLBACK.
+   */
+  async allOrNothing<T>(fn: (db: SupabaseAdapter) => Promise<T>): Promise<T> {
+    return (await this.sql.begin(async (tx) => {
+      let failure: unknown
+      const scoped = {
+        unsafe: async (q: string, p?: never) => {
+          // Postgres would refuse it, one round trip each.
+          if (failure) throw failure
+          try {
+            return await tx.unsafe(q, p)
+          } catch (err) {
+            failure ??= err
+            throw err
+          }
+        },
+      } as unknown as Sql
+      const db = new SupabaseAdapter(scoped, tx)
+      db.inSavepoint = (f) => f(scoped as unknown as TransactionSql)
+      const result = await fn(db)
+      if (failure) throw failure
+      return result
+    })) as T
+  }
   private inSavepoint: (<R>(f: (s: TransactionSql) => Promise<R>) => Promise<R>) | null = null
 
   prepare(rawSql: string): PgPreparedStatement {

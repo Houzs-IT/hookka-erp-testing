@@ -200,27 +200,22 @@ test("planning over a set reports what it linked AND what it refused to", async 
 
 // ── the write-time stamp ───────────────────────────────────────────────────
 
-test("the write-time stamp only ever fills a BLANK link", () => {
+// What it stores is tested in bulk-patch-any-size.test.mjs ("boxes are linked
+// to their lot only when the link is certain").
+test("the write-time stamp fills a BLANK link, for the lot's own product, when the order has one lot", () => {
   const db = { prepare: (sql) => ({ sql, bind: (...args) => ({ sql, args }) }) };
-  const s = buildFgUnitBatchStampStatement(db, "po-1", "FGB-1", "1013-(Q)");
+  const s = buildFgUnitBatchStampStatement(db, ["po-1", "po-2"]);
+  const sql = s.sql.replace(/\s+/g, " ");
   assert.match(
-    s.sql.replace(/\s+/g, " "),
-    /UPDATE fg_units SET batchId = \? WHERE poId = \? AND \(batchId IS NULL OR batchId = ''\)/,
+    sql,
+    /AND \(fg_units\.batchId IS NULL OR fg_units\.batchId = ''\)/,
     "an established link is never overwritten, so the cascade is safe to replay",
   );
-  assert.match(s.sql, /productCode IS NULL OR productCode = \?/, "same product guard as the backfill");
-  assert.deepEqual(s.args, ["FGB-1", "po-1", "1013-(Q)"]);
+  assert.match(sql, /fg_units\.productCode IS NULL OR fg_units\.productCode = lot\.code/, "same product guard as the backfill");
+  assert.match(sql, /GROUP BY b\.productionOrderId HAVING COUNT\(\*\) = 1/, "several lots: which one is not knowable");
+  assert.deepEqual(s.args, ["po-1", "po-2"]);
 });
 
-test("the completion cascade stamps the link, and refuses when the order has several lots", () => {
-  const src = read("src/api/lib/fg-completion.ts");
-  // It must read ALL the lots, not LIMIT 1 — with only the first row it cannot
-  // tell a clean order from one carrying replay duplicates, and would link the
-  // pieces to whichever lot happened to come back.
-  assert.ok(
-    !/SELECT id FROM fg_batches WHERE productionOrderId = \? LIMIT 1/.test(src),
-    "reading one lot cannot distinguish a sole lot from the first of several",
-  );
-  assert.match(src, /existingBatches\.length === 1 \? existingBatches\[0\]\.id : null/);
-  assert.match(src, /buildFgUnitBatchStampStatement\(/);
+test("the completion cascade stamps the link", () => {
+  assert.match(read("src/api/lib/fg-completion.ts"), /buildFgUnitBatchStampStatement\(db, ids\)/);
 });
