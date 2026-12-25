@@ -119,17 +119,20 @@ function publicWorker(w: WorkerRow) {
 }
 
 // ----- POST /api/worker-auth/login -----
-// Body: { empNo, pin, firstTimePin? }
+// Body: { empNo, pin, firstTimePin?, phoneLast4? }
 // Returns: { token, worker: { id, empNo, name, departmentCode, position, phone, nationality } }
 //
-// First-time login (no PIN set yet): body must carry `firstTimePin`.
-// That registers the PIN against this worker. Subsequent logins require the same PIN.
+// First-time login (no PIN set yet): body must carry `firstTimePin` AND
+// `phoneLast4`. Writing a PIN takes the same proof of identity on both paths
+// here — this one and /reset-pin below. empNo identifies a worker; it does not
+// authenticate one, so it is never the only thing a PIN write rests on.
 app.post("/login", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const { empNo, pin, firstTimePin } = body as {
+  const { empNo, pin, firstTimePin, phoneLast4 } = body as {
     empNo?: string;
     pin?: string;
     firstTimePin?: string;
+    phoneLast4?: string;
   };
   if (!empNo) return c.json({ success: false, error: "empNo required" }, 400);
 
@@ -168,6 +171,23 @@ app.post("/login", async (c) => {
       return c.json(
         { success: false, error: "PIN_NOT_SET", needsSetup: true },
         200,
+      );
+    }
+    // Same verifier as /reset-pin, and refused on the same terms: a worker with
+    // no phone on file cannot self-onboard and is sent to HR, who can issue a
+    // PIN directly (POST /api/workers/:id/set-pin, gated by workers:update).
+    // Throttled above on empNo, which this path shares with /login.
+    const storedLast4 = (worker.phone || "").replace(/\D/g, "").slice(-4);
+    if (!phoneLast4 || !/^\d{4}$/.test(phoneLast4)) {
+      return c.json(
+        { success: false, error: "PIN_SETUP_NEEDS_PHONE", needsSetup: true },
+        200,
+      );
+    }
+    if (!storedLast4 || storedLast4 !== phoneLast4) {
+      return c.json(
+        { success: false, error: "Phone last-4 does not match" },
+        401,
       );
     }
     const hashed = await hashPin(firstTimePin);

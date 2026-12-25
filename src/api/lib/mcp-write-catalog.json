@@ -17520,6 +17520,7 @@
    "bodyKeys": [
     "empNo",
     "firstTimePin",
+    "phoneLast4",
     "pin"
    ],
    "readsBody": true,

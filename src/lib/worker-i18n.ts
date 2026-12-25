@@ -130,6 +130,12 @@ const dict: Dict = {
     zh: '手机号后 4 位',
     my: 'ဖုန်းနံပါတ် နောက်ဆုံး ၄လုံး',
   },
+  'login.phoneLast4Required': {
+    en: 'Enter the last 4 digits of your phone number',
+    ms: 'Masukkan 4 digit terakhir nombor telefon anda',
+    zh: '请输入手机号后 4 位',
+    my: 'ဖုန်းနံပါတ် နောက်ဆုံး ၄လုံး ထည့်ပါ',
+  },
   'login.resetSubmit': {
     en: 'Set new PIN',
     ms: 'Tetapkan PIN Baru',

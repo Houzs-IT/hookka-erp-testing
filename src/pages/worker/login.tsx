@@ -395,12 +395,22 @@ export default function WorkerLoginPage() {
       setError(t("login.pinMismatch"));
       return;
     }
+    // Setting a PIN for the first time proves identity the same way resetting
+    // one does, so the screen asks for the same four digits.
+    if (!/^\d{4}$/.test(phoneLast4)) {
+      setError(t("login.phoneLast4Required"));
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch("/api/worker-auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ empNo: empNo.trim(), firstTimePin: pin }),
+        body: JSON.stringify({
+          empNo: empNo.trim(),
+          firstTimePin: pin,
+          phoneLast4,
+        }),
       });
       const data = asWorkerAuthResponse(await res.json());
       if (!data || !data.success) {
@@ -922,6 +932,20 @@ export default function WorkerLoginPage() {
                   value={empNo}
                   readOnly
                   style={{ ...textInputStyle(p), opacity: 0.7 }}
+                />
+              </Field>
+              <Field p={p} label={t("login.phoneLast4")}>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="\d{4}"
+                  maxLength={4}
+                  value={phoneLast4}
+                  onChange={(e) =>
+                    setPhoneLast4(e.target.value.replace(/\D/g, ""))
+                  }
+                  style={textInputStyle(p)}
+                  placeholder="1234"
                 />
               </Field>
               <Field p={p} label={t("login.newPin")}>
