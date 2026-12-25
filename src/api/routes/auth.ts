@@ -31,6 +31,7 @@ import { emitCounter } from "../lib/observability";
 import {
   checkLoginRateLimit,
   clearLoginRateLimit,
+  clearLoginRateLimitsStartingWith,
   clientIp,
 } from "../lib/rate-limit";
 import { emitAudit } from "../lib/audit";
@@ -1120,6 +1121,9 @@ app.post("/reset-password", async (c) => {
       err instanceof Error ? err.message : String(err),
     );
   }
+
+  // The new password works at once, even after too many wrong tries.
+  await clearLoginRateLimitsStartingWith(c, `${row.email.toLowerCase()}:`);
 
   // End every session (and connected AI app) signed in under the old password.
   try {

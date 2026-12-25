@@ -26,6 +26,7 @@ import { validatePasswordStrength } from "../lib/password-strength";
 import { inviteEmailTemplate, sendMail } from "../lib/email";
 import { enqueueEmail } from "../lib/email-outbox";
 import { emitAudit, viaConnector } from "../lib/audit";
+import { clearLoginRateLimitsStartingWith } from "../lib/rate-limit";
 import { hashResetToken } from "../lib/reset-token";
 import {
   provisionPersonalMailbox,
@@ -822,6 +823,8 @@ app.post("/:id/reset-password", async (c) => {
     .bind(newHash, callerId !== id, id)
     .run();
   await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
+  // The new password works at once, even after too many wrong tries.
+  await clearLoginRateLimitsStartingWith(c, `${existing.email.toLowerCase()}:`);
 
   return c.json({ success: true });
 });

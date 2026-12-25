@@ -142,6 +142,30 @@ const dict: Dict = {
     zh: '设置新 PIN',
     my: 'PIN အသစ်ထည့်ပါ',
   },
+  'login.pinChanged': {
+    en: 'Your PIN is changed. Sign in with the new PIN.',
+    ms: 'PIN anda telah ditukar. Log masuk dengan PIN baru.',
+    zh: 'PIN 已更改，请用新 PIN 登录。',
+    my: 'သင့် PIN ပြောင်းပြီးပါပြီ။ PIN အသစ်ဖြင့် ဝင်ပါ။',
+  },
+  'login.resetNeeded': {
+    en: 'Your old PIN must be replaced. Choose a new 6-digit PIN below, then sign in with it.',
+    ms: 'PIN lama anda perlu diganti. Pilih PIN 6 digit baru di bawah, kemudian log masuk dengannya.',
+    zh: '旧 PIN 需要更换。请在下面设置一个新的 6 位 PIN，然后用它登录。',
+    my: 'သင့် PIN အဟောင်းကို လဲရပါမည်။ အောက်တွင် ၆လုံးပါ PIN အသစ် ရွေးပြီး ထို PIN ဖြင့် ဝင်ပါ။',
+  },
+  'login.noPinHint': {
+    en: 'No PIN yet? Type your employee number and any 6 digits to create one, or ask your supervisor.',
+    ms: 'Belum ada PIN? Taip nombor pekerja dan mana-mana 6 digit untuk membuatnya, atau tanya penyelia anda.',
+    zh: '还没有 PIN？输入工号和任意 6 个数字即可创建，或向主管索取。',
+    my: 'PIN မရှိသေးဘူးလား? ဝန်ထမ်းနံပါတ်နှင့် ဂဏန်း ၆လုံး တစ်ခုခု ရိုက်ထည့်ပြီး ဖန်တီးပါ၊ သို့မဟုတ် သင့်ကြီးကြပ်သူကို မေးပါ။',
+  },
+  'login.phoneMismatch': {
+    en: 'These 4 digits do not match your phone number on file. Ask your supervisor to set a new PIN for you.',
+    ms: '4 digit ini tidak sama dengan nombor telefon dalam rekod. Minta penyelia anda tetapkan PIN baru.',
+    zh: '这 4 位数字与记录中的手机号不符。请让主管为您设置新 PIN。',
+    my: 'ဤ ၄လုံးသည် မှတ်တမ်းရှိ ဖုန်းနံပါတ်နှင့် မကိုက်ညီပါ။ သင့်ကြီးကြပ်သူကို PIN အသစ် သတ်မှတ်ပေးရန် ပြောပါ။',
+  },
   'login.pinMismatch': {
     en: 'PINs do not match',
     ms: 'PIN tidak sepadan',
