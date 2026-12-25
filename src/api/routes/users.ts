@@ -462,7 +462,7 @@ app.put("/:id", async (c) => {
         {
           success: false,
           error: wantsDisable
-            ? "You can't disable your own account."
+            ? "You can't switch off your own account."
             : "You can't remove Super Admin from your own account.",
         },
         400,
@@ -484,7 +484,7 @@ app.put("/:id", async (c) => {
           {
             success: false,
             error: wantsDisable
-              ? "You can't disable the last active Super Admin."
+              ? "You can't switch off the last active Super Admin."
               : "You can't demote the last active Super Admin.",
           },
           400,
@@ -581,8 +581,8 @@ app.put("/:id", async (c) => {
           {
             success: false,
             error: justDisabled
-              ? "Nothing was changed: the account's mailbox access could not be closed, so the account was not disabled and no other field was saved. Try again."
-              : `Nothing was changed: the account was not re-enabled because its mailbox access could not be given back${r.mailboxes.length ? ` (${r.mailboxes.join(", ")})` : ""}. Try again.`,
+              ? "Nothing was changed: the account's mailbox access could not be closed, so the account was not switched off and no other field was saved. Try again."
+              : `Nothing was changed: the account was not switched on again because its mailbox access could not be given back${r.mailboxes.length ? ` (${r.mailboxes.join(", ")})` : ""}. Try again.`,
           },
           500,
         );
@@ -618,6 +618,13 @@ app.put("/:id", async (c) => {
       .first<UserRow>();
     if (!updated) {
       return c.json({ success: false, error: "User vanished" }, 500);
+    }
+
+    // The old address is told once when the sign-in email changes, so a change
+    // nobody asked for is noticed by the person it concerns.
+    const oldEmail = String(existing.email ?? "");
+    if (oldEmail && oldEmail.toLowerCase() !== String(merged.email).toLowerCase()) {
+      await sendEmailChangedNotice(c, oldEmail, String(merged.email));
     }
 
     // Audit emit (P3.4) — only fires when the role actually changed.
@@ -728,7 +735,7 @@ app.delete("/:id", async (c) => {
   ).get("userId");
   if (callerId && callerId === id) {
     return c.json(
-      { success: false, error: "You can't delete your own account." },
+      { success: false, error: "You can't switch off your own account." },
       400,
     );
   }
@@ -742,7 +749,7 @@ app.delete("/:id", async (c) => {
       return c.json(
         {
           success: false,
-          error: "You can't delete the last active Super Admin.",
+          error: "You can't switch off the last active Super Admin.",
         },
         400,
       );
@@ -937,6 +944,25 @@ async function sendSetPasswordLink(
   }
 }
 
+async function sendEmailChangedNotice(
+  c: Parameters<typeof enqueueEmail>[0],
+  oldEmail: string,
+  newEmail: string,
+): Promise<void> {
+  const env = c.env as { RESEND_API_KEY?: string; BREVO_API_KEY?: string; RESEND_FROM_EMAIL?: string };
+  const from = env.RESEND_FROM_EMAIL || "Hookka Manufacturing ERP <noreply@hookka.com>";
+  const subject = "Your Hookka ERP sign-in email was changed";
+  const text = `The sign-in email for your Hookka ERP account was changed from ${oldEmail} to ${newEmail}. Sign in with the new address from now on.\n\nIf you did not expect this, tell your administrator.`;
+  const mail = { to: oldEmail, subject, text, html: `<p>${escHtml(text).replace(/\n\n/g, "</p><p>")}</p>` };
+  try {
+    if ((env.RESEND_API_KEY || env.BREVO_API_KEY) && (await sendMail(env, from, mail)).ok) return;
+    await enqueueEmail(c, mail);
+  } catch (e) {
+    // The change is saved; a failed notice must not undo it.
+    console.error("[users] email-changed notice failed:", e);
+  }
+}
+
 async function sendInviteEmail(
   c: Parameters<typeof enqueueEmail>[0],
   invite: InviteRow,
@@ -1027,15 +1053,21 @@ app.post("/invite", async (c) => {
     const trimmedEmail = em.value;
     const nowIso = new Date().toISOString();
 
-    // Collision: existing active user with this email?
+    // Collision: any account with this email, switched off or not. An invite
+    // for it could never be accepted, so say so now and what to do instead.
     const existingUser = await c.var.DB.prepare(
-      "SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND isActive = 1 LIMIT 1",
+      "SELECT id, isActive FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1",
     )
       .bind(trimmedEmail)
-      .first<{ id: string }>();
+      .first<{ id: string; isActive: number }>();
     if (existingUser) {
       return c.json(
-        { success: false, error: "A user with this email already exists" },
+        {
+          success: false,
+          error: existingUser.isActive
+            ? "A user with this email already exists"
+            : "This person already has an account that is switched off. Do not invite them: switch the account on in the Users list, then use Reset password if they forgot it.",
+        },
         409,
       );
     }
@@ -1177,7 +1209,8 @@ app.post("/invite", async (c) => {
   }
 });
 
-// GET /api/users/invites — list pending (unaccepted, unexpired) invites
+// GET /api/users/invites — list unaccepted invites, expired ones included (the
+// screen marks them Expired and offers "Invite again")
 app.get("/invites", async (c) => {
   const denied = await requirePermission(c, "users", "read");
   if (denied) return denied;
@@ -1188,7 +1221,6 @@ app.get("/invites", async (c) => {
   // requireSuperAdmin returns a Response when it refuses; here a refusal is not
   // an error, it just means this caller sees the list without the links.
   const mayHoldTheLink = !requireSuperAdmin(c);
-  const nowIso = new Date().toISOString();
   const res = await c.var.DB.prepare(
     `SELECT i.*,
             u.displayName AS "inviterDisplayName",
@@ -1196,10 +1228,8 @@ app.get("/invites", async (c) => {
        FROM user_invites i
        LEFT JOIN users u ON u.id = i.invitedBy
       WHERE i.acceptedAt IS NULL
-        AND i.expiresAt > ?
       ORDER BY i.createdAt DESC`,
   )
-    .bind(nowIso)
     .all<InviteWithInviterRow>();
   const data = (res.results ?? []).map((row) => publicInvite(row, mayHoldTheLink));
   return c.json({ success: true, data });

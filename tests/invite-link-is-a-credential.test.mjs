@@ -43,10 +43,8 @@ const PENDING = {
 function makeDb(invites) {
   function prepare(sql) {
     const s = sql.trim();
-    let bound = [];
     const obj = {
-      bind(...args) {
-        bound = args;
+      bind() {
         return obj;
       },
       async first() {
@@ -54,8 +52,7 @@ function makeDb(invites) {
       },
       async all() {
         if (/FROM user_invites i/i.test(s)) {
-          const now = bound[0];
-          return { results: invites.filter((i) => !i.acceptedAt && i.expiresAt > now) };
+          return { results: invites.filter((i) => !i.acceptedAt) };
         }
         return { results: [] };
       },
@@ -121,12 +118,12 @@ test("a Super Admin — who can re-send the same invite anyway — still gets th
   assert.equal(rows[0].token, PENDING.token, "the copy-link button needs this");
 });
 
-test("an accepted or lapsed invitation is not listed to anyone", async () => {
+test("an accepted invitation is not listed; a lapsed one is, so it can be sent again", async () => {
   const invites = [
     { ...PENDING, token: "accepted", acceptedAt: "2026-12-21T00:00:00.000Z" },
     { ...PENDING, token: "lapsed", expiresAt: "2020-01-01T00:00:00.000Z" },
   ];
   const res = await appAs("SUPER_ADMIN", invites).request("/invites", { method: "GET" }, {});
   const json = await res.json();
-  assert.equal((json.data ?? []).length, 0);
+  assert.deepEqual((json.data ?? []).map((r) => r.token), ["lapsed"]);
 });

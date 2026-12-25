@@ -455,7 +455,7 @@ export const SCREENS: ScreenEntry[] = [
     path: "/settings/users",
     title: "User Management",
     purpose:
-      "Super Admin page to manage logins: add users or send invites, edit name / department / position / reports-to / role, enable or disable, reset passwords, delete; the org chart; per-user permission overrides; and which mailboxes each user can open in Mail Center. Route guarded by role SUPER_ADMIN; the server also requires Super Admin for every write.",
+      "Super Admin page to manage logins: add users or send invites, edit name / department / position / reports-to / role, switch off or on, change the sign-in email, reset passwords; the org chart; per-user permission overrides; and which mailboxes each user can open in Mail Center. Route guarded by role SUPER_ADMIN; the server also requires Super Admin for every write.",
     sidebar: "SYSTEM → User Management (shown to Super Admin only)",
     sections: ["Users", "Org Chart", "Permissions", "Mailbox Access", "Active Users", "Pending Invites", "Send New Invite"],
     actions: [
@@ -465,17 +465,16 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Mailbox Access", kind: "tab", does: "Which @hookka.com mailboxes each user can work in Mail Center, and their view level (L1 / L2 / L3)." },
 
       // Users tab
-      { label: "Add user", kind: "button", does: "Opens the add-user drawer; Create account creates the login with a password (POST /api/users).", permission: "users:create", sideEffects: "Creates a working login immediately." },
+      { label: "Add user", kind: "button", does: "Opens the add-user drawer; Choose a role, then either type a temporary password or tick Email them a link to set their own password; Create account creates the login (POST /api/users).", permission: "users:create", sideEffects: "Creates a working login immediately." },
       { label: "Create account", kind: "button", does: "Add-user drawer: POST /api/users.", permission: "users:create" },
       { label: "Edit details (name, department, position, reports to, role)", kind: "row-action", does: "Opens the user drawer; its Save writes PUT /api/users/:id (role, name, department, position) and the reporting line.", permission: "users:update", sideEffects: "A role change changes what the user can see and do." },
-      { label: "Disable", kind: "row-action", does: "Disables the account (PUT /api/users/:id); shows Enable for a disabled account. You cannot disable yourself.", permission: "users:update", sideEffects: "The user can no longer sign in." },
-      { label: "Enable", kind: "row-action", does: "Re-enables a disabled account (PUT /api/users/:id).", permission: "users:update" },
+      { label: "Switch off", kind: "row-action", does: "Switches the account off (PUT /api/users/:id); shows Switch on for a switched-off account. You cannot switch yourself off.", permission: "users:update", sideEffects: "The user is signed out and cannot sign in." },
+      { label: "Switch on", kind: "row-action", does: "Switches a switched-off account back on (PUT /api/users/:id).", permission: "users:update" },
       { label: "Reset password", kind: "row-action", does: "Sets a new password for the user (POST /api/users/:id/reset-password).", permission: "users:update", sideEffects: "The old password stops working." },
-      { label: "Delete", kind: "row-action", does: "Deletes the user after a confirm (DELETE /api/users/:id). You cannot delete yourself.", permission: "users:delete", sideEffects: "Cannot be undone." },
-      { label: "Yes, delete", kind: "button", does: "User drawer: confirms the delete (DELETE /api/users/:id).", permission: "users:delete", sideEffects: "Cannot be undone." },
       { label: "Add alias", kind: "row-action", does: "Super Admin only: creates and assigns a @hookka.com mail alias for the user (POST /api/mail-center/addresses)." },
       { label: "Send Invite", kind: "button", does: "Sends an invite email with a 72-hour acceptance link (POST /api/users/invite).", permission: "users:create", sideEffects: "Sends an email." },
       { label: "Copy invite link", kind: "row-action", does: "Copies a pending invite's link." },
+      { label: "Invite again", kind: "row-action", does: "On an expired invite: sends a new invite email (POST /api/users/invite).", permission: "users:create", sideEffects: "Sends an email." },
       { label: "Resend email", kind: "row-action", does: "Resends the invite email (POST /api/users/invites/:token/resend).", permission: "users:create", sideEffects: "Sends an email." },
       { label: "Revoke", kind: "row-action", does: "Cancels a pending invite (DELETE /api/users/invites/:token).", permission: "users:delete" },
 

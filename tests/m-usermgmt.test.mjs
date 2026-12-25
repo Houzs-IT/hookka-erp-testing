@@ -127,8 +127,8 @@ test("invite validation, duplicate pre-check, and the exact payload", () => {
   assert.deepEqual(validateInvite({ email: "", displayName: "", role: "" }), { email: "Email is required.", role: "Pick a role." });
   assert.equal(validateInvite({ email: "bad@x", displayName: "", role: "QA" }).email, "Enter a valid email, like name@company.com.");
   assert.deepEqual(validateInvite({ email: "ok@x.test", displayName: "", role: "QA" }), {});
-  assert.equal(duplicateOf(" A@X.test ", ACCS, []), "user"); // disabled or not — the stricter client check
-  assert.equal(duplicateOf("new@x.test", [], [toInvite(INVITE, "k").invite]), "invite");
+  assert.equal(duplicateOf(" A@X.test ", ACCS, [], 0), "user"); // disabled or not — the stricter client check
+  assert.equal(duplicateOf("new@x.test", [], [toInvite(INVITE, "k").invite], 0), "invite");
   assert.deepEqual(invitePayload({ email: " New@X.test ", displayName: " ", role: "SUPER_ADMIN" }), { email: "new@x.test", role: "SUPER_ADMIN" });
   assert.deepEqual(invitePayload({ email: "n@x.test", displayName: " Nia ", role: "HR" }), { email: "n@x.test", role: "HR", displayName: "Nia" });
 });
@@ -186,16 +186,16 @@ test("the gate is the server-reported SUPER_ADMIN role; nothing is fetched other
 });
 
 // ── M5 / M6 / M7 / M8 ────────────────────────────────────────────────────────
-test("Disable / Enable send PUT { isActive } only; no delete, reset or role change", () => {
+test("Switch off / on send PUT { isActive } only; no delete, reset or role change", () => {
   assert.match(DETAIL, /send\(userUrl\(a\.id\), "PUT", \{ isActive: next \}\)/);
   assert.doesNotMatch(ALL_CODE, /"DELETE"[^\n]*userUrl|userUrl[^\n]*"DELETE"/);
   assert.doesNotMatch(ALL_CODE, /reset-password|role-change|\/api\/user-permissions[^"`]*",\s*"(PUT|DELETE)"/);
   assert.match(DETAIL, /\{!me \? \(/, "no dock on your own account");
-  assert.match(DETAIL, /You can't disable your own account\./);
+  assert.match(DETAIL, /You can't switch off your own account\./);
 });
 test("the last-Super-Admin text comes from the server; no client count", () => {
-  assert.equal(disableErrorText("You can't disable the last active Super Admin."), "You can't disable the last active Super Admin. Make another account Super Admin on desktop first.");
-  assert.equal(disableErrorText("You can't disable your own account."), "You can't disable your own account.");
+  assert.equal(disableErrorText("You can't switch off the last active Super Admin."), "You can't switch off the last active Super Admin. Make another account Super Admin on desktop first.");
+  assert.equal(disableErrorText("You can't switch off your own account."), "You can't switch off your own account.");
   assert.doesNotMatch(ALL_CODE, /filter\([^)]*SUPER_ADMIN[^)]*isActive|isActive[^\n]*\.length\s*<=\s*1/);
 });
 test("unknown outcomes never claim nothing changed", () => {

@@ -18,16 +18,15 @@
 //
 // Guardrails kept from the page it came from
 // ------------------------------------------
-//   * the server refuses to disable or demote the LAST active Super Admin, and
+//   * the server refuses to switch off or demote the LAST active Super Admin, and
 //     its wording is shown verbatim — "You can't disable the last active Super
 //     Admin" is actionable in a way a generic failure is not
-//   * you cannot disable or delete YOURSELF; the buttons are not offered
-//   * delete asks first, by name, and says it cannot be undone
+//   * you cannot switch YOURSELF off; the button is not offered
 //   * Save sends only what changed, so a department edit can never silently
 //     rewrite a role
 // ---------------------------------------------------------------------------
 import { useRef, useState } from "react";
-import { X, Trash2, Ban, CheckCircle2, Save, Camera, Loader2 } from "lucide-react";
+import { X, Ban, CheckCircle2, Save, Camera, Loader2 } from "lucide-react";
 import { uploadFileAsset } from "@/lib/upload-file";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 
@@ -67,7 +66,7 @@ type Props = {
   uplineOptions: { id: string; label: string }[];
   departments: readonly string[];
   roleOptions: { value: string; label: string }[];
-  /** The signed-in user's id — you may not disable or delete yourself. */
+  /** The signed-in user's id — you may not switch yourself off. */
   currentUserId: string;
   canManage: boolean;
   onClose: () => void;
@@ -88,6 +87,7 @@ export function UserDetailDrawer({
   onSaved,
 }: Props) {
   const [displayName, setDisplayName] = useState(user.displayName);
+  const [email, setEmail] = useState(user.email);
   const [department, setDepartment] = useState(user.department);
   const [position, setPosition] = useState(user.position);
   const [role, setRole] = useState(user.role);
@@ -95,11 +95,11 @@ export function UserDetailDrawer({
   const [reportsTo, setReportsTo] = useState(currentManagerKey ?? "");
   const [photoFileId, setPhotoFileId] = useState(initialPhotoFileId ?? null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [confirmOff, setConfirmOff] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
 
   // No re-seed effect: the caller gives this component a `key`, so pointing the
   // drawer at a different person REMOUNTS it and every field starts from that
@@ -110,7 +110,7 @@ export function UserDetailDrawer({
 
   // Esc or a click beside the drawer asks "Discard your changes?" while an
   // edit is not saved yet; a save re-bases it (review pass 2 C2-1 follow-up).
-  const guard = useFormDiscardGuard({ displayName, department, position, role, reportsTo }, { onClose, busy });
+  const guard = useFormDiscardGuard({ displayName, email, department, position, role, reportsTo }, { onClose, busy });
 
   async function send(body: Record<string, unknown>, done: string) {
     setBusy(true);
@@ -199,6 +199,7 @@ export function UserDetailDrawer({
   async function save() {
     // Only what CHANGED. A department edit must never silently rewrite a role.
     const body: Record<string, unknown> = {};
+    if (email.trim() !== user.email) body.email = email.trim();
     if (displayName !== user.displayName) body.displayName = displayName.trim();
     if (department !== user.department) body.department = department;
     if (position !== user.position) body.position = position.trim();
@@ -245,30 +246,6 @@ export function UserDetailDrawer({
     }
   }
 
-  async function remove() {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/users/${encodeURIComponent(user.id)}`, {
-        method: "DELETE",
-      });
-      const j = (await res.json().catch(() => ({}))) as {
-        success?: boolean;
-        error?: string;
-      };
-      if (!res.ok || j.success === false) {
-        setError(j.error || `Delete failed (HTTP ${res.status})`);
-        return;
-      }
-      onSaved();
-      onClose();
-    } catch {
-      setError("Could not reach the server.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const field = "h-9 w-full rounded-md border border-[#E2DDD8] bg-white px-2 text-sm";
   const label =
     "block text-[11px] font-medium uppercase tracking-wide text-[#8A8577] mb-1";
@@ -284,7 +261,7 @@ export function UserDetailDrawer({
             </div>
             <div className="truncate text-xs text-[#8A8577]">
               {user.email}
-              {user.isActive ? "" : " · Disabled"}
+              {user.isActive ? "" : " · Switched off"}
             </div>
           </div>
           <button
@@ -373,6 +350,25 @@ export function UserDetailDrawer({
               disabled={!canManage || busy}
               onChange={(e) => setDisplayName(e.target.value)}
             />
+          </div>
+
+          <div>
+            <label className={label} htmlFor="ud-email">
+              Sign-in email
+            </label>
+            <input
+              id="ud-email"
+              type="email"
+              className={field}
+              value={email}
+              disabled={!canManage || busy}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+            {email.trim() !== user.email && (
+              <p className="mt-1 text-[11px] text-[#7A5410]">
+                They sign in with the new address after you save. The old address gets one email saying it was changed.
+              </p>
+            )}
           </div>
 
           <div>
@@ -467,63 +463,49 @@ export function UserDetailDrawer({
               {busy ? "Saving…" : "Save"}
             </button>
 
-            <div className="flex gap-2">
-              {/* You may not lock yourself out, so the action is not offered. */}
-              {!isSelf && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    send(
-                      { isActive: !user.isActive },
-                      user.isActive ? "Account disabled" : "Account enabled",
-                    )
-                  }
-                  className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md border border-[#E2DDD8] text-[13px] text-[#6B7280] hover:text-[#1F1D1B] disabled:opacity-50"
-                >
-                  {user.isActive ? (
-                    <>
-                      <Ban className="h-4 w-4" /> Disable
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="h-4 w-4" /> Enable
-                    </>
-                  )}
-                </button>
-              )}
-              {!isSelf && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setConfirmDelete(true)}
-                  className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md border border-[#E8AFA4] text-[13px] text-[#9A3A2D] hover:bg-[#FBE9E5] disabled:opacity-50"
-                >
-                  <Trash2 className="h-4 w-4" /> Delete
-                </button>
-              )}
-            </div>
-
-            {confirmDelete && (
-              // By name, and it says what cannot be undone. A delete confirmed
-              // by a bare "Are you sure?" is the one people click through.
+            {/* You may not lock yourself out, so the action is not offered. */}
+            {!isSelf && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  user.isActive ? setConfirmOff(true) : send({ isActive: true }, "Account switched on")
+                }
+                className="flex h-9 w-full items-center justify-center gap-1.5 rounded-md border border-[#E2DDD8] text-[13px] text-[#6B7280] hover:text-[#1F1D1B] disabled:opacity-50"
+              >
+                {user.isActive ? (
+                  <>
+                    <Ban className="h-4 w-4" /> Switch off
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" /> Switch on
+                  </>
+                )}
+              </button>
+            )}
+            {confirmOff && user.isActive && (
+              // By name, and it says what happens.
               <div className="rounded-md border border-[#E8AFA4] bg-[#FBE9E5] p-3 text-[12px] text-[#7E251A]">
                 <div className="mb-2">
-                  Delete <strong>{user.displayName || user.email}</strong>? Their
-                  account and access are removed. This cannot be undone.
+                  Switch off <strong>{user.displayName || user.email}</strong>? They are signed out
+                  everywhere and cannot sign in until you switch the account on again. Their records stay.
                 </div>
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={remove}
                     disabled={busy}
+                    onClick={async () => {
+                      await send({ isActive: false }, "Account switched off");
+                      setConfirmOff(false);
+                    }}
                     className="h-8 flex-1 rounded-md bg-[#9A3A2D] text-[13px] font-semibold text-white disabled:opacity-50"
                   >
-                    {busy ? "Deleting…" : "Yes, delete"}
+                    Yes, switch off
                   </button>
                   <button
                     type="button"
-                    onClick={() => setConfirmDelete(false)}
+                    onClick={() => setConfirmOff(false)}
                     className="h-8 flex-1 rounded-md border border-[#E2DDD8] bg-white text-[13px] text-[#6B7280]"
                   >
                     Cancel

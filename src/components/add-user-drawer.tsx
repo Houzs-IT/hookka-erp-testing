@@ -39,10 +39,12 @@ export function AddUserDrawer({ departments, roleOptions, onClose, onCreated }: 
   const [displayName, setDisplayName] = useState("");
   const [department, setDepartment] = useState("");
   const [position, setPosition] = useState("");
-  const [role, setRole] = useState(roleOptions[0]?.value ?? "STAFF");
+  const [role, setRole] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [mustChange, setMustChange] = useState(true);
+  // Email them a link instead: nobody else ever knows their password.
+  const [sendLink, setSendLink] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
@@ -50,16 +52,15 @@ export function AddUserDrawer({ departments, roleOptions, onClose, onCreated }: 
   // anything is typed, or a pick was changed since the last account was
   // created (review pass 2 C2-1 follow-up). After a create the typed fields
   // clear, so the drawer closes quietly again.
-  const [initialRole] = useState(role);
   const dirty =
     Boolean(email || displayName || position || password) ||
-    (ok === null && (department !== "" || role !== initialRole || !mustChange));
+    (ok === null && (department !== "" || role !== "" || !mustChange));
   const guard = useDiscardGuard({ open: true, dirty, onClose, busy });
 
   // The server's own rule (users.ts). Checked here too so the operator is told
   // before the round trip, not after.
   const strength = validatePasswordStrength(password, email);
-  const canSubmit = !busy && email.trim().includes("@") && strength.ok;
+  const canSubmit = !busy && email.trim().includes("@") && role !== "" && (sendLink || strength.ok);
 
   async function create() {
     setBusy(true);
@@ -71,17 +72,17 @@ export function AddUserDrawer({ departments, roleOptions, onClose, onCreated }: 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: email.trim(),
-          password,
+          ...(sendLink ? {} : { password, mustChangePassword: mustChange }),
           displayName: displayName.trim(),
           role,
           department,
           position: position.trim(),
-          mustChangePassword: mustChange,
         }),
       });
       const j = (await res.json().catch(() => ({}))) as {
         success?: boolean;
         error?: string;
+        data?: { setPasswordEmailSent?: boolean };
       };
       if (!res.ok || j.success === false) {
         // The server's wording is the actionable one — "Email already
@@ -89,7 +90,9 @@ export function AddUserDrawer({ departments, roleOptions, onClose, onCreated }: 
         setError(j.error || `Could not create the account (HTTP ${res.status})`);
         return;
       }
-      setOk(`${email.trim()} can log in now.`);
+      if (!sendLink) setOk(`${email.trim()} can log in now.`);
+      else if (j.data?.setPasswordEmailSent) setOk(`We emailed ${email.trim()} a link to set their password. It works for 24 hours.`);
+      else setError(`The account was created but the email could not be sent. Ask them to open the sign-in page and use Forgot password.`);
       // Clear the credential from the form the moment it is no longer needed.
       setPassword("");
       setEmail("");
@@ -224,6 +227,7 @@ export function AddUserDrawer({ departments, roleOptions, onClose, onCreated }: 
               disabled={busy}
               onChange={(e) => setRole(e.target.value)}
             >
+              <option value="">Choose a role</option>
               {roleOptions.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -232,6 +236,23 @@ export function AddUserDrawer({ departments, roleOptions, onClose, onCreated }: 
             </select>
           </div>
 
+          <label className="flex items-start gap-2 text-[12px] text-[#1F1D1B]">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={sendLink}
+              disabled={busy}
+              onChange={(e) => {
+                setSendLink(e.target.checked);
+                setPassword("");
+              }}
+            />
+            <span>
+              <strong>Email them a link to set their own password.</strong> You do not choose or see it.
+            </span>
+          </label>
+
+          {!sendLink && (<>
           <div>
             <label className={label} htmlFor="au-pw">
               Temporary password
@@ -279,6 +300,7 @@ export function AddUserDrawer({ departments, roleOptions, onClose, onCreated }: 
               a reason not to.
             </span>
           </label>
+          </>)}
         </div>
 
         <div className="border-t border-[#E2DDD8] px-5 py-4">

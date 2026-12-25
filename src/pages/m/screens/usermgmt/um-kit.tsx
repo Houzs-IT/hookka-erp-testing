@@ -42,7 +42,7 @@ export function AccountBadges({ a, me }: { a: Account; me: boolean }) {
   return (
     <>
       <Badge l={roleChip(a.role)} tone="brand" />
-      <Badge l={a.isActive ? "Active" : "Disabled"} tone={a.isActive ? "ok" : "neu"} />
+      <Badge l={a.isActive ? "Active" : "Switched off"} tone={a.isActive ? "ok" : "neu"} />
       {me ? <Badge l="You" tone="info" /> : null}
     </>
   );
@@ -96,7 +96,7 @@ function CardBody({ name, email, badges, meta, lines }: { name: string; email: s
 export function MemberCard({ a, me, current, onOpen }: { a: Account; me: boolean; current: boolean; onOpen: () => void }) {
   const name = nameOf(a);
   return (
-    <CardShell aria={`${name}, ${roleChip(a.role)}, ${a.isActive ? "Active" : "Disabled"}`} current={current} dim={!a.isActive} onOpen={onOpen}>
+    <CardShell aria={`${name}, ${roleChip(a.role)}, ${a.isActive ? "Active" : "Switched off"}`} current={current} dim={!a.isActive} onOpen={onOpen}>
       <Avatar seed={name} />
       <CardBody
         name={name}

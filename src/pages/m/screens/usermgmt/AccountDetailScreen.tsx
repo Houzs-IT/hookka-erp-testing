@@ -6,7 +6,7 @@
 //
 //   account   GET /api/users/:id                   (publicUser; 404 "User not found")
 //   access    GET /api/user-permissions/:id        (read-only summary: locked / customized / role)
-//   dock      PUT /api/users/:id { isActive }      Disable / Enable — never on your own account.
+//   dock      PUT /api/users/:id { isActive }      Switch off / on — never on your own account.
 //             The server is the authority on the self and last-Super-Admin guards;
 //             its 400 text is shown as written.
 // Not on mobile: change role, reset password, delete, edit profile, permission
@@ -47,7 +47,7 @@ export function AccountDetailScreen() {
   const a = useMemo(() => (res.data?.data ? toAccount(res.data.data) : null), [res.data]);
   const summary = useMemo(() => toAccess(accRes.data?.data), [accRes.data]);
   const [dlg, setDlg] = useState<Dlg | null>(null);
-  // The toast rises above the Disable / Enable bar whenever that bar shows.
+  // The toast rises above the Switch off / on bar whenever that bar shows.
   const toast = useUmToast(!!a && a.id !== access.myId);
 
   const back = useBack("/m/usermgmt");
@@ -109,7 +109,7 @@ export function AccountDetailScreen() {
   const name = nameOf(a);
 
   const setActive = (next: boolean) => {
-    const title = next ? `Enable ${name}?` : `Disable ${name}?`;
+    const title = next ? `Switch on ${name}?` : `Switch off ${name}?`;
     const run = async () => {
       setDlg((d) => (d ? { ...d, busy: true, err: "" } : d));
       // isActive ONLY — no role, no profile fields.
@@ -126,14 +126,14 @@ export function AccountDetailScreen() {
       }
       setDlg(null);
       invalidateAccounts();
-      toast.show(next ? "Account enabled" : "Account disabled");
+      toast.show(next ? "Account switched on" : "Account switched off");
     };
     setDlg({
       busy: false,
       err: "",
       spec: next
-        ? { title, body: `${name} can sign in again with their existing password. Their personal mailbox will reopen.`, okL: "Enable", icon: UserCheck, onOk: run }
-        : { title, body: `${name} will be signed out everywhere and can't sign in until enabled. Their personal mailbox will be closed.`, okL: "Disable", danger: true, icon: UserX, onOk: run },
+        ? { title, body: `${name} can sign in again with their existing password. Their personal mailbox will reopen.`, okL: "Switch on", icon: UserCheck, onOk: run }
+        : { title, body: `${name} will be signed out everywhere and can't sign in until switched on again. Their personal mailbox will be closed.`, okL: "Switch off", danger: true, icon: UserX, onOk: run },
     });
   };
 
@@ -185,14 +185,14 @@ export function AccountDetailScreen() {
         <SectionTitle>ACCESS SUMMARY</SectionTitle>
         {accessBlock}
 
-        {me ? <Note tone="neu" icon={Lock}>You can't disable your own account.</Note> : null}
+        {me ? <Note tone="neu" icon={Lock}>You can't switch off your own account.</Note> : null}
       </div>
 
       {!me ? (
         a.isActive ? (
-          <ActionDock l="Disable account" icon={UserX} danger onTap={() => setActive(false)} />
+          <ActionDock l="Switch off account" icon={UserX} danger onTap={() => setActive(false)} />
         ) : (
-          <ActionDock l="Enable account" icon={UserCheck} danger={false} onTap={() => setActive(true)} />
+          <ActionDock l="Switch on account" icon={UserCheck} danger={false} onTap={() => setActive(true)} />
         )
       ) : null}
 
