@@ -12,6 +12,9 @@
 // ---------------------------------------------------------------------------
 import { ShelfCount } from "./ShelfCount";
 import { anyTyped } from "./shelf-filter";
+import { StockTakeSteps, UsageCards, type Step } from "./stock-take-phone";
+import { onPhonePage } from "@/lib/phone-page";
+import { InfoNote } from "@/components/ui/info-note";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { useMemo, useRef, useState } from "react";
 import { Download, Upload, RefreshCw, Pencil, Check, X } from "lucide-react";
@@ -314,14 +317,21 @@ export default function StockTakePage() {
 
   const prevLabel = ymLabel(prevYm(ym));
   const curLabel = ymLabel(ym);
+  // A phone shows one step at a time: the sheet until a count is in, then what does not match.
+  const [phone] = useState(onPhonePage);
+  const [chosenStep, setStep] = useState<Step | null>(null);
+  const step: Step = chosenStep ?? (preview ? 2 : saved ? 3 : 1);
+  const at = (n: Step) => !phone || step === n;
+  const toVerify = (r: UsageRow) => r.flags.some((f) => f === "negative" || f === "boughtNone" || f === "units");
+  const phoneRows = shownGroups.flatMap((g) => g.series.flatMap((x) => x.rows)).concat(shownUsage?.unknown ?? []);
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Stock Take"
-        subtitle="Month-end count in quantities only — no money. Finance values the count in Accounting › Stock Take."
         actions={
           <div className="flex items-center gap-2">
+            <InfoNote label="What a stock take is">Month-end count in quantities only, no money. Finance values the count in Accounting › Stock Take.</InfoNote>
             <label className="text-xs text-[#6B7280]" htmlFor="st-month">Month</label>
             <Input id="st-month" type="month" value={ym} onChange={(e) => { setYm(e.target.value); setPreview(null); }} className="h-8 w-[150px]" />
             <Button variant="outline" size="sm" onClick={refreshAll} title="Reload">
@@ -346,9 +356,13 @@ export default function StockTakePage() {
         ))}
       </div>
 
+      {phone && shelf === "RM" && (
+        <StockTakeSteps step={step} onStep={setStep} items={sheetItems} counted={saved ? saved.lines.length : null} differences={saved && usage ? phoneRows.filter(toVerify).length : null} />
+      )}
+
       {shelf !== "RM" ? <ShelfCount key={shelf} kind={shelf} canSave={canSave} counted={shelfCounts[shelf]} setCounted={(change) => setShelfCounts((s) => ({ ...s, [shelf]: change(s[shelf]) }))} saving={shelfSaving} setSaving={setShelfSaving} sentRef={shelfSent} /> : <>
       {/* Types — shared by the count sheet and the usage table. */}
-      <Card>
+      {at(1) && <Card>
         <CardContent className="pt-4">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium text-[#6B7280] mr-1">Types</span>
@@ -383,10 +397,10 @@ export default function StockTakePage() {
             Ticked by default: the {defaultTypes.length} types Finance counts at month end. {types.length} ticked · {sheetItems} active items.
           </p>
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* 1. Count sheet */}
-      <Card>
+      {at(1) && <Card>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle>1 · Count sheet — {curLabel}</CardTitle>
@@ -399,10 +413,10 @@ export default function StockTakePage() {
           <p>One sheet per type ({sheets.length}), items grouped by series, {sheetItems} items. Counted Qty is blank — no system quantity is printed, so the count is what is on the shelf.</p>
           <p>Staff write the quantity in the unit shown; 0 when there is none. A blank means not counted.</p>
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* 2. Counted quantities */}
-      <Card>
+      {at(2) && <Card>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle>2 · Counted quantities — {curLabel}</CardTitle>
@@ -508,10 +522,10 @@ export default function StockTakePage() {
             </div>
           )}
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* 3. Usage */}
-      <Card>
+      {at(3) && <Card>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle>3 · Usage — {curLabel} (quantities)</CardTitle>
@@ -587,6 +601,8 @@ export default function StockTakePage() {
                 <p className="text-xs text-[#6B7280]">
                   {usageFilter !== "all" ? `Nothing to show for "${filterLabel}" in the ticked types.` : `No count or purchase in the ticked types for ${curLabel}.`}
                 </p>
+              ) : phone ? (
+                <UsageCards rows={[...phoneRows].sort((a, b) => Number(toVerify(b)) - Number(toVerify(a)))} note={usageNote} fmt={fmtQty} />
               ) : (
                 <div className="overflow-x-auto rounded border border-[#E2DDD8]">
                   <table className="w-full text-xs">
@@ -633,7 +649,7 @@ export default function StockTakePage() {
             </>
           ) : null}
         </CardContent>
-      </Card>
+      </Card>}
       </>}
     </div>
   );
