@@ -88,13 +88,9 @@ function promiseMemos() {
   return found;
 }
 
-// Not a schema memo: a data single-flight (#1582). Same cross-request hazard,
-// tracked as its own follow-up; listed here so it cannot be copied silently.
-const NOT_SELF_APPLY = new Set(["stockStatusInflight"]);
-
 test("no runtime migration shares an in-flight promise across requests", () => {
   const bad = promiseMemos()
-    .filter((m) => !m.viaHelper && !m.doneOnly && !NOT_SELF_APPLY.has(m.name))
+    .filter((m) => !m.viaHelper && !m.doneOnly)
     .map(
       (m) =>
         `${m.file}: \`${m.name}\` is a cached Promise not handled by memoizeSelfApply.\n` +
@@ -186,17 +182,13 @@ test("memoizeSelfApply never hands out an in-flight promise", async () => {
 test("no module-level Map caches promises across requests", () => {
   // The same hazard keyed by name: archive-union.ts held `Map<string, Promise>`
   // of in-flight DDL + SQL builds (BUG-2026-11-24-553 review). A Map handed to
-  // memoizeSelfApply is fine; data caches with the same shape are listed below
-  // as known follow-ups so they cannot be copied silently.
-  const KNOWN = new Set([
-    "src/api/lib/snapshot.ts:inFlightComputes",
-  ]);
+  // memoizeSelfApply is fine; a data cache keeps the settled value or a start time.
   const bad = [];
   for (const file of walk("src/api")) {
     const src = readFileSync(file, "utf8");
     for (const m of src.matchAll(/^(?:export\s+)?const\s+(\w+)\s*=\s*new Map<[^>]*Promise</gm)) {
       const id = `${file.split("\\").join("/")}:${m[1]}`;
-      if (KNOWN.has(id) || /memoizeSelfApply\(/.test(src)) continue;
+      if (/memoizeSelfApply\(/.test(src)) continue;
       bad.push(`${id} caches promises in a module-level Map; cache the settled value instead.`);
     }
   }

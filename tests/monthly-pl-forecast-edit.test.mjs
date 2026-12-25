@@ -173,7 +173,8 @@ const editor = read("src/pages/accounting/monthly-pl-forecast-editor.tsx");
 test("Monthly P&L: Edit forecast with Forecast on opens the editor; a stale copy is asked for again", () => {
   assert.match(tab, /Edit forecast/);
   assert.match(tab, /<MonthlyPlForecastEditor/);
-  assert.match(tab, /planStaleRetry\(/);
+  // The shared loader asks again for a stale copy (report-loader.ts, planStaleRetry).
+  assert.match(tab, /useReport<PlMonthlyData>\(/);
 });
 
 test("the editor keys the same sheet the Forecast P&L page saves, and refuses an unreadable amount first", () => {

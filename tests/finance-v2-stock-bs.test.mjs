@@ -20,8 +20,8 @@ const stock = body("StockSummaryTab");
 const bs = body("BalanceSheetTab");
 
 test("Stock Summary: same calls; TOTAL STOCK from the server's three figures; no ✓ verdict", () => {
-  assert.match(stock, /fetch\(`\/api\/accounting\/stock-summary\?period=\$\{month\}`\)/);
-  assert.match(stock, /fetch\(`\/api\/accounting\/cost-by-line\?period=\$\{month\}`\)/);
+  assert.match(stock, /useReport<[\s\S]*?\(\s*`\/api\/accounting\/stock-summary\?period=\$\{month\}`\)/);
+  assert.match(stock, /useReport<[\s\S]*?\(\s*`\/api\/accounting\/cost-by-line\?period=\$\{month\}`\)/);
   assert.match(stock, /const stockOpening = data \? data\.totals\.openingSen \+ data\.wip\.openingSen \+ data\.fg\.openingSen : 0;/);
   assert.match(stock, /const stockClosing = data \? data\.totals\.closingSen \+ data\.wip\.closingSen \+ data\.fg\.closingSen : 0;/);
   assert.match(stock, /<td>TOTAL STOCK<\/td>/);
