@@ -1,4 +1,5 @@
 import { useDebounced } from "@/pages/m/lib/use-debounced";
+import { specialWords } from "../../lib/special-order-surcharge";
 import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage, sheetHeadingNote, sheetIsWaiting, type RowsSource } from "./sheet-search";
 import { createSheetEdits, type SheetEdit } from "./sheet-edits";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
@@ -8202,9 +8203,9 @@ export default function ProductionPage({
                 className={`px-3 py-1.5 text-xs truncate flex items-center ${
                   order.specialOrder ? "text-[#9A3A2D] font-semibold" : "text-[#D1CCC4]"
                 }`}
-                title={order.specialOrder || ""}
+                title={specialWords(order.specialOrder || "")}
               >
-                {order.specialOrder || "—"}
+                {specialWords(order.specialOrder || "") || "—"}
               </div>
               <div className="px-2 py-1.5 text-xs text-center text-[#6B7280] flex items-center justify-center">{order.quantity}</div>
               {/* Customer DD + Our Expected DD — read-only planning dates (sourced

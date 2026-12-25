@@ -21,6 +21,7 @@
 // is fired (default: no-op; caller can open a popover).
 // ---------------------------------------------------------------------------
 
+import { statusLabel } from "@/lib/status-labels";
 import { Link } from "react-router-dom";
 import { Package, FileText, ShoppingCart } from "lucide-react";
 
@@ -115,12 +116,12 @@ export function PurchaseLineageBar({
               key={link.type}
               to={item.href}
               className={`${PILL_BASE} ${PILL_ACTIVE} px-3 py-1`}
-              title={`${link.label}: ${item.docNo}${item.status ? ` (${item.status})` : ""}`}
+              title={`${link.label}: ${item.docNo}${item.status ? ` (${statusLabel(null, item.status)})` : ""}`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
               <span>{item.docNo}</span>
               {item.status && (
-                <span className="text-[#9CA3AF] text-[10px]">· {item.status}</span>
+                <span className="text-[#9CA3AF] text-[10px]">· {statusLabel(null, item.status)}</span>
               )}
             </Link>
           );

@@ -14,6 +14,7 @@
 // L2 detail routes resolve to /m/<slug>/:id — Phase 3 supplies the detail
 // screen; a module without `detail` has no tappable detail (see MobileLayout).
 // ===========================================================================
+import { specialWords } from "../../../lib/special-order-surcharge";
 import { soNumber } from "../lib/so-number";
 import {
   type ModuleConfig,
@@ -157,7 +158,7 @@ function customizationChips(it: RawRow): LineItemVM["chips"] {
   if (divan > 0) chips.push({ text: `Divan ${divan}"`, tone: "plum" });
   if (leg > 0) chips.push({ text: `Leg ${leg}"`, tone: "warning" });
   const special = str(it, "specialOrder");
-  if (special) chips.push({ text: special.replace(/_/g, " "), tone: "danger" });
+  if (special) chips.push({ text: specialWords(special), tone: "danger" });
   // Free-text custom specials (parsed array of { description }). See SO 0074.
   const cs = it.customSpecials;
   if (Array.isArray(cs)) {

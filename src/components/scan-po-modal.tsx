@@ -1,5 +1,6 @@
 "use client";
 
+import { statusLabel } from "@/lib/status-labels";
 import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect, useId } from "react";
 import { createPortal } from "react-dom";
@@ -2296,7 +2297,7 @@ function ClaudePOCard({
               <span
                 className="rounded bg-[#FBF1DC] px-1.5 py-0.5 text-[10px] font-semibold text-[#7A5410]"
                 title={`Already ordered: ${existingSOs
-                  .map((e) => `${e.companySOId} (${e.status})`)
+                  .map((e) => `${e.companySOId} (${statusLabel("so", e.status)})`)
                   .join(", ")}. Shown anyway — create it again only if you mean to.`}
               >
                 Already {existingSOs.map((e) => e.companySOId).join(", ")}
