@@ -25,11 +25,14 @@ const NOT_NAME_COLUMNS = new Set(["#", "Lane", "Score"]);
 export function cardCells(cells: readonly CellFacts[]): CellKind[] {
   const readable = cells.flatMap((c, i) => (c.label === "#" || BLANK.has(c.text) ? [] : [i]));
   const title = readable.find((i) => !NOT_NAME_COLUMNS.has(cells[i].label) && !NOT_A_NAME.test(cells[i].text)) ?? readable[0];
-  let facts = 0;
+  // The state of a row is always on the card: it takes one of the fact places wherever its column sits.
+  const state = readable.find((i) => i !== title && /^(status|state)$/i.test(cells[i].label));
+  let facts = state === undefined ? 0 : 1;
   return cells.map((c, i) => {
     if (c.label === "#") return "empty";
     if (BLANK.has(c.text)) return c.hasControl ? "tool" : "empty";
     if (i === title) return "title";
+    if (i === state) return "fact";
     facts += 1;
     return facts < CARD_FACTS ? "fact" : "extra";
   });

@@ -171,3 +171,8 @@ test("a planning link keeps the tab it names", () => {
   assert.equal(phoneScreenFor("/planning", "?tab=capacity"), "/m/planning?tab=capacity");
   assert.equal(phoneScreenFor("/planning"), "/m/planning");
 });
+
+test("the state of a row is on its card even when its column is late in the table", () => {
+  const cell = (label, text) => ({ label, text, hasControl: false });
+  assert.deepEqual(cardCells([cell("No", "PR-1"), cell("PI", "PI-1"), cell("Supplier", "Sunrise"), cell("Reason", "Torn"), cell("Status", "Open")]), ["title", "fact", "fact", "extra", "fact"]);
+});

@@ -53,6 +53,7 @@ body:has([data-full-page]) [data-bulk-bar] { bottom: calc(96px + env(safe-area-i
 
 /* A tick box or an icon alone says nothing: each carries its word. */
 [data-full-page] table[data-cards] td[data-card="tool"][data-label=""]:has(input[type="checkbox"])::after { content: "Select"; margin-left: 8px; font-size: 13px; color: #6B7280; vertical-align: middle; }
+[data-full-page] button[data-word] { width: auto; white-space: nowrap; }
 [data-full-page] button[data-word]::after { content: attr(data-word); margin-left: 4px; font-size: 13px; }
 /* One search box on a page: the page's own wins over the table's. */
 [data-full-page] [data-second-search] { display: none; }
