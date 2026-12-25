@@ -65,6 +65,7 @@ import { prefetchRoute } from "@/dashboard-routes";
 import { markWorkspaceOpenIntent } from "@/lib/workspaceTabs";
 import { useMeetingsUnread } from "@/lib/meetings-unread";
 import { useMailWaiting } from "@/lib/mail-waiting";
+import { saveLocal } from "@/lib/local-store";
 
 interface NavItem {
   name: string;
@@ -475,7 +476,7 @@ export function Sidebar({
       const next = new Set(prev);
       if (next.has(label)) next.delete(label);
       else next.add(label);
-      try { localStorage.setItem("sidebar-collapsed-groups", JSON.stringify([...next])); } catch { /* ignore */ }
+      try { saveLocal("sidebar-collapsed-groups", JSON.stringify([...next])); } catch { /* ignore */ }
       return next;
     });
   };

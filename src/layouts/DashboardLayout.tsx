@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { MissedTargetAlert } from "@/pages/dashboards/MissedTargetAlert";
-import { Navigate, Routes, ScrollRestoration, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, ScrollRestoration, useLocation } from "react-router-dom";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { prefetchRoutesWhenIdle } from "@/lib/prefetch-routes";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { UpdatingHint } from "@/components/layout/updating-hint";
+import { PageNotFound } from "@/components/layout/page-not-found";
 import { ToastProvider, useToast } from "@/components/ui/toast";
 import { fetchVariantsConfig } from "@/lib/kv-config";
 import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
@@ -189,7 +190,10 @@ export default function DashboardLayout() {
                 <span className="font-semibold text-[#6B5C32]">Back to mobile app</span>
               </a>
             )}
-            <Routes>{DASHBOARD_ROUTE_ELEMENTS}</Routes>
+            <Routes>
+              {DASHBOARD_ROUTE_ELEMENTS}
+              <Route path="*" element={<PageNotFound />} />
+            </Routes>
           </main>
         </div>
         {/* Phone-only bottom navigation; "More" opens the sidebar drawer. */}

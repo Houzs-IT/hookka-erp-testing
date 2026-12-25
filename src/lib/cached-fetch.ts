@@ -23,7 +23,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { buildTraceparent } from "./trace";
 import { humanizeError } from "./humanize-error";
+import { bodyErrorText } from "./response-error";
 import { NO_STALE_RUN, planStaleRetry, type StaleRun } from "./stale-refresh";
+import { API_CACHE_PREFIX, dropStoredApiCache, onForgetApiCache } from "./local-store";
 
 // Per-build cache namespace. `__BUILD_ID__` is injected by Vite (see
 // vite.config.ts `define`) as a unique-per-build string. Every new
@@ -92,9 +94,64 @@ export function cachedAt(url: string | null): number | null {
 // dept sheet (measured), so ~60 MB at most. Lower it if tablets run short.
 const memCache = new Map<string, CacheEntry<unknown>>();
 const MEM_CACHE_MAX = 9;
-// Chrome's limit for a whole site, in characters. Stringifying a longer body
-// froze the page for a write that always fails.
-const LOCAL_STORAGE_MAX_CHARS = 5 * 1024 * 1024;
+// Chrome allows a site about 5,000,000 characters. The lists get half of it, so
+// that column, view and tab settings can always be saved. A longer body is not
+// even turned into a string: it goes to memory.
+const STORED_MAX_CHARS = 2_500_000;
+const ENTRY_MAX_CHARS = 500_000;
+
+// Size and age of each saved list, read once from the keys already there. The
+// age sits at the end of each entry, so no body is parsed for it.
+let tally: Map<string, { size: number; at: number }> | null = null;
+function storedTally(): Map<string, { size: number; at: number }> {
+  if (tally) return tally;
+  tally = new Map();
+  const ls = window.localStorage;
+  for (let i = 0; i < ls.length; i++) {
+    const k = ls.key(i);
+    if (!k || !k.startsWith(API_CACHE_PREFIX)) continue;
+    const raw = ls.getItem(k) ?? "";
+    const at = Number(/"fetchedAt":(\d+)\}$/.exec(raw.slice(-40))?.[1] ?? 0);
+    tally.set(k, { size: raw.length, at });
+  }
+  return tally;
+}
+
+/** Drop the oldest saved lists until `size` more characters fit. */
+function makeRoom(key: string, size: number): void {
+  const saved = storedTally();
+  saved.delete(key);
+  let total = size;
+  for (const e of saved.values()) total += e.size;
+  for (const [k, e] of [...saved].sort((a, b) => a[1].at - b[1].at)) {
+    if (total <= STORED_MAX_CHARS) return;
+    window.localStorage.removeItem(k);
+    saved.delete(k);
+    total -= e.size;
+  }
+}
+
+function storeEntry(key: string, text: string, at: number): boolean {
+  try {
+    makeRoom(key, text.length);
+    try {
+      window.localStorage.setItem(key, text);
+    } catch {
+      // Another tab filled the storage: this tab's tally cannot see its writes.
+      dropStoredApiCache();
+      storedTally().clear();
+      window.localStorage.setItem(key, text);
+    }
+    storedTally().set(key, { size: text.length, at });
+    return true;
+  } catch {
+    return false;
+  }
+}
+onForgetApiCache(() => {
+  memCache.clear();
+  tally = null;
+});
 
 function dropMemPrefix(prefix: string): void {
   for (const k of [...memCache.keys()]) if (k.startsWith(prefix)) memCache.delete(k);
@@ -120,12 +177,12 @@ function writeCache<T>(url: string, data: T): void {
   const entry: CacheEntry<T> = { data, fetchedAt: Date.now() };
   memCache.delete(url);
   const last = lastBodies.get(url);
-  const tooBig = last?.data === data && last.text.length > LOCAL_STORAGE_MAX_CHARS;
+  const tooBig = last?.data === data && last.text.length > ENTRY_MAX_CHARS;
   if (!tooBig) {
     try {
-      window.localStorage.setItem(storageKey(url), JSON.stringify(entry));
-      return;
-    } catch { /* quota exceeded, storage disabled, or data not serialisable */ }
+      const text = JSON.stringify(entry);
+      if (text.length <= ENTRY_MAX_CHARS && storeEntry(storageKey(url), text, entry.fetchedAt)) return;
+    } catch { /* data not serialisable */ }
   }
   // Keep it in memory instead (see memCache) so a revisit still paints instantly.
   try { window.localStorage.removeItem(storageKey(url)); } catch { /* ignore */ }
@@ -773,6 +830,16 @@ export function useCachedJson<T = unknown>(
             settleStale(null);
             return;
           }
+        }
+        // Nothing saved to fall back on: say the server's reason, so the page
+        // does not read as an empty list. The refusal is not saved.
+        if ((raw as { success?: unknown } | null)?.success === false) {
+          const reason = bodyErrorText(raw) || "The server could not return this list.";
+          setData(raw);
+          setError(reason);
+          setFailure({ kind: "degraded", status: 200, message: reason });
+          settleStale(null);
+          return;
         }
         // Canonicalise Hono's `{ success, data }` envelope into `data` only
         // when we're confident that's what the caller wants. We DO NOT strip

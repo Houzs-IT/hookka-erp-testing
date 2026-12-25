@@ -53,6 +53,12 @@ const MAX_TOASTS = 5;
 // Lists already warned about being capped this session (see onTruncated).
 const warnedTruncated = new Set<string>();
 
+/** "/api/stock-movements" reads "Stock movements". */
+function listName(path: string): string {
+  const words = path.replace(/^\/api\//, "").replace(/[/_-]+/g, " ").trim() || "This list";
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 // ─── Icons ────────────────────────────────────────────────────────────────────
 
 function SuccessIcon() {
@@ -254,6 +260,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const addToast = useCallback((variant: ToastVariant, message: string) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setToasts((prev) => {
+      // The same message is not stacked while it is still on screen.
+      if (prev.some((t) => t.variant === variant && t.message === message)) return prev;
       const next = [...prev, { id, variant, message, createdAt: Date.now() }];
       // Keep only the most recent MAX_TOASTS
       return next.slice(-MAX_TOASTS);
@@ -293,7 +301,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       warnedTruncated.add(path);
       addToast(
         "warning",
-        `Only the newest ${d.cap} records are shown. Use the date range, status or search to find older ones.`,
+        `${listName(path)}: only the newest ${d.cap} records are shown. Use the date range, status or search to find older ones.`,
       );
     };
     window.addEventListener("hookka:list-truncated", onTruncated);

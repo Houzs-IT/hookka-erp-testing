@@ -73,6 +73,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const resolver = useRef<((v: boolean) => void) | null>(null);
 
   const confirm = useCallback<ConfirmFn>((next) => {
+    // One question at a time: a second one is refused, or it would replace the
+    // first and leave its caller waiting for ever.
+    if (resolver.current) return Promise.resolve(false);
     setOpts(next);
     return new Promise<boolean>((resolve) => {
       resolver.current = resolve;

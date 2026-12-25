@@ -35,6 +35,7 @@ import { browserOwnsCopy, rangeStats, rangeToTsv, rectCellCount, rectFrom, rowsT
 import { readGridUrlState, sameParams, writeGridUrlState } from "@/lib/grid-url-state";
 import { GridSharedLayouts } from "@/components/ui/grid-shared-layouts";
 import { pageByGroup } from "@/lib/page-by-group";
+import { saveLocal } from "@/lib/local-store";
 import {
   flattenGroupedRows,
   flatItemHeight,
@@ -2157,10 +2158,10 @@ export function DataGrid<T extends Record<string, any>>({
   // browser's layout on load when it is newer than this stamp.
   const markLocalLayout = useCallback(() => {
     if (!gridId) return;
-    try { localStorage.setItem(`datagrid-layout-ts-${gridId}-${userKey()}`, new Date().toISOString()); } catch { /* ignore */ }
+    try { saveLocal(`datagrid-layout-ts-${gridId}-${userKey()}`, new Date().toISOString()); } catch { /* ignore */ }
   }, [gridId]);
   const persistColWidths = useCallback((w: Record<string, string>) => {
-    try { localStorage.setItem(`datagrid-colw-${widthStoreId}-${userKey()}`, JSON.stringify(w)); } catch { /* ignore */ }
+    try { saveLocal(`datagrid-colw-${widthStoreId}-${userKey()}`, JSON.stringify(w)); } catch { /* ignore */ }
     markLocalLayout();
   }, [widthStoreId, markLocalLayout]);
   // Double-click the handle → drop the override (back to the column's default).
@@ -2207,7 +2208,7 @@ export function DataGrid<T extends Record<string, any>>({
       if (next.has(key)) next.delete(key);
       else next.add(key);
       if (gridId) {
-        try { localStorage.setItem(`datagrid-cols-${gridId}-${userKey()}`, JSON.stringify([...next])); } catch { /* ignore */ }
+        try { saveLocal(`datagrid-cols-${gridId}-${userKey()}`, JSON.stringify([...next])); } catch { /* ignore */ }
       }
       return next;
     });
@@ -2218,7 +2219,7 @@ export function DataGrid<T extends Record<string, any>>({
     setColumnOrder(order);
     markLocalLayout();
     if (gridId) {
-      try { localStorage.setItem(`datagrid-colorder-${gridId}-${userKey()}`, JSON.stringify(order)); } catch { /* ignore */ }
+      try { saveLocal(`datagrid-colorder-${gridId}-${userKey()}`, JSON.stringify(order)); } catch { /* ignore */ }
     }
   }, [gridId, markLocalLayout]);
 
@@ -2234,9 +2235,9 @@ export function DataGrid<T extends Record<string, any>>({
     const cols = [...visibleKeys];
     // Local cache mirror first (fast, also the fallback if the server is down).
     try {
-      localStorage.setItem(`datagrid-cols-${gridId}-org-default`, JSON.stringify(cols));
-      localStorage.setItem(`datagrid-colorder-${gridId}-org-default`, JSON.stringify(columnOrder));
-      localStorage.setItem(`datagrid-colw-${widthStoreId}-org-default`, JSON.stringify(colWidths));
+      saveLocal(`datagrid-cols-${gridId}-org-default`, JSON.stringify(cols));
+      saveLocal(`datagrid-colorder-${gridId}-org-default`, JSON.stringify(columnOrder));
+      saveLocal(`datagrid-colw-${widthStoreId}-org-default`, JSON.stringify(colWidths));
     } catch { /* ignore */ }
     // Publish org-wide. Returns false if the backend rejected (e.g. not a
     // SUPER_ADMIN, or offline) so the toast can warn it stayed local-only.
@@ -2253,9 +2254,9 @@ export function DataGrid<T extends Record<string, any>>({
     setColumnOrder(l.colOrder);
     setColWidths(widths);
     try {
-      localStorage.setItem(`datagrid-cols-${gridId}-${userKey()}`, JSON.stringify(l.visibleCols));
-      localStorage.setItem(`datagrid-colorder-${gridId}-${userKey()}`, JSON.stringify(l.colOrder));
-      localStorage.setItem(`datagrid-colw-${widthStoreId}-${userKey()}`, JSON.stringify(widths));
+      saveLocal(`datagrid-cols-${gridId}-${userKey()}`, JSON.stringify(l.visibleCols));
+      saveLocal(`datagrid-colorder-${gridId}-${userKey()}`, JSON.stringify(l.colOrder));
+      saveLocal(`datagrid-colw-${widthStoreId}-${userKey()}`, JSON.stringify(widths));
     } catch { /* ignore */ }
     markLocalLayout();
   }, [gridId, widthStoreId, markLocalLayout]);
@@ -2271,8 +2272,8 @@ export function DataGrid<T extends Record<string, any>>({
     // Local cache mirror first (the production print read is synchronous and
     // reads these keys; also the fallback if the server is down).
     try {
-      localStorage.setItem(`datagrid-cols-${gridId}-print`, JSON.stringify(cols));
-      localStorage.setItem(`datagrid-colorder-${gridId}-print`, JSON.stringify(columnOrder));
+      saveLocal(`datagrid-cols-${gridId}-print`, JSON.stringify(cols));
+      saveLocal(`datagrid-colorder-${gridId}-print`, JSON.stringify(columnOrder));
     } catch { /* ignore */ }
     // Publish org-wide so the print layout is shared across browsers/users.
     return putOrgLayout(gridId, "print", cols, columnOrder, colWidths);
@@ -2311,10 +2312,10 @@ export function DataGrid<T extends Record<string, any>>({
       const remote = await fetchOrgLayouts(gridId);
       if (remote?.orgDefault) {
         try {
-          localStorage.setItem(`datagrid-cols-${gridId}-org-default`, JSON.stringify(remote.orgDefault.visibleCols));
-          localStorage.setItem(`datagrid-colorder-${gridId}-org-default`, JSON.stringify(remote.orgDefault.colOrder));
+          saveLocal(`datagrid-cols-${gridId}-org-default`, JSON.stringify(remote.orgDefault.visibleCols));
+          saveLocal(`datagrid-colorder-${gridId}-org-default`, JSON.stringify(remote.orgDefault.colOrder));
           if (remote.orgDefault.colWidths) {
-            localStorage.setItem(`datagrid-colw-${widthStoreId}-org-default`, JSON.stringify(remote.orgDefault.colWidths));
+            saveLocal(`datagrid-colw-${widthStoreId}-org-default`, JSON.stringify(remote.orgDefault.colWidths));
           }
         } catch { /* ignore */ }
       }
@@ -2382,10 +2383,10 @@ export function DataGrid<T extends Record<string, any>>({
       // Mirror + (conditionally) apply the org-default.
       if (remote.orgDefault) {
         try {
-          localStorage.setItem(`datagrid-cols-${gridId}-org-default`, JSON.stringify(remote.orgDefault.visibleCols));
-          localStorage.setItem(`datagrid-colorder-${gridId}-org-default`, JSON.stringify(remote.orgDefault.colOrder));
+          saveLocal(`datagrid-cols-${gridId}-org-default`, JSON.stringify(remote.orgDefault.visibleCols));
+          saveLocal(`datagrid-colorder-${gridId}-org-default`, JSON.stringify(remote.orgDefault.colOrder));
           if (remote.orgDefault.colWidths) {
-            localStorage.setItem(`datagrid-colw-${widthStoreId}-org-default`, JSON.stringify(remote.orgDefault.colWidths));
+            saveLocal(`datagrid-colw-${widthStoreId}-org-default`, JSON.stringify(remote.orgDefault.colWidths));
           }
         } catch { /* ignore */ }
 
@@ -2418,10 +2419,10 @@ export function DataGrid<T extends Record<string, any>>({
           setColumnOrder(remote.mine.colOrder);
           setColWidths(remote.mine.colWidths ?? {});
           try {
-            localStorage.setItem(`datagrid-cols-${gridId}-${userKeyForHydrate}`, JSON.stringify(remote.mine.visibleCols));
-            localStorage.setItem(`datagrid-colorder-${gridId}-${userKeyForHydrate}`, JSON.stringify(remote.mine.colOrder));
-            localStorage.setItem(`datagrid-colw-${widthStoreId}-${userKeyForHydrate}`, JSON.stringify(remote.mine.colWidths ?? {}));
-            if (remote.mine.updatedAt) localStorage.setItem(`datagrid-layout-ts-${gridId}-${userKeyForHydrate}`, remote.mine.updatedAt);
+            saveLocal(`datagrid-cols-${gridId}-${userKeyForHydrate}`, JSON.stringify(remote.mine.visibleCols));
+            saveLocal(`datagrid-colorder-${gridId}-${userKeyForHydrate}`, JSON.stringify(remote.mine.colOrder));
+            saveLocal(`datagrid-colw-${widthStoreId}-${userKeyForHydrate}`, JSON.stringify(remote.mine.colWidths ?? {}));
+            if (remote.mine.updatedAt) saveLocal(`datagrid-layout-ts-${gridId}-${userKeyForHydrate}`, remote.mine.updatedAt);
           } catch { /* ignore */ }
         }
       }
@@ -2430,8 +2431,8 @@ export function DataGrid<T extends Record<string, any>>({
       // localStorage) honours the shared layout across browsers.
       if (remote.print) {
         try {
-          localStorage.setItem(`datagrid-cols-${gridId}-print`, JSON.stringify(remote.print.visibleCols));
-          localStorage.setItem(`datagrid-colorder-${gridId}-print`, JSON.stringify(remote.print.colOrder));
+          saveLocal(`datagrid-cols-${gridId}-print`, JSON.stringify(remote.print.visibleCols));
+          saveLocal(`datagrid-colorder-${gridId}-print`, JSON.stringify(remote.print.colOrder));
         } catch { /* ignore */ }
       }
     })();
@@ -2475,7 +2476,7 @@ export function DataGrid<T extends Record<string, any>>({
       const ledgerKey = `datagrid-seen-${gridId}-${userKey()}`;
       try {
         if (fresh.length > 0 || localStorage.getItem(ledgerKey) === null) {
-          localStorage.setItem(
+          saveLocal(
             ledgerKey,
             JSON.stringify([...new Set([...seenKeys, ...allKeys])]),
           );
@@ -2493,7 +2494,7 @@ export function DataGrid<T extends Record<string, any>>({
       setColumnOrder((prev) => {
         const next = [...prev, ...orderAdds];
         if (gridId) {
-          try { localStorage.setItem(`datagrid-colorder-${gridId}-${userKey()}`, JSON.stringify(next)); } catch { /* ignore */ }
+          try { saveLocal(`datagrid-colorder-${gridId}-${userKey()}`, JSON.stringify(next)); } catch { /* ignore */ }
         }
         return next;
       });
@@ -2503,7 +2504,7 @@ export function DataGrid<T extends Record<string, any>>({
         const next = new Set(prev);
         for (const k of newlyVisible) next.add(k);
         if (gridId) {
-          try { localStorage.setItem(`datagrid-cols-${gridId}-${userKey()}`, JSON.stringify([...next])); } catch { /* ignore */ }
+          try { saveLocal(`datagrid-cols-${gridId}-${userKey()}`, JSON.stringify([...next])); } catch { /* ignore */ }
         }
         return next;
       });
@@ -2527,7 +2528,7 @@ export function DataGrid<T extends Record<string, any>>({
       const next = new Set(prev);
       for (const k of toApply) next.add(k);
       if (gridId) {
-        try { localStorage.setItem(`datagrid-ensured-${gridId}-${userKey()}`, JSON.stringify([...next])); } catch { /* ignore */ }
+        try { saveLocal(`datagrid-ensured-${gridId}-${userKey()}`, JSON.stringify([...next])); } catch { /* ignore */ }
       }
       return next;
     });
@@ -2536,7 +2537,7 @@ export function DataGrid<T extends Record<string, any>>({
       const next = new Set(prev);
       for (const k of toApply) next.add(k);
       if (gridId) {
-        try { localStorage.setItem(`datagrid-cols-${gridId}-${userKey()}`, JSON.stringify([...next])); } catch { /* ignore */ }
+        try { saveLocal(`datagrid-cols-${gridId}-${userKey()}`, JSON.stringify([...next])); } catch { /* ignore */ }
       }
       return next;
     });
@@ -2857,7 +2858,7 @@ export function DataGrid<T extends Record<string, any>>({
   const persistViews = useCallback((views: SavedView[]) => {
     setSavedViews(views);
     if (viewStorageKey) {
-      try { localStorage.setItem(`datagrid-views-${viewStorageKey}-${userKey()}`, JSON.stringify(views)); } catch { /* ignore */ }
+      try { saveLocal(`datagrid-views-${viewStorageKey}-${userKey()}`, JSON.stringify(views)); } catch { /* ignore */ }
     }
   }, [viewStorageKey]);
 

@@ -81,9 +81,9 @@ test("the saved layout is keyed on the gridId, so it survives a reload", () => {
   // the five grids reset on every visit.
   const src = readFileSync("src/components/ui/data-grid.tsx", "utf8");
   assert.match(src, /localStorage\.getItem\(`datagrid-cols-\$\{gridId\}-\$\{userKey\(\)\}`\)/);
-  assert.match(src, /localStorage\.setItem\(`datagrid-cols-\$\{gridId\}-\$\{userKey\(\)\}`/);
+  assert.match(src, /saveLocal\(`datagrid-cols-\$\{gridId\}-\$\{userKey\(\)\}`/);
   assert.match(src, /localStorage\.getItem\(`datagrid-colorder-\$\{gridId\}-\$\{userKey\(\)\}`\)/);
-  assert.match(src, /localStorage\.setItem\(`datagrid-colorder-\$\{gridId\}-\$\{userKey\(\)\}`/);
+  assert.match(src, /saveLocal\(`datagrid-colorder-\$\{gridId\}-\$\{userKey\(\)\}`/);
   assert.match(src, /if \(gridId && typeof window !== "undefined"\)/);
 });
 
