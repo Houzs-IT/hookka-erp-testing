@@ -30,9 +30,9 @@ const ok = (body, status = 200) => async () => new Response(JSON.stringify(body)
 
 test("no answer, an unreadable page and a refusal each end in a reason", async (t) => {
   const late = await answers(t, async () => { throw Object.assign(new Error("x"), { name: "TimeoutError" }); });
-  assert.deepEqual(late.seen, [{ type: "error", message: "The server took too long to answer." }]);
+  assert.deepEqual(late.seen, [{ type: "error", message: "That took too long. Please try again." }]);
   const html = await answers(t, async () => new Response("<html>", { status: 503 }));
-  assert.deepEqual(html.seen, [{ type: "error", message: "The server could not answer (error 503)." }]);
+  assert.deepEqual(html.seen, [{ type: "error", message: "Something went wrong on our side. Please try again in a moment." }]);
   const no = await answers(t, ok({ success: false, error: "No access" }, 403));
   assert.deepEqual(no.seen, [{ type: "error", message: "No access" }]);
 });

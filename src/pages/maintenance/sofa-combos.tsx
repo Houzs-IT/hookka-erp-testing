@@ -904,7 +904,7 @@ export default function SofaCombosPage() {
               setShowBatchEdit(false);
               setSelectedRows([]);
             } else {
-              toast.error(`Applied ${ok}, failed ${fail}. Adjust and retry.`);
+              toast.error(`${ok} saved, ${fail} not saved. Check those and try again.`);
             }
           }}
         />
@@ -1772,7 +1772,7 @@ function CopyMasterCombosButton({
       !target ||
       !(await confirm({
         title: "Copy combos to company?",
-        message: `Copy every company-wide combo into ${target.name}? Already-copied combos are skipped (idempotent).`,
+        message: `Copy every company-wide combo into ${target.name}? Combos already copied are skipped.`,
       }))
     ) {
       return;

@@ -36,12 +36,14 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
 
 export function useEveryoneApprovals(enabled: boolean) {
   const [rows, setRows] = useState<EveryoneRow[] | null>(null);
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
       setRows((await call<{ approvals: EveryoneRow[] }>("/api/mcp-admin/me/approvals/everyone")).approvals);
+      setFailed(false);
     } catch {
-      setRows([]);
+      setFailed(true);
     }
   }, []);
   useEffect(() => {
@@ -61,7 +63,7 @@ export function useEveryoneApprovals(enabled: boolean) {
     },
     [load],
   );
-  return { rows, busy, stop };
+  return { rows, failed, load, busy, stop };
 }
 
 /** "✓ Approved by Ali (stand-in)" / "Stopped by Super Admin Wei" / "Waiting for Violet". */

@@ -1489,7 +1489,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
           <CardContent className="p-5">
             <SectionTitle
               title={revTitle}
-              sub={`Sales Orders · Invoices · Production${revCat === "all" ? "" : ` · ${revCat === "sofa" ? "Sofa" : "Bedframe"} only`} · click a legend to toggle`}
+              sub={`Sales Orders · Invoices · Production${revCat === "all" ? "" : ` · ${revCat === "sofa" ? "Sofa" : "Bedframe"} only`} · click a name in the legend to show or hide it`}
               right={
                 <div className="flex flex-wrap items-center gap-3 text-xs">
                   <CatToggle value={revCat} onChange={setRevCat} />
@@ -1555,7 +1555,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
             </div>
             {stateLiveTag && (
               <span
-                title="Backlog, Active Jobs and Workforce are point-in-time counts. No daily snapshot was stored for this past month, so the current live figures are shown — not that month's true state."
+                title="Backlog, Active Jobs and Workforce are counts as they are now. Nobody saved that month's numbers day by day, so today's numbers are shown."
                 className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#FBF3E2] px-2 py-0.5 text-[10px] font-medium text-[#9A7B2E]"
               >
                 <Info className="h-3 w-3" />
@@ -1564,7 +1564,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
             )}
             {stateReconstructed && (
               <span
-                title="No daily snapshot was stored for this past month. Backlog and Workforce are reconstructed as of the month's last day from job-card and worker records — a best-effort estimate, not a captured figure. (Active Jobs stays on the current live value.)"
+                title="Nobody saved that month's numbers day by day. Backlog and Workforce are worked out from the job cards and staff records as at the month's last day, so they are an estimate. (Active Jobs shows today's number.)"
                 className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#EEF1F4] px-2 py-0.5 text-[10px] font-medium text-[#5B6675]"
               >
                 <Info className="h-3 w-3" />
@@ -1594,7 +1594,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
               </div>
               <div
                 className="rounded-lg bg-[#F7F4EF] px-3 py-2"
-                title="Queue length as a share of a 2-week (14-day) buffer — 100% means two full weeks of work are queued. Not a machine/worker utilization figure."
+                title="Work waiting as a share of two weeks (14 days): 100% means two full weeks of work are waiting. It does not show how busy machines or workers are."
               >
                 <p className="text-[10px] uppercase tracking-wider text-[#9CA3AF]">
                   Queue vs 14d
@@ -1897,8 +1897,8 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                     <p className="mt-1 text-[11px] text-[#6B7280]">
                       {perDay.production > 0
                         ? perDay.orders > perDay.production
-                          ? `Orders arrive ${(((perDay.orders - perDay.production) / perDay.production) * 100).toFixed(0)}% faster than we produce — the queue grows by about ${rm(Math.round(perDay.orders - perDay.production))} a day.`
-                          : `We produce ${(((perDay.production - perDay.orders) / perDay.production) * 100).toFixed(0)}% more than comes in — the queue shrinks by about ${rm(Math.round(perDay.production - perDay.orders))} a day.`
+                          ? `Orders arrive ${(((perDay.orders - perDay.production) / perDay.production) * 100).toFixed(0)}% faster than we produce — the waiting work grows by about ${rm(Math.round(perDay.orders - perDay.production))} a day.`
+                          : `We produce ${(((perDay.production - perDay.orders) / perDay.production) * 100).toFixed(0)}% more than comes in — the waiting work shrinks by about ${rm(Math.round(perDay.production - perDay.orders))} a day.`
                         : "No production recorded in this period yet."}
                     </p>
                   </div>
@@ -2700,7 +2700,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
           <CardContent className="p-5 flex h-full flex-col">
             {stateLiveTag && (
               <span
-                title="Backlog is a point-in-time count. No daily snapshot was stored for this past month, so the current live figures are shown — not that month's true state."
+                title="Backlog is a count as it is now. Nobody saved that month's numbers day by day, so today's numbers are shown."
                 className="mb-2 inline-flex items-center gap-1 rounded-full bg-[#FBF3E2] px-2 py-0.5 text-[10px] font-medium text-[#9A7B2E]"
               >
                 <Info className="h-3 w-3" />
@@ -2709,7 +2709,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
             )}
             {stateReconstructed && (
               <span
-                title="No daily snapshot was stored for this past month. This backlog is reconstructed as of the month's last day from job-card records — a best-effort estimate, not a captured figure."
+                title="Nobody saved that month's numbers day by day. This backlog is worked out from the job cards as at the month's last day, so it is an estimate."
                 className="mb-2 inline-flex items-center gap-1 rounded-full bg-[#EEF1F4] px-2 py-0.5 text-[10px] font-medium text-[#5B6675]"
               >
                 <Info className="h-3 w-3" />
@@ -2724,7 +2724,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
             )}
             <SectionTitle
               title="Department Backlog"
-              sub="active work vs daily capacity — bottleneck first · click a legend to toggle"
+              sub="active work vs daily capacity — bottleneck first · click a name in the legend to show or hide it"
               right={backlogLegend}
             />
             {(() => {
@@ -2819,7 +2819,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                       ? `${hrs(sofaOn ? d.sofaMin : d.bedframeMin)} · ${hrs((sofaOn ? d.sofaCapMin : d.bedframeCapMin) ?? 0)}/d`
                       : `${hrs(d.totalMin)} · ${hrs(d.dailyCapMin)}/d`}
                   </span>
-                  <span className="w-12 shrink-0 text-right text-xs font-semibold text-[#DC2626] tabular-nums" title={showDays == null ? "No completions in the last 12 working days — queue can't be sized in days" : undefined}>
+                  <span className="w-12 shrink-0 text-right text-xs font-semibold text-[#DC2626] tabular-nums" title={showDays == null ? "Nothing was finished in the last 12 working days, so the days of waiting work cannot be worked out" : undefined}>
                     {showDays == null ? "stalled" : `${showDays.toFixed(1)}d`}
                   </span>
                 </div>
@@ -2967,7 +2967,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
                 <>
                   <p className="text-xs text-[#9CA3AF]">
                     Bedframe = pieces in production · Sofa = sets (1 order = 1 set, consignment included)
-                    {!prod?.activeJobsByMonth && hiddenMonth.size > 0 ? " · this view has no delivery-month split, so the month toggles do not apply here" : ""}
+                    {!prod?.activeJobsByMonth && hiddenMonth.size > 0 ? " · this view is not split by delivery month, so the month buttons change nothing here" : ""}
                   </p>
                   <MiniTable
                     cols={["Customer", "Bedframe units", "Sofa sets"]}

@@ -1000,7 +1000,7 @@ export default function WipTimesPage() {
             >
               {rowsObserved ? totals.wips.toLocaleString() : "—"}
             </p>
-            <p className="text-xs text-[#6B7280] mt-0.5">WIPs in scope</p>
+            <p className="text-xs text-[#6B7280] mt-0.5">WIPs shown</p>
           </CardContent>
         </Card>
         <Card>

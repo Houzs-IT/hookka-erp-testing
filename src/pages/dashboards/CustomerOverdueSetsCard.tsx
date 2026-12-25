@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CATEGORY_FILTERS, filterCustomersByProduction, PRODUCTION_FILTERS } from "@/api/lib/customer-overdue-sets";
 import type { CategoryFilter, CustomerOverdueSets, OverdueSetsOrder, OverdueSetsSummary, ProductionFilter } from "@/api/lib/customer-overdue-sets";
+import { CATEGORY_FILTER_LABEL, PRODUCTION_FILTER_LABEL } from "./overdue-filter-labels";
 import { fmtN } from "./dashboard-shared-lib";
 import { OverdueOrderProgress } from "./OverdueOrderProgress";
 import { orderStages } from "./ops-floor-lib";
@@ -11,7 +12,6 @@ import { CustomerAvatar, OrderIdentity, SetsMeter } from "./overdue-ui";
 export interface CustomerOverdueSetsCardProps {
   summary: OverdueSetsSummary | null | undefined;
   isLoading: boolean;
-  unavailableReason?: string;
   /** Owner 2026-12-03: lifted to the page so the same chip also filters Upcoming due orders. */
   productionFilter?: ProductionFilter;
   onProductionFilterChange?: (filter: ProductionFilter) => void;
@@ -105,18 +105,6 @@ function OrderRow({ order }: { order: OverdueSetsOrder }) {
   );
 }
 
-export const PRODUCTION_FILTER_LABEL: Record<ProductionFilter, string> = {
-  all: "All",
-  inProduction: "In production",
-  productionComplete: "Production complete",
-};
-
-export const CATEGORY_FILTER_LABEL: Record<CategoryFilter, string> = {
-  all: "All products",
-  BEDFRAME: "Bedframe",
-  SOFA: "Sofa",
-};
-
 function FilterChip({ label, count, isSelected, onClick }: { label: string; count: number; isSelected: boolean; onClick: () => void }) {
   return (
     <button
@@ -180,7 +168,7 @@ function CardMessage({ text }: { text: string }) {
   return <p className="px-4 py-6 text-center text-sm text-[#6B7280]">{text}</p>;
 }
 
-export function CustomerOverdueSetsCard({ summary, isLoading, unavailableReason, productionFilter: controlledFilter, onProductionFilterChange, categoryFilter: controlledCategory, onCategoryFilterChange }: CustomerOverdueSetsCardProps) {
+export function CustomerOverdueSetsCard({ summary, isLoading, productionFilter: controlledFilter, onProductionFilterChange, categoryFilter: controlledCategory, onCategoryFilterChange }: CustomerOverdueSetsCardProps) {
   const [localFilter, setLocalFilter] = useState<ProductionFilter>("all");
   const productionFilter = controlledFilter ?? localFilter;
   const setProductionFilter = onProductionFilterChange ?? setLocalFilter;
@@ -198,7 +186,7 @@ export function CustomerOverdueSetsCard({ summary, isLoading, unavailableReason,
         : visibleCustomers.map((customer) => <CustomerRow key={customer.customerId ?? customer.customerName} customer={customer} asOf={summary.asOf} maxSets={maxVisibleSets} />);
     }
     if (isLoading) return <CardMessage text="Loading overdue sets…" />;
-    return <CardMessage text={`Overdue sets could not be loaded${unavailableReason ? ` (${unavailableReason})` : ""}. This is not a zero.`} />;
+    return <CardMessage text={"Overdue sets could not be loaded. This is not a zero. Reload in a minute."} />;
   })();
 
   return (

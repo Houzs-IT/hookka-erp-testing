@@ -152,7 +152,7 @@ export function HubEditModal({
           </select>
           {hubs.length === 0 && (
             <p className="text-xs text-[#9A3A2D]">
-              This customer has no delivery hubs configured. Add one on the
+              This customer has no delivery hubs yet. Add one on the
               Customers page first.
             </p>
           )}

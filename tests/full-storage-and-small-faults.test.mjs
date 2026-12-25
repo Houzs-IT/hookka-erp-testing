@@ -115,8 +115,8 @@ test("source: one question at a time, one toast per message, reason shown on a d
   assert.match(read("src/components/ui/confirm-dialog.tsx"), /if \(resolver\.current\) return Promise\.resolve\(false\);/);
   assert.match(read("src/components/ui/toast.tsx"), /t\.variant === variant && t\.message === message/);
   assert.match(read("src/components/ui/button.tsx"), /disabled:pointer-events-auto/);
-  assert.match(read("src/lib/api-client.ts"), /did not give a clear answer/);
-  assert.match(read("src/layouts/DashboardLayout.tsx"), /path="\*" element=\{<PageNotFound \/>\}/);
+  assert.match(read("src/lib/api-client.ts"), /controller\.abort\(new DOMException\(noAnswerWords\(method, true\), "AbortError"\)\)/);
+  assert.match(read("src/dashboard-routes.tsx"), /path="\*" element=\{<PageNotFound \/>\}/);
   assert.match(read("src/pages/mail-center/index.tsx"), /"Unnamed mailbox"/);
 });
 

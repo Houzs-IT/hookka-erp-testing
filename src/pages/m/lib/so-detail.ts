@@ -13,6 +13,7 @@
 
 // Relative (not "@/"): the node test runner resolves this file without the app
 // tsconfig's path alias.
+import { specialWords } from "../../../lib/special-order-surcharge";
 import { cellFor, stageKind, DEPARTMENTS } from "../../production/utils";
 import type { ProductionOrder } from "../../production/types";
 import type { StageRow } from "../components/StageTimeline";
@@ -271,7 +272,7 @@ export function specChips(it: Row): SpecChip[] {
   if (gap > 0) out.push({ key: "gap", text: `Gap ${gap}"` });
   if (divan > 0) out.push({ key: "divan", text: `Divan ${divan}"` });
   if (leg > 0) out.push({ key: "leg", text: `Leg ${leg}"` });
-  if (special) out.push({ key: "special", text: special.replace(/_/g, " ") });
+  if (special) out.push({ key: "special", text: specialWords(special) });
   return out;
 }
 

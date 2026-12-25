@@ -559,6 +559,8 @@ export default function WorkerHomePage() {
         setData(j.data as TodayData);
         writeCache(TODAY_CACHE_KEY, j.data);
       }
+    } catch {
+      /* keep what is there; the frame says it could not be loaded */
     } finally {
       setLoading(false);
     }
@@ -655,6 +657,7 @@ export default function WorkerHomePage() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot mount data load
     refreshToday();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot mount data load; refresh* are stable useCallbacks
     refreshAnnouncements();

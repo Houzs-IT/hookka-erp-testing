@@ -107,7 +107,7 @@ export function Msg({ text, sub, action, icon: Icon, tone = "neutral", card = tr
   const tile = tone === "danger" ? { bg: "#F9E1DA", fg: CC.danger } : { bg: CC.sep, fg: CC.brown };
   if (!card) {
     return (
-      <div role="status" style={{ padding: "44px 18px 120px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
+      <div role={tone === "danger" ? "alert" : "status"} style={{ padding: "44px 18px 120px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
         <span style={{ width: 52, height: 52, borderRadius: 16, background: CC.sep, display: "flex", alignItems: "center", justifyContent: "center" }}><I size={22} strokeWidth={1.75} color={CC.brownSoft} /></span>
         <div style={{ fontSize: 14, fontWeight: 700, color: M.raisin }}>{text}</div>
         {sub ? <div style={{ fontSize: 13, lineHeight: 1.5, color: M.ink, maxWidth: 280 }}>{sub}</div> : null}

@@ -26,7 +26,7 @@ test("batch-B saves check the response and show the server's reason", () => {
 test("refused saves no longer run the success path", () => {
   // Organisations: "saved" banner only after the ok-check.
   const org = read("src/pages/settings/organisations.tsx");
-  assert.ok(org.indexOf("Could not save the inter-company config") < org.indexOf('flash("Inter-company config saved")'));
+  assert.ok(org.indexOf("Could not save the inter-company settings") < org.indexOf('flash("Inter-company settings saved")'));
   assert.ok(org.indexOf("Could not deactivate the organisation") < org.indexOf('flash("Organisation deactivated")'));
 
   // Employees: add-worker form stays open on a refusal.

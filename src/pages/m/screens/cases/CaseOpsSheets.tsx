@@ -118,7 +118,7 @@ function LegacyOrderInner({ onClose, c, onCreated }: { onClose: () => void; c: S
   return (
     <>
       <Overlay
-        title="New legacy service order"
+        title="New repair order"
         subtitle={`From ${c.caseNo} · External case`}
         onClose={busy ? () => undefined : onClose}
         closeLabel="Close"
@@ -279,7 +279,7 @@ function IssuePartInner({ onClose, c, onDone }: { onClose: () => void; c: Servic
       >
         <Seg<StockType> label="Stock type" value={type} onChange={(t) => { setType(t); setItemId(""); setQ(""); setResult(null); }} options={[["RM", "RM"], ["WIP", "WIP"], ["FG", "FG"]]} />
         {type === "FG" ? (
-          <Note icon={TriangleAlert} bg={CC.warnBg} fg={CC.warnFg} color="#3A352C">Finished goods can’t be issued from here. The stock API needs a finished-goods batch id, which the case page doesn’t have (the desktop sends a product id and the request is refused). Use Inventory for finished goods.</Note>
+          <Note icon={TriangleAlert} bg={CC.warnBg} fg={CC.warnFg} color="#3A352C">Finished goods can’t be issued from here. Use Inventory for finished goods.</Note>
         ) : (
           <>
             <div style={{ display: "flex" }}><SearchField value={q} onChange={setQ} placeholder="Search code or name" /></div>

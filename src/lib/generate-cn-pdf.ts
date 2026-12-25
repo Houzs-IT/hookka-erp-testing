@@ -17,6 +17,7 @@ import {
 import { todayYmdMY } from "./utils";
 import { deliverJsPdf, pdfFileName } from "./pdf-preview";
 import { isCancelledStatus, stampCancelledJsPdf } from "./pdf-cancelled-stamp";
+import { specialWords } from "./special-order-surcharge";
 
 // ---------------------------------------------------------------------------
 // Consignment Note PDF — the CN twin of generate-do-pdf.ts (owner asked for
@@ -239,7 +240,7 @@ export function renderCnInto(doc: jsPDF, data: CNPdfData) {
     const lineM3 = (Number(it.itemM3) || 0) * (Number(it.quantity) || 0);
     const ex: BuildSpecExtra = {
       itemCategory: it.itemCategory ?? null,
-      specialOrder: it.specialOrder ?? null,
+      specialOrder: specialWords(it.specialOrder) || null,
       gapInches: it.gapInches ?? null,
       divanHeightInches: it.divanHeightInches ?? null,
       legHeightInches: it.legHeightInches ?? null,

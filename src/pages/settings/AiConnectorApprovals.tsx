@@ -23,6 +23,7 @@ import { APPROVAL_FILTERS, approveAllText, expiresClock, inFilter, niceModule, r
 import { useAiApprovals, type Approval } from "./useAiApprovals";
 import { AiDelegationPanel } from "./AiDelegationPanel";
 import { forOwnerTag } from "@/lib/ai-delegation";
+import { LoadFailed } from "@/components/load-failed";
 import { everyoneStatus, useEveryoneApprovals, type EveryoneRow } from "./useEveryoneApprovals";
 import { AiConnectorBulkPreview } from "./AiConnectorBulkPreview";
 import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
@@ -307,7 +308,7 @@ function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: bo
 export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n: number) => void; admin?: boolean }) {
   const { toast } = useToast();
   // "Approve all" / "Reject all" and their counts cover only the person's own changes, never a colleague's (PR C).
-  const { rows, waiting: allWaiting, ownWaiting: waiting, busy, working, bulk, clearBulk, decide, decideAll, repropose, resume, retry } = useAiApprovals();
+  const { rows, failed, waiting: allWaiting, ownWaiting: waiting, busy, working, bulk, clearBulk, load, decide, decideAll, repropose, resume, retry } = useAiApprovals();
   const [filter, setFilter] = useState<ApprovalFilter>("waiting");
   // Super Admin only (owner 2026-12-17): Mine | Everyone. The server refuses anyone else.
   const [who, setWho] = useState<"mine" | "all">("mine");
@@ -560,8 +561,9 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
           <div className="mx-5 mb-3 rounded-lg bg-[#F7F5F0] px-3 py-2.5 text-[13px]">
             Super Admin view: every person&apos;s AI changes. You can <b>stop</b> a waiting one; only the person (or their stand-in) can approve it.
           </div>
-          {!ev.rows && <p className="px-5 py-4 text-sm text-[#6B6B66]">Loading…</p>}
-          {ev.rows && ev.rows.filter((r) => inFilter(r.state, filter)).length === 0 && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">Nothing here in the last 7 days.</p>}
+          {ev.failed && <div className="px-5 py-4"><LoadFailed onRetry={() => void ev.load()} /></div>}
+          {!ev.rows && !ev.failed && <p className="px-5 py-4 text-sm text-[#6B6B66]">Loading…</p>}
+          {ev.rows && !ev.failed && ev.rows.filter((r) => inFilter(r.state, filter)).length === 0 && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">Nothing here in the last 7 days.</p>}
           {evShown
             .slice(0, limit)
             .map((r) => (
@@ -586,8 +588,9 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
 
       {!everyone && (
         <div className="mt-3.5">
-          {!rows && <p className="px-5 py-4 text-sm text-[#6B6B66]">Loading…</p>}
-          {rows && shown.length === 0 && filter === "waiting" && (
+          {failed && <div className="px-5 py-4"><LoadFailed what="Your approvals" onRetry={() => void load()} /></div>}
+          {!rows && !failed && <p className="px-5 py-4 text-sm text-[#6B6B66]">Loading…</p>}
+          {rows && !failed && shown.length === 0 && filter === "waiting" && (
             <div className="flex items-start gap-3 border-t border-[#EFEBE2] px-5 py-5 text-sm">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#16A34A" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="mt-0.5 shrink-0">
                 <circle cx="12" cy="12" r="9" />
@@ -629,7 +632,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
               Each one is checked again and waits for your Approve. Nothing changes yet.
             </div>
           )}
-          {rows && shown.length === 0 && filter !== "waiting" && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">Nothing here in the last 7 days.</p>}
+          {rows && !failed && shown.length === 0 && filter !== "waiting" && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">Nothing here in the last 7 days.</p>}
           {shown.slice(0, limit).map((r) => (
             <ApprovalRow
               key={r.id}

@@ -1,3 +1,4 @@
+import { specialWords } from "../../../lib/special-order-surcharge";
 // ===========================================================================
 // Production Order detail (mobile) — Order info rows and the per-card lines under
 // each Stage Timeline department. Pure (no React) so the rules are testable.
@@ -61,7 +62,7 @@ export function orderInfoRows(doc: Raw, fullDate: (iso: string) => string, targe
   optional.push(["Gap", gap !== null && gap > 0 ? inches(gap) : ""]);
   optional.push(["Divan height", divan !== null && divan > 0 ? inches(divan) : ""]);
   optional.push(["Leg height", leg !== null && leg > 0 ? inches(leg) : ""]);
-  optional.push(["Special order", text(doc, "specialOrder", "special_order")]);
+  optional.push(["Special order", specialWords(text(doc, "specialOrder", "special_order"))]);
   optional.push(["State", text(doc, "customerState", "customer_state")]);
   optional.push(["Racking #", text(doc, "rackingNumber", "racking_number")]);
   const progress = numOrNull(doc, "progress");

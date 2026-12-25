@@ -138,7 +138,7 @@ export function MaintenanceConfigSaveModal({
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2DDD8]">
           <h2 className="text-lg font-semibold text-[#1F1D1B]">
-            Save maintenance config
+            Save maintenance settings
           </h2>
           <button
             onClick={onClose}
@@ -154,8 +154,8 @@ export function MaintenanceConfigSaveModal({
             <span>{OLD_SO_SAFE_BANNER}</span>
           </div>
           <p className="text-xs text-[#6B7280]">
-            Choose when this snapshot becomes the live config. Today is the
-            usual choice; future-dating queues a pending change.
+            Choose the day these settings start to be used. Today is the usual
+            choice; a later date waits until that day.
           </p>
           <div>
             <label className="block text-xs text-[#6B7280] mb-1">
@@ -327,8 +327,8 @@ export function EffectiveDateConfirmModal({
                 className="h-8"
               />
               <p className="text-[10px] text-[#9CA3AF] mt-1">
-                Today applies the change immediately. A future date queues
-                it as Pending until that day.
+                Today applies the change at once. A later date stays Pending
+                until that day.
               </p>
             </div>
           )}
@@ -436,7 +436,7 @@ export function MaintenanceConfigHistoryDialog({
   }
 
   async function handleDelete(rowId: string) {
-    if (!(await confirm({ title: "Delete history entry", message: "Delete this maintenance config history entry?", danger: true }))) return;
+    if (!(await confirm({ title: "Delete history entry", message: "Delete this entry from the history?", danger: true }))) return;
     try {
       const res = await fetch(
         `/api/maintenance-config/changes/${encodeURIComponent(rowId)}`,
@@ -472,8 +472,8 @@ export function MaintenanceConfigHistoryDialog({
           <div>
             <h2 className="text-lg font-semibold text-[#1F1D1B]">{title}</h2>
             <p className="text-xs text-[#6B7280] mt-0.5">
-              Effective-dated history. Newest row whose date is on or before
-              today is the live config.
+              Each entry starts on its date. The newest one dated today or
+              earlier is the one in use.
             </p>
           </div>
           <button
@@ -493,7 +493,7 @@ export function MaintenanceConfigHistoryDialog({
             <p className="text-sm text-[#9A3A2D]">{errorMsg}</p>
           ) : history.length === 0 ? (
             <p className="text-sm text-[#9CA3AF] py-6 text-center">
-              No maintenance config history yet.
+              No history yet.
             </p>
           ) : (<div className="overflow-x-auto">
             <table className="w-full text-xs">

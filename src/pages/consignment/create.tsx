@@ -956,7 +956,7 @@ function CreateConsignmentOrderPage() {
               ))}
             </ul>
             <p className="text-xs text-[#6B7280]">
-              Please complete their BOM in Products &rarr; BOM first, then retry. The order has been saved as DRAFT.
+              Please complete their BOM in Products &rarr; BOM first, then try again. The order has been saved as DRAFT.
             </p>
             <div className="flex justify-end gap-3">
               {bomError.incompleteProducts.length === 1 && (

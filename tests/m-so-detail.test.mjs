@@ -90,7 +90,7 @@ test("item specs: chips from real fields, surcharges as facts, SO line ref", () 
     specialOrder: "SEAT_DEPTH_PLUS", specialOrderPriceSen: 15000,
     customSpecials: [{ description: "Extra arm", surchargeSen: 5000 }, { description: "", surchargeSen: 100 }],
   };
-  assert.deepEqual(specChips(it).map((c) => c.text), ['Divan 14"', 'Leg 6"', "SEAT DEPTH PLUS"]);
+  assert.deepEqual(specChips(it).map((c) => c.text), ['Divan 14"', 'Leg 6"', "Seat Depth Plus"]);
   assert.deepEqual(surcharges(it), [
     { label: 'Divan 14"', sen: 60000 }, { label: 'Leg 6"', sen: 4000 },
     { label: "Seat Depth Plus", sen: 15000 }, { label: "Extra arm", sen: 5000 },

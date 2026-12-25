@@ -45,6 +45,7 @@ import { invoiceFromDoPath } from "@/lib/invoiceable-do";
 // shows its SO line's files, read-only).
 import { DeliveryQualityPhotos, FlowFilesCard, LineFilesButton } from "@/components/flow-files";
 import { useFlowLineFiles } from "@/lib/use-flow-line-files";
+import { docNoOrDash } from "@/lib/status-labels";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1189,7 +1190,7 @@ export default function DeliveryDetailPage() {
                       onClick={() => navigate(`/delivery-returns/${r.id}`)}
                       className="text-sm font-medium text-[#6B5C32] hover:underline"
                     >
-                      {r.returnNo || r.id}
+                      {docNoOrDash(r.returnNo)}
                     </button>
                     <Badge variant="status" status={r.status}>
                       {r.status.replace(/_/g, " ")}

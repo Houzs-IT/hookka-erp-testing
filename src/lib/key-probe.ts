@@ -41,7 +41,7 @@ export function classifyKeyProbe(input: {
   marker?: string;
 }): { verdict: Exclude<KeyVerdict, "not-set">; note: string } {
   if (input.error || input.status == null) {
-    return { verdict: "no-answer", note: "No answer from the provider (timeout or network)" };
+    return { verdict: "no-answer", note: "No answer from the provider. Try again later." };
   }
   const s = input.status;
   const m = input.marker ?? "";
@@ -53,8 +53,8 @@ export function classifyKeyProbe(input: {
   if (s >= 200 && s < 300) return { verdict: "ok", note: "Key accepted" };
   if (s === 429) return { verdict: "ok", note: "Key accepted (provider busy)" };
   if (s === 401 || s === 403) return { verdict: "refused", note: "The provider refused this key" };
-  if (s >= 500) return { verdict: "no-answer", note: `Provider error (HTTP ${s})` };
-  return { verdict: "no-answer", note: `Unexpected answer (HTTP ${s})` };
+  if (s >= 500) return { verdict: "no-answer", note: "The provider has a problem of its own. Try again later." };
+  return { verdict: "no-answer", note: "The provider gave an answer we do not know. Ask IT to check this key." };
 }
 
 /** The labels of refused / unanswered keys, for the health verdict. */

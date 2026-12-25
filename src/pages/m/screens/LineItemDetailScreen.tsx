@@ -16,6 +16,7 @@
 //
 // ADDITIVE: consumer of existing endpoints + Phase-1/2 primitives only.
 // ===========================================================================
+import { failureRole } from "../../../lib/load-failures";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -531,7 +532,7 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 
 function Msg({ text }: { text: string }) {
   return (
-    <div
+    <div role={failureRole(text)}
       style={{
         padding: "60px 24px",
         textAlign: "center",

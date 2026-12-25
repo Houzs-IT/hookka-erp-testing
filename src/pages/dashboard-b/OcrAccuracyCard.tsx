@@ -155,7 +155,7 @@ export function OcrAccuracyCard({
         <div className="flex items-baseline justify-between flex-wrap gap-2 mb-4">
           <div className="flex items-center gap-2">
             <ScanLine className="h-4.5 w-4.5 text-[#6B5C32]" />
-            <span className="text-base font-semibold text-[#1F1D1B]">OCR Accuracy</span>
+            <span className="text-base font-semibold text-[#1F1D1B]">Scan accuracy</span>
             <span className="text-xs font-normal text-[#9A9384]">· {periodLabel}</span>
           </div>
           <span className="text-xs text-[#8A8577]">Changed after upload = Fail · automate only near ~100% · * = fewer than 5 documents, not enough to judge</span>
@@ -167,7 +167,7 @@ export function OcrAccuracyCard({
           <div className="py-10 text-center text-sm">
             <AlertTriangle className="mx-auto mb-2 h-5 w-5 text-[#C2410C]" />
             <p className="font-semibold text-[#1F1D1B]">
-              OCR accuracy couldn&apos;t be loaded
+              Scan accuracy couldn&apos;t be loaded
             </p>
             <p className="mt-1 text-[#4B5563]">{failure?.message}</p>
             <p className="mt-1 text-xs text-[#6B7280]">
@@ -255,7 +255,7 @@ export function OcrAccuracyCard({
                 <div className="text-sm font-semibold text-[#6B5C32] mb-2">
                   Scan time{" "}
                   <span className="font-normal text-[11px] text-[#9A9384]">
-                    (upload → result, {d.timing.totalScans} scans; repeat uploads served from cache are excluded)
+                    (upload → result, {d.timing.totalScans} scans; the same file scanned again is not counted)
                   </span>
                 </div>
                 <div className="overflow-x-auto rounded-lg border border-[#E7E0D4]">

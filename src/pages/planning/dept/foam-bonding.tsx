@@ -63,7 +63,7 @@ export default function FoamBondingDeptPage() {
   return (
     <DepartmentSchedulePage
       departmentName="Foam Bonding"
-      subtitle="Sofa foam bonding — back-end stage after framing"
+      subtitle="Sofa foam bonding, the stage after framing"
       upstream={[{ label: "Framing", route: "/planning/dept/framing" }]}
       icon={<Layers className="h-4 w-4 text-[#8B5CF6]" />}
       accentColor="#8B5CF6"

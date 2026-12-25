@@ -413,7 +413,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
                     ) : null}
                     <div style={{ marginTop: 12, padding: "11px 12px", borderRadius: 12, background: M.paper }}>
                       <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                        <span style={{ flex: 1, fontSize: 10.5, fontWeight: 700, letterSpacing: ".6px", color: CC.brown, textTransform: "uppercase" }}>Repair scope</span>
+                        <span style={{ flex: 1, fontSize: 10.5, fontWeight: 700, letterSpacing: ".6px", color: CC.brown, textTransform: "uppercase" }}>What is repaired</span>
                         <span style={{ fontSize: 12.5, fontWeight: 700, color: M.raisin }}>{scope ? REPAIR_SCOPE_PRESET_LABELS[scope.preset] : REPAIR_SCOPE_PRESET_LABELS.FULL}</span>
                       </div>
                       {scope ? (
@@ -434,7 +434,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
                           ))}
                         </>
                       ) : null}
-                      <div style={{ fontSize: 11.5, color: CC.hint, marginTop: 8 }}>{comps.length ? "Only these components are rebuilt" : scope ? (scope.preset === "CUSTOM" ? "No component picks — all components in these departments" : "Preset departments · all components") : "No repair scope stored — every department, every component"}</div>
+                      <div style={{ fontSize: 11.5, color: CC.hint, marginTop: 8 }}>{comps.length ? "Only these components are rebuilt" : scope ? (scope.preset === "CUSTOM" ? "No component picks — all components in these departments" : "Preset departments · all components") : "Nothing was chosen, so every department and every part is repaired"}</div>
                     </div>
                     {ov ? (
                       <div role="note" style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 10, padding: "9px 11px", borderRadius: 10, background: CC.warnBg, fontSize: 12.5, lineHeight: 1.45, color: CC.chipText }}>

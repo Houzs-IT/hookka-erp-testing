@@ -3,7 +3,9 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
+import { LoadFailed } from "@/components/load-failed";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { readKvConfig } from "@/lib/kv-config";
 import { systemInfoItems } from "@/lib/settings-system-info";
 import {
   Building2,
@@ -193,24 +195,6 @@ const KV_SURCHARGES = "settings-surcharges";
 const KV_SYSTEM = "settings-system";
 
 /**
- * Fetch one kv-config value. Returns null if the key is unset OR if the
- * fetch fails (offline / 401). The caller decides whether null means
- * "load default" or "show initialize button" based on the aggregate
- * across all keys.
- */
-async function kvLoad<T>(key: string): Promise<T | null> {
-  try {
-    const res = await fetch(`/api/kv-config/${encodeURIComponent(key)}`);
-    if (!res.ok) return null;
-    const j = (await res.json()) as { success?: boolean; data?: unknown };
-    if (!j.success) return null;
-    return (j.data ?? null) as T | null;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Persist one kv-config value. Resolves regardless of result so the
  * UI doesn't block on a transient network error — toast only fires on
  * the optimistic success path.
@@ -268,15 +252,17 @@ function SaveToast({ state }: { state: "success" | "error" | null }) {
 //
 // Load-state machine:
 //   loadState = 'loading'        → page is fetching; show skeleton.
+//   loadState = 'failed'         → at least one key could not be read; offer
+//                                   Try again, nothing to edit or to save.
 //   loadState = 'uninitialized'  → server returned null for ALL keys;
-//                                   show "Initialize defaults" CTA so the
+//                                   show "Save the starting values" so the
 //                                   user has to opt in to seeding the KV
 //                                   store from the hardcoded defaults.
 //   loadState = 'ready'          → at least one key has data; per-section
 //                                   state is hydrated from server values
 //                                   (with a default fallback per missing
 //                                   section so partial seeds keep working).
-type LoadState = "loading" | "uninitialized" | "ready";
+type LoadState = "loading" | "failed" | "uninitialized" | "ready";
 
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<TabId>("company");
@@ -290,6 +276,7 @@ export default function SettingsPage() {
   );
   const [toastState, setToastState] = useState<"success" | "error" | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
+  const [asked, setAsked] = useState(0);
 
   // Company Profile state
   const [hookka, setHookka] = useState<CompanyProfile>(defaultHookka);
@@ -315,19 +302,20 @@ export default function SettingsPage() {
   /* eslint-disable react-hooks/set-state-in-effect -- one-shot mount-time hydrate from server */
   useEffect(() => {
     let cancelled = false;
+    setLoadState("loading");
     (async () => {
       const [
         hookkaSrv, ohanaSrv, numberingSrv, deptSrv,
         wcSrv, ltSrv, surchargeSrv, sysSrv,
       ] = await Promise.all([
-        kvLoad<CompanyProfile>(KV_HOOKKA),
-        kvLoad<CompanyProfile>(KV_OHANA),
-        kvLoad<NumberingRule[]>(KV_NUMBERING),
-        kvLoad<DepartmentConfig[]>(KV_DEPARTMENTS),
-        kvLoad<WorkCalendar>(KV_WORK_CALENDAR),
-        kvLoad<LeadTime[]>(KV_LEAD_TIMES),
-        kvLoad<SpecialSurcharge[]>(KV_SURCHARGES),
-        kvLoad<SystemSettings>(KV_SYSTEM),
+        readKvConfig<CompanyProfile>(KV_HOOKKA),
+        readKvConfig<CompanyProfile>(KV_OHANA),
+        readKvConfig<NumberingRule[]>(KV_NUMBERING),
+        readKvConfig<DepartmentConfig[]>(KV_DEPARTMENTS),
+        readKvConfig<WorkCalendar>(KV_WORK_CALENDAR),
+        readKvConfig<LeadTime[]>(KV_LEAD_TIMES),
+        readKvConfig<SpecialSurcharge[]>(KV_SURCHARGES),
+        readKvConfig<SystemSettings>(KV_SYSTEM),
       ]);
       if (cancelled) return;
 
@@ -353,11 +341,13 @@ export default function SettingsPage() {
       if (surchargeSrv) setSurcharges(surchargeSrv);
       if (sysSrv) setSystemSettings(sysSrv);
       setLoadState("ready");
-    })();
+    })().catch(() => {
+      if (!cancelled) setLoadState("failed");
+    });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [asked]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // ok=true → green "saved"; ok=false → red "save failed" (stays longer so the
@@ -1000,8 +990,17 @@ export default function SettingsPage() {
       <div className="space-y-6">
         <div>
           <h1 className="text-xl font-bold text-[#1F1D1B]">Settings</h1>
-          <p className="text-xs text-[#6B7280]">Loading configuration…</p>
+          <p className="text-xs text-[#6B7280]">Loading settings…</p>
         </div>
+      </div>
+    );
+  }
+
+  if (loadState === "failed") {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-xl font-bold text-[#1F1D1B]">Settings</h1>
+        <LoadFailed what="The settings" onRetry={() => setAsked((n) => n + 1)} />
       </div>
     );
   }
@@ -1011,22 +1010,21 @@ export default function SettingsPage() {
       <div className="space-y-6">
         <div>
           <h1 className="text-xl font-bold text-[#1F1D1B]">Settings</h1>
-          <p className="text-xs text-[#6B7280]">System administration and configuration</p>
+          <p className="text-xs text-[#6B7280]">Company details, document numbering, production and system settings</p>
         </div>
         <Card>
           <CardHeader>
             <CardTitle>No saved settings yet</CardTitle>
             <CardDescription>
-              The configuration store on the server is empty. Click below
-              to seed it with the recommended defaults — you can edit any
-              value afterwards. Until you initialize, all other workflows
-              that read settings will fall back to their built-in defaults.
+              Nobody has saved the settings yet, so the system uses its own
+              starting values. Press the button to save those values, then
+              change any of them.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <Button variant="primary" onClick={initializeDefaults}>
               <Save className="h-4 w-4" />
-              Initialize defaults
+              Save the starting values
             </Button>
           </CardContent>
         </Card>
@@ -1041,7 +1039,7 @@ export default function SettingsPage() {
       {/* Header */}
       <div>
         <h1 className="text-xl font-bold text-[#1F1D1B]">Settings</h1>
-        <p className="text-xs text-[#6B7280]">System administration and configuration</p>
+        <p className="text-xs text-[#6B7280]">Company details, document numbering, production and system settings</p>
       </div>
 
       {/* Tab Navigation */}

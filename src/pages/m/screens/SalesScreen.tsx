@@ -45,6 +45,7 @@
 //   • card: icon tile, SO number + dot pill, 2-line customer, PO / Cust SO chips,
 //     Expected DD tag + countdown; no progress bar (the row has no such field).
 // ===========================================================================
+import { failureRole } from "../../../lib/load-failures";
 import { soSummaryRevenueSen } from "../lib/so-revenue";
 import { useUrlViewState } from "../lib/use-url-view-state";
 import { soNumber } from "../lib/so-number";
@@ -983,7 +984,7 @@ function Msg({
   onReset?: () => void;
 }) {
   return (
-    <div
+    <div role={failureRole(text)}
       style={{
         padding: icon ? "44px 18px" : "40px 18px",
         textAlign: "center",

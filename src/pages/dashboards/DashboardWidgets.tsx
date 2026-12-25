@@ -151,7 +151,7 @@ function StateTags({ ss }: { ss: StateSnapshot | undefined }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {t.liveTag && (
-        <span className={`${chip} bg-[#FBF3E2] text-[#9A7B2E]`} title="No daily snapshot was stored for this past month, so the current live figures are shown — not that month's true state.">
+        <span className={`${chip} bg-[#FBF3E2] text-[#9A7B2E]`} title="Nobody saved that month's numbers day by day, so today's numbers are shown.">
           <Info className="h-3 w-3" /> live (no history before today)
         </span>
       )}
@@ -565,14 +565,14 @@ export function PlantLoadCard({ period }: { period: Period }) {
   const capDays = [...(prod?.capacityDays ?? [])].sort((a, b) => a.date.localeCompare(b.date));
   const tone = TONE[pl.tone];
   return (
-    <CardShell title={`Plant Load — ${widgetPeriodLabel(period)}`} sub="how many days of work are queued at the plant's daily capacity">
+    <CardShell title={`Plant Load — ${widgetPeriodLabel(period)}`} sub="how many days of work are waiting at the plant's daily capacity">
       {!prod ? (
         <Gate loading={ovR.loading} what="plant load" />
       ) : (
         <div className="space-y-4">
           <StateTags ss={ov?.stateSnapshot} />
-          <div className="mx-auto max-w-[260px]" title="Queue length as a share of a 2-week (14-day) buffer — a full ring means two full weeks of work are queued. Not a machine/worker utilisation figure.">
-            <svg viewBox="0 0 200 124" className="w-full" role="img" aria-label={`${fmtDec2(pl.days)} days of work queued, ${fmtPct2(pl.bufferPct)} of a 14-day buffer`}>
+          <div className="mx-auto max-w-[260px]" title="Work waiting as a share of two weeks (14 days): a full ring means two full weeks of work are waiting. It does not show how busy machines or workers are.">
+            <svg viewBox="0 0 200 124" className="w-full" role="img" aria-label={`${fmtDec2(pl.days)} days of work waiting, ${fmtPct2(pl.bufferPct)} of 14 days`}>
               <path d={GAUGE_ARC} fill="none" stroke="#F0ECE6" strokeWidth={14} />
               <path d={GAUGE_ARC} fill="none" stroke={tone} strokeWidth={14} pathLength={100} strokeDasharray={`${pl.bufferPct} 100`} />
               {[7, 12].map((t) => {
@@ -587,7 +587,7 @@ export function PlantLoadCard({ period }: { period: Period }) {
               <text x={20} y={121} fontSize={9} fill={MUTED} textAnchor="middle">0</text>
               <text x={180} y={121} fontSize={9} fill={MUTED} textAnchor="middle">14d</text>
               <text x={100} y={94} fontSize={30} fontWeight={800} fill={tone} textAnchor="middle">{fmtDec2(pl.days)}d</text>
-              <text x={100} y={110} fontSize={10} fill={MUTED} textAnchor="middle">of work queued</text>
+              <text x={100} y={110} fontSize={10} fill={MUTED} textAnchor="middle">of work waiting</text>
             </svg>
             <p className="-mt-1 text-center text-[11px]" style={{ color: MUTED }}>
               <span className="font-semibold tabular-nums" style={{ color: tone }}>{fmtPct2(pl.bufferPct)}</span> of a 14-day buffer · amber over 7d, red over 12d
@@ -694,7 +694,7 @@ export function DeptBacklogCard({
   return (
     <CardShell
       title={`Department Status — ${widgetPeriodLabel(period)}`}
-      sub="where work is piling up, in floor order · click Sofa / Bedframe to toggle"
+      sub="where work is piling up, in floor order · click Sofa / Bedframe to show or hide it"
       right={
         <div className="flex gap-3 text-xs">
           {DEPT_SERIES.map(([k, c]) => {
@@ -748,7 +748,7 @@ export function DeptBacklogCard({
                     <span
                       className={`w-12 shrink-0 font-semibold tabular-nums ${b ? "text-right" : "text-center"}`}
                       style={{ color: dayColor }}
-                      title={b && days == null ? "No completions in the rolling window — the queue can't be sized in days" : undefined}
+                      title={b && days == null ? "Nothing was finished recently, so the days of waiting work cannot be worked out" : undefined}
                     >
                       {!b ? "—" : days == null ? "stalled" : `${fmtDec2(days)}d`}
                     </span>
@@ -761,7 +761,7 @@ export function DeptBacklogCard({
           </div>
         )}
         <p className="text-[10.5px] leading-relaxed" style={{ color: MUTED }}>
-          Days = queued work ÷ that department's own recent daily output — amber over 7d, red over 12d (Plant Load's cut-offs).
+          Days = waiting work ÷ what that department itself finished in a day lately — amber over 7 days, red over 12 days (the same limits as Plant Load).
           Overdue / due ≤3d are live order counts by each order's current department — overdue amber at 4+, red at 10+.
         </p>
       </div>

@@ -19,7 +19,6 @@ import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabValueSen, type StatusTabSpec } from "@/lib/status-tab-strip";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
-import { statusLabel } from "@/lib/status-labels";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { buildDoDetailListingAoa } from "@/lib/doc-detail-listings";
 import { DocImportDialog } from "@/components/doc-import-dialog";
@@ -84,6 +83,7 @@ import {
 } from "@/lib/document-drawer";
 import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
 import { useDiscardGuard, useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { statusLabel, deptLabel } from "@/lib/status-labels";
 
 const DOMutationSchema = mutationWithData(DeliveryOrderSchema);
 const SOMutationSchema = mutationWithData(SalesOrderSchema);
@@ -1748,7 +1748,7 @@ export default function DeliveryPage() {
               // drop is already baked into packingCards.
               rackingNumber: aggregateRacksFromPackingCards(packingCards),
               hookkaExpectedDD: soInfo?.hookkaExpectedDD || po.targetEndDate || "",
-              currentDepartment: po.currentDepartment || "",
+              currentDepartment: po.currentDepartment ? deptLabel(po.currentDepartment) : "",
               progress: po.progress || 0,
               setTotalSiblings: sib.total,
               setReadySiblings: sib.ready,
@@ -4485,7 +4485,7 @@ export default function DeliveryPage() {
             )
           );
           if (sos.length === 0) {
-            return <span className="text-[#9CA3AF]">{highlight(row.salesOrderId || "-")}</span>;
+            return <span className="text-[#9CA3AF]">{"—"}</span>;
           }
           return <span className="text-[#1F1D1B]">{highlight(sos.join(", "))}</span>;
         },
@@ -5648,7 +5648,7 @@ export default function DeliveryPage() {
                     if (!hub) {
                       return (
                         <p className="text-xs text-rose-600 mt-2">
-                          This customer has no delivery hub configured. Add one before creating a DO.
+                          This customer has no delivery hub yet. Add one before creating a DO.
                         </p>
                       );
                     }
@@ -5810,7 +5810,7 @@ export default function DeliveryPage() {
                               {h.shortName} ({h.state})
                             </option>
                           ))}
-                          {hubs.length === 0 && <option value="">No hubs configured</option>}
+                          {hubs.length === 0 && <option value="">No hubs yet</option>}
                         </select>
                         {/* Address + contact */}
                         <p className="text-[11px] text-[#666] leading-snug mt-1.5">{drop.address}</p>
@@ -7616,8 +7616,8 @@ export default function DeliveryPage() {
                               {/* Per-truck rates are legacy overrides now —
                                   per-state pricing lives on the State Rate
                                   Card. Kept (Phase 1 changes no cost math). */}
-                              <th className="text-right px-2 py-1.5 font-medium">Override Rate/Trip (legacy)</th>
-                              <th className="text-right px-2 py-1.5 font-medium">Override +Drop (legacy)</th>
+                              <th className="text-right px-2 py-1.5 font-medium">Override Rate/Trip (old)</th>
+                              <th className="text-right px-2 py-1.5 font-medium">Override +Drop (old)</th>
                               <th className="text-left px-2 py-1.5 font-medium">Box (L×W×H ft)</th>
                               <th className="text-left px-2 py-1.5 font-medium">Status</th>
                               <th className="text-right px-2 py-1.5 font-medium w-20">Actions</th>
@@ -7707,7 +7707,7 @@ export default function DeliveryPage() {
                             </p>
                           </div>
                           <div>
-                            <label className="text-[10px] text-[#6B7280] font-medium">Override Rate/Trip (RM, legacy)</label>
+                            <label className="text-[10px] text-[#6B7280] font-medium">Override Rate/Trip (RM, old)</label>
                             <input
                               type="number" inputMode="decimal" min={0} onFocus={(e) => e.currentTarget.select()}
                               step="0.01"
@@ -7717,7 +7717,7 @@ export default function DeliveryPage() {
                             />
                           </div>
                           <div>
-                            <label className="text-[10px] text-[#6B7280] font-medium">Override +Drop (RM, legacy)</label>
+                            <label className="text-[10px] text-[#6B7280] font-medium">Override +Drop (RM, old)</label>
                             <input
                               type="number" inputMode="decimal" min={0} onFocus={(e) => e.currentTarget.select()}
                               step="0.01"

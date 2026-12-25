@@ -17,6 +17,7 @@
 // ADDITIVE: reached via a sales special-case in MobileLayout; the generic
 // DocumentDetailScreen is untouched for every other module.
 // ===========================================================================
+import { failureRole } from "../../../lib/load-failures";
 import { soNumber } from "../lib/so-number";
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -742,6 +743,6 @@ function Btn({
 
 function Center({ text }: { text: string }) {
   return (
-    <div style={{ padding: "60px 18px", textAlign: "center", color: M.muted, fontSize: 14 }}>{text}</div>
+    <div role={failureRole(text)} style={{ padding: "60px 18px", textAlign: "center", color: M.muted, fontSize: 14 }}>{text}</div>
   );
 }

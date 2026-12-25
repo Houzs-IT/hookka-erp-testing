@@ -31,6 +31,7 @@ import { readCsrfCookie, CSRF_HEADER_NAME } from "./csrf";
 import { reportApiCall } from "./fe-rum";
 import { isNoAnswer, noAnswerWords } from "./humanize-error";
 import { invalidateCachePrefix } from "./cached-fetch";
+import { noteRead } from "./load-failures";
 import { uploadInvalidationPrefixes } from "./upload-cache-invalidation";
 import { API_TIMEOUT_MS, apiTimeoutMs } from "./api-timeout";
 
@@ -119,9 +120,9 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       timeoutId = setTimeout(() => {
         aborted = true;
         // The reason is what a page prints; still an AbortError for those who check the name.
-        controller.abort(new DOMException("The server did not give a clear answer. If you were saving, it may already be saved, so check before trying again.", "AbortError"));
+        controller.abort(new DOMException(noAnswerWords(method, true), "AbortError"));
       }, apiTimeoutMs(pathOf(url), init?.body));
-      if (CSRF_METHODS.has(method)) abortBody = () => controller.abort();
+      if (CSRF_METHODS.has(method)) abortBody = () => controller.abort(new DOMException(noAnswerWords(method, true), "AbortError"));
     }
     // Chain a caller-supplied signal if there is one. This way both
     // caller-cancel and our timeout can fire abort.
@@ -146,11 +147,17 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   // to /admin/health). t0 captured per-request so an in-flight stack of
   // /m's 18 preload calls each gets its own measurement.
   const t0 = isApiRequest(url) ? performance.now() : 0;
+  const askedOn = window.location.pathname;
+  const readEnded = (status: number) => {
+    if (isApiRequest(url) && methodOf(input, init) === "GET" && window.location.pathname === askedOn) noteRead(pathOf(url), t0, status);
+  };
   let response: Response;
   try {
     response = await originalFetch(input as RequestInfo, nextInit);
   } catch (err) {
     if (timeoutId) clearTimeout(timeoutId);
+    // A page that stopped its own request (left, or asked again) has not lost anything.
+    if (aborted || (err as { name?: unknown } | null)?.name !== "AbortError") readEnded(0);
     if (isApiRequest(url)) {
       reportApiCall({
         endpoint: pathOf(url),
@@ -167,6 +174,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     throw err;
   }
   if (timeoutId) clearTimeout(timeoutId);
+  readEnded(aborted ? 0 : response.status);
   if (isApiRequest(url)) {
     reportApiCall({
       endpoint: pathOf(url),

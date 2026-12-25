@@ -1010,9 +1010,9 @@ export default function InvoiceDetailPage() {
                                 </p>
                                 {seedUnresolved[item.id] && (
                                   <p className="text-[10px] text-[#9CA3AF] leading-snug max-w-[190px] ml-auto text-right">
-                                    No itemised build-up on file for this line — the
-                                    charged price is shown as Base. Retype the
-                                    components to itemise it.
+                                    The price of this line was not saved part by part, so the
+                                    charged price is shown as Base. Type the parts
+                                    again to split it.
                                   </p>
                                 )}
                                 {/* Per-line Discount (migration 0179) */}

@@ -705,7 +705,7 @@ export function splitBodies(
   );
 }
 export function splitResultToast(ok: number, groups: number): string {
-  return ok === groups ? `Created ${ok} POs across ${groups} suppliers` : `${ok}/${groups} POs created — fix the rest and retry`;
+  return ok === groups ? `Created ${ok} POs across ${groups} suppliers` : `${ok}/${groups} POs created — fix the rest and try again`;
 }
 
 /** detail.tsx saveEdits payload. */

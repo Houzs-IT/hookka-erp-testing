@@ -37,7 +37,7 @@ import {
   specialCodeForName,
   specialNameForCode,
   HB_DIVAN_TOP_COMBO_DISCOUNT_SEN,
-} from "@/lib/special-order-surcharge";import { fetchVariantsConfig, getVariantsConfigSync, subscribeKvConfig, VARIANTS_CONFIG_KEY } from "@/lib/kv-config";
+} from "../../lib/special-order-surcharge";import { fetchVariantsConfig, getVariantsConfigSync, subscribeKvConfig, VARIANTS_CONFIG_KEY } from "@/lib/kv-config";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { SaveBlockers, reportSaveBlockers } from "@/lib/save-blockers";
 import { useNavGuard } from "@/lib/use-nav-guard";
@@ -50,6 +50,7 @@ import { RepairScopePicker, RepairScopeBadge } from "@/components/sales/repair-s
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
+import { specialWords } from "../../lib/special-order-surcharge";
 
 type SeatHeightTier = { height: string; priceSen: number };
 
@@ -2043,7 +2044,7 @@ function CreateSalesOrderPage() {
               ))}
             </ul>
             <p className="text-xs text-[#6B7280]">
-              Fill in their WIP components in Products &rarr; BOM first, then retry. The order has been saved as DRAFT.
+              Fill in their WIP components in Products &rarr; BOM first, then try again. The order has been saved as DRAFT.
             </p>
             <div className="flex justify-end gap-3">
               {bomError.incompleteProducts.length === 1 && (
@@ -2969,7 +2970,7 @@ function CopyFromSourceModal({
                               )}
                               {hasSpecial && (
                                 <span className="text-xs bg-[#F9E1DA] text-[#9A3A2D] px-1.5 py-0.5 rounded">
-                                  {line.specialOrder.replace(/_/g, " ")}
+                                  {specialWords(line.specialOrder)}
                                 </span>
                               )}
                               {line.customSpecials.map((cs, i) => (

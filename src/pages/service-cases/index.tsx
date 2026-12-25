@@ -16,6 +16,7 @@
 // every other module's list. Status chips above the grid pre-scope the
 // rows; Export CSV downloads whatever the grid currently shows.
 // ---------------------------------------------------------------------------
+import { statusLabel } from "@/lib/status-labels";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -684,7 +685,7 @@ export default function ServiceCasesListPage() {
           <h1 className="text-xl font-bold text-[#1F1D1B]">Service Cases</h1>
           <p className="text-xs text-[#6B7280] mt-1">
             All customer-facing service interactions. Each case can spawn 0+ Service Orders
-            (REPRODUCE / STOCK_SWAP / REPAIR) for actual rework, or stay record-only for
+            (Reproduce, Stock Swap or Repair) for actual rework, or stay record-only for
             log-only complaints / on-site fixes.
           </p>
         </div>
@@ -750,7 +751,7 @@ export default function ServiceCasesListPage() {
                 : "border-[#E2DDD8] hover:bg-[#FAF9F7]"
             }`}
           >
-            {s}{" "}
+            {s === "ALL" ? "All" : statusLabel(null, s)}{" "}
             {s !== "ALL"
               ? `(${figureOrDash(loading, casesInPeriod.filter((c) => c.status === s).length)})`
               : `(${figureOrDash(loading, casesInPeriod.length)})`}
@@ -956,7 +957,7 @@ function StageTargetsModal({
           </p>
           {TARGET_STAGES.map((st) => (
             <label key={st} className="flex items-center justify-between gap-3 text-sm">
-              <span className="text-[#1F1D1B]">{st}</span>
+              <span className="text-[#1F1D1B]">{statusLabel(null, st)}</span>
               <span className="flex items-center gap-1">
                 <Input
                   type="number"
@@ -967,7 +968,7 @@ function StageTargetsModal({
                   value={draft[st] ?? ""}
                   onChange={(e) => setDraft((d) => ({ ...d, [st]: e.target.value }))}
                   className="w-20 h-8 text-right"
-                  aria-label={`Target days for ${st}`}
+                  aria-label={`Target days for ${statusLabel(null, st)}`}
                 />
                 <span className="text-xs text-[#6B7280]">days</span>
               </span>

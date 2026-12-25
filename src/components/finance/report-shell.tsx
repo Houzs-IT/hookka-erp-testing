@@ -464,7 +464,7 @@ export function AccountMultiPicker({
             {shown.length === 0 && <span className="px-1.5 py-2 text-[12px] text-[#9CA3AF]">No account matches</span>}
           </span>
           <span className="flex items-center justify-between text-[12px] text-[#6B7280]">
-            <span>{picked.length ? `${picked.length} ticked` : "None ticked = every account in scope"}</span>
+            <span>{picked.length ? `${picked.length} ticked` : "None ticked = all accounts"}</span>
             {picked.length > 0 && (
               <button type="button" onClick={() => onChange([])} className="font-semibold text-[#6B5C32] hover:text-[#574A28]">Clear</button>
             )}

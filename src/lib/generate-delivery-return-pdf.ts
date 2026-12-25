@@ -5,6 +5,7 @@ import autoTable, { type RowInput } from "jspdf-autotable";
 import { fmtDate, drawLetterhead } from "@/lib/pdf-utils";
 import { buildSpec } from "@/lib/doc-line-format";
 import { pdfFileName } from "./pdf-preview";
+import { specialWords } from "./special-order-surcharge";
 
 export type DeliveryReturnPdfItem = {
   productCode?: string;
@@ -94,7 +95,7 @@ export function generateDeliveryReturnPdf(dr: DeliveryReturnPdf): void {
         divanHeightInches: it.divanHeightInches ?? null,
         legHeightInches: it.legHeightInches ?? null,
         gapInches: it.gapInches ?? null,
-        specialOrder: it.specialOrder ?? null,
+        specialOrder: specialWords(it.specialOrder) || null,
       },
     );
     return [

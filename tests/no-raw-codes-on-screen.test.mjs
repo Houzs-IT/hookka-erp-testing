@@ -87,3 +87,24 @@ const RM_BY_HAND = {
 test("no new hand-built RM amount", () => {
   check(/RM \$\{/g, RM_BY_HAND, "use formatCurrency(sen) from @/lib/utils");
 });
+
+// The sites the first sweep missed: a ratchet per file, since they are not all bare JSX.
+test("the leftover sites show words", () => {
+  const sites = {
+    "src/pages/quality.tsx": [/>\{insp\.deptCode \|\| insp\.department\}</, /key: "department", label: "Dept", width: "120px" \}/],
+    "src/pages/employees.tsx": [/<option key=\{s\} value=\{s\}>\{s\}<\/option>\s*\)\)\}\s*<\/select>\s*<select\s+value=\{filterWorker\}/],
+    "src/pages/daily-report.tsx": [/\$\{(?:r|rows\[0\])\.departmentCode\}/],
+    "src/pages/procurement/index.tsx": [/is \$\{po\.status\}/],
+    "src/pages/sales/detail.tsx": [/\$\{j\.status\}/],
+    "src/pages/announcements.tsx": [/\$\{w\.departmentCode\}/],
+    "src/pages/kpi/index.tsx": [/>· \{[up]\.role\}</],
+    "src/pages/planning/LeadTimeHistoryDialog.tsx": [/\$\{r\.deptCode\}/],
+    "src/pages/production/index.tsx": [/\$\{draft\.deptCode\} JC/],
+    "src/components/ui/purchase-lineage-bar.tsx": [/\(\$\{(?:item|i)\.status\}\)/, />· \{item\.status\}</],
+  };
+  const raw = Object.entries(sites).flatMap(([file, patterns]) => {
+    const src = readFileSync(file, "utf8");
+    return patterns.filter((p) => p.test(src)).map((p) => `${file}: ${p}`);
+  });
+  assert.deepEqual(raw, [], "use statusLabel() / deptLabel() from @/lib/status-labels");
+});

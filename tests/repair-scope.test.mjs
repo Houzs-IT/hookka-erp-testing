@@ -740,7 +740,7 @@ test("sales-orders: self-applied ALTERs + INSERTs + dual-key wrapper pass-throug
   );
   // Normal sales orders may not carry a scope.
   assert.ok(
-    (soSrc.match(/Repair Scope is only available on Service Orders/g) ?? []).length >= 2,
+    (soSrc.match(/Choosing what to repair is only possible on Service Orders/g) ?? []).length >= 2,
   );
 });
 

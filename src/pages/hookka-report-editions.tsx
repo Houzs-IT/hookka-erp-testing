@@ -271,7 +271,7 @@ export function OperationsEdition({
   if (!r) {
     return (
       <div className="border border-[#E2DDD8] bg-[#FAF8F4] p-8 text-center text-sm text-[#6B7280]">
-        Could not build this edition. Please try again.
+        Could not make this edition. Please try again.
       </div>
     );
   }

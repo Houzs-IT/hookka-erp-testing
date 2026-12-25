@@ -87,7 +87,14 @@ export const DEPT_LABEL: Record<string, string> = {
   PACKING: "Packing",
 };
 
+export const RETURN_CONDITION_LABEL: Record<string, string> = {
+  PENDING_DECISION: "Waiting for a decision",
+  REPAIRABLE: "Can be repaired",
+  SCRAPPED: "Thrown away",
+};
+
 const MAPS = {
+  returncondition: RETURN_CONDITION_LABEL,
   so: SO_STATUS_LABEL,
   delivery: DO_STATUS_LABEL,
   invoice: INVOICE_STATUS_LABEL,

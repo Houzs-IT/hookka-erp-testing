@@ -1,5 +1,4 @@
 import { humanizeError, serverWords } from "@/lib/humanize-error";
-import { statusLabel } from "@/lib/status-labels";
 import { useState, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,6 +13,7 @@ import {
   Loader2, RefreshCw, QrCode, Download, Search, Plus, ChevronDown,
 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { statusLabel } from "@/lib/status-labels";
 
 // ---------- Types ----------
 // A rack can hold any number of items — no limit (per user request

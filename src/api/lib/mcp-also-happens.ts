@@ -65,7 +65,82 @@ const supplierPaymentEffects: Effects = (sent) =>
     ? ["The payment counts again, and the purchase invoices it paid are paid by that amount again."]
     : ["The purchase invoices it paid are owed again by that amount."];
 
+const issued = (v: unknown): boolean => text(v) === "APPROVED" || text(v) === "POSTED";
+const received = (v: unknown): boolean => text(v) === "POSTED" || text(v) === "CONFIRMED";
+const CREDIT_ISSUED = "The customer owes that much less, and the invoice it is for is brought down.";
+const LEAVE_TOLD: Effects = (sent, before) => [
+  changes(sent, before, "status") && (sent.status === "APPROVED" || sent.status === "REJECTED") && "The worker is told of the decision.",
+];
+const MATERIAL_OUT = ["The material is taken out of raw material stock."];
+
 const EFFECTS: Record<string, Effects> = {
+  "POST /api/sales-orders/:id/confirm": ["Finished stock is used first where it fits. Production orders and job cards are made for the rest."],
+  "POST /api/consignment-orders/:id/confirm": ["Production orders and job cards are made for its lines."],
+  "PUT /api/leaves": LEAVE_TOLD,
+  "PUT /api/leaves/:id": LEAVE_TOLD,
+  "POST /api/grn": (sent) => [
+    sent.ocrUsed !== true &&
+      sent.status !== "DRAFT" &&
+      (sent.arrival_state === "ARRIVED" || (!sent.arrival_state && !sent.poId)) &&
+      "The goods go into stock at once.",
+  ],
+  "PUT /api/grn/:id": (sent, before) => {
+    if (!changes(sent, before, "status")) return [];
+    if (received(sent.status) && !received(before?.status)) return ["Its purchase order shows these goods as received."];
+    return [received(before?.status) && !received(sent.status) && "Its purchase order no longer counts these goods as received. They are not taken out of stock."];
+  },
+  "POST /api/credit-notes": (sent) => [issued(sent.status) && CREDIT_ISSUED],
+  "PUT /api/credit-notes/:id": (sent, before) => [issued(sent.status) && !issued(before?.status) && CREDIT_ISSUED],
+  "POST /api/credit-notes/:id/unpost": ["The customer owes the amount again, and the invoice goes back up."],
+  "PUT /api/debit-notes/:id": (sent, before) => [
+    sent.status === "POSTED" && before?.status !== "POSTED" && "The customer owes that much more, and the invoice it is for is raised.",
+  ],
+  "POST /api/debit-notes/:id/unpost": (_sent, before) => [before?.status === "POSTED" && "The customer no longer owes the amount."],
+  "PUT /api/invoices/:id": (sent, before) => {
+    if (!changes(sent, before, "status")) return [];
+    if (sent.status === "CANCELLED") return ["The customer no longer owes it, the accounts are reversed, and the delivery can be invoiced again."];
+    return [sent.status === "SENT" && before?.status === "DRAFT" && "Its sales orders are shown as invoiced."];
+  },
+  "POST /api/delivery-orders/:id/resolve-incomplete": [
+    "The invoice that was held back is made as a draft. The customer is emailed it, if they have an email address in Hookka and did not get it yet.",
+  ],
+  "POST /api/delivery-orders/:id/reverse-to-dispatched": ["Its invoice is cancelled, if it has one."],
+  "POST /api/delivery-returns/:id/cancel": (_sent, before) => [
+    before?.status === "RETURNED_TO_STOCK" && "The goods that were put back into stock are taken out again.",
+  ],
+  "POST /api/consignment-notes/:id/return": ["The returned pieces go back into stock."],
+  "POST /api/purchase-returns/:id/issue-dn": ["We then owe the supplier that much less, and the accounts are updated."],
+  "POST /api/purchase-invoices/:id/void": ["The goods received on it can be invoiced again, and its entry in the accounts is reversed."],
+  "POST /api/purchase-invoices/:id/unvoid": ["The goods received on it count as invoiced again."],
+  "POST /api/production-orders/:id/cancel": ["Its job cards that are not finished are cancelled too."],
+  "POST /api/production-orders/:id/uncancel": ["The job cards that were cancelled with it come back."],
+  "POST /api/production-leadtimes/recalc-all": ["Job cards already sent out keep their date."],
+  "POST /api/production/leadtimes/recalc-all": ["Job cards already sent out keep their date."],
+  "PUT /api/service-orders/:id/mode": (sent) => [
+    sent.mode === "REPRODUCE" && "Production orders are made for the replacement goods.",
+    sent.mode === "STOCK_SWAP" && "The replacement pieces are set aside from finished stock.",
+  ],
+  "PUT /api/service-orders/:id/status": (sent, before) => [
+    sent.status === "CANCELLED" && before?.mode === "REPRODUCE" && "The production orders for its replacement goods are cancelled too.",
+    sent.status === "CANCELLED" && before?.mode === "STOCK_SWAP" && "The pieces set aside for it go back into stock.",
+  ],
+  "POST /api/rd-projects/:id/issuances": MATERIAL_OUT,
+  "POST /api/rd-projects/:id/issuances/batch": MATERIAL_OUT,
+  "POST /api/worker-penalties/:id/approve": ["It is taken off the worker's pay in the first month whose payroll is not approved yet."],
+  "PUT /api/payslips": (sent) =>
+    sent.status === "DRAFT"
+      ? ["The month's salary advances can be edited again, and its penalties come off the payslips."]
+      : sent.status === "APPROVED" || sent.status === "PAID"
+        ? ["The month's salary advances are locked, and its penalties are posted to the payslips."]
+        : [],
+  "POST /api/qc-pending/:id/complete": (sent) => [
+    sent.subjectType === "JOB_CARD" &&
+      Array.isArray(sent.items) &&
+      (sent.items as Obj[]).some((i) => i?.result === "FAIL") &&
+      "A failed check on work in progress puts its job card back to be done again.",
+  ],
+  "POST /api/meetings/meetings": ["The people invited can be sent an email about it."],
+  "PATCH /api/meetings/meetings/:id": ["The people invited can be sent an email about the change."],
   "PUT /api/workers/:id": (sent, before) => [
     changes(sent, before, "joinDate", "resignedAt", "status") && "This worker's payslips that are not approved yet are brought in line with it.",
     changes(sent, before, "basicSalarySen") && `The basic salary in use now is corrected to this amount. ${PAYSLIPS_LATER}`,

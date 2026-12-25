@@ -12,7 +12,6 @@ import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/ca
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { todayYmdMY } from "@/lib/utils";
-import { statusLabel } from "@/lib/status-labels";
 import {
   computeCasePipeline,
   CASE_PIPELINE_STEPS,
@@ -43,6 +42,7 @@ import {
   Pencil, Check, Download,
 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { statusLabel } from "@/lib/status-labels";
 
 type CaseStatus = "OPEN" | "IN_PROGRESS" | "CLOSED" | "CANCELLED";
 type SourceType = "SO" | "CO" | "EXTERNAL";
@@ -473,7 +473,7 @@ export default function ServiceCaseDetailPage() {
       if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       invalidateCachePrefix("/api/service-cases");
       refresh();
-      toast.success(`Status → ${next}`);
+      toast.success(`Status → ${statusLabel(null, next)}`);
     } catch (e) {
       toast.error(humanizeError(e));
     } finally {
@@ -859,7 +859,7 @@ export default function ServiceCaseDetailPage() {
                       </Link>
                     </td>
                     <td className="py-2 px-3 text-xs">
-                      {o.isSv ? "SV" : (o.mode ?? <span className="text-[#9CA3AF]">pending</span>)}
+                      {o.isSv ? "SV" : (statusLabel(null, o.mode) || <span className="text-[#9CA3AF]">pending</span>)}
                     </td>
                     <td className="py-2 px-3 text-xs">{statusLabel(null, o.status)}</td>
                     <td className="py-2 px-3 text-xs text-[#6B7280]">

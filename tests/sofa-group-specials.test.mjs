@@ -44,9 +44,15 @@ test("Fab Cut row, its sticker and the API read the group special", () => {
   assert.match(core, /jc\.departmentCode === "FAB_CUT" && o\.groupSpecialOrder\) \|\| o\.specialOrder/);
   // The sticker is built from that row.
   const stickers = readFileSync(new URL("../src/lib/jobcard-stickers.ts", import.meta.url), "utf8");
-  assert.match(stickers, /specialOrder: \w+\.specialOrder/);
+  assert.match(stickers, /specialOrder: specialWords\(\w+\.specialOrder\)/);
   const helpers = readFileSync(new URL("../src/api/routes/production-orders/_helpers.ts", import.meta.url), "utf8");
   assert.match(helpers, /await attachSofaGroupSpecials\(db, pos/);
   const list = readFileSync(new URL("../src/api/routes/production-orders.ts", import.meta.url), "utf8");
   assert.match(list, /"v5&" \+/);
+});
+
+test("a special-order code is shown as words, and words are left as they are", async () => {
+  const { specialWords } = await import("../src/lib/special-order-surcharge.ts");
+  assert.equal(specialWords("RUBBER_WOOD_TOP", []), "Rubber Wood Top");
+  assert.equal(specialWords("Rubber Wood Top", []), "Rubber Wood Top");
 });

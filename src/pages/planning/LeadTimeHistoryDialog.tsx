@@ -18,6 +18,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { humanizeError } from "@/lib/humanize-error";
+import { deptLabel } from "@/lib/status-labels";
 import { Input } from "@/components/ui/input";
 import { Loader2, Plus, Trash2, X } from "lucide-react";
 import { todayYmdMY } from "@/lib/utils";
@@ -206,7 +207,7 @@ export function LeadTimeHistoryDialog({
 
   const labelFor = (r: AnyHistoryRow): string => {
     if (r.kind === "hookkaBuffer") return `${r.category} · Hookka DD buffer`;
-    return `${r.category} · ${r.deptCode}`;
+    return `${r.category} · ${deptLabel(r.deptCode)}`;
   };
 
   const pendingCount = useMemo(

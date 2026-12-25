@@ -275,7 +275,7 @@ function AgingCard({ title, icon, rows, barColor, party, loading = false }: { ti
     const lines: ExplainLine[] = shown.map((p) => ({ label: p.name, sen: p.sen }));
     if (rest.length) lines.push({ label: `${rest.length} more ${party}${rest.length === 1 ? "" : "s"}`, sen: rest.reduce((s, p) => s + p.sen, 0) });
     lines.push({ label: `= ${b.period}`, sen: b.amountSen, total: true });
-    return <ExplainBox title={`${title.replace(" Aging", "")} · ${b.period}`} lines={b.parties.length ? lines : [{ label: `No ${party} in this bucket` }]} />;
+    return <ExplainBox title={`${title.replace(" Aging", "")} · ${b.period}`} lines={b.parties.length ? lines : [{ label: `No ${party} in this period` }]} />;
   };
   return (
     <Card>

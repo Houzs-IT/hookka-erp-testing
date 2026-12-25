@@ -19,6 +19,7 @@
 // look.ts, src/components/finance/chart-look.tsx), only the periods that have
 // happened, 6 months by default (from July) or 12.
 // ---------------------------------------------------------------------------
+import { deptLabel } from "@/lib/status-labels";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bar,
@@ -132,6 +133,9 @@ const rm2 = (sen: number | null | undefined) =>
 // colour of the band it toggles — a chip whose swatch didn't match its band
 // would be worse than no swatch at all.
 
+/** A department is stored as a code; anything already written as a name is left alone. */
+const nameOf = (n: string) => (/^[A-Z][A-Z0-9_]+$/.test(n) ? deptLabel(n) : n);
+
 // The Show chips (design): a white pill with its band's colour while drawn, a
 // hollow ring once hidden; Show all / Clear beside them.
 function ShowChips({ names, hidden, onToggle, onShowAll, onClear }: {
@@ -154,10 +158,10 @@ function ShowChips({ names, hidden, onToggle, onShowAll, onClear }: {
             className={`flex items-center gap-1.5 rounded-full border border-[#E5E7EB] px-2.5 py-0.5 text-[11px] cursor-pointer transition-colors duration-200 ${
               on ? "bg-white text-[#1F1D1B] shadow-[0_1px_2px_rgba(31,42,68,.08)]" : "bg-transparent text-[#9CA3AF]"
             }`}
-            title={on ? `Hide ${name} from the chart` : `Show ${name} on the chart`}
+            title={on ? `Hide ${nameOf(name)} from the chart` : `Show ${nameOf(name)} on the chart`}
           >
             <span className="h-2 w-2 rounded-sm" style={on ? { backgroundColor: CS_COLOURS[i % CS_COLOURS.length] } : { boxShadow: "inset 0 0 0 1.5px #CBD5E1" }} />
-            {name}
+            {nameOf(name)}
           </button>
         );
       })}
@@ -366,7 +370,7 @@ function SalaryDeptCard({
               ) : (
                 depts.map((dept, i) =>
                   hidden.has(dept) ? null : (
-                    <Bar key={dept} yAxisId="amt" dataKey={`__bar__${dept}`} name={dept} stackId="sal" maxBarSize={38}
+                    <Bar key={dept} yAxisId="amt" dataKey={`__bar__${dept}`} name={nameOf(dept)} stackId="sal" maxBarSize={38}
                       fill={CS_COLOURS[i % CS_COLOURS.length]} shape={liftBar(hover, { stacked: true })} {...anim}>
                       {rowsData.map((r, k) => <Cell key={k} fillOpacity={r.__ahead__ === 1 ? 0.4 : 1} />)}
                       {shownCount === 1 && (
@@ -436,7 +440,7 @@ function SalaryDeptCard({
               </tr>
               {depts.map((dept) => (
                 <tr key={dept} className="border-b border-[#F0ECE9]">
-                  <td className={`${tdc} text-left font-medium`}>{dept}</td>
+                  <td className={`${tdc} text-left font-medium`}>{nameOf(dept)}</td>
                   {rowsData.map((d) => {
                     const amt = (d[dept] as number | null) ?? null;
                     const p = (d[`__pct__${dept}`] as number | null) ?? null;

@@ -32,6 +32,9 @@ import {
   fetchVariantsConfig,
   getVariantsConfigSync,
   patchVariantsConfig,
+  SETTINGS_NOT_READ,
+  subscribeKvConfig,
+  VARIANTS_CONFIG_KEY,
   type VariantsConfig,
 } from "@/lib/kv-config";
 import {
@@ -67,10 +70,10 @@ import {
 // and deliberately keep `parseFloat`.
 import { moneyFieldToSen } from "@/lib/money-field";
 import { todayYmdMY } from "@/lib/utils";
-import { statusLabel } from "@/lib/status-labels";
 import { responseErrorMessage } from "@/lib/response-error";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { statusLabel } from "@/lib/status-labels";
 
 // -- FIFO cost column helpers ----------------------------------------------
 // These USED to read from the module-scope `rmBatches`/`fgBatches` mock
@@ -1143,6 +1146,7 @@ export default function InventoryPage() {
   const [variantsCfg, setVariantsCfg] = useState<VariantsConfig | null>(() => getVariantsConfigSync());
   useEffect(() => {
     void fetchVariantsConfig().then((v) => setVariantsCfg(v));
+    return subscribeKvConfig(VARIANTS_CONFIG_KEY, (v) => setVariantsCfg(v as VariantsConfig | null));
   }, []);
 
   // --- Add FG bulk-generate derivation (recomputed per render; cheap) --------
@@ -1342,9 +1346,11 @@ export default function InventoryPage() {
       return n;
     });
   }
+  function saveVariants(patch: Partial<VariantsConfig>) {
+    if (!patchVariantsConfig(patch)) toast.error(SETTINGS_NOT_READ);
+  }
   function saveRmVariants(next: Record<string, string[]>) {
-    setVariantsCfg((prev) => ({ ...(prev ?? {}), materialVariants: next }) as VariantsConfig);
-    patchVariantsConfig({ materialVariants: next });
+    saveVariants({ materialVariants: next });
   }
   // Per-category DEFAULT sheet size for FILLER area-based consumption (owner
   // 2026-07-30). Set once here; individual sponge SKUs override in the RM edit
@@ -1360,8 +1366,7 @@ export default function InventoryPage() {
     const cur = sheetDefaultsAll[cat] ?? catSheetDefault(cat);
     const merged = { ...cur, ...dim };
     const next = { ...sheetDefaultsAll, [cat]: merged };
-    setVariantsCfg((prev) => ({ ...(prev ?? {}), sheetDefaults: next }) as VariantsConfig);
-    patchVariantsConfig({ sheetDefaults: next });
+    saveVariants({ sheetDefaults: next });
   }
   function catVariants(cat: string): string[] {
     return rmVariantsAll[cat] ?? DEFAULT_MATERIAL_VARIANTS[cat] ?? [];
@@ -1379,8 +1384,7 @@ export default function InventoryPage() {
   const rmWholeUoms = useMemo(() => wholeUomsFrom(variantsCfg?.wholeUoms), [variantsCfg]);
   function toggleWholeUom(uom: string) {
     const next = rmWholeUoms.includes(uom) ? rmWholeUoms.filter((x) => x !== uom) : [...rmWholeUoms, uom];
-    setVariantsCfg((prev) => ({ ...(prev ?? {}), wholeUoms: next }) as VariantsConfig);
-    patchVariantsConfig({ wholeUoms: next });
+    saveVariants({ wholeUoms: next });
   }
   // Saves the added units (built-ins are never stored) and clears the retired
   // per-category lists, whose units rmUnitsFrom has already carried over. A
@@ -1388,8 +1392,7 @@ export default function InventoryPage() {
   function saveRmUnits(units: string[]) {
     const extraUoms = units.filter((u) => !ALL_RM_UOMS.includes(u));
     const wholeUoms = rmWholeUoms.filter((u) => ALL_RM_UOMS.includes(u) || extraUoms.includes(u));
-    setVariantsCfg((prev) => ({ ...(prev ?? {}), extraUoms, uomOptions: {}, wholeUoms }) as VariantsConfig);
-    patchVariantsConfig({ extraUoms, uomOptions: {}, wholeUoms });
+    saveVariants({ extraUoms, uomOptions: {}, wholeUoms });
   }
   function addRmUnit() {
     const u = matCatNewUom.trim().toUpperCase();
@@ -2460,7 +2463,7 @@ export default function InventoryPage() {
                 {Boolean(fgForm.seatHeightPrices || fgForm.subAssemblies || fgForm.pieces) && (
                   <div className="mt-3 p-3 rounded border border-dashed border-[#E2DDD8] bg-[#FAF9F7] text-[11px] text-[#6B7280]">
                     <div className="font-semibold text-[#6B5C32] mb-1">Carried over from source (not editable here — adjust on Products page after save):</div>
-                    {fgForm.seatHeightPrices ? <div>· Seat-height price ladder (sofa tier JSON)</div> : null}
+                    {fgForm.seatHeightPrices ? <div>· Sofa prices by seat height</div> : null}
                     {fgForm.subAssemblies ? <div>· Sub-assemblies</div> : null}
                     {fgForm.pieces ? <div>· Pieces breakdown</div> : null}
                   </div>
@@ -3157,8 +3160,8 @@ export default function InventoryPage() {
               </div>
               {Boolean(editFGForm.seatHeightPrices || editFGForm.subAssemblies || editFGForm.pieces) && (
                 <div className="text-xs text-[#6B7280] bg-[#FAF9F7] border border-[#E2DDD8] rounded px-3 py-2">
-                  This product also carries advanced configuration that's preserved on save:
-                  {editFGForm.seatHeightPrices ? <div>· Seat-height price ladder (sofa tier JSON)</div> : null}
+                  These settings of this product are kept when you save:
+                  {editFGForm.seatHeightPrices ? <div>· Sofa prices by seat height</div> : null}
                   {editFGForm.subAssemblies ? <div>· Sub-assemblies</div> : null}
                   {editFGForm.pieces ? <div>· Pieces breakdown</div> : null}
                 </div>
@@ -3881,7 +3884,7 @@ function BatchEditRMDialog({
       return next;
     });
     const scope = selectedIds.size > 0 ? `${selectedIds.size} selected` : `${targets.length} visible`;
-    toast.success(`Queued ${touched}/${targets.length} (${scope}). Click Save to commit.`);
+    toast.success(`Changed ${touched} of ${targets.length} (${scope}). Click Save to keep them.`);
   }
 
   async function handleSave() {

@@ -245,8 +245,8 @@ export function SupplierFormDialog({
               )}
             </select>
             <p className="mt-1 text-xs text-gray-500">
-              Frontend-only override. HOOKKA INDUSTRIES is always the legal
-              buyer / AP entity on the books.
+              Only the name printed on the PO. In the books the buyer is always
+              HOOKKA INDUSTRIES.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-4">

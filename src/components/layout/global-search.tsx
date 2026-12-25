@@ -702,7 +702,7 @@ export function GlobalSearch() {
                 <div className="px-4 py-8 text-center text-sm">
                   <div className="font-medium text-[#B45309]">Search failed — connection problem</div>
                   <div className="mt-1 text-[#9CA3AF]">
-                    The record may still exist. Check your network and type again to retry.
+                    The record may still exist. Check your network and type again to search once more.
                   </div>
                 </div>
               )}

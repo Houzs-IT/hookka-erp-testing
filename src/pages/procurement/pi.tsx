@@ -291,7 +291,7 @@ export default function PurchaseInvoicesPage() {
   // server's reason (src/components/batch-confirm.tsx).
   const batchConfirm = useBatchConfirm<PurchaseInvoice>({
     noun: "invoice",
-    effect: "Each moves from DRAFT to CONFIRMED, exactly as its own Confirm button does.",
+    effect: "Each moves from draft to confirmed, exactly as its own Confirm button does.",
     canConfirm: (r) => r.status === "DRAFT",
     label: (r) => r.piNo,
     amountSen: (r) => r.amountSen,

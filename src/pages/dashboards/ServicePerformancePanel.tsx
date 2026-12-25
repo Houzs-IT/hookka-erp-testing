@@ -1,3 +1,4 @@
+import { NUMBERS_NOT_LOADED } from "@/lib/load-failures";
 import { useMemo, useState, type ReactNode } from "react";
 import { useSeriesToggle } from "./use-series-toggle";
 import { BarChart, Bar, ComposedChart, CartesianGrid, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from "recharts";
@@ -148,7 +149,7 @@ export function ServicePerformancePanel({
     return (
       <Card className="border-[#F0D9AE] bg-[#FDF3E4]">
         <CardContent className="p-3 text-sm text-[#B5701A]">
-          Service isn't available: the feed carries no service-case slice (it may be an older cached response — reload in a minute, or you may lack service-cases access).
+          Service: {NUMBERS_NOT_LOADED}
         </CardContent>
       </Card>
     );
@@ -340,7 +341,7 @@ export function ServicePerformancePanel({
           <CardTitle>Opening cases · opened vs closed by {ytd ? "month" : "day"}</CardTitle>
           <p className="text-xs text-[#6B7280] max-w-3xl">
             <b>Open</b> = status Open or In progress, right now (not limited to the period). <b>Opened</b> = logged in the period, <b>Closed</b> = closed in the period.
-            Age = whole days since logged; overdue threshold is {threshold} days.
+            Age = whole days since logged; a case counts as overdue after {threshold} days.
           </p>
         </CardHeader>
         <CardContent>

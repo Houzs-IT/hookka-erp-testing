@@ -148,7 +148,7 @@ export function LegacyReturnSheet({ order, busy, error, onClose, onSave }: { ord
           <span style={{ display: "block", fontSize: 13.5, fontWeight: 700, color: M.raisin }}>{cond.label}</span>
           <span style={{ display: "block", fontSize: 12, color: M.ink, marginTop: 1 }}>{cond.sub}</span>
         </div>
-        <div style={{ fontSize: 11.5, lineHeight: 1.45, color: CC.hint, marginTop: 8, padding: "0 2px" }}>A returned unit is always logged as Pending decision. After inspection, mark it repaired from the Returns list.</div>
+        <div style={{ fontSize: 11.5, lineHeight: 1.45, color: CC.hint, marginTop: 8, padding: "0 2px" }}>A returned unit is always recorded as waiting for a decision. After inspection, mark it repaired from the Returns list.</div>
       </section>
 
       <section aria-label="Notes">

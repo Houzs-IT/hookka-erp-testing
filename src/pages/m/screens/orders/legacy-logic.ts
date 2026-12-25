@@ -280,7 +280,7 @@ export function markRepairedBody(user: { id?: string | null; name?: string | nul
 
 /** Desktop LogReturnModal always logs PENDING_DECISION; Repairable / Scrapped are not offered when logging. */
 export const RETURN_COND_OPTIONS = [
-  { value: "PENDING_DECISION", label: "Pending decision", sub: "Decide after inspection" },
+  { value: "PENDING_DECISION", label: "Waiting for a decision", sub: "Decide after inspection" },
 ] as const;
 
 export type ReturnForm = { lineId: string; notes: string };

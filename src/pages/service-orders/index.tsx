@@ -10,7 +10,6 @@
 // is a UX nicety; the truth lives in the API.
 // ---------------------------------------------------------------------------
 import { humanizeError, serverWords } from "@/lib/humanize-error";
-import { statusLabel } from "@/lib/status-labels";
 import { useMemo, useState, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useNavigate } from "react-router-dom";
@@ -25,6 +24,7 @@ import { compressImage } from "@/lib/image-compress";
 import { Plus, X, AlertCircle, Loader2 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { figureOrDash } from "@/lib/loading-figure";
+import { statusLabel } from "@/lib/status-labels";
 
 // SO-only set; CO has the additional consignment-specific terminal states.
 // Kept aligned with the backend SHIPPED_STATUSES_SO / SHIPPED_STATUSES_CO
@@ -151,8 +151,8 @@ export default function ServiceOrdersListPage() {
           <h1 className="text-xl font-bold text-[#1F1D1B]">Repair Orders</h1>
           <p className="text-xs text-[#6B7280]">
             Service Orders — customer-reported defects on shipped Sales / Consignment
-            orders. Three resolution modes: REPRODUCE (new PO), STOCK_SWAP
-            (pull from FG), REPAIR (fix returned unit).
+            orders. Three ways to solve one: Reproduce (make it again), Stock Swap
+            (take one from finished goods), Repair (fix the returned unit).
           </p>
         </div>
         <Button
@@ -189,7 +189,7 @@ export default function ServiceOrdersListPage() {
                     : "border-[#E2DDD8] text-[#5A5550] hover:bg-[#F4EFE3]"
                 }`}
               >
-                {s || "All"}
+                {statusLabel(null, s) || "All"}
               </button>
             ))}
           </div>
@@ -268,7 +268,7 @@ export default function ServiceOrdersListPage() {
                         <span className="text-[#5A5550]">{o.sourceNo || "—"}</span>
                       </td>
                       <td className="py-2 px-2">{o.customerName}</td>
-                      <td className="py-2 px-2 text-xs">{o.mode}</td>
+                      <td className="py-2 px-2 text-xs">{statusLabel(null, o.mode)}</td>
                       <td className="py-2 px-2">
                         <span
                           className={`text-[10px] uppercase px-2 py-0.5 rounded ${STATUS_COLOR[o.status] ?? "bg-[#F4EFE3]"}`}
@@ -716,7 +716,7 @@ function CreateServiceOrderModal({
                   <div className="truncate">
                     <span className="font-mono">{selectedSource.companyOrderId}</span>{" "}
                     <span className="text-[#6B7280]">— {selectedSource.customerName}</span>{" "}
-                    <span className="text-[10px] text-[#9CA3AF]">({selectedSource.status})</span>
+                    <span className="text-[10px] text-[#9CA3AF]">({statusLabel(null, selectedSource.status)})</span>
                   </div>
                   <button
                     type="button"
@@ -1128,7 +1128,7 @@ function CreateServiceOrderModal({
               rows={2}
               value={preventionAction}
               onChange={(e) => setPreventionAction(e.target.value)}
-              placeholder="What's the action so the next batch doesn't have this? (e.g. 'Add fabric-code scan to FAB_CUT job-card flow')"
+              placeholder="What's the action so the next batch doesn't have this? (e.g. 'Scan the fabric code before cutting')"
               className="mt-2 w-full rounded border border-[#E2DDD8] bg-white px-2 py-1.5 text-sm"
             />
           </div>
@@ -1219,7 +1219,7 @@ function SourceSearchPicker({
               >
                 <span className="font-mono">{s.companyOrderId}</span>
                 <span className="text-[#6B7280]"> — {s.customerName}</span>
-                <span className="ml-1 text-[10px] text-[#9CA3AF]">({s.status})</span>
+                <span className="ml-1 text-[10px] text-[#9CA3AF]">({statusLabel(null, s.status)})</span>
                 {(s.customerPO || s.customerSO || s.reference) && (
                   <span className="block text-[10px] text-[#9CA3AF]">
                     {[

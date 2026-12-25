@@ -402,7 +402,7 @@ export default function EInvoicePage() {
             <CardContent>
               {eInvoices.length === 0 ? (
                 <p className="text-sm text-[#6B7280] text-center py-8">
-                  No e-invoices yet. Go to the Generate tab to build one.
+                  No e-invoices yet. Go to the Generate tab to make one.
                 </p>
               ) : (
                 <DataGrid

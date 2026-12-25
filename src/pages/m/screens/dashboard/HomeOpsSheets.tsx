@@ -62,7 +62,7 @@ export function BacklogSheet({ prod, pf, rows, live, sofaOn, bedOn, onClose }: {
         })}
       </DCards>
       {rows.length > 5 ? <PillButton label={showWord(all, rows.length, "departments")} expanded={all} onClick={() => setAll((v) => !v)} /> : null}
-      <NoteList lines={[<><b style={{ fontWeight: 700 }}>Backlog days</b> = queued hours ÷ daily capacity</>, <><b style={{ fontWeight: 700 }}>Stalled</b> = no capacity recorded for that department</>, ...(pf.filtered ? [<>Showing {pf.showing}</>] : [])]} />
+      <NoteList lines={[<><b style={{ fontWeight: 700 }}>Backlog days</b> = hours of work waiting ÷ daily capacity</>, <><b style={{ fontWeight: 700 }}>Stalled</b> = no capacity recorded for that department</>, ...(pf.filtered ? [<>Showing {pf.showing}</>] : [])]} />
     </SheetFrame>
   );
 }

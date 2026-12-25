@@ -506,7 +506,7 @@ async function runExtractOnce(
     }
     return { kind: "fail", error: lastErr };
   }
-  return { kind: "fail", error: lastErr || "retry exhausted" };
+  return { kind: "fail", error: lastErr || "It did not work after several tries. Try again later." };
 }
 
 // Background scan queue dispatch (added 2026-06-29). When the operator
@@ -542,7 +542,7 @@ async function enqueueScanBatch(
   try {
     json = JSON.parse(text) as typeof json;
   } catch {
-    return { ok: false, error: `Non-JSON response: ${text.slice(0, 120)}` };
+    return { ok: false, error: "The server sent something this page cannot read. Try again in a minute." };
   }
   if (!res.ok || !json.success || !json.data?.batchId) {
     return { ok: false, error: serverWords(json.error, res.status) };
@@ -629,7 +629,7 @@ async function fetchScanQueueBatch(
   try {
     json = JSON.parse(text) as typeof json;
   } catch {
-    return { ok: false, error: `Non-JSON response: ${text.slice(0, 120)}` };
+    return { ok: false, error: "The server sent something this page cannot read. Try again in a minute." };
   }
   if (!res.ok || !json.success || !json.data) {
     return { ok: false, error: serverWords(json.error, res.status) };
@@ -1945,7 +1945,7 @@ function CreatePIWizard({
     const proceed = await confirm({
       title: "Remove this preview?",
       message:
-        "Remove this preview from the list? The original scan stays in the queue.",
+        "Remove this preview from the list? The original scan is kept.",
     });
     if (!proceed) return;
     const snapshot = cards;
@@ -1970,7 +1970,7 @@ function CreatePIWizard({
     if (cards.length === 0) return;
     const proceed = await confirm({
       title: `Clear all ${cards.length} previews?`,
-      message: `Clear all ${cards.length} previews? The original scans stay in the queue but won't appear here again.`,
+      message: `Clear all ${cards.length} previews? The original scans are kept but will not appear here again.`,
     });
     if (!proceed) return;
     const toConsume = cards
@@ -2682,7 +2682,7 @@ function ScanQueueStrip({
       })}
       {overflowCount > 0 && (
         <div className="px-3 py-1.5 rounded-md text-xs text-[#6B7280] bg-[#F3F4F6] text-center">
-          + {overflowCount} more queued
+          + {overflowCount} more waiting
         </div>
       )}
       {failed.map((it) => (
@@ -2855,7 +2855,7 @@ function UploadStep({
         />
         <InfoCard
           icon={<Sparkles className="h-6 w-6" />}
-          title="Auto-Parse"
+          title="Auto-read"
           desc="Extracts codes, descriptions, qty, price"
         />
         <InfoCard
@@ -3356,7 +3356,7 @@ function PICard({
                 ? "bg-amber-100 text-amber-800 border-amber-300"
                 : "bg-white text-[#6B7280] border-[#D1D5DB] hover:border-amber-300"
             } disabled:opacity-50`}
-            title="Mark this extraction as a gold reference — future OCR calls will use it as a few-shot example"
+            title="Save this as a good example, so the next scan of this kind of document reads better."
           >
             <Star className={`h-3 w-3 ${card.markedGold ? "fill-amber-500 text-amber-500" : ""}`} />
             {card.markedGold ? "Gold" : "Mark gold"}
@@ -4696,7 +4696,7 @@ function CreateGRNWizard({
     const proceed = await confirm({
       title: "Remove this preview?",
       message:
-        "Remove this preview from the list? The original scan stays in the queue.",
+        "Remove this preview from the list? The original scan is kept.",
     });
     if (!proceed) return;
     const snapshot = cards;
@@ -4718,7 +4718,7 @@ function CreateGRNWizard({
     if (cards.length === 0) return;
     const proceed = await confirm({
       title: `Clear all ${cards.length} previews?`,
-      message: `Clear all ${cards.length} previews? The original scans stay in the queue but won't appear here again.`,
+      message: `Clear all ${cards.length} previews? The original scans are kept but will not appear here again.`,
     });
     if (!proceed) return;
     const toConsume = cards

@@ -1204,6 +1204,7 @@ function unreadableWords(d: DocWatch, status: number): string {
 
 /** propose: fill every field's value NOW (the person must be able to read the record — the scope check). */
 export async function readBefore(deps: ChangeDeps, p: ChangePayload): Promise<string | null> {
+  let firstRecord: Obj | null = null;
   for (const d of p.docs) {
     if (d.createdBy || !d.readPath) {
       addEffects(p, d, null);
@@ -1212,6 +1213,7 @@ export async function readBefore(deps: ChangeDeps, p: ChangePayload): Promise<st
     }
     const r = await readFields(deps, d);
     if (!r.ok) return unreadableWords(d, r.status);
+    if (d === p.docs[0]) firstRecord = r.record ?? null;
     d.fields.forEach((f, i) => {
       // get "" = shown only (a server-built before, e.g. the minutes a worker asked for), never read back.
       if (f.get) f.before = r.values[i];
@@ -1222,7 +1224,9 @@ export async function readBefore(deps: ChangeDeps, p: ChangePayload): Promise<st
   // The first line of a propose_change names the record as it has just been read.
   if (p.generic && p.title === p.generic.title && p.docs[0]) {
     const d = p.docs[0];
-    p.title = actionHeadline(p.generic.method, p.generic.path, p.module, d.who ?? (d.createdBy ? "" : docName(d)), p.generic.label) + ".";
+    const who = d.who ?? (d.createdBy ? "" : docName(d));
+    const req = p.requests[0];
+    p.title = actionHeadline(p.generic.method, p.generic.path, p.module, who, p.generic.label, req.body, firstRecord, req.path) + ".";
     p.generic.title = p.title;
   }
   return null;
@@ -1421,7 +1425,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
       : {}),
   };
   const idText = isRecordId(String(id)) ? shortId(String(id)) : "";
-  payload.title = `${actionHeadline(method, route.path, route.module, card?.number || idText, route.label)}.`;
+  payload.title = `${actionHeadline(method, route.path, route.module, card?.number || idText, route.label, body, currentDoc ?? null, req.path)}.`;
   payload.generic = { method, path: route.path, ...(route.label ? { label: route.label } : {}), title: payload.title };
   return { ok: true, payload, warnings };
 }

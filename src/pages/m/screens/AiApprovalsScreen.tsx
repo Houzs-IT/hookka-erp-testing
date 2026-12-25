@@ -16,6 +16,7 @@ import { PAGE, niceField, noteLine, pairDoc, hasBefore, headlinePair, niceValue,
 import { forOwnerTag } from "@/lib/ai-delegation";
 import { MobileHeader } from "../components/MobileHeader";
 import { M } from "../theme";
+import { ErrorCard } from "./procurement/parts";
 import { useBack } from "../lib/use-back";
 
 const HIGH = { bg: "#FBF1EF", fg: "#7A2E24" };
@@ -23,7 +24,7 @@ const HIGH = { bg: "#FBF1EF", fg: "#7A2E24" };
 export function AiApprovalsScreen() {
   const goBack = useBack("/m");
   const { toast } = useToast();
-  const { rows, waiting, ownWaiting, busy, working, decide, decideAll, resume, retry } = useAiApprovals();
+  const { rows, failed, waiting, ownWaiting, busy, working, load, decide, decideAll, resume, retry } = useAiApprovals();
   // Stopped, expired or failed, and still possible to finish (owner 2026-12-22).
   const unfinished = (rows ?? []).filter((r) => r.reproposable || r.retryable);
   const go = (id: string, what: "approve" | "reject") =>
@@ -66,12 +67,13 @@ export function AiApprovalsScreen() {
             {working}
           </div>
         )}
-        {!rows && (
+        {failed && <ErrorCard text="Your approvals could not be loaded. Check your connection and try again." onRetry={() => void load()} />}
+        {!rows && !failed && (
           <div role="status" style={{ fontSize: 14, color: M.ink }}>
             Loading…
           </div>
         )}
-        {rows && waiting.length === 0 && (
+        {rows && !failed && waiting.length === 0 && (
           <div data-testid="ai-approvals-empty" style={{ background: M.card, border: `1px solid ${M.border}`, borderRadius: 12, padding: 16, fontSize: 14, color: M.ink }}>
             <b style={{ color: M.raisin }}>All done.</b> New requests from Claude show up here and in the header.
           </div>

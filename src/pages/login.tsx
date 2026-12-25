@@ -359,7 +359,7 @@ export default function LoginPage() {
       // never white-screen the login page again.
       if ("totpRequired" in json || !("data" in json) || !json.data?.user) {
         setError(
-          "Two-factor sign-in isn't available yet. Ask an admin to reset your 2FA, then sign in with your password.",
+          "Two-factor sign-in isn't available yet. Ask an admin to reset your two-step sign-in, then sign in with your password.",
         );
         return;
       }
