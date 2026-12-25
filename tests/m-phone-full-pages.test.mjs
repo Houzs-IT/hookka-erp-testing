@@ -176,3 +176,8 @@ test("the state of a row is on its card even when its column is late in the tabl
   const cell = (label, text) => ({ label, text, hasControl: false });
   assert.deepEqual(cardCells([cell("No", "PR-1"), cell("PI", "PI-1"), cell("Supplier", "Sunrise"), cell("Reason", "Torn"), cell("Status", "Open")]), ["title", "fact", "fact", "extra", "fact"]);
 });
+
+test("a document list is titled by the document number, not its kind", () => {
+  const cell = (label, text) => ({ label, text, hasControl: false });
+  assert.deepEqual(cardCells([cell("Kind", "INV"), cell("No.", "INV-1"), cell("Status", "Open")]), ["fact", "title", "fact"]);
+});

@@ -16,9 +16,9 @@ export type CellKind = "tool" | "empty" | "title" | "fact" | "extra";
 
 const BLANK = new Set(["", "—", "-", "–"]);
 
-/** A bare number, amount or share does not say what a row is, and neither does a lane name. */
+/** A bare number, amount or share does not say what a row is, and neither does a lane or a document kind. */
 const NOT_A_NAME = /^(RM\s*)?[-+]?[\d,.]+%?$/;
-const NOT_NAME_COLUMNS = new Set(["#", "Lane", "Score"]);
+const NOT_NAME_COLUMNS = new Set(["#", "Kind", "Lane", "Score"]);
 
 /** What each cell of one row is, in order. A tick box or a row menu is a tool; an empty value and a running row
  *  number are not shown; the title is the first value that names the row (else the first value at all). */
