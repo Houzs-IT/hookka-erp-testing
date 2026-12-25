@@ -71,12 +71,12 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 |---|---|---|
 | `EmployeesPage` (shell + tab switch) | `src/pages/employees.tsx:12287` | 9-tab admin host (default export, at file tail) |
 | `WorkingHoursTab` | `src/pages/employees.tsx:1044` | Tab 1 — flat working-hours grid |
-| `EmployeeMasterTab` | `src/pages/employees.tsx:2595` | Tab 2 — worker master + salary |
-| `EfficiencyOverviewTab` | `src/pages/employees.tsx:4092` | Tab 3 — efficiency overview |
-| `DepartmentLaborTab` | `src/pages/employees.tsx:4705` | Dept labor cost breakdown |
+| `EmployeeMasterTab` | `src/pages/employees.tsx:2603` | Tab 2 — worker master + salary |
+| `EfficiencyOverviewTab` | `src/pages/employees.tsx:4100` | Tab 3 — efficiency overview |
+| `DepartmentLaborTab` | `src/pages/employees.tsx:4713` | Dept labor cost breakdown |
 | `EmployeeDetailTab` | `src/pages/employees.tsx:5610` | Tab 4 — guard-unmounted detail |
 | `PayrollTab` | `src/pages/employees.tsx:7034` | Tab 5 — payroll drafts |
-| `LaborCostTab` | `src/pages/employees.tsx:8955` | Tab 5b — labor cost + DepartmentsManager |
+| `LaborCostTab` | `src/pages/employees.tsx:8968` | Tab 5b — labor cost + DepartmentsManager |
 | `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10755 / 11900` | Leave + attendance tabs |
 | `computeMonthlyLabor` | `src/lib/labor-engine.ts:602` | THE payroll + cost engine (both divisors) |
 | `effectiveSalarySenForMonth` / `salaryAsOfSen` | `src/lib/labor-engine.ts:453 / 427` | Day-weighted effective salary |
