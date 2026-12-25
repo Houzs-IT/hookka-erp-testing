@@ -599,6 +599,18 @@ const dict: Dict = {
     zh: '这件物品已发给其他工人。',
     my: 'This item is issued to another worker.',
   },
+  'scan.stepFromStock': {
+    en: 'This step was filled from stock. There is nothing to scan here. Go on with the next step.',
+    ms: 'Langkah ini telah dipenuhi daripada stok. Tiada apa-apa untuk diimbas di sini. Teruskan ke langkah seterusnya.',
+    zh: '这个工序已经用库存补上了。这里不需要扫描。请继续下一个工序。',
+    my: 'ဤအဆင့်ကို စတော့ခ်ဖြင့် ဖြည့်ပြီးသားဖြစ်ပါသည်။ ဤနေရာတွင် စကင်ဖတ်ရန် မလိုပါ။ နောက်အဆင့်ကို ဆက်လုပ်ပါ။',
+  },
+  'scan.nothingToScan': {
+    en: 'Nothing to scan here',
+    ms: 'Tiada apa-apa untuk diimbas di sini',
+    zh: '这里不需要扫描',
+    my: 'ဤနေရာတွင် စကင်ဖတ်ရန် မလိုပါ',
+  },
   'scan.sentForApproval': {
     en: 'Sent to the office',
     ms: 'Dihantar ke pejabat',

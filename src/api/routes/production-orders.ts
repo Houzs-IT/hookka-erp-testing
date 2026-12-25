@@ -1,4 +1,5 @@
 import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../lib/dead-stock-marks";
+import { STEP_FROM_STOCK, stockFilledAmong } from "../lib/spare-wip-store";
 import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
 // ---------------------------------------------------------------------------
 // D1-backed production-orders route.
@@ -2174,6 +2175,8 @@ app.post("/:id/scan-complete", async (c) => {
 
   // Finished dead stock: nobody worked on it, a scan must not credit anyone.
   if (await isDeadStockOrder(db, scannedPo.id)) return c.json(DEAD_STOCK_LOCKED, 409);
+  // Same for a step filled from stock: refuse before any PIC or piece row.
+  if ((await stockFilledAmong(db, [scannedJc])).size > 0) return c.json(STEP_FROM_STOCK, 409);
   // ---- WYSIWYG target (Wei Siang 2026-06-08) --------------------------------
   // Packing completes THE scanned piece — the piece on the scanned JC — NOT a
   // FIFO-oldest same-spec piece on some other PO. Every made-to-order piece
@@ -2752,8 +2755,8 @@ app.post("/:id/scan-complete-dept", async (c) => {
     )
     .bind(poId, deptCode)
     .all<JobCardRow>();
-  const cards = cardsRes.results ?? [];
-  if (cards.length === 0) {
+  const inDept = cardsRes.results ?? [];
+  if (inDept.length === 0) {
     const freshEmpty = await fetchPO(db, poId);
     return c.json({
       success: true,
@@ -2767,6 +2770,11 @@ app.post("/:id/scan-complete-dept", async (c) => {
       },
     });
   }
+
+  // Cards filled from stock have no work to credit; the others go on as usual.
+  const fromStock = await stockFilledAmong(db, inDept);
+  const cards = inDept.filter((jc) => !fromStock.has(jc.id));
+  if (cards.length === 0) return c.json(STEP_FROM_STOCK, 409);
 
   // Upstream sequence lock (owner 2026-09-06). Replaces the note that stood
   // here since 2026-06-08 saying workers may complete any dept directly — that
@@ -3134,6 +3142,20 @@ app.post("/:id/scan-complete-shared", async (c) => {
         return fanOutTarget(doneCards.results ?? [], pieceNo ?? null);
       },
     });
+    // Nobody on any of them: say so if it is because stock filled every one.
+    let allFromStock = false;
+    if (doneBy.length === 0) {
+      const done = await db
+        .prepare(
+          wipKey
+            ? "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ? AND wipKey = ? AND status <> 'TRANSFERRED'"
+            : "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ? AND status <> 'TRANSFERRED'",
+        )
+        .bind(...(wipKey ? [poId, targetDept, wipKey] : [poId, targetDept]))
+        .all<JobCardRow>();
+      const doneCards = done.results ?? [];
+      allFromStock = doneCards.length > 0 && (await stockFilledAmong(db, doneCards)).size === doneCards.length;
+    }
     const freshEmpty = await fetchPO(db, poId);
     return c.json({
       success: true,
@@ -3145,6 +3167,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
         completedBy: doneBy,
         workerName: worker.name,
         po: freshEmpty,
+        ...(allFromStock ? { fromStock: true, message: STEP_FROM_STOCK.error } : {}),
       },
     });
   }

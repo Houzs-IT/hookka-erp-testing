@@ -8,7 +8,7 @@ import { Camera, Search, CheckCircle2, AlertTriangle, ArrowLeft, User } from "lu
 import { Link } from "react-router-dom";
 import { useSearchParams } from "react-router-dom";
 import { parseStickerData } from "@/lib/qr-utils";
-import { fetchJson } from "@/lib/fetch-json";
+import { fetchJson, FetchJsonError } from "@/lib/fetch-json";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { workerCoversDept, isPickableWorker } from "@/lib/worker";
 import { asSequenceLockRefusal, type SequenceLockRefusal } from "@/lib/sequence-unlock";
@@ -110,7 +110,7 @@ function ScannerPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState<
     | { kind: "success"; slot: 1 | 2; workerName: string }
-    | { kind: "error"; message: string }
+    | { kind: "error" | "note"; message: string }
     | null
   >(null);
   // pieceNo from the scanned sticker URL. Defaults to 1 (legacy single-piece
@@ -286,8 +286,14 @@ function ScannerPage() {
           setLookupResult({ order: lookupResult.order, jobCard: data.data.jobCard as JobCard });
         }
       }
-    } catch {
-      setSubmitResult({ kind: "error", message: "Network error. Please try again." });
+    } catch (e) {
+      // fetchJson throws on a 409, so this refusal arrives here.
+      const body = e instanceof FetchJsonError ? (e.body as { code?: string; error?: string } | undefined) : undefined;
+      setSubmitResult(
+        body?.code === "STEP_FROM_STOCK" && body.error
+          ? { kind: "note", message: body.error }
+          : { kind: "error", message: "Network error. Please try again." },
+      );
     }
     setSubmitting(false);
   };
@@ -524,6 +530,13 @@ function ScannerPage() {
 
           {submitResult?.kind === "error" && (
             <div className="p-4 bg-[#F9E1DA] border border-[#E8B2A1] rounded-xl text-sm text-[#9A3A2D] flex items-start gap-2">
+              <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+              <p>{submitResult.message}</p>
+            </div>
+          )}
+
+          {submitResult?.kind === "note" && (
+            <div className="p-4 bg-[#FAEFCB] border border-[#E8D597] rounded-xl text-sm text-[#9C6F1E] flex items-start gap-2">
               <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
               <p>{submitResult.message}</p>
             </div>
