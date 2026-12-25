@@ -12,7 +12,7 @@ register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 const { SupabaseAdapter } = await import("../src/api/lib/supabase-compat.ts");
 
 /** Logs what goes over the wire. A statement holding "bad" fails. */
-const client = () => {
+const client = (more = () => ({})) => {
   const log = [];
   const run = async (sql) => {
     log.push(sql);
@@ -22,7 +22,8 @@ const client = () => {
   const begin = async (fn) => {
     log.push("BEGIN");
     try {
-      const result = await fn({ unsafe: run });
+      const tx = { unsafe: run };
+      const result = await fn(Object.assign(tx, more(tx)));
       log.push("COMMIT");
       return result;
     } catch (err) {
@@ -51,9 +52,18 @@ test("a failed statement undoes everything, also when the caller caught it", asy
       db.allOrNothing(async (tx) => {
         await tx.prepare("SELECT 1").all();
         await run(tx).catch(() => {});
+        // What the caller sends after that never leaves: Postgres could only refuse it.
+        await tx.prepare("SELECT 2").all().catch(() => {});
+        await tx.batch([tx.prepare("SELECT 3")]).catch(() => {});
       }),
       /bad statement/,
     );
     assert.deepEqual(log, ["BEGIN", "SELECT 1", "bad", "ROLLBACK"]);
   }
+});
+
+test("inside another transaction it refuses, where it could not undo everything", async () => {
+  const { log, db } = client((s) => ({ savepoint: (fn) => fn(s) }));
+  await assert.rejects(db.transaction((outer) => outer.allOrNothing((tx) => tx.prepare("SELECT 1").all())));
+  assert.deepEqual(log, ["BEGIN", "ROLLBACK"]);
 });

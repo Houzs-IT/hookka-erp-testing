@@ -36,7 +36,9 @@ const MAX_TRIPS = 882;
 
 function schemaDb() {
   const sqlite = new DatabaseSync(":memory:");
-  sqlite.function("NOW", () => new Date().toISOString());
+  // As on Postgres: NOW() is when the transaction began, clock_timestamp() is now.
+  sqlite.function("NOW", () => sqlite.txBegan ?? new Date().toISOString());
+  sqlite.function("clock_timestamp", () => new Date().toISOString());
   sqlite.function("GREATEST", (a, b) => Math.max(a, b));
   sqlite.function("to_timestamp", (seconds) => (seconds === null ? null : new Date(seconds * 1000).toISOString()));
   for (const f of readdirSync("migrations").filter((f) => f.endsWith(".sql")).sort()) {
@@ -101,6 +103,7 @@ function d1(sqlite) {
           }
           return { success: true, results: [], meta: { changes: 0 } };
         }
+        if (sqlite.txBegan && db.failure) throw db.failure;
         db.trips++;
         try {
           db.before(sql);
@@ -147,6 +150,7 @@ function d1(sqlite) {
     async allOrNothing(fn) {
       db.trips += 2;
       db.failure = null;
+      sqlite.txBegan = new Date().toISOString();
       sqlite.exec("SAVEPOINT t");
       try {
         const out = await fn(db);
@@ -156,6 +160,8 @@ function d1(sqlite) {
       } catch (e) {
         sqlite.exec("ROLLBACK TO t; RELEASE t");
         throw e;
+      } finally {
+        db.failure = sqlite.txBegan = null;
       }
     },
   };
@@ -1432,6 +1438,18 @@ test("60 cards go to the Floor in as many statements as 5", async () => {
   assert.equal(await statements(60), await statements(5));
 });
 
+/** Run `act` on somebody else's connection: its clock and what fails there are not ours. */
+const elsewhere = async (w, act) => {
+  const { failure } = w.db;
+  const { txBegan } = w.sqlite;
+  w.sqlite.txBegan = null;
+  await new Promise((ok) => setTimeout(ok, 5));
+  await act();
+  await new Promise((ok) => setTimeout(ok, 5));
+  w.db.failure = failure;
+  w.sqlite.txBegan = txBegan;
+};
+
 /** Run `act` right after the nth card write of the next save. */
 const afterWrite = (w, nth, act) => {
   const prepare = w.db.prepare;
@@ -1443,10 +1461,7 @@ const afterWrite = (w, nth, act) => {
       const answer = await statement.all();
       if (++writes === nth) {
         w.db.prepare = prepare;
-        // Somebody else's connection: what fails there is not ours.
-        const { failure } = w.db;
-        await act();
-        w.db.failure = failure;
+        await elsewhere(w, act);
       }
       return answer;
     },
@@ -1471,6 +1486,22 @@ test("what another user saves on a card while a large save runs is kept", async 
   assert.equal(w.card("jc243").status, "WAITING");
   assert.equal(w.count("SELECT COUNT(*) n FROM job_cards WHERE departmentCode = 'FAB_CUT' AND status = 'COMPLETED'"), 249);
   assert.equal(w.count("SELECT SUM(stockQty) n FROM wip_items"), 249, "the undone card is completed again, stock included");
+});
+
+test("a card another user starts while a bulk completion waits for it still gets its stock", async () => {
+  const w = manyOrders(2);
+  const { allOrNothing } = w.db;
+  w.db.allOrNothing = (fn) =>
+    allOrNothing(async (tx) => {
+      await elsewhere(w, () => w.patch("po0", { jobCardId: "jc0", status: "IN_PROGRESS" }));
+      return fn(tx);
+    });
+  await w.save(patchAll(2, DONE));
+  assert.deepEqual(w.rows("SELECT code, stockQty FROM wip_items WHERE stockQty <> 0 ORDER BY code").map((r) => r.stockQty), [1, 1]);
+  assert.deepEqual(
+    w.rows("SELECT to_status FROM wip_cascade_log WHERE job_card_id = 'jc0' ORDER BY applied_at").map((r) => r.to_status),
+    ["IN_PROGRESS", "COMPLETED"],
+  );
 });
 
 test("a change that lands between the read and the write is kept, one card or many", async () => {

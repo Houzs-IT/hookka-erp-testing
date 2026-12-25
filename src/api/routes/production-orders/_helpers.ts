@@ -5525,7 +5525,7 @@ async function writeJobCards(db: D1Database, cards: SavingCard[]): Promise<Map<s
   const guards = cards.flatMap(({ change }) => change.guardIds.map((id) => [change.updated.id, id]));
   const written = await db
     .prepare(
-      // 2026-05-25: explicit `updated_at = NOW()` on every JC mutation
+      // 2026-05-25: explicit `updated_at` on every JC mutation
       // so the Phase 6 snapshot cache's MAX(job_cards.updated_at)
       // freshness probe sees the bump and invalidates the cached
       // /api/production-orders payload. Without this, batch Apply PIC
@@ -5543,18 +5543,20 @@ async function writeJobCards(db: D1Database, cards: SavingCard[]): Promise<Map<s
       // was reopened in between, writeChunk answers 409. Empty guard = nothing
       // upstream to re-check (not a consuming transition, or the operator
       // released the lock and that is audited).
+      // clock_timestamp(), not NOW(): that is when the transaction began, before it waited
+      // for its cards, so what another user did to one meanwhile would look later than this.
       `UPDATE job_cards SET
          status = v.column2, completedDate = v.column3, completedAt = v.column4,
          pic1Id = v.column5, pic1Name = v.column6, pic2Id = v.column7, pic2Name = v.column8,
          actualMinutes = CAST(v.column9 AS INTEGER), dueDate = v.column10,
          rackingNumber = v.column11, overdue = v.column12,
          distributedAt = v.column13, distributed_by = v.column14,
-         updated_at = NOW()
+         updated_at = clock_timestamp()
        FROM (VALUES ${tuples(values)}) AS v
        WHERE job_cards.id = v.column1${sequenceGuardPairsSql(guards)}${asRead}
          AND NOT EXISTS (SELECT 1 FROM production_orders po
                           WHERE po.id = job_cards.productionOrderId AND po.status IN ('ON_HOLD', 'CANCELLED'))
-       RETURNING job_cards.id, NOW() AS "writtenAt"`,
+       RETURNING job_cards.id, clock_timestamp() AS "writtenAt"`,
     )
     .bind(...values.flat(), ...guards.flat())
     .all<{ id: string; writtenAt: string | Date }>();

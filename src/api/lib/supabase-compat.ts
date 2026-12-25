@@ -460,11 +460,12 @@ export class SupabaseAdapter {
    * error: Postgres answers the COMMIT of a broken transaction with a silent ROLLBACK.
    */
   async allOrNothing<T>(fn: (db: SupabaseAdapter) => Promise<T>): Promise<T> {
-    if (this.tx) return this.transaction(fn)
     return (await this.sql.begin(async (tx) => {
       let failure: unknown
       const scoped = {
         unsafe: async (q: string, p?: never) => {
+          // Postgres would refuse it, one round trip each.
+          if (failure) throw failure
           try {
             return await tx.unsafe(q, p)
           } catch (err) {
