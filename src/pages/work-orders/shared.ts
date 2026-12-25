@@ -35,6 +35,9 @@ export const TOUCHED = ["/api/work-orders", "/api/production-orders", "/api/mrp"
 export type CreateLine = WorkOrderCreateLine;
 export type CreateInput = WorkOrderCreateBody;
 export type CreateAnswer = { success?: boolean; error?: string; errors?: WorkOrderLineError[]; data?: WorkOrderCreateResult };
+/** The reason of a refusal, each line's own included. */
+export const whyNot = (j: CreateAnswer): string =>
+  [j.error ?? "The production order was not created.", ...new Set((j.errors ?? []).map((e) => e.message))].join(" ");
 export async function createOrder(input: CreateInput): Promise<CreateAnswer> {
   try {
     const res = await fetch("/api/work-orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });

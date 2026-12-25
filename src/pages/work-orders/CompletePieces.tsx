@@ -3,6 +3,7 @@
 // phone. Orders go one after the other; one that fails keeps its counts.
 import { Fragment, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { todayYmdMY } from "@/lib/utils";
 import { isPickableWorker, workerCoversDept } from "@/lib/worker";
@@ -17,6 +18,7 @@ type Result = CompleteTotal & { orderNo: string };
 
 /** `fill`: start with everything that is left, for whole orders at once. */
 export function CompletePieces({ orders, fill, onClose, onSaved }: { orders: Pick<OrderDetail, "id" | "orderNo" | "dept" | "lines">[]; fill?: boolean; onClose: () => void; onSaved: () => void }) {
+  const { toast } = useToast();
   const { data } = useCachedJson<{ data?: Worker[] }>("/api/workers");
   const [date, setDate] = useState(todayYmdMY());
   const [pic1, setPic1] = useState("");
@@ -58,7 +60,7 @@ export function CompletePieces({ orders, fill, onClose, onSaved }: { orders: Pic
       setQty((q) => ({ ...Object.fromEntries(Object.entries(q).filter(([k]) => !k.startsWith(`${o.id}|`))), ...Object.fromEntries(out.left.map((l) => [`${o.id}|${l.lineNo}`, String(l.qty)])) }));
     }
     setBusy(false); setResult(results);
-    if (before > 0) onSaved();
+    if (before > 0) { toast.success(`${before} piece${before === 1 ? "" : "s"} completed.`); onSaved(); }
     if (results.every((r) => !r.error && r.refused.length === 0)) onClose();
   }
 

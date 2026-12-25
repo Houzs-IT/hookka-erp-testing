@@ -175,7 +175,7 @@ t("the phone offers the people at the department and saves the second one", asyn
 t("the material check before opening says what the order says after it, and saves nothing", async (db, call) => {
   await orders(db, 2);
   const row = await need(call, "WEBBING");
-  const lines = [{ needKey: row.key, qty: 5 }];
+  const lines = [{ needKey: row.key, qty: 5, stockQty: 3 }];
   const tables = ["work_orders", "work_order_cards", "production_orders", "job_cards", "sales_orders"];
   const before = tables.map((x) => count(db, x));
   const asked = ok(await call("POST", "/api/work-orders/materials", { dept: "WEBBING", lines }));

@@ -40,6 +40,7 @@ An order line's record in `production_orders` keeps its name and number (SO-2612
 22. **Overdue** = not finished and past the finish-by date, or past the first delivery when there is none. `/bulk` `due` changes only the production order's date.
 23. **On hold** pieces stay on the order and are shown (`heldQty`, `blocked`); a cancelled sales order's unfinished pieces leave it.
 24. **Materials before opening** (`/materials`): the MRP plan with the extra pieces added. Slow, so on a button.
+25. **Extra pieces are only made when the person saw them.** A need-list line says how many of its pieces go to stock (`stockQty`). When the server finds more, because another production order took the pieces first, it refuses and names that order.
 
 ## Swap and damaged pieces
 Owner 2026-12-24. Code: `src/api/lib/order-pieces.ts`, `/api/order-pieces`, types in `src/lib/order-piece-types.ts`. Only Wood Cut, Foam Cutting, Foam Bonding, Framing and Webbing. Many at once, all or nothing, with a reason per line.

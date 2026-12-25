@@ -22,6 +22,18 @@ export function shareLines<T extends { qty?: number }>(lines: { line: T; into: n
   return groups;
 }
 
+/** After sharing and splitting: of each need line, the first parts take what
+ *  the orders wait for and only the rest is told to go to stock. */
+export function spreadStock<T extends { needKey?: string; qty?: number; stockQty?: number }>(whole: T[]) {
+  const orders = new Map(whole.flatMap((l) => (l.needKey ? [[l.needKey, (l.qty ?? 0) - (l.stockQty ?? 0)] as const] : [])));
+  return (done: T[][], part: T[]): T[][] => [...done, part.map((l) => {
+    if (!l.needKey) return l;
+    const left = orders.get(l.needKey) ?? 0, take = Math.min(left, l.qty ?? 0);
+    orders.set(l.needKey, left - take);
+    return { ...l, stockQty: (l.qty ?? 0) - take };
+  })];
+}
+
 export function splitLines<T extends { qty?: number }>(lines: T[], size: number): T[][] {
   const most = Number.isInteger(size) && size > 0 ? Math.min(size, MAX_WORK_ORDER_CARDS) : MAX_WORK_ORDER_CARDS;
   const out: T[][] = [];

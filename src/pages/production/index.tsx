@@ -31,7 +31,7 @@ import { deriveBarcodeToken } from "@/lib/job-card-id";
 // fully synchronously when a callback is passed (see jobCardQrDataUrl below).
 import { barcodeDataUrl } from "@/lib/barcode-image";
 import { ORDER_NO_SLOT, PRINT_WHEN_READY, linkPrintToOrder, loadNumbers } from "./print-order-number";
-import { createOrder } from "@/pages/work-orders/shared";
+import { createOrder, whyNot } from "@/pages/work-orders/shared";
 import type { WorkOrderNumbers } from "@/lib/work-order-types";
 import { QRImg } from "@/components/qr-img";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
@@ -5889,22 +5889,25 @@ export default function ProductionPage({
   const orderRequest = useRef({ key: "", id: "" });
   const [swapIds, setSwapIds] = useState<string[] | null>(null);
   const [swapToken, setSwapToken] = useState(0);
-  const createOrderForSelected = useCallback(async () => {
+  const createOrderForSelected = useCallback(async (productionDate: string) => {
     const picked = new Set(selectedDeptRows.map((r) => r.jobCardId));
     const rows = deptRows.filter((r) => picked.has(r.jobCardId) && !r.workOrderNo && !["COMPLETED", "TRANSFERRED"].includes(r.status));
     if (!rows.length) { toast.error("The selected rows are finished or already on a production order."); return; }
     const sent = rows.filter((r) => r.distributedAt).length;
     if (sent && sent < rows.length) { toast.error(`${sent} of these rows are already Sent and ${rows.length - sent} are not. Please pick only one kind.`); return; }
     const jobCardIds = rows.map((r) => r.jobCardId);
-    const key = `${activeTab}|${jobCardIds.join(",")}`;
+    const key = `${activeTab}|${productionDate}|${jobCardIds.join(",")}`;
     if (orderRequest.current.key !== key) orderRequest.current = { key, id: crypto.randomUUID() };
-    const j = await createOrder({ requestId: orderRequest.current.id, dept: activeTab, source: "SCHEDULE", markSent: sent > 0, lines: [{ jobCardIds }] });
-    if (!j.success) { toast.error(j.error ?? "The production order was not created."); return; }
+    const j = await createOrder({ requestId: orderRequest.current.id, dept: activeTab, source: "SCHEDULE", markSent: sent > 0, ...(productionDate ? { dueDate: productionDate } : {}), lines: [{ jobCardIds }] });
+    if (!j.success) { toast.error(whyNot(j)); return; }
     orderRequest.current = { key: "", id: "" };
     invalidateCachePrefix("/api/work-orders");
     setNumbersNonce((n) => n + 1);
-    toast.success(j.data?.orderNo ? `Production order ${j.data.orderNo} created for ${rows.length} row${rows.length === 1 ? "" : "s"}.` : "These rows are already on a production order.");
-  }, [selectedDeptRows, deptRows, activeTab, toast]);
+    const made = j.data?.orderNo ? `Production order ${j.data.orderNo} created for ${rows.length} row${rows.length === 1 ? "" : "s"}.` : "";
+    toast.success(made || "These rows are already on a production order.");
+    // The order's own page is where it is printed.
+    if (made && await confirm({ title: made, message: "Open it now to check or print it?", confirmLabel: `Open ${j.data!.orderNo}`, cancelLabel: "Stay here" })) navigate(`/production/orders/${j.data!.id}`);
+  }, [selectedDeptRows, deptRows, activeTab, toast, confirm, navigate]);
 
   const handlePrintSchedule = useCallback((markDecision: boolean | null = null, asExcel = false) => {
     const today = new Date().toLocaleDateString("en-MY", {
@@ -7855,7 +7858,7 @@ export default function ProductionPage({
             onApplyDate={() => setBatchDateOpen(true)}
             onApplyDueDate={() => setBatchDueDateOpen(true)}
             onApplyPic={() => setBatchPicOpen(true)}
-            onProductionOrder={PRODUCTION_ORDERS_ON ? () => void createOrderForSelected() : undefined}
+            onProductionOrder={PRODUCTION_ORDERS_ON ? (date) => void createOrderForSelected(date) : undefined}
             onSwap={canMakeStock(activeTab) ? () => setSwapIds(selectedDeptRows.map((r) => r.jobCardId)) : undefined}
           />
         </div>

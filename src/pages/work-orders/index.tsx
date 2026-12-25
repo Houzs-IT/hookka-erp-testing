@@ -1,7 +1,7 @@
 // Production Orders: every order given to a department, and how far it is.
 import { LoadFailed } from "@/components/load-failed";
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Plus, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -29,6 +29,9 @@ export default function ProductionOrdersPage() {
   const { confirm } = useConfirm();
   const { hasPermission } = usePermissions();
   const canCreate = hasPermission("production-orders", "create"), canEdit = hasPermission("production-orders", "update");
+  // The orders MRP or New has just made, ready to print together.
+  const [params, setParams] = useSearchParams();
+  const made = (params.get("new") ?? "").split(",").filter(Boolean);
   const [status, setStatus] = useState<string>("open");
   const [dept, setDept] = useState("");
   const [q, setQ] = useState("");
@@ -59,11 +62,11 @@ export default function ProductionOrdersPage() {
     try { setCompleting(await details(open.map((o) => o.id))); } catch { toast.error("Couldn't load the orders. Please try again."); } finally { setBusy(false); }
   }
   function changed() { for (const p of TOUCHED) invalidateCachePrefix(p); refresh(); }
-  async function print(orders: OrderHeader[]) {
+  async function print(ids: string[]) {
     const w = openPaper();
     if (!w) { toast.error("The browser blocked the print window. Allow pop-ups for this site."); return; }
     try {
-      printOrders(w, await details(orders.map((o) => o.id)));
+      printOrders(w, await details(ids));
     } catch { w.close(); toast.error("Couldn't load the papers. Please try again."); }
   }
   async function bulk(action: WorkOrderBulkBody["action"], orders: OrderHeader[]) {
@@ -91,7 +94,7 @@ export default function ProductionOrdersPage() {
     { key: "dueDate", label: "Production date", width: "140px", render: (_v, r) => <ProductionDate key={`${r.id}|${r.dueDate}`} order={r} canEdit={canEdit} onSaved={changed} className={late(r, r.dueDate)} /> },
     { key: "firstDue", label: "Expected DD", width: "100px", render: (_v, r) => <span className={late(r, r.firstDue)}>{dmy(r.firstDue)}</span> },
     { key: "print", label: "Paper", width: "90px", render: (_v, r) => (
-      <button type="button" aria-label={`Print ${r.orderNo}`} onClick={(e) => { e.stopPropagation(); void print([r]); }} className="flex items-center gap-1 rounded-md border border-[#E2DDD8] bg-white px-2 py-1 text-xs hover:bg-[#F0ECE9]"><Printer className="h-3.5 w-3.5" />Print</button>
+      <button type="button" aria-label={`Print ${r.orderNo}`} onClick={(e) => { e.stopPropagation(); void print([r.id]); }} className="flex items-center gap-1 rounded-md border border-[#E2DDD8] bg-white px-2 py-1 text-xs hover:bg-[#F0ECE9]"><Printer className="h-3.5 w-3.5" />Print</button>
     ) },
     { key: "source", label: "Opened from", width: "120px", render: (_v, r) => SOURCE[r.source] },
     { key: "createdAt", label: "Created", width: "100px", render: (_v, r) => dmy(r.createdAt) },
@@ -110,10 +113,17 @@ export default function ProductionOrdersPage() {
           <select aria-label="Department" value={dept} onChange={(e) => { setDept(e.target.value); setPage(1); }} className="h-8 rounded-md border border-[#E2DDD8] bg-white px-2 text-xs"><option value="">All departments</option>{DEPTS.map(([c, l]) => <option key={c} value={c}>{l}</option>)}</select>
           <Input aria-label="Search" placeholder="Number, WIP or sales order" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} className="h-8 w-60 text-xs" />
         </div>
+        {made.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#D5E3C4] bg-[#EEF3E4] px-3 py-2 text-sm">
+            <b className="mr-1">{made.length} production orders created.</b>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void print(made)}>Print all {made.length}</Button>
+            <Button size="sm" variant="ghost" onClick={() => setParams({}, { replace: true })}>Close</Button>
+          </div>
+        )}
         {picked.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 rounded-md bg-[#F0ECE9] px-3 py-2 text-sm">
             <b className="mr-1">{picked.length} selected</b>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => void print(picked)}>Print {picked.length}</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void print(picked.map((o) => o.id))}>Print {picked.length}</Button>
             {canEdit && <Button size="sm" variant="outline" disabled={busy || !waiting.length} onClick={() => void bulk("send", waiting)}>Mark sent ({waiting.length})</Button>}
             {canEdit && <Button size="sm" variant="outline" disabled={busy || !open.length || !oneDept} title={open.length && !oneDept ? "Pick orders of one department" : undefined} onClick={() => void startCompleting()}>Complete ({open.length})</Button>}
             {canEdit && <span className="flex items-center gap-1"><Input type="date" aria-label="New production date" value={due} onChange={(e) => setDue(e.target.value)} className="h-8 w-36 text-xs" /><Button size="sm" variant="outline" disabled={busy || !open.length || !due} onClick={() => void bulk("due", open)}>Set production date ({open.length})</Button></span>}
