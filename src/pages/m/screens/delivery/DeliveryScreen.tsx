@@ -51,6 +51,7 @@ import { SHADOW_CARD, SHADOW_CONTROL, sem, type Tone } from "./ui-tokens";
 import { SEGMENT_WRAP, CHIP_ROW, CHIP_ROW_CLASS, CHIP_COUNT, chip as chipStyle, chipDot } from "../../lib/control-styles";
 import { useConfirmSheet, useCreditOverride, useMobileToast } from "./ui-hooks";
 import { useBack } from "../../lib/use-back";
+import { useShowSelectedChip } from "../../lib/use-selected-chip";
 
 const DEFAULT_TAB: DeliveryTab = "pending_dispatch";
 const PO_KEYS = [...PO_SEARCH_KEYS, "productCode", "productName"];
@@ -537,8 +538,9 @@ function SearchRow({ q, setQ, placeholder }: { q: string; setQ: (v: string) => v
 
 function Chips({ tab, counts, showCounts, onPick }: { tab: DeliveryTab; counts: Record<DeliveryTab, number>; showCounts: boolean; onPick: (k: DeliveryTab) => void }) {
   // Handoff filter chips (lib/control-styles.ts, owner 2026-10-21).
+  const ref = useShowSelectedChip(tab, showCounts);
   return (
-    <div role="group" aria-label="Delivery stage" className={CHIP_ROW_CLASS} style={CHIP_ROW}>
+    <div ref={ref} role="group" aria-label="Delivery stage" className={CHIP_ROW_CLASS} style={CHIP_ROW}>
       {DELIVERY_TABS.map((t) => {
         const on = t.key === tab;
         const dot = TAB_DOT[t.key];

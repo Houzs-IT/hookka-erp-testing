@@ -91,6 +91,8 @@ import { ListCardShell } from "../components/ListCardShell";
 import { CARD_LABEL } from "../lib/list-card-styles";
 import { SalesFilterSheet } from "./SalesFilterSheet";
 import { useBack } from "../lib/use-back";
+import { MoreRows } from "../components/MoreRows";
+import { useMoreRows } from "../lib/use-more-rows";
 
 // Sales Orders v3 shadows (Sales Orders v3.dc.html).
 const SHADOW_CONTROL = "0 1px 2px rgba(31,29,27,.05),0 8px 22px -10px rgba(31,29,27,.18)";
@@ -223,7 +225,8 @@ export function SalesScreen() {
     });
 
   const today = localToday();
-  const cards = rows.map((r) => (
+  const page = useMoreRows(rows, `${chip}|${dq}|${JSON.stringify(filters)}|${sort?.key}:${sort?.dir}`);
+  const cards = page.shown.map((r) => (
     <PhoneSoCard
       today={today}
       key={str(r, "id", "companySO") || str(r, "companySO")}
@@ -281,9 +284,13 @@ export function SalesScreen() {
       ) : columns ? (
         <ResponsiveGrid gap={11} style={{ padding: "8px 18px 120px" }}>
           {cards}
+          <MoreRows hidden={page.hidden} onMore={page.more} />
         </ResponsiveGrid>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 11, padding: "8px 18px 120px" }}>{cards}</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 11, padding: "8px 18px 120px" }}>
+          {cards}
+          <MoreRows hidden={page.hidden} onMore={page.more} />
+        </div>
       )}
 
       <SalesFilterSheet

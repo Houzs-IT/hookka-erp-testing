@@ -42,6 +42,8 @@ import { PoForm, type PoFormMode } from "./PoForm";
 import { ReceiveForm } from "./ReceiveForm";
 import { PiForm } from "./PiForm";
 import { useBack } from "../../lib/use-back";
+import { MoreRows } from "../../components/MoreRows";
+import { useMoreRows } from "../../lib/use-more-rows";
 
 type Envelope = { success?: boolean; data?: RawRow[] };
 
@@ -127,6 +129,7 @@ export function ProcurementScreen() {
   const counts: Record<string, number> = {};
   if (sec) for (const ch of CHIPS[sec]) counts[ch.key] = base.filter((r) => chipMatches(sec, ch.key, r)).length;
   const shown = sec ? base.filter((r) => chipMatches(sec, chip, r)) : [];
+  const page = useMoreRows(shown, `${sec}|${chip}|${dq}|${supplier}|${field}|${range}|${dateFrom}|${dateTo}|${overdueOn}`);
   const totalSen = shown.reduce((a, r) => a + (sec === "po" ? n(r, "totalSen") : sec === "grn" ? n(r, "totalAmount") : n(r, "amountSen")), 0);
 
   // ---- selection (PO drafts → Submit N drafts) ----
@@ -414,7 +417,10 @@ export function ProcurementScreen() {
                 ) : null}
               </>
             ) : (
-              <ResponsiveGrid maxColumns={gridMaxColumns} gap={10}>{shown.map(card)}</ResponsiveGrid>
+              <ResponsiveGrid maxColumns={gridMaxColumns} gap={10}>
+                {page.shown.map(card)}
+                <MoreRows hidden={page.hidden} onMore={page.more} />
+              </ResponsiveGrid>
             )}
           </div>
         </>

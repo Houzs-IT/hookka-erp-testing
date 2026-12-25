@@ -561,6 +561,8 @@ export default function MobileLayout() {
           }}
         >
           <HighlightFromUrl />
+          {/* One message box for /m: shared desktop parts call useToast, and api-client warnings must be seen. */}
+          <ToastProvider place="phone">
           <RouteGuard>
           <Routes>
           {/* The daily-target dialog belongs to Home only (Phase 12 D12-1): a shared deep link opens the page it names. */}
@@ -657,6 +659,7 @@ export default function MobileLayout() {
           <Route path="*" element={<NotFoundScreen />} />
           </Routes>
           </RouteGuard>
+          </ToastProvider>
         </div>
         {layout.hasBottomNavigation ? <BottomTabBar /> : null}
         {phone ? <NavDrawer open={drawerOpen} onClose={closeDrawer} /> : null}
