@@ -34,7 +34,8 @@ import { listChanges } from "./mcp-list-diff";
 import { accessGrantError, roleGranted, userAdminNotes } from "./mcp-user-admin";
 import { bodyTypeError, DELETE_VALUE, type BodyType } from "./mcp-body-schema";
 import { plainJobCard, plainLines } from "./mcp-job-card-plain";
-import { actionHeadline, ALSO_HAPPENS, areaWords, companyName, fieldWords, ID_KEY, isRecordId, keyWords, permissionWords, plainText, recordName, shortId, valueWords } from "./mcp-words";
+import { alsoHappens } from "./mcp-also-happens";
+import { actionHeadline, areaWords, companyName, fieldWords, ID_KEY, isRecordId, keyWords, permissionWords, plainText, recordName, shortId, valueWords } from "./mcp-words";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -794,7 +795,7 @@ export async function ownLinesError(deps: { read: ChangeDeps["read"] }, route: C
     if (n > 0) pool.set(k, n - 1);
     else gone.push(k ? (isRecordId(k) ? shortId(k) : k) : "(a line)");
   }
-  if (gone.length) return `"${keyWords(sp.body)}" would drop ${gone.slice(0, 5).join(", ")}${gone.length > 5 ? ` and ${gone.length - 5} more` : ""} (${sp.key.map(keyWords).join(" / ")}) — this call replaces every line, so leaving one out${sp.positive ? ` or sending it with ${sp.positive} that rounds to 0` : ""} deletes it, and the AI connector never deletes. Send every line there now.`;
+  if (gone.length) return `"${keyWords(sp.body)}" would drop ${gone.slice(0, 5).join(", ")}${gone.length > 5 ? ` and ${gone.length - 5} more` : ""} (${sp.key.map(keyWords).join(" / ")}) — this change replaces every line, so leaving one out${sp.positive ? ` or sending it with ${sp.positive} that rounds to 0` : ""} deletes it, and the AI connector never deletes. Send every line there now.`;
   return null;
 }
 
@@ -895,7 +896,7 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
   if (r.tier === "never") return { ok: false, error: NEVER_ALLOWED, ai: { why: r.reason } };
   // The concrete settings key, checked on its own (propose and execute both come through here).
   const kvKey = kvKeyOf(req.path);
-  if (kvKey !== null && !kvKeyAllowed(kvKey)) return { ok: false, error: `The AI connector can never change the setting "${kvKey.slice(0, 60)}": ${KV_NOT_ALLOWED_REASON}.` };
+  if (kvKey !== null && !kvKeyAllowed(kvKey)) return { ok: false, error: "This setting cannot be changed through the AI connector. Change it in Hookka under Settings.", ai: { setting: kvKey.slice(0, 60), why: KV_NOT_ALLOWED_REASON } };
   // Bank details (every route, any depth): a swapped account is salary / payment redirection. Never written through the connector.
   if (hasBankKey(withoutCompanyAccount(req.method, r.path, req.body))) return { ok: false, error: `The AI connector can never send bank details (bank name / account / IBAN / SWIFT)${kvKey !== null ? ` in "${kvKey.slice(0, 60)}"` : ""}: change them in Hookka yourself.` };
   if (r.value && r.value.type !== "object") {
@@ -1365,8 +1366,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
       return { ok: false, status: 503, error: "The mailbox access this re-enable would give back could not be read now, so it cannot be shown — try again, or re-enable the account in the ERP." };
     }
   }
-  const also = ALSO_HAPPENS[`${route.method} ${route.path}`];
-  const notes = [...(also ? [also] : []), ...userAdminNotes(route, body, currentDoc), ...mailNotes];
+  const notes = [...alsoHappens(route, body, currentDoc), ...userAdminNotes(route, body, currentDoc), ...mailNotes];
   const t = callTier(route, body);
   const doc: DocWatch = {
     resource: route.module,

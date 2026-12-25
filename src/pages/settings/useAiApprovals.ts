@@ -50,9 +50,9 @@ export type BulkResult = { id: string; ok: boolean; status: number; message: str
 type Ran = { message: string; more?: boolean };
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
-  const j = (await r.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
-  if (!r.ok || !j || j.success === false) throw new Error(j?.error || `HTTP ${r.status}`);
+  const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init }).catch(() => null);
+  const j = (await r?.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
+  if (!r?.ok || !j || j.success === false) throw new Error(j?.error || "Hookka did not answer. Check your internet connection and try again.");
   return j.data as T;
 }
 

@@ -72,6 +72,6 @@ export function everyoneStatus(r: EveryoneRow): { text: string; cls: string } {
   const of = r.bulkRows ? ` — ${r.rowsDone ?? 0} of ${r.bulkRows} rows` : "";
   if (r.state === "running") return { text: `Running for ${r.ownerName}${of}`, cls: "text-[#8A6A1F]" };
   if (r.state === "interrupted") return { text: `Stopped part way${of}; ${r.ownerName} can continue it`, cls: "text-[#B42318]" };
-  if (r.state === "failed") return { text: `Approved${by} — the ERP refused it`, cls: "text-[#B42318]" };
+  if (r.state === "failed") return { text: `Approved${by}, but not saved`, cls: "text-[#B42318]" };
   return { text: r.decidedAs === "super-admin" ? `Stopped by Super Admin ${r.decidedBy}` : `Rejected${by}`, cls: "text-[#5A5550]" };
 }

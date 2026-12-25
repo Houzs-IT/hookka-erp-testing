@@ -70,3 +70,36 @@ test("a server code or permission key is a sentence", async () => {
   assert.match(codeSentence("SOMETHING_NEW"), /tell IT \(code: SOMETHING_NEW\)/);
   assert.equal(codeSentence("Order is locked: production has started."), null);
 });
+
+test("what else a change does is said when it happens, and only then", async () => {
+  const { alsoHappens, ROUTES_WITH_EFFECTS } = await import("../src/api/lib/mcp-also-happens.ts");
+  const known = new Set(open.map((r) => `${r.method} ${r.path}`));
+  assert.deepEqual(ROUTES_WITH_EFFECTS.filter((key) => !known.has(key)), [], "a line for a change the connector does not offer");
+  const says = (key, sent, before = {}) => {
+    const [method, path] = key.split(" ");
+    const lines = alsoHappens({ method, path }, sent, before).join(" ");
+    check(lines, key);
+    return lines;
+  };
+  const DO = "PUT /api/delivery-orders/:id";
+  assert.equal(says(DO, { remarks: "Call first" }, { status: "DRAFT", remarks: "" }), "");
+  assert.equal(says(DO, { status: "DRAFT" }, { status: "DRAFT" }), "");
+  assert.match(says(DO, { status: "LOADED" }, { status: "DRAFT" }), /leave stock.*customer is emailed/);
+  assert.match(says(DO, { status: "DELIVERED" }, { status: "LOADED" }), /draft invoice is made.*customer is emailed the invoice/);
+  assert.match(says(DO, { status: "DELIVERED", deliveryIncomplete: true }, { status: "LOADED" }), /No invoice is made/);
+  assert.doesNotMatch(says(DO, { status: "DELIVERED" }, { status: "INVOICED" }), /emailed/);
+  assert.match(says(DO, { status: "CANCELLED" }, { status: "DELIVERED" }), /back into stock/);
+  const SO = "PUT /api/sales-orders/:id";
+  assert.equal(says(SO, { reference: "A" }, { status: "CONFIRMED" }), "");
+  assert.match(says(SO, { items: [{ id: "1" }] }, { status: "CONFIRMED" }), /made again/);
+  assert.equal(says(SO, { items: [{ id: "1" }] }, { status: "DRAFT" }), "");
+  assert.match(says(SO, { status: "CANCELLED" }, { status: "CONFIRMED" }), /cancelled too/);
+  const WORKER = "PUT /api/workers/:id";
+  assert.equal(says(WORKER, { phone: "012" }, { status: "ACTIVE", phone: "011" }), "");
+  assert.match(says(WORKER, { basicSalarySen: 200000 }, { status: "ACTIVE", basicSalarySen: 180000 }), /salary in use now is corrected/);
+  assert.match(says("POST /api/supplier-payments/:paymentNo/lifecycle", { action: "void" }), /owed again/);
+  assert.match(says("POST /api/supplier-payments/:paymentNo/lifecycle", { action: "unvoid" }), /counts again/);
+  assert.match(says("POST /api/announcements", { title: "Hi", targetUserIds: ["u1"] }), /^The named people/);
+  assert.match(says("POST /api/announcements", { title: "Hi" }), /^Every worker/);
+  for (const key of ROUTES_WITH_EFFECTS) says(key, {}, null);
+});

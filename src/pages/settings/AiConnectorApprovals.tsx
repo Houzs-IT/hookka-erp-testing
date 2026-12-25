@@ -40,7 +40,7 @@ const PRIMARY_SM = `${BTN_SM} bg-[#6B5C32] text-white hover:bg-[#574A27]`;
 const DONE: Record<Approval["state"], { text: string; cls: string }> = {
   waiting: { text: "", cls: "" },
   approved: { text: "✓ Approved — done", cls: "text-[#15803D]" },
-  failed: { text: "Approved — the ERP refused it", cls: "text-[#B42318]" },
+  failed: { text: "Approved, but not saved", cls: "text-[#B42318]" },
   rejected: { text: "Rejected — nothing changed", cls: "text-[#55534E]" },
   expired: { text: "Expired — nothing changed", cls: "text-[#55534E]" },
   running: { text: "Approved — running", cls: "text-[#8A6A1F]" },

@@ -61,44 +61,6 @@ export function actionHeadline(method: string, routePath: string, module: string
   return method === "POST" ? `New ${tail} for ${thing}` : `Change the ${tail} of ${thing}`;
 }
 
-// ── what else happens by itself ─────────────────────────────────────────────
-
-/** Said on the card for a change that does more than the fields it lists. */
-export const ALSO_HAPPENS: Record<string, string> = {
-  "PUT /api/workers/:id": "This month's unapproved payslips and piece records are worked out again. A worker who is switched off is signed out on their phone.",
-  "POST /api/workers": "This month's unapproved payslips and piece records are worked out again.",
-  "POST /api/payslips": "This period's unapproved payslips and piece records are worked out again. Approved payslips stay as they are.",
-  "PUT /api/attendance/:id/times": "Hours, overtime and the short-hour deduction are worked out again from these times.",
-  "POST /api/attendance/punch": "Hours and the short-hour deduction are worked out from these times.",
-  "POST /api/payroll-hour-deductions": "The period's hour deductions are worked out again.",
-  "POST /api/payroll-hour-deductions/auto-from-punch": "The period's hour deductions are worked out again.",
-  "POST /api/payroll-hour-deductions/settle-period": "The period's hour deductions are worked out again.",
-  "PUT /api/sales-orders/:id": "Production orders, job cards and finished-goods labels of a changed line are made again.",
-  "PUT /api/consignment-orders/:id": "Production orders, job cards and finished-goods labels of a changed line are made again.",
-  "PUT /api/delivery-orders/:id": "Proof-of-delivery photos used on this delivery order are cleared, and so are the rack slots its stock leaves.",
-  "POST /api/delivery-orders/packing-list-first": "Draft delivery orders are made. If one step fails, the ones just made are removed again.",
-  "POST /api/grn/:id/cancel": "The raw material received on it is taken back out of stock.",
-  "POST /api/accounting/purchase-credit-notes/:id/void": "The amounts it knocked off are put back.",
-  "POST /api/supplier-payments/:paymentNo/lifecycle": "Trade finance repayment figures are worked out again. The payment itself stays.",
-  "POST /api/supplier-payments/:paymentNo/void": "Trade finance repayment figures are worked out again. The payment itself stays.",
-  "POST /api/accounting/payment-vouchers/:id/lifecycle": "Trade finance repayment figures are worked out again. The payment itself stays.",
-  "POST /api/payments/:id/restate": "Money moves between invoices: an invoice left off the list loses its share.",
-  "POST /api/service-orders/:id/returns/:rid/scrap": "The returned item is written off stock.",
-  "POST /api/announcements": "Everyone it is addressed to receives it.",
-  "POST /api/users": "The person is emailed a link to set their password.",
-  "POST /api/users/invite": "The invite email is sent to that address.",
-  "PUT /api/kv-config/settings-company-hookka": "These details are printed on every invoice and payment voucher.",
-  "PUT /api/kv-config/settings-company-ohana": "These details are printed on every invoice and payment voucher.",
-  "POST /api/organisations": "These details are printed on every document.",
-  "PATCH /api/organisations/:id": "These details are printed on every document.",
-  "POST /api/production-orders/packing-rack-tokens": "Anyone who has one of the rack QR links can write rack numbers.",
-  "POST /api/meetings/links": "A booking link for staff of the group companies is made.",
-  "POST /api/mail-center/access": "Whoever can read the mailbox can also receive password-reset emails sent to it.",
-  "POST /api/mail-center/addresses": "Whoever can read the mailbox can also receive password-reset emails sent to it.",
-  "PATCH /api/mail-center/addresses/:id": "Whoever can read the mailbox can also receive password-reset emails sent to it.",
-  "PUT /api/mail-center/scope-level": "Whoever can read a mailbox can also receive password-reset emails sent to it.",
-};
-
 // ── field labels ────────────────────────────────────────────────────────────
 
 /** Labels the screens use, for the codes a plain split would get wrong. */
