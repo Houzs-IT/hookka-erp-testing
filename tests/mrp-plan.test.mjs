@@ -73,8 +73,11 @@ test("every job-card completion path deducts per WIP, not only Fab Cut", () => {
   assert.doesNotMatch(helpers, /if \(updated\.departmentCode === "FAB_CUT"\) \{\s*try \{\s*const rm = await consume/);
   assert.match(helpers, /results = await consumeRawMaterials\(/);
   const scans = readFileSync(new URL("../src/api/routes/production-orders.ts", import.meta.url), "utf8");
-  // all four scan completion sites (postJobCardLabor) also deduct RM
-  assert.equal((scans.match(/await consumeRmForScannedJc\(/g) ?? []).length, 4);
+  // every scan completion site books its card through one function, which deducts RM
+  assert.equal((scans.match(/await postScannedCard\(/g) ?? []).length, 4);
+  const shared = readFileSync(new URL("../src/api/lib/scan-completion.ts", import.meta.url), "utf8");
+  assert.match(shared, /async function postCardCosts\([\s\S]*?consumeRawMaterialsForJobCard\(/);
+  assert.match(shared, /function postScannedCard\([\s\S]*?await postCardCosts\(/);
 });
 
 test("a PO deducted under the old whole-PO rule is never deducted again", () => {

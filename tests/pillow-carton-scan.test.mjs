@@ -16,8 +16,12 @@ test("scan-complete packs the order's other pillows when a pillow's PACKING card
   assert.match(fn, /status NOT IN \('COMPLETED','TRANSFERRED','BLOCKED','CANCELLED'\)/);
   assert.match(fn, /status NOT IN \('CANCELLED','ON_HOLD'\)/);
   // each card goes through the normal completion side effects
-  for (const call of ["recordScanEvents(", "applyWipInventoryChange(", "postJobCardLabor(", "recomputePoStatusAndProgress(", "postProductionOrderCompletion(", "cascadePoCompletionToSO("]) {
+  for (const call of ["recordScanEvents(", "postScannedCard(", "settleScannedOrder("]) {
     assert.ok(fn.includes(call), `fan-out runs ${call}`);
+  }
+  const steps = readFileSync("src/api/lib/scan-completion.ts", "utf8");
+  for (const call of ["applyWipInventoryChange(", "postJobCardLabor(", "recomputePoStatusAndProgress(", "postProductionOrderCompletion(", "cascadePoCompletionToSO("]) {
+    assert.ok(steps.includes(call), `the shared steps run ${call}`);
   }
   assert.ok(fn.indexOf("ensureJobCardCompletedAt(db)") < fn.indexOf("UPDATE job_cards"));
 });
