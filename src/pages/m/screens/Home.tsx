@@ -62,7 +62,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { formatCurrency, todayYmdMY } from "@/lib/utils";
+import { formatCurrency, monthYmdMY, todayYmdMY } from "@/lib/utils";
 import { stateKpiTile, type StateKpis } from "@/pages/dashboards/dashboard-widgets-lib";
 import { getCurrentUser } from "@/lib/auth";
 import {
@@ -227,7 +227,7 @@ type DoStatsResp = { valueByStatus?: Record<string, number> };
 
 /** Current "YYYY-MM" — the period selector's default + the dashboard's
  * Command Center period. */
-const CUR_YM = new Date().toISOString().slice(0, 7);
+const CUR_YM = monthYmdMY();
 
 /** Short month labels used by the period-selector chip and picker. */
 const MONTHS_SHORT = [

@@ -820,7 +820,7 @@ app.get("/", async (c) => {
     otif = await collectOnTimeDelivery(
       c.var.DB,
       dayKey(first) ?? "1970-01-01",
-      dayKey(new Date().toISOString())!,
+      todayYmdMY(),
     );
   } catch {
     // Leave it EMPTY_ON_TIME: onTimePct null, which every renderer must show
@@ -939,7 +939,7 @@ app.get("/", async (c) => {
     e.received += num(it.receivedQty);
   }
 
-  const todayKey = dayKey(new Date().toISOString())!;
+  const todayKey = todayYmdMY();
   const daysLate = (expected: string | null): number | null => {
     const e = dayKey(expected);
     if (!e) return null;
