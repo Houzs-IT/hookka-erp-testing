@@ -1,5 +1,6 @@
 # R&D / New-Model Development — Module Guide
 
+> **Last verified: 2026-12-25**: only the `rd-projects.ts` line refs below this block, re-read after the slim list payload. The older notes here keep the numbers of their own date.
 > **Last verified: 2026-10-16** (branch `fix/po-list-cache-main`, to `main`): only the `src/api/worker.ts` / `production-orders.ts` line refs, shifted by the list ETag change and re-read at their new lines. Nothing else re-checked.
 > **Last verified: 2026-08-19** against `src/api/routes/rd-projects.ts` (2,261 lines),
 > `src/api/routes/rd-team-members.ts`, `src/pages/rd/{index,detail,maintenance}.tsx`,
@@ -31,11 +32,11 @@ Tracks new-model development as **R&D Projects** moving through a staged pipelin
   - `/rd/maintenance` → `src/pages/rd/maintenance.tsx:94` (`RDMaintenancePage` — R&D Team Members CRUD grid)
   - Health-scoring helper (non-page) → `src/pages/rd/health.ts:63` (`getProjectHealth`)
 - API routes (mounted in `src/api/worker.ts:1388-1389`)
-  - Full R&D lifecycle → `src/api/routes/rd-projects.ts` (2261 lines): CRUD + status transitions + pricing + material issuance + labour hours
+  - Full R&D lifecycle → `src/api/routes/rd-projects.ts` (2283 lines): CRUD + status transitions + pricing + material issuance + labour hours
   - R&D Team Members CRUD (feeds labour cost) → `src/api/routes/rd-team-members.ts` (305 lines)
 
 ## Data model
-- `rd_projects` — project header (status, type, pricing targets, actualCost). `milestones` / `production_bom` / `labour_logs` / `material_issuances` are legacy JSON TEXT columns. `production_bom` is **backend-live but UI-dead**: `rowToProject` parses it (`:136`), create INSERTs it (`:432`) and PUT persists it (`:587-592`), yet no file under `src/pages/` references it.
+- `rd_projects` — project header (status, type, pricing targets, actualCost). `milestones` / `production_bom` / `labour_logs` / `material_issuances` are legacy JSON TEXT columns. `production_bom` is **backend-live but UI-dead**: `rowToProject` parses it (`:138`), create INSERTs it (`:450`) and PUT persists it (`:609-614`), yet no file under `src/pages/` references it.
 - `rd_prototypes` — prototype records (split in UI by Improvements / Defects).
 - `rd_material_issuances` — table-backed issuance log; the source of truth for `actualCost`.
 - `rd_labour_hours` — per-member logged hours (JOINed to `rd_team_members` for cost).
@@ -45,10 +46,10 @@ Tracks new-model development as **R&D Projects** moving through a staged pipelin
 
 ## Core flows
 1. **Create project** — `app.post("/")` `rd-projects.ts:400`. Seeds `milestones` from the stage list; writes pricing-target snake_case cols. Surfaced from `CreateProjectDialog` (`index.tsx:986`).
-2. **Status transitions** — dedicated endpoints, NOT raw PUT: start `:796` (sets `status=ACTIVE`, `started_at`), hold `:862`, resume `:915`, complete `:976`, move-to-draft `:1038` (clears `started_at`), reopen `:1098`. Status model: DRAFT / ACTIVE / ON_HOLD / COMPLETED / CANCELLED.
-3. **Issue material** — `app.post("/:id/issue-material")` `rd-projects.ts:1179` (and issuances `:1403`, batch `:1555`). Inserts `stock_movements` (`:1224`, `:1460`, `:1699`), inserts `rd_material_issuances`, then recomputes `actualCost` from the table sum (`UPDATE rd_projects SET actualCost` at `:1281`, `:1512`, `:1768` — one per entry point).
-4. **Reverse issuance** — `app.delete("/:id/issuances/:issuanceId")` `rd-projects.ts:1829`. Reversing `stock_movement` (`:1852`) + deletes the issuance row + recomputes `actualCost` (`:1883`).
-5. **Labour cost** — `computeLabourCostSummary` `rd-projects.ts:259` derives `laborCostSen` (FT hours*rate) + `partTimeFixedCostSen` (distinct PT `monthlyFixedCostSen`); `manual_labour_cost_sen` overrides via `app.patch("/:id/labour-cost")` `:2172`. Log via `app.post("/:id/labour-hours")` `:2048`.
+2. **Status transitions** — dedicated endpoints, NOT raw PUT: start `:818` (sets `status=ACTIVE`, `started_at`), hold `:884`, resume `:937`, complete `:998`, move-to-draft `:1060` (clears `started_at`), reopen `:1120`. Status model: DRAFT / ACTIVE / ON_HOLD / COMPLETED / CANCELLED.
+3. **Issue material** — `app.post("/:id/issue-material")` `rd-projects.ts:1179` (and issuances `:1425`, batch `:1577`). Inserts `stock_movements` (`:1246`, `:1482`, `:1721`), inserts `rd_material_issuances`, then recomputes `actualCost` from the table sum (`UPDATE rd_projects SET actualCost` at `:1303`, `:1534`, `:1790` — one per entry point).
+4. **Reverse issuance** — `app.delete("/:id/issuances/:issuanceId")` `rd-projects.ts:1829`. Reversing `stock_movement` (`:1874`) + deletes the issuance row + recomputes `actualCost` (`:1905`).
+5. **Labour cost** — `computeLabourCostSummary` `rd-projects.ts:261` derives `laborCostSen` (FT hours*rate) + `partTimeFixedCostSen` (distinct PT `monthlyFixedCostSen`); `manual_labour_cost_sen` overrides via `app.patch("/:id/labour-cost")` `:2194`. Log via `app.post("/:id/labour-hours")` `:2070`.
 
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
@@ -67,25 +68,25 @@ Tracks new-model development as **R&D Projects** moving through a staged pipelin
 | start/hold/resume/complete/move-to-draft/reopen | `rd-projects.ts:818 / 884 / 937 / 998 / 1060 / 1120` | Status transitions (keep audit + started_at consistent) |
 | `app.post("/:id/issue-material")` | `src/api/routes/rd-projects.ts:1179` | Issue material → stock_movements + actualCost |
 | `app.delete("/:id/issuances/:issuanceId")` | `src/api/routes/rd-projects.ts:1829` | Reverse issuance (clean rollback) |
-| `computeLabourCostSummary` | `src/api/routes/rd-projects.ts:259` | FT-hourly + PT-fixed labour summary |
+| `computeLabourCostSummary` | `src/api/routes/rd-projects.ts:261` | FT-hourly + PT-fixed labour summary |
 | `app.patch("/:id/labour-cost")` | `src/api/routes/rd-projects.ts:2194` | Set/clear manual labour override |
 | R&D Team Members CRUD | `src/api/routes/rd-team-members.ts:61 / 77 / 180 / 275` | GET / POST / PUT / DELETE |
 
 ## Gotchas
-- **Material issuance is an inventory cascade, not a log.** It writes real `stock_movements` (`rd-projects.ts:1224, 1460, 1699, 1852`) and updates `rd_projects.actualCost`. Issue/reversal must roll back cleanly or you get orphan `stock_movements` with no matching issuance row.
-- **PART_TIME labour contributes 0 to the per-hour bucket — intentional.** FT rows add `hours*hourlyRateSen`; PT is a flat `monthlyFixedCostSen` retainer surfaced as a separate "Total Fixed Cost" line (`computeLabourCostSummary` `rd-projects.ts:259`, comment block `:230-258`). Don't "fix" PT contributing 0.
+- **Material issuance is an inventory cascade, not a log.** It writes real `stock_movements` (`rd-projects.ts:1246, 1482, 1721, 1874`) and updates `rd_projects.actualCost`. Issue/reversal must roll back cleanly or you get orphan `stock_movements` with no matching issuance row.
+- **PART_TIME labour contributes 0 to the per-hour bucket — intentional.** FT rows add `hours*hourlyRateSen`; PT is a flat `monthlyFixedCostSen` retainer surfaced as a separate "Total Fixed Cost" line (`computeLabourCostSummary` `rd-projects.ts:261`, comment block `:232-260`). Don't "fix" PT contributing 0.
 - **Stage labels are project-type dependent** — `getStageLabels` (`detail.tsx:82`) returns different labels for IMPROVEMENT and CLONE. CLONE projects also surface a clone-source card + `sourcePriceSen`.
-- **Change status via the transition endpoints, not a raw PUT** — start/hold/resume/complete/move-to-draft/reopen keep the audit trail + `started_at` consistent. PUT deliberately does NOT own `actualCost` (`rd-projects.ts:576-580`); the issuance endpoints recompute it.
+- **Change status via the transition endpoints, not a raw PUT** — start/hold/resume/complete/move-to-draft/reopen keep the audit trail + `started_at` consistent. PUT deliberately does NOT own `actualCost` (`rd-projects.ts:599-603`); the issuance endpoints recompute it.
 - **The DB columns are ALL snake_case; the camelCase you see in `rd-projects.ts` SQL is an alias** that `column-rename-map.json` rewrites (`actualCost`→`actual_cost`, `productCategory`→`product_category`, `projectType`→`project_type`, `productionBOM`→`production_bom`, …). The pricing-target cols (`target_selling_price_sen`, `target_material_cost_sen`, `started_at`, `manual_labour_cost_sen`) have no alias and are written snake_case directly. Prefer snake_case for new columns; a new camelCase write column needs a `column-rename-map.json` entry or it silently 400s.
-- **`milestones` / `production_bom` are legacy JSON TEXT on `rd_projects`, not tables.** `production_bom` has **no UI** — no file under `src/pages/` mentions it — but it is NOT dead code: the route still parses (`:136`), inserts (`:432`) and updates (`:587-592`) it, so a write that drops it will silently blank the column. (An earlier version of this guide pointed at "leftover comment markers" in `detail.tsx`; there are none.)
-- **Graceful degrade when `rd_labour_hours` is missing** (migration 0098 not yet applied) — `computeLabourCostSummary` returns a zeroed summary rather than 500ing (`rd-projects.ts:286`).
-- **No automated tests cover R&D** — verify lifecycle + issuance changes manually on prod (read AND write path) before shipping.
+- **`milestones` / `production_bom` are legacy JSON TEXT on `rd_projects`, not tables.** `production_bom` has **no UI** — no file under `src/pages/` mentions it — but it is NOT dead code: the route still parses (`:138`), inserts (`:450`) and updates (`:609-614`) it, so a write that drops it will silently blank the column. (An earlier version of this guide pointed at "leftover comment markers" in `detail.tsx`; there are none.)
+- **Graceful degrade when `rd_labour_hours` is missing** (migration 0098 not yet applied) — `computeLabourCostSummary` returns a zeroed summary rather than 500ing (`rd-projects.ts:288`).
+- **Only the list payload has a test** (`tests/rd-list-slim.test.mjs`) — verify lifecycle + issuance changes manually on prod (read AND write path) before shipping.
 
 ## Common tasks (mini-playbook)
-- **Add a field to a project** → snake_case column (+ `column-rename-map.json` if camelCase); persist in `app.post("/")` (`rd-projects.ts:400`) and `app.put("/:id")` (`:543`); surface in `rowToProject` (`:115`); render in `detail.tsx:226` and the Edit Project modal (`detail.tsx:2454`).
-- **Add / change a status transition** → add a dedicated `app.post("/:id/<action>")` endpoint alongside `:796-1098`; keep `started_at` + audit consistent; wire a status button in the action block at `detail.tsx:1795-1860` (handlers `handleComplete` `:450`, `handleHold` `:483`, `handleResume` `:489`). Never mutate status via raw PUT.
-- **Touch material issuance** → edit `issue-material` (`:1157`) / issuances (`:1403`) / reversal (`:1807`); ALWAYS pair the `stock_movements` write with the `rd_material_issuances` row and the `actualCost` recompute — all three or none.
-- **Adjust labour cost rules** → change `computeLabourCostSummary` (`rd-projects.ts:259`); team-member rates live in `rd-team-members.ts` (GET `:61` / POST `:77` / PUT `:180` / DELETE `:275`) + grid `maintenance.tsx:94`.
+- **Add a field to a project** → snake_case column (+ `column-rename-map.json` if camelCase); persist in `app.post("/")` (`rd-projects.ts:400`) and `app.put("/:id")` (`:561`); surface in `rowToProject` (`:117`); render in `detail.tsx:226` and the Edit Project modal (`detail.tsx:2454`).
+- **Add / change a status transition** → add a dedicated `app.post("/:id/<action>")` endpoint alongside `:818-1120`; keep `started_at` + audit consistent; wire a status button in the action block at `detail.tsx:1795-1860` (handlers `handleComplete` `:450`, `handleHold` `:483`, `handleResume` `:489`). Never mutate status via raw PUT.
+- **Touch material issuance** → edit `issue-material` (`:1179`) / issuances (`:1425`) / reversal (`:1829`); ALWAYS pair the `stock_movements` write with the `rd_material_issuances` row and the `actualCost` recompute — all three or none.
+- **Adjust labour cost rules** → change `computeLabourCostSummary` (`rd-projects.ts:261`); team-member rates live in `rd-team-members.ts` (GET `:61` / POST `:77` / PUT `:180` / DELETE `:275`) + grid `maintenance.tsx:94`.
 - **Change project health scoring** → `getProjectHealth` / `getMilestoneHealth` (`health.ts:63 / 103`); chips render via `ProjectHealthChips` (`index.tsx:131`).
 
 ## Related modules
