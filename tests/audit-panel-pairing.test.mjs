@@ -76,6 +76,7 @@ test("customers, suppliers and consignment orders are watched", () => {
     '"/api/suppliers/:id", watchWrites(["PUT", "DELETE"]',
     '"/api/consignment-orders/:id", watchWrites(["PUT", "DELETE"]',
     '"/api/consignment-orders/:id/hub", watchWrites(["PATCH"]',
+    '"/api/customer-crm/onboarding", watchWrites(["PUT"]',
   ]) {
     assert.ok(registry.includes(line), `entity-audit-routes.ts lost: ${line}`);
   }
