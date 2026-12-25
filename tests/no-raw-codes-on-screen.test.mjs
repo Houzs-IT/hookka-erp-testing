@@ -107,4 +107,6 @@ test("the leftover sites show words", () => {
     return patterns.filter((p) => p.test(src)).map((p) => `${file}: ${p}`);
   });
   assert.deepEqual(raw, [], "use statusLabel() / deptLabel() from @/lib/status-labels");
+  // The grid's value filter and Excel export read filterAccessor, not render.
+  assert.match(readFileSync("src/pages/quality.tsx", "utf8"), /key: "department",[^\n]*filterAccessor: \(row\) => deptLabel\(row\.department\)/);
 });
