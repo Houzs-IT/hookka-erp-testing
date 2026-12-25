@@ -172,7 +172,7 @@ export default function SequenceUnlocksPage() {
               key={d}
               size="sm"
               variant={d === days ? "default" : "outline"}
-              onClick={() => setParams({ days: String(d) })}
+              onClick={() => setParams({ days: String(d) }, { replace: true })}
             >
               {d}d
             </Button>

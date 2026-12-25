@@ -9,6 +9,7 @@
 // PO down), Mark Arrived, Edit Quantities, shipment / landed-cost editing,
 // purchase returns (all desktop; owner 2026-10-21).
 // ===========================================================================
+import { FullPageButton } from "../../components/FullPageButton";
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Ban, Coins, Download, FileText, Files, Package, Pencil, Receipt, Ship, Warehouse, type LucideIcon } from "lucide-react";
@@ -245,7 +246,8 @@ export function GrnDetail({ id }: { id: string }) {
               })}
             </div>
 
-            <KvSection icon={Ship} title="Shipment" note={shipment.length ? "Edited on desktop." : "No shipment details."} rowsList={shipment} />
+            <KvSection icon={Ship} title="Shipment" note={shipment.length ? "" : "No shipment details."} rowsList={shipment} />
+            <FullPageButton to={`/procurement/grn/${encodeURIComponent(id)}`} label="Shipment and landed cost" />
             {lc ? (
               <KvSection
                 icon={Coins}

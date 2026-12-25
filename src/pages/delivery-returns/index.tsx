@@ -147,11 +147,11 @@ export default function DeliveryReturnsPage() {
           initialDoId={createFrom}
           onClose={() => {
             setShowCreate(false);
-            if (createFrom) setSearchParams({});
+            if (createFrom) setSearchParams({}, { replace: true });
           }}
           onCreated={(id) => {
             setShowCreate(false);
-            if (createFrom) setSearchParams({});
+            if (createFrom) setSearchParams({}, { replace: true });
             refresh();
             // The source DO's detail page now lists its returns
             // (GET /api/delivery-orders/:id → linkedReturns), so its cached

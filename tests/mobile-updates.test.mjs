@@ -66,9 +66,9 @@ test("Phase 6 D6-H3: a module record link opens the record, not the list", () =>
   assert.equal(toMobilePath("/mail-center/t-1"), "/m/mail-center/t-1");
   // literal desktop sub-routes and deeper paths are not record ids
   assert.equal(toMobilePath("/procurement/create"), null);
-  assert.equal(toMobilePath("/procurement/grn"), null);
-  assert.equal(toMobilePath("/sales/new"), "/m/sales");
-  assert.equal(toMobilePath("/sales/abc/edit"), "/m/sales");
+  assert.equal(toMobilePath("/procurement/grn"), "/m/procurement?sec=grn");
+  assert.equal(toMobilePath("/sales/new"), null);
+  assert.equal(toMobilePath("/sales/abc/edit"), null, "the edit form is the full page");
   assert.equal(toMobilePath("/sales/%2e%2e"), null);
 });
 
@@ -118,7 +118,6 @@ test("unsafe or unknown links never navigate", () => {
     "/m/sales/%2e%2e/%2e%2e/admin",
     "/m/sales/%E0%A4%A",
     "/quality",
-    "/settings/users",
     "/sales\n/x",
   ]) {
     assert.equal(toMobilePath(bad), null, String(bad));
@@ -188,7 +187,7 @@ test("no announcement read / ack write anywhere in Updates or the list", () => {
 
 test("links go through toMobilePath, never straight to navigate(n.link)", () => {
   assert.doesNotMatch(updates, /navigate\(n\.link\)/);
-  assert.match(updates, /const target = toMobilePath\(n\.link\);/);
+  assert.match(updates, /const target = noticeTarget\(n\.link\);/);
 });
 
 test("explicit loading, error, empty and no-results states", () => {
@@ -452,7 +451,7 @@ test("Phase 6 D6-H4: a phone opening a desktop url keeps its record, list or das
   assert.equal(to("/dashboard", "?tab=operations"), "/m?view=operations");
   assert.equal(to("/dashboard", "?tab=people"), "/m?view=people");
   assert.equal(to("/dashboard", ""), "/m");
-  assert.equal(to("/finance/forecast", ""), "/m");
+  assert.equal(to("/finance/forecast", ""), null);
   assert.equal(to("/dashboard", "?tab=../x"), "/m");
 });
 
@@ -461,7 +460,9 @@ test("BUG-2026-12-14-834: a voucher approval reminder opens that voucher, tapped
   assert.equal(toMobilePath(pvRemindLink("pv-abc123")), "/m/finance/vouchers/pv-abc123");
   assert.equal(phoneTargetForDesktopPath("/accounting", "?tab=payments&pv=pv-abc123"), "/m/finance/vouchers/pv-abc123");
   assert.equal(toMobilePath("/accounting?tab=payments&pv=a%2F..%2Fb"), "/m/finance/vouchers/a%2F..%2Fb", "the id stays one segment");
-  for (const link of ["/accounting", "/accounting?tab=payments", "/accounting?tab=receipts&pv=x", "/accounting?tab=payments&pv=..", "//evil/accounting?tab=payments&pv=x"]) {
+  assert.equal(toMobilePath("/accounting"), "/m/finance/overview");
+  assert.equal(toMobilePath("/accounting?tab=payments&pv=.."), "/m/finance/vouchers");
+  for (const link of ["/accounting?tab=receipts&pv=x", "//evil/accounting?tab=payments&pv=x"]) {
     assert.equal(toMobilePath(link), null, link);
   }
 });

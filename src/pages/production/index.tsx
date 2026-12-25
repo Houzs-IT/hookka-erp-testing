@@ -1,4 +1,7 @@
 import { useDebounced } from "@/pages/m/lib/use-debounced";
+import { onPhonePage } from "@/lib/phone-page";
+import { DeptPhone } from "./dept-phone";
+import { beforeDone } from "./dept-phone-rows";
 import { specialWords } from "../../lib/special-order-surcharge";
 import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage, sheetHeadingNote, sheetIsWaiting, type RowsSource } from "./sheet-search";
 import { createSheetEdits, type SheetEdit } from "./sheet-edits";
@@ -60,7 +63,7 @@ import {
 import { labelPrintCss } from "@/lib/label-print-css";
 import { type SequenceCard, type SequenceBlocker } from "@/api/lib/sequence-lock";
 import { coveringFabCut, enforcedSequenceBlockers, isMergedFabCut, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
-import { asSequenceLockRefusal, type SequenceLockRefusal } from "@/lib/sequence-unlock";
+import { asSequenceLockRefusal, departmentName, type SequenceLockRefusal } from "@/lib/sequence-unlock";
 import { SequenceUnlockDialog } from "@/components/sequence-unlock-dialog";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
 
@@ -1630,7 +1633,8 @@ export default function ProductionPage({
   // report its own rows once it mounts. Without this, stale rows from the
   // previous dept would briefly filter the QR tile row to an empty set.
   /* eslint-disable react-hooks/set-state-in-effect -- reset mirror on tab change */
-  useEffect(() => { setGridFilteredDeptRows(null); }, [activeTab]);
+  // The phone list reports its own rows, and reports before this effect runs.
+  useEffect(() => { if (!onPhonePage()) setGridFilteredDeptRows(null); }, [activeTab]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // Batch-action selection state — populated when the operator ticks the
@@ -1906,6 +1910,9 @@ export default function ProductionPage({
   const { hasPermission } = usePermissions();
   // R7 - same (resource, action) POST /production-orders/stock enforces.
   const canCreateStockPO = hasPermission("production-orders", "create");
+  // A department page on a phone has its own card list; the computer's buttons and filters sit behind "More".
+  const phoneDept = mode === "dept" && onPhonePage();
+  const [phoneTools, setPhoneTools] = useState(false);
   const canSendNotice = hasPermission("announcements", "create");
   // Print Schedule mode toggle. "detailed" → handlePrintSchedule (one row
   // per PO/JC). "total" → handlePrintTotalListing (rows merged on
@@ -4056,6 +4063,31 @@ export default function ProductionPage({
         `Due date applied to ${siblings.length} ${activeTab.replace(/_/g, " ")} WIP cards of ${row.soId}`,
       );
     }
+  };
+
+  // Phone "Undo done": give back what the card was before. Known for a card finished on this screen,
+  // else read from the card's history.
+  const beforeDoneRef = useRef(new Map<string, { status: DeptRow["status"]; completedDate: string }>());
+  const undoDone = async (row: DeptRow) => {
+    let was = beforeDoneRef.current.get(row.jobCardId);
+    if (!was) {
+      try {
+        const res = await fetch(`/api/job-cards/${encodeURIComponent(row.jobCardId)}/events?limit=100`);
+        const j = (await res.json()) as { success?: boolean; data?: Parameters<typeof beforeDone>[0] };
+        if (!res.ok || !j.success || !j.data) throw new Error("no history");
+        const before = beforeDone(j.data);
+        was = {
+          status: (before?.status ?? (row.piecesDone > 0 ? "IN_PROGRESS" : "WAITING")) as DeptRow["status"],
+          completedDate: before && !before.dateWasSet ? row.completedDate : "",
+        };
+      } catch {
+        toast.error("Could not read what this job was before. Nothing was changed. Try again.");
+        return;
+      }
+    }
+    beforeDoneRef.current.delete(row.jobCardId);
+    patchJobCard(row.poId, row.jobCardId, { status: was.status as JobCard["status"], completedDate: was.completedDate });
+    markRowCompletedVisible(row.id, false);
   };
 
   const renderDueCell = (row: DeptRow) =>
@@ -7181,7 +7213,12 @@ export default function ProductionPage({
           )}
         </div>
       )}
-      {/* Header */}
+      {phoneDept && (
+        <button type="button" className="ml-auto block min-h-11 rounded-lg border border-[#D8D1C3] bg-white px-4 text-sm font-semibold text-[#374151]" aria-expanded={phoneTools} onClick={() => setPhoneTools((v) => !v)}>
+          {phoneTools ? "Hide tools" : "More"}
+        </button>
+      )}
+      {(!phoneDept || phoneTools) && (
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-bold text-[#1F1D1B]">Production Tracking</h1>
@@ -7272,6 +7309,7 @@ export default function ProductionPage({
               See the QR Stickers section render around line 6064. */}
         </div>
       </div>
+      )}
 
       {/* Filter bar — applies to Overview matrix AND all dept sub-tabs.
           While the response is in-flight the page shows a spinner below.
@@ -7305,6 +7343,7 @@ export default function ProductionPage({
           )}
         </div>
       )}
+      {(!phoneDept || phoneTools) && (
       <div className="rounded-lg border border-[#E6E0D9] bg-white p-3 flex flex-wrap gap-2 items-center">
         <input
           type="text"
@@ -7492,6 +7531,7 @@ export default function ProductionPage({
         {activeTab === "ALL" && overviewViewToggle}
         {activeTab === "ALL" && overviewView === "cards" && overviewStageStrip}
       </div>
+      )}
 
       {/* Active overdue-filter banner. Owner request 2026-06-23: clicking an
           overdue chip now FILTERS THE GRID BELOW (instead of popping a separate
@@ -7597,7 +7637,40 @@ export default function ProductionPage({
       )}
 
       {/* Dept view: Production Sheet-style DataGrid (sort/filter/resize built in) */}
-      {activeTab !== "ALL" && activeDept && (
+      {phoneDept && activeDept && (
+        <DeptPhone
+          key={activeTab}
+          name={activeDept.name}
+          rows={deptRows}
+          today={todayYmdMY()}
+          waiting={sheetWaiting}
+          emptyText={sheetEmptyMessage({ dept: activeDept.name, typed: gridSearch, asked: numberTerm, loading: sheetWaiting, searching: finding, failed: !!findError, unread: sheetUnread })}
+          canEdit={hasPermission("production-orders", "update")}
+          workers={deptWorkers}
+          fmtDate={fmtShortDate}
+          unread={sheetUnread}
+          search={gridSearch}
+          onSearch={setGridSearch}
+          onShown={setGridFilteredDeptRows}
+          waitingFor={(row) => [...new Set((blockersByJc.get(row.jobCardId) ?? []).map((b) => departmentName(b.departmentCode)))]}
+          racks={activeTab === "PACKING" ? rackOptions : null}
+          onRack={(row, rack) => void patchRack(row.poId, row.jobCardId, rack)}
+          onDue={applyDueDateBound}
+          onDone={(row) => {
+            beforeDoneRef.current.set(row.jobCardId, { status: row.status, completedDate: row.completedDate });
+            patchJobCard(row.poId, row.jobCardId, { completedDate: row.completedDate || todayYmdMY(), status: "COMPLETED" });
+            markRowCompletedVisible(row.id, true);
+          }}
+          onUndo={(row) => void undoDone(row)}
+          onPerson={(row, slot, name) => {
+            const id = workers.find((w) => w.name === name)?.id ?? null;
+            patchJobCard(row.poId, row.jobCardId, slot === 1 ? { pic1Id: id, pic1Name: name } : { pic2Id: id, pic2Name: name });
+          }}
+          onSent={(row) => patchJobCard(row.poId, row.jobCardId, { distributedAt: row.distributedAt ? null : new Date().toISOString() })}
+          onOpenOrder={(row) => navigate(row.salesOrderId ? `/sales/${row.salesOrderId}` : `/consignment/${row.consignmentOrderId}`)}
+        />
+      )}
+      {!phoneDept && activeTab !== "ALL" && activeDept && (
         <div className="rounded-lg border border-[#E6E0D9] bg-white">
           <div className="px-4 py-2.5 border-b border-[#E6E0D9] bg-[#FAF8F4] flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-full bg-[#6B5C32]" />
@@ -8364,7 +8437,7 @@ export default function ProductionPage({
           richer Packing Sticker Preview below — each physical box carries its
           own piece-N-of-M numbering that differs between bedframes and
           sofas). Horizontally scrollable so the row stays one line. */}
-      {activeTab !== "ALL" && activeTab !== "PACKING" && (
+      {(!phoneDept || phoneTools) && activeTab !== "ALL" && activeTab !== "PACKING" && (
       <div className="rounded-lg border border-[#E6E0D9] bg-white">
         <div className="px-4 py-2.5 border-b border-[#E6E0D9] bg-[#FAF8F4] flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -8761,7 +8834,7 @@ export default function ProductionPage({
           per-PO, SF counts SO-wide per commit 3185b48). Upholstery uses
           the JC-based QR row above because its 1184 component JCs don't
           map 1:1 to 663 FG units. */}
-      {activeTab === "PACKING" && (
+      {(!phoneDept || phoneTools) && activeTab === "PACKING" && (
         <div className="rounded-lg border border-[#E6E0D9] bg-white">
           <div className="px-4 py-2.5 border-b border-[#E6E0D9] bg-[#FAF8F4] flex items-center justify-between">
             <div className="flex items-center gap-2">

@@ -24,7 +24,7 @@ is enforced by hand in the handler, not by the middleware.
 
 ## Entry points
 - Pages
-  - `/quality` → `src/pages/quality.tsx` (`QualityPage` — Pending / History / Templates tabs)
+  - `/quality` → `src/pages/quality.tsx` (`QualityPage` — Pending / History / Templates tabs); stages read in words (Goods received / In production / Before delivery) and the slot button reads "Make today's checks"
   - `/warehouse` → `src/pages/warehouse.tsx` (`WarehousePage` — Grid / Stock In-Out / History)
   - `/rack-scan` → `src/pages/rack-scan.tsx` (`RackScanPage` — mobile rack QR stock-in; per-piece)
   - `/do-scan` → `src/pages/do-scan.tsx` (`DoScanPage` — mobile DO sticker scan)

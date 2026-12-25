@@ -13,6 +13,7 @@
 //             its 400 text is shown as written.
 // Not on mobile: change role, edit profile, permission matrix, mailbox access, org chart.
 // ===========================================================================
+import { FullPageButton } from "../../components/FullPageButton";
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { CircleX, CloudOff, KeyRound, Link2Off, Lock, Shield, ShieldCheck, ShieldOff, SlidersHorizontal, UserCheck, UserRound, UserX } from "lucide-react";
@@ -183,7 +184,7 @@ export function AccountDetailScreen() {
   ) : summary.kind === "full" ? (
     <Note tone="ok" icon={ShieldCheck}>Full access (always).</Note>
   ) : summary.kind === "custom" ? (
-    <Note tone="info" icon={SlidersHorizontal}>Custom access — This account has its own permission list. Edit it on desktop.</Note>
+    <Note tone="info" icon={SlidersHorizontal}>Custom access — This account has its own permission list.<br /><FullPageButton to="/settings/users" label="Edit permissions" /></Note>
   ) : (
     <Note tone="neu" icon={Shield}>Follows the {roleChip(summary.role || a.role)} role.</Note>
   );

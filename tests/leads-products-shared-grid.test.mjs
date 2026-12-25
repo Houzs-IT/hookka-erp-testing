@@ -47,7 +47,7 @@ test("DataGrid: expandedRowKey + renderRowDetail draw one detail row under the o
 
 test("DataGrid: an open detail panel switches windowing off (rows are no longer one height)", () => {
   assert.match(GRID, /const detailOpen = !!renderRowDetail && expandedRowKey != null;/);
-  assert.match(GRID, /const windowing = virtualize && !detailOpen;/);
+  assert.match(GRID, /const windowing = virtualize && !detailOpen && !onPhonePage\(\);/);
   assert.match(GRID, /const virtualizationActive = windowing && !groupOn;/);
   assert.match(GRID, /if \(!windowing \|\| !groupOn\) return null;/, "the grouped windowed body follows it too");
 });
