@@ -963,7 +963,7 @@ export default function SalesOrderDetailPage() {
           action === "cancel" && (j.jcCascadeCount ?? 0) > 0
             ? ` · ${j.jcCascadeCount} job card(s) cancelled too`
             : "";
-        toast.success(`PO ${action}d → ${j.status}${cascadeNote}`);
+        toast.success(`PO ${action}d → ${statusLabel(null, j.status)}${cascadeNote}`);
         fetchOrder();
       } catch (e) {
         toast.error(

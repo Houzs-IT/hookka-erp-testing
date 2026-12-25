@@ -1079,7 +1079,7 @@ function HistoryTab() {
         width: "100px",
         render: (v) => v ? CATEGORY_LABEL[v as ItemCategory] : "—",
       },
-      { key: "department", label: "Dept", width: "120px" },
+      { key: "department", label: "Dept", width: "120px", render: (_v, row) => deptLabel(row.department) },
       { key: "subjectLabel", label: "Subject", render: (v, row) => v || row.subjectId || "—" },
       { key: "inspectorName", label: "Inspector", width: "140px" },
       {

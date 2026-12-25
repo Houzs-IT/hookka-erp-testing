@@ -43,7 +43,7 @@ import {
   X,
 } from "lucide-react";
 import { todayYmdMY } from "@/lib/utils";
-import { statusLabel } from "@/lib/status-labels";
+import { statusLabel, deptLabel } from "@/lib/status-labels";
 
 // ── API response types (mirror src/api/lib/compliance-report.ts) ────────────
 
@@ -940,9 +940,9 @@ function buildHookkaArticles(
     arts.push({
       key: "missingWipTimes", desk: "Data Desk",
       headline: `Data Gap: ${counts.missingWipTimes} Product${plS(counts.missingWipTimes)} Missing WIP Times`,
-      lead: `No standard minutes set for these jobs, so efficiency can't be measured — e.g. ${rows[0].productCode} at ${rows[0].departmentCode}.`,
+      lead: `No standard minutes set for these jobs, so efficiency can't be measured — e.g. ${rows[0].productCode} at ${deptLabel(rows[0].departmentCode)}.`,
       count: counts.missingWipTimes, score: 250 + counts.missingWipTimes,
-      records: rows.slice(0, 4).map((r) => ({ primary: r.productCode, secondary: `${r.departmentCode} · ${r.examplePoNo}` })),
+      records: rows.slice(0, 4).map((r) => ({ primary: r.productCode, secondary: `${deptLabel(r.departmentCode)} · ${r.examplePoNo}` })),
       total: rows.length, moreTo: "/products",
     });
   }

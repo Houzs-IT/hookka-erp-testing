@@ -1142,14 +1142,14 @@ function Msg({ text, children, icon: Icon }: { text: string; children?: ReactNod
         >
           <Icon size={22} strokeWidth={1.75} />
         </span>
-        <div role={failureRole(text)}>{text}</div>
+        <div>{text}</div>
         {children}
       </div>
     );
   }
   return (
     <div role={failureRole(text)} style={{ padding: "40px 18px", textAlign: "center", color: M.muted, fontSize: 14 }}>
-      <div role={failureRole(text)}>{text}</div>
+      <div>{text}</div>
       {children}
     </div>
   );

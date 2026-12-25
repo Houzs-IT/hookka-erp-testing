@@ -10496,7 +10496,7 @@ function LaborCostTab({
           )}
           {" "}Total incl. overhead = {formatCurrency(totalLaborCostSen)}.
           {" · "}
-          Revenue is recognized when items complete UPHOLSTERY ; labor at the day work happens.
+          Revenue counts on the day an item finishes Upholstery. Labour counts on the day the work is done.
           Per-row Department Revenue is the order&apos;s full value on the day this department&apos;s last card for it
           closes — the same figure as Dashboard › Department Revenue and Floor Live (each department books the full
           order, so rows do not add up to the total). Treat any single-month ratio as a leading indicator, not a closed P&amp;L.
