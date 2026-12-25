@@ -52,6 +52,26 @@ export function stemOf(filename) {
   return filename.replace(/\.js$/, "");
 }
 
+// Every screen downloads these three, so none of them may import the charts
+// library: one small shared module inside it is enough to pull in all of it.
+export function chartEdges(files) {
+  return Object.entries(files)
+    .filter(([name]) => /^(index|sidebar|WorkerLayout)-/.test(name))
+    .filter(([, code]) => /(from|import)\s*"\.\/charts-[^"]+\.js"/.test(code))
+    .map(([name]) => name);
+}
+
+async function checkChartEdges() {
+  const files = {};
+  for (const name of await readdir(ASSETS_DIR)) {
+    if (name.endsWith(".js")) files[name] = await readFile(join(ASSETS_DIR, name), "utf8");
+  }
+  const bad = chartEdges(files);
+  if (bad.length === 0) return;
+  console.error(`[bundle-size] FAIL: ${bad.join(", ")} imports the charts chunk. See codeSplitting in vite.config.ts.`);
+  process.exit(1);
+}
+
 async function collectStems() {
   let entries;
   try {
@@ -136,6 +156,7 @@ async function gate() {
     process.exit(2);
   }
 
+  await checkChartEdges();
   const baseline = await loadBaseline();
   const baselineChunks = baseline.chunks;
   const threshold = baseline.threshold ?? GROWTH_THRESHOLD;

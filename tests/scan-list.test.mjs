@@ -87,13 +87,28 @@ test("the precache cap holds the HTML's assets and the worker's", async () => {
   vm.runInNewContext(readFileSync("public/sw.js", "utf8"), {
     self: { location: { href: "http://x/sw.js" }, addEventListener: (k, f) => (on[k] = f) },
     caches: { open: async () => cache },
-    fetch: async (u) => ({ ok: true, text: async () => html, json: async () => (u === "/worker-assets.json" ? names("w", 40) : []) }),
+    fetch: async (u) => ({ ok: true, text: async () => html, json: async () => (u === "/worker-assets.json" ? names("w", 40) : u === "/m-assets.json" ? names("m", 400) : []) }),
     URL,
     setTimeout: () => 0,
   });
   on.message({ data: "PRECACHE_ASSETS", waitUntil: (p) => (done = p) });
   await done;
-  assert.equal(added.length, 100);
+  assert.equal(added.length, 100, "not on /m: the office phone's list is left alone");
+  assert.ok(!added.some((u) => u.startsWith("/assets/m")));
+
+  const mobile = [];
+  const m = {};
+  vm.runInNewContext(readFileSync("public/sw.js", "utf8"), {
+    self: { location: { href: "http://x/sw.js" }, addEventListener: (k, f) => (m[k] = f) },
+    caches: { open: async () => ({ add: async (u) => mobile.push(u) }) },
+    fetch: async (u) => ({ ok: true, text: async () => html, json: async () => names(u === "/m-assets.json" ? "m" : "w", u === "/m-assets.json" ? 400 : 40) }),
+    URL,
+    setTimeout: () => 0,
+  });
+  m.message({ data: "PRECACHE_ASSETS", source: { url: "http://x/m/sales" }, waitUntil: (p) => (done = p) });
+  await done;
+  assert.equal(mobile.length, 250);
+  assert.ok(mobile.includes("/assets/m0.js") && mobile.includes("/assets/w39.js"));
 });
 
 test("a read sticker buzzes before any request, and jsQR is asked for again", () => {

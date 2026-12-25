@@ -7,6 +7,7 @@
 // a word. So the first thing pinned here is that every key the document asks for
 // actually exists, in every language.
 // ---------------------------------------------------------------------------
+import "./worker-words.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

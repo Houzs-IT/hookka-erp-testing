@@ -17,7 +17,8 @@ const HAN = /[㐀-鿿＀-￯　-〿]/;
 const LOGO = /(Hookka|HOOKKA) 合家/g;
 
 const ALLOWED = new Map([
-  ["src/lib/worker-i18n.ts", "the worker phone opens in English; a worker may choose another language"],
+  ["src/lib/worker-i18n.ts", "the name of the Chinese choice in the language picker"],
+  ["src/lib/worker-lang-zh.json", "the worker phone opens in English; a worker may choose another language"],
   ["src/lib/lead-import.ts", "column names in the customer lists people upload"],
   ["src/api/routes/import-completion/date-fixes.ts", "names in the old completion sheets that are imported"],
   ["src/api/lib/translate-announcement.ts", "tells the translator which language to write"],

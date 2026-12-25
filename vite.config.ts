@@ -42,12 +42,12 @@ function stripCrossorigin(): Plugin {
 // as a `codeSplitting` group's `name()`. See the codeSplitting block below for
 // why the API had to change.
 // ───────────────────────────────────────────────────────────────────────────
-// The worker phone's Home and Scan screens with what they load, listed for the
-// service worker (public/sw.js) to cache after a deploy.
-function workerAssets(): Plugin {
-  const screens = /[\\/]src[\\/](layouts[\\/]WorkerLayout|pages[\\/]worker[\\/](index|scan))\.tsx$/
+// Lists what some screens load, for the service worker (public/sw.js) to cache
+// after a deploy. `lazy` also lists what those screens import on demand.
+function assetList({ fileName, screens, lazy }: { fileName: string; screens: RegExp; lazy: boolean }): Plugin {
   return {
-    name: 'worker-assets',
+    name: fileName,
+    enforce: 'post',
     generateBundle(_options, bundle) {
       const files = new Set<string>()
       const add = (file: string) => {
@@ -59,13 +59,26 @@ function workerAssets(): Plugin {
       for (const chunk of Object.values(bundle)) {
         if (chunk.type !== 'chunk' || !screens.test(chunk.facadeModuleId ?? '')) continue
         add(chunk.fileName)
-        // jsQR and ZXing, which the Scan screen loads when the camera opens.
-        chunk.dynamicImports.forEach(add)
+        if (lazy) chunk.dynamicImports.forEach(add)
       }
-      this.emitFile({ type: 'asset', fileName: 'worker-assets.json', source: JSON.stringify([...files].map((f) => `/${f}`)) })
+      this.emitFile({ type: 'asset', fileName, source: JSON.stringify([...files].map((f) => `/${f}`)) })
     },
   }
 }
+
+// The worker phone's Home and Scan screens; `lazy` brings jsQR and ZXing,
+// which the Scan screen loads when the camera opens.
+const workerAssets = () => assetList({
+  fileName: 'worker-assets.json',
+  screens: /[\\/]src[\\/](layouts[\\/]WorkerLayout|pages[\\/]worker[\\/](index|scan))\.tsx$/,
+  lazy: true,
+})
+// The office phone's shell and Home. Not its on-demand screens: that is the whole app.
+const mobileAssets = () => assetList({
+  fileName: 'm-assets.json',
+  screens: /[\\/]src[\\/]pages[\\/]m[\\/](MobileLayout|screens[\\/]dashboard[\\/]HomeDashboard)\.tsx$/,
+  lazy: false,
+})
 
 function vendorChunkOf(id: string): string | undefined {
   if (!id.includes('node_modules')) return
@@ -138,7 +151,7 @@ export default defineConfig({
   define: {
     __BUILD_ID__: JSON.stringify(Date.now().toString(36)),
   },
-  plugins: [react(), tailwindcss(), stripCrossorigin(), workerAssets()],
+  plugins: [react(), tailwindcss(), stripCrossorigin(), workerAssets(), mobileAssets()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -248,6 +261,10 @@ export default defineConfig({
               priority: 100,
               minSize: 0,
             },
+            // A group takes its modules' dependencies with it, so `charts` swallowed React and clsx, and every screen
+            // (worker phone too) then loaded all of recharts to reach them. These two claim them first.
+            { name: 'react-core', test: /node_modules[\\/](react|scheduler|clsx)[\\/]/, priority: 3, minSize: 0 },
+            { name: 'react-dom', test: /node_modules[\\/]react-dom[\\/]/, priority: 2, minSize: 0 },
             {
               // The former `manualChunks` callback, unchanged. rolldown wants
               // `string | null`; the callback returns `undefined` for "no

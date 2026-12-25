@@ -12,6 +12,7 @@
 // Plus the date default on the non-production request form, which used the
 // UTC date and so pre-filled YESTERDAY before 08:00 Malaysia time.
 // ---------------------------------------------------------------------------
+import { words } from './worker-words.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -24,13 +25,19 @@ const pages = readdirSync(resolve(process.cwd(), 'src/pages/worker'))
   .map((n) => `src/pages/worker/${n}`)
   .concat(['src/layouts/WorkerLayout.tsx']);
 
-// key → { en, ms, zh, my }
+// key → { en, ms, zh, my }: English from worker-i18n.ts, the rest from their files
 const entries = new Map();
 for (const m of dict.matchAll(/^\s*'([a-zA-Z0-9_.]+)':\s*\{([\s\S]*?)\},?\s*$/gm)) {
-  const vals = {};
-  for (const v of m[2].matchAll(/\b(en|ms|zh|my):\s*(['"`])((?:\\.|(?!\2).)*)\2/g)) vals[v[1]] = v[3];
+  const vals = { en: m[2].match(/\ben:\s*(['"`])((?:\\.|(?!\1).)*)\1/)?.[2] };
+  for (const lang of ['ms', 'zh', 'my']) vals[lang] = words[lang][m[1]];
   entries.set(m[1], vals);
 }
+
+test('no language file has a word the app does not know', () => {
+  for (const lang of ['ms', 'zh', 'my']) {
+    assert.deepEqual(Object.keys(words[lang]).filter((k) => !entries.has(k)), [], lang);
+  }
+});
 
 test('the dictionary parsed (sanity)', () => {
   assert.ok(entries.size > 200, `only ${entries.size} entries parsed`);
