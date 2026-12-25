@@ -3128,4 +3128,11 @@ fixed-row-height windowing is off there (`src/lib/phone-page.ts`). A phone butto
 that also has a phone screen uses `components/FullPageButton.tsx`. MRP has its own phone layout
 (`src/pages/planning/mrp-phone.tsx`, data and actions from `mrp.tsx`). Tablets are unchanged.
 
+Department pages (`src/pages/production/dept-phone.tsx`, late first; rules in `dept-phone-rows.ts`), Stock Adjustments
+(`src/pages/inventory/adjustments-phone.tsx`) and Stock Take (`stock-take-phone.tsx`) have their own phone layouts over
+the computer page's data and saves. The shared grid (`components/ui/data-grid.tsx`) shows one "Sort by", 50 rows then
+"Show 50 more", and keeps Columns, Views and Export behind "More". A card always shows the row's status. A sentence
+that explains a page sits behind `components/ui/info-note.tsx`. A page a phone user may not open says so on the page
+(`components/auth/NoAccess.tsx`); the computer still moves them home with a message.
+
 Not in this section (it ships separately): tablet routing to `/m`.
