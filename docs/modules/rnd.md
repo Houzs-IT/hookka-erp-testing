@@ -1,6 +1,5 @@
 # R&D / New-Model Development — Module Guide
 
-> **Last verified: 2026-12-25**: only the `rd-projects.ts` line refs below this block, re-read after the slim list payload. The older notes here keep the numbers of their own date.
 > **Last verified: 2026-10-16** (branch `fix/po-list-cache-main`, to `main`): only the `src/api/worker.ts` / `production-orders.ts` line refs, shifted by the list ETag change and re-read at their new lines. Nothing else re-checked.
 > **Last verified: 2026-08-19** against `src/api/routes/rd-projects.ts` (2,261 lines),
 > `src/api/routes/rd-team-members.ts`, `src/pages/rd/{index,detail,maintenance}.tsx`,
