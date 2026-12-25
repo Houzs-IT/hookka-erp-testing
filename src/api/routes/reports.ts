@@ -1024,8 +1024,8 @@ async function sendScheduled(c: Parameters<typeof dispatchReport>[0], kind: Repo
   });
 }
 
-// POST /api/internal/reports/due-trigger — the 15-minute cron
-// (.github/workflows/daily-reports.yml). Sends every report whose schedule on
+// POST /api/internal/reports/due-trigger — the 15-minute tick of
+// agent-heartbeat-worker (fallback: daily-reports.yml). Sends every report whose schedule on
 // Settings → Email Reports has a send time that has come due and not gone out.
 internal.post("/due-trigger", async (c) => {
   const authDenied = await authCron(c);

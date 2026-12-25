@@ -1,7 +1,31 @@
 # hookka-agent-heartbeat
 
-A tiny standalone Cloudflare **Cron Worker** that drives the ERP agent heartbeat
-reliably.
+A tiny standalone Cloudflare **Cron Worker** that drives the ERP agent heartbeat,
+list warming and the ERP's other timed jobs on time.
+
+## What it starts
+
+| Tick | What |
+|------|------|
+| `*/30` | agent heartbeat |
+| `*/5` | list warming, and the jobs in `src/jobs.ts` that are due |
+
+Timed jobs (`src/jobs.ts`, times in UTC; all are `POST` with body `{}` unless shown):
+
+| Job | When | Path |
+|-----|------|------|
+| waiting mails | every 5 min | `/api/internal/process-email-outbox` |
+| scan queue | every 15 min | `/api/internal/scan-queue-sweep` |
+| audit replay | every 30 min | `/api/internal/replay-audit-dlq` |
+| daily reports | every 15 min | `/api/internal/reports/due-trigger` |
+| automatic clock-out | 16:30, 18:00 | `/api/internal/auto-clockout` |
+| quality checks | 04:00, 08:00 | `/api/qc-pending/trigger` |
+| clock reminder | 00:00 `IN`, 10:00 `OUT` | `/api/push/clock-reminder` |
+
+GitHub's workflows for these keep their schedules as a fallback (GitHub starts
+them hours late), except `push-clock-reminder.yml`, which is manual only. A job
+that fails is logged with its name and status and marks the tick as failed; the
+others still run.
 
 ## Why
 
@@ -43,7 +67,12 @@ npx wrangler deploy
 npx wrangler secret put CRON_SECRET
 ```
 
-That's it. The cron (`*/30 * * * *`) starts firing on the next half-hour.
+The clock reminder also needs `npx wrangler secret put PUSH_CRON_SECRET` (the
+ERP's `PUSH_CRON_SECRET`); without it the worker skips that job and says so in
+the log. `.github/workflows/deploy-cron-worker.yml` does the deploy and both
+secrets from the repo secrets.
+
+That's it. The crons start firing on the next tick.
 
 ## Verify
 
@@ -66,7 +95,9 @@ every 30 min, and `agent_runs` rows should stop having multi-hour gaps.
 |------|-------|-------|
 | Cadence | `wrangler.toml` `[triggers] crons` | `*/30 * * * *` — tighter than hourly on purpose (prompt fallback + faster backlog drain); endpoint self-throttles real runs to 1h. |
 | Endpoint | `wrangler.toml` `[vars] HEARTBEAT_URL` | plain var, travels with the deploy |
+| Timed jobs | `src/jobs.ts`; `[vars] ERP_URL` | a test copy changes `ERP_URL`, `HEARTBEAT_URL` and `WARM_LISTS_URL` |
 | Secret | `wrangler secret put CRON_SECRET` | must equal the ERP's `CRON_SECRET`; never in the repo |
+| Secret | `wrangler secret put PUSH_CRON_SECRET` | clock reminder only |
 
 ## Rollback
 
@@ -74,5 +105,5 @@ every 30 min, and `agent_runs` rows should stop having multi-hour gaps.
 npx wrangler delete            # removes the worker + its cron entirely
 ```
 
-The GitHub Actions heartbeat keeps running, so deleting this only returns you to
-the old (unreliable) cadence — nothing else breaks.
+The GitHub Actions schedules keep running, so deleting this returns those jobs to
+GitHub's late starts. The clock reminder then stops: it has no GitHub schedule.

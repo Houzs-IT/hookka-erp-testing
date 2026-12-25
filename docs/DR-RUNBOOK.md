@@ -347,7 +347,8 @@ support.
 
 7. **Provision the Workers cron, or delete `daily-backup.ts`.** The
    scheduled handler has never fired. Either give it a sibling Worker
-   (`agent-heartbeat-worker/` is the working precedent) or stop
+   (`agent-heartbeat-worker/` is the working precedent: it starts the other
+   timed jobs, not this one) or stop
    describing it as the "always-on safety net".
 
 8. **Write `scripts/verify-journal-hash-chain.mjs`** — drill step 6
@@ -373,7 +374,7 @@ support.
 | `SUPABASE_PROD_URL`         | Supabase dashboard → Project Settings → Database → Pooler URL  | Must include `?sslmode=require`        |
 | `SUPABASE_PROJECT_REF`      | Slug from your Supabase project URL (`<ref>.supabase.co`)      | Public-ish but kept here for env parity |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase dashboard → Project Settings → API → service_role     | Treat like a root password; bypasses RLS |
-| `CRON_SECRET`               | Generate via `openssl rand -hex 32` once; mirror to CF Pages   | Required by qc-cron.yml + future MV-refresh worker |
+| `CRON_SECRET`               | Generate via `openssl rand -hex 32` once; mirror to CF Pages   | Used by the scheduled workflows and by `agent-heartbeat-worker/`, which starts the timed jobs (GitHub schedules are the fallback) |
 
 `gh secret set <NAME> --body "<value>"` for each.
 
