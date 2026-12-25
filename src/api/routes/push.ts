@@ -21,6 +21,7 @@ import { employedOnParams, employedOnSql } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { resolveWorkerToken } from "./worker-auth";
+import { clockReminderTargets } from "../lib/clock-reminder";
 import {
   sendPush,
   type PushPayload,
@@ -204,8 +205,9 @@ app.post("/unsubscribe", async (c) => {
 // ============================================================
 // POST /api/push/clock-reminder
 // Body: { kind: 'IN' | 'OUT' }  — Auth: x-push-secret == env.PUSH_CRON_SECRET.
-// Cron-driven (agent-heartbeat-worker); sends a clock-in/out reminder to every
-// subscribed worker. Guarded by the shared secret, NOT CSRF (server→server).
+// Cron-driven (agent-heartbeat-worker); sends a clock-in/out reminder to the
+// subscribed workers it is true for (lib/clock-reminder.ts). Guarded by the
+// shared secret, NOT CSRF (server→server).
 // ============================================================
 app.post("/clock-reminder", async (c) => {
   const expected = c.env.PUSH_CRON_SECRET;
@@ -236,8 +238,15 @@ app.post("/clock-reminder", async (c) => {
           tag: "clock-reminder",
         };
 
-  const result = await sendPushToSubscribers(c.var.DB, c.env, payload);
-  return c.json({ success: true, kind, ...result });
+  await ensurePushTable(c.var.DB);
+  const subscribed = await c.var.DB.prepare("SELECT DISTINCT worker_id FROM push_subscriptions").all<Record<string, unknown>>();
+  const workerIds = (subscribed.results ?? []).map((r) => String(r.workerId ?? r.worker_id));
+  const targets = await clockReminderTargets(c.var.DB, kind, todayYmdMY(), workerIds);
+  // An empty target list means "everybody" to the sender, so it is not called.
+  const result = targets.length
+    ? await sendPushToSubscribers(c.var.DB, c.env, { ...payload, targetWorkerIds: targets })
+    : { sent: 0, failed: 0, pruned: 0 };
+  return c.json({ success: true, kind, ...result, leftOut: workerIds.length - targets.length });
 });
 
 // ============================================================
@@ -251,24 +260,48 @@ app.post("/clock-reminder", async (c) => {
 //   - neither: ALL subscribed workers.
 // Dead subscriptions (404/410 from the push service) are pruned automatically.
 // ============================================================
+type PushTarget = {
+  title: string;
+  body: string;
+  url?: string;
+  icon?: string;
+  badge?: string;
+  tag?: string;
+  targetWorkerIds?: string[];
+  targetDeptCodes?: string[];
+};
+
 export async function sendPushToSubscribers(
   db: D1Database,
   env: Env["Bindings"],
-  opts: {
-    title: string;
-    body: string;
-    url?: string;
-    icon?: string;
-    badge?: string;
-    tag?: string;
-    targetWorkerIds?: string[];
-    targetDeptCodes?: string[];
-  },
+  opts: PushTarget,
 ): Promise<{ sent: number; failed: number; pruned: number; skipped?: string }> {
+  const { dead, ...counts } = await pushKeepingDevices(db, env, opts);
+  // Prune dead subscriptions (404/410) so the table doesn't accumulate cruft.
+  if (dead.length > 0) {
+    const ph = dead.map(() => "?").join(",");
+    await db
+      .prepare(`DELETE FROM push_subscriptions WHERE endpoint IN (${ph})`)
+      .bind(...dead)
+      .run();
+  }
+  return { ...counts, pruned: dead.length };
+}
+
+/**
+ * The send alone: it removes no saved device. For an office decision, which the
+ * AI connector may carry out and which must therefore delete nothing; the next
+ * announcement or clock reminder prunes what this leaves behind.
+ */
+export async function pushKeepingDevices(
+  db: D1Database,
+  env: Env["Bindings"],
+  opts: PushTarget,
+): Promise<{ sent: number; failed: number; dead: string[]; skipped?: string }> {
   const vapid = vapidFromEnv(env);
   if (!vapid) {
     // Not configured — no-op rather than throw, so callers can fire-and-forget.
-    return { sent: 0, failed: 0, pruned: 0, skipped: "vapid-unconfigured" };
+    return { sent: 0, failed: 0, dead: [], skipped: "vapid-unconfigured" };
   }
 
   await ensurePushTable(db);
@@ -301,7 +334,7 @@ export async function sendPushToSubscribers(
   let subs: SubscriptionRow[];
   if (workerIdFilter) {
     const ids = [...workerIdFilter];
-    if (ids.length === 0) return { sent: 0, failed: 0, pruned: 0 };
+    if (ids.length === 0) return { sent: 0, failed: 0, dead: [] };
     const ph = ids.map(() => "?").join(",");
     const r = await db
       .prepare(
@@ -319,7 +352,7 @@ export async function sendPushToSubscribers(
     subs = r.results ?? [];
   }
 
-  if (subs.length === 0) return { sent: 0, failed: 0, pruned: 0 };
+  if (subs.length === 0) return { sent: 0, failed: 0, dead: [] };
 
   const payload: PushPayload = {
     title: opts.title,
@@ -351,25 +384,14 @@ export async function sendPushToSubscribers(
     if (r.gone) deadEndpoints.push(r.endpoint);
   }
 
-  // Prune dead subscriptions (404/410) so the table doesn't accumulate cruft.
-  let pruned = 0;
-  if (deadEndpoints.length > 0) {
-    const ph = deadEndpoints.map(() => "?").join(",");
-    await db
-      .prepare(`DELETE FROM push_subscriptions WHERE endpoint IN (${ph})`)
-      .bind(...deadEndpoints)
-      .run();
-    pruned = deadEndpoints.length;
-  }
-
   // Diagnostic — make a failed fan-out observable in the Worker logs (counts
   // only; no endpoints/keys). A run with sent=0 failed>0 points at VAPID/key
-  // mismatch; pruned>0 just means stale devices were cleaned up.
+  // mismatch; dead>0 just means stale devices.
   console.log(
-    `[push/send] candidates=${subs.length} sent=${sent} failed=${failed} pruned=${pruned}`,
+    `[push/send] candidates=${subs.length} sent=${sent} failed=${failed} dead=${deadEndpoints.length}`,
   );
 
-  return { sent, failed, pruned };
+  return { sent, failed, dead: deadEndpoints };
 }
 
 export default app;

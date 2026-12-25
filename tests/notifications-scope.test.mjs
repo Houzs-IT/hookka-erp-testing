@@ -8,11 +8,8 @@
 // /notifications page ever did.
 //
 // The rule under test (behaviour, not shape):
-//   visible  ⟺  row.orgId = caller's org  AND  (row.userId IS NULL  OR
-//                                               row.userId = caller's user)
-// A NULL userId is how "broadcast to everyone in this org" is expressed — a
-// broadcast must still reach everybody, so a fix that simply added
-// `userId = ?` would have silently emptied the bell.
+//   visible  ⟺  row.orgId = caller's org  AND  row.userId = caller's user
+// A row with no user is shown to nobody: every writer names one.
 //
 // The route's SQL is executed against a REAL SQL engine (node:sqlite) through
 // a thin D1-shaped shim, and the shim camelCases result keys exactly like the
@@ -118,10 +115,10 @@ function makeDb(rows) {
 
 // One org, two users, plus a second tenant.
 const ROWS = [
-  { id: "b1", orgId: "hookka", userId: null, title: "Broadcast" },
+  { id: "b1", orgId: "hookka", userId: null, title: "No user named" },
   { id: "u-alice", orgId: "hookka", userId: "alice", title: "For Alice" },
   { id: "u-bob", orgId: "hookka", userId: "bob", title: "For Bob" },
-  { id: "other-org", orgId: "acme", userId: null, title: "Acme broadcast" },
+  { id: "other-org", orgId: "acme", userId: null, title: "Acme, no user named" },
   { id: "other-org-user", orgId: "acme", userId: "alice", title: "Acme Alice" },
 ];
 
@@ -148,25 +145,20 @@ async function idsFor(who, query = "") {
   return body.map((n) => n.id).sort();
 }
 
-test("a user sees org broadcasts plus their OWN rows — nobody else's", needsSqlite, async () => {
-  assert.deepEqual(await idsFor({ orgId: "hookka", userId: "alice" }), [
-    "b1",
-    "u-alice",
-  ]);
+test("a user sees their OWN rows — nobody else's, and no row without a user", needsSqlite, async () => {
+  assert.deepEqual(await idsFor({ orgId: "hookka", userId: "alice" }), ["u-alice"]);
 });
 
-test("the other user of the same org sees the broadcast and only THEIR row", needsSqlite, async () => {
-  assert.deepEqual(await idsFor({ orgId: "hookka", userId: "bob" }), [
-    "b1",
-    "u-bob",
-  ]);
+test("the other user of the same org sees only THEIR row", needsSqlite, async () => {
+  assert.deepEqual(await idsFor({ orgId: "hookka", userId: "bob" }), ["u-bob"]);
+});
+
+test("a request with no resolved user sees nothing", needsSqlite, async () => {
+  assert.deepEqual(await idsFor({ orgId: "hookka" }), []);
 });
 
 test("a second tenant never sees the first tenant's rows", needsSqlite, async () => {
-  assert.deepEqual(await idsFor({ orgId: "acme", userId: "alice" }), [
-    "other-org",
-    "other-org-user",
-  ]);
+  assert.deepEqual(await idsFor({ orgId: "acme", userId: "alice" }), ["other-org-user"]);
 });
 
 test("the ?type= filter still narrows, on top of the scope", needsSqlite, async () => {
@@ -200,7 +192,7 @@ test("marking read cannot touch another user's or another org's row", needsSqlit
     .prepare("SELECT id FROM notifications WHERE isRead = 1 ORDER BY id")
     .all()
     .map((r) => r.id);
-  assert.deepEqual(readIds, ["b1", "u-alice"]);
+  assert.deepEqual(readIds, ["u-alice"]);
 });
 
 test("an unresolved org fails closed rather than returning everything", needsSqlite, async () => {

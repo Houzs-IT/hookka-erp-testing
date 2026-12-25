@@ -9,6 +9,7 @@
 import { todayYmdMY } from "../../lib/utils";
 import { employedOnParams, employedOnSql } from "../../lib/employment";
 import { Hono } from "hono";
+import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
@@ -22,8 +23,15 @@ import {
   type LeaveLike,
   type WorkerEntitlementFields,
 } from "../../lib/leave-entitlement";
+import { leaveDecisionMessage, tellWorker } from "../lib/worker-request-notice";
 
 const app = new Hono<Env>();
+
+/** Tell the worker when the office moves their leave to approved or refused. */
+async function tellDecision(c: Context<Env>, before: LeaveRow, after: LeaveRow): Promise<void> {
+  const message = leaveDecisionMessage(before, after);
+  if (message) await tellWorker(c, after.workerId, "Leave request", message);
+}
 
 /**
  * Load the owner's configured public holidays.
@@ -278,6 +286,7 @@ app.put("/", async (c) => {
     )
       .bind(id)
       .first<LeaveRow>();
+    await tellDecision(c, existing, updated!);
     return c.json({ success: true, data: rowToLeave(updated!) });
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);
@@ -345,6 +354,7 @@ app.put("/:id", async (c) => {
     )
       .bind(id)
       .first<LeaveRow>();
+    await tellDecision(c, existing, updated!);
     return c.json({ success: true, data: rowToLeave(updated!) });
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);

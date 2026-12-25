@@ -602,9 +602,11 @@ press; the `?highlight=` link stays alongside it.
   - The bulk buttons are hidden in this view.
 ## 3i. Proactive alerts to the person responsible (PR D, 2026-12-17)
 
+> **Last verified: 2026-12-25** (who each alert goes to) against `src/api/lib/mcp-alerts.ts` and `src/api/lib/mcp-alerts-store.ts`.
+
 Code: `src/api/lib/mcp-alerts.ts` (rules, pure), `src/api/lib/mcp-alerts-store.ts` (tables, read-only loaders, delivery), `src/api/routes/mcp-alerts.ts`; UI `src/pages/settings/AiConnectorAlerts.tsx` (AI permissions › Alerts, Connect › My alerts). Tests `tests/mcp-alerts.test.mjs`.
 
-- Types (Super Admin switch each, `kv_config['mcp_alert_types']`, default OFF): SO overdue → customer's salesperson; PO late from supplier → the PO's creator (audit trail), else PROCUREMENT; stock below minimum → PROCUREMENT; invoices unpaid 30+ days → salesperson + FINANCE; service case past stage target → case owner. Each person can opt out (`mcp_alert_prefs`).
+- Types (Super Admin switch each, `kv_config['mcp_alert_types']`, default OFF): SO overdue → customer's salesperson, else (none named) the SALES role, or OFFICE when the named salesperson is switched off (Sales cannot open another salesperson's customer); PO late from supplier → the PO's creator (audit trail), else PROCUREMENT; stock below minimum → PROCUREMENT; invoices unpaid 30+ days → salesperson + FINANCE; service case past stage target → case owner, else the QA role. A desk is the active people of that role in the same company. Each person can opt out (`mcp_alert_prefs`).
 - `POST /api/internal/mcp-alerts/run` (CRON_SECRET) on every heartbeat; works once per Malaysia day from 08:00 (`mcp_alert_runs` claim). Delivery = in-app notifications only, never email / WhatsApp.
 - Dedupe per person + item on `type|id|status` (`mcp_alert_sent`); 10 per person per day. Scoped as the person: same org only, module read, customer scope, money via `makeRedactor`.
 - `my_alerts` MCP tool (read-only): the person's alerts live, narrowed to their org in SQL.
