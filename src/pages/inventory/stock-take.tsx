@@ -323,7 +323,8 @@ export default function StockTakePage() {
   const step: Step = chosenStep ?? (preview ? 2 : saved ? 3 : 1);
   const at = (n: Step) => !phone || step === n;
   const toVerify = (r: UsageRow) => r.flags.some((f) => f === "negative" || f === "boughtNone" || f === "units");
-  const phoneRows = shownGroups.flatMap((g) => g.series.flatMap((x) => x.rows)).concat(shownUsage?.unknown ?? []);
+  const usageRows = (u: UsageResult) => u.groups.flatMap((g) => g.series.flatMap((x) => x.rows)).concat(u.unknown);
+  const phoneRows = shownUsage ? usageRows(shownUsage) : [];
 
   return (
     <div className="space-y-6">
@@ -357,7 +358,14 @@ export default function StockTakePage() {
       </div>
 
       {phone && shelf === "RM" && (
-        <StockTakeSteps step={step} onStep={setStep} items={sheetItems} counted={saved ? saved.lines.length : null} differences={saved && usage ? phoneRows.filter(toVerify).length : null} />
+        <StockTakeSteps
+          step={step}
+          onStep={setStep}
+          items={itemsQ.data ? sheetItems : null}
+          counted={countQ.data ? (saved ? saved.lines.length : null) : undefined}
+          // All differences of the ticked types, whatever "Show" is set to.
+          differences={saved && usage ? usageRows(filterUsage(usage, types, "all")).filter(toVerify).length : null}
+        />
       )}
 
       {shelf !== "RM" ? <ShelfCount key={shelf} kind={shelf} canSave={canSave} counted={shelfCounts[shelf]} setCounted={(change) => setShelfCounts((s) => ({ ...s, [shelf]: change(s[shelf]) }))} saving={shelfSaving} setSaving={setShelfSaving} sentRef={shelfSent} /> : <>
@@ -369,7 +377,7 @@ export default function StockTakePage() {
             {itemsQ.loading && !items.length ? (
               <span className="text-xs text-[#6B7280]">Loading item master…</span>
             ) : itemsQ.error && !items.length ? (
-              <span className="text-xs text-red-700">Couldn&apos;t load the item master — <button className="underline" onClick={() => itemsQ.refresh()}>Retry</button></span>
+              <span className="text-xs text-red-700">Couldn&apos;t load the item master — <button className="underline" onClick={() => itemsQ.refresh()}>Try again</button></span>
             ) : (
               allTypes.map((g) => {
                 const on = types.includes(g);
@@ -441,7 +449,7 @@ export default function StockTakePage() {
           {countQ.loading && !countQ.data ? (
             <p className="text-[#6B7280]">Loading…</p>
           ) : countQ.error && !countQ.data ? (
-            <p className="text-red-700">Couldn&apos;t load the saved count — <button className="underline" onClick={() => countQ.refresh()}>Retry</button></p>
+            <p className="text-red-700">Couldn&apos;t load the saved count — <button className="underline" onClick={() => countQ.refresh()}>Try again</button></p>
           ) : saved ? (
             <p className="text-[#1F1D1B]">
               Saved: <b>{saved.lines.length}</b> counted items{saved.savedBy ? ` · by ${saved.savedBy}` : ""} · {fmtWhen(saved.savedAt)}{saved.file ? ` · ${saved.file}` : ""}
@@ -553,7 +561,7 @@ export default function StockTakePage() {
               {[0, 1, 2, 3].map((i) => <div key={i} className="h-6 rounded bg-[#F0ECE9] animate-pulse" />)}
             </div>
           ) : usageQ.error && !usageQ.data ? (
-            <p className="text-xs text-red-700">Couldn&apos;t load the usage — <button className="underline" onClick={() => usageQ.refresh()}>Retry</button></p>
+            <p className="text-xs text-red-700">Couldn&apos;t load the usage — <button className="underline" onClick={() => usageQ.refresh()}>Try again</button></p>
           ) : usage ? (
             <>
               <div className="grid gap-1 text-xs text-[#6B7280]">
@@ -602,7 +610,12 @@ export default function StockTakePage() {
                   {usageFilter !== "all" ? `Nothing to show for "${filterLabel}" in the ticked types.` : `No count or purchase in the ticked types for ${curLabel}.`}
                 </p>
               ) : phone ? (
-                <UsageCards rows={[...phoneRows].sort((a, b) => Number(toVerify(b)) - Number(toVerify(a)))} note={usageNote} fmt={fmtQty} />
+                <UsageCards
+                  rows={[...phoneRows].sort((a, b) => Number(toVerify(b)) - Number(toVerify(a)))}
+                  note={usageNote}
+                  fmt={fmtQty}
+                  factor={canSave ? { edit: factorEdit, setEdit: setFactorEdit, save: saveFactor } : null}
+                />
               ) : (
                 <div className="overflow-x-auto rounded border border-[#E2DDD8]">
                   <table className="w-full text-xs">

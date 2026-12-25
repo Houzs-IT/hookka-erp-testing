@@ -4,10 +4,11 @@ import type { UsageRow } from "@/lib/stock-count";
 
 export type Step = 1 | 2 | 3;
 
-export function StockTakeSteps({ step, onStep, items, counted, differences }: { step: Step; onStep: (s: Step) => void; items: number; counted: number | null; differences: number | null }) {
+/** Null items, undefined counted and null differences: not read yet, or could not be read. */
+export function StockTakeSteps({ step, onStep, items, counted, differences }: { step: Step; onStep: (s: Step) => void; items: number | null; counted: number | null | undefined; differences: number | null }) {
   const steps: [Step, string, string][] = [
-    [1, "Count sheet", `${items} items`],
-    [2, "Counted", counted === null ? "Not yet" : `${counted} items`],
+    [1, "Count sheet", items === null ? "-" : `${items} items`],
+    [2, "Counted", counted === undefined ? "-" : counted === null ? "Not yet" : `${counted} items`],
     [3, "Differences", differences === null ? "-" : String(differences)],
   ];
   return (
@@ -24,7 +25,35 @@ export function StockTakeSteps({ step, onStep, items, counted, differences }: { 
 
 const PAGE = 50;
 
-export function UsageCards({ rows, note, fmt }: { rows: UsageRow[]; note: (r: UsageRow) => string; fmt: (n: number | null) => string }) {
+type FactorEdit = { code: string; value: string } | null;
+
+/** The unit factor, as on the computer: 1 bought = N counted units. */
+function Factor({ row: r, edit, setEdit, save, fmt }: { row: UsageRow; edit: FactorEdit; setEdit: (v: FactorEdit) => void; save: (code: string, value: string) => Promise<void>; fmt: (n: number | null) => string }) {
+  if (edit?.code !== r.code) {
+    return (
+      <button type="button" className="min-h-11 text-left text-[13px] font-semibold text-[#6B5C32]" onClick={() => setEdit({ code: r.code, value: r.factor !== null ? String(r.factor) : "" })}>
+        {r.factor !== null ? `1 bought = ${fmt(r.factor)} ${r.uom} (${fmt(r.purchasedRaw)} bought) · Change` : "Set the unit factor"}
+      </button>
+    );
+  }
+  return (
+    <div className="mt-1 flex items-center gap-2 text-[13px] text-[#374151]">
+      <span>1 bought =</span>
+      <input aria-label={`Unit factor for ${r.code}`} autoFocus inputMode="decimal" className="h-11 w-20 rounded-lg border border-[#D8D1C3] px-2 text-right text-[#111827]" value={edit.value} onChange={(e) => setEdit({ code: r.code, value: e.target.value })} />
+      <span>{r.uom || "units"}</span>
+      <button type="button" className="min-h-11 rounded-lg bg-[#6B5C32] px-3 font-bold text-white" onClick={() => void save(r.code, edit.value)}>Save</button>
+      <button type="button" className="min-h-11 px-1 font-semibold text-[#6B7280]" onClick={() => setEdit(null)}>Cancel</button>
+    </div>
+  );
+}
+
+export function UsageCards({ rows, note, fmt, factor }: {
+  rows: UsageRow[];
+  note: (r: UsageRow) => string;
+  fmt: (n: number | null) => string;
+  /** Null when the account may not save. */
+  factor: { edit: FactorEdit; setEdit: (v: FactorEdit) => void; save: (code: string, value: string) => Promise<void> } | null;
+}) {
   const [shown, setShown] = useState(PAGE);
   return (
     <div className="space-y-2">
@@ -41,6 +70,7 @@ export function UsageCards({ rows, note, fmt }: { rows: UsageRow[]; note: (r: Us
             </div>
           </div>
           <div className="mt-1.5 text-[13px] text-[#374151]">Start {fmt(r.opening)} · Bought {fmt(r.purchased)} · Counted {fmt(r.closing)}</div>
+          {factor && (r.purchasedRaw > 0 || r.factor !== null) && <Factor row={r} fmt={fmt} {...factor} />}
           {note(r) && <div className={`mt-1 text-[13px] ${r.flags.length ? "text-[#8A6A12]" : "text-[#6B7280]"}`}>{note(r)}</div>}
         </article>
       ))}

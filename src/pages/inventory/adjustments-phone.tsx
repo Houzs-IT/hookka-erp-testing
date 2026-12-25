@@ -1,5 +1,6 @@
 // Stock Adjustments on a phone: which item, in or out, how many, why. The rows, checks and saving are the page's own.
 import { useState } from "react";
+import type { Load } from "./load-state";
 
 export type PhoneRow = {
   uid: string;
@@ -22,12 +23,16 @@ export type PhoneRow = {
 };
 
 type Props = {
+  load: { items: Load; lists: Load; history: Load };
+  onRetry: (what: "items" | "lists" | "history") => void;
+  onDuplicate: (uid: string) => void;
   rows: PhoneRow[];
   items: { id: string; code: string; name: string; onHand: number; uom: string }[];
   reasons: { value: string; label: string }[];
   busy: boolean;
   ready: number;
-  canSave: boolean;
+  /** Null while the account's rights are still being read. */
+  canSave: boolean | null;
   onKind: (uid: string, kind: PhoneRow["kind"]) => void;
   onPatch: (uid: string, patch: { itemId?: string; direction?: "IN" | "OUT"; qty?: string; unitCost?: string; reason?: string; notes?: string }) => void;
   onList: (uid: string, key: string, value: string) => void;
@@ -45,7 +50,14 @@ const secondary = "min-h-11 rounded-lg border border-[#D8D1C3] bg-white px-3 tex
 const choice = (on: boolean) => `min-h-11 flex-1 rounded-lg border px-2 text-sm font-bold ${on ? "border-[#6B5C32] bg-[#6B5C32] text-white" : "border-[#D8D1C3] bg-white text-[#374151]"}`;
 const KINDS = [["RM", "Raw material"], ["WIP", "Part"], ["FG", "Finished item"]] as const;
 
-function ItemSearch({ items, itemId, onPick }: { items: Props["items"]; itemId: string; onPick: (id: string) => void }) {
+function Waiting({ state, what, onRetry }: { state: Load; what: string; onRetry: () => void }) {
+  if (state === "ready") return null;
+  return state === "loading" ? <div className="pt-1 text-[13px] text-[#6B7280]">Loading {what}…</div> : (
+    <div role="alert" className="text-[13px] text-[#9A3A2D]">Could not load {what}. <button type="button" className="min-h-11 px-1 font-bold underline" onClick={onRetry}>Try again</button></div>
+  );
+}
+
+function ItemSearch({ items, itemId, load, onRetry, onPick }: { items: Props["items"]; itemId: string; load: Load; onRetry: () => void; onPick: (id: string) => void }) {
   const [q, setQ] = useState("");
   const chosen = items.find((i) => i.id === itemId);
   if (chosen) {
@@ -72,7 +84,8 @@ function ItemSearch({ items, itemId, onPick }: { items: Props["items"]; itemId: 
         </button>
       ))}
       {found.length > 8 && <div className="pt-1 text-[13px] text-[#6B7280]">{found.length - 8} more. Type more letters.</div>}
-      {needle && found.length === 0 && <div className="pt-1 text-[13px] text-[#6B7280]">No item matches.</div>}
+      <Waiting state={load} what="the items" onRetry={onRetry} />
+      {load === "ready" && needle && found.length === 0 && <div className="pt-1 text-[13px] text-[#6B7280]">No item matches.</div>}
     </div>
   );
 }
@@ -84,10 +97,11 @@ export function AdjustmentsPhone(p: Props) {
     <div className="space-y-3">
       {p.rows.map((r, i) => (
         <section key={r.uid} aria-label={`Item ${i + 1}`} className={`space-y-2 rounded-xl border bg-white p-3 ${r.error ? "border-[#C0392B]" : "border-[#E2DDD8]"}`}>
-          {p.rows.length > 1 && (
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-[#1F1D1B]">Item {i + 1}</span>
-              <button type="button" className="min-h-11 px-2 text-sm font-semibold text-[#9A3A2D]" disabled={p.busy} onClick={() => p.onRemove(r.uid)}>Remove</button>
+          {(p.rows.length > 1 || (r.itemId && r.fixed === null)) && (
+            <div className="flex items-center gap-1">
+              <span className="flex-1 text-sm font-bold text-[#1F1D1B]">Item {i + 1}</span>
+              {r.fixed === null && <button type="button" className="min-h-11 px-2 text-sm font-semibold text-[#6B5C32]" disabled={p.busy} onClick={() => p.onDuplicate(r.uid)}>Duplicate</button>}
+              {p.rows.length > 1 && <button type="button" className="min-h-11 px-2 text-sm font-semibold text-[#9A3A2D]" disabled={p.busy} onClick={() => p.onRemove(r.uid)}>Remove</button>}
             </div>
           )}
           {r.fixed !== null ? <div className="text-sm text-[#1F1D1B]">{r.fixed}</div> : (
@@ -95,7 +109,7 @@ export function AdjustmentsPhone(p: Props) {
               <div className="flex gap-1.5" role="group" aria-label="What kind">
                 {KINDS.map(([k, label]) => <button key={k} type="button" aria-pressed={r.kind === k} className={choice(r.kind === k)} disabled={p.busy} onClick={() => r.kind !== k && p.onKind(r.uid, k)}>{label}</button>)}
               </div>
-              {r.kind === "RM" && <ItemSearch items={p.items} itemId={r.itemId} onPick={(itemId) => p.onPatch(r.uid, { itemId })} />}
+              {r.kind === "RM" && <ItemSearch items={p.items} itemId={r.itemId} load={p.load.items} onRetry={() => p.onRetry("items")} onPick={(itemId) => p.onPatch(r.uid, { itemId })} />}
               {r.lists?.map((l) => (
                 <label key={l.key} className="block text-[11px] text-[#6B7280]">
                   {l.label}
@@ -111,6 +125,7 @@ export function AdjustmentsPhone(p: Props) {
                   {r.shelf.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
                 </select>
               )}
+              {r.kind !== "RM" && <Waiting state={p.load.lists} what="the list" onRetry={() => p.onRetry("lists")} />}
               {r.kind !== "RM" && r.picked && r.picked.qty !== null && <div className="text-[13px] text-[#374151]">On hand: {r.picked.qty} {r.picked.uom}</div>}
               <div className="flex gap-1.5" role="group" aria-label="In or out">
                 {([["IN", "+ In"], ["OUT", "− Out"]] as const).map(([d, label]) => <button key={d} type="button" aria-pressed={r.direction === d} className={choice(r.direction === d)} disabled={p.busy} onClick={() => p.onPatch(r.uid, { direction: d })}>{label}</button>)}
@@ -147,13 +162,14 @@ export function AdjustmentsPhone(p: Props) {
           {p.onSet && <button type="button" className={`${secondary} flex-1`} disabled={p.busy} onClick={p.onSet}>Add a whole set</button>}
         </div>
       )}
-      {!p.canSave && <div className="text-sm font-semibold text-[#8A6A12]">Your account can look but not save. Ask a Super Admin if you need to.</div>}
+      {p.canSave === false && <div className="text-sm font-semibold text-[#8A6A12]">Your account can look but not save. Ask a Super Admin if you need to.</div>}
       <button type="button" className="min-h-12 w-full rounded-lg bg-[#6B5C32] text-base font-bold text-white disabled:opacity-40" disabled={p.busy || !p.canSave || p.ready === 0} onClick={p.onSave}>
         {p.busy ? "Saving..." : p.ready > 1 ? `Save ${p.ready} items` : "Save"}
       </button>
 
       <h2 className="pt-2 text-sm font-bold text-[#1F1D1B]">History, newest first</h2>
-      {p.history.length === 0 && <div className="text-sm text-[#6B7280]">No adjustments yet.</div>}
+      <Waiting state={p.load.history} what="the history" onRetry={() => p.onRetry("history")} />
+      {p.load.history === "ready" && p.history.length === 0 && <div className="text-sm text-[#6B7280]">No adjustments yet.</div>}
       {p.history.slice(0, shown).map((h) => (
         <article key={h.id} className="rounded-xl border border-[#E2DDD8] bg-white p-3">
           <div className="flex items-start gap-2">

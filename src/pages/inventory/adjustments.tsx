@@ -34,6 +34,7 @@ import { onPhonePage } from "@/lib/phone-page";
 import { usePermissions } from "@/lib/use-permission";
 import { InfoNote } from "@/components/ui/info-note";
 import { AdjustmentsPhone, type PhoneRow } from "./adjustments-phone";
+import { loadState } from "./load-state";
 import type { FinishedPiece } from "@/lib/order-piece-types";
 import { TypedPick } from "@/components/typed-pick";
 import { DamagedPieces } from "./DamagedPieces";
@@ -215,7 +216,7 @@ export default function StockAdjustmentsPage() {
   const [rows, setRows] = useState<DraftRow[]>([newDraftRow()]);
   const [submitting, setSubmitting] = useState(false);
   const [phone] = useState(onPhonePage);
-  const { hasPermission } = usePermissions();
+  const { hasPermission, loading: permissionsLoading } = usePermissions();
   const [damaged, setDamaged] = useState(false);
   const [adding, setAdding] = useState(false);
   /** OUT rows that need pieces of orders: asked before anything is saved. */
@@ -237,12 +238,12 @@ export default function StockAdjustmentsPage() {
   // not /api/inventory/fg-batches - that endpoint never existed and was
   // returning 404 / empty, leaving the FG dropdown blank. Bug fix
   // 2026-04-28 per user.
-  const { data: rmResp } = useCachedJson<{ data?: RawMaterialOpt[] }>("/api/raw-materials?status=ACTIVE");
-  const { data: wipResp } = useCachedJson<{ data?: WipOpt[] }>("/api/inventory/wip");
+  const { data: rmResp, error: rmError, refresh: refreshRm } = useCachedJson<{ data?: RawMaterialOpt[] }>("/api/raw-materials?status=ACTIVE");
+  const { data: wipResp, error: wipError, refresh: refreshWip } = useCachedJson<{ data?: WipOpt[] }>("/api/inventory/wip");
   // ---- dead stock lists: models and settings once, one model's parts when a row picks it ----
   const { data: modelsResp } = useCachedJson<{ data?: { models: SpareCatalog["models"]; config: SpareConfig } }>("/api/stock-adjustments/spare-options");
   const { data: fgResp } = useCachedJson<{ data?: FgOptions }>("/api/stock-adjustments/fg-options");
-  const { data: shelfResp } = useCachedJson<{ data?: FgShelfRow[] }>("/api/stock-adjustments/fg-shelf", 30);
+  const { data: shelfResp, error: shelfError, refresh: refreshShelf } = useCachedJson<{ data?: FgShelfRow[] }>("/api/stock-adjustments/fg-shelf", 30);
   const { data: onHandResp } = useCachedJson<{ data?: SpareOnHand[] }>("/api/stock-adjustments/spare-on-hand", 30);
   const [loaded, setLoaded] = useState<SpareCatalog["loaded"]>({});
   const catalog = useMemo<SpareCatalog | null>(
@@ -251,7 +252,7 @@ export default function StockAdjustmentsPage() {
   );
   const shelfList = useMemo(() => shelfResp?.data ?? [], [shelfResp]);
   const spareOnHand = useMemo(() => onHandResp?.data ?? [], [onHandResp]);
-  const { data: historyResp, loading: historyLoading, refresh: refreshHistory } = useCachedJson<{
+  const { data: historyResp, loading: historyLoading, error: historyError, refresh: refreshHistory } = useCachedJson<{
     data?: AdjustmentRow[];
   }>("/api/stock-adjustments");
 
@@ -587,11 +588,22 @@ export default function StockAdjustmentsPage() {
       {phone ? (
         <AdjustmentsPhone
           rows={rows.map(phoneRow)}
+          load={{
+            items: loadState(!!rmResp, rmError),
+            lists: loadState(!!wipResp && !!shelfResp, wipError ?? shelfError),
+            history: loadState(!!historyResp, historyError),
+          }}
+          onRetry={(what) => {
+            if (what === "items") refreshRm();
+            else if (what === "history") refreshHistory();
+            else { refreshWip(); refreshShelf(); }
+          }}
+          onDuplicate={cloneRow}
           items={rmList.map((r) => ({ id: r.id, code: r.itemCode, name: r.description, onHand: r.balanceQty, uom: r.baseUOM || "PCS" }))}
           reasons={REASON_OPTIONS.map((r) => (r.value === "COUNT_CORRECTION" ? { ...r, label: "Count correction" } : r))}
           busy={submitting}
           ready={readyCount}
-          canSave={hasPermission("inventory", "create")}
+          canSave={permissionsLoading ? null : hasPermission("inventory", "create")}
           onKind={onChangeType}
           onPatch={(uid, p) => patchRow(uid, { ...(p as Partial<DraftRow>), status: "draft", errorMsg: undefined })}
           onList={(uid, key, value) => {
