@@ -162,7 +162,7 @@ const EXCLUSION_REASONS = [
   /^runs an agent now, and that is not only suggestions/,
   /^rewrites the note's items and invoice allocations whole/,
   /^no ERP screen calls it/,
-  /^an old way that no longer saves anything, or a test/,
+  /^(an old way that no longer saves anything, or a test|retired route: it writes nothing)/,
 ];
 
 test("exclusions: every never entry carries one of the known security reasons", () => {
