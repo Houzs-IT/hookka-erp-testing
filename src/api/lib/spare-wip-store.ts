@@ -1248,6 +1248,20 @@ export async function cardsFilledFromSpare(db: D1Database, jobCardIds: string[])
   return new Set((res.results ?? []).map((r) => r.id));
 }
 
+export const STEP_FROM_STOCK = {
+  success: false,
+  code: "STEP_FROM_STOCK",
+  error: "This step was filled from stock. There is nothing to scan here. Go on with the next step.",
+} as const;
+
+/** The cards a scan must leave alone. Only a finished card with nobody on it is looked up, so a normal scan reads nothing. */
+export function stockFilledAmong(
+  db: D1Database,
+  cards: { id: string; status?: string | null; pic1Id?: string | null }[],
+): Promise<Set<string>> {
+  return cardsFilledFromSpare(db, cards.filter((c) => c.status === "COMPLETED" && !c.pic1Id).map((c) => c.id));
+}
+
 export type SpareMark = { useId: string; spareId: string; jobCardId: string; poId: string; wipKey: string; wipCode: string; deptCode: string; deptName: string; qty: number };
 
 /** Which cards of these orders were finished from spare, and by which piece. */

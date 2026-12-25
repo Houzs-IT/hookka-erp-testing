@@ -1,9 +1,8 @@
-// What a worker's scan does to a step that was finished from WIP stock. Records
-// today's behaviour of the three scan routes, not the wanted one; run it to print
-// the table.
+// A worker's scan of a step that was finished from WIP stock is refused with a
+// reason: nobody is written on it and no minutes are earned.
 import assert from "node:assert/strict";
 import { all, appFor, balance, count, one, openWorkOrderDb, order, punchIn, rid, T1, T2, t as base } from "./_work-order-db.mjs";
-import { allocateSpareToOrder, cardsFilledFromSpare } from "../src/api/lib/spare-wip-store.ts";
+import { allocateSpareToOrder, cardsFilledFromSpare, planSpareReturn, STEP_FROM_STOCK } from "../src/api/lib/spare-wip-store.ts";
 import { recomputePoStatusAndProgress } from "../src/api/routes/production-orders/_helpers.ts";
 import { computeMonthlyEfficiencyByWorker } from "../src/api/lib/efficiency-allowance.ts";
 import { todayYmdMalaysia } from "../src/api/lib/worker-penalties.ts";
@@ -56,10 +55,10 @@ async function scan(db, call, name, card, path, body, want, headers = T1) {
     stockMoved: stock(db) !== before.stock, minutes: `${before.min.join("/")} -> ${min.join("/")}`,
     stillMarked: (await cardsFilledFromSpare(db, [card.id])).has(card.id), reply: JSON.stringify({ a: res.body.data?.alreadyComplete, n: res.body.data?.completedCount ?? res.body.data?.completedJcIds?.length }),
   };
-  console.log(`MEASURED ${JSON.stringify(out)}`);
   assert.deepEqual([out.http, out.code, out.pic1, out.pic2, out.minutes], want, name);
   assert.deepEqual([out.card, out.stockMoved, out.stillMarked], ["COMPLETED", false, true], name);
-  return out;
+  if (out.code === "STEP_FROM_STOCK") assert.equal(res.body.error, STEP_FROM_STOCK.error);
+  return res;
 }
 
 const t = (name, fn) => base(name, async (_db, _call) => {
@@ -67,37 +66,90 @@ const t = (name, fn) => base(name, async (_db, _call) => {
   await fn(db, appFor(db));
 });
 
+const REFUSED = [409, "STEP_FROM_STOCK", "", "", "0/0 -> 0/0"];
+/** Scan a card the normal way and read it back. */
+async function work(db, call, card, path, body, who = "w1", headers = T1) {
+  const res = await call("POST", `/api/production-orders/${card.production_order_id}/${path}`, { workerId: who, ...body }, headers);
+  return { res, card: one(db, "SELECT * FROM job_cards WHERE id = ?", card.id) };
+}
+
 t("scan-complete, piece sticker", async (db, call) => {
   const o = await filled(db, call, SOFA, ARM, "WEBBING");
   punchIn(db, "w1", "WEBBING"); punchIn(db, "w2", "WEBBING");
   const c = o.card("WEBBING");
-  await scan(db, call, "piece", c, "scan-complete", { jobCardId: c.id, pieceNo: 1 }, [200, "", "Ali", "", "0/0 -> 10/0"]);
-  await scan(db, call, "piece, again", c, "scan-complete", { jobCardId: c.id, pieceNo: 1 }, [409, "ALREADY_PIC1", "Ali", "", "10/0 -> 10/0"]);
-  db.raw.exec("UPDATE piece_pics SET last_scan_at = NULL");
-  await scan(db, call, "piece, 2nd worker", c, "scan-complete", { jobCardId: c.id, pieceNo: 1 }, [200, "", "Ali", "Siti", "10/0 -> 5/5"], T2);
+  await scan(db, call, "piece", c, "scan-complete", { jobCardId: c.id, pieceNo: 1 }, REFUSED);
+  await scan(db, call, "piece, 2nd worker", c, "scan-complete", { jobCardId: c.id, pieceNo: 1 }, REFUSED, T2);
+  assert.equal(count(db, "piece_pics WHERE job_card_id = ?", c.id), 0);
   assert.deepEqual(await balance(db), []);
 });
 t("scan-complete, whole card barcode", async (db, call) => {
   const o = await filled(db, call, SOFA, ARM, "WEBBING");
   punchIn(db, "w1", "WEBBING");
   const c = o.card("WEBBING");
-  await scan(db, call, "barcode", c, "scan-complete", { jobCardId: c.id, completeWholeCard: true }, [200, "", "Ali", "", "0/0 -> 10/0"]);
-  assert.deepEqual(await balance(db), []);
+  await scan(db, call, "barcode", c, "scan-complete", { jobCardId: c.id, completeWholeCard: true }, REFUSED);
+  assert.equal(count(db, "piece_pics WHERE job_card_id = ?", c.id), 0);
 });
 // A sewn piece fills Fab Cut and Fab Sew of its part.
 t("scan-complete-dept, the only card of the department", async (db, call) => {
   const o = await filled(db, call, PILLOW, COVER, "FAB_SEW");
-  punchIn(db, "w1", "FAB_CUT");
-  await scan(db, call, "dept", o.card("FAB_CUT"), "scan-complete-dept", { deptCode: "FAB_CUT" }, [200, "", "Ali", "", "0/0 -> 10/0"]);
-  await scan(db, call, "dept, again", o.card("FAB_CUT"), "scan-complete-dept", { deptCode: "FAB_CUT" }, [200, "", "Ali", "", "10/0 -> 10/0"]);
-  punchIn(db, "w2", "FAB_CUT");
-  await scan(db, call, "dept, 2nd worker", o.card("FAB_CUT"), "scan-complete-dept", { deptCode: "FAB_CUT" }, [200, "", "Ali", "Siti", "10/0 -> 5/5"], T2);
+  punchIn(db, "w1", "FAB_CUT"); punchIn(db, "w2", "FAB_CUT");
+  const c = o.card("FAB_CUT");
+  await scan(db, call, "dept", c, "scan-complete-dept", { deptCode: "FAB_CUT" }, REFUSED);
+  await scan(db, call, "dept, 2nd worker", c, "scan-complete-dept", { deptCode: "FAB_CUT" }, REFUSED, T2);
+  assert.equal(count(db, "piece_pics WHERE job_card_id = ?", c.id), 0);
   assert.deepEqual(await balance(db), []);
+});
+t("scan-complete-dept, only some cards of the department filled", async (db, call) => {
+  const o = await filled(db, call, PILLOW, COVER, "FAB_SEW");
+  punchIn(db, "w1", "FAB_CUT");
+  const c = o.card("FAB_CUT");
+  // A second part of the same order that stock did not fill.
+  const open = { ...c, id: "jc-open", wip_key: "OTHER", wip_label: "OTHER PART", status: "WAITING", completed_date: null, completed_at: null };
+  const cols = Object.keys(open);
+  db.raw.prepare(`INSERT INTO job_cards (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`).run(...cols.map((k) => open[k]));
+  const { res, card } = await work(db, call, open, "scan-complete-dept", { deptCode: "FAB_CUT" });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual(res.body.data.completedJcIds, ["jc-open"]);
+  assert.equal(card.pic1_name, "Ali");
+  assert.equal(one(db, "SELECT pic1_id FROM job_cards WHERE id = ?", c.id).pic1_id || "", "");
+  assert.equal(count(db, "piece_pics WHERE job_card_id = ?", c.id), 0);
 });
 t("scan-complete-shared, the only card of the department", async (db, call) => {
   const o = await filled(db, call, PILLOW, COVER, "FAB_SEW");
   db.raw.exec("UPDATE workers SET department_code = 'FAB_SEW'");
   punchIn(db, "w1", "FAB_SEW");
-  await scan(db, call, "shared", o.card("FAB_SEW"), "scan-complete-shared", {}, [200, "", "", "", "0/0 -> 0/0"]);
-  await scan(db, call, "shared, part sticker", o.card("FAB_SEW"), "scan-complete-shared", { wipKey: o.card("FAB_SEW").wip_key, pieceNo: 1 }, [200, "", "", "", "0/0 -> 0/0"]);
+  const c = o.card("FAB_SEW");
+  for (const [name, body] of [["shared", {}], ["shared, part sticker", { wipKey: c.wip_key, pieceNo: 1 }]]) {
+    const res = await scan(db, call, name, c, "scan-complete-shared", body, [200, "", "", "", "0/0 -> 0/0"]);
+    assert.deepEqual([res.body.data.alreadyComplete, res.body.data.fromStock, res.body.data.message], [true, true, STEP_FROM_STOCK.error], name);
+  }
+});
+t("given back, the step is scanned as usual and a second worker still joins", async (db, call) => {
+  const o = await filled(db, call, SOFA, ARM, "WEBBING");
+  punchIn(db, "w1", "WEBBING"); punchIn(db, "w2", "WEBBING");
+  const c = o.card("WEBBING");
+  const back = await planSpareReturn(db, "hookka", { salesOrderId: "a" }, "Order cancelled", { id: "u1", name: "Office" });
+  await db.batch(back.statements);
+  // The sequence lock is not what is tested here: the earlier steps are done.
+  db.raw.exec("UPDATE job_cards SET status = 'COMPLETED' WHERE department_code IN ('WOOD_CUT', 'FRAMING')");
+  const first = await work(db, call, c, "scan-complete", { jobCardId: c.id, pieceNo: 1 });
+  assert.equal(first.res.status, 200, JSON.stringify(first.res.body));
+  assert.deepEqual([first.card.status, first.card.pic1_name], ["COMPLETED", "Ali"]);
+  db.raw.exec("UPDATE piece_pics SET last_scan_at = NULL");
+  const second = await work(db, call, c, "scan-complete", { jobCardId: c.id, pieceNo: 1 }, "w2", T2);
+  assert.equal(second.res.status, 200, JSON.stringify(second.res.body));
+  assert.deepEqual([second.card.pic1_name, second.card.pic2_name], ["Ali", "Siti"]);
+});
+t("a finished step someone worked on is not called filled from stock", async (db, call) => {
+  const o = await filled(db, call, PILLOW, COVER, "FAB_SEW");
+  db.raw.exec("UPDATE workers SET department_code = 'FAB_SEW'");
+  punchIn(db, "w1", "FAB_SEW");
+  const c = o.card("FAB_SEW");
+  const back = await planSpareReturn(db, "hookka", { salesOrderId: "a" }, "Order cancelled", { id: "u1", name: "Office" });
+  await db.batch(back.statements);
+  db.raw.exec("UPDATE job_cards SET status = 'COMPLETED' WHERE department_code = 'FAB_CUT'");
+  const first = await work(db, call, c, "scan-complete-shared", {});
+  assert.equal(first.card.status, "COMPLETED", JSON.stringify(first.res.body));
+  const again = await work(db, call, c, "scan-complete-shared", {});
+  assert.deepEqual([again.res.status, again.res.body.data.alreadyComplete, again.res.body.data.fromStock], [200, true, undefined]);
 });

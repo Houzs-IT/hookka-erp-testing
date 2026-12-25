@@ -107,6 +107,8 @@ const ScanCompleteEnvelope = z
         // a rescan of an already-finished variant (no slot filled) so the page
         // can show "already complete" instead of a misleading green ✓.
         alreadyComplete: z.boolean().optional(),
+        // Stock filled every card this sticker stands for.
+        fromStock: z.boolean().optional(),
         pendingApproval: z.boolean().optional(),
         // Shared / dept fan-out endpoints (scan-complete-shared / -dept) return
         // the department they actually completed; used to label the ✓ card.
@@ -2321,8 +2323,9 @@ export default function WorkerScanPage() {
           pendingApproval: !!data.data.pendingApproval,
           // Who's on the PIC slots — shown under the ✓ so a shared Sew/Uph
           // completion says BY WHOM (1 or 2 names).
-          detail:
-            data.data.completedBy && data.data.completedBy.length > 0
+          detail: data.data.fromStock
+            ? t("scan.stepFromStock")
+            : data.data.completedBy && data.data.completedBy.length > 0
               ? t("scan.completedBy").replace(
                   "{who}",
                   data.data.completedBy.join(" + "),
@@ -2341,7 +2344,8 @@ export default function WorkerScanPage() {
         loadToday();
         // Batch mode: auto-advance to the next queued photo after a short
         // beat so the worker sees the ✓ flash.
-        if (queue.length > 0) {
+        // A step filled from stock stays on screen until the worker has read it.
+        if (queue.length > 0 && !data.data.fromStock) {
           const rest = queue;
           // Brief pause so the worker sees the success flash before we move
           // to the next queued photo. Scheduled inside the scan-submit
@@ -2374,7 +2378,18 @@ export default function WorkerScanPage() {
         const isSharedFull =
           isAlreadyCode &&
           (respDept === "FAB_SEW" || respDept === "UPHOLSTERY");
-        if (isPackingAlready || isSharedFull) {
+        if (data.code === "STEP_FROM_STOCK") {
+          // Nothing went wrong: the amber card, not the red error.
+          setResult({
+            kind: "success",
+            slot: 1,
+            jobCard: ctx.jobCard,
+            order: ctx.order,
+            piece: ctx.piece,
+            alreadyComplete: true,
+            detail: t("scan.stepFromStock"),
+          });
+        } else if (isPackingAlready || isSharedFull) {
           const names = (data.data?.completedBy as string[] | undefined) ?? [];
           const deptLabel = (data.data?.deptLabel as string | undefined) || "";
           const detail =
