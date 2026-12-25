@@ -9,6 +9,7 @@
 // worker side reads /api/worker/announcements. See src/api/routes/announcements.ts.
 // ============================================================
 import { serverWords } from "@/lib/humanize-error";
+import { deptLabel } from "@/lib/status-labels";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -927,7 +928,7 @@ export default function AnnouncementsPage() {
                               </span>
                               <span className="shrink-0 text-[10px] text-[#9CA3AF]">
                                 {w.empNo}
-                                {w.departmentCode ? ` · ${w.departmentCode}` : ""}
+                                {w.departmentCode ? ` · ${deptLabel(w.departmentCode)}` : ""}
                               </span>
                             </label>
                           );

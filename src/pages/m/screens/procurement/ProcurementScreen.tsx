@@ -484,7 +484,7 @@ function LowStockBanner({ count, sub, onCreate }: { count: number; sub: string; 
       </span>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 13.5, fontWeight: 700, color: M.raisin }}>
-          {count} raw material{count === 1 ? "" : "s"} below minStock
+          {count} raw material{count === 1 ? "" : "s"} below the minimum stock
         </div>
         <div style={{ fontSize: 12, color: M.ink, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sub}</div>
       </div>

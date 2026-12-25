@@ -73,7 +73,7 @@ export default function BoardReportPage() {
           const since = buildingSince ?? Date.now();
           if (buildingSince == null) setBuildingSince(since);
           if (Date.now() - since > POLL_GIVE_UP_MS) {
-            throw new Error("The build is taking unusually long. Press Refresh to try again.");
+            throw new Error("The report is taking unusually long. Press Refresh to try again.");
           }
           // eslint-disable-next-line no-restricted-syntax -- one-shot re-poll, cleared on unmount below
           timer = setTimeout(() => setPoll((n) => n + 1), POLL_MS);

@@ -80,7 +80,7 @@ const SPECIFIC_STATUSES = new Set([401, 403, 404, 409, 413, 429]);
 // contain numbers like "Order #500" or words like "Failed to load orders"), so
 // the patterns are specific enough not to flag a clean human sentence.
 const TECHNICAL =
-  /(\bHTTP\s*\d{3}\b|\b\d{3}\s+from\s+\/|Invalid JSON from|did not match schema|Network error while requesting|Request timeout after|\bNOT NULL\b|null value in column|violates \w+ constraint|violates unique|duplicate key value|foreign key constraint|syntax error at|relation "\w+"|column "\w+"|is not a function|cannot read propert|is not defined|unexpected token|unexpected end of JSON|JSON\.parse|is not valid JSON|did not match the expected pattern|aborted without reason|operation was aborted|aborted a request|\.[jt]sx?:\d+:\d+|\bTypeError\b|\bReferenceError\b|ECONNREFUSED|ETIMEDOUT)/i;
+  /(\bHTTP\s*\d{3}\b|\b\d{3}\s+from\s+\/|Invalid JSON from|did not match schema|Network error while requesting|Request timeout after|\bNOT NULL\b|null value in column|violates \w+ constraint|violates unique|duplicate key value|foreign key constraint|syntax error at|relation "\w+"|column "\w+"|is not a function|cannot read propert|is not defined|unexpected token|unexpected end of JSON|JSON\.parse|is not valid JSON|did not match the expected pattern|aborted without reason|aborted a request|\.[jt]sx?:\d+:\d+|\bTypeError\b|\bReferenceError\b|ECONNREFUSED|ETIMEDOUT|signal is aborted|\bAbortError\b|\b(?:operation|request) (?:was |has been )?aborted\b)/i;
 
 export function looksTechnical(msg: string): boolean {
   const m = msg.trim();

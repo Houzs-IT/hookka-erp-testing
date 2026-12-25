@@ -15,14 +15,13 @@
 //     • If the PUT fails on a transient error (network blip / 5xx / 408 /
 //       429), we auto-retry with backoff (1s → 2s → 4s) before giving up.
 //       The backup stays on disk through every retry.
-//     • If retries exhaust OR a permanent error fires (e.g. 422), the
-//       backup STILL stays on disk and gets replayed on next page load.
-//     • Auth errors (401 / 403) are flagged as their own state so the UI
-//       can prompt re-login instead of looping retries.
-//
-//   Net effect: edits are effectively never lost. The user only sees a
-//   "syncing" indicator while a write is in flight; "Saved" toasts fire
-//   AFTER the server confirms.
+//     • If retries exhaust or the sign-in has ended (401), the backup STILL
+//       stays on disk and gets replayed on next page load.
+//     • If the server will never take it (403, 422), the backup goes and the
+//       saved value is read again: otherwise this browser would go on working
+//       with settings nobody else has, and send them again on every load.
+//     • Whenever a save finally fails the person is told in words
+//       (subscribeKvConfigSaveError, shown by DashboardLayout).
 // ---------------------------------------------------------------------------
 //
 // Sprint 7: auth headers used to be `Authorization: Bearer ...` injected
@@ -279,7 +278,8 @@ function classifyOutcome(status: number): Outcome {
 
 async function flushSave(key: string): Promise<boolean> {
   const entry = cache.get(key);
-  if (!entry) return false;
+  // Never read, never changed here: sending it would write nothing over the saved value.
+  if (!entry?.hydrated) return false;
 
   // Cancel any pending retry — we're flushing now (either explicit user
   // action or a fresh debounced fire).
@@ -326,13 +326,24 @@ async function flushSave(key: string): Promise<boolean> {
     return false;
   }
 
-  // Final failure — exhausted retries or permanent / auth error.
-  // localStorage backup is preserved for next page load to replay.
-  const detail = httpStatus > 0 ? httpWords(httpStatus) : "network error";
-  const err = new Error(`kv-config save failed: ${detail}`);
-  notifyError(key, err);
+  const refused = httpStatus === 403 || outcome === "permanent";
+  if (refused) {
+    clearPending(key);
+    entry.hydrated = false;
+    void fetchKvConfig(key).then(() => {
+      if (entry.hydrated) notifyValueListeners(entry, entry.value);
+    });
+  }
+  notifyError(key, new Error(notSavedWords(httpStatus, refused)));
   setSyncState(key, outcome === "auth" ? "auth-error" : "error");
   return false;
+}
+
+function notSavedWords(status: number, refused: boolean): string {
+  if (status === 401) return "Not saved yet. Sign in again, and your change is sent.";
+  if (status === 403) return "Not saved. Your sign-in may not change these settings, so the saved ones are shown again.";
+  if (refused) return `Not saved, so the saved settings are shown again. ${httpWords(status)}`;
+  return "Not saved yet. The server did not answer. Your change is kept in this browser and sent the next time you open the system here.";
 }
 
 /**
@@ -387,6 +398,24 @@ export async function fetchKvConfig<T = JsonValue>(
 
   return entry.hydratePromise as Promise<T | null>;
 }
+
+/** False while the saved value has never been read here: fetchKvConfig then gave null because nobody answered. */
+export const kvConfigRead = (key: string): boolean => cache.get(key)?.hydrated === true;
+
+/**
+ * One saved setting straight from the server: its value, or null when nobody
+ * has saved one. Throws when the server did not say, so a screen can never take
+ * "no answer" for "nothing saved" and write its starting values over the real
+ * ones.
+ */
+export async function readKvConfig<T>(key: string): Promise<T | null> {
+  const res = await fetch(`/api/kv-config/${encodeURIComponent(key)}`);
+  const body = res.ok ? ((await res.json()) as { success?: boolean; data?: unknown }) : null;
+  if (!body?.success) throw new Error(`setting ${key} could not be read`);
+  return (body.data ?? null) as T | null;
+}
+
+export const SETTINGS_NOT_READ = "Not saved. The saved settings did not load, so saving now would replace them. Refresh the page and try again.";
 
 /**
  * Synchronous read from the in-memory cache. Returns `null` if not hydrated
@@ -462,18 +491,24 @@ export function setKvConfig(key: string, value: JsonValue): void {
 /**
  * Update a nested subset of the stored JSON, preserving other fields.
  * Equivalent to `{ ...existing, ...patch }`. Assumes the stored value is an
- * object (falls back to `{}` if not yet hydrated or null).
+ * object. Refused (false) while the saved value has never been read here: a
+ * merge into nothing would leave only the patch under the key.
  */
 export function patchKvConfig(
   key: string,
   patch: Record<string, unknown>,
-): void {
+): boolean {
   const entry = ensureEntry(key);
+  if (!entry.hydrated) {
+    void fetchKvConfig(key);
+    return false;
+  }
   const current =
     entry.value && typeof entry.value === "object" && !Array.isArray(entry.value)
       ? (entry.value as Record<string, unknown>)
       : {};
   setKvConfig(key, { ...current, ...patch });
+  return true;
 }
 
 /** Subscribe to value changes. Returns an unsubscribe function. */
@@ -575,8 +610,8 @@ export function fetchVariantsConfig(): Promise<VariantsConfig | null> {
   return fetchKvConfig<VariantsConfig>(VARIANTS_CONFIG_KEY);
 }
 
-export function patchVariantsConfig(patch: Partial<VariantsConfig>): void {
-  patchKvConfig(VARIANTS_CONFIG_KEY, patch as Record<string, unknown>);
+export function patchVariantsConfig(patch: Partial<VariantsConfig>): boolean {
+  return patchKvConfig(VARIANTS_CONFIG_KEY, patch as Record<string, unknown>);
 }
 
 export function setVariantsConfig(value: VariantsConfig): void {

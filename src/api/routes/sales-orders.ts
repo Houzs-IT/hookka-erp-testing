@@ -2051,7 +2051,7 @@ app.post("/", async (c) => {
         return c.json(
           {
             success: false,
-            error: `Line ${i + 1}: Repair Scope is only available on Service Orders — normal sales orders are always a full build.`,
+            error: `Line ${i + 1}: Choosing what to repair is only possible on Service Orders — normal sales orders are always a full build.`,
           },
           400,
         );
@@ -3891,7 +3891,7 @@ app.put("/:id", async (c) => {
           return c.json(
             {
               success: false,
-              error: `Line ${i + 1}: Repair Scope is only available on Service Orders — normal sales orders are always a full build.`,
+              error: `Line ${i + 1}: Choosing what to repair is only possible on Service Orders — normal sales orders are always a full build.`,
             },
             400,
           );

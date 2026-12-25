@@ -118,7 +118,7 @@ export function useSalesOrderActions({
           title: "Cannot confirm",
           intro: "These products have no WIP components in their BOM yet:",
           items: bad.map((p) => `${p.productCode}: ${p.productName}`),
-          foot: "Fill in their WIP components under Products → BOM first, then retry. The order stays in DRAFT.",
+          foot: "Fill in their WIP components under Products → BOM first, then try again. The order stays in DRAFT.",
         });
       } else notify(serverWords(r.error, r.status, "Failed to confirm order"), "error");
       return;
@@ -174,7 +174,7 @@ export function useSalesOrderActions({
     const target = str(doc ?? {}, "preHoldStatus") || "CONFIRMED";
     const ok = await ask({
       title: "Resume Order",
-      lines: [{ icon: "info", text: `Are you sure you want to resume this order? The order will return to ${target} status.` }],
+      lines: [{ icon: "info", text: `Are you sure you want to resume this order? The order will return to ${soWords(target)} status.` }],
       confirmLabel: "Resume Order",
     });
     if (ok) await changeStatus(target);

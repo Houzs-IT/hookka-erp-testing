@@ -16,7 +16,6 @@ import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabValueSen } from "@/lib/status-tab-strip";
 import { formatCurrency, cn, todayYmdMY } from "@/lib/utils";
-import { statusLabel } from "@/lib/status-labels";
 import { getPrimarySoCategory } from "@/lib/so-category";
 import { buildCoDetailListingAoa } from "@/lib/doc-detail-listings";
 import { Plus, ShoppingCart, Download, Filter, X, Eye, Pencil, Printer, Truck, FileText, ClipboardList, RefreshCw, CheckCircle, ScanLine } from "lucide-react";
@@ -40,6 +39,7 @@ import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { z } from "zod";
 import { csvBlob } from "@/lib/csv-cell";
 import { figureOrDash } from "@/lib/loading-figure";
+import { statusLabel } from "@/lib/status-labels";
 
 const DOListSchema = z
   .object({

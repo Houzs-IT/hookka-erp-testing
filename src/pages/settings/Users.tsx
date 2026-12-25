@@ -26,6 +26,7 @@ import {
   suggestedRoleForDepartment,
 } from "@/lib/role-labels";
 import { appOrigin } from "@/lib/app-origin";
+import { SETTINGS_NOT_READ } from "@/lib/kv-config";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { OrgChart } from "@/components/org-chart";
 import { humanizeError, httpWords } from "@/lib/humanize-error";
@@ -382,6 +383,10 @@ export default function UsersPage() {
   const addOrgDepartment = useCallback(async () => {
     const name = newDeptName.trim();
     if (!name) return;
+    if (!orgDeptsResp?.success) {
+      showFlash("err", SETTINGS_NOT_READ);
+      return;
+    }
     if (orgDepartments.some((d) => d.toLowerCase() === name.toLowerCase())) {
       showFlash("err", `"${name}" is already in the list.`);
       return;
@@ -412,7 +417,7 @@ export default function UsersPage() {
     } finally {
       setSavingNewDept(false);
     }
-  }, [newDeptName, orgDepartments, refreshOrgDepts, showFlash]);
+  }, [newDeptName, orgDepartments, orgDeptsResp, refreshOrgDepts, showFlash]);
 
   // ---------- Fetchers -----------------------------------------------------
 
@@ -1563,7 +1568,7 @@ export default function UsersPage() {
                   }}
                   disabled={linkingAliasId === alias.id}
                   className="inline-flex items-center gap-1 text-[10px] font-medium text-[#6B5C32] hover:underline disabled:opacity-50"
-                  title="Matched by name only — click to permanently link this alias (writes assigned_user_id)"
+                  title="Matched by name only. Click to link this address to the user for good."
                 >
                   {linkingAliasId === alias.id ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -2387,7 +2392,7 @@ export default function UsersPage() {
                                         )
                                       }
                                       className="inline-flex items-center gap-1 text-[10px] font-medium text-[#6B5C32] hover:underline"
-                                      title={`Permanently link ${alias.address} to this user (writes assigned_user_id)`}
+                                      title={`Link ${alias.address} to this user for good`}
                                     >
                                       <Link2 className="h-3 w-3" />
                                       Link {alias.address}
@@ -2396,7 +2401,7 @@ export default function UsersPage() {
                                 ) : (
                                   <span
                                     className="inline-flex items-center gap-1 text-[10px] text-[#B45309]"
-                                    title="Alias matched by name only — its assigned_user_id is not set. Click Edit to link it permanently."
+                                    title="Matched by name only: this address is not linked to the account yet. Click Edit to link it."
                                   >
                                     <Link2 className="h-3 w-3" />
                                     {alias.address} (matched by name)

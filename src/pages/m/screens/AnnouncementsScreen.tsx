@@ -31,6 +31,7 @@
 //     in a 44px tap target); the round 42px gradient + button. Tablet keeps
 //     its card, search, chips and + as before.
 // ===========================================================================
+import { failureRole } from "../../../lib/load-failures";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Calendar, ChevronRight, Search, Plus, Pin } from "lucide-react";
@@ -480,5 +481,5 @@ function PhoneAnnouncementCard({
 }
 
 function Msg({ text }: { text: string }) {
-  return <div style={{ padding: "40px 18px", textAlign: "center", color: M.muted, fontSize: 14 }}>{text}</div>;
+  return <div role={failureRole(text)} style={{ padding: "40px 18px", textAlign: "center", color: M.muted, fontSize: 14 }}>{text}</div>;
 }

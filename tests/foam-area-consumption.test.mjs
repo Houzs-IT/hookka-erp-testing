@@ -110,7 +110,8 @@ test("Material Categories dialog sets a per-category default sheet size", () => 
   const f = flat(INV);
   assert.match(f, /Default sheet size for/);
   assert.match(f, /function saveSheetDefault/);
-  assert.match(f, /patchVariantsConfig\(\{ sheetDefaults: next \}\)/);
+  assert.match(f, /saveVariants\(\{ sheetDefaults: next \}\)/);
+  assert.match(f, /function saveVariants\(patch: Partial<VariantsConfig>\) \{ if \(!patchVariantsConfig\(patch\)\) toast\.error\(SETTINGS_NOT_READ\); \}/);
   // S.FILLER shows the unified 8×4 default in the UI.
   assert.match(f, /\/FILLER\/i\.test\(cat\) \? \{ length: 96, width: 48 \}/);
 });

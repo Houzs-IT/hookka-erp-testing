@@ -109,7 +109,7 @@ export async function poEmailDraft(po: RawRow): Promise<PoEmailDraft | null> {
   const purchaseOrgCode = (sup && s(sup, "purchaseOrgCode")) || "HOOKKA";
   const lh = letterheadForPurchaseOrg(purchaseOrgCode, orgs);
   const doc = generatePurchaseOrderPdf({ ...po, purchaseOrgCode } as unknown as Parameters<typeof generatePurchaseOrderPdf>[0], lh, { returnDoc: true });
-  if (!doc) throw new Error("Could not build the PO PDF");
+  if (!doc) throw new Error("Could not make the PO PDF");
   const dataUri = doc.output("datauristring");
   return buildPoEmailDraft({
     poNo: s(po, "poNo"),

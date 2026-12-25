@@ -538,8 +538,8 @@ export function PeriodPicker({
 export function SnapshotNote({ what }: { what: string }) {
   return (
     <p className="text-xs text-[#6B7280]">
-      {what} is a point-in-time snapshot — the period selector above does not
-      filter it.
+      {what} shows the numbers as they are now. Choosing a period above does not
+      change them.
     </p>
   );
 }

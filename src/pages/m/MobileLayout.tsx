@@ -29,6 +29,7 @@ import { ToastProvider } from "@/components/ui/toast";
 import { M, M_FONT, M_MAX_WIDTH, aboveTabBar } from "./theme";
 import MobileMore from "./screens/More";
 import { NotFoundScreen } from "./screens/NotFoundScreen";
+import { LoadNotice } from "@/components/layout/load-notice";
 import { UpdatingHint } from "@/components/layout/updating-hint";
 import { ModuleListScreen } from "./screens/ModuleListScreen";
 import { DocumentDetailScreen } from "./screens/DocumentDetailScreen";
@@ -511,7 +512,8 @@ export default function MobileLayout() {
 
   return (
     <ResponsiveLayoutProvider value={layout}>
-      <ToastProvider place="bottom-[calc(var(--m-tabbar-top)+54px)] left-1/2 -translate-x-1/2">
+      {/* One message box for /m, outside the isolated frame below: a sheet is drawn over the frame, and a message must stand over the sheet. */}
+      <ToastProvider place="phone">
       <NavDrawerProvider value={drawer}>
       {/* Safe-area left/right (landscape notch / home indicator). The padding sits
           on this outer box so the measured shell below sees only the usable width,
@@ -548,6 +550,7 @@ export default function MobileLayout() {
         <div
           ref={contentRef}
           data-mobile-content
+          data-load-frame
           style={{
             width: "100%",
             maxWidth: tablet ? "none" : M_MAX_WIDTH,
@@ -563,8 +566,7 @@ export default function MobileLayout() {
         >
           <HighlightFromUrl />
           <UpdatingHint />
-          {/* One message box for /m: shared desktop parts call useToast, and api-client warnings must be seen. */}
-          <ToastProvider place="phone">
+          <LoadNotice />
           <RouteGuard>
           <Routes>
           {/* The daily-target dialog belongs to Home only (Phase 12 D12-1): a shared deep link opens the page it names. */}
@@ -661,7 +663,6 @@ export default function MobileLayout() {
           <Route path="*" element={<NotFoundScreen />} />
           </Routes>
           </RouteGuard>
-          </ToastProvider>
         </div>
         {layout.hasBottomNavigation ? <BottomTabBar /> : null}
         {phone ? <NavDrawer open={drawerOpen} onClose={closeDrawer} /> : null}

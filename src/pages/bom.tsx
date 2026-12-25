@@ -1970,7 +1970,7 @@ function CreateBOMDialog({
                                 {m.autoDetect === "FABRIC" ? "Fabric from order" : "Leg from order"}
                               </span>
                               <span className="text-[10px] text-gray-400 italic">
-                                {m.autoDetect === "FABRIC" ? "SO item fabricCode" : "SO item legHeightInches"}
+                                taken from the order line
                               </span>
                             </div>
                           ) : (
@@ -1989,7 +1989,7 @@ function CreateBOMDialog({
                             <span className="text-[10px] text-[#1D4ED8] whitespace-nowrap" title="This SKU has a Component Kit — its bound screws/parts are auto-added to consumption. Manage them on the Component Kits page.">+ kit</span>
                           )}
                           {isFillerMaterial(m, rawMaterials) && (
-                            <span className="flex items-center gap-0.5 text-[10px] text-[#B8601A] whitespace-nowrap" title="Cut size in INCHES (length × width) — consumes cutArea ÷ sheetArea of a sheet">
+                            <span className="flex items-center gap-0.5 text-[10px] text-[#B8601A] whitespace-nowrap" title="Cut size in INCHES (length × width): uses that share of one sheet">
                               cut
                               <input type="number" placeholder="L" onFocus={(e) => e.currentTarget.select()} value={m.cutLengthIn ?? ""} onChange={(e) => updateWIPMaterial(wi, mi, "cutLengthIn", parseFloat(e.target.value) || 0)} className="w-11 border border-[#E8B786] rounded px-1 py-0.5" />
                               ×
@@ -3390,7 +3390,7 @@ function EditBOMDialog({
                             {m.autoDetect === "FABRIC" ? "Fabric from order" : "Leg from order"}
                           </span>
                           <span className="text-[10px] text-gray-400 italic">
-                            {m.autoDetect === "FABRIC" ? "SO item fabricCode" : "SO item legHeightInches"}
+                            taken from the order line
                           </span>
                         </div>
                       ) : (
@@ -4155,12 +4155,12 @@ function MasterTemplatesDialog({
               value={current?.moduleKey || ""}
               onChange={(e) => updateTemplateMeta("moduleKey", e.target.value)}
               disabled={!editMode}
-              placeholder={tab === "SOFA" ? "matches Product.sizeCode (e.g. 1A(LHF))" : tab === "ACCESSORY" ? "(optional — accessory sub-type)" : "(leave blank — used as fallback)"}
+              placeholder={tab === "SOFA" ? "the product's size code (e.g. 1A(LHF))" : tab === "ACCESSORY" ? "(optional — accessory sub-type)" : "(leave blank: used when nothing else matches)"}
               className="text-xs border border-[#E2DDD8] rounded px-2 py-1 bg-white flex-1 min-w-[12rem] disabled:bg-gray-50"
             />
             {current?.isDefault && (
               <span className="text-[10px] text-[#9C6F1E] bg-[#FAEFCB] border border-[#E8D597] rounded px-2 py-1">
-                Default — used as fallback
+                Default: used when nothing else matches
               </span>
             )}
           </div>
@@ -4231,7 +4231,7 @@ function MasterTemplatesDialog({
                         {m.autoDetect === "FABRIC" ? "Fabric from order" : "Leg from order"}
                       </span>
                       <span className="text-[10px] text-gray-400 italic">
-                        {m.autoDetect === "FABRIC" ? "SO item fabricCode" : "SO item legHeightInches"}
+                        taken from the order line
                       </span>
                     </div>
                   ) : (
@@ -5238,7 +5238,7 @@ function BatchEditMaterialsDialog({
                 value={filterDept}
                 onChange={(e) => setFilterDept(e.target.value)}
                 className="border border-[#E2DDD8] rounded-lg px-2 py-1.5 text-sm focus:outline-none focus:border-[#6B5C32] bg-white"
-                title="Department is required — pick one to scope the rows. Mirrors DeptPivot's UX."
+                title="Department is required. Pick one to see its rows."
               >
                 {/* No "All Departments" option per user 2026-04-29 — opening
                     the dialog with no scope dumped 3000+ rows and was unusable.
@@ -5253,7 +5253,7 @@ function BatchEditMaterialsDialog({
                 value={filterModel}
                 onChange={(e) => setFilterModel(e.target.value)}
                 className="border border-[#E2DDD8] rounded-lg px-2 py-1.5 text-sm focus:outline-none focus:border-[#6B5C32] bg-white"
-                title="Filter rows to a single Model (productCode)."
+                title="Show one model only."
               >
                 <option value="">All Models</option>
                 {modelOptions.map((m) => (

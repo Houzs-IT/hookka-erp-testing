@@ -66,8 +66,8 @@ export function CachedScanNotice({
           uploaded before — showing the earlier scan.
         </p>
         <p className="text-xs opacity-90">
-          Identical file, so it wasn&apos;t read again. This is the original OCR
-          result: corrections you made last time aren&apos;t carried over. You can
+          Identical file, so it wasn&apos;t read again. This is the first reading of
+          it: corrections you made last time aren&apos;t carried over. You can
           still create as normal — just check the figures first.
         </p>
       </div>

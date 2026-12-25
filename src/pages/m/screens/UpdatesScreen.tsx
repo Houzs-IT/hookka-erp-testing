@@ -38,6 +38,7 @@
 // here reads it for everyone. Today's only producer (IT Support) addresses a
 // user, so this applies to older rows only. Copy never says "you read this".
 // ===========================================================================
+import { failureRole } from "../../../lib/load-failures";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -1114,7 +1115,7 @@ function Msg({ text, children, icon: Icon }: { text: string; children?: ReactNod
   if (Icon) {
     // Phone no-results (design): a 52px icon tile above the message.
     return (
-      <div
+      <div role={failureRole(text)}
         style={{
           padding: "48px 18px",
           textAlign: "center",
@@ -1147,7 +1148,7 @@ function Msg({ text, children, icon: Icon }: { text: string; children?: ReactNod
     );
   }
   return (
-    <div style={{ padding: "40px 18px", textAlign: "center", color: M.muted, fontSize: 14 }}>
+    <div role={failureRole(text)} style={{ padding: "40px 18px", textAlign: "center", color: M.muted, fontSize: 14 }}>
       <div>{text}</div>
       {children}
     </div>

@@ -34,7 +34,7 @@ export function systemInfoItems(src: SystemInfoSources): SystemInfoItem[] {
   const env = typeof src.health?.env === "string" && src.health.env.trim() ? src.health.env.trim() : DASH;
   return [
     { label: "User accounts", value: Array.isArray(src.users) ? src.users.length.toLocaleString("en-MY") : DASH },
-    { label: "Deployed build", value: src.health ? shortCommit(src.health.commit) : DASH },
+    { label: "Version", value: src.health ? shortCommit(src.health.commit) : DASH },
     { label: "Environment", value: env },
   ];
 }

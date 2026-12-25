@@ -176,7 +176,7 @@ export function WarehouseScreen() {
       a.remove();
       showToast({ kind: "ok", text: `Downloaded ${racks.length} rack QR codes` });
     } catch {
-      showToast({ kind: "err", text: "Couldn’t build the QR sheet." });
+      showToast({ kind: "err", text: "Couldn’t make the QR sheet." });
     } finally {
       setAllBusy(false);
     }
@@ -259,7 +259,7 @@ export function WarehouseScreen() {
         onAllQr={() => void downloadAllRackQr()}
         onRefresh={() => {
           refresh();
-          showToast({ kind: "ok", text: "Refreshed · live data synced" });
+          showToast({ kind: "ok", text: "Refreshed. The latest stock is shown." });
         }}
       />
       <CreateRackSheet

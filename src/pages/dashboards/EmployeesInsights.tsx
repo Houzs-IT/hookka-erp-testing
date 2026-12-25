@@ -149,7 +149,7 @@ export function TimeAttendancePanels({ employee, period, target, onPeriodChange 
             ))}
           </div>
           <p className="mt-3 text-[11px] text-[#6B7280]">
-            Leave / absent isn't shown: the attendance table only records days worked (leave lives in leave_records).
+            Leave and absence are not shown here: these records only hold days worked.
           </p>
         </CardContent>
       </Card>

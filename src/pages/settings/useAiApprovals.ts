@@ -83,6 +83,8 @@ async function runToEnd(id: string, first: Ran, onPart: () => Promise<void>, say
 
 export function useAiApprovals() {
   const [rows, setRows] = useState<Approval[] | null>(null);
+  /** The list did not come: "nothing is waiting" would be a guess. What was read before stays on screen. */
+  const [failed, setFailed] = useState(false);
   const [busy, setBusyState] = useState<string | null>(null);
   // What is happening right now, for the "working" bar (owner 2026-12-22: "没有loading的东西让我知道 ... 我以为卡着了").
   const [working, setWorking] = useState<string | null>(null);
@@ -99,8 +101,9 @@ export function useAiApprovals() {
     try {
       const d = await call<{ approvals: Approval[] }>("/api/mcp-admin/me/approvals");
       setRows(d.approvals);
+      setFailed(false);
     } catch {
-      setRows([]);
+      setFailed(true);
     }
   }, []);
   useEffect(() => {
@@ -234,5 +237,5 @@ export function useAiApprovals() {
   const waiting = (rows ?? []).filter((r) => r.state === "waiting");
   /** Only the person's own: "Approve all" / "Reject all" never include a colleague's change (PR C). */
   const ownWaiting = waiting.filter((r) => !r.forOwner);
-  return { rows, waiting, ownWaiting, busy, working, bulk, clearBulk: () => setBulk(null), load, decide, decideAll, repropose, resume, retry };
+  return { rows, failed, waiting, ownWaiting, busy, working, bulk, clearBulk: () => setBulk(null), load, decide, decideAll, repropose, resume, retry };
 }

@@ -13,8 +13,8 @@ import { ErrorBoundary } from './components/ui/error-boundary'
 import RequirePermission from './components/auth/RequirePermission'
 import { resourceForNav } from './api/lib/nav-permissions'
 import RequireRole from './components/auth/RequireRole'
-import { RouteLoading } from '@/components/layout/route-loading'
 import { PageNotFound } from './components/layout/page-not-found'
+import { RouteLoading } from './components/layout/route-loading'
 
 // ── Lazy-loaded pages ─────────────────────────────────────────────────────
 

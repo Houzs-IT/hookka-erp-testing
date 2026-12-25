@@ -36,6 +36,7 @@
 // in the catalog ("reject, don't normalize"; don't invent money).
 // ---------------------------------------------------------------------------
 import { specialOrderOptions } from "./pricing-options";
+import { codeToWords } from "./status-labels";
 
 /** Shape of one entry in kv_config.variants-config.specials (owner-editable). */
 export type CfgSpecial = { value: string; priceSen: number };
@@ -122,6 +123,16 @@ export function specialNameForCode(code: string, cfgSpecials?: unknown): string 
     if (v && specialCodeForName(v) === code) return v;
   }
   return null;
+}
+
+/** A line's special order as a person reads it: an option saved as its code gets the option's name, or words. */
+export function specialWords(text: string | null | undefined, cfgSpecials?: unknown): string {
+  const raw = String(text ?? "");
+  if (!raw.includes("_")) return raw;
+  return raw
+    .split(/\s*;\s*/)
+    .map((t) => (t.includes("_") ? specialNameForCode(t, cfgSpecials) ?? codeToWords(t) : t))
+    .join("; ");
 }
 
 /** Keep only well-formed {value, priceSen} entries from a raw kv_config list. */

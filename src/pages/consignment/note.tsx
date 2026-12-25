@@ -4772,7 +4772,7 @@ export default function ConsignmentNotePage() {
                         }
                         className="w-full h-8 px-2 rounded border border-[#DDD] text-xs bg-white focus:outline-none focus:border-[#6B5C32]"
                       >
-                        {hubs.length === 0 && <option value="">No hubs configured</option>}
+                        {hubs.length === 0 && <option value="">No hubs yet</option>}
                         {hubs.map((h) => (
                           <option key={h.id} value={h.id}>
                             {h.shortName} ({h.state})

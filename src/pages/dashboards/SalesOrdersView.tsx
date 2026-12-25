@@ -330,7 +330,6 @@ export function SalesOrdersView({
       <CustomerOverdueSetsCard
         summary={data?.sales?.overdueSets}
         isLoading={loading}
-        unavailableReason={data?.availability?.overdueSets?.reason ?? error ?? undefined}
         productionFilter={productionFilter}
         onProductionFilterChange={setProductionFilter}
         categoryFilter={categoryFilter}
@@ -340,7 +339,6 @@ export function SalesOrdersView({
       <UpcomingDueOrdersCard
         summary={data?.sales?.upcomingDue}
         isLoading={loading}
-        unavailableReason={data?.availability?.overdueSets?.reason ?? error ?? undefined}
         productionFilter={productionFilter}
         categoryFilter={categoryFilter}
       />

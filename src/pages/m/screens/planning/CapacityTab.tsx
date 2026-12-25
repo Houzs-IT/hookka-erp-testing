@@ -116,7 +116,7 @@ export function CapacityTab({
       ) : null}
 
       <div style={{ padding: "12px 18px 0" }}>
-        <div role="group" aria-label="Capacity scope" className="m-hit-seg" style={{ ...segmentTrack(3), height: 44, borderRadius: 12 }}>
+        <div role="group" aria-label="Capacity period" className="m-hit-seg" style={{ ...segmentTrack(3), height: 44, borderRadius: 12 }}>
           {SCOPES.map((s) => (
             <button key={s.key} type="button" aria-pressed={scope === s.key} onClick={() => setScope(s.key)} style={{ ...segmentButton(scope === s.key), borderRadius: 9 }}>
               {s.label}
@@ -158,7 +158,7 @@ export function CapacityTab({
         </div>
         {help ? (
           <div style={{ marginTop: 12, padding: "10px 12px", borderRadius: 12, background: "var(--pl-note)", fontSize: 12.5, lineHeight: 1.5, color: DL.body }}>
-            Queued work (overdue included) ÷ one scope of rolling capacity. Over 100% means more than one scope’s worth of work is queued — it is not worker utilisation.
+            Work waiting (overdue included) ÷ what the factory can do in this period. Over 100% means more than a full period of work is waiting. It does not show how busy workers are.
             {` Rolling capacity = the average of the last ${ROLLING_WINDOW_DAYS} working days (Mon–Sat, public holidays excluded).`}
           </div>
         ) : null}

@@ -18,9 +18,9 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { RefreshCw, Loader2, Download, ChevronRight, ChevronDown, Clock, ShoppingCart, Columns3, WrapText, Filter } from "lucide-react";
 import type { RowKind, StyledSheet } from "@/lib/styled-xlsx";
-import { WipNeed } from "@/pages/work-orders/WipNeed";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { formatCurrency } from "@/lib/utils";
+import { WipNeed } from "@/pages/work-orders/WipNeed";
 
 // ---- API shapes -----------------------------------------------------------
 type Cover =

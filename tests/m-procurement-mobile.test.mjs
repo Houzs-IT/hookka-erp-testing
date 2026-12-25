@@ -223,8 +223,8 @@ test("Split by Supplier: manual = CONFIRMED + each supplier's company; low stock
   const low = splitBodies(lines, { expectedDate: "", notes: "", purchaseOrgCode: "HOOKKA" }, "lowStock", () => "");
   assert.ok(low.every((g) => !("status" in g) && !("purchaseOrgCode" in g)));
   assert.equal(splitResultToast(2, 2), "Created 2 POs across 2 suppliers");
-  assert.equal(splitResultToast(1, 2), "1/2 POs created — fix the rest and retry");
-  assert.ok(PO_CREATE.includes("POs created — fix the rest and retry"));
+  assert.equal(splitResultToast(1, 2), "1/2 POs created — fix the rest and try again");
+  assert.ok(PO_CREATE.includes("POs created — fix the rest and try again"));
 });
 
 test("PO edit body keeps line ids + receivedQty (detail.tsx saveEdits)", () => {

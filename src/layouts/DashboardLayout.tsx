@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { MissedTargetAlert } from "@/pages/dashboards/MissedTargetAlert";
-import { Navigate, Route, Routes, ScrollRestoration, useLocation } from "react-router-dom";
+import { Navigate, Routes, ScrollRestoration, useLocation } from "react-router-dom";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { prefetchRoutesWhenIdle } from "@/lib/prefetch-routes";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
+import { LoadNotice } from "@/components/layout/load-notice";
 import { UpdatingHint } from "@/components/layout/updating-hint";
-import { PageNotFound } from "@/components/layout/page-not-found";
 import { ToastProvider, useToast } from "@/components/ui/toast";
-import { fetchVariantsConfig } from "@/lib/kv-config";
+import { fetchVariantsConfig, subscribeKvConfigSaveError, VARIANTS_CONFIG_KEY } from "@/lib/kv-config";
 import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
 import { DASHBOARD_ROUTE_ELEMENTS } from "@/dashboard-routes";
 import { FloatingChatButton } from "@/components/assistant/FloatingChatButton";
@@ -17,6 +17,13 @@ import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import { isPhoneUa, PHONE_ALLOWED_PATHS, prefersDesktop, setPreferDesktop, shouldRedirectToMobile } from "@/lib/prefer-desktop";
 import { phoneTargetForDesktopPath } from "@/pages/m/lib/notification-links";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
+
+/** Shared settings are saved half a second after the change, often from a page already left: a save that failed is told here. */
+function SettingsNotSavedWatcher() {
+  const { toast } = useToast();
+  useEffect(() => subscribeKvConfigSaveError(VARIANTS_CONFIG_KEY, (e) => toast.error(e.message)), [toast]);
+  return null;
+}
 
 // Lives inside ToastProvider so it can pop a toast when a new deploy lands.
 // Polls for a new bundle hash every 2 min + on focus. On change: a toast only,
@@ -158,6 +165,7 @@ export default function DashboardLayout() {
   return (
     <ToastProvider>
       <NewVersionWatcher />
+      <SettingsNotSavedWatcher />
       <MissedTargetAlert />
       <div className="h-full">
         {/* App chrome is hidden when printing so a report page prints clean
@@ -177,6 +185,7 @@ export default function DashboardLayout() {
             <Topbar />
             <Breadcrumbs />
             <UpdatingHint />
+            <LoadNotice />
           </div>
           {/* Extra bottom padding on phones so content clears the bottom nav. */}
           <main className="p-4 pb-24 md:p-6 print:!p-0">
@@ -190,10 +199,7 @@ export default function DashboardLayout() {
                 <span className="font-semibold text-[#6B5C32]">Back to mobile app</span>
               </a>
             )}
-            <Routes>
-              {DASHBOARD_ROUTE_ELEMENTS}
-              <Route path="*" element={<PageNotFound />} />
-            </Routes>
+            <Routes>{DASHBOARD_ROUTE_ELEMENTS}</Routes>
           </main>
         </div>
         {/* Phone-only bottom navigation; "More" opens the sidebar drawer. */}

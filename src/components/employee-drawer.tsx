@@ -439,7 +439,7 @@ export function EmployeeDrawer({
             )}
             <Field
               label="Hours / day"
-              hint="Their standard day — the OT threshold, and what a short day is short of."
+              hint="Their standard day: overtime starts after these hours, and a shorter day counts as short."
             >
               <Input
                 type="number"
@@ -475,7 +475,7 @@ export function EmployeeDrawer({
                 className="mt-0.5 h-8 text-xs"
               />
             </Field>
-            <Field label="Eff. threshold %">
+            <Field label="Efficiency target %">
               <Input
                 type="number"
                 min={0}

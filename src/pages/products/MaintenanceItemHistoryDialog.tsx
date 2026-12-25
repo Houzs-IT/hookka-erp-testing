@@ -154,8 +154,8 @@ export function MaintenanceItemHistoryDialog({
         <div className="flex-1 overflow-y-auto px-6 py-4">
           {rows.length === 0 ? (
             <p className="text-sm text-[#9CA3AF] py-6 text-center">
-              No history for this item yet. The first snapshot containing
-              this row will appear here.
+              No history for this item yet. It shows here after the next time
+              these settings are saved.
             </p>
           ) : (<div className="overflow-x-auto">
             <table className="w-full text-xs">

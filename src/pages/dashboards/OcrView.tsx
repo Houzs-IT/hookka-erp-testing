@@ -134,7 +134,7 @@ export function OcrView({ period }: { period: Period }) {
         ) : loadFailed ? (
           <div className="py-8 text-center text-sm">
             <AlertTriangle className="mx-auto mb-2 h-5 w-5 text-[#C2410C]" />
-            <p className="font-semibold text-[#1F1D1B]">OCR data could not be loaded</p>
+            <p className="font-semibold text-[#1F1D1B]">Scan data could not be loaded</p>
             <p className="mt-1 text-[#4B5563]">{failure?.message}</p>
             <button
               type="button"

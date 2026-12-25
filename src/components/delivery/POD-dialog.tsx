@@ -243,7 +243,7 @@ export default function PODDialog({
       );
       if (oversizeAfter) {
         toast.warning(
-          "One photo is unusually large after compression — POD payload may be tight.",
+          "One photo is still very large. The proof of delivery may be too big to save.",
         );
       }
       if (compressed.length > 0) {
@@ -288,7 +288,7 @@ export default function PODDialog({
       const kb = Math.round(podJsonSize / 1024);
       const limitKb = Math.round(MAX_POD_JSON_BYTES / 1024);
       toast.error(
-        `POD payload is ${kb} KB, over the ${limitKb} KB limit. Remove a photo and try again.`,
+        `The proof of delivery is ${kb} KB, over the ${limitKb} KB limit. Remove a photo and try again.`,
       );
       setSubmitting(false);
       return;

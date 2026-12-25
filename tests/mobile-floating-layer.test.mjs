@@ -119,7 +119,7 @@ test("Delivery toast: same phone (104) and tablet (84) offsets, now on the dock"
 
 test("the phone shell carries the shared message box, above the tab bar", () => {
   const code = src("MobileLayout.tsx");
-  const open = code.indexOf('<ToastProvider place="bottom-[calc(var(--m-tabbar-top)+54px)]');
+  const open = code.indexOf('<ToastProvider place="phone">');
   assert.ok(open > 0 && open < code.indexOf("<RouteGuard") && code.indexOf("</ToastProvider>") > code.indexOf("</RouteGuard>"), "every phone screen sits inside it");
 });
 

@@ -100,7 +100,7 @@ Money is integer sen; many product columns are legacy camelCase.
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `ProductsPage` (default export) | `src/pages/products/index.tsx:2032` | 3-way view host; `viewMode` state just below |
+| `ProductsPage` (default export) | `src/pages/products/index.tsx:2048` | 3-way view host; `viewMode` state just below |
 | `VariantEditorDialog` | `src/pages/products/index.tsx:541` | Add/edit a product variant |
 | `MaintenanceView` | `src/pages/products/index.tsx:1029` | Maintenance-config view (Edit/Save/Cancel) |
 | `CustomerAssignmentsSection` | `src/pages/products/customer-assignments.tsx:35` | Per-customer SKU assignment (expand row) |

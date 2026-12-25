@@ -1,4 +1,5 @@
 ﻿import { useState, useMemo, useCallback } from "react";
+import { specialWords } from "../../lib/special-order-surcharge";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useToast } from "@/components/ui/toast";
 import { responseErrorMessage } from "@/lib/response-error";
@@ -31,6 +32,7 @@ import { getCurrentUser } from "@/lib/auth";
 import type { Customer } from "@/types";
 import type { ConsignmentOrder as SalesOrder, COStatus as SOStatus } from "@/types";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { deptLabel, statusLabel } from "@/lib/status-labels";
 
 type LinkedPO = {
   id: string;
@@ -224,7 +226,7 @@ function OrderProgressCard({
     if (po.status === "PENDING") return "Not started";
     if (po.status === "ON_HOLD") return "On hold";
     if (po.status === "CANCELLED") return "Cancelled";
-    const dept = (po.currentDepartment || "").replace(/_/g, " ");
+    const dept = po.currentDepartment ? deptLabel(po.currentDepartment) : "";
     return dept ? `In production — ${dept}` : "In production";
   }
 
@@ -502,9 +504,9 @@ export default function SalesOrderDetailPage() {
         if (cascade.affectedJcCount > 0) {
           parts.push(`${cascade.affectedJcCount} job card${cascade.affectedJcCount === 1 ? "" : "s"}`);
         }
-        toast.success(`Status → ${newStatus}. ${parts.join(" + ")} updated.`);
+        toast.success(`Status → ${statusLabel("so", newStatus).toLowerCase()}. ${parts.join(" + ")} updated.`);
       } else {
-        toast.success(`Status updated to ${newStatus}.`);
+        toast.success(`Status updated to ${statusLabel("so", newStatus).toLowerCase()}.`);
       }
       fetchOrder(); // Refresh all data including status history
     } else {
@@ -858,7 +860,7 @@ export default function SalesOrderDetailPage() {
               ))}
             </ul>
             <p className="text-xs text-[#6B7280]">
-              Please complete their BOM in Products &rarr; BOM first, then retry. The order remains in DRAFT status.
+              Please complete their BOM in Products &rarr; BOM first, then try again. The order remains in DRAFT status.
             </p>
             <div className="flex justify-end gap-3">
               {bomError.incompleteProducts.length === 1 && (
@@ -936,8 +938,8 @@ export default function SalesOrderDetailPage() {
                   disabled
                   title={
                     eligibilityResp?.earliestJcDueDate && eligibilityResp?.cutoffDate
-                      ? `Locked — first JC dueDate ${eligibilityResp.earliestJcDueDate} is within the 2-day cutoff (${eligibilityResp.cutoffDate}).`
-                      : "Locked — within production window."
+                      ? `Locked: the first job card is due on ${eligibilityResp.earliestJcDueDate}, less than 2 days away.`
+                      : "Locked: this order is already close to production."
                   }
                 >
                   <Edit className="h-4 w-4" /> Edit (locked)
@@ -1014,13 +1016,11 @@ export default function SalesOrderDetailPage() {
               </button>
             </div>
             <p className="text-sm text-[#374151]">
-              Earliest JC dueDate is{" "}
+              The first job card is due on{" "}
               <span className="font-mono">{eligibilityResp?.earliestJcDueDate || "—"}</span>
-              , within the 2-day cutoff (
-              <span className="font-mono">{eligibilityResp?.cutoffDate || "—"}</span>
-              ). Editing past this point may cause material orders or cutting
-              plans to drift out of sync with live job cards. Reason for
-              override:
+              , less than 2 days away. If you change the order now, the materials
+              ordered and the cutting plans may no longer match it. Why do you
+              need to change it?
             </p>
             <textarea
               value={overrideModal.reason}
@@ -1116,7 +1116,7 @@ export default function SalesOrderDetailPage() {
                   const resumeTarget = (order.preHoldStatus as SOStatus) || "CONFIRMED";
                   openConfirm(
                     "Resume Order",
-                    `Are you sure you want to resume this order? The order will return to ${resumeTarget} status.`,
+                    `Are you sure you want to resume this order? The order will return to ${statusLabel("so", resumeTarget).toLowerCase()} status.`,
                     "Resume Order",
                     () => updateStatus(resumeTarget),
                   );
@@ -1313,7 +1313,7 @@ export default function SalesOrderDetailPage() {
                         <p className="text-xs text-[#9CA3AF]">{po.productCode}</p>
                       </td>
                       <td className="px-3 py-3 text-right font-medium">{po.quantity}</td>
-                      <td className="px-3 py-3 text-[#4B5563]">{(po.currentDepartment || "—").replace(/_/g, " ")}</td>
+                      <td className="px-3 py-3 text-[#4B5563]">{deptLabel(po.currentDepartment)}</td>
                       <td className="px-3 py-3">
                         <div className="flex items-center gap-2">
                           <div className="flex-1 bg-[#E2DDD8] rounded-full h-2 max-w-[120px]">
@@ -1385,7 +1385,7 @@ export default function SalesOrderDetailPage() {
                           {(item.gapInches ?? 0) > 0 && <span className="text-xs bg-[#E0EDF0] text-[#3E6570] px-1.5 py-0.5 rounded">Gap {item.gapInches}&quot;</span>}
                           {(item.divanHeightInches ?? 0) > 0 && <span className="text-xs bg-[#F1E6F0] text-[#6B4A6D] px-1.5 py-0.5 rounded">Divan {item.divanHeightInches}&quot;</span>}
                           {(item.legHeightInches ?? 0) > 0 && <span className="text-xs bg-[#FAEFCB] text-[#9C6F1E] px-1.5 py-0.5 rounded">Leg {item.legHeightInches}&quot;</span>}
-                          {item.specialOrder && <span className="text-xs bg-[#F9E1DA] text-[#9A3A2D] px-1.5 py-0.5 rounded">{item.specialOrder.replace(/_/g, " ")}</span>}
+                          {item.specialOrder && <span className="text-xs bg-[#F9E1DA] text-[#9A3A2D] px-1.5 py-0.5 rounded">{specialWords(item.specialOrder)}</span>}
                           {!(item.gapInches && item.gapInches > 0) && !(item.divanHeightInches && item.divanHeightInches > 0) && !(item.legHeightInches && item.legHeightInches > 0) && !item.specialOrder && <span className="text-xs text-[#9CA3AF]">-</span>}
                         </div>
                         {/* Surcharge price annotations */}
@@ -1398,7 +1398,7 @@ export default function SalesOrderDetailPage() {
                               <span className="text-xs text-[#9C6F1E]">{item.divanPriceSen > 0 && "· "}Leg {item.legHeightInches}&quot;: +RM {(item.legPriceSen / 100).toFixed(2)}</span>
                             )}
                             {item.specialOrderPriceSen > 0 && (
-                              <span className="text-xs text-[#9A3A2D]">{(item.divanPriceSen > 0 || item.legPriceSen > 0) && "· "}{item.specialOrder?.replace(/_/g, " ")}: +RM {(item.specialOrderPriceSen / 100).toFixed(2)}</span>
+                              <span className="text-xs text-[#9A3A2D]">{(item.divanPriceSen > 0 || item.legPriceSen > 0) && "· "}{specialWords(item.specialOrder || "")}: +RM {(item.specialOrderPriceSen / 100).toFixed(2)}</span>
                             )}
                           </div>
                         )}

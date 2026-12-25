@@ -42,8 +42,8 @@ for (const [name, rows, want] of [["no rows", [], "All done."], ["one row", [app
 
 test("the /m shell wraps every route in the phone message box, which hears the api-client warnings", () => {
   const shell = read("MobileLayout.tsx");
-  assert.match(shell, /<ToastProvider place="phone">\s*<RouteGuard>\s*<Routes>/);
-  assert.match(shell, /<\/Routes>\s*<\/RouteGuard>\s*<\/ToastProvider>/);
+  const open = shell.indexOf('<ToastProvider place="phone">');
+  assert.ok(open > 0 && open < shell.indexOf('isolation: "isolate"') && shell.indexOf("</ToastProvider>") > shell.indexOf("</RouteGuard>"), "outside the isolated frame, so a message stands over an open sheet");
   const toast = readFileSync(new URL("../src/components/ui/toast.tsx", import.meta.url), "utf8");
   for (const ev of ["hookka:movement-error", "hookka:list-truncated"]) assert.ok(toast.includes(`addEventListener("${ev}"`), ev);
 });

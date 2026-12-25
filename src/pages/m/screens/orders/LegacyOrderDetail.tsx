@@ -369,7 +369,7 @@ function DetailInner({ id }: { id: string }) {
                 <button type="button" onClick={() => { setRetErr(""); setSheet("return"); }} style={{ height: 46, border: "none", borderRadius: 12, background: M.card, color: CC.brown, fontFamily: "inherit", fontSize: 14, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 7, boxShadow: SH_CARD }}><Plus size={16} strokeWidth={2.2} />Log return</button>
               ) : null}
               <div style={{ fontSize: 11.5, color: "#9A9082", textAlign: "center", lineHeight: 1.45 }}>
-                Conditions: Pending decision · Repairable · Scrapped. “Repaired” is a date and person, not a condition.
+                Conditions: Waiting for a decision · Can be repaired · Thrown away. “Repaired” is a date and person, not a condition.
                 {perms.update && o.returns.some((r) => r.condition === "PENDING_DECISION") ? <><br />{SCRAP_UNAVAILABLE_NOTE}</> : null}
               </div>
             </section>

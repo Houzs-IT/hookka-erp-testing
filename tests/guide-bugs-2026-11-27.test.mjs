@@ -137,7 +137,7 @@ test("593: the list's grnRefs carry the GRN status; list and detail call the sha
 test("594: System Information shows only real values, a dash when unknown", () => {
   assert.deepEqual(systemInfoItems({ users: [{}, {}, {}], health: { commit: "0123456789abcdef", env: "production" } }), [
     { label: "User accounts", value: "3" },
-    { label: "Deployed build", value: "0123456" },
+    { label: "Version", value: "0123456" },
     { label: "Environment", value: "production" },
   ]);
   assert.deepEqual(systemInfoItems({ users: null, health: null }).map((i) => i.value), ["—", "—", "—"]);

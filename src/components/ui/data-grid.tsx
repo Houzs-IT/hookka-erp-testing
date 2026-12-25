@@ -4782,7 +4782,7 @@ export function DataGrid<T extends Record<string, any>>({
               type="button"
               onClick={() => setShowAll(true)}
               className="rounded bg-white border border-[#D8D2CB] px-2 py-0.5 font-medium text-[#1F1D1B] hover:bg-[#FAF8F4]"
-              title={`Painting first ${defaultRowCap!.toLocaleString()} rows for speed. Filter and Search still scan all ${sortedData.length.toLocaleString()} rows — click to render every match.`}
+              title={`Showing the first ${defaultRowCap!.toLocaleString()} rows to keep this quick. Filter and Search still look through all ${sortedData.length.toLocaleString()}. Click to show every row.`}
             >
               Showing {displayedData.length.toLocaleString()} of {sortedData.length.toLocaleString()} rows · Show all {sortedData.length.toLocaleString()}
             </button>

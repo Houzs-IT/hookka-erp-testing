@@ -283,7 +283,7 @@ export function CreateDoSheet({
                         disabled={!hubs.length}
                         onChange={(v) => setHubPick((p) => ({ ...p, [`${d.customerId}#${i}`]: v }))}
                       >
-                        {hubs.length ? null : <option value="">No hubs configured</option>}
+                        {hubs.length ? null : <option value="">No hubs yet</option>}
                         {hubs.map((h) => (
                           <option key={h.id} value={h.id}>
                             {h.shortName} ({h.state}){h.isDefault ? " · default hub" : ""}

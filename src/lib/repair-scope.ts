@@ -238,14 +238,14 @@ function validateComponentsInput(
     return {
       ok: false,
       error:
-        "Invalid repairScope: components must be an array of {key, label, qty}.",
+        "The list of parts to repair could not be read. Reload the page and choose them again.",
     };
   }
   if (raw.length === 0) {
     return {
       ok: false,
       error:
-        "Invalid repairScope: keep at least one repair component ticked (or omit components to repair all of them).",
+        "Choose what has to be repaired. Tick at least one part.",
     };
   }
   const out: RepairComponentPick[] = [];
@@ -255,7 +255,7 @@ function validateComponentsInput(
       return {
         ok: false,
         error:
-          "Invalid repairScope: each component must be an object {key, label, qty}.",
+          "The list of parts to repair could not be read. Reload the page and choose them again.",
       };
     }
     const key = (entry as { key?: unknown }).key;
@@ -264,25 +264,25 @@ function validateComponentsInput(
     if (typeof key !== "string" || key.trim().length === 0) {
       return {
         ok: false,
-        error: "Invalid repairScope: component key must be a non-empty string.",
+        error: "The list of parts to repair could not be read. Reload the page and choose them again.",
       };
     }
     if (typeof label !== "string") {
       return {
         ok: false,
-        error: `Invalid repairScope: component "${key}" label must be a string.`,
+        error: "The list of parts to repair could not be read. Reload the page and choose them again.",
       };
     }
     if (typeof qty !== "number" || !Number.isInteger(qty) || qty < 1) {
       return {
         ok: false,
-        error: `Invalid repairScope: component "${label || key}" qty must be a whole number of pieces (1 or more).`,
+        error: `Enter how many pieces of "${label || key}" to repair (a whole number, 1 or more).`,
       };
     }
     if (seen.has(key)) {
       return {
         ok: false,
-        error: `Invalid repairScope: duplicate component key "${key}".`,
+        error: "The same part is chosen twice. Reload the page and choose the parts again.",
       };
     }
     seen.add(key);
@@ -302,14 +302,14 @@ export function validateRepairScopeInput(
     try {
       parsed = JSON.parse(raw);
     } catch {
-      return { ok: false, error: "Invalid repairScope: not valid JSON." };
+      return { ok: false, error: "Choose what has to be repaired." };
     }
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return {
       ok: false,
       error:
-        'Invalid repairScope: expected {"preset":"FULL|FABRIC|FRAME|FOAM|CUSTOM","depts":[...]}.',
+        "Choose what has to be repaired.",
     };
   }
   const preset = (parsed as { preset?: unknown }).preset;
@@ -322,7 +322,7 @@ export function validateRepairScopeInput(
       return {
         ok: false,
         error:
-          "Invalid repairScope: a Full remake already repairs every component — components can only be set on a partial repair.",
+          "A full remake repairs every part. Choose a partial repair to pick single parts.",
       };
     }
     return { ok: true, canonical: null };
@@ -336,7 +336,7 @@ export function validateRepairScopeInput(
     // table exactly — a different set means a confused client; reject.
     if (rawDepts !== undefined) {
       if (!Array.isArray(rawDepts)) {
-        return { ok: false, error: "Invalid repairScope: depts must be an array." };
+        return { ok: false, error: "The list of parts to repair could not be read. Reload the page and choose them again." };
       }
       const sent = [...rawDepts].sort();
       const want = [...canonicalDepts].sort();
@@ -346,7 +346,7 @@ export function validateRepairScopeInput(
       ) {
         return {
           ok: false,
-          error: `Invalid repairScope: preset ${preset} implies departments ${canonicalDepts.join(", ")} — do not send a different dept list (use CUSTOM instead).`,
+          error: "The departments do not match this kind of repair. Choose Custom to pick the departments yourself.",
         };
       }
     }
@@ -364,14 +364,14 @@ export function validateRepairScopeInput(
       return {
         ok: false,
         error:
-          "Invalid repairScope: CUSTOM requires at least one department code in depts.",
+          "Choose at least one department for a custom repair.",
       };
     }
     const unknown = rawDepts.filter((d) => !isKnownDept(d));
     if (unknown.length > 0) {
       return {
         ok: false,
-        error: `Invalid repairScope: unknown department code "${String(unknown[0])}". Allowed: ${REPAIR_DEPT_CODES.join(", ")}.`,
+        error: "One of the departments chosen is not known. Reload the page and choose again.",
       };
     }
     const seen = new Set<string>();
@@ -379,7 +379,7 @@ export function validateRepairScopeInput(
       if (seen.has(d)) {
         return {
           ok: false,
-          error: `Invalid repairScope: duplicate department code "${d}".`,
+          error: "The same department is chosen twice. Choose it once.",
         };
       }
       seen.add(d);
@@ -396,7 +396,7 @@ export function validateRepairScopeInput(
   return {
     ok: false,
     error:
-      'Invalid repairScope: preset must be one of "FULL", "FABRIC", "FRAME", "FOAM", "CUSTOM".',
+      "Choose what has to be repaired.",
   };
 }
 

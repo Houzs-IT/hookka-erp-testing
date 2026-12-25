@@ -1464,7 +1464,7 @@ export function PhoneRevenue({
   const so = lines.find((l) => l.key === "so");
   return (
     <PCard style={{ marginTop: 14 }}>
-      <CardTitle title={`Revenue · ${periodText}`} sub="Sales Orders · Invoices · Production · tap a legend to toggle" />
+      <CardTitle title={`Revenue · ${periodText}`} sub="Sales Orders · Invoices · Production · tap a name in the legend to show or hide it" />
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "12px 0 10px" }}>
         {lines.map((l) => {
           const on = !hidden[l.key];

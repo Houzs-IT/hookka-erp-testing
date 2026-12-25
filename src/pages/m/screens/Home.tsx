@@ -987,7 +987,7 @@ export default function MobileHome() {
   const phonePlantTiles = plant
     ? [
         { ...plant.rows[0], sub: isCurrentPeriod ? "12-day avg" : `${periodLabel(period)} avg` },
-        { ...plant.rows[1], sub: "days · hours queued" },
+        { ...plant.rows[1], sub: "days · hours waiting" },
         { ...plant.rows[2], sub: "pending · bedframe / sofa" },
         { ...plant.rows[3], sub: `${isCurrentPeriod ? "yesterday" : lastDayLabel} · bedframe / sofa` },
       ]
@@ -1758,7 +1758,7 @@ export default function MobileHome() {
               Revenue · {periodLabel(period)}
             </div>
             <div style={{ fontSize: 11, color: M.muted, marginTop: 2 }}>
-              Sales Orders · Invoices · Production · tap a legend to toggle
+              Sales Orders · Invoices · Production · tap a name in the legend to show or hide it
             </div>
             <CatPills value={revCat} onChange={setRevCat} splitReady={!!split?.revenue} />
             <div style={{ display: "flex", gap: 14, margin: "12px 0 8px" }}>

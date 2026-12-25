@@ -1,4 +1,5 @@
 import { httpWords, serverWords } from "@/lib/humanize-error";
+import { LoadFailed } from "@/components/load-failed";
 import { useState, useEffect, useMemo, useCallback, type ReactNode } from "react";
 import { usePermissions } from "@/lib/use-permission";
 import { cachedFetchJson, invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
@@ -64,7 +65,10 @@ const isPricedItemKey = (k: string): k is PricedItemKey =>
 import {
   fetchVariantsConfig,
   getVariantsConfigSync,
+  getKvConfigSyncState,
+  kvConfigRead,
   patchVariantsConfig,
+  SETTINGS_NOT_READ,
   subscribeKvConfig,
   flushKvConfig,
   VARIANTS_CONFIG_KEY,
@@ -1021,11 +1025,11 @@ function parseMaintenanceConfig(parsed: VariantsConfig | null): MaintenanceConfi
   }
 }
 
-function saveMaintenanceConfig(cfg: MaintenanceConfig) {
-  if (typeof window === "undefined") return;
+function saveMaintenanceConfig(cfg: MaintenanceConfig): boolean {
+  if (typeof window === "undefined") return false;
   // patchVariantsConfig merges into the existing blob, preserving
   // productionTimes / fabricGroups that BOM owns. Save is debounced client-side.
-  patchVariantsConfig(cfg);
+  return patchVariantsConfig(cfg);
 }
 
 function MaintenanceView() {
@@ -1062,9 +1066,13 @@ function MaintenanceView() {
   }, []);
   function updateVariantDefault(code: string, patch: { defaultBom?: string; unitM3?: number }) {
     const next = { ...variantBomDefaults, [code]: { ...variantBomDefaults[code], ...patch } };
-    setVariantBomDefaults(next);
-    patchVariantsConfig({ variantBomDefaults: next });
+    if (patchVariantsConfig({ variantBomDefaults: next })) setVariantBomDefaults(next);
+    else toast.error(SETTINGS_NOT_READ);
   }
+  const { toast } = useToast();
+  // The saved lists did not come: what is on screen are the built-in lists, and saving them would replace the real ones.
+  const [unread, setUnread] = useState(false);
+  const [asked, setAsked] = useState(0);
   const [tab, setTab] = useState<MaintenanceTab>("divanHeights");
   const [newValue, setNewValue] = useState("");
   const [newPriceSen, setNewPriceSen] = useState(0);
@@ -1123,6 +1131,7 @@ function MaintenanceView() {
     let cancelled = false;
     void fetchVariantsConfig().then((v) => {
       if (cancelled) return;
+      setUnread(!kvConfigRead(VARIANTS_CONFIG_KEY));
       const fresh = parseMaintenanceConfig(v);
       setConfig(fresh);
       setSavedConfig(fresh);
@@ -1134,6 +1143,7 @@ function MaintenanceView() {
     // subsequent Cancel reverts to the freshest server state.
     const off = subscribeKvConfig(VARIANTS_CONFIG_KEY, (v) => {
       const latest = parseMaintenanceConfig(v as VariantsConfig | null);
+      setVariantBomDefaults((v as VariantsConfig | null)?.variantBomDefaults ?? {});
       setSavedConfig(latest);
       setConfig((prev) => (editMode ? prev : latest));
     });
@@ -1142,7 +1152,7 @@ function MaintenanceView() {
       off();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [asked]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // Fetch fabrics when tab switches to fabrics
@@ -1392,6 +1402,8 @@ function MaintenanceView() {
     setItemHistoryFor({ key, value, label });
   }
 
+  if (unread) return <LoadFailed what="The maintenance lists" onRetry={() => setAsked((n) => n + 1)} />;
+
   return (
     <div className="space-y-4">
       {/* Edit / Save / Cancel bar — mirrors SKU Master. The dual-write to
@@ -1400,13 +1412,13 @@ function MaintenanceView() {
           see the change without a round-trip through the history fetch. */}
       <div className="flex items-center justify-between">
         <p className="text-xs text-[#6B7280]">
-          Centralized master data for product variants. Used by BOM, Sales Orders, and Production.
+          The lists of options for products. Used by BOM, Sales Orders and Production.
         </p>
         <div className="flex items-center gap-2">
           <button
             onClick={() => setShowHistoryDialog(true)}
             className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 border border-[#E2DDD8] rounded-md text-gray-600 hover:bg-[#FAF9F7]"
-            title="View effective-dated history of master maintenance config"
+            title="See the history of changes to these lists"
           >
             <History className="w-3.5 h-3.5" />
             View History
@@ -1456,13 +1468,15 @@ function MaintenanceView() {
           // Dual-write to kv_config only for snapshots effective today or
           // earlier. Future-dated snapshots stay in the history table until
           // their day arrives, at which point the resolver picks them up.
-          if (effectiveFrom <= todayIso()) {
-            saveMaintenanceConfig(config);
-            await flushKvConfig(VARIANTS_CONFIG_KEY);
-          }
-          setSavedConfig(config);
+          const inUse = effectiveFrom > todayIso() || (saveMaintenanceConfig(config) && (await flushKvConfig(VARIANTS_CONFIG_KEY)));
           setEditMode(false);
-          showToast("Maintenance config saved");
+          if (inUse) {
+            setSavedConfig(config);
+            showToast("Maintenance lists saved");
+          } else if (getKvConfigSyncState(VARIANTS_CONFIG_KEY) === "retrying") {
+            setSavedConfig(config);
+            toast.info("Kept in the history. Still sending the new lists to the other pages, so keep this page open for a moment.");
+          }
         }}
       />
 
@@ -1470,7 +1484,7 @@ function MaintenanceView() {
       <MaintenanceConfigHistoryDialog
         open={showHistoryDialog}
         scope="master"
-        title="Master Maintenance — config history"
+        title="Master Maintenance: history of changes"
         onClose={() => setShowHistoryDialog(false)}
       />
 
@@ -2014,9 +2028,8 @@ function MaintenanceView() {
 
       {/* Info footer */}
       <div className="text-xs text-gray-400 bg-[#FAF9F7] border border-[#E2DDD8] rounded-md p-3">
-        Variants are stored server-side in D1 under{' '}
-        <code className="bg-white px-1 rounded">/api/kv-config/{VARIANTS_CONFIG_KEY}</code>.
-        Changes apply the next time BOM, SO, or Production forms are rendered.
+        These lists are shared by everyone. Changes show the next time a BOM,
+        Sales Order or Production form is opened.
       </div>
 
       {/* Toast */}
@@ -3281,7 +3294,7 @@ export default function ProductsPage() {
               title={
                 p.pendingEffectiveFrom
                   ? `Next price change effective ${p.pendingEffectiveFrom}`
-                  : "A future-dated price change is queued"
+                  : "A price change is waiting for a later date"
               }
               className="inline-flex items-center px-1.5 rounded text-[9px] font-medium bg-[#FBE4CE] text-[#B8601A] border border-[#E8B786] flex-shrink-0"
               onClick={(e) => {

@@ -12,7 +12,6 @@ import { DateBadge, OrderIdentity, SetsMeter } from "./overdue-ui";
 export interface UpcomingDueOrdersCardProps {
   summary: UpcomingDueSummary | null | undefined;
   isLoading: boolean;
-  unavailableReason?: string;
   /** Owner 2026-12-03: follows the "Customer overdue sets" production chip. */
   productionFilter?: ProductionFilter;
   /** Owner 2026-12-04: follows the Bedframe / Sofa chip too. */
@@ -104,7 +103,7 @@ function CardMessage({ text }: { text: string }) {
   return <p className="px-4 py-6 text-center text-sm text-[#6B7280]">{text}</p>;
 }
 
-export function UpcomingDueOrdersCard({ summary: fullSummary, isLoading, unavailableReason, productionFilter = "all", categoryFilter = "all" }: UpcomingDueOrdersCardProps) {
+export function UpcomingDueOrdersCard({ summary: fullSummary, isLoading, productionFilter = "all", categoryFilter = "all" }: UpcomingDueOrdersCardProps) {
   const summary = fullSummary ? filterUpcomingByProduction(fullSummary, productionFilter, categoryFilter) : fullSummary;
   const filterParts = [
     categoryFilter === "all" ? null : CATEGORY_FILTER_LABEL[categoryFilter],
@@ -133,7 +132,7 @@ export function UpcomingDueOrdersCard({ summary: fullSummary, isLoading, unavail
       });
     }
     if (isLoading) return <CardMessage text="Loading upcoming due orders…" />;
-    return <CardMessage text={`Upcoming due orders could not be loaded${unavailableReason ? ` (${unavailableReason})` : ""}. This is not a zero.`} />;
+    return <CardMessage text={"Upcoming due orders could not be loaded. This is not a zero. Reload in a minute."} />;
   })();
 
   return (

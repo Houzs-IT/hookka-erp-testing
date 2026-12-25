@@ -10,6 +10,7 @@
 import type { ProductionOrder } from "../pages/production/types";
 import { packingRackScanUrl } from "../api/lib/jobcard-qr-token";
 import { legPacksSeparately, type LegHeightOption } from "./leg-packing";
+import { specialWords } from "./special-order-surcharge";
 
 // Each FgSticker = one FG unit (one physical box), NOT one PO.
 // A PO with qty=3 and 3 pieces/set produces 9 FgSticker rows.
@@ -191,7 +192,7 @@ export function fgStickerFromUnit(
     legHeightInches: o.legHeightInches ?? null,
     divanHeightInches: o.divanHeightInches ?? null,
     gapInches: o.gapInches ?? null,
-    specialOrder: o.specialOrder ?? "",
+    specialOrder: specialWords(o.specialOrder),
     customerPOId: o.customerPOId ?? "",
     customerRef: o.customerReference ?? "",
     customerSO,

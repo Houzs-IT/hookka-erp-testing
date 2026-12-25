@@ -239,7 +239,7 @@ export function RevenueCard({ data, access }: { data: SalesData; access: SalesAc
               {idx >= 0 ? vis.map(([k, , c]) => <circle key={`d${k}`} cx={X(idx)} cy={Y(points[idx][k])} r={single ? 4.5 : 3} style={{ fill: single ? c : M.card }} stroke={c} strokeWidth={2} vectorEffect="non-scaling-stroke" />) : null}
             </svg>
             <div
-              role="slider" tabIndex={0} aria-label="Revenue — drag across to read each bucket" aria-valuemin={0} aria-valuemax={Math.max(0, n - 1)} aria-valuenow={Math.max(0, idx)}
+              role="slider" tabIndex={0} aria-label="Revenue — drag across to read each period" aria-valuemin={0} aria-valuemax={Math.max(0, n - 1)} aria-valuenow={Math.max(0, idx)}
               aria-valuetext={pick ? pick.label : "Period total"} {...scrub}
               style={{ position: "absolute", inset: "-6px 0", cursor: "crosshair", touchAction: "pan-y", outline: "none" }}
             />
@@ -277,7 +277,7 @@ export function RevenueCard({ data, access }: { data: SalesData; access: SalesAc
         ))}
       </GLegendRow>
       {body()}
-      <GHint>Tap a legend to toggle · tap or slide on the chart</GHint>
+      <GHint>Tap a name in the legend to show or hide it · tap or slide on the chart</GHint>
     </GCard>
   );
 }

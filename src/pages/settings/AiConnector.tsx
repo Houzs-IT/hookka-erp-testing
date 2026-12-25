@@ -222,7 +222,7 @@ function HowTo({ url }: { url: string }) {
           </li>
         ))}
       </ol>
-      <p className="mt-4 text-xs text-[#6B6B66] break-all">Connector URL: {url}</p>
+      <p className="mt-4 text-xs text-[#6B6B66] break-all">Connector link: {url}</p>
     </section>
   );
 }
@@ -237,7 +237,7 @@ function LatencyCard({ latency }: { latency: { last24h: Latency[]; previous7d: L
     <section className={`${CARD} overflow-hidden`} aria-labelledby="speed">
       <div className="border-b border-[#EFEBE2] px-5 py-4">
         <h2 id="speed" className="text-base font-bold">Answer speed</h2>
-        <p className="text-[13px] text-[#55534E]">Typical (median) and slow (95th percentile) time per tool: the last 24 hours against the 7 days before. Repeat questions within 30 seconds are answered from a short cache.</p>
+        <p className="text-[13px] text-[#55534E]">Typical (median) and slow (95th percentile) time per tool: the last 24 hours against the 7 days before. The same question asked again within 30 seconds gets the answer already read.</p>
       </div>
       {tools.length === 0 ? (
         <p className="px-5 py-4 text-sm text-[#6B6B66]">No questions yet.</p>
@@ -354,7 +354,7 @@ function LeakCheck({ people }: { people: { userId: string; name: string; role: s
               {sub && <div className="text-[11px] text-[#6B6B66]">{sub}</div>}
             </div>
           ))}
-          {errors > 0 && <div className="col-span-full text-xs text-[#6B6B66]">{errors} endpoint(s) answered with an error (usually a missing filter) — not a leak.</div>}
+          {errors > 0 && <div className="col-span-full text-xs text-[#6B6B66]">{errors} request(s) came back with an error (usually a missing filter) — not a leak.</div>}
         </div>
       )}
       {opened.length > 0 && (
@@ -562,7 +562,7 @@ export default function AiConnectorPage() {
         <div role="tabpanel" id="ai-panel-connect" aria-labelledby="ai-tab-connect" className="space-y-5">
           <section className={`${CARD} flex flex-wrap items-center justify-between gap-4 p-5`}>
             <div className="min-w-0 flex-1 basis-[420px] space-y-2">
-              <div className="text-xs font-semibold uppercase tracking-wide text-[#6B6B66]">Connector URL — paste this into Claude or ChatGPT</div>
+              <div className="text-xs font-semibold uppercase tracking-wide text-[#6B6B66]">Connector link — paste this into Claude or ChatGPT</div>
               <div className="flex flex-wrap items-center gap-2">
                 <code className="break-all rounded-lg border border-[#E6E1D6] bg-[#F6F4EF] px-3 py-2 font-mono text-[15px]">{url}</code>
                 <button

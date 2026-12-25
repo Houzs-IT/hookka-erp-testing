@@ -7,6 +7,7 @@
 // Cancelling (the choice changed) drops any answer still on its way. Nothing
 // retries after a failure: the reader presses Try again.
 // ---------------------------------------------------------------------------
+import { httpWords, noAnswerWords, serverWords } from "./humanize-error";
 import { NO_STALE_RUN, STALE_RETRY_DELAYS_MS, planStaleRetry, staleCopyOf } from "./stale-refresh";
 
 export const SLOW_AFTER_MS = 8_000;
@@ -34,17 +35,17 @@ export function loadReport<T>(url: string, on: (e: ReportEvent<T>) => void): () 
         res = await fetch(url);
       } catch (e) {
         const late = /abort|timeout/i.test((e as { name?: string } | null)?.name ?? "");
-        return fail(late ? "The server took too long to answer." : "Could not reach the server.");
+        return fail(noAnswerWords("GET", late));
       }
       let body: Body;
       try {
         body = (await res.json()) as Body;
       } catch {
-        return fail(`The server could not answer (error ${res.status}).`);
+        return fail(httpWords(res.status));
       }
       if (cancelled) return;
       if (!body?.success || !body.data) {
-        return fail(typeof body?.error === "string" && body.error ? body.error : `The server could not answer (error ${res.status}).`);
+        return fail(serverWords(body?.error, res.status));
       }
       const tries = run.tries;
       const next = planStaleRetry(run, body);

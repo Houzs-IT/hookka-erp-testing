@@ -17,7 +17,6 @@ import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabValueSen } from "@/lib/status-tab-strip";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
-import { statusLabel } from "@/lib/status-labels";
 import { getPrimarySoCategory } from "@/lib/so-category";
 import { matchesCompanyFilter } from "@/lib/company-dimension";
 import { narrowToIds, validPeriod } from "@/lib/kpi-drill";
@@ -45,6 +44,8 @@ import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { buildSoDetailListingAoa } from "@/lib/so-detail-listing";
 import { z } from "zod";
 import { figureOrDash } from "@/lib/loading-figure";
+import { deptLabel, statusLabel } from "@/lib/status-labels";
+import { specialWords } from "../../lib/special-order-surcharge";
 
 const DOListSchema = z
   .object({
@@ -126,7 +127,7 @@ function aggregateServiceOrderProgress(pos: LinkedPOSummary[]): {
   const frontier = open.reduce((earliest, p) =>
     rank(p.currentDepartment) < rank(earliest.currentDepartment) ? p : earliest,
   );
-  const dept = (frontier.currentDepartment || "").replace(/_/g, " ") || "—";
+  const dept = deptLabel(frontier.currentDepartment);
   return { dept, progress };
 }
 
@@ -1253,7 +1254,7 @@ export default function SalesPage() {
           <h1 className="text-xl font-bold text-[#1F1D1B]">{soPageTitle(mode)}</h1>
           <p className="text-xs text-[#6B7280]">
             {isServiceOrderMode
-              ? "Aftersales orders cloned from a Sales / Consignment Order. Same production cascade, prices default to 0."
+              ? "Aftersales orders copied from a Sales or Consignment Order. They go through production the same way; prices start at 0."
               : "Manage customer orders from creation to delivery"}
           </p>
         </div>
@@ -1593,7 +1594,7 @@ export default function SalesPage() {
                 onClick={async () => {
                   const drafts = selectedRows.filter(s => s.status === "DRAFT");
                   if (drafts.length === 0) return;
-                  if (!(await confirm({ title: "Convert drafts", message: `Convert ${drafts.length} draft order(s) to CONFIRMED? This will auto-create production orders.`, danger: false }))) return;
+                  if (!(await confirm({ title: "Convert drafts", message: `Convert ${drafts.length} draft order(s) to confirmed? Their production orders are created at the same time.`, danger: false }))) return;
                   setBulkConverting(true);
                   let ok = 0, fail = 0;
                   const errors: string[] = [];
@@ -2256,7 +2257,7 @@ function DraftItemsReviewModal({
                     <td className="px-2 py-1.5 text-center">
                       {it.gapInches ?? "—"}
                     </td>
-                    <td className="px-2 py-1.5">{it.specialOrder || "—"}</td>
+                    <td className="px-2 py-1.5">{specialWords(it.specialOrder) || "—"}</td>
                     <td className="px-2 py-1.5 text-center font-medium">{it.quantity}</td>
                     <td className="px-2 py-1.5 text-right doc-number">
                       {it.unitPriceSen

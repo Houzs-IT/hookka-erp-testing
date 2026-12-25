@@ -17,6 +17,7 @@
 // screen exposes NO stage mutation: "Change stage" only explains and deep-links to
 // the desktop Production board.
 // ===========================================================================
+import { failureRole } from "../../../lib/load-failures";
 import { soNumber } from "../lib/so-number";
 import { cardLine, orderInfoRows } from "../lib/production-detail";
 import { useState, type ReactNode } from "react";
@@ -446,7 +447,7 @@ export function ProductionDetailScreen() {
       <Sheet open={showDesk} onClose={() => setShowDesk(false)} title="Change production stage">
         <div style={{ fontSize: 13, lineHeight: 1.5, color: "var(--m-inv-body)" }}>
           Stage moves are done on the shop floor (worker scans the job card) or on the desktop Production board — so the
-          job-card cascade stays correct. Open the desktop board to change this order’s stage.
+          job cards that follow stay correct. Open the desktop board to change this order’s stage.
         </div>
         <button
           type="button"
@@ -508,5 +509,5 @@ function SectionCard({ icon, title, children }: { icon: ReactNode; title: string
 }
 
 function Center({ text }: { text: string }) {
-  return <div style={{ padding: "60px 18px", textAlign: "center", color: M.ink, fontSize: 14 }}>{text}</div>;
+  return <div role={failureRole(text)} style={{ padding: "60px 18px", textAlign: "center", color: M.ink, fontSize: 14 }}>{text}</div>;
 }

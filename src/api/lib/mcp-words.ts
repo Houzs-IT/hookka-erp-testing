@@ -4,6 +4,7 @@
 // only — the stored proposal, the audit log and the fields the AI reads keep
 // their codes.
 
+import { actionTitle } from "./mcp-action-titles";
 import { areaWords, codeSentence, permissionWords } from "../../lib/error-words";
 
 export { areaWords, permissionWords };
@@ -45,7 +46,19 @@ export const nounOf = (module: string): string => NOUNS[module] ?? areaWords(mod
 const VERBS = /^(approve|reject|confirm|cancel|void|post|unpost|send|resend|issue|complete|reopen|close|submit|check|accept|decline|apply|restore|dispose|receive|convert|duplicate|copy|regenerate|recalculate|reconcile|match|unmatch|release|hold|unhold|lock|unlock|publish|archive|activate|deactivate|disable|enable|pause|resume|start|stop|import|export|allocate|transfer|retry|run|sync|move|split|merge|assign|revert|mark)(-.*)?$/;
 
 /** "Approve worker penalty PEN-1", "Change the dates of sales order SO-1", "New supplier Nova". */
-export function actionHeadline(method: string, routePath: string, module: string, who: string, label?: string): string {
+export function actionHeadline(
+  method: string,
+  routePath: string,
+  module: string,
+  who: string,
+  label: string | undefined,
+  sent: unknown,
+  before: Record<string, unknown> | null,
+  path: string,
+): string {
+  // The hand-written table first. What follows is only for an action added without a line there.
+  const written = actionTitle(method, routePath, who, sent, before, path);
+  if (written) return written;
   const parts = routePath.replace(/^\/api\//, "").split("/").slice(1).filter((x) => x && !x.startsWith(":"));
   const tail = parts.map((x) => x.replace(/-/g, " ")).join(" ");
   const last = parts[parts.length - 1] ?? "";

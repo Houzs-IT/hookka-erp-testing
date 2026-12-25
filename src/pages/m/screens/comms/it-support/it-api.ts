@@ -2,7 +2,6 @@
 // one shape for success and failure, the server's own error text kept (e.g. the
 // 503 "IT Support is not connected yet. Please tell IT directly.").
 import { serverWords } from "../../../../../lib/humanize-error";
-
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string; status: number };
 
 export async function itApi<T>(path: string, init?: RequestInit): Promise<ApiResult<T>> {

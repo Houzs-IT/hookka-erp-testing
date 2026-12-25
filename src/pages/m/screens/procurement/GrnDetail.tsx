@@ -133,7 +133,7 @@ export function GrnDetail({ id }: { id: string }) {
     const ok = await confirmSheet.confirm({
       title: "Adjust received quantities?",
       sub: s(g, "grnNumber"),
-      lines: [{ icon: "info", text: posted ? `${check.deltaText} A matching cost entry is posted so inventory and cost stay in sync.` : "Updates the accepted quantities on this goods receipt. Nothing has been posted to stock yet." }],
+      lines: [{ icon: "info", text: posted ? `${check.deltaText} A matching cost entry is posted so stock and cost stay the same as each other.` : "Updates the accepted quantities on this goods receipt. Nothing has been posted to stock yet." }],
       confirmLabel: "Save quantities",
     });
     if (!ok) return;

@@ -24,6 +24,7 @@
 // Setup completeness and the prototype's ⋮ menu are deliberately not here.
 // Pure logic lives in ../lib/products-hub.ts (tests/m-products-hub.test.mjs).
 // ===========================================================================
+import { failureRole } from "../../../lib/load-failures";
 import { useCallback, useMemo, useState, type CSSProperties } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
@@ -2166,7 +2167,7 @@ const footerBtn: CSSProperties = {
 
 function Msg({ text, icon, onReset }: { text: string; icon?: boolean; onReset?: () => void }) {
   return (
-    <div
+    <div role={failureRole(text)}
       style={{
         padding: icon ? "44px 18px" : "40px 18px",
         textAlign: "center",
