@@ -4,6 +4,7 @@
 // paused while the tab is hidden. A badge is a nudge: when the hub is not
 // connected or down, the count is 0 and nothing shows.
 import { useEffect, useState } from "react";
+import { BADGE_OFFSET_MS, everyMinute } from "./badge-schedule";
 
 /** The count in the relay's answer ({ count }, or wrapped in { data }), never negative or garbage. */
 export function meetingsCount(body: unknown): number {
@@ -30,7 +31,7 @@ function load(force = false): Promise<void> {
 /** Call after My meetings marked the updates read. */
 export function refreshMeetingsUnread(): void { void load(true); }
 
-let timer: number | undefined;
+let stopPoll: (() => void) | undefined;
 const onVisible = () => { if (document.visibilityState === "visible") void load(); };
 
 export function useMeetingsUnread(): number {
@@ -38,14 +39,13 @@ export function useMeetingsUnread(): number {
   useEffect(() => {
     listeners.add(setN);
     if (listeners.size === 1) {
-      // eslint-disable-next-line no-restricted-syntax -- one timer shared by every subscriber, owned by the module, not one component
-      timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(true); }, 60_000);
+      stopPoll = everyMinute(BADGE_OFFSET_MS.meetings, () => { if (document.visibilityState === "visible") void load(true); });
       document.addEventListener("visibilitychange", onVisible);
     }
     void load();
     return () => {
       listeners.delete(setN);
-      if (listeners.size === 0) { window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); }
+      if (listeners.size === 0) { stopPoll?.(); document.removeEventListener("visibilitychange", onVisible); }
     };
   }, []);
   return n;

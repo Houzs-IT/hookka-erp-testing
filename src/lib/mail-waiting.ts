@@ -5,6 +5,7 @@
 // The poll also drives the Mail Center's retry + delivery refresh server-side
 // (lib/mail-delivery-refresh.ts mailMaintenanceSoon), since Pages has no cron.
 import { useEffect, useState } from "react";
+import { BADGE_OFFSET_MS, everyMinute } from "./badge-schedule";
 
 /** The count in the answer ({ count }), never negative or garbage. */
 export function waitingCount(body: unknown): number {
@@ -44,7 +45,7 @@ export function refreshMailWaiting(): Promise<void> {
   return (inflight ?? Promise.resolve()).then(() => load(true));
 }
 
-let timer: number | undefined;
+let stopPoll: (() => void) | undefined;
 const onVisible = () => {
   if (document.visibilityState === "visible") void load();
 };
@@ -56,17 +57,16 @@ export function useMailWaiting(enabled: boolean): number {
     if (!enabled) return;
     listeners.add(setN);
     if (listeners.size === 1) {
-      // eslint-disable-next-line no-restricted-syntax -- one timer shared by every subscriber, owned by the module, not one component
-      timer = window.setInterval(() => {
+      stopPoll = everyMinute(BADGE_OFFSET_MS.mail, () => {
         if (document.visibilityState === "visible") void load(true);
-      }, 60_000);
+      });
       document.addEventListener("visibilitychange", onVisible);
     }
     void load();
     return () => {
       listeners.delete(setN);
       if (listeners.size === 0) {
-        window.clearInterval(timer);
+        stopPoll?.();
         document.removeEventListener("visibilitychange", onVisible);
       }
     };

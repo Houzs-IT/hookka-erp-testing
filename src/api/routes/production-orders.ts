@@ -1155,6 +1155,11 @@ app.get("/", async (c) => {
     );
   }
 
+  // ifVersion only says what the caller holds: it must not split any cache key.
+  const keyUrl = new URL(c.req.url);
+  keyUrl.searchParams.delete("ifVersion");
+  const ifVersion = c.req.query("ifVersion");
+
   // Builds the full non-paginated list payload through the snapshot layer.
   // `swr` selects serve-stale-while-revalidate: true on the user-facing path
   // (a stale snapshot returns instantly, refresh runs in background); false
@@ -1190,7 +1195,7 @@ app.get("/", async (c) => {
     // its own vN for exactly this reason.
     const snapshotCacheKey =
       "v5&" +
-      new URL(c.req.url).searchParams.toString().split("&").sort().join("&");
+      keyUrl.searchParams.toString().split("&").sort().join("&");
     return withSnapshot<{
       success: true;
       data: unknown[];
@@ -1262,7 +1267,7 @@ app.get("/", async (c) => {
     const version = await poListCacheVersion(c, orgId);
     versionAtRead = version;
     if (!paginate) {
-      const bodyKey = buildPoListBodyKey(orgId, new URL(c.req.url));
+      const bodyKey = buildPoListBodyKey(orgId, keyUrl);
       bodyKeyForWrite = bodyKey;
       try {
         const got = (await kvCache.getWithMetadata(bodyKey)) as {
@@ -1285,13 +1290,14 @@ app.get("/", async (c) => {
             got.value,
             isCustomerScoped(c) ? undefined : got.metadata?.h,
             isFresh ? "HIT" : "STALE",
+            ifVersion,
           );
         }
       } catch (err) {
         console.error("[poList cache] kv get failed", err);
       }
     } else {
-      const cacheKey = buildPoListCacheKey(orgId, version, new URL(c.req.url));
+      const cacheKey = buildPoListCacheKey(orgId, version, keyUrl);
       try {
         const cached = await kvCache.get(cacheKey);
         if (cached !== null) {
@@ -1337,6 +1343,7 @@ app.get("/", async (c) => {
       body,
       isCustomerScoped(c) ? undefined : h,
       "MISS",
+      ifVersion,
     );
   }
 

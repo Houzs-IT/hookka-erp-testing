@@ -3,7 +3,7 @@
 // GET /api/mcp-admin/me/approvals/count once a minute (paused while the tab is
 // hidden), and again whenever an Approve / Reject happens on this device.
 import { useCallback, useEffect, useState } from "react";
-import { useInterval } from "@/lib/scheduler";
+import { BADGE_OFFSET_MS, everyMinute } from "@/lib/badge-schedule";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
 
 export function useAiApprovalsCount(): number {
@@ -18,7 +18,13 @@ export function useAiApprovalsCount(): number {
       // A badge is a nudge: a failed poll keeps the last known number.
     }
   }, []);
-  useInterval(() => void refresh(), 60_000, { runImmediately: true });
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch on mount
+    void refresh();
+    return everyMinute(BADGE_OFFSET_MS.aiApprovals, () => {
+      if (!document.hidden) void refresh();
+    });
+  }, [refresh]);
   useEffect(() => {
     const on = () => void refresh();
     window.addEventListener(AI_APPROVALS_CHANGED, on);
