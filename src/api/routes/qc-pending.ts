@@ -1862,7 +1862,7 @@ app.get("/", async (c) => {
   // IN_PROGRESS rows (measured on prod 2026-08-01, see quality.tsx's
   // slot-card geometry note), so at ~10 checklist items per inspection the
   // per-row filter was ~2,839 x ~28,000 = ~80M comparisons per page load —
-  // and the page calls this endpoint with NO query string, so no filter
+  // and "All slots" calls this endpoint with no query string, so nothing
   // narrows the parent set.
   //
   // rowToInspection KEEPS its internal `.filter()`. Over a bucket that

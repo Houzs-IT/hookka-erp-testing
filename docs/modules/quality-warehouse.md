@@ -60,7 +60,7 @@ is enforced by hand in the handler, not by the middleware.
    own CRON_SECRET check) → `generatePendingForSlot` (`qc-pending.ts:1699`) using `currentSlotIso`
    (`:310`, UTC+8 slots: 12:00 / 16:00, else yesterday 16:00). One PENDING inspection per active
    template per slot; the `scheduledSlotAt` dedupe set (`:1710`) makes re-triggers idempotent.
-2. **QC inspect → complete** — `POST /:id/start` (`qc-pending.ts:1969`) → `POST /:id/complete` (`:2409`)
+2. **QC inspect → complete** — `POST /:id/start` (`qc-pending.ts:1994`) → `POST /:id/complete` (`:2434`)
    records PASS/FAIL/NA per item and writes one `qc_tags` row per FAIL — those tags stay hidden.
 3. **Rack stock-in (public `/r/`)** — `POST /api/public/rack-qr/:rackId/stock-in` (`public-rack-qr.ts:633`)
    → `findRack` (`:208`) → PER-PIECE: each scanned sticker = one `rack_items` row, qty forced to 1 →
