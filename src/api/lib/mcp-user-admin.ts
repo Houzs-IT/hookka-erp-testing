@@ -11,6 +11,7 @@
 // changes: the invite's address and role, and every permission added / removed.
 // Pure apart from deps.can / deps.read; tests/mcp-user-admin.test.mjs.
 // ---------------------------------------------------------------------------
+import { codeWords } from "./mcp-words";
 import { permissionsForRole } from "./role-policy";
 import { catalog as permissionCatalog } from "../routes/user-permissions";
 
@@ -81,7 +82,7 @@ export async function accessGrantError(deps: GrantDeps, route: RouteLike, body: 
     if (role === "ADMIN" && !FULL_ACCESS.has(me)) return "Only an Admin or Super Admin can make someone an Admin — that is more access than you hold.";
     if (!FULL_ACCESS.has(me)) {
       const perms = permissionsForRole(role);
-      if (!perms) return `The role ${role} is not one the AI connector can check against your own access — set it in the ERP.`;
+      if (!perms) return `The role ${codeWords(role)} is not one the AI connector can check against your own access — set it in Hookka.`;
       const miss = await lacking(deps, expandPermissions(perms));
       if (miss.length) return `The role ${role} holds access you do not (${listed(miss)}) — you can't give it.`;
     }

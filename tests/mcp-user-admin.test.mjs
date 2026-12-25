@@ -132,8 +132,8 @@ test("per-account permissions: high; every permission added and removed is liste
   const a = await attempt({ method: "PUT", path: "/api/user-permissions/u7", body }, reads);
   assert.equal(a.p.ok, true, a.p.text);
   assert.equal(a.p.tier, "high");
-  assert.match(a.p.summary, /Adds: invoices:read/);
-  assert.match(a.p.summary, /Removes: sales-orders:create/);
+  assert.match(a.p.summary, /Adds: see Invoices/);
+  assert.match(a.p.summary, /Removes: add to Sales Orders/);
   // The Approve runs it (the shorter list is an access change, not a dropped record).
   const run = await approve(a);
   assert.equal(run.status, 200, run.text);

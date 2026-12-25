@@ -32,6 +32,7 @@ import { viewForDelegate, decideAsDelegate, decisionsForOwner, delegatedWaiting,
 import type { ApprovalRow } from "../lib/mcp-actions";
 import { everyoneApprovals, moduleOfSummary, stopOthers } from "../lib/mcp-approval-oversight";
 import { armApprovedWrite, MCP_APPROVED_HEADER } from "../lib/mcp-inner";
+import { plainText, valueWords } from "../lib/mcp-words";
 import { changeLines, changePairs, modulesYouCanChange, type ChangePayload } from "../lib/mcp-change";
 import { plainJobCard } from "../lib/mcp-job-card-plain";
 import { actionsEnabled, setActionsEnabled, setWriteActionSwitch, WRITE_ACTIONS, writeActionSwitches, type WriteAction } from "../lib/mcp-actions";
@@ -298,7 +299,7 @@ function approvalView(r: ApprovalRow, now: number, technical = false): Record<st
   return {
     id: r.id,
     state,
-    title: plain ? plain.sentence : typeof p.title === "string" ? p.title : summaryTitle(r.summary),
+    title: plain ? plain.sentence : plainText(typeof p.title === "string" ? p.title : summaryTitle(r.summary)),
     ...(plain && state === "waiting" ? { plain } : {}),
     // The full change, never shortened: the person approves exactly what runs (review 2026-12-15).
     lines: state === "waiting" && Array.isArray(p.docs) ? changeLines(p as ChangePayload, true) : [],
@@ -306,9 +307,11 @@ function approvalView(r: ApprovalRow, now: number, technical = false): Record<st
     pairs: state === "waiting" && Array.isArray(p.docs) ? changePairs(p as ChangePayload) : [],
     tier: p.tier === "high" ? "high" : "normal",
     module: typeof p.module === "string" ? p.module : moduleOfSummary(r.summary),
-    notes: state === "waiting" && Array.isArray(p.notes) ? p.notes : [],
+    notes: state === "waiting" && Array.isArray(p.notes) ? p.notes.map(plainText) : [],
+    // Everything that is sent with the change, in words (nothing is left off what the person approves).
+    sent: state === "waiting" && !plain && Array.isArray(p.requests) ? p.requests.map((q) => valueWords("", q.body ?? null, Object.assign({}, ...(p.docs ?? []).map((d) => d.names ?? {})))) : [],
     calls: state === "waiting" && !plain && Array.isArray(p.requests) ? p.requests.map((q) => `${q.method} ${q.path}`) : [],
-    requests: state === "waiting" && (!plain || technical) && Array.isArray(p.requests) ? p.requests.map((q) => ({ method: q.method, path: q.path, body: q.body ?? null })) : [],
+    requests: state === "waiting" && technical && Array.isArray(p.requests) ? p.requests.map((q) => ({ method: q.method, path: q.path, body: q.body ?? null })) : [],
     summary: plain ? "" : r.summary,
     waitingSince: r.awaitingSince,
     expiresAt: r.expiresAt,

@@ -21,7 +21,9 @@ export type Approval = {
   pairs?: { doc: string; field: string; before: string; after: string }[];
   notes: string[];
   calls: string[];
-  /** Exactly what runs: method, path and the full body, never shortened. */
+  /** Everything the change sends, in words; one per save. */
+  sent?: string[];
+  /** The raw calls (method, path, full body): sent to a Super Admin only. */
   requests?: { method: string; path: string; body: unknown }[];
   waitingSince: string;
   expiresAt: string;

@@ -46,27 +46,27 @@ test("the 12 audited routes: a realistic body passes the fence, each at its tier
   // Opened without the fields whose change deletes the fabric rows (owner 2026-12-22; tests/mcp-top-used-actions.test.mjs).
   assert.equal(allowed("PUT", "/api/raw-materials/zz-rm-1", { description: "ZZTEST foam" }).ok, true);
   assert.equal(allowed("PUT", "/api/raw-materials/zz-rm-1", { itemCode: "X" }).ok, false);
-  assert.match(allowed("PUT", "/api/kpi/assignments/zz-u-1", { assignments: [] }).error, /no ERP screen calls it/);
+  assert.match(allowed("PUT", "/api/kpi/assignments/zz-u-1", { assignments: [] }).ai.why, /no ERP screen calls it/);
 });
 
 test("the body schemas refuse what the handlers would mis-read or clear", () => {
   assert.match(allowed("PATCH", "/api/cnc-templates/zz-cnc-1", { material: "steel" }).error, /must be one of/);
-  assert.match(allowed("PATCH", "/api/production-folders/zz-folder-1", { name: "x", jobCards: [] }).error, /does not take "jobCards"/);
+  assert.match(allowed("PATCH", "/api/production-folders/zz-folder-1", { name: "x", jobCards: [] }).error, /does not take "Job cards"/);
   assert.match(allowed("PUT", "/api/kpi/checklist/zz_checklist", { period: "Dec", itemIndex: 0 }).error, /YYYY-MM/);
   assert.match(allowed("PUT", "/api/kpi/payout/zz-u-1", { mode: "MONTHLY_CASH", amountSen: 50000 }).error, /"bands" must be sent/, "left out, the ladder is reset to the default");
   assert.match(allowed("PUT", "/api/bom-master-templates/zz-tpl-1", { category: "SOFA", label: "x" }).error, /must be sent/, "left out, the lists are emptied");
   assert.match(allowed("PUT", "/api/scan-po/customer-rules/zz-c-1", { ocrPromptRules: "" }).error, /must be sent/);
-  assert.match(allowed("PUT", "/api/delivery-orders/zz-do-1", { proofOfDelivery: { receiverIC: "zz" } }).error, /does not take "proofOfDelivery"/, "POD is the driver app's");
+  assert.match(allowed("PUT", "/api/delivery-orders/zz-do-1", { proofOfDelivery: { receiverIC: "zz" } }).error, /does not take "Proof of delivery"/, "POD is the driver app's");
   assert.match(allowed("PUT", "/api/delivery-orders/zz-do-1", { status: "SHIPPED" }).error, /must be one of/);
   assert.match(allowed("PUT", "/api/delivery-orders/zz-do-1", { status: "DELETED" }).error, /never deletes/);
-  assert.match(allowed("PATCH", "/api/meetings/meetings/123", { guestEmails: ["zz@example.com"] }).error, /does not take "guestEmails"/, "outside guests only through propose_meeting");
+  assert.match(allowed("PATCH", "/api/meetings/meetings/123", { guestEmails: ["zz@example.com"] }).error, /does not take "Guest emails"/, "outside guests only through propose_meeting");
 });
 
 test("PUT /api/delivery-orders/:id reads its own lines back: a call that drops a line is refused", async () => {
   const route = ch.matchRoute("PUT", "/api/delivery-orders/zz-do-1").route;
   const deps = { read: async (p) => (p === "/api/delivery-orders/zz-do-1" ? { status: 200, body: { success: true, data: { id: "zz-do-1", items: [{ productionOrderId: "zz-po-1" }, { productionOrderId: "zz-po-2" }] } } } : { status: 404, body: {} }) };
   assert.equal(await ch.ownLinesError(deps, route, { id: "zz-do-1" }, { items: [{ productionOrderId: "zz-po-1" }, { productionOrderId: "zz-po-2" }] }), null);
-  assert.match(await ch.ownLinesError(deps, route, { id: "zz-do-1" }, { items: [{ productionOrderId: "zz-po-1" }] }), /would drop zz-po-2/);
+  assert.match(await ch.ownLinesError(deps, route, { id: "zz-do-1" }, { items: [{ productionOrderId: "zz-po-1" }] }), /would drop ID ending zzpo2/);
 });
 
 // A named tool builds the body these routes take (the body is not the AI's own).
@@ -93,7 +93,7 @@ test("POST /api/service-orders/:id/returns/:rid/scrap is a stock write-off: high
   assert.equal(ch.isDeleteRoute("POST", "/api/x/:id/scrap"), true, "only that route");
   assert.equal(ch.matchRoute("POST", "/api/service-orders/zz-so-1/returns/zz-r-1/scrap").route.tier, "high");
   assert.equal(allowed("POST", "/api/service-orders/zz-so-1/returns/zz-r-1/scrap", { fgBatchId: "zz-b-1", notes: "ZZTEST water damage" }).ok, true);
-  assert.match(allowed("POST", "/api/service-orders/zz-so-1/returns/zz-r-1/scrap", { adjustedBy: "zz-boss" }).error, /does not take "adjustedBy"/);
+  assert.match(allowed("POST", "/api/service-orders/zz-so-1/returns/zz-r-1/scrap", { adjustedBy: "zz-boss" }).error, /does not take "Adjusted by"/);
 });
 
 // ── propose_attachment: the new targets ─────────────────────────────────────

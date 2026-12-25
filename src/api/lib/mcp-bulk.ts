@@ -26,7 +26,8 @@
 //   limit    a bulk counts as bulkWeight(rows) actions against the daily cap.
 // ---------------------------------------------------------------------------
 import { memoizeSelfApply } from "./self-apply";
-import { buildGenericChange, changeLines, runChange, type ChangeDeps, type ChangeOutcome, type ChangePayload } from "./mcp-change";
+import { areaWords, plainText } from "./mcp-words";
+import { buildGenericChange, changeLines, companyLine, runChange, type ChangeDeps, type ChangeOutcome, type ChangePayload } from "./mcp-change";
 import { checkProposal } from "./mcp-propose-checks";
 import { createAwaitingChange, finishPendingAction } from "./mcp-actions";
 
@@ -124,7 +125,7 @@ export async function buildBulkChange(deps: ChangeDeps, args: Obj): Promise<{ ok
   const mods = [...new Set(payload.bulkRows!.map((r) => r.module))];
   payload.module = mods.length === 1 ? mods[0] : "several";
   const given = s(args.title).trim().slice(0, 120);
-  payload.title = `Bulk change: ${given || `${list.length} records`} in ${mods.join(", ")} (${list.length} rows).`;
+  payload.title = `Bulk change: ${given || `${list.length} records`} in ${mods.map(areaWords).join(", ")} (${list.length} rows).`;
   payload.notes = [`${list.length} records. Each row is checked again when you approve: a row changed since is skipped, the rest still run; each row is logged on its own.`];
   return { ok: true, payload, warnings };
 }
@@ -368,11 +369,11 @@ export function bulkSummary(p: ChangePayload, lines: string[], warnings: string[
   const n = p.bulkRows?.length ?? 0;
   const shown = lines.slice(0, 30);
   return (
-    `HIGH-RISK bulk change — after your yes here it waits for your own Approve in Hookka (Settings → AI Connector), where every row is listed before -> after and can be downloaded as Excel.\n` +
-    `${p.title}\n` +
+    `${p.title}\n${companyLine(p)}\n` +
     shown.map((l) => `- ${l}`).join("\n") +
     (lines.length > shown.length ? `\n- … +${lines.length - shown.length} more (${n} rows in all)` : "") +
-    (warnings.length ? `\n${warnings.map((w) => `Warning: ${w}`).join("\n")}` : "") +
-    `\nEach row runs as you; the ERP checks your permission again, a row changed since is skipped, and each row is logged under your name, via the AI connector.`
+    (warnings.length ? `\n${warnings.map((w) => `Warning: ${plainText(w)}`).join("\n")}` : "") +
+    "\nEach row is checked again when it is saved: one that somebody changed since is skipped." +
+    "\nNothing is saved yet. This is a high-risk change: say yes here, then open Settings → AI Connector → Approvals in Hookka and click Approve. Every row is listed there before -> after and can be downloaded as Excel."
   );
 }

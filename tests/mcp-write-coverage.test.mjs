@@ -298,7 +298,7 @@ test("approve_time_adjustment: approved minutes (fewer, never more), one write, 
   assert.match(more.text, /more than the 90 minutes/);
   const p = await wa.proposeChange(h.deps(db), "approve_time_adjustment", { id: "npr-1", approved_minutes: 60 });
   assert.equal(p.ok, true, p.text);
-  assert.match(p.summary, /approved minutes: 90 -> 60/);
+  assert.match(p.summary, /Approved minutes: 90 -> 60/);
   assert.match(p.summary, /Approves 60 of the 90 minutes/);
   assert.equal(h.writes.length, 0);
   const o = await wa.confirmPending(h.deps(db), p.confirmationId);
@@ -370,7 +370,7 @@ test("propose_public_holiday_add: adds only, re-reads at confirm, and removal th
   await allOn(db, "kv-config");
   const p = await wa.proposeChange(h.deps(db), "propose_public_holiday_add", { date: "2026-12-25", name: "Christmas" });
   assert.equal(p.ok, true, p.text);
-  assert.match(p.summary, /Add public holiday 2026-12-25 \(Christmas\)/);
+  assert.match(p.summary, /Add public holiday 25\/12\/2026 \(Christmas\)/);
   assert.equal(h.writes.length, 0);
   const o = await wa.confirmPending(h.deps(db), p.confirmationId);
   assert.equal(o.ok, true, o.text);
@@ -489,7 +489,7 @@ test("review 3: an object setting is merged, not overwritten; company details ar
   const { p } = await attempt("propose_change", { method: "PUT", path: "/api/kv-config/settings-company-hookka", body: { address: "Seremban" } }, { "/api/kv-config/settings-company-hookka": company });
   assert.equal(p.ok, true, p.text);
   assert.equal(p.tier, "high");
-  assert.match(p.summary, /- Company details: Hookka · address: KL -> Seremban/);
+  assert.match(p.summary, /- Address: KL -> Seremban/);
   assert.match(p.summary, /keeps every other field/);
   assert.equal(ch.matchRoute("PUT", "/api/kv-config/settings-company-ohana").route.tier, "high");
   // The ERP route merges an AI-connector write into the stored object (the other fields are never wiped).
@@ -498,7 +498,7 @@ test("review 3: an object setting is merged, not overwritten; company details ar
   // And the before value is read back, so a change made in between is a 409.
   const d = await attempt("propose_change", { method: "PUT", path: "/api/kv-config/settings-work-calendar", body: { startTime: "08:30" } }, { "/api/kv-config/settings-work-calendar": { startTime: "08:00", endTime: "17:30" } });
   assert.equal(d.p.ok, true, d.p.text);
-  assert.match(d.p.summary, /Work calendar · startTime: 08:00 -> 08:30/);
+  assert.match(d.p.summary, /- Start time: 08:00 -> 08:30/);
 });
 
 test("review 4 (updated 2026-12-15, owner: user management through the connector): PINs, passwords and role-level permissions stay never", () => {
@@ -529,7 +529,7 @@ test("review 6: no file the AI built and no free recipient: send-quote is never,
   for (const p of ["/api/delivery-orders/do-1/resend-notice"]) {
     const r = ch.changeRequestAllowed({ method: "POST", path: p, body: { pdfBase64: "JVBERi0=" } });
     assert.equal(r.ok, false, p);
-    assert.match(r.error, /file the AI built|can never call/);
+    assert.match(r.error, /can never do this/);
   }
 });
 
@@ -598,7 +598,7 @@ test("review should-fix + nits: the Approve page shows the full change; no contr
   assert.equal(ch.show("notes", "a b\u0007"), "a\\u2028b\\u0007");
   const admin = readFileSync("src/api/routes/mcp-admin.ts", "utf8");
   assert.match(admin, /changeLines\(p as ChangePayload, true\)/);
-  assert.match(admin, /requests: state === "waiting" && \(!plain \|\| technical\) && Array\.isArray\(p\.requests\) \? p\.requests\.map\(\(q\) => \(\{ method: q\.method, path: q\.path, body: q\.body \?\? null \}\)\)/);
+  assert.match(admin, /requests: state === "waiting" && technical && Array\.isArray\(p\.requests\) \? p\.requests\.map\(\(q\) => \(\{ method: q\.method, path: q\.path, body: q\.body \?\? null \}\)\)/);
   assert.doesNotMatch(readFileSync("src/api/lib/mcp-actions.ts", "utf8"), /second_code/);
   const { NO_TIMEOUT_PATH } = { NO_TIMEOUT_PATH: new RegExp(readFileSync("src/lib/api-client.ts", "utf8").match(/export const NO_TIMEOUT_PATH = \/(.+)\/;/)[1]) };
   assert.ok(NO_TIMEOUT_PATH.test("/api/mcp-admin/me/approvals/mcpa_0123456789abcdef01234567/approve"));
@@ -709,7 +709,7 @@ test("re-review reopen: every feature except delete — high (or normal) with th
   }
   assert.doesNotMatch(by("PUT", "/api/workers/:id").reason, /rewrites its own lines \(outsource/);
   // The keep-lines rule on a reopened whole-record edit.
-  assert.match(ch.childDropError({ items: [{ id: "soi-1" }, { id: "soi-2" }] }, { items: [{ id: "soi-1" }] }), /drop soi-2/);
+  assert.match(ch.childDropError({ items: [{ id: "soi-1" }, { id: "soi-2" }] }, { items: [{ id: "soi-1" }] }), /drop ID ending soi2/);
 });
 
 test("re-review nit: the delete scan ignores comments", () => {
@@ -758,7 +758,7 @@ test("round 3 must-fix 2: the bank statement import is never; an 'own lines' rou
   const reads = { [day]: [{ id: "e1", departmentCode: "SEW", category: "A", hours: 3 }, { id: "e2", departmentCode: "CUT", category: "", hours: 2 }] };
   const bulk = (entries, extra = {}) => attempt("propose_change", { method: "POST", path: "/api/working-hour-entries/bulk", body: { workerId: "w1", date: "2026-12-10", entries, ...extra } }, reads);
   for (const entries of [[], [{ departmentCode: "SEW", category: "A", hours: 4 }]]) assert.match((await bulk(entries)).p.text, /would drop/);
-  assert.match((await bulk([], { attendanceId: "a1" })).p.text, /does not take "attendanceId"/);
+  assert.match((await bulk([], { attendanceId: "a1" })).p.text, /does not take "Attendance"/);
   const ok = await bulk([{ departmentCode: "SEW", category: "A", hours: 4 }, { departmentCode: "CUT", category: "", hours: 2 }, { departmentCode: "PACK", category: "", hours: 1 }]);
   assert.equal(ok.p.ok, true, ok.p.text);
   assert.equal(ok.p.tier, "high");
@@ -794,7 +794,7 @@ test("round 3 should-fix: rows matched by code keep their own sub-lists; a list 
   assert.equal(ch.hasObjArray(["a", "b"]), false);
   assert.equal(ch.hasObjArray({ x: [{ id: 1 }] }), true);
   assert.equal(ch.childDropError({}, { lineFgBatches: ["fb-1", "fb-2"] }), null);
-  assert.match(ch.childDropError({ lineFgBatches: ["fb-1", "fb-2"] }, { lineFgBatches: ["fb-1"] }), /drop fb-2/);
+  assert.match(ch.childDropError({ lineFgBatches: ["fb-1", "fb-2"] }, { lineFgBatches: ["fb-1"] }), /drop ID ending fb2/);
   assert.match(ch.childDropError({}, { items: [{ id: "l1" }] }), /cannot read back/);
 });
 
