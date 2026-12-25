@@ -251,7 +251,11 @@ export default function UsersPage() {
   // Invite form
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteDisplayName, setInviteDisplayName] = useState("");
-  const [inviteRole, setInviteRole] = useState("SUPER_ADMIN");
+  // Blank on purpose, so the role is always chosen rather than accepted. The
+  // mobile invite form starts blank too (pages/m/screens/usermgmt/InviteForm.tsx,
+  // `role: ""`); one question should not have two answers across the surfaces.
+  // CLAUDE.md: a default is a decision nobody reviews.
+  const [inviteRole, setInviteRole] = useState("");
   const [inviteSubmitting, setInviteSubmitting] = useState(false);
   const [inviteResult, setInviteResult] = useState<{
     kind: "ok" | "err";
@@ -1197,6 +1201,10 @@ export default function UsersPage() {
       setInviteResult({ kind: "err", message: "Valid email required" });
       return;
     }
+    if (!inviteRole) {
+      setInviteResult({ kind: "err", message: "Pick a role for this person" });
+      return;
+    }
     setInviteSubmitting(true);
     try {
       const res = await fetch("/api/users/invite", {
@@ -1959,6 +1967,7 @@ export default function UsersPage() {
                         onChange={(e) => setInviteRole(e.target.value)}
                         className="flex h-10 w-full rounded-md border border-[#E2DDD8] bg-white px-3 py-2 text-sm text-[#1F1D1B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]"
                       >
+                        <option value="">Choose a role</option>
                         {ROLE_OPTIONS.map((o) => (
                           <option key={o.value} value={o.value}>
                             {o.label}

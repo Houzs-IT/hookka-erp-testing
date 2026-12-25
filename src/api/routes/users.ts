@@ -829,9 +829,20 @@ app.post("/:id/reset-password", async (c) => {
 // live in routes/auth.ts because they run without a bearer token.
 // ---------------------------------------------------------------------------
 
-function publicInvite(row: InviteWithInviterRow) {
+/**
+ * An invite row as the API hands it out.
+ *
+ * `withToken` is REQUIRED, not optional, and that is deliberate: the token IS
+ * the credential — on its own it creates the account with the role the invite
+ * carries, Super Admin included. Every other route in this file that can mint
+ * or re-send that credential (create, resend, revoke, reset-password, disable,
+ * delete) is Super-Admin-only. A caller who may not re-send an invite has no
+ * business holding the link to it, so the decision has to be made explicitly at
+ * every call site rather than defaulting to "include it".
+ */
+function publicInvite(row: InviteWithInviterRow, withToken: boolean) {
   return {
-    token: row.token,
+    ...(withToken ? { token: row.token } : {}),
     email: row.email,
     role: row.role,
     displayName: row.displayName ?? "",
@@ -1165,6 +1176,13 @@ app.post("/invite", async (c) => {
 app.get("/invites", async (c) => {
   const denied = await requirePermission(c, "users", "read");
   if (denied) return denied;
+  // Who is invited, as what, and when it lapses is list data: users:read is the
+  // right bar for it. The LINK is not list data — it is the credential, and it
+  // goes only to a caller who could re-send that same invite anyway, which is
+  // the Super-Admin bar POST /invites and /invites/:token/resend already carry.
+  // requireSuperAdmin returns a Response when it refuses; here a refusal is not
+  // an error, it just means this caller sees the list without the links.
+  const mayHoldTheLink = !requireSuperAdmin(c);
   const nowIso = new Date().toISOString();
   const res = await c.var.DB.prepare(
     `SELECT i.*,
@@ -1178,7 +1196,7 @@ app.get("/invites", async (c) => {
   )
     .bind(nowIso)
     .all<InviteWithInviterRow>();
-  const data = (res.results ?? []).map(publicInvite);
+  const data = (res.results ?? []).map((row) => publicInvite(row, mayHoldTheLink));
   return c.json({ success: true, data });
 });
 
