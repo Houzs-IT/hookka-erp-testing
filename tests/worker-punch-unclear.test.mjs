@@ -11,6 +11,8 @@ test("the no-answer text exists in all four languages", () => {
   const entry = read("src/lib/worker-i18n.ts").match(/'home\.punchUnclear': \{\n([\s\S]*?)\n  \},/);
   assert.ok(entry);
   for (const lang of ["en", "ms", "zh", "my"]) assert.match(entry[1], new RegExp(`\\b${lang}: '[^']+'`));
+  // today's times are drawn above the message on the worker home
+  assert.match(entry[1], /Check above /);
 });
 
 test("a dropped clock request reads today again before it says anything", () => {

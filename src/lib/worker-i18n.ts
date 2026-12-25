@@ -188,10 +188,10 @@ const dict: Dict = {
     my: 'ပန်ချ် မမှတ်တမ်းတင်ရပါ — ကွန်ရက်ပြဿနာ။ ထပ်နှိပ်ပါ။',
   },
   'home.punchUnclear': {
-    en: 'No answer. Check below whether your punch is there before you tap again.',
-    ms: 'Tiada jawapan. Semak di bawah sama ada daftar anda sudah ada sebelum tekan sekali lagi.',
-    zh: '没有收到回复。请先看下面有没有打卡记录，没有再打。',
-    my: 'အဖြေ မရပါ။ ထပ်မနှိပ်မီ သင့်ပန်ချ် ရှိမရှိ အောက်တွင် စစ်ပါ။',
+    en: 'No answer. Check above whether your punch is there before you tap again.',
+    ms: 'Tiada jawapan. Semak di atas sama ada daftar anda sudah ada sebelum tekan sekali lagi.',
+    zh: '没有收到回复。请先看上面有没有打卡记录，没有再打。',
+    my: 'အဖြေ မရပါ။ ထပ်မနှိပ်မီ သင့်ပန်ချ် ရှိမရှိ အပေါ်တွင် စစ်ပါ။',
   },
   'home.lateBy': {
     en: 'Late',
