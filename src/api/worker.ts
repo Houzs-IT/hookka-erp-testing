@@ -1144,7 +1144,7 @@ app.post("/api/internal/meetings-directory", async (c) => {
     console.error("[meetings-directory] CRON_SECRET unset or too short — refusing");
     return c.json({ ok: false, error: "not configured" }, 503);
   }
-  if ((c.req.header("x-cron-secret") || "") !== expected) return c.json({ ok: false, error: "forbidden" }, 403);
+  if (!(await constantTimeEqual(c.req.header("x-cron-secret") || "", expected))) return c.json({ ok: false, error: "forbidden" }, 403);
   try {
     return c.json({ ok: true, ...(await pushMeetingsDirectory(c.env, c.var.DB as never)) });
   } catch (e) {

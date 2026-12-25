@@ -134,7 +134,9 @@ test("invite validation, duplicate pre-check, and the exact payload", () => {
 });
 
 test("invite-only: no direct account creation, no password field anywhere", () => {
-  assert.doesNotMatch(ALL_CODE, /type="password"|new-password|mustChangePassword|Temporary password|Add user directly|Create account/);
+  // The one password box is the admin confirming their own before a two-step reset.
+  const rest = ALL_CODE.replace(/<InputField l="Your own password" type="password".*$/m, "");
+  assert.doesNotMatch(rest, /type="password"|new-password|mustChangePassword|Temporary password|Add user directly|Create account/);
   assert.doesNotMatch(ALL_CODE, /send\(USERS_URL,\s*"POST"/);
   assert.match(FORM, /send\(INVITE_POST_URL, "POST", payload\)/);
   // The response's token / inviteUrl are never read.

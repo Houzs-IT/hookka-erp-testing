@@ -38,6 +38,8 @@ const app = new Hono<Env>();
 
 // GET /api/consignments
 app.get("/", async (c) => {
+  const refused = await requirePermission(c, "consignments", "read");
+  if (refused) return refused;
   const status = c.req.query("status");
   const customerId = c.req.query("customerId");
   const clauses: string[] = [];
@@ -326,6 +328,8 @@ app.post("/", async (c) => {
 
 // GET /api/consignments/:id
 app.get("/:id", async (c) => {
+  const refused = await requirePermission(c, "consignments", "read");
+  if (refused) return refused;
   const id = c.req.param("id");
   const [row, items] = await Promise.all([
     c.var.DB.prepare(

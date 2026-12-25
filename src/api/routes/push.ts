@@ -25,6 +25,7 @@ import { clockReminderTargets } from "../lib/clock-reminder";
 import {
   sendPush,
   type PushPayload,
+  isAllowedPushEndpoint,
   type SendResult,
   type VapidConfig,
 } from "../lib/web-push";
@@ -141,6 +142,13 @@ app.post("/subscribe", async (c) => {
   ) {
     return c.json(
       { success: false, error: "endpoint + keys.p256dh + keys.auth required" },
+      400,
+    );
+  }
+
+  if (!isAllowedPushEndpoint(endpoint)) {
+    return c.json(
+      { success: false, error: "This browser cannot receive alerts. Open the app in Chrome or Safari and turn alerts on again." },
       400,
     );
   }

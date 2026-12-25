@@ -21,13 +21,13 @@
 // ---------------------------------------------------------------------------
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { QRImg } from "@/components/qr-img";
 
 type StartResponse =
   | {
       success: true;
       secret: string;
       otpauthUrl: string;
-      qrCodeUrl: string;
     }
   | { success: false; error?: string };
 
@@ -75,7 +75,7 @@ export default function Setup2FAPage() {
           );
           return;
         }
-        setQrUrl(json.qrCodeUrl);
+        setQrUrl(json.otpauthUrl);
         setSecret(json.secret);
       } catch {
         if (!cancelled) {
@@ -177,17 +177,9 @@ export default function Setup2FAPage() {
 
         {qrUrl && (
           <div className="flex flex-col items-center mb-6">
-            <img
-              src={qrUrl}
-              alt="Two-factor setup QR code"
-              width={240}
-              height={240}
-              style={{
-                background: "#fff",
-                padding: 12,
-                borderRadius: 8,
-              }}
-            />
+            <div style={{ background: "#fff", padding: 12, borderRadius: 8 }}>
+              <QRImg data={qrUrl} size={240} alt="Two-factor setup QR code" eager />
+            </div>
             {secret && (
               <div
                 className="mt-4 text-center"

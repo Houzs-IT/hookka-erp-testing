@@ -51,14 +51,15 @@ export type TabDef = {
 /**
  * Phase 6 D6-H2: the desktop menu link whose SERVER nav gate (navHidden, built from nav-permissions.ts NAV_RESOURCE) also guards
  * each phone screen, keyed by the first segment after /m/. A screen with no entry is ungated on the desktop too (Meetings and
- * IT Support: every login uses them; 3PL Providers and the legacy Service Orders list have no desktop NAV_RESOURCE row, so they
- * are flagged for owner review, not guessed).
+ * IT Support: every login uses them; the legacy Service Orders list has no desktop NAV_RESOURCE row, so it is flagged for owner
+ * review, not guessed). 3PL Providers is a tab of the desktop Delivery page, so it follows Delivery.
  */
 export const MOBILE_NAV_GATE: Record<string, string> = {
   announcements: "/announcements",
   "mail-center": "/mail-center",
   sales: "/sales",
   delivery: "/delivery",
+  logistics: "/delivery",
   invoices: "/invoices",
   customers: "/customers",
   servicecases: "/service-cases",
@@ -187,7 +188,7 @@ export const MORE_GROUPS: ModuleGroup[] = [
       { label: "Inventory", icon: Package, path: "/m/inventory", navGate: "/inventory" },
       { label: "Purchase Orders", icon: ShoppingBag, path: "/m/procurement", navGate: MOBILE_NAV_GATE["procurement"] },
       { label: "Suppliers", icon: UserSquare, path: "/m/suppliers", navGate: MOBILE_NAV_GATE["suppliers"] },
-      { label: "3PL Providers", icon: Truck, path: "/m/logistics" },
+      { label: "3PL Providers", icon: Truck, path: "/m/logistics", navGate: MOBILE_NAV_GATE["logistics"] },
     ],
   },
   {

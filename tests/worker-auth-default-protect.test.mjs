@@ -70,8 +70,8 @@ function makeDb({ workers: workerSeed = [] } = {}) {
         if (/FROM worker_pins WHERE workerId = \?/.test(s)) {
           return pins.get(bound[0]) || null;
         }
-        if (/FROM worker_tokens WHERE token = \?/i.test(s)) {
-          const row = sessions.get(bound[0]);
+        if (/FROM worker_tokens WHERE token IN \(\?, \?\)/i.test(s)) {
+          const row = (sessions.get(bound[0]) ?? sessions.get(bound[1]));
           if (!row) return null;
           return row;
         }
@@ -101,8 +101,9 @@ function makeDb({ workers: workerSeed = [] } = {}) {
           sessions.set(token, { token, workerId, issuedAt });
           return { success: true };
         }
-        if (/DELETE FROM worker_tokens WHERE token = \?/i.test(s)) {
+        if (/DELETE FROM worker_tokens WHERE token IN \(\?, \?\)/i.test(s)) {
           sessions.delete(bound[0]);
+          sessions.delete(bound[1]);
           return { success: true };
         }
         if (/DELETE FROM worker_tokens WHERE workerId = \?/i.test(s)) {

@@ -174,7 +174,7 @@ function withTokens(base, tokenMap) {
     ...base,
     db: {
       prepare(sql) {
-        if (/FROM worker_tokens (t JOIN workers w ON w\.id = t\.workerId\s+)?WHERE (t\.)?token = \?/i.test(sql.trim())) {
+        if (/FROM worker_tokens (t JOIN workers w ON w\.id = t\.workerId\s+)?WHERE (t\.)?token IN \(\?, \?\)/i.test(sql.trim())) {
           let bound = [];
           const obj = {
             bind(...args) {
@@ -182,7 +182,7 @@ function withTokens(base, tokenMap) {
               return obj;
             },
             async first() {
-              const workerId = tokenMap.get(bound[0]);
+              const workerId = (tokenMap.get(bound[0]) ?? tokenMap.get(bound[1]));
               return workerId ? { workerId, status: "ACTIVE", resignedAt: null } : null;
             },
             async all() {

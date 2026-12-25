@@ -11,6 +11,7 @@
 // no login — where the crew/driver can Mark Dispatched / Mark Delivered.
 // A PL QR transitions ALL its member DOs together; a DO QR just that DO.
 // ---------------------------------------------------------------------------
+import { escapeHtml } from "@/lib/html-escape";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { X, Printer, QrCode } from "lucide-react";
@@ -87,7 +88,7 @@ export default function DoQrDialog({
     const w = window.open("", "_blank");
     if (!w) return;
     w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8">
-<title>${kind === "PL" ? "Packing List" : "Delivery Order"} QR — ${docNo}</title>
+<title>${kind === "PL" ? "Packing List" : "Delivery Order"} QR — ${escapeHtml(docNo)}</title>
 <style>
   @page { margin: 14mm; }
   body { font-family: Helvetica, Arial, sans-serif; color: #111; text-align: center; }
@@ -98,8 +99,8 @@ export default function DoQrDialog({
   .sub { font-size: 11px; color: #777; margin-top: 2mm; }
 </style></head><body>
   <div class="kind">${kind === "PL" ? "Packing List" : "Delivery Order"}</div>
-  <div class="doc-no">${docNo}</div>
-  <img src="${qrDataUrl}" alt="QR code" />
+  <div class="doc-no">${escapeHtml(docNo)}</div>
+  <img src="${escapeHtml(qrDataUrl)}" alt="QR code" />
   <div class="hint">Scan with any phone camera to mark Dispatched / Delivered</div>
   <div class="sub">HOOKKA INDUSTRIES — delivery status QR (no login needed)</div>
 </body></html>`);

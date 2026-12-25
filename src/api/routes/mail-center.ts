@@ -24,6 +24,7 @@
 // ---------------------------------------------------------------------------
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
+import { servedType } from "../lib/served-file";
 import { requireSuperAdmin, requirePermission } from "../lib/rbac";
 import { getOrgId, DEFAULT_ORG_ID } from "../lib/tenant";
 import { sendOrQueueMail } from "../lib/mail-send";
@@ -1673,9 +1674,10 @@ app.get("/outbox/:id/attachments/:idx/download", async (c) => {
     return new Response(bytes, {
       status: 200,
       headers: {
-        "Content-Type": mime,
+        "Content-Type": servedType(mime),
         "Content-Disposition": `attachment; filename="${filename}"`,
         "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   } catch (e) {
