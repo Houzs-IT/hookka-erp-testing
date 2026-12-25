@@ -81,6 +81,7 @@ import {
 } from "@/lib/document-drawer";
 import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
 import { useDiscardGuard, useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { statusLabel } from "@/lib/status-labels";
 
 const DOMutationSchema = mutationWithData(DeliveryOrderSchema);
 const SOMutationSchema = mutationWithData(SalesOrderSchema);
@@ -7342,7 +7343,7 @@ export default function DeliveryPage() {
                               variant="status"
                               status={p.status === "ACTIVE" ? "ACTIVE" : p.status === "ON_LEAVE" ? "WARNING" : "INACTIVE"}
                             >
-                              {p.status}
+                              {statusLabel(null, p.status)}
                             </Badge>
                           </td>
                           <td className="px-4 py-2 text-right">

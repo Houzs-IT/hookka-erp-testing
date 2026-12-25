@@ -53,6 +53,7 @@ import type { ArrivalState } from "@/types";
 import { grnPoRefs, grnLinePoLabel } from "@/lib/grn-line-po";
 import { ResourceDocuments } from "@/components/resource-documents";
 import { GRN_PHOTO_RESOURCE } from "@/lib/grn-photos";
+import { docNoOrDash } from "@/lib/status-labels";
 
 // Arrival state pipeline sequences for the stepper
 const ARRIVAL_SEQUENCE: ArrivalState[] = ["NOT_ARRIVED", "IN_TRANSIT", "AT_CUSTOMS", "ARRIVED"];
@@ -1396,7 +1397,7 @@ export default function GRNDetailPage() {
                 count: relatedPis.length,
                 items: relatedPis.map((p) => ({
                   id: p.id,
-                  docNo: p.piNo || p.id,
+                  docNo: docNoOrDash(p.piNo),
                   href: `/procurement/pi/${p.id}`,
                   status: p.status ?? null,
                 })),

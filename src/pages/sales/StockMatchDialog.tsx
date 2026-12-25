@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Package, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/utils";
+import { deptLabel } from "@/lib/status-labels";
 
 export type StockMatchCandidate = {
   id: string;
@@ -138,7 +139,7 @@ export function StockMatchDialog({
                         <td className="px-3 py-1.5">
                           {p.isFinished
                             ? "Finished"
-                            : `In production${p.currentDepartment ? ` (${p.currentDepartment})` : ""}`}
+                            : `In production${p.currentDepartment ? ` (${deptLabel(p.currentDepartment)})` : ""}`}
                         </td>
                         <td className="px-3 py-1.5">
                           {days === null ? "-" : `${days} d`}

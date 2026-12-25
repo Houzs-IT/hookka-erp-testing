@@ -18,7 +18,7 @@ export function NotePopup({ kind, note, onClose, actions }: {
   return (
     <DocPopup
       title={`${kind === "credit" ? "Credit Note" : "Debit Note"} ${note.noteNumber}`}
-      badges={<Badge variant="status" status={note.status}>{note.status}</Badge>}
+      badges={<Badge variant="status" status={note.status} />}
       onClose={onClose}
       actions={actions}
     >

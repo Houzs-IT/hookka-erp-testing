@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { X, Search, FileText, PackageCheck, ArrowLeft } from "lucide-react";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { statusLabel } from "@/lib/status-labels";
 
 // ── List shapes ─────────────────────────────────────────────────────────────
 type POListItem = {
@@ -137,7 +138,7 @@ function statusBadge(status: string) {
     <span
       className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium uppercase tracking-wide ${cls}`}
     >
-      {status}
+      {statusLabel(null, status)}
     </span>
   );
 }

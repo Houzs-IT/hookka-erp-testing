@@ -50,6 +50,7 @@ import { moneyFieldToSen, firstMoneyFieldError } from "@/lib/money-field";
 // also shows its DO line's and SO line's files, read-only).
 import { DeliveryQualityPhotos, FlowFilesCard, LineFilesButton } from "@/components/flow-files";
 import { useFlowLineFiles } from "@/lib/use-flow-line-files";
+import { docNoOrDash } from "@/lib/status-labels";
 
 const PAYMENT_METHODS = [
   { value: "BANK_TRANSFER", label: "Bank Transfer" },
@@ -504,7 +505,7 @@ export default function InvoiceDetailPage() {
             className="doc-number underline underline-offset-2 hover:text-[#1F1D1B]"
             onClick={() => navigate(`/consignment/note?focus=${sourceCN.id}`)}
           >
-            {sourceCN.noteNumber || sourceCN.id}
+            {docNoOrDash(sourceCN.noteNumber)}
           </button>
         </p>
       )}
@@ -1565,11 +1566,9 @@ export default function InvoiceDetailPage() {
                           onClick={() => navigate(g.href)}
                           className="text-sm font-medium text-[#6B5C32] hover:underline"
                         >
-                          {n.noteNumber || n.id}
+                          {docNoOrDash(n.noteNumber)}
                         </button>
-                        <Badge variant="status" status={n.status}>
-                          {n.status}
-                        </Badge>
+                        <Badge variant="status" status={n.status} />
                         {n.reason && (
                           <span className="text-xs text-[#9CA3AF] truncate">
                             {n.reason.replace(/_/g, " ")}

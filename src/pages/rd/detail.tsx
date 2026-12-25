@@ -2389,7 +2389,7 @@ export default function RDProjectDetailPage() {
                       <td className="py-2 px-2 text-right text-sm">
                         {row.employmentType === "FULL_TIME"
                           ? formatCurrency(row.autoCostSen)
-                          : <span className="text-gray-400">\u2014</span>}
+                          : <span className="text-gray-400">—</span>}
                       </td>
                       <td className="py-2 px-2 text-xs text-gray-600">{row.notes || "\u2014"}</td>
                       <td className="py-2 px-1 text-right">

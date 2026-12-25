@@ -12,6 +12,7 @@ import {
   Loader2, RefreshCw, QrCode, Download, Search, Plus, ChevronDown,
 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { statusLabel } from "@/lib/status-labels";
 
 // ---------- Types ----------
 // A rack can hold any number of items — no limit (per user request
@@ -902,7 +903,7 @@ ${tilesHtml}
             <div className="space-y-3 text-sm">
               <div className="flex justify-between">
                 <span className="text-[#6B7280]">Status</span>
-                <Badge>{selectedSlot.status}</Badge>
+                <Badge>{statusLabel(null, selectedSlot.status)}</Badge>
               </div>
 
               {/* ----- Contents: what's currently IN this rack (collapsed by default) ----- */}
@@ -1065,7 +1066,7 @@ ${tilesHtml}
             </div>
             <div className="flex items-center justify-between mb-4">
               <span className="text-sm text-[#6B7280]">Status</span>
-              <Badge>{emptyRackMenu.status}</Badge>
+              <Badge>{statusLabel(null, emptyRackMenu.status)}</Badge>
             </div>
             <div className="space-y-2">
               <Button

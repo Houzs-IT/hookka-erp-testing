@@ -43,6 +43,7 @@ import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { buildSoDetailListingAoa } from "@/lib/so-detail-listing";
 import { z } from "zod";
 import { figureOrDash } from "@/lib/loading-figure";
+import { deptLabel } from "@/lib/status-labels";
 
 const DOListSchema = z
   .object({
@@ -124,7 +125,7 @@ function aggregateServiceOrderProgress(pos: LinkedPOSummary[]): {
   const frontier = open.reduce((earliest, p) =>
     rank(p.currentDepartment) < rank(earliest.currentDepartment) ? p : earliest,
   );
-  const dept = (frontier.currentDepartment || "").replace(/_/g, " ") || "—";
+  const dept = deptLabel(frontier.currentDepartment);
   return { dept, progress };
 }
 

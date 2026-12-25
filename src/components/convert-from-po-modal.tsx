@@ -22,6 +22,7 @@ import { useCachedJson } from "@/lib/cached-fetch";
 import type { PurchaseOrder } from "@/types";
 import { X, Search, FileText, ArrowLeft } from "lucide-react";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { statusLabel } from "@/lib/status-labels";
 
 // PO line as returned by GET /api/purchase-orders/:id (rowToItem).
 type POLine = {
@@ -88,7 +89,7 @@ function statusBadge(status: string) {
     <span
       className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium uppercase tracking-wide ${cls}`}
     >
-      {status}
+      {statusLabel(null, status)}
     </span>
   );
 }

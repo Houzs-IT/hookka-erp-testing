@@ -54,6 +54,7 @@ import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
 // the invoice's own attachments.
 import { FlowFilesCard, LineFilesButton } from "@/components/flow-files";
 import { useFlowLineFiles } from "@/lib/use-flow-line-files";
+import { docNoOrDash } from "@/lib/status-labels";
 
 const VALID_LINE_TYPES: LineType[] = ["STOCKED", "FEE", "TAX", "REBATE", "DISCOUNT", "OTHER"];
 
@@ -1372,7 +1373,7 @@ export default function PurchaseInvoiceDetailPage() {
                 count: relatedGrns.length,
                 items: relatedGrns.map((g) => ({
                   id: g.id,
-                  docNo: g.grnNumber || g.id,
+                  docNo: docNoOrDash(g.grnNumber),
                   href: `/procurement/grn/${g.id}`,
                   status: g.status ?? null,
                 })),
@@ -1407,7 +1408,7 @@ export default function PurchaseInvoiceDetailPage() {
                       to="/invoices/supplier-payments"
                       className="text-sm font-medium text-[#6B5C32] hover:underline"
                     >
-                      {p.paymentNo || p.id}
+                      {docNoOrDash(p.paymentNo)}
                     </Link>
                     <span className="text-xs text-[#6B7280]">{formatDate(p.date)}</span>
                     {p.method && (

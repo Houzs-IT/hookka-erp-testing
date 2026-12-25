@@ -22,6 +22,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { compressImage } from "@/lib/image-compress";
 import { Plus, X, AlertCircle, Loader2 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { statusLabel } from "@/lib/status-labels";
 
 // SO-only set; CO has the additional consignment-specific terminal states.
 // Kept aligned with the backend SHIPPED_STATUSES_SO / SHIPPED_STATUSES_CO
@@ -263,7 +264,7 @@ export default function ServiceOrdersListPage() {
                         <span
                           className={`text-[10px] uppercase px-2 py-0.5 rounded ${STATUS_COLOR[o.status] ?? "bg-[#F4EFE3]"}`}
                         >
-                          {o.status}
+                          {statusLabel(null, o.status)}
                         </span>
                       </td>
                       <td className="py-2 px-2 text-right font-mono text-xs">
@@ -706,7 +707,7 @@ function CreateServiceOrderModal({
                   <div className="truncate">
                     <span className="font-mono">{selectedSource.companyOrderId}</span>{" "}
                     <span className="text-[#6B7280]">— {selectedSource.customerName}</span>{" "}
-                    <span className="text-[10px] text-[#9CA3AF]">({selectedSource.status})</span>
+                    <span className="text-[10px] text-[#9CA3AF]">({statusLabel(null, selectedSource.status)})</span>
                   </div>
                   <button
                     type="button"
@@ -1209,7 +1210,7 @@ function SourceSearchPicker({
               >
                 <span className="font-mono">{s.companyOrderId}</span>
                 <span className="text-[#6B7280]"> — {s.customerName}</span>
-                <span className="ml-1 text-[10px] text-[#9CA3AF]">({s.status})</span>
+                <span className="ml-1 text-[10px] text-[#9CA3AF]">({statusLabel(null, s.status)})</span>
                 {(s.customerPO || s.customerSO || s.reference) && (
                   <span className="block text-[10px] text-[#9CA3AF]">
                     {[

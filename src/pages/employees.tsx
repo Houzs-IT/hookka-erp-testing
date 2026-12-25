@@ -93,6 +93,7 @@ import { CSV_BOM, csvBlob, csvCell as sharedCsvCell } from "@/lib/csv-cell";
 import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { figureOrDash } from "@/lib/loading-figure";
+import { statusLabel, deptLabel } from "@/lib/status-labels";
 
 // --------------- TYPES ---------------
 
@@ -5956,7 +5957,7 @@ function EmployeeDetailTab({
       sortable: true,
       render: (_v, row) => (
         <span className="inline-flex items-center rounded-full bg-[#F0ECE9] px-2 py-0.5 text-xs font-medium text-[#6B5C32]">
-          {row.deptCode}
+          {deptLabel(row.deptCode)}
         </span>
       ),
     },
@@ -6021,7 +6022,7 @@ function EmployeeDetailTab({
       label: "View Details",
       icon: <Eye className="h-4 w-4" />,
       action: (row: ItemRow) => {
-        toast.info(`${row.productCode} — ${row.deptCode} — ${formatHours(row.minutes)}`);
+        toast.info(`${row.productCode} — ${deptLabel(row.deptCode)} — ${formatHours(row.minutes)}`);
       },
     },
     {
@@ -8050,7 +8051,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
                         <td className="h-10 px-3 text-right font-bold text-[#6B5C32] whitespace-nowrap" title="Gross + employer EPF / SOCSO / EIS — what this worker costs the company. An advance does NOT reduce it; it only reduces what is still handed over, which is Net Pay.">{formatCurrency(r.grossPay + r.epfEmployer + r.socsoEmployer + r.eisEmployer)}</td>
                         <td className="h-10 px-2 text-center">
                           <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${getStatusStyle(r.status)}`}>
-                            {r.status}
+                            {statusLabel(null, r.status)}
                           </span>
                         </td>
                         <td className="h-10 px-2 text-center">
@@ -10888,7 +10889,7 @@ function LeaveManagementTab({ workers }: { workers: Worker[] }) {
                 >
                   <option value="ALL">All Status</option>
                   {LEAVE_STATUSES.map((s) => (
-                    <option key={s} value={s}>{s}</option>
+                    <option key={s} value={s}>{statusLabel("leave", s)}</option>
                   ))}
                 </select>
                 <select
@@ -11010,7 +11011,7 @@ function LeaveManagementTab({ workers }: { workers: Worker[] }) {
                       <td className="h-10 px-3 text-center font-medium">{r.days}</td>
                       <td className="h-10 px-3 text-center">
                         <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${getLeaveStatusStyle(r.status)}`}>
-                          {r.status}
+                          {statusLabel(null, r.status)}
                         </span>
                       </td>
                       <td className="h-10 px-3 text-[#4B5563] max-w-[200px] truncate">{r.reason}</td>
