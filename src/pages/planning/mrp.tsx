@@ -713,7 +713,7 @@ export default function MRPPage() {
           asOf={plan ? dmyTime(plan.calculatedAt) : ""}
           refreshing={refreshing}
           onRefresh={refresh}
-          tabs={tabs}
+          tabs={tabs.map((t) => ({ ...t, label: t.label.replace(/\b([A-Z])([A-Z]+)\b/g, (_, a: string, b: string) => a + b.toLowerCase()) }))}
           tab={tab}
           setTab={setTab}
           q={q}
@@ -756,9 +756,6 @@ export default function MRPPage() {
               details: [
                 ["Material group", `${r.group} · ${r.itemGroup}`],
                 ["Unit", r.uom],
-                ["Needed", fmtQty(r.wNeed)],
-                ["Stock", fmtQty(r.stock)],
-                ["PO outstanding", fmtQty(r.poOutstanding)],
                 ["Also on order, other unit", r.poOtherUnit.map((p) => `${p.ref} · ${fmtQty(p.qty)} ${p.unit}${p.estMtr != null ? ` (about ${fmtQty(p.estMtr)} MTR)` : ""}${p.eta ? ` · ETA ${dmy(p.eta)}` : ""}`).join("; ")],
               ].filter(([, v]) => v && v !== "—") as [string, string][],
               lines: r.lines.map((l) => ({
@@ -784,10 +781,11 @@ export default function MRPPage() {
           onProceed={openProceed}
           onLeadTimes={() => { setLeadEdit({ ...leadTimes }); setDialog({ kind: "lead" }); }}
           onExport={() => exportRows(windowed, "All")}
+          onExportTab={tab === "ALL" || rows.length === 0 ? null : () => exportRows(rows, tab)}
+          unplanned={(plan?.unresolved ?? []).map((u) => `${u.poNo} · ${u.productCode} · ${u.material} (${fmtQty(u.required)})`)}
           exporting={exporting}
           notes={[
             plan && plan.openPoLinesUnresolved > 0 ? `${plan.openPoLinesUnresolved} open PO lines name no known raw material, so they are not counted as coming in.` : "",
-            plan && plan.unresolved.length > 0 ? `${plan.unresolved.length} BOM lines name a material that is not in Raw Materials, so they are not planned.` : "",
           ].filter(Boolean)}
         />
         {dialogs}

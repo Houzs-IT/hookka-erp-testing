@@ -66,6 +66,8 @@ type Props = {
   onProceed: () => void;
   onLeadTimes: () => void;
   onExport: () => void;
+  onExportTab: (() => void) | null;
+  unplanned: string[];
   exporting: boolean;
   notes: string[];
 };
@@ -89,8 +91,7 @@ function Facts({ rows }: { rows: [string, string][] }) {
   );
 }
 
-function Card({ card }: { card: PhoneCard }) {
-  const [open, setOpen] = useState(false);
+function Card({ card, open, onOpen }: { card: PhoneCard; open: boolean; onOpen: () => void }) {
   return (
     <article className="rounded-xl border border-[#E2DDD8] bg-white p-3">
       <div className="flex items-start gap-2.5">
@@ -114,7 +115,7 @@ function Card({ card }: { card: PhoneCard }) {
         {card.orderBy && <span className={card.orderByPast ? "font-bold text-[#B42318]" : ""}> · Order by {card.orderBy}</span>}
       </div>
       <div className="text-[13px] text-[#6B7280]">{card.supplier}</div>
-      <button type="button" className="min-h-11 text-sm font-bold text-[#6B5C32]" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button type="button" className="min-h-11 text-sm font-bold text-[#6B5C32]" aria-expanded={open} onClick={onOpen}>
         {open ? "Show less" : "Show all details"}
       </button>
       {open && (
@@ -142,6 +143,10 @@ function Card({ card }: { card: PhoneCard }) {
 export function MrpPhone(p: Props) {
   const [filters, setFilters] = useState(false);
   const [more, setMore] = useState(false);
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [showUnplanned, setShowUnplanned] = useState(false);
+  const allOpen = p.cards.length > 0 && p.cards.every((c) => open.has(c.id));
+  const toggle = (id: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(id)) n.add(id); return n; });
   const active = (p.from || p.to ? 1 : 0) + (p.dateType !== "needBy" ? 1 : 0) + (p.showNoDate ? 0 : 1) + (p.mode === "combined" ? 0 : 1);
   if (p.loading) return <div className="py-16 text-center text-[#6B7280]">Calculating MRP…</div>;
   if (p.failed) {
@@ -163,6 +168,8 @@ export function MrpPhone(p: Props) {
         <div className="grid grid-cols-2 gap-2">
           <button type="button" className={button} onClick={() => { setMore(false); p.onLeadTimes(); }}>Lead times</button>
           <button type="button" className={button} onClick={p.onExport} disabled={p.exporting}>{p.exporting ? "Exporting…" : "Export to Excel"}</button>
+          {p.onExportTab && <button type="button" className={button} onClick={p.onExportTab} disabled={p.exporting}>Export this group</button>}
+          <button type="button" className={button} onClick={() => { setMore(false); setOpen(allOpen ? new Set() : new Set(p.cards.map((c) => c.id))); }}>{allOpen ? "Close all details" : "Open all details"}</button>
         </div>
       )}
       <div className="flex gap-2 overflow-x-auto" role="tablist" aria-label="Material group">
@@ -211,14 +218,22 @@ export function MrpPhone(p: Props) {
         <button type="button" className={chip(p.onlyShort)} aria-pressed={p.onlyShort} onClick={() => p.setOnlyShort(true)}>To order {p.shortCount}</button>
         <button type="button" className={chip(!p.onlyShort)} aria-pressed={!p.onlyShort} onClick={() => p.setOnlyShort(false)}>Show all {p.allCount}</button>
       </div>
-      {p.cards.map((c) => <Card key={c.id} card={c} />)}
+      {p.cards.map((c) => <Card key={c.id} card={c} open={open.has(c.id)} onOpen={() => toggle(c.id)} />)}
       {p.cards.length === 0 && <div className="py-8 text-center text-sm text-[#6B7280]">{p.allCount ? "Nothing to order here." : "Nothing matches, or no open production order needs material."}</div>}
       {p.notes.map((n) => <div key={n} className="text-xs font-semibold text-[#8A6A12]">{n}</div>)}
-      <div data-bulk-bar className="fixed inset-x-3 bottom-[96px] z-40">
-        <button type="button" className="h-12 w-full rounded-xl bg-[#6B5C32] text-[15px] font-bold text-white shadow-lg disabled:opacity-100 disabled:bg-[#B9AE95]" disabled={p.busy || !p.picked} onClick={p.onProceed}>
-          {p.picked ? `Proceed PO (${p.picked})` : "Tick what to order"}
+      {p.unplanned.length > 0 && (
+        <div className="text-xs font-semibold text-[#8A6A12]">
+          <button type="button" className="min-h-11 text-left underline" aria-expanded={showUnplanned} onClick={() => setShowUnplanned((v) => !v)}>
+            {p.unplanned.length} BOM lines name a material that is not in Raw Materials, so they are not planned. {showUnplanned ? "Hide them" : "See them"}
+          </button>
+          {showUnplanned && <ul className="list-disc space-y-1 pl-5 font-normal text-[#374151]">{p.unplanned.map((u, i) => <li key={i} className="break-words">{u}</li>)}</ul>}
+        </div>
+      )}
+      {p.picked > 0 && <div data-bulk-bar className="fixed inset-x-3 bottom-[96px] z-40">
+        <button type="button" className="h-12 w-full rounded-xl bg-[#6B5C32] text-[15px] font-bold text-white shadow-lg disabled:opacity-100 disabled:bg-[#B9AE95]" disabled={p.busy} onClick={p.onProceed}>
+          Proceed PO ({p.picked})
         </button>
-      </div>
+      </div>}
     </div>
   );
 }
