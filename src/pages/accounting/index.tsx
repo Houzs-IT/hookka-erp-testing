@@ -1237,13 +1237,15 @@ function DocNumberingCard({ accounts }: { accounts: ChartOfAccount[] }) {
       setTypePrefix(Object.fromEntries(data.preview.types.map((t) => [t.key, t.prefix])));
     }
   };
+  // Save only once the saved prefixes have been read: an empty form must never be written over them.
+  const [failed, setFailed] = useState(false);
+  const [asked, setAsked] = useState(0);
   useEffect(() => {
     fetch("/api/accounting/doc-number-prefixes")
-      .then((r) => r.json() as Promise<{ data?: { map?: Record<string, { out?: string; in?: string }>; preview?: NumberingPreview } }>)
-      .then((j) => apply(j?.data))
-      .catch(() => {})
-      .finally(() => setLoaded(true));
-  }, []);
+      .then((r) => (r.ok ? (r.json() as Promise<{ data?: { map?: Record<string, { out?: string; in?: string }>; preview?: NumberingPreview } }>) : Promise.reject(new Error("not read"))))
+      .then((j) => { apply(j?.data); setFailed(false); setLoaded(true); })
+      .catch(() => setFailed(true));
+  }, [asked]);
   const banks = accounts.filter((a) => a.specialAccountType === "SBK" || a.specialAccountType === "SCH");
   const setField = (code: string, dir: "out" | "in", val: string) => {
     setMap((prev) => ({ ...prev, [code]: { out: prev[code]?.out ?? "", in: prev[code]?.in ?? "", [dir]: val } }));
@@ -1292,6 +1294,7 @@ function DocNumberingCard({ accounts }: { accounts: ChartOfAccount[] }) {
       <td className="py-1.5 text-[#6B7280]">Monthly</td>
     </>
   );
+  if (failed) return <Card className="mb-4"><CardContent className="p-4"><LoadFailed what="The document numbering" onRetry={() => setAsked((n) => n + 1)} /></CardContent></Card>;
   return (
     <Card className="mb-4">
       <CardContent className="p-4">
