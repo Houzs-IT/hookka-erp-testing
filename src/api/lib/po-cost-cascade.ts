@@ -1104,8 +1104,8 @@ export type ConsumeResult = {
 export type ConsumeAsk = {
   poId: string;
   jobCard: { id: string; wipKey?: string | null; departmentCode?: string | null } | null;
-  /** The day the ledger rows carry, when the order as read does not have it yet. */
-  completedDate?: string | null;
+  /** Used instead of the order's own completedDate. */
+  ledgerDate?: string | null;
 };
 
 // Per-WIP deduction (owner 2026-11-23): a job card takes only the BOM lines
@@ -1167,7 +1167,7 @@ export async function consumeRawMaterials(
   let mode: RmConsumptionMode | undefined = opts?.forceLive ? "LIVE" : reads?.mode;
 
   const open: OpenAsk[] = [];
-  for (const [index, { poId, jobCard, completedDate }] of asks.entries()) {
+  for (const [index, { poId, jobCard, ledgerDate }] of asks.entries()) {
     if (state.get(poId)?.legacyConsumed) continue;
     // SELECT * — the Repair-Scope column is runtime-added (BUG-2026-06-10-001);
     // read dual-key in computeRequiredLines.
@@ -1191,7 +1191,7 @@ export async function consumeRawMaterials(
       continue;
     }
     const lines = (await computeRequiredLines(db, po, reads?.bom)).filter((l) => takesLine(jobCard, l));
-    open.push({ index, po: completedDate ? { ...po, completedDate } : po, jobCardId: jobCard?.id ?? null, lines });
+    open.push({ index, po: ledgerDate ? { ...po, completedDate: ledgerDate } : po, jobCardId: jobCard?.id ?? null, lines });
   }
 
   for (let attempt = 1; ; attempt++) {

@@ -666,18 +666,27 @@ const posted = (w) => ({
   sales: w.rows("SELECT id, status FROM sales_orders ORDER BY id"),
 });
 
-test("a save killed at any statement is made whole by applying it again, and a third time changes nothing", async (t) => {
+const REFUSE_CARD = (id) => `CREATE TRIGGER refuse_card BEFORE UPDATE ON job_cards WHEN NEW.id = '${id}'
+                             BEGIN SELECT RAISE(ABORT, 'bad value'); END`;
+
+for (const [name, n, spoil] of [["", 2, ""], [" with a card the database refuses", 3, REFUSE_CARD("jc1")]])
+test(`a save${name}, killed at any statement, is made whole by applying it again, and a third time changes nothing`, async (t) => {
   t.mock.method(console, "error", () => {});
   t.mock.method(console, "warn", () => {});
-  const patches = each(2, (i) => ["jc", "pk"].map((card) => ({ poId: `po${i}`, jobCardId: `${card}${i}`, ...DONE }))).flat();
-  const whole = fabricOrders(2);
+  const build = () => {
+    const w = fabricOrders(n);
+    w.sqlite.exec(spoil);
+    return w;
+  };
+  const patches = each(n, (i) => ["jc", "pk"].map((card) => ({ poId: `po${i}`, jobCardId: `${card}${i}`, ...DONE }))).flat();
+  const whole = build();
   await whole.save(patches);
   const expected = posted(whole);
-  assert.equal(expected.lots.length, 2, "the save finishes both orders");
+  assert.equal(expected.lots.length, 2, "the save finishes two orders");
   const wrong = [];
   let killed = true;
   for (let last = 1; killed; last++) {
-    const w = fabricOrders(2);
+    const w = build();
     let ran = 0;
     let at = null;
     w.db.before = (sql) => {
@@ -1308,9 +1317,10 @@ test("order fields sent with two cards of one order are all kept", async () => {
 
 test("orders saved before the time ran out, or before a chunk that failed, are finished all the same", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T00:00:00Z") });
-  for (const spoil of [() => t.mock.timers.tick(10_000), (nth) => { if (nth > 2) throw new Error("connection lost"); }]) {
+  const slow = () => t.mock.timers.tick(10_000);
+  for (const spoil of [slow, (nth) => { if (nth > 2) throw new Error("connection lost"); }]) {
     const w = finishing(250);
-    w.db.allOrNothing = undefined; // the step-by-step way, which keeps the chunks before the failed one
+    if (spoil !== slow) w.db.allOrNothing = undefined; // the step-by-step way, which keeps the chunks before the failed one
     let writes = 0;
     w.db.before = (sql) => {
       if (/^\s*UPDATE job_cards SET\s+status/.test(sql)) spoil(++writes);
@@ -1331,6 +1341,38 @@ test("one order that cannot finish costs a few retries, not one per order", asyn
   assert.equal(w.count("SELECT COUNT(*) n FROM fg_batches"), 63);
   const tries = w.db.log.filter((sql) => /INSERT INTO fg_batches/.test(sql)).length;
   assert.ok(tries <= 13, `${tries} tries`);
+});
+
+test("one refused card costs a few smaller tries, and the others keep their turn at the material", async () => {
+  // As in the test above: po0 is finished in the first 100 and takes the last of the 1.00 fabric.
+  const w = fabricOrders(131, [200, 1000]);
+  w.sqlite.exec("UPDATE job_cards SET status = 'COMPLETED', completedDate = '2026-11-30' WHERE id = 'jc0'");
+  w.sqlite.exec(REFUSE_CARD("jc101"));
+  const [, ...cuts] = patchAll(131, DONE);
+  const { body } = await w.save([{ poId: "po0", jobCardId: "pk0", ...DONE }, ...cuts]);
+  assert.deepEqual(body.results.filter((r) => !r.success).map((r) => [r.jobCardId, r.error]), [["jc101", "bad value"]]);
+  assert.deepEqual(w.rows("SELECT refId, batchId FROM cost_ledger WHERE type = 'RM_ISSUE' AND refId IN ('po0', 'po99', 'po100') ORDER BY refId"), [
+    { refId: "po0", batchId: "b0" }, { refId: "po100", batchId: "b1" }, { refId: "po99", batchId: "b0" },
+  ]);
+  assert.equal(w.count("SELECT COUNT(*) n FROM wip_items WHERE stockQty = 1"), 129);
+  const writes = w.db.log.filter((sql) => /^\s*UPDATE job_cards SET\s+status/.test(sql)).length;
+  assert.ok(writes <= 20, `${writes} card writes`);
+});
+
+test("a slow try that was undone does not use up the time of the next one", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T00:00:00Z") });
+  const w = manyOrders(3);
+  let failed = false;
+  w.db.before = (sql) => {
+    if (failed) return;
+    if (/^\s*UPDATE job_cards SET\s+status/.test(sql)) t.mock.timers.tick(11_000);
+    if (/INSERT INTO wip_cascade_log/.test(sql)) {
+      failed = true;
+      throw new Error("deadlock detected");
+    }
+  };
+  const { body } = await w.save(patchAll(3, DONE));
+  assert.deepEqual(body.results.map((r) => r.success), [true, true, true]);
 });
 
 test("cards and their stock are stored together: a group that fails half way stores nothing", async () => {

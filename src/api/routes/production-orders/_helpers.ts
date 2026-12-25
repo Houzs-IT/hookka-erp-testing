@@ -4630,6 +4630,11 @@ const LAST_CHUNK_END_MS = 21_000;
 const SHEET_SYNC_CAP = 50;
 const MAX_WRITE_ATTEMPTS = 3;
 
+type TransactingDb = D1Database & Partial<Pick<SupabaseAdapter, "allOrNothing">>;
+/** The rows of a group that were saved, and the cards as they then were. */
+type Written = Pick<GroupReads, "cards" | "newer"> & { saved: SavingRow[] };
+const nothingWritten = (): Written => ({ cards: new Map(), newer: new Map(), saved: [] });
+
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 export async function applyPoUpdates(
@@ -4638,7 +4643,7 @@ export async function applyPoUpdates(
   // `single` is the PUT / PATCH wrapper: a thrown error is its 500, not a row result.
   { single = false, startedAt = Date.now() }: { single?: boolean; startedAt?: number } = {},
 ): Promise<PoUpdateOutcome[]> {
-  const db = c.var.DB;
+  const db: TransactingDb = c.var.DB;
   // Migrations are inert on deploy (CLAUDE.md) — job_cards.completed_at reaches
   // prod only through this awaited self-apply, and it must land before the
   // first statement below that mentions the column.
@@ -4675,49 +4680,59 @@ export async function applyPoUpdates(
   );
   /** The chunk each row is in when nothing is held: its turn at the material. */
   const turnOf = new Map(waves.flatMap(cut).flatMap((chunk, turn) => chunk.map((index) => [index, turn] as const)));
-  /** Write the cards of one group, their scan stamps, events and WIP stock. */
-  const writeGroup = async (
-    group: number[][],
-    groupSaved: SavingRow[],
-    draws: MaterialDraw[],
-  ): Promise<void> => {
+  const writeGroup = async (group: number[][], written: Written): Promise<void> => {
     const reads = await loadGroup(c.var.DB, group.flat().map((index) => rows[index]));
+    written.cards = reads.cards;
+    written.newer = reads.newer;
     for (const chunk of group) {
       if (outOfTime()) break;
       const chunkStartedAt = Date.now();
       const chunkSaved = await writeChunk(save, reads, chunk.map((index) => ({ index, ...rows[index] })), outcomes);
-      groupSaved.push(...chunkSaved);
+      written.saved.push(...chunkSaved);
       longestChunkMs = Math.max(longestChunkMs, Date.now() - chunkStartedAt, 1);
     }
-    draws.push(...materialDraws(reads, groupSaved, turnOf));
-    stampFailure ??= await stampAndLog(save, groupSaved.filter(hasCard));
-    await postWip(save, groupSaved.filter(isMoving));
+    stampFailure ??= await stampAndLog(save, written.saved.filter(hasCard));
+    await postWip(save, written.saved.filter(isMoving));
+  };
+  /** Rows that fail together are split, in order, down to the row at fault. Only that
+   *  one goes step by step, where a crash can still leave a card without its WIP. */
+  const writeTogether = async (group: number[][], written: Written): Promise<void> => {
+    if (outOfTime()) return;
+    const indexes = group.flat();
+    const before = longestChunkMs;
+    let part = nothingWritten();
+    if (!(await inOneTransaction(c, indexes.flatMap((index) => rows[index].body.jobCardId ?? []), () => writeGroup(group, part)))) {
+      for (const index of indexes) delete outcomes[index];
+      // The undone try does not count as a chunk. Never 0: that lifts the time limit.
+      longestChunkMs = Math.max(before, 1);
+      if (indexes.length > 1) {
+        const parts = group.length > 1 ? halves(group) : halves(indexes).map((half) => [half]);
+        for (const half of parts) await writeTogether(half, written);
+        return;
+      }
+      part = nothingWritten();
+      try {
+        await writeGroup(group, part);
+      } catch (err) {
+        failRows(save, indexes, err, outcomes);
+      }
+    }
+    written.saved.push(...part.saved);
+    for (const [id, cards] of part.cards) written.cards.set(id, cards);
+    for (const [id, card] of part.newer) written.newer.set(id, card);
   };
   for (const group of groupChunks(chunks, rows)) {
     if (outOfTime()) continue;
-    const groupSaved: SavingRow[] = [];
-    const draws: MaterialDraw[] = [];
+    const written = nothingWritten();
     try {
-      const together =
-        postsStock &&
-        rows.length > 1 &&
-        (await inOneTransaction(c, group.flat().flatMap((index) => rows[index].body.jobCardId ?? []), () =>
-          writeGroup(group, groupSaved, draws),
-        ));
-      if (!together) {
-        // Nothing was written: again without the transaction, so only the row at fault fails.
-        for (const index of group.flat()) delete outcomes[index];
-        groupSaved.length = 0;
-        draws.length = 0;
-        await writeGroup(group, groupSaved, draws);
-      }
+      await (postsStock && rows.length > 1 && db.allOrNothing ? writeTogether : writeGroup)(group, written);
       const postStartedAt = Date.now();
-      await postSaved(save, groupSaved, draws);
+      await postSaved(save, written.saved, materialDraws(written, written.saved, turnOf));
       longestPostMs = Math.max(longestPostMs, Date.now() - postStartedAt);
     } catch (err) {
       failRows(save, group.flat(), err, outcomes);
     }
-    saved.push(...groupSaved);
+    saved.push(...written.saved);
   }
   // Once for the whole request, so an order whose cards sat in several waves is
   // finished once. Also after a failed chunk: the cards saved before it count.
@@ -4773,16 +4788,10 @@ export async function applyPoUpdates(
   return outcomes;
 }
 
-/**
- * Run `write` so that all of it is stored or none: a card is never COMPLETED
- * without its stamps, events and WIP stock, which applying again could not tell
- * from a card that was posted long ago. Answers false when nothing was stored.
- */
+/** Cards with their stamps, events and WIP stock, all stored or none: a card left
+ *  COMPLETED without its WIP looks like one posted long ago. False: it failed. */
 async function inOneTransaction(c: Context<Env>, cardIds: string[], write: () => Promise<void>): Promise<boolean> {
-  const db = c.var.DB as D1Database & Partial<Pick<SupabaseAdapter, "allOrNothing">>;
-  if (!db.allOrNothing || cardIds.length === 0) return false;
-  // Its DDL must not run, and be undone, inside the transaction.
-  await ensurePendingMigrations(db);
+  const db = c.var.DB as Required<TransactingDb>;
   try {
     await db.allOrNothing(async (tx) => {
       // The request has one connection: a query beside the transaction would wait for it forever.
@@ -4796,7 +4805,7 @@ async function inOneTransaction(c: Context<Env>, cardIds: string[], write: () =>
     });
     return true;
   } catch (err) {
-    console.error("[inOneTransaction] undone, writing step by step", errorText(err));
+    console.error("[inOneTransaction] undone, trying smaller parts", errorText(err));
     return false;
   } finally {
     c.set("DB", db);
@@ -5110,14 +5119,13 @@ async function postSaved(save: PoSave, saved: SavingRow[], draws: MaterialDraw[]
   await postMaterial(db, draws.filter(({ jobCard }) => jobCard || live), save.consume);
 }
 
-/** The scan stamps and the event log of the cards just written. Answers why a single PATCH's stamps failed. */
+/** Answers why a single PATCH's stamps failed. */
 async function stampAndLog(save: PoSave, cards: SavingCard[]): Promise<unknown> {
   if (cards.length === 0) return undefined;
   const db = save.c.var.DB;
   let stampFailure: unknown;
-  // The cards are committed: a failed scan-stamp write must not also cost them
-  // their stock postings. Retry card by card; a single PATCH reports the failure
-  // after those postings.
+  // A failed scan-stamp write must not also cost the cards their stock postings.
+  // Retry card by card; a single PATCH reports the failure after those postings.
   try {
     await writePieceStamps(db, cards);
   } catch {
@@ -5976,7 +5984,7 @@ export function materialDraws(
       finished.add(existing.id);
       documents
         .get(documentIdOf(existing))
-        ?.push({ row, poId: existing.id, jobCard: null, completedDate: after.completedDate });
+        ?.push({ row, poId: existing.id, jobCard: null, ledgerDate: after.completedDate });
     }
     return [
       ...taking.map((row) => ({ row, poId: row.existing.id, jobCard: row.change.updated })),

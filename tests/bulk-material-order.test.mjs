@@ -29,7 +29,7 @@ test("finished cards take first, then the orders they finish, sales order by sal
   const rows = [saving("a", "s1", saved[0]), saving("b", "s2", saved[1]), saving("d", "s2", saved[2]), saving("c", "s1", saved[3])];
   const draws = materialDraws({ cards, newer: new Map(saved.map((c) => [c.id, c])) }, rows);
   assert.deepEqual(
-    draws.map(({ poId, jobCard, completedDate }) => [poId, jobCard?.id ?? "the rest", completedDate]),
+    draws.map(({ poId, jobCard, ledgerDate }) => [poId, jobCard?.id ?? "the rest", ledgerDate]),
     [
       ["a", "a1", undefined],
       ["b", "b1", undefined],
