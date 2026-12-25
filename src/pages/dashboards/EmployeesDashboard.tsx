@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useSeriesToggle } from "./use-series-toggle";
 import { Area, Bar, CartesianGrid, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { FrameCard, FrameTiles } from "@/components/ui/frame-card";
 import { usePermissions } from "@/lib/use-permission";
 import { formatCurrency } from "@/lib/utils";
 import { useLabourCost } from "./use-labour-cost";
@@ -382,8 +383,16 @@ export function EmployeesDashboard({ period }: { period: Period }) {
     [days, costByWorkerDay],
   );
 
+  if (!employee && loading) {
+    return (
+      <div className="space-y-3">
+        <FrameTiles labels={["Present", "Labour", "Avg labour cost / person", "Avg production revenue / person", "Efficiency"]} />
+        <FrameCard title="Working vs production hours · efficiency" />
+      </div>
+    );
+  }
   if (!employee) {
-    return <Card><CardContent className="py-10 text-center text-sm text-[#6B7280]">{loading ? "Loading…" : "No employee data."}</CardContent></Card>;
+    return <Card><CardContent className="py-10 text-center text-sm text-[#6B7280]">No employee data.</CardContent></Card>;
   }
   const money = (sen: number | null) => (!canSalary ? "No access" : sen == null || !salaryReady ? "…" : formatCurrency(Math.round(sen)));
   const fteTxt = totals.fte ? totals.fte.toFixed(1) : "—";

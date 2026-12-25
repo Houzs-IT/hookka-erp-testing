@@ -233,17 +233,15 @@ export default function DashboardPrototypePage() {
           ) : (
             <div />
           )}
-          {months.length > 0 && (
-            <div className="max-md:order-2">
-              <PeriodPicker
-                period={effectivePeriod}
-                months={months}
-                latestDay={latestDay}
-                onChange={setPeriod}
-                allowDay={dayTab}
-              />
-            </div>
-          )}
+          <div className="max-md:order-2">
+            <PeriodPicker
+              period={effectivePeriod}
+              months={months}
+              latestDay={latestDay}
+              onChange={setPeriod}
+              allowDay={dayTab}
+            />
+          </div>
         </div>
       </div>
 

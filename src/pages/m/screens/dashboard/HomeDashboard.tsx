@@ -485,7 +485,7 @@ function ProblemsSection({ tiles, onTap }: { tiles: Tile[]; onTap: (t: Tile) => 
               <span style={{ flex: "none", width: 44, textAlign: "center", fontSize: 20, fontWeight: 800, lineHeight: "26px", letterSpacing: -1, color: toneValue(p), ...TNUM }}>{p.value}</span>
               <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "center", minHeight: 30, lineHeight: "15px", whiteSpace: "nowrap" }}>
                 <span style={{ fontSize: 12, fontWeight: 700, color: M.raisin, overflow: "hidden", textOverflow: "ellipsis" }}>{t1}</span>
-                <span style={{ fontSize: 11.5, fontWeight: 500, color: M.ink, overflow: "hidden", textOverflow: "ellipsis" }}>{t2}</span>
+                <span style={{ fontSize: 11.5, fontWeight: 500, color: M.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: p.note ? "normal" : undefined }}>{p.note ?? t2}</span>
               </span>
               <span aria-hidden="true" style={{ width: 18, height: 18, flex: "none", borderRadius: "50%", backgroundColor: M.divider, display: "flex", alignItems: "center", justifyContent: "center", color: M.taupe }}><ArrowUpRight size={10} strokeWidth={2.4} /></span>
             </button>

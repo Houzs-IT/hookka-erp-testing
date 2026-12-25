@@ -40,7 +40,8 @@ test("Purchase Orders draws its frame while loading, with dashes for the figures
 test("Dashboard names its tiles while the figures load", () => {
   const src = read("src/pages/dashboard-b/index.tsx");
   assert.doesNotMatch(src, /SkeletonDashboard/);
-  assert.match(src, /"Made, Not Yet Delivered", "Outstanding"\]\.map/);
+  assert.match(src, /const KPI_NAMES = \["Sales", "Invoices", "Made, Not Yet Delivered", "Outstanding"\]/);
+  assert.match(src, /KPI_NAMES\.map/);
 });
 
 test("the hint is on only while a saved copy is being re-read", async () => {

@@ -15,6 +15,8 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { FrameCard } from "@/components/ui/frame-card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency } from "@/lib/utils";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
@@ -168,7 +170,7 @@ export function SalesOrdersView({
   const fcUnit: "month" | "quarter" | "year" = period.mode === "ytd" ? "year" : quarterOfPeriod(period) ? "quarter" : "month";
   const tFc = useSeriesToggle();
   const { data: fcResp, failure: fcFailure } = useCachedJson<{ data?: { months?: Record<string, { salesSen?: number }> } }>("/api/accounting/forecast");
-  const { data: invResp } = useCachedJson<{ data?: { invoiceDate?: string | null; status: string; totalSen?: number | null }[] }>("/api/invoices");
+  const { data: invResp, loading: invLoading } = useCachedJson<{ data?: { invoiceDate?: string | null; status: string; totalSen?: number | null }[] }>("/api/invoices");
   const forecast = useMemo(() => {
     const curYm = todayYmd.slice(0, 7);
     const keyOf = (ym: string) => (fcUnit === "year" ? ym.slice(0, 4) : fcUnit === "quarter" ? quarterKeyOf(ym) : ym);
@@ -290,11 +292,7 @@ export function SalesOrdersView({
   }, [donutData, attribution.total]);
 
 
-  if (loading) {
-    return <div className="py-16 text-center text-sm text-[#6B7280]">Loading…</div>;
-  }
-
-  if (error || !data?.success) {
+  if (!loading && (error || !data?.success)) {
     return (
       <Card className="border-[#F0D9AE] bg-[#FDF3E4]">
         <CardContent className="p-3 text-sm text-[#B5701A]">
@@ -308,7 +306,7 @@ export function SalesOrdersView({
     <div className="space-y-4 max-md:space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold text-[#1F1D1B]">Sales Orders</h2>
-        <LiveBadge live={live} />
+        {!loading && <LiveBadge live={live} />}
         {selectedDetail ? (
           <button
             type="button"
@@ -319,7 +317,7 @@ export function SalesOrdersView({
           </button>
         ) : (
           <span className="text-xs text-[#6B7280]">
-            {fmtN(kpis.soCount)} orders · {periodLabel(period)}
+            {!loading && `${fmtN(kpis.soCount)} orders · `}{periodLabel(period)}
           </span>
         )}
       </div>
@@ -385,7 +383,9 @@ export function SalesOrdersView({
               })}
             </div>
             <div style={{ width: "100%", height: 260 }}>
-              {forecast.length === 0 ? (
+              {!invResp && invLoading ? (
+                <Skeleton height="100%" />
+              ) : forecast.length === 0 ? (
                 <div className="flex items-center justify-center h-full text-xs text-[#9CA3AF]">No invoices yet.</div>
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
@@ -454,7 +454,7 @@ export function SalesOrdersView({
           Center Order Pipeline ("by status") and Top Sellers (owner
           2026-10-17). Sales by state stays. */}
       <div className="grid gap-3">
-        <Card className="bg-white border-[#E5E0D8]">
+        {loading ? <FrameCard title="Sales by state &amp; category" /> : <Card className="bg-white border-[#E5E0D8]">
           <CardHeader className="pb-3">
             <CardTitle>Sales by state &amp; category</CardTitle>
             <p className="text-xs" style={{ color: CHART_AXIS }}>
@@ -576,7 +576,7 @@ export function SalesOrdersView({
               </div>
             </div>
           </CardContent>
-        </Card>
+        </Card>}
 
       </div>
 
