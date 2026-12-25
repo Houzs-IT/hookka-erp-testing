@@ -24,7 +24,8 @@ CREATE TABLE customers (id TEXT, orgId TEXT, code TEXT, name TEXT, ssmNo TEXT, c
 CREATE TABLE payment_records (orgId TEXT, customerId TEXT, date TEXT, amount INT, method TEXT);
 INSERT INTO customers (id, orgId, name) VALUES ('c1', 'org-1', 'Acme');
 `);
-const iso = (d) => d.toISOString().slice(0, 10);
+// Local date, like the month the ageing reads (UTC is a day behind until 08:00 MYT).
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const today = iso(new Date());
 const old = iso(new Date(Date.now() - 200 * 86400000));
 const add = (id, status, total, paid, date, due) =>

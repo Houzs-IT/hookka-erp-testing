@@ -1354,14 +1354,14 @@ app.get("/", async (c) => {
 
     // ---- Monthly Revenue — three lenses (last 12 months) ----
     //   Sales Orders : Σ SO total, by SO date (orders taken)
-    //   Invoices     : Σ invoice total (excl CANCELLED), by invoice date
+    //   Invoices     : Σ invoice total (billed only: no DRAFT or CANCELLED), by invoice date
     //   Production    : value of production finished, by the month its
     //                   last upholstery JC completed (Employee-page rule)
     const invRevMap = new Map<string, number>();
     for (const r of invMonthRes.results ?? []) {
       if (r.ym) invRevMap.set(r.ym, Number(r.revenueSen) || 0);
     }
-    // Invoices KPI = Σ invoice total (excl CANCELLED) for the selected month,
+    // Invoices KPI = Σ invoice total (billed only: no DRAFT or CANCELLED) for the selected month,
     // by invoice date, or the cumulative all-month total for All-time. Same
     // source + month basis as the Invoices line of the Revenue chart, so the
     // Command Center "This Month Invoices" card reconciles with that line.

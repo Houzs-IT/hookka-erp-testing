@@ -1740,7 +1740,7 @@ const getCustomer360: ToolDefinition = {
   schema: {
     name: "get_customer_360",
     description:
-      "Aggregated view of one customer: header info, last 10 SOs, last 10 COs, total spent (last 12 months), outstanding AR, AR aging buckets (0-30/31-60/61-90/90+), and last payment date.",
+      "Aggregated view of one customer: header info, last 10 SOs, last 10 COs, total spent (last 12 months), outstanding AR, AR aging buckets by invoice month (current / 1-month / 2-month / 3-month / over-3-months), and last payment date.",
     input_schema: {
       type: "object",
       properties: {
@@ -4311,7 +4311,7 @@ const findEmployee: ToolDefinition = {
 const getDashboardKpis: ToolDefinition = {
   schema: {
     name: "get_dashboard_kpis",
-    description: "Comprehensive KPI snapshot for a date range (defaults to current month): SO count + revenue, CO count, delivery on-time %, overdue counts (SO/PO/DO/Invoice), WIP units, AR outstanding incl 90+, top 5 customers, top 5 products by units, blended GP%.",
+    description: "Comprehensive KPI snapshot for a date range (defaults to current month): SO count + revenue, CO count, delivery on-time %, overdue counts (SO/PO/DO/Invoice), WIP units, AR outstanding incl over 3 months (by invoice month), top 5 customers, top 5 products by units, blended GP%.",
     input_schema: {
       type: "object",
       properties: {
