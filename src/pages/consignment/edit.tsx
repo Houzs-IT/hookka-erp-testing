@@ -683,7 +683,7 @@ export default function EditSalesOrderPage() {
           try { const j = JSON.parse(result.body) as { error?: string }; if (j.error) parsedErr = j.error; } catch { /* keep raw */ }
           toast.error(parsedErr || `Failed to update order (HTTP ${result.status})`);
         } else {
-          toast.error(`Save failed: ${result.details}`);
+          toast.error(result.details);
         }
         return;
       }

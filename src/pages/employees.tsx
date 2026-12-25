@@ -2995,7 +2995,7 @@ function EmployeeMasterTab({
       } catch { /* keep raw body */ }
       toast.error(parsedErr || `Failed to update worker (HTTP ${result.status})`);
     } else {
-      toast.error(`Save failed: ${result.details}`);
+      toast.error(result.details);
     }
     setDrawerSaving(false);
   };

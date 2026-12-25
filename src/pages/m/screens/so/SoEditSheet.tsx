@@ -86,7 +86,7 @@ export function SoEditSheet({ doc, id, overrideToken, onClose, onSaved }: {
         // The write itself succeeded; only the confirming read was cut off.
         onSaved();
         return;
-      } else setError(`Save failed: ${result.details}`);
+      } else setError(result.details);
       return;
     }
     onSaved();

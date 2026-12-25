@@ -9,6 +9,7 @@
 // ADDITIVE: imported only by files under src/pages/m/. No backend, no desktop.
 // ===========================================================================
 import { invalidateCache, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { humanizeError, isUnclearSave, UNCLEAR_SAVE } from "@/lib/humanize-error";
 
 export type MutateResult<T = unknown> = {
   ok: boolean;
@@ -60,14 +61,14 @@ export async function mutateJson<T = unknown>(
       body: (parsed as T) ?? null,
       error: ok
         ? undefined
-        : p.error || `Request failed (HTTP ${res.status})`,
+        : p.error || (isUnclearSave(res.status, parsed !== null) ? UNCLEAR_SAVE : humanizeError({ status: res.status })),
     };
-  } catch (err) {
+  } catch {
     return {
       ok: false,
       status: 0,
       body: null,
-      error: err instanceof Error ? err.message : "Network error",
+      error: UNCLEAR_SAVE,
     };
   }
 }
