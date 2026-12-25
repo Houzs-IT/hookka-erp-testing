@@ -3,6 +3,7 @@ import { isPickableWorker } from "@/lib/worker";
 import { useEffect, useState, useCallback, useMemo, startTransition } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { FrameCard, FrameTiles } from "@/components/ui/frame-card";
+import { ShipRunwayTab } from "./ShipRunway";
 import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,7 @@ import {
   Calendar,
   X,
   ArrowLeft,
+  Truck,
 } from "lucide-react";
 import { LeadTimeHistoryDialog } from "./LeadTimeHistoryDialog";
 import { EffectiveDateConfirmModal } from "../products/MaintenanceConfigHistoryDialog";
@@ -203,6 +205,7 @@ const LOADING_CHART_PAST_DAYS = 14;
 const LOADING_CHART_FUTURE_DAYS = 21;
 
 const TABS = [
+  { id: "runway", label: "Ship by date", icon: Truck },
   { id: "capacity", label: "Capacity Overview", icon: BarChart3 },
   { id: "loading", label: "Capacity Loading", icon: Gauge },
   { id: "leadtimes", label: "Lead Times", icon: Clock },
@@ -476,7 +479,7 @@ export default function PlanningPage() {
   // job-card due dates, so it must ask before applying, via the in-app dialog
   // rather than window.confirm).
   const { confirm, confirmDialog } = useConfirm();
-  const [activeTab, setActiveTab] = useState<TabId>("capacity");
+  const [activeTab, setActiveTab] = useState<TabId>("runway");
   // ?fields=minimal&include=jobCards-lite → drops ~20 unused PO fields and the
   // piece_pics tree, AND ships each job card as only the 12 fields this page
   // reads (id/departmentCode/status/dueDate/completedDate/estMinutes/pic1Id/
@@ -1900,6 +1903,8 @@ export default function PlanningPage() {
       {/* ═══════════════════════════════════════════ */}
       {/* TAB 1: CAPACITY OVERVIEW                   */}
       {/* ═══════════════════════════════════════════ */}
+      {activeTab === "runway" && <ShipRunwayTab />}
+
       {!loading && activeTab === "capacity" && (
         <div className="space-y-6">
           {/* Scope toggle — Daily / Weekly / Monthly. Drives every

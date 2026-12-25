@@ -26,6 +26,8 @@ import { getOrgId } from "../lib/tenant";
 import { loadCapacityConfig, type CapacityConfig, type Lane } from "../lib/planning-capacity";
 import { buildCapacityAudit } from "../lib/planning-capacity-audit";
 import { resolveAdaptiveCapacity } from "../lib/planning-adaptive-capacity";
+import { buildShipRunway } from "../lib/ship-runway";
+import { todayYmdMY } from "../../lib/utils";
 import { buildLateRiskReport } from "../lib/planning-late-risk";
 import { scheduleCutting, type CutCard } from "../lib/planning-scheduler";
 import {
@@ -676,6 +678,15 @@ app.get("/capacity-audit", async (c) => {
 // the same engine the schedule pages render, so it can never disagree with the
 // plan the floor is working to. This is the input for "start OT now" — knowing
 // early is the only way overtime can be spread instead of spiked.
+// "What ships, by delivery date" — the planner's morning screen (owner
+// 2026-12-25). One rule, computed server-side in ship-runway.ts.
+app.get("/runway", async (c) => {
+  void getOrgId(c);
+  const today = todayYmdMY();
+  const data = await buildShipRunway(c.var.DB, today);
+  return c.json({ success: true, today, data });
+});
+
 app.get("/late-risk", async (c) => {
   void getOrgId(c);
   const data = await buildLateRiskReport(c.var.DB);
