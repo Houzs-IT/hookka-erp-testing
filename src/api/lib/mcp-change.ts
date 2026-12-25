@@ -34,7 +34,7 @@ import { listChanges } from "./mcp-list-diff";
 import { accessGrantError, roleGranted, userAdminNotes } from "./mcp-user-admin";
 import { bodyTypeError, DELETE_VALUE, type BodyType } from "./mcp-body-schema";
 import { plainJobCard, plainLines } from "./mcp-job-card-plain";
-import { actionHeadline, areaWords, companyName, fieldWords, ID_KEY, isRecordId, keyWords, permissionWords, plainText, recordName, shortId, valueWords } from "./mcp-words";
+import { actionHeadline, ALSO_HAPPENS, areaWords, companyName, fieldWords, ID_KEY, isRecordId, keyWords, permissionWords, plainText, recordName, shortId, valueWords } from "./mcp-words";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -1365,7 +1365,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
       return { ok: false, status: 503, error: "The mailbox access this re-enable would give back could not be read now, so it cannot be shown — try again, or re-enable the account in the ERP." };
     }
   }
-  const notes = [...userAdminNotes(route, body, currentDoc), ...mailNotes];
+  const also = ALSO_HAPPENS[`${route.method} ${route.path}`];
+  const notes = [...(also ? [also] : []), ...userAdminNotes(route, body, currentDoc), ...mailNotes];
   const t = callTier(route, body);
   const doc: DocWatch = {
     resource: route.module,
