@@ -909,6 +909,59 @@ test("bulk-patch writes the same audit rows as PATCH", async () => {
   assert.deepEqual(journal(bulk), journal(single));
 });
 
+const sentLog = (w) =>
+  w.rows(`SELECT resourceId, action, actorUserId, actorUserName, actorRole, source, beforeJson, afterJson
+          FROM audit_events WHERE resource = 'job-cards' ORDER BY resourceId, action`);
+const SENT_AT = "2026-12-25T02:00:00.000Z";
+
+test("ticking Sent on 60 cards takes as many statements as on 20", async () => {
+  const trips = [];
+  for (const n of [20, 60]) {
+    const w = manyOrders(n);
+    const { body } = await w.save(patchAll(n, { distributedAt: SENT_AT }));
+    assert.deepEqual(body.results.filter((r) => !r.success), []);
+    assert.equal(sentLog(w).length, n);
+    trips.push(w.db.trips);
+  }
+  assert.equal(trips[1], trips[0]);
+});
+
+test("a bulk Sent tick and untick log the same rows as single PATCHes", async () => {
+  const build = () => {
+    const w = manyOrders(3);
+    w.sqlite.exec("INSERT INTO users (id, email, passwordHash, createdAt, displayName) VALUES ('u1', 'u1@example.test', 'x', '2026-01-01', 'Demo User')");
+    return w;
+  };
+  const single = build();
+  const bulk = build();
+  for (const distributedAt of [SENT_AT, null]) {
+    for (let i = 0; i < 3; i++) await single.patch(`po${i}`, { jobCardId: `jc${i}`, distributedAt });
+    await bulk.save(patchAll(3, { distributedAt }));
+  }
+  assert.deepEqual(sentLog(bulk), sentLog(single));
+  assert.deepEqual(sentLog(bulk)[0], {
+    resourceId: "jc0",
+    action: "sent",
+    actorUserId: "u1",
+    actorUserName: "Demo User",
+    actorRole: "SUPER_ADMIN",
+    source: "ui",
+    beforeJson: '{"distributedAt":null}',
+    afterJson: `{"distributedAt":"${SENT_AT}","distributedBy":"Demo User","productionOrderId":"po0","departmentCode":"FAB_CUT"}`,
+  });
+  assert.equal(sentLog(bulk).length, 6);
+});
+
+test("a Sent log row the database refuses costs neither the save nor the other rows", async () => {
+  const w = manyOrders(3);
+  w.sqlite.exec(`CREATE TRIGGER refuse BEFORE INSERT ON audit_events WHEN NEW.resourceId = 'jc1'
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END`);
+  const { body } = await w.save(patchAll(3, { distributedAt: SENT_AT }));
+  assert.deepEqual(body.results.map((r) => r.success), [true, true, true]);
+  assert.deepEqual([0, 1, 2].map((i) => w.card(`jc${i}`).distributedAt), [SENT_AT, SENT_AT, SENT_AT]);
+  assert.deepEqual(sentLog(w).map((r) => r.resourceId), ["jc0", "jc2"]);
+});
+
 test("a legacy order outside the completed rows is not issued its material twice", async () => {
   const w = fabricOrders(3, [10, 10]);
   // po0: taken under the old whole-order rule (RM_ISSUE, no marks); cards done, stored status stale.
