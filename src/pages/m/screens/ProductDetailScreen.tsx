@@ -42,6 +42,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { sentenceOf } from "@/lib/change-words";
 import { usePermissions } from "@/lib/use-permission";
 import { useSofaSeatHeights } from "@/lib/use-sofa-seat-heights";
 import { formatCurrency } from "@/lib/utils";
@@ -101,7 +102,7 @@ const MAT_ICON: Record<MaterialTone, LucideIcon> = {
   hardware: Wrench,
 };
 
-type AuditEvent = { id: string; action: string; actorUserName?: string; ts: string };
+type AuditEvent = { id: string; action: string; actorUserName?: string; ts: string; before?: unknown; after?: unknown; source?: string };
 type FileRow = { id: string; filename: string; contentType?: string; sizeBytes?: number; uploadedAt?: string };
 
 export function ProductDetailScreen() {
@@ -971,7 +972,7 @@ function HistorySection({ events, total }: { events: AuditEvent[]; total: number
       <div style={card}>
         {events.map((e, i) => (
           <div key={e.id} style={{ padding: "11px 14px", borderTop: i ? `1px solid ${M.divider}` : "none" }}>
-            <div style={{ fontSize: 13.5, fontWeight: 600, color: M.raisin, overflowWrap: "anywhere" }}>{e.action}</div>
+            <div style={{ fontSize: 13.5, fontWeight: 600, color: M.raisin, overflowWrap: "anywhere" }}>{sentenceOf({ ...e, resource: "products" })}</div>
             <div style={{ fontSize: 12, color: M.muted, marginTop: 2 }}>
               {[e.actorUserName || "—", new Date(e.ts).toLocaleString()].join(" · ")}
             </div>

@@ -17,6 +17,7 @@
 //
 // No React, no "@/" imports (node:test imports it directly).
 // ===========================================================================
+import { sentenceOf } from "../../../lib/change-words";
 import { formatCurrency, getStatusColor } from "../../../lib/utils";
 import { invoiceIssuedSen, noteIsIssued } from "../../../lib/invoice-notes";
 import { n, rows, s, type RawRow } from "./do-mobile";
@@ -754,7 +755,7 @@ export function customerStatementRows(resp: unknown, customerName: string, exclu
     .sort((a, b) => b.date.localeCompare(a.date) || b.invoiceNo.localeCompare(a.invoiceNo));
 }
 
-export type AuditLine = { key: string; title: string; detail: string; actor: string; ts: string };
+export type AuditLine = { key: string; title: string; sentence: string; detail: string; actor: string; ts: string };
 
 /** /api/audit-events rows → timeline lines; detail only from real before / after values. */
 export function auditLines(events: unknown): AuditLine[] {
@@ -773,6 +774,7 @@ export function auditLines(events: unknown): AuditLine[] {
     return {
       key: s(e, "id") || `ev-${i}`,
       title: verb[action.toLowerCase()] ?? (action ? titleCase(action) : "Event"),
+      sentence: sentenceOf({ resource: "invoices", action, before: e.before, after: e.after, actorUserName: s(e, "actorUserName"), source: s(e, "source") }),
       detail,
       actor: s(e, "actorUserName") || "—",
       ts: s(e, "ts"),

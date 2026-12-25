@@ -62,7 +62,8 @@ export function auditValue(v: unknown): unknown {
   return v;
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** Missing, null and "" are one value: nothing to nothing is not a change (owner 2026-12-25). */
+export const sameValue = (a: unknown, b: unknown) => JSON.stringify(a === "" ? null : (a ?? null)) === JSON.stringify(b === "" ? null : (b ?? null));
 
 /** Changed fields only: { before: {field: old}, after: {field: new} }. Noise columns are skipped. */
 export function changedFields(before: Obj, after: Obj, extraIgnore: readonly string[] = []): { before: Obj; after: Obj } {
@@ -71,7 +72,7 @@ export function changedFields(before: Obj, after: Obj, extraIgnore: readonly str
   const a: Obj = {};
   for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (ignore.has(normKey(k))) continue;
-    if (same(before[k], after[k])) continue;
+    if (sameValue(before[k], after[k])) continue;
     const was = auditValue(before[k]);
     const now = auditValue(after[k]);
     b[k] = was;

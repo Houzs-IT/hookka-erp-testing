@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { invalidateCachePrefix, isUnknownOutcome, useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
@@ -136,6 +137,7 @@ export default function ProductionOrderDetailPage() {
           )}
         </CardContent>
       </Card>
+      <AuditHistoryPanel resource="work-orders" resourceId={id} />
     </div>
   );
 }

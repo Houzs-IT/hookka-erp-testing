@@ -592,8 +592,8 @@ function SvOrderDetailInner({ id }: { id: string }) {
                 <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "1px", color: CC.brown, padding: "12px 0 4px" }}>AUDIT HISTORY</div>
                 {audit.loading && !audit.data ? <div style={{ fontSize: 13, color: M.ink, padding: "6px 0 12px" }}>Loading…</div> : audit.error && !audit.data ? <div style={{ fontSize: 13, color: M.ink, padding: "6px 0 12px" }}>Couldn’t load the audit trail.</div> : auditList.length === 0 ? <div style={{ fontSize: 13, color: M.ink, padding: "6px 0 12px" }}>No audit events.</div> : auditList.map((e) => (
                   <div key={e.key} style={{ padding: "10px 0", borderTop: `1px solid ${CC.sep}` }}>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: M.raisin }}>{e.title}</div>
-                    {e.fields.length ? <div style={{ fontSize: 12.5, color: CC.chipText, marginTop: 2 }}>Changed: {e.fields.join(", ")}</div> : null}
+                    <div style={{ fontSize: 13, fontWeight: 700, color: M.raisin }}>{e.sentence}</div>
+                    {e.fields.length > 3 ? <div style={{ fontSize: 12.5, color: CC.chipText, marginTop: 2 }}>Changed: {e.fields.join(", ")}</div> : null}
                     <div style={{ fontSize: 12, color: M.ink, marginTop: 2 }}>{[fmtDateTime(e.at), e.by].filter(Boolean).join(" · ")}</div>
                   </div>
                 ))}

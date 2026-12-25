@@ -84,6 +84,14 @@ export function storedSnapshots(event: AuditEvent): { before: unknown; after: un
   return { before: event.before, after: event.after };
 }
 
+/** An "update" whose two records show no difference: nothing to record. */
+export function isNoopUpdate(event: AuditEvent): boolean {
+  const size = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).length : 0);
+  if (event.action !== "update" || !size(event.before) || !size(event.after)) return false;
+  const snap = storedSnapshots(event);
+  return !size(snap.before) && !size(snap.after);
+}
+
 /**
  * Build the prepared INSERT statement for one audit_events row WITHOUT
  * executing it. The caller appends the returned statement to its own
@@ -115,6 +123,7 @@ export async function buildAuditStatement(
   event: AuditEvent,
 ): Promise<D1PreparedStatement | null> {
   try {
+    if (isNoopUpdate(event)) return null;
     const get = (c as unknown as { get: (k: string) => string | undefined }).get;
     const actorUserId = get.call(c, "userId") ?? null;
     const actorRole = get.call(c, "userRole") ?? null;
@@ -190,6 +199,7 @@ export async function emitAudits(
   c: Context<Env>,
   events: AuditEvent[],
 ): Promise<void> {
+  events = events.filter((e) => !isNoopUpdate(e));
   if (events.length === 0) return;
   let rows: { event: AuditEvent; values: (string | null)[] }[] = [];
   try {
