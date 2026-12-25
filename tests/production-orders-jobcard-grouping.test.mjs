@@ -119,31 +119,10 @@ test('grouping does not mutate the caller rows array', () => {
   );
 });
 
-test('the no-dept / no-status job-card fetch stays scoped to the PO set', () => {
+test('the order list has no query for a whole org\'s or department\'s job cards', () => {
   const src = readFileSync(resolve(process.cwd(), HELPERS), 'utf8');
-  assert.ok(
-    src.includes('const jcNarrowWhere'),
-    'jcNarrowWhere is gone — the full-org job-card fetch was un-narrowed',
-  );
-  assert.ok(
-    /jcNarrowWhere\s*=\s*` WHERE orgId = \? AND productionOrderId IN \(SELECT id FROM \$\{poSource\} WHERE \$\{poWhereSql\}( ORDER BY created_at DESC, id DESC\$\{searchLimitSql\})?\)`/.test(
-      src,
-    ),
-    'jcNarrowWhere must reuse poWhereSql verbatim (plus the same search ORDER BY/LIMIT) — a divergent PO predicate silently drops job cards',
-  );
-  // The narrow is worthless if the fetch stops using it.
-  assert.ok(
-    src.includes('`SELECT * FROM ${jcSource}${jcNarrowWhere}`'),
-    'the minimal full-fetch path no longer applies jcNarrowWhere',
-  );
-  // Exactly ONE bare full-org job-card SELECT may remain: the non-minimal
-  // legacy full-payload path (which also full-scans piece_pics and is already
-  // O(N+M) via rowsToPOsBatch — deliberately left alone by the 2026-08-13 perf
-  // work). A second occurrence means the minimal path regressed.
-  const bare = src.match(/\.prepare\(`SELECT \* FROM \$\{jcSource\} WHERE orgId = \?`\)/g) ?? [];
-  assert.equal(
-    bare.length,
-    1,
-    `expected exactly 1 bare full-org job-card SELECT (the non-minimal legacy path), found ${bare.length} — the minimal path likely regressed`,
-  );
+  // tests/production-full-list-stream.test.mjs runs the list and checks which orders'
+  // cards each query asks for.
+  const bare = src.match(/`SELECT \* FROM \$\{jcSource\}(?: WHERE orgId = \?|\$\{jcWhereDept\})`/g) ?? [];
+  assert.deepEqual(bare, []);
 });

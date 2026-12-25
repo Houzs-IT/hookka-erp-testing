@@ -1,73 +1,74 @@
-// Schema-diff guard for CI.
+// Does the database have every table and column the migration files declare?
 //
-// Walks every migrations-postgres/*.sql file, harvests the table names
-// declared via `CREATE TABLE [IF NOT EXISTS] <name>` (skipping `... AS SELECT`
-// view-style statements), then queries live Postgres for the actual public
-// tables. If migrations promise tables the database doesn't have, the
-// script exits non-zero with a pointer to the offending migration.
+// Read-only: one SELECT on information_schema. deploy.yml runs it before a push
+// to main is published. Migrations are applied by hand, so this is what says
+// one was forgotten.
 //
-// Triggered by .github/workflows/deploy.yml AFTER the Pages deploy step.
-// Reads DATABASE_URL from the env (CI sets it from secrets - use the
-// Supabase pooler URL on port 6543).
+// A missing name that the code creates by itself on first use (CREATE TABLE /
+// ADD COLUMN IF NOT EXISTS in src/) is a note. A missing name nothing creates
+// stops the release.
 //
-// Flags:
-//   --dry-run   print expected/actual without exiting non-zero
-import fs from 'node:fs'
-import path from 'node:path'
-import postgres from 'postgres'
+//   DATABASE_URL=... node scripts/check-schema-applied.mjs [--report|--dry-run]
+//
+//   --report    print everything, exit 0 whatever is missing
+//   --dry-run   print what would stop a release, exit 0
+//
+// No DATABASE_URL is exit 1 in every mode: a check that did not run is not green.
+// Only names from migrations-postgres/ are printed, never the address.
+import fs from "node:fs";
+import path from "node:path";
+import postgres from "postgres";
+import { compareSchema, expectedSchema, selfCreated } from "./lib/schema-applied.mjs";
 
-const DRY_RUN = process.argv.includes('--dry-run')
-const DIR = 'migrations-postgres'
+const REPORT = process.argv.includes("--report");
+const DRY_RUN = process.argv.includes("--dry-run");
+const DIR = "migrations-postgres";
+const FIX = "Apply the pending migrations: `npm run db:migrate:supabase:dry`, then `npm run db:migrate:supabase` (see migrations-postgres/README.md).";
 
-// `CREATE TABLE [IF NOT EXISTS] <name>` - capture the name, ignore views.
-// Handles optional schema qualifier (`public.foo`) and quoted identifiers.
-const RE = /create\s+table\s+(?:if\s+not\s+exists\s+)?(?:"?public"?\.)?"?([a-z_][a-z0-9_]*)"?\s*(?!as\b)/gi
-
-const files = fs.readdirSync(DIR).filter((f) => f.endsWith('.sql')).sort()
-const expected = new Map() // table -> first migration that creates it
-for (const f of files) {
-  const body = fs.readFileSync(path.join(DIR, f), 'utf8')
-  // Strip line + block comments so they cannot host fake matches.
-  const clean = body.replace(/--[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '')
-  for (const m of clean.matchAll(RE)) {
-    // Guard against `CREATE TABLE foo AS SELECT ...` - RE already negates
-    // a trailing `as` token but a stray match is cheap to double-check.
-    const tail = clean.slice(m.index + m[0].length, m.index + m[0].length + 32)
-    if (/^\s*as\s/i.test(tail)) continue
-    const name = m[1].toLowerCase()
-    if (!expected.has(name)) expected.set(name, f)
-  }
-}
-
-const url = process.env.DATABASE_URL
+const url = process.env.DATABASE_URL;
 if (!url) {
-  // Soft-skip when the secret is missing - we don't want every CI run to
-  // turn red just because the schema-diff secret hasn't been provisioned
-  // yet. The actual Pages deploy already ran by this point, so blocking
-  // the workflow on a missing audit secret is overkill. Surface a warning
-  // banner and exit 0 so the deploy stays green.
-  console.warn('::warning::DATABASE_URL not set - skipping schema-diff check. Set DATABASE_URL repo secret (Supabase pooler URL on port 6543) to enable post-deploy schema verification.')
-  process.exit(0)
+  console.error("::error::Schema check did not run: DATABASE_URL is empty. Give it the database address (in CI: the PROD_DATABASE_URL secret).");
+  process.exit(1);
 }
 
-const sql = postgres(url, { ssl: 'require', max: 1, idle_timeout: 4, prepare: false })
-const rows = await sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`
-await sql.end()
+const files = fs.readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort()
+  .map((name) => ({ name, sql: fs.readFileSync(path.join(DIR, name), "utf8") }));
+const sources = fs.readdirSync("src", { recursive: true })
+  .filter((f) => /\.(ts|tsx|mjs|js)$/.test(f))
+  .map((f) => ({ name: f, text: fs.readFileSync(path.join("src", f), "utf8") }));
+const renames = JSON.parse(fs.readFileSync("src/api/lib/column-rename-map.json", "utf8"));
+const expected = expectedSchema(files);
+const self = selfCreated(sources, renames);
 
-const actual = new Set(rows.map((r) => r.table_name.toLowerCase()))
-const missing = [...expected.keys()].filter((t) => !actual.has(t)).sort()
-
-console.log(`Expected ${expected.size} tables across ${files.length} migrations; live DB has ${actual.size}.`)
-if (DRY_RUN) {
-  if (missing.length) console.log(`(dry-run) missing: ${missing.join(', ')}`)
-  process.exit(0)
+let rows;
+let sql;
+try {
+  sql = postgres(url, { ssl: "require", max: 1, idle_timeout: 4, connect_timeout: 20, prepare: false });
+  rows = await sql`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'`;
+} catch (err) {
+  // Only the code: a driver message can carry the host name.
+  const reason = `Schema check did not run: the database could not be read (${err?.code ?? err?.name ?? "error"}).`;
+  console.error(`::${REPORT || DRY_RUN ? "warning" : "error"}::${reason}`);
+  process.exit(REPORT || DRY_RUN ? 0 : 1);
+} finally {
+  await sql?.end({ timeout: 5 }).catch(() => {});
 }
 
-if (missing.length) {
-  console.error('\nSchema drift detected - these tables are declared in migrations-postgres/ but missing from live Postgres:')
-  for (const t of missing) console.error(`  - ${t}  (declared in ${expected.get(t)})`)
-  console.error('\nFix: run `node scripts/apply-postgres-migrations.mjs` against the same DATABASE_URL, or apply the offending migration via the Supabase SQL Editor.')
-  process.exit(1)
+const { breaks, notes } = compareSchema(expected, rows, self);
+const columns = [...expected.values()].reduce((n, t) => n + t.columns.size, 0);
+console.log(`Checked ${expected.size} tables and ${columns} columns declared by ${files.length} migration files.`);
+if (REPORT) {
+  console.log(`\nMissing, and the code creates them on first use (${notes.length}):`);
+  for (const n of notes) console.log(`  - ${n.name}  (${n.file})`);
 }
 
-console.log('OK - every migration-declared table exists in live Postgres.')
+if (!breaks.length) {
+  console.log(notes.length ? `OK. ${notes.length} missing name(s) will be created by the code on first use.` : "OK. Nothing is missing.");
+  process.exit(0);
+}
+
+console.log(`\nMissing, and nothing creates them (${breaks.length}):`);
+for (const b of breaks) console.log(`  - ${b.name}  (${b.file})`);
+const fail = !REPORT && !DRY_RUN;
+console.log(`\n::${fail ? "error" : "warning"}::The database is missing ${breaks.length} name(s) the migration files declare. ${FIX}`);
+process.exit(fail ? 1 : 0);

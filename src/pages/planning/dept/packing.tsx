@@ -2,7 +2,7 @@
 // Planning > Packing department drill-in.
 //
 // Rich _DepartmentSchedulePage (per-SO grouped calendar), driven live by the
-// chain endpoint and falling back to the saved snapshot offline. Packing is the
+// chain endpoint. Packing is the
 // last stage: it is NOT capacity-limited — an order is packed the same day its
 // upholstery is done.
 //
@@ -10,9 +10,7 @@
 // "Packing" department name. All UI copy is English.
 // ---------------------------------------------------------------------------
 import { Package } from "lucide-react";
-import snapshot from "@/data/packing-schedule-snapshot.json";
 import DepartmentSchedulePage, {
-  type Snapshot,
   type CalendarConfig,
   type ByDayConfig,
 } from "./_DepartmentSchedulePage";
@@ -64,7 +62,6 @@ export default function PackingDeptPage() {
       upstream={[{ label: "Upholstery", route: "/planning/dept/upholstery" }]}
       icon={<Package className="h-4 w-4 text-[#06B6D4]" />}
       accentColor="#06B6D4"
-      snapshot={snapshot as unknown as Snapshot}
       fetchUrl="/api/planning/schedule/packing"
       calendarSheetName="Pack Calendar"
       calendarConfig={CALENDAR_CONFIG}

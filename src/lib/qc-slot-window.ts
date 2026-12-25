@@ -84,3 +84,26 @@ export function sliceSlotGroups<T>(
   }
   return { shown, hiddenGroups, hiddenRows };
 }
+
+/** Open inspections by slot, newest first; those without a slot under "no-slot" (which sorts first). */
+export function groupBySlot<T extends { scheduledSlotAt?: string | null }>(rows: readonly T[]): SlotGroup<T>[] {
+  const out = new Map<string, T[]>();
+  for (const r of rows) {
+    const key = r.scheduledSlotAt || "no-slot";
+    const list = out.get(key);
+    if (list) list.push(r);
+    else out.set(key, [r]);
+  }
+  return [...out.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+}
+
+/**
+ * The page's window over those groups. Measured from the first group's day, not
+ * the wall clock: if the cron stops, "last 7 days" still shows the most recent
+ * seven days of slots rather than an empty page.
+ */
+export function windowSlots<T extends { scheduledSlotAt?: string | null }>(rows: readonly T[], days: number): SlotWindowResult<T> {
+  const groups = groupBySlot(rows);
+  const newest = groups.length > 0 ? String(groups[0][0]).slice(0, 10) : "";
+  return sliceSlotGroups(groups, days, newest);
+}

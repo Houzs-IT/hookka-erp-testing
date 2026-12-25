@@ -105,6 +105,9 @@ export function toMobilePath(link: unknown): string | null {
     return MOBILE_SEGMENTS.has(segment) ? path : null;
   }
 
+  // A report notice opens the report page itself (no phone screen of its own).
+  if (path === "/reports/daily") return noHash;
+
   // A voucher approval reminder (pv-remind.ts) is `/accounting?tab=payments&pv=<id>`: open that voucher. The voucher
   // screen keeps its own `accounting:read` check. Other /accounting links have no phone rule and stay unmapped.
   const pv = path === "/accounting" && query.get("tab") === "payments" ? query.get("pv") : null;

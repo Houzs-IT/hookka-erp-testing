@@ -33,15 +33,15 @@ const historyHandler = ROUTE.slice(ROUTE.indexOf('app.get("/history"'), ROUTE.in
 test("each history day carries its production-department hours", () => {
   assert.match(historyHandler, /SELECT code, isProduction FROM departments/);
   assert.match(historyHandler, /if \(prodDeptCodes\.has\(code\)\) prodDeptMinutesByDate\.set/);
-  assert.match(historyHandler, /prodDeptMinutes: prodDeptMinutesByDate\.get\(d\.date\) \?\? 0/);
+  assert.match(historyHandler, /prodDeptMinutes: exactMinutes\(prodDeptMinutesByDate\.get\(d\.date\) \?\? 0\)/);
   // The cached snapshot must not serve days without the new field.
-  assert.match(historyHandler, /cacheKey: `v4:/);
+  assert.match(historyHandler, /cacheKey: `v6:/);
 });
 
 test("Home tiles: Production Hours is prod-dept hours, Standard Production Duration is BOM", () => {
-  assert.match(HOME, /label=\{t\("home\.workingHours"\)\}\s+value=\{mins2hrs\(hist\.totals\.workedMinutes\)\}/);
-  assert.match(HOME, /label=\{t\("home\.productionHours"\)\}\s+value=\{mins2hrs\(hist\.totals\.prodDeptMinutes \?\? 0\)\}/);
-  assert.match(HOME, /label=\{t\("home\.stdProductionDuration"\)\}\s+value=\{mins2hrs\(hist\.totals\.effProductionMinutes \?\? 0\)\}/);
+  assert.match(HOME, /label=\{t\("home\.workingHours"\)\}\s+value=\{fmtHours\(hist\.totals\.totalMinutes \?\? hist\.totals\.workedMinutes\)\}/);
+  assert.match(HOME, /label=\{t\("home\.productionHours"\)\}\s+value=\{fmtHours\(hist\.totals\.prodDeptMinutes \?\? 0\)\}/);
+  assert.match(HOME, /label=\{t\("home\.stdProductionDuration"\)\}\s+value=\{fmtHours\(hist\.totals\.effProductionMinutes \?\? 0\)\}/);
 });
 
 test("History day efficiency divides by Production Hours, not Working Hours", () => {

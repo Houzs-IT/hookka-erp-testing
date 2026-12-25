@@ -56,7 +56,7 @@ export function ScheduleTab({ deptCode, onDeptChange }: { deptCode: string; onDe
 
   const countFor = (code: string): string | null => {
     const e = entries[code];
-    if (!e || (e.status !== "ok" && e.status !== "static")) return null;
+    if (!e || e.status !== "ok") return null;
     return String((jobsByDept[code] ?? []).filter((j) => j.day !== null && days.includes(j.day)).length);
   };
 
@@ -71,7 +71,7 @@ export function ScheduleTab({ deptCode, onDeptChange }: { deptCode: string; onDe
   const unsched = jobsOnDay(jobs, UNSCHED);
   // Unscheduled selected but this department has none -> back to today (CHANGES §7).
   useEffect(() => {
-    if (day === UNSCHED && entry && (entry.status === "ok" || entry.status === "static") && unsched.length === 0) {
+    if (day === UNSCHED && entry && (entry.status === "ok" || entry.status === "none") && unsched.length === 0) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- derived reset once the department's snapshot is known
       setDay(homeDay);
       setWeek(homeWeek);
@@ -87,7 +87,7 @@ export function ScheduleTab({ deptCode, onDeptChange }: { deptCode: string; onDe
   const resolved = useMemo(() => new Map(dayJobs.map((j) => [j.id, resolveJob(j, index)])), [dayJobs, index]);
   const hasUnmatched = !ordersLoading && dayJobs.some((j) => !resolved.get(j.id)?.order);
 
-  const ready = entry && (entry.status === "ok" || entry.status === "static");
+  const ready = entry && (entry.status === "ok" || entry.status === "none");
   const upstream = cfg.upstream.length === 1 ? SCHEDULE_DEPT_BY_CODE[cfg.upstream[0]] : null;
   const dayLabel = day === UNSCHED ? "UNSCHEDULED · NO SCHEDULER DAY" : `${day === today ? "TODAY · " : ""}${weekdayOf(day)} ${shortDate(day).toUpperCase()}`;
 
@@ -188,7 +188,7 @@ export function ScheduleTab({ deptCode, onDeptChange }: { deptCode: string; onDe
                     fontSize: 10.5, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", fontVariantNumeric: "tabular-nums",
                   }}
                 >
-                  {ready ? n : "–"}
+                  {entry?.status === "ok" ? n : "–"}
                 </span>
               </button>
             );
@@ -239,10 +239,10 @@ export function ScheduleTab({ deptCode, onDeptChange }: { deptCode: string; onDe
         ) : dayJobs.length === 0 ? (
           <EmptyState
             icon={<CalendarCheck size={22} strokeWidth={1.9} />}
-            title="Nothing scheduled"
+            title={entry.status === "none" ? "No schedule yet" : "Nothing scheduled"}
             text={
-              entry.status === "static"
-                ? `${cfg.name} has no capacity-planned schedule yet — desktop shows the same empty snapshot.`
+              entry.status === "none"
+                ? `There is no capacity schedule for ${cfg.name} yet. Its dates are under Production.`
                 : day === UNSCHED
                   ? `Every ${cfg.name} job has a scheduler day.`
                   : `No ${cfg.name} jobs scheduled on ${shortDate(day)}.`

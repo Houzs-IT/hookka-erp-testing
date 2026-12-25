@@ -487,7 +487,6 @@ function effColor(pct: number): string {
 
 export function renderEfficiencyHtml(
   data: EfficiencyData,
-  opts: { email?: boolean } = {},
 ): string {
   const { date, totals, departments, workers } = data;
   const longDate = formatDateLong(date);
@@ -624,9 +623,9 @@ export function renderEfficiencyHtml(
 </style>
 </head>
 <body>
-${opts.email ? "" : `<div class="print-bar no-print">
+<div class="print-bar no-print">
   <button onclick="window.print()">Print / Save as PDF</button>
-</div>`}
+</div>
 <div class="page">
   <h1>Daily Efficiency Report</h1>
   <div class="meta">
@@ -693,28 +692,4 @@ ${opts.email ? "" : `<div class="print-bar no-print">
 </div>
 </body>
 </html>`;
-}
-
-export function renderEfficiencyEmailText(data: EfficiencyData): string {
-  const lines: string[] = [];
-  lines.push(`Daily Efficiency Report — ${formatDateLong(data.date)}`);
-  lines.push("");
-  lines.push(`Present: ${data.totals.presentCount} / ${data.totals.workerCount}`);
-  lines.push(`Work hours: ${formatHours(data.totals.workingMinutes)}`);
-  lines.push(`Production hours: ${formatHours(data.totals.productionMinutes)}`);
-  lines.push(`Overall efficiency: ${data.totals.efficiencyPct}%`);
-  lines.push(`Job cards completed: ${data.totals.jobsCompleted}`);
-  lines.push("");
-  lines.push("Department efficiency:");
-  for (const d of data.departments) {
-    const flag = d.flagged ? " [LOW]" : "";
-    lines.push(
-      `  ${d.shortName.padEnd(10)} ${String(d.workerCount).padStart(3)} workers · ${formatHours(d.workingMinutes).padStart(7)} work · ${formatHours(d.productionMinutes).padStart(7)} prod · ${String(d.efficiencyPct).padStart(3)}%${flag}`,
-    );
-  }
-  lines.push("");
-  lines.push(
-    "Open the HTML attachment or visit the Employees page → Reports tab for the full A4 layout.",
-  );
-  return lines.join("\n");
 }

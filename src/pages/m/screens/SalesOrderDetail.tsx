@@ -294,9 +294,9 @@ export function SalesOrderDetail() {
   const confirmSheet = useConfirmSheet();
   const [info, setInfo] = useState<SoInfo | null>(null);
   const { hasPermission } = usePermissions();
-  // Edit lock / cancel lock verdict (desktop reads the same endpoint). Only in-flight orders need it.
+  // Edit lock / cancel lock verdict (desktop reads the same endpoint). Only in-flight and ready orders need it (a ready one asks canStop).
   const liveStatus = doc ? str(doc, "status") : "";
-  const eligibility = useCachedJson<NonNullable<SoEligibility>>(docId && docId === id && (liveStatus === "CONFIRMED" || liveStatus === "IN_PRODUCTION") ? `${url}/edit-eligibility` : null);
+  const eligibility = useCachedJson<NonNullable<SoEligibility>>(docId && docId === id && (liveStatus === "CONFIRMED" || liveStatus === "IN_PRODUCTION" || liveStatus === "READY_TO_SHIP") ? `${url}/edit-eligibility` : null);
   const actions = useSalesOrderActions({
     url,
     id,

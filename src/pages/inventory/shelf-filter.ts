@@ -22,3 +22,12 @@ export function narrowShelf<T extends Line>(lines: T[], category: string, part: 
     parts: options(inCategory.map((l) => l.wipType ?? "")),
   };
 }
+
+/** The map without these ids: a line whose stock moved must be counted again. */
+export function without(map: Record<string, string>, ids: string[]): Record<string, string> {
+  const gone = new Set(ids);
+  return Object.fromEntries(Object.entries(map).filter(([id]) => !gone.has(id)));
+}
+/** True when any of the tabs holds a typed count. */
+export const anyTyped = (tabs: Record<string, Record<string, string>>): boolean =>
+  Object.values(tabs).some((m) => Object.values(m).some((v) => v.trim() !== ""));

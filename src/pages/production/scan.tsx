@@ -11,7 +11,8 @@ import { parseStickerData } from "@/lib/qr-utils";
 import { fetchJson } from "@/lib/fetch-json";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { workerCoversDept, isPickableWorker } from "@/lib/worker";
-import { asSequenceLockRefusal, type SequenceLockRefusal } from "@/lib/sequence-unlock";
+import type { SequenceLockRefusal } from "@/lib/sequence-unlock";
+import { describeScanRefusal, refusedScan } from "@/lib/scan-refusal";
 import { SequenceUnlockDialog } from "@/components/sequence-unlock-dialog";
 
 const WorkerListSchema = z.object({
@@ -110,7 +111,7 @@ function ScannerPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState<
     | { kind: "success"; slot: 1 | 2; workerName: string }
-    | { kind: "error"; message: string }
+    | { kind: "error" | "note"; message: string }
     | null
   >(null);
   // pieceNo from the scanned sticker URL. Defaults to 1 (legacy single-piece
@@ -253,7 +254,7 @@ function ScannerPage() {
       const data = await fetchJson(endpoint, ScanCompleteSchema, {
         method: "POST",
         body: payload,
-      });
+      }).catch(refusedScan);
       if (data.success && data.data) {
         setSubmitResult({
           kind: "success",
@@ -266,21 +267,10 @@ function ScannerPage() {
           jobCard: data.data.jobCard as JobCard,
         });
         setSeqRefusal(null);
-      } else if (asSequenceLockRefusal(data)) {
-        setSeqRefusal(asSequenceLockRefusal(data));
-        setSubmitResult({ kind: "error", message: data.error || "An earlier step is not finished." });
       } else {
-        let msg = data.error || "Failed to record scan.";
-        if (data.error === "Max 2 PICs already recorded for this job card") {
-          msg = "This QR has already been scanned by 2 workers. No more scans allowed.";
-        } else if (data.code === "ALREADY_PIC1") {
-          msg = "You are already PIC1 on this job card. A second scan must come from a different worker.";
-        } else if (data.code === "ALREADY_PIC2") {
-          msg = "You are already PIC2 on this job card. No further action needed.";
-        } else if (data.code === "DEBOUNCE") {
-          msg = "This QR was just scanned. Please wait a moment before scanning again.";
-        }
-        setSubmitResult({ kind: "error", message: msg });
+        const { sequence, message } = describeScanRefusal(data);
+        if (sequence) setSeqRefusal(sequence);
+        setSubmitResult({ kind: data.code === "STEP_FROM_STOCK" ? "note" : "error", message });
         // Refresh the card view if the server returned updated state
         if (data.data?.jobCard) {
           setLookupResult({ order: lookupResult.order, jobCard: data.data.jobCard as JobCard });
@@ -525,6 +515,13 @@ function ScannerPage() {
 
           {submitResult?.kind === "error" && (
             <div className="p-4 bg-[#F9E1DA] border border-[#E8B2A1] rounded-xl text-sm text-[#9A3A2D] flex items-start gap-2">
+              <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+              <p>{submitResult.message}</p>
+            </div>
+          )}
+
+          {submitResult?.kind === "note" && (
+            <div className="p-4 bg-[#FAEFCB] border border-[#E8D597] rounded-xl text-sm text-[#9C6F1E] flex items-start gap-2">
               <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
               <p>{submitResult.message}</p>
             </div>

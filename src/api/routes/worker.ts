@@ -23,7 +23,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { resolveWorkerToken } from "./worker-auth";
-import { computeMonthlyLabor, computeAttendanceDayDetail, absenceCutoffDay, effectiveSalarySenForMonth, workerPayrollDayRateSen } from "../../lib/labor-engine";
+import { computeMonthlyLabor, computeAttendanceDayDetail, absenceCutoffDay, effectiveSalarySenForMonth, loggedHours, otHoursOfDay, payDayType, workerPayrollDayRateSen } from "../../lib/labor-engine";
 import { creditCardToPics, jcMinutesTotal } from "../../lib/job-card-minutes";
 import { dayKey } from "../lib/workforce-perf";
 import { deriveBarcodeToken, deptOfBarcodeToken, isBarcodeToken } from "../../lib/job-card-id";
@@ -42,6 +42,7 @@ import {
   ensureWorkerPerfIndices,
   ensureWorkerSnapshotTables,
   withWorkerSnapshot,
+  freshReads,
   loadActiveBomRowsMemoized,
 } from "../lib/worker-perf";
 import { finishedBetween, loadOwnCards, openOrFinishedOn } from "../lib/worker-own-cards";
@@ -76,6 +77,7 @@ import {
   signedDownloadUrl,
 } from "../lib/supabase-storage";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
+import { sha256Hex } from "../lib/mcp-store";
 import { normalizeStoredPcbStatus } from "../../lib/pcb";
 import { ensurePayrollTaxColumns } from "../lib/payroll-tax-columns";
 import { ensureWorkerPenaltyTables, freshAll } from "../lib/worker-penalties";
@@ -89,6 +91,7 @@ import { todayYmdMY, mytWallClock } from "../../lib/utils";
 import { loadDeptCompletedByDay, usualDays } from "../lib/dept-completed";
 import { cached } from "../lib/kv-cache";
 import { loadHolidaySet } from "../lib/agent-learning";
+import { dayRange, leaveWords, tellDeciders } from "../lib/worker-request-notice";
 
 const app = new Hono<Env>();
 
@@ -1582,6 +1585,20 @@ app.get("/history", async (c) => {
   await ensureWorkerPerfIndices(c.var.DB);
   await ensureWorkerSnapshotTables(c.var.DB);
 
+  // The marked public holidays decide which hours are OT. They live in kv_config,
+  // where many other settings are saved too, so that table is not a source of the
+  // snapshot below; the holidays of the range are part of its key instead, and a
+  // date marked later gives a new copy at once.
+  const publicHolidays = parsePublicHolidays(
+    (
+      await freshReads(c.var.DB)
+        .prepare("SELECT value FROM kv_config WHERE key = ?")
+        .bind("public_holidays")
+        .first<{ value: string | null }>()
+    )?.value ?? null,
+  );
+  const holidaysInRange = [...publicHolidays].filter((d) => d >= fromStr && d <= toStr).sort();
+
   // Cache-aside snapshot (lazy recompute-on-READ). The freshness probe takes
   // MAX(updated_at/created_at) across the source tables; any office/floor edit
   // bumps one and the next read recomputes. The snapshot result is byte-
@@ -1603,7 +1620,11 @@ app.get("/history", async (c) => {
       // v2: daily[] rows carry deptHours (DEV-31) — older snapshots lack it.
       // v3: totals carry prodDeptMinutes + effProductionMinutes.
       // v4: daily[] rows carry prodDeptMinutes.
-      cacheKey: `v4:${workerId}:${fromStr}:${toStr}`,
+      // v5: full hours (totalMinutes) and the OT payroll pays, holidays in the key.
+      // v6: a punch without hours is 0, minutes keep two decimals, and the worker's
+      // standard day is in the key: a change of it does not touch any source table's
+      // date (workers has no updated_at), so the old OT stayed on the phone.
+      cacheKey: `v6:${workerId}:${fromStr}:${toStr}:${hoursPerDay}:${holidaysInRange.join(",")}`,
     },
     async (db) => {
 
@@ -1627,6 +1648,7 @@ app.get("/history", async (c) => {
     .bind(workerId, fromStr, toStr)
     .all<Record<string, unknown>>();
   const wheMinutesByDate = new Map<string, number>();
+  const wheHoursByDate = new Map<string, number>();
   // DEV-31: the same rows per department, so the phone shows the split the
   // office sees on Working Hours (one total per day hid it).
   const deptNames = await loadDeptNames(db);
@@ -1646,8 +1668,9 @@ app.get("/history", async (c) => {
   for (const r of wheRes.results ?? []) {
     const d = String(r.date ?? "").slice(0, 10);
     if (!d) continue;
-    const mins = Math.round((Number(r.hours) || 0) * 60);
+    const mins = (Number(r.hours) || 0) * 60;
     wheMinutesByDate.set(d, (wheMinutesByDate.get(d) ?? 0) + mins);
+    wheHoursByDate.set(d, (wheHoursByDate.get(d) ?? 0) + (Number(r.hours) || 0));
     const code = String(r.departmentCode ?? r.departmentcode ?? r.department_code ?? "").toUpperCase();
     if (prodDeptCodes.has(code)) prodDeptMinutesByDate.set(d, (prodDeptMinutesByDate.get(d) ?? 0) + mins);
     const hours = Number(r.hours) || 0;
@@ -1690,6 +1713,24 @@ app.get("/history", async (c) => {
   }
 
   const standardMins = hoursPerDay * 60;
+  // The hours of each day as payroll sees them: the full day, never cut, and the
+  // part of it that is OT. Every hour figure of this answer comes from here
+  // (BUG-2026-12-25-094125: a Sunday's OT read 0, and OT hours were missing from the
+  // Working Hours the worker saw).
+  type DayHours = { totalMinutes: number; overtimeMinutes: number };
+  // Hours are kept to the hundredth, so minutes keep two decimals: whole minutes
+  // made a month's total differ from the payslip by a few hundredths of an hour.
+  const exactMinutes = (mins: number) => Math.round(mins * 100) / 100;
+  const hoursByDay = new Map<string, DayHours>();
+  const setDayHours = (date: string, hours: number): DayHours => {
+    const day = {
+      totalMinutes: exactMinutes(loggedHours(hours) * 60),
+      overtimeMinutes: exactMinutes(otHoursOfDay(date, hours, hoursPerDay, publicHolidays) * 60),
+    };
+    hoursByDay.set(date, day);
+    return day;
+  };
+  for (const [d, hours] of wheHoursByDate) setDayHours(d, hours);
   // Late minutes per punch day (owner 2026-06-11: the phone must show "how
   // late that day"). Same effective-dated rules + ceiling the auto-dock uses
   // (raw lateness past grace, ceiled to 15-min blocks via penal handling in
@@ -1702,21 +1743,6 @@ app.get("/history", async (c) => {
     histPayRules = [];
   }
   const attendance = (attRes.results ?? []).map((r) => {
-    const wheMins = wheMinutesByDate.get(r.date);
-    // When working_hour_entries has data for the date, split into regular
-    // (capped at workingHoursPerDay) and overtime — anything above the
-    // standard day is OT. Workers + Wei Siang see the row split as
-    // "9h work + 2h OT" instead of one bucket of 11h. Falls back to
-    // attendance_records numbers for dates that pre-date the entries.
-    let workingMinutes = r.workingMinutes;
-    let overtimeMinutes = r.overtimeMinutes;
-    if (wheMins != null) {
-      workingMinutes = Math.min(wheMins, standardMins);
-      // One OT minimum for the whole system (OT_MIN_MINUTES, owner 2026-07-04:
-      // 「OT 要30分鐘才算」). Without it this screen showed a worker 0.02h of
-      // overtime on a day payroll pays nothing for.
-      overtimeMinutes = otMinutesAtLeastMinimum(wheMins - standardMins);
-    }
     let lateMinutes = 0;
     if (r.clockIn) {
       const inMin = hhmmToMinutes(r.clockIn);
@@ -1730,11 +1756,18 @@ app.get("/history", async (c) => {
         lateMinutes = day.lateMin;
       }
     }
+    // Hours come from working_hour_entries only, as in payroll. The punch-out writes
+    // them; when the office clears a day afterwards, it is a day of 0 hours on the
+    // payslip and here, although the punch itself stays.
+    const hours = hoursByDay.get(r.date) ?? setDayHours(r.date, 0);
     return {
       date: r.date,
       clockIn: r.clockIn,
       clockOut: r.clockOut,
-      workingMinutes,
+      // Cut at the standard day, for phones that still run an older app; the
+      // screens show totalMinutes.
+      workingMinutes: Math.min(hours.totalMinutes, standardMins),
+      totalMinutes: hours.totalMinutes,
       // UNMEASURED — always null (BUG-2026-08-13-103). Both columns held
       // `workingMinutes × 0.85` and a ratio of it; /worker/history used to
       // hand them to the phone per attendance day. Nothing renders them, and
@@ -1743,7 +1776,7 @@ app.get("/history", async (c) => {
       // period efficiency from computeMonthlyEfficiencyByWorker.
       productionTimeMinutes: null,
       efficiencyPct: null,
-      overtimeMinutes,
+      overtimeMinutes: hours.overtimeMinutes,
       lateMinutes,
       status: r.status,
     };
@@ -1952,7 +1985,7 @@ app.get("/history", async (c) => {
     dailyMap.set(d, {
       date: d,
       departmentName: "",
-      workingMinutes: mins,
+      workingMinutes: exactMinutes(mins),
       productionMinutes: 0,
     });
   }
@@ -1964,7 +1997,7 @@ app.get("/history", async (c) => {
       dailyMap.get(d) ?? {
         date: d,
         departmentName: "",
-        workingMinutes: wheMinutesByDate.get(d) ?? 0,
+        workingMinutes: exactMinutes(wheMinutesByDate.get(d) ?? 0),
         productionMinutes: 0,
       };
     prev.productionMinutes += c2.myMinutes || 0;
@@ -1977,7 +2010,7 @@ app.get("/history", async (c) => {
       dailyMap.get(d) ?? {
         date: d,
         departmentName: "",
-        workingMinutes: wheMinutesByDate.get(d) ?? 0,
+        workingMinutes: exactMinutes(wheMinutesByDate.get(d) ?? 0),
         productionMinutes: 0,
       };
     prev.productionMinutes += mins;
@@ -1988,32 +2021,23 @@ app.get("/history", async (c) => {
     .map((d) => ({
       ...d,
       deptHours: deptHoursByDate.get(d.date) ?? [],
-      prodDeptMinutes: prodDeptMinutesByDate.get(d.date) ?? 0,
+      prodDeptMinutes: exactMinutes(prodDeptMinutesByDate.get(d.date) ?? 0),
+      totalMinutes: hoursByDay.get(d.date)?.totalMinutes ?? 0,
+      overtimeMinutes: hoursByDay.get(d.date)?.overtimeMinutes ?? 0,
+      // SUNDAY / HOLIDAY: the whole day is OT, and the screen says why.
+      dayType: payDayType(d.date, publicHolidays),
     }));
 
-  // workedMinutes / overtimeMinutes — split per date once we know which side
-  // (working_hour_entries vs attendance clock-time) wins. Per-date split:
-  //   • From WHE: regular = min(hours, hoursPerDay), OT = max(0, hours - hoursPerDay)
-  //   • Fallback to attendance_records.workingMinutes / overtimeMinutes when
-  //     no manual entry exists.
-  // Union both date sets so dates that appear in only one source still count.
-  const workedDates = new Set<string>();
-  for (const r of attendance) workedDates.add(r.date);
-  for (const d of wheMinutesByDate.keys()) workedDates.add(d);
-  const attRowByDate = new Map<string, typeof attendance[number]>();
-  for (const r of attendance) attRowByDate.set(r.date, r);
+  // The period: every day with a punch or logged hours. totalMinutes is the full
+  // time; workedMinutes is the same cut at the standard day, kept for phones that
+  // still run an older app.
+  let totalMinutes = 0;
   let workedMinutes = 0;
   let overtimeMinutes = 0;
-  for (const d of workedDates) {
-    const wheMins = wheMinutesByDate.get(d);
-    if (wheMins != null) {
-      workedMinutes += Math.min(wheMins, standardMins);
-      overtimeMinutes += otMinutesAtLeastMinimum(wheMins - standardMins);
-    } else {
-      const row = attRowByDate.get(d);
-      workedMinutes += row?.workingMinutes ?? 0;
-      overtimeMinutes += row?.overtimeMinutes ?? 0;
-    }
+  for (const day of hoursByDay.values()) {
+    totalMinutes += day.totalMinutes;
+    workedMinutes += Math.min(day.totalMinutes, standardMins);
+    overtimeMinutes += day.overtimeMinutes;
   }
   // Numerator = completed WIP standard minutes + approved EXTRA PRODUCTION TIME
   // (kind='ADD_PROD'). The extra-time credit is 0 for a worker with no approved
@@ -2045,10 +2069,11 @@ app.get("/history", async (c) => {
     myEff && myEff.pct !== null ? Math.round(myEff.pct * 10) / 10 : 0;
 
   const totals = {
-    days: workedDates.size,
-    workedMinutes,
+    days: hoursByDay.size,
+    totalMinutes: exactMinutes(totalMinutes),
+    workedMinutes: exactMinutes(workedMinutes),
     productionMinutes,
-    overtimeMinutes,
+    overtimeMinutes: exactMinutes(overtimeMinutes),
     completedCount: completed.length,
     // Extra production time credited to the numerator this period (display).
     addProdMinutes: addProdTotalMin,
@@ -2058,7 +2083,7 @@ app.get("/history", async (c) => {
     // The two halves of efficiencyPct itself, so the phone can show
     // Production Hours (prod-dept hours) and Standard Production Duration (credited minutes)
     // that divide to exactly the Efficiency % beside them.
-    prodDeptMinutes: Math.round((myEff?.prodHours ?? 0) * 60),
+    prodDeptMinutes: exactMinutes((myEff?.prodHours ?? 0) * 60),
     effProductionMinutes: myEff?.prodMinutes ?? 0,
   };
 
@@ -2147,10 +2172,19 @@ app.get("/payslips", async (c) => {
 
   let pieceLines: Awaited<ReturnType<typeof loadWorkerPieceLines>> = [];
   let piecePending: { completedDate: string; poNo: string; itemCode: string; quantity: number }[] = [];
-  const outsourceRow = await c.var.DB.prepare("SELECT is_outsource FROM workers WHERE id = ?")
+  const mine = await freshReads(c.var.DB)
+    .prepare(
+      `SELECT is_outsource, departmentCode, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier,
+              payMode, dailyRateSen, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen
+         FROM workers WHERE id = ?`,
+    )
     .bind(workerId)
-    .first<{ is_outsource?: unknown; isOutsource?: unknown }>();
-  if (outsourceRow?.is_outsource ?? outsourceRow?.isOutsource) {
+    .first<Record<string, unknown>>();
+  // workers has no updated_at, so a changed salary or standard day moves no source
+  // table's date. A digest of these settings is part of the key instead (a digest:
+  // no salary in a key), and a change shows on the next look.
+  const payKey = (await sha256Hex(JSON.stringify(mine ?? {}))).slice(0, 12);
+  if (mine?.is_outsource ?? mine?.isOutsource) {
     try {
       const synced = await syncScannedPieceRecords(c.var.DB, snapPeriod);
       piecePending = synced.pending
@@ -2194,8 +2228,9 @@ app.get("/payslips", async (c) => {
       // carries (":adv" the salary advance, ":late" the late charge priced
       // from a per-day worker's day rate, ":daily" the per-day fields on the
       // current month, ":past" each past month's status, ":piece" each month's
-      // piece wages), so no cached month hides one.
-      cacheKey: `${workerId}:${snapPeriod}:adv:late:daily:past:piece`,
+      // piece wages, ":exact" OT minutes with two decimals), so no cached month
+      // hides one.
+      cacheKey: `${workerId}:${snapPeriod}:adv:late:daily:past:piece:exact:${payKey}`,
     },
     async (db) => {
 
@@ -2549,7 +2584,8 @@ app.get("/payslips", async (c) => {
           period,
           workedDays: labor.daysWorked,
           absentDays: labor.payroll.absentDays,
-          otMinutes: Math.round(labor.otHours * 60),
+          // Two decimals: OT is paid to the hundredth of an hour.
+          otMinutes: Math.round(labor.otHours * 6000) / 100,
           fullSalarySen: labor.payroll.fullSalarySen,
           absenceDeductionSen: labor.payroll.absenceDeductionSen,
           shortHourDeductionSen: labor.payroll.shortHourDeductionSen,
@@ -2997,6 +3033,15 @@ app.post("/leaves", async (c) => {
       now,
     )
     .run();
+  // No link: the office leave screen is switched off (employees.tsx TABS).
+  await tellDeciders(c, {
+    workerId: worker.id,
+    resource: "leaves",
+    action: "update",
+    title: "Leave request",
+    message: `${worker.name} asked for ${leaveWords(type)}, ${dayRange(startDate, endDate)}.`,
+    link: null,
+  });
   const row = await c.var.DB.prepare(
     "SELECT * FROM leaves WHERE id = ?",
   )
@@ -3634,6 +3679,14 @@ app.post("/nonprod-requests", async (c) => {
   )
     .bind(id, worker.id, date, departmentCode, hours, note, now, kind, jobCardId)
     .run();
+  await tellDeciders(c, {
+    workerId: worker.id,
+    resource: "attendance",
+    action: "update",
+    title: "Time adjustment request",
+    message: `${worker.name} asked for ${Math.round(hours * 60)} minutes of ${kind === "ADD_PROD" ? "extra production" : "non-production"} time on ${dayRange(date, date)}.`,
+    link: "/employees",
+  });
   const row = await c.var.DB.prepare(
     "SELECT * FROM worker_nonprod_requests WHERE id = ?",
   )

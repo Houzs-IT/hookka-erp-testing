@@ -31,6 +31,8 @@ import {
 } from "../lib/party-name-propagate";
 import { partyText } from "../../lib/party-finance";
 import { supplierExtraEmailError } from "../../lib/supplier-emails";
+import { emitAudit } from "../lib/audit";
+import { lineFields } from "../lib/audit-lines";
 
 const app = new Hono<Env>();
 
@@ -266,6 +268,16 @@ function rowToSupplier(
       .map(materialRowToApi),
   };
 }
+
+/** What the history keeps: one field per material, and never the bank account itself. */
+function supplierForHistory(row: SupplierRow, mats: SupplierMaterialRow[]) {
+  const { materials, bankAccount: _bank, ...rest } = rowToSupplier(row, mats);
+  return {
+    ...rest,
+    ...lineFields(materials, (m) => `Material ${m.materialCategory} ${m.supplierSKU}`, ["unitPriceSen", "leadTimeDays", "minOrderQty", "priority"]),
+  };
+}
+const bankOf = (r: SupplierRow) => (r.bankAccount ?? r.bank_account ?? "").trim();
 
 function genId(): string {
   return `sup-${crypto.randomUUID().slice(0, 8)}`;
@@ -525,6 +537,7 @@ app.post("/", async (c) => {
         500,
       );
     }
+    await emitAudit(c, { resource: "suppliers", resourceId: id, action: "create", after: supplierForHistory(created, matsRes.results ?? []) });
     return c.json(
       { success: true, data: rowToSupplier(created, matsRes.results ?? []) },
       201,
@@ -770,6 +783,12 @@ app.put("/:id", async (c) => {
       }
     }
 
+    // Read only for the history, so a failure here never stops the save: null = materials left out.
+    const matsBefore = await c.var.DB.prepare("SELECT * FROM supplier_materials WHERE supplierId = ?")
+      .bind(id)
+      .all<SupplierMaterialRow>()
+      .then((r) => r.results ?? [], () => null);
+
     try {
       await c.var.DB.batch(statements);
     } catch (e) {
@@ -817,6 +836,12 @@ app.put("/:id", async (c) => {
         500,
       );
     }
+    const bankChanged = bankOf(existing) !== bankOf(updated);
+    await emitAudit(c, {
+      resource: "suppliers", resourceId: id, action: "update",
+      before: { ...supplierForHistory(existing, matsBefore ?? []), ...(bankChanged ? { paymentDetails: "old" } : {}) },
+      after: { ...supplierForHistory(updated, matsBefore ? (matsRes.results ?? []) : []), ...(bankChanged ? { paymentDetails: "changed" } : {}) },
+    });
     return c.json({
       success: true,
       data: rowToSupplier(updated, matsRes.results ?? []),
@@ -847,6 +872,7 @@ app.delete("/:id", async (c) => {
     return c.json({ success: false, error: "Supplier not found" }, 404);
   }
   await c.var.DB.prepare("DELETE FROM suppliers WHERE id = ?").bind(id).run();
+  await emitAudit(c, { resource: "suppliers", resourceId: id, action: "delete", before: supplierForHistory(existing, matsRes.results ?? []) });
   return c.json({
     success: true,
     data: rowToSupplier(existing, matsRes.results ?? []),

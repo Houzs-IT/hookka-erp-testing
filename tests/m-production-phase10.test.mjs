@@ -97,3 +97,9 @@ test("Capacity window stays 12 working days (owner-approved), equal to the dashb
   assert.match(read("src/pages/m/lib/planning-capacity.ts"), /ROLLING_WINDOW_DAYS = 12/);
   assert.match(read("src/api/routes/dashboard-overview.ts"), /CAPACITY_WORKING_DAYS = 12/);
 });
+
+test("a stage filled from dead stock says so", () => {
+  const src = read("src/pages/m/screens/ProductionDetailScreen.tsx");
+  assert.ok(src.includes('str(j, "fromSpare")'));
+  assert.ok(src.includes('fromStock ? "Dead stock" : ""'));
+});

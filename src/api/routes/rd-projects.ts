@@ -354,6 +354,18 @@ async function resolveFifoUnitCostSen(
   return estimateFIFOCost(itemCode, itemGroup);
 }
 
+/** A project for the lists: same cover the screens choose, milestones without photos. */
+export function toListProject<P extends { coverPhotoUrl: string | null; milestones: unknown[] }>(p: P) {
+  const ms = p.milestones as Array<Record<string, unknown>>;
+  const photosOf = (m: Record<string, unknown>) => (Array.isArray(m?.photos) ? (m.photos as unknown[]) : []);
+  const first = ms.map((m) => photosOf(m)[0]).find((x) => typeof x === "string" && x);
+  return {
+    ...p,
+    coverPhotoUrl: p.coverPhotoUrl || (first as string | undefined) || null,
+    milestones: ms.map((m) => ({ ...m, photos: [], photosOmitted: photosOf(m).length })),
+  };
+}
+
 // GET /api/rd-projects
 app.get("/", async (c) => {
   const status = c.req.query("status");
@@ -375,9 +387,12 @@ app.get("/", async (c) => {
       .all<ProjectRow>(),
     c.var.DB.prepare("SELECT * FROM rd_prototypes").all<PrototypeRow>(),
   ]);
-  const data = (projRes.results ?? []).map((r) =>
-    rowToProject(r, protoRes.results ?? []),
-  );
+  // The two list screens ask for ?view=list: the cover, not every photo.
+  const slim = c.req.query("view") === "list";
+  const data = (projRes.results ?? []).map((r) => {
+    const p = rowToProject(r, protoRes.results ?? []);
+    return slim ? toListProject(p) : p;
+  });
   return c.json({ success: true, data });
 });
 
@@ -557,6 +572,10 @@ app.put("/:id", async (c) => {
       return c.json({ success: false, error: "R&D project not found" }, 404);
     }
     const body = await c.req.json();
+    // Milestones out of the list carry no photos: saving them would delete the photos.
+    if (Array.isArray(body.milestones) && body.milestones.some((m: Record<string, unknown> | null) => m != null && "photosOmitted" in m)) {
+      return c.json({ success: false, error: "Open the project and try again: this copy has no photos." }, 409);
+    }
 
     // Note: prior versions of this handler watched body.materialIssuances for
     // a shorter array (SPA-side trash-button removal) and emitted reversal

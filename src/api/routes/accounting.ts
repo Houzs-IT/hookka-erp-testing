@@ -110,7 +110,7 @@ import { recurringEstimates, previousMonths, windowCoversYm, ESTIMATE_LOOKBACK }
 import { bankInOutByMonth, cashFlowCardMonth, freeCashFlow } from "../../lib/cashflow-card";
 import { loadProductionRevenue, productionRevenueByMonth, sumProductionRevenue, type ProductionRevenueSplit } from "../lib/production-revenue";
 import { groupPayslipsByMonthDept, reallocateNonProdGross, forecastEntryKind, monthHasDeptForecast, labourMappedAccounts } from "../../lib/salary-dept";
-import { ensureTfTables, getTfSources, saveTfSources, loadTfDraws, loadTfDrawsAt, parseTfLimitSen } from "../lib/trade-finance";
+import { ensureTfTables, getTfSources, saveTfSources, loadTfDraws, loadTfDrawsAt, parseTfLimitSen, loadPaidSuppliers } from "../lib/trade-finance";
 import { apForeignPay, confirmBankPlan, foreignAvailableSen } from "../../lib/ap-fx";
 import { parseFxRate } from "../../lib/fx";
 import { normaliseCurrencyCode } from "../../lib/currency-code";
@@ -8597,7 +8597,7 @@ async function loadMaterialCostDataUntimed(
   //    re-valuation came out ~15× too high on live prod (FG closing RM 595k vs
   //    the real RM 39k) because the replay's per-layer issue costs for a PO did
   //    not reconcile to the material booked to that PO. unit_cost_sen is the
-  //    figure backfillFGBatchCost rolls up from the same RM_ISSUE+LABOR rows and
+  //    figure postLotCosts (fg-completion.ts) rolls up from the same RM_ISSUE+LABOR rows and
   //    is what every other FG surface uses — sane and authoritative.
   //
   //    Relief signal = cost_ledger FG_DELIVERED rows (fguRes), summed per batch
@@ -16711,19 +16711,10 @@ app.get("/trade-finance", async (c) => {
       const acct = await c.var.DB.prepare("SELECT name FROM chart_of_accounts WHERE code = ?")
         .bind(s.accountCode).first<{ name: string }>();
       const derived = asOf ? await loadTfDrawsAt(c.var.DB, s, asOf) : await loadTfDraws(c.var.DB, s);
-      const draws = [];
-      for (const d of derived.draws) {
-        // Which supplier(s) the lender paid for us on this draw — the payment's
-        // own rows say so; a repayment or FT stray simply has none.
-        let paidSupplier = "";
-        try {
-          const rs = await c.var.DB.prepare(
-            "SELECT DISTINCT supplierName FROM supplier_payments WHERE paymentNo = ?",
-          ).bind(d.drawSourceId).all<{ supplierName: string | null; supplier_name: string | null }>();
-          paidSupplier = [...new Set((rs.results ?? []).map((r) => String(r.supplierName ?? r.supplier_name ?? "").trim()).filter(Boolean))].join(", ");
-        } catch { /* leave blank */ }
-        draws.push({ ...d, paidSupplier });
-      }
+      // Which supplier(s) the lender paid for us on each draw — the payment's
+      // own rows say so; a repayment or FT stray simply has none.
+      const paidNames = await loadPaidSuppliers(c.var.DB, derived.draws.map((d) => d.drawSourceId));
+      const draws = derived.draws.map((d) => ({ ...d, paidSupplier: paidNames.get(d.drawSourceId) ?? "" }));
       out.push({
         ...s,
         accountName: acct?.name ?? "",

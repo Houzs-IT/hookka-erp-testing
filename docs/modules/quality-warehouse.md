@@ -60,7 +60,7 @@ is enforced by hand in the handler, not by the middleware.
    own CRON_SECRET check) → `generatePendingForSlot` (`qc-pending.ts:1699`) using `currentSlotIso`
    (`:310`, UTC+8 slots: 12:00 / 16:00, else yesterday 16:00). One PENDING inspection per active
    template per slot; the `scheduledSlotAt` dedupe set (`:1710`) makes re-triggers idempotent.
-2. **QC inspect → complete** — `POST /:id/start` (`qc-pending.ts:1969`) → `POST /:id/complete` (`:2409`)
+2. **QC inspect → complete** — `POST /:id/start` (`qc-pending.ts:1994`) → `POST /:id/complete` (`:2434`)
    records PASS/FAIL/NA per item and writes one `qc_tags` row per FAIL — those tags stay hidden.
 3. **Rack stock-in (public `/r/`)** — `POST /api/public/rack-qr/:rackId/stock-in` (`public-rack-qr.ts:633`)
    → `findRack` (`:208`) → PER-PIECE: each scanned sticker = one `rack_items` row, qty forced to 1 →
@@ -80,8 +80,8 @@ is enforced by hand in the handler, not by the middleware.
 |---|---|---|
 | `currentSlotIso` | `src/api/routes/qc-pending.ts:310` | UTC+8 12:00/16:00 slot resolver |
 | `generatePendingForSlot` | `src/api/routes/qc-pending.ts:1699` | Insert one PENDING inspection per active template |
-| `POST /:id/start` | `src/api/routes/qc-pending.ts:1969` | Begin an inspection |
-| `POST /:id/complete` | `src/api/routes/qc-pending.ts:2409` | Record results + write qc_tags on FAIL |
+| `POST /:id/start` | `src/api/routes/qc-pending.ts:1994` | Begin an inspection |
+| `POST /:id/complete` | `src/api/routes/qc-pending.ts:2434` | Record results + write qc_tags on FAIL |
 | `POST /` (inspection create) | `src/api/routes/qc-inspections.ts:263` | Ad-hoc QC inspection CRUD |
 | `POST /` (template create) | `src/api/routes/qc-templates.ts:164` | Checklist template + items |
 | `GET /` (racks list) | `src/api/routes/warehouse.ts:248` | Rack grid + occupancy read |
@@ -93,10 +93,10 @@ is enforced by hand in the handler, not by the middleware.
 | `POST /:token/rack` | `src/api/routes/public-rack-write.ts:228` | Public `/p/` set/clear rackingNumber |
 | `POST /:token/advance` | `src/api/routes/public-do-qr.ts:715` | Public DO forward transition (dispatch/deliver) |
 | `resolveToken` | `src/api/routes/public-do-qr.ts:181` | 64-hex qrtoken → DO(s) resolver |
-| `applyPackingRack` | `src/api/lib/packing-rack-write.ts:71` | Rack set/clear + `rack_items` occupancy mirror |
+| `applyPackingRack` | `src/api/lib/packing-rack-write.ts:79` | Rack set/clear + `rack_items` occupancy mirror |
 | `ensurePiecePicsRackingColumn` | `src/api/lib/packing-rack-write.ts:35` | Shared mig-0192 DDL self-apply |
 | `packingPieceIdentity` | `src/api/lib/packing-piece-identity.ts:48` | Shared description + notes move-match key |
-| `POST /login` | `src/api/routes/auth.ts:148` | Session + CSRF cookie issue (TOTP-aware) |
+| `POST /login` | `src/api/routes/auth.ts:156` | Session + CSRF cookie issue (TOTP-aware) |
 | `GET /me/permissions` | `src/api/routes/auth.ts:529` | Effective permission set for the FE |
 | `authMiddleware` | `src/api/lib/auth-middleware.ts` | Auth gate + double-submit CSRF |
 | `PUBLIC_PREFIXES` | `src/api/lib/auth-middleware.ts:66` | Prefix allow-list that bypasses the gate |

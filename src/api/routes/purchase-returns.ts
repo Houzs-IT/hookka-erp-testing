@@ -15,6 +15,7 @@ import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
 import { getOrgId } from "../lib/tenant";
+import { emitAudit } from "../lib/audit";
 import {
   ensurePurchaseReturnTables,
   createPurchaseReturn,
@@ -215,6 +216,7 @@ app.post("/", idempotent(), async (c) => {
   if (!created.ok) return c.json({ success: false, error: created.error }, 409);
   // T-006 R6 — the return gave receivedQty back; a RECEIVED PO is open again.
   for (const poId of created.poIds) await recomputePoStatusFromReceipts(c.var.DB, poId);
+  await emitAudit(c, { resource: "purchase-returns", resourceId: created.id, action: "create", after: { returnNo: created.returnNo, reason: String(b.reason ?? ""), resolution: b.resolution ? String(b.resolution) : "REFUND", lines: items.length } });
   return c.json({ success: true, data: { id: created.id, returnNo: created.returnNo } });
 });
 
@@ -233,6 +235,7 @@ app.post("/:id/confirm", async (c) => {
     const code = result.error === "not found" ? 404 : 409;
     return c.json({ success: false, error: result.error || "confirm failed" }, code);
   }
+  await emitAudit(c, { resource: "purchase-returns", resourceId: id, action: "confirm", before: { status: "OPEN" }, after: { status: "STOCK_OUT", reversedItems: result.reversedItems } });
   return c.json({ success: true, data: { id, status: "STOCK_OUT", reversedItems: result.reversedItems } });
 });
 
@@ -251,6 +254,7 @@ app.post("/:id/issue-dn", async (c) => {
     const code = result.error === "not found" ? 404 : 409;
     return c.json({ success: false, error: result.error || "issue failed" }, code);
   }
+  await emitAudit(c, { resource: "purchase-returns", resourceId: id, action: "issue-dn", before: { status: "STOCK_OUT" }, after: { status: "DN_ISSUED", noteNumber: result.noteNumber, amountSen: result.amountSen } });
   return c.json({ success: true, data: { id, status: "DN_ISSUED", noteNumber: result.noteNumber, amountSen: result.amountSen } });
 });
 
@@ -262,10 +266,10 @@ app.delete("/:id", async (c) => {
   await ensurePurchaseReturnTables(c.var.DB);
   const id = c.req.param("id");
   const row = await c.var.DB.prepare(
-    "SELECT status FROM purchase_returns WHERE id = ? AND (org_id = ? OR org_id IS NULL)",
+    'SELECT status, return_no AS "returnNo" FROM purchase_returns WHERE id = ? AND (org_id = ? OR org_id IS NULL)',
   )
     .bind(id, getOrgId(c))
-    .first<{ status?: string }>();
+    .first<{ status?: string; returnNo?: string }>();
   if (!row) return c.json({ success: false, error: "not found" }, 404);
   if ((row.status ?? "OPEN") !== "OPEN") {
     return c.json({ success: false, error: "only OPEN returns can be deleted" }, 409);
@@ -278,6 +282,7 @@ app.delete("/:id", async (c) => {
     c.var.DB.prepare("DELETE FROM purchase_returns WHERE id = ?").bind(id),
   ]);
   for (const poId of restore.poIds) await recomputePoStatusFromReceipts(c.var.DB, poId);
+  await emitAudit(c, { resource: "purchase-returns", resourceId: id, action: "delete", before: { returnNo: row.returnNo, status: "OPEN" } });
   return c.json({ success: true });
 });
 

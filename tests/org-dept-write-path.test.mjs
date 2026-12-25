@@ -25,7 +25,7 @@ const route = readFileSync("src/api/routes/users.ts", "utf8");
 
 test("saving details writes the USER row, not only the alias", () => {
   assert.match(page, /async function mirrorOrgFieldsToUser\(/);
-  assert.match(page, /method: "PATCH",[\s\S]{0,200}JSON\.stringify\(\{ department, position \}\)/);
+  assert.match(page, /method: "PUT",[\s\S]{0,200}JSON\.stringify\(\{ department, position \}\)/);
 });
 
 test("BOTH save paths mirror — edit and create", () => {

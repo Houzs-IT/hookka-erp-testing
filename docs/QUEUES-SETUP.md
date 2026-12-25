@@ -1,5 +1,7 @@
 # Cloudflare Queues — Admin Runbook
 
+> **Last verified: 2026-12-25** — only the note on what `agent-heartbeat-worker/` drives. Nothing else re-checked.
+>
 > **Last verified: 2026-08-13** against `wrangler.toml` (queue blocks still commented out under "Phase C #3 quick-win"), `src/api/lib/queue-po-emission.ts:67-78` (producer returns `{ via: "queue" | "inline" }`), and `src/api/queues/po-emission-consumer.ts` (the repo's only queue consumer).
 > Still accurate: nothing has been provisioned, the bindings are still commented out, and the producer still falls back inline.
 
@@ -89,7 +91,9 @@ Commit, push, let the deploy workflow promote the change.
    falls back to `RESEND_API_KEY`, so set whichever the prod worker uses).
    There is already precedent for a sibling Worker in this repo —
    `agent-heartbeat-worker/`, shipped by
-   `.github/workflows/deploy-cron-worker.yml`.
+   `.github/workflows/deploy-cron-worker.yml`. It also drives the ERP's timed
+   jobs, the email-outbox drain among them (`agent-heartbeat-worker/src/jobs.ts`);
+   the GitHub schedules are only a fallback.
 3. In its `src/index.ts`, re-export our consumer:
    ```ts
    import handler from "../../hookka-erp-testing/src/api/queues/po-emission-consumer";

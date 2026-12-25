@@ -364,14 +364,13 @@ test("schedule: SO-level departments carry SO / customer / lane from the first r
   assert.equal(summarize(jobs, cfg), "2 items · 3 pc · 180 min");
 });
 
-test("schedule: Foam Cutting and Fibre have no live endpoint and use the bundled empty snapshot", () => {
+test("schedule: Foam Cutting and Fibre have no schedule on the server, and the screens say so", () => {
   for (const code of ["FOAM_CUTTING", "FIBRE"]) {
     const cfg = SCHEDULE_DEPT_BY_CODE[code];
     assert.equal(cfg.slug, null);
-    assert.ok(cfg.staticSnapshot, "bundled snapshot present");
-    assert.deepEqual(parseSchedule(cfg.staticSnapshot, cfg), []);
+    assert.deepEqual(parseSchedule(null, cfg), []);
   }
-  // The desktop pages call these URLs and fall back; the API still has no such slug.
+  // The API has no such slug, so neither the phone nor the desktop page asks for it.
   assert.ok(!/"foam-cutting"|\bfibre:/.test(API_SCHEDULE.slice(API_SCHEDULE.indexOf("DEPT_SLUGS"), API_SCHEDULE.indexOf("DEPT_SLUGS") + 400)));
   // Every other department maps to a slug the API knows.
   for (const d of SCHEDULE_DEPTS.filter((x) => x.slug)) {

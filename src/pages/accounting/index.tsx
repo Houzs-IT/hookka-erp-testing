@@ -16025,7 +16025,7 @@ function CashPosPartyPanel({ title, rows, amountOf, scopeLabel, scopeAlt, scope,
               })}
               {collapsedCount > 0 && (
                 <tr className="border-b border-[#E2DDD8]">
-                  <td className="px-4 py-1 text-[11px] text-[#9CA3AF]">{collapseLabel ?? "Opening era"} — {collapsedCount} part{collapsedCount === 1 ? "y" : "ies"}, handled in Aging / 期初</td>
+                  <td className="px-4 py-1 text-[11px] text-[#9CA3AF]">{collapseLabel ?? "Opening era"} — {collapsedCount} part{collapsedCount === 1 ? "y" : "ies"}, handled in Aging and Opening Balance</td>
                   <td className="px-4 py-1 text-right tabular-nums text-[11px] text-[#9CA3AF] whitespace-nowrap">{formatCurrency(collapsedSen)}</td>
                 </tr>
               )}

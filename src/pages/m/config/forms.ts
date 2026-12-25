@@ -1161,7 +1161,7 @@ export const addHubSpec = (customer: Record<string, unknown>, customerId: string
   hubFormSpec(customer, customerId, null);
 
 /**
- * Delete a hub via PUT customer with the hub filtered out of deliveryHubs.
+ * Delete a hub via PUT customer, naming it in deletedHubIds.
  * Returns a Promise that resolves true on success. Same /api/customers/:id PUT.
  */
 export async function deleteHub(
@@ -1183,6 +1183,8 @@ export async function deleteHub(
     companyAddress: s(customer.companyAddress),
     isActive: customer.isActive !== false,
     deliveryHubs: merged,
+    // The server deletes only the hubs named here (BUG-2026-12-25-997).
+    deletedHubIds: [hubId],
   };
   const res = await mutateJson(`/api/customers/${encodeURIComponent(customerId)}`, "PUT", body);
   if (!res.ok) return { ok: false, error: res.error };
@@ -1452,7 +1454,7 @@ export function editEmployeeSpec(doc: Record<string, unknown>, id: string): Form
       { name: "efficiencyAllowanceSen", label: "Efficiency Allowance (RM)", kind: "money" as const, full: true },
       { name: "leadershipAllowanceSen", label: "Leadership Allowance (RM)", kind: "money" as const, full: true },
       { name: "status", label: "Status", kind: "select" as const, options: WORKER_STATUS_OPTS, full: true },
-      { name: "resignedAt", label: "Resigned Date (if RESIGNED)", kind: "date" as const, full: true },
+      { name: "resignedAt", label: "Last working day (only if Resigned)", kind: "date" as const, full: true },
     ],
     initial: {
       name: s(doc.name),
@@ -1469,8 +1471,8 @@ export function editEmployeeSpec(doc: Record<string, unknown>, id: string): Form
       resignedAt: s(doc.resignedAt),
     },
     validate: (v) => {
-      if (s(v.status) === "RESIGNED" && !s(v.resignedAt)) {
-        return "Resigned date is required when status is RESIGNED.";
+      if ((s(v.status) === "RESIGNED" || s(v.status) === "INACTIVE") && !s(v.resignedAt)) {
+        return "Enter the last working day for someone who has left.";
       }
       return null;
     },
@@ -1487,7 +1489,8 @@ export function editEmployeeSpec(doc: Record<string, unknown>, id: string): Form
         efficiencyAllowanceSen: n(v.efficiencyAllowanceSen),
         leadershipAllowanceSen: n(v.leadershipAllowanceSen),
         status: s(v.status) || "ACTIVE",
-        resignedAt: s(v.resignedAt) || null,
+        // Only a leaver has a last working day; bringing someone back clears it.
+        resignedAt: s(v.status) === "RESIGNED" || s(v.status) === "INACTIVE" ? s(v.resignedAt) || null : null,
         // Preserve existing arrays/flags the backend expects in PUT.
         departmentCodes: arr(doc.departmentCodes),
         categories: arr(doc.categories),

@@ -79,6 +79,15 @@ test("live month, per-day worker: days × rate less late, then the advance", () 
   assert.deepEqual(payTotals(card), { grossSen: 32300, totalDeductionsSen: 5000, netSen: 27300 });
 });
 
+test("overtime is written to the hundredth of an hour it is paid in", () => {
+  // The History tab beside it says 1.62 h; one decimal made it 1.6 h here.
+  const card = liveMonthCard({ ...live, otMinutes: 97.2, otDays: [{ date: "2026-10-02", hours: 1.62 }, { date: "2026-10-03", hours: 2 }] }, t);
+  const ot = lineOf(card, "pay.ot · 1.62h");
+  assert.deepEqual(ot.chips, ["02 Oct · 1.62h", "03 Oct · 2h"]);
+  const slip = payslipCard({ basicSen: 260000, grossSen: 260000, netSen: 260000, otHours: 32.4 }, { periodLabel: "x" }, t);
+  assert.ok(lineOf(slip, "pay.ot · 32.4h"));
+});
+
 test("live month the engine floored at RM 0 keeps the old card", () => {
   assert.equal(
     liveMonthCard({ ...live, fullSalarySen: 100000, absentDays: 20, absenceDeductionSen: 150000, estimatedGrossSen: 0 }, t),

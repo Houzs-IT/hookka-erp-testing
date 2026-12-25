@@ -88,8 +88,9 @@ test("sidebar + routes: /production/fibre and /planning/dept/fibre wired, Fibre 
     "'/planning/dept/fibre':",
   ]);
   const page = read("src/pages/planning/dept/fibre.tsx");
-  assert.ok(page.includes('fetchUrl="/api/planning/schedule/fibre"'));
-  assert.ok(read("src/data/fibre-schedule-snapshot.json").includes('"Fibre Calendar"'));
+  // No capacity schedule for Fibre yet: the page says so and links to the sheet.
+  assert.ok(!page.includes("fetchUrl="));
+  assert.ok(page.includes('productionRoute="/production/fibre"'));
 });
 
 test("production pages: dept route, columns and widths carry FIBRE", () => {
@@ -131,8 +132,7 @@ test("label maps: every dept picker lists FIBRE", () => {
 // Behaviour: run ensureFibreDept against a real (SQLite, in-memory) departments
 // table. Covers a fresh DB, a DB left with FIBRE in the first version's spot
 // (immediately before UPHOLSTERY, staging 2026-10-07), and repeat runs.
-// node:sqlite needs Node 22.13+; CI runs Node 20, so these skip there and run
-// locally.
+// node:sqlite needs Node 22.13+; on an older Node these skip.
 // ---------------------------------------------------------------------------
 let DatabaseSync = null;
 try {

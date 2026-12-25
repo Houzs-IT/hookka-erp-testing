@@ -19,13 +19,13 @@ test("every production-completion cascade uses the guard (SO and CO, both paths)
   // UPDATE, must not come back.
   // (`… !== "READY_TO_SHIP") return;` is the legitimate rollback guard.)
   assert.equal(/(so|co)\.status !== "READY_TO_SHIP"\) \{/.test(src), false);
-  const guarded = src.match(/SET status = 'READY_TO_SHIP', updated_at = \? WHERE id = \? AND \$\{READY_TO_SHIP_FROM_SQL\}/g) ?? [];
-  assert.equal(guarded.length, 4);
+  const guarded = src.match(/SET status = 'READY_TO_SHIP', updated_at = \? WHERE id (?:= \?|IN \(\$\{marks\(ready\)\}\)) AND \$\{READY_TO_SHIP_FROM_SQL\}/g) ?? [];
+  assert.equal(guarded.length, 3, "SO and CO on completion, and the Upholstery check both share");
 });
 
 test("dispatch ships an SO still in production", () => {
   const src = readFileSync(new URL("../src/api/routes/delivery-orders/_helpers.ts", import.meta.url), "utf8");
-  assert.match(src, /\["READY_TO_SHIP", "IN_PRODUCTION", "CONFIRMED"\]\.includes\(soRow\.status\)/);
+  assert.match(src, /AND status IN \('READY_TO_SHIP', 'IN_PRODUCTION', 'CONFIRMED'\)/);
 });
 
 test("repair: a stuck READY_TO_SHIP SO gets the status its own documents prove", () => {

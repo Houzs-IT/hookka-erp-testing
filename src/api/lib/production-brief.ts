@@ -17,7 +17,7 @@
 //      minutes-per-set over the last 7 days vs the configured 8/20/4. A >25%
 //      gap is flagged so the owner can approve a config update — the same
 //      mechanism that would have caught the slots→CNC transition itself.
-//   6. AI focus (optional) — a short Chinese "今日焦点" written by Claude from
+//   6. AI focus (optional) — a short paragraph in plain English written by Claude from
 //      the assembled numbers. Skipped silently when no ANTHROPIC_API_KEY or
 //      on any API error: the brief NEVER fails because the AI hiccuped.
 //
@@ -364,11 +364,14 @@ async function generateAiFocus(
     };
     return await askAgentBrain(apiKey, {
       system:
-        "你是 Hookka 家具厂的生产 Agent。根据 JSON 数据用中文写一段《今日焦点》给老板：" +
-        "4-6 句话，先讲今天最要紧的事（逾期最严重的单、CNC 排布建议——同布料的排在一起换布最少、" +
-        "哪个部门今天最重),再点出昨天的异常（效率低的人、切割速度和配置偏差)。" +
-        "JSON 里 ownerInstructions 是老板亲口教过你的长期规矩——每一条都必须遵守和体现。" +
-        "口吻直接、工厂白话、不用技术词。只输出这段话本身，不要标题、不要列表符号。",
+        "You are the Production Agent of Hookka, a Malaysian furniture factory. " +
+        "From the JSON numbers, write ONE short paragraph for the owner (4-6 sentences, " +
+        "plain English, always English, no jargon, no headings, no bullet points): first what " +
+        "matters most today (the most overdue orders, how to line up the CNC so the fabric is " +
+        "changed as few times as possible, which department has the heaviest day), then what was " +
+        "wrong yesterday (workers with low efficiency, cutting speed away from the setting). " +
+        "ownerInstructions in the JSON are standing rules the boss personally taught you — obey " +
+        "every one of them. Be direct and specific. Write only the paragraph.",
       payload: compact,
       maxTokens: 700,
       usageSink,
@@ -676,7 +679,7 @@ export function renderBriefEmailText(d: BriefData): string {
     );
   }
   if (d.proposals.pending > 0) {
-    lines.push(`排产提案: ${d.proposals.pending} 张卡待批准排产 (Planning > Schedule Proposals).`);
+    lines.push(`Schedule proposals: ${d.proposals.pending} job card(s) waiting for approval (Planning > Schedule Proposals).`);
   }
   const L = d.learning;
   if (L) {

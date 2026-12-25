@@ -270,6 +270,11 @@ export function buildFgStockEventStatements(
   units: FgUnitSnapshot[],
   evt: FgEventInput,
 ): D1PreparedStatement[] {
+  return insertFgStockEventRows(db, fgStockEventRows(units, evt), { once: !!evt.onceKey });
+}
+
+/** The ledger rows of one document. Rows of several documents may share an insert. */
+export function fgStockEventRows(units: FgUnitSnapshot[], evt: FgEventInput): unknown[][] {
   const actor = evt.actor ?? SYSTEM_ACTOR;
   const skipNoOp = evt.skipNoOp !== false;
   const rows: unknown[][] = [];
@@ -300,9 +305,18 @@ export function buildFgStockEventStatements(
       evt.occurredAt,
     ]);
   }
+  return rows;
+}
+
+/** `once`: the rows carry a onceKey id, so a replay is ignored. */
+export function insertFgStockEventRows(
+  db: D1Database,
+  rows: unknown[][],
+  { once }: { once: boolean },
+): D1PreparedStatement[] {
   // Multi-row: a 100-unit DO used to send 100 INSERTs one round-trip each
   // (HK-0128).
-  const conflict = evt.onceKey ? " ON CONFLICT (id) DO NOTHING" : "";
+  const conflict = once ? " ON CONFLICT (id) DO NOTHING" : "";
   const out: D1PreparedStatement[] = [];
   for (let i = 0; i < rows.length; i += EVENT_ROWS_PER_INSERT) {
     const chunk = rows.slice(i, i + EVENT_ROWS_PER_INSERT);

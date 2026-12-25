@@ -54,29 +54,29 @@ const STATS = {
 };
 const WEEK = { fromDay: "2026-12-14", toDay: "2026-12-20" };
 
-test("composeReport: Chinese, every section; Super Admin sees details, staff counts only", () => {
+test("composeReport: English, every section; Super Admin sees details, staff counts only", () => {
   const { admin, staff } = wr.composeReport(WEEK, STATS, { exam: { score: 95, total: 96, fromBaseline: false }, fixes: [{ number: 1777, title: "fix(mcp): ZZTEST" }] });
   for (const t of [admin, staff]) {
-    assert.match(t, /AI 助手周报（2026-12-14 至 2026-12-20）/);
-    assert.match(t, /提问次数：120 次（7 人）/);
-    assert.match(t, /回答被报错：2 次（已开 IT 工单 1 张）/);
-    assert.match(t, /本周上线的修复：1 项/);
-    assert.match(t, /考试分数：95\/96/);
-    assert.match(t, /没找到答案的问题：4 次/);
+    assert.match(t, /Weekly AI report \(2026-12-14 to 2026-12-20\)/);
+    assert.match(t, /Questions asked: 120 \(7 people\)/);
+    assert.match(t, /Answers reported as wrong: 2 \(IT tickets opened: 1\)/);
+    assert.match(t, /Fixes that went live this week: 1$/m);
+    assert.match(t, /Test score: 95\/96/);
+    assert.match(t, /Questions without an answer: 4/);
   }
   assert.match(admin, /ZZTEST Ali/);
-  assert.match(admin, /ZZTEST Ali · sales\.month_total · 工单 HK-ZZ1/);
+  assert.match(admin, /ZZTEST Ali · sales\.month_total · ticket HK-ZZ1/);
   assert.match(admin, /#1777/);
   assert.match(admin, /- how_to × 3/);
   // staff: nothing private of others
   for (const secret of ["ZZTEST Ali", "ZZTEST Mei", "sales.month_total", "HK-ZZ1", "how_to × 3"]) assert.ok(!staff.includes(secret), secret);
-  assert.match(staff, /只有 Super Admin/);
+  assert.match(staff, /for Super Admin only/);
 });
 
 test("composeReport: no fixes list = no record", () => {
   const { staff } = wr.composeReport(WEEK, { ...STATS, wrong: [], unanswered: [], unansweredTotal: 0 }, { exam: { score: 96, total: 96, fromBaseline: false }, fixes: null });
-  assert.match(staff, /本周上线的修复：无记录/);
-  assert.match(staff, /考试分数：96\/96/);
+  assert.match(staff, /Fixes that went live this week: no record/);
+  assert.match(staff, /Test score: 96\/96/);
 });
 
 /** In-memory mcp_calls / mcp_feedback / mcp_weekly_reports, enough for the report's own statements. */
@@ -161,11 +161,23 @@ test("runWeeklyReport: counts the week only (no leak-check, no rate-limited call
   const admin = wr.reportFor(latest, true);
   const staff = wr.reportFor(latest, false);
   assert.equal(admin.full, true);
-  assert.match(admin.text, /提问次数：3 次（2 人）/);
-  assert.match(admin.text, /ZZTEST Ali · sales\.total · 工单 HK-ZZ9/);
+  assert.match(admin.text, /Questions asked: 3 \(2 people\)/);
+  assert.match(admin.text, /ZZTEST Ali · sales\.total · ticket HK-ZZ9/);
   assert.equal(staff.full, false);
   assert.ok(!staff.text.includes("ZZTEST"), "staff see no one's question or name");
-  assert.match(staff.text, /回答被报错：1 次/);
+  assert.match(staff.text, /Answers reported as wrong: 1/);
+});
+
+test("a week stored in other words is read in today's words, from its numbers", async () => {
+  const db = fakeDb([], []);
+  await wr.runWeeklyReport(db, { exam: { score: 96, total: 96 } }, MON_9AM);
+  const row = db.reports.get("2026-12-14");
+  row.text_admin = row.text_staff = "old words";
+  const { textAdmin, textStaff } = await wr.latestReport(db);
+  assert.match(textAdmin, /^Weekly AI report \(2026-12-14 to 2026-12-20\)/);
+  assert.match(textStaff, /for Super Admin only/);
+  row.stats_json = "not json";
+  assert.equal((await wr.latestReport(db)).textAdmin, "old words", "numbers that cannot be read keep the stored text");
 });
 
 test("runWeeklyReport: no measured exam (exam failed) = nothing stored for the week; a later run with a score fills it", async () => {
@@ -192,7 +204,7 @@ test("weekOf / runWeeklyReport week: a missed week can be filled; only a real Mo
   assert.match(bad.error, /Monday/);
   const r = await wr.runWeeklyReport(db, { week: "2026-12-07", exam: { score: 96, total: 96 } }, MON_9AM);
   assert.deepEqual(r, { ok: true, id: "2026-12-07", created: true, questions: 1, wrong: 0 });
-  assert.match(db.reports.get("2026-12-07").text_staff, /2026-12-07 至 2026-12-13/);
+  assert.match(db.reports.get("2026-12-07").text_staff, /2026-12-07 to 2026-12-13/);
 });
 
 test("wiring: cron endpoint is CRON_SECRET-gated and sends nothing; workflow runs Monday 09:00 MYT; staff route never for AI tokens", () => {

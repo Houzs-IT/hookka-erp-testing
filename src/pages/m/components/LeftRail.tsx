@@ -17,6 +17,7 @@ import {
   Bell,
   Home,
   LogOut,
+  KeyRound,
   Moon,
   Sun,
   PanelLeftClose,
@@ -276,6 +277,11 @@ export function LeftRail({
           The flag is set before the full-page navigation so the desktop shell's
           mobile gate lets this device through (BUG-2026-10-02-250). */}
       <DesktopAppRow compact={compact} />
+
+      <a href="/change-password" aria-label="Change password" title={compact ? "Change password" : undefined} style={{ display: "flex", alignItems: "center", justifyContent: compact ? "center" : "flex-start", gap: 8, minHeight: 44, padding: compact ? "8px" : "8px 10px", textDecoration: "none", color: M.raisin, fontSize: 12, fontWeight: 600 }}>
+        <KeyRound size={16} color={M.taupe} strokeWidth={1.9} aria-hidden="true" />
+        {compact ? null : "Change password"}
+      </a>
 
       {/* Dark/Light mode toggle — CHANGELOG: "Fold 版在左栏底部". */}
       <ThemeModeRow compact={compact} />

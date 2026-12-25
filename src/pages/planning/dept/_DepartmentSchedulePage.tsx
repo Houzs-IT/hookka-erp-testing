@@ -7,10 +7,10 @@
 // Framing) render from ONE component, driven by per-department props.
 //
 // The page renders (top -> bottom):
-//   header + Recalculate button + snapshot caption
-//   Schedule Result — the saved snapshot: a date-grouped Calendar (each
-//       order/cut headed by a count summary line) + a By Day summary, open by
-//       default. Framing additionally renders its downstream-team schedules
+//   header + Recalculate button + a line that says where the plan comes from
+//   Schedule Result — the plan the server works out from the current orders: a
+//       date-grouped Calendar (each order/cut headed by a count summary line) +
+//       a By Day summary, open by default. Framing additionally renders its downstream-team schedules
 //       (Sofa Foam Bonding, Upholstery, Packing) as extra collapsible tables.
 //
 // The prose "Scheduling Process" and "Scheduling Logic / Prompt" panels were
@@ -19,9 +19,9 @@
 // planning-chain.ts / planning-scheduler.ts and became actively misleading.
 // The engine's behaviour is documented at its source instead.
 //
-// The Recalculate button is intentionally inert: live re-scheduling from
-// current orders is a later backend phase. It surfaces a toast saying so, and
-// a caption notes the table is a snapshot.
+// No plan yet (loading, failed, or a department without one) is said in words.
+// Until 2026-12-25 the page fell back to a file saved in June 2026: old orders,
+// with notes that were not in English.
 //
 // All UI copy is English (project rule). Snapshot DATA may contain mixed text;
 // lane labels are mapped to English (Bedframe / Sofa / Accessory), every other
@@ -261,7 +261,7 @@ function GroupSummaryRow({
 function Calendar({ sheet, cfg }: { sheet: Sheet | undefined; cfg: CalendarConfig }) {
   const groups = useMemo(() => buildCalendarGroups(sheet), [sheet]);
   if (!groups.length) {
-    return <p className="text-sm text-[#6B7280]">No calendar rows in this snapshot.</p>;
+    return <p className="text-sm text-[#6B7280]">No calendar rows in this schedule.</p>;
   }
   const colCount = cfg.headers.length;
   return (
@@ -406,7 +406,7 @@ function ByDayLaneTable({
     [sheet, cfg.dateCol, cfg.dayCol],
   );
   if (!groups.length) {
-    return <p className="text-sm text-[#6B7280]">No By Day summary in this snapshot.</p>;
+    return <p className="text-sm text-[#6B7280]">No By Day summary in this schedule.</p>;
   }
   const colCount = cfg.laneHeaders.length;
   return (
@@ -498,7 +498,7 @@ function PlainSheetTable({
   wideCol: number | null;
 }) {
   if (!sheet || sheet.length < 2) {
-    return <p className="text-sm text-[#6B7280]">No rows in this snapshot.</p>;
+    return <p className="text-sm text-[#6B7280]">No rows in this schedule.</p>;
   }
   const headers = sheet[0];
   const body = sheet
@@ -612,13 +612,11 @@ export type DepartmentSchedulePageProps = {
   icon: React.ReactNode;
   /** Accent colour for the header badge (brand palette hex). */
   accentColor: string;
-  /** The imported snapshot JSON object — used as the fallback when fetchUrl
-   *  is unset or the live fetch fails, so the page never breaks. */
-  snapshot: Snapshot;
-  /** Optional live endpoint. When set, the page fetches this URL on mount (and
-   *  on Recalculate) and renders the response as the snapshot; any error falls
-   *  back to the imported static `snapshot`. */
+  /** Where the plan is read, on opening and on Recalculate. Left out for a
+   *  department that has no capacity plan yet: the page then says so. */
   fetchUrl?: string;
+  /** That department's sheet in Production, where its dates are (no fetchUrl). */
+  productionRoute?: string;
   /** Calendar sheet name + its column layout. */
   calendarSheetName: string;
   calendarConfig: CalendarConfig;
@@ -640,38 +638,32 @@ export default function DepartmentSchedulePage(props: DepartmentSchedulePageProp
   const navigate = useNavigate();
   const { toast } = useToast();
 
-  // Live schedule, when a fetchUrl is supplied. Starts as the imported static
-  // snapshot (so the first paint is never blank) and is replaced by the live
-  // recompute once it arrives. Any fetch error keeps the static fallback so the
-  // page never breaks.
-  const [liveSnap, setLiveSnap] = useState<Snapshot | null>(null);
-  const [isLive, setIsLive] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const { fetchUrl } = props;
+  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [loading, setLoading] = useState(!!fetchUrl);
+  const [failed, setFailed] = useState("");
 
   const loadLive = useCallback(
     async (announce: boolean) => {
-      if (!props.fetchUrl) return;
+      if (!fetchUrl) return;
       setLoading(true);
       try {
-        const data = (await fetchJson(props.fetchUrl, passthrough)) as Snapshot;
+        const data = (await fetchJson(fetchUrl, passthrough)) as Snapshot;
         if (!data || typeof data !== "object" || !data.sheets) {
-          throw new Error("malformed schedule response");
+          throw new Error("The server sent no schedule.");
         }
-        setLiveSnap(data);
-        setIsLive(true);
+        setSnap(data);
+        setFailed("");
         if (announce) toast.success("Schedule recalculated from current orders.");
-      } catch {
-        // Keep the static fallback; surface a gentle note only on an explicit
-        // Recalculate so the page never appears broken on first load.
-        setIsLive(false);
-        if (announce) {
-          toast.error("Could not load the live schedule — showing the saved snapshot.");
-        }
+      } catch (e) {
+        const reason = e instanceof Error && e.message ? e.message : "No answer from the server.";
+        setFailed(reason);
+        if (announce) toast.error(`The schedule could not be recalculated. ${reason}`);
       } finally {
         setLoading(false);
       }
     },
-    [props.fetchUrl, toast],
+    [fetchUrl, toast],
   );
 
   useEffect(() => {
@@ -681,18 +673,9 @@ export default function DepartmentSchedulePage(props: DepartmentSchedulePageProp
     void loadLive(false);
   }, [loadLive]);
 
-  const SNAP = liveSnap ?? props.snapshot;
-  const generatedAt = SNAP.generatedAt ? formatDate(SNAP.generatedAt) : "unknown date";
-  const calendarSheet = SNAP.sheets?.[props.calendarSheetName];
-  const byDaySheet = SNAP.sheets?.[props.byDaySheetName];
-
-  function handleRecalculate() {
-    if (props.fetchUrl) {
-      void loadLive(true);
-    } else {
-      toast.info("Live re-scheduling from current orders is coming next.");
-    }
-  }
+  const generatedAt = snap?.generatedAt ? formatDate(snap.generatedAt) : "";
+  const calendarSheet = snap?.sheets?.[props.calendarSheetName];
+  const byDaySheet = snap?.sheets?.[props.byDaySheetName];
 
   return (
     <div className="mx-auto max-w-[1200px] space-y-5 p-4 sm:p-6">
@@ -723,38 +706,52 @@ export default function DepartmentSchedulePage(props: DepartmentSchedulePageProp
             </div>
           </div>
         </div>
-        <Button
-          variant="primary"
-          onClick={handleRecalculate}
-          disabled={loading}
-          className="gap-1.5"
-        >
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          {loading ? "Recalculating…" : "Recalculate"}
-        </Button>
+        {fetchUrl && (
+          <Button
+            variant="primary"
+            onClick={() => void loadLive(true)}
+            disabled={loading}
+            className="gap-1.5"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            {!loading ? "Recalculate" : snap ? "Recalculating…" : "Loading…"}
+          </Button>
+        )}
       </div>
 
-      {/* Schedule source caption — live recompute vs saved snapshot. */}
-      <div className="flex items-start gap-2 rounded-lg border border-[#E2DDD8] bg-[#FAF8F6] px-4 py-3">
+      {/* Where the plan comes from, or why there is none on screen. */}
+      <div
+        role={failed ? "alert" : undefined}
+        className="flex items-start gap-2 rounded-lg border border-[#E2DDD8] bg-[#FAF8F6] px-4 py-3"
+      >
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#6B5C32]" />
         <p className="text-xs leading-relaxed text-[#4B4642]">
-          {isLive ? (
+          {!fetchUrl ? (
             <>
-              The Schedule Result below is a <strong>live recompute</strong> from the current
-              orders, generated on <strong>{generatedAt}</strong>. Press Recalculate to refresh it.
-              It is read-only — nothing is written to the ERP.
+              There is no capacity schedule for {props.departmentName} yet.
+              {props.productionRoute && (
+                <>
+                  {" "}
+                  Its dates are on the{" "}
+                  <Link to={props.productionRoute} className="font-semibold text-[#6B5C32] underline underline-offset-2">
+                    {props.departmentName} production sheet
+                  </Link>
+                  .
+                </>
+              )}
             </>
-          ) : props.fetchUrl ? (
+          ) : failed ? (
             <>
-              Showing a <strong>saved snapshot</strong> generated on <strong>{generatedAt}</strong>{" "}
-              — the live schedule could not be loaded. Press Recalculate to try again.
+              <strong>{snap ? "This schedule may be out of date." : "The schedule could not be loaded."}</strong>{" "}
+              {failed} Press Recalculate to try again.
+            </>
+          ) : snap ? (
+            <>
+              Worked out from the current orders on <strong>{generatedAt || "an unknown date"}</strong>.
+              Press Recalculate to refresh it. It is read-only: nothing is written to the ERP.
             </>
           ) : (
-            <>
-              The Schedule Result below is a <strong>saved snapshot</strong> generated on{" "}
-              <strong>{generatedAt}</strong>. The Recalculate button does not re-run the schedule
-              yet — live re-scheduling from current orders is the next phase.
-            </>
+            <>Loading the schedule from the current orders…</>
           )}
         </p>
       </div>
@@ -786,6 +783,7 @@ export default function DepartmentSchedulePage(props: DepartmentSchedulePageProp
       )}
 
       {/* Schedule Result — main body, open by default */}
+      {snap && (
       <Card className="overflow-hidden">
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base text-[#1F1D1B]">
@@ -793,7 +791,7 @@ export default function DepartmentSchedulePage(props: DepartmentSchedulePageProp
               <CalendarDays className="h-4 w-4 text-[#6B5C32]" />
               Schedule Result
             </span>
-            <span className="text-xs font-normal text-[#6B7280]">Snapshot · {generatedAt}</span>
+            {generatedAt && <span className="text-xs font-normal text-[#6B7280]">As at {generatedAt}</span>}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -822,11 +820,12 @@ export default function DepartmentSchedulePage(props: DepartmentSchedulePageProp
           </div>
         </CardContent>
       </Card>
+      )}
 
       {/* Framing downstream-team schedules — extra collapsible tables */}
-      {props.extraSheets?.map((ex) => (
+      {snap && props.extraSheets?.map((ex) => (
         <CollapsibleCard key={ex.sheetName} icon={ex.icon} title={ex.title} defaultOpen={false}>
-          <PlainSheetTable sheet={SNAP.sheets?.[ex.sheetName]} wideCol={ex.wideCol} />
+          <PlainSheetTable sheet={snap.sheets?.[ex.sheetName]} wideCol={ex.wideCol} />
         </CollapsibleCard>
       ))}
     </div>

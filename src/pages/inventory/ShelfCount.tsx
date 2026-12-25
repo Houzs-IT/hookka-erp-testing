@@ -1,7 +1,7 @@
 // WIP / Finished Products stock take: type what is on the shelf, see the
 // difference, confirm. Every difference is posted to Stock Adjustments.
 import { LoadFailed } from "@/components/load-failed";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState, type MutableRefObject } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,10 +10,9 @@ import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
-import { useNavGuard } from "@/lib/use-nav-guard";
 import type { FgVariant } from "@/lib/fg-stock";
 import { fgVariantColumns } from "./fg-variant-columns";
-import { narrowShelf } from "./shelf-filter";
+import { narrowShelf, without } from "./shelf-filter";
 import { SPARE_WIP_DEPT_LABEL as DEPT } from "@/lib/spare-wip-options";
 
 type ShelfRow = Partial<FgVariant> & { id: string; code: string; name: string; dept: string; forOrdersQty: number; deadStockQty: number | null; systemQty: number; orders: string[]; step?: number; wipType?: string };
@@ -33,7 +32,10 @@ function Chips({ label, value, options, onPick }: { label: string; value: string
   );
 }
 
-export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boolean }) {
+export function ShelfCount({ kind, canSave, counted, setCounted, saving, setSaving, sentRef }: {
+  kind: "WIP" | "FG"; canSave: boolean; counted: Record<string, string>; setCounted: (change: (c: Record<string, string>) => Record<string, string>) => void;
+  saving: boolean; setSaving: (v: boolean) => void; sentRef: MutableRefObject<Record<"WIP" | "FG", { body: string; id: string } | null>>;
+}) {
   const { toast } = useToast();
   const { confirm } = useConfirm();
   const navigate = useNavigate();
@@ -41,11 +43,7 @@ export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boo
   const [dept, setDept] = useState("WOOD_CUT");
   const [category, setCategory] = useState("");
   const [part, setPart] = useState("");
-  const [counted, setCounted] = useState<Record<string, string>>({});
-  const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState<Record<string, string>>({});
-  // The id belongs to these exact counts: a retry is not saved twice.
-  const sent = useRef<{ body: string; id: string } | null>(null);
   const all = useMemo(() => data?.data ?? [], [data]);
   const depts = Object.keys(DEPT);
   const bad = (r: ShelfRow) => {
@@ -64,11 +62,9 @@ export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boo
   const { shown, categories, parts } = narrowShelf(kind === "WIP" ? all.filter((r) => r.dept === dept) : all, category, part);
   const rows: Row[] = shown
     .map((r) => ({ ...r, diff: !counted[r.id]?.trim() || bad(r) ? null : Number(counted[r.id]) - r.systemQty }));
-  const typed = Object.values(counted).filter((v) => v.trim()).length;
   const wrongRows = all.filter((r) => bad(r));
   const errors = wrongRows.length;
   const changes = all.filter((r) => counted[r.id]?.trim() && !bad(r) && Number(counted[r.id]) !== r.systemQty);
-  useNavGuard(typed > 0 && !saving, "You have counted quantities that are not saved. Leave without saving?");
 
   const outcome = (r: Row) => {
     const wrong = bad(r) || refused[r.id];
@@ -92,7 +88,7 @@ export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boo
     { key: "systemQty", label: "System", width: "90px", align: "right", sortable: true },
     { key: "counted", label: "Counted", width: "110px", render: (_v, r) => (
       <div onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-        <Input type="number" min="0" inputMode="numeric" aria-label={`Counted ${r.code}`} value={counted[r.id] ?? ""} disabled={saving} onChange={(e) => { setRefused({}); setCounted((c) => ({ ...c, [r.id]: e.target.value })); }} className="h-7 text-xs px-2" />
+        <Input type="number" min="0" inputMode="numeric" aria-label={`Counted ${r.code}`} value={counted[r.id] ?? ""} disabled={saving} onChange={(e) => { const v = e.target.value; setRefused((m) => without(m, [r.id])); setCounted((c) => ({ ...c, [r.id]: v })); }} className="h-7 text-xs px-2" />
       </div>
     ) },
     { key: "diff", label: "Difference", width: "110px", align: "right", sortable: true, render: (_v, r) => r.diff === null ? "" : <b className={r.diff < 0 ? "text-[#9A3A2D]" : r.diff > 0 ? "text-[#4F7C3A]" : "text-[#6B7280]"}>{r.diff > 0 ? "+" : ""}{r.diff}</b> },
@@ -104,16 +100,30 @@ export function ShelfCount({ kind, canSave }: { kind: "WIP" | "FG"; canSave: boo
     setSaving(true);
     const lines = changes.map((r) => ({ id: r.id, counted: Number(counted[r.id]), systemQty: r.systemQty }));
     const body = JSON.stringify(lines);
-    if (sent.current?.body !== body) sent.current = { body, id: crypto.randomUUID() };
+    // The id belongs to these exact counts: a retry is not saved twice.
+    if (sentRef.current[kind]?.body !== body) sentRef.current[kind] = { body, id: crypto.randomUUID() };
     try {
-      const res = await fetch("/api/stock-count/shelf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId: sent.current.id, kind, lines }) });
+      const res = await fetch("/api/stock-count/shelf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId: sentRef.current[kind].id, kind, lines }) });
       const j = (await res.json()) as { success?: boolean; error?: string; data?: { adjusted: number; notes?: string[] }; errors?: { id: string; message: string }[] };
-      if (!res.ok || !j.success) { setRefused(Object.fromEntries((j.errors ?? []).map((e) => [e.id, e.message]))); toast.error(j.error ?? "Couldn't save the count. Nothing was changed."); return; }
+      if (!res.ok || !j.success) {
+        const errs = j.errors ?? [];
+        setRefused(Object.fromEntries(errs.map((e) => [e.id, e.message])));
+        if (res.status !== 409) { toast.error(j.error ?? "Couldn't save the count. Nothing was changed."); return; }
+        // Stock moved since the list was read: those lines are counted again, the others keep their number.
+        setCounted((c) => without(c, errs.map((e) => e.id)));
+        invalidateCachePrefix("/api/stock-count/shelf");
+        refresh();
+        const codes = errs.map((e) => changes.find((r) => r.id === e.id)?.code ?? "").filter(Boolean);
+        toast.error(codes.length
+          ? `Nothing was saved. The stock changed while you were counting: ${codes.slice(0, 3).join(", ")}${codes.length > 3 ? ` and ${codes.length - 3} more` : ""}. Count ${codes.length === 1 ? "it" : "them"} again; your other counts are kept.`
+          : j.error ?? "The stock changed. Nothing was saved. Please try again.");
+        return;
+      }
       toast.success(`${j.data?.adjusted ?? 0} adjusted.`); for (const n of j.data?.notes ?? []) toast.warning(n);
-      setCounted({});
+      setCounted(() => ({}));
       for (const p of ["/api/stock-count/shelf", "/api/inventory", "/api/stock-adjustments", "/api/production-orders", "/api/delivery-orders"]) invalidateCachePrefix(p);
       refresh();
-    } catch { toast.error("Network problem. Nothing was changed; please try again."); } finally { setSaving(false); }
+    } catch { toast.error("No answer from the server, so it may be saved already. Press Confirm again: it will not be saved twice."); } finally { setSaving(false); }
   }
 
   return (

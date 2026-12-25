@@ -30,6 +30,8 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { emitCounter } from "./observability";
 import { changedFields } from "./audit-diff";
+import { tryGetOrgId } from "./tenant";
+import { deadLetterAudit, type FailedAudit } from "./audit-dead-letter";
 
 export type AuditAction =
   | "create"
@@ -180,6 +182,16 @@ export async function emitAudit(
   c: Context<Env>,
   event: AuditEvent,
 ): Promise<void> {
+  await emitAudits(c, [event]);
+}
+
+/** Up to 5,461 events: 12 parameters each, and Postgres allows 65,534. */
+export async function emitAudits(
+  c: Context<Env>,
+  events: AuditEvent[],
+): Promise<void> {
+  if (events.length === 0) return;
+  let rows: { event: AuditEvent; values: (string | null)[] }[] = [];
   try {
     const get = (c as unknown as { get: (k: string) => string | undefined }).get;
     const actorUserId = get.call(c, "userId") ?? null;
@@ -208,48 +220,109 @@ export async function emitAudit(
       null;
     const ua = (c.req.header("user-agent") ?? "").slice(0, 256) || null;
 
-    const id = `aud-${crypto.randomUUID().slice(0, 12)}`;
-    const snap = storedSnapshots(event);
-    const beforeJson = snap.before == null ? null : JSON.stringify(snap.before);
-    const afterJson = snap.after == null ? null : JSON.stringify(snap.after);
-    const source: AuditSource = event.source ?? (viaConnector(c) ? "ai-connector" : "ui");
-
-    await c.var.DB
-      .prepare(
-        `INSERT INTO audit_events (
-           id, actorUserId, actorUserName, actorRole,
-           resource, resourceId, action,
-           beforeJson, afterJson, source, ipAddress, userAgent
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        id,
-        actorUserId,
-        actorUserName,
-        actorRole,
-        event.resource,
-        event.resourceId,
-        event.action,
-        beforeJson,
-        afterJson,
-        source,
-        ip,
-        ua,
-      )
-      .run();
-    // P6.3 — count successful inserts as a metric so the dashboard can
-    // chart audit-write throughput. Cast c through the looser observability
-    // signature; emitCounter never throws on shape mismatch.
-    emitCounter(c as unknown as Context, "audit_events.created", {
-      resource: event.resource,
-      action: String(event.action),
+    rows = events.map((event) => {
+      const snap = storedSnapshots(event);
+      const source: AuditSource = event.source ?? (viaConnector(c) ? "ai-connector" : "ui");
+      return {
+        event,
+        values: [
+          `aud-${crypto.randomUUID().slice(0, 12)}`,
+          actorUserId,
+          actorUserName,
+          actorRole,
+          event.resource,
+          event.resourceId,
+          event.action,
+          snap.before == null ? null : JSON.stringify(snap.before),
+          snap.after == null ? null : JSON.stringify(snap.after),
+          source,
+          ip,
+          ua,
+        ],
+      };
     });
+    try {
+      await insertAuditRows(c, rows);
+    } catch (e) {
+      if (rows.length === 1) throw e;
+      for (const row of rows) {
+        try {
+          await insertAuditRows(c, [row]);
+        } catch (rowErr) {
+          await keepForReplay(c, row, rowErr);
+        }
+      }
+    }
   } catch (e) {
     // NEVER throw — audit failure must not block the underlying mutation.
-    console.warn(
-      `[audit] failed to emit resource=${event.resource} id=${event.resourceId} action=${event.action}:`,
-      e,
-    );
+    if (rows.length > 0) {
+      for (const row of rows) await keepForReplay(c, row, e);
+    } else {
+      for (const event of events) warnNotEmitted(event, e);
+    }
+  }
+}
+
+async function insertAuditRows(
+  c: Context<Env>,
+  rows: { event: AuditEvent; values: (string | null)[] }[],
+): Promise<void> {
+  await c.var.DB
+    .prepare(
+      `INSERT INTO audit_events (
+         id, actorUserId, actorUserName, actorRole,
+         resource, resourceId, action,
+         beforeJson, afterJson, source, ipAddress, userAgent
+       ) VALUES ${rows.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
+    )
+    .bind(...rows.flatMap((r) => r.values))
+    .run();
+  for (const { event } of rows) recordAuditCreatedMetric(c, event);
+}
+
+function warnNotEmitted(event: AuditEvent, e: unknown): void {
+  console.warn(
+    `[audit] failed to emit resource=${event.resource} id=${event.resourceId} action=${event.action}:`,
+    e,
+  );
+}
+
+/**
+ * A row the INSERT refused: warn, count the failure, and keep the row for
+ * replay (the dead letter of PR 1904). Never throws — the replay queue is
+ * itself best-effort.
+ */
+async function keepForReplay(
+  c: Context<Env>,
+  row: { event: AuditEvent; values: (string | null)[] },
+  e: unknown,
+): Promise<void> {
+  warnNotEmitted(row.event, e);
+  emitCounter(c as unknown as Context, "audit_events.failed", {
+    resource: row.event.resource,
+    action: String(row.event.action),
+  });
+  try {
+    const v = row.values;
+    const failed: FailedAudit = {
+      id: v[0] as string,
+      actorUserId: v[1],
+      actorUserName: v[2],
+      actorRole: v[3],
+      resource: v[4] as string,
+      resourceId: v[5] as string,
+      action: v[6] as string,
+      beforeJson: v[7],
+      afterJson: v[8],
+      source: (v[9] ?? "ui") as AuditSource,
+      ipAddress: v[10],
+      userAgent: v[11],
+      orgId: tryGetOrgId(c) ?? "hookka",
+      ts: new Date().toISOString(),
+    };
+    await deadLetterAudit(c.var.DB, failed, e);
+  } catch {
+    /* keeping the row failed too — the warn above is all that remains */
   }
 }
 
