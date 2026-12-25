@@ -83,7 +83,7 @@ import {
 } from "@/lib/document-drawer";
 import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
 import { useDiscardGuard, useFormDiscardGuard } from "@/lib/use-discard-guard";
-import { statusLabel } from "@/lib/status-labels";
+import { statusLabel, deptLabel } from "@/lib/status-labels";
 
 const DOMutationSchema = mutationWithData(DeliveryOrderSchema);
 const SOMutationSchema = mutationWithData(SalesOrderSchema);
@@ -1748,7 +1748,7 @@ export default function DeliveryPage() {
               // drop is already baked into packingCards.
               rackingNumber: aggregateRacksFromPackingCards(packingCards),
               hookkaExpectedDD: soInfo?.hookkaExpectedDD || po.targetEndDate || "",
-              currentDepartment: po.currentDepartment || "",
+              currentDepartment: po.currentDepartment ? deptLabel(po.currentDepartment) : "",
               progress: po.progress || 0,
               setTotalSiblings: sib.total,
               setReadySiblings: sib.ready,
