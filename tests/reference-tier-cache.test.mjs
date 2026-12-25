@@ -29,6 +29,7 @@ function fakeKv() {
 // Rows per table. An UPDATE of a table renames its first row.
 function fakePg(state) {
   const log = [];
+  const inTx = []; // what went through BEGIN, so past Hyperdrive's read cache
   const unsafe = async (q, params = []) => {
     log.push(q);
     let rows = [];
@@ -46,8 +47,13 @@ function fakePg(state) {
     }
     return Object.assign(rows, { count });
   };
-  const sql = { unsafe, begin: async (fn) => fn({ unsafe, savepoint: (f) => f({ unsafe }) }) };
-  return { sql, log };
+  const txUnsafe = (q, params) => {
+    inTx.push(q);
+    return unsafe(q, params);
+  };
+  const tx = { unsafe: txUnsafe, savepoint: (f) => f({ unsafe: txUnsafe }) };
+  const sql = { unsafe, begin: async (fn) => fn(tx) };
+  return { sql, log, inTx };
 }
 
 async function harness(state) {
@@ -127,6 +133,12 @@ test("/api/kpi/catalog: stored, and read again after the rules change", async ()
   await h.edit("kpi_rule_settings", "x");
   await h.get("/api/kpi/catalog");
   assert.equal(h.reads("kpi_rule_settings"), 2);
+});
+
+test("/api/kpi/catalog: the rules it stores are read past Hyperdrive's cache", async () => {
+  const h = await harness({});
+  await h.get("/api/kpi/catalog");
+  assert.ok(h.pg.inTx.some((q) => /FROM\s+kpi_rule_settings/i.test(q)));
 });
 
 test("/api/users: the role self-apply runs once per deploy, not once per isolate", async () => {

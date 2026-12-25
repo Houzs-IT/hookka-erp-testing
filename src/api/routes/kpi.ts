@@ -22,6 +22,7 @@ import type { Env } from "../worker";
 import { requireSuperAdmin } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { ensureKpiTables } from "../lib/ensure-kpi-tables";
+import { freshReads } from "../lib/db-reads";
 import {
   KPI_CATALOG,
   GATE_FAIL_CAP,
@@ -364,8 +365,8 @@ async function rejectBadSubject(
 }
 
 /** The company's saved scoring numbers, per KPI. Missing or broken = defaults. */
-async function loadRules(c: Context<Env>): Promise<Map<string, KpiRules>> {
-  const res = await c.var.DB.prepare(
+async function loadRules(c: Context<Env>, db = c.var.DB): Promise<Map<string, KpiRules>> {
+  const res = await db.prepare(
     `SELECT kpiKey, rules FROM kpi_rule_settings WHERE orgId = ?`,
   )
     .bind(getOrgId(c))
@@ -1457,7 +1458,7 @@ app.get("/catalog", async (c) => {
   const role = (c.req.query("role") ?? "").toUpperCase();
   const data = await refCached(c, `kpi-catalog:${getOrgId(c)}:${role}`, ["kpi_rule_settings"], async () => {
     await ensureKpiTables(c.var.DB);
-    const rules = await loadRules(c);
+    const rules = await loadRules(c, freshReads(c.var.DB));
     return (role ? kpisForRole(role) : KPI_CATALOG).map((d) => withRules(d, rules.get(d.key)));
   });
   return c.json({ success: true, data, gateCap: GATE_FAIL_CAP });
