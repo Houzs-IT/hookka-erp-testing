@@ -110,3 +110,12 @@ test("both page shells show the line", () => {
     assert.match(readFileSync(new URL(`../${shell}`, import.meta.url), "utf8"), /<LoadNotice \/>/);
   }
 });
+
+// The worker portal has its own frame: it shows the same line, in the worker's language, and both phone
+// frames let a page's own alert stand alone.
+test("the worker frame shows the line too, and a page's own alert stands alone", () => {
+  const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+  assert.match(read("src/layouts/WorkerLayout.tsx"), /<LoadNotice message=\{t\("load\.missing"\)\}/);
+  for (const shell of ["src/layouts/WorkerLayout.tsx", "src/pages/m/MobileLayout.tsx"]) assert.match(read(shell), /data-load-frame/);
+  assert.match(read("src/components/layout/load-notice.tsx"), /\[\[data-load-frame\]:has\(\[role=alert\]:not\(\[data-load-notice\]\)\)_&\]:hidden/);
+});

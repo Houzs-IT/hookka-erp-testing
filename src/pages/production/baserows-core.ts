@@ -11,7 +11,7 @@
 
 import type { JobCard, ProductionOrder, DeptRow, DeptSched, PrevState } from "./types";
 import { jcMinutesTotal } from "../../lib/job-card-minutes";
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../../lib/special-order-surcharge";
 
 // A Fab Cut / Fab Sew row that gets NO sticker of its own: a sofa's Back
 // Cushion / Armrest / Headrest is sewn with the base, so the BASE sticker

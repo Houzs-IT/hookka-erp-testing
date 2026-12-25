@@ -3,7 +3,7 @@
 import { LoadFailed } from "@/components/load-failed";
 import { useCachedJson } from "@/lib/cached-fetch";
 import type { FgShelfRow } from "./FgByVariant";
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../../lib/special-order-surcharge";
 
 const inch = (n: number | null) => (n ? `${n}"` : "—");
 const TH = "px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.08em]";

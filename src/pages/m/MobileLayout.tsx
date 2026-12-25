@@ -550,6 +550,7 @@ export default function MobileLayout() {
         <div
           ref={contentRef}
           data-mobile-content
+          data-load-frame
           style={{
             width: "100%",
             maxWidth: tablet ? "none" : M_MAX_WIDTH,

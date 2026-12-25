@@ -2046,6 +2046,14 @@ const dict: Dict = {
     zh: '重试',
     my: 'Try again',
   },
+  // ---- A page whose information did not come ----
+  'load.missing': {
+    en: 'Some information could not be loaded. What you see may not be complete.',
+    ms: 'Sebahagian maklumat tidak dapat dimuatkan. Apa yang anda lihat mungkin tidak lengkap.',
+    zh: '部分资料无法加载。您看到的内容可能不完整。',
+    my: 'အချက်အလက်အချို့ ဖွင့်မရပါ။ သင်မြင်နေရသည်မှာ မပြည့်စုံနိုင်ပါ။',
+  },
+  'load.retry': { en: 'Try again', ms: 'Cuba lagi', zh: '重试', my: 'ထပ်စမ်းကြည့်ပါ' },
   'tasks.oldest': {
     en: 'Oldest',
     ms: 'Tertua',

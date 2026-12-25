@@ -45,7 +45,7 @@ import { buildSoDetailListingAoa } from "@/lib/so-detail-listing";
 import { z } from "zod";
 import { figureOrDash } from "@/lib/loading-figure";
 import { deptLabel, statusLabel } from "@/lib/status-labels";
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../../lib/special-order-surcharge";
 
 const DOListSchema = z
   .object({

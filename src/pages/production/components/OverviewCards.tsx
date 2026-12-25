@@ -15,7 +15,7 @@ import {
   type StageKind,
 } from "../utils";
 import { ProductDetailLine } from "./ProductDetailLine";
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../../../lib/special-order-surcharge";
 
 // Production Overview "Cards" view: one card per work order = a one-line
 // header (order metadata) over a row of stage tiles (label, status pill,

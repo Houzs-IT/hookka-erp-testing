@@ -14,7 +14,7 @@ import type { FgVariant } from "@/lib/fg-stock";
 import { fgVariantColumns } from "./fg-variant-columns";
 import { narrowShelf, without } from "./shelf-filter";
 import { SPARE_WIP_DEPT_LABEL as DEPT } from "@/lib/spare-wip-options";
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../../lib/special-order-surcharge";
 
 type ShelfRow = Partial<FgVariant> & { id: string; code: string; name: string; dept: string; forOrdersQty: number; deadStockQty: number | null; systemQty: number; orders: string[]; step?: number; wipType?: string };
 type Row = ShelfRow & { diff: number | null };

@@ -1,6 +1,6 @@
 import type { PackingStickerHeader, FibreStickerSetPosition } from "../fibre-sticker-set";
 import { fgModelFontSizePt } from "@/lib/fg-stickers";
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../../../lib/special-order-surcharge";
 
 export interface FibreStickerPageProps {
   header: PackingStickerHeader;

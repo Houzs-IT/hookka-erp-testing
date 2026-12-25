@@ -22,7 +22,7 @@ import { usePartyAliases, teachPartyAlias } from "@/lib/party-alias-client";
 import { moneyFieldToSen } from "@/lib/money-field";
 import { toConsignmentOrderBody, hasCustomSpecials, type ScanTarget } from "@/lib/scan-po-target";
 import { todayYmdMY } from "@/lib/utils";
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../lib/special-order-surcharge";
 
 // Background scan queue dispatch — shared with scan-supplier-modal. >2-file
 // drops POST to /api/scan-queue/upload + navigate to /scan-queue/<batchId>

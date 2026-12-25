@@ -34,7 +34,7 @@ import { csrfHeaders } from "@/lib/csrf";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
 import { BatchActionToolbar, ApplyBatchDueDateDialog } from "../production/components/BatchActionToolbar";
 import { statusLabel } from "@/lib/status-labels";
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../../lib/special-order-surcharge";
 
 // ── Types matching mock-data ──
 

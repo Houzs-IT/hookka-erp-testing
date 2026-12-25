@@ -1,4 +1,4 @@
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../../../lib/special-order-surcharge";
 // ===========================================================================
 // Production Order detail (mobile) — Order info rows and the per-card lines under
 // each Stage Timeline department. Pure (no React) so the rules are testable.

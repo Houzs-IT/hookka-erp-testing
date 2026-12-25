@@ -26,7 +26,7 @@ import { DocumentDetailDrawer } from "@/components/ui/document-detail-drawer";
 import { ResourceDocuments } from "@/components/resource-documents";
 import { formatCurrency, roundSen, todayYmdMY } from "@/lib/utils";
 import { useDebounced } from "@/pages/m/lib/use-debounced";
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../lib/special-order-surcharge";
 
 export type PenaltyWorker = {
   id: string;

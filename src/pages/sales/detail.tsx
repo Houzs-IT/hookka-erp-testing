@@ -41,7 +41,7 @@ import type { SalesOrder, SOStatus, Customer } from "@/types";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { progressLabel } from "@/lib/order-progress";
 import { deptLabel, statusLabel } from "@/lib/status-labels";
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../../lib/special-order-surcharge";
 
 type LinkedPO = {
   id: string;

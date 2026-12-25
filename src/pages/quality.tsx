@@ -58,7 +58,7 @@ import {
   X,
 } from "lucide-react";
 import { DEPT_LABEL, deptLabel, statusLabel } from "@/lib/status-labels";
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../lib/special-order-surcharge";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 type Stage = "RM" | "WIP" | "FG";

@@ -1,7 +1,7 @@
 // The details that make two finished pieces the same thing, one column each.
 import type { Column } from "@/components/ui/data-grid";
 import type { FgVariant } from "@/lib/fg-stock";
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../../lib/special-order-surcharge";
 
 const inch = (n: number | null) => (n ? `${n}"` : "");
 const text = (v: string) => <span className="text-sm text-[#4B5563]">{v || "—"}</span>;

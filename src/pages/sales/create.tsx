@@ -37,7 +37,7 @@ import {
   specialCodeForName,
   specialNameForCode,
   HB_DIVAN_TOP_COMBO_DISCOUNT_SEN,
-} from "@/lib/special-order-surcharge";import { fetchVariantsConfig, getVariantsConfigSync, subscribeKvConfig, VARIANTS_CONFIG_KEY } from "@/lib/kv-config";
+} from "../../lib/special-order-surcharge";import { fetchVariantsConfig, getVariantsConfigSync, subscribeKvConfig, VARIANTS_CONFIG_KEY } from "@/lib/kv-config";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { SaveBlockers, reportSaveBlockers } from "@/lib/save-blockers";
 import { useNavGuard } from "@/lib/use-nav-guard";
@@ -50,7 +50,7 @@ import { RepairScopePicker, RepairScopeBadge } from "@/components/sales/repair-s
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
-import { specialWords } from "@/lib/special-order-surcharge";
+import { specialWords } from "../../lib/special-order-surcharge";
 
 type SeatHeightTier = { height: string; priceSen: number };
 
