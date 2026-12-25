@@ -499,6 +499,8 @@ export default function WorkerMePage() {
       const res = await workerFetch("/api/worker/leaves");
       const j = asWorkerLeavesResponse(await res.json());
       if (j?.success) setLeaves(j.data);
+    } catch {
+      /* keep what is there; the frame says it could not be loaded */
     } finally {
       setLeavesLoading(false);
     }

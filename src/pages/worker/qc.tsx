@@ -91,7 +91,8 @@ export default function WorkerQcPage() {
       }
       setData(json.data);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "unknown error");
+      // An answer that is not readable is not something to read out to a worker.
+      setLoadError(err instanceof Error && err.name !== "SyntaxError" ? err.message : t("common.error"));
     } finally {
       setLoading(false);
     }

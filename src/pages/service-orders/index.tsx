@@ -189,7 +189,7 @@ export default function ServiceOrdersListPage() {
                     : "border-[#E2DDD8] text-[#5A5550] hover:bg-[#F4EFE3]"
                 }`}
               >
-                {s || "All"}
+                {statusLabel(null, s) || "All"}
               </button>
             ))}
           </div>
