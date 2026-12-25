@@ -14,7 +14,7 @@
 //
 // ADDITIVE: consumes existing endpoints + the Phase-1 Sheet primitive only.
 // ===========================================================================
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Plus, Trash2, AlertCircle, Check } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { formatCurrency, roundSen } from "@/lib/utils";
@@ -45,36 +45,42 @@ export function FormSheet({ open, onClose, spec, onSaved }: Props) {
   const [wasOpen, setWasOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Required fields found empty when Create was pressed; each is marked until it is filled.
+  const [bad, setBad] = useState<string[]>([]);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   if (open && !wasOpen) {
     setWasOpen(true);
     setValues(spec?.initial ?? {});
     setError(null);
+    setBad([]);
     setSaving(false);
   } else if (!open && wasOpen) {
     setWasOpen(false);
   }
 
-  const set = (name: string, v: unknown) =>
+  const set = (name: string, v: unknown) => {
     setValues((prev) => ({ ...prev, [name]: v }));
+    setBad((prev) => prev.filter((x) => x !== name));
+  };
 
   if (!spec) return null;
 
   const handleSubmit = async () => {
     setError(null);
-    const vErr = spec.validate?.(values);
+    // Required-field check (top-level fields).
+    const missing = spec.fields.filter((f) => {
+      const v = values[f.name];
+      return f.required && (v == null || (typeof v === "string" && v.trim() === ""));
+    });
+    setBad(missing.map((f) => f.name));
+    if (missing.length) {
+      bodyRef.current?.querySelector(`[data-field="${missing[0].name}"]`)?.scrollIntoView({ block: "center" });
+    }
+    const vErr = spec.validate?.(values) ?? (missing.length ? `${missing[0].label} is required.` : null);
     if (vErr) {
       setError(vErr);
       return;
-    }
-    // Required-field check (top-level fields).
-    for (const f of spec.fields) {
-      if (!f.required) continue;
-      const v = values[f.name];
-      if (v == null || (typeof v === "string" && v.trim() === "")) {
-        setError(`${f.label} is required.`);
-        return;
-      }
     }
     setSaving(true);
     const res = await spec.submit(values);
@@ -92,14 +98,20 @@ export function FormSheet({ open, onClose, spec, onSaved }: Props) {
     // text link) to match the design source 1:1. Sheet still supplies the drag
     // handle + backdrop-tap / Esc close.
     <Sheet open={open} onClose={onClose}>
-      <div style={{ display: "grid", gap: 13 }}>
+      <div ref={bodyRef} style={{ display: "grid", gap: 13 }}>
         {/* Header — design source: title 18/800, "Cancel" red text link. */}
         <div
           style={{
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            marginBottom: 3,
+            // Stays at the top of the sheet while the form scrolls.
+            position: "sticky",
+            top: 0,
+            zIndex: 2,
+            backgroundColor: M.paper,
+            margin: "-8px -16px 0",
+            padding: "8px 16px 3px",
           }}
         >
           <span
@@ -113,6 +125,7 @@ export function FormSheet({ open, onClose, spec, onSaved }: Props) {
             {spec.title}
           </span>
           <button
+            className="m-hit"
             onClick={onClose}
             disabled={saving}
             style={{
@@ -149,8 +162,9 @@ export function FormSheet({ open, onClose, spec, onSaved }: Props) {
         {/* Fields — design source: single column, full-width inputs. */}
         <div style={{ display: "grid", gap: 13 }}>
           {spec.fields.map((f) => (
-            <div key={f.name} style={{ minWidth: 0 }}>
+            <div key={f.name} data-field={f.name} style={{ minWidth: 0 }}>
               <FieldControl
+                invalid={bad.includes(f.name)}
                 field={f}
                 value={values[f.name]}
                 onChange={(v) => set(f.name, v)}
@@ -232,7 +246,9 @@ function FieldControl({
   field,
   value,
   onChange,
+  invalid,
 }: {
+  invalid?: boolean;
   field: FormField;
   value: unknown;
   onChange: (v: unknown) => void;
@@ -241,6 +257,9 @@ function FieldControl({
     <div>
       <Label text={field.label} required={field.required} />
       <Control
+        invalid={invalid}
+        name={field.name}
+        whole={field.whole}
         kind={field.kind}
         value={value}
         onChange={onChange}
@@ -250,6 +269,11 @@ function FieldControl({
         optionsSelect={field.optionsSelect}
         optionsMap={field.optionsMap}
       />
+      {invalid ? (
+        <div role="alert" style={{ fontSize: 12, color: "#9A3A2D", marginTop: 4 }}>
+          {field.label} is required.
+        </div>
+      ) : null}
       {field.hint ? (
         <div style={{ fontSize: 11, color: M.muted, marginTop: 3 }}>
           {field.hint}
@@ -270,7 +294,14 @@ function Control({
   optionsSelect,
   optionsMap,
   compact,
+  invalid,
+  name,
+  whole,
 }: {
+  invalid?: boolean;
+  /** Field name: picks the phone / e-mail keyboard. */
+  name?: string;
+  whole?: boolean;
   kind: FieldKind;
   value: unknown;
   onChange: (v: unknown) => void;
@@ -281,7 +312,8 @@ function Control({
   optionsMap?: (row: unknown) => SelectOption;
   compact?: boolean;
 }) {
-  const style = compact ? inputStyleCompact : inputStyle;
+  const base = compact ? inputStyleCompact : inputStyle;
+  const style = invalid ? { ...base, border: "1px solid #9A3A2D" } : base;
 
   if (kind === "money") {
     // value is integer sen; show RM with 2 decimals.
@@ -313,7 +345,7 @@ function Control({
     return (
       <input
         type="number"
-        inputMode="decimal"
+        inputMode={whole ? "numeric" : "decimal"}
         value={value == null || value === "" ? "" : Number(value)}
         placeholder={placeholder}
         onChange={(e) =>
@@ -371,7 +403,8 @@ function Control({
   // text
   return (
     <input
-      type="text"
+      type={name === "phone" ? "tel" : name === "email" || name === "to" ? "email" : "text"}
+      inputMode={name === "cc" ? "email" : undefined}
       value={typeof value === "string" ? value : ""}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}
@@ -379,6 +412,9 @@ function Control({
     />
   );
 }
+
+const PICKER_OVER = 20;
+const PICKER_ROWS = 50;
 
 // Select with optional fetched options (cached).
 function SelectControl({
@@ -417,6 +453,8 @@ function SelectControl({
   }, [optionsUrl, data, optionsSelect, optionsMap]);
 
   const opts = options ?? fetched;
+  const [picking, setPicking] = useState(false);
+  const [q, setQ] = useState("");
 
   // Design source: selects render as a wrap of pill chips, the active one
   // filled taupe. When the option list is long (fetched catalogs, e.g. a
@@ -460,6 +498,62 @@ function SelectControl({
             </span>
           );
         })}
+      </div>
+    );
+  }
+
+  // A long list is a search picker: type part of the number or name.
+  if (opts.length > PICKER_OVER) {
+    const picked = opts.find((o) => o.value === value);
+    const needle = q.trim().toLowerCase();
+    const hits = needle ? opts.filter((o) => o.label.toLowerCase().includes(needle)) : opts;
+    return (
+      <div>
+        <button
+          type="button"
+          aria-expanded={picking}
+          onClick={() => {
+            setQ("");
+            setPicking((p) => !p);
+          }}
+          style={{ ...style, textAlign: "left", cursor: "pointer", fontFamily: "inherit", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: picked ? M.raisin : M.muted }}
+        >
+          {picked?.label ?? placeholder ?? "Select…"}
+        </button>
+        {picking ? (
+          <div style={{ marginTop: 6, border: `1px solid ${M.hairline}`, borderRadius: 12, backgroundColor: M.card, overflow: "hidden" }}>
+            <input
+              type="search"
+              autoFocus
+              value={q}
+              placeholder="Type to search"
+              aria-label="Search the list"
+              onChange={(e) => setQ(e.target.value)}
+              style={{ ...inputStyle, border: "none", borderBottom: `1px solid ${M.hairline}`, borderRadius: 0 }}
+            />
+            <div role="listbox" style={{ maxHeight: 240, overflowY: "auto" }}>
+              {hits.slice(0, PICKER_ROWS).map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  role="option"
+                  aria-selected={o.value === value}
+                  onClick={() => {
+                    onChange(o.value);
+                    setPicking(false);
+                  }}
+                  style={{ width: "100%", minHeight: 44, padding: "8px 14px", border: "none", background: o.value === value ? M.paper : "transparent", color: M.raisin, fontFamily: "inherit", fontSize: 14, textAlign: "left", cursor: "pointer" }}
+                >
+                  {o.label}
+                </button>
+              ))}
+              {hits.length === 0 ? <div style={{ padding: "12px 14px", fontSize: 13, color: M.ink }}>No match.</div> : null}
+              {hits.length > PICKER_ROWS ? (
+                <div style={{ padding: "10px 14px", fontSize: 12, color: M.muted }}>{hits.length - PICKER_ROWS} more. Type to narrow the list.</div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -549,7 +643,7 @@ function LineItemEditor({
         >
           {spec.label}
         </span>
-        <button onClick={addItem} style={addBtnStyle}>
+        <button className="m-hit" onClick={addItem} style={addBtnStyle}>
           <Plus size={16} strokeWidth={2.2} />
           Add item
         </button>
@@ -589,6 +683,7 @@ function LineItemEditor({
                       value={it[nameField.name]}
                       onChange={(v) => updateItem(i, nameField.name, v)}
                       placeholder={nameField.placeholder ?? "Item name"}
+                      name={nameField.name}
                       options={nameField.options}
                       optionsUrl={nameField.optionsUrl}
                       optionsSelect={nameField.optionsSelect}
@@ -597,6 +692,7 @@ function LineItemEditor({
                     />
                   </div>
                   <button
+                    className="m-hit"
                     onClick={() => removeItem(i)}
                     aria-label="Remove item"
                     style={trashBtnStyle}
@@ -621,6 +717,8 @@ function LineItemEditor({
                       <Label text={lf.label} required={lf.required} small />
                       <Control
                         kind={lf.kind}
+                        name={lf.name}
+                        whole={lf.whole}
                         value={it[lf.name]}
                         onChange={(v) => updateItem(i, lf.name, v)}
                         placeholder={lf.placeholder}
@@ -711,7 +809,7 @@ const inputStyle: React.CSSProperties = {
   borderRadius: 12,
   border: `1px solid ${M.hairline}`,
   backgroundColor: M.card,
-  fontSize: 15,
+  fontSize: 16,
   color: M.raisin,
   outline: "none",
   fontVariantNumeric: "tabular-nums",
@@ -724,7 +822,7 @@ const inputStyleCompact: React.CSSProperties = {
   height: 38,
   padding: "0 11px",
   borderRadius: 9,
-  fontSize: 14,
+  fontSize: 16,
 };
 
 // Design source: "Add item" is a taupe text link (icon + label), not a pill.

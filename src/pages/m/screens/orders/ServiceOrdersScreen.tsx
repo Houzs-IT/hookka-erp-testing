@@ -53,6 +53,8 @@ import {
 } from "./sv-list-model";
 import { LegacyOrderList } from "./LegacyOrderList";
 import { useBack } from "../../lib/use-back";
+import { MoreRows } from "../../components/MoreRows";
+import { useMoreRows } from "../../lib/use-more-rows";
 
 type Row = Record<string, unknown>;
 const SV_URL = "/api/sales-orders?isServiceOrder=true";
@@ -206,6 +208,7 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tabRows, tab, chip, dq, filters.sort, filters.caseLink, filters.dateFrom, filters.dateTo, filters.category, filters.ddFrom, filters.ddTo, caseOf, caseNoById, coverage],
   );
+  const page = useMoreRows(shown, `${tab}|${chip}|${dq}|${JSON.stringify(filters)}`);
   const fCount = svFilterCount(filters);
   const narrowed = !!dq.trim() || fCount > 0;
   // `error` is already humanized text; the status lives on `failure`.
@@ -365,7 +368,7 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
             ) : (
               <>
                 <div style={{ padding: "6px 18px 0", display: "grid", gridTemplateColumns: cols, gap: 11 }}>
-                  {shown.map((r) => (
+                  {page.shown.map((r) => (
                     <SvCard
                       key={r.id}
                       r={r}
@@ -377,6 +380,7 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
                       onMenu={() => setCardMenu(r)}
                     />
                   ))}
+                  <MoreRows hidden={page.hidden} onMore={page.more} />
                 </div>
                 <div style={{ margin: "14px 18px 0", textAlign: "center", fontSize: 11.5, color: "#9A9082" }}>{`${rows.length} SV order${rows.length === 1 ? "" : "s"} loaded. Search and export cover loaded orders.`}</div>
                 <div style={{ height: selecting ? 190 : 120 }} />

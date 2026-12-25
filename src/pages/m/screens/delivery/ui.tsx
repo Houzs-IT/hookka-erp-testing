@@ -28,7 +28,9 @@ export function TilePill({ tone, label, size = "sm", dot }: { tone: Tone; label:
   return (
     <span
       style={{
-        flexShrink: 0,
+        // The status gives way before the overdue flag is cut.
+        minWidth: 0,
+        overflow: "hidden",
         height: size === "sm" ? 22 : 26,
         boxSizing: "border-box",
         display: "inline-flex",
@@ -44,7 +46,7 @@ export function TilePill({ tone, label, size = "sm", dot }: { tone: Tone; label:
       }}
     >
       {dot ? <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: sem(tone) }} /> : null}
-      {label}
+      <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
     </span>
   );
 }
@@ -55,8 +57,7 @@ export function FlagPill({ tone, label, size = "sm" }: { tone: Tone; label: stri
   return (
     <span
       style={{
-        minWidth: 0,
-        overflow: "hidden",
+        flexShrink: 0,
         height: size === "sm" ? 22 : 26,
         boxSizing: "border-box",
         display: "inline-flex",

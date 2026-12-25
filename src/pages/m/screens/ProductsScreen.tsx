@@ -93,6 +93,8 @@ import {
   type SofaTier,
 } from "../lib/products-hub";
 import { useBack } from "../lib/use-back";
+import { MoreRows } from "../components/MoreRows";
+import { useMoreRows } from "../lib/use-more-rows";
 
 // Prototype shadows (same values as the phone Sales Orders screen).
 const SHADOW_CONTROL = "0 1px 2px rgba(31,29,27,.05),0 8px 22px -10px rgba(31,29,27,.18)";
@@ -211,6 +213,10 @@ export function ProductsScreen() {
       ),
     [families, chip, filters],
   );
+  const paintKey = `${view}|${chip}|${JSON.stringify(filters)}`;
+  const skuPage = useMoreRows(skuList, paintKey);
+  const famPage = useMoreRows(famList, paintKey);
+  const page = view === "sku" ? skuPage : famPage;
   const searching = dq.trim().length > 0;
   const hits = useMemo(
     () => searchHub(products, families, dq, chip),
@@ -318,7 +324,7 @@ export function ProductsScreen() {
                 padding: `8px 18px ${bottomPad}px`,
               }}
             >
-              {skuList.map((p) => (
+              {skuPage.shown.map((p) => (
                 <SkuCard
                   key={p.id}
                   p={p}
@@ -327,17 +333,23 @@ export function ProductsScreen() {
                   onPrices={() => setPriceId(p.id)}
                 />
               ))}
+              <MoreRows hidden={skuPage.hidden} onMore={skuPage.more} />
             </div>
           ) : (
             <CatalogGrid
-              families={famList}
+              families={famPage.shown}
               covers={covers}
               photosReady={photosReady}
               wide={wide}
-              bottomPad={bottomPad}
+              bottomPad={page.hidden ? 8 : bottomPad}
               onOpen={(f) => setFamKey(f.familyKey)}
             />
           )}
+          {view !== "sku" && famPage.hidden > 0 ? (
+            <div style={{ display: "grid", padding: `0 18px ${bottomPad}px` }}>
+              <MoreRows hidden={famPage.hidden} onMore={famPage.more} />
+            </div>
+          ) : null}
         </>
       )}
 
@@ -1442,6 +1454,8 @@ function SearchResults({
   onFamily: (f: HubFamily) => void;
   onReset: () => void;
 }) {
+  const skuPage = useMoreRows(skus, q);
+  const famPage = useMoreRows(families, q);
   if (skus.length === 0 && families.length === 0) {
     return <Msg icon text={`No SKUs or families match “${q}”.`} onReset={onReset} />;
   }
@@ -1451,7 +1465,7 @@ function SearchResults({
         <>
           <SectionLabel first text={`SKUS · ${skus.length}`} />
           <div style={listCard}>
-            {skus.map((p, i) => (
+            {skuPage.shown.map((p, i) => (
               <button key={p.id} type="button" onClick={() => onSku(p)} style={rowBtn(i, 58)}>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
@@ -1485,13 +1499,14 @@ function SearchResults({
               </button>
             ))}
           </div>
+          <div style={{ display: "grid" }}><MoreRows hidden={skuPage.hidden} onMore={skuPage.more} /></div>
         </>
       ) : null}
       {families.length > 0 ? (
         <>
           <SectionLabel first={skus.length === 0} text={`PRODUCT FAMILIES · ${families.length}`} />
           <div style={listCard}>
-            {families.map((f, i) => {
+            {famPage.shown.map((f, i) => {
               return (
                 <button
                   key={`${f.category}:${f.familyKey}`}
@@ -1528,6 +1543,7 @@ function SearchResults({
               );
             })}
           </div>
+          <div style={{ display: "grid" }}><MoreRows hidden={famPage.hidden} onMore={famPage.more} /></div>
         </>
       ) : null}
     </div>

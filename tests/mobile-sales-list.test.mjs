@@ -325,7 +325,7 @@ test("short date: '28 Oct', blank on bad input", () => {
 test("wider screens use the SAME phone design: no separate tablet card, search or filter sheet", () => {
   assert.doesNotMatch(screen, /<SoCard|function SoCard/);
   assert.doesNotMatch(screen, /placeholder="Search SO · customer · PO · reference"/);
-  assert.match(screen, /const cards = rows\.map\(\(r\) => \(\s*<PhoneSoCard/);
+  assert.match(screen, /const cards = page\.shown\.map\(\(r\) => \(\s*<PhoneSoCard/); // paged 40 at a time
 });
 
 test("wider screens arrange the cards in columns, one column in a phone or the split list pane", () => {
@@ -333,7 +333,7 @@ test("wider screens arrange the cards in columns, one column in a phone or the s
   assert.match(screen, /const inPane = layout\.canSplitDetail && !!openId;/);
   assert.match(screen, /<ResponsiveGrid gap=\{11\} style=\{\{ padding: "8px 18px 120px" \}\}>/);
   // Phone / pane: the original column, untouched.
-  assert.match(screen, /<div style=\{\{ display: "flex", flexDirection: "column", gap: 11, padding: "8px 18px 120px" \}\}>\{cards\}<\/div>/);
+  assert.match(screen, /<div style=\{\{ display: "flex", flexDirection: "column", gap: 11, padding: "8px 18px 120px" \}\}>\s*\{cards\}\s*<MoreRows [^>]*\/>\s*<\/div>/);
 });
 
 test("MobileCard is not edited", () => {

@@ -25,6 +25,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type Compone
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { BottomTabBar, LeftRail, NavDrawer } from "./components";
 import { NavDrawerProvider } from "./lib/nav-drawer";
+import { ToastProvider } from "@/components/ui/toast";
 import { M, M_FONT, M_MAX_WIDTH, aboveTabBar } from "./theme";
 import MobileMore from "./screens/More";
 import { NotFoundScreen } from "./screens/NotFoundScreen";
@@ -559,6 +560,8 @@ export default function MobileLayout() {
           }}
         >
           <HighlightFromUrl />
+          {/* One message box for /m: shared desktop parts call useToast, and api-client warnings must be seen. */}
+          <ToastProvider place="phone">
           <RouteGuard>
           <Routes>
           {/* The daily-target dialog belongs to Home only (Phase 12 D12-1): a shared deep link opens the page it names. */}
@@ -655,6 +658,7 @@ export default function MobileLayout() {
           <Route path="*" element={<NotFoundScreen />} />
           </Routes>
           </RouteGuard>
+          </ToastProvider>
         </div>
         {layout.hasBottomNavigation ? <BottomTabBar /> : null}
         {phone ? <NavDrawer open={drawerOpen} onClose={closeDrawer} /> : null}
