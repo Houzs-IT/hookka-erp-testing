@@ -3,6 +3,7 @@
 // the lifecycle (status transitions) or log a returned defective unit.
 // ---------------------------------------------------------------------------
 import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { statusLabel } from "@/lib/status-labels";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
@@ -254,7 +255,7 @@ export default function ServiceOrderDetailPage() {
             <span
               className={`text-[10px] uppercase px-2 py-0.5 rounded ${STATUS_COLOR[order.status] ?? "bg-[#F4EFE3]"}`}
             >
-              {order.status}
+              {statusLabel(null, order.status)}
             </span>
             {order.mode ? (
               <Badge>{order.mode}</Badge>

@@ -14,6 +14,7 @@
 import { EMAIL_RE, MAIL_DOMAIN, parseAddressList } from "../../../../../api/lib/mail-threading";
 import { classifyCategory, type MailCategory } from "../../../../mail-center/mail-prefs";
 import { deliveryLabel, deliveryTone, type DeliveryStatus } from "../../../../mail-center/mail-delivery";
+import { isRecordId } from "../../../../../lib/status-labels";
 
 export { EMAIL_RE, parseAddressList, classifyCategory, deliveryLabel, deliveryTone };
 export type { MailCategory, DeliveryStatus };
@@ -215,7 +216,8 @@ export function sortDepts(a: string, b: string): number {
 export function deptGroups(addresses: MailAddress[]): { dept: string; mailboxes: MailAddress[] }[] {
   const by = new Map<string, MailAddress[]>();
   for (const a of addresses.filter((x) => x.active)) {
-    const d = (a.assignedDept ?? "").trim() || UNASSIGNED_DEPT;
+    const raw = (a.assignedDept ?? "").trim();
+    const d = raw && !isRecordId(raw) ? raw : UNASSIGNED_DEPT;
     by.set(d, [...(by.get(d) ?? []), a]);
   }
   return [...by.entries()]
@@ -224,7 +226,8 @@ export function deptGroups(addresses: MailAddress[]): { dept: string; mailboxes:
 }
 /** A personal box has a person assigned; a shared box only a department. */
 export const mailboxKind = (a: MailAddress): "Personal" | "Shared" => (a.assignedUserId ? "Personal" : "Shared");
-export const mailboxName = (a: MailAddress): string => a.label?.trim() || a.assignedUserName?.trim() || a.address.split("@")[0];
+export const mailboxName = (a: MailAddress): string =>
+  [a.label, a.assignedUserName, a.address.split("@")[0]].map((v) => v?.trim()).find((v) => v && !isRecordId(v)) || "Unnamed mailbox";
 
 /** SUPER_ADMIN only: canonical shared boxes with no row anywhere (the all=1 list). */
 export function missingCanonical(dept: string, all: MailAddress[] | null): string[] {

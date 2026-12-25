@@ -20,6 +20,7 @@ import { RefreshCw, Loader2, Download, ChevronRight, ChevronDown, Clock, Shoppin
 import type { RowKind, StyledSheet } from "@/lib/styled-xlsx";
 import { WipNeed } from "@/pages/work-orders/WipNeed";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { formatCurrency } from "@/lib/utils";
 
 // ---- API shapes -----------------------------------------------------------
 type Cover =
@@ -887,7 +888,7 @@ export default function MRPPage() {
                                                   <optgroup label="Bound to this material">
                                                     {r.suppliers.map((s) => (
                                                       <option key={s.supplierId} value={s.supplierId}>
-                                                        {s.name}{s.isMain ? " ★" : ""}{s.unitPriceSen ? ` · RM ${(s.unitPriceSen / 100).toFixed(2)}` : ""}
+                                                        {s.name}{s.isMain ? " ★" : ""}{s.unitPriceSen ? ` · ${formatCurrency(s.unitPriceSen)}` : ""}
                                                       </option>
                                                     ))}
                                                   </optgroup>

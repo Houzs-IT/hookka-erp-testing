@@ -24,6 +24,7 @@ import { invalidateCache } from "@/lib/cached-fetch";
 import { str } from "../config/helpers";
 import { mutateJson, refreshList, refreshOne } from "../config/mutate";
 import type { ConfirmSpec } from "../screens/delivery/ui";
+import { statusLabel } from "../../../lib/status-labels";
 
 type Row = Record<string, unknown>;
 export type SoNotify = (text: string, tone: "success" | "error") => void;
@@ -33,6 +34,8 @@ type Cascade = { affectedPoCount?: number; affectedJcCount?: number } | null | u
 type StatusBody = { cascade?: Cascade; blockingItems?: { poNo?: string; departmentName?: string; completedDate?: string }[] };
 type ConfirmBody = { message?: string; details?: { incompleteProducts?: { productCode: string; productName: string }[] } };
 
+const soWords = (s: string) => statusLabel("so", s).toLowerCase();
+
 /** Desktop's toast after a status change: how much the cascade touched, or a plain line. */
 export function statusMessage(target: string, cascade: Cascade): string {
   const po = cascade?.affectedPoCount ?? 0;
@@ -41,9 +44,9 @@ export function statusMessage(target: string, cascade: Cascade): string {
     const parts: string[] = [];
     if (po > 0) parts.push(`${po} production order${po === 1 ? "" : "s"}`);
     if (jc > 0) parts.push(`${jc} job card${jc === 1 ? "" : "s"}`);
-    return `Status → ${target}. ${parts.join(" + ")} updated.`;
+    return `Status → ${soWords(target)}. ${parts.join(" + ")} updated.`;
   }
-  return `Status updated to ${target}.`;
+  return `Status updated to ${soWords(target)}.`;
 }
 
 const dateOf = (v?: string): string => (v ? v.slice(0, 10) : "");
@@ -99,7 +102,7 @@ export function useSalesOrderActions({
       title: "Confirm Sales Order",
       sub: soNumber(doc ?? {}) || undefined,
       lines: [
-        { icon: "list", text: "This will create Production Orders for all line items and change the status to CONFIRMED." },
+        { icon: "list", text: "This will create Production Orders for all line items and change the status to confirmed." },
         { icon: "warning", text: "It starts production and purchasing, so check the order before you continue." },
       ],
       confirmLabel: "Confirm & Create POs",
@@ -161,7 +164,7 @@ export function useSalesOrderActions({
     const target = str(doc ?? {}, "preCancelStatus") || "IN_PRODUCTION";
     const ok = await ask({
       title: "Undo Cancel",
-      lines: [{ icon: "info", text: `This order and the production orders / job cards cancelled with it will be restored. The order returns to ${target}. Completed work was never cancelled and is unaffected.` }],
+      lines: [{ icon: "info", text: `This order and the production orders / job cards cancelled with it will be restored. The order returns to ${soWords(target)}. Completed work was never cancelled and is unaffected.` }],
       confirmLabel: "Undo Cancel",
     });
     if (ok) await changeStatus(target);

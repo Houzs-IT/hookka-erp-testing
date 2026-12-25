@@ -1551,7 +1551,7 @@ export default function ConsignmentNotePage() {
             if (r.ok && j?.queued) queued++;
             else if (!r.ok) {
               console.warn(
-                `[consignment] dispatch notice for ${row.cnNo} failed: HTTP ${r.status}`,
+                `[consignment] dispatch notice for ${row.cnNo} failed with status ${r.status}`,
               );
             }
           } catch (err) {
@@ -4808,11 +4808,11 @@ export default function ConsignmentNotePage() {
                   {(() => {
                     const v = createCNVehicles.find((vv) => vv.id === createCNForm.vehicleId);
                     if (v && typeof v.ratePerTripSen === "number") {
-                      return `RM ${(v.ratePerTripSen / 100).toFixed(2)}`;
+                      return formatCurrency(v.ratePerTripSen);
                     }
                     const p = providersRated.find((pr) => pr.id === createCNForm.providerId);
                     if (p && typeof p.ratePerTripSen === "number") {
-                      return `RM ${(p.ratePerTripSen / 100).toFixed(2)}`;
+                      return formatCurrency(p.ratePerTripSen);
                     }
                     return "—";
                   })()}

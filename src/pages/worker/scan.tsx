@@ -70,6 +70,14 @@ import {
   UNLOCK_REASON_MIN,
   type SequenceLockRefusal,
 } from "@/lib/sequence-unlock";
+import { deptLabel, statusLabel } from "@/lib/status-labels";
+
+// A status with no translation shows its English words, never the key.
+function jobCardStatusText(t: (id: string) => string, status: string): string {
+  const key = `jc.status.${status}`;
+  const text = t(key);
+  return text === key ? statusLabel("jobcard", status) : text;
+}
 
 // The worker sees the reasons in their own language; the value sent to the
 // server stays the English label, so the report groups one vocabulary.
@@ -2486,9 +2494,9 @@ export default function WorkerScanPage() {
         </p>
         <p className="mt-1 text-[11px]">
           <span className="px-1.5 py-0.5 rounded bg-[#F0ECE9] text-[#5A5550] font-semibold">
-            {opt.jobCard.departmentCode}
+            {deptLabel(opt.jobCard.departmentCode)}
           </span>{" "}
-          <span className="text-[#8A8680]">· {opt.jobCard.status}</span>
+          <span className="text-[#8A8680]">· {jobCardStatusText(t, opt.jobCard.status)}</span>
         </p>
       </div>
       <ChevronRight className="h-5 w-5 text-[#8A8680] shrink-0" />
@@ -2741,11 +2749,11 @@ export default function WorkerScanPage() {
             <div className="grid grid-cols-3 gap-2 text-sm">
               <div className="bg-[#F0ECE9] rounded px-3 py-2">
                 <p className="text-[11px] text-[#8A8680] uppercase">{t("me.dept")}</p>
-                <p className="font-semibold">{result.jobCard.departmentCode}</p>
+                <p className="font-semibold">{deptLabel(result.jobCard.departmentCode)}</p>
               </div>
               <div className="bg-[#F0ECE9] rounded px-3 py-2">
                 <p className="text-[11px] text-[#8A8680] uppercase">{t("scan.status")}</p>
-                <p className="font-semibold">{result.jobCard.status}</p>
+                <p className="font-semibold">{jobCardStatusText(t, result.jobCard.status)}</p>
               </div>
               {/* Planned production time for this job card — lets the worker
                   eyeball "this should take ~N min" before committing. The
@@ -2871,7 +2879,7 @@ export default function WorkerScanPage() {
             {wipNameFor(result.jobCard, result.order)}
           </p>
           <p className="text-sm opacity-90 mt-1">
-            {result.order.poNo} · {result.jobCard.departmentCode}
+            {result.order.poNo} · {deptLabel(result.jobCard.departmentCode)}
           </p>
           {result.detail && (
             <p className="text-sm font-semibold opacity-95 mt-1">
@@ -3398,7 +3406,7 @@ export default function WorkerScanPage() {
                           className="grid grid-cols-[auto_1fr_auto] gap-2 py-2 text-sm border-t border-[#F0ECE9] items-center"
                         >
                           <span className="text-[11px] px-1.5 py-0.5 rounded bg-[#F0ECE9] text-[#5A5550] font-semibold whitespace-nowrap">
-                            {r.departmentCode}
+                            {deptLabel(r.departmentCode)}
                           </span>
                           <span
                             className="text-xs truncate"

@@ -33,6 +33,7 @@ import { usePermissions } from "@/lib/use-permission";
 import { visibleModuleGroups, withMenuBadges, withRoleGates, type ModuleGroup } from "../nav";
 import { useMenuBadges } from "../lib/use-menu-badges";
 import { unreadBadgeText, useUnreadNotificationCount } from "../lib/use-unread-count";
+import { statusLabel } from "@/lib/status-labels";
 
 type RailEntry =
   | { kind: "section"; label: string }
@@ -329,7 +330,7 @@ export function LeftRail({
             {displayName}
           </div>
           {role ? (
-            <div style={{ fontSize: 10, color: M.muted }}>{role}</div>
+            <div style={{ fontSize: 10, color: M.muted }}>{statusLabel("role", role)}</div>
           ) : null}
         </div>}
         <button

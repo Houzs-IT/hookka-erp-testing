@@ -28,6 +28,7 @@ import type { OpeningCredits } from "@/lib/aging-opening-credits";
 import { useVirtualRows } from "@/components/ui/virtual-rows";
 import { DeferredBlock } from "@/components/ui/deferred-block";
 import { formatDateTime, formatCurrency, formatDateDMY, formatRM, roundSen, todayYmdMY } from "@/lib/utils";
+import { statusLabel, deptLabel } from "@/lib/status-labels";
 import { docNoFromDescription, monthLabel as drillMonthLabel, shortBankName } from "@/lib/ledger-drill";
 import { comboCandidates, pickAction, pickCandidates, pickState, suggestionFor, PICK_MAX } from "@/lib/bank-pick";
 import { COA_SECTIONS, COA_SECTION_BAND, codeCheck, coaSectionOf, defaultCashFlowFor, groupParentsIn, isPnlType, nextFreeCode, normalBalanceOf } from "@/lib/coa-form";
@@ -3715,9 +3716,7 @@ function JournalsTab({
       label: "Status",
       render: (value, row) => (
         <span className="inline-flex items-center gap-1">
-          <Badge variant="status" status={row.status}>
-            {row.status}
-          </Badge>
+          <Badge variant="status" status={row.status} />
           {row.system ? (
             <>
               <span
@@ -3873,7 +3872,7 @@ function JournalsTab({
               <div className="flex items-center justify-between p-5 border-b border-[#E2DDD8]">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h2 className="text-base font-semibold text-[#1F1D1B]">{sys ? sys.label : "Journal"} {je.entryNo}</h2>
-                  <Badge variant="status" status={je.status}>{je.status}</Badge>
+                  <Badge variant="status" status={je.status} />
                   {sys && <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold bg-[#EEF1F4] text-[#4B5563]">SYSTEM</span>}
                   {sys?.undoneAt && <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold bg-[#F3E8E5] text-[#9A3A2D]">UNDONE</span>}
                   {!sys && state !== "ACTIVE" && <LifecycleBadge state={state} />}
@@ -5581,7 +5580,7 @@ function SupplierDiscountTab() {
                         {n.status === "POSTED" ? (
                           <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium bg-[#EAF3DE] text-[#27500A] border border-[#C0DD97]">POSTED</span>
                         ) : (
-                          <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium bg-[#F3F0EC] text-[#6B7280] border border-[#E2DDD8]">{n.status}</span>
+                          <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium bg-[#F3F0EC] text-[#6B7280] border border-[#E2DDD8]">{statusLabel(null, n.status)}</span>
                         )}
                       </td>
                       <td className="px-3 py-1.5 text-right whitespace-nowrap">
@@ -8567,7 +8566,7 @@ function ApInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
       key: "status", label: "Status", width: "120px",
       render: (_v, r) => (
         <span className="whitespace-nowrap">
-          <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${chip(r)}`}>{r.status}</span>
+          <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${chip(r)}`}>{statusLabel(null, r.status)}</span>
           {r.status === "OPEN" && r.partyId && (
             // Houzs "Record payment": opens New AP Payment with this creditor picked and the bill ticked.
             <Link to={payHref(r)} className="ml-2 text-[11px] underline decoration-dotted text-[#6B5C32] hover:text-[#1F1D1B]">pay</Link>
@@ -15209,7 +15208,7 @@ function LaborTab({ accounts }: { accounts: ChartOfAccount[] }) {
                 <tbody>
                   {data.byDept.map((d) => (
                     <tr key={d.departmentCode}>
-                      <td className="px-3 py-1.5">{d.departmentCode}</td>
+                      <td className="px-3 py-1.5">{deptLabel(d.departmentCode)}</td>
                       <td className="px-3 py-1.5 text-xs"><span className="tabular-nums text-[#6B7280] mr-1">{d.account}</span>{d.accountName}</td>
                       <td className="px-3 py-1.5 text-right tabular-nums">{d.workers}</td>
                       <td className="px-3 py-1.5 text-right tabular-nums">{formatCurrency(d.costSen)}</td>

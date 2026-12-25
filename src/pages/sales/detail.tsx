@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate, formatDateTime, todayYmdMY } from "@/lib/utils";
+import { statusLabel } from "@/lib/status-labels";
 import {
   Trash2, Download, Edit, Copy,
   CheckCircle2, Truck, FileText, XCircle, PauseCircle, PlayCircle, X,
@@ -1042,9 +1043,9 @@ export default function SalesOrderDetailPage() {
         if (cascade.affectedJcCount > 0) {
           parts.push(`${cascade.affectedJcCount} job card${cascade.affectedJcCount === 1 ? "" : "s"}`);
         }
-        toast.success(`Status → ${newStatus}. ${parts.join(" + ")} updated.`);
+        toast.success(`Status → ${statusLabel("so", newStatus).toLowerCase()}. ${parts.join(" + ")} updated.`);
       } else {
-        toast.success(`Status updated to ${newStatus}.`);
+        toast.success(`Status updated to ${statusLabel("so", newStatus).toLowerCase()}.`);
       }
       fetchOrder(); // Refresh all data including status history
     } else {
@@ -1605,7 +1606,7 @@ export default function SalesOrderDetailPage() {
                 variant="primary" size="sm" disabled={updating}
                 onClick={() => openConfirm(
                   "Confirm Sales Order",
-                  "This will create Production Orders for all line items and change the status to CONFIRMED. Proceed?",
+                  "This will create Production Orders for all line items and change the status to confirmed. Proceed?",
                   "Confirm & Create POs",
                   () => { void confirmOrder(); },
                 )}
@@ -1704,7 +1705,7 @@ export default function SalesOrderDetailPage() {
                     (order.preCancelStatus as SOStatus) || "IN_PRODUCTION";
                   openConfirm(
                     "Undo Cancel",
-                    `This order and the production orders / job cards cancelled with it will be restored. The order returns to ${undoTarget}. Completed work was never cancelled and is unaffected.`,
+                    `This order and the production orders / job cards cancelled with it will be restored. The order returns to ${statusLabel("so", undoTarget).toLowerCase()}. Completed work was never cancelled and is unaffected.`,
                     "Undo Cancel",
                     () => updateStatus(undoTarget),
                   );

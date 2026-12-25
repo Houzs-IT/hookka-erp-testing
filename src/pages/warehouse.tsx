@@ -1,4 +1,5 @@
 import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { statusLabel } from "@/lib/status-labels";
 import { useState, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -903,7 +904,7 @@ ${tilesHtml}
             <div className="space-y-3 text-sm">
               <div className="flex justify-between">
                 <span className="text-[#6B7280]">Status</span>
-                <Badge>{selectedSlot.status}</Badge>
+                <Badge>{statusLabel(null, selectedSlot.status)}</Badge>
               </div>
 
               {/* ----- Contents: what's currently IN this rack (collapsed by default) ----- */}
@@ -1066,7 +1067,7 @@ ${tilesHtml}
             </div>
             <div className="flex items-center justify-between mb-4">
               <span className="text-sm text-[#6B7280]">Status</span>
-              <Badge>{emptyRackMenu.status}</Badge>
+              <Badge>{statusLabel(null, emptyRackMenu.status)}</Badge>
             </div>
             <div className="space-y-2">
               <Button

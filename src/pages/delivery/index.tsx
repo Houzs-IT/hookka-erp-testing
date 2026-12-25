@@ -19,6 +19,7 @@ import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabValueSen, type StatusTabSpec } from "@/lib/status-tab-strip";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { statusLabel } from "@/lib/status-labels";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { buildDoDetailListingAoa } from "@/lib/doc-detail-listings";
 import { DocImportDialog } from "@/components/doc-import-dialog";
@@ -5832,12 +5833,12 @@ export default function DeliveryPage() {
                     const v = createDialogVehicles.find((vv) => vv.id === createDOForm.vehicleId);
                     if (v) {
                       const cost = v.ratePerTripSen + Math.max(0, drops - 1) * v.ratePerExtraDropSen;
-                      return `RM ${(cost / 100).toFixed(2)}`;
+                      return formatCurrency(cost);
                     }
                     const p = providers.find((pr) => pr.id === createDOForm.driverId);
                     if (!p) return "—";
                     const cost = p.ratePerTripSen + Math.max(0, drops - 1) * p.ratePerExtraDropSen;
-                    return `RM ${(cost / 100).toFixed(2)}`;
+                    return formatCurrency(cost);
                   })()}
                 </span>
               </div>
@@ -6036,7 +6037,7 @@ export default function DeliveryPage() {
                       ? v.ratePerTripSen
                       : providers.find((pr) => pr.id === createDOForm.driverId)?.ratePerTripSen;
                     if (!n || perTripSen == null) return "—";
-                    return `${n} DO × RM ${(perTripSen / 100).toFixed(2)} = RM ${((n * perTripSen) / 100).toFixed(2)}`;
+                    return `${n} DO × ${formatCurrency(perTripSen)} = ${formatCurrency(n * perTripSen)}`;
                   })()}
                 </span>
               </div>
@@ -7345,7 +7346,7 @@ export default function DeliveryPage() {
                               variant="status"
                               status={p.status === "ACTIVE" ? "ACTIVE" : p.status === "ON_LEAVE" ? "WARNING" : "INACTIVE"}
                             >
-                              {p.status}
+                              {statusLabel(null, p.status)}
                             </Badge>
                           </td>
                           <td className="px-4 py-2 text-right">

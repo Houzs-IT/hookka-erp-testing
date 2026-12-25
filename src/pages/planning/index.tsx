@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatDate, formatHours } from "@/lib/utils";
+import { statusLabel } from "@/lib/status-labels";
 import {
   Factory,
   TrendingUp,
@@ -3956,7 +3957,7 @@ function DrilldownModal(props: {
               </td>
               <td className="px-4 py-2 text-[#4B5563]">{r.wipLabel ?? "—"}</td>
               <td className="px-4 py-2 text-[#4B5563]">{r.customerName}</td>
-              <td className="px-4 py-2 text-[10px] text-[#6B7280]">{r.status}</td>
+              <td className="px-4 py-2 text-[10px] text-[#6B7280]">{statusLabel(null, r.status)}</td>
               <td className="px-4 py-2 text-right font-medium text-[#1F1D1B] tabular-nums">{formatHours(r.minutes)}</td>
             </tr>
           ))}

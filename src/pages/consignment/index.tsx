@@ -16,6 +16,7 @@ import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabValueSen } from "@/lib/status-tab-strip";
 import { formatCurrency, cn, todayYmdMY } from "@/lib/utils";
+import { statusLabel } from "@/lib/status-labels";
 import { getPrimarySoCategory } from "@/lib/so-category";
 import { buildCoDetailListingAoa } from "@/lib/doc-detail-listings";
 import { Plus, ShoppingCart, Download, Filter, X, Eye, Pencil, Printer, Truck, FileText, ClipboardList, RefreshCw, CheckCircle, ScanLine } from "lucide-react";
@@ -1012,7 +1013,7 @@ export default function SalesPage() {
                       </div>
                       <div>
                         <span className="text-[#9CA3AF]">Status</span>
-                        <p><Badge variant="status" status={matchedDO.status}>{matchedDO.status}</Badge></p>
+                        <p><Badge variant="status" status={matchedDO.status}>{statusLabel("delivery", matchedDO.status)}</Badge></p>
                       </div>
                       <div>
                         <span className="text-[#9CA3AF]">Customer</span>

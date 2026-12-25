@@ -41,6 +41,7 @@ import {
   X,
 } from "lucide-react";
 import { todayYmdMY } from "@/lib/utils";
+import { statusLabel } from "@/lib/status-labels";
 
 // ── API response types (mirror src/api/lib/compliance-report.ts) ────────────
 
@@ -850,7 +851,7 @@ function buildHookkaArticles(
       headline: `${counts.soNoInvoice} Delivered Sale${plS(counts.soNoInvoice)} Still Awaiting an Invoice`,
       lead: `Delivered orders that haven't been billed yet — revenue waiting to be booked. (RM0 service orders excluded.)`,
       count: counts.soNoInvoice, score: 820 + counts.soNoInvoice,
-      records: rows.slice(0, 4).map((r) => ({ primary: r.companySOId, secondary: `${r.customerName} · ${r.status}`, to: `/sales/${r.id}`, tag: r.days ? `${r.days}d` : undefined })),
+      records: rows.slice(0, 4).map((r) => ({ primary: r.companySOId, secondary: `${r.customerName} · ${statusLabel("so", r.status)}`, to: `/sales/${r.id}`, tag: r.days ? `${r.days}d` : undefined })),
       total: rows.length, moreTo: "/sales",
     });
   }
@@ -883,7 +884,7 @@ function buildHookkaArticles(
       headline: `${counts.soNoDo} Sales Order${plS(counts.soNoDo)} Without a Delivery Order`,
       lead: `Confirmed sales that haven't been turned into a delivery order yet.`,
       count: counts.soNoDo, score: 640 + counts.soNoDo,
-      records: rows.slice(0, 4).map((r) => ({ primary: r.companySOId, secondary: `${r.customerName} · ${r.status}`, to: `/sales/${r.id}`, tag: r.days ? `${r.days}d` : undefined })),
+      records: rows.slice(0, 4).map((r) => ({ primary: r.companySOId, secondary: `${r.customerName} · ${statusLabel("so", r.status)}`, to: `/sales/${r.id}`, tag: r.days ? `${r.days}d` : undefined })),
       total: rows.length, moreTo: "/sales",
     });
   }
@@ -1623,7 +1624,7 @@ export default function DailyReportPage() {
                       </Td>
                       <Td>{r.customerName || "—"}</Td>
                       <Td>
-                        <Badge variant="status" status={r.status} />
+                        <Badge variant="status" status={r.status}>{statusLabel("so", r.status)}</Badge>
                       </Td>
                       <Td right>
                         {typeof r.days === "number" ? (
@@ -1674,7 +1675,7 @@ export default function DailyReportPage() {
                       </Td>
                       <Td>{r.customerName || "—"}</Td>
                       <Td>
-                        <Badge variant="status" status={r.status} />
+                        <Badge variant="status" status={r.status}>{statusLabel("so", r.status)}</Badge>
                       </Td>
                       <Td right>
                         {typeof r.days === "number" ? (

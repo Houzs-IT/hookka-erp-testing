@@ -440,9 +440,7 @@ export default function CreditNotesPage() {
       label: "Status",
       type: "status",
       render: (_value, row) => (
-        <Badge variant="status" status={row.status}>
-          {row.status}
-        </Badge>
+        <Badge variant="status" status={row.status} />
       ),
     },
   ], []);

@@ -41,6 +41,7 @@ import { DeptDayCard, type DeptDay } from "./dept-day-card";
 import { OutsourceTaskTile } from "./outsource-task-tile";
 import { fmtHours } from "./hours-model";
 import { ask, isLastAsked, replyOrder, takeUnlessOlder } from "./reply-order";
+import { deptLabel } from "@/lib/status-labels";
 
 // workerFetch handles auth + 401 redirect, but we still want runtime-typed
 // JSON parsing on top — cast through a passthrough envelope schema.
@@ -1013,7 +1014,7 @@ export default function WorkerHomePage() {
         <p className="text-sm text-[#5A5550]">{t("home.hello")},</p>
         <h1 className="text-xl font-bold leading-tight">{displayName}</h1>
         <p className="text-xs text-[#8A8680]">
-          {data.worker.empNo} · {data.worker.departmentCode}
+          {data.worker.empNo} · {deptLabel(data.worker.departmentCode)}
         </p>
       </div>
 
@@ -1319,7 +1320,7 @@ export default function WorkerHomePage() {
               >
                 <span className="flex items-center gap-1.5 text-[#1F1D1B]">
                   <CheckCircle2 className="h-4 w-4 text-[#3E6570]" />
-                  {code}
+                  {deptLabel(code)}
                 </span>
                 <span className="font-semibold">{n}</span>
               </div>
@@ -1477,7 +1478,7 @@ export default function WorkerHomePage() {
                       {fmtDay(c.completedDate || "")}
                     </span>
                     <span className="text-[11px] px-1.5 py-0.5 rounded bg-[#F0ECE9] text-[#5A5550] font-semibold whitespace-nowrap">
-                      {c.departmentCode}
+                      {deptLabel(c.departmentCode)}
                     </span>
                     <span className="flex-1 min-w-0 truncate tabular-nums text-xs text-[#5A5550]">
                       {c.orderPoNo}

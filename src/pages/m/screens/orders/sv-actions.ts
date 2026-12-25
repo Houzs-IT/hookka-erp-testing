@@ -7,6 +7,7 @@
 //   Override edit lock is NOT supported (server ignores overrideToken) — there is no such action.
 // Permissions are the strings the server checks; the server enforces regardless.
 
+import { statusLabel, deptLabel } from "../../../../lib/status-labels";
 export type SvActionKey =
   | "confirm" | "create-delivery" | "generate-invoice" | "resume" | "undo-cancel"
   | "edit" | "hold" | "cancel" | "clone" | "files" | "pdf" | "delete"
@@ -83,7 +84,7 @@ export function svEditLockMessage(e: SvEligibility, lockReason?: string | null):
   if (lockReason) return lockReason;
   if (!e || e.editable !== false) return "";
   if (e.reason === "production_started") {
-    return `Cannot edit — ${e.startedDept || e.startedDeptCode || "A department"} has started production (job card status: ${e.jcStatus || "in progress"})`;
+    return `Cannot edit — ${e.startedDept || (e.startedDeptCode ? deptLabel(e.startedDeptCode) : "A department")} has started production (job card status: ${statusLabel("jobcard", e.jcStatus).toLowerCase() || "in progress"})`;
   }
   if (e.reason === "status") return "Cannot edit — this order's status no longer allows edits.";
   return "Cannot edit this order right now.";

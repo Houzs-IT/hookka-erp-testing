@@ -9,6 +9,7 @@ import { useSeriesToggle } from "./use-series-toggle";
 import { CC_AXIS_LINE, CC_TICK, fmtN, fmtRMAxis, monthLabel, shiftMonth, widgetPeriod, ymd, type Period } from "./dashboard-shared-lib";
 import { parseDashPeriod } from "../../api/lib/dash-period";
 import type { Overview } from "./dashboard-widgets-lib";
+import { statusLabel } from "@/lib/status-labels";
 
 // ---------------------------------------------------------------------------
 // Purchasing (owner 2026-10-17: "再帮我优化一下，看还有什么数据可以支撑进来").
@@ -247,7 +248,7 @@ export function PurchasingPanel({ period }: { period: Period }) {
                   <>
                     <thead><tr className="sticky top-0 bg-white text-left text-[10.5px] uppercase tracking-wide text-[#9CA3AF] shadow-[inset_0_-1px_0_#E2DDD8]"><th className="py-1.5">Date</th><th className="py-1.5">PI</th><th className="py-1.5">Supplier</th><th className="py-1.5">Status</th><th className="py-1.5 text-right">Amount</th></tr></thead>
                     <tbody>{calc.periodPis.map((p, i) => (
-                      <tr key={(p.piNo ?? "") + i} className="border-b border-[#F0ECE6]"><td className="py-1.5 text-[#6B7280]">{String(p.invoiceDate ?? "").slice(0, 10)}</td><td className="py-1.5 font-mono">{p.piNo ?? "—"}</td><td className="py-1.5">{p.supplierName ?? "—"}</td><td className="py-1.5 text-[#6B7280]">{p.status}</td><td className="py-1.5 text-right tabular-nums font-semibold">{rm(Number(p.amountSen) || 0)}</td></tr>
+                      <tr key={(p.piNo ?? "") + i} className="border-b border-[#F0ECE6]"><td className="py-1.5 text-[#6B7280]">{String(p.invoiceDate ?? "").slice(0, 10)}</td><td className="py-1.5 font-mono">{p.piNo ?? "—"}</td><td className="py-1.5">{p.supplierName ?? "—"}</td><td className="py-1.5 text-[#6B7280]">{statusLabel(null, p.status)}</td><td className="py-1.5 text-right tabular-nums font-semibold">{rm(Number(p.amountSen) || 0)}</td></tr>
                     ))}</tbody>
                   </>
                 )}
@@ -265,7 +266,7 @@ export function PurchasingPanel({ period }: { period: Period }) {
                     <tbody>
                       {!poResp && <tr><td colSpan={5} className="py-6 text-center text-[#9CA3AF]">Loading…</td></tr>}
                       {(poResp?.data ?? []).filter((o) => !["RECEIVED", "CLOSED", "CANCELLED"].includes(o.status)).sort((a, b) => String(b.orderDate).localeCompare(String(a.orderDate))).map((o, i) => (
-                        <tr key={(o.poNo ?? "") + i} className="border-b border-[#F0ECE6]"><td className="py-1.5 font-mono">{o.poNo ?? "—"}</td><td className="py-1.5">{o.supplierName ?? "—"}</td><td className="py-1.5 text-[#6B7280]">{String(o.orderDate ?? "").slice(0, 10)}</td><td className="py-1.5 text-[#6B7280]">{o.status}</td><td className="py-1.5 text-right tabular-nums font-semibold">{rm(Number(o.totalSen) || 0)}</td></tr>
+                        <tr key={(o.poNo ?? "") + i} className="border-b border-[#F0ECE6]"><td className="py-1.5 font-mono">{o.poNo ?? "—"}</td><td className="py-1.5">{o.supplierName ?? "—"}</td><td className="py-1.5 text-[#6B7280]">{String(o.orderDate ?? "").slice(0, 10)}</td><td className="py-1.5 text-[#6B7280]">{statusLabel(null, o.status)}</td><td className="py-1.5 text-right tabular-nums font-semibold">{rm(Number(o.totalSen) || 0)}</td></tr>
                       ))}
                     </tbody>
                   </>

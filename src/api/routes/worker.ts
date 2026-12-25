@@ -92,6 +92,7 @@ import { loadDeptCompletedByDay, usualDays } from "../lib/dept-completed";
 import { cached } from "../lib/kv-cache";
 import { loadHolidaySet } from "../lib/agent-learning";
 import { dayRange, leaveWords, tellDeciders } from "../lib/worker-request-notice";
+import { operatorSafeError } from "../../lib/humanize-error";
 
 const app = new Hono<Env>();
 
@@ -4644,7 +4645,8 @@ app.post("/rack-bulk-stock-in", async (c) => {
 
     return c.json({ ok: true, count: items.length });
   } catch (error) {
-    return c.json({ ok: false, error: String(error) }, 500);
+    console.error("rack-bulk-stock-in failed", error);
+    return c.json({ ok: false, error: operatorSafeError(error, "Stock-in failed, please retry") }, 500);
   }
 });
 

@@ -39,6 +39,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { formatCurrency, formatDate, formatDateDMY, formatHours, formatRM, roundSen, distributeRoundSen, todayYmdMY } from "@/lib/utils";
+import { statusLabel, deptLabel } from "@/lib/status-labels";
 import { printReport, type PrintColumn, type PrintCard, type PrintSection } from "@/lib/print-report";
 import { normalizePaymentMethod, paymentDestinationLabel } from "@/lib/payment-method";
 import { EmployeeDrawer, type EmployeeDraft } from "@/components/employee-drawer";
@@ -5956,7 +5957,7 @@ function EmployeeDetailTab({
       sortable: true,
       render: (_v, row) => (
         <span className="inline-flex items-center rounded-full bg-[#F0ECE9] px-2 py-0.5 text-xs font-medium text-[#6B5C32]">
-          {row.deptCode}
+          {deptLabel(row.deptCode)}
         </span>
       ),
     },
@@ -7650,7 +7651,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
     }
   };
 
-  const fmtSen = (sen: number) => `RM ${(sen / 100).toFixed(2)}`;
+  const fmtSen = (sen: number) => formatCurrency(sen);
   // The sum behind the "Hourly Rate" figure, as the engine did it: the day rate
   // (salary ÷ days, or a per-day person's agreed rate) ÷ the hour divisor the
   // month-end pay rules give (lunch in or out per the mode). A per-day person
@@ -8050,7 +8051,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
                         <td className="h-10 px-3 text-right font-bold text-[#6B5C32] whitespace-nowrap" title="Gross + employer EPF / SOCSO / EIS — what this worker costs the company. An advance does NOT reduce it; it only reduces what is still handed over, which is Net Pay.">{formatCurrency(r.grossPay + r.epfEmployer + r.socsoEmployer + r.eisEmployer)}</td>
                         <td className="h-10 px-2 text-center">
                           <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${getStatusStyle(r.status)}`}>
-                            {r.status}
+                            {statusLabel(null, r.status)}
                           </span>
                         </td>
                         <td className="h-10 px-2 text-center">
@@ -11010,7 +11011,7 @@ function LeaveManagementTab({ workers }: { workers: Worker[] }) {
                       <td className="h-10 px-3 text-center font-medium">{r.days}</td>
                       <td className="h-10 px-3 text-center">
                         <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${getLeaveStatusStyle(r.status)}`}>
-                          {r.status}
+                          {statusLabel(null, r.status)}
                         </span>
                       </td>
                       <td className="h-10 px-3 text-[#4B5563] max-w-[200px] truncate">{r.reason}</td>

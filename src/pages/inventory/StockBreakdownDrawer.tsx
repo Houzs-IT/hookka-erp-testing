@@ -48,6 +48,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
+import { statusLabel } from "@/lib/status-labels";
 import {
   DEFAULT_BREAKDOWN_SECTIONS,
   panelNotices,
@@ -494,7 +495,7 @@ function FgLotsTable({
             </td>
             <td className={TD}>
               <span className="text-[11px] px-1.5 py-0.5 rounded bg-[#F0EDE9] text-[#6B7280]">
-                {l.status}
+                {statusLabel(null, l.status)}
               </span>
             </td>
           </tr>

@@ -55,6 +55,7 @@ import {
   selectDocData,
   selectFromListById,
 } from "./helpers";
+import { statusLabel, deptLabel } from "@/lib/status-labels";
 
 // ---------------------------------------------------------------------------
 // Detail helpers — terse field-grid + line-item + flow builders shared across
@@ -955,7 +956,7 @@ const invoiceDetail: DetailConfig = {
         rows: pays.map((p, i) => ({
           id: str(p, "id") || `pay-${i}`,
           title: money(num(p, "amountSen")),
-          subLine: [dateOnly(p, "date"), str(p, "method"), str(p, "reference")]
+          subLine: [dateOnly(p, "date"), methodLabel(str(p, "method")), str(p, "reference")]
             .filter(Boolean)
             .join(" · ") || undefined,
           icon: "file-text" as const,
@@ -1525,8 +1526,8 @@ const productionDetail: DetailConfig = {
     if (!Array.isArray(jcs)) return [];
     return (jcs as RawRow[]).map((jc, i) => ({
       id: str(jc, "id") || String(i),
-      title: str(jc, "departmentName", "departmentCode") || "Department",
-      subLine: str(jc, "status") || undefined,
+      title: str(jc, "departmentName", "departmentCode") ? deptLabel(str(jc, "departmentName", "departmentCode")) : "Department",
+      subLine: statusLabel("jobcard", str(jc, "status")) || undefined,
       meta1: { label: "Progress", value: `${num(jc, "progress")}%` },
     }));
   },
@@ -2762,7 +2763,7 @@ const employeeDetail: DetailConfig = {
           return {
             id: str(a, "id") || dateOnly(a, "date"),
             title: dateOnly(a, "date") || "—",
-            subLine: `${status} · ${inOut}`,
+            subLine: `${statusLabel("attendance", status)} · ${inOut}`,
             icon: "file-text" as const,
           };
         }),
@@ -2964,7 +2965,7 @@ export const payslipsConfig: ModuleConfig = {
         id: str(r, "id"),
         code: str(r, "period") || thisPeriod(),
         title: str(r, "employeeName") || "—",
-        subLine: str(r, "departmentCode") || undefined,
+        subLine: statusLabel("department", str(r, "departmentCode")) || undefined,
         meta1: { label: "Amount", value: money(num(r, "netPay", "netPaySen")) },
       }),
       columns: [
@@ -3307,7 +3308,7 @@ export const customerDetail: DetailConfig = {
         rows: sos.slice(0, 20).map((s) => ({
           id: str(s, "id", "companySO"),
           title: soNumber(s) || "—",
-          subLine: [shortDate(dateOnly(s, "companySODate")), str(s, "status")].filter(Boolean).join(" · ") || undefined,
+          subLine: [shortDate(dateOnly(s, "companySODate")), statusLabel("so", str(s, "status"))].filter(Boolean).join(" · ") || undefined,
           trailing: money(num(s, "totalSen")),
           href: `/m/sales/${encodeURIComponent(str(s, "id", "companySO"))}`,
           icon: "file-text" as const,
@@ -3325,7 +3326,7 @@ export const customerDetail: DetailConfig = {
         rows: invs.slice(0, 20).map((i) => ({
           id: str(i, "id", "invoiceNo"),
           title: str(i, "invoiceNo") || "—",
-          subLine: [shortDate(dateOnly(i, "dueDate")), str(i, "status")].filter(Boolean).join(" · ") || undefined,
+          subLine: [shortDate(dateOnly(i, "dueDate")), statusLabel("invoice", str(i, "status"))].filter(Boolean).join(" · ") || undefined,
           trailing: money(num(i, "totalSen")),
           href: `/m/invoices/${encodeURIComponent(str(i, "id", "invoiceNo"))}`,
           icon: "file-text" as const,
@@ -3519,7 +3520,7 @@ const supplierDetail: DetailConfig = {
         rows: pos.slice(0, 20).map((p) => ({
           id: str(p, "id", "poNo"),
           title: str(p, "poNo") || "—",
-          subLine: [shortDate(dateOnly(p, "orderDate")), str(p, "status")].filter(Boolean).join(" · ") || undefined,
+          subLine: [shortDate(dateOnly(p, "orderDate")), statusLabel(null, str(p, "status"))].filter(Boolean).join(" · ") || undefined,
           trailing: money(num(p, "totalSen")),
           href: `/m/procurement/${encodeURIComponent(str(p, "id", "poNo"))}`,
           icon: "package" as const,
@@ -3653,7 +3654,7 @@ const productDetail: DetailConfig = {
         title: `Dept Working Times · ${dwts.length}`,
         rows: dwts.map((w) => ({
           id: str(w, "id") || str(w, "departmentCode"),
-          title: str(w, "departmentCode") || "Department",
+          title: str(w, "departmentCode") ? deptLabel(str(w, "departmentCode")) : "Department",
           subLine: str(w, "category") || undefined,
           trailing: `${num(w, "minutes")} min`,
           icon: "file-text" as const,
@@ -4068,7 +4069,7 @@ const threePlDetail: DetailConfig = {
         rows: fleetRows.map((v) => ({
           id: v.id,
           title: v.vehicleNo,
-          subLine: [v.vehicleType, v.status].filter(Boolean).join(" · ") || undefined,
+          subLine: [v.vehicleType, statusLabel(null, v.status)].filter(Boolean).join(" · ") || undefined,
           trailing: v.capacityM3 ? `${v.capacityM3} m³` : undefined,
           icon: "package" as const,
         })),

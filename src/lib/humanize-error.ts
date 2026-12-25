@@ -111,6 +111,13 @@ function extract(err: unknown): { status?: number; candidate: string } {
           ? e.error
           : "";
   }
+  // A cancelled request (AbortController / timeout) is a timeout to the person.
+  if (
+    (err as { name?: unknown } | null)?.name === "AbortError" ||
+    /signal is aborted|\bAbortError\b|\b(operation|request) (was |has been )?aborted\b/i.test(candidate)
+  ) {
+    return { status: 408, candidate: "" };
+  }
   // Recover a status the error object didn't carry but its text reveals — e.g.
   // a raw `throw new Error("HTTP 500 ...")` or "503 from /api/x",
   // or the browser's own network-failure message ("Failed to fetch").

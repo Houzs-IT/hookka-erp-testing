@@ -12,6 +12,7 @@ import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/ca
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { todayYmdMY } from "@/lib/utils";
+import { statusLabel } from "@/lib/status-labels";
 import {
   computeCasePipeline,
   CASE_PIPELINE_STEPS,
@@ -497,7 +498,7 @@ export default function ServiceCaseDetailPage() {
           <span
             className={`text-[10px] uppercase px-2 py-0.5 rounded ${STATUS_COLOR[caseDetail.status] ?? "bg-[#F4EFE3]"}`}
           >
-            {caseDetail.status}
+            {statusLabel(null, caseDetail.status)}
           </span>
         }
         subtitle={
@@ -860,7 +861,7 @@ export default function ServiceCaseDetailPage() {
                     <td className="py-2 px-3 text-xs">
                       {o.isSv ? "SV" : (o.mode ?? <span className="text-[#9CA3AF]">pending</span>)}
                     </td>
-                    <td className="py-2 px-3 text-xs">{o.status}</td>
+                    <td className="py-2 px-3 text-xs">{statusLabel(null, o.status)}</td>
                     <td className="py-2 px-3 text-xs text-[#6B7280]">
                       {dateLabel(o.createdAt)}
                     </td>

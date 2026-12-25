@@ -27,7 +27,7 @@ test("production_started locks edit with the server wording; no override action 
   const elig = { editable: false, reason: "production_started", startedDept: "Sewing", jcStatus: "IN_PROGRESS" };
   const p = svActionPlan({ status: "IN_PRODUCTION", perms: all, eligibility: elig });
   const edit = p.menu.find((m) => m.key === "edit");
-  assert.equal(edit.lockedReason, "Cannot edit — Sewing has started production (job card status: IN_PROGRESS)");
+  assert.equal(edit.lockedReason, "Cannot edit — Sewing has started production (job card status: in progress)");
   assert.ok(!keys(p).some((k) => /override/.test(k)));
   assert.equal(svEditLockMessage({ editable: true }), "");
 });

@@ -10,6 +10,7 @@
 // is a UX nicety; the truth lives in the API.
 // ---------------------------------------------------------------------------
 import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { statusLabel } from "@/lib/status-labels";
 import { useMemo, useState, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useNavigate } from "react-router-dom";
@@ -272,7 +273,7 @@ export default function ServiceOrdersListPage() {
                         <span
                           className={`text-[10px] uppercase px-2 py-0.5 rounded ${STATUS_COLOR[o.status] ?? "bg-[#F4EFE3]"}`}
                         >
-                          {o.status}
+                          {statusLabel(null, o.status)}
                         </span>
                       </td>
                       <td className="py-2 px-2 text-right font-mono text-xs">
