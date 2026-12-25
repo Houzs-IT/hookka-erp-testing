@@ -27,6 +27,7 @@ type Props = {
   reasons: { value: string; label: string }[];
   busy: boolean;
   ready: number;
+  canSave: boolean;
   onKind: (uid: string, kind: PhoneRow["kind"]) => void;
   onPatch: (uid: string, patch: { itemId?: string; direction?: "IN" | "OUT"; qty?: string; unitCost?: string; reason?: string; notes?: string }) => void;
   onList: (uid: string, key: string, value: string) => void;
@@ -146,7 +147,8 @@ export function AdjustmentsPhone(p: Props) {
           {p.onSet && <button type="button" className={`${secondary} flex-1`} disabled={p.busy} onClick={p.onSet}>Add a whole set</button>}
         </div>
       )}
-      <button type="button" className="min-h-12 w-full rounded-lg bg-[#6B5C32] text-base font-bold text-white disabled:opacity-40" disabled={p.busy || p.ready === 0} onClick={p.onSave}>
+      {!p.canSave && <div className="text-sm font-semibold text-[#8A6A12]">Your account can look but not save. Ask a Super Admin if you need to.</div>}
+      <button type="button" className="min-h-12 w-full rounded-lg bg-[#6B5C32] text-base font-bold text-white disabled:opacity-40" disabled={p.busy || !p.canSave || p.ready === 0} onClick={p.onSave}>
         {p.busy ? "Saving..." : p.ready > 1 ? `Save ${p.ready} items` : "Save"}
       </button>
 

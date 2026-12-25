@@ -31,6 +31,7 @@ import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { Plus, Trash2, History, Save } from "lucide-react";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { onPhonePage } from "@/lib/phone-page";
+import { usePermissions } from "@/lib/use-permission";
 import { InfoNote } from "@/components/ui/info-note";
 import { AdjustmentsPhone, type PhoneRow } from "./adjustments-phone";
 import type { FinishedPiece } from "@/lib/order-piece-types";
@@ -214,6 +215,7 @@ export default function StockAdjustmentsPage() {
   const [rows, setRows] = useState<DraftRow[]>([newDraftRow()]);
   const [submitting, setSubmitting] = useState(false);
   const [phone] = useState(onPhonePage);
+  const { hasPermission } = usePermissions();
   const [damaged, setDamaged] = useState(false);
   const [adding, setAdding] = useState(false);
   /** OUT rows that need pieces of orders: asked before anything is saved. */
@@ -589,6 +591,7 @@ export default function StockAdjustmentsPage() {
           reasons={REASON_OPTIONS.map((r) => (r.value === "COUNT_CORRECTION" ? { ...r, label: "Count correction" } : r))}
           busy={submitting}
           ready={readyCount}
+          canSave={hasPermission("inventory", "create")}
           onKind={onChangeType}
           onPatch={(uid, p) => patchRow(uid, { ...(p as Partial<DraftRow>), status: "draft", errorMsg: undefined })}
           onList={(uid, key, value) => {
