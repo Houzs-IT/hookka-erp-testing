@@ -16,6 +16,9 @@
 //   service-cases       case id       the case row (fields and status)
 //   customer-products   cp id         the customer's price rows for that product
 //   organisations       org id        the organisation row
+//   customers           customer id   the customer row
+//   suppliers           supplier id   the supplier row
+//   consignment-orders  CO id         the CO row (edits, hub, confirm / cancel)
 //   employee-advances   advance id    the advance row (money advanced to staff)
 //   kv-config           key           the stored setting
 // ---------------------------------------------------------------------------
@@ -384,6 +387,12 @@ export function registerEntityAudit(app: Hono<Env>): void {
 
   // Organisations, staff advances and settings, one row each.
   app.use("/api/organisations/:id", watchWrites(["PATCH", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "organisations", "organisations", "id", c.req.param("id") ?? "")] }))));
+  app.use("/api/customers/:id", watchWrites(["PUT", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "customers", "customers", "id", c.req.param("id") ?? "")] }))));
+  app.use("/api/suppliers/:id", watchWrites(["PUT", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "suppliers", "suppliers", "id", c.req.param("id") ?? "")] }))));
+  app.use("/api/consignment-orders/:id", watchWrites(["PUT", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "consignment-orders", "consignment_orders", "id", c.req.param("id") ?? "")] }))));
+  app.use("/api/consignment-orders/:id/hub", watchWrites(["PATCH"], plan((c) => ({ watches: [rowWatch(db(c), "consignment-orders", "consignment_orders", "id", c.req.param("id") ?? "")], action: "hub" }))));
+  for (const coAct of ["confirm", "cancel"] as const)
+    app.use(`/api/consignment-orders/:id/${coAct}`, watchWrites(["POST"], plan((c) => ({ watches: [rowWatch(db(c), "consignment-orders", "consignment_orders", "id", c.req.param("id") ?? "")], action: coAct }))));
   app.use("/api/employee-advances/:id", watchWrites(["PUT", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "employee-advances", "employee_advances", "id", c.req.param("id") ?? "")] }))));
   app.use("/api/kv-config/:key", watchWrites(["PUT"], plan((c) => ({ watches: [rowWatch(db(c), "kv-config", "kv_config", "key", c.req.param("key") ?? "")] }))));
 

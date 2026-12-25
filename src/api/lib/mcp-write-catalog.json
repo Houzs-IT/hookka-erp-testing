@@ -4428,7 +4428,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -4460,7 +4460,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
      "consignment_order_items",
@@ -4541,7 +4541,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
      "(dynamic)"
@@ -5189,7 +5189,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/customers/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -5227,7 +5227,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/customers/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
      "delivery_hubs"
@@ -16851,7 +16851,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/suppliers/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -16905,7 +16905,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/suppliers/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
      "supplier_materials"
