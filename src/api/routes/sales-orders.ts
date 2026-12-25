@@ -3033,7 +3033,7 @@ app.get("/:id", async (c) => {
     c.var.DB.prepare(
       `SELECT id, poNo, productName, productCode, itemCategory, quantity,
               status, progress, currentDepartment, completedDate, startDate,
-              salesOrderId, companySOId, fabricCode, targetEndDate
+              salesOrderId, companySOId, fabricCode, targetEndDate, sizeLabel
          FROM production_orders
         WHERE salesOrderId = ?
         ORDER BY poNo`,
@@ -3055,6 +3055,7 @@ app.get("/:id", async (c) => {
         companySOId: string | null;
         fabricCode: string | null;
         targetEndDate: string | null;
+        sizeLabel: string | null;
       }>(),
     // completedBy: names of workers who scanned the PACKING job card
     // (the final dept, best proxy for "who finished the PO"). Derived from
@@ -3304,6 +3305,7 @@ app.get("/:id", async (c) => {
       companySOId: p.companySOId ?? "",
       fabricCode: p.fabricCode ?? "",
       targetEndDate: p.targetEndDate ?? "",
+      sizeLabel: p.sizeLabel ?? "",
       jobCards: jobCardsByPo.get(p.id) ?? [],
       id: p.id,
       poNo: p.poNo,

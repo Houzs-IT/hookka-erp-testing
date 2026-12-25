@@ -151,7 +151,7 @@ test("list KPI tiles dash until their data arrives", () => {
   const cases = [
     ["src/pages/sales/index.tsx", /const kpiLoading = !statsResp && !ordersResp;/, 10],
     ["src/pages/consignment/index.tsx", /const kpiLoading = !statsResp && !ordersResp;/, 5],
-    ["src/pages/procurement/pi.tsx", /const kpiLoading = loading && !piResp;/, 4],
+    ["src/pages/procurement/pi.tsx", /const kpiLoading = loading && !piResp;/, 5],
     ["src/pages/procurement/maintenance.tsx", /const kpiLoading = !suppliersResp;/, 4],
     ["src/pages/customers.tsx", /const kpiLoading = loading && !customersResp;/, 2],
   ];

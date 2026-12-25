@@ -30,6 +30,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { Plus, Trash2, History, Save } from "lucide-react";
 import { useNavGuard } from "@/lib/use-nav-guard";
+import { figureOrDash } from "@/lib/loading-figure";
 
 type AdjustmentType = "RM" | "WIP" | "FG";
 type AdjustmentReason =
@@ -214,7 +215,7 @@ export default function StockAdjustmentsPage() {
   const { data: invResp } = useCachedJson<{
     data?: { finishedProducts?: Array<{ id: string; code: string; name: string; category: string; stockQty?: number | null; costPriceSen?: number; basePriceSen?: number }> };
   }>("/api/inventory?buckets=finishedProducts");
-  const { data: historyResp, refresh: refreshHistory } = useCachedJson<{
+  const { data: historyResp, loading: historyLoading, error: historyError, refresh: refreshHistory } = useCachedJson<{
     data?: AdjustmentRow[];
   }>("/api/stock-adjustments");
 
@@ -722,11 +723,18 @@ export default function StockAdjustmentsPage() {
             <CardTitle className="flex items-center gap-2">
               <History className="h-4 w-4" /> Adjustment History
             </CardTitle>
-            <span className="text-xs text-[#6B7280]">Last {history.length} entries</span>
+            <span className="text-xs text-[#6B7280]">Last {figureOrDash(!historyResp, history.length)} entries</span>
           </div>
         </CardHeader>
         <CardContent>
-          {history.length === 0 ? (
+          {!historyResp && historyLoading ? (
+            <p role="status" className="text-sm text-[#9CA3AF] py-8 text-center">Loading…</p>
+          ) : !historyResp && historyError ? (
+            <p role="alert" className="text-sm text-[#9A3A2D] py-8 text-center">
+              Could not load the history. {historyError}{" "}
+              <button type="button" className="underline" onClick={refreshHistory}>Try again</button>
+            </p>
+          ) : history.length === 0 ? (
             <p className="text-sm text-[#9CA3AF] py-8 text-center">No adjustments yet.</p>
           ) : (
             <div

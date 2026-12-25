@@ -36,6 +36,7 @@ import { readGridUrlState, sameParams, writeGridUrlState } from "@/lib/grid-url-
 import { GridSharedLayouts } from "@/components/ui/grid-shared-layouts";
 import { pageByGroup } from "@/lib/page-by-group";
 import { saveLocal } from "@/lib/local-store";
+import { rowCountLabel } from "@/lib/row-count-label";
 import {
   flattenGroupedRows,
   flatItemHeight,
@@ -430,6 +431,8 @@ export type DataGridProps<T> = {
   // 1,234" — and offers `onLoadAll` as a button when given. Also marks the
   // total row "loaded rows only". Omit on a grid that holds the whole list.
   totalRows?: number;
+  /** Position of `data[0]` among `totalRows`, when the server sends pages. */
+  serverFrom?: number;
   onLoadAll?: () => void;
   // Rows the column-filter popup lists its values and chip counts from
   // (default: `data`). A page that hands the grid one client-side page passes
@@ -2051,6 +2054,7 @@ export function DataGrid<T extends Record<string, any>>({
   urlFilters,
   onColumnViewChange,
   totalRows,
+  serverFrom,
   onLoadAll,
   filterValuesData,
   totalsSkipRow,
@@ -3983,7 +3987,7 @@ export function DataGrid<T extends Record<string, any>>({
         {/* Row count */}
         {!hideToolbarCount && (
           <span className="text-[10px] text-[#999] tabular-nums">
-            {sortedData.length} of {data.length} records
+            {rowCountLabel(sortedData.length, data.length, serverFrom, totalRows)}
           </span>
         )}
       </div>
@@ -4697,6 +4701,8 @@ export function DataGrid<T extends Record<string, any>>({
                     >
                       {t !== undefined
                         ? (col.totalFormat ? col.totalFormat(t) : col.type === "currency" ? formatRM(t) : formatNumber(t))
+                        : i === 0 && serverFrom !== undefined && totalRows !== undefined && totalRows > data.length
+                          ? "Total of the rows shown"
                         : i === 0
                           ? (footerLabel
                             ? footerLabel(sortedData.length, data.length)

@@ -47,6 +47,7 @@ import { exportToCsv } from "@/lib/export-csv";
 import { formatDateDMY, todayYmdMY } from "@/lib/utils";
 import { Plus, X, AlertCircle, Loader2, Download } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { figureOrDash } from "@/lib/loading-figure";
 
 type CaseStatus = "OPEN" | "IN_PROGRESS" | "CLOSED" | "CANCELLED";
 type SourceType = "SO" | "CO" | "EXTERNAL";
@@ -750,8 +751,8 @@ export default function ServiceCasesListPage() {
           >
             {s}{" "}
             {s !== "ALL"
-              ? `(${casesInPeriod.filter((c) => c.status === s).length})`
-              : `(${casesInPeriod.length})`}
+              ? `(${figureOrDash(loading, casesInPeriod.filter((c) => c.status === s).length)})`
+              : `(${figureOrDash(loading, casesInPeriod.length)})`}
             {(() => {
               const n = allRows.filter((r) => r.overdue && (s === "ALL" || r.status === s)).length;
               return n > 0 ? <span className="ml-1 text-[#9A3A2D] font-semibold">· {n} overdue</span> : null;
@@ -768,7 +769,7 @@ export default function ServiceCasesListPage() {
           }`}
           title="Show only cases past their stage's target"
         >
-          Overdue only ({allRows.filter((r) => r.overdue).length})
+          Overdue only ({figureOrDash(loading, allRows.filter((r) => r.overdue).length)})
         </button>
       </div>
 

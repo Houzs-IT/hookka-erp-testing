@@ -7690,13 +7690,13 @@ export default function ProductionPage({
             const totalQty = visible.reduce((sum, r) => sum + (Number(r.qty) || 0), 0);
             return (
               <div className="border-t-2 border-[#E6E0D9] bg-[#FAF8F4] px-4 py-2.5 flex flex-wrap items-center gap-x-6 gap-y-1 text-xs">
-                <span className="font-semibold text-[#1F1D1B]">Total ({visible.length} rows)</span>
+                <span className="font-semibold text-[#1F1D1B]">Total ({ordersObserved ? visible.length : "—"} rows)</span>
                 <span className="text-[#6B7280]">
-                  Prod Time: <span className="font-semibold text-[#1F1D1B] tabular-nums">{totalProdTime.toLocaleString()} min</span>
-                  <span className="text-[#9CA3AF] ml-1">({(totalProdTime / 60).toFixed(1)} h)</span>
+                  Prod Time: <span className="font-semibold text-[#1F1D1B] tabular-nums">{ordersObserved ? totalProdTime.toLocaleString() : "—"} min</span>
+                  <span className="text-[#9CA3AF] ml-1">({ordersObserved ? (totalProdTime / 60).toFixed(1) : "—"} h)</span>
                 </span>
                 <span className="text-[#6B7280]">
-                  Qty: <span className="font-semibold text-[#1F1D1B] tabular-nums">{totalQty.toLocaleString()}</span>
+                  Qty: <span className="font-semibold text-[#1F1D1B] tabular-nums">{ordersObserved ? totalQty.toLocaleString() : "—"}</span>
                 </span>
               </div>
             );

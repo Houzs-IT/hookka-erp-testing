@@ -637,7 +637,7 @@ export default function PurchaseInvoicesPage() {
               <DollarSign className="h-5 w-5 text-[#6B5C32]" />
             </div>
             <div className="min-w-0">
-              <p className="text-xl font-bold text-[#1F1D1B] truncate">{figureOrDash(kpiLoading, totalValueSen, formatCurrency)}</p>
+              <p className="text-base 2xl:text-xl font-bold leading-tight break-words text-[#1F1D1B]">{figureOrDash(kpiLoading, totalValueSen, formatCurrency)}</p>
               <p className="text-xs text-[#6B7280]">Total Value</p>
             </div>
           </CardContent>
@@ -670,7 +670,7 @@ export default function PurchaseInvoicesPage() {
                       className="text-center min-w-[80px] cursor-pointer"
                       onClick={() => setFilterStatus(filterStatus === s.status ? "" : s.status)}
                     >
-                      <Badge variant="status" status={s.status}>{s.count}</Badge>
+                      <Badge variant="status" status={s.status}>{figureOrDash(kpiLoading, s.count)}</Badge>
                       <p className={`text-xs mt-1 ${filterStatus === s.status ? "text-[#6B5C32] font-medium" : "text-[#6B7280]"}`}>{s.label}</p>
                     </div>
                     {i < statusCounts.length - 1 && <ArrowRight className="h-4 w-4 text-[#D1CBC5] shrink-0" />}

@@ -5105,7 +5105,7 @@ export default function DeliveryPage() {
           (src/components/ui/status-tab-strip.tsx), so the page it came from
           can no longer drift away from the pages that followed it. */}
       <StatusTabStrip
-        loading={doLoading && !doRaw}
+        loading={(doLoading && !doRaw) || (poLoading && !rpRaw)}
         variant="underline"
         value={activeTab}
         onChange={(key) => {
@@ -5359,6 +5359,7 @@ export default function DeliveryPage() {
               // says it covers the loaded rows of N, with "Load all" (browse
               // view only — the search view already holds every match).
               totalRows={search.trim() || loadedAllDOs ? undefined : totalDOsServer}
+              serverFrom={search.trim() || loadedAllDOs ? undefined : (page - 1) * LIST_PAGE_SIZE + 1}
               onLoadAll={() => { void loadAllTabDOs(); }}
               stickyHeader
               virtualize
