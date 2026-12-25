@@ -204,7 +204,7 @@ app.post("/unsubscribe", async (c) => {
 // ============================================================
 // POST /api/push/clock-reminder
 // Body: { kind: 'IN' | 'OUT' }  — Auth: x-push-secret == env.PUSH_CRON_SECRET.
-// Cron-driven (GitHub Actions); sends a clock-in/out reminder to every
+// Cron-driven (agent-heartbeat-worker); sends a clock-in/out reminder to every
 // subscribed worker. Guarded by the shared secret, NOT CSRF (server→server).
 // ============================================================
 app.post("/clock-reminder", async (c) => {

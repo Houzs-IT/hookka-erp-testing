@@ -1,5 +1,7 @@
 # Pre-Deploy Checklist — IRON LAW
 
+> **Last verified: 2026-12-25** against `scripts/check-schema-applied.mjs` and `.github/workflows/deploy.yml`: only the note on the database check. Nothing else re-checked.
+>
 > **Last verified: 2026-10-16** (branch `fix/po-list-cache-main`, to `main`): only the `src/api/worker.ts` / `production-orders.ts` line refs, shifted by the list ETag change and re-read at their new lines. Nothing else re-checked.
 > **Last verified: 2026-09-29** — step 2 only: staging project ref moved to `SUPABASE_STAGING_REF` (measured against the `HYPERDRIVE_STAGING` config); the old Tokyo staging project is retired; `canary-*` hosts route to production per `src/api/worker.ts`. Rest of the page not re-checked.
 >
@@ -145,8 +147,10 @@ session cache**: every active user must re-login (or wait
 `src/api/lib/auth-middleware.ts:196`) before the new column shows up in
 their cached session.
 
-> Note: migrations do NOT auto-apply on deploy. `.github/workflows/deploy.yml`
-> only prints a reminder; the operator runs `npm run db:migrate:supabase`.
-> The post-deploy `check-schema-applied.mjs` step catches a missing
-> CREATE TABLE, but it runs **after** the deploy and only on pushes to
-> `main`, and it does not catch a missing ADD COLUMN.
+> Note: migrations do NOT auto-apply on deploy; the operator runs
+> `npm run db:migrate:supabase:dry`, then `npm run db:migrate:supabase`.
+> Before a push to `main` is published, `deploy.yml` runs
+> `check-schema-applied.mjs`, which compares tables and columns with the
+> migration files. For its first release it only reports (`--report`); without
+> that flag, a missing name that no code in `src/` creates stops the release.
+> It does not check types, indexes or constraints.
