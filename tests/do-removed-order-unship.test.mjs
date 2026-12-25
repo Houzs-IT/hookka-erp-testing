@@ -64,6 +64,13 @@ function fakeDb({ deliveryOrders = [], salesOrders = [], doItems = [], prodOrder
                 }
                 return { results: [...ids].map((doId) => ({ doId })) };
               }
+              if (/^SELECT id, status FROM sales_orders WHERE id IN \([?,]+\) AND status IN \('READY_TO_SHIP', 'IN_PRODUCTION', 'CONFIRMED'\)$/.test(q)) {
+                return {
+                  results: salesOrders.filter(
+                    (s) => args.includes(s.id) && ["READY_TO_SHIP", "IN_PRODUCTION", "CONFIRMED"].includes(s.status),
+                  ),
+                };
+              }
               throw new Error("unexpected all(): " + q);
             },
           };
@@ -81,11 +88,15 @@ function moves(stmts) {
   const out = { SHIPPED: [], READY_TO_SHIP: [] };
   for (const s of stmts) {
     const m = /^UPDATE sales_orders SET status = '(\w+)'/.exec(s.sql);
-    if (m) out[m[1]].push(s.args[1]);
+    if (m) out[m[1]].push(...s.args.slice(1));
   }
   return out;
 }
-const audits = (stmts) => stmts.filter((s) => /INSERT INTO so_status_changes/.test(s.sql)).map((s) => s.args.slice(1, 4));
+// One audit row is 8 values; a statement may carry several rows.
+const audits = (stmts) =>
+  stmts
+    .filter((s) => /INSERT INTO so_status_changes/.test(s.sql))
+    .flatMap((s) => Array.from({ length: s.args.length / 8 }, (_, i) => s.args.slice(i * 8 + 1, i * 8 + 4)));
 
 // Two orders on one DO: so-a (po-a) and so-b (po-b).
 const twoOrders = (doStatus, soStatus) => ({
@@ -115,6 +126,22 @@ test("dispatch with no item edit still ships every order on the DO", async () =>
   const db = fakeDb(twoOrders("DRAFT", "READY_TO_SHIP"));
   const stmts = await buildDoItemEditSoStatements(db, DO, "DRAFT", "LOADED", null, NOW);
   assert.deepEqual(moves(stmts).SHIPPED.sort(), ["so-a", "so-b"]);
+});
+
+// BUG-2026-12-25-731: each statement is a round trip, and dispatch sent three per order.
+test("dispatching 30 orders sends the same two statements as one, with every order audited", async () => {
+  const ids = Array.from({ length: 30 }, (_, i) => `so-${i}`);
+  const statuses = ["READY_TO_SHIP", "IN_PRODUCTION", "CONFIRMED", "DELIVERED"];
+  const db = fakeDb({
+    salesOrders: ids.map((id, i) => ({ id, status: statuses[i % 4] })),
+    doItems: ids.map((id) => ({ deliveryOrderId: "do-1", productionOrderId: `po-${id}` })),
+    prodOrders: ids.map((id) => ({ id: `po-${id}`, salesOrderId: id })),
+  });
+  const stmts = await buildDoItemEditSoStatements(db, DO, "DRAFT", "LOADED", null, NOW);
+  const shipped = ids.filter((_, i) => i % 4 !== 3);
+  assert.equal(stmts.length, 2);
+  assert.deepEqual(moves(stmts).SHIPPED, shipped);
+  assert.deepEqual(audits(stmts), shipped.map((id) => [id, statuses[ids.indexOf(id) % 4], "SHIPPED"]));
 });
 
 test("office removal of an order from a LOADED DO sends it back to READY_TO_SHIP, audited", async () => {

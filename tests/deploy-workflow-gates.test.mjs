@@ -28,6 +28,12 @@ test("every part of the test suite is listed, 1 to N", () => {
   assert.match(job("test"), /fail-fast: false/);
 });
 
+test("CI runs a Node with node:sqlite, so the tests on real SQL are not skipped there", () => {
+  const action = read(".github/actions/setup-node-modules/action.yml");
+  assert.ok(Number(action.match(/node-version: (\d+)/)[1]) >= 24);
+  assert.match(action, /-node24-/, "packages built for another Node must not be restored");
+});
+
 test("a part runs the npm test command, only split", () => {
   const run = job("test").match(/run: (node .*)/)[1];
   const split = " --test-shard=${{ matrix.shard }}/${{ strategy.job-total }}";
@@ -62,4 +68,17 @@ test("a deploy of main is never cancelled by a newer one", () => {
 test("lint stays non-blocking and outside the deploy", () => {
   assert.doesNotMatch(wf, /run: npm run lint/);
   assert.match(read(".github/workflows/lint.yml"), /name: Lint \(app\)\n\s+continue-on-error: true\n\s+run: npm run lint:app/);
+});
+
+test("main typechecks everything; only a pull request starts from a saved state", () => {
+  const steps = job("typecheck").split("\n      - ").slice(1);
+  const restore = steps.filter((s) => /cache\/restore@|actions\/cache@/.test(s));
+  assert.equal(restore.length, 1);
+  assert.match(restore[0], /if: github\.event_name == 'pull_request'\n/);
+  const save = steps.filter((s) => /cache\/save@/.test(s));
+  assert.equal(save.length, 1);
+  assert.match(save[0], /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'\n/);
+  const file = read("tsconfig.app.json").match(/"tsBuildInfoFile": "\.\/([^"]+)"/)[1];
+  assert.doesNotMatch(file, /node_modules/, "worktrees can share node_modules, not each other's state");
+  for (const s of [...restore, ...save]) assert.ok(s.includes(`path: ${file}\n`), "the file the compiler writes");
 });

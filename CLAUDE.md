@@ -2,42 +2,22 @@
 
 > **Open work lives in [`tasks/HANDOFF.md`](tasks/HANDOFF.md)** — its *Master checklist* is the single list of what is in flight, queued, waiting on the owner, and needing his approval. Read it at the start of every session; keep it current in the PR that changes state. Reply to the owner in Chinese.
 
-> **Last verified: 2026-10-09** (branch `feat/dev63-bank-charges-to-main`, to `main`): `docs/API.md` regenerated after adding `PUT /api/accounting/trade-finance/draw-bank-charge`; the mount/handler counts below restamped (143 / 1015). Nothing else on this page re-checked.
-
-> **Last verified: 2026-09-29** — Environment table: project refs moved out of the repo (it is
-> public) into `.env` / GitHub secrets; staging measured from the `hookka-erp-staging` Hyperdrive
-> (database) and the SG project's Storage logs (file storage). The old Tokyo staging project is retired.
-
-> **Last verified: 2026-09-22** (branch `fix/scan-queue-client-driven`) — re-measured the tracked-file
-> count and the API.md mount/handler counts quoted below; nothing else re-checked.
-
-> **Last verified: 2026-08-14** (branch `docs/docs-vs-code-audit`) — corrected against the
-> source by the prose audit; the row(s) touched here are itemised in
-> [`docs/DOCS-VS-CODE-AUDIT.md`](docs/DOCS-VS-CODE-AUDIT.md). Only the claims listed there were
-> re-verified; the rest of this file still carries its earlier stamp.
-
-> **Last verified: 2026-08-13** against `src/lib/api-client.ts` (global `window.fetch`
-> CSRF patch), `src/api/lib/column-rename-map.json`, `src/lib/utils.ts` (`roundSen`),
-> `src/components/ui/money-input.tsx`, `tsconfig.app.json`, `src/api/lib/self-apply.ts`,
-> and the five docs it links (all exist). Every rule below still holds.
->
-> **Docs freshness rule (2026-08-13):** every doc under `docs/` now carries a
+> **Docs freshness rule (2026-08-13):** every doc under `docs/` carries a
 > `Last verified: <date> against <what>` line under its title. **If a doc has no such
 > line, or the date is old, treat it as UNVERIFIED and check the code before acting on
 > it.** Docs that describe finished work live in `docs/archive/` and are not current.
-> When you correct a doc, restamp it. This habit is the fix for the "same question,
-> three different answers" problem — an unstamped doc used to be indistinguishable
-> from a fresh one.
+> When you correct a doc, restamp it.
 
 This repo has a lightweight **ERP Center of Excellence** that keeps work fast / accurate /
-low-token. **Before any development task, consult the map — do NOT `grep`/`glob` the whole
-repo: they TIME OUT on this repo's size — **2,289 tracked files** (`git ls-files | wc -l`,
-measured 2026-09-22; this line said 2,122). Use the map's file:line +
-`Read offset/limit` to jump straight in:**
+low-token. **Before any development task: search, then `Read` only the lines you were pointed to.**
 
+0. **Never read a big doc or a 10k-line file whole.** `node scripts/find-docs.mjs "credit note"` names the
+   lines of the docs that speak about it, bug files included (0.3 s; the docs are 4 MB).
+   `git grep -n "creditNote" -- src tests` finds code in under a second (measured 2026-12-25, 4,692 tracked
+   files). Only a plain `grep -r` is slow: it walks `node_modules`.
 1. **Find the code** → [`docs/CODEBASE-MAP.md`](docs/CODEBASE-MAP.md)
    — all 15 modules → pages / routes / tables / tests + a line-range index for the ~30 big
-   files. Jump to the listed lines instead of reading a 10k-line file or grepping.
+   files. 0.8 MB: reach it through step 0.
 2. **How to do it** → [`docs/PLAYBOOKS.md`](docs/PLAYBOOKS.md) — fixed steps for recurring
    tasks (add-a-field, fix-camelCase-read-bug, ship+verify, money field, fix-then-sweep,
    new grid / PDF, touching a monster file).
@@ -89,6 +69,9 @@ Doc map: [`docs/DOCS-INDEX.md`](docs/DOCS-INDEX.md). The big picture: [`docs/DEV
 - **Verify live on prod after every deploy** — read AND write path. Log every bug as its own
   file, `docs/bugs/<BUG-id>.md` (`docs/BUG-HISTORY.md` is the archive), and add a regression test.
 - **UI is 100% English.** Bug fixes merge straight to `main`; features go to `staging`.
+- **Ship with one command:** put the commit message in `tmp/ship.txt`, then `node scripts/ship.mjs tmp/ship.txt --staging`.
+  It repairs line numbers, checks docs and types, commits (the hook runs all tests), pushes, opens the pull request and
+  puts the branch on the test site. It never merges into `main`.
 
 ## Environment — sandbox / staging / production
 
@@ -117,8 +100,8 @@ from the SG project's Storage logs (an upload from staging shows `ObjectCreated`
 - `.dev.vars` holds live credentials. **Never print it, cat it, echo it, paste it into a
   commit, or read it back into a conversation.** Check which project it points at by asking,
   not by dumping the file.
-- The repo was **public** until 2026-09-10 and database passwords are in its git history.
-  Treat any credential found in history as burned; see
+- The repo is **public**: no customer or worker names, real figures, document contents or security findings in
+  code, commits, PRs or docs. Treat any credential found in history as burned; see
   `docs/` and the project notes for the rotation checklist.
 
 ## NEVER STATE PROD STATE YOU DID NOT MEASURE
@@ -152,9 +135,16 @@ not process. Related: [[docs/BUG-CLASSES.md]] C15, and BUG-2026-08-13-096 where 
 planner's "0 items" meant *cannot see*, not *nothing wrong*.
 
 ## Working discipline
+- **New worktree:** `node scripts/worktree.mjs new fix/slow-list`, from any checkout: a branch from `origin/main`,
+  the packages linked from a worktree with the same `package-lock.json`, git hooks in place, in seconds and without a
+  second `node_modules`. No `npm install` needed. In a linked worktree **never run `npm ci`** (it empties the folder
+  behind the link; `npm install` is safe). Remove one with `node scripts/worktree.mjs remove <folder>`: it refuses
+  while anything in it is not on GitHub. `list` shows all of them.
 - Classify each task → use the SMALLEST mode. Don't spawn agents / broad-grep for small fixes.
-- **Log every ask from a multi-part message into `docs/WORK-TRACKER.md` FIRST**, before working
-  — don't skip asks. Re-read it at session start and before reporting done.
+- **Log every ask from a multi-part message FIRST**, before working: `node scripts/work.mjs new "short title"` makes
+  its file in `docs/work/`, one `- [ ]` line per point. `node scripts/work.mjs` lists everything open in a few lines:
+  read that at session start and before reporting done, not `docs/WORK-TRACKER.md` (1 MB, the entries from before
+  2026-12-25).
 - **Update-on-touch:** when you edit a module, refresh its `CODEBASE-MAP` entry as a byproduct,
   and restamp `Last verified:` on any doc whose claims you just changed or re-checked.
   A doc you leave stale is a wrong answer you have shipped to every future session.
@@ -163,5 +153,6 @@ planner's "0 items" meant *cannot see*, not *nothing wrong*.
   `Last verified` line** to `docs/CODEBASE-MAP.md`, `docs/modules/*.md` or
   `docs/BUG-HISTORY.md` (CI checks their file:line refs on every PR; say what you verified
   in the commit message); **never commit `docs/API.md`** (main regenerates it after each
-  merge); **a new bug is its own file**, `docs/bugs/<BUG-id>.md` (see `docs/bugs/README.md`).
+  merge); **a new bug is its own file**, made by
+  `node scripts/new-bug.mjs "what went wrong" module area`, which picks the number (see `docs/bugs/README.md`).
   `scripts/check-docs-freshness.mjs` fails a PR that does any of these.

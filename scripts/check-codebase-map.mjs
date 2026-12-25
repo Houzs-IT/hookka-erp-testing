@@ -31,12 +31,13 @@
 //
 // USAGE
 //   node scripts/check-codebase-map.mjs           # fail on broken refs
-//   node scripts/check-codebase-map.mjs --fix     # rewrite drifted line refs
+//   node scripts/check-codebase-map.mjs --fix     # rewrite drifted line refs, here and in docs/modules
 //   node scripts/check-codebase-map.mjs --coverage
 // ---------------------------------------------------------------------------
 
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fixGuides } from "./lib/guide-anchors.mjs";
 
 const MAP = "docs/CODEBASE-MAP.md";
 const ANCHOR_SLACK = 12; // a symbol may sit a few lines off its ref and still be findable
@@ -217,6 +218,11 @@ for (const p of modules) {
 }
 
 // ---- FIX -----------------------------------------------------------------
+if (doFix) {
+  const g = fixGuides();
+  if (g.fixed) console.log(`--fix: rewrote ${g.fixed} number(s) in docs/modules. Re-read those rows.`);
+  g.lost.forEach((x) => console.log(`  not found any more, correct by hand: ${x}`));
+}
 if (doFix && fixes.length) {
   let out = lines.slice();
   for (const f of fixes) out[f.mapLine] = out[f.mapLine].split(f.from).join(f.to);

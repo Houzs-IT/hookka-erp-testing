@@ -1,9 +1,14 @@
 # Bug log — one file per bug
 
-Each new bug is its own file here, named by its id: `BUG-YYYY-MM-DD-NNN.md`. Start it with
-the same heading the archive uses, so a search for the id finds it:
+Each new bug is its own file here, named by its id. Start it with
 
-    ## BUG-2026-10-21-381 — what went wrong `module` `area` 🟡
+    node scripts/new-bug.mjs "what went wrong" module area
+
+It takes the time of day as the number (`BUG-2026-12-25-031542`), so two people never get the same
+one; never pick a number by hand. The file starts with the heading the archive uses, so a search
+for the id finds it:
+
+    ## BUG-2026-12-25-031542 — what went wrong `module` `area` 🟡
 
 then the entry as you would have written it in `docs/BUG-HISTORY.md` (the archive, up to
 BUG-2026-10-21-380). Newest-first order is the file name order reversed.

@@ -11,8 +11,8 @@
 > source. `[[HOOKKA-GOTCHAS]]` resolves to `docs/context-packs/HOOKKA-GOTCHAS.md` (the
 > Obsidian wikilink works; the old root-level path did not).
 
-New here (human or AI)? This repo is large and `grep`/`glob` over the whole tree **time out**.
-You never need them. Read your way in through these layers instead:
+New here (human or AI)? This repo is large: search it (`node scripts/find-docs.mjs "words"` for the docs, `git grep` for the code), never read whole files.
+Read your way in through these layers:
 
 ```
 L1  CODEBASE-MAP  →  which module owns it, where the files are
@@ -47,7 +47,7 @@ Read the guides in this order to understand the system end-to-end; each links to
 Supporting modules: [[customers]] · [[employees]] · [[planning]] · [[dashboard]] · [[service-repair]] · [[reports]] · [[quality-warehouse]] · [[rnd]]
 
 ## The golden rules (full list in [[HOOKKA-GOTCHAS]])
-- **Never `grep`/`glob` the whole repo** — it times out. Use the map + guides + the generated API reference.
+- **Search, never read whole files**: `node scripts/find-docs.mjs "words"` for the docs, `git grep` for the code (both under a second; a plain `grep -r` walks `node_modules` and is slow).
 - **Money = integer sen** (RM × 100). Never floats.
 - **New DB columns = snake_case**; migrations only reach prod via runtime self-apply.
 - **Money / inventory / auth changes**: investigate → propose → confirm → PR + `build:strict` + verify on prod.

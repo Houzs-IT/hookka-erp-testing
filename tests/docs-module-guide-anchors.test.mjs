@@ -41,90 +41,10 @@
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync, readdirSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
-
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const read = (rel) => readFileSync(join(ROOT, rel), "utf8").replace(/\r\n/g, "\n");
-
-// How far an anchor may sit from the thing it names. Anchors are hand-written
-// and a few lines of slack is normal and harmless; 200 lines is not, and that
-// is the failure this catches.
-const WINDOW = 8;
-
-const GUIDES = readdirSync(join(ROOT, "docs/modules"))
-  .filter((f) => f.endsWith(".md"))
-  .map((f) => `docs/modules/${f}`)
-  .sort();
-
-const SRC_RE = /((?:src|tests|scripts|functions)\/[A-Za-z0-9_.\-/]+\.(?:tsx|ts|mjs|js))/;
-const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-const srcCache = new Map();
-function srcLines(rel) {
-  if (!srcCache.has(rel)) {
-    srcCache.set(rel, existsSync(join(ROOT, rel)) ? read(rel).split("\n") : null);
-  }
-  return srcCache.get(rel);
-}
-
-// A symbol cell is one of:
-//   `foo`                        → identifier
-//   `foo` / `bar`                → two identifiers (paired with two offsets)
-//   `app.post("/:id/confirm")`   → route registration
-//   `GET /compliance.json`       → route registration, bare form
-//   `POST /clock` / `POST /x`    → two route registrations
-function parseSymbol(raw) {
-  const s = raw.trim();
-  let m = s.match(/app\.(get|post|put|patch|delete)\(\s*["'`]([^"'`]*)["'`]/i);
-  if (m) return { kind: "route", method: m[1].toLowerCase(), path: m[2] };
-  m = s.match(/^(GET|POST|PUT|PATCH|DELETE)\s+(\S+)/);
-  if (m) return { kind: "route", method: m[1].toLowerCase(), path: m[2] };
-  const id = s.replace(/\(.*$/, "").replace(/[^A-Za-z0-9_$]/g, "");
-  return id.length > 2 ? { kind: "id", name: id } : null;
-}
-
-function matches(sym, window) {
-  if (sym.kind === "route") {
-    return new RegExp(
-      `\\.${sym.method}\\(\\s*["'\`]${esc(sym.path)}["'\`]`,
-    ).test(window);
-  }
-  // Substring, not word-boundary: the guides use a legitimate shorthand that
-  // folds a family into one cell (`exportReportCsv/Xlsx/Pdf` for three
-  // functions), and the parts of it are suffixes, not standalone words.
-  return window.includes(sym.name);
-}
-
-/** Every anchored row of every guide, as {doc, docLine, file, line, symbols}. */
-function collectRows() {
-  const rows = [];
-  for (const doc of GUIDES) {
-    read(doc)
-      .split("\n")
-      .forEach((L, i) => {
-        if (!L.startsWith("|")) return;
-        const cells = L.split("|").map((c) => c.trim());
-        if (cells.length < 4) return;
-        const fileM = cells[2].match(SRC_RE);
-        if (!fileM) return;
-        const offsets = [...cells[2].matchAll(/:(\d+)/g)].map((m) => +m[1]);
-        if (!offsets.length) return;
-        const raw = [...cells[1].matchAll(/`([^`]+)`/g)].map((m) => m[1]);
-        // `a / b` and `aCsv/Xlsx/Pdf` inside ONE backtick pair are several
-        // symbols — but never split a route form, whose path is made of
-        // slashes of its own.
-        const parts = raw.flatMap((x) =>
-          /app\.|^(GET|POST|PUT|PATCH|DELETE)\s/.test(x) ? [x] : x.split("/"),
-        );
-        const symbols = parts.map(parseSymbol).filter(Boolean);
-        if (!symbols.length) return;
-        rows.push({ doc, docLine: i + 1, file: fileM[1], offsets, symbols });
-      });
-  }
-  return rows;
-}
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { WINDOW, candidates, collectRows, fixGuides, matches, srcLines } from "../scripts/lib/guide-anchors.mjs";
 
 test("module guides: every anchored table row cites a file that exists", () => {
   const missing = [];
@@ -164,9 +84,7 @@ test(`module guides: every anchor lands within ${WINDOW} lines of the symbol it 
     r.offsets.forEach((ln, k) => {
       if (ln > s.length) return; // reported by the past-EOF test
       const window = s.slice(Math.max(0, ln - 1 - WINDOW), ln - 1 + WINDOW).join("\n");
-      // When the row pairs N symbols with N offsets, hold each to its own.
-      const cands =
-        r.symbols.length === r.offsets.length ? [r.symbols[k]] : r.symbols;
+      const cands = candidates(r, k);
       if (!cands.some((sym) => matches(sym, window))) {
         const named = cands
           .map((c) => (c.kind === "route" ? `${c.method.toUpperCase()} ${c.path}` : c.name))
@@ -179,7 +97,26 @@ test(`module guides: every anchor lands within ${WINDOW} lines of the symbol it 
     drifted,
     [],
     `${drifted.length} module-guide anchor(s) have drifted off the symbol they name.\n` +
-      `Re-derive the offset from the source and restamp the guide:\n  ` +
+      `node scripts/check-codebase-map.mjs --fix rewrites the numbers it can find; then re-read those rows:\n  ` +
       drifted.join("\n  "),
   );
+});
+
+test("--fix moves a drifted number to the symbol, leaves right ones and lost ones alone", () => {
+  const dir = mkdtempSync(join(tmpdir(), "guide-anchors-"));
+  try {
+    mkdirSync(join(dir, "docs/modules"), { recursive: true });
+    mkdirSync(join(dir, "src"));
+    const src = Array.from({ length: 200 }, () => "// filler");
+    src[9] = "  loadRows(); // a call, not the place it is written";
+    src[99] = "export function loadRows() {}";
+    src[149] = 'app.post("/:id/confirm", async (c) => {';
+    writeFileSync(join(dir, "src/x.ts"), src.join("\n"));
+    const row = (sym, line) => `| \`${sym}\` | \`src/x.ts:${line}\` | what |`;
+    const guide = [row("loadRows", 60), row('app.post("/:id/confirm")', 104), row("loadRows", 97), row("goneAway", 50)];
+    writeFileSync(join(dir, "docs/modules/x.md"), guide.join("\n"));
+    assert.deepEqual(fixGuides(dir), { fixed: 2, lost: ["docs/modules/x.md:4 → src/x.ts:50"] });
+    assert.deepEqual(readFileSync(join(dir, "docs/modules/x.md"), "utf8").split("\n"),
+      [row("loadRows", 100), row('app.post("/:id/confirm")', 150), row("loadRows", 97), row("goneAway", 50)]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -25,7 +25,7 @@ test("every production-completion cascade uses the guard (SO and CO, both paths)
 
 test("dispatch ships an SO still in production", () => {
   const src = readFileSync(new URL("../src/api/routes/delivery-orders/_helpers.ts", import.meta.url), "utf8");
-  assert.match(src, /\["READY_TO_SHIP", "IN_PRODUCTION", "CONFIRMED"\]\.includes\(soRow\.status\)/);
+  assert.match(src, /AND status IN \('READY_TO_SHIP', 'IN_PRODUCTION', 'CONFIRMED'\)/);
 });
 
 test("repair: a stuck READY_TO_SHIP SO gets the status its own documents prove", () => {

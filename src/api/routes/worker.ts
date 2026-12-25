@@ -23,7 +23,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { resolveWorkerToken } from "./worker-auth";
-import { computeMonthlyLabor, computeAttendanceDayDetail, absenceCutoffDay, effectiveSalarySenForMonth, workerPayrollDayRateSen } from "../../lib/labor-engine";
+import { computeMonthlyLabor, computeAttendanceDayDetail, absenceCutoffDay, effectiveSalarySenForMonth, loggedHours, otHoursOfDay, payDayType, workerPayrollDayRateSen } from "../../lib/labor-engine";
 import { creditCardToPics, jcMinutesTotal } from "../../lib/job-card-minutes";
 import { dayKey } from "../lib/workforce-perf";
 import { deriveBarcodeToken, deptOfBarcodeToken, isBarcodeToken } from "../../lib/job-card-id";
@@ -43,6 +43,7 @@ import {
   ensureWorkerSnapshotTables,
   memoizedMonthlyEfficiency,
   withWorkerSnapshot,
+  freshReads,
   loadActiveBomRowsMemoized,
 } from "../lib/worker-perf";
 import { maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
@@ -1623,6 +1624,20 @@ app.get("/history", async (c) => {
   await ensureWorkerPerfIndices(c.var.DB);
   await ensureWorkerSnapshotTables(c.var.DB);
 
+  // The marked public holidays decide which hours are OT. They live in kv_config,
+  // where many other settings are saved too, so that table is not a source of the
+  // snapshot below; the holidays of the range are part of its key instead, and a
+  // date marked later gives a new copy at once.
+  const publicHolidays = parsePublicHolidays(
+    (
+      await freshReads(c.var.DB)
+        .prepare("SELECT value FROM kv_config WHERE key = ?")
+        .bind("public_holidays")
+        .first<{ value: string | null }>()
+    )?.value ?? null,
+  );
+  const holidaysInRange = [...publicHolidays].filter((d) => d >= fromStr && d <= toStr).sort();
+
   // Cache-aside snapshot (lazy recompute-on-READ). The freshness probe takes
   // MAX(updated_at/created_at) across the source tables; any office/floor edit
   // bumps one and the next read recomputes. The snapshot result is byte-
@@ -1644,7 +1659,8 @@ app.get("/history", async (c) => {
       // v2: daily[] rows carry deptHours (DEV-31) — older snapshots lack it.
       // v3: totals carry prodDeptMinutes + effProductionMinutes.
       // v4: daily[] rows carry prodDeptMinutes.
-      cacheKey: `v4:${workerId}:${fromStr}:${toStr}`,
+      // v5: full hours (totalMinutes) and the OT payroll pays, holidays in the key.
+      cacheKey: `v5:${workerId}:${fromStr}:${toStr}:${holidaysInRange.join(",")}`,
     },
     async (db) => {
 
@@ -1668,6 +1684,7 @@ app.get("/history", async (c) => {
     .bind(workerId, fromStr, toStr)
     .all<Record<string, unknown>>();
   const wheMinutesByDate = new Map<string, number>();
+  const wheHoursByDate = new Map<string, number>();
   // DEV-31: the same rows per department, so the phone shows the split the
   // office sees on Working Hours (one total per day hid it).
   const deptNames = await loadDeptNames(db);
@@ -1689,6 +1706,7 @@ app.get("/history", async (c) => {
     if (!d) continue;
     const mins = Math.round((Number(r.hours) || 0) * 60);
     wheMinutesByDate.set(d, (wheMinutesByDate.get(d) ?? 0) + mins);
+    wheHoursByDate.set(d, (wheHoursByDate.get(d) ?? 0) + (Number(r.hours) || 0));
     const code = String(r.departmentCode ?? r.departmentcode ?? r.department_code ?? "").toUpperCase();
     if (prodDeptCodes.has(code)) prodDeptMinutesByDate.set(d, (prodDeptMinutesByDate.get(d) ?? 0) + mins);
     const hours = Number(r.hours) || 0;
@@ -1731,6 +1749,21 @@ app.get("/history", async (c) => {
   }
 
   const standardMins = hoursPerDay * 60;
+  // The hours of each day as payroll sees them: the full day, never cut, and the
+  // part of it that is OT. Every hour figure of this answer comes from here
+  // (BUG-2026-12-25-094125: a Sunday's OT read 0, and OT hours were missing from the
+  // Working Hours the worker saw).
+  type DayHours = { totalMinutes: number; overtimeMinutes: number };
+  const hoursByDay = new Map<string, DayHours>();
+  const setDayHours = (date: string, hours: number): DayHours => {
+    const day = {
+      totalMinutes: Math.round(loggedHours(hours) * 60),
+      overtimeMinutes: Math.round(otHoursOfDay(date, hours, hoursPerDay, publicHolidays) * 60),
+    };
+    hoursByDay.set(date, day);
+    return day;
+  };
+  for (const [d, hours] of wheHoursByDate) setDayHours(d, hours);
   // Late minutes per punch day (owner 2026-06-11: the phone must show "how
   // late that day"). Same effective-dated rules + ceiling the auto-dock uses
   // (raw lateness past grace, ceiled to 15-min blocks via penal handling in
@@ -1743,22 +1776,8 @@ app.get("/history", async (c) => {
     histPayRules = [];
   }
   const attendance = (attRes.results ?? []).map((r) => {
-    const wheMins = wheMinutesByDate.get(r.date);
-    // When working_hour_entries has data for the date, split into regular
-    // (capped at workingHoursPerDay) and overtime — anything above the
-    // standard day is OT. Workers + Wei Siang see the row split as
-    // "9h work + 2h OT" instead of one bucket of 11h. Falls back to
-    // attendance_records numbers for dates that pre-date the entries.
-    let workingMinutes = r.workingMinutes;
-    let overtimeMinutes = r.overtimeMinutes;
-    if (wheMins != null) {
-      workingMinutes = Math.min(wheMins, standardMins);
-      // One OT minimum for the whole system (OT_MIN_MINUTES, owner 2026-07-04:
-      // 「OT 要30分鐘才算」). Without it this screen showed a worker 0.02h of
-      // overtime on a day payroll pays nothing for.
-      overtimeMinutes = otMinutesAtLeastMinimum(wheMins - standardMins);
-    }
     let lateMinutes = 0;
+    let punchHours: number | null = null;
     if (r.clockIn) {
       const inMin = hhmmToMinutes(r.clockIn);
       if (inMin != null) {
@@ -1769,13 +1788,22 @@ app.get("/history", async (c) => {
         // No clock-out yet → judge lateness alone against the shift start.
         const day = computeAttendanceDay(inMin, outMin ?? rules.endMin, rules);
         lateMinutes = day.lateMin;
+        if (outMin != null && outMin > inMin) punchHours = (day.regularWorkMin + day.otMin) / 60;
       }
     }
+    // Hours come from working_hour_entries. A day without them takes the hours the
+    // punch-out itself would write (lunch off, OT in blocks); the raw clock time
+    // still counted the lunch hour, as OT.
+    const hours =
+      hoursByDay.get(r.date) ?? setDayHours(r.date, punchHours ?? (Number(r.workingMinutes) || 0) / 60);
     return {
       date: r.date,
       clockIn: r.clockIn,
       clockOut: r.clockOut,
-      workingMinutes,
+      // Cut at the standard day, for phones that still run an older app; the
+      // screens show totalMinutes.
+      workingMinutes: Math.min(hours.totalMinutes, standardMins),
+      totalMinutes: hours.totalMinutes,
       // UNMEASURED — always null (BUG-2026-08-13-103). Both columns held
       // `workingMinutes × 0.85` and a ratio of it; /worker/history used to
       // hand them to the phone per attendance day. Nothing renders them, and
@@ -1784,7 +1812,7 @@ app.get("/history", async (c) => {
       // period efficiency from computeMonthlyEfficiencyByWorker.
       productionTimeMinutes: null,
       efficiencyPct: null,
-      overtimeMinutes,
+      overtimeMinutes: hours.overtimeMinutes,
       lateMinutes,
       status: r.status,
     };
@@ -2061,31 +2089,22 @@ app.get("/history", async (c) => {
       ...d,
       deptHours: deptHoursByDate.get(d.date) ?? [],
       prodDeptMinutes: prodDeptMinutesByDate.get(d.date) ?? 0,
+      totalMinutes: hoursByDay.get(d.date)?.totalMinutes ?? 0,
+      overtimeMinutes: hoursByDay.get(d.date)?.overtimeMinutes ?? 0,
+      // SUNDAY / HOLIDAY: the whole day is OT, and the screen says why.
+      dayType: payDayType(d.date, publicHolidays),
     }));
 
-  // workedMinutes / overtimeMinutes — split per date once we know which side
-  // (working_hour_entries vs attendance clock-time) wins. Per-date split:
-  //   • From WHE: regular = min(hours, hoursPerDay), OT = max(0, hours - hoursPerDay)
-  //   • Fallback to attendance_records.workingMinutes / overtimeMinutes when
-  //     no manual entry exists.
-  // Union both date sets so dates that appear in only one source still count.
-  const workedDates = new Set<string>();
-  for (const r of attendance) workedDates.add(r.date);
-  for (const d of wheMinutesByDate.keys()) workedDates.add(d);
-  const attRowByDate = new Map<string, typeof attendance[number]>();
-  for (const r of attendance) attRowByDate.set(r.date, r);
+  // The period: every day with a punch or logged hours. totalMinutes is the full
+  // time; workedMinutes is the same cut at the standard day, kept for phones that
+  // still run an older app.
+  let totalMinutes = 0;
   let workedMinutes = 0;
   let overtimeMinutes = 0;
-  for (const d of workedDates) {
-    const wheMins = wheMinutesByDate.get(d);
-    if (wheMins != null) {
-      workedMinutes += Math.min(wheMins, standardMins);
-      overtimeMinutes += otMinutesAtLeastMinimum(wheMins - standardMins);
-    } else {
-      const row = attRowByDate.get(d);
-      workedMinutes += row?.workingMinutes ?? 0;
-      overtimeMinutes += row?.overtimeMinutes ?? 0;
-    }
+  for (const day of hoursByDay.values()) {
+    totalMinutes += day.totalMinutes;
+    workedMinutes += Math.min(day.totalMinutes, standardMins);
+    overtimeMinutes += day.overtimeMinutes;
   }
   // Numerator = completed WIP standard minutes + approved EXTRA PRODUCTION TIME
   // (kind='ADD_PROD'). The extra-time credit is 0 for a worker with no approved
@@ -2121,7 +2140,8 @@ app.get("/history", async (c) => {
     myEff && myEff.pct !== null ? Math.round(myEff.pct * 10) / 10 : 0;
 
   const totals = {
-    days: workedDates.size,
+    days: hoursByDay.size,
+    totalMinutes,
     workedMinutes,
     productionMinutes,
     overtimeMinutes,

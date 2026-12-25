@@ -131,8 +131,7 @@ test("label maps: every dept picker lists FIBRE", () => {
 // Behaviour: run ensureFibreDept against a real (SQLite, in-memory) departments
 // table. Covers a fresh DB, a DB left with FIBRE in the first version's spot
 // (immediately before UPHOLSTERY, staging 2026-10-07), and repeat runs.
-// node:sqlite needs Node 22.13+; CI runs Node 20, so these skip there and run
-// locally.
+// node:sqlite needs Node 22.13+; on an older Node these skip.
 // ---------------------------------------------------------------------------
 let DatabaseSync = null;
 try {
