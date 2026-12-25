@@ -361,20 +361,23 @@ export function instrumentD1<T extends object>(
         return async (statements: unknown[]) => {
           const isFirst = timer ? ++timer.issued === 1 : false;
           const start = Date.now();
-          const res = await orig.call(target, statements);
-          const dur = Date.now() - start;
-          if (timer) {
-            timer.total += dur;
-            timer.count += 1;
-            if (isFirst) timer.firstMs = dur;
+          // finally: a query that fails took its time too (a cancelled one, up to two minutes).
+          try {
+            return await orig.call(target, statements);
+          } finally {
+            const dur = Date.now() - start;
+            if (timer) {
+              timer.total += dur;
+              timer.count += 1;
+              if (isFirst) timer.firstMs = dur;
+            }
+            if (dur >= SLOW_QUERY_MS) {
+              console.warn(
+                `[slow-query] route=${routeLabel} op=batch count=${statements.length} dur_ms=${dur}`,
+              );
+              emitSlowSql(env, routeLabel, "batch", `batch:${statements.length}`, dur);
+            }
           }
-          if (dur >= SLOW_QUERY_MS) {
-            console.warn(
-              `[slow-query] route=${routeLabel} op=batch count=${statements.length} dur_ms=${dur}`,
-            );
-            emitSlowSql(env, routeLabel, "batch", `batch:${statements.length}`, dur);
-          }
-          return res;
         };
       }
       return typeof orig === "function" ? orig.bind(target) : orig;
@@ -403,24 +406,28 @@ function wrapStatement(
           // cost on whichever one opened the socket.
           const isFirst = timer ? ++timer.issued === 1 : false;
           const start = Date.now();
-          const res = await orig.apply(target, args);
-          const dur = Date.now() - start;
-          if (timer) {
-            timer.total += dur;
-            timer.count += 1;
-            if (isFirst) timer.firstMs = dur;
+          let res: unknown;
+          try {
+            res = await orig.apply(target, args);
+            return res;
+          } finally {
+            const dur = Date.now() - start;
+            if (timer) {
+              timer.total += dur;
+              timer.count += 1;
+              if (isFirst) timer.firstMs = dur;
+            }
+            if (dur >= SLOW_QUERY_MS) {
+              const meta = (res as { meta?: { rows_read?: number; rows_written?: number } } | undefined)?.meta;
+              const rowsPart = meta?.rows_read != null ? ` rows_read=${meta.rows_read}` : "";
+              const writePart = meta?.rows_written ? ` rows_written=${meta.rows_written}` : "";
+              const sqlSnippet = sql.replace(/\s+/g, " ").slice(0, 140);
+              console.warn(
+                `[slow-query] route=${routeLabel} op=${String(prop)} dur_ms=${dur}${rowsPart}${writePart} sql="${sqlSnippet}"`,
+              );
+              emitSlowSql(env, routeLabel, String(prop), sql, dur, meta?.rows_read);
+            }
           }
-          if (dur >= SLOW_QUERY_MS) {
-            const meta = (res as { meta?: { rows_read?: number; rows_written?: number } } | undefined)?.meta;
-            const rowsPart = meta?.rows_read != null ? ` rows_read=${meta.rows_read}` : "";
-            const writePart = meta?.rows_written ? ` rows_written=${meta.rows_written}` : "";
-            const sqlSnippet = sql.replace(/\s+/g, " ").slice(0, 140);
-            console.warn(
-              `[slow-query] route=${routeLabel} op=${String(prop)} dur_ms=${dur}${rowsPart}${writePart} sql="${sqlSnippet}"`,
-            );
-            emitSlowSql(env, routeLabel, String(prop), sql, dur, meta?.rows_read);
-          }
-          return res;
         };
       }
       return typeof orig === "function" ? orig.bind(target) : orig;
