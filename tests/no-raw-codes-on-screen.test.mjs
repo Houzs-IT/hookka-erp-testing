@@ -7,11 +7,12 @@ const walk = (d) =>
   readdirSync(d, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? walk(`${d}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${d}/${e.name}`] : [],
   );
-const FILES = [...walk("src/pages"), ...walk("src/components")].map((f) => [f, readFileSync(f, "utf8")]);
+const read = (files) => files.map((f) => [f, readFileSync(f, "utf8")]);
+const FILES = read([...walk("src/pages"), ...walk("src/components")]);
 
-function check(pattern, allowed, advice) {
+function check(pattern, allowed, advice, files = FILES) {
   const over = [];
-  for (const [file, src] of FILES) {
+  for (const [file, src] of files) {
     const n = [...src.matchAll(pattern)].length;
     if (n > (allowed[file] ?? 0)) over.push(`${file}: ${n} (allowed ${allowed[file] ?? 0})`);
   }
@@ -20,6 +21,21 @@ function check(pattern, allowed, advice) {
 
 test("no screen builds an HTTP code into a message", () => {
   check(/HTTP \$\{/g, {}, "use humanizeError({ status }) from @/lib/humanize-error");
+});
+
+test("no lib helper hands a screen an HTTP code", () => {
+  check(
+    /HTTP \$\{/g,
+    {
+      "src/lib/cached-fetch.ts": 1, // HttpError: screens get it through humanizeError
+      "src/lib/key-probe.ts": 2, // IT-only health page
+      "src/lib/kv-config.ts": 1, // save-error listeners: none show it
+      "src/lib/scan-queue-client.ts": 2, // caught and logged
+      "src/lib/so-original.ts": 2, // caught and logged
+    },
+    "use humanizeError({ status }) from ./humanize-error",
+    read(walk("src/lib")),
+  );
 });
 
 test("no stored status or department code is rendered as-is", () => {

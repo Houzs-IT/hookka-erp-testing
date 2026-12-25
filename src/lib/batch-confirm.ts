@@ -19,6 +19,7 @@
 // which is what the failure list then shows.
 // ---------------------------------------------------------------------------
 
+import { humanizeError } from "./humanize-error";
 import { bodyErrorText } from "./response-error";
 
 export type BatchFailure = { label: string; reason: string };
@@ -111,5 +112,5 @@ export async function putStatusConfirmed(
   }
   const success = !!(body && typeof body === "object" && (body as { success?: unknown }).success);
   if (res.ok && success) return null;
-  return bodyErrorText(body) || `Confirm failed (HTTP ${res.status})`;
+  return bodyErrorText(body) || `Confirm failed — ${humanizeError({ status: res.status })}`;
 }

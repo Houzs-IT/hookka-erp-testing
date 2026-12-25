@@ -1527,6 +1527,12 @@ const dict: Dict = {
     zh: '已转下一站',
     my: 'လွှဲပြောင်းပြီး',
   },
+  'jc.status.CANCELLED': {
+    en: 'Cancelled',
+    ms: 'Dibatalkan',
+    zh: '已取消',
+    my: 'ပယ်ဖျက်ပြီး',
+  },
   'nonprod.status.PENDING': {
     en: 'Pending',
     ms: 'Menunggu',

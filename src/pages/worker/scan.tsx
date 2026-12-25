@@ -68,7 +68,14 @@ import {
   UNLOCK_REASON_MIN,
   type SequenceLockRefusal,
 } from "@/lib/sequence-unlock";
-import { deptLabel } from "@/lib/status-labels";
+import { deptLabel, statusLabel } from "@/lib/status-labels";
+
+// A status with no translation shows its English words, never the key.
+function jobCardStatusText(t: (id: string) => string, status: string): string {
+  const key = `jc.status.${status}`;
+  const text = t(key);
+  return text === key ? statusLabel("jobcard", status) : text;
+}
 
 // The worker sees the reasons in their own language; the value sent to the
 // server stays the English label, so the report groups one vocabulary.
@@ -2460,7 +2467,7 @@ export default function WorkerScanPage() {
           <span className="px-1.5 py-0.5 rounded bg-[#F0ECE9] text-[#5A5550] font-semibold">
             {deptLabel(opt.jobCard.departmentCode)}
           </span>{" "}
-          <span className="text-[#8A8680]">· {t(`jc.status.${opt.jobCard.status}`)}</span>
+          <span className="text-[#8A8680]">· {jobCardStatusText(t, opt.jobCard.status)}</span>
         </p>
       </div>
       <ChevronRight className="h-5 w-5 text-[#8A8680] shrink-0" />
@@ -2717,7 +2724,7 @@ export default function WorkerScanPage() {
               </div>
               <div className="bg-[#F0ECE9] rounded px-3 py-2">
                 <p className="text-[11px] text-[#8A8680] uppercase">{t("scan.status")}</p>
-                <p className="font-semibold">{t(`jc.status.${result.jobCard.status}`)}</p>
+                <p className="font-semibold">{jobCardStatusText(t, result.jobCard.status)}</p>
               </div>
               {/* Planned production time for this job card — lets the worker
                   eyeball "this should take ~N min" before committing. The

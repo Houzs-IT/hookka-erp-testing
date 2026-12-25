@@ -32,7 +32,7 @@ Owns the customer-facing order lifecycle: **Sales Orders** (SO) and their line i
 
 ## Entry points
 - Pages
-  - `/sales` → `src/pages/sales/index.tsx:195` (`SalesPage` — SO list, dual-mode SO vs service-order)
+  - `/sales` → `src/pages/sales/index.tsx:193` (`SalesPage` — SO list, dual-mode SO vs service-order)
   - `/sales/create` → `src/pages/sales/create.tsx:213` (`CreateSalesOrderPage`; OCR/scan-PO lands here)
   - `/sales/:id` → `src/pages/sales/detail.tsx:585` (`SalesOrderDetailPage`; linked POs/JCs/DOs/invoices)
   - `/sales/:id/edit` → `src/pages/sales/edit.tsx` (Edit SO; re-runs sofa-combo on save)
@@ -69,9 +69,9 @@ Owns the customer-facing order lifecycle: **Sales Orders** (SO) and their line i
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `SalesPage` | `src/pages/sales/index.tsx:195` | SO list main; service-order-mode flag, filters, tabs |
-| `aggregateServiceOrderProgress` | `src/pages/sales/index.tsx:106` | Rolls linked-PO progress into a service-order stage |
-| `soStageLabel` | `src/pages/sales/index.tsx:165` | Maps SO status → display stage label |
+| `SalesPage` | `src/pages/sales/index.tsx:193` | SO list main; service-order-mode flag, filters, tabs |
+| `aggregateServiceOrderProgress` | `src/pages/sales/index.tsx:107` | Rolls linked-PO progress into a service-order stage |
+| `soStageLabel` | `src/pages/sales/index.tsx:163` | Maps SO status → display stage label |
 | `CreateSalesOrderPageWrapper` | `src/pages/sales/create.tsx:205` | Default export; providers shell |
 | `CreateSalesOrderPage` | `src/pages/sales/create.tsx:213` | Main create form (parties, items, totals) |
 | `CopyFromSourceModal` | `src/pages/sales/create.tsx:2460` | 2-step copy-draft picker |

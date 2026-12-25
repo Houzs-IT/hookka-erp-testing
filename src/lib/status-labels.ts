@@ -49,6 +49,7 @@ export const JOB_CARD_STATUS_LABEL: Record<string, string> = {
   BLOCKED: "Blocked",
   COMPLETED: "Completed",
   TRANSFERRED: "Transferred",
+  CANCELLED: "Cancelled",
 };
 
 export const ATTENDANCE_STATUS_LABEL: Record<string, string> = {

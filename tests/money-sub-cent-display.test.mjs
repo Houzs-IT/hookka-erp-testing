@@ -26,15 +26,15 @@ import { readFileSync } from "node:fs";
 const SRC = readFileSync(new URL("../src/lib/utils.ts", import.meta.url), "utf8");
 
 function formatCurrency(sen, currency = "MYR") {
-  const amount = sen / 100;
-  if (!Number.isFinite(sen)) return "—";
-  const needsExtra = !Number.isInteger(sen);
+  const n = sen == null ? Number.NaN : Number(sen);
+  if (!Number.isFinite(n)) return "—";
+  const needsExtra = !Number.isInteger(n);
   return new Intl.NumberFormat("en-MY", {
     style: "currency",
     currency,
     minimumFractionDigits: 2,
     maximumFractionDigits: needsExtra ? 4 : 2,
-  }).format(amount);
+  }).format(n / 100);
 }
 
 function formatMoneyText(rm) {
@@ -81,7 +81,15 @@ test("a non-finite input is a dash, never RMNaN", () => {
   // NaN reaching a money formatter is a caller bug; the screen must not show it.
   assert.equal(formatCurrency(Number.NaN), "—");
   assert.equal(formatCurrency(undefined), "—");
-  assert.match(SRC, /if \(!Number\.isFinite\(sen\)\) return "—";/);
+  assert.match(SRC, /if \(!Number\.isFinite\(n\)\) return "—";/);
+});
+
+test("a numeric string from a NUMERIC column is a price, not a dash (real export)", async () => {
+  const real = (await import("../src/lib/utils.ts")).formatCurrency;
+  assert.equal(norm(real("1200.0000")), "RM 12.00");
+  assert.equal(norm(real("5.5000")), "RM 0.055");
+  assert.equal(real(null), "—");
+  assert.equal(real(Number.NaN), "—");
 });
 
 test("input text: two decimals minimum, four maximum, no trailing padding", () => {

@@ -1,3 +1,4 @@
+import { humanizeError } from "./humanize-error";
 import type { ConfirmOptions } from "@/components/ui/confirm-dialog";
 
 export interface JobCardMinutesPreview {
@@ -53,7 +54,7 @@ async function requestJobCardImpact(url: string, init: RequestInit): Promise<Job
     });
     const responseBody: unknown = await response.json().catch(() => null);
     if (!response.ok) {
-      return { kind: "unknown", reason: readErrorText(responseBody) ?? `HTTP ${response.status}` };
+      return { kind: "unknown", reason: readErrorText(responseBody) ?? humanizeError({ status: response.status }) };
     }
     return readJobCardImpact(responseBody);
   } catch (err) {
