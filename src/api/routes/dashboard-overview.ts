@@ -2231,8 +2231,7 @@ export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: s
   const version = "v4";
   // Same "today" as the main overview: Malaysia time (owner 2026-11-20).
   const todayISO = myTodayISO();
-  const compute = async () => {
-    const db = c.var.DB;
+  const compute = async (db: D1Database) => {
     const { from, to, buckets, bucketOf } = revenueBuckets(period, todayISO);
     const [deptRows, soLines, invLines] = await Promise.all([
       loadDeptRevenue(db, orgId, from, to),

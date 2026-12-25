@@ -24,6 +24,10 @@ function makeDb() {
           return sql.includes("FROM closed_month_reports") ? (db.rows.get(binds[1]) ?? null) : null;
         },
         async all() {
+          if (sql.includes("FROM closed_month_reports")) {
+            const row = db.rows.get(binds[1]);
+            return { results: row ? [row] : [] };
+          }
           if (sql.includes("information_schema")) {
             return { results: [{ tableName: "job_cards", columnName: "updated_at" }] };
           }
@@ -39,7 +43,7 @@ function makeDb() {
         },
       };
     },
-    batch: async () => [],
+    batch: async (stmts) => Promise.all(stmts.map((s) => s.all())),
     exec: async () => {},
   };
   return db;
@@ -92,6 +96,41 @@ test("the running month is live and nothing is stored", async () => {
   await read();
   assert.deepEqual(await read(), { build: 2 });
   assert.equal(db.rows.size, 0);
+});
+
+// Plain reads are answered from a 60 s cache that a write does not clear; reads
+// inside a batch are not (what Hyperdrive does).
+test("a copy is never built from a read cached before the write", async () => {
+  const db = makeDb();
+  const kept = new Map();
+  let value = "old";
+  const prepare = db.prepare;
+  db.prepare = (sql) => {
+    if (sql !== "SELECT v FROM src") return prepare(sql);
+    const stmt = {
+      bind: () => stmt,
+      fresh: async () => ({ results: [{ v: value }] }),
+      async first() {
+        if (!kept.has(sql)) kept.set(sql, value);
+        return { v: kept.get(sql) };
+      },
+    };
+    return stmt;
+  };
+  db.batch = async (stmts) => Promise.all(stmts.map((s) => (s.fresh ?? s.all)()));
+  const source = (d = db) => d.prepare("SELECT v FROM src").first();
+  await source(); // e.g. the running month asked the same query
+  value = "new";
+  db.max = new Date().toISOString();
+  const read = () =>
+    closedMonthReport(
+      db,
+      "org1",
+      { report: "r", period: "2026-11", params: {}, sourceTables: ["job_cards"], todayYmd: "2026-12-25" },
+      source,
+    );
+  assert.deepEqual(await read(), { v: "new" });
+  assert.deepEqual(await read(), { v: "new" });
 });
 
 test("department revenue of a closed month is not recomputed once the short cache is gone", async () => {
