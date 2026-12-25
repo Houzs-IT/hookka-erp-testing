@@ -4939,7 +4939,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/customer-crm/onboarding?customerId={customerId}",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "normal",
    "reason": "",
    "reviewed": true
