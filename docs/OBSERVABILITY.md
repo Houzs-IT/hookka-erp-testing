@@ -136,7 +136,7 @@ Two operational traps, both learned the hard way:
 
 - It is an estimate of what the app received: long results are sampled (200 rows). Reads that Hyperdrive answers from its own cache are counted although Supabase did not send them. Backups and Supabase Storage are not in it.
 - `@houzs-it/egress-tracking` was not used here: it runs `JSON.stringify` on every result, a second copy in memory, and the department sheets already reach the Worker limit.
-- `blob7` says `production` or `staging` on every point (`req`, `slow_sql`, `fe_*`); an `egress` event has it in `blob4`. Both sites write to one dataset. System Health reads the site it is asked on, and points from before the label count as production.
+- `blob7` says `production` or `staging` on every point (`req`, `slow_sql`, `fe_*`); an `egress` event has it in `blob4`. Both sites write to one dataset. System Health reads the site it is asked on, except the cache hit rate, whose counters carry no site. Points from before the label count as production.
 
 ## Verifying writes (when AE is enabled)
 
