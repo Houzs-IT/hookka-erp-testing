@@ -35,6 +35,8 @@ function Card({ row, p }: { row: DeptRow; p: Props }) {
   const [open, setOpen] = useState(false);
   const done = row.status === "COMPLETED" || row.status === "TRANSFERRED";
   const fromStock = !!row.finishedFromStock || !!row.fromDeadStock;
+  // A held order takes no changes until it is released, so no button offers one.
+  const canChange = p.canEdit && row.poStatus !== "ON_HOLD";
   const [state, tone] = row.poStatus === "ON_HOLD" ? ["On hold", "text-[#8A6A12]"] : (STATE[row.status] ?? [row.status, "text-[#6B7280]"]);
   const due = dueWords(row.dueDate, p.today, p.fmtDate);
   const person = (slot: 1 | 2) => {
@@ -42,7 +44,7 @@ function Card({ row, p }: { row: DeptRow; p: Props }) {
     return (
       <label className="block min-w-0 flex-1 text-[11px] text-[#6B7280]">
         {slot === 1 ? "Person" : "Second person"}
-        <select className="mt-0.5 h-11 w-full rounded-lg border border-[#D8D1C3] bg-white px-2 text-[#111827]" value={current} disabled={!p.canEdit || fromStock} onChange={(e) => p.onPerson(row, slot, e.target.value)}>
+        <select className="mt-0.5 h-11 w-full rounded-lg border border-[#D8D1C3] bg-white px-2 text-[#111827]" value={current} disabled={!canChange || fromStock} onChange={(e) => p.onPerson(row, slot, e.target.value)}>
           <option value="">No one yet</option>
           {current && !p.workers.some((w) => w.name === current) && <option value={current}>{current}</option>}
           {p.workers.map((w) => <option key={w.id} value={w.name}>{w.name}</option>)}
@@ -74,7 +76,8 @@ function Card({ row, p }: { row: DeptRow; p: Props }) {
       </div>
       {fromStock ? <div className="mt-1 text-[13px] text-[#6B7280]">Taken from stock</div> : <div className="mt-2 flex gap-2">{person(1)}</div>}
       <div className="mt-2 flex gap-2">
-        {p.canEdit && !fromStock && (done
+        {row.poStatus === "ON_HOLD" && <span className="flex min-h-11 flex-1 items-center text-[13px] text-[#8A6A12]">{row.holdReason ? `On hold: ${row.holdReason}` : "On hold until the order is released"}</span>}
+        {canChange && !fromStock && (done
           ? <button type="button" className={button} onClick={() => p.onUndo(row)}>Undo done</button>
           : <button type="button" className="min-h-11 flex-1 rounded-lg bg-[#6B5C32] text-sm font-bold text-white" onClick={() => p.onDone(row)}>Mark as done</button>)}
         <button type="button" className="min-h-11 px-2 text-sm font-bold text-[#6B5C32]" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? "Show less" : "Show all details"}</button>
@@ -88,7 +91,7 @@ function Card({ row, p }: { row: DeptRow; p: Props }) {
           </dl>
           {!fromStock && <div className="flex">{person(2)}</div>}
           <div className="flex flex-wrap gap-2">
-            {p.canEdit && <button type="button" className={button} onClick={() => p.onSent(row)}>{row.distributedAt ? "Take back Sent" : "Mark as sent to floor"}</button>}
+            {canChange && <button type="button" className={button} onClick={() => p.onSent(row)}>{row.distributedAt ? "Take back Sent" : "Mark as sent to floor"}</button>}
             {(row.salesOrderId || row.consignmentOrderId) && <button type="button" className={button} onClick={() => p.onOpenOrder(row)}>Open the order</button>}
           </div>
         </div>
