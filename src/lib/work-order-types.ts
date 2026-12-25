@@ -66,6 +66,9 @@ export type WorkOrderCard = {
   jobCardId: string;
   poNo: string;
   customer: string;
+  /** Whose piece it is, "" when neither. A service order is a sales order. */
+  salesOrderId: string;
+  consignmentOrderId: string;
   isStock: boolean;
   due: string | null;
   /** The job card's own, or DONE_BEFORE: finished on this order, and has to be

@@ -22,6 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ObjectPageHeader } from "@/components/ui/object-page-header";
 import { DocumentChainMap } from "@/components/ui/document-chain-map";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
@@ -892,6 +893,8 @@ export default function ServiceCaseDetailPage() {
       />
 
       {/* Root cause + prevention (open here; track elsewhere) */}
+      <AuditHistoryPanel resource="service-cases" resourceId={caseDetail.id} />
+
       <RootCausePanel
         caseDetail={caseDetail}
         editing={editing}

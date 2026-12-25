@@ -1241,8 +1241,8 @@ export function SalesOrderDetail() {
                   entries={auditEvents(rows(audit.data?.data)).map((e) => ({
                     key: e.key,
                     dot: "#8B7A4E",
-                    head: <span style={{ fontSize: 13, fontWeight: 700, color: M.raisin }}>{e.title}</span>,
-                    detail: e.fields.length ? `Changed: ${e.fields.join(", ")}` : "",
+                    head: <span style={{ fontSize: 13, fontWeight: 700, color: M.raisin }}>{e.sentence}</span>,
+                    detail: e.fields.length > 3 ? `Changed: ${e.fields.join(", ")}` : "",
                     chips: [],
                     meta: [fmtDateTime(e.at), e.by].filter(Boolean).join(" · "),
                   }))}

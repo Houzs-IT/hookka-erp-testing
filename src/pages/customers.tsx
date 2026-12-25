@@ -13,6 +13,7 @@ import { bedframePrice3Sen, formatCurrency, formatRM, todayYmdMY } from "@/lib/u
 import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { parseDebtorCode } from "@/lib/debtor";
 import { useCachedJson, invalidateCache, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
 import type { Customer } from "@/types";
@@ -4572,6 +4573,7 @@ export default function CustomersPage() {
           <CustomerProductsPanel key={cust.id} customerId={cust.id} customerName={cust.name} customer={cust} />
           <CustomerMaintenancePanel customerId={cust.id} customerName={cust.name} />
           <CustomerSofaCombosPanel customerId={cust.id} customerName={cust.name} />
+          <AuditHistoryPanel key={`history-${cust.id}`} resource="customers" resourceId={cust.id} />
           </>
         );
       })()}
