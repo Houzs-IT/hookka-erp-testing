@@ -22,6 +22,7 @@ import { GlobalSearchSheet } from "../../components/GlobalSearchSheet";
 import { ModuleGroupList } from "../../components/ModuleMenu";
 import { MenuButton } from "../../components/MenuButton";
 import { useStickyBelowHeader } from "../../lib/header-geometry";
+import { fmtShort } from "../../lib/do-mobile";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { useNotificationFeed } from "../../lib/use-notification-feed";
 import { visibleModuleGroups, withRoleGates } from "../../nav";
@@ -621,7 +622,9 @@ function Dashboard() {
   const data = useSalesData(periodKey, { ...access, view: access.view && ready });
 
   // Service cases overdue is not shown on the phone Home (owner 2026-11-20); the desktop strip keeps it.
-  const tiles = useProblemTiles(allowed, HOME_FEED_URL).filter((t) => t.key !== "svc");
+  // "Not in · 23 Dec", not the desktop strip's "12-23".
+  const tiles = useProblemTiles(allowed, HOME_FEED_URL).filter((t) => t.key !== "svc")
+    .map((t) => (t.date ? { ...t, label: `${t.label.split(" · ")[0]} · ${fmtShort(t.date)}` } : t));
   const [viewsOpen, setViewsOpen] = useState(false);
   const [problem, setProblem] = useState<Tile | null>(null);
   // A tile that scrolls to a card: once the card is in the page (after the view and the data have rendered) go to it.

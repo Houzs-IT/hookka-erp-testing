@@ -12,6 +12,7 @@ import React, {
 import { cn } from "@/lib/utils";
 import { useInterval, useTimeout } from "@/lib/scheduler";
 import { humanizeError } from "@/lib/humanize-error";
+import { aboveTabBar } from "@/pages/m/lib/tab-bar";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -158,9 +159,10 @@ const iconMap: Record<ToastVariant, React.ReactNode> = {
 interface SingleToastProps {
   item: ToastItem;
   onDismiss: (id: string) => void;
+  phone: boolean;
 }
 
-function SingleToast({ item, onDismiss }: SingleToastProps) {
+function SingleToast({ item, onDismiss, phone }: SingleToastProps) {
   const [visible, setVisible] = useState(false);
   const [progress, setProgress] = useState(100);
   const [dismissing, setDismissing] = useState(false);
@@ -210,10 +212,11 @@ function SingleToast({ item, onDismiss }: SingleToastProps) {
       role="alert"
       aria-live="assertive"
       className={cn(
-        "relative flex w-80 items-start gap-3 overflow-hidden rounded-lg border border-stone-200 bg-white px-4 py-3 shadow-lg transition-all duration-300 ease-out",
+        "relative flex items-start gap-3 overflow-hidden rounded-lg border border-stone-200 bg-white px-4 py-3 shadow-lg transition-all duration-300 ease-out",
+        phone ? "pointer-events-auto w-full max-w-[382px]" : "w-80",
         visible
-          ? "translate-x-0 opacity-100"
-          : "translate-x-8 opacity-0"
+          ? "translate-x-0 translate-y-0 opacity-100"
+          : phone ? "translate-y-4 opacity-0" : "translate-x-8 opacity-0"
       )}
     >
       {/* Icon */}
@@ -249,8 +252,9 @@ function SingleToast({ item, onDismiss }: SingleToastProps) {
 
 // ─── Provider ────────────────────────────────────────────────────────────────
 
-/** `place` = where the messages sit. The phone shell puts them above its tab bar. */
-export function ToastProvider({ children, place = "bottom-6 right-6" }: { children: React.ReactNode; place?: string }) {
+/** `place="phone"`: the /m shell. Bottom centre above the tab bar, over sheets; desktop keeps bottom right. */
+export function ToastProvider({ children, place }: { children: React.ReactNode; place?: "phone" }) {
+  const phone = place === "phone";
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const addToast = useCallback((variant: ToastVariant, message: string) => {
@@ -319,13 +323,15 @@ export function ToastProvider({ children, place = "bottom-6 right-6" }: { childr
     <ToastContext.Provider value={value}>
       {children}
 
-      {/* Portal-style fixed container */}
+      {/* Portal-style fixed container: bottom-right, or bottom centre on the phone */}
       <div
         aria-label="Notifications"
-        className={cn("fixed z-[9999] flex flex-col-reverse gap-2", place)}
+        className={phone ? "pointer-events-none fixed z-[9999] flex flex-col-reverse items-center gap-2" : "fixed bottom-6 right-6 z-[9999] flex flex-col-reverse gap-2"}
+        // Same height as the comms-kit toast (safe area is inside the tab bar variable).
+        style={phone ? { left: 16, right: 16, bottom: aboveTabBar(54) } : undefined}
       >
         {toasts.map((item) => (
-          <SingleToast key={item.id} item={item} onDismiss={removeToast} />
+          <SingleToast key={item.id} item={item} onDismiss={removeToast} phone={phone} />
         ))}
       </div>
     </ToastContext.Provider>

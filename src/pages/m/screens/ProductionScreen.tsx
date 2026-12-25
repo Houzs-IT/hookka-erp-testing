@@ -38,6 +38,8 @@ import {
   TINT_DANGER,
   TINT_WARNING,
 } from "../lib/production-ui";
+import { MoreRows } from "../components/MoreRows";
+import { useMoreRows } from "../lib/use-more-rows";
 
 export type PO = {
   id: string;
@@ -130,6 +132,7 @@ export function ProductionScreen() {
     () => (fs.length ? base.filter((po) => fs.includes(str(po, "status"))) : base),
     [base, fs],
   );
+  const page = useMoreRows(rows, `${chip}|${od}|${fs.join()}|${q}`);
 
   const today = todayISO();
   const narrowed = !!query || chip !== "all" || !!od || fs.length > 0;
@@ -488,7 +491,7 @@ export function ProductionScreen() {
         <Msg text={narrowed ? "No matching production orders." : "No live production orders."} role="status" card icon={narrowed} />
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr)", gap: 10, padding: "0 18px 120px" }}>
-          {rows.map((po) => (
+          {page.shown.map((po) => (
             <PoCard
               key={po.id}
               po={po}
@@ -497,6 +500,7 @@ export function ProductionScreen() {
               onClick={() => navigate(`/m/production/${encodeURIComponent(po.id)}`)}
             />
           ))}
+          <MoreRows hidden={page.hidden} onMore={page.more} />
         </div>
       )}
 
