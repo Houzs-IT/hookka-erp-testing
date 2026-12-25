@@ -6,12 +6,15 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const top = mkdtempSync(join(tmpdir(), "worktree-script-"));
 after(() => rmSync(top, { recursive: true, force: true }));
+// Windows without Developer Mode refuses symlinks, and the script then stops on purpose.
+let skip = false;
+try { symlinkSync(top, join(top, "probe"), "dir"); } catch (e) { if (e.code !== "EPERM") throw e; skip = "this Windows account may not make symlinks (Developer Mode is off)"; }
 const home = join(top, "erp");
 const one = join(top, "erp-worktrees", "one");
 const two = join(top, "erp-worktrees", "two");
@@ -37,7 +40,7 @@ git(home, "commit", "-qm", "start");
 git(home, "remote", "add", "origin", join(top, "github.git"));
 git(home, "push", "-q", "origin", "main");
 
-test("new: branch from origin/main, linked packages, git hooks", () => {
+test("new: branch from origin/main, linked packages, git hooks", { skip }, () => {
   const r = wt("new", "fix/one");
   assert.equal(r.status, 0, r.stderr);
   assert.ok(lstatSync(join(one, "node_modules")).isSymbolicLink());
@@ -46,7 +49,7 @@ test("new: branch from origin/main, linked packages, git hooks", () => {
   assert.equal(git(one, "branch", "--show-current").trim(), "fix/one");
 });
 
-test("remove: refuses unsaved work, ignored files included, then keeps the shared packages", () => {
+test("remove: refuses unsaved work, ignored files included, then keeps the shared packages", { skip }, () => {
   writeFileSync(join(one, "count.xlsx"), "x");
   assert.match(wt("remove", one).stderr, /not saved in git:\s+!! count\.xlsx/);
   rmSync(join(one, "count.xlsx"));
@@ -63,7 +66,7 @@ test("remove: refuses unsaved work, ignored files included, then keeps the share
   assert.match(git(home, "branch", "--list", "fix/one"), /fix\/one/);
 });
 
-test("other packages are never linked, and a worktree others link to is not removed", () => {
+test("other packages are never linked, and a worktree others link to is not removed", { skip }, () => {
   assert.equal(wt("new", "fix/two").status, 0);
   const lock = readFileSync(join(two, "package-lock.json"), "utf8");
   writeFileSync(join(two, "package-lock.json"), lock.replace("9.0.0", "9.0.1"));
