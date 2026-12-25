@@ -258,8 +258,9 @@ function SingleToast({ item, onDismiss, phone }: SingleToastProps) {
 
 // ─── Provider ────────────────────────────────────────────────────────────────
 
-/** `place="phone"`: the /m shell. Bottom centre above the tab bar, over sheets; desktop keeps bottom right. */
-export function ToastProvider({ children, place }: { children: React.ReactNode; place?: "phone" }) {
+/** `place` = where the messages sit: "phone" is the /m shell (bottom centre above
+ *  the tab bar, over sheets); any other value is utility classes for desktop. */
+export function ToastProvider({ children, place = "bottom-6 right-6" }: { children: React.ReactNode; place?: string }) {
   const phone = place === "phone";
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -331,10 +332,10 @@ export function ToastProvider({ children, place }: { children: React.ReactNode; 
     <ToastContext.Provider value={value}>
       {children}
 
-      {/* Portal-style fixed container: bottom-right, or bottom centre on the phone */}
+      {/* Portal-style fixed container: `place` classes, or bottom centre on the phone */}
       <div
         aria-label="Notifications"
-        className={phone ? "pointer-events-none fixed z-[9999] flex flex-col-reverse items-center gap-2" : "fixed bottom-6 right-6 z-[9999] flex flex-col-reverse gap-2"}
+        className={phone ? "pointer-events-none fixed z-[9999] flex flex-col-reverse items-center gap-2" : cn("fixed z-[9999] flex flex-col-reverse gap-2", place)}
         // Same height as the comms-kit toast (safe area is inside the tab bar variable).
         style={phone ? { left: 16, right: 16, bottom: aboveTabBar(54) } : undefined}
       >
