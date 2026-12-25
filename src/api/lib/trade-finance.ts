@@ -264,3 +264,29 @@ async function loadTfDrawsUntimed(
   return derived;
 }
 export const loadTfDraws = timedFn("tf-draws", loadTfDrawsUntimed);
+
+/**
+ * The supplier name(s) each payment paid, by payment number. One query per 200
+ * numbers instead of one per draw. A repayment or an FT stray has none; a
+ * failed read leaves the names blank, as before.
+ */
+export async function loadPaidSuppliers(db: DB, paymentNos: string[]): Promise<Map<string, string>> {
+  const names = new Map<string, Set<string>>();
+  const nos = [...new Set(paymentNos.filter(Boolean))];
+  for (let i = 0; i < nos.length; i += 200) {
+    const part = nos.slice(i, i + 200);
+    try {
+      const rs = await db.prepare(
+        `SELECT DISTINCT paymentNo, supplierName FROM supplier_payments WHERE paymentNo IN (${part.map(() => "?").join(",")}) ORDER BY supplierName`,
+      ).bind(...part).all<Record<string, unknown>>();
+      for (const r of rs.results ?? []) {
+        const no = String(r.paymentNo ?? r.payment_no ?? "");
+        const name = String(r.supplierName ?? r.supplier_name ?? "").trim();
+        if (!no || !name) continue;
+        if (!names.has(no)) names.set(no, new Set());
+        names.get(no)!.add(name);
+      }
+    } catch { /* leave blank */ }
+  }
+  return new Map([...names].map(([no, set]) => [no, [...set].join(", ")]));
+}

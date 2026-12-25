@@ -1161,7 +1161,7 @@ export const addHubSpec = (customer: Record<string, unknown>, customerId: string
   hubFormSpec(customer, customerId, null);
 
 /**
- * Delete a hub via PUT customer with the hub filtered out of deliveryHubs.
+ * Delete a hub via PUT customer, naming it in deletedHubIds.
  * Returns a Promise that resolves true on success. Same /api/customers/:id PUT.
  */
 export async function deleteHub(
@@ -1183,6 +1183,8 @@ export async function deleteHub(
     companyAddress: s(customer.companyAddress),
     isActive: customer.isActive !== false,
     deliveryHubs: merged,
+    // The server deletes only the hubs named here (BUG-2026-12-25-997).
+    deletedHubIds: [hubId],
   };
   const res = await mutateJson(`/api/customers/${encodeURIComponent(customerId)}`, "PUT", body);
   if (!res.ok) return { ok: false, error: res.error };

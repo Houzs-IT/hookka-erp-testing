@@ -101,7 +101,7 @@ test("the same cards in the same order whatever the arrangement", async () => {
 test("empty list: the same prompt at every width", async () => {
   for (const width of [390, 1024]) {
     const t = text(await render({ width, list: { success: true, data: [] } }));
-    assert.ok(t.includes("No sales orders. Tap ＋ to create one."), String(width));
+    assert.ok(t.includes("No sales orders. Tap + to create one."), String(width));
   }
 });
 

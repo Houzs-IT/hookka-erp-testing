@@ -16,9 +16,7 @@
 // component, every other cell renders as-is.
 // ---------------------------------------------------------------------------
 import { Scissors } from "lucide-react";
-import snapshot from "@/data/cutting-schedule-snapshot.json";
 import DepartmentSchedulePage, {
-  type Snapshot,
   type CalendarConfig,
   type ByDayConfig,
 } from "./_DepartmentSchedulePage";
@@ -79,7 +77,6 @@ export default function FabricCuttingDeptPage() {
       upstream={[]}
       icon={<Scissors className="h-4 w-4 text-[#3B82F6]" />}
       accentColor="#3B82F6"
-      snapshot={snapshot as unknown as Snapshot}
       fetchUrl="/api/planning/schedule/fabric-cutting"
       calendarSheetName="Cut Calendar"
       calendarConfig={CALENDAR_CONFIG}

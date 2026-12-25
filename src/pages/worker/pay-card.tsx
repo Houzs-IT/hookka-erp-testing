@@ -22,6 +22,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { roundSen } from "@/lib/utils";
+import { fmtHours } from "./hours-model";
 
 type Translate = (key: string) => string;
 export type LateDay = { date: string; hours: number };
@@ -80,7 +81,7 @@ function fmtDay(iso: string): string {
 }
 function fmtDuration(hours: number): string {
   if (hours < 1) return `${Math.round(hours * 60)}m`;
-  return `${Number.isInteger(hours) ? hours : hours.toFixed(1)}h`;
+  return `${fmtHours(hours * 60)}h`;
 }
 const lateChips = (days: LateDay[] | undefined) =>
   (days ?? []).map((d) => `${fmtDay(d.date)} · ${fmtDuration(d.hours)}`);
@@ -158,7 +159,7 @@ export function liveMonthCard(c: LiveMonth, t: Translate): PayCardData | null {
     plus: [
       pieceLine(t, c.pieceWagesSen ?? 0, c.pieceLines),
       {
-        label: `${t("pay.ot")} · ${(c.otMinutes / 60).toFixed(1)}h`,
+        label: `${t("pay.ot")} · ${fmtHours(c.otMinutes)}h`,
         amountSen: c.otSen,
         chips: (c.otDays ?? []).map((d) => `${fmtDay(d.date)} · ${fmtDuration(d.hours)}`),
       },
@@ -222,7 +223,7 @@ export function payslipCard(
       : 0;
   const plus: PayLine[] = [
     {
-      label: `${t("pay.ot")}${slip.otHours ? ` · ${slip.otHours.toFixed(1)}h` : ""}`,
+      label: `${t("pay.ot")}${slip.otHours ? ` · ${fmtHours(slip.otHours * 60)}h` : ""}`,
       amountSen: slip.overtimeSen ?? 0,
     },
     pieceLine(t, pieceSen),

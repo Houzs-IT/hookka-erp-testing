@@ -11,9 +11,7 @@
 // "Wood Cutting" department name. All UI copy is English.
 // ---------------------------------------------------------------------------
 import { Axe } from "lucide-react";
-import snapshot from "@/data/woodcut-schedule-snapshot.json";
 import DepartmentSchedulePage, {
-  type Snapshot,
   type CalendarConfig,
   type ByDayConfig,
 } from "./_DepartmentSchedulePage";
@@ -70,7 +68,6 @@ export default function WoodCuttingDeptPage() {
       upstream={[{ label: "Fabric Sewing", route: "/planning/dept/fabric-sewing" }]}
       icon={<Axe className="h-4 w-4 text-[#F59E0B]" />}
       accentColor="#F59E0B"
-      snapshot={snapshot as unknown as Snapshot}
       fetchUrl="/api/planning/schedule/wood-cutting"
       calendarSheetName="Wood Cut Calendar"
       calendarConfig={CALENDAR_CONFIG}

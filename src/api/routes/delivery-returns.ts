@@ -17,6 +17,7 @@ import { requirePermission } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
 import { customerScopeSql } from "../lib/customer-scope";
 import { getOrgId } from "../lib/tenant";
+import { emitAudit } from "../lib/audit";
 import { reverseFGForDeliveryReturn, undoFGForDeliveryReturn } from "../lib/do-cost-cascade";
 import {
   buildFgStockEventStatements,
@@ -173,6 +174,29 @@ async function loadItems(
   return res.results ?? [];
 }
 
+/** The items of several returns in ONE read, by return id. */
+async function loadItemsByReturn(
+  db: D1Database,
+  ids: string[],
+): Promise<Map<string, ReturnItemRow[]>> {
+  const byReturn = new Map<string, ReturnItemRow[]>();
+  if (ids.length === 0) return byReturn;
+  const res = await db
+    .prepare(
+      `SELECT ${ITEM_COLS} FROM delivery_return_items WHERE delivery_return_id IN (${ids.map(() => "?").join(",")})`,
+    )
+    .bind(...ids)
+    .all<ReturnItemRow>();
+  for (const r of res.results ?? []) {
+    const raw = r as unknown as Record<string, unknown>;
+    const id = String(raw.deliveryReturnId ?? raw.delivery_return_id ?? "");
+    const list = byReturn.get(id);
+    if (list) list.push(r);
+    else byReturn.set(id, [r]);
+  }
+  return byReturn;
+}
+
 // -- GET / — list ------------------------------------------------------------
 app.get("/", async (c) => {
   const denied = await requirePermission(c, "delivery-returns", "read");
@@ -192,12 +216,45 @@ app.get("/", async (c) => {
     .all<ReturnHeaderRow>();
   const headers = capList(c, res.results, 500);
   // Attach a lightweight item summary per row (count + first problem).
-  const data = [] as ReturnType<typeof rowToReturn>[];
-  for (const h of headers) {
-    const items = await loadItems(c.var.DB, h.id);
-    data.push(rowToReturn(h, items));
-  }
+  const itemsByReturn = await loadItemsByReturn(c.var.DB, headers.map((h) => h.id));
+  const data = headers.map((h) => rowToReturn(h, itemsByReturn.get(h.id) ?? []));
   return c.json({ success: true, data, total: data.length });
+});
+
+// -- GET /do-items?doId= — a DO's lines, ENRICHED, for the "New return" picker --
+// The picker used to read the DO API's own items, which carry neither the line's
+// customer PO nor its Reference — so two identical products on one DO looked
+// identical and the operator could not tell which to tick (owner 2026-07-16:
+// "要不然我怎麼知道要選那個"). This returns the same enriched lines the create
+// path persists, from the one loader, so the picker and the record agree.
+// Registered before GET /:id: that route would take "do-items" as an id.
+app.get("/do-items", async (c) => {
+  const denied = await requirePermission(c, "delivery-returns", "read");
+  if (denied) return denied;
+  const doId = String(c.req.query("doId") ?? "").trim();
+  if (!doId) return c.json({ success: false, error: "doId is required" }, 400);
+  const scope = await customerScopeSql(c, "customerId");
+  if (scope.clause) {
+    const own = await c.var.DB
+      .prepare(`SELECT id FROM delivery_orders WHERE id = ? AND ${scope.clause}`)
+      .bind(doId, ...scope.binds)
+      .first();
+    if (!own) return c.json({ success: false, error: "Not found" }, 404);
+  }
+  try {
+    await ensureDeliveryReturnTables(c.var.DB);
+    const items = await loadDoItemsForReturn(c.var.DB, doId);
+    // HK-0110: partial returns — the picker defaults each line to (and caps it
+    // at) what is still returnable. The create cap stays the authority.
+    const returnable = returnableByLine(items, await loadReturnedQtyByPo(c.var.DB, doId));
+    return c.json({
+      success: true,
+      data: items.map((it, i) => ({ ...it, returnableQty: returnable[i] })),
+    });
+  } catch (err) {
+    console.error("[delivery-returns/do-items] failed:", err);
+    return c.json({ success: false, error: "Failed to load the delivery order's items" }, 500);
+  }
 });
 
 // -- GET /:id — detail -------------------------------------------------------
@@ -227,33 +284,6 @@ app.get("/:id", async (c) => {
 // Body: { deliveryOrderId, reason?, items: [{ productionOrderId, poNo,
 //   productCode, productName, wipLabel, quantity, problem, fgUnitId?,
 //   wasInvoiced? }] }. Header snapshot (SO/customer) resolved from the DO.
-// -- GET /do-items?doId= — a DO's lines, ENRICHED, for the "New return" picker --
-// The picker used to read the DO API's own items, which carry neither the line's
-// customer PO nor its Reference — so two identical products on one DO looked
-// identical and the operator could not tell which to tick (owner 2026-07-16:
-// "要不然我怎麼知道要選那個"). This returns the same enriched lines the create
-// path persists, from the one loader, so the picker and the record agree.
-app.get("/do-items", async (c) => {
-  const denied = await requirePermission(c, "delivery-returns", "read");
-  if (denied) return denied;
-  const doId = String(c.req.query("doId") ?? "").trim();
-  if (!doId) return c.json({ success: false, error: "doId is required" }, 400);
-  try {
-    await ensureDeliveryReturnTables(c.var.DB);
-    const items = await loadDoItemsForReturn(c.var.DB, doId);
-    // HK-0110: partial returns — the picker defaults each line to (and caps it
-    // at) what is still returnable. The create cap stays the authority.
-    const returnable = returnableByLine(items, await loadReturnedQtyByPo(c.var.DB, doId));
-    return c.json({
-      success: true,
-      data: items.map((it, i) => ({ ...it, returnableQty: returnable[i] })),
-    });
-  } catch (err) {
-    console.error("[delivery-returns/do-items] failed:", err);
-    return c.json({ success: false, error: "Failed to load the delivery order's items" }, 500);
-  }
-});
-
 app.post("/", idempotent(), async (c) => {
   const denied = await requirePermission(c, "delivery-returns", "update");
   if (denied) return denied;
@@ -288,6 +318,7 @@ app.post("/", idempotent(), async (c) => {
       .bind(created.id)
       .first<ReturnHeaderRow>();
     const itemRows = await loadItems(c.var.DB, created.id);
+    if (header) await emitAudit(c, { resource: "delivery-returns", resourceId: created.id, action: "create", after: rowToReturn(header, itemRows) });
     return c.json(
       { success: true, data: header ? rowToReturn(header, itemRows) : null },
       201,
@@ -555,6 +586,7 @@ app.post("/:id/return-to-stock", async (c) => {
 
   const lost = await runFlip(c, statements, id, header.status);
   if (lost) return lost;
+  await emitAudit(c, { resource: "delivery-returns", resourceId: id, action: "return-to-stock", before: { status: header.status }, after: { status: "RETURNED_TO_STOCK" } });
   return c.json({ success: true, reversedCogsSen });
 });
 
@@ -624,6 +656,7 @@ app.post("/:id/set-outcome", async (c) => {
   );
   const lost = await runFlip(c, statements, id, header.status);
   if (lost) return lost;
+  await emitAudit(c, { resource: "delivery-returns", resourceId: id, action: "set-outcome", before: { status: header.status }, after: { status, returnType: type } });
   return c.json({ success: true });
 });
 
@@ -659,6 +692,7 @@ app.post("/:id/mark-redelivered", async (c) => {
     h.status,
   );
   if (lost) return lost;
+  await emitAudit(c, { resource: "delivery-returns", resourceId: id, action: "mark-redelivered", before: { status: h.status }, after: { status: "REDELIVERED" } });
   return c.json({ success: true });
 });
 
@@ -713,6 +747,7 @@ app.post("/:id/cancel", async (c) => {
       }
       throw err;
     }
+    await emitAudit(c, { resource: "delivery-returns", resourceId: id, action: "cancel", before: { status: h.status }, after: { status: "CANCELLED" } });
     return c.json({ success: true, undoneCogsSen: undo.undoneCogsSen });
   }
   const now = new Date().toISOString();
@@ -730,5 +765,6 @@ app.post("/:id/cancel", async (c) => {
     h.status,
   );
   if (lost) return lost;
+  await emitAudit(c, { resource: "delivery-returns", resourceId: id, action: "cancel", before: { status: h.status }, after: { status: "CANCELLED" } });
   return c.json({ success: true });
 });

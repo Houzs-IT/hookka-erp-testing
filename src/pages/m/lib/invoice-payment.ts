@@ -6,6 +6,7 @@
 // ---------------------------------------------------------------------------
 import { verifiedSave, formatMismatchError } from "../../../lib/verified-save";
 import { invoiceMoney, planPayment } from "./invoice-actions";
+import { humanizeError, isUnclearSave, paymentRefusalText, UNCLEAR_SAVE } from "../../../lib/humanize-error";
 
 /** GET /api/invoices/:id bypassing every cache; null on any failure. */
 export async function readInvoiceFresh(id: string): Promise<Record<string, unknown> | null> {
@@ -50,12 +51,10 @@ export async function recordInvoicePayment(a: {
   });
   if (result.ok) return { ok: true, touched: true };
   if (result.reason === "http") {
-    let msg = `Request failed (HTTP ${result.status})`;
-    try {
-      const j = JSON.parse(result.body) as { error?: string };
-      if (j.error) msg = j.error;
-    } catch { /* keep the status text */ }
-    return { ok: false, error: msg, touched: false };
+    let msg = "";
+    try { msg = (JSON.parse(result.body) as { error?: string }).error ?? ""; } catch { /* not readable */ }
+    const unclear = isUnclearSave(result.status, msg !== "");
+    return { ok: false, error: unclear ? UNCLEAR_SAVE : msg ? paymentRefusalText(msg) : humanizeError({ status: result.status }), touched: unclear };
   }
   // The write may have landed in every other outcome.
   if (result.reason === "unverified") return { ok: true, touched: true };

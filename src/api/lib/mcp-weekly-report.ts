@@ -4,7 +4,7 @@
 //
 // Every Monday 09:00 Malaysia time .github/workflows/mcp-weekly-report.yml
 // POSTs /api/internal/mcp-weekly-report (CRON_SECRET). The report covers the
-// last full week (Monday 00:00 to Monday 00:00, Malaysia time), in Chinese:
+// last full week (Monday 00:00 to Monday 00:00, Malaysia time), in English:
 //
 //   questions asked        mcp_calls (no leak-check runs, no rate-limited calls)
 //   wrong answers          mcp_feedback (report_wrong_answer rows / IT tickets)
@@ -202,35 +202,35 @@ const day = (iso: string): string => (iso ? new Date(Date.parse(iso) + 8 * 3600_
 
 /** Super Admin's report (everything) and staff's (counts only: no names, no question text of anyone). */
 export function composeReport(week: { fromDay: string; toDay: string }, s: WeeklyStats, input: ReportInput): { admin: string; staff: string } {
-  const head = `AI 助手周报（${week.fromDay} 至 ${week.toDay}）`;
+  const head = `Weekly AI report (${week.fromDay} to ${week.toDay})`;
   const tickets = s.wrong.filter((w) => w.status === "filed").length;
   const exam = `${input.exam.score}/${input.exam.total}`;
-  const fixLine = input.fixes === null ? "本周上线的修复：无记录" : `本周上线的修复：${input.fixes.length} 项`;
+  const fixLine = `Fixes that went live this week: ${input.fixes === null ? "no record" : input.fixes.length}`;
   const shared = [
     head,
     "",
-    `1. 提问次数：${s.questions} 次（${s.people} 人）`,
-    `2. 回答被报错：${s.wrong.length} 次（已开 IT 工单 ${tickets} 张）`,
+    `1. Questions asked: ${s.questions} (${s.people} ${s.people === 1 ? "person" : "people"})`,
+    `2. Answers reported as wrong: ${s.wrong.length} (IT tickets opened: ${tickets})`,
     `3. ${fixLine}`,
-    `4. 考试分数：${exam}`,
-    `5. 没找到答案的问题：${s.unansweredTotal} 次`,
+    `4. Test score: ${exam}`,
+    `5. Questions without an answer: ${s.unansweredTotal}`,
   ];
   const admin = [...shared];
-  if (s.topTools.length) admin.push("", "最常用的功能：" + s.topTools.map((t) => `${t.tool} ${t.n} 次`).join("、"));
+  if (s.topTools.length) admin.push("", "Used most: " + s.topTools.map((t) => `${t.tool} ${t.n}`).join(", "));
   if (s.wrong.length) {
-    admin.push("", "被报错的回答：");
-    for (const w of s.wrong.slice(0, 10)) admin.push(`- ${day(w.at)} ${w.name || "（未知）"}${w.topic ? ` · ${w.topic}` : ""}${w.ticket ? ` · 工单 ${w.ticket}` : ""}`);
-    if (s.wrong.length > 10) admin.push(`- ……还有 ${s.wrong.length - 10} 条，见「Wrong answers」`);
+    admin.push("", "Answers reported as wrong:");
+    for (const w of s.wrong.slice(0, 10)) admin.push(`- ${day(w.at)} ${w.name || "(unknown)"}${w.topic ? ` · ${w.topic}` : ""}${w.ticket ? ` · ticket ${w.ticket}` : ""}`);
+    if (s.wrong.length > 10) admin.push(`- and ${s.wrong.length - 10} more, under Wrong answers`);
   }
   if (input.fixes?.length) {
-    admin.push("", "上线的修复：");
+    admin.push("", "Fixes that went live:");
     for (const f of input.fixes.slice(0, 15)) admin.push(`- #${f.number} ${f.title}`);
   }
   if (s.unanswered.length) {
-    admin.push("", "没答上的问题，按功能（前 5，问题内容见 AI Connector 的帮助缺口）：");
+    admin.push("", "Questions without an answer, by tool (first 5; the questions are under Help gaps in AI Connector):");
     for (const g of s.unanswered) admin.push(`- ${g.tool} × ${g.n}`);
   }
-  const staff = [...shared, "", "（详细内容只有 Super Admin 看得到。）"];
+  const staff = [...shared, "", "(The details are for Super Admin only.)"];
   return { admin: admin.join("\n"), staff: staff.join("\n") };
 }
 
@@ -262,18 +262,32 @@ export async function runWeeklyReport(db: Db, body: unknown, now = Date.now()): 
   return { ok: true, id: w.id, created: !!r, questions: stats.questions, wrong: stats.wrong.length };
 }
 
-/** The newest stored report, or null. */
+/** The report's text from its stored numbers, or null when they cannot be read. */
+function textOf(id: string, statsJson: string): { admin: string; staff: string } | null {
+  try {
+    const s = JSON.parse(statsJson) as WeeklyStats & ReportInput;
+    if (!s.exam || !Array.isArray(s.wrong) || !Array.isArray(s.topTools) || !Array.isArray(s.unanswered)) return null;
+    const toDay = new Date(Date.parse(`${id}T00:00:00Z`) + 6 * DAY).toISOString().slice(0, 10);
+    return composeReport({ fromDay: id, toDay }, s, { exam: s.exam, fixes: s.fixes ?? null });
+  } catch {
+    return null;
+  }
+}
+
+/** The newest stored report, or null. The text is written from the stored numbers:
+ *  the first weeks were stored in Chinese (owner 2026-12-25: English only). */
 export async function latestReport(db: Db): Promise<StoredReport | null> {
   await ensureWeeklyReportTable(db);
-  const r = await db.prepare(`SELECT id, period_from, period_to, created_at, text_admin, text_staff FROM mcp_weekly_reports ORDER BY id DESC LIMIT 1`).first<Obj>();
+  const r = await db.prepare(`SELECT id, period_from, period_to, created_at, stats_json, text_admin, text_staff FROM mcp_weekly_reports ORDER BY id DESC LIMIT 1`).first<Obj>();
   if (!r) return null;
+  const text = textOf(str(r, "id"), str(r, "stats_json", "statsJson"));
   return {
     id: str(r, "id"),
     periodFrom: str(r, "period_from", "periodFrom"),
     periodTo: str(r, "period_to", "periodTo"),
     createdAt: str(r, "created_at", "createdAt"),
-    textAdmin: str(r, "text_admin", "textAdmin"),
-    textStaff: str(r, "text_staff", "textStaff"),
+    textAdmin: text?.admin ?? str(r, "text_admin", "textAdmin"),
+    textStaff: text?.staff ?? str(r, "text_staff", "textStaff"),
   };
 }
 

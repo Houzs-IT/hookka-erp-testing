@@ -186,7 +186,7 @@ app.get("/", async (c) => {
   // same version (it is not keyed by it, so a deploy that adds fields would
   // otherwise keep serving the old shape until a source table changed —
   // which is what hid #1538's month split on 2026-11-22).
-  const overviewV = "v31"; // v31 (2026-11-22): backlogByDept[].byMonth + activeJobsByMonth; v30: capacityDays outsource/inHouse; v29: punched-in headcount
+  const overviewV = "v32"; // v32 (2026-12-25): same shape, retires copies signed after the compute (BUG-2026-12-25-965); v31 (2026-11-22): backlogByDept[].byMonth + activeJobsByMonth; v30: capacityDays outsource/inHouse; v29: punched-in headcount
   if (period === "all") {
     const [snap, sig] = await Promise.all([
       readSnapshot(c.var.DB, orgId),
@@ -2117,7 +2117,26 @@ app.get("/", async (c) => {
   // (readOverviewFeed).
   const useFeedSnapshot = dp.kind !== "all";
   const data = await cached(c, kvKey, 60, async () => {
-    if (!useFeedSnapshot) return computeLive();
+    if (!useFeedSnapshot) {
+      // Sign first: a save during the compute must make this copy old, not new.
+      // Only a body computed here is stored, never one that came from KV.
+      const sig = await getDashboardSignature(c.var.DB).catch(() => null);
+      const live = await computeLive();
+      if (sig) {
+        try {
+          await writeSnapshot(
+            c.var.DB,
+            orgId,
+            live as Record<string, unknown>,
+            sig.maxUpdatedAt ?? new Date().toISOString(),
+            sig.rowCount,
+          );
+        } catch (e) {
+          console.warn("[dashboard-snapshot] write-back failed:", e);
+        }
+      }
+      return live;
+    }
     await ensureFeedSnapshotTable(c.var.DB);
     // `stale` rides in the KV copy too, which onRevalidated drops once the
     // rebuild lands (same as the prototype feed).
@@ -2130,30 +2149,6 @@ app.get("/", async (c) => {
       () => invalidate(c, kvKey),
     );
   });
-
-  // PR 1 (2026-05-20) — write-back to dashboard_snapshot for the next
-  // read. Only for period=all (the dominant view); month-specific reads
-  // skip the snapshot entirely. Errors are swallowed: the cache write
-  // is a perf optimisation, not load-bearing. The user already has the
-  // computed payload in `data` and gets it back via the c.json below.
-  if (period === "all") {
-    try {
-      const sig = await getDashboardSignature(c.var.DB);
-      // maxUpdatedAt may be null on a brand-new install (every tracked
-      // table empty). In that case use the wall-clock now as
-      // built_from so the row gets a non-null timestamp.
-      const builtFrom = sig.maxUpdatedAt ?? new Date().toISOString();
-      await writeSnapshot(
-        c.var.DB,
-        orgId,
-        data as Record<string, unknown>,
-        builtFrom,
-        sig.rowCount,
-      );
-    } catch (e) {
-      console.warn("[dashboard-snapshot] write-back failed:", e);
-    }
-  }
 
   return c.json({ success: true, ...data });
 });

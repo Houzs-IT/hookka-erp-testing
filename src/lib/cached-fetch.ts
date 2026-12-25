@@ -170,7 +170,7 @@ function notifyInvalidationPrefix(prefix: string): void {
   }
 }
 
-function subscribeInvalidation(url: string, listener: InvalidationListener): () => void {
+export function subscribeInvalidation(url: string, listener: InvalidationListener): () => void {
   let set = invalidationListeners.get(url);
   if (!set) {
     set = new Set();

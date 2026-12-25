@@ -1340,7 +1340,7 @@ export default function RDPage() {
     }
   }, [categoryFilter]);
 
-  const { data: rdResp, loading, failure: rdFailure, refresh: refreshRdHook } = useCachedJson<{ data?: RDProject[] }>("/api/rd-projects");
+  const { data: rdResp, loading, failure: rdFailure, refresh: refreshRdHook } = useCachedJson<{ data?: RDProject[] }>("/api/rd-projects?view=list");
   const allProjects: RDProject[] = useMemo(() => rdResp?.data ?? [], [rdResp]);
   // Only blank the page when there is genuinely NOTHING to show — a page still
   // holding cached rows keeps showing them (the 2026-06-04 blank-page guard).
