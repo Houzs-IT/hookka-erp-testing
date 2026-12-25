@@ -23,6 +23,7 @@ import { Overlay } from "./case-overlay";
 import { CatalogPickerSheet, PartsPickerSheet } from "./case-pickers";
 import { componentName, pickQtyText, type ComponentPick, type ProductVariant } from "./repair-components";
 import { usePhotoQueue } from "./photo-queue";
+import { docNoOrDash } from "@/lib/status-labels";
 
 type SoOpt = { id: string; customerName: string; status: string; no: string; po: string; ref: string };
 type SourceItem = {
@@ -462,7 +463,7 @@ function SourceSheet({
             <button key={o.id} type="button" role="radio" aria-checked={o.id === selectedId} onClick={() => onPickOrder(o)} style={resultRow(i, o.id === selectedId)}>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                  <span style={{ minWidth: 0, fontSize: 13.5, fontWeight: 700, color: M.raisin, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontVariantNumeric: "tabular-nums" }}>{o.no || o.id}</span>
+                  <span style={{ minWidth: 0, fontSize: 13.5, fontWeight: 700, color: M.raisin, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontVariantNumeric: "tabular-nums" }}>{docNoOrDash(o.no)}</span>
                   <span style={{ flex: "none", fontSize: 11, color: CC.hint }}>{tc(o.status)}</span>
                 </span>
                 <span style={{ display: "block", fontSize: 12.5, color: M.ink, marginTop: 2, overflowWrap: "anywhere" }}>{o.customerName}</span>

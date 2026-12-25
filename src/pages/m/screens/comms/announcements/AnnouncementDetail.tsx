@@ -25,6 +25,7 @@ import { ConfirmDialog, MediaViewer, type ConfirmSpec, type ViewerItem } from ".
 import { kindLabel } from "../comms-files";
 import { CATEGORY_LABEL, STATUS_LABEL, annStatus, orderChip, readPct, readReceipts, recipientLabel, sentToLine, type Ann, type Receipts } from "./ann-lib";
 import { ANN_LIST_URL, CAT_UI, STATUS_UI, fileUrl, useAnnList, useAnnPerms, usePeople } from "./ann-ui";
+import { docNoOrDash } from "@/lib/status-labels";
 
 type Tab = "ack" | "pending";
 
@@ -352,7 +353,7 @@ function ReceiptRows({ r, tab, posted, sub, limit, long }: { r: Receipts; tab: T
             <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", borderTop: i ? `1px solid ${C.hair}` : "none" }}>
               <span style={{ width: 30, height: 30, flex: "none", borderRadius: "50%", background: av.bg, color: av.fg, fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>{av.ini}</span>
               <span style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ display: "block", fontSize: 13, fontWeight: 700, color: C.ink, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.name || p.empNo || p.id}</span>
+                <span style={{ display: "block", fontSize: 13, fontWeight: 700, color: C.ink, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{docNoOrDash(p.name || p.empNo)}</span>
                 <span style={{ display: "block", fontSize: 11, color: C.faint, marginTop: 1 }}>{sub(p.id, p.empNo)}</span>
               </span>
               <span style={{ flex: "none", fontSize: 11.5, fontWeight: 600, color: tab === "pending" ? C.faint : C.green, ...NUM }}>{right}</span>

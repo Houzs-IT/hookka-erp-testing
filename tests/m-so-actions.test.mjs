@@ -164,7 +164,7 @@ test("Confirm asks first (desktop wording), then POSTs /confirm with an Idempote
   assert.equal(r.asked.length, 1);
   assert.equal(r.asked[0].title, "Confirm Sales Order");
   assert.equal(r.asked[0].confirmLabel, "Confirm & Create POs");
-  assert.match(r.asked[0].lines[0].text, /create Production Orders for all line items and change the status to CONFIRMED/);
+  assert.match(r.asked[0].lines[0].text, /create Production Orders for all line items and change the status to confirmed/);
   assert.equal(r.calls.length, 1);
   assert.equal(r.calls[0].url, "/api/sales-orders/so-0001/confirm");
   assert.equal(r.calls[0].method, "POST");
@@ -206,7 +206,7 @@ test("Cancel asks (desktop wording); accepting PUTs CANCELLED with changedBy; th
   const body = JSON.parse(r.calls[0].body);
   assert.equal(body.status, "CANCELLED");
   assert.equal(typeof body.changedBy, "string");
-  assert.deepEqual(r.notes, [["Status → CANCELLED. 2 production orders + 5 job cards updated.", "success"]]);
+  assert.deepEqual(r.notes, [["Status → cancelled. 2 production orders + 5 job cards updated.", "success"]]);
   const quiet = harness({}, { decline: true });
   await quiet.hook.onCancel();
   assert.equal(quiet.calls.length, 0, "declined: no request");
@@ -223,11 +223,11 @@ test("Undo cancel returns to the saved prior status, or IN_PRODUCTION for old ro
   let r = harness({ preCancelStatus: "CONFIRMED" });
   await r.hook.onUndoCancel();
   assert.equal(JSON.parse(r.calls[0].body).status, "CONFIRMED");
-  assert.match(r.asked[0].lines[0].text, /The order returns to CONFIRMED\./);
+  assert.match(r.asked[0].lines[0].text, /The order returns to confirmed\./);
   r = harness({});
   await r.hook.onUndoCancel();
   assert.equal(JSON.parse(r.calls[0].body).status, "IN_PRODUCTION");
-  assert.deepEqual(r.notes, [["Status updated to IN_PRODUCTION.", "success"]]);
+  assert.deepEqual(r.notes, [["Status updated to in production.", "success"]]);
 });
 
 test("Resume returns to the saved pre-hold status, or CONFIRMED", async () => {
@@ -266,9 +266,9 @@ test("Issue DO opens the Delivery module (desktop 'Create Delivery' navigates to
 });
 
 test("statusMessage matches desktop: a plain line, or what the cascade touched", () => {
-  assert.equal(statusMessage("CONFIRMED", null), "Status updated to CONFIRMED.");
-  assert.equal(statusMessage("ON_HOLD", { affectedPoCount: 1, affectedJcCount: 0 }), "Status → ON_HOLD. 1 production order updated.");
-  assert.equal(statusMessage("CANCELLED", { affectedPoCount: 0, affectedJcCount: 1 }), "Status → CANCELLED. 1 job card updated.");
+  assert.equal(statusMessage("CONFIRMED", null), "Status updated to confirmed.");
+  assert.equal(statusMessage("ON_HOLD", { affectedPoCount: 1, affectedJcCount: 0 }), "Status → on hold. 1 production order updated.");
+  assert.equal(statusMessage("CANCELLED", { affectedPoCount: 0, affectedJcCount: 1 }), "Status → cancelled. 1 job card updated.");
 });
 
 test("the hook never confirms on its own: the only /confirm call is behind the Confirm sheet", () => {
@@ -307,14 +307,14 @@ test("Generate Invoice: DELIVERED only (desktop opens the Invoices page), needs 
 test("customer / hub pencils: both close once a DO is loaded or beyond; the customer also once an invoice is issued (DRAFT / CANCELLED do not count)", () => {
   assert.deepEqual(soEditLocks([], []), { customer: "", hub: "" });
   assert.deepEqual(soEditLocks([{ doNo: "DO-1", status: "DRAFT" }, { doNo: "DO-2", status: "CANCELLED" }], [{ invoiceNo: "INV-1", status: "DRAFT" }, { invoiceNo: "INV-2", status: "CANCELLED" }]), { customer: "", hub: "" });
-  for (const st of ["LOADED", "IN_TRANSIT", "DELIVERED", "INVOICED"]) {
+  for (const [st, words] of [["LOADED", "dispatched"], ["IN_TRANSIT", "in transit"], ["DELIVERED", "delivered"], ["INVOICED", "invoiced"]]) {
     const l = soEditLocks([{ doNo: "DO-9", status: st }], []);
-    assert.equal(l.hub, `Hub locked: DO DO-9 already ${st}.`);
-    assert.equal(l.customer, `Customer locked: DO DO-9 already ${st}.`);
+    assert.equal(l.hub, `Hub locked: DO DO-9 already ${words}.`);
+    assert.equal(l.customer, `Customer locked: DO DO-9 already ${words}.`);
   }
   const inv = soEditLocks([], [{ invoiceNo: "INV-7", status: "UNPAID" }]);
   assert.equal(inv.hub, "", "an issued invoice does not lock the hub");
-  assert.equal(inv.customer, "Customer locked: invoice INV-7 already UNPAID.");
+  assert.equal(inv.customer, "Customer locked: invoice INV-7 already unpaid.");
 });
 
 test("Delete Draft: confirms, sends DELETE for this order, then leaves the page; a refusal says why and leaves the page alone", async () => {

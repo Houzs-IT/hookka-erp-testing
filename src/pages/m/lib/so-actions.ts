@@ -21,6 +21,7 @@
 //   SHIPPED / DELIVERED / INVOICED / CLOSED Open Service Case POST /api/service-cases, source SO (service-cases:create)
 // Change customer / Change delivery hub are not status actions: they are pencils on the order, locked by its delivery orders and
 // invoices (`soEditLocks`), by the same rule the server enforces on PATCH /:id/customer and /:id/hub (sales-orders:update).
+import { statusLabel } from "../../../lib/status-labels";
 export type SoActionKind =
   | "edit-draft"
   | "edit"
@@ -170,9 +171,9 @@ export function soEditLocks(
   const s = (v: unknown) => (v == null ? "" : String(v));
   const shipped = dos.find((d) => SHIPPED_DO.includes(s(d.status).toUpperCase()));
   const issued = invoices.find((i) => !["DRAFT", "CANCELLED"].includes(s(i.status).toUpperCase()));
-  const hub = shipped ? `Hub locked: DO ${s(shipped.doNo)} already ${s(shipped.status)}.` : "";
+  const hub = shipped ? `Hub locked: DO ${s(shipped.doNo)} already ${statusLabel("delivery", s(shipped.status)).toLowerCase()}.` : "";
   const customer = shipped
-    ? `Customer locked: DO ${s(shipped.doNo)} already ${s(shipped.status)}.`
-    : issued ? `Customer locked: invoice ${s(issued.invoiceNo)} already ${s(issued.status)}.` : "";
+    ? `Customer locked: DO ${s(shipped.doNo)} already ${statusLabel("delivery", s(shipped.status)).toLowerCase()}.`
+    : issued ? `Customer locked: invoice ${s(issued.invoiceNo)} already ${statusLabel("invoice", s(issued.status)).toLowerCase()}.` : "";
   return { customer, hub };
 }
