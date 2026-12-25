@@ -1159,7 +1159,9 @@ async function runAndSendReport(
   } else {
     const data = await collectOverdueData(c.var.DB, date);
     title = `Overdue Orders — ${date}`;
-    message = `${data.totals.salesOrders} sales orders overdue, the oldest by ${data.totals.worstDays} days. Open the report to see the list.`;
+    message = data.totals.salesOrders === 0
+      ? "No sales orders are overdue."
+      : `${data.totals.salesOrders} sales orders overdue, the oldest by ${data.totals.worstDays} days. Open the report to see the list.`;
   }
 
   const { users, unreached } = await noticeUsersByAddress(c.var.DB, recipients);

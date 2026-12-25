@@ -121,7 +121,7 @@ export function AddUserDrawer({ departments, roleOptions, onClose, onCreated }: 
               Add user
             </div>
             <div className="text-xs text-[#8A8577]">
-              Creates a working account straight away — no invite email.
+              The account is made straight away.
             </div>
           </div>
           <button

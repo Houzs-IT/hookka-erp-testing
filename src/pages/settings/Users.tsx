@@ -1465,7 +1465,7 @@ export default function UsersPage() {
       key: "isActive",
       label: "Status",
       type: "text",
-      width: "100px",
+      width: "124px",
       sortable: true,
       // Sort + filter on a human label ("Active" / "Disabled") rather than the
       // raw boolean (which the dropdown would show as "true" / "false").
