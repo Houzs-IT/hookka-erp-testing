@@ -243,7 +243,11 @@ export default function WarehousePage() {
   // ?fields=minimal&include= → drop jobCards (this page only reads PO
   // basics — productionOrders.find / .filter — never .jobCards).
   // Trims a 12MB payload to ~100-300KB.
-  const { data: poResp, loading: poLoading, refresh: fetchProductionOrders } = useCachedJson<{ success?: boolean; data?: ProductionOrder[] }>("/api/production-orders?fields=minimal&include=");
+  // Only the Stock In picker reads this list, so the rack grid never waits for it.
+  const onStockTab = activeTab === "stockio";
+  const { data: poResp, error: poError, refresh: fetchProductionOrders } = useCachedJson<{ success?: boolean; data?: ProductionOrder[] }>(
+    onStockTab ? "/api/production-orders?fields=minimal&include=" : null,
+  );
   // Per-rack contents + move history for the detail popup. URL is null when no
   // rack is selected, so nothing is fetched until the owner opens a rack.
   const { data: rackDetailResp, loading: rackDetailLoading } = useCachedJson<{ success?: boolean; data?: RackDetails }>(
@@ -281,7 +285,7 @@ export default function WarehousePage() {
   );
   const popupContents: RackItem[] = rackDetails?.contents ?? selectedSlot?.items ?? [];
   const popupMovements: StockMovement[] = rackDetails?.movements ?? [];
-  const loading = rackLoading || movementsLoading || poLoading;
+  const loading = rackLoading || movementsLoading;
 
   // Rack Overview search predicate — substring across the searchable identity
   // fields of ANY item in the rack (partial match: "9090" hits PO-009090).
@@ -312,7 +316,11 @@ export default function WarehousePage() {
     setActionLoading(true);
     try {
       const po = productionOrders.find((p) => p.id === selectedPO);
-      if (!po) return;
+      if (!po) {
+        toast.error("This production order is no longer in the list. Please choose it again.");
+        setSelectedPO("");
+        return;
+      }
 
       // 1. Assign rack location
       await postOrThrow("/api/warehouse", {
@@ -614,6 +622,8 @@ ${tilesHtml}
   const availablePOs = productionOrders.filter(
     (po) => po.status === "COMPLETED" && !po.stockedIn
   );
+  // Nothing may be stocked in before the list is here: an empty picker would look like "nothing to stock in".
+  const posReady = poResp !== null;
 
   // Racks available for stock-in: anything not explicitly reserved. Since
   // racks can hold multiple items, occupied racks are still valid targets.
@@ -1207,7 +1217,18 @@ ${tilesHtml}
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              {availablePOs.length === 0 && !showStockInForm ? (
+              {!posReady ? (
+                poError ? (
+                  <div className="space-y-2">
+                    <p role="alert" className="text-xs text-[#9A3A2D]">The production orders could not be loaded, so nothing can be stocked in yet.</p>
+                    <Button variant="outline" size="sm" onClick={() => fetchProductionOrders()}>Try again</Button>
+                  </div>
+                ) : (
+                  <p role="status" className="flex items-center gap-2 text-xs text-[#6B7280]">
+                    <Loader2 className="h-4 w-4 animate-spin" /> Loading completed production orders...
+                  </p>
+                )
+              ) : availablePOs.length === 0 && !showStockInForm ? (
                 <p className="text-xs text-[#6B7280]">No completed production orders available for stocking in.</p>
               ) : (
                 <>
@@ -1271,7 +1292,7 @@ ${tilesHtml}
                   <Button
                     variant="primary"
                     className="w-full"
-                    disabled={!selectedPO || !stockInTarget || actionLoading}
+                    disabled={!posReady || !selectedPO || !stockInTarget || actionLoading}
                     onClick={handleStockIn}
                   >
                     {actionLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowDownToLine className="h-4 w-4" />}
