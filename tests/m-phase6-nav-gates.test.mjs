@@ -96,7 +96,7 @@ test("IT unread count parsing and the hook's polling / error rules", () => {
   assert.equal(itUnreadCount({ data: { unread: "4" } }), 4);
   for (const bad of [null, {}, { data: {} }, { data: { unread: -2 } }, { data: { unread: "x" } }]) assert.equal(itUnreadCount(bad), 0);
   const src = readFileSync(new URL("../src/lib/it-unread.ts", import.meta.url), "utf8");
-  assert.match(src, /60_000/, "once a minute");
+  assert.match(src, /everyMinute\(BADGE_OFFSET_MS\.itSupport, /, "once a minute, in its own slot");
   assert.match(src, /visibilityState === "visible"/, "paused while hidden");
   assert.match(src, /if \(res\.ok\) unread = /, "a 502/503 keeps the last known count");
   assert.match(src, /if \(!enabled\) return;/);

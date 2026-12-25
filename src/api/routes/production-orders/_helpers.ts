@@ -6611,7 +6611,17 @@ export function poListBodyResponse(
   body: string,
   h: string | undefined,
   xCache: string,
+  ifVersion?: string,
 ): Response {
+  // The poll names the body it already holds (?ifVersion=<its hash>). Compared
+  // with the content, not pos:version: a writer that forgets to bump the version
+  // is still seen once the body is rebuilt, as with the ETag.
+  if (h && ifVersion === h) {
+    return new Response(JSON.stringify({ success: true, unchanged: true, version: h }), {
+      status: 200,
+      headers: { "Content-Type": "application/json", "X-Cache": xCache },
+    });
+  }
   const headers: Record<string, string> = { "Content-Type": "application/json", "X-Cache": xCache };
   if (h) {
     headers.ETag = `"${h}"`;

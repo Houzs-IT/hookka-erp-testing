@@ -4,6 +4,7 @@
 // A badge is a nudge, not a fact the page depends on: when the hub is not connected (503) or down (502), or the request fails,
 // the LAST KNOWN count stays (as the desktop sidebar does) instead of dropping to 0.
 import { useEffect, useState } from "react";
+import { BADGE_OFFSET_MS, everyMinute } from "./badge-schedule";
 
 /** The count in the relay's answer ({ data: { unread } }), never negative or garbage. */
 export function itUnreadCount(body: unknown): number {
@@ -26,7 +27,7 @@ function load(force = false): Promise<void> {
   return inflight;
 }
 
-let timer: number | undefined;
+let stopPoll: (() => void) | undefined;
 const onVisible = () => { if (document.visibilityState === "visible") void load(); };
 
 /** `enabled` false = no requests, count 0 (the menu has no IT Support row for this person). */
@@ -36,14 +37,13 @@ export function useItUnread(enabled = true): number {
     if (!enabled) return;
     listeners.add(setN);
     if (listeners.size === 1) {
-      // eslint-disable-next-line no-restricted-syntax -- one timer shared by every subscriber, owned by the module, not one component
-      timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(true); }, 60_000);
+      stopPoll = everyMinute(BADGE_OFFSET_MS.itSupport, () => { if (document.visibilityState === "visible") void load(true); });
       document.addEventListener("visibilitychange", onVisible);
     }
     void load();
     return () => {
       listeners.delete(setN);
-      if (listeners.size === 0) { window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); }
+      if (listeners.size === 0) { stopPoll?.(); document.removeEventListener("visibilitychange", onVisible); }
     };
   }, [enabled]);
   return enabled ? n : 0;
