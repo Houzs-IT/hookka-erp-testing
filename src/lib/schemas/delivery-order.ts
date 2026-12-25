@@ -56,7 +56,8 @@ export const DeliveryOrderSchema = z
     remarks: z.string().optional(),
     createdAt: z.string().optional(),
     updatedAt: z.string().optional(),
-    doQrCode: z.string().optional(),
+    // The list sends null (rowToOrderList drops the QR image).
+    doQrCode: z.string().nullable().optional(),
     fgUnitIds: z.array(z.string()).optional(),
     signedAt: z.string().nullable().optional(),
     signedByWorkerId: z.string().nullable().optional(),
