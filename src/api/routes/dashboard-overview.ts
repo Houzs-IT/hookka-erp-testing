@@ -16,6 +16,7 @@ import type { SetCount } from "../lib/dept-revenue";
 import { todayYmdMY } from "../../lib/utils";
 import { Hono, type Context } from "hono";
 import { parseDashPeriod } from "../lib/dash-period";
+import { closedMonthReport, isClosedPeriod } from "../lib/closed-month";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
 import { requireReadOrDashboardTab } from "../lib/rbac";
@@ -2159,10 +2160,10 @@ app.get("/", async (c) => {
 //                per department (see lib/dept-revenue.ts), split by category.
 //   revenue:     the Revenue chart's three lines split Bedframe / Sofa /
 //                Accessory / Unclassified, on the chart's own buckets.
-// Its own endpoint, computed fresh: the main payload is snapshotted and a past
-// month's is frozen (freezeMonth), so a field added there would be missing
-// from every month already frozen. Same mount, so the same access rule as the
-// Revenue chart.
+// Its own endpoint: the main payload is snapshotted and a past month's is
+// frozen (freezeMonth), so a field added there would be missing from every
+// month already frozen. A closed period is stored by closedMonthReport. Same
+// mount, so the same access rule as the Revenue chart.
 // ---------------------------------------------------------------------------
 /** Replace Department Revenue's set counts with Floor Live's (one rule). Each
  *  sofa set has a single completion day per department, so per-day counts add
@@ -2193,6 +2194,20 @@ function withFloorLiveSets<T extends { code: string; sets: SetCount; setsByBucke
   });
 }
 
+// Everything the revenue split reads: a change to any of them rebuilds the
+// stored copy of a closed period.
+const REVENUE_SPLIT_SOURCE_TABLES = [
+  "consignment_order_items",
+  "consignment_orders",
+  "invoice_items",
+  "invoices",
+  "job_cards",
+  "production_orders",
+  "products",
+  "sales_order_items",
+  "sales_orders",
+] as const;
+
 // This month and last month: the warm-lists job computes them, so the
 // department-revenue query does not run inside a viewer's request.
 export function revenueSplitWarmPeriods(todayISO: string): [string, string] {
@@ -2213,10 +2228,11 @@ export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: s
   const { cached } = await import("../lib/kv-cache");
   // A warmed period is recomputed every 30 minutes and may be read for a day.
   const warmed = revenueSplitWarmPeriods(myTodayISO()).includes(period);
-  return cached(c, `dashboard:revenue-split:${orgId}:v4:${period}`, warmed ? 1800 : 60, async () => {
+  const version = "v4";
+  // Same "today" as the main overview: Malaysia time (owner 2026-11-20).
+  const todayISO = myTodayISO();
+  const compute = async () => {
     const db = c.var.DB;
-    // Same "today" as the main overview: Malaysia time (owner 2026-11-20).
-    const todayISO = myTodayISO();
     const { from, to, buckets, bucketOf } = revenueBuckets(period, todayISO);
     const [deptRows, soLines, invLines] = await Promise.all([
       loadDeptRevenue(db, orgId, from, to),
@@ -2226,7 +2242,10 @@ export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: s
     // Sets = Floor Live's count (owner 2026-11-20 「active 和 completed set 全套系统
     // 都一样」 + 「床架就是1个sku算一个」): bedframe = every bedframe SKU × qty, sofa
     // = 1 set on the day the order's LAST sofa piece is done in that department.
-    const setDays = await cached(c, `dept-completed:byday:${orgId}`, 120, () => loadDeptCompletedByDay(db, orgId), opts && { ...opts, staleSeconds: 86_400 });
+    // A stored copy is built from live counts: a cached one would be kept with it.
+    const setDays = isClosedPeriod(period, todayISO)
+      ? await loadDeptCompletedByDay(db, orgId)
+      : await cached(c, `dept-completed:byday:${orgId}`, 120, () => loadDeptCompletedByDay(db, orgId), opts && { ...opts, staleSeconds: 86_400 });
     const so = allocateDocsByCategory(soLines, buckets, bucketOf);
     const inv = allocateDocsByCategory(invLines, buckets, bucketOf);
     const prod = productionByCategory(deptRows, buckets, bucketOf);
@@ -2243,7 +2262,14 @@ export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: s
       })),
       departments: withFloorLiveSets(summarizeDeptRevenue(deptRows, buckets, bucketOf), setDays, from, to, buckets, bucketOf),
     };
-  }, warmed ? { ...opts, staleSeconds: 86_400 } : opts);
+  };
+  return cached(
+    c,
+    `dashboard:revenue-split:${orgId}:${version}:${period}`,
+    warmed ? 1800 : 60,
+    () => closedMonthReport(c.var.DB, orgId, { report: "revenue-split", period, params: { version }, sourceTables: REVENUE_SPLIT_SOURCE_TABLES, todayYmd: todayISO }, compute),
+    warmed ? { ...opts, staleSeconds: 86_400 } : opts,
+  );
 }
 
 // The last working day's miss, or null. The warm-lists job calls this every 5
