@@ -1594,7 +1594,7 @@ export default function SalesPage() {
                 onClick={async () => {
                   const drafts = selectedRows.filter(s => s.status === "DRAFT");
                   if (drafts.length === 0) return;
-                  if (!(await confirm({ title: "Convert drafts", message: `Convert ${drafts.length} draft order(s) to CONFIRMED? This will auto-create production orders.`, danger: false }))) return;
+                  if (!(await confirm({ title: "Convert drafts", message: `Convert ${drafts.length} draft order(s) to confirmed? Their production orders are created at the same time.`, danger: false }))) return;
                   setBulkConverting(true);
                   let ok = 0, fail = 0;
                   const errors: string[] = [];

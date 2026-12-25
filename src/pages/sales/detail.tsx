@@ -1605,7 +1605,7 @@ export default function SalesOrderDetailPage() {
                 variant="primary" size="sm" disabled={updating}
                 onClick={() => openConfirm(
                   "Confirm Sales Order",
-                  "This will create Production Orders for all line items and change the status to CONFIRMED. Proceed?",
+                  "This will create Production Orders for all line items and change the status to confirmed. Proceed?",
                   "Confirm & Create POs",
                   () => { void confirmOrder(); },
                 )}
