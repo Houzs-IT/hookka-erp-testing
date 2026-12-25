@@ -71,7 +71,7 @@ function Card({ row, p }: { row: DeptRow; p: Props }) {
     ["Type", row.category], ["Part", row.wip], ["Gap", row.gap], ["Divan", row.divan], ["Leg", row.leg], ["Total height", row.totalHeight],
     ["Special order", row.specialOrder], ["On hold because", row.holdReason], ["Customer delivery", row.customerDeliveryDate ? p.fmtDate(row.customerDeliveryDate) : ""],
     ["Due date", !canChange && row.dueDate ? p.fmtDate(row.dueDate) : ""], ["Rack", !canChange || !p.racks ? row.rack : ""],
-    ["Done on", done && row.completedDate ? p.fmtDate(row.completedDate) : ""], ["Work order", row.workOrderNo ?? ""], ["Layout", row.layout ?? ""],
+    ["Work order", row.workOrderNo ?? ""], ["Layout", row.layout ?? ""],
     ["Sent to floor", row.distributedAt ? `Yes${row.distributedBy ? `, by ${row.distributedBy}` : ""}` : "Not yet"],
   ] as [string, string][]).filter(([, v]) => v);
   return (
@@ -82,7 +82,7 @@ function Card({ row, p }: { row: DeptRow; p: Props }) {
           <div className="break-words text-[13px] text-[#6B7280]">{row.customerName}</div>
         </div>
         <div className="text-right">
-          <div className={`text-[13px] font-bold ${done ? "text-[#1E6B3F]" : due.endsWith("late") ? "text-[#B42318]" : "text-[#374151]"}`}>{done ? "Done" : due}</div>
+          <div className={`text-[13px] font-bold ${done ? "text-[#1E6B3F]" : due.endsWith("late") ? "text-[#B42318]" : "text-[#374151]"}`}>{done ? (row.completedDate ? p.fmtDate(row.completedDate) : "") : due}</div>
           <div className={`text-[13px] ${tone}`}>{state}</div>
         </div>
       </div>

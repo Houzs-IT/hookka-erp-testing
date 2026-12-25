@@ -62,7 +62,7 @@ import {
 import { labelPrintCss } from "@/lib/label-print-css";
 import { type SequenceCard, type SequenceBlocker } from "@/api/lib/sequence-lock";
 import { coveringFabCut, enforcedSequenceBlockers, isMergedFabCut, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
-import { asSequenceLockRefusal, type SequenceLockRefusal } from "@/lib/sequence-unlock";
+import { asSequenceLockRefusal, departmentName, type SequenceLockRefusal } from "@/lib/sequence-unlock";
 import { SequenceUnlockDialog } from "@/components/sequence-unlock-dialog";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
 
@@ -7651,7 +7651,7 @@ export default function ProductionPage({
           search={gridSearch}
           onSearch={setGridSearch}
           onShown={setGridFilteredDeptRows}
-          waitingFor={(row) => [...new Set((blockersByJc.get(row.jobCardId) ?? []).map((b) => DEPARTMENTS.find((d) => d.code === b.departmentCode)?.name ?? b.departmentCode))]}
+          waitingFor={(row) => [...new Set((blockersByJc.get(row.jobCardId) ?? []).map((b) => departmentName(b.departmentCode)))]}
           racks={activeTab === "PACKING" ? rackOptions : null}
           onRack={(row, rack) => void patchRack(row.poId, row.jobCardId, rack)}
           onDue={applyDueDateBound}
