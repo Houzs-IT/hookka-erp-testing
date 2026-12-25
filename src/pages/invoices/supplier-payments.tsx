@@ -722,7 +722,7 @@ export default function SupplierPaymentsPage() {
       });
       const j = (await res.json()) as { success?: boolean; error?: string; data?: { piNo?: string } };
       if (res.ok && j.success) {
-        toast.success(`Applied RM ${(amountSen / 100).toFixed(2)} to ${j.data?.piNo ?? "the invoice"}`);
+        toast.success(`Applied ${formatCurrency(amountSen)} to ${j.data?.piNo ?? "the invoice"}`);
         setKoForAdvanceId(null);
         setDetail(null); // its snapshot is now stale — reopen the row to see the fresh split
         invalidateCachePrefix("/api/supplier-payments");

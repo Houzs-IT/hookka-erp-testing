@@ -1,0 +1,73 @@
+// Screens show words, not stored codes. These counts are zero, or a list that may only shrink.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+
+const walk = (d) =>
+  readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(`${d}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${d}/${e.name}`] : [],
+  );
+const FILES = [...walk("src/pages"), ...walk("src/components")].map((f) => [f, readFileSync(f, "utf8")]);
+
+function check(pattern, allowed, advice) {
+  const over = [];
+  for (const [file, src] of FILES) {
+    const n = [...src.matchAll(pattern)].length;
+    if (n > (allowed[file] ?? 0)) over.push(`${file}: ${n} (allowed ${allowed[file] ?? 0})`);
+  }
+  assert.deepEqual(over, [], advice);
+}
+
+test("no screen builds an HTTP code into a message", () => {
+  check(/HTTP \$\{/g, {}, "use humanizeError({ status }) from @/lib/humanize-error");
+});
+
+test("no stored status or department code is rendered as-is", () => {
+  check(
+    />\s*\{[A-Za-z_]\w*(?:\??\.\w+)*\??\.(?:status|departmentCode|deptCode)\}\s*</g,
+    // IT-only health page: codes intended.
+    { "src/pages/admin/health.tsx": 2 },
+    "wrap it in statusLabel() / deptLabel() from @/lib/status-labels",
+  );
+});
+
+test("no \\uXXXX escape sits in JSX text", () => {
+  check(/>[^<>{}"'`;=()\n]*\\u[0-9a-fA-F]{4}/g, {}, "JSX text does not process escapes: type the character");
+});
+
+// What existed when the guard was written (compact and whole-ringgit formats).
+const RM_BY_HAND = {
+  "src/pages/accounting/index.tsx": 6,
+  "src/pages/accounting/tabs/FxTab.tsx": 1,
+  "src/pages/board-report/headlines.ts": 1,
+  "src/pages/board-report/pages-business.tsx": 1,
+  "src/pages/board-report/pages-finance.tsx": 1,
+  "src/pages/dashboards/DashboardWidgets.tsx": 1,
+  "src/pages/hookka-report-editions.tsx": 15,
+  "src/pages/kpi/index.tsx": 4,
+  "src/pages/m/lib/invoice-actions.ts": 1,
+  "src/pages/m/screens/customers/customer-lib.ts": 1,
+  "src/pages/m/screens/dashboard/dashboard-m-lib.ts": 2,
+  "src/pages/m/screens/dashboard/emp-lib.ts": 3,
+  "src/pages/m/screens/dashboard/home-lib.ts": 2,
+  "src/pages/m/screens/dashboard/HomeOpsD.tsx": 1,
+  "src/pages/m/screens/dashboard/HomeSalesA.tsx": 1,
+  "src/pages/m/screens/dashboard/ScanSoSheet.tsx": 1,
+  "src/pages/m/screens/Home.tsx": 1,
+  "src/pages/m/screens/orders/sv-form-model.ts": 1,
+  "src/pages/m/screens/rd/rd-lib.ts": 1,
+  "src/pages/m/screens/scan/scan-fmt.ts": 1,
+  "src/pages/m/screens/so/SoEditSheet.tsx": 1,
+  "src/pages/m/screens/threepl/tpl-lib.ts": 1,
+  "src/pages/procurement/pi.tsx": 2,
+  "src/pages/products/costing.tsx": 1,
+  "src/pages/worker/pay-card.tsx": 1,
+  "src/pages/worker/pay.tsx": 1,
+  "src/components/convert-from-po-modal.tsx": 1,
+  "src/components/convert-to-pi-modal.tsx": 1,
+  "src/components/from-source-modal.tsx": 1
+};
+
+test("no new hand-built RM amount", () => {
+  check(/RM \$\{/g, RM_BY_HAND, "use formatCurrency(sen) from @/lib/utils");
+});

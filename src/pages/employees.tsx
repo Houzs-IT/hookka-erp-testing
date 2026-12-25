@@ -7651,7 +7651,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
     }
   };
 
-  const fmtSen = (sen: number) => `RM ${(sen / 100).toFixed(2)}`;
+  const fmtSen = (sen: number) => formatCurrency(sen);
   // The sum behind the "Hourly Rate" figure, as the engine did it: the day rate
   // (salary ÷ days, or a per-day person's agreed rate) ÷ the hour divisor the
   // month-end pay rules give (lunch in or out per the mode). A per-day person

@@ -39,6 +39,7 @@ import { z } from "zod";
 import { csvBlob } from "@/lib/csv-cell";
 import { figureOrDash } from "@/lib/loading-figure";
 import { humanizeError } from "@/lib/humanize-error";
+import { statusLabel } from "@/lib/status-labels";
 
 const DOListSchema = z
   .object({
@@ -1012,7 +1013,7 @@ export default function SalesPage() {
                       </div>
                       <div>
                         <span className="text-[#9CA3AF]">Status</span>
-                        <p><Badge variant="status" status={matchedDO.status}>{matchedDO.status}</Badge></p>
+                        <p><Badge variant="status" status={matchedDO.status}>{statusLabel("delivery", matchedDO.status)}</Badge></p>
                       </div>
                       <div>
                         <span className="text-[#9CA3AF]">Customer</span>

@@ -43,7 +43,7 @@ import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { buildSoDetailListingAoa } from "@/lib/so-detail-listing";
 import { z } from "zod";
 import { figureOrDash } from "@/lib/loading-figure";
-import { deptLabel } from "@/lib/status-labels";
+import { deptLabel, statusLabel } from "@/lib/status-labels";
 import { humanizeError } from "@/lib/humanize-error";
 
 const DOListSchema = z
@@ -2062,7 +2062,7 @@ export default function SalesPage() {
                       </div>
                       <div>
                         <span className="text-[#9CA3AF]">Status</span>
-                        <p><Badge variant="status" status={matchedDO.status}>{matchedDO.status}</Badge></p>
+                        <p><Badge variant="status" status={matchedDO.status}>{statusLabel("delivery", matchedDO.status)}</Badge></p>
                       </div>
                       <div>
                         <span className="text-[#9CA3AF]">Customer</span>
@@ -2259,7 +2259,7 @@ function DraftItemsReviewModal({
                     <td className="px-2 py-1.5 text-center font-medium">{it.quantity}</td>
                     <td className="px-2 py-1.5 text-right doc-number">
                       {it.unitPriceSen
-                        ? `RM ${(it.unitPriceSen / 100).toFixed(2)}`
+                        ? formatCurrency(it.unitPriceSen)
                         : "—"}
                     </td>
                   </tr>

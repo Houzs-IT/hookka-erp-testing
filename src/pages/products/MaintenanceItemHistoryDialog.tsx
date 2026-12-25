@@ -16,7 +16,7 @@ import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { X } from "lucide-react";
 import type { MaintenanceHistoryRow } from "./MaintenanceConfigHistoryDialog";
-import { todayYmdMY } from "@/lib/utils";
+import { todayYmdMY, formatCurrency } from "@/lib/utils";
 
 const todayIso = () => todayYmdMY();
 
@@ -58,7 +58,7 @@ function priceSenForItem(
   return null;
 }
 
-const formatRm = (sen: number) => `RM ${(sen / 100).toFixed(2)}`;
+const formatRm = (sen: number) => formatCurrency(sen);
 
 export function MaintenanceItemHistoryDialog({
   open,
