@@ -1738,7 +1738,7 @@ export const HELP_SHOTS: HelpShot[] = [
     "h": 35
    },
    {
-    "label": "Generate Today's Slot",
+    "label": "Make today's checks",
     "x": 1039,
     "y": 264,
     "w": 201,

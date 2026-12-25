@@ -4,6 +4,7 @@
 // Reads GET /api/planning/proposals?status=… — one status per request, so "All"
 // is the three lists together. Needs production-orders:read, like the API.
 // ===========================================================================
+import { FullPageButton } from "../../components/FullPageButton";
 import { useMemo, useState } from "react";
 import { ArrowRight, TriangleAlert } from "lucide-react";
 import { M } from "../../theme";
@@ -48,7 +49,8 @@ export function ProposalsScreen({ canRead, filter, onFilter }: { canRead: boolea
   return (
     <div style={{ paddingBottom: 24 }}>
       <div style={{ margin: "2px 18px 0" }}>
-        <ViewOnlyNote>View only. Generating, approving and rejecting proposals stays on desktop. Approving is what updates department due dates.</ViewOnlyNote>
+        <ViewOnlyNote>View only. Generating, approving and rejecting proposals is on the full page. Approving is what updates department due dates.</ViewOnlyNote>
+        <FullPageButton to="/planning" label="Open the full Planning page" />
       </div>
       <div className={CHIP_ROW_CLASS} style={CHIP_ROW} role="group" aria-label="Proposal status">
         {CHIPS.map((c) => {

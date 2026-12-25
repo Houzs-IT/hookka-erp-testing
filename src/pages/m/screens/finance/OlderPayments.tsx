@@ -6,6 +6,7 @@
 // a payment that is also a voucher is listed once, as the voucher (lib/older-payments.ts). The voucher list's own count and
 // total do not include these.
 // ---------------------------------------------------------------------------
+import { FullPageButton } from "../../components/FullPageButton";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CloudOff, FileSearch, FileText, ListOrdered, Monitor } from "lucide-react";
@@ -49,7 +50,8 @@ export function OlderPaymentsPane() {
             set={setChip}
           />
           <FinLabel l={`${rows.length} ${rows.length === 1 ? "PAYMENT" : "PAYMENTS"}`} r={`${rm(liveSen)} live`} />
-          <FinNote mt={0}>Read-only. Recorded on their own pages and posted when saved — to void or change one, use the desktop.</FinNote>
+          <FinNote mt={0}>Read-only. Recorded on their own pages and posted when saved — to void or change one, use its own page.</FinNote>
+          <FullPageButton to="/accounting?tab=payments" label="Open the full vouchers page" />
           {rows.length === 0 ? (
             <FinState icon={FileSearch} bg={F.cream} c={F.gold} t="No payments" s={q.trim() ? "Nothing matches your search." : "Nothing in this status."} btn={partial ? { l: "Try again", onTap: refresh } : undefined} />
           ) : (
@@ -121,7 +123,8 @@ export function OlderPaymentDetailScreen({ id }: { id: string }) {
   return (
     <FinScreen title={p.no} onBack={back}>
       <FinHero k={OLDER_DOOR_LABEL[p.door]} tag={label} v={rm(p.totalSen)} s={`${p.party || "—"} · ${p.no}`} />
-      <FinBanner tone="info" icon={Monitor} t="Read-only on the phone." s="Void, delete and bill allocation for this payment are on the desktop." />
+      <FinBanner tone="info" icon={Monitor} t="Read-only on the phone." s="Void, delete and bill allocation for this payment are on the full page." />
+      <FullPageButton to="/accounting?tab=payments" label="Open the full vouchers page" />
       {!p.active ? <FinBanner tone="warn" icon={FileText} t="Cancelled." s="This payment was voided; it no longer counts in the books." /> : null}
       <FinCard title="Details" icon={FileText} rows={details} />
       <FinCard title={p.door === "SP" ? "Invoices paid" : p.door === "OCP" ? "Bills paid" : "Transfer"} icon={ListOrdered} head={{ a: "Item", b: "RM" }} rows={lineRows} />

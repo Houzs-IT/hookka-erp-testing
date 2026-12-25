@@ -36,9 +36,9 @@ test("custom Finance, Supplier and Outsource headers reserve the device inset ab
   }
 });
 
-test("bottom nav is exactly 5 flat tabs: Home | Sales | Products | Delivery | Procurement", () => {
-  assert.deepEqual(TABS.map((t) => t.label), ["Home", "Sales", "Products", "Delivery", "Procurement"]);
-  assert.deepEqual(TABS.map((t) => t.path), ["/m", "/m/sales", "/m/products", "/m/delivery", "/m/procurement"]);
+test("the bottom tabs, flat, in one order; a person sees five at most", () => {
+  assert.deepEqual(TABS.map((t) => t.label), ["Home", "Sales", "Products", "Production", "Delivery", "Procurement", "Warehouse"]);
+  assert.deepEqual(TABS.map((t) => t.path), ["/m", "/m/sales", "/m/products", "/m/production", "/m/delivery", "/m/procurement", "/m/warehouse"]);
   const products = TABS.find((t) => t.key === "products");
   const drawerProducts = MORE_GROUPS.flatMap((g) => g.items).find((i) => i.path === "/m/products");
   assert.ok(drawerProducts, "drawer still lists Products");
@@ -60,18 +60,23 @@ test("active tab follows the route by path segment; non-tab routes light nothing
   assert.equal(activeTabFor("/m/suppliers/s-1"), "procure");
   assert.equal(activeTabFor("/m/salesxyz"), null);
   assert.equal(activeTabFor("/m/more"), null, "More no longer owns every other route");
-  assert.equal(activeTabFor("/m/production"), null);
+  assert.equal(activeTabFor("/m/production"), "production");
+  assert.equal(activeTabFor("/m/inventory"), null);
   assert.match(tabBar, /aria-current=\{isActive \? "page" : undefined\}/);
 });
 
-test("drawer module list keeps the 7 groups in order and respects navGate", () => {
+test("drawer module list keeps its groups in order and respects navGate", () => {
   assert.deepEqual(MORE_GROUPS.map((g) => g.title), [
     "Overview",
     "Sales & Customers",
     "Service & Support",
     "Production",
+    "Departments",
+    "Products & BOM",
     "Warehouse & Procurement",
     "People & Finance",
+    "Accounting",
+    "Forecasting",
     "System",
   ]);
   // BOTH gate shapes. This filter used to read `i.navGate` alone, so the one
@@ -90,10 +95,10 @@ test("drawer module list keeps the 7 groups in order and respects navGate", () =
 
 test("module search filters by label or group title and drops empty groups", () => {
   const hit = visibleModuleGroups(() => true, "  invoic ");
-  assert.deepEqual(hit.map((g) => g.title), ["Sales & Customers"]);
-  assert.deepEqual(hit[0].items.map((i) => i.label), ["Invoices"]);
+  assert.deepEqual(hit.map((g) => g.title), ["Sales & Customers", "Warehouse & Procurement", "Accounting"]);
+  assert.deepEqual(hit[0].items.map((i) => i.label), ["Invoices", "Invoice Price Summary"]);
   const group = visibleModuleGroups(() => true, "people");
-  assert.deepEqual(group[0].items.map((i) => i.label), ["Employees", "Finance", "Receivables"]);
+  assert.deepEqual(group[0].items.map((i) => i.label), ["Employees", "Finance", "Receivables", "Maintenance"]);
   assert.deepEqual(visibleModuleGroups(() => true, "zzz-nothing"), []);
   // Search never reveals a gated row.
   const gated = MORE_GROUPS.flatMap((g) => g.items).find((i) => i.navGate);

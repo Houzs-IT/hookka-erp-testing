@@ -321,7 +321,7 @@ export const GUIDES: HowToGuide[] = [
       `Record the result of a scheduled quality inspection: PASS / FAIL / N/A for every checklist item, with a reason and a photo for every FAIL. The office QC page handles all stages (raw material on receipt, in-process, finished goods), skips and history; floor workers can also do today's in-process checks for their own department on the phone (see the variant).`,
     prerequisites: [
       `An active checklist template exists for the department / stage (QUALITY → QC / Quality, "Templates" tab).`,
-      `An inspection slot is open (slots are raised automatically; the office can also press "Generate Today's Slot").`,
+      `An inspection slot is open (slots are raised automatically; the office can also press "Make today's checks").`,
       // src/api/routes/qc-pending.ts:2115 — completed / skipped inspections cannot be submitted again
       `The inspection is still PENDING or IN_PROGRESS — a completed or skipped one cannot be submitted again.`,
     ],

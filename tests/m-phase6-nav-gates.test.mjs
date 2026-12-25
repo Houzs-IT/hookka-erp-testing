@@ -7,10 +7,11 @@ import { readFileSync } from "node:fs";
 import { hiddenNavPrefixes } from "../src/api/lib/nav-permissions.ts";
 import { MORE_GROUPS, MOBILE_NAV_GATE, TABS, visibleTabs, visibleModuleGroups, withMenuBadges, mobileRouteDecision } from "../src/pages/m/nav.ts";
 import { itUnreadCount } from "../src/lib/it-unread.ts";
+import { navAllowed } from "../src/lib/nav-allowed.ts";
 
 const allowedFor = (perms) => {
   const hidden = hiddenNavPrefixes(new Set(perms));
-  return (href) => { const path = (href || "").split("?")[0]; return !hidden.some((p) => path === p || path.startsWith(`${p}/`)); };
+  return (href) => navAllowed(hidden, href);
 };
 const read = (p) => readFileSync(new URL(`../src/pages/m/${p}`, import.meta.url), "utf8");
 
@@ -34,7 +35,10 @@ test("a salesperson sees only their rows and tabs; an admin sees everything", ()
   assert.ok(s.includes("Meetings") && s.includes("IT Support"), "Meetings and IT Support are ungated on the desktop too");
   assert.deepEqual(visibleTabs(sales).map((t) => t.key), ["home", "sales", "products", "delivery"], "no Procurement tab");
   const admin = allowedFor(ADMIN);
-  assert.equal(visibleTabs(admin).length, TABS.length);
+  assert.deepEqual(visibleTabs(admin).map((t) => t.key), ["home", "sales", "products", "delivery", "procure"], "the owner's five");
+  const only = (...hrefs) => (href) => hrefs.includes(href);
+  assert.deepEqual(visibleTabs(only("/sales", "/products", "/production")).map((t) => t.key), ["home", "sales", "products", "production"], "the factory floor has its own tab");
+  assert.deepEqual(visibleTabs(only("/procurement", "/warehouse")).map((t) => t.key), ["home", "procure", "warehouse"], "the store has its own tab");
   assert.ok(labels(admin).includes("Employees"));
 });
 
@@ -102,4 +106,16 @@ test("Mail polling only runs for a role whose menu has Mail Center, after permis
   const src = read("lib/use-menu-badges.ts");
   assert.match(src, /useMailWaiting\(!loading && isNavAllowed\("\/mail-center"\)\)/);
   assert.match(src, /useItUnread\(!loading && isNavAllowed\("\/it-support"\)\)/);
+});
+
+test("a goods-receipt or purchase-invoice right alone gets into the phone's procurement screen", () => {
+  for (const right of ["grn:read", "purchase-invoices:read"]) {
+    const ok = allowedFor([right]);
+    assert.equal(mobileRouteDecision("/m/procurement", { loading: false, isNavAllowed: ok, role: "STAFF" }), "allow", right);
+    assert.ok(visibleTabs(ok).some((t) => t.key === "procure"), right);
+    const rows = visibleModuleGroups(ok).flatMap((g) => g.items.map((i) => i.label));
+    assert.ok(!rows.includes("Purchase Orders"), right);
+    assert.equal(rows.includes("Goods Receipt"), right === "grn:read");
+    assert.equal(rows.includes("Purchase Invoices"), right === "purchase-invoices:read");
+  }
 });

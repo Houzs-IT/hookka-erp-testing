@@ -44,7 +44,7 @@ export function useAdminTabData(tab: MeetingsTab, tick: number, boot: Bootstrap 
     api.get<GuestLinksReply>("/api/meetings/links")
       .then((linksReply) => {
         if (!live) return;
-        const oldestFreshId = linksReply.links.at(-1)?.id ?? 0;
+        const oldestFreshId = linksReply.links[linksReply.links.length - 1]?.id ?? 0;
         setLinks((current) => {
           const olderPages = linksReply.nextCursor === null ? [] : (current ?? []).filter((link) => link.id < oldestFreshId);
           if (olderPages.length === 0) setLinksNextCursor(linksReply.nextCursor);

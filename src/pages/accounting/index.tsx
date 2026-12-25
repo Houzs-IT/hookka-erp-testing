@@ -1,4 +1,6 @@
 ﻿import * as React from "react";
+import { InfoNote } from "@/components/ui/info-note";
+import { onPhonePage } from "@/lib/phone-page";
 import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -2223,12 +2225,12 @@ function StockTakeTab() {
           </Button>
         </ReportToolbar>
       </FinanceTitleActions>
-      <p className="text-xs text-[#6B7280] max-w-3xl">
-        Enter the closing stock value per material group at each month-end. The P&amp;L
+      <div>
+        <InfoNote label="How closing stock is used">Enter the closing stock value per material group at each month-end. The P&amp;L
         uses it as that month&apos;s closing (and the next month&apos;s opening), so material
         cost works without a full BOM. Leave a group blank OR enter 0 to keep the
-        system&apos;s automatic (FIFO) figure — only a positive amount overrides it.
-      </p>
+        system&apos;s automatic (FIFO) figure — only a positive amount overrides it.</InfoNote>
+      </div>
 
       {/* Priced count (owner 2026-10-09 「用最近一次进货价」): a quantity-only count
           priced at each item's latest purchase on or before month-end. A group
@@ -8591,7 +8593,6 @@ function ApInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
           <Link to="/accounting?tab=payments"><Button variant="primary" size="sm">New AP Payment</Button></Link>
         </ReportToolbar>
       </FinanceTitleActions>
-      <p className="text-[11px] text-[#9CA3AF]">Everything owed on paper in one list. <b>AP</b> = other-creditor bills (New AP bill opens the form; double-click or right-click a bill to print / edit / copy / void it); <b>PI</b> = purchase invoices, read-only mirror — double-click opens the invoice on Procurement's page, where it is edited or cancelled. Tick rows to print them or take them to Excel.</p>
       {data && (
         <KpiCards
           items={[
@@ -9040,7 +9041,6 @@ function ArInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
           <Link to="/accounting?tab=receipts"><Button variant="primary" size="sm">New Receipt</Button></Link>
         </ReportToolbar>
       </FinanceTitleActions>
-      <p className="text-[11px] text-[#9CA3AF]">Everything owed to us on paper in one list. <b>INV</b> = sales invoices, a read-only mirror — double-click opens the invoice on Sales&apos; page, where it is edited or cancelled; <b>OD</b> = other-debtor bills (New Bill / Scan Bill open the form; double-click or right-click a bill to print / edit / copy / void it). Receive opens Receipts with it ticked. An invoice dated before the books opened is <b>Before opening</b>: its balance is in the opening balance, as on Debtor Aging. Tick rows to print them or take them to Excel.</p>
       {data && (
         <KpiCards
           items={[
@@ -10550,7 +10550,7 @@ function TrialBalanceTab() {
       <ReportFrame
         company={COMPANY.HOOKKA.name}
         title={`Trial Balance As At ${fmtDocDate(asOf)}`}
-        note="All figures RM · double-click an account to open its ledger · right-click to edit it"
+        note={onPhonePage() ? "All figures RM · Tap an account to open its ledger" : "All figures RM · double-click an account to open its ledger · right-click to edit it"}
       >
         {loadingTb || !tb ? (
           <div className="py-12 text-center text-[#6B7280] text-sm">Loading trial balance…</div>
@@ -10586,7 +10586,7 @@ function TrialBalanceTab() {
                         data-row="line"
                         onDoubleClick={() => openLedger(r.accountCode)}
                         onContextMenu={rowMenu.onContextMenu(r.accountCode, () => tbRowMenu(r.accountCode))}
-                        title="Double-click to open the ledger · right-click for more"
+                        title={onPhonePage() ? undefined : "Double-click to open the ledger · right-click for more"}
                         className={`cursor-pointer ${rowMenu.openKey === r.accountCode ? "bg-[#F6F1E7]" : ""}`}
                       >
                         <td data-cell="code">{r.accountCode}</td>

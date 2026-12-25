@@ -10,6 +10,7 @@
 // The phone edits the EXPENSE kind only; AP payments and fund transfers are listed and ride the ladder, their forms stay
 // on the desktop.
 // ---------------------------------------------------------------------------
+import { FullPageButton } from "../../components/FullPageButton";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -380,7 +381,8 @@ export function VoucherDetailScreen({ id }: { id: string }) {
     >
       <FinHero k={`${kindLabel(r)} voucher`} tag={PV_CHIP_LABEL[chip]} tagTone={PVST[chip]} v={rm(n(r.totalSen))} s={`${payeeOf(r)} · ${numberOf(r)}`} />
       {reject && chip === "DRAFT" ? <FinBanner tone="bad" icon={Undo2} t="Rejected to draft:" s={reject} /> : null}
-      {kind !== "EXPENSE" ? <FinBanner tone="info" icon={Monitor} t="Edit on desktop." s={`Changes to ${kindLabel(r).toLowerCase()} vouchers are made on desktop. You can still prepare, check and approve here.`} /> : null}
+      {kind !== "EXPENSE" ? <FinBanner tone="info" icon={Monitor} t="Edit on the full page." s={`Changes to ${kindLabel(r).toLowerCase()} vouchers are made on the full page. You can still prepare, check and approve here.`} /> : null}
+      {kind !== "EXPENSE" ? <FullPageButton to="/accounting?tab=payments" label="Open the full vouchers page" /> : null}
       {chip === "APPROVED" && accrued(r) && !(r.settledAt ?? r.settled_at) ? <FinBanner tone="warn" icon={Clock} t="Accrued, not settled." s="Settle it once it's paid from a bank or cash account." /> : null}
       <FinCard title="Details" icon={FileText} rows={details} />
       {allocRows.length > 0 ? <FinCard title="Bills settled" icon={ListOrdered} sub={`${allocs.length} bill${allocs.length === 1 ? "" : "s"}`} head={{ a: "Bill", b: "RM" }} rows={allocRows} /> : null}

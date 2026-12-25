@@ -23,6 +23,7 @@
 // Responsive: phone column; tablet = a centred column, or the right pane of
 // the split view. The action bar is a fixed dock that follows its pane.
 // ===========================================================================
+import { FullPageButton } from "../../components/FullPageButton";
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -854,7 +855,7 @@ function LorrySheet({
       {lorries.loading && !lorries.data ? (
         <div style={{ fontSize: 12.5, color: M.ink }}>Loading lorries…</div>
       ) : list.length === 0 ? (
-        <Notice>No lorries set up. Add them on desktop.</Notice>
+        <Notice>No lorries set up.<br /><FullPageButton to="/delivery" label="Add them on the full page" /></Notice>
       ) : (
         <div role="radiogroup" aria-label="Lorry" style={{ display: "grid", gap: 6 }}>
           {list.map((l) => (

@@ -96,3 +96,7 @@ Owns production **planning, scheduling, MRP and lead times** — the read-mostly
 
 ## Related modules
 [[production]] [[sales]] [[procurement]] [[inventory]] [[delivery]]
+
+## MRP on a phone
+
+A phone renders `src/pages/planning/mrp-phone.tsx`, fed by `src/pages/planning/mrp.tsx` (same numbers, supplier choice and Proceed PO). It opens on "To order"; the computer still opens on all.
