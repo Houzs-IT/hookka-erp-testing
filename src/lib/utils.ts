@@ -50,17 +50,18 @@ function currencyFmt(
 }
 
 export function formatCurrency(sen: number, currency = "MYR"): string {
-  const amount = sen / 100;
+  // Convert first: NUMERIC columns reach the browser as strings ("1200.0000").
+  // A missing figure is a dash, never "RMNaN".
+  const n = sen == null ? Number.NaN : Number(sen);
+  if (!Number.isFinite(n)) return "—";
   // Whole sen — the overwhelming majority — takes the 2dp formatter unchanged.
   // Number.isInteger on the sen value is the exact test: it is true precisely
-  // when the amount needs no third or fourth digit. Guard against NaN/Infinity
-  // reaching Intl with a different shape than before by treating any
-  // non-finite input as the 2dp path, exactly as it was handled previously.
-  const needsExtra = Number.isFinite(sen) && !Number.isInteger(sen);
+  // when the amount needs no third or fourth digit.
+  const needsExtra = !Number.isInteger(n);
   const fmt = needsExtra
     ? currencyFmt(CURRENCY_FMTS_4DP, currency, 4)
     : currencyFmt(CURRENCY_FMTS, currency, 2);
-  return fmt.format(amount);
+  return fmt.format(n / 100);
 }
 
 /**

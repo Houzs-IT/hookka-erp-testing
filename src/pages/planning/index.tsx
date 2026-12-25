@@ -33,6 +33,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { csrfHeaders } from "@/lib/csrf";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
 import { BatchActionToolbar, ApplyBatchDueDateDialog } from "../production/components/BatchActionToolbar";
+import { statusLabel } from "@/lib/status-labels";
 
 // ── Types matching mock-data ──
 
@@ -3956,7 +3957,7 @@ function DrilldownModal(props: {
               </td>
               <td className="px-4 py-2 text-[#4B5563]">{r.wipLabel ?? "—"}</td>
               <td className="px-4 py-2 text-[#4B5563]">{r.customerName}</td>
-              <td className="px-4 py-2 text-[10px] text-[#6B7280]">{r.status}</td>
+              <td className="px-4 py-2 text-[10px] text-[#6B7280]">{statusLabel(null, r.status)}</td>
               <td className="px-4 py-2 text-right font-medium text-[#1F1D1B] tabular-nums">{formatHours(r.minutes)}</td>
             </tr>
           ))}

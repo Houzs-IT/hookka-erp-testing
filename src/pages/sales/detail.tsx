@@ -40,6 +40,7 @@ import { getCurrentUser } from "@/lib/auth";
 import type { SalesOrder, SOStatus, Customer } from "@/types";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { progressLabel } from "@/lib/order-progress";
+import { deptLabel, statusLabel } from "@/lib/status-labels";
 
 type LinkedPO = {
   id: string;
@@ -812,7 +813,7 @@ export default function SalesOrderDetailPage() {
   }, [linkedDOs]);
   const shipmentLocked = !!shippedDo;
   const shipmentLockReason = shippedDo
-    ? `Hub locked: DO ${shippedDo.doNo} already ${shippedDo.status}.`
+    ? `Hub locked: DO ${shippedDo.doNo} already ${statusLabel("delivery", shippedDo.status).toLowerCase()}.`
     : "";
 
   // Customer pencil — same window as the hub, and also closed by an issued
@@ -840,9 +841,9 @@ export default function SalesOrderDetailPage() {
   const canEditPrices = !!order && orderResp?.success === true && !orderResp.pricesLockReason;
 
   const customerLockReason = shippedDo
-    ? `Customer locked: DO ${shippedDo.doNo} already ${shippedDo.status}.`
+    ? `Customer locked: DO ${shippedDo.doNo} already ${statusLabel("delivery", shippedDo.status).toLowerCase()}.`
     : issuedInvoice
-      ? `Customer locked: invoice ${issuedInvoice.invoiceNo} already ${issuedInvoice.status}.`
+      ? `Customer locked: invoice ${issuedInvoice.invoiceNo} already ${statusLabel("invoice", issuedInvoice.status).toLowerCase()}.`
       : "";
 
   const submitOverride = useCallback(async () => {
@@ -1042,9 +1043,9 @@ export default function SalesOrderDetailPage() {
         if (cascade.affectedJcCount > 0) {
           parts.push(`${cascade.affectedJcCount} job card${cascade.affectedJcCount === 1 ? "" : "s"}`);
         }
-        toast.success(`Status → ${newStatus}. ${parts.join(" + ")} updated.`);
+        toast.success(`Status → ${statusLabel("so", newStatus).toLowerCase()}. ${parts.join(" + ")} updated.`);
       } else {
-        toast.success(`Status updated to ${newStatus}.`);
+        toast.success(`Status updated to ${statusLabel("so", newStatus).toLowerCase()}.`);
       }
       fetchOrder(); // Refresh all data including status history
     } else {
@@ -1646,7 +1647,7 @@ export default function SalesOrderDetailPage() {
                   const resumeTarget = (order.preHoldStatus as SOStatus) || "CONFIRMED";
                   openConfirm(
                     "Resume Order",
-                    `Are you sure you want to resume this order? The order will return to ${resumeTarget} status.`,
+                    `Are you sure you want to resume this order? The order will return to ${statusLabel("so", resumeTarget).toLowerCase()} status.`,
                     "Resume Order",
                     () => updateStatus(resumeTarget),
                   );
@@ -1704,7 +1705,7 @@ export default function SalesOrderDetailPage() {
                     (order.preCancelStatus as SOStatus) || "IN_PRODUCTION";
                   openConfirm(
                     "Undo Cancel",
-                    `This order and the production orders / job cards cancelled with it will be restored. The order returns to ${undoTarget}. Completed work was never cancelled and is unaffected.`,
+                    `This order and the production orders / job cards cancelled with it will be restored. The order returns to ${statusLabel("so", undoTarget).toLowerCase()}. Completed work was never cancelled and is unaffected.`,
                     "Undo Cancel",
                     () => updateStatus(undoTarget),
                   );
@@ -2069,7 +2070,7 @@ export default function SalesOrderDetailPage() {
                         <p className="text-xs text-[#9CA3AF]">{po.productCode}</p>
                       </td>
                       <td className="px-3 py-3 text-right font-medium">{po.quantity}</td>
-                      <td className="px-3 py-3 text-[#4B5563]">{po.status === "COMPLETED" ? "Done" : (po.currentDepartment || "—").replace(/_/g, " ")}</td>
+                      <td className="px-3 py-3 text-[#4B5563]">{po.status === "COMPLETED" ? "Done" : (po.currentDepartment ? deptLabel(po.currentDepartment) : "—")}</td>
                       <td className="px-3 py-3">
                         <div className="flex items-center gap-2">
                           <div className="flex-1 bg-[#E2DDD8] rounded-full h-2 max-w-[120px]">

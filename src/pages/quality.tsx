@@ -57,6 +57,7 @@ import {
   FileText,
   X,
 } from "lucide-react";
+import { statusLabel } from "@/lib/status-labels";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 type Stage = "RM" | "WIP" | "FG";
@@ -501,7 +502,7 @@ function PendingRow({
             insp.status === "PENDING" ? "bg-blue-100 text-blue-800" : "bg-amber-100 text-amber-800"
           }
         >
-          {insp.status}
+          {statusLabel(null, insp.status)}
         </Badge>
       </button>
       {expanded && <DoInspectionForm insp={insp} onRefresh={onRefresh} onClose={onToggle} />}

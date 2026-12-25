@@ -20,6 +20,7 @@
 import { formatCurrency, getStatusColor } from "../../../lib/utils";
 import { invoiceIssuedSen, noteIsIssued } from "../../../lib/invoice-notes";
 import { n, rows, s, type RawRow } from "./do-mobile";
+import { docNoOrDash } from "../../../lib/status-labels";
 
 export { rows, type RawRow };
 
@@ -687,7 +688,7 @@ export function relatedChain(doc: RawRow, sourceCn: { id?: string; noteNumber?: 
     });
   }
   if (sourceCn && (sourceCn.noteNumber || sourceCn.id)) {
-    out.push({ label: "Consignment Note", doc: sourceCn.noteNumber || String(sourceCn.id), sub: "Consignment note this invoice was converted from" });
+    out.push({ label: "Consignment Note", doc: docNoOrDash(sourceCn.noteNumber), sub: "Consignment note this invoice was converted from" });
   }
   out.push({ label: "Sales Invoice", doc: s(doc, "invoiceNo") || "—", sub: "This invoice", current: true });
   return out;

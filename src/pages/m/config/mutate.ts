@@ -61,7 +61,9 @@ export async function mutateJson<T = unknown>(
       body: (parsed as T) ?? null,
       error: ok
         ? undefined
-        : p.error || (isUnclearSave(res.status, parsed !== null) ? UNCLEAR_SAVE : humanizeError({ status: res.status })),
+        : p.error
+          ? humanizeError({ status: res.status, message: p.error })
+          : isUnclearSave(res.status, parsed !== null) ? UNCLEAR_SAVE : humanizeError({ status: res.status }),
     };
   } catch {
     return {

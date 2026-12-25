@@ -32,7 +32,7 @@ Owns the customer-facing order lifecycle: **Sales Orders** (SO) and their line i
 
 ## Entry points
 - Pages
-  - `/sales` → `src/pages/sales/index.tsx:195` (`SalesPage` — SO list, dual-mode SO vs service-order)
+  - `/sales` → `src/pages/sales/index.tsx:193` (`SalesPage` — SO list, dual-mode SO vs service-order)
   - `/sales/create` → `src/pages/sales/create.tsx:213` (`CreateSalesOrderPage`; OCR/scan-PO lands here)
   - `/sales/:id` → `src/pages/sales/detail.tsx:585` (`SalesOrderDetailPage`; linked POs/JCs/DOs/invoices)
   - `/sales/:id/edit` → `src/pages/sales/edit.tsx` (Edit SO; re-runs sofa-combo on save)

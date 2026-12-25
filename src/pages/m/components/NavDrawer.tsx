@@ -31,6 +31,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { setPreferDesktop } from "@/lib/prefer-desktop";
 import { initialsOf, prettyRole } from "./module-menu-data";
 import { useSignOut } from "./SignOutSheet";
+import { statusLabel } from "@/lib/status-labels";
 
 export const NAV_DRAWER_WIDTH = 318;
 const SLIDE_MS = 260;
@@ -440,7 +441,7 @@ function DrawerProfile() {
         <div style={{ fontSize: 12.5, color: M.muted, marginTop: 2, ...ellipsis }}>
           {role ? (
             <>
-              <span style={{ color: M.taupe, fontWeight: 600 }}>{role}</span>
+              <span style={{ color: M.taupe, fontWeight: 600 }}>{statusLabel("role", role)}</span>
               {" · "}
             </>
           ) : null}

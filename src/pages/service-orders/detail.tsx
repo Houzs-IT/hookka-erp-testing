@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { statusLabel } from "@/lib/status-labels";
 
 type Status =
   | "OPEN"
@@ -229,7 +230,7 @@ export default function ServiceOrderDetailPage() {
         data.cascade && (data.cascade.posCancelled || data.cascade.fgRestored)
           ? ` (${data.cascade.posCancelled} POs cancelled, ${data.cascade.fgRestored} FG restored)`
           : "";
-      toast.success(`Status → ${next}${cascadeMsg}`);
+      toast.success(`Status → ${statusLabel(null, next)}${cascadeMsg}`);
     } catch (e) {
       toast.error(humanizeError(e));
     } finally {
@@ -254,7 +255,7 @@ export default function ServiceOrderDetailPage() {
             <span
               className={`text-[10px] uppercase px-2 py-0.5 rounded ${STATUS_COLOR[order.status] ?? "bg-[#F4EFE3]"}`}
             >
-              {order.status}
+              {statusLabel(null, order.status)}
             </span>
             {order.mode ? (
               <Badge>{order.mode}</Badge>

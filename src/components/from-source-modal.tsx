@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { X, Search, FileText, PackageCheck } from "lucide-react";
+import { statusLabel } from "@/lib/status-labels";
 
 // ── Minimal shapes for the list endpoints ────────────────────────────────────
 type POListItem = {
@@ -77,7 +78,7 @@ function statusBadge(status: string) {
     <span
       className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium uppercase tracking-wide ${cls}`}
     >
-      {status}
+      {statusLabel(null, status)}
     </span>
   );
 }

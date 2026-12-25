@@ -122,9 +122,10 @@ import {
   ApplyBatchDueDateDialog,
   ApplyBatchPicDialog,
 } from "./components/BatchActionToolbar";
+import { statusLabel } from "@/lib/status-labels";
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { SwapPieces } from "./components/SwapPieces";
 import { canMakeStock } from "@/lib/work-order-code";
-import { httpWords, humanizeError, serverWords } from "@/lib/humanize-error";
 // PatchFailureModal removed 2026-05-12 — see flushDrafts toast.error branch.
 
 // ----- Overdue breakdown row (mirrors /api/production-orders/overdue-counts) -----
@@ -4046,7 +4047,7 @@ export default function ProductionPage({
           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
         >
           {STATUS_OPTIONS.map((o) => (
-            <option key={o} value={o}>{o}</option>
+            <option key={o} value={o}>{statusLabel("jobcard", o)}</option>
           ))}
         </select>
       </div>

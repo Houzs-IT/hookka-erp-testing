@@ -83,6 +83,7 @@ import {
 } from "@/lib/document-drawer";
 import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
 import { useDiscardGuard, useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { statusLabel } from "@/lib/status-labels";
 
 const DOMutationSchema = mutationWithData(DeliveryOrderSchema);
 const SOMutationSchema = mutationWithData(SalesOrderSchema);
@@ -5832,12 +5833,12 @@ export default function DeliveryPage() {
                     const v = createDialogVehicles.find((vv) => vv.id === createDOForm.vehicleId);
                     if (v) {
                       const cost = v.ratePerTripSen + Math.max(0, drops - 1) * v.ratePerExtraDropSen;
-                      return `RM ${(cost / 100).toFixed(2)}`;
+                      return formatCurrency(cost);
                     }
                     const p = providers.find((pr) => pr.id === createDOForm.driverId);
                     if (!p) return "—";
                     const cost = p.ratePerTripSen + Math.max(0, drops - 1) * p.ratePerExtraDropSen;
-                    return `RM ${(cost / 100).toFixed(2)}`;
+                    return formatCurrency(cost);
                   })()}
                 </span>
               </div>
@@ -6036,7 +6037,7 @@ export default function DeliveryPage() {
                       ? v.ratePerTripSen
                       : providers.find((pr) => pr.id === createDOForm.driverId)?.ratePerTripSen;
                     if (!n || perTripSen == null) return "—";
-                    return `${n} DO × RM ${(perTripSen / 100).toFixed(2)} = RM ${((n * perTripSen) / 100).toFixed(2)}`;
+                    return `${n} DO × ${formatCurrency(perTripSen)} = ${formatCurrency(n * perTripSen)}`;
                   })()}
                 </span>
               </div>
@@ -7345,7 +7346,7 @@ export default function DeliveryPage() {
                               variant="status"
                               status={p.status === "ACTIVE" ? "ACTIVE" : p.status === "ON_LEAVE" ? "WARNING" : "INACTIVE"}
                             >
-                              {p.status}
+                              {statusLabel(null, p.status)}
                             </Badge>
                           </td>
                           <td className="px-4 py-2 text-right">

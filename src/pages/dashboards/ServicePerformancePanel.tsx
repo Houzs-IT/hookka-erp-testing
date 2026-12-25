@@ -14,6 +14,7 @@ import {
   NONE_KEY, avgClose, byCause, causeKeys, causeLabel, daysToClose, openedVsClosed, agingSplit, preventionLabel, preventionNotDone,
   type IssueCase,
 } from "../../api/lib/service-issue-stats";
+import { statusLabel } from "@/lib/status-labels";
 
 // Service > Performance sub-tab. Reads the `service` slice of the shared
 // dashboard feed (api/lib/dashboard-service-slice.ts); maths lives in
@@ -188,7 +189,7 @@ export function ServicePerformancePanel({
                         <td className="py-1.5 max-w-[280px] truncate text-[#6B7280]">{(c as { issue?: string }).issue || "—"}</td>
                         <td className="py-1.5 whitespace-nowrap text-[#6B7280]">{c.createdDate}</td>
                         <td className="py-1.5 whitespace-nowrap text-[#6B7280]">{c.closedDate ?? "—"}</td>
-                        <td className="py-1.5 text-[#6B7280]">{c.status}</td>
+                        <td className="py-1.5 text-[#6B7280]">{statusLabel(null, c.status)}</td>
                         <td className={`py-1.5 text-right tabular-nums ${c.daysOverdue > 0 ? "font-semibold text-[#9A3A2D]" : ""}`}>{days == null ? "—" : `${days} d`}</td>
                       </tr>
                     );

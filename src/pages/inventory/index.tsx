@@ -70,6 +70,7 @@ import { todayYmdMY } from "@/lib/utils";
 import { responseErrorMessage } from "@/lib/response-error";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { statusLabel } from "@/lib/status-labels";
 
 // -- FIFO cost column helpers ----------------------------------------------
 // These USED to read from the module-scope `rmBatches`/`fgBatches` mock
@@ -791,7 +792,7 @@ const fgColumns: Column<FGItem>[] = [
     label: "Status",
     render: (_v, row) => {
       const sem = row.status === "ACTIVE" ? SUCCESS : NEUTRAL;
-      return <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border ${sem.bg} ${sem.text} ${sem.border}`}>{row.status}</span>;
+      return <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border ${sem.bg} ${sem.text} ${sem.border}`}>{statusLabel(null, row.status)}</span>;
     },
   },
 ];

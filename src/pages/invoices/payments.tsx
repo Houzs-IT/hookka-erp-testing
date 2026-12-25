@@ -25,6 +25,7 @@ import { parseMoneyInput } from "@/lib/parse-money";
 import { useResizableTables } from "@/lib/use-resizable-tables";
 import { useEscapeClose } from "@/lib/escape-stack";
 import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
+import { statusLabel } from "@/lib/status-labels";
 
 const PaymentMutationSchema = mutationWithData(PaymentSchema);
 
@@ -598,7 +599,7 @@ export default function PaymentsPage() {
         };
         return (
           <Badge variant="status" status={statusMap[row.status] || row.status}>
-            {row.status}
+            {statusLabel(null, row.status)}
           </Badge>
         );
       },

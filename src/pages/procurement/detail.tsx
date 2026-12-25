@@ -45,6 +45,7 @@ import { FlowFilesCard, LineFilesButton } from "@/components/flow-files";
 import { useFlowLineFiles } from "@/lib/use-flow-line-files";
 import { PoLineUnitSelect } from "@/components/po-line-unit-select";
 import { isPoEditable, hasReceivingGrn } from "@/lib/po-editable";
+import { docNoOrDash } from "@/lib/status-labels";
 
 const ComposeDialog = lazy(() =>
   import("@/pages/mail-center/compose").then((m) => ({ default: m.ComposeDialog })),
@@ -1432,7 +1433,7 @@ export default function PurchaseOrderDetailPage() {
                 count: relatedGrns.length,
                 items: relatedGrns.map((g) => ({
                   id: g.id,
-                  docNo: g.grnNumber || g.id,
+                  docNo: docNoOrDash(g.grnNumber),
                   href: `/procurement/grn/${g.id}`,
                   status: g.status ?? null,
                 })),
@@ -1443,7 +1444,7 @@ export default function PurchaseOrderDetailPage() {
                 count: relatedPis.length,
                 items: relatedPis.map((p) => ({
                   id: p.id,
-                  docNo: p.piNo || p.id,
+                  docNo: docNoOrDash(p.piNo),
                   href: `/procurement/pi/${p.id}`,
                   status: p.status ?? null,
                 })),
