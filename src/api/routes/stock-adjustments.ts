@@ -38,7 +38,8 @@ import type { Env } from "../worker";
 import { freshReads } from "../lib/worker-perf";
 import { dropFgStockSnapshot } from "../lib/snapshot";
 import { idempotent } from "../lib/idempotency";
-import { requirePermission } from "../lib/rbac";
+import { hasAnyRead, requireAnyRead, requirePermission } from "../lib/rbac";
+import { STOCK_ADJUSTMENT_VALUES_READ, STOCK_ADJUSTMENTS_READ, withoutMoney } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import { capList } from "../lib/list-cap";
@@ -165,6 +166,8 @@ function rowToApi(r: StockAdjustmentRow) {
 // date range. Newest first.
 // ---------------------------------------------------------------------------
 app.get("/", async (c) => {
+  const denied = await requireAnyRead(c, STOCK_ADJUSTMENTS_READ);
+  if (denied) return denied;
   await ensureStockAdjustmentColumns(c.var.DB);
   const type = c.req.query("type");
   const itemId = c.req.query("itemId");
@@ -201,7 +204,8 @@ app.get("/", async (c) => {
     )
     .bind(...params)
     .all<StockAdjustmentRow>();
-  const data = capList(c, res.results, 500).map(rowToApi);
+  const rows = capList(c, res.results, 500).map(rowToApi);
+  const data = (await hasAnyRead(c, STOCK_ADJUSTMENT_VALUES_READ)) ? rows : withoutMoney(rows);
   return c.json({ success: true, data, total: data.length });
 });
 

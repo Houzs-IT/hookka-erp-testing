@@ -18,8 +18,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "money / payroll"
+   "tier": "never",
+   "reason": "an old way that no longer saves anything, or a test: use the page in the ERP"
   },
   {
    "method": "POST",
@@ -6486,7 +6486,7 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
+   "tier": "never",
    "reason": "retired route: it writes nothing",
    "reviewed": true
   },
@@ -6515,7 +6515,7 @@
    "bodyPassedOn": false,
    "beforePath": "/api/fabrics",
    "audit": "none",
-   "tier": "high",
+   "tier": "never",
    "reason": "retired route: it writes nothing",
    "beforePick": {
     "id": ":id"
@@ -10136,8 +10136,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "an old way that no longer saves anything, or a test: use the page in the ERP"
   },
   {
    "method": "PATCH",
@@ -11928,8 +11928,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "money / payroll"
+   "tier": "never",
+   "reason": "an old way that no longer saves anything, or a test: use the page in the ERP"
   },
   {
    "method": "PUT",

@@ -368,6 +368,8 @@ export function toListProject<P extends { coverPhotoUrl: string | null; mileston
 
 // GET /api/rd-projects
 app.get("/", async (c) => {
+  const denied = await requirePermission(c, "rd-projects", "read");
+  if (denied) return denied;
   const status = c.req.query("status");
   const stage = c.req.query("stage");
   const clauses: string[] = [];
@@ -534,6 +536,8 @@ app.post("/", async (c) => {
 
 // GET /api/rd-projects/:id
 app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "rd-projects", "read");
+  if (denied) return denied;
   const id = c.req.param("id");
   const [row, protos] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM rd_projects WHERE id = ?")
@@ -1393,6 +1397,8 @@ function rowToIssuance(r: IssuanceRow) {
 // GET /api/rd-projects/:id/issuances — list all table-backed issuances for
 // the project, newest first.
 app.get("/:id/issuances", async (c) => {
+  const denied = await requirePermission(c, "rd-projects", "read");
+  if (denied) return denied;
   const id = c.req.param("id");
   try {
     const res = await c.var.DB.prepare(
@@ -2033,6 +2039,8 @@ function rowToLabourHour(r: LabourHourEnrichedRow) {
 // first, enriched with the member name + employment type so the table can
 // render auto-cost without a second round-trip.
 app.get("/:id/labour-hours", async (c) => {
+  const denied = await requirePermission(c, "rd-projects", "read");
+  if (denied) return denied;
   const id = c.req.param("id");
   try {
     const res = await c.var.DB.prepare(

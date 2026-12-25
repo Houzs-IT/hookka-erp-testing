@@ -407,6 +407,8 @@ async function computePackingListMoney(
 
 // GET / — list all packing lists for the org (newest first).
 app.get("/", async (c) => {
+  const denied = await requirePermission(c, "delivery-orders", "read");
+  if (denied) return denied;
   const orgId = getOrgId(c);
   try {
     const res = await c.var.DB.prepare(
@@ -500,6 +502,8 @@ app.get("/:id/qr-token", async (c) => {
 // ready for the consolidated packing-list PDF. Reads the LIVE delivery orders
 // (not the snapshot), so the printed sheet reflects current line items.
 app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "delivery-orders", "read");
+  if (denied) return denied;
   const orgId = getOrgId(c);
   const id = c.req.param("id");
   try {
