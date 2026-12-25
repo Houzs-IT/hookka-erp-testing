@@ -563,15 +563,17 @@ function buildInspectionStatements(
       ),
   ];
 
-  for (const it of items) {
+  // One statement for all lines: the batch waits for each statement in turn, and
+  // one per line made a full day's run last over a minute (BUG-2026-12-25-996).
+  if (items.length) {
     stmts.push(
       db
         .prepare(
           `INSERT INTO qc_inspection_items (
              id, inspectionId, sequence, itemName, criteria, severity, isMandatory, result
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+           ) VALUES ${items.map(() => "(?, ?, ?, ?, ?, ?, ?, NULL)").join(", ")}`,
         )
-        .bind(genItemId(), inspId, it.sequence, it.itemName, it.criteria, it.severity, it.isMandatory),
+        .bind(...items.flatMap((it) => [genItemId(), inspId, it.sequence, it.itemName, it.criteria, it.severity, it.isMandatory])),
     );
   }
   return stmts;

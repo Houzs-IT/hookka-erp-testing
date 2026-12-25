@@ -263,7 +263,8 @@ function makeDb({
       return { rows: [] };
     }
     if (/^INSERT INTO qc_inspection_items/i.test(s)) {
-      state.inspectionItems.push(args);
+      // One statement carries every line of the checklist, 7 values each.
+      for (let i = 0; i < args.length; i += 7) state.inspectionItems.push(args.slice(i, i + 7));
       return { rows: [] };
     }
 
@@ -1236,4 +1237,27 @@ test("numbers keep climbing across runs and survive a deleted slot", async () =>
   const third = db.state.inspections[db.state.inspections.length - 1].inspectionNo;
   assert.notEqual(third, second);
   assert.notEqual(third, first);
+});
+
+test("BUG-2026-12-25-996: all lines of a checklist go in with ONE statement, each with its own id", async () => {
+  // The batch waits for every statement in turn. One per line made a full day's
+  // run (25 inspections) last longer than the trigger waited.
+  const db = makeDb({
+    templates: [rmTpl("qct-rm-general", "GENERAL")],
+    templateItems: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => tplItem("qct-rm-general", n)),
+    rawMaterials: RAW_MATERIALS,
+    grns: [{ id: "grn-1", grnNumber: "GRN-0001", supplierId: "sup-b", supplierName: "Wood Co", receiveDate: SLOT_DATE, status: "POSTED" }],
+    grnItems: [{ grnId: "grn-1", materialCode: "WD-001", materialName: "Timber" }],
+  });
+  const batches = [];
+  const batch = db.DB.batch;
+  db.DB.batch = (stmts) => { batches.push(stmts.length); return batch(stmts); };
+
+  await generatePendingForSlot(db.DB, SLOT);
+  assert.equal(db.state.inspections.length, 1);
+  assert.deepEqual(batches, [2], "one for the inspection, one for its 8 lines");
+  const rows = db.state.inspectionItems;
+  assert.equal(new Set(rows.map((r) => r[0])).size, 8);
+  assert.ok(rows.every((r) => r.length === 7 && r[1] === db.state.inspections[0].id));
+  assert.deepEqual(rows.map((r) => r[2]), [1, 2, 3, 4, 5, 6, 7, 8]);
 });
