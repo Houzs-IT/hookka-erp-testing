@@ -43,10 +43,11 @@
 // call sites.
 // ---------------------------------------------------------------------------
 
-let ensured = false;
+import { memoizeSelfApply, runSelfApply } from "./self-apply";
+
+let ensured: Promise<void> | null = null;
 
 export async function ensureQcGenerationSchema(db: D1Database): Promise<void> {
-  if (ensured) return;
   const statements = [
     "ALTER TABLE qc_templates ADD COLUMN IF NOT EXISTS material_family TEXT",
     "ALTER TABLE qc_inspections ADD COLUMN IF NOT EXISTS source_grn_id TEXT",
@@ -80,15 +81,16 @@ export async function ensureQcGenerationSchema(db: D1Database): Promise<void> {
     "CREATE INDEX IF NOT EXISTS idx_qc_inspections_rm_batch ON qc_inspections(source_receipt_date, source_supplier_id, material_family)",
     "CREATE INDEX IF NOT EXISTS idx_qc_inspections_stored ON qc_inspections(rm_check_kind, inspectionDate)",
   ];
-  // Each statement is caught on its own: one refused ALTER must not take the
-  // whole generation run down with it. Generation failing quietly is the exact
-  // failure mode this module has already been rebuilt twice to get rid of.
-  for (const sql of statements) {
-    try {
-      await db.prepare(sql).run();
-    } catch (err) {
-      console.warn("[qc] generation schema self-apply:", sql, err);
-    }
+  // One refused ALTER must not take the whole generation run down with it:
+  // runSelfApply tries every statement and logs each failure, and the next call
+  // tries again. It reads the catalog first, so nothing runs that is already there.
+  try {
+    await memoizeSelfApply(
+      () => ensured,
+      (p) => { ensured = p; },
+      () => runSelfApply(db, "qc-generation", statements),
+    );
+  } catch {
+    // Logged above, per statement.
   }
-  ensured = true;
 }

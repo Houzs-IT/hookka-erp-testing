@@ -14,6 +14,8 @@
 // best-effort and logged.
 // ---------------------------------------------------------------------------
 import { viaConnector } from "./audit";
+import { deadLetterAudit, type FailedAudit } from "./audit-dead-letter";
+import { emitCounter } from "./observability";
 import type { Context, MiddlewareHandler } from "hono";
 import type { Env } from "../worker";
 import { resolveWorkerToken } from "../routes/worker-auth";
@@ -60,7 +62,18 @@ export async function writeChanges(c: Context<Env>, changes: Change[], actor: Ac
   const orgId = tryGetOrgId(c) ?? "hookka";
   let n = 0;
   for (const ch of changes) {
+    let row: FailedAudit | null = null;
     try {
+      const id = `aud-${crypto.randomUUID().slice(0, 12)}`;
+      const beforeJson = ch.action === "create" ? null : JSON.stringify(ch.before);
+      const afterJson = ch.action === "delete" ? null : JSON.stringify(ch.after);
+      // Kept aside so a failed INSERT can be replayed later.
+      row = {
+        id, actorUserId: actor.id, actorUserName: actor.fromUsers ? null : actor.name, actorRole: actor.role,
+        resource: ch.resource, resourceId: ch.resourceId, action: ch.action,
+        beforeJson, afterJson, source, ipAddress: ip, userAgent: ua, orgId,
+        ts: new Date().toISOString(),
+      };
       const nameSql = actor.fromUsers ? "(SELECT displayName FROM users WHERE id = ? LIMIT 1)" : "?";
       await c.var.DB.prepare(
         `INSERT INTO audit_events (
@@ -70,15 +83,15 @@ export async function writeChanges(c: Context<Env>, changes: Change[], actor: Ac
          ) VALUES (?, ?, ${nameSql}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
-          `aud-${crypto.randomUUID().slice(0, 12)}`,
+          id,
           actor.id,
           actor.fromUsers ? actor.id : actor.name,
           actor.role,
           ch.resource,
           ch.resourceId,
           ch.action,
-          ch.action === "create" ? null : JSON.stringify(ch.before),
-          ch.action === "delete" ? null : JSON.stringify(ch.after),
+          beforeJson,
+          afterJson,
           source,
           ip,
           ua,
@@ -88,6 +101,8 @@ export async function writeChanges(c: Context<Env>, changes: Change[], actor: Ac
       n++;
     } catch (e) {
       console.warn(`[entity-audit] insert failed resource=${ch.resource} id=${ch.resourceId}:`, e);
+      if (row) await deadLetterAudit(c.var.DB, row, e);
+      emitCounter(c as unknown as Context, "audit_events.failed", { resource: ch.resource, action: String(ch.action) });
     }
   }
   return n;

@@ -1053,12 +1053,15 @@ async function writeUse(
            FROM job_cards WHERE id IN (${ph})`,
       )
       .bind(useId, ...ids),
-    // No worker name: nobody on the floor did this work for this order.
+    // No worker name: nobody on the floor did this work for this order. A name
+    // the office had already picked for the waiting step comes off too, or that
+    // worker would earn its minutes without a scan.
     // actualMinutes = 0 keeps the card's planned minutes out of every report
     // that counts minutes produced (they all read actualMinutes ?? estMinutes).
     db
       .prepare(
         `UPDATE job_cards SET status = 'COMPLETED', completedDate = ?, completedAt = ?, actualMinutes = 0,
+                pic1Id = NULL, pic1Name = '', pic2Id = NULL, pic2Name = '',
                 overdue = 'COMPLETED', updated_at = ?
           WHERE id IN (${ph})`,
       )
@@ -1278,6 +1281,13 @@ export async function stockFilledAmong(
     .all<{ id: string }>();
   return new Set((res.results ?? []).map((r) => r.id));
 }
+
+/** The same rule for the office: a name on such a step would earn the minutes. */
+export const NO_WORKER_ON_STOCK_STEP = {
+  success: false,
+  code: "NO_WORKER_ON_STOCK_STEP",
+  error: "This step was filled from stock: nobody worked on it for this order, so it cannot carry a worker's name. To have it made, untick the step first.",
+} as const;
 
 export type SpareMark = { useId: string; spareId: string; jobCardId: string; poId: string; wipKey: string; wipCode: string; deptCode: string; deptName: string; qty: number };
 

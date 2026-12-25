@@ -167,3 +167,20 @@ export function operatorSafeError(err: unknown, fallback: string): string {
         : "";
   return raw && !looksTechnical(raw) ? raw.trim() : fallback;
 }
+
+/** A SAVE without a clear answer (dropped, timed out, unreadable reply): the server may have finished it. */
+export const UNCLEAR_SAVE =
+  "The server did not give a clear answer. This may already be saved. Refresh and check before you try again.";
+/** The write returned 2xx; only reading it back failed. */
+export const SAVED_NOT_CONFIRMED = "Saved, but we could not read it back. Refresh to check.";
+/** bodyRead = the reply was readable JSON. A readable refusal IS an answer. */
+export function isUnclearSave(status: number, bodyRead: boolean): boolean {
+  return status === 0 || (!bodyRead && (status >= 500 || (status >= 200 && status < 300)));
+}
+
+/** The server locks an invoice once any payment is on it; its text advises a credit note, which is wrong for a payment. */
+export function paymentRefusalText(serverText: string): string {
+  return /a payment has been recorded/i.test(serverText)
+    ? "This invoice already has a payment. Record the next one in Payments."
+    : serverText;
+}

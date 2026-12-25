@@ -481,7 +481,7 @@ export const KPI_CATALOG: KpiDef[] = [
     purpose:
       "Every hour a production worker is paid for is an hour we quoted against a standard time. When the floor runs below its standard, the difference is not a number in a report — it is work we sold at one price and paid for at another.",
     definition:
-      "The standard minutes earned by completed job cards, divided by the hours actually worked in production departments, as a percentage. 100% means the floor produced exactly what the BOM said the work should take. Helpers (杂工) are left out on each day they scanned no job card (HK-0226 follow-up, 24 Dec 2026). A worker's own efficiency allowance is computed separately, per worker.",
+      "The standard minutes earned by completed job cards, divided by the hours actually worked in production departments, as a percentage. 100% means the floor produced exactly what the BOM said the work should take. Helpers are left out on each day they scanned no job card (HK-0226 follow-up, 24 Dec 2026). A worker's own efficiency allowance is computed separately, per worker.",
     measurement: [
       "Earned minutes: every job card completed or transferred in the month, valued at its BOM standard time. A card with two people on it splits the credit.",
       "Worked hours: hours logged against production departments only. Office and admin hours are not in the denominator. A helper's hours count only on days he scanned a job card; his other days are left out.",
@@ -525,7 +525,7 @@ export const KPI_CATALOG: KpiDef[] = [
     purpose:
       "A department lead answers for how well the department's paid hours turn into finished work. The department is scored, not the people on its list.",
     definition:
-      "For the assigned department(s): the standard time earned by job cards completed in that department, divided by the hours clocked in that department, as a percentage — whoever did the work. Helpers (杂工) are left out on the days they scanned no job card (HK-0226 follow-up, 24 Dec 2026). Employees > Department Performance shows the Overall figure, which keeps helpers in, so the two can differ.",
+      "For the assigned department(s): the standard time earned by job cards completed in that department, divided by the hours clocked in that department, as a percentage — whoever did the work. Helpers are left out on the days they scanned no job card (HK-0226 follow-up, 24 Dec 2026). Employees > Department Performance shows the Overall figure, which keeps helpers in, so the two can differ.",
     measurement: [
       "Department: the hours and job cards recorded IN the assigned department, by anyone who worked there. With several departments assigned, earned and clocked time are added up across them. With no department assigned, all production departments.",
       "Earned time: each job card completed or transferred in the department during the month, valued at its standard time, plus approved extra production time. Only people who clocked hours that day earn time.",

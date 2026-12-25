@@ -309,7 +309,7 @@ function FormBody({ editId, seed }: { editId: string | null; seed: Seed }) {
         else setErr((parsed as { error?: string } | null)?.error || result.body || `Failed to update the order (HTTP ${result.status}).`);
       } else if (result.reason === "unverified") {
         afterCaches(); navigate(svDetailPath(rowId), { replace: true }); // the write itself succeeded; only the confirming read failed
-      } else setErr(`Save failed: ${result.details}`);
+      } else setErr(result.details);
       return;
     }
     afterCaches();

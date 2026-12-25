@@ -21,6 +21,7 @@ import {
   payrollDayRateSen,
   payrollHourDivisor,
   payrollHourRateSen,
+  holidayOtMultiplierPaid,
   sundayOtMultiplierPaid,
   DEFAULT_PAY_RULES,
   minToHhmm,
@@ -2408,7 +2409,7 @@ function PublicHolidaysCard() {
           Public Holidays
         </CardTitle>
         <p className="text-xs text-[#6B7280] mt-1">
-          Mark dates so workers aren't deducted for not working that day.
+          Workers are not deducted for staying home on these dates. Whoever works is paid every hour as OT.
         </p>
       </CardHeader>
       <CardContent>
@@ -2994,7 +2995,7 @@ function EmployeeMasterTab({
       } catch { /* keep raw body */ }
       toast.error(parsedErr || `Failed to update worker (HTTP ${result.status})`);
     } else {
-      toast.error(`Save failed: ${result.details}`);
+      toast.error(result.details);
     }
     setDrawerSaving(false);
   };
@@ -7676,9 +7677,12 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
     const h = amountSen / (rateSen * mult);
     return h >= 0.005 ? h.toFixed(2) : String(storedHrs);
   };
-  // Sunday OT was 2x until 2026-12-10 and is 1.5x after; the line shows the one paid.
+  // Sunday OT was 2x until 2026-12-10 and public holiday OT 3x until 2026-12-24;
+  // both are 1.5x after. The line shows the one paid.
   const sundayMult = (r: PayslipData) =>
     sundayOtMultiplierPaid(payRuleVersionList, period, r.otSundayHours, r.otSundayAmount, r.hourlyRate);
+  const holidayMult = (r: PayslipData) =>
+    holidayOtMultiplierPaid(payRuleVersionList, period, r.otPHHours, r.otPHAmount, r.hourlyRate);
   // Print-only money: no "RM " prefix. Ten money columns x ~22px of repeated
   // prefix is what pushed the payroll sheet off the page; the unit is stated
   // once in the report subtitle instead.
@@ -8079,7 +8083,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
                                     Sunday OT: {otHrsLabel(r.otSundayHours, r.otSundayAmount, r.hourlyRate, sundayMult(r))} hrs x {fmtSen(r.hourlyRate)} x {sundayMult(r).toFixed(2).replace(/0$/, "")} = <span className="font-semibold">{fmtSen(r.otSundayAmount)}</span>
                                   </p>
                                   <p>
-                                    PH OT: {otHrsLabel(r.otPHHours, r.otPHAmount, r.hourlyRate, 3.0)} hrs x {fmtSen(r.hourlyRate)} x 3.0 = <span className="font-semibold">{fmtSen(r.otPHAmount)}</span>
+                                    PH OT: {otHrsLabel(r.otPHHours, r.otPHAmount, r.hourlyRate, holidayMult(r))} hrs x {fmtSen(r.hourlyRate)} x {holidayMult(r).toFixed(2).replace(/0$/, "")} = <span className="font-semibold">{fmtSen(r.otPHAmount)}</span>
                                   </p>
                                   <hr className="border-[#E2DDD8]" />
                                   <p className="font-semibold">

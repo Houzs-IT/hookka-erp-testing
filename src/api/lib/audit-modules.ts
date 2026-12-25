@@ -50,6 +50,7 @@ const ALIAS: Record<string, string> = {
   "trade-finance": "accounting",
   "fixed-assets": "accounting",
   "costing-settings": "cost-ledger",
+  "product-prices": "product-pricing",
 };
 
 /** Security and administration events: Super Admin only. */

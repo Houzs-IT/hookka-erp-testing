@@ -13,7 +13,7 @@ const ARM = { category: "SOFA", model: "5531", part: "Left Arm" };
 const COVER = { category: "BEDFRAME", model: "5543", part: "Main" };
 
 /** An order with one part's steps, up to `dept`, finished from WIP stock. */
-async function filled(db, call, item, part, dept) {
+async function filled(db, call, item, part, dept, beforeFill) {
   db.raw.exec("ALTER TABLE workers ADD COLUMN department_codes TEXT; ALTER TABLE departments ADD COLUMN is_production INTEGER DEFAULT 1");
   db.raw.exec("CREATE TABLE working_hour_entries (worker_id TEXT, department_code TEXT, date TEXT, hours REAL, category TEXT)");
   const o = (await call("GET", `/adj/spare-options?category=${part.category}&model=${part.model}`)).body.data;
@@ -23,6 +23,7 @@ async function filled(db, call, item, part, dept) {
   }] });
   assert.equal(saved.status, 201, JSON.stringify(saved.body));
   const [po] = await order(db, "a", "2027-01-01", [item]);
+  beforeFill?.(po);
   const r = await allocateSpareToOrder(db, {
     orgId: "hookka", salesOrderId: "a", actor: { id: "u1", name: "Office" }, afterPo: (id) => recomputePoStatusAndProgress(db, id),
   });
@@ -183,4 +184,36 @@ t("a piece taken out as damaged leaves a step that is not from stock", async (db
   db.raw.prepare("UPDATE spare_wip_use_cards SET active = 0 WHERE use_id = ?").run(use);
   // Made again and ticked done by the office, with no PIC: a scan is a normal one.
   assert.equal((await stockFilledAmong(db, [{ id: c.id, status: "COMPLETED" }])).size, 0);
+});
+
+t("a name picked for the waiting step comes off when stock fills it: no minutes without a scan", async (db, call) => {
+  const o = await filled(db, call, SOFA, ARM, "WEBBING", (po) =>
+    db.raw.prepare("UPDATE job_cards SET pic1_id = 'w1', pic1_name = 'Ali', pic2_id = 'w2', pic2_name = 'Siti' WHERE production_order_id = ?").run(po));
+  const c = one(db, "SELECT * FROM job_cards WHERE id = ?", o.card("WEBBING").id);
+  assert.deepEqual([c.pic1_id || "", c.pic1_name || "", c.pic2_id || "", c.pic2_name || ""], ["", "", "", ""]);
+  // A step stock did not fill keeps the name the office picked.
+  const waiting = all(db, "SELECT pic1_name FROM job_cards WHERE production_order_id = ? AND status <> 'COMPLETED'", o.po);
+  assert.ok(waiting.length > 0 && waiting.every((w) => w.pic1_name === "Ali"));
+  assert.deepEqual(await minutes(db), [0, 0]);
+});
+t("the production sheet may not put a name on a step filled from stock; the other rows save", async (db, call) => {
+  const o = await filled(db, call, SOFA, ARM, "WEBBING");
+  const c = o.card("WEBBING");
+  const read = (id) => one(db, "SELECT status, pic1_id, pic2_id, due_date FROM job_cards WHERE id = ?", id);
+  for (const body of [{ pic1Id: "w1", pic1Name: "Ali" }, { pic2Id: "w2", pic2Name: "Siti" }]) {
+    const res = await call("PUT", `/api/production-orders/${o.po}`, { jobCardId: c.id, ...body });
+    assert.deepEqual([res.status, res.body.code], [409, "NO_WORKER_ON_STOCK_STEP"], JSON.stringify(res.body));
+  }
+  assert.deepEqual([read(c.id).pic1_id || "", read(c.id).pic2_id || ""], ["", ""]);
+  assert.deepEqual(await minutes(db), [0, 0]);
+
+  const open = one(db, "SELECT id FROM job_cards WHERE production_order_id = ? AND status <> 'COMPLETED'", o.po);
+  const bulk = await call("POST", "/api/production-orders/bulk-patch", { patches: [c.id, open.id].map((jobCardId) => ({ poId: o.po, jobCardId, pic1Id: "w1" })) });
+  assert.match(JSON.stringify(bulk.body), /filled from stock/);
+  assert.deepEqual([read(c.id).pic1_id || "", read(open.id).pic1_id], ["", "w1"]);
+
+  // A date still saves, and clearing the (empty) name is no reason to refuse.
+  const date = await call("PUT", `/api/production-orders/${o.po}`, { jobCardId: c.id, dueDate: "2027-01-02", pic1Id: null });
+  assert.equal(date.status, 200, JSON.stringify(date.body));
+  assert.equal(read(c.id).due_date, "2027-01-02");
 });

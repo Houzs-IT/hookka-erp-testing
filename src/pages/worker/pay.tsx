@@ -17,6 +17,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { useT } from "@/lib/worker-i18n";
 import { workerFetch } from "@/layouts/WorkerLayout";
 import PayCard, { liveMonthCard, payslipCard, type PieceLine, type PiecePending } from "./pay-card";
+import { fmtHours } from "./hours-model";
 
 // ---------- helpers ----------
 function rm(sen: number | undefined): string {
@@ -565,24 +566,20 @@ function CurrentMonthBreakdown({
   current: PayData["current"];
   t: Translate;
 }) {
-  const otHours = (c.otMinutes / 60).toFixed(1);
+  const otHours = fmtHours(c.otMinutes);
   const absentChips = (c.absentDates ?? []).map((d) => ({
     key: d,
     text: fmtDay(d),
   }));
   const otChips = (c.otDays ?? []).map((d) => ({
     key: d.date,
-    text: `${fmtDay(d.date)} · ${
-      Number.isInteger(d.hours) ? d.hours : d.hours.toFixed(1)
-    }h`,
+    text: `${fmtDay(d.date)} · ${fmtHours(d.hours * 60)}h`,
   }));
   // Days behind the Late / short-hours deduction (each docked day + hours), so
   // that figure taps open to "which days" just like Absent / OT.
   const lateChips = (c.lateDays ?? []).map((d) => ({
     key: d.date,
-    text: `${fmtDay(d.date)} · ${
-      Number.isInteger(d.hours) ? d.hours : d.hours.toFixed(1)
-    }h`,
+    text: `${fmtDay(d.date)} · ${fmtHours(d.hours * 60)}h`,
   }));
   const finalised = isFinalised(c);
   return (
@@ -695,9 +692,7 @@ function FinalisedBreakdown({ slip, t }: { slip: PayslipRow; t: Translate }) {
             value={`− ${rm(slip.shortHourDeductionSen)}`}
             chips={(slip.lateDays ?? []).map((d) => ({
               key: d.date,
-              text: `${fmtDay(d.date)} · ${
-                Number.isInteger(d.hours) ? d.hours : d.hours.toFixed(1)
-              }h`,
+              text: `${fmtDay(d.date)} · ${fmtHours(d.hours * 60)}h`,
             }))}
             tone="amber"
           />
@@ -715,7 +710,7 @@ function FinalisedBreakdown({ slip, t }: { slip: PayslipRow; t: Translate }) {
         ) : null}
         {slip.overtimeSen ? (
           <Row
-            label={`${t("pay.ot")}${slip.otHours ? ` · ${slip.otHours.toFixed(1)}h` : ""}`}
+            label={`${t("pay.ot")}${slip.otHours ? ` · ${fmtHours(slip.otHours * 60)}h` : ""}`}
             value={rm(slip.overtimeSen)}
           />
         ) : null}

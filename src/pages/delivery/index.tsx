@@ -3418,7 +3418,7 @@ export default function DeliveryPage() {
         } catch { /* keep raw body */ }
         toast.error(parsedErr || `Failed to mark delivered (HTTP ${result.status})`);
       } else {
-        toast.error(`Save failed: ${result.details}`);
+        toast.error(result.details);
       }
     } catch (e) {
       if (e instanceof FetchJsonError) {
@@ -3770,7 +3770,7 @@ export default function DeliveryPage() {
         } catch { /* keep raw body */ }
         toast.error(parsedErr || `Failed to save changes (HTTP ${result.status})`);
       } else {
-        toast.error(`Save failed: ${result.details}`);
+        toast.error(result.details);
       }
     } catch (e) {
       if (e instanceof FetchJsonError) {
@@ -4690,7 +4690,7 @@ export default function DeliveryPage() {
                 if (j.error) parsedErr = j.error;
               } catch { /* keep raw body */ }
               toast.error(parsedErr || `Failed to mark dispatched (HTTP ${result.status})`);
-            } else toast.error(`Save failed: ${result.details}`);
+            } else toast.error(result.details);
           } else {
             // Dispatch notice (fire-and-forget) with the branded DO PDF.
             notifyCustomersAfterTransition([row], "DISPATCHED");
@@ -4731,7 +4731,7 @@ export default function DeliveryPage() {
                 if (j.error) parsedErr = j.error;
               } catch { /* keep raw body */ }
               toast.error(parsedErr || `Failed to reverse (HTTP ${result.status})`);
-            } else toast.error(`Save failed: ${result.details}`);
+            } else toast.error(result.details);
           }
           fetchData();
         },
@@ -4771,7 +4771,7 @@ export default function DeliveryPage() {
                 if (j.error) parsedErr = j.error;
               } catch { /* keep raw body */ }
               toast.error(parsedErr || `Failed to mark in transit (HTTP ${result.status})`);
-            } else toast.error(`Save failed: ${result.details}`);
+            } else toast.error(result.details);
           }
           fetchData();
         },
@@ -4852,7 +4852,7 @@ export default function DeliveryPage() {
                 if (j.error) parsedErr = j.error;
               } catch { /* keep raw body */ }
               toast.error(parsedErr || `Failed to reverse (HTTP ${result.status})`);
-            } else toast.error(`Save failed: ${result.details}`);
+            } else toast.error(result.details);
           } else {
             toast.success(`${row.doNo} is back in Dispatched`);
           }
@@ -4908,7 +4908,7 @@ export default function DeliveryPage() {
                 if (j.error) parsedErr = j.error;
               } catch { /* keep raw body */ }
               toast.error(parsedErr || `Failed to cancel (HTTP ${result.status})`);
-            } else toast.error(`Save failed: ${result.details}`);
+            } else toast.error(result.details);
           } else {
             toast.success(`${row.doNo} cancelled — its production orders are available again`);
           }

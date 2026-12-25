@@ -59,7 +59,7 @@ import { actorName as requestActorName } from "../../lib/actor-name";
 import { sentTransition } from "../../lib/job-card-sent";
 import { applyPackingRack } from "../../lib/packing-rack-write";
 import { getOrgId, tryGetOrgId, DEFAULT_ORG_ID } from "../../lib/tenant";
-import { cardsFilledFromSpare, describeReturn, planSpareReturn, type SpareReturnPlan } from "../../lib/spare-wip-store";
+import { cardsFilledFromSpare, describeReturn, NO_WORKER_ON_STOCK_STEP, planSpareReturn, stockFilledAmong, type SpareReturnPlan } from "../../lib/spare-wip-store";
 import { giveSpareToOrder, offerStockToOrders, spareActor, stampSpareMarks } from "../../lib/spare-wip-hooks";
 import { cancelIntoSpare, finishedSteps, syncStockPiece, syncStockPieces, takeStockPieceBack } from "../../lib/work-order-stock";
 import { isPartStockOrder } from "../../lib/work-order-tables";
@@ -5215,6 +5215,7 @@ const editsWork = (body: PoUpdateBody): boolean =>
 const undoesStep = (card: JobCardRow, body: PoUpdateBody): boolean =>
   isDoneStatus(card.status) &&
   ((!!body.status && !isDoneStatus(body.status)) || (body.completedDate !== undefined && !body.completedDate));
+const namesWorker = (body: PoUpdateBody): boolean => !!body.pic1Id || !!body.pic2Id;
 
 /** Load the orders and cards, refuse what may not be saved, work out the rest. */
 async function checkRows(
@@ -5251,6 +5252,13 @@ async function checkRows(
     rows.flatMap(({ body }) => {
       const card = cardOf.get(body.jobCardId ?? "");
       return card && undoesStep(card, body) ? [card.id] : [];
+    }),
+  );
+  const stockSteps = await stockFilledAmong(
+    db,
+    rows.flatMap(({ body }) => {
+      const card = cardOf.get(body.jobCardId ?? "");
+      return card && namesWorker(body) && !undoesStep(card, body) ? [card] : [];
     }),
   );
 
@@ -5309,6 +5317,12 @@ async function checkRows(
     // A date or a worker here would count as output and pay. Racks may change.
     if (editsWork(body) && deadStock.has(id)) {
       outcomes[index] = { ok: false, response: c.json(DEAD_STOCK_LOCKED, 409) };
+      continue;
+    }
+
+    // ---- A step filled from WIP stock carries no worker --------------------
+    if (stockSteps.has(jcRow.id)) {
+      outcomes[index] = { ok: false, response: c.json(NO_WORKER_ON_STOCK_STEP, 409) };
       continue;
     }
 

@@ -488,10 +488,6 @@ function genStatusChangeId(): string {
 //   * no-op if invoice has no linked DO / SO;
 //   * no-op if the SO is already CLOSED or CANCELLED;
 //   * no-op if any sibling invoice is still unpaid.
-//
-// Handles missing `so_status_changes` table gracefully by probing once
-// before appending the INSERT (so older deployments still close the SO
-// even without the audit row).
 // ---------------------------------------------------------------------------
 export async function previewCascadeSOClosed(
   db: D1Database,
@@ -538,35 +534,24 @@ export async function previewCascadeSOClosed(
       .bind(nowIso, soRow.id),
   ];
 
-  // Probe for so_status_changes — skip audit insert if the table isn't
-  // present (older deployments that haven't applied migration 0001's
-  // status-history tables yet).
-  const hasAudit = await db
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'so_status_changes' LIMIT 1",
-    )
-    .first<{ name: string }>()
-    .catch(() => null);
-  if (hasAudit) {
-    stmts.push(
-      db
-        .prepare(
-          `INSERT INTO so_status_changes
-             (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          genStatusChangeId(),
-          soRow.id,
-          soRow.status,
-          "CLOSED",
-          changedBy,
-          nowIso,
-          "All invoices fully paid",
-          JSON.stringify([`Invoice ${invoiceId} PAID closed SO`]),
-        ),
-    );
-  }
+  stmts.push(
+    db
+      .prepare(
+        `INSERT INTO so_status_changes
+           (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        genStatusChangeId(),
+        soRow.id,
+        soRow.status,
+        "CLOSED",
+        changedBy,
+        nowIso,
+        "All invoices fully paid",
+        JSON.stringify([`Invoice ${invoiceId} PAID closed SO`]),
+      ),
+  );
 
   return stmts;
 }

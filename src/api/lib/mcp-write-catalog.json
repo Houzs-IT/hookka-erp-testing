@@ -4392,7 +4392,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -4408,7 +4408,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -4440,7 +4440,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
      "consignment_order_items",
@@ -4486,7 +4486,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "high",
    "reason": "action: cancel"
   },
@@ -4502,7 +4502,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "normal",
    "reason": ""
   },
@@ -5153,7 +5153,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -5169,7 +5169,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/customers/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -5207,7 +5207,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/customers/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
      "delivery_hubs"
@@ -5843,7 +5843,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -5861,7 +5861,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/delivery-returns/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "high",
    "reason": "action: cancel",
    "bodyTypes": {
@@ -5883,7 +5883,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/delivery-returns/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "normal",
    "reason": "",
    "bodyTypes": {
@@ -5905,7 +5905,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/delivery-returns/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "normal",
    "reason": "",
    "bodyTypes": {
@@ -5930,7 +5930,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/delivery-returns/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "normal",
    "reason": ""
   },
@@ -9303,6 +9303,18 @@
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/:key",
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "payroll_hour_deductions"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "payroll_hour_deductions"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "the generic settings store also holds the AI connector's own switches, so only the named settings keys (PUT /api/kv-config/<key>) are callable",
    "reviewed": true
@@ -12980,7 +12992,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -12996,7 +13008,7 @@
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": "/api/products/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -13034,7 +13046,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/products/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
      "bom_components",
@@ -13072,7 +13084,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": "",
    "mergeLists": {
@@ -13122,7 +13134,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -13655,7 +13667,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
      "goods_in_transit"
@@ -13690,7 +13702,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/purchase-returns/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -13706,7 +13718,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/purchase-returns/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "normal",
    "reason": ""
   },
@@ -13722,7 +13734,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/purchase-returns/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "normal",
    "reason": ""
   },
@@ -16075,7 +16087,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -16091,7 +16103,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -16115,7 +16127,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/sofa-combos",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "normal",
    "reason": "",
    "beforePick": {
@@ -16141,7 +16153,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -16800,7 +16812,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -16816,7 +16828,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/suppliers/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -16870,7 +16882,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/suppliers/:id",
-   "audit": "none",
+   "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
      "supplier_materials"

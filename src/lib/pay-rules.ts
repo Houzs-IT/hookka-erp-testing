@@ -73,7 +73,7 @@ export type PayRulesConfig = {
   rateHoursPerDay: number;
   /** Sunday work: every hour × this (2). */
   sundayOtMultiplier: number;
-  /** Public-holiday work: every hour × this (3). */
+  /** Public-holiday work: every hour × this (3; 1.5 from 2026-12-25, a dated rule). */
   holidayOtMultiplier: number;
   /** Working days with no hours stay "Pending" this many working days (2). */
   absenceGraceWorkingDays: number;
@@ -204,16 +204,18 @@ export function resolvePayRulesAsOf(
 }
 
 /**
- * The Sunday multiplier to PRINT on a payslip line, so "18 hrs x RM 8.76 x 1.5"
- * says what the amount was priced at (2x until 2026-12-10, 1.5x after). Display
- * only: pay never reads this.
+ * The Sunday or public-holiday multiplier to PRINT on a payslip line, so "18 hrs
+ * x RM 8.76 x 1.5" says what the amount was priced at (Sunday 2x until
+ * 2026-12-10, holiday 3x until 2026-12-24, 1.5x after). Display only: pay never
+ * reads this.
  *
  * Takes the rule in force during the month whose multiplier explains the amount
  * within the rounding of the stored whole hours. When none does (a month that
- * paid Sundays at two rates, or rules not loaded), the average the amount
+ * paid such days at two rates, or rules not loaded), the average the amount
  * works out to.
  */
-export function sundayOtMultiplierPaid(
+function premiumOtMultiplierPaid(
+  key: "sundayOtMultiplier" | "holidayOtMultiplier",
   versions: PayRuleVersion[] | null | undefined,
   period: string,
   hours: number,
@@ -227,12 +229,24 @@ export function sundayOtMultiplierPaid(
       .filter((v) => v.effectiveFrom > `${period}-01` && v.effectiveFrom <= lastDay)
       .map((v) => normalizePayRules(v.rules)),
     resolvePayRulesAsOf(versions, `${period}-01`),
-  ].map((r) => r.sundayOtMultiplier);
+  ].map((r) => r[key]);
   if (!(hours > 0) || !(amountSen > 0) || !(rateSen > 0)) return inForce[0];
   const paid = amountSen / (hours * rateSen);
   const fits = inForce.filter((m) => m > 0 && Math.abs(amountSen / (rateSen * m) - hours) <= 0.51);
   if (fits.length === 0) return Math.round(paid * 100) / 100;
   return fits.reduce((a, b) => (Math.abs(b - paid) < Math.abs(a - paid) ? b : a));
+}
+
+export function sundayOtMultiplierPaid(
+  versions: PayRuleVersion[] | null | undefined, period: string, hours: number, amountSen: number, rateSen: number,
+): number {
+  return premiumOtMultiplierPaid("sundayOtMultiplier", versions, period, hours, amountSen, rateSen);
+}
+
+export function holidayOtMultiplierPaid(
+  versions: PayRuleVersion[] | null | undefined, period: string, hours: number, amountSen: number, rateSen: number,
+): number {
+  return premiumOtMultiplierPaid("holidayOtMultiplier", versions, period, hours, amountSen, rateSen);
 }
 
 /**

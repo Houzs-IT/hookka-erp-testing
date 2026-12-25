@@ -3794,7 +3794,7 @@ export default function CustomersPage() {
         try { const j = JSON.parse(result.body) as { error?: string }; if (j.error) detail = j.error; } catch { /* keep raw */ }
         toast.error(`Failed to save customer: ${detail || result.status}`);
       } else {
-        toast.error(`Failed to save customer: ${result.details}`);
+        toast.error(result.details);
       }
       console.error("persistCustomer failed:", result);
       return false;

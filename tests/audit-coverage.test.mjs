@@ -204,6 +204,47 @@ test("credit-notes and debit-notes: PUT /:id emits an audit event", () => {
   pinAudit(read("debit-notes.ts"), 'app.put("/:id",', "update", "debit-notes.ts");
 });
 
+test("customers and suppliers: POST, PUT and DELETE emit audit events", () => {
+  for (const file of ["customers.ts", "suppliers.ts"]) {
+    pinAudit(read(file), 'app.post("/",', "create", file);
+    pinAudit(read(file), 'app.put("/:id",', "update", file);
+    pinAudit(read(file), 'app.delete("/:id",', "delete", file);
+  }
+});
+
+test("sofa combos, products and master prices emit audit events", () => {
+  const combos = read("sofa-combos.ts");
+  pinAudit(combos, 'app.post("/",', "create", "sofa-combos.ts");
+  pinAudit(combos, 'app.post("/copy-from-master",', "copy", "sofa-combos.ts");
+  pinAudit(combos, 'app.put("/:id",', "update", "sofa-combos.ts");
+  pinAudit(combos, 'app.delete("/:id",', "delete", "sofa-combos.ts");
+  const products = read("products.ts");
+  pinAudit(products, 'app.post("/",', "create", "products.ts");
+  pinAudit(products, 'app.put("/:id",', "update", "products.ts");
+  pinAudit(products, 'app.delete("/:id",', "delete", "products.ts");
+  pinAudit(products, 'app.post("/:productId/prices",', "create", "products.ts");
+  pinAudit(products, 'app.delete("/price-row/:priceRowId",', "delete", "products.ts");
+});
+
+test("consignment orders, delivery returns and purchase returns emit audit events", () => {
+  const co = read("consignment-orders.ts");
+  pinAudit(co, 'app.post("/",', "create", "consignment-orders.ts");
+  pinAudit(co, 'app.post("/:id/confirm",', "confirm", "consignment-orders.ts");
+  pinAudit(co, 'app.put("/:id",', "update", "consignment-orders.ts");
+  pinAudit(co, 'app.post("/:id/cancel",', "cancel", "consignment-orders.ts");
+  pinAudit(co, 'app.delete("/:id",', "delete", "consignment-orders.ts");
+  const dr = read("delivery-returns.ts");
+  pinAudit(dr, 'app.post("/",', "create", "delivery-returns.ts");
+  for (const a of ["return-to-stock", "set-outcome", "mark-redelivered", "cancel"]) {
+    pinAudit(dr, `app.post("/:id/${a}",`, a, "delivery-returns.ts");
+  }
+  const pr = read("purchase-returns.ts");
+  pinAudit(pr, 'app.post("/",', "create", "purchase-returns.ts");
+  pinAudit(pr, 'app.post("/:id/confirm",', "confirm", "purchase-returns.ts");
+  pinAudit(pr, 'app.post("/:id/issue-dn",', "issue-dn", "purchase-returns.ts");
+  pinAudit(pr, 'app.delete("/:id",', "delete", "purchase-returns.ts");
+});
+
 // ---------------------------------------------------------------------------
 // 9. The redundant silent catches are gone.
 //

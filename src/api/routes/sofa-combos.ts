@@ -26,6 +26,7 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { todayYmdMY } from "../../lib/utils";
+import { emitAudit } from "../lib/audit";
 
 const app = new Hono<Env>();
 
@@ -347,6 +348,7 @@ app.post("/", async (c) => {
         500,
       );
     }
+    await emitAudit(c, { resource: "sofa-combos", resourceId: id, action: "create", after: row });
 
     return c.json(
       {
@@ -497,6 +499,7 @@ app.post("/copy-from-master", async (c) => {
     for (let i = 0; i < inserts.length; i += 50) {
       await c.var.DB.batch(inserts.slice(i, i + 50));
     }
+    await emitAudit(c, { resource: "sofa-combos", resourceId: customerId, action: "copy", after: { copied, skipped } });
 
     return c.json({
       success: true,
@@ -532,10 +535,10 @@ app.put("/:id", async (c) => {
   const id = c.req.param("id");
 
   const existing = await c.var.DB.prepare(
-    "SELECT id FROM sofa_combo_rules WHERE id = ?",
+    "SELECT * FROM sofa_combo_rules WHERE id = ?",
   )
     .bind(id)
-    .first<{ id: string }>();
+    .first<SofaComboRuleRow>();
   if (!existing) {
     return c.json({ success: false, error: "Combo rule not found" }, 404);
   }
@@ -632,6 +635,7 @@ app.put("/:id", async (c) => {
     )
       .bind(id)
       .first<JoinedRow>();
+    if (row) await emitAudit(c, { resource: "sofa-combos", resourceId: id, action: "update", before: { ...existing, customerName: row.customerName }, after: row });
 
     return c.json({
       success: true,
@@ -668,16 +672,17 @@ app.delete("/:id", async (c) => {
   if (denied) return denied;
   const id = c.req.param("id");
   const existing = await c.var.DB.prepare(
-    "SELECT id FROM sofa_combo_rules WHERE id = ?",
+    "SELECT * FROM sofa_combo_rules WHERE id = ?",
   )
     .bind(id)
-    .first<{ id: string }>();
+    .first<SofaComboRuleRow>();
   if (!existing) {
     return c.json({ success: false, error: "Combo rule not found" }, 404);
   }
   await c.var.DB.prepare("DELETE FROM sofa_combo_rules WHERE id = ?")
     .bind(id)
     .run();
+  await emitAudit(c, { resource: "sofa-combos", resourceId: id, action: "delete", before: existing });
   return c.json({ success: true, data: { id: existing.id } });
 });
 

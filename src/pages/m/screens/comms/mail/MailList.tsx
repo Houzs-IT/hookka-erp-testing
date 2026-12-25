@@ -18,6 +18,7 @@ import {
   SearchX, Star, Tag, Trash2, Undo2, User, X, type LucideIcon,
 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { useMailFlags } from "@/lib/mail-flags";
 import { ResponsiveActionDock } from "../../../components";
 import { useResponsiveLayout } from "../../../lib/responsive-layout";
 import { BTN, C, Column, CommsHeader, CommsScreen, CountBadge, CountLine, GhostButton, InfoNote, NUM, PrimaryButton, SearchField, Segmented, Spinner, StateCard, useToast } from "../comms-kit";
@@ -43,6 +44,8 @@ type Sheet =
   | { t: "labels"; apply?: string[] }
   | { t: "pick"; ids: string[]; mode: "add" | "bulk" }
   | { t: "row"; id: string };
+
+const NO_ROWS: MailThread[] = [];
 
 // eslint-disable-next-line react-refresh/only-export-components -- co-located constants / helpers for these screens; HMR penalty is acceptable
 export const OUTBOX_TONE: Record<string, [string, string]> = {
@@ -91,7 +94,7 @@ export function MailList({ selectedId = "" }: { selectedId?: string }) {
   // "Load more" pages, keyed on the URL so a folder / filter change drops them.
   const [extra, setExtra] = useState<{ key: string; rows: MailThread[]; done: boolean; loading: boolean }>({ key: "", rows: [], done: false, loading: false });
   const first = threadsQ.data;
-  const threads = useMemo(() => (first ? (extra.key === listUrl ? [...first, ...extra.rows] : first) : null), [first, extra, listUrl]);
+  const { rows: threads, setFlags, opened } = useMailFlags(first, extra.key === listUrl ? extra.rows : NO_ROWS);
   const hasMore = !!first && first.length >= 100 && !(extra.key === listUrl && extra.done);
   const loadMore = async () => {
     if (!threads || extra.loading) return;
@@ -357,9 +360,10 @@ export function MailList({ selectedId = "" }: { selectedId?: string }) {
                       selOn={selOn} sel={selIds.has(t.id)}
                       onTap={() => {
                         if (selOn) return setSelIds((s) => { const n = new Set(s); if (n.has(t.id)) n.delete(t.id); else n.add(t.id); return n; });
+                        opened(t.id);
                         nav.openThread(t.id);
                       }}
-                      onStar={() => void act(() => patchThreadStarred(t.id, !t.starred), t.starred ? "Unstarred." : "Starred.")}
+                      onStar={() => void act(() => setFlags(t.id, { starred: !t.starred }, () => patchThreadStarred(t.id, !t.starred)), t.starred ? "Unstarred." : "Starred.")}
                       onMore={() => setSheet({ t: "row", id: t.id })} />
                   ))}
                 </div>
@@ -479,8 +483,8 @@ export function MailList({ selectedId = "" }: { selectedId?: string }) {
         title={rowThread?.subject || "(no subject)"}
         sub={rowThread ? senderLabel(rowThread) : ""}
         rows={rowThread ? rowActions(rowThread, folder, {
-          star: () => { setSheet(null); void act(() => patchThreadStarred(rowThread.id, !rowThread.starred), rowThread.starred ? "Unstarred." : "Starred."); },
-          read: () => { setSheet(null); void act(() => patchThreadUnread(rowThread.id, !rowThread.unread), rowThread.unread ? "Marked as read." : "Marked as unread."); },
+          star: () => { setSheet(null); void act(() => setFlags(rowThread.id, { starred: !rowThread.starred }, () => patchThreadStarred(rowThread.id, !rowThread.starred)), rowThread.starred ? "Unstarred." : "Starred."); },
+          read: () => { setSheet(null); void act(() => setFlags(rowThread.id, { unread: !rowThread.unread }, () => patchThreadUnread(rowThread.id, !rowThread.unread)), rowThread.unread ? "Marked as read." : "Marked as unread."); },
           archive: () => { setSheet(null); void act(() => patchThreadStatus(rowThread.id, rowThread.status === "closed" ? "open" : "closed"), rowThread.status === "closed" ? "Moved to Inbox." : "Archived."); },
           label: () => setSheet({ t: "pick", ids: [rowThread.id], mode: "add" }),
           trash: () => { setSheet(null); if (rowThread.trashedAt) void act(() => patchThreadTrashed(rowThread.id, false), "Restored from Trash.", "Couldn't restore. Please try again."); else askTrash([rowThread.id]); },

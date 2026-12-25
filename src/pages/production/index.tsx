@@ -4147,7 +4147,7 @@ export default function ProductionPage({
   // the whole cell so any click lands on it. Keeps native dropdown UX.
   const renderPicCell = (row: DeptRow, slot: 1 | 2) => {
     const currentName = slot === 1 ? row.pic1 : row.pic2;
-    const fromStock = slot === 1 && !currentName && !!row.fromDeadStock;
+    if (row.fromDeadStock && !row.pic1 && !row.pic2) return <StockCell text={slot === 1 ? "From stock" : "—"} title="This piece came from stock: nobody worked on it for this order." />;
     if (row.finishedFromStock) return <StockCell text={slot === 1 ? "From stock" : "—"} title="A finished piece from stock: nobody worked on it for this order." />;
     return (
       <div className="relative w-full h-full min-h-[28px] group">
@@ -4156,7 +4156,7 @@ export default function ProductionPage({
             currentName ? "text-[#1F1D1B]" : "text-[#BDB4A8]"
           }`}
         >
-          <span className="truncate">{currentName || (fromStock ? "From stock" : "— Select —")}</span>
+          <span className="truncate">{currentName || "— Select —"}</span>
           <span className="text-[#BDB4A8] text-[8px]">▼</span>
         </div>
         <select
@@ -9346,8 +9346,8 @@ export default function ProductionPage({
                 break-after: page;
                 /* 6mm inner padding (was 4mm) so NOTHING — especially the
                    bottom-left QR — sits inside a printer's ~5-6mm non-printable
-                   margin and gets shaved off (Wei Siang 2026-06-15: the Packing
-                   QR was "挤出去了"). Combined with the QR's new 2-module quiet
+                   margin and gets shaved off (2026-06-15: the Packing QR ran off
+                   the label). Combined with the QR's new 2-module quiet
                    zone, the scannable area clears the edge with room to spare. */
                 margin: 0 !important; padding: 6mm !important;
                 overflow: hidden;

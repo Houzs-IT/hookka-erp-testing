@@ -548,7 +548,7 @@ export default function RDProjectDetailPage() {
       } catch { /* keep raw body */ }
       toast.error(parsedErr || `Failed to advance stage (HTTP ${result.status})`);
     } else {
-      toast.error(`Failed to advance stage: ${result.details}`);
+      toast.error(result.details);
     }
     setAdvancing(false);
   };
@@ -707,7 +707,7 @@ export default function RDProjectDetailPage() {
         } catch { /* keep raw body */ }
         toast.error(parsedErr || `Failed to update project (HTTP ${result.status})`);
       } else {
-        toast.error(`Failed to update project: ${result.details}`);
+        toast.error(result.details);
       }
     } catch {
       toast.error("Failed to update project");

@@ -10,9 +10,7 @@
 // "Fabric Sewing" department name. All UI copy is English.
 // ---------------------------------------------------------------------------
 import { Workflow } from "lucide-react";
-import snapshot from "@/data/sewing-schedule-snapshot.json";
 import DepartmentSchedulePage, {
-  type Snapshot,
   type CalendarConfig,
   type ByDayConfig,
 } from "./_DepartmentSchedulePage";
@@ -68,7 +66,6 @@ export default function FabricSewingDeptPage() {
       upstream={[{ label: "Fabric Cutting", route: "/planning/dept/fabric-cutting" }]}
       icon={<Workflow className="h-4 w-4 text-[#6366F1]" />}
       accentColor="#6366F1"
-      snapshot={snapshot as unknown as Snapshot}
       fetchUrl="/api/planning/schedule/fabric-sewing"
       calendarSheetName="Sew Calendar"
       calendarConfig={CALENDAR_CONFIG}
