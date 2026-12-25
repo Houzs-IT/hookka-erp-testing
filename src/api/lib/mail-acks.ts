@@ -18,7 +18,7 @@
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { addNotice, findNoticeUsers } from "./app-notice";
+import { addNotice, noticeUsersById } from "./app-notice";
 
 export const ACK_DEFAULT_HOURS = 48;
 export const ACK_MIN_HOURS = 1;
@@ -425,7 +425,7 @@ export async function chaseOverdueAcknowledgements(
     const threadId = raw.threadId ?? raw.thread_id ?? "";
     try {
       const userIds = ack.userId ? [ack.userId] : await peopleForAddress(db, ack.address);
-      const users = await findNoticeUsers(db, "id", userIds);
+      const users = await noticeUsersById(db, userIds);
       const due = new Date(ack.dueAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Kuala_Lumpur" });
       await addNotice(db, users, {
         type: "SYSTEM",

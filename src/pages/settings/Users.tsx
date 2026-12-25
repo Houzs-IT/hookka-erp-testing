@@ -872,6 +872,26 @@ export default function UsersPage() {
     }
   };
 
+  const deleteUser = async (u: UserRow) => {
+    if (
+      !(await confirm({
+        title: "Delete user",
+        message: `Delete ${u.email}? They are signed out everywhere and cannot sign in until you switch the account on again. Their records stay, so the account stays in the list as Switched off.`,
+        confirmLabel: "Delete",
+        tone: "danger",
+      }))
+    )
+      return;
+    const res = await fetch(`/api/users/${u.id}`, { method: "DELETE" });
+    const json = (await res.json()) as ApiEnvelope;
+    if (json.success) {
+      showFlash("ok", "User deleted: the account is switched off");
+      fetchUsers();
+    } else {
+      showFlash("err", json.error ?? "Failed to delete user");
+    }
+  };
+
   const submitReset = async () => {
     if (!resetForUser) return;
     setResetError(null);
@@ -1670,6 +1690,18 @@ export default function UsersPage() {
             >
               <KeyRound className="h-3.5 w-3.5" />
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={(e) => {
+                e.stopPropagation();
+                deleteUser(u);
+              }}
+              title="Delete"
+              disabled={!u.isActive || u.id === currentUser?.id}
+            >
+              <Trash2 className="h-3.5 w-3.5 text-red-600" />
+            </Button>
           </div>
         ) : (
           <span className="text-xs text-[#9C8F7A]">Super Admin only</span>
@@ -2370,7 +2402,7 @@ export default function UsersPage() {
                                 )}
                               </div>
                             )}
-                            {/* Account actions (Switch off/on · Reset password) intentionally do NOT live here — the
+                            {/* Account actions (Switch off/on · Reset password · Delete) intentionally do NOT live here — the
                                 Mailbox Access tab is about WHO can open which
                                 mailbox, not account management. Those actions
                                 stay on the Users / Org Chart tabs (owner

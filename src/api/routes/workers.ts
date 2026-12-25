@@ -1150,11 +1150,11 @@ app.post("/:id/set-pin", async (c) => {
     .bind(worker.id)
     .run();
 
-  // Audit row — record that the PIN was reset by an admin. The cleartext PIN
-  // is intentionally NOT stored on the audit row; only the fact of the reset.
   // The new PIN works at once, even after too many wrong tries.
   await clearWorkerSignInBlock(c, worker.empNo);
 
+  // Audit row — record that the PIN was reset by an admin. The cleartext PIN
+  // is intentionally NOT stored on the audit row; only the fact of the reset.
   await emitAudit(c, {
     resource: "workers",
     resourceId: worker.id,

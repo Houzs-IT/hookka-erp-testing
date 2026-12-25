@@ -24,7 +24,7 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, requireSuperAdmin, hasPermission } from "../lib/rbac";
 import { emitAudit } from "../lib/audit";
-import { addNotice, findNoticeUsers } from "../lib/app-notice";
+import { addNotice, noticeUsersByAddress } from "../lib/app-notice";
 import {
   collectEfficiencyData,
   renderEfficiencyHtml,
@@ -1162,17 +1162,14 @@ async function runAndSendReport(
     message = `${data.totals.salesOrders} sales orders overdue, the oldest by ${data.totals.worstDays} days. Open the report to see the list.`;
   }
 
-  const users = await findNoticeUsers(c.var.DB, "email", recipients);
+  const { users, unreached } = await noticeUsersByAddress(c.var.DB, recipients);
   await addNotice(c.var.DB, users, {
     type: "PRODUCTION",
     title,
     message,
     link: `/reports/daily?kind=${kind}&date=${date}`,
   });
-  const reached = new Set(users.map((u) => u.email));
-  const errors = recipients
-    .filter((e) => !reached.has(e.trim().toLowerCase()))
-    .map((e) => `${e}: no active account in the ERP`);
+  const errors = unreached.map((e) => `${e}: no active account in the ERP`);
   return {
     ok: errors.length === 0,
     date,

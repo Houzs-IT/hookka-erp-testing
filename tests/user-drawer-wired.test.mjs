@@ -35,16 +35,16 @@ test("Save sends only what CHANGED", () => {
 
 test("every action the owner listed is there", () => {
   // JSX puts these next to their icon, so match the word, not a tag boundary.
-  for (const w of ["Switch off", "Switch on", "Saving…"]) {
+  for (const w of ["Switch off", "Switch on", "Delete", "Saving…"]) {
     assert.ok(drawer.includes(w), w);
   }
   assert.match(drawer, /<Save className="h-4 w-4" \/>/);
 });
 
-test("you cannot lock yourself out, and switching off asks by name", () => {
+test("you cannot lock yourself out, and switching off or deleting asks by name", () => {
   assert.match(drawer, /const isSelf = user\.id === currentUserId;/);
   assert.match(drawer, /\{!isSelf && \(/);
-  assert.match(drawer, /Switch off <strong>\{user\.displayName \|\| user\.email\}<\/strong>\?/);
+  assert.match(drawer, /"Switch off" : "Delete"\} <strong>\{user\.displayName \|\| user\.email\}<\/strong>\?/);
   assert.match(drawer, /cannot sign in until you switch the account on again/);
 });
 

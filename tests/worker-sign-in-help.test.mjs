@@ -21,6 +21,7 @@ async function world(empNos) {
         bind(...a) { bound = a; return st; },
         async first() {
           if (/FROM workers WHERE LOWER\(empNo\)/.test(sql)) return workers.find((w) => w.empNo.toLowerCase() === String(bound[0]).toLowerCase()) ?? null;
+          if (/FROM workers WHERE id = \?/.test(sql)) return workers.find((w) => w.id === bound[0]) ?? null;
           if (/FROM worker_pins/.test(sql)) return { workerId: bound[0], pin, must_reset: false };
           return null;
         },

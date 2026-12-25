@@ -110,9 +110,10 @@ async function findWorker(db: D1Database, empNo: string): Promise<WorkerRow | nu
   if (exact) return exact;
   const key = empNoKey(empNo);
   if (!key) return null;
-  const all = await db.prepare("SELECT * FROM workers").all<WorkerRow>();
+  const all = await db.prepare("SELECT id, empNo FROM workers").all<Pick<WorkerRow, "id" | "empNo">>();
   const matches = (all.results ?? []).filter((w) => empNoKey(w.empNo) === key);
-  return matches.length === 1 ? matches[0] : null;
+  if (matches.length !== 1) return null;
+  return db.prepare("SELECT * FROM workers WHERE id = ?").bind(matches[0].id).first<WorkerRow>();
 }
 
 function newToken(): string {

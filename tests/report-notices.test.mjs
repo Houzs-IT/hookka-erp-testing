@@ -13,9 +13,10 @@ function fakeDb({ users = [], acks = [] } = {}) {
     bind: (...a) => stmt(sql, a),
     first: async () => null,
     all: async () => {
-      if (/FROM users WHERE isActive = 1/.test(sql)) {
-        const key = /lower\(email\) IN/.test(sql) ? "email" : "id";
-        return { results: users.filter((u) => args.includes(u[key])) };
+      if (/FROM users WHERE isActive = 1/.test(sql)) return { results: users.filter((u) => args.includes(u.id)) };
+      if (/UNION SELECT u\.id/.test(sql)) {
+        const rows = users.flatMap((u) => [u.email, ...(u.mailboxes ?? [])].map((address) => ({ ...u, address })));
+        return { results: rows.filter((r) => args.includes(r.address)) };
       }
       if (/FROM mail_acknowledgements/.test(sql)) return { results: acks };
       return { results: [] };
@@ -38,6 +39,14 @@ test("a report becomes a notice for each listed account; an address with no acco
   assert.equal(f.notices.length, 1);
   assert.equal(f.notices[0].userId, "u1");
   assert.equal(f.notices[0].link, "/reports/daily?kind=overdue&date=2026-09-29");
+});
+
+test("a company mailbox on the list reaches its person, once", async () => {
+  const f = fakeDb({ users: [{ id: "u1", email: "a@x.com", orgId: "hookka", mailboxes: ["a@company.com"] }] });
+  const c = { env: {}, var: { DB: f.db }, req: { json: async () => ({ to: ["a@x.com", "A@company.com"], date: "2026-09-29" }) } };
+  const res = await dispatchReport(c, "overdue");
+  assert.deepEqual([res.ok, res.sent, res.failed], [true, 1, 0]);
+  assert.equal(f.notices.length, 1);
 });
 
 test("an overdue acknowledgement raises a notice and is marked reminded", async () => {
