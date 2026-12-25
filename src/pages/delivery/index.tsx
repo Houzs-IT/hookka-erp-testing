@@ -4485,7 +4485,7 @@ export default function DeliveryPage() {
             )
           );
           if (sos.length === 0) {
-            return <span className="text-[#9CA3AF]">{highlight(row.salesOrderId || "-")}</span>;
+            return <span className="text-[#9CA3AF]">{"—"}</span>;
           }
           return <span className="text-[#1F1D1B]">{highlight(sos.join(", "))}</span>;
         },
