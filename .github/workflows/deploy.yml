@@ -284,12 +284,11 @@ jobs:
 
       # Migrations are applied by hand (migrations-postgres/README.md), so before
       # a push to main is published the live database is compared with them,
-      # read-only. --report: this first release only says what it finds; remove
-      # the flag once that output has been read, and a missing name stops the release.
+      # read-only. A missing name that no code creates stops the release.
       - name: Check the database has what the migrations declare
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         timeout-minutes: 5
-        run: node scripts/check-schema-applied.mjs --report
+        run: node scripts/check-schema-applied.mjs
         env:
           DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
 

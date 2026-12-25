@@ -111,5 +111,5 @@ test("deploy.yml runs it before publishing a push to main, with the production a
   const step = wf.slice(wf.lastIndexOf("\n      - ", at), wf.indexOf("\n      - ", at));
   assert.match(step, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
   assert.match(step, /DATABASE_URL: \$\{\{ secrets\.PROD_DATABASE_URL \}\}/);
-  assert.doesNotMatch(step, /continue-on-error/);
+  assert.doesNotMatch(step, /continue-on-error|--report/);
 });

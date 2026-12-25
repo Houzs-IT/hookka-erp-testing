@@ -151,6 +151,5 @@ their cached session.
 > `npm run db:migrate:supabase:dry`, then `npm run db:migrate:supabase`.
 > Before a push to `main` is published, `deploy.yml` runs
 > `check-schema-applied.mjs`, which compares tables and columns with the
-> migration files. For its first release it only reports (`--report`); without
-> that flag, a missing name that no code in `src/` creates stops the release.
-> It does not check types, indexes or constraints.
+> migration files. A missing name that no code in `src/` creates stops the
+> release. It does not check types, indexes or constraints.
