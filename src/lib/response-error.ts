@@ -16,7 +16,7 @@
 // read it afterwards.
 // ---------------------------------------------------------------------------
 
-import { humanizeError, serverWords } from "./humanize-error";
+import { serverWords } from "./humanize-error";
 
 /** Extract `error` / `message` from an already-parsed response body. */
 export function bodyErrorText(body: unknown): string {

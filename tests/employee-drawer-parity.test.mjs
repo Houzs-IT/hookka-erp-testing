@@ -154,7 +154,7 @@ test("the drawer's Save cannot sit under the toast stack", () => {
   // previous save eats the next click — the edit looks applied on screen and
   // never reaches the server. Reproduced in the live app on 2026-08-02.
   const toast = readFileSync("src/components/ui/toast.tsx", "utf8");
-  assert.match(toast, /place = "bottom-6 right-6"/, "toast corner changed — recheck this");
+  assert.match(toast, /: "fixed bottom-6 right-6 z-\[9999\]/, "toast corner changed — recheck this");
   const footer = DRAWER.slice(DRAWER.indexOf("border-t border-[#E2DDD8] px-4 py-3"));
   assert.doesNotMatch(
     footer.slice(0, 120),
