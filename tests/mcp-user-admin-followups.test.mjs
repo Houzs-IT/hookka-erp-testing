@@ -73,7 +73,7 @@ test("should-fix 1: a user edit and a permission change can be proposed through 
 
   const perms = await propose({ method: "PUT", path: "/api/user-permissions/u1", body: { permissions: ["customers:read", "sales-orders:read"] } });
   assert.equal(perms.ok, true, perms.text);
-  assert.match(perms.summary, /Adds: sales-orders:read/);
+  assert.match(perms.summary, /Adds: see Sales Orders/);
   const edit = await propose({ method: "PUT", path: "/api/users/u1", body: { role: "SALES" } });
   assert.equal(edit.ok, true, edit.text);
   assert.match(edit.summary, /Role: STAFF -> SALES/);

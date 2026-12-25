@@ -4,6 +4,7 @@
 // a Super Admin. Undo asks first, then prepares a reverse change that waits in
 // Approvals for the person's own Approve — nothing is deleted, the original
 // stays in the history (server: lib/mcp-undo.ts, /api/mcp-admin/me/ai-changes).
+import { humanizeError } from "@/lib/humanize-error";
 import { useCallback, useEffect, useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { AI_APPROVALS_CHANGED, niceModule } from "@/lib/ai-approvals";
@@ -69,12 +70,12 @@ export function AiConnectorChanges({ admin, who, onUndone }: { admin: boolean; w
     try {
       const r = await fetch(`/api/mcp-admin/me/ai-changes/${encodeURIComponent(id)}/undo`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}" });
       const j = (await r.json().catch(() => null)) as { data?: { message?: string }; error?: string } | null;
-      if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+      if (!r.ok) throw new Error(humanizeError({ status: r.status, message: j?.error ?? "" }));
       toast.success(j?.data?.message ?? "Undo prepared. It waits for your Approve in Approvals.");
       window.dispatchEvent(new Event(AI_APPROVALS_CHANGED));
       onUndone?.();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setAsking(null);
       setBusy(null);

@@ -8,6 +8,7 @@
 // (Payment and Editable included), search, and 15 invoices a page (`pageBy`).
 // Typed prices live in `draft` here, outside the grid, so changing page or
 // filter never drops them; Save writes every changed line on every page.
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { createContext, useContext, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
@@ -218,7 +219,7 @@ export default function InvoicePriceSummary() {
         { credentials: "include", cache: "no-store" },
       );
       const j = (await r.json()) as { success?: boolean; data?: Line[]; error?: string };
-      if (!r.ok || !j.success) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!r.ok || !j.success) throw new Error(serverWords(j.error, r.status));
       setLines(j.data ?? []);
       setDraft({});
       setLineErrors({});
@@ -226,7 +227,7 @@ export default function InvoicePriceSummary() {
       setClearSel((n) => n + 1);
       return true;
     } catch (e) {
-      toast.error(`Could not load invoice lines: ${(e as Error).message}`);
+      toast.error(`Could not load invoice lines: ${humanizeError(e)}`);
       return false;
     } finally {
       setLoading(false);
@@ -266,11 +267,11 @@ export default function InvoicePriceSummary() {
           body: JSON.stringify({ priceEdits }),
         });
         const j = (await r.json().catch(() => ({}))) as { success?: boolean; error?: string };
-        if (!r.ok || j.success === false) throw new Error(j.error || `HTTP ${r.status}`);
+        if (!r.ok || j.success === false) throw new Error(serverWords(j.error, r.status));
         ok++;
       } catch (e) {
-        failed.push(`${invNo}: ${(e as Error).message}`);
-        for (const pe of priceEdits) errs[pe.id] = (e as Error).message;
+        failed.push(`${invNo}: ${humanizeError(e)}`);
+        for (const pe of priceEdits) errs[pe.id] = humanizeError(e);
       }
     }
     setSaving(false);

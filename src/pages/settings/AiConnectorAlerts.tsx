@@ -6,6 +6,7 @@
 //                  on; turning one off only affects you.
 // The alerts arrive in the Hookka bell and through Claude's my_alerts — never
 // by email or WhatsApp. Rules: src/api/lib/mcp-alerts.ts.
+import { humanizeError } from "@/lib/humanize-error";
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useAiAlerts } from "./useAiAlerts";
@@ -38,7 +39,7 @@ function useRun() {
       await fn();
       toast.success(ok);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }

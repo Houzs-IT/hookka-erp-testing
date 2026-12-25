@@ -3,6 +3,7 @@
 // (Approvals tab) and the phone screen /m/ai-approvals (owner 2026-12-16).
 // Every decision goes through the server: claim, the same stale re-read, run
 // and audit, one row at a time (routes/mcp-admin.ts).
+import { humanizeError } from "@/lib/humanize-error";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
 import { batches } from "@/lib/ai-approval-select";
@@ -21,7 +22,9 @@ export type Approval = {
   pairs?: { doc: string; field: string; before: string; after: string }[];
   notes: string[];
   calls: string[];
-  /** Exactly what runs: method, path and the full body, never shortened. */
+  /** Everything the change sends, in words; one per save. */
+  sent?: string[];
+  /** The raw calls (method, path, full body): sent to a Super Admin only. */
   requests?: { method: string; path: string; body: unknown }[];
   waitingSince: string;
   expiresAt: string;
@@ -48,9 +51,9 @@ export type BulkResult = { id: string; ok: boolean; status: number; message: str
 type Ran = { message: string; more?: boolean };
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
-  const j = (await r.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
-  if (!r.ok || !j || j.success === false) throw new Error(j?.error || `HTTP ${r.status}`);
+  const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init }).catch(() => null);
+  const j = (await r?.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
+  if (!r?.ok || !j || j.success === false) throw new Error(j?.error || "Hookka did not answer. Check your internet connection and try again.");
   return j.data as T;
 }
 
@@ -164,7 +167,7 @@ export function useAiApprovals() {
             const r = d.results[0];
             results.push(r?.more ? { ...r, more: false, message: await runToEnd(r.id, r, load, (m) => setWorking(`Approving ${n} of ${ids.length}: ${m} Keep this page open.`)) } : r);
           } catch (e) {
-            results.push({ id: part[0], ok: false, status: 0, message: `${e instanceof Error ? e.message : String(e)} Look at it under Done before you try again.` });
+            results.push({ id: part[0], ok: false, status: 0, message: `${humanizeError(e)} Look at it under Done before you try again.` });
           }
         }
         setBulk(results);
@@ -216,7 +219,7 @@ export function useAiApprovals() {
           try {
             message = (await call<Ran>(`/api/mcp-admin/me/approvals/${encodeURIComponent(id)}/retry`, { method: "POST", body: "{}" })).message;
           } catch (e) {
-            errors.push(e instanceof Error ? e.message : String(e));
+            errors.push(humanizeError(e));
           }
         }
         const done = ids.length - errors.length;

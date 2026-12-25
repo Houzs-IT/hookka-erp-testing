@@ -47,7 +47,7 @@ test("approvals: tag, meta, title, before → after, collapsed 'Exactly what run
   assert.match(approvals, /\{high && <span[^>]*>HIGH<\/span>\}/);
   assert.match(approvals, /pairs\.map\(\(p, i\) => <PairLine/);
   assert.match(approvals, /line-through">\{niceValue\(p\.before, false, p\.field\)\}/);
-  assert.match(approvals, /<summary[^>]*>\{r\.plain \? "Technical details" : "Exactly what runs"\}<\/summary>/);
+  assert.match(approvals, /<summary[^>]*>Everything that is sent<\/summary>/);
   assert.match(approvals, /onDecide\(r\.id, "reject"\)/);
   assert.match(approvals, /onDecide\(r\.id, "approve"\)/);
   assert.match(approvals, /id="ai-approvals"/);

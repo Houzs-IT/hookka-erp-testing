@@ -105,7 +105,7 @@ test("never more access than the approving person holds: roles", async () => {
   assert.match(await ua.accessGrantError({ role: "ADMIN", can: yes }, inv, { email: "a@x.test", role: "SUPER_ADMIN" }, null), /Only a Super Admin/);
   assert.match(await ua.accessGrantError({ role: "HR", can: yes }, inv, { email: "a@x.test", role: "ADMIN" }, null), /Only an Admin or Super Admin/);
   assert.match(await ua.accessGrantError({ role: "HR", can: no }, inv, { email: "a@x.test", role: "SALES" }, null), /holds access you do not/);
-  assert.match(await ua.accessGrantError({ role: "HR", can: yes }, inv, { email: "a@x.test", role: "SOME_CUSTOM_ROLE" }, null), /not one the AI connector can check/);
+  assert.match(await ua.accessGrantError({ role: "HR", can: yes }, inv, { email: "a@x.test", role: "SOME_CUSTOM_ROLE" }, null), /cannot compare the role .* with your own access/);
   assert.equal(await ua.accessGrantError({ role: "HR", can: yes }, inv, { email: "a@x.test", role: "SALES" }, null), null);
   assert.equal(await ua.accessGrantError({ role: "SUPER_ADMIN", can: no }, inv, { email: "a@x.test", role: "SUPER_ADMIN" }, null), null);
   // A promotion through the user edit is checked the same way; other edits are not role grants.
@@ -132,8 +132,8 @@ test("per-account permissions: high; every permission added and removed is liste
   const a = await attempt({ method: "PUT", path: "/api/user-permissions/u7", body }, reads);
   assert.equal(a.p.ok, true, a.p.text);
   assert.equal(a.p.tier, "high");
-  assert.match(a.p.summary, /Adds: invoices:read/);
-  assert.match(a.p.summary, /Removes: sales-orders:create/);
+  assert.match(a.p.summary, /Adds: see Invoices/);
+  assert.match(a.p.summary, /Removes: add to Sales Orders/);
   // The Approve runs it (the shorter list is an access change, not a dropped record).
   const run = await approve(a);
   assert.equal(run.status, 200, run.text);
@@ -248,7 +248,7 @@ test("security nits: a bare \"*\" permission is an error; the invite clears only
   const route = ch.matchRoute("PUT", "/api/user-permissions/u7").route;
   const cur = { permissions: ["customers:read"] };
   assert.match(await ua.accessGrantError({ role: "SUPER_ADMIN", can: async () => true }, route, { permissions: ["*"] }, cur), /is not a permission/);
-  assert.match(await ua.accessGrantError({ role: "SUPER_ADMIN", can: async () => true }, route, { permissions: ["customers:read"] }, { permissions: ["*"] }), /not "resource:action"/);
+  assert.match(await ua.accessGrantError({ role: "SUPER_ADMIN", can: async () => true }, route, { permissions: ["customers:read"] }, { permissions: ["*"] }), /stored in a way the AI cannot check/);
   const users = readFileSync("src/api/routes/users.ts", "utf8");
   assert.match(users, /DELETE FROM user_invites WHERE LOWER\(email\) = LOWER\(\?\) AND \(acceptedAt IS NOT NULL OR expiresAt <= \?\)/);
   assert.doesNotMatch(users, /"DELETE FROM user_invites WHERE LOWER\(email\) = LOWER\(\?\)",/);

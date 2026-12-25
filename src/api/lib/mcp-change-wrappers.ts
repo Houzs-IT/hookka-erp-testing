@@ -23,6 +23,7 @@
 // own). /bulk-patch is not used: one call would change any number of job cards,
 // and the connector's checks and approval are per order.
 // ---------------------------------------------------------------------------
+import { money } from "./mcp-words";
 import { docOf, getPath, type ChangeDeps, type ChangePayload, type DocWatch } from "./mcp-change";
 import { pickSupplierDateSlot, readSupplierDates, supplierDateLabel } from "../../lib/po-supplier-dates";
 import { repriceSoItems, soPriceEditBlock } from "./so-price-edit";
@@ -197,7 +198,7 @@ export async function buildSoDates(deps: ChangeDeps, args: Obj): Promise<Built> 
   else if (!pos.length) notes.push("The order has no production orders yet, so nothing else moves.");
   else {
     const rows = pos.slice(0, 30).map((p) => `${s(p.poNo)} (${s(p.status) || "?"}) target end ${s(p.targetEndDate).slice(0, 10) || "none"} -> ${hookkaAfter || `the new customer date minus the ${s(p.itemCategory) || "product"} buffer`}`);
-    notes.push(`These ${pos.length} production order(s) move with it:\n  ${rows.join("\n  ")}${pos.length > 30 ? `\n  ... and ${pos.length - 30} more` : ""}\nTheir job cards not yet sent to the floor or completed are re-dated from it (when auto-schedule is on).`);
+    notes.push(`${pos.length} production order(s) move with it:`, ...rows, ...(pos.length > 30 ? [`and ${pos.length - 30} more production order(s).`] : []), "Their job cards not yet sent to the floor or completed are re-dated from it (when auto-schedule is on).");
   }
   return {
     ok: true,
@@ -241,7 +242,7 @@ export async function buildSalesOrder(deps: ChangeDeps, args: Obj): Promise<Buil
     let price = "";
     const pf = await deps.read(`/api/customer-products/price-for/${s(p.id)}/${s(cust.id)}`);
     const base = obj(docOf(pf.body)).basePriceSen;
-    if (pf.status === 200 && typeof base === "number") price = ` · list price RM ${(base / 100).toFixed(2)} before fabric tier / extras`;
+    if (pf.status === 200 && typeof base === "number") price = ` · list price ${money(base)} before fabric tier / extras`;
     shown.push(`${i + 1}. ${s(p.code)} ${s(p.name)} × ${qty}${line.fabricCode ? ` · fabric ${s(line.fabricCode)}` : ""}${line.sizeLabel ? ` · size ${s(line.sizeLabel)}` : ""}${price}`);
   }
   if (cats.has("SOFA") && cats.has("BEDFRAME")) return bad("Sofas and bedframes cannot be on one sales order — make two.");
@@ -293,7 +294,7 @@ export async function buildSoConfirm(deps: ChangeDeps, args: Obj): Promise<Built
   const warnings: string[] = [];
   if (!s(so.hubId)) warnings.push("The order has no delivery hub; the ERP refuses to confirm it if this customer has hubs.");
   const items = arr(so.items);
-  const total = typeof so.totalSen === "number" ? ` · total RM ${(Number(so.totalSen) / 100).toFixed(2)}` : "";
+  const total = typeof so.totalSen === "number" ? ` · total ${money(Number(so.totalSen))}` : "";
   return {
     ok: true,
     payload: {
@@ -388,8 +389,8 @@ export async function buildSoPrices(deps: ChangeDeps, args: Obj): Promise<Built>
   const priced = repriceSoItems(stored as never, edits);
   if (!priced.ok) return bad(priced.error);
   if (!priced.changed.length) return bad("Those are already the prices.");
-  for (const ch of priced.changed) notes.push(`Line ${ch.lineIndex + 1}: unit price RM ${(ch.oldUnitPriceSen / 100).toFixed(2)} -> RM ${(ch.unitPriceSen / 100).toFixed(2)}, line total -> RM ${(ch.lineTotalSen / 100).toFixed(2)}`);
-  notes.push(`Order total -> RM ${(priced.subtotalSen / 100).toFixed(2)}. Reason kept with the price override: "${reason.slice(0, 200)}".`);
+  for (const ch of priced.changed) notes.push(`Line ${ch.lineIndex + 1}: unit price ${money(ch.oldUnitPriceSen)} -> ${money(ch.unitPriceSen)}, line total -> ${money(ch.lineTotalSen)}`);
+  notes.push(`Order total -> ${money(priced.subtotalSen)}. Reason kept with the price override: "${reason.slice(0, 200)}".`);
   return {
     ok: true,
     payload: { name: "propose_so_prices", module: "sales-orders", tier: "normal", requests: [{ method: "PATCH", path: `/api/sales-orders/${f.id}/prices`, body: { items: edits, reason: reason.slice(0, 500) } }], docs: [{ resource: "sales-orders", id: f.id, number: no, readPath: `/api/sales-orders/${f.id}`, fields }], title: `Change line prices on sales order ${no} (${s(so.customerName)}, ${s(so.status)}).`, notes },

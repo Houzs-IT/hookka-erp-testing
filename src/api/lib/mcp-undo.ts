@@ -25,6 +25,7 @@
 //                   changed fields' before / after values (what the audit row
 //                   already holds), never a request body beyond those keys.
 // ---------------------------------------------------------------------------
+import { fieldWords, permissionWords } from "./mcp-words";
 import { memoizeSelfApply } from "./self-apply";
 import { createAwaitingChange, kindAllowed } from "./mcp-actions";
 import {
@@ -119,28 +120,28 @@ const isTop = (k: string) => !!k && !k.includes(".") && !k.includes("[") && k !=
  */
 export function undoPlanFor(p: ChangePayload): { plan: UndoPlan } | { reason: string } {
   if (p.undoOf) return { reason: "This is an undo." };
-  if ((p.requests ?? []).length !== 1 || (p.docs ?? []).length !== 1) return { reason: "It ran several steps — put it back in the ERP." };
+  if ((p.requests ?? []).length !== 1 || (p.docs ?? []).length !== 1) return { reason: "It ran several steps — put it back in Hookka." };
   const req = p.requests[0];
   const d = p.docs[0];
-  if (d.createdBy) return { reason: "It created a record — nothing is deleted through the AI; change it in the ERP." };
-  if (!["PUT", "PATCH"].includes(req.method)) return { reason: "It was an action (not a field edit) — put it back in the ERP." };
+  if (d.createdBy) return { reason: "It created a record — nothing is deleted through the AI; change it in Hookka." };
+  if (!["PUT", "PATCH"].includes(req.method)) return { reason: "It was an action (not a field edit) — put it back in Hookka." };
   if (!d.readPath || !d.id) return { reason: "The record cannot be read back, so it cannot be checked." };
   const hit = matchRoute(req.method, req.path);
-  if (!hit || hit.route.tier === "never") return { reason: "The route is no longer open to the AI connector." };
-  if (hit.route.value && hit.route.value.type !== "object") return { reason: "It changed a list setting — put it back in the ERP." };
+  if (!hit || hit.route.tier === "never") return { reason: "The AI connector can no longer make this kind of change." };
+  if (hit.route.value && hit.route.value.type !== "object") return { reason: "It changed a list setting — put it back in Hookka." };
   if (hit.route.revokes) return { reason: "It changed access — put it back in User Management." };
   const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? (req.body as Obj) : null;
   if (!body) return { reason: "It did not send plain fields." };
   const changed = d.fields.filter((f) => !f.watch);
   if (!changed.length) return { reason: "Nothing to put back." };
   const keys = Object.keys(body).sort();
-  if (keys.join("|") !== changed.map((f) => f.label).sort().join("|")) return { reason: "It sent more than the fields shown — put it back in the ERP." };
+  if (keys.join("|") !== changed.map((f) => f.label).sort().join("|")) return { reason: "It sent more than the fields shown — put it back in Hookka." };
   for (const f of changed) {
     if (f.get !== f.label || !isTop(f.get)) return { reason: "Its fields cannot be read back one by one." };
-    if (f.before === undefined) return { reason: `The value of ${f.label} before the change is not known.` };
-    if (hasObjArray(f.before) || hasObjArray(f.intended) || Array.isArray(f.before) || Array.isArray(f.intended)) return { reason: "It changed lines or a list — put it back in the ERP." };
+    if (f.before === undefined) return { reason: `The value of ${fieldWords(f.label)} before the change is not known.` };
+    if (hasObjArray(f.before) || hasObjArray(f.intended) || Array.isArray(f.before) || Array.isArray(f.intended)) return { reason: "It changed lines or a list — put it back in Hookka." };
     const empty = f.before === null || f.before === "" || f.before === 0;
-    if (empty && (hit.route.noClear ?? []).includes(f.label)) return { reason: `Putting ${f.label} back would clear it — do it in the ERP.` };
+    if (empty && (hit.route.noClear ?? []).includes(f.label)) return { reason: `Putting ${fieldWords(f.label)} back would clear it — do it in Hookka.` };
   }
   return {
     plan: {
@@ -232,7 +233,7 @@ async function undoWaiting(db: Db, cids: string[], now: number): Promise<Set<str
   return new Set((res.results ?? []).map((r) => str(r, "id")));
 }
 
-const putBackText = (plan: UndoPlan | null) => (plan ? plan.fields.map((f) => `${f.label}: ${show(f.label, f.before)}`).join(", ").slice(0, 300) : "");
+const putBackText = (plan: UndoPlan | null) => (plan ? plan.fields.map((f) => `${fieldWords(f.label)}: ${show(f.label, f.before)}`).join(", ").slice(0, 300) : "");
 
 function statusOf(r: Raw, waiting: Set<string>, now: number): { status: UndoStatus; reason: string } {
   if (r.undoOf) return { status: "is_undo", reason: "" };
@@ -294,10 +295,10 @@ export async function proposeUndo(
   if (r.userId !== deps.userId && !superAdmin) return { ok: false, status: 404, text: "Unknown AI change." };
   const waiting = await undoWaiting(deps.db, [r.undoCid], now);
   const st = statusOf(r, waiting, now);
-  if (st.status === "is_undo") return { ok: false, status: 409, text: "This is already an undo. Make a new change in the ERP if needed." };
+  if (st.status === "is_undo") return { ok: false, status: 409, text: "This is already an undo. Make a new change in Hookka if needed." };
   if (st.status === "undone") return { ok: false, status: 409, text: "Already undone." };
   if (st.status === "undo_waiting") return { ok: false, status: 409, text: "An undo of this change is already waiting for your Approve." };
-  if (st.status === "window_passed") return { ok: false, status: 410, text: "Undo window passed (7 days). Change it in the ERP." };
+  if (st.status === "window_passed") return { ok: false, status: 410, text: "Undo window passed (7 days). Change it in Hookka." };
   if (st.status === "cannot" || !r.plan) return { ok: false, status: 409, text: `Cannot undo automatically — ${st.reason}` };
   const plan = r.plan;
   const req = { method: plan.method, path: plan.path, body: Object.fromEntries(plan.fields.map((f) => [f.label, f.before])) as Obj, extraKeys: plan.extraKeys };
@@ -312,7 +313,7 @@ export async function proposeUndo(
   const off = await moduleAllowed(deps.db, r.module, tier);
   if (off) return { ok: false, status: 403, text: off };
   const lacks = await missingRoutePermission(deps, fence.route);
-  if (lacks) return { ok: false, status: 403, text: `Cannot undo — the ERP requires the ${lacks} permission for this.` };
+  if (lacks) return { ok: false, status: 403, text: `Cannot undo — your account does not have permission to ${permissionWords(lacks)}. Ask a Super Admin for access.` };
   const doc: DocWatch = {
     resource: plan.resource,
     id: plan.docId,
@@ -327,7 +328,7 @@ export async function proposeUndo(
     return {
       ok: false,
       status: 409,
-      text: `Cannot undo — ${plan.number} was changed after the AI's change (${moved.map(({ f, v }) => `${f.label}: the AI set ${show(f.label, f.after)}, now ${show(f.label, v)}`).join("; ")}). Change it in the ERP.`,
+      text: `Cannot undo — ${plan.number} was changed after the AI's change (${moved.map(({ f, v }) => `${fieldWords(f.label)}: the AI set ${show(f.label, f.after)}, now ${show(f.label, v)}`).join("; ")}). Change it in Hookka.`,
     };
   }
   doc.fields.forEach((f, i) => {

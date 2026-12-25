@@ -7,6 +7,7 @@
 // type guards at every lookup with no real safety gain.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { humanizeError } from "@/lib/humanize-error";
 import React, {
   useState,
   useRef,
@@ -3906,7 +3907,7 @@ export function DataGrid<T extends Record<string, any>>({
                           if (ext === "xlsx") return exportReportXlsx(fname, label, rows);
                           exportReportCsv(fname, rows);
                         })
-                        .catch((e) => window.alert(`Export failed — ${e instanceof Error ? e.message : String(e)}`))
+                        .catch((e) => window.alert(`Export failed — ${humanizeError(e)}`))
                         .finally(() => setExportBusy(false));
                     };
                     const Item = ({ onClick, children }: { onClick: () => void; children: React.ReactNode }) => (

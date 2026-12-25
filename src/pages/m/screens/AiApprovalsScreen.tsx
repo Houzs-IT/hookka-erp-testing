@@ -5,6 +5,8 @@
 // phone (AiConnector.tsx sends #ai-approvals here). Same server calls as the
 // desktop tab (useAiApprovals): each decision is claimed, re-read, run and
 // audited on the server.
+import { humanizeError } from "@/lib/humanize-error";
+import { blockedWords } from "@/lib/error-words";
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
@@ -27,7 +29,7 @@ export function AiApprovalsScreen() {
   const go = (id: string, what: "approve" | "reject") =>
     decide(id, what).then(
       (m) => toast.success(m),
-      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => toast.error(humanizeError(e)),
     );
   // Tick several, or Select all, then one Approve / Reject (owner 2026-12-19). Own changes only.
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
@@ -48,7 +50,7 @@ export function AiApprovalsScreen() {
         if (ok === res.length) toast.success(what === "approve" ? `${ok} approved` : `${ok} rejected`);
         else toast.error(`${ok} of ${res.length} done`);
       },
-      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => toast.error(humanizeError(e)),
     );
   };
   return (
@@ -150,7 +152,7 @@ export function AiApprovalsScreen() {
                 onContinue={() =>
                   void resume(r.id).then(
                     (m) => toast.success(m),
-                    (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+                    (e: unknown) => toast.error(humanizeError(e)),
                   )
                 }
                 onRetry={() => void retry([r.id]).then((o) => (o.done ? toast.success(o.message) : toast.error(o.errors[0])))}
@@ -209,7 +211,7 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
           {pairs.length > 1 ? ` +${pairs.length - 1} more` : ""}
         </div>
       )}
-      {r.blocked && <div style={{ fontSize: 12, color: "#B42318" }}>You can't approve this: Hookka requires {r.blocked}, which you don't hold.</div>}
+      {r.blocked && <div style={{ fontSize: 12, color: "#B42318" }}>You can't approve this: you do not have {blockedWords(r.blocked)}.</div>}
       {open && (
         <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13, color: M.ink, wordBreak: "break-word" }}>
           <div style={small}>{[r.module ? niceModule(r.module) : "", `Expires ${expiresClock(r.expiresAt)}`, requestedByText(r.requestedBy)].filter(Boolean).join(" · ")}</div>
@@ -220,9 +222,17 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
           ))}
           {!pairs.length && r.lines.map((l, i) => <div key={i}>{l}</div>)}
           {!r.plain && r.notes.length > 0 && <div>{noteLine(r.notes, pairs.length > 0)}</div>}
+          {(r.sent?.length ?? 0) > 0 && (
+            <details>
+              <summary style={{ cursor: "pointer", color: "#6B5C32" }}>Everything that is sent</summary>
+              {r.sent!.map((s, i) => (
+                <div key={i} style={{ marginTop: 4, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{s}</div>
+              ))}
+            </details>
+          )}
           {(r.plain?.effects.length ?? 0) > 0 && (
             <div>
-              <div style={{ fontWeight: 600, color: "#7A2E24" }}>When it is completed, the ERP also:</div>
+              <div style={{ fontWeight: 600, color: "#7A2E24" }}>When it is completed, Hookka also:</div>
               <ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>
                 {r.plain!.effects.map((x) => (
                   <li key={x}>{x}</li>

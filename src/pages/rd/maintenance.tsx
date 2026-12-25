@@ -5,6 +5,7 @@
 // fixed cost). Each member has create / edit / soft-delete (archive) buttons.
 // Soft-deleted (active=false) members are hidden by default; toggle to show.
 // ---------------------------------------------------------------------------
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useCallback, useMemo } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -175,13 +176,13 @@ export default function RDMaintenancePage() {
       });
       const j = (await res.json()) as { success?: boolean; error?: string };
       if (!res.ok || !j.success) {
-        throw new Error(j.error ?? `HTTP ${res.status}`);
+        throw new Error(serverWords(j.error, res.status));
       }
       toast.success(editing.id ? "Member updated" : "Member added");
       setEditing(null);
       reload();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Save failed");
+      toast.error(humanizeError(err, "Save failed"));
     } finally {
       setSaving(false);
     }
@@ -195,11 +196,11 @@ export default function RDMaintenancePage() {
         credentials: "include",
       });
       const j = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !j.success) throw new Error(j.error ?? `HTTP ${res.status}`);
+      if (!res.ok || !j.success) throw new Error(serverWords(j.error, res.status));
       toast.success("Member archived");
       reload();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Archive failed");
+      toast.error(humanizeError(err, "Archive failed"));
     }
   };
 
@@ -212,11 +213,11 @@ export default function RDMaintenancePage() {
         body: JSON.stringify({ active: true }),
       });
       const j = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !j.success) throw new Error(j.error ?? `HTTP ${res.status}`);
+      if (!res.ok || !j.success) throw new Error(serverWords(j.error, res.status));
       toast.success("Member restored");
       reload();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Restore failed");
+      toast.error(humanizeError(err, "Restore failed"));
     }
   };
 

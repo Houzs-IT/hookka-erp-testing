@@ -14,6 +14,7 @@ import RequirePermission from './components/auth/RequirePermission'
 import { resourceForNav } from './api/lib/nav-permissions'
 import RequireRole from './components/auth/RequireRole'
 import { RouteLoading } from '@/components/layout/route-loading'
+import { PageNotFound } from './components/layout/page-not-found'
 
 // ── Lazy-loaded pages ─────────────────────────────────────────────────────
 
@@ -650,7 +651,7 @@ export const DASHBOARD_ROUTE_ELEMENTS = DASHBOARD_ROUTES.map((r) => {
     r.element
   )
   return <Route key={r.path!} path={r.path!} element={element} />
-})
+}).concat(<Route key="*" path="*" element={<PageNotFound />} />)
 
 // ── Route chunk prefetch ──────────────────────────────────────────────────
 // Lazy route chunks only download on first navigation, so the first click on

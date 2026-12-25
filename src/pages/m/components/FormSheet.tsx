@@ -7,8 +7,8 @@
 // add/remove line-item editor. A live "Amount" total (Σ qty × unit price) is
 // shown when the line-item spec declares qty/price keys.
 //
-// Self-contained inline feedback: there is NO ToastProvider on /m, so success
-// and error are rendered as a banner inside the sheet. On a successful submit
+// Self-contained inline feedback: success and error are rendered as a banner
+// inside the sheet. On a successful submit
 // the sheet closes and (if the spec returns navigateTo) the caller navigates
 // to the new/edited document.
 //

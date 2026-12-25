@@ -9,6 +9,7 @@
 // POST /api/scan-finance/petty-cash-listing; receipts go through the same
 // POST /api/scan-finance/extract the payment voucher scan uses.
 // ---------------------------------------------------------------------------
+import { humanizeError } from "@/lib/humanize-error";
 import { useRef, useState } from "react";
 import { Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -218,7 +219,7 @@ export function PettyCashScanButton({ onResult }: { onResult: (r: PettyScanResul
       setListing(null);
       setReceipts([]);
     } catch (e) {
-      toast.error((e as Error).message || "Scan failed");
+      toast.error(humanizeError(e, "Scan failed"));
     } finally {
       setBusy(null);
     }

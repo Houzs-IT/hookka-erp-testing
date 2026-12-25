@@ -1,6 +1,7 @@
 // What the supplier-document scan sheets (Purchase Invoice, Goods Receipt) load before a review can be built:
 // suppliers, organisations, raw materials, supplier-material bindings, purchase orders (only when the role may read
 // them) and the taught supplier aliases. Reads only. Returns an error text when the supplier list itself is unavailable.
+import { httpWords } from "@/lib/humanize-error";
 import { fetchPartyAliases } from "@/lib/party-alias-client";
 import { piContextFrom, type PiContext } from "../../lib/scan-pi";
 
@@ -20,7 +21,7 @@ export async function loadSupplierContext(canReadPos: boolean): Promise<{ ctx: P
     canReadPos ? get("/api/purchase-orders") : Promise.resolve({ ok: true, status: 200, j: [] as unknown }),
     fetchPartyAliases("SUPPLIER"),
   ]);
-  if (!sup.ok) return { ctx: null, error: sup.status === 403 ? "Your role cannot see the supplier list, which the review needs." : `Could not load the suppliers (HTTP ${sup.status || "network"}).` };
+  if (!sup.ok) return { ctx: null, error: sup.status === 403 ? "Your role cannot see the supplier list, which the review needs." : `Could not load the suppliers. ${httpWords(sup.status)}` };
   return {
     error: null,
     ctx: piContextFrom({

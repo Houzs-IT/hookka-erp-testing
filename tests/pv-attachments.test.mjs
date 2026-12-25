@@ -84,7 +84,7 @@ test("scans become evidence: Scan attaches the receipts to the draft it made, th
 
 test("print bundle: every attachment or nothing; the window waits for images", () => {
   const conv = ui.slice(ui.indexOf("async function attachmentToPages("), ui.indexOf("function PvAttachmentsBlock("));
-  assert.match(conv, /throw new Error\(`\$\{a\.filename\}: could not be fetched/);
+  assert.match(conv, /throw new Error\(`\$\{a\.filename\} could not be opened/);
   assert.match(conv, /this image format cannot be printed here/);
   assert.match(conv, /cannot be printed`\);/);
   const bundle = ui.slice(ui.indexOf("const printPvBundle = async"), ui.indexOf("const handleSettle = async"));
@@ -110,7 +110,7 @@ test("print + files for the ticked vouchers: one print job, each voucher followe
   assert.match(fn, /if \(!row\.pv \|\| \(row\.pv\.attachmentCount \?\? 0\) === 0\) \{ specs\.push\(spec\); continue; \}/);
   assert.match(fn, /for \(const a of files\.rows\) appendix\.push\(\{ title: a\.filename, pages: await attachmentToPages\(a\) \}\);/);
   // Every file or nothing, and the message names the voucher.
-  assert.match(fn, /catch \(e\) \{ throw new Error\(`\$\{row\.no\} — \$\{\(e as Error\)\.message\}`\); \}/);
+  assert.match(fn, /catch \(e\) \{ throw new Error\(`\$\{row\.no\} — \$\{humanizeError\(e\)\}`\); \}/);
   assert.match(fn, /toast\.error\(`Bundle not printed — /);
   // One print job for all of them.
   assert.equal(fn.match(/printVouchers\(/g)?.length, 1);

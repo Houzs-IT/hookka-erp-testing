@@ -25,6 +25,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type Compone
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { BottomTabBar, LeftRail, NavDrawer } from "./components";
 import { NavDrawerProvider } from "./lib/nav-drawer";
+import { ToastProvider } from "@/components/ui/toast";
 import { M, M_FONT, M_MAX_WIDTH, aboveTabBar } from "./theme";
 import MobileMore from "./screens/More";
 import { NotFoundScreen } from "./screens/NotFoundScreen";
@@ -510,6 +511,7 @@ export default function MobileLayout() {
 
   return (
     <ResponsiveLayoutProvider value={layout}>
+      <ToastProvider place="bottom-[calc(var(--m-tabbar-top)+54px)] left-1/2 -translate-x-1/2">
       <NavDrawerProvider value={drawer}>
       {/* Safe-area left/right (landscape notch / home indicator). The padding sits
           on this outer box so the measured shell below sees only the usable width,
@@ -663,6 +665,7 @@ export default function MobileLayout() {
       </div>
       </div>
       </NavDrawerProvider>
+      </ToastProvider>
     </ResponsiveLayoutProvider>
   );
 }

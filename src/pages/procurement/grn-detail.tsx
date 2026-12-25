@@ -15,6 +15,7 @@
 //   Post to Stock:  → POSTED  (commits inventory + cascades PO; idempotent)
 //   Convert to PI:  POSTED-only (reuses the GRN list's exact payload)
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useState, useMemo } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import {
@@ -231,7 +232,7 @@ export default function GRNDetailPage() {
         | { success?: boolean; error?: string; data?: { costing?: { unresolvedLines?: number } } }
         | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `${label} failed (${res.status})`);
+        toast.error(serverWords(j?.error, res.status, `${label} failed`));
         return;
       }
       const unresolved = j.data?.costing?.unresolvedLines ?? 0;
@@ -299,7 +300,7 @@ export default function GRNDetailPage() {
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `${label} failed (${res.status})`);
+        toast.error(serverWords(j?.error, res.status, `${label} failed`));
         return;
       }
       toast.success(`${label} — done`);
@@ -458,7 +459,7 @@ export default function GRNDetailPage() {
         | { success?: boolean; error?: string; editAdjust?: { unresolved?: unknown[] } }
         | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Save failed (${res.status})`);
+        toast.error(serverWords(j?.error, res.status, "Save failed"));
         return;
       }
       const unresolved = j.editAdjust?.unresolved?.length ?? 0;
@@ -520,7 +521,7 @@ export default function GRNDetailPage() {
         | { success?: boolean; error?: string; stockReversal?: { batchesRemoved?: number } }
         | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Cancel failed (${res.status})`);
+        toast.error(serverWords(j?.error, res.status, "Cancel failed"));
         return;
       }
       toast.success(`${grn.grnNumber} cancelled — stock reversed and PO quantity released`);

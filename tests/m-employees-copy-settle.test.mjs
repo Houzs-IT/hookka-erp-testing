@@ -70,7 +70,7 @@ test("a failed save keeps the draft with the server's message and can be retried
   assert.equal(denied.error, "Permission denied");
   assert.equal(toSave([denied]).length, 1, "a failed draft is offered again");
   const noBody = await saveDraft(d, "2026-11-13", async () => ({ ok: false, status: 500, json: async () => { throw new Error("not json"); } }));
-  assert.equal(noBody.error, "HTTP 500");
+  assert.equal(noBody.error, "Something went wrong on our side. Please try again in a moment.");
   const thrown = await saveDraft(d, "2026-11-13", async () => { throw new Error("offline"); });
   assert.equal(thrown.error, "offline");
 });

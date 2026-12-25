@@ -435,7 +435,7 @@ test("the e-invoice page surfaces the refusal and its own limits", () => {
   // 2026-10-19: the Submit button is gone (the MyInvois tracking keys the
   // Submission ID and the UUID instead); every refusal is still shown.
   assert.ok(
-    src.includes("setDialogError(json?.error") && src.includes("failed.push(json?.error"),
+    src.includes("setDialogError(serverWords(json?.error") && src.includes("failed.push(serverWords(json?.error"),
     "e-invoice.tsx: submitToLHDN threw the response away, so a failure " +
       "looked like a button that did nothing.",
   );

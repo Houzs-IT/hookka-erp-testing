@@ -1,5 +1,6 @@
 import { useDebounced } from "@/pages/m/lib/use-debounced";
 import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage, sheetHeadingNote, sheetIsWaiting, type RowsSource } from "./sheet-search";
+import { createSheetEdits, type SheetEdit } from "./sheet-edits";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
 import { savedJcIds } from "@/lib/bulk-patch-result";
 import { usePermissions } from "@/lib/use-permission";
@@ -124,6 +125,7 @@ import {
 } from "./components/BatchActionToolbar";
 import { SwapPieces } from "./components/SwapPieces";
 import { canMakeStock } from "@/lib/work-order-code";
+import { httpWords, humanizeError, serverWords } from "@/lib/humanize-error";
 // PatchFailureModal removed 2026-05-12 — see flushDrafts toast.error branch.
 
 // ----- Overdue breakdown row (mirrors /api/production-orders/overdue-counts) -----
@@ -756,7 +758,7 @@ export default function ProductionPage({
   // Per-WIP raw-material status from the MRP (owner 2026-11-23: 「是在这里看到
   // stocks status 不是新的界面 多一个column而已」) — one extra "Stock" column on
   // the existing sheet. Keyed "poId|wipKey"; "poId|" = lines not tied to a WIP.
-  const { data: stockResp } = useCachedJson<{ success?: boolean; data?: Record<string, "READY" | "WAITING_PO" | "SHORT"> }>("/api/mrp/stock-status");
+  const { data: stockResp } = useCachedJson<{ success?: boolean; data?: Record<string, "READY" | "WAITING_PO" | "SHORT"> }>("/api/mrp/stock-status", undefined, { retryStale: true });
   const stockStatus = stockResp?.success ? stockResp.data : undefined;
   const { data: warehouseResp } = useCachedJson<{ success?: boolean; data?: Array<{ rack: string; status: string; productCode?: string; customerName?: string }> }>("/api/warehouse");
   // OEM Tag/Label marking — per customer × category (customers.oem_marking).
@@ -1937,15 +1939,15 @@ export default function ProductionPage({
     refreshOverdueCounts();
   }, [refreshOrders, refreshOverdueCounts]);
 
-  // Pending JC PATCHes (optimistic). Any JC ID in this set has an in-flight
-  // server write that hasn't confirmed yet — the cache merger below skips
-  // those JCs when overlaying refetch results so a tab-switch refetch can't
-  // wipe a Completion Date / PIC the user JUST clicked. ref (not state) so
+  // Every edit from the keystroke until the server has answered. The cache merger
+  // below skips those JCs when overlaying refetch results so a tab-switch refetch
+  // can't wipe a Completion Date / PIC the user JUST typed. ref (not state) so
   // the merger reads the latest value without re-rendering on every PATCH.
-  const pendingJcPatchesRef = useRef<Set<string>>(new Set());
+  const editsRef = useRef<ReturnType<typeof createSheetEdits>>(null!);
+  if (editsRef.current === null) editsRef.current = createSheetEdits();
 
   // BUG-2026-06-08 (the "flicker"): even AFTER a PATCH confirms (the JC leaves
-  // pendingJcPatchesRef), the cached orders snapshot can stay STALE for a few
+  // editsRef), the cached orders snapshot can stay STALE for a few
   // seconds — the row's `updated_at` bump invalidates the snapshot but the
   // rebuild lags behind. A poll that lands in that window overlays the stale
   // row, so a cell the operator JUST cleared (Completion Date / PIC) visibly
@@ -2027,8 +2029,7 @@ export default function ProductionPage({
     const POLL_INTERVAL_MS = 8_000;
     const tick = () => {
       if (document.visibilityState !== "visible") return;
-      if (pendingJcPatchesRef.current.size > 0) return;
-      if (draftsRef.current.size > 0) return;
+      if (editsRef.current.busy()) return;
       // A refresh cancels the running request, so a list slower than 8 s never landed.
       if (ordersFetching()) return;
       // The whole history is tens of MB: no polling it.
@@ -2040,15 +2041,15 @@ export default function ProductionPage({
     return () => clearInterval(id);
   }, [fetchOrders, ordersFetching, fullHistory]);
 
-  // Warn the operator if they try to leave the page with unsaved drafts in
-  // the buffer (closing tab, navigating away, hitting back). Modern browsers
+  // Warn the operator if they try to leave the page with edits that are typed
+  // or still being sent (closing tab, navigating away, hitting back). Modern browsers
   // ignore the custom message and show their own generic prompt, but they
-  // DO show the prompt — which is the protection we want. `draftsRef`
+  // DO show the prompt — which is the protection we want. `editsRef`
   // is read at the moment of the event, not at hook-bind time, so it always
   // reflects the latest count.
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (draftsRef.current.size === 0) return;
+      if (!editsRef.current.busy()) return;
       // Try to flush synchronously via sendBeacon-style fire-and-forget; if
       // it lands, great — operator avoids the prompt. But we still show the
       // prompt because we can't await the flush in this event handler.
@@ -2062,7 +2063,7 @@ export default function ProductionPage({
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState !== "visible") return;
-      if (pendingJcPatchesRef.current.size > 0) return;
+      if (editsRef.current.busy()) return;
       // 3s gate (was 5 min) — the operator's real workflow is "scan on the phone,
       // look back at the computer". A 5-minute gate meant that look-back refetch
       // almost never fired, so the sheet sat stale. 3s still de-bounces rapid tab
@@ -2081,10 +2082,10 @@ export default function ProductionPage({
 
   // Sync cached orders response into local state so optimistic PATCHes keep
   // working. When refetch lands while an optimistic PATCH is still in-flight
-  // (pendingJcPatchesRef), preserve the prior local JC for those IDs so the
+  // (editsRef), preserve the prior local JC for those IDs so the
   // server's stale snapshot doesn't blank out the value the user just typed.
   // useEffect (not set-state-during-render) because we also need to mutate
-  // lastFetchAtRef and read pendingJcPatchesRef.current — both forbidden
+  // lastFetchAtRef and read editsRef.current — both forbidden
   // during render under react-hooks/purity + react-hooks/refs.
   useEffect(() => {
     if (!ordersResp) return;
@@ -2098,15 +2099,8 @@ export default function ProductionPage({
         : [];
     const found = foundByNumber(foundResp?.data ?? [], numberTerm, new Set(listed.map((o) => o.id)));
     const fresh = found.length ? [...listed, ...found] : listed;
-    const pending = pendingJcPatchesRef.current;
-    // BUG-2026-05-12: previously this only checked `pending` (in-flight
-    // PATCHes). Drafts staged in the debounce buffer but not yet flushed are
-    // NOT in pending, so a fetch that resolved AFTER the operator clicked a
-    // cell would visually overwrite the just-typed value (the data still
-    // survives in draftsRef and lands on the next flush, but the operator
-    // sees the cell flicker back). Also splice draftsRef so staged-but-unsent
-    // edits stay visible on the matrix until they hit the server.
-    const draftedIds = new Set(Array.from(draftsRef.current.keys()));
+    // Typed or on its way (BUG-2026-05-12-004): keep the local card.
+    const edits = editsRef.current;
 
     // BUG-2026-06-08 (flicker): also preserve JCs patched moments ago whose
     // value the cached snapshot hasn't caught up to. Pin each until the fetched
@@ -2138,7 +2132,7 @@ export default function ProductionPage({
       pinnedIds.add(jcId);
     }
 
-    if (pending.size === 0 && draftedIds.size === 0 && pinnedIds.size === 0) {
+    if (!edits.busy() && pinnedIds.size === 0) {
       // Refilling `orders` after a dept switch re-runs the heavy baseRows
       // rebuild. Run it as an interruptible transition so the operator's
       // clicks stay responsive while React reshapes the grid. Behaviour is
@@ -2157,7 +2151,7 @@ export default function ProductionPage({
         const prevJcMap = new Map<string, JobCard>();
         for (const po of prev) {
           for (const jc of po.jobCards) {
-            if (pending.has(jc.id) || draftedIds.has(jc.id) || pinnedIds.has(jc.id))
+            if (edits.has(jc.id) || pinnedIds.has(jc.id))
               prevJcMap.set(jc.id, jc);
           }
         }
@@ -2209,11 +2203,11 @@ export default function ProductionPage({
   // Optimistic PATCH helper for inline job-card edits (due date, completion,
   // PIC1, PIC2). Updates local state immediately so the grid reflows, then
   // fires the server request and only clears the in-flight marker once the
-  // server confirms. The marker (pendingJcPatchesRef) protects against the
+  // server confirms. The marker (editsRef) protects against the
   // tab-switch race where a visibilitychange refetch lands before the PATCH
   // commits and overwrites the optimistic value with a stale server snapshot
   // — the cache merger above splices the optimistic JC back when its id is
-  // in the pending set. PATCH failures surface as a toast so the operator
+  // in editsRef. PATCH failures surface as a toast so the operator
   // knows to retry instead of silently losing the edit (was console.error
   // only; you'd never see it).
   // 2026-05-12 simplification: per-cell save failures were tracked in a
@@ -2226,7 +2220,7 @@ export default function ProductionPage({
   // Phase 2.5 — Debounced write batching.
   // -----------------------------------------------------------------------
   // Cell clicks no longer fire a PATCH per click. Instead each click is
-  // staged into `draftsRef` and a 2s debounce timer accumulates additional
+  // staged into `editsRef` and a 2s debounce timer accumulates additional
   // edits. When the timer fires (or the operator clicks "Save All"), every
   // staged draft is sent in parallel. This collapses a typical "click 8
   // cells in 5 seconds" pattern from 8 HTTPs into ~1 burst, which Hyperdrive
@@ -2241,20 +2235,6 @@ export default function ProductionPage({
   // their old synchronous semantics: they bypass the queue and send + await
   // + throw on failure as before, because they rely on awaiting the result.
 
-  type DraftEntry = {
-    poId: string;
-    jcId: string;
-    patch: Record<string, unknown>;
-    // Pre-edit values for every field in `patch`. Captured at first stage;
-    // preserved across merges with later staging on the same JC, so rollback
-    // restores the ORIGINAL value (not an intermediate one).
-    prevState: Record<string, unknown>;
-    deptCode: string;
-    deptName: string;
-    feedback?: { flashKey?: string; successMsg?: string };
-    stagedAt: number;
-  };
-  const draftsRef = useRef<Map<string, DraftEntry>>(new Map());
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [unsavedCount, setUnsavedCount] = useState(0);
   const [savingNow, setSavingNow] = useState(false);
@@ -2308,8 +2288,9 @@ export default function ProductionPage({
   // merged row until it catches up to the same values.
   //
   // Concurrency: JCs of the same PO that still have an in-flight write
-  // (pendingJcPatchesRef) or a staged draft (draftsRef) are NOT overwritten by
-  // the fresh row — their local value is preserved, mirroring the cache merger.
+  // or a staged draft (editsRef) keep the values typed; the rest of the card
+  // comes from the fresh row. That includes the card just written: PIC 1 and
+  // PIC 2 typed in a row are two saves of one card.
   // Fresh-read failures are swallowed: the optimistic value + the value-pin are
   // already on screen, and the next poll self-heals — a read blip must never
   // erase a write the server already accepted.
@@ -2331,6 +2312,8 @@ export default function ProductionPage({
       // 6 reads at a time: a bulk edit can touch hundreds of orders.
       const queue = Array.from(byPo.entries());
       const readBack = async ([poId, jcIdSet]: [string, Set<string>]) => {
+          const edits = editsRef.current;
+          const savesAtRead = edits.savesOf();
           let fresh: ProductionOrder | null = null;
           try {
             const res = await fetch(
@@ -2359,6 +2342,8 @@ export default function ProductionPage({
           for (const jcId of jcIdSet) {
             const fjc = freshJcById.get(jcId);
             if (!fjc) continue;
+            // A newer edit of this card sets its own pin when it lands.
+            if (edits.has(jcId) || edits.saves(jcId) !== savesAtRead(jcId)) continue;
             recentlyPatchedRef.current.set(jcId, {
               expiry: Date.now() + PATCH_PIN_MS,
               expect: {
@@ -2371,22 +2356,16 @@ export default function ProductionPage({
               },
             });
           }
-          // Replace the one PO with the fresh row, but keep any JC that still
-          // has an unsent draft / in-flight write (a concurrent edit on a
-          // DIFFERENT cell of the same PO) so the read-back can't stomp it.
+          // Replace the one PO with the fresh row, but keep every value that is
+          // still typed or on its way so the read-back can't stomp it.
           setOrders((prev) => {
             const prevPo = prev.find((o) => o.id === poId);
             const merged: ProductionOrder = prevPo
               ? {
                   ...freshPo,
                   jobCards: freshPo.jobCards.map((jc) => {
-                    const stillLocal =
-                      (pendingJcPatchesRef.current.has(jc.id) ||
-                        draftsRef.current.has(jc.id)) &&
-                      !jcIdSet.has(jc.id);
-                    if (!stillLocal) return jc;
                     const prevJc = prevPo.jobCards.find((p) => p.id === jc.id);
-                    return prevJc ?? jc;
+                    return edits.onFreshRow(jc, prevJc, savesAtRead(jc.id));
                   }),
                 }
               : freshPo;
@@ -2416,7 +2395,7 @@ export default function ProductionPage({
   // Returns success / error data; never throws (caller decides UI handling).
   const sendOneDraft = useCallback(
     async (
-      d: Pick<DraftEntry, "poId" | "jcId" | "patch">,
+      d: Pick<SheetEdit, "poId" | "jcId" | "patch">,
     ): Promise<{ success: boolean; error?: string; attemptsUsed: number; permanent: boolean }> => {
       const MAX_ATTEMPTS = 3;
       const RETRY_DELAYS_MS = [500, 1500];
@@ -2436,7 +2415,7 @@ export default function ProductionPage({
             body: JSON.stringify({ jobCardId: d.jcId, ...d.patch }),
           });
           if (res.ok) return { success: true, attemptsUsed, permanent: false };
-          let msg = `HTTP ${res.status}`;
+          let msg = httpWords(res.status);
           try {
             const body = (await res.json()) as { error?: string } | null;
             if (body && typeof body.error === "string") msg = body.error;
@@ -2448,7 +2427,7 @@ export default function ProductionPage({
             retryable = false;
           }
         } catch (err) {
-          lastError = err instanceof Error ? err.message : "network error";
+          lastError = humanizeError(err);
         }
         if (!retryable) {
           permanent = true;
@@ -2477,13 +2456,12 @@ export default function ProductionPage({
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
-    const drafts = Array.from(draftsRef.current.values());
+    const edits = editsRef.current;
+    // A card whose save still runs stays behind; the end of that save sends it.
+    const drafts = edits.take();
     if (drafts.length === 0) return;
-    draftsRef.current.clear();
-    setUnsavedCount(0);
+    setUnsavedCount(edits.unsent());
     setSavingNow(true);
-
-    for (const d of drafts) pendingJcPatchesRef.current.add(d.jcId);
 
     // Try bulk endpoint first (1 HTTP for the whole buffer). On any failure
     // (network, 5xx, endpoint not deployed yet on this preview, 4xx
@@ -2586,7 +2564,6 @@ export default function ProductionPage({
         }),
       );
     }
-    for (const d of drafts) pendingJcPatchesRef.current.delete(d.jcId);
 
     // Split failures (BUG-2026-06-09 "laggy network erased my entry"):
     //   • permanent — the server DEFINITIVELY rejected it (4xx, not 408/429):
@@ -2603,18 +2580,21 @@ export default function ProductionPage({
       (r) => !r.result.success && r.result.permanent !== false,
     );
 
-    // Roll back ONLY the permanent failures.
+    for (const r of results) if (r.result.success) edits.saved(r.draft);
+
+    // Roll back ONLY the permanent failures, and only the fields they carried.
     if (permanentFails.length > 0) {
+      const back = permanentFails.map(({ draft }) => ({ draft, fields: edits.refused(draft) }));
       setOrders((prev) => {
         let next = prev;
-        for (const { draft } of permanentFails) {
+        for (const { draft, fields } of back) {
           next = next.map((o) =>
             o.id !== draft.poId
               ? o
               : {
                   ...o,
                   jobCards: o.jobCards.map((j) =>
-                    j.id !== draft.jcId ? j : { ...j, ...draft.prevState },
+                    j.id !== draft.jcId ? j : { ...j, ...fields },
                   ),
                 },
           );
@@ -2626,12 +2606,8 @@ export default function ProductionPage({
     // Transient failures: put the draft back in the buffer (value stays on
     // screen) and re-arm a retry so it saves itself when the line recovers.
     if (transientFails.length > 0) {
-      for (const { draft } of transientFails) {
-        if (!draftsRef.current.has(draft.jcId)) {
-          draftsRef.current.set(draft.jcId, draft);
-        }
-      }
-      setUnsavedCount(draftsRef.current.size);
+      for (const { draft } of transientFails) edits.keep(draft);
+      setUnsavedCount(edits.unsent());
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = setTimeout(() => {
         void flushDraftsRef.current?.();
@@ -2674,7 +2650,9 @@ export default function ProductionPage({
       );
     }
     setRetryPending(transientFails.length > 0);
-    setSavingNow(false);
+    setSavingNow(edits.isSending());
+    // Typed while its card was being saved: send it now.
+    if (edits.unsent() > 0 && !debounceTimerRef.current) void flushDraftsRef.current?.();
 
     // Direct-to-DB read-back for the PIC / Completion writes that just
     // succeeded — fetch each touched PO fresh (?fresh=1, bypassing the
@@ -2737,14 +2715,14 @@ export default function ProductionPage({
               },
         );
       });
-      pendingJcPatchesRef.current.add(jobCardId);
 
       // 2a. Silent caller (bulk fan-out etc.) → bypass the queue and use the
       //     pre-batching synchronous contract: await result, rollback +
       //     throw on failure.
       if (feedback?.silent) {
+        const ended = editsRef.current.sendDirect(jobCardId, patch);
         const result = await sendOneDraft({ poId, jcId: jobCardId, patch });
-        pendingJcPatchesRef.current.delete(jobCardId);
+        ended(result.success);
         if (result.success) {
           recentlyPatchedRef.current.set(jobCardId, {
             expiry: Date.now() + PATCH_PIN_MS,
@@ -2775,23 +2753,21 @@ export default function ProductionPage({
 
       // 2b. Default path: stage the draft. Merge with any in-flight draft on
       //     the SAME JC so successive edits roll up into one PATCH and the
-      //     ORIGINAL prevState (before the first edit) is preserved for
+      //     ORIGINAL value (before the first edit) is preserved for
       //     rollback. Reset the debounce timer.
-      const existing = draftsRef.current.get(jobCardId);
-      const merged: DraftEntry = {
+      editsRef.current.stage({
         poId,
         jcId: jobCardId,
-        patch: { ...(existing?.patch ?? {}), ...(patch as Record<string, unknown>) },
-        prevState: existing?.prevState ?? prevState,
-        deptCode: existing?.deptCode || deptCode,
-        deptName: existing?.deptName || deptName,
+        patch: patch as Record<string, unknown>,
+        before: [prevState],
+        deptCode,
+        deptName,
         feedback: feedback
           ? { flashKey: feedback.flashKey, successMsg: feedback.successMsg }
           : undefined,
-        stagedAt: existing?.stagedAt ?? Date.now(),
-      };
-      draftsRef.current.set(jobCardId, merged);
-      setUnsavedCount(draftsRef.current.size);
+        stagedAt: Date.now(),
+      });
+      setUnsavedCount(editsRef.current.unsent());
 
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = setTimeout(() => {
@@ -2830,6 +2806,7 @@ export default function ProductionPage({
           };
         }),
       );
+      const saveEnded = editsRef.current.sendDirect(jobCardId, { rackingNumber: rack });
       try {
         const res = await fetch(`/api/production-orders/${poId}`, {
           method: "PATCH",
@@ -2845,9 +2822,11 @@ export default function ProductionPage({
           const body = (await res
             .json()
             .catch(() => ({}))) as { error?: string };
-          throw new Error(body?.error || `HTTP ${res.status}`);
+          throw new Error(serverWords(body?.error, res.status));
         }
+        saveEnded(true);
       } catch (err) {
+        saveEnded(false);
         // Roll back optimistic update.
         setOrders((prev) =>
           prev.map((o) =>
@@ -2862,7 +2841,7 @@ export default function ProductionPage({
                 },
           ),
         );
-        const detail = err instanceof Error ? err.message : "try again";
+        const detail = humanizeError(err);
         toast.error(`Failed to set rack: ${detail}`);
         console.error("[patchRack] network error", err);
       }
@@ -3413,7 +3392,7 @@ export default function ProductionPage({
         toast.error(
           j.missingPermission
             ? "Save failed — you don't have permission to make this change. Nothing was saved."
-            : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+            : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
         );
         return;
       }
@@ -3446,7 +3425,7 @@ export default function ProductionPage({
       refreshOrders();
       setSelectedOverviewIds(new Set());
     } catch (err) {
-      toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Batch save failed: ${humanizeError(err)}`);
     }
   }, [selectedOverviewOrders, overviewBatchDept, overviewStages, toast, refreshOrders]);
 
@@ -3473,11 +3452,11 @@ export default function ProductionPage({
             silent: true,
           }).then(() => { okCount++; })
             .catch((err) => {
-              errMsg = err instanceof Error ? err.message : "network error";
+              errMsg = humanizeError(err);
             }),
         );
         Promise.allSettled(promises).then(() => {
-          if (errMsg) toast.error(`Save failed (${errMsg})`);
+          if (errMsg) toast.error(`Save failed. ${errMsg}`);
           else if (okCount > 0) toast.success("Date updated");
         });
       },
@@ -3753,7 +3732,7 @@ export default function ProductionPage({
       (typeof id === "string" ? workerNameById.get(id) ?? "" : "") ||
       "";
     const sentChangePending = (jcId: string): boolean => {
-      if (pendingJcPatchesRef.current.has(jcId)) return true;
+      if (editsRef.current.has(jcId)) return true;
       const pin = recentlyPatchedRef.current.get(jcId);
       return !!pin && pin.expiry > Date.now() && "distributedAt" in pin.expect;
     };
@@ -5206,7 +5185,7 @@ export default function ProductionPage({
         | { success?: boolean; data?: ProductionOrder[] }
         | null;
       if (!response.ok || !body?.success || !Array.isArray(body.data)) {
-        throw new Error(`Loading production orders for Fibre stickers failed (HTTP ${response.status})`);
+        throw new Error(`Loading production orders for Fibre stickers failed. ${httpWords(response.status)}`);
       }
       const ordersInScope = body.data.filter((order) =>
         isOrderInFibreStickerScope(order, fibrePoNos, fibreSalesOrderNos),
@@ -5807,7 +5786,7 @@ export default function ProductionPage({
       invalidateCachePrefix("/api/production-orders");
       invalidateCachePrefix("/api/job-cards");
     } catch (err) {
-      toast.error(`Sync failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Sync failed: ${humanizeError(err)}`);
     }
   }, [toast, confirm]);
 
@@ -7838,7 +7817,7 @@ export default function ProductionPage({
               toast.error(
                 j.missingPermission
                   ? "Save failed — you don't have permission to make this change. Nothing was saved."
-                  : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+                  : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
               );
               return;
             }
@@ -7906,7 +7885,7 @@ export default function ProductionPage({
               patches.map((p) => ({ poId: p.poId, jcIds: [p.jobCardId] })),
             );
           } catch (err) {
-            toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Batch save failed: ${humanizeError(err)}`);
           }
         }}
       />
@@ -7938,7 +7917,7 @@ export default function ProductionPage({
               toast.error(
                 j.missingPermission
                   ? "Save failed — you don't have permission to make this change. Nothing was saved."
-                  : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+                  : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
               );
               return;
             }
@@ -7964,7 +7943,7 @@ export default function ProductionPage({
             );
             invalidateCachePrefix("/api/production-orders");
           } catch (err) {
-            toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Batch save failed: ${humanizeError(err)}`);
           }
         }}
       />
@@ -8005,7 +7984,7 @@ export default function ProductionPage({
               toast.error(
                 j.missingPermission
                   ? "Save failed — you don't have permission to make this change. Nothing was saved."
-                  : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+                  : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
               );
               return;
             }
@@ -8056,7 +8035,7 @@ export default function ProductionPage({
               })),
             );
           } catch (err) {
-            toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Batch save failed: ${humanizeError(err)}`);
           }
         }}
       />
@@ -9687,7 +9666,7 @@ export default function ProductionPage({
             };
             const bad = (j.results || []).filter((x) => !x.success);
             if (!res.ok) {
-              toast.error(`Unlock failed — ${j.error ?? `error ${res.status}`}.`);
+              toast.error(`Unlock failed. ${serverWords(j.error, res.status)}`);
             } else if (bad.length > 0) {
               toast.error(`${bad.length} still failed: ${bad[0].error ?? "unknown"}`);
             } else {
@@ -9704,7 +9683,7 @@ export default function ProductionPage({
             invalidateCachePrefix("/api/production-orders");
             fetchOrders();
           } catch (err) {
-            toast.error(`Unlock failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Unlock failed: ${humanizeError(err)}`);
           } finally {
             setLockBusy(false);
           }

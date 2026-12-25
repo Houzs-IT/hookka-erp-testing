@@ -4,6 +4,7 @@
 // also invalidate the same caches); compose / reply / acknowledge post the
 // exact bodies desktop posts (compose.tsx, detail.tsx).
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useMemo, useSyncExternalStore } from "react";
 import { invalidateCache, invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
 import { csrfHeaders } from "@/lib/csrf";
@@ -77,7 +78,7 @@ async function send<T>(url: string, method: string, body?: unknown): Promise<Res
     const res = await fetch(url, { method, headers: csrfHeaders(), credentials: "include", body: body === undefined ? undefined : JSON.stringify(body) });
     const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
     if (res.ok) return { ok: true, status: res.status, data: data as T };
-    return { ok: false, status: res.status, data, error: data?.error || `Request failed (${res.status})` };
+    return { ok: false, status: res.status, data, error: serverWords(data?.error, res.status, "Request failed") };
   } catch {
     return { ok: false, status: 0, data: null, error: "Could not reach the server. Check your connection and try again." };
   }

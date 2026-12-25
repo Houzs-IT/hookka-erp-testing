@@ -12,6 +12,7 @@
 // ---------------------------------------------------------------------------
 import { Navigate, useLocation } from "react-router-dom";
 import { getCurrentUser } from "@/lib/auth";
+import { useSayWhyMoved } from "./use-say-why-moved";
 
 type Props = {
   /** e.g. "SUPER_ADMIN", "FINANCE". Matched against users.role exactly. */
@@ -31,8 +32,10 @@ export default function RequireRole({
 }: Props) {
   const user = getCurrentUser();
   const location = useLocation();
+  const closed = !user || user.role !== role;
+  useSayWhyMoved(user && closed && fallback === undefined ? "You don't have access to that page. Ask a Super Admin if you need it. You are back on your home page." : null);
 
-  if (!user || user.role !== role) {
+  if (closed) {
     if (fallback !== undefined) return <>{fallback}</>;
     return (
       <Navigate

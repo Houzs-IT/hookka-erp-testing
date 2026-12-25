@@ -69,6 +69,7 @@ import { moneyFieldToSen } from "@/lib/money-field";
 import { todayYmdMY } from "@/lib/utils";
 import { responseErrorMessage } from "@/lib/response-error";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 
 // -- FIFO cost column helpers ----------------------------------------------
 // These USED to read from the module-scope `rmBatches`/`fgBatches` mock
@@ -2077,7 +2078,7 @@ export default function InventoryPage() {
       error?: string;
     };
     if (!res.ok || !json.success || !json.data) {
-      throw new Error(json.error || `Import failed (HTTP ${res.status})`);
+      throw new Error(serverWords(json.error, res.status, "Import failed"));
     }
     const listRes = await fetch("/api/products");
     const listJson = (await listRes.json()) as { success?: boolean; data?: Product[] };
@@ -2104,7 +2105,7 @@ export default function InventoryPage() {
       error?: string;
     };
     if (!res.ok || !json.success || !json.data) {
-      throw new Error(json.error || `Import failed (HTTP ${res.status})`);
+      throw new Error(serverWords(json.error, res.status, "Import failed"));
     }
     const listRes = await fetch("/api/raw-materials");
     const listJson = (await listRes.json()) as { success?: boolean; data?: RawMaterial[] };
@@ -2515,7 +2516,7 @@ export default function InventoryPage() {
                         });
                         const json = (await res.json()) as { success?: boolean; data?: Product; error?: string };
                         if (!res.ok || !json.success) {
-                          toast.error(json.error || `Failed to create product (HTTP ${res.status})`);
+                          toast.error(serverWords(json.error, res.status, "Failed to create product"));
                           return;
                         }
                         // Optimistic local insert + cache invalidation so every
@@ -2529,7 +2530,7 @@ export default function InventoryPage() {
                         setFgForm(EMPTY_FG_FORM);
                         setFgCopySourceId("");
                       } catch (err) {
-                        toast.error(err instanceof Error ? err.message : "Failed to create product");
+                        toast.error(humanizeError(err, "Failed to create product"));
                       } finally {
                         setFgSaving(false);
                       }
@@ -2863,7 +2864,7 @@ export default function InventoryPage() {
                         });
                         const json = (await res.json()) as { success?: boolean; data?: RawMaterial; error?: string };
                         if (!res.ok || !json.success) {
-                          toast.error(json.error || `Failed to create raw material (HTTP ${res.status})`);
+                          toast.error(serverWords(json.error, res.status, "Failed to create raw material"));
                           return;
                         }
                         // Optimistic local insert + cache invalidation so other
@@ -2879,14 +2880,14 @@ export default function InventoryPage() {
                             await linkSupplierToRawMaterial({ supplierId: rmForm.supplierId, itemCode: json.data.itemCode, description: json.data.description });
                             invalidateCachePrefix("/api/supplier-materials");
                           } catch (linkError) {
-                            const reason = linkError instanceof Error ? linkError.message : String(linkError);
+                            const reason = humanizeError(linkError);
                             toast.error(`${json.data.itemCode} was created, but the supplier was not linked (${reason}). Add it on the supplier's Pricing & SKUs tab.`);
                           }
                         }
                         setShowCreateRM(false);
                         setRmForm(EMPTY_RM_FORM);
                       } catch (err) {
-                        toast.error(err instanceof Error ? err.message : "Failed to create raw material");
+                        toast.error(humanizeError(err, "Failed to create raw material"));
                       } finally {
                         setRmSaving(false);
                       }
@@ -3208,7 +3209,7 @@ export default function InventoryPage() {
                       | { success?: boolean; data?: Product; error?: string }
                       | null;
                     if (!res.ok || !json?.success) {
-                      toast.error(json?.error || `Failed to update product (HTTP ${res.status})`);
+                      toast.error(serverWords(json?.error, res.status, "Failed to update product"));
                       return;
                     }
                     // Optimistic local update so the row reflects the new
@@ -3225,7 +3226,7 @@ export default function InventoryPage() {
                     // product object the optimistic update above replaced.
                     closeEditFG();
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Failed to update product");
+                    toast.error(humanizeError(err, "Failed to update product"));
                   } finally {
                     setEditFGSaving(false);
                   }
@@ -3506,7 +3507,7 @@ export default function InventoryPage() {
                       return;
                     }
                     if (!res.ok || !j?.success) {
-                      toast.error(j?.error || `Delete failed (HTTP ${res.status})`);
+                      toast.error(serverWords(j?.error, res.status, "Delete failed"));
                       return;
                     }
                     toast.success(`Deleted ${editRM.itemCode}`);
@@ -3520,7 +3521,7 @@ export default function InventoryPage() {
                     invalidateCachePrefix("/api/fabrics");
                     setEditRM(null);
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Delete failed");
+                    toast.error(humanizeError(err, "Delete failed"));
                   } finally {
                     setDeletingRM(false);
                   }
@@ -3568,7 +3569,7 @@ export default function InventoryPage() {
                         // Surface the backend message verbatim (e.g. the
                         // duplicate-code guard) so ops know why it bounced.
                         toast.error(
-                          j?.error || `Save failed (HTTP ${res.status})`,
+                          serverWords(j?.error, res.status, "Save failed"),
                         );
                         return;
                       }
@@ -3607,7 +3608,7 @@ export default function InventoryPage() {
                       setEditRM(null);
                     } catch (err) {
                       toast.error(
-                        err instanceof Error ? err.message : "Save failed",
+                        humanizeError(err, "Save failed"),
                       );
                     } finally {
                       setSavingRM(false);

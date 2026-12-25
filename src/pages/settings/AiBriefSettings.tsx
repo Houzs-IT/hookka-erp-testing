@@ -4,6 +4,7 @@
 // alerts on/off. Thresholds are shown read-only (they live in one config,
 // src/api/lib/mcp-proactive.ts PROACTIVE_CONFIG). Everything is built AS the
 // person, so the notice only ever shows what their ERP permissions allow.
+import { humanizeError } from "@/lib/humanize-error";
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useAiBriefSettings, type BriefSubscription } from "./useAiBriefSettings";
@@ -60,7 +61,7 @@ export function AiBriefSettings() {
       await fn();
       toast.success(ok);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }

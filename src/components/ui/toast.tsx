@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -254,7 +255,8 @@ function SingleToast({ item, onDismiss }: SingleToastProps) {
 
 // ─── Provider ────────────────────────────────────────────────────────────────
 
-export function ToastProvider({ children }: { children: React.ReactNode }) {
+/** `place` = where the messages sit. The phone shell puts them above its tab bar. */
+export function ToastProvider({ children, place = "bottom-6 right-6" }: { children: React.ReactNode; place?: string }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const addToast = useCallback((variant: ToastVariant, message: string) => {
@@ -308,7 +310,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("hookka:list-truncated", onTruncated);
   }, [addToast]);
 
-  const toast = {
+  // The same object for the life of the page: an effect that shows a message
+  // depends on it, and a new one per message would make that effect run forever.
+  const value = useMemo<ToastContextValue>(() => ({ toast: {
     success: (message: string) => addToast("success", message),
     // Central safety net (owner directive): every error toast is run through
     // humanizeError, so no page can leak an HTTP code / raw backend string /
@@ -317,16 +321,16 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     error: (message: string) => addToast("error", humanizeError(message)),
     warning: (message: string) => addToast("warning", message),
     info: (message: string) => addToast("info", message),
-  };
+  } }), [addToast]);
 
   return (
-    <ToastContext.Provider value={{ toast }}>
+    <ToastContext.Provider value={value}>
       {children}
 
-      {/* Portal-style fixed container: bottom-right */}
+      {/* Portal-style fixed container */}
       <div
         aria-label="Notifications"
-        className="fixed bottom-6 right-6 z-[9999] flex flex-col-reverse gap-2"
+        className={cn("fixed z-[9999] flex flex-col-reverse gap-2", place)}
       >
         {toasts.map((item) => (
           <SingleToast key={item.id} item={item} onDismiss={removeToast} />

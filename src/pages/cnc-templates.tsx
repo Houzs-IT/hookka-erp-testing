@@ -23,6 +23,7 @@
 // hasDgt/hasPrj/hasEmf booleans. Downloads anchor to
 // GET /api/cnc-templates/:id/file/:kind (a 302 to a short-lived signed URL).
 // ---------------------------------------------------------------------------
+import { humanizeError } from "@/lib/humanize-error";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { Card, CardContent } from "@/components/ui/card";
@@ -465,7 +466,7 @@ export default function CncTemplatesPage() {
       toast.success(msg);
       refreshAll();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Upload failed.");
+      toast.error(humanizeError(err, "Upload failed."));
     } finally {
       setUploading(false);
     }
@@ -514,7 +515,7 @@ export default function CncTemplatesPage() {
       cancelEdit();
       refreshAll();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Save failed.");
+      toast.error(humanizeError(err, "Save failed."));
     } finally {
       setSavingEdit(false);
     }
@@ -539,7 +540,7 @@ export default function CncTemplatesPage() {
       toast.success("Template deleted.");
       refreshAll();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Delete failed.");
+      toast.error(humanizeError(err, "Delete failed."));
     } finally {
       setDeletingId(null);
     }
@@ -603,7 +604,7 @@ export default function CncTemplatesPage() {
         setNavBucket((saved.sizeLabel || createDraft.bucket || navBucket || "").trim() || navBucket);
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Create failed.");
+      toast.error(humanizeError(err, "Create failed."));
     } finally {
       setCreating(false);
     }

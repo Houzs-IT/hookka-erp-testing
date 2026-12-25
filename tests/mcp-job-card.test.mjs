@@ -142,7 +142,7 @@ test("refused: wrong stage, ambiguous or unknown order, unknown or ambiguous PIC
   assert.match((await go({ production_order: "ZZTEST-PO-404" })).text, /No production order is numbered/);
   assert.match((await go({ pic: "ZZTEST Nobody" })).text, /No worker matches/);
   assert.match((await go({ pic: "ZZTEST Aung" })).text, /matches 2 workers/);
-  assert.match((await go({ production_order: "ZZTEST-PO-2612-002" })).text, /CANCELLED/);
+  assert.match((await go({ production_order: "ZZTEST-PO-2612-002" })).text, /is Cancelled/);
   assert.match((await go({ completed_date: "2026-12-31" })).text, /future/);
   assert.equal(h.writes.length, 0);
   // Several cards of the stage: job_card picks one.
@@ -234,7 +234,7 @@ test("Approvals page: the plain view, no 'Exactly what runs' for it; Approve for
   const src = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
   const admin = src("src/api/routes/mcp-admin.ts");
   assert.match(admin, /title: plain \? plain\.sentence/);
-  assert.match(admin, /requests: state === "waiting" && \(!plain \|\| technical\) &&/);
+  assert.match(admin, /requests: state === "waiting" && technical &&/);
   // Technical details: only a Super Admin, only on their own rows (never a delegate's view), collapsed.
   assert.match(admin, /rows\.map\(\(r\) => \(\{ \.\.\.approvalView\(r, now, role\(c\) === "SUPER_ADMIN"\)/);
   assert.match(admin, /viewForDelegate\(approvalView\(d\.row, now\)/);
@@ -249,7 +249,7 @@ test("Approvals page: the plain view, no 'Exactly what runs' for it; Approve for
   assert.match(own, /waitingRow \? \([\s\S]*onDecide\(r\.id, "approve"\)[\s\S]*Approve/);
   // The header already says "waiting for your approval"; each line shows the time left instead.
   assert.match(own, /\{timeLeft\(r\.expiresAt\)\}/);
-  assert.match(own, /<details[\s\S]{0,200}\{r\.plain \? "Technical details" : "Exactly what runs"\}/);
+  assert.match(own, /<details[\s\S]{0,200}Technical details/);
   // Others' rows: Stop only; the Super Admin's own row only links to Mine (tests/mcp-approval-requester.test.mjs).
   assert.doesNotMatch(everyone, /onDecide|"approve"/, "the Everyone view never approves");
   // Mine is the default and carries a count badge; non-admins see only their own list (no toggle needed).

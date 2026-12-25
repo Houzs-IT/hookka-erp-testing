@@ -64,6 +64,7 @@ import type {
   StockMovement,
   WipLot,
 } from "@/lib/stock-breakdown";
+import { serverWords } from "@/lib/humanize-error";
 
 export type { StockBreakdownTarget };
 
@@ -986,7 +987,7 @@ function StockBreakdownPanel({
           | null;
         if (cancelled) return;
         if (!res.ok || !j?.success || !j.data) {
-          setError(j?.error ?? `Could not load the breakdown (HTTP ${res.status}).`);
+          setError(serverWords(j?.error, res.status, "Could not load the breakdown"));
         } else {
           setData(j.data);
         }

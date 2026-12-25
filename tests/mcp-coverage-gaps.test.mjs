@@ -120,7 +120,7 @@ test("body: a wrong key, a wrong type and a bad date are refused before anything
   for (const [body, re] of [
     [{ workerId: "zz-w1", date: "2026-12-16", hours: "3" }, /must be a number/],
     [{ workerId: "zz-w1", date: "16-12-2026", hours: 3 }, /YYYY-MM-DD/],
-    [{ workerId: "zz-w1", date: "2026-12-16", hours: 3, approvedBy: "zz" }, /does not take "approvedBy"|set by the ERP/],
+    [{ workerId: "zz-w1", date: "2026-12-16", hours: 3, approvedBy: "zz" }, /"Approved by" is set by Hookka/],
   ]) {
     const a = await attempt({ method: "POST", path, body });
     assert.equal(a.p.ok, false, JSON.stringify(body));
@@ -188,7 +188,7 @@ test("company: a record that is not on the person's own list (another company's)
   const mine = { "/api/accounting/fund-transfers": [{ no: "FT-ZZ-1", lifecycleState: "ACTIVE" }] };
   const other = await attempt({ method: "POST", path: "/api/accounting/fund-transfers/FT-OTHER-9/lifecycle", body: { action: "void" } }, mine);
   assert.equal(other.p.ok, false);
-  assert.match(other.p.text, /not found in the list you can read/);
+  assert.match(other.p.text, /This record was not found, or you may not open it/);
   assert.equal(other.writes.length, 0);
   const desc = await attempt({ method: "PUT", path: "/api/accounting/fund-transfers/FT-OTHER-9/description", body: { reference: "ZZTEST" } }, mine);
   assert.equal(desc.p.ok, false);
@@ -286,11 +286,11 @@ test("payment restate: allocations must be sent, and every invoice allocated now
   const path = "/api/payments/zz-pay-1/restate";
   const none = await attempt({ method: "POST", path, body: { amountSen: 100000 } }, reads);
   assert.equal(none.p.ok, false, "no allocations = every invoice allocation removed");
-  assert.match(none.p.text, /allocations/);
+  assert.match(none.p.text, /"Allocations" must be sent/);
   assert.equal(none.writes.length, 0);
   const drop = await attempt({ method: "POST", path, body: { amountSen: 100000, allocations: [{ invoiceId: "zz-inv-1", amount: 100000 }] } }, reads);
   assert.equal(drop.p.ok, false);
-  assert.match(drop.p.text, /drop zz-inv-2/);
+  assert.match(drop.p.text, /drop ID ending zzinv2/);
   const zero = await attempt({ method: "POST", path, body: { amountSen: 60000, allocations: [{ invoiceId: "zz-inv-1", amount: 60000 }, { invoiceId: "zz-inv-2", amount: 0 }] } }, reads);
   assert.equal(zero.p.ok, false, "an allocation sent with 0 is skipped by the route = dropped");
   const other = await attempt({ method: "POST", path: "/api/payments/zz-pay-x/restate", body: { allocations: [] } }, reads);
@@ -344,7 +344,7 @@ test("meeting link on / off: a staff link may be changed; a public (\"anyone\") 
   missing.deps.read = raw({ "/api/meetings/links?cursor=10": () => page("staff") });
   const p9 = await wa.proposeChange(missing.deps, "propose_change", { method: "PATCH", path: "/api/meetings/links/9", body: { active: true } });
   assert.equal(p9.ok, false, "a link not on the person's list is refused");
-  assert.match(p9.text, /not found in the list you can read/);
+  assert.match(p9.text, /This record was not found, or you may not open it/);
   const staff = await attempt({ method: "PATCH", path, body: { active: true } });
   let audience = "staff";
   staff.deps.read = raw({ "/api/meetings/links?cursor=8": () => page(audience) });

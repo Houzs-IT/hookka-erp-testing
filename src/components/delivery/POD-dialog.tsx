@@ -1,5 +1,6 @@
 "use client";
 
+import { humanizeError } from "@/lib/humanize-error";
 import { useRef, useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { X, Eraser, Upload, Trash2, Loader2 } from "lucide-react";
@@ -229,7 +230,7 @@ export default function PODDialog({
           );
         } catch (err) {
           toast.error(
-            `Couldn't process "${f.name}": ${err instanceof Error ? err.message : String(err)}`,
+            `Couldn't process "${f.name}": ${humanizeError(err)}`,
           );
         }
         setUploadProgress({ done: i + 1, total: toProcess.length });

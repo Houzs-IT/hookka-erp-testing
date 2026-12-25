@@ -117,6 +117,12 @@ test("Delivery toast: same phone (104) and tablet (84) offsets, now on the dock"
   assert.match(toast, /pointerEvents: "auto"/, "the dock is click-through, the toast must take clicks");
 });
 
+test("the phone shell carries the shared message box, above the tab bar", () => {
+  const code = src("MobileLayout.tsx");
+  const open = code.indexOf('<ToastProvider place="bottom-[calc(var(--m-tabbar-top)+54px)]');
+  assert.ok(open > 0 && open < code.indexOf("<RouteGuard") && code.indexOf("</ToastProvider>") > code.indexOf("</RouteGuard>"), "every phone screen sits inside it");
+});
+
 // ---- ratchet: no new hard-coded floating layers in screens ---------------------
 
 function walk(dir, out = []) {
