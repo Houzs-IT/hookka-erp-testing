@@ -11,7 +11,7 @@
 /** Values a card shows before "Show all details" (the title counts as one). */
 export const CARD_FACTS = 4;
 
-export type CellFacts = { text: string; hasControl: boolean; label: string };
+export type CellFacts = { text: string; hasControl: boolean; label: string; hasBox?: boolean };
 export type CellKind = "tool" | "empty" | "title" | "fact" | "extra";
 
 const BLANK = new Set(["", "—", "-", "–"]);
@@ -19,17 +19,22 @@ const BLANK = new Set(["", "—", "-", "–"]);
 /** A bare number, amount or share does not say what a row is, and neither does a lane or a document kind. */
 const NOT_A_NAME = /^(RM\s*)?[-+]?[\d,.]+%?$/;
 const NOT_NAME_COLUMNS = new Set(["#", "Kind", "Lane", "Score"]);
+/** The columns where an entry line's item is typed or picked. */
+const ITEM_COLUMN = /^(material|description|item|product)\b/i;
 
 /** What each cell of one row is, in order. A tick box or a row menu is a tool; an empty value and a running row
  *  number are not shown; the title is the first value that names the row (else the first value at all). */
 export function cardCells(cells: readonly CellFacts[]): CellKind[] {
   const readable = cells.flatMap((c, i) => (c.label === "#" || BLANK.has(c.text) ? [] : [i]));
-  const title = readable.find((i) => !NOT_NAME_COLUMNS.has(cells[i].label) && !NOT_A_NAME.test(cells[i].text)) ?? readable[0];
+  // A new line's item is a box, not words: the box heads the card, never a quantity or a total.
+  const box = cells.findIndex((c) => c.hasBox && BLANK.has(c.text) && ITEM_COLUMN.test(c.label));
+  const title = box >= 0 ? box : readable.find((i) => !NOT_NAME_COLUMNS.has(cells[i].label) && !NOT_A_NAME.test(cells[i].text)) ?? readable[0];
   // The state of a row is always on the card: it takes one of the fact places wherever its column sits.
   const state = readable.find((i) => i !== title && /^(status|state)$/i.test(cells[i].label));
   let facts = state === undefined ? 0 : 1;
   return cells.map((c, i) => {
     if (c.label === "#") return "empty";
+    if (i === box) return "title";
     if (BLANK.has(c.text)) return c.hasControl ? "tool" : "empty";
     if (i === title) return "title";
     if (i === state) return "fact";
@@ -59,7 +64,7 @@ function markRow(tr: HTMLTableRowElement, labels: string[]): void {
   const facts = cells.map((td) => {
     const label = labels[col] ?? "";
     col += td.colSpan || 1;
-    return { text: (td.textContent ?? "").trim(), hasControl: !!td.querySelector(CONTROL), label };
+    return { text: (td.textContent ?? "").trim(), hasControl: !!td.querySelector(CONTROL), label, hasBox: !!td.querySelector('textarea, input:not([type="checkbox"]):not([type="radio"])') };
   });
   const kinds = cardCells(facts);
   cells.forEach((td, i) => {

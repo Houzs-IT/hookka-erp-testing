@@ -202,3 +202,12 @@ test("a tab, filter or search change on a full page keeps Back going to where th
 test("one press on a voided row of the audit log opens its details, it does not ask to restore", () => {
   assert.match(read("src/pages/accounting/tabs/AuditLogTab.tsx"), /onDoubleClick=\{\(r\) => \(phone \? setShown\(r\) : void unvoid\(r\)\)\}/);
 });
+
+test("a new line's card is headed by the item box, not by a quantity or a total", () => {
+  const num = (label, text) => ({ label, text, hasControl: false });
+  const kinds = cardCells([{ label: "Material", text: "", hasControl: true, hasBox: true }, num("Accepted", "0"), num("Line Total", "0.00")]);
+  assert.deepEqual(kinds.slice(0, 2), ["title", "fact"]);
+  assert.equal(cardCells([{ label: "Description", text: "", hasControl: true, hasBox: true }, num("Line Total", "0.00")])[0], "title");
+  // A line whose item is already written keeps its words as the title, and a box elsewhere changes nothing.
+  assert.equal(cardCells([num("PO No", "PO-1"), { label: "Qty", text: "", hasControl: true, hasBox: true }])[0], "title");
+});
