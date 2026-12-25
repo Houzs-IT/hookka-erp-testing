@@ -24,6 +24,8 @@ import { hashPin } from "../lib/auth-utils";
 import { clearWorkerSignInBlock } from "../lib/rate-limit";
 import { todayYmdMY } from "../../lib/utils";
 import { ensureHrmsColumns, normalizeHrmsEmployeeNo } from "../lib/ensure-hrms-columns";
+import { refCached } from "../lib/ref-cache";
+import { freshReads } from "../lib/db-reads";
 
 const app = new Hono<Env>();
 
@@ -277,20 +279,24 @@ app.get("/", async (c) => {
   if (denied) return denied;
   const departmentId = c.req.query("departmentId");
   const departmentCode = c.req.query("departmentCode");
-  let stmt: D1PreparedStatement;
-  if (departmentId) {
-    stmt = c.var.DB.prepare(
-      "SELECT * FROM workers WHERE departmentId = ? ORDER BY empNo",
-    ).bind(departmentId);
-  } else if (departmentCode) {
-    stmt = c.var.DB.prepare(
-      "SELECT * FROM workers WHERE departmentCode = ? ORDER BY empNo",
-    ).bind(departmentCode);
-  } else {
-    stmt = c.var.DB.prepare("SELECT * FROM workers ORDER BY empNo");
-  }
-  const res = await stmt.all<WorkerRow>();
-  const data = (res.results ?? []).map(rowToWorker);
+  const variant = departmentId ? `id=${departmentId}` : departmentCode ? `code=${departmentCode}` : "all";
+  const data = await refCached(c, `workers:${variant}`, ["workers"], async () => {
+    const db = freshReads(c.var.DB);
+    let stmt: D1PreparedStatement;
+    if (departmentId) {
+      stmt = db.prepare(
+        "SELECT * FROM workers WHERE departmentId = ? ORDER BY empNo",
+      ).bind(departmentId);
+    } else if (departmentCode) {
+      stmt = db.prepare(
+        "SELECT * FROM workers WHERE departmentCode = ? ORDER BY empNo",
+      ).bind(departmentCode);
+    } else {
+      stmt = db.prepare("SELECT * FROM workers ORDER BY empNo");
+    }
+    const res = await stmt.all<WorkerRow>();
+    return (res.results ?? []).map(rowToWorker);
+  });
   return c.json({ success: true, data, total: data.length });
 });
 

@@ -340,7 +340,12 @@ app.use("/api/*", async (c, next) => {
   // back to DATABASE_URL env var only for local dev without Hyperdrive.
   const url = pickDbUrl(c.env, c.req.url);
   if (!url) throw new Error("No database connection string available (HYPERDRIVE or DATABASE_URL)");
-  const adapter = new SupabaseAdapter(getSql(url)) as unknown as D1Database;
+  const base = new SupabaseAdapter(getSql(url));
+  // Every write to a reference table moves its cache version (lib/ref-cache.ts).
+  const { refWriteTracker } = await import("./lib/ref-cache");
+  const refWrites = refWriteTracker(c.env.SESSION_CACHE);
+  base.onWrite = refWrites.onWrite;
+  const adapter = base as unknown as D1Database;
   const timer = c.get("dbTimer"); // set by timingMiddleware
   c.set("DB", instrumentD1(adapter, new URL(c.req.url).pathname, timer, c.env));
   // Claude calls made while handling this request (or in its waitUntil work) are
@@ -353,7 +358,11 @@ app.use("/api/*", async (c, next) => {
   } catch {
     /* no ExecutionContext (tests): the write is not kept alive past the request */
   }
-  await aiUsageScope.run({ db: c.var.DB, waitUntil }, next);
+  try {
+    await aiUsageScope.run({ db: c.var.DB, waitUntil }, next);
+  } finally {
+    await refWrites.flush();
+  }
 });
 
 // ---------------------------------------------------------------------------

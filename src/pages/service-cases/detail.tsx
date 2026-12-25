@@ -2122,7 +2122,7 @@ function AffectedProductsPanel({
   const [search, setSearch] = useState("");
   const { data: prodResp } = useCachedJson<{
     data?: Array<{ id: string; code: string; name: string }>;
-  }>("/api/products");
+  }>("/api/products?view=list");
   const products = useMemo(() => prodResp?.data ?? [], [prodResp]);
 
   // Pull-from-source-order: a case spawned off a SO/CO can attach the order's

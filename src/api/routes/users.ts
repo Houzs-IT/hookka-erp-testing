@@ -14,7 +14,7 @@
 // around so FK references in other tables (audit logs, assignments, etc.)
 // remain valid.
 // ---------------------------------------------------------------------------
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
 import { requirePermission, requireSuperAdmin } from "../lib/rbac";
@@ -35,6 +35,9 @@ import {
   preProvisionInviteMailbox,
 } from "../lib/mail-provision";
 import { tryGetOrgId } from "../lib/tenant";
+import { refCached, REF_TTL_S } from "../lib/ref-cache";
+import { BUILD_COMMIT } from "../build-stamp";
+import { freshReads } from "../lib/db-reads";
 
 const app = new Hono<Env>();
 
@@ -228,23 +231,38 @@ app.get("/", async (c) => {
   // RBAC gate (P3.3-followup) — users:read.
   const denied = await requirePermission(c, "users", "read");
   if (denied) return denied;
-  // Make sure the org-chart columns exist before SELECT * reads them (first
-  // call on a fresh isolate adds them; later calls are a no-op).
-  await ensureUserOrgColumns(c.var.DB);
+  await seedRoleGrantsOncePerDeploy(c);
+  const data = await refCached(c, "users", ["users"], async () => {
+    // Make sure the org-chart columns exist before SELECT * reads them (first
+    // call on a fresh isolate adds them; later calls are a no-op).
+    await ensureUserOrgColumns(c.var.DB);
+    const res = await freshReads(c.var.DB)
+      .prepare("SELECT * FROM users ORDER BY createdAt DESC")
+      .all<UserRow>();
+    return (res.results ?? []).map(publicUser);
+  });
+  return c.json({ success: true, data });
+});
+
+/**
+ * The role and permission self-apply is ~70 statements that change nothing once
+ * done. One run per deploy (re-checked daily) instead of one per fresh isolate,
+ * which made this list take 63 queries.
+ */
+async function seedRoleGrantsOncePerDeploy(c: Context<Env>): Promise<void> {
+  const kv = c.env?.SESSION_CACHE;
+  const marker = `once:role-grants:${BUILD_COMMIT}`;
+  if (kv && (await kv.get(marker).catch(() => null))) return;
   // Every ORG department needs a role to assign people to. Seeded here because
   // this is the page that assigns them, and migrations are inert on deploy.
   // Additive and idempotent — never resets a role an admin has since edited.
-  await ensureOrgRoles(c.var.DB).catch(() => undefined);
+  const roles = await ensureOrgRoles(c.var.DB).then(() => true, () => false);
   // Sub-modules that used to share a parent's gate now have their own resource.
   // The grants are DERIVED from that parent, so nobody loses access on the day
   // of the change — see ensure-derived-permissions.ts.
-  await ensureDerivedPermissions(c.var.DB).catch(() => undefined);
-  const res = await c.var.DB.prepare(
-    "SELECT * FROM users ORDER BY createdAt DESC",
-  ).all<UserRow>();
-  const data = (res.results ?? []).map(publicUser);
-  return c.json({ success: true, data });
-});
+  const grants = await ensureDerivedPermissions(c.var.DB).then(() => true, () => false);
+  if (kv && roles && grants) await kv.put(marker, "1", { expirationTtl: REF_TTL_S }).catch(() => undefined);
+}
 
 // NOTE: GET /api/users/:id is registered at the bottom of this file (after the
 // invite routes). Hono's router matches routes in registration order and /:id

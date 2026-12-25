@@ -87,7 +87,7 @@ export function HubPickerSheet({ open, onClose, customerId, customerName, curren
 export type PickedProduct = { id: string; code: string; name: string; category: string; baseModel: string; sizeCode: string; sizeLabel: string; defaultSeat: string };
 
 export function ProductPickerSheet({ open, onClose, currentCode, onPick }: { open: boolean; onClose: () => void; currentCode: string; onPick: (p: PickedProduct) => void }) {
-  const { data, loading } = useCachedJson<{ data?: Row[] }>(open ? "/api/products" : null, 300);
+  const { data, loading } = useCachedJson<{ data?: Row[] }>(open ? "/api/products?view=list" : null, 300);
   const [q, setQ] = useState("");
   const hits = useMemo(() => {
     const t = q.trim().toLowerCase();

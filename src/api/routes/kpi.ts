@@ -73,6 +73,7 @@ import { employedOnParams, employedOnSql } from "../../lib/employment";
 import { prorateKpiPayoutSen } from "../lib/kpi-allowance";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
 import { todayYmdMY } from "../../lib/utils";
+import { refCached } from "../lib/ref-cache";
 import {
   newSurveyToken,
   surveyLinkUrl,
@@ -1453,14 +1454,13 @@ app.get("/people/workers", async (c) => {
 app.get("/catalog", async (c) => {
   const denied = requireSuperAdmin(c);
   if (denied) return denied;
-  await ensureKpiTables(c.var.DB);
   const role = (c.req.query("role") ?? "").toUpperCase();
-  const rules = await loadRules(c);
-  return c.json({
-    success: true,
-    data: (role ? kpisForRole(role) : KPI_CATALOG).map((d) => withRules(d, rules.get(d.key))),
-    gateCap: GATE_FAIL_CAP,
+  const data = await refCached(c, `kpi-catalog:${getOrgId(c)}:${role}`, ["kpi_rule_settings"], async () => {
+    await ensureKpiTables(c.var.DB);
+    const rules = await loadRules(c);
+    return (role ? kpisForRole(role) : KPI_CATALOG).map((d) => withRules(d, rules.get(d.key)));
   });
+  return c.json({ success: true, data, gateCap: GATE_FAIL_CAP });
 });
 
 // ---- Read / set a person's assignments ------------------------------------

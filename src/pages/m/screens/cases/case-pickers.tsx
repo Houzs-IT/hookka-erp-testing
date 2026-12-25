@@ -97,7 +97,7 @@ export function CatalogPickerSheet({
   excludeIds: string[];
   onPick: (p: CatalogProduct) => void;
 }) {
-  const { data, loading } = useCachedJson<{ data?: CatalogProduct[] }>(open ? "/api/products" : null);
+  const { data, loading } = useCachedJson<{ data?: CatalogProduct[] }>(open ? "/api/products?view=list" : null);
   const [q, setQ] = useState("");
   const hits = useMemo(() => {
     const t = q.trim().toLowerCase();

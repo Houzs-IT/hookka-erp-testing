@@ -1,0 +1,209 @@
+// The nine reference lists are cached under a version per table. Each one must
+// read fresh straight after an edit: a missed bump would serve a day-old list to
+// every form. Real routes, real SupabaseAdapter, fake postgres and KV.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { Hono } from "hono";
+import { SupabaseAdapter } from "../src/api/lib/supabase-compat.ts";
+import { refWriteTracker, writtenTables } from "../src/api/lib/ref-cache.ts";
+
+function fakeKv() {
+  const m = new Map();
+  return {
+    m,
+    async get(key, opts) {
+      const v = m.get(key);
+      if (v === undefined) return null;
+      return opts?.type === "json" ? JSON.parse(v) : v;
+    },
+    async put(key, value) {
+      m.set(key, value);
+    },
+    async delete(key) {
+      m.delete(key);
+    },
+  };
+}
+
+// Rows per table. An UPDATE of a table renames its first row.
+function fakePg(state) {
+  const log = [];
+  const unsafe = async (q, params = []) => {
+    log.push(q);
+    let rows = [];
+    const upd = /^\s*UPDATE\s+(\w+)/i.exec(q);
+    const sel = /^\s*SELECT[\s\S]*?\bFROM\s+(\w+)/i.exec(q);
+    let count = 0;
+    if (upd && params[0] === "edit" && state[upd[1]]?.[0]) {
+      state[upd[1]][0].name = state[upd[1]][0].displayName = params[1];
+      count = 1;
+    } else if (upd && params[0] === "edit") {
+      count = 1;
+    } else if (sel) {
+      rows = structuredClone(state[sel[1]] ?? []);
+      count = rows.length;
+    }
+    return Object.assign(rows, { count });
+  };
+  const sql = { unsafe, begin: async (fn) => fn({ unsafe, savepoint: (f) => f({ unsafe }) }) };
+  return { sql, log };
+}
+
+async function harness(state) {
+  const kv = fakeKv();
+  const pg = fakePg(state);
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    const writes = refWriteTracker(kv);
+    const db = new SupabaseAdapter(pg.sql);
+    db.onWrite = writes.onWrite;
+    c.set("DB", db);
+    c.set("userRole", "SUPER_ADMIN");
+    c.set("userId", "u1");
+    c.set("orgId", "hookka");
+    try {
+      await next();
+    } finally {
+      await writes.flush();
+    }
+  });
+  for (const name of ["users", "organisations", "departments", "workers", "fabrics", "suppliers", "customers", "products", "kpi"]) {
+    app.route(`/api/${name}`, (await import(`../src/api/routes/${name}.ts`)).default);
+  }
+  app.post("/edit/:table", async (c) => {
+    await c.var.DB.prepare(`UPDATE ${c.req.param("table")} SET name = ? WHERE id = ?`)
+      .bind("edit", c.req.query("name") ?? "x")
+      .run();
+    return c.json({ ok: true });
+  });
+  const env = { SESSION_CACHE: kv };
+  const get = async (path) => {
+    const res = await app.request(path, {}, env);
+    assert.equal(res.status, 200, `${path} -> ${res.status}`);
+    return res.json();
+  };
+  const edit = (table, name) => app.request(`/edit/${table}?name=${name}`, { method: "POST" }, env);
+  const reads = (table) => pg.log.filter((q) => new RegExp(`^\\s*SELECT[\\s\\S]*?\\bFROM\\s+${table}\\b`, "i").test(q)).length;
+  return { get, edit, reads, pg };
+}
+
+const row = { id: "r1", code: "C1", name: "Before", displayName: "Before", email: "a@example.test", status: "ACTIVE" };
+const LISTS = [
+  { route: "users", table: "users", also: [], first: (b) => b.data[0].displayName },
+  { route: "organisations", table: "organisations", also: ["inter_company_config"], first: (b) => b.organisations[0].name },
+  { route: "departments", table: "departments", also: [], first: (b) => b.data[0].name },
+  { route: "workers", table: "workers", also: [], first: (b) => b.data[0].name },
+  { route: "fabrics", table: "fabrics", also: [], first: (b) => b.data[0].name },
+  { route: "suppliers", table: "suppliers", also: ["supplier_materials"], first: (b) => b.data[0].name },
+  { route: "customers", table: "customers", also: ["delivery_hubs"], first: (b) => b.data[0].name },
+  { route: "products", table: "products", also: ["bom_components", "dept_working_times", "bom_templates", "product_prices"], first: (b) => b.data[0].name },
+];
+
+for (const l of LISTS) {
+  test(`/api/${l.route}: stored, and fresh on the read after an edit`, async () => {
+    const h = await harness({ [l.table]: [{ ...row }] });
+    const path = `/api/${l.route}`;
+    assert.equal(l.first(await h.get(path)), "Before");
+    const afterFirst = h.reads(l.table);
+    assert.equal(l.first(await h.get(path)), "Before");
+    assert.equal(h.reads(l.table), afterFirst, "second read comes from the store");
+    await h.edit(l.table, "After");
+    assert.equal(l.first(await h.get(path)), "After");
+    for (const t of l.also) {
+      const before = h.reads(l.table);
+      await h.edit(t, "x");
+      await h.get(path);
+      assert.ok(h.reads(l.table) > before, `a write to ${t} must empty the ${l.route} list`);
+    }
+  });
+}
+
+test("/api/kpi/catalog: stored, and read again after the rules change", async () => {
+  const h = await harness({});
+  await h.get("/api/kpi/catalog");
+  await h.get("/api/kpi/catalog");
+  assert.equal(h.reads("kpi_rule_settings"), 1);
+  await h.edit("kpi_rule_settings", "x");
+  await h.get("/api/kpi/catalog");
+  assert.equal(h.reads("kpi_rule_settings"), 2);
+});
+
+test("/api/users: the role self-apply runs once per deploy, not once per isolate", async () => {
+  const { _resetDerivedPermsMemoForTests } = await import("../src/api/lib/ensure-derived-permissions.ts");
+  const { _resetOrgRolesMemoForTests } = await import("../src/api/lib/ensure-org-roles.ts");
+  _resetDerivedPermsMemoForTests();
+  _resetOrgRolesMemoForTests();
+  const h = await harness({ users: [{ ...row }] });
+  const seeds = () => h.pg.log.filter((q) => /INSERT INTO (roles|permissions|role_permissions)\b/i.test(q)).length;
+  await h.get("/api/users");
+  const first = seeds();
+  assert.ok(first > 0);
+  _resetDerivedPermsMemoForTests(); // a new isolate
+  _resetOrgRolesMemoForTests();
+  await h.get("/api/users");
+  assert.equal(seeds(), first);
+});
+
+test("/api/products?view=list keeps every field but the three nested ones", async () => {
+  const h = await harness({
+    products: [{ ...row, seatHeightPrices: '[{"height":"24","priceSen":1}]', basePriceSen: 1, price1Sen: 2, unitM3: 3, sizeLabel: "Q" }],
+    dept_working_times: [{ productId: "r1", departmentCode: "FOAM", minutes: 5 }],
+  });
+  const full = (await h.get("/api/products")).data[0];
+  const list = (await h.get("/api/products?view=list")).data[0];
+  const omitted = ["deptWorkingTimes", "seatHeightPrices", "bomComponents"];
+  for (const f of omitted) assert.ok(f in full, `full view keeps ${f}`);
+  assert.deepEqual(list, Object.fromEntries(Object.entries(full).filter(([k]) => !omitted.includes(k))));
+});
+
+test("a write counts once it has changed something", () => {
+  assert.deepEqual(writtenTables("UPDATE departments SET shortName = 'x' WHERE code = 'FOAM'", 0), []);
+  assert.deepEqual(writtenTables("INSERT INTO public.customers (id) VALUES ($1)", 1), ["customers"]);
+  assert.deepEqual(writtenTables("DELETE FROM delivery_hubs WHERE id = $1", 2), ["delivery_hubs"]);
+  assert.deepEqual(writtenTables("WITH u AS (UPDATE users SET a = 1 RETURNING id) SELECT id FROM u", 0), ["users"]);
+  assert.deepEqual(writtenTables("SELECT * FROM users"), []);
+  assert.deepEqual(writtenTables("UPDATE job_cards SET a = 1", 3), []);
+});
+
+test("transaction and batch writes are reported after they commit; a rollback is not", async () => {
+  const pg = fakePg({});
+  const db = new SupabaseAdapter(pg.sql);
+  const seen = [];
+  db.onWrite = (q) => seen.push(q);
+  await db.transaction(async (tx) => {
+    await tx.prepare("UPDATE workers SET name = ?").bind("a").run();
+    assert.equal(seen.length, 0, "not before the commit");
+  });
+  assert.equal(seen.length, 1);
+  await db.batch([db.prepare("UPDATE suppliers SET name = ?").bind("a")]);
+  assert.equal(seen.length, 2);
+  await assert.rejects(
+    db.allOrNothing(async (tx) => {
+      await tx.prepare("UPDATE workers SET name = ?").bind("a").run();
+      throw new Error("undo");
+    }),
+  );
+  assert.equal(seen.length, 2);
+});
+
+test("a write after the response bumps at once, and a refused bump is tried again", async () => {
+  const kv = fakeKv();
+  const put = kv.put;
+  let refused = 0;
+  kv.put = async (...a) => {
+    if (!refused++) throw new Error("429");
+    return put(...a);
+  };
+  const writes = refWriteTracker(kv);
+  await writes.flush();
+  await writes.onWrite("UPDATE users SET a = 1", 1);
+  assert.ok(kv.m.has("ref:ver:users"));
+  assert.equal(refused, 2);
+});
+
+test("the Worker hands every request's writes to the tracker", () => {
+  const src = readFileSync(new URL("../src/api/worker.ts", import.meta.url), "utf8");
+  assert.match(src, /base\.onWrite = refWrites\.onWrite;/);
+  assert.match(src, /finally \{\s+await refWrites\.flush\(\);/);
+});
