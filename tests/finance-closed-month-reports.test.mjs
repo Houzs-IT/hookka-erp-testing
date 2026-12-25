@@ -14,8 +14,16 @@ const { default: accountingApp } = await import(src("src/api/routes/accounting.t
 
 // A database that keeps closed_month_reports and answers the source signature.
 function makeDb() {
-  const state = { rows: new Map(), max: "2026-01-01T00:00:00.000Z", count: 10, posted: false, computed: 0 };
+  const state = { rows: new Map(), max: "2026-01-01T00:00:00.000Z", count: 10, posted: false, computed: 0, legs: [] };
   const rowsFor = (sql) => {
+    // The ledger: what the key reads, and the legs the statement replays.
+    if (/COUNT\(\*\) AS n.*FROM ledger_journal_entries/.test(sql)) return [{ n: state.legs.length, h: 0, p: state.legs.at(-1)?.postedAt ?? null }];
+    if (/description FROM ledger_journal_entries WHERE hidden = 0/.test(sql)) return state.legs;
+    if (/FROM chart_of_accounts/.test(sql))
+      return [
+        { code: "BANK", name: "Bank", type: "ASSET", specialAccountType: "SBK", parentCode: null },
+        { code: "EXP", name: "Office expense", type: "EXPENSE", specialAccountType: null, parentCode: null },
+      ];
     if (/FROM raw_materials/.test(sql)) return [{ id: "rm-1", itemCode: "FAB-1", itemGroup: "B.M-FABR" }];
     if (/FROM cost_ledger WHERE orgId = \? AND type IN/.test(sql))
       return [
@@ -30,7 +38,7 @@ function makeDb() {
     const all = async () => {
       if (sql.includes("FROM closed_month_reports")) return { results: state.rows.has(args[1]) ? [state.rows.get(args[1])] : [] };
       if (sql.includes("information_schema")) return { results: [{ tableName: "cost_ledger", columnName: "created_at" }] };
-      if (sql.includes("AS t")) return { results: [{ t: state.max, n: state.count }] };
+      if (sql.includes("AS t,")) return { results: [{ t: state.max, n: state.count }] };
       if (/FROM cost_ledger WHERE orgId = \? AND type IN/.test(sql)) state.computed++;
       return { results: rowsFor(sql) };
     };
@@ -43,7 +51,10 @@ function makeDb() {
           const [, cacheKey, data, builtFrom, builtAt, sourceRows] = args;
           state.rows.set(cacheKey, { data, builtFrom, builtAt, sourceRows });
         }
-        if (/DELETE FROM closed_month_reports/.test(sql)) state.rows.clear();
+        if (/DELETE FROM closed_month_reports/.test(sql)) {
+          const prefix = /cache_key LIKE \?/.test(sql) ? args[1].slice(0, -1) : "";
+          for (const k of [...state.rows.keys()]) if (k.startsWith(prefix)) state.rows.delete(k);
+        }
         return { success: true, meta: { changes: 0 } };
       },
     };
@@ -92,6 +103,19 @@ test("a write to a source table rebuilds the stored month before answering", asy
   const after = await call(db, "/stock-summary?period=2026-01");
   assert.equal(before.body.data.posted, false);
   assert.equal(after.body.data.posted, true);
+});
+
+test("a journal posted into a stored month is in the next statement", async () => {
+  const { db, state } = makeDb();
+  const before = await call(db, "/cashflow-statement?period=2026-01");
+  // Posting adds ledger rows only: the source signature stays as it was.
+  const leg = { sourceType: "manual", sourceId: "jv-1", postedAt: "2026-01-10", description: "" };
+  state.legs.push({ ...leg, accountCode: "EXP", debitSen: 700, creditSen: 0 }, { ...leg, accountCode: "BANK", debitSen: 0, creditSen: 700 });
+  const after = await call(db, "/cashflow-statement?period=2026-01");
+  assert.equal(after.status, 200, JSON.stringify(after.body));
+  assert.doesNotMatch(JSON.stringify(before.body), /Office expense/);
+  assert.match(JSON.stringify(after.body), /Office expense/);
+  assert.equal(state.rows.size, 1, "the older copy is gone");
 });
 
 test("a change to a report setting drops the stored months", async () => {

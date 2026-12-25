@@ -37,7 +37,8 @@ import { parseDebtorCode } from "../../lib/debtor";
 import { depreciationUndoBlock, depreciationUndoLegs } from "../../lib/fixed-asset-undo";
 import { invoiceIssuedSen, splitOutstandingByNotes, sumIssuedNotesByInvoice } from "../../lib/invoice-notes";
 import { sharedReads } from "../lib/shared-reads";
-import { closedMonthReport, CLOSED_MONTH_TABLE } from "../lib/closed-month";
+import { freshReads } from "../lib/db-reads";
+import { closedMonthReport, isClosedPeriod, CLOSED_MONTH_TABLE } from "../lib/closed-month";
 import { ifAbsent } from "../lib/absent-schema";
 import { asAtNow, notesAfter, otherPartyPaymentsAfter, owedAt, receiptsAfter, receiptsAheadOf, supplierPaymentsAfter, supplierPaymentsAheadOf } from "../lib/aging-as-at";
 import { defaultPnlBucket, pnlBucketFor } from "../../lib/pnl-bucket";
@@ -197,6 +198,8 @@ const REPORT_SETTING_WRITES: readonly RegExp[] = [
   /^\/stock-take$/, /^\/fg-valuation-mode$/, /^\/rm-valuation-mode$/, /^\/material-opening-stock$/,
   /^\/opening-balance(\/.*)?$/, /^\/opening-date$/,
   /^\/year-close$/, /^\/fiscal-years\/.+$/, /^\/stock\/close-post$/, /^\/cashflow\/map$/,
+  // Moves ledger rows to another account in place: the ledger's counts stay.
+  /^\/trade-finance\/interest-account-repoint$/,
 ];
 app.use("*", async (c, next) => {
   await next();
@@ -9702,18 +9705,31 @@ const closedReportSources = (): readonly string[] => [
     "consignment_orders", "consignment_items", "consignment_notes", "delivery_order_items",
   ]),
 ];
-function closedReport<T extends Record<string, unknown>>(
+// The probe reads only updated_at / created_at and the ledger has neither, so
+// its row count, hidden count and newest posting are part of the copy's key.
+async function closedReport<T extends Record<string, unknown>>(
   c: AccountingCtx,
   report: string,
   period: string,
   compute: (db: D1Database) => Promise<T>,
 ): Promise<T> {
-  // v: bump when the answer's shape or meaning changes (the probe cannot see code).
+  const orgId = getOrgId(c);
+  const todayYmd = todayYmdMY();
+  if (!isClosedPeriod(period, todayYmd)) return compute(c.var.DB);
+  const ledger = await freshReads(c.var.DB)
+    .prepare("SELECT COUNT(*) AS n, COALESCE(SUM(hidden), 0) AS h, MAX(postedAt) AS p FROM ledger_journal_entries WHERE orgId = ?")
+    .bind(orgId)
+    .first<{ n: number; h: number; p: string | null }>();
   return closedMonthReport(
     c.var.DB,
-    getOrgId(c),
-    { report, period, params: { v: "1" }, sourceTables: closedReportSources(), todayYmd: todayYmdMY() },
-    compute,
+    orgId,
+    // v: bump when the answer's shape or meaning changes (the probe cannot see code).
+    { report, period, params: { v: "1", ledger: `${ledger?.n}:${ledger?.h}:${ledger?.p}` }, sourceTables: closedReportSources(), todayYmd },
+    async (db) => {
+      // The copy kept for an earlier state of the ledger is never read again.
+      await db.prepare(`DELETE FROM ${CLOSED_MONTH_TABLE} WHERE org_id = ? AND cache_key LIKE ?`).bind(orgId, `${report}:${period}:%`).run();
+      return compute(db);
+    },
   );
 }
 
