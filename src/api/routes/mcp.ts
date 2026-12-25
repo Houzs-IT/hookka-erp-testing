@@ -1712,7 +1712,12 @@ async function proposeChangeStep(c: Context<Env>, id: McpIdentity, token: string
   }
   const o = await proposeChange(actionDeps(c, id, token), tool, args);
   if (!o.ok && draft !== undefined) return { result: text(JSON.stringify({ proposed: false, draft, why: o.text })), status: 200, target: o.target, note: "not proposed" };
-  if (!o.ok) return { result: text(o.text, true), status: o.status, target: o.target, note: "" };
+  if (!o.ok) {
+    // The sentence is for the person; the field codes the AI needs to try again go beside it, not in it.
+    const result = text(o.text, true);
+    if (o.ai) result.content.push({ type: "text", text: JSON.stringify({ forTheAiOnly: o.ai }) });
+    return { result, status: o.status, target: o.target, note: "" };
+  }
   const high = o.tier === "high";
   return {
     result: text(

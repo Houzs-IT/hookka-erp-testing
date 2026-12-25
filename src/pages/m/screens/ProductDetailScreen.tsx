@@ -22,6 +22,7 @@
 //   • BOM / files / history — the same reads and the same upload call as the
 //                   generic detail. No BOM "Active" status (not in the data).
 // ===========================================================================
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -851,13 +852,13 @@ function FilesSection({ filesUrl, productId, files }: { filesUrl: string | null;
       const resp = await fetch("/api/files", { method: "POST", body: fd, credentials: "include" });
       const json = (await resp.json()) as { success?: boolean; error?: string };
       if (!resp.ok || !json.success) {
-        setStatus({ kind: "err", text: json.error || `Upload failed (${resp.status})` });
+        setStatus({ kind: "err", text: serverWords(json.error, resp.status, "Upload failed") });
       } else {
         setStatus({ kind: "ok", text: "Uploaded." });
         if (filesUrl) refreshOne(filesUrl);
       }
     } catch (err) {
-      setStatus({ kind: "err", text: (err as Error).message || "Upload failed" });
+      setStatus({ kind: "err", text: humanizeError(err, "Upload failed") });
     } finally {
       setUploading(false);
       if (inputRef.current) inputRef.current.value = "";

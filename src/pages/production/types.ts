@@ -5,7 +5,7 @@
 export type JobCard = {
   id: string; departmentId: string; departmentCode: string; departmentName: string; sequence: number;
   status: "WAITING"|"IN_PROGRESS"|"PAUSED"|"COMPLETED"|"TRANSFERRED"|"BLOCKED";
-  dueDate: string; prerequisiteMet: boolean;
+  dueDate: string; prerequisiteMet?: boolean;
   pic1Id: string|null; pic1Name: string; pic2Id: string|null; pic2Name: string;
   completedDate: string|null; estMinutes: number; actualMinutes: number|null;
   category: string; productionTimeMinutes: number; overdue: string;
@@ -40,6 +40,10 @@ export type JobCard = {
   // every other dept. Drives the FAB_CUT dept page's Fabric Usage column.
   // Optional: legacy cached payloads predate this field.
   fabricUsageMeters?: number;
+  /** The dead-stock piece that completed this step (its code), when no worker did. */
+  fromSpare?: string;
+  /** A finished piece from stock: the day the order took it. completedDate is empty then. */
+  fromSpareOn?: string;
 };
 
 export type ProductionOrder = {
@@ -141,6 +145,7 @@ export type DeptSched = {
   // already COMPLETED or TRANSFERRED. When true, the cell's date picker
   // is disabled — the operator must un-complete the downstream dept first.
   locked: boolean;
+  fromDeadStock?: boolean;
 };
 export type DeptRow = {
   id: string;            // `${po.id}:${jc.id}`
@@ -212,6 +217,7 @@ export type DeptRow = {
   // rows by sent-state. Without this the filter sees only the
   // ISO-timestamp string and dumps every row into "(blank)".
   sent: "Yes" | "No";
+  workOrderNo?: string;  // production order (PRD-…) this card is on
   // Predicted fabric meters for this WIP, computed server-side by
   // walking the parent PO's BOM template (bom_templates.wipComponents)
   // and summing FAB_CUT-node fabric materials × node.quantity ×
@@ -219,6 +225,9 @@ export type DeptRow = {
   // every other dept. Drives the FAB_CUT dept page's Fabric Usage
   // column.
   fabricUsage: number;
+  fromDeadStock?: boolean;
+  /** The whole order is a finished piece from stock: the date and PIC cannot be edited. */
+  finishedFromStock?: boolean;
   // HK-0036 Fab Cut Layout / Metres columns (set on the Fab Cut tab only).
   layout?: string;
   layoutMetres?: number | "";

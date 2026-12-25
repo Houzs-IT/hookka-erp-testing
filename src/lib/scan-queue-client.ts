@@ -16,6 +16,7 @@
  * can ignore the duplicate. CSRF token is attached automatically by the
  * global window.fetch patch in src/lib/api-client.ts.
  */
+import { humanizeError, httpWords } from "./humanize-error";
 export async function postScanQueueConsume(
   rowId: string,
   docIdx?: number,
@@ -41,7 +42,7 @@ export async function postScanQueueConsume(
     }
     return { ok: true, status: res.status };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Network error" };
+    return { ok: false, error: humanizeError(e) };
   }
 }
 
@@ -106,7 +107,7 @@ export async function uploadSourceDoc(
         `/api/scan-queue/${encodeURIComponent(origin.rowId)}/bytes`,
         { credentials: "include" },
       );
-      if (!bytesRes.ok) throw new Error(`source bytes HTTP ${bytesRes.status}`);
+      if (!bytesRes.ok) throw new Error(`The scanned file could not be read. ${httpWords(bytesRes.status)}`);
       blob = await bytesRes.blob();
       // The bytes endpoint sets Content-Disposition with the row's filename.
       const disposition = bytesRes.headers.get("Content-Disposition") || "";
@@ -126,7 +127,7 @@ export async function uploadSourceDoc(
       credentials: "include",
       body: fd,
     });
-    if (!upRes.ok) throw new Error(`file upload HTTP ${upRes.status}`);
+    if (!upRes.ok) throw new Error(`The file could not be saved. ${httpWords(upRes.status)}`);
     const upJson = (await upRes.json().catch(() => null)) as {
       success?: boolean;
       data?: { id?: string };

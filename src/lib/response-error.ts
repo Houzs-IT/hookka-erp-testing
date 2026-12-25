@@ -10,13 +10,14 @@
 //
 // It does NOT decide what is safe to show: `toast.error` already runs every
 // message through `humanizeError`, which keeps a clean backend sentence and
-// swaps a technical one (or the "(HTTP 500)" fallback) for a friendly line.
+// swaps a technical one for a friendly line.
 //
 // Reads a CLONE of the response, so a caller that still wants the body can
 // read it afterwards.
 // ---------------------------------------------------------------------------
 
 /** Extract `error` / `message` from an already-parsed response body. */
+import { serverWords } from "./humanize-error";
 export function bodyErrorText(body: unknown): string {
   if (!body || typeof body !== "object") return "";
   const b = body as { error?: unknown; message?: unknown };
@@ -27,7 +28,7 @@ export function bodyErrorText(body: unknown): string {
 
 /**
  * The message to show for a failed response: the server's `error` field when
- * it sent one, else `"<fallback> (HTTP <status>)"`.
+ * it sent one, else the fallback and what to do about it.
  */
 export async function responseErrorMessage(res: Response, fallback: string): Promise<string> {
   let body: unknown = null;
@@ -36,5 +37,5 @@ export async function responseErrorMessage(res: Response, fallback: string): Pro
   } catch {
     /* non-JSON body (proxy error page, empty 204) — fall through */
   }
-  return bodyErrorText(body) || `${fallback} (HTTP ${res.status})`;
+  return bodyErrorText(body) || serverWords("", res.status, fallback);
 }

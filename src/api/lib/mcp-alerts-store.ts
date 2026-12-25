@@ -29,6 +29,9 @@ import {
   ALERTS_CONFIG,
   FINANCE_ROLES,
   PURCHASER_ROLES,
+  SALES_COVER_ROLES,
+  SALES_DESK_ROLES,
+  SERVICE_DESK_ROLES,
   addDaysIso,
   alertText,
   daysBetween,
@@ -174,6 +177,11 @@ export async function loadPeople(db: Db): Promise<Map<string, Recipient>> {
 /** Active people with one of these roles IN THIS ORG (the role fallback never crosses tenants). */
 const idsWithRole = (people: ReadonlyMap<string, Recipient>, roles: readonly string[], org: string): string[] =>
   [...people.values()].filter((p) => p.active && roles.includes(p.role) && orgOf(p) === org).map((p) => p.userId);
+/** Is this a person who can be told: a known, active account of this org. */
+const canBeTold = (people: ReadonlyMap<string, Recipient>, id: string, org: string): boolean => {
+  const p = people.get(id);
+  return !!p && p.active && orgOf(p) === org;
+};
 const rowOrg = (r: Row): string => s(r, "orgId", "org_id", "orgid") || DEFAULT_ORG;
 /** "AND org_id = ?" when the caller narrows to one org (my_alerts), else nothing. */
 const orgSql = (org: string | null) => (org ? " AND org_id = ?" : "");
@@ -205,7 +213,7 @@ async function customerOwners(db: Db, customerIds: string[]): Promise<Map<string
   return out;
 }
 
-export async function loadSoOverdue(db: Db, today: string, org: string | null = null): Promise<AlertItem[]> {
+export async function loadSoOverdue(db: Db, today: string, people: ReadonlyMap<string, Recipient>, org: string | null = null): Promise<AlertItem[]> {
   const r = await db
     .prepare(
       `SELECT id, org_id, company_so_id, company_so, customer_id, customer_name, status, hookka_expected_dd, total_sen
@@ -237,7 +245,7 @@ export async function loadSoOverdue(db: Db, today: string, org: string | null = 
       amountSen: num(x, "totalSen", "total_sen"),
       detail: `expected ${due}`,
       link: `/sales/${encodeURIComponent(id)}`,
-      to: owner ? [owner] : [],
+      to: canBeTold(people, owner, rowOrg(x)) ? [owner] : idsWithRole(people, owner ? SALES_COVER_ROLES : SALES_DESK_ROLES, rowOrg(x)),
     };
   });
 }
@@ -370,7 +378,7 @@ export async function loadArUnpaid(db: Db, today: string, people: ReadonlyMap<st
   });
 }
 
-export async function loadServiceOverdue(db: Db, nowMs: number, org: string | null = null): Promise<AlertItem[]> {
+export async function loadServiceOverdue(db: Db, nowMs: number, people: ReadonlyMap<string, Recipient>, org: string | null = null): Promise<AlertItem[]> {
   const sla = (await loadServiceSla(db, nowMs)).filter((r) => r.overdue > 0).slice(0, ALERTS_CONFIG.maxItemsPerType);
   if (!sla.length) return [];
   const extra = await inChunks(sla.map((r) => r.id), async (chunk, ph) =>
@@ -396,7 +404,7 @@ export async function loadServiceOverdue(db: Db, nowMs: number, org: string | nu
       amountSen: null,
       detail: `${c.stage} for ${c.inStage} days (target ${c.target})`,
       link: `/service-cases/${encodeURIComponent(c.id)}`,
-      to: caseOwner ? [caseOwner] : [],
+      to: canBeTold(people, caseOwner, rowOrg(x)) ? [caseOwner] : idsWithRole(people, SERVICE_DESK_ROLES, rowOrg(x)),
     };
   });
   return org ? out.filter((i) => i.orgId === org) : out;
@@ -421,11 +429,11 @@ export async function loadAlertItems(
       problems.push(`${t}: ${(e instanceof Error ? e.message : String(e)).slice(0, 120)}`);
     }
   };
-  await run("so_overdue", () => loadSoOverdue(db, today, org));
+  await run("so_overdue", () => loadSoOverdue(db, today, people, org));
   await run("po_late", () => loadPoLate(db, today, people, org));
   await run("stock_low", () => loadStockLow(db, people, org));
   await run("ar_unpaid", () => loadArUnpaid(db, today, people, org));
-  await run("svc_overdue", () => loadServiceOverdue(db, nowMs, org));
+  await run("svc_overdue", () => loadServiceOverdue(db, nowMs, people, org));
   return { items, problems };
 }
 

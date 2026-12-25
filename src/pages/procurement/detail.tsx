@@ -1,3 +1,4 @@
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { bindingIdForLine, cheapestBinding, uniqueSkuOptions } from "@/lib/cheapest-binding";
 import { todayYmdMY } from "@/lib/utils";
 import { useMemo, useState, useCallback, lazy, Suspense } from "react";
@@ -317,7 +318,7 @@ export default function PurchaseOrderDetailPage() {
         if (res.status === 412 && data.requiresGrn) {
           toast.error(data.error || "Create + post a GRN before marking received");
         } else {
-          toast.error(data.error || `Failed to advance status (HTTP ${res.status})`);
+          toast.error(serverWords(data.error, res.status, "Failed to advance status"));
         }
         return;
       }
@@ -325,7 +326,7 @@ export default function PurchaseOrderDetailPage() {
       invalidateCachePrefix("/api/grn");
       fetchPO();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Network error advancing status");
+      toast.error(humanizeError(err));
     }
   };
 
@@ -452,7 +453,7 @@ export default function PurchaseOrderDetailPage() {
       });
       const body = await res.json().catch(() => ({})) as { success?: boolean; error?: string };
       if (!res.ok || !body.success) {
-        toast.error(body.error || `Failed to save (HTTP ${res.status})`);
+        toast.error(serverWords(body.error, res.status, "Failed to save"));
         return;
       }
       invalidateCachePrefix("/api/purchase-orders");
@@ -461,7 +462,7 @@ export default function PurchaseOrderDetailPage() {
       toast.success("Purchase order updated");
       setEditing(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Network error saving PO");
+      toast.error(humanizeError(err));
     } finally {
       setSaving(false);
     }
@@ -492,7 +493,7 @@ export default function PurchaseOrderDetailPage() {
       });
       const body = await res.json().catch(() => ({})) as { success?: boolean; error?: string };
       if (!res.ok || !body.success) {
-        toast.error(body.error || `Failed to ${closeShort ? "close" : "cancel"} (HTTP ${res.status})`);
+        toast.error(serverWords(body.error, res.status, `Failed to ${closeShort ? "close" : "cancel"}`));
         return;
       }
       invalidateCachePrefix("/api/purchase-orders");
@@ -502,7 +503,7 @@ export default function PurchaseOrderDetailPage() {
       setShowCancelModal(false);
       setCancelReason("");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Network error cancelling PO");
+      toast.error(humanizeError(err));
     } finally {
       setCancelling(false);
     }
@@ -527,7 +528,7 @@ export default function PurchaseOrderDetailPage() {
       });
       const body = await res.json().catch(() => ({})) as { success?: boolean; error?: string };
       if (!res.ok || !body.success) {
-        toast.error(body.error || `Failed to delete (HTTP ${res.status})`);
+        toast.error(serverWords(body.error, res.status, "Failed to delete"));
         return;
       }
       invalidateCachePrefix("/api/purchase-orders");
@@ -535,7 +536,7 @@ export default function PurchaseOrderDetailPage() {
       toast.success(`PO ${po.poNo} deleted`);
       navigate("/procurement");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Network error deleting PO");
+      toast.error(humanizeError(err));
     } finally {
       setDeleting(false);
     }
@@ -571,7 +572,7 @@ export default function PurchaseOrderDetailPage() {
       }
       setEmailDraft(draft);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not prepare the email");
+      toast.error(humanizeError(err, "Could not prepare the email"));
     } finally {
       setEmailing(false);
     }

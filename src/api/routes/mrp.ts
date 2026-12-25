@@ -18,11 +18,13 @@
 // allRuns so the UI still renders the "no runs yet" state. POST computes
 // everything on the fly and returns the freshly-built MRPRun.
 // ---------------------------------------------------------------------------
+import { isTransientDbError } from "../lib/supabase-compat";
 import { Hono } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
+import { claimRefresh } from "../lib/snapshot";
 import {
   expandMaterialQty,
   parseMaterialScaling,
@@ -427,7 +429,8 @@ app.get("/plan", async (c) => {
     // Never a silent empty plan: a failed calculation must look failed.
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[mrp/plan] failed", msg);
-    return c.json({ success: false, error: `MRP calculation failed: ${msg}` }, 500);
+    // 503 = a dropped connection: the screen asks again by itself.
+    return c.json({ success: false, error: `MRP calculation failed: ${msg}` }, isTransientDbError(err) ? 503 : 500);
   }
 });
 
@@ -514,9 +517,38 @@ app.get("/plan-check", async (c) => {
 // key has nothing left to issue (no BOM materials, or already deducted).
 type StockStatusBody = { calculatedAt: string; data: Record<string, "READY" | "WAITING_PO" | "SHORT"> };
 const STOCK_STATUS_TTL_S = 600;
+// Kept longer than it counts as current: the old copy is served while one
+// request rebuilds it.
+const STOCK_STATUS_KEEP_S = 3600;
 const STOCK_STATUS_KV_KEY = "mrp:stock-status:v3";
 let stockStatusMemo: { at: number; body: StockStatusBody } | null = null;
-let stockStatusInflight: Promise<StockStatusBody> | null = null;
+// Raised when new POs drop the copy: a build that began before must not store.
+let stockStatusEpoch = 0;
+const stockStatusRefreshes = new Map<string, number>();
+
+async function buildStockStatus(db: D1Database): Promise<StockStatusBody> {
+  const plan = await buildMrpPlan(db);
+  const rank = { READY: 0, WAITING_PO: 1, SHORT: 2 } as const;
+  const byWip: Record<string, "READY" | "WAITING_PO" | "SHORT"> = {};
+  for (const m of plan.materials) {
+    for (const o of m.orders) {
+      // Per WIP per consuming dept: a department's row shows only the
+      // materials THAT department issues (owner 2026-11-25 chose 「只看自己
+      // 部门的料」 — before, Wood Cut rows showed the WIP's fabric status).
+      const k = `${o.productionOrderId}|${o.wipKey}|@${o.dept}`;
+      const cur = byWip[k];
+      if (!cur || rank[o.status] > rank[cur]) byWip[k] = o.status;
+      // Per order per consuming dept ("poId|@FAB_CUT"): the Fab Cut sheet's
+      // merged rows carry their own wipKey ("poId::model::fabric::FAB_CUT"),
+      // which never equals a BOM WIP key, so every Fab Cut row showed "—"
+      // (owner 2026-11-25 「stocks全部是-？」).
+      const dk = `${o.productionOrderId}|@${o.dept}`;
+      const dcur = byWip[dk];
+      if (!dcur || rank[o.status] > rank[dcur]) byWip[dk] = o.status;
+    }
+  }
+  return { calculatedAt: plan.calculatedAt, data: byWip };
+}
 
 // POST /api/mrp/proceed-po — Proceed PO in ONE server call (owner 2026-11-24
 // 「开 PO 改成服务器一次开完」, as Houzs' /from-sos). The browser sends only
@@ -655,6 +687,7 @@ app.post("/proceed-po", idempotent(), async (c) => {
     if (!r.ok) return c.json({ success: false, error: r.error }, 400);
     // The Production Tracking Stock column must see the new POs at once.
     stockStatusMemo = null;
+    stockStatusEpoch++;
     try {
       await c.env.SESSION_CACHE?.delete(STOCK_STATUS_KV_KEY);
     } catch {
@@ -671,62 +704,60 @@ app.get("/stock-status", async (c) => {
   if (denied) return denied;
   try {
     // Load guard (2026-11-24): Production Tracking calls this on every sheet
-    // load, and a full MRP build is heavy. Serve a cached result (per isolate,
-    // then KV) for STOCK_STATUS_TTL_S and let only ONE build run at a time per
-    // isolate, so many open tabs never stack full MRP builds on the database.
+    // load, and a full MRP build is heavy. Serve the copy (per isolate, then KV)
+    // for STOCK_STATUS_TTL_S; after that still serve it while ONE request
+    // rebuilds. With no copy each request builds its own: waiting on another
+    // person's build hangs when that person leaves (docs/BUG-CLASSES.md C9).
     const now = Date.now();
-    if (stockStatusMemo && now - stockStatusMemo.at < STOCK_STATUS_TTL_S * 1000) {
-      return c.json({ success: true, cached: true, ...stockStatusMemo.body });
-    }
+    const db = c.var.DB;
     const kv = c.env.SESSION_CACHE;
-    if (kv) {
+    const isCurrent = (m: { at: number }) => now - m.at < STOCK_STATUS_TTL_S * 1000;
+    let copy = stockStatusMemo;
+    if (kv && !(copy && isCurrent(copy))) {
       try {
-        const hit = await kv.get(STOCK_STATUS_KV_KEY, "json");
-        if (hit) {
-          stockStatusMemo = { at: now, body: hit as StockStatusBody };
-          return c.json({ success: true, cached: true, ...(hit as StockStatusBody) });
-        }
+        // KV decides: no entry means the copy was dropped for new POs.
+        const hit = (await kv.get(STOCK_STATUS_KV_KEY, "json")) as StockStatusBody | null;
+        copy = hit ? { at: Date.parse(hit.calculatedAt) || 0, body: hit } : null;
+        if (copy) stockStatusMemo = copy;
       } catch {
-        /* KV miss / outage → compute */
+        copy = null; /* KV outage → compute */
       }
     }
-    if (!stockStatusInflight) {
-      const db = c.var.DB;
-      stockStatusInflight = (async (): Promise<StockStatusBody> => {
-        const plan = await buildMrpPlan(db);
-        const rank = { READY: 0, WAITING_PO: 1, SHORT: 2 } as const;
-        const byWip: Record<string, "READY" | "WAITING_PO" | "SHORT"> = {};
-        for (const m of plan.materials) {
-          for (const o of m.orders) {
-            // Per WIP per consuming dept: a department's row shows only the
-            // materials THAT department issues (owner 2026-11-25 chose 「只看自己
-            // 部门的料」 — before, Wood Cut rows showed the WIP's fabric status).
-            const k = `${o.productionOrderId}|${o.wipKey}|@${o.dept}`;
-            const cur = byWip[k];
-            if (!cur || rank[o.status] > rank[cur]) byWip[k] = o.status;
-            // Per order per consuming dept ("poId|@FAB_CUT"): the Fab Cut sheet's
-            // merged rows carry their own wipKey ("poId::model::fabric::FAB_CUT"),
-            // which never equals a BOM WIP key, so every Fab Cut row showed "—"
-            // (owner 2026-11-25 「stocks全部是-？」).
-            const dk = `${o.productionOrderId}|@${o.dept}`;
-            const dcur = byWip[dk];
-            if (!dcur || rank[o.status] > rank[dcur]) byWip[dk] = o.status;
-          }
+    if (copy && isCurrent(copy)) {
+      return c.json({ success: true, cached: true, ...copy.body });
+    }
+    const rebuild = async (): Promise<StockStatusBody> => {
+      const epoch = stockStatusEpoch;
+      const body = await buildStockStatus(db);
+      if (epoch !== stockStatusEpoch) return body;
+      stockStatusMemo = { at: Date.now(), body };
+      if (kv) {
+        try {
+          await kv.put(STOCK_STATUS_KV_KEY, JSON.stringify(body), { expirationTtl: STOCK_STATUS_KEEP_S });
+        } catch {
+          /* best effort */
         }
-        return { calculatedAt: plan.calculatedAt, data: byWip };
-      })().finally(() => {
-        stockStatusInflight = null;
-      });
-    }
-    const body = await stockStatusInflight;
-    stockStatusMemo = { at: Date.now(), body };
-    if (kv) {
-      try {
-        await kv.put(STOCK_STATUS_KV_KEY, JSON.stringify(body), { expirationTtl: STOCK_STATUS_TTL_S });
-      } catch {
-        /* best effort */
       }
+      return body;
+    };
+    let waitUntil: ((p: Promise<unknown>) => void) | undefined;
+    try {
+      waitUntil = c.executionCtx.waitUntil.bind(c.executionCtx);
+    } catch {
+      /* no Worker runtime: build now */
     }
+    if (copy && waitUntil && now - copy.at < STOCK_STATUS_KEEP_S * 1000) {
+      const done = claimRefresh(stockStatusRefreshes, STOCK_STATUS_KV_KEY);
+      if (done) {
+        waitUntil(
+          rebuild()
+            .catch((e) => console.warn("[stock-status] refresh failed", e))
+            .finally(done),
+        );
+      }
+      return c.json({ success: true, cached: true, stale: true, ...copy.body });
+    }
+    const body = await rebuild();
     return c.json({ success: true, ...body });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

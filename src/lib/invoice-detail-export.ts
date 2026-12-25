@@ -10,6 +10,7 @@
 // somewhere a test can reach them.
 // ---------------------------------------------------------------------------
 
+import { humanizeError, httpWords } from "./humanize-error";
 import {
   buildInvoiceDetailListingAoa,
   type InvoiceDetailDoc,
@@ -49,7 +50,7 @@ export type DetailExportDeps = {
 
 const defaultFetchJson = async (url: string): Promise<unknown> => {
   const res = await fetch(url, { credentials: "include" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new Error(httpWords(res.status));
   return res.json();
 };
 
@@ -94,7 +95,7 @@ async function forEachPaced<R extends { id?: string | null }, D>(
   return out;
 }
 
-const failNote = (e: unknown) => `EXPORT FAILED — ${e instanceof Error ? e.message : "unknown"}`;
+const failNote = (e: unknown) => `EXPORT FAILED — ${humanizeError(e)}`;
 
 /**
  * Fetch every line of every invoice given, and map it to the export rows.

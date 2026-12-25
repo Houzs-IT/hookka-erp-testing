@@ -7,6 +7,8 @@
 // ---------------------------------------------------------------------------
 import type { Env } from "../worker";
 import { timedFn } from "./step-timing";
+import { loadPartStockOrderIds } from "./work-order-tables";
+import { ensureSpareWipTables } from "./spare-wip-store";
 import { prepareProduction, type PreparedProduction, type PsJobCard, type PsLine, type PsOrder } from "../../lib/production-stock";
 
 const num = (v: unknown) => Number(v) || 0;
@@ -27,14 +29,15 @@ async function loadPreparedProductionUntimed(
   db: Env["Variables"]["DB"],
   floorIso: string | null,
 ): Promise<PreparedProduction> {
-  const [poRes, jcRes, soRes, coRes, doRes, cnRes] = await Promise.all([
+  await ensureSpareWipTables(db);
+  const [poRes, jcRes, soRes, coRes, doRes, cnRes, spareRes] = await Promise.all([
     db.prepare(
       `SELECT id, poNo, status, completedDate, quantity, itemCategory, productCode, productName,
               salesOrderId, consignmentOrderId, lineNo
          FROM production_orders`,
     ).all<Record<string, unknown>>(),
     db.prepare(
-      `SELECT productionOrderId, status, completedDate, productionTimeMinutes, estMinutes FROM job_cards`,
+      `SELECT id, productionOrderId, status, completedDate, productionTimeMinutes, estMinutes FROM job_cards`,
     ).all<Record<string, unknown>>(),
     db.prepare(`SELECT salesOrderId, lineNo, productCode, unitPriceSen FROM sales_order_items`).all<Record<string, unknown>>(),
     db.prepare(`SELECT consignmentOrderId, lineNo, productCode, unitPriceSen FROM consignment_order_items`)
@@ -54,9 +57,14 @@ async function loadPreparedProductionUntimed(
         WHERE ci.productionOrderId IS NOT NULL AND ci.productionOrderId <> '' AND cn.status <> 'CANCELLED'`,
     ).all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
+    // Not caught: without it a spare piece would count as work done.
+    db.prepare(`SELECT job_card_id FROM spare_wip_use_cards WHERE active = 1`).all<Record<string, unknown>>(),
   ]);
 
-  const orders: PsOrder[] = (poRes.results ?? []).map((r) => ({
+  // An extra part made for stock (a webbed frame) is never a finished product,
+  // so it takes no part in this valuation.
+  const partStock = await loadPartStockOrderIds(db);
+  const orders: PsOrder[] = (poRes.results ?? []).filter((r) => !partStock.has(String(r.id ?? ""))).map((r) => ({
     id: String(r.id ?? ""),
     poNo: str(pick(r, "poNo", "po_no")),
     status: String(r.status ?? ""),
@@ -69,6 +77,7 @@ async function loadPreparedProductionUntimed(
     consignmentOrderId: str(pick(r, "consignmentOrderId", "consignment_order_id")),
     lineNo: (() => { const v = pick(r, "lineNo", "line_no"); return v === null || v === undefined ? null : Number(v); })(),
   }));
+  const fromSpare = new Set((spareRes.results ?? []).map((r) => String(pick(r, "jobCardId", "job_card_id") ?? "")));
   // Standard minutes: the card's production time, its estimate when unset.
   const jobCards: PsJobCard[] = (jcRes.results ?? []).map((r) => {
     const std = num(pick(r, "productionTimeMinutes", "production_time_minutes"));
@@ -77,6 +86,7 @@ async function loadPreparedProductionUntimed(
       status: String(r.status ?? ""),
       completedDate: str(pick(r, "completedDate", "completed_date")),
       minutes: std > 0 ? std : num(pick(r, "estMinutes", "est_minutes")),
+      fromSpare: fromSpare.has(String(r.id ?? "")),
     };
   });
   const line = (r: Record<string, unknown>, idCamel: string, idSnake: string): PsLine => ({

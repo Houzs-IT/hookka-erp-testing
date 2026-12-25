@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { heldByOrders, openOrdersHolding } from "../../lib/work-order-tables";
 import type { Env } from "../../worker";
 import { requirePermission, requireAdmin } from "../../lib/rbac";
 import { recomputePoStatusAndProgress } from "../production-orders";
@@ -1381,6 +1382,11 @@ app.post("/rebuild-production-orders-from-soi", async (c) => {
       const items = itemsRes.results ?? [];
       if (items.length === 0) {
         errors.push({ ...cr, error: "Sales order has no items" });
+        continue;
+      }
+      const held = await openOrdersHolding(db, { salesOrderId: cand.soId });
+      if (held.length > 0) {
+        errors.push({ ...cr, error: heldByOrders(held) });
         continue;
       }
 

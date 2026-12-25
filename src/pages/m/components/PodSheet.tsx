@@ -13,6 +13,7 @@
 // gets the sheet back with its photos (from the server) and its typed fields
 // and signature (sessionStorage).
 // ===========================================================================
+import { httpWords } from "@/lib/humanize-error";
 import { useEffect, useRef, useState } from "react";
 import { Sheet } from "./Sheet";
 import { M } from "../theme";
@@ -177,7 +178,7 @@ export function PodSheet({ open, doId, doNo, onClose, onSubmit }: Props) {
       });
       const body = await readJson(res);
       if (!res.ok || !body || body.success === false) {
-        const msg = (body?.error as string) || `Upload failed (HTTP ${res.status})`;
+        const msg = (body?.error as string) || `Upload failed. ${httpWords(res.status)}`;
         setTiles((prev) => patchTile(prev, key, { status: "failed", error: msg }));
         return;
       }

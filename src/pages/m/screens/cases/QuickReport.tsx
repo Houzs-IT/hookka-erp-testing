@@ -9,6 +9,7 @@
 // Photos and description stay OPTIONAL — decision D-01 is NOT implemented.
 // Same POST /api/service-cases body, same compressImage settings.
 // ===========================================================================
+import { httpWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState, type CSSProperties } from "react";
 import { Camera, Check, ChevronDown, ChevronRight, CircleAlert, Images, Lock, Plus, Receipt, Search, User, X } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -180,7 +181,7 @@ function QuickReportInner({
     setBusy(false);
     const id = r.body?.data?.id;
     if (!r.ok || !id) {
-      setError(r.error || `Couldn’t open the case (HTTP ${r.status}). Everything you entered is kept — try again.`);
+      setError(r.error || `Couldn’t open the case. ${httpWords(r.status)} Everything you entered is kept.`);
       return;
     }
     refreshList("/api/service-cases");

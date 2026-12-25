@@ -1,3 +1,4 @@
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -652,12 +653,6 @@ export default function SalesOrderDetailPage() {
     { open: false, reason: "", error: "" },
   );
 
-  const fetchOrder = useCallback(() => {
-    // Only this SO changed — per-id invalidation, not list prefix.
-    if (id) invalidateCache(`/api/sales-orders/${id}`);
-    refreshOrder();
-  }, [id, refreshOrder]);
-
   // Pure derive — orderResp comes from useCachedJson. Mutation handlers call
   // fetchOrder() which refreshes the cache; the next render then projects
   // the new data through these memos. No useEffect+setState shadow copy.
@@ -745,7 +740,17 @@ export default function SalesOrderDetailPage() {
     // Rule-3 fields: only present when reason="production_window".
     earliestJcDueDate?: string;
     cutoffDate?: string;
+    // READY_TO_SHIP: filled wholly from finished dead stock and on no delivery
+    // order, so nothing was made for it and it can still be stopped.
+    canStop?: boolean;
   }>(id ? `/api/sales-orders/${id}/edit-eligibility` : null);
+  const fetchOrder = useCallback(() => {
+    // Only this SO changed — per-id invalidation, not list prefix.
+    if (id) invalidateCache(`/api/sales-orders/${id}`);
+    refreshOrder();
+    // The buttons follow the new status.
+    refreshEligibility();
+  }, [id, refreshOrder, refreshEligibility]);
   const cancelLocked = eligibilityResp?.reason === "dept_completed";
   const cancelLockTooltip = cancelLocked
     ? `Cannot cancel — ${eligibilityResp?.completedDept || "A department"} completed on ${formatDate(eligibilityResp?.completedAt || "")}`
@@ -871,7 +876,7 @@ export default function SalesOrderDetailPage() {
         setOverrideModal((prev) => ({
           ...prev,
           submitting: false,
-          error: data.error || `Failed (HTTP ${res.status})`,
+          error: serverWords(data.error, res.status, "Failed"),
         }));
         return;
       }
@@ -898,7 +903,7 @@ export default function SalesOrderDetailPage() {
       setOverrideModal((prev) => ({
         ...prev,
         submitting: false,
-        error: e instanceof Error ? e.message : "Network error",
+        error: humanizeError(e),
       }));
     }
   }, [id, overrideModal.reason, navigate, toast, refreshEligibility, basePath]);
@@ -950,7 +955,7 @@ export default function SalesOrderDetailPage() {
           jcCascadeCount?: number;
         };
         if (!res.ok || !j.success) {
-          toast.error(j.error ?? `Failed to ${action} (HTTP ${res.status})`);
+          toast.error(serverWords(j.error, res.status, `Failed to ${action}`));
           return;
         }
         const cascadeNote =
@@ -961,7 +966,7 @@ export default function SalesOrderDetailPage() {
         fetchOrder();
       } catch (e) {
         toast.error(
-          e instanceof Error ? e.message : `Network error — PO ${action} failed`,
+          humanizeError(e),
         );
       } finally {
         setPoActionBusyId(null);
@@ -997,7 +1002,7 @@ export default function SalesOrderDetailPage() {
     } catch (e) {
       setUpdating(false);
       setModal(prev => ({ ...prev, open: false }));
-      toast.error(e instanceof Error ? e.message : "Network error — status not updated");
+      toast.error(humanizeError(e));
       return;
     }
     // res.ok guard — prevents a 500/401 from falling into the success
@@ -1012,7 +1017,7 @@ export default function SalesOrderDetailPage() {
         setCancelBlocked({ open: true, items: data.blockingItems });
         return;
       }
-      toast.error(data?.error || `Failed to update status (HTTP ${res.status})`);
+      toast.error(serverWords(data?.error, res.status, "Failed to update status"));
       return;
     }
     if (data.success) {
@@ -1084,7 +1089,7 @@ export default function SalesOrderDetailPage() {
     } catch (e) {
       setUpdating(false);
       setModal(prev => ({ ...prev, open: false }));
-      toast.error(e instanceof Error ? e.message : "Network error — order not confirmed");
+      toast.error(humanizeError(e));
       return;
     }
     // Confirm is critical — on failure production orders do NOT get created,
@@ -1098,7 +1103,7 @@ export default function SalesOrderDetailPage() {
       if (res.status === 422 && data?.details?.incompleteProducts) {
         setBomError({ open: true, incompleteProducts: data.details.incompleteProducts });
       } else {
-        toast.error(data?.error || `Failed to confirm order (HTTP ${res.status})`);
+        toast.error(serverWords(data?.error, res.status, "Failed to confirm order"));
       }
       return;
     }
@@ -1132,7 +1137,7 @@ export default function SalesOrderDetailPage() {
         const body = (await res
           .json()
           .catch(() => ({}))) as { error?: string };
-        throw new Error(body?.error || `HTTP ${res.status}`);
+        throw new Error(serverWords(body?.error, res.status));
       }
       // Deleting an SO also cascades to its linked POs on the server. Invalidate
       // the SO list (one row gone) and the PO list (linked POs gone), plus the
@@ -1142,7 +1147,7 @@ export default function SalesOrderDetailPage() {
       if (id) invalidateCache(`/api/sales-orders/${id}`);
       navigate(basePath);
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "try again";
+      const detail = humanizeError(err);
       toast.error(`Failed to delete order: ${detail}`);
       console.error(err);
     }
@@ -1222,8 +1227,9 @@ export default function SalesOrderDetailPage() {
     (order.status === "DRAFT" ||
       order.status === "CONFIRMED" ||
       (order.status === "IN_PRODUCTION" && eligibilityEditable));
-  const canCancel = ["DRAFT", "CONFIRMED", "IN_PRODUCTION"].includes(order.status);
-  const canHold = ["CONFIRMED", "IN_PRODUCTION"].includes(order.status);
+  const canStopReady = order.status === "READY_TO_SHIP" && eligibilityResp?.canStop === true;
+  const canCancel = canStopReady || ["DRAFT", "CONFIRMED", "IN_PRODUCTION"].includes(order.status);
+  const canHold = canStopReady || ["CONFIRMED", "IN_PRODUCTION"].includes(order.status);
   const isOnHold = order.status === "ON_HOLD";
 
   return (
@@ -1879,7 +1885,7 @@ export default function SalesOrderDetailPage() {
 
       {/* R15 — hands finished stock to this order, and takes it back. Renders
           nothing when there is neither stock nor a holding to show. */}
-      <StockAllocationCard order={order} onChanged={refreshOrder} />
+      <StockAllocationCard order={order} onChanged={fetchOrder} />
 
       <div className="grid gap-6 grid-cols-1 lg:grid-cols-3">
         <Card className="lg:col-span-2">

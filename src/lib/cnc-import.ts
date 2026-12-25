@@ -10,6 +10,7 @@
 // Lives in its own module (not in the page) so React Fast Refresh stays happy:
 // a page file may only export its component, not extra functions.
 // ---------------------------------------------------------------------------
+import { serverWords } from "./humanize-error";
 import type { CncTemplate } from "@/components/cnc/CncTemplatePanel";
 
 // Shape returned by POST /api/cnc-templates/import.
@@ -61,7 +62,7 @@ export async function uploadCncFiles(
     );
   }
   if (!res.ok || body.success === false) {
-    throw new Error(body.error || `Upload failed (HTTP ${res.status}).`);
+    throw new Error(serverWords(body.error, res.status, "Upload failed"));
   }
 
   const imported = body.imported ?? body.rows?.length ?? 0;
@@ -106,7 +107,7 @@ export async function updateCncTemplate(
   }
 
   if (!res.ok || body.success === false || !body.data) {
-    throw new Error(body.error || `Save failed (HTTP ${res.status}).`);
+    throw new Error(serverWords(body.error, res.status, "Save failed"));
   }
   return body.data;
 }
@@ -165,7 +166,7 @@ export async function createCncTemplate(
     );
   }
   if (!res.ok || body.success === false || !body.data) {
-    throw new Error(body.error || `Create failed (HTTP ${res.status}).`);
+    throw new Error(serverWords(body.error, res.status, "Create failed"));
   }
   return body.data;
 }
@@ -187,6 +188,6 @@ export async function deleteCncTemplate(id: string): Promise<void> {
   }
 
   if (!res.ok || body.success === false) {
-    throw new Error(body.error || `Delete failed (HTTP ${res.status}).`);
+    throw new Error(serverWords(body.error, res.status, "Delete failed"));
   }
 }

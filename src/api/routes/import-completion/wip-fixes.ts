@@ -1,3 +1,5 @@
+import { ensureWorkOrderTables, notPartStockSql } from "../../lib/work-order-tables";
+import { heldByOrders, openOrdersHolding } from "../../lib/work-order-tables";
 import { Hono } from "hono";
 import type { Env } from "../../worker";
 import { requirePermission, requireAdmin } from "../../lib/rbac";
@@ -1882,7 +1884,9 @@ app.post("/backfill-fabcut-rm-issue", async (c) => {
   // Find DISTINCT POs that have at least one done FAB_CUT JC but no
   // PO-level RM_ISSUE row. Bound at `limit` per call so a single Workers
   // invocation finishes before hitting wall-clock budget.
+  // An extra piece of a production order is one part, not the whole product.
   const cursor = c.req.query("cursor") || "";
+  await ensureWorkOrderTables(db);
   const candidates = await db
     .prepare(
       `SELECT DISTINCT po.id, po.poNo, po.productCode, po.fabricCode,
@@ -1892,6 +1896,7 @@ app.post("/backfill-fabcut-rm-issue", async (c) => {
          WHERE jc.departmentCode = 'FAB_CUT'
            AND jc.status IN ('COMPLETED', 'TRANSFERRED')
            AND po.id > ?
+           AND ${notPartStockSql("po.id")}
            AND NOT EXISTS (
              SELECT 1 FROM cost_ledger cl
               WHERE cl.refType = 'PRODUCTION_ORDER'
@@ -2698,6 +2703,9 @@ app.post("/delete-jcs-by-ids", async (c) => {
     );
   }
 
+  const held = await openOrdersHolding(db, { jobCardIds: ids });
+  if (held.length > 0) return c.json({ success: false, error: heldByOrders(held) }, 409);
+
   if (dryRun) {
     return c.json({
       success: true,
@@ -2856,10 +2864,12 @@ app.post("/cleanup-headboard-only-divans", async (c) => {
     eligibleSOs++;
 
     const deletedPieces: string[] = [];
+    const held = (await openOrdersHolding(db, { jobCardIds: divanJcs.map((jc) => jc.id) })).length > 0;
 
     for (const jc of divanJcs) {
-      // Production-lock: COMPLETED is real factory work — never delete.
-      if (jc.status === "COMPLETED") {
+      // Production-lock: COMPLETED is real factory work — never delete. Nor a
+      // card on an open production order: cancel that order first.
+      if (jc.status === "COMPLETED" || held) {
         skippedJcs++;
         continue;
       }

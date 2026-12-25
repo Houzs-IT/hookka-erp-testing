@@ -16,6 +16,7 @@
 // PIFormDialog. The backend endpoint is unchanged.
 // ---------------------------------------------------------------------------
 
+import { humanizeError } from "@/lib/humanize-error";
 import React, { useState, useEffect, useMemo, useCallback, Suspense } from "react";
 import { SaveBlockers, reportSaveBlockers } from "@/lib/save-blockers";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -663,7 +664,7 @@ function CreatePurchaseInvoicePage() {
       await leaveAfterSave(j.data?.id ?? null);
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Network error creating invoice",
+        humanizeError(err),
       );
     } finally {
       setSaving(false);

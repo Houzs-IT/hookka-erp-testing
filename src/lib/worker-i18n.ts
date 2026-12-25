@@ -406,6 +406,54 @@ const dict: Dict = {
     zh: '现在开始计入部门',
     my: 'ယခု အလုပ်လုပ်နေသည့်ဌာန',
   },
+  'scan.woHowMany': {
+    en: 'How many are finished?',
+    ms: 'Berapa yang sudah siap?',
+    zh: '做好了几件？',
+    my: 'ဘယ်နှစ်ခု ပြီးပြီလဲ။',
+  },
+  'scan.woMax': {
+    en: 'At most {n} left on this line',
+    ms: 'Paling banyak {n} lagi pada baris ini',
+    zh: '这一行最多还剩 {n} 件',
+    my: 'ဤစာကြောင်းတွင် အများဆုံး {n} ခု ကျန်သည်',
+  },
+  'scan.woDone': {
+    en: '{n} completed',
+    ms: '{n} siap',
+    zh: '完成 {n} 件',
+    my: '{n} ခု ပြီးပါပြီ',
+  },
+  'scan.woNotDone': {
+    en: '{n} not completed',
+    ms: '{n} belum siap',
+    zh: '{n} 件没有完成',
+    my: '{n} ခု မပြီးသေးပါ',
+  },
+  'scan.woAllDone': {
+    en: 'This line is already finished',
+    ms: 'Baris ini sudah siap',
+    zh: '这一行已经全部完成',
+    my: 'ဤစာကြောင်း ပြီးပြီးသားဖြစ်သည်',
+  },
+  'scan.woFillAll': {
+    en: 'Fill all',
+    ms: 'Isi semua',
+    zh: '全部填上',
+    my: 'အားလုံးဖြည့်ပါ',
+  },
+  'scan.woSecond': {
+    en: 'Second person',
+    ms: 'Orang kedua',
+    zh: '第二个人',
+    my: 'ဒုတိယလူ',
+  },
+  'scan.woAlone': {
+    en: 'None, I did it alone',
+    ms: 'Tiada, saya buat sendiri',
+    zh: '没有，我一个人做',
+    my: 'မရှိပါ၊ ကျွန်ုပ်တစ်ယောက်တည်း လုပ်ခဲ့သည်',
+  },
   'scan.deptScanHint': {
     en: 'Your hours count here from now. Scan again when you switch line or department; punching out ends it.',
     ms: 'Jam kerja anda dikira di sini mulai sekarang. Imbas semula bila bertukar barisan atau jabatan; daftar keluar menamatkannya.',
@@ -592,6 +640,18 @@ const dict: Dict = {
     ms: 'Item ini dikeluarkan kepada pekerja lain.',
     zh: '这件物品已发给其他工人。',
     my: 'This item is issued to another worker.',
+  },
+  'scan.stepFromStock': {
+    en: 'This step was filled from stock. There is nothing to scan here. Go on with the next step.',
+    ms: 'Langkah ini telah dipenuhi daripada stok. Tiada apa-apa untuk diimbas di sini. Teruskan ke langkah seterusnya.',
+    zh: '这个工序已经用库存补上了。这里不需要扫描。请继续下一个工序。',
+    my: 'ဤအဆင့်ကို စတော့ခ်ဖြင့် ဖြည့်ပြီးသားဖြစ်ပါသည်။ ဤနေရာတွင် စကင်ဖတ်ရန် မလိုပါ။ နောက်အဆင့်ကို ဆက်လုပ်ပါ။',
+  },
+  'scan.nothingToScan': {
+    en: 'Nothing to scan here',
+    ms: 'Tiada apa-apa untuk diimbas di sini',
+    zh: '这里不需要扫描',
+    my: 'ဤနေရာတွင် စကင်ဖတ်ရန် မလိုပါ',
   },
   'scan.sentForApproval': {
     en: 'Sent to the office',
@@ -1684,6 +1744,73 @@ const dict: Dict = {
     zh: '加载中…',
     my: 'တင်နေသည်…',
   },
+  // ---- What a server code or short refusal says (workerError below) ----
+  'err.signIn': {
+    en: 'Please sign in again.',
+    ms: 'Sila log masuk semula.',
+    zh: '请重新登录。',
+    my: 'ကျေးဇူးပြု၍ ပြန်လည်ဝင်ရောက်ပါ။',
+  },
+  'err.forbidden': {
+    en: 'You do not have permission for this. Ask your supervisor.',
+    ms: 'Anda tiada kebenaran untuk ini. Tanya penyelia anda.',
+    zh: '你没有权限做这个。请问你的主管。',
+    my: 'ဤအရာအတွက် သင့်တွင် ခွင့်ပြုချက်မရှိပါ။ သင့်ကြီးကြပ်ရေးမှူးကို မေးပါ။',
+  },
+  'err.notFound': {
+    en: 'Not found. Refresh and try again.',
+    ms: 'Tidak dijumpai. Muat semula dan cuba lagi.',
+    zh: '找不到。请刷新后再试。',
+    my: 'ရှာမတွေ့ပါ။ ပြန်ဖွင့်ပြီး ထပ်ကြိုးစားပါ။',
+  },
+  'err.workerNotFound': {
+    en: 'Your worker record was not found. Tell the office.',
+    ms: 'Rekod pekerja anda tidak dijumpai. Beritahu pejabat.',
+    zh: '找不到你的员工资料。请告诉办公室。',
+    my: 'သင့်ဝန်ထမ်းမှတ်တမ်း ရှာမတွေ့ပါ။ ရုံးကို ပြောပြပါ။',
+  },
+  'err.punchInFirst': {
+    en: 'Clock in first, then try again.',
+    ms: 'Daftar masuk dahulu, kemudian cuba lagi.',
+    zh: '请先打卡上班，再试一次。',
+    my: 'ဦးစွာ အလုပ်ဝင်ချိန်မှတ်ပြီး ထပ်ကြိုးစားပါ။',
+  },
+  'err.unknownDept': {
+    en: 'That department was not found. Choose another one.',
+    ms: 'Jabatan itu tidak dijumpai. Pilih yang lain.',
+    zh: '找不到这个部门。请选别的。',
+    my: 'ထိုဌာနကို ရှာမတွေ့ပါ။ အခြားတစ်ခုကို ရွေးပါ။',
+  },
+  'err.pinNeedsPhone': {
+    en: 'Your phone number is not on file. Ask the office to add it, then set your PIN.',
+    ms: 'Nombor telefon anda tiada dalam rekod. Minta pejabat tambah, kemudian tetapkan PIN.',
+    zh: '系统里没有你的电话号码。请办公室加上，再设置 PIN。',
+    my: 'သင့်ဖုန်းနံပါတ် မှတ်တမ်းတွင် မရှိပါ။ ရုံးကို ထည့်ခိုင်းပြီးမှ PIN သတ်မှတ်ပါ။',
+  },
+  'err.pinReset': {
+    en: 'Set your PIN again before you can sign in.',
+    ms: 'Tetapkan PIN anda semula sebelum log masuk.',
+    zh: '请先重新设置 PIN 才能登录。',
+    my: 'ဝင်ရောက်မီ PIN ကို ပြန်သတ်မှတ်ပါ။',
+  },
+  'err.pinNotSet': {
+    en: 'You have no PIN yet. Set your PIN first.',
+    ms: 'Anda belum ada PIN. Tetapkan PIN dahulu.',
+    zh: '你还没有 PIN。请先设置。',
+    my: 'သင့်တွင် PIN မရှိသေးပါ။ ဦးစွာ PIN သတ်မှတ်ပါ။',
+  },
+  'err.wrongPin': {
+    en: 'Wrong PIN. Try again.',
+    ms: 'PIN salah. Cuba lagi.',
+    zh: 'PIN 错误，请再试。',
+    my: 'PIN မှားနေပါသည်။ ထပ်ကြိုးစားပါ။',
+  },
+  'err.tellIt': {
+    en: 'Please tell IT',
+    ms: 'Sila beritahu IT',
+    zh: '请告诉 IT',
+    my: 'IT ကို ပြောပြပါ',
+  },
   'common.error': {
     en: 'Something went wrong',
     ms: 'Ada masalah',
@@ -1895,6 +2022,27 @@ export function translateFor(lang: WorkerLang, id: string): string {
   const row = dict[id];
   if (!row) return id;
   return row[lang] || row.en || id;
+}
+
+/** Server codes and short refusals that have their own translated sentence (compared ignoring case). */
+const SERVER_WORDS: Record<string, string> = {
+  unauthorized: 'err.signIn', unauthenticated: 'err.signIn', 'not authenticated': 'err.signIn', forbidden: 'err.forbidden',
+  'not found': 'err.notFound', 'worker not found': 'err.workerNotFound', punch_in_first: 'err.punchInFirst', unknown_dept: 'err.unknownDept',
+  pin_setup_needs_phone: 'err.pinNeedsPhone', pin_reset_required: 'err.pinReset', pin_not_set: 'err.pinNotSet', 'wrong pin': 'err.wrongPin',
+};
+
+/**
+ * What a worker reads for a refused request: the translated sentence for a
+ * known code; an unknown code as the general sentence, "tell IT" and the code;
+ * a sentence from the server as it is; otherwise `fallback`.
+ */
+export function workerError(t: (id: string) => string, message: string | null | undefined, fallback?: string): string {
+  const m = (message ?? '').trim();
+  if (!m) return fallback ?? t('common.error');
+  const known = SERVER_WORDS[m.toLowerCase().replace(/[.!]$/, '')];
+  if (known) return t(known);
+  if (/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$|^HTTP \d{3}$/.test(m)) return `${fallback ?? t('common.error')}. ${t('err.tellIt')} (${m.replace(/^HTTP /, '')})`;
+  return m;
 }
 
 // Translate helper: t("home.hello") → lookup in chosen language with

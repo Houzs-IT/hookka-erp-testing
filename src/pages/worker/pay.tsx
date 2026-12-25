@@ -14,7 +14,7 @@
 // ============================================================
 import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { useT } from "@/lib/worker-i18n";
+import { useT, workerError } from "@/lib/worker-i18n";
 import { workerFetch } from "@/layouts/WorkerLayout";
 import PayCard, { liveMonthCard, payslipCard, type PieceLine, type PiecePending } from "./pay-card";
 import { fmtHours } from "./hours-model";
@@ -523,7 +523,7 @@ function SavePayslipButton({ period }: { period: string }) {
       const res = await workerFetch(`/api/worker/payslip/${encodeURIComponent(period)}`);
       const body = (await res.json()) as { success?: boolean; error?: string; data?: unknown };
       if (!res.ok || !body.success || !body.data) {
-        alert(body.error || "Could not open the payslip.");
+        alert(workerError(t, body.error));
         return;
       }
       const { generatePayslipHTML } = await import("@/lib/generate-payslip-pdf");

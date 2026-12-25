@@ -1,3 +1,4 @@
+import { humanizeError, httpWords } from "@/lib/humanize-error";
 import { useState, useMemo } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useNavigate, useParams } from "react-router-dom";
@@ -232,7 +233,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to advance status (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to advance status. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -253,7 +254,7 @@ export default function DeliveryDetailPage() {
         const body = e.body as { error?: string } | undefined;
         toast.error(body?.error || e.message);
       } else {
-        toast.error(e instanceof Error ? e.message : "Network error — status unchanged");
+        toast.error(humanizeError(e));
       }
     } finally {
       setUpdating(false);
@@ -293,7 +294,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to resolve (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to resolve. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -314,7 +315,7 @@ export default function DeliveryDetailPage() {
         const body = e.body as { error?: string } | undefined;
         toast.error(body?.error || e.message);
       } else {
-        toast.error(e instanceof Error ? e.message : "Network error");
+        toast.error(humanizeError(e));
       }
     } finally {
       setUpdating(false);
@@ -365,7 +366,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to save proof of delivery (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to save proof of delivery. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -382,7 +383,7 @@ export default function DeliveryDetailPage() {
         const errBody = e.body as { error?: string } | undefined;
         toast.error(errBody?.error || e.message);
       } else {
-        toast.error(e instanceof Error ? e.message : "Network error — POD not saved");
+        toast.error(humanizeError(e));
       }
     } finally {
       setUpdating(false);
@@ -422,7 +423,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to assign lorry (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to assign lorry. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -432,7 +433,7 @@ export default function DeliveryDetailPage() {
       // Lorry assignment only affects this DO; no cascade. Per-id only.
       if (id) invalidateCache(`/api/delivery-orders/${id}`);
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "try again";
+      const detail = humanizeError(err);
       toast.error(`Failed to assign lorry: ${detail}`);
       console.error(err);
     } finally {

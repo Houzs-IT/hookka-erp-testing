@@ -9,6 +9,7 @@
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
+import { stubBatch } from "./_stub-batch.mjs";
 import { register } from "node:module";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
@@ -40,12 +41,12 @@ function stubDb({ status = "INVOICED", owed = { id: "pord-so-1-01" } } = {}) {
         reads.push(s);
         if (/^SELECT \* FROM sales_orders WHERE id = \?/i.test(s)) return { ...SO, status };
         if (/NOT EXISTS \(SELECT 1 FROM delivery_order_items/i.test(s)) return owed;
-        if (/FROM production_orders WHERE salesOrderId = \? AND status = 'COMPLETED'/i.test(s)) return { poNo: "SO-2610-368-08" };
         return null;
       },
       all: async () => {
         reads.push(s);
         if (/^SELECT id, itemCategory FROM production_orders/i.test(s)) return { results: [{ id: "pord-so-1-01", itemCategory: "SOFA" }] };
+        if (/LEFT JOIN dead_stock_orders ds .* po\.status = 'COMPLETED'/i.test(s)) return { results: [{ id: "pord-so-1-08", poNo: "SO-2610-368-08", fromDead: 0 }] };
         return { results: [] };
       },
       run: async () => { if (/^(UPDATE|INSERT|DELETE)\b/i.test(s)) writes.push({ sql: s, args }); return { success: true, meta: { changes: 1 } }; },
@@ -54,7 +55,7 @@ function stubDb({ status = "INVOICED", owed = { id: "pord-so-1-01" } } = {}) {
   };
   return {
     writes, reads, prepare,
-    batch: async (stmts) => { for (const st of stmts) await st.run(); return stmts.map(() => ({ success: true, meta: { changes: 1 } })); },
+    batch: stubBatch,
   };
 }
 

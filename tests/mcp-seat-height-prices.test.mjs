@@ -50,7 +50,7 @@ test("merge mode: the customer price route and the master price route accept sea
   for (const path of [CP, MASTER]) {
     const r = await propose(path, { effectiveFrom: "2026-12-22", seatHeightPrices: CELLS, seatHeightPricesMode: "merge" });
     assert.equal(r.ok, true, `${path}: ${JSON.stringify(r).slice(0, 200)}`);
-    assert.match(JSON.stringify(r), /HIGH/);
+    assert.match(JSON.stringify(r), /high-risk/);
   }
 });
 

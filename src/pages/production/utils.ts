@@ -221,7 +221,7 @@ export function cellFor(
   const earliestDue =
     cards.map((c) => c.dueDate).filter(Boolean).sort()[0] || "";
   const latestCompleted =
-    cards.map((c) => c.completedDate || "").filter(Boolean).sort().slice(-1)[0] || "";
+    cards.map((c) => c.completedDate || c.fromSpareOn || "").filter(Boolean).sort().slice(-1)[0] || "";
 
   let state: CellState;
   if (done === cards.length) state = "done";

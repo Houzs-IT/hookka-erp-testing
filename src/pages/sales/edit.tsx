@@ -1,4 +1,5 @@
 ﻿import { useState, useEffect, useMemo, useRef } from "react";
+import { useReleaseHeld } from "@/pages/work-orders/use-release-held";
 import { useToast } from "@/components/ui/toast";
 import { SaveBlockers, reportSaveBlockers } from "@/lib/save-blockers";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
@@ -39,6 +40,7 @@ import { usePresence } from "@/lib/use-presence";
 import { PresenceBanner } from "@/components/presence-banner";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
+import { httpWords, humanizeError } from "@/lib/humanize-error";
 
 // Free-text custom special order on a SO line (migration 0074). Operator-typed
 // description + surcharge for edge cases not in the master Specials config.
@@ -174,6 +176,7 @@ export default function EditSalesOrderPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
+  const releaseHeld = useReleaseHeld();
   // 0134 — flips this edit form between regular Sales Order mode and
   // Service Order mode (route-derived). Only navigates + header copy
   // differ; the PUT body preserves isServiceOrder from the row, so we
@@ -860,7 +863,7 @@ export default function EditSalesOrderPage() {
   const subtotal = items.reduce((sum, item) => sum + getLineTotal(item), 0);
   const totalQty = items.reduce((sum, item) => sum + item.quantity, 0);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (released = false): Promise<void> => {
     // Every check below still blocks the save; they are COLLECTED and shown in
     // one toast (src/lib/save-blockers.ts, 2026-11-08) instead of stopping at
     // the first, so the operator fixes everything in one pass.
@@ -950,6 +953,10 @@ export default function EditSalesOrderPage() {
         if (result.reason === "mismatch") {
           toast.error(formatMismatchError(result.diffs));
         } else if (result.reason === "http") {
+          // Asked once: a second refusal is shown as an error.
+          const next = released ? "other" : await releaseHeld(result.body);
+          if (next === "stop") return;
+          if (next === "retry") return await handleSubmit(true);
           let parsedErr = result.body;
           try {
             const j = JSON.parse(result.body) as { error?: string };
@@ -957,7 +964,7 @@ export default function EditSalesOrderPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to update order (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to update order. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -971,7 +978,7 @@ export default function EditSalesOrderPage() {
       navigate(`${basePath}/${id}`);
     } catch (e) {
       setSaving(false);
-      toast.error(e instanceof Error ? e.message : "Network error — changes not saved");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -1086,7 +1093,7 @@ export default function EditSalesOrderPage() {
         <Button variant="outline" onClick={() => navigate(`${basePath}/${id}`)}>Cancel</Button>
         <Button
           variant="primary"
-          onClick={handleSubmit}
+          onClick={() => void handleSubmit()}
           disabled={saving || isLocked}
           title={isLocked ? lockReason ?? undefined : undefined}
         >

@@ -77,8 +77,8 @@ function rowToLedgerEntry(r: CostLedgerRow) {
     batchId: r.batchId ?? undefined,
     qty: r.qty,
     direction: r.direction,
-    unitCostSen: r.unitCostSen,
-    totalCostSen: r.totalCostSen,
+    unitCostSen: Number(r.unitCostSen),
+    totalCostSen: Number(r.totalCostSen),
     refType: r.refType ?? undefined,
     refId: r.refId ?? undefined,
     notes: r.notes ?? undefined,
@@ -270,10 +270,10 @@ app.get("/summary", async (c) => {
       };
       const cogsThisMonthSen = entries
         .filter((e) => e.type === "FG_DELIVERED" && inMonth(e.date))
-        .reduce((s, e) => s + e.totalCostSen, 0);
+        .reduce((s, e) => s + Number(e.totalCostSen), 0);
       const laborPostedThisMonthSen = entries
         .filter((e) => e.type === "LABOR_POSTED" && inMonth(e.date))
-        .reduce((s, e) => s + e.totalCostSen, 0);
+        .reduce((s, e) => s + Number(e.totalCostSen), 0);
       return {
         data: {
           asOf: now.toISOString(),

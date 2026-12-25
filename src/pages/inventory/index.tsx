@@ -1,3 +1,4 @@
+import { FgByVariant } from "./FgByVariant";
 import { useState, useMemo, useEffect, useRef, startTransition } from "react";
 import { cachedFetchJson, invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
 import { type FGItem, type FgDeltas, mergeFgDeltas } from "@/lib/fg-stock";
@@ -68,6 +69,7 @@ import { moneyFieldToSen } from "@/lib/money-field";
 import { todayYmdMY } from "@/lib/utils";
 import { responseErrorMessage } from "@/lib/response-error";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 
 // -- FIFO cost column helpers ----------------------------------------------
 // These USED to read from the module-scope `rmBatches`/`fgBatches` mock
@@ -233,6 +235,10 @@ type WIPItem = {
   // Both 0 on negative rows — UI renders "—" in those cells.
   estUnitCostSen: number;
   estTotalValueSen: number;
+  /** Finished pieces that belong to open orders. */
+  forOrdersQty?: number;
+  /** Finished pieces with no order. */
+  deadStockQty?: number;
 };
 
 // --- Create FG form ---
@@ -317,6 +323,8 @@ type BackendWipRow = {
   estUnitCostSen: number;
   estTotalValueSen: number;
   totalQty: number;
+  ordersQty?: number;
+  spareQty?: number;
   isAllSofa: boolean;
   sources: Array<{
     poCode: string;
@@ -736,6 +744,16 @@ const fgColumns: Column<FGItem>[] = [
     ),
   },
   {
+    key: "deadStockQty",
+    label: "Dead stock",
+    align: "right",
+    render: (_v, row) => (
+      <span className={row.deadStockQty ? "rounded-full bg-[#6B5C32] px-2 py-0.5 text-xs font-semibold text-white" : "text-sm text-[#9CA3AF]"} title="Finished products with no order. The next order that fits takes them.">
+        {row.deadStockQty ?? 0}
+      </span>
+    ),
+  },
+  {
     key: "unitCost",
     label: "Unit Cost (RM)",
     align: "right",
@@ -780,7 +798,7 @@ const fgColumns: Column<FGItem>[] = [
 
 const DEPT_LABELS: Record<string, string> = {
   FAB_CUT: "Fabric Cutting", FAB_SEW: "Fabric Sewing", WOOD_CUT: "Wood Cutting",
-  FOAM: "Foam Bonding", FRAMING: "Framing", WEBBING: "Webbing",
+  FOAM_CUTTING: "Foam Cutting", FOAM: "Foam Bonding", FIBRE: "Fibre", FRAMING: "Framing", WEBBING: "Webbing",
   UPHOLSTERY: "Upholstery", PACKING: "Packing",
 };
 
@@ -799,6 +817,11 @@ const wipColumns: Column<WIPItem>[] = [
       const sem = INVENTORY_TYPE_COLOR[row.category] ?? NEUTRAL;
       return <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border ${sem.bg} ${sem.text} ${sem.border}`}>{row.category}</span>;
     },
+  },
+  {
+    key: "wipType",
+    label: "Item Type",
+    render: (_v, row) => <span className="text-sm text-[#4B5563]">{row.wipType}</span>,
   },
   {
     key: "relatedProduct",
@@ -820,9 +843,28 @@ const wipColumns: Column<WIPItem>[] = [
     render: (_v, row) => <span className="text-sm text-[#4B5563]">{DEPT_LABELS[row.completedBy] || row.completedBy}</span>,
   },
   {
+    key: "forOrdersQty",
+    label: "Made for orders",
+    align: "right",
+    total: "sum",
+    render: (_v, row) => <span className="text-sm text-[#4B5563]" title="Finished pieces that belong to open orders">{row.forOrdersQty ?? 0}</span>,
+  },
+  {
+    key: "deadStockQty",
+    label: "Dead stock",
+    align: "right",
+    total: "sum",
+    render: (_v, row) => (
+      <span className={row.deadStockQty ? "rounded-full bg-[#6B5C32] px-2 py-0.5 text-xs font-semibold text-white" : "text-sm text-[#9CA3AF]"} title="Finished pieces with no order. The next order that fits takes them.">
+        {row.deadStockQty ?? 0}
+      </span>
+    ),
+  },
+  {
     key: "totalQty",
     label: "Qty",
     align: "right",
+    total: "sum",
     render: (_v, row) => {
       const breakdown = row.sources.length > 0
         ? row.sources.map((s) => `${s.poCode}: ${s.quantity}`).join(" · ")
@@ -902,6 +944,9 @@ const wipColumns: Column<WIPItem>[] = [
     key: "estTotalValueSen",
     label: "Stock Value (RM)",
     align: "right",
+    // A row that shows a dash (below zero) adds nothing here either.
+    total: (rows) => rows.reduce((n, r) => n + (r.totalQty < 0 ? 0 : r.estTotalValueSen), 0),
+    totalFormat: (n) => formatValue(n),
     render: (_v, row) => {
       if (row.totalQty < 0) {
         return <span className="text-[#9CA3AF]">—</span>;
@@ -1059,6 +1104,7 @@ export default function InventoryPage() {
 
   // Search & filter state
   const [fgSearch, setFgSearch] = useState("");
+  const [fgByVariant, setFgByVariant] = useState(false);
   const [fgCategoryFilter, setFgCategoryFilter] = useState<string>("ALL");
 
   const [wipSearch, setWipSearch] = useState("");
@@ -1669,6 +1715,8 @@ export default function InventoryPage() {
           sources: r.sources,
           estUnitCostSen: r.estUnitCostSen,
           estTotalValueSen: r.estTotalValueSen,
+          forOrdersQty: r.ordersQty,
+          deadStockQty: r.spareQty,
           isAllSofa: r.isAllSofa,
         })),
     [backendWipRows],
@@ -2030,7 +2078,7 @@ export default function InventoryPage() {
       error?: string;
     };
     if (!res.ok || !json.success || !json.data) {
-      throw new Error(json.error || `Import failed (HTTP ${res.status})`);
+      throw new Error(serverWords(json.error, res.status, "Import failed"));
     }
     const listRes = await fetch("/api/products");
     const listJson = (await listRes.json()) as { success?: boolean; data?: Product[] };
@@ -2057,7 +2105,7 @@ export default function InventoryPage() {
       error?: string;
     };
     if (!res.ok || !json.success || !json.data) {
-      throw new Error(json.error || `Import failed (HTTP ${res.status})`);
+      throw new Error(serverWords(json.error, res.status, "Import failed"));
     }
     const listRes = await fetch("/api/raw-materials");
     const listJson = (await listRes.json()) as { success?: boolean; data?: RawMaterial[] };
@@ -2468,7 +2516,7 @@ export default function InventoryPage() {
                         });
                         const json = (await res.json()) as { success?: boolean; data?: Product; error?: string };
                         if (!res.ok || !json.success) {
-                          toast.error(json.error || `Failed to create product (HTTP ${res.status})`);
+                          toast.error(serverWords(json.error, res.status, "Failed to create product"));
                           return;
                         }
                         // Optimistic local insert + cache invalidation so every
@@ -2482,7 +2530,7 @@ export default function InventoryPage() {
                         setFgForm(EMPTY_FG_FORM);
                         setFgCopySourceId("");
                       } catch (err) {
-                        toast.error(err instanceof Error ? err.message : "Failed to create product");
+                        toast.error(humanizeError(err, "Failed to create product"));
                       } finally {
                         setFgSaving(false);
                       }
@@ -2500,12 +2548,17 @@ export default function InventoryPage() {
           <Card>
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between">
-                <CardTitle className="flex items-center gap-2"><Package className="h-5 w-5 text-[#6B5C32]" /> Finished Products ({filteredFG.length})</CardTitle>
-                <p className="text-[11px] uppercase tracking-wide text-[#9CA3AF]">{ROW_CLICK_HINT}</p>
+                <CardTitle className="flex items-center gap-2"><Package className="h-5 w-5 text-[#6B5C32]" /> Finished Products{fgByVariant ? "" : ` (${filteredFG.length})`}</CardTitle>
+                <div className="flex items-center gap-2">
+                  {!fgByVariant && <p className="text-[11px] uppercase tracking-wide text-[#9CA3AF]">{ROW_CLICK_HINT}</p>}
+                  {[["By product", false], ["By variant", true]].map(([label, on]) => (
+                    <button key={String(label)} type="button" aria-pressed={fgByVariant === on} onClick={() => setFgByVariant(on as boolean)} className={`rounded-full border px-2.5 py-0.5 text-xs ${fgByVariant === on ? "border-[#6B5C32] bg-[#6B5C32] text-white" : "border-[#E2DDD8] bg-white text-[#6B7280] hover:bg-[#F0ECE9]"}`}>{label}</button>
+                  ))}
+                </div>
               </div>
             </CardHeader>
             <CardContent>
-              <DataGrid
+              {fgByVariant ? <FgByVariant category={fgCategoryFilter} search={fgSearch} /> : <DataGrid
                 columns={fgColumns}
                 data={filteredFG}
                 keyField="id"
@@ -2515,7 +2568,7 @@ export default function InventoryPage() {
                 onRowClick={(row) => openBreakdown(fgBreakdownTarget(row))}
                 onDoubleClick={(row) => { cancelPendingBreakdown(); handleDoubleClickFG(row); }}
                 onFilteredDataChange={setVisibleFGRows}
-              />
+              />}
             </CardContent>
           </Card>
         </div>
@@ -2525,7 +2578,7 @@ export default function InventoryPage() {
       {activeTab === "WIP" && (
         <div className="space-y-4">
           {/* KPIs */}
-          <div className="grid gap-4 grid-cols-1 sm:grid-cols-4">
+          <div className="grid gap-4 grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
             <Card><CardContent className="p-2.5">
               <p className="text-xs text-[#6B7280]">Total WIP Items</p>
               <p className="text-xl font-bold text-[#1F1D1B]">{wipItems.length}</p>
@@ -2533,6 +2586,12 @@ export default function InventoryPage() {
             <Card><CardContent className="p-2.5 flex items-center justify-between">
               <div><p className="text-xs text-[#6B7280]">Total Qty</p><p className="text-xl font-bold text-[#6B5C32]">{wipTotalQty}</p></div>
               <Layers className="h-5 w-5 text-[#6B5C32]" />
+            </CardContent></Card>
+            <Card><CardContent className="p-2.5 flex items-center justify-between">
+              <div><p className="text-xs text-[#6B7280]">Made for orders</p><p className="text-xl font-bold text-[#1F1D1B]">{wipItems.reduce((n, w) => n + (w.forOrdersQty ?? 0), 0)}</p></div>
+            </CardContent></Card>
+            <Card><CardContent className="p-2.5 flex items-center justify-between">
+              <div><p className="text-xs text-[#6B7280]">Dead stock</p><p className="text-xl font-bold text-[#6B5C32]">{wipItems.reduce((n, w) => n + (w.deadStockQty ?? 0), 0)}</p></div>
             </CardContent></Card>
             <Card><CardContent className="p-2.5 flex items-center justify-between">
               <div><p className="text-xs text-[#6B7280]">Oldest (days)</p><p className="text-xl font-bold text-[#9C6F1E]">{wipOldest}</p></div>
@@ -2805,7 +2864,7 @@ export default function InventoryPage() {
                         });
                         const json = (await res.json()) as { success?: boolean; data?: RawMaterial; error?: string };
                         if (!res.ok || !json.success) {
-                          toast.error(json.error || `Failed to create raw material (HTTP ${res.status})`);
+                          toast.error(serverWords(json.error, res.status, "Failed to create raw material"));
                           return;
                         }
                         // Optimistic local insert + cache invalidation so other
@@ -2821,14 +2880,14 @@ export default function InventoryPage() {
                             await linkSupplierToRawMaterial({ supplierId: rmForm.supplierId, itemCode: json.data.itemCode, description: json.data.description });
                             invalidateCachePrefix("/api/supplier-materials");
                           } catch (linkError) {
-                            const reason = linkError instanceof Error ? linkError.message : String(linkError);
+                            const reason = humanizeError(linkError);
                             toast.error(`${json.data.itemCode} was created, but the supplier was not linked (${reason}). Add it on the supplier's Pricing & SKUs tab.`);
                           }
                         }
                         setShowCreateRM(false);
                         setRmForm(EMPTY_RM_FORM);
                       } catch (err) {
-                        toast.error(err instanceof Error ? err.message : "Failed to create raw material");
+                        toast.error(humanizeError(err, "Failed to create raw material"));
                       } finally {
                         setRmSaving(false);
                       }
@@ -3150,7 +3209,7 @@ export default function InventoryPage() {
                       | { success?: boolean; data?: Product; error?: string }
                       | null;
                     if (!res.ok || !json?.success) {
-                      toast.error(json?.error || `Failed to update product (HTTP ${res.status})`);
+                      toast.error(serverWords(json?.error, res.status, "Failed to update product"));
                       return;
                     }
                     // Optimistic local update so the row reflects the new
@@ -3167,7 +3226,7 @@ export default function InventoryPage() {
                     // product object the optimistic update above replaced.
                     closeEditFG();
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Failed to update product");
+                    toast.error(humanizeError(err, "Failed to update product"));
                   } finally {
                     setEditFGSaving(false);
                   }
@@ -3448,7 +3507,7 @@ export default function InventoryPage() {
                       return;
                     }
                     if (!res.ok || !j?.success) {
-                      toast.error(j?.error || `Delete failed (HTTP ${res.status})`);
+                      toast.error(serverWords(j?.error, res.status, "Delete failed"));
                       return;
                     }
                     toast.success(`Deleted ${editRM.itemCode}`);
@@ -3462,7 +3521,7 @@ export default function InventoryPage() {
                     invalidateCachePrefix("/api/fabrics");
                     setEditRM(null);
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Delete failed");
+                    toast.error(humanizeError(err, "Delete failed"));
                   } finally {
                     setDeletingRM(false);
                   }
@@ -3510,7 +3569,7 @@ export default function InventoryPage() {
                         // Surface the backend message verbatim (e.g. the
                         // duplicate-code guard) so ops know why it bounced.
                         toast.error(
-                          j?.error || `Save failed (HTTP ${res.status})`,
+                          serverWords(j?.error, res.status, "Save failed"),
                         );
                         return;
                       }
@@ -3549,7 +3608,7 @@ export default function InventoryPage() {
                       setEditRM(null);
                     } catch (err) {
                       toast.error(
-                        err instanceof Error ? err.message : "Save failed",
+                        humanizeError(err, "Save failed"),
                       );
                     } finally {
                       setSavingRM(false);

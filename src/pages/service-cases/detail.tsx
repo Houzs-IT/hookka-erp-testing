@@ -24,7 +24,7 @@ import { ObjectPageHeader } from "@/components/ui/object-page-header";
 import { DocumentChainMap } from "@/components/ui/document-chain-map";
 import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
-import { humanizeError } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import {
   SERVICE_MODES,
   SERVICE_MODE_SPECS,
@@ -469,12 +469,12 @@ export default function ServiceCaseDetailPage() {
         body: JSON.stringify({ status: next }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       invalidateCachePrefix("/api/service-cases");
       refresh();
       toast.success(`Status → ${next}`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setAdvancing(false);
     }
@@ -1156,12 +1156,12 @@ function RootCausePanel({
         }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       setDirty(false);
       toast.success("Saved");
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSaving(false);
     }
@@ -1351,11 +1351,11 @@ function IssueDescriptionPanel({
         body: JSON.stringify({ issueDescription: description || null }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       toast.success("Saved");
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSaving(false);
     }
@@ -2175,10 +2175,10 @@ function AffectedProductsPanel({
         body: JSON.stringify({ affectedProducts: next }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSaving(false);
     }
@@ -2583,7 +2583,7 @@ function StockTopUpPanel({
         }),
       }));
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       // Append to the case's agent action log (same PUT shape the
       // ActionLogPanel persists) so the timeline shows the part went out.
       // Best-effort — the stock deduction above already committed.
@@ -2618,7 +2618,7 @@ function StockTopUpPanel({
       refreshAdj();
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSaving(false);
     }
@@ -2823,10 +2823,10 @@ function PhotosPanel({
         body: JSON.stringify({ issuePhotos: next }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSaving(false);
     }
@@ -2995,10 +2995,10 @@ function ActionLogPanel({
         body: JSON.stringify({ actionLog: next }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSaving(false);
     }

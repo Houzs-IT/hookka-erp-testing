@@ -12,6 +12,7 @@
 // Page 13 (notes) is no longer rendered (owner review 2026-11-15); notes stay stored in
 // kv_config `board_report_notes:<YYYY-MM>` via PUT /api/reports/board/notes.
 // ---------------------------------------------------------------------------
+import { humanizeError } from "@/lib/humanize-error";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { FileDown, RefreshCw } from "lucide-react";
@@ -86,7 +87,7 @@ export default function BoardReportPage() {
       } catch (e) {
         if (alive) {
           setBuildingSince(null);
-          setResult({ key: reqKey, data: null, error: e instanceof Error ? e.message : String(e) });
+          setResult({ key: reqKey, data: null, error: humanizeError(e) });
         }
       }
     })();

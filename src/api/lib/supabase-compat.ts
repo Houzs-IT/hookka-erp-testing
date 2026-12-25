@@ -254,7 +254,7 @@ export function isTransientDbError(e: unknown): boolean {
     return true
   }
   const msg = e instanceof Error ? e.message : String(e)
-  return /connection terminated|socket hang up|connection closed|server closed the connection|terminating connection|the database system is (starting up|shutting down)|fetch failed/i.test(
+  return /connection terminated|socket hang up|connection closed|server closed the connection|terminating connection|the database system is (starting up|shutting down)|fetch failed|network connection lost/i.test(
     msg,
   )
 }

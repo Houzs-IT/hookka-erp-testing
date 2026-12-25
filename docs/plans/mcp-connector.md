@@ -1,6 +1,6 @@
 # Hookka ERP MCP connector — plan
 
-> **Last verified: 2026-12-17** — PR D proactive alerts to the person responsible + `my_alerts` (§3i). Before that, 2026-12-13: every file the connector hands out (get_pdf, get_document, get_file, get_sticker_pdf, export_excel, show_me's annotated picture) is the file itself in the reply, never a link; over 10 MB in parts (§ Files, below). Before that, 2026-11-27: round 4d (morning brief email, urgent alerts, `data_gaps`) on `feat/mcp-4d` (§3f). Before that: v1 live (#1610); actions with confirmation, document flow and the SO PDF (§3b); round 3 quick answers, daily brief, Excel export, rate limit (§3c); round 4 Hookka K1–K12 + `company_report` (§3d); round 4b write actions + 4c platform quality on `feat/mcp-4bc` (§3e).
+> **Last verified: 2026-12-25** — plain words for staff: every card, refusal and result is worded in `src/api/lib/mcp-words.ts` (the stored proposal, audit log and machine fields keep their codes); `tests/mcp-plain-words.test.mjs` walks every open change. Before that, 2026-12-17: PR D proactive alerts to the person responsible + `my_alerts` (§3i). Before that, 2026-12-13: every file the connector hands out (get_pdf, get_document, get_file, get_sticker_pdf, export_excel, show_me's annotated picture) is the file itself in the reply, never a link; over 10 MB in parts (§ Files, below). Before that, 2026-11-27: round 4d (morning brief email, urgent alerts, `data_gaps`) on `feat/mcp-4d` (§3f). Before that: v1 live (#1610); actions with confirmation, document flow and the SO PDF (§3b); round 3 quick answers, daily brief, Excel export, rate limit (§3c); round 4 Hookka K1–K12 + `company_report` (§3d); round 4b write actions + 4c platform quality on `feat/mcp-4bc` (§3e).
 
 Owner 2026-11-25: 「我的全套系统都要有mcp」, staff (non-IT) should ask Claude / ChatGPT
 questions about the ERP the way the owner asks in this session; 「按员工自己的权限」 —
@@ -602,9 +602,11 @@ press; the `?highlight=` link stays alongside it.
   - The bulk buttons are hidden in this view.
 ## 3i. Proactive alerts to the person responsible (PR D, 2026-12-17)
 
+> **Last verified: 2026-12-25** (who each alert goes to) against `src/api/lib/mcp-alerts.ts` and `src/api/lib/mcp-alerts-store.ts`.
+
 Code: `src/api/lib/mcp-alerts.ts` (rules, pure), `src/api/lib/mcp-alerts-store.ts` (tables, read-only loaders, delivery), `src/api/routes/mcp-alerts.ts`; UI `src/pages/settings/AiConnectorAlerts.tsx` (AI permissions › Alerts, Connect › My alerts). Tests `tests/mcp-alerts.test.mjs`.
 
-- Types (Super Admin switch each, `kv_config['mcp_alert_types']`, default OFF): SO overdue → customer's salesperson; PO late from supplier → the PO's creator (audit trail), else PROCUREMENT; stock below minimum → PROCUREMENT; invoices unpaid 30+ days → salesperson + FINANCE; service case past stage target → case owner. Each person can opt out (`mcp_alert_prefs`).
+- Types (Super Admin switch each, `kv_config['mcp_alert_types']`, default OFF): SO overdue → customer's salesperson, else (none named) the SALES role, or OFFICE when the named salesperson is switched off (Sales cannot open another salesperson's customer); PO late from supplier → the PO's creator (audit trail), else PROCUREMENT; stock below minimum → PROCUREMENT; invoices unpaid 30+ days → salesperson + FINANCE; service case past stage target → case owner, else the QA role. A desk is the active people of that role in the same company. Each person can opt out (`mcp_alert_prefs`).
 - `POST /api/internal/mcp-alerts/run` (CRON_SECRET) on every heartbeat; works once per Malaysia day from 08:00 (`mcp_alert_runs` claim). Delivery = in-app notifications only, never email / WhatsApp.
 - Dedupe per person + item on `type|id|status` (`mcp_alert_sent`); 10 per person per day. Scoped as the person: same org only, module read, customer scope, money via `makeRedactor`.
 - `my_alerts` MCP tool (read-only): the person's alerts live, narrowed to their org in SQL.

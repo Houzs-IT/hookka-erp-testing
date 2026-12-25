@@ -84,7 +84,7 @@ test("only a 404 licenses the words 'not found'", () => {
 });
 
 test("the 30 s cap itself is untouched — this is about honesty, not masking", () => {
-  const src = read("src/lib/api-client.ts");
+  const src = read("src/lib/api-timeout.ts");
   assert.match(
     src,
     /const API_TIMEOUT_MS = 30_000;/,
@@ -109,6 +109,7 @@ const CONSUMERS = [
   ["src/pages/sales/edit.tsx", "isUnknownOutcome", "eternal Loading + Order not found"],
   ["src/pages/consignment/detail.tsx", "isUnknownOutcome", '"Order not found"'],
   ["src/pages/consignment/edit.tsx", "isUnknownOutcome", "eternal Loading"],
+  ["src/pages/work-orders/detail.tsx", "isUnknownOutcome", '"Production order not found."'],
   ["src/pages/delivery/detail.tsx", "isUnknownOutcome", '"Delivery order not found"'],
   ["src/pages/delivery-returns/detail.tsx", "isUnknownOutcome", '"Delivery return not found."'],
   ["src/pages/invoices/detail.tsx", "isUnknownOutcome", '"Invoice not found"'],

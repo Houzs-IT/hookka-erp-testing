@@ -26,6 +26,7 @@
 //   * Save sends only what changed, so a department edit can never silently
 //     rewrite a role
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useRef, useState } from "react";
 import { X, Trash2, Ban, CheckCircle2, Save, Camera, Loader2 } from "lucide-react";
 import { uploadFileAsset } from "@/lib/upload-file";
@@ -130,7 +131,7 @@ export function UserDetailDrawer({
       if (!res.ok || j.success === false) {
         // The server's wording is the actionable one — "You can't disable the
         // last active Super Admin" beats "Save failed".
-        setError(j.error || `Save failed (HTTP ${res.status})`);
+        setError(serverWords(j.error, res.status, "Save failed"));
         return false;
       }
       setOk(done);
@@ -163,7 +164,7 @@ export function UserDetailDrawer({
         error?: string;
       };
       if (!res.ok || j.success === false) {
-        setError(j.error || `Could not save the photo (HTTP ${res.status})`);
+        setError(serverWords(j.error, res.status, "Could not save the photo"));
         return;
       }
       setPhotoFileId(fileId || null);
@@ -233,7 +234,7 @@ export function UserDetailDrawer({
         if (!res.ok || j.success === false) {
           // "That reporting line would create a loop." is the server's, and it
           // is the useful sentence.
-          setError(j.error || `Could not save the reporting line (HTTP ${res.status})`);
+          setError(serverWords(j.error, res.status, "Could not save the reporting line"));
           return;
         }
         setOk("Saved");
@@ -254,7 +255,7 @@ export function UserDetailDrawer({
       const res = await fetch(`/api/users/${encodeURIComponent(user.id)}`, { method: "DELETE" });
       const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
       if (!res.ok || j.success === false) {
-        setError(j.error || `Delete failed (HTTP ${res.status})`);
+        setError(serverWords(j.error, res.status, "Delete failed"));
         return;
       }
       onSaved();

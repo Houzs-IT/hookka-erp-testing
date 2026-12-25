@@ -5,8 +5,8 @@
 // selected rows' status → COMPLETED. The sheet default-hides COMPLETED rows
 // (the Status value-filter via `defaultExcludedValues`), so the just-completed
 // rows filtered THEMSELVES out of view — it LOOKED like the completion vanished
-// (it was saved; the Folder showed them). The owner wants to SEE the completion
-// after batch-applying, like single-cell completion edits + the Folder.
+// (it was saved). The owner wants to SEE the completion
+// after batch-applying, like single-cell completion edits.
 //
 // Fix (option A — no-remount force-show): a `forceShowKeys` allowlist (a Set of
 // the just-completed DeptRow ids, in component state, cleared on tab change /
@@ -17,7 +17,7 @@
 // DataGrid `key`) to re-reveal the rows → REMOUNTED the grid → wiped the
 // uncontrolled checkbox selection → cleared `selectedDeptRows` → the
 // BatchActionToolbar self-hid → BROKE the operator's Apply Completion → Apply
-// PIC → Save to Folder chaining. So the reveal must NOT touch `gridResetNonce`,
+// PIC chaining. So the reveal must NOT touch `gridResetNonce`,
 // must NOT clear the selection, and `forceShowCompletedIds` must NOT be part of
 // the grid `key`.
 //
@@ -191,7 +191,7 @@ test("CRITICAL: Apply Completion must NOT clear the selection or bump gridResetN
     h,
     /setSelectedDeptRows\(\s*\[\s*\]\s*\)/,
     "Apply Completion must NOT clear selectedDeptRows — the operator chains " +
-      "Apply Completion → Apply PIC → Save to Folder on the SAME selection.",
+      "Apply Completion → Apply PIC on the SAME selection.",
   );
   // The prior failed attempt bumped gridResetNonce to remount + re-reveal.
   assert.doesNotMatch(

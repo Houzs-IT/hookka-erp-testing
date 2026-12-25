@@ -1,3 +1,4 @@
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { isPickableWorker } from "@/lib/worker";
 import { useEffect, useState, useCallback, useMemo, startTransition } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -693,7 +694,7 @@ export default function PlanningPage() {
       // Don't show "Saved {time}" on a failed PUT — that was the silent-failure
       // bug (lead times drive due-date scheduling factory-wide).
       if (!res.ok || (j && j.success === false)) {
-        toast.error(j?.error || `Save failed (${res.status}) — lead times NOT saved.`);
+        toast.error(serverWords(j?.error, res.status, "The lead times were not saved"));
         return;
       }
       invalidateCachePrefix("/api/production/leadtimes");
@@ -790,7 +791,7 @@ export default function PlanningPage() {
         setRecalcResult(`Failed: ${json?.error || "unknown error"}`);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = humanizeError(err);
       setRecalcResult(`Failed: ${msg}`);
     } finally {
       setRecalcRunning(false);
@@ -1418,7 +1419,7 @@ export default function PlanningPage() {
   };
 
   // Batch Due Date apply — reuses the EXACT endpoint + patch shape the
-  // production page + folder detail page use:
+  // production page uses:
   // POST /api/production-orders/bulk-patch { patches: [{ poId, jobCardId, dueDate }] }.
   // Builds one patch per (selected order × matching department job card),
   // scoped to trackerBatchDept ("ALL" → every dept job card on the order).
@@ -1452,7 +1453,7 @@ export default function PlanningPage() {
         toast.error(
           j.missingPermission
             ? "Save failed — you don't have permission to make this change. Nothing was saved."
-            : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+            : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
         );
         return;
       }
@@ -1472,7 +1473,7 @@ export default function PlanningPage() {
       refreshOrders();
       setSelectedTrackerIds(new Set());
     } catch (err) {
-      toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Batch save failed: ${humanizeError(err)}`);
     }
   };
 
@@ -2920,13 +2921,12 @@ export default function PlanningPage() {
             onClear={() => setSelectedTrackerIds(new Set())}
             onApplyDueDate={() => setTrackerBatchDueDateOpen(true)}
             // The tracker only exposes the batch Due Date action — completion
-            // date, PIC, and folder archiving live on the Production page where
+            // date and PIC live on the Production page where
             // rows are individual job cards. These no-op handlers are required
             // by the shared toolbar's prop contract; their buttons stay but
             // inform the operator where to go.
             onApplyDate={() => toast.error("Apply Completion is on the Production page (per-job-card). Use Apply Due Date here.")}
             onApplyPic={() => toast.error("Apply PIC is on the Production page (per-job-card).")}
-            onSaveToFolder={() => toast.error("Save to Folder is on the Production page (per-job-card).")}
           />
 
           <ApplyBatchDueDateDialog
@@ -3293,7 +3293,7 @@ function ScheduleProposalsTab() {
         error?: string;
         data?: { proposed?: number; unscheduled?: number; overdue?: number; superseded?: number };
       };
-      if (!res.ok || !j?.success) throw new Error(j?.error || `HTTP ${res.status}`);
+      if (!res.ok || !j?.success) throw new Error(serverWords(j?.error, res.status));
       const d = j.data ?? {};
       toast.success(
         `Generated ${d.proposed ?? 0} proposal${(d.proposed ?? 0) === 1 ? "" : "s"} ` +
@@ -3301,7 +3301,7 @@ function ScheduleProposalsTab() {
       );
       load();
     } catch (err) {
-      toast.error(`Generate failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Generate failed: ${humanizeError(err)}`);
     } finally {
       setBusy(false);
     }
@@ -3334,7 +3334,7 @@ function ScheduleProposalsTab() {
           error?: string;
           data?: { approved?: number; rejected?: number; dropped?: number };
         };
-        if (!res.ok || !j?.success) throw new Error(j?.error || `HTTP ${res.status}`);
+        if (!res.ok || !j?.success) throw new Error(serverWords(j?.error, res.status));
         // Should be impossible now that chunks sit below the cap — surface it
         // rather than let a silent truncation creep back in.
         if ((j.data?.dropped ?? 0) > 0) {
@@ -3352,7 +3352,7 @@ function ScheduleProposalsTab() {
       load();
     } catch (err) {
       toast.error(
-        `${action === "approve" ? "Approve" : "Reject"} failed: ${err instanceof Error ? err.message : String(err)}`,
+        `${action === "approve" ? "Approve" : "Reject"} failed: ${humanizeError(err)}`,
       );
     } finally {
       setBusy(false);

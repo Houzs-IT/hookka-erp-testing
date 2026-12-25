@@ -590,6 +590,7 @@ this is the *load-bearing* path for schema.
 | 2026-11-24 | Seven memoized rounds (`accounting.ts` ×4, `org-chart.ts`, `attendance-deduct.ts`, `announcements.ts`) that sent raw `ALTER TABLE … ADD COLUMN` | A cost of the fix above: with no shared in-flight round, every cold request runs its own, and a raw ALTER skips `runSelfApply`'s catalog filter, so each one took an ACCESS EXCLUSIVE lock (up to 24 on `payment_vouchers` per request). Now through `runSelfApply`; the PV status CHECK is rebuilt only when it lacks DRAFT, and `organisations_code_check` dropped only while it exists; `delivery-agent.ts` ALTERs gained `IF NOT EXISTS`. BUG-2026-11-24-556; `tests/self-apply-no-raw-alter.test.mjs`. |
 | 2026-12-24 | `ensureProductionOrderSourceLine` (`production-order-line.ts`), `ensureInvoicePoLinkColumn` (`invoice-po-link.ts`): hand-rolled boolean memos, so the 2026-11-24 guard (which reads only `memoizeSelfApply(` rounds) never saw them | Prod lock storm: every page mount reached the first since aaa12a55a (2026-11-30) and both since efe4f6c01 (2026-12-17), through `loadDeptRevenue`; each cold request sent a no-op `ALTER TABLE`, 7-26 s waits on `production_orders` / `invoice_items`, and a scan `SELECT po.*` queued 19 s behind them. Both now go through `runSelfApply` (as does `ensureWorkerPerfIndices`). **Narrowed in the adapter, not closed:** `PgBoundStatement.run()` (`supabase-compat.ts`) does not send a single `ADD COLUMN IF NOT EXISTS` (quoted default and `(p,s)` type included) whose column the catalog shows. Open: DDL sent through `batch()` / `.all()` / `.first()` / `.raw()`, multi-action ALTERs, and raw `CREATE INDEX IF NOT EXISTS`. BUG-2026-12-24-861; `tests/ddl-skip-applied.test.mjs`. |
 | 2026-12-24 | `ensureInventoryPerfIndexes` (`ensure-inventory-perf-indexes.ts`): raw `CREATE INDEX` round, three statements on a missing `updated_at` column | The round never memoised, so every fg-stock list request re-sent nine `CREATE INDEX`, each taking a SHARE lock first. Now through `runSelfApply`. BUG-2026-12-24-890; `tests/inventory-perf-indexes-once.test.mjs`. Open, same shape: `ensure-finance-org.ts` raw index loop (not measured on prod). |
+| 2026-12-25 | `snapshot.ts` `inFlightComputes`, `mrp.ts` `stockStatusInflight`, the production sheet's refresh Set | The same hazard on DATA: a cold read waited on another request's compute. Now a start time that ages out after 30 s (`claimRefresh`), and each request computes for itself when there is no copy to serve. |
 
 **The rule.** Memoise a **boolean**, set only after the statement lands
 (`src/api/lib/payment-columns.ts`), or use `memoizeSelfApply`, which sets the
@@ -1629,6 +1630,24 @@ the two builders that existed, and nothing stops the third.
 
 ---
 
+## C34 — a decimal column read as text, then added
+
+Decimal (NUMERIC) columns come back from Postgres as text. `*` turns text into a
+number, `+` joins it: "0.0000" + "0.0000" is "0.00000.0000", shown as RMNaN. The
+live database has decimals where migration 0001 says INTEGER, so the migration
+is not evidence. Read such a column through `Number()` / `num()`.
+
+| # | surface | state |
+|---|---|---|
+| 1 | Stock Breakdown, finished goods Total Value (`fgUnitCostSen`) | ✅ 2026-12-24 (BUG-2026-12-24-986) |
+| 2 | `cost-ledger.ts` `e.totalCostSen` sums | ✅ 2026-12-24, converted in the sums and the row mapper; not seen wrong |
+| 3 | every other `+` on `unitCostSen` / `totalCostSen` in `src` | ✅ swept 2026-12-24: the rest multiply first or already convert |
+| 4 | other decimal columns (prices, quantities) | ⬜ unswept |
+
+Test: `tests/adjust-leg-pick.test.mjs` (row 1).
+
+---
+
 ## When you fix something here
 
 1. Find its class above. If there isn't one, add it.
@@ -1832,8 +1851,10 @@ Test: `tests/so-ready-accessory-gate.test.mjs` (no `mine.length === 0) return tr
 | 4 | worker `/history` + `/payslips` snapshot (`withWorkerSnapshot`) | ✅ 2026-10-01 on branch `fix/worker-history-snapshot-stale` (BUG-2026-10-01-245), not deployed |
 | 5 | `lib/snapshot.ts`, dashboard / delivery / invoice snapshots: probe and rebuild are plain reads | ⬜ open; needs `freshReads` on both, or the infra switch |
 | 6 | CN print CO No. / fabric from the `staleWhileRevalidate` `/ready-planning` snapshot (a snapshot that serves stale on purpose, the same read-after-write shape) | ✅ 2026-10-14 on branch `fix/hk0093-cn-print-co-fabric` (BUG-2026-10-14-285): the print reads them from `print-extras` instead; the CN grid columns still read the snapshot |
+| 7 | `/api/work-orders`, `/api/worker/work-order` and the spare WIP reads they use | ✅ 2026-12-24 on branch `feat/production-order-module` (BUG-2026-12-24-898): `freshReads` as middleware |
+| 8 | dead stock lists, counts and matching (`stock-adjustments.ts`, `stock-count.ts`, `inventory-wip.ts`, `inventory.ts` `/fg-stock`, `spare-wip-hooks.ts`, `stock-allocations.ts` `/release`), and the order's own status in `sales-orders.ts` confirm / `PUT /:id` / edit-eligibility | ✅ 2026-12-24 on branch `feat/fg-dead-stock` (BUG-2026-12-24-881), `freshReads` once per entry point; not checked live |
 
-Tests: `tests/worker-history-snapshot-fresh.test.mjs` (row 4), `tests/cn-pdf-co-fabric-fresh.test.mjs` (row 6).
+Tests: `tests/work-orders-defects.test.mjs` (row 7), `tests/worker-history-snapshot-fresh.test.mjs` (row 4), `tests/cn-pdf-co-fabric-fresh.test.mjs` (row 6), `tests/dead-stock-audit.test.mjs` (row 8: the test database answers repeated plain reads from a cache, `readCache` in `tests/_spare-wip-db.mjs`).
 
 ## C30 — SQLite-only SQL reaching Postgres
 

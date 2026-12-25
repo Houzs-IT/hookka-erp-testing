@@ -264,13 +264,14 @@ export function ProductionDetailScreen() {
                     .filter(Boolean),
                 ),
               );
+              const fromStock = kind === "done" && jobCards.some((j) => str(j, "departmentCode") === d.code && !!str(j, "fromSpare"));
               return {
                 code: d.code,
                 name: d.name,
                 kind,
                 doneCards: cell.doneCards,
                 totalCards: cell.totalCards,
-                meta: [date, pics.join(", ")].filter(Boolean).join(" · "),
+                meta: [date, fromStock ? "Dead stock" : "", pics.join(", ")].filter(Boolean).join(" · "),
                 cards:
                   kind === "skipped"
                     ? []

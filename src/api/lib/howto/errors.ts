@@ -21,13 +21,13 @@ export const ERRORS: ErrorEntry[] = [
   // ---------------- Login / session / permission ----------------
   {
     id: "permission-denied",
-    match: "You're not allowed to do that. Try signing in again.",
+    match: "You do not have permission for this. Ask a Super Admin for access.",
     module: "Permissions",
-    meaning: "Your account does not have the permission needed for this action, or your sign-in has lapsed.",
+    meaning: "Your account does not have the permission needed for this action.",
     cause:
-      "The server answered 401 (not signed in) or 403 (Forbidden). A 403 comes from requirePermission when your role lacks the resource:action permission (for example invoices:delete); the raw response names it as missingPermission.",
+      "Each role may do only what is ticked for it in Settings > Roles & Permissions (for example \"delete invoices\"), and this action is not ticked for yours.",
     fix:
-      "Sign out and sign in again first. If it still happens, ask an Admin / Super Admin to add the missing permission to your role in Settings > Roles & Permissions.",
+      "Ask an Admin or Super Admin to tick the missing permission for your role in Settings > Roles & Permissions. If it was given to you today, sign out and sign in again.",
     keywords: ["Forbidden", "403", "no permission", "没有权限", "无权限", "tiada kebenaran", "access denied"],
   },
   {
@@ -568,6 +568,33 @@ export const ERRORS: ErrorEntry[] = [
   },
 
   // ---------------- Stock ----------------
+  {
+    id: "stock-adjust-spare-short",
+    match: "can be taken off.",
+    module: "Stock adjustments",
+    meaning: "You tried to take off more WIP than there is spare. The rest was made for open orders.",
+    cause: "A WIP adjustment changes only spare pieces. Pieces made for orders follow the completions on those orders.",
+    fix: "Take off the spare quantity only. For the rest, open the order's production step and change its completion.",
+    keywords: ["spare", "dead stock", "wip", "多余"],
+  },
+  {
+    id: "dead-stock-piece-locked",
+    match: "This piece came finished from dead stock",
+    module: "Production",
+    meaning: "The piece was put in as finished dead stock. Nobody worked on it for this order.",
+    cause: "Changing or scanning its steps would credit a worker with work that was not done.",
+    fix: "Leave the steps as they are. To send the piece back to stock, cancel the order or release the stock on the sales order.",
+    keywords: ["dead stock", "finished goods", "scan"],
+  },
+  {
+    id: "dead-stock-piece-taken",
+    match: "Another order just took this dead stock piece",
+    module: "Sales orders",
+    meaning: "Two orders were confirmed at the same moment and wanted the same finished piece.",
+    cause: "One piece can go to one order only. Nothing was saved on this order.",
+    fix: "Confirm the order again. It uses another fitting piece, or production makes it.",
+    keywords: ["dead stock", "confirm"],
+  },
   {
     id: "stock-adjust-negative",
     match: "currently on hand for ",

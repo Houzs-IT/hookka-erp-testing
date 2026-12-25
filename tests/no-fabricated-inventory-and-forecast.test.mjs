@@ -171,6 +171,12 @@ test("a cost prefill comes from the cost price, never the sell price", () => {
       `${rel}: unitCostSen prefilled from basePriceSen values a stock ` +
         "movement at the SELLING price. Use costPriceSen.",
     );
+    // Stock Adjustments no longer prefills a finished product's cost: the
+    // product is picked by variant and the server decides its value.
+    if (rel.endsWith("adjustments.tsx")) {
+      assert.ok(!/basePriceSen/.test(src), `${rel}: the sell price has no use here.`);
+      continue;
+    }
     assert.ok(
       /unitCostSen:\s*\w+\.costPriceSen/.test(src),
       `${rel}: the unit-cost prefill must read costPriceSen.`,
@@ -429,7 +435,7 @@ test("the e-invoice page surfaces the refusal and its own limits", () => {
   // 2026-10-19: the Submit button is gone (the MyInvois tracking keys the
   // Submission ID and the UUID instead); every refusal is still shown.
   assert.ok(
-    src.includes("setDialogError(json?.error") && src.includes("failed.push(json?.error"),
+    src.includes("setDialogError(serverWords(json?.error") && src.includes("failed.push(serverWords(json?.error"),
     "e-invoice.tsx: submitToLHDN threw the response away, so a failure " +
       "looked like a button that did nothing.",
   );

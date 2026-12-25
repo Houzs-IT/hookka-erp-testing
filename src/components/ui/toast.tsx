@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -251,8 +252,9 @@ function SingleToast({ item, onDismiss, phone }: SingleToastProps) {
 
 // ─── Provider ────────────────────────────────────────────────────────────────
 
-/** `place="phone"`: the /m shell. Bottom centre above the tab bar, over sheets; desktop keeps bottom right. */
-export function ToastProvider({ children, place }: { children: React.ReactNode; place?: "phone" }) {
+/** `place` = where the messages sit: "phone" is the /m shell (bottom centre above
+ *  the tab bar, over sheets); any other value is utility classes for desktop. */
+export function ToastProvider({ children, place = "bottom-6 right-6" }: { children: React.ReactNode; place?: string }) {
   const phone = place === "phone";
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -305,7 +307,9 @@ export function ToastProvider({ children, place }: { children: React.ReactNode; 
     return () => window.removeEventListener("hookka:list-truncated", onTruncated);
   }, [addToast]);
 
-  const toast = {
+  // The same object for the life of the page: an effect that shows a message
+  // depends on it, and a new one per message would make that effect run forever.
+  const value = useMemo<ToastContextValue>(() => ({ toast: {
     success: (message: string) => addToast("success", message),
     // Central safety net (owner directive): every error toast is run through
     // humanizeError, so no page can leak an HTTP code / raw backend string /
@@ -314,16 +318,16 @@ export function ToastProvider({ children, place }: { children: React.ReactNode; 
     error: (message: string) => addToast("error", humanizeError(message)),
     warning: (message: string) => addToast("warning", message),
     info: (message: string) => addToast("info", message),
-  };
+  } }), [addToast]);
 
   return (
-    <ToastContext.Provider value={{ toast }}>
+    <ToastContext.Provider value={value}>
       {children}
 
-      {/* Portal-style fixed container: bottom-right, or bottom centre on the phone */}
+      {/* Portal-style fixed container: `place` classes, or bottom centre on the phone */}
       <div
         aria-label="Notifications"
-        className={phone ? "pointer-events-none fixed z-[9999] flex flex-col-reverse items-center gap-2" : "fixed bottom-6 right-6 z-[9999] flex flex-col-reverse gap-2"}
+        className={phone ? "pointer-events-none fixed z-[9999] flex flex-col-reverse items-center gap-2" : cn("fixed z-[9999] flex flex-col-reverse gap-2", place)}
         // Same height as the comms-kit toast (safe area is inside the tab bar variable).
         style={phone ? { left: 16, right: 16, bottom: aboveTabBar(54) } : undefined}
       >

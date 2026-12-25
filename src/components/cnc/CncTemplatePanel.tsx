@@ -7,6 +7,7 @@
 // Reused inside the Products detail/expanded row so the operator can grab the
 // cutting file for the BUYI E-DIGIT cutter without leaving the product page.
 // ---------------------------------------------------------------------------
+import { humanizeError } from "@/lib/humanize-error";
 import { useMemo, useRef, useState } from "react";
 import { useCachedJson, invalidateCache, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { Scissors, Upload, Loader2 } from "lucide-react";
@@ -104,7 +105,7 @@ export function CncTemplatePanel({
       invalidateCachePrefix("/api/cnc-templates");
       refresh();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Upload failed.");
+      toast.error(humanizeError(err, "Upload failed."));
     } finally {
       setUploading(false);
     }

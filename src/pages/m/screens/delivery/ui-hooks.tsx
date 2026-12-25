@@ -1,6 +1,5 @@
 // ===========================================================================
-// Promise-based sheets + toast for the phone Delivery screens (the /m shell has
-// no ToastProvider / ConfirmProvider; screens keep their own).
+// Promise-based sheets + toast for the phone Delivery screens.
 //   useMobileToast    — one message at a time, auto-dismiss (scheduler.useTimeout)
 //   useConfirmSheet   — `await confirm(spec)` → true / false
 //   useCreditOverride — `await ask(body)` → override reason, or null

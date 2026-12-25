@@ -1,6 +1,6 @@
 # How-to guides (AI Connector process help)
 
-> **Last generated: 2026-11-27** by `scripts/gen-howto-index.mjs` from `src/api/lib/howto/`.
+> **Last generated: 2026-12-24** by `scripts/gen-howto-index.mjs` from `src/api/lib/howto/`.
 
 Staff ask Claude "how do I…" and the AI Connector answers from these guides (owner ask 2026-11-27).
 The guides are **data**, not prose: `src/api/lib/howto/`. This index is generated from that data — edit the data, then run `node --import tsx/esm scripts/gen-howto-index.mjs`.
@@ -70,7 +70,7 @@ The guides are **data**, not prose: `src/api/lib/howto/`. This index is generate
 
 - **OVERVIEW** — Dashboard, the daily Hookka Report, notifications, announcements and the shared Mail Center.
 - **SALES & CUSTOMERS** — Sales orders, delivery orders, delivery returns, invoices, consignment, customers and the sales pipeline.
-- **PRODUCTION** — Production orders and job cards per department, planning, outsource work and folders.
+- **PRODUCTION** — Production orders and job cards per department, planning and outsource work.
 - **PRODUCTS & BOM** — Products, CNC templates, BOMs, WIP times, component kits and sofa combos.
 - **WAREHOUSE** — Inventory, fabrics, stock value, stock adjustments, stock take and warehouse racks.
 - **PROCUREMENT** — Purchase orders, goods receipts, purchase invoices, purchase returns, MRP, suppliers and procurement reports.
@@ -84,12 +84,12 @@ The guides are **data**, not prose: `src/api/lib/howto/`. This index is generate
 ## Glossary and errors
 
 - `glossary`: 39 terms (SO, PO, Stock PO, GRN, PI, DO, Invoice, Job card, Production order, WIP, FG, BOM, Variant, Fabric tier, MRP, QC, Service case, Service order, Delivery return, Purchase return, Credit note, Debit note, AR aging, AP aging, Receipt, Payment voucher, e-Invoice, Sen vs RM, Floor Live, Efficiency %, PIC, ETA, MOQ, Consignment, Customer hub, Purchase company, Stock adjustment, Stock take, Outsource).
-- `explain_error`: 68 real ERP messages (`src/api/lib/howto/errors.ts`).
+- `explain_error`: 71 real ERP messages (`src/api/lib/howto/errors.ts`).
 
 ## Screen map (`explain_screen`, `where_is`)
 
-- 157 router pages (48 in full detail), 1206 buttons / tabs / menu items — `src/api/lib/howto/screens-*.ts`. Links carry `?highlight=<label>`, which outlines that element in the ERP.
+- 160 router pages (51 in full detail), 1216 buttons / tabs / menu items — `src/api/lib/howto/screens-*.ts`. Links carry `?highlight=<label>`, which outlines that element in the ERP.
 
 ## Screenshots (`show_me`)
 
-- 78 pages, 269 boxed buttons, captured 2026-11-27 with mocked demo data — `public/help/shots/`, boxes in `src/api/lib/howto/help-shots.ts`. Re-capture: `npm run dev`, then `npm run help:shots`.
+- 77 pages, 268 boxed buttons, captured 2026-11-27 with mocked demo data — `public/help/shots/`, boxes in `src/api/lib/howto/help-shots.ts`. Re-capture: `npm run dev`, then `npm run help:shots`.

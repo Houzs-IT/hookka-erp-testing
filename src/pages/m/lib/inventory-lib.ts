@@ -19,6 +19,7 @@
 // FG has no per-SKU age on the list (I-2); the draft-DO figure is always
 // "On draft DO" (I-1).
 // ===========================================================================
+import { serverWords } from "../../../lib/humanize-error";
 import { mergeFgDeltas, type FgDeltas } from "../../../lib/fg-stock";
 import type { Product } from "../../../types";
 import { productDisplay } from "./products-hub";
@@ -652,8 +653,8 @@ export function classifyOutcome(status: number, body: unknown): SubmitOutcome {
     return { kind: "ok", adjNo: str(b.data ?? null, "adjNo", "adj_no") };
   }
   if (status === 0) return { kind: "uncertain", status, error: "No answer from the server." };
-  if (status >= 500) return { kind: "uncertain", status, error: b?.error || `The server failed (HTTP ${status}).` };
+  if (status >= 500) return { kind: "uncertain", status, error: serverWords(b?.error, status, "The server failed") };
   if (status === 409 && b?.inFlight) return { kind: "uncertain", status, error: b.error || "The first attempt is still being processed." };
   if (status === 403) return { kind: "rejected", status, error: b?.error && b.error !== "Forbidden" ? b.error : "You don't have permission to adjust inventory." };
-  return { kind: "rejected", status, error: b?.error || `Request failed (HTTP ${status}).` };
+  return { kind: "rejected", status, error: serverWords(b?.error, status, "Request failed") };
 }

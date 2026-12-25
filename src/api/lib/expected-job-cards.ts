@@ -26,7 +26,7 @@ type L1Process = { deptCode: string; category: string; minutes: number };
 // Mirror parseL1Processes from sales-orders.ts. Kept inline (not exported
 // from sales-orders.ts) to preserve the "do not touch sales-orders.ts"
 // constraint — the parser is small and stable.
-function parseL1Processes(raw: string | null): L1Process[] {
+export function parseL1Processes(raw: string | null): L1Process[] {
   if (!raw) return [];
   try {
     const arr = JSON.parse(raw);

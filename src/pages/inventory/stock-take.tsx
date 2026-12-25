@@ -10,6 +10,9 @@
 //   3. Usage — last month's count + purchased − this month's count, per item.
 // API: src/api/routes/stock-count.ts · helpers: src/lib/stock-count.ts
 // ---------------------------------------------------------------------------
+import { ShelfCount } from "./ShelfCount";
+import { anyTyped } from "./shelf-filter";
+import { useNavGuard } from "@/lib/use-nav-guard";
 import { useMemo, useRef, useState } from "react";
 import { Download, Upload, RefreshCw, Pencil, Check, X } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
@@ -19,7 +22,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
-import { humanizeError } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { usePermissions } from "@/lib/use-permission";
 import { todayYmdMY } from "@/lib/utils";
 import { COMPANY } from "@/lib/constants";
@@ -94,6 +97,13 @@ export default function StockTakePage() {
   const { confirm } = useConfirm();
   const { hasPermission } = usePermissions();
   const canSave = hasPermission("inventory", "create");
+  const [shelf, setShelf] = useState<"RM" | "WIP" | "FG">("RM");
+  // Kept here, not in the tab: changing tabs must not lose what was typed.
+  const [shelfCounts, setShelfCounts] = useState<Record<"WIP" | "FG", Record<string, string>>>({ WIP: {}, FG: {} });
+  // Also kept here: a remounted tab must not send a running save a second time.
+  const [shelfSaving, setShelfSaving] = useState(false);
+  const shelfSent = useRef<Record<"WIP" | "FG", { body: string; id: string } | null>>({ WIP: null, FG: null });
+  useNavGuard(anyTyped(shelfCounts), "You have counted quantities that are not saved. Leave without saving?");
   const [ym, setYm] = useState(() => todayYmdMY().slice(0, 7));
   const validYm = /^\d{4}-(0[1-9]|1[0-2])$/.test(ym);
 
@@ -220,7 +230,7 @@ export default function StockTakePage() {
         body: JSON.stringify({ ym, file: merging ? (saved?.file || preview.file) : preview.file, lines }),
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { lines: number } } | null;
-      if (!res.ok || !j?.success) throw new Error(j?.error || `Save failed (${res.status})`);
+      if (!res.ok || !j?.success) throw new Error(serverWords(j?.error, res.status, "Save failed"));
       toast.success(
         merging && merged
           ? `Updated ${preview.parsed.lines.length} items from ${preview.file} — ${j.data?.lines ?? merged.lines.length} counted items for ${ymLabel(ym)}`
@@ -293,7 +303,7 @@ export default function StockTakePage() {
         body: JSON.stringify({ code, factor }),
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-      if (!res.ok || !j?.success) throw new Error(j?.error || `Save failed (${res.status})`);
+      if (!res.ok || !j?.success) throw new Error(serverWords(j?.error, res.status, "Save failed"));
       toast.success(factor === null ? `${code}: unit factor cleared` : `${code}: 1 purchase unit = ${factor} count units`);
       setFactorEdit(null);
       refreshAll();
@@ -321,6 +331,22 @@ export default function StockTakePage() {
         }
       />
 
+      <div className="flex border-b border-[#E2DDD8] overflow-x-auto" role="group" aria-label="What to count">
+        {([["RM", "Raw Materials"], ["WIP", "WIP"], ["FG", "Finished Products"]] as const).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            aria-pressed={shelf === k}
+            disabled={shelfSaving}
+            onClick={() => setShelf(k)}
+            className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${shelf === k ? "border-[#6B5C32] text-[#6B5C32]" : "border-transparent text-[#6B7280] hover:text-[#1F1D1B] hover:border-[#D1CBC5]"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {shelf !== "RM" ? <ShelfCount key={shelf} kind={shelf} canSave={canSave} counted={shelfCounts[shelf]} setCounted={(change) => setShelfCounts((s) => ({ ...s, [shelf]: change(s[shelf]) }))} saving={shelfSaving} setSaving={setShelfSaving} sentRef={shelfSent} /> : <>
       {/* Types — shared by the count sheet and the usage table. */}
       <Card>
         <CardContent className="pt-4">
@@ -608,6 +634,7 @@ export default function StockTakePage() {
           ) : null}
         </CardContent>
       </Card>
+      </>}
     </div>
   );
 }

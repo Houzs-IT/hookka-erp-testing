@@ -1,4 +1,5 @@
 ﻿import { useState, useMemo, useEffect } from "react";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useToast } from "@/components/ui/toast";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -823,11 +824,11 @@ export default function SalesPage() {
                       if (d.success) ok++;
                       else {
                         fail++;
-                        if (errors.length < 3) errors.push(`${so.companyCOId}: ${d.error || `HTTP ${res.status}`}`);
+                        if (errors.length < 3) errors.push(`${so.companyCOId}: ${serverWords(d.error, res.status)}`);
                       }
                     } catch (e) {
                       fail++;
-                      if (errors.length < 3) errors.push(`${so.companyCOId}: ${(e as Error).message}`);
+                      if (errors.length < 3) errors.push(`${so.companyCOId}: ${humanizeError(e)}`);
                     }
                   }
                   setBulkConverting(false);

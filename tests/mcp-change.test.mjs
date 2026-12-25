@@ -173,7 +173,7 @@ test("normal: off until the main switch AND the module switch are on", async () 
   await actions.setActionsEnabled(db, true, "admin");
   const r = await propose(erp, db, "propose_change", args);
   assert.equal(r.status, 403);
-  assert.match(r.text, /sales-orders.*switched off/);
+  assert.match(r.text, /Sales Orders.*switched off/);
   on(db, ch.moduleSwitchKey("sales-orders", false));
   assert.equal((await propose(erp, db, "propose_change", args)).ok, true);
 });
@@ -185,7 +185,7 @@ test("normal: propose writes nothing, shows before -> after; confirm writes once
   const p = await propose(erp, db, "propose_change", { method: "PATCH", path: "/api/sales-orders/so-1/dates", body: { customerDeliveryDate: "2026-12-30" } });
   assert.equal(p.ok, true);
   assert.equal(erp.writes.length, 0);
-  assert.match(p.summary, /customerDeliveryDate: 2026-12-20 -> 2026-12-30/);
+  assert.match(p.summary, /Customer delivery date: 20\/12\/2026 -> 30\/12\/2026/);
   const o = await confirm(erp, db, p.confirmationId);
   assert.equal(o.ok, true, o.text);
   assert.equal(erp.writes.length, 1);
@@ -260,7 +260,7 @@ test("high: the yes in chat does not write — it waits for the person's own App
   const p = await propose(erp, db, "propose_case_update", { number_or_id: "SC-2612-004", status: "CANCELLED" });
   assert.equal(p.ok, true, p.text);
   assert.equal(p.tier, "high");
-  assert.match(p.summary, /HIGH-RISK.*Approve in Hookka/);
+  assert.match(p.summary, /high-risk change.*Approvals in Hookka and click Approve/);
   const first = await confirm(erp, db, p.confirmationId);
   assert.equal(first.status, 202);
   assert.match(first.text, /Approve in Hookka|own Approve/);
@@ -331,8 +331,8 @@ test("propose_so_dates: lists the production orders that move", async () => {
   await switchOn(db, "sales-orders");
   const p = await propose(erp, db, "propose_so_dates", { number_or_id: "SO-2612-001", hookka_expected_dd: "2026-12-18" });
   assert.equal(p.ok, true, p.text);
-  assert.match(p.summary, /SO-2612-001-01 \(IN_PROGRESS\) target end 2026-12-10 -> 2026-12-18/);
-  assert.match(p.summary, /hookkaExpectedDD: 2026-12-15 -> 2026-12-18/);
+  assert.match(p.summary, /SO-2612-001-01 \(In progress\) target end 10\/12\/2026 -> 18\/12\/2026/);
+  assert.match(p.summary, /Hookka delivery date: 15\/12\/2026 -> 18\/12\/2026/);
 });
 
 test("propose_production_date: a card already sent can be re-dated too; changes a card and the target end, two armed writes", async () => {
@@ -343,7 +343,7 @@ test("propose_production_date: a card already sent can be re-dated too; changes 
   assert.equal(sent.ok, true, sent.text);
   const p = await propose(erp, db, "propose_production_date", { production_order: "SO-2612-001-01", target_end_date: "2026-12-12", department: "UPHOLSTERY", due_date: "2026-12-07" });
   assert.equal(p.ok, true, p.text);
-  assert.match(p.summary, /UPHOLSTERY due date: 2026-12-06 -> 2026-12-07/);
+  assert.match(p.summary, /Upholstery due date: 06\/12\/2026 -> 07\/12\/2026/);
   const o = await confirm(erp, db, p.confirmationId);
   assert.equal(o.ok, true, o.text);
   assert.deepEqual(erp.writes.map((w) => w.actionId), [p.confirmationId, `${p.confirmationId}.1`]);
@@ -363,8 +363,8 @@ test("propose_so_prices: reason required; shows unit price and order total", asy
   const p = await propose(erp, db, "propose_so_prices", { number_or_id: "SO-2612-001", lines: [{ line: "1", price: "900" }], reason: "agreed discount" });
   assert.equal(p.ok, true, p.text);
   assert.equal(p.tier, "high");
-  assert.match(p.summary, /Line 1: unit price RM 1000.00 -> RM 900.00/);
-  assert.match(p.summary, /Order total -> RM 1900.00/);
+  assert.match(p.summary, /Line 1: unit price RM 1,000.00 -> RM 900.00/);
+  assert.match(p.summary, /Order total -> RM 1,900.00/);
 });
 
 test("propose_customer_price: shows the price in force before -> after", async () => {
@@ -374,7 +374,7 @@ test("propose_customer_price: shows the price in force before -> after", async (
   const p = await propose(erp, db, "propose_customer_price", { customer: "IKEA", product_code: "BF-1", price: "1300", effective_from: "2026-12-20" });
   assert.equal(p.ok, true, p.text);
   assert.equal(p.tier, "high", "customer prices are money");
-  assert.match(p.summary, /basePriceSen: RM 1,200.00 -> RM 1,300.00/);
+  assert.match(p.summary, /Unit price: RM 1,200.00 -> RM 1,300.00/);
   assert.equal((await confirm(erp, db, p.confirmationId)).status, 202);
   assert.equal(erp.writes.length, 0);
   const o = await approveInApp(erp, db, p.confirmationId);
@@ -404,7 +404,7 @@ test("propose_po_supplier_date: next empty slot, never overwrites", async () => 
   assert.equal((await propose(erp, db, "propose_po_supplier_date", { number_or_id: "PO-2612-009", date: "2026-12-05" })).status, 400);
   const p = await propose(erp, db, "propose_po_supplier_date", { number_or_id: "PO-2612-009", date: "2026-12-09" });
   assert.equal(p.ok, true, p.text);
-  assert.match(p.summary, /Revised date 2: \(empty\) -> 2026-12-09/);
+  assert.match(p.summary, /Revised date 2: \(empty\) -> 09\/12\/2026/);
   await confirm(erp, db, p.confirmationId);
   assert.equal(erp.st.purch.supplierDate2, "2026-12-09");
 });
@@ -560,7 +560,7 @@ test("undo: a change that ran is recorded with what Undo puts back; Undo waits f
   assert.equal(list.length, 1);
   assert.equal(list[0].status, "open");
   assert.equal(list[0].canUndo, true);
-  assert.match(list[0].putBack, /customerDeliveryDate: 2026-12-20/);
+  assert.match(list[0].putBack, /Customer delivery date: 20\/12\/2026/);
   const writesBefore = erp.writes.length;
   const u = await undo.proposeUndo(undoDeps(erp, db), cid);
   assert.equal(u.ok, true, u.text);
@@ -689,7 +689,7 @@ test("#1778 review: undoing a normal un-cancel puts CANCELLED back = high — re
   const u = await undo.proposeUndo(undoDeps(erp, db), p.confirmationId);
   assert.equal(u.ok, false);
   assert.equal(u.status, 403);
-  assert.match(u.text, /High-risk AI changes in "service-cases"/);
+  assert.match(u.text, /High-risk AI changes to Service Cases/);
   // High on → prepared; High switched off again before Approve → refused at Approve, nothing written
   on(db, ch.moduleSwitchKey("service-cases", true));
   const u2 = await undo.proposeUndo(undoDeps(erp, db), p.confirmationId);
@@ -736,13 +736,13 @@ test("bulk: one proposal for many records is ALWAYS high — after the yes it wa
   const erp = fakeErp();
   const p = await bulkWaiting(erp, db);
   assert.equal(p.tier, "high", "normal rows, but a bulk change is high as a whole");
-  assert.match(p.summary, /HIGH-RISK bulk change/);
+  assert.match(p.summary, /Bulk change:[\s\S]*high-risk change/);
   assert.match(p.summary, /SO-2612-001|so-1/);
   assert.equal(erp.writes.length, 0, "nothing runs on confirm_action");
   const stored = JSON.parse(db.rows.get(p.confirmationId).payload_json);
   assert.equal(stored.bulkRows.length, 2);
   const pairs = ch.changePairs(stored);
-  assert.deepEqual(pairs.map((x) => [x.field, x.before, x.after]), [["customerDeliveryDate", "2026-12-20", "2026-12-30"], ["status", "OPEN", "IN_PROGRESS"]]);
+  assert.deepEqual(pairs.map((x) => [x.field, x.before, x.after]), [["Customer delivery date", "20/12/2026", "30/12/2026"], ["Status", "Open", "In progress"]]);
 });
 
 test("bulk: on Approve each row runs on its own — stale row skipped, the rest done, one audit + one result per row, each row undoable", async () => {
@@ -777,7 +777,7 @@ test("bulk: each row still needs its module switch — at propose and again at A
   const p = await propose(erp, db, "propose_bulk_change", { changes: TWO });
   assert.equal(p.ok, false);
   assert.equal(p.status, 403);
-  assert.match(p.text, /service-cases/);
+  assert.match(p.text, /Service Cases/);
   const db2 = fakeDb();
   const erp2 = fakeErp();
   const w = await bulkWaiting(erp2, db2);
@@ -1067,7 +1067,7 @@ test("Retry an expired change: a NEW waiting change from what the record holds n
   const fresh = db.rows.get(r.id);
   assert.equal(fresh.token_id, "in-app", "no AI token can confirm it");
   assert.ok(fresh.awaiting_since && !fresh.used_at);
-  assert.equal(ch.changePairs(JSON.parse(fresh.payload_json))[0].before, "2026-12-22", "the before is read again");
+  assert.equal(ch.changePairs(JSON.parse(fresh.payload_json))[0].before, "22/12/2026", "the before is read again");
   assert.equal(erp.writes.length, 0);
   assert.equal((await retry.retryChange(later, p.confirmationId)).ok, false, "never two changes from one");
 });

@@ -28,6 +28,9 @@ const { Hono } = await import("hono");
 const routes = (await import("../src/api/routes/production-orders.ts")).default;
 const { registerEntityAudit } = await import("../src/api/lib/entity-audit-routes.ts");
 const { savedJcIds } = await import("../src/lib/bulk-patch-result.ts");
+const { SPARE_WIP_DDL } = await import("../src/api/lib/spare-wip-store.ts");
+const { WORK_ORDER_DDL } = await import("../src/api/lib/work-order-tables.ts");
+const { DEAD_STOCK_DDL } = await import("../src/api/lib/dead-stock-marks.ts");
 
 const MANY = 386;
 // 30 s browser timeout / 17 ms per statement (prod, 12 single-order reads, 2026-12-24)
@@ -74,6 +77,8 @@ function schemaDb() {
     ALTER TABLE wip_items ADD COLUMN org_id TEXT NOT NULL DEFAULT 'hookka';
     CREATE UNIQUE INDEX uniq_wip_items_org_code ON wip_items (org_id, code);
   `);
+  // Self-applied once per process, and every case has its own database.
+  for (const ddl of [...SPARE_WIP_DDL, ...WORK_ORDER_DDL, ...DEAD_STOCK_DDL]) sqlite.exec(ddl);
   return sqlite;
 }
 
@@ -1753,6 +1758,32 @@ test("1000 cards of 9 materials each stay under Postgres's parameter limit", asy
   assert.equal(w.count("SELECT COUNT(*) n FROM cost_ledger WHERE type = 'RM_ISSUE'"), 9000);
   assert.deepEqual(w.rows("SELECT DISTINCT remainingQty FROM rm_batches WHERE id LIKE 'bM%'"), [{ remainingQty: 3000 }]);
   assert.equal(w.db.log.filter((sql) => /INTO rm_consume_marks/.test(sql)).length, 1, "no retry");
+});
+
+// BUG-2026-12-25-154842: ids of 8 random characters repeat within one large save, and
+// against the rows already stored.
+for (const [name, build, steps, stored] of [
+  ["finished orders", () => {
+    const w = fabricOrders(3, [1000, 0]);
+    w.sqlite.exec("UPDATE job_cards SET productionTimeMinutes = 30");
+    return w;
+  }, [patchAll(3, DONE), patchAll(3, DONE).map((p, i) => ({ ...p, jobCardId: `pk${i}` }))], (w) => posted(w)],
+  ["consignments", () => consignments("IN_PRODUCTION", 0), [patchAll(4, { dueDate: "2027-01-15" })], (w) => consigned(w)],
+]) test(`${name} whose random ids all start with the same 8 characters save without a retry`, async (t) => {
+  const run = async () => {
+    const w = build();
+    for (const patches of steps) {
+      const { body } = await w.save(patches);
+      assert.deepEqual(body.results.filter((r) => !r.success || r.movementErrors), []);
+    }
+    return { stored: stored(w), statements: w.db.log };
+  };
+  const plain = await run();
+  const random = crypto.randomUUID.bind(crypto);
+  const uuid = t.mock.method(crypto, "randomUUID", () => `deadbeef${random().slice(8)}`);
+  const alike = await run();
+  assert.ok(uuid.mock.callCount() > 0);
+  assert.deepEqual(alike, plain);
 });
 
 test("one card whose material cannot be posted costs a few retries, not one per card", async () => {

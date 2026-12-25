@@ -111,7 +111,7 @@ function ScannerPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState<
     | { kind: "success"; slot: 1 | 2; workerName: string }
-    | { kind: "error"; message: string }
+    | { kind: "error" | "note"; message: string }
     | null
   >(null);
   // pieceNo from the scanned sticker URL. Defaults to 1 (legacy single-piece
@@ -270,7 +270,7 @@ function ScannerPage() {
       } else {
         const { sequence, message } = describeScanRefusal(data);
         if (sequence) setSeqRefusal(sequence);
-        setSubmitResult({ kind: "error", message });
+        setSubmitResult({ kind: data.code === "STEP_FROM_STOCK" ? "note" : "error", message });
         // Refresh the card view if the server returned updated state
         if (data.data?.jobCard) {
           setLookupResult({ order: lookupResult.order, jobCard: data.data.jobCard as JobCard });
@@ -515,6 +515,13 @@ function ScannerPage() {
 
           {submitResult?.kind === "error" && (
             <div className="p-4 bg-[#F9E1DA] border border-[#E8B2A1] rounded-xl text-sm text-[#9A3A2D] flex items-start gap-2">
+              <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+              <p>{submitResult.message}</p>
+            </div>
+          )}
+
+          {submitResult?.kind === "note" && (
+            <div className="p-4 bg-[#FAEFCB] border border-[#E8D597] rounded-xl text-sm text-[#9C6F1E] flex items-start gap-2">
               <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
               <p>{submitResult.message}</p>
             </div>

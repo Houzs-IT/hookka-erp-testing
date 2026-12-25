@@ -91,7 +91,7 @@ test("supplier invoice: party, PO and lines matched; a DRAFT purchase invoice pr
   const p = await wa.proposeChange(deps, "propose_from_document", args);
   assert.equal(p.ok, true, p.text);
   assert.equal(p.tier, "high", "money: waits for the in-app Approve");
-  assert.match(p.summary, /DRAFT purchase invoice/);
+  assert.match(p.summary, /Draft purchase invoice/);
   assert.equal(writes.length, 0, "nothing written at propose");
   const pend = [...deps.db.rows.values()].map((r) => JSON.parse(r.payload_json ?? "{}")).find((x) => x.name === "propose_from_document");
   assert.equal(pend.requests[0].path, "/api/purchase-invoices");

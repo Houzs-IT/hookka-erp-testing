@@ -214,7 +214,7 @@ test("4b: a person without the ERP permission gets the ERP's own refusal", async
   let erp = fakeErp({ perms: ["purchase-orders:read", "purchase-orders:update"] });
   let p = await wa.proposeWrite(erp.deps(db), "po_approval", { number_or_id: "po-1" });
   assert.equal(p.ok, false);
-  assert.match(p.text, /purchase-orders:approve/);
+  assert.match(p.text, /permission to approve Purchase Order/);
   // permission removed after the proposal: the route itself refuses, its message passed through
   const perms = ["purchase-orders:read", "purchase-orders:update", "purchase-orders:approve"];
   erp = fakeErp({ perms });
@@ -224,7 +224,7 @@ test("4b: a person without the ERP permission gets the ERP's own refusal", async
   const c = await wa.confirmPending(erp.deps(db), p.confirmationId);
   assert.equal(c.ok, false);
   assert.equal(c.status, 403);
-  assert.match(c.text, /Not approved — the ERP refused it — you don't have the purchase-orders:approve permission/);
+  assert.match(c.text, /Not approved — your account does not have permission to approve Purchase Order/);
   assert.equal(erp.writes.length, 1, "the ERP decided");
   assert.equal(erp.po.status, "SUBMITTED");
 });
@@ -236,7 +236,7 @@ test("4b: PO approval only for a SUBMITTED PO, body is status CONFIRMED + the st
   const erp = fakeErp({ po: { ...PO, status: "DRAFT" } });
   const bad = await wa.proposeWrite(erp.deps(db), "po_approval", { number_or_id: "po-1" });
   assert.equal(bad.ok, false);
-  assert.match(bad.text, /Only a sent \(SUBMITTED\) PO can be approved/);
+  assert.match(bad.text, /Only a submitted purchase order can be approved/);
   const ok = fakeErp();
   const p = await wa.proposeWrite(ok.deps(db), "po_approval", { number_or_id: "PO-2611-001" });
   assert.match(p.summary, /RM 1,234\.56/);

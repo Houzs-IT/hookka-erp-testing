@@ -16,6 +16,7 @@
 //
 // An ordinary user has only the third, so they never see the strip.
 // ---------------------------------------------------------------------------
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useState } from "react";
 import { CAT } from "@/lib/chart-standard";
 import { Link } from "react-router-dom";
@@ -341,7 +342,7 @@ export default function KpiPage() {
       setDeptEffScopes([]);
       invalidateCachePrefix("/api/kpi");
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Save failed");
+      setMsg(humanizeError(e, "Save failed"));
     } finally {
       setSaving(false);
     }
@@ -455,12 +456,12 @@ export default function KpiPage() {
         }),
       });
       const j = (await r.json()) as { success?: boolean; error?: string };
-      if (!r.ok || !j.success) throw new Error(j.error || `Save failed (${r.status})`);
+      if (!r.ok || !j.success) throw new Error(serverWords(j.error, r.status, "Save failed"));
       setPayMsg("Saved.");
       setPayOpen(false);
       invalidateCachePrefix("/api/kpi");
     } catch (e) {
-      setPayMsg(e instanceof Error ? e.message : "Save failed");
+      setPayMsg(humanizeError(e, "Save failed"));
     } finally {
       setPaySaving(false);
     }
@@ -2007,7 +2008,7 @@ function DeliveryRulesEditor({ item }: { item: LibItem }) {
       setMsg("Saved. Every month not yet settled now uses these numbers.");
       invalidateCachePrefix("/api/kpi");
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Could not save the rules");
+      setMsg(humanizeError(e, "Could not save the rules"));
     } finally {
       setBusy(false);
     }
@@ -2088,7 +2089,7 @@ function RatingBlock({
       await onSave(line.key, n, note.trim());
       setNote("");
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not save the rating");
+      setErr(humanizeError(e, "Could not save the rating"));
     } finally {
       setBusy(false);
     }

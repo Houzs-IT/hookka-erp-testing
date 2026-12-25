@@ -1,4 +1,5 @@
 ﻿import { useState, useEffect, useMemo, useRef } from "react";
+import { useReleaseHeld } from "@/pages/work-orders/use-release-held";
 import { useToast } from "@/components/ui/toast";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -44,6 +45,7 @@ import { usePresence } from "@/lib/use-presence";
 import { PresenceBanner } from "@/components/presence-banner";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
+import { httpWords, humanizeError } from "@/lib/humanize-error";
 
 type CustomSpecial = { description: string; surchargeSen: number };
 
@@ -150,6 +152,7 @@ export default function EditSalesOrderPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
+  const releaseHeld = useReleaseHeld();
   // Override token forwarded from the CO detail page when an admin
   // overrode the Rule-3 production_window lock. Same pattern as
   // src/pages/sales/edit.tsx — see the comment there for the
@@ -594,7 +597,7 @@ export default function EditSalesOrderPage() {
   const subtotal = items.reduce((sum, item) => sum + getLineTotal(item), 0);
   const totalQty = items.reduce((sum, item) => sum + item.quantity, 0);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (released = false): Promise<void> => {
     if (!customerId) { toast.warning("Please select a customer"); return; }
     if (items.some(l => !l.productId)) { toast.warning("Please select a product for all line items"); return; }
     if (items.some(l => !l.fabricCode)) { toast.warning("Please select a fabric for all line items"); return; }
@@ -679,9 +682,13 @@ export default function EditSalesOrderPage() {
         if (result.reason === "mismatch") {
           toast.error(formatMismatchError(result.diffs));
         } else if (result.reason === "http") {
+          // Asked once: a second refusal is shown as an error.
+          const next = released ? "other" : await releaseHeld(result.body);
+          if (next === "stop") return;
+          if (next === "retry") return await handleSubmit(true);
           let parsedErr = result.body;
           try { const j = JSON.parse(result.body) as { error?: string }; if (j.error) parsedErr = j.error; } catch { /* keep raw */ }
-          toast.error(parsedErr || `Failed to update order (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to update order. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -693,7 +700,7 @@ export default function EditSalesOrderPage() {
       navigate(`/consignment/${id}`);
     } catch (e) {
       setSaving(false);
-      toast.error(e instanceof Error ? e.message : "Network error — changes not saved");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -773,7 +780,7 @@ export default function EditSalesOrderPage() {
         <Button variant="outline" onClick={() => navigate(`/consignment/${id}`)}>Cancel</Button>
         <Button
           variant="primary"
-          onClick={handleSubmit}
+          onClick={() => void handleSubmit()}
           disabled={saving || isLocked}
           title={isLocked ? lockReason ?? undefined : undefined}
         >
