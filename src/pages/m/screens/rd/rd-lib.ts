@@ -25,6 +25,7 @@ import { invalidateCachePrefix } from "../../../../lib/cached-fetch";
 import { parseMoneyToSen } from "../../../../lib/parse-money";
 import { getMilestoneHealth, getProjectHealth } from "../../../rd/health";
 import type { RDProject } from "../../../../types";
+import { humanizeError } from "../../../../lib/humanize-error";
 
 export type RawRow = Record<string, unknown>;
 export type Envelope = { success?: boolean; data?: unknown; error?: string; total?: number };
@@ -701,7 +702,7 @@ export async function send(url: string, method: "POST" | "PUT", body?: unknown):
 export function httpError(status: number, serverError?: string): string {
   if (status === 403) return FORBIDDEN_ERROR;
   if (serverError) return serverError;
-  return status >= 500 ? `The server couldn't save this (HTTP ${status}). Nothing changed — try again.` : `Request failed (HTTP ${status})`;
+  return status >= 500 ? `The server couldn't save this — ${humanizeError({ status: status })} Nothing changed — try again.` : `Request failed — ${humanizeError({ status: status })}`;
 }
 /** verifiedSave's http body is raw text; pull the server's `error` out of it. */
 export function errorFromBody(status: number, body: string): string {

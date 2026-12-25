@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { fabricSwapOptions } from "@/api/lib/so-fabric-swap";
+import { humanizeError } from "@/lib/humanize-error";
 
 interface FabricSwapModalProps {
   endpoint: string;
@@ -37,7 +38,7 @@ export function FabricSwapModal({ endpoint, currentFabrics, onClose, onSaved }: 
       });
       const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { lines?: number } };
       if (!res.ok || !json?.success) {
-        setErrMsg(json?.error || `Failed to change fabric (HTTP ${res.status}).`);
+        setErrMsg(json?.error || `Failed to change fabric — ${humanizeError({ status: res.status })}`);
         return;
       }
       onSaved(Number(json.data?.lines) || 0);

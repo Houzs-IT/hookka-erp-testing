@@ -24,6 +24,7 @@ import { CatalogPickerSheet, PartsPickerSheet } from "./case-pickers";
 import { componentName, pickQtyText, type ComponentPick, type ProductVariant } from "./repair-components";
 import { usePhotoQueue } from "./photo-queue";
 import { docNoOrDash } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 
 type SoOpt = { id: string; customerName: string; status: string; no: string; po: string; ref: string };
 type SourceItem = {
@@ -181,7 +182,7 @@ function QuickReportInner({
     setBusy(false);
     const id = r.body?.data?.id;
     if (!r.ok || !id) {
-      setError(r.error || `Couldn’t open the case (HTTP ${r.status}). Everything you entered is kept — try again.`);
+      setError(r.error || `Couldn’t open the case — ${humanizeError({ status: r.status })} Everything you entered is kept — try again.`);
       return;
     }
     refreshList("/api/service-cases");

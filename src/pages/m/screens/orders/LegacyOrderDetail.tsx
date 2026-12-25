@@ -32,6 +32,7 @@ import {
 } from "./legacy-logic";
 import { LegacyConfirm, LegacyInfoSheet, LegacyMenuSheet, LegacyModeSheet, LegacyReturnSheet, type InfoState, type MenuItem } from "./legacy-sheets";
 import { useBack } from "../../lib/use-back";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Tab = "overview" | "items" | "returns";
 type Confirm =
@@ -173,7 +174,7 @@ function DetailInner({ id }: { id: string }) {
     setBusy(true); setRetErr("");
     const r = await mutateJson(`/api/service-orders/${encodeURIComponent(o.id)}/returns`, "POST", logReturnBody(f, o.lines, actor));
     setBusy(false);
-    if (!r.ok) { setRetErr(r.error || `Couldn’t record the returned unit (HTTP ${r.status}). Nothing was created.`); return; }
+    if (!r.ok) { setRetErr(r.error || `Couldn’t record the returned unit — ${humanizeError({ status: r.status })} Nothing was created.`); return; }
     const auto = o.status === "OPEN" && o.mode === "REPAIR" && o.returns.length === 0;
     setSheet(null);
     reload();

@@ -19,6 +19,7 @@ import { isOverridableCreditBlock, type CreditBlockBody } from "./credit-block";
 import { sendCustomerNotice, type NoticeRow } from "@/lib/delivery-customer-notice";
 import type { ProofOfDelivery } from "@/types";
 import { acceptedAfter, doStatusLabel, rows, s, staleStatusError, type BulkTarget, type DOStatus, type RawRow } from "../../lib/do-mobile";
+import { humanizeError } from "../../../../lib/humanize-error";
 
 export type AskCredit = (body: CreditBlockBody) => Promise<string | null>;
 export type WriteResult = { ok: true; data: RawRow | null; warning?: string } | { ok: false; error: string };
@@ -83,7 +84,7 @@ async function verifiedPut(
   if (result.ok) return { ok: true, data: result.data };
   if (result.reason === "unverified") return { ok: true, data: null, warning: result.details };
   if (result.reason === "mismatch") return { ok: false, error: formatMismatchError(result.diffs) };
-  if (result.reason === "http") return { ok: false, error: errorFromBody(result.body, `${failLabel} (HTTP ${result.status})`) };
+  if (result.reason === "http") return { ok: false, error: errorFromBody(result.body, `${failLabel} — ${humanizeError({ status: result.status })}`) };
   return { ok: false, error: result.details };
 }
 
@@ -119,7 +120,7 @@ export async function resolveIncomplete(id: string): Promise<WriteResult> {
       body: "{}",
     });
     const j = (await r.json().catch(() => ({}))) as { success?: boolean; error?: string };
-    if (!r.ok || j.success === false) return { ok: false, error: j.error || `Failed (HTTP ${r.status})` };
+    if (!r.ok || j.success === false) return { ok: false, error: j.error || `Failed — ${humanizeError({ status: r.status })}` };
     const after = await readDo(id).catch(() => null);
     if (after && after.deliveryIncomplete === true) {
       return { ok: false, error: "The server did not clear the incomplete flag. Refresh and try again." };
@@ -187,7 +188,7 @@ export async function runBulk(
       }
       if (!r.ok) {
         const body = (await r.json().catch(() => ({}))) as { error?: string };
-        failures.push(`${s(d, "doNo")}: ${body?.error || `HTTP ${r.status}`}`);
+        failures.push(`${s(d, "doNo")}: ${body?.error || humanizeError({ status: r.status })}`);
       } else {
         succeeded.push(d);
       }

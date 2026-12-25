@@ -8,6 +8,7 @@ import { useToast } from "@/components/ui/toast";
 import { BORDER, MUTED } from "./dashboard-shared-lib";
 import { ServiceCaseNo } from "./ServiceCaseLink";
 import { useServiceCaseLinks } from "./use-service-case-links";
+import { humanizeError } from "@/lib/humanize-error";
 
 // ---------------------------------------------------------------------------
 // ServiceApprovalsPanel — service cases waiting for an approve / reject
@@ -77,7 +78,7 @@ export function ServiceApprovalsPanel({
         body: JSON.stringify(decision === "reject" ? { note: reason.trim() } : {}),
       });
       const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-      if (!res.ok || !body.success) throw new Error(body.error ?? `Request failed (${res.status})`);
+      if (!res.ok || !body.success) throw new Error(body.error ?? `Request failed — ${humanizeError({ status: res.status })}`);
       toast.success(decision === "approve" ? `Approved ${label}` : `Rejected ${label}`);
       setRejecting(null);
       setReason("");

@@ -39,6 +39,7 @@ import { getCurrentUser } from "@/lib/auth";
 import type { SalesOrder, SOStatus, Customer } from "@/types";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { deptLabel, statusLabel } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 
 type LinkedPO = {
   id: string;
@@ -872,7 +873,7 @@ export default function SalesOrderDetailPage() {
         setOverrideModal((prev) => ({
           ...prev,
           submitting: false,
-          error: data.error || `Failed (HTTP ${res.status})`,
+          error: data.error || `Failed — ${humanizeError({ status: res.status })}`,
         }));
         return;
       }
@@ -951,7 +952,7 @@ export default function SalesOrderDetailPage() {
           jcCascadeCount?: number;
         };
         if (!res.ok || !j.success) {
-          toast.error(j.error ?? `Failed to ${action} (HTTP ${res.status})`);
+          toast.error(j.error ?? `Failed to ${action} — ${humanizeError({ status: res.status })}`);
           return;
         }
         const cascadeNote =
@@ -1013,7 +1014,7 @@ export default function SalesOrderDetailPage() {
         setCancelBlocked({ open: true, items: data.blockingItems });
         return;
       }
-      toast.error(data?.error || `Failed to update status (HTTP ${res.status})`);
+      toast.error(data?.error || `Failed to update status — ${humanizeError({ status: res.status })}`);
       return;
     }
     if (data.success) {
@@ -1099,7 +1100,7 @@ export default function SalesOrderDetailPage() {
       if (res.status === 422 && data?.details?.incompleteProducts) {
         setBomError({ open: true, incompleteProducts: data.details.incompleteProducts });
       } else {
-        toast.error(data?.error || `Failed to confirm order (HTTP ${res.status})`);
+        toast.error(data?.error || `Failed to confirm order — ${humanizeError({ status: res.status })}`);
       }
       return;
     }
@@ -1133,7 +1134,7 @@ export default function SalesOrderDetailPage() {
         const body = (await res
           .json()
           .catch(() => ({}))) as { error?: string };
-        throw new Error(body?.error || `HTTP ${res.status}`);
+        throw new Error(body?.error || humanizeError({ status: res.status }));
       }
       // Deleting an SO also cascades to its linked POs on the server. Invalidate
       // the SO list (one row gone) and the PO list (linked POs gone), plus the

@@ -34,6 +34,7 @@ import {
   lineFromServer, linesFromCase, linesFromCopyDraft, lockFromResponse, lockedMessage, lineTotalSen, unitPriceSen, createOutcome, resultCard, SCOPE_PRESET_LABEL, totals,
   cloneSeedFromDoc, companyForCustomer, type CaseForSv, type CopyDraft, type Eligibility, type SvEntry, type SvHeader, type SvLine,
 } from "./sv-form-model";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Row = Record<string, unknown>;
 type Seed = { header: SvHeader; lines: SvLine[]; caseLink: { id: string; caseNo: string } | null; source: { title: string; sub: string } | null; meta?: { status: string; no: string } };
@@ -85,13 +86,13 @@ export function SvOrderForm() {
           ]);
           if (r.status === 404) return done({ status: "error", text: "This order no longer exists." });
           const dj = (await r.json().catch(() => ({}))) as { data?: Row; error?: string };
-          if (!r.ok || !dj.data) return done({ status: "error", text: dj.error || `Couldn’t load the order (HTTP ${r.status}).` });
+          if (!r.ok || !dj.data) return done({ status: "error", text: dj.error || `Couldn’t load the order — ${humanizeError({ status: r.status })}` });
           const doc = dj.data;
           if (!doc.isServiceOrder) return done({ status: "error", text: "This is a normal sales order, not an SV service order. Open it from Sales." });
           const ej = (await e.json().catch(() => ({}))) as Eligibility;
           const locked = e.ok ? lockedMessage(ej) : "";
           if (locked) return done({ status: "error", text: locked });
-          if (!e.ok) return done({ status: "error", text: `Couldn’t check whether this order can be edited (HTTP ${e.status}).` });
+          if (!e.ok) return done({ status: "error", text: `Couldn’t check whether this order can be edited — ${humanizeError({ status: e.status })}` });
           const items = Array.isArray(doc.items) ? (doc.items as Row[]) : [];
           const cs = doc.caseId ? { id: String(doc.caseId), caseNo: String(doc.caseNo ?? doc.caseId) } : null;
           return done({ status: "ready", seed: { header: headerFromDoc(doc), lines: items.map(lineFromServer), caseLink: cs, source: null, meta: { status: String(doc.status ?? "DRAFT"), no: String(doc.companySOId ?? doc.companySO ?? "") } } });
@@ -100,7 +101,7 @@ export function SvOrderForm() {
         if (entry.kind === "clone") {
           const r = await fetch(`/api/sales-orders/${encodeURIComponent(entry.svId)}?_v=${Date.now()}`, { cache: "no-store" });
           const dj = (await r.json().catch(() => ({}))) as { data?: Row; error?: string };
-          if (!r.ok || !dj.data) return done({ status: "error", text: dj.error || `Couldn’t load the order to copy (HTTP ${r.status}).`, manual: blankSeed() });
+          if (!r.ok || !dj.data) return done({ status: "error", text: dj.error || `Couldn’t load the order to copy — ${humanizeError({ status: r.status })}`, manual: blankSeed() });
           const doc = dj.data;
           // Same payload as desktop Clone (sales/detail.tsx handleClone): PO / SO ids, hub and company are NOT carried.
           const { header, lines } = cloneSeedFromDoc(doc, todayIso());
@@ -115,7 +116,7 @@ export function SvOrderForm() {
         if (entry.kind === "case") {
           const cr = await fetch(`/api/service-cases/${encodeURIComponent(entry.caseId)}`, { cache: "no-store" });
           const cj = (await cr.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: CaseForSv };
-          if (!cr.ok || !cj.success || !cj.data) return done({ status: "error", text: cj.error || `Couldn’t load the case (HTTP ${cr.status}).`, manual: blankSeed() });
+          if (!cr.ok || !cj.success || !cj.data) return done({ status: "error", text: cj.error || `Couldn’t load the case — ${humanizeError({ status: cr.status })}`, manual: blankSeed() });
           const sc = cj.data;
           if ((sc.sourceType !== "SO" && sc.sourceType !== "CO") || !sc.sourceId) {
             return done({ status: "error", text: "This case has no source order to copy from — fill the form manually.", manual: blankSeed() });
@@ -240,7 +241,7 @@ function FormBody({ editId, seed }: { editId: string | null; seed: Seed }) {
     const bad = r.body?.details?.incompleteProducts;
     const reason = r.status === 422 && bad?.length
       ? `These products have no WIP components in their BOM yet: ${bad.map((p) => `${p.productCode} (${p.productName})`).join(", ")}. Fill them in under Products → BOM, then retry. The order stays a draft.`
-      : r.error || `HTTP ${r.status}`;
+      : r.error || humanizeError({ status: r.status });
     setFail({ kind: "confirm_failed", id, no, text: reason });
     afterCaches(seed.caseLink?.id);
     return false;
@@ -256,7 +257,7 @@ function FormBody({ editId, seed }: { editId: string | null; seed: Seed }) {
       "/api/sales-orders", "POST", createBody(header, lines, { caseId: seed.caseLink?.id }), { "Idempotency-Key": key }));
     if (!r.ok) {
       setBusy(""); submitting.current = false;
-      setErr(r.error || `Failed to create the order (HTTP ${r.status}).`);
+      setErr(r.error || `Failed to create the order — ${humanizeError({ status: r.status })}`);
       return;
     }
     const id = newIdOf(r.body);
@@ -306,7 +307,7 @@ function FormBody({ editId, seed }: { editId: string | null; seed: Seed }) {
         try { parsed = JSON.parse(result.body); } catch { /* keep raw */ }
         const lock = lockFromResponse(result.status, parsed);
         if (lock) setErr(lock);
-        else setErr((parsed as { error?: string } | null)?.error || result.body || `Failed to update the order (HTTP ${result.status}).`);
+        else setErr((parsed as { error?: string } | null)?.error || result.body || `Failed to update the order — ${humanizeError({ status: result.status })}`);
       } else if (result.reason === "unverified") {
         afterCaches(); navigate(svDetailPath(rowId), { replace: true }); // the write itself succeeded; only the confirming read failed
       } else setErr(result.details);

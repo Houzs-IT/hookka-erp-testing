@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { statusLabel } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 
 // ---------- Types ----------
 // A rack can hold any number of items — no limit (per user request
@@ -190,7 +191,7 @@ export default function WarehousePage() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let body: any = {};
       try { body = await res.json(); } catch { /* ignore */ }
-      throw new Error(body?.error || `${opts.method || "GET"} ${url} failed (HTTP ${res.status})`);
+      throw new Error(body?.error || `Request failed — ${humanizeError({ status: res.status })}`);
     }
   }
 

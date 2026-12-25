@@ -34,6 +34,7 @@ import { useNavGuard } from "@/lib/use-nav-guard";
 import { useFormDraft, clearFormDraft } from "@/lib/use-form-draft";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
+import { humanizeError } from "@/lib/humanize-error";
 
 // fabric_trackings tier columns + the customer price row the CO screen reads.
 type FabricTierRow = {
@@ -867,7 +868,7 @@ function CreateConsignmentOrderPage() {
 
         if (!res.ok || !data.success) {
           setSaving(false);
-          toast.error(data.error || `Failed to create order (HTTP ${res.status})`);
+          toast.error(data.error || `Failed to create order — ${humanizeError({ status: res.status })}`);
           return res;
         }
         invalidateCachePrefix("/api/consignment-orders");
@@ -896,7 +897,7 @@ function CreateConsignmentOrderPage() {
             return confirmRes;
           }
           if (!confirmRes.ok || !confirmData.success) {
-            toast.error(confirmData.error || `Order created as DRAFT but confirm failed (HTTP ${confirmRes.status})`);
+            toast.error(confirmData.error || `Order created as DRAFT but confirm failed — ${humanizeError({ status: confirmRes.status })}`);
             navGuard.allowNext();
             navigate(`/consignment/${newId}`);
             return confirmRes;

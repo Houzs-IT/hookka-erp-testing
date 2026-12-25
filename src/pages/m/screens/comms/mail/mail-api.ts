@@ -13,6 +13,7 @@ import { pickDefaultFromAddress } from "@/pages/mail-center/mail-from-default";
 import { getSnapshot as getDraftsSnapshot, subscribe as subscribeDrafts } from "@/pages/mail-center/mail-local";
 import { getPrefsSnapshot, subscribePrefs } from "@/pages/mail-center/mail-prefs";
 import type { MailAddress, MailLabel, MailThread } from "./mail-lib";
+import { humanizeError } from "../../../../../lib/humanize-error";
 
 export {
   patchThreadStarred, patchThreadLabels, patchThreadUnread, patchThreadTrashed, patchThreadStatus, patchThreadAssignment,
@@ -77,7 +78,7 @@ async function send<T>(url: string, method: string, body?: unknown): Promise<Res
     const res = await fetch(url, { method, headers: csrfHeaders(), credentials: "include", body: body === undefined ? undefined : JSON.stringify(body) });
     const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
     if (res.ok) return { ok: true, status: res.status, data: data as T };
-    return { ok: false, status: res.status, data, error: data?.error || `Request failed (${res.status})` };
+    return { ok: false, status: res.status, data, error: data?.error || `Request failed — ${humanizeError({ status: res.status })}` };
   } catch {
     return { ok: false, status: 0, data: null, error: "Could not reach the server. Check your connection and try again." };
   }

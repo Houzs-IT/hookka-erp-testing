@@ -23,6 +23,7 @@ import { F, rm } from "./fin-format";
 import { FinPage, PageBanner, PageBusy, PageDoc, PagePick } from "./fin-overlay";
 import { PvFormFields } from "./pv-ui";
 import { attachPvFileOnce, useCoa } from "./pv-data";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Step = "pick" | "scanning" | "fail" | "choose" | "review" | "done";
 type Found = { doc: FinanceDoc; idx: number };
@@ -111,7 +112,7 @@ export function ScanPvSheet({ open, onClose }: { open: boolean; onClose: () => v
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { docs?: FinanceDoc[] } & FinanceDoc } | null;
       if (slowTimer.current) clearTimeout(slowTimer.current);
       if (!res.ok || !j?.success || !j.data) {
-        setFailText(res.status === 403 ? "Your role cannot scan bills (it needs permission to create accounting records)." : j?.error || `The document could not be read (HTTP ${res.status}).`);
+        setFailText(res.status === 403 ? "Your role cannot scan bills (it needs permission to create accounting records)." : j?.error || `The document could not be read — ${humanizeError({ status: res.status })}`);
         setStep("fail");
         return;
       }

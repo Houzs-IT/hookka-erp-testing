@@ -21,6 +21,7 @@ import { usePartyAliases, teachPartyAlias } from "@/lib/party-alias-client";
 import { moneyFieldToSen } from "@/lib/money-field";
 import { toConsignmentOrderBody, hasCustomSpecials, type ScanTarget } from "@/lib/scan-po-target";
 import { todayYmdMY } from "@/lib/utils";
+import { humanizeError } from "@/lib/humanize-error";
 
 // Background scan queue dispatch — shared with scan-supplier-modal. >2-file
 // drops POST to /api/scan-queue/upload + navigate to /scan-queue/<batchId>
@@ -49,7 +50,7 @@ async function enqueuePoBatch(
     return { ok: false, error: `Non-JSON response: ${text.slice(0, 120)}` };
   }
   if (!res.ok || !json.success || !json.data?.batchId) {
-    return { ok: false, error: json.error ?? `HTTP ${res.status}` };
+    return { ok: false, error: json.error ?? humanizeError({ status: res.status }) };
   }
   return { ok: true, batchId: json.data.batchId };
 }
@@ -128,7 +129,7 @@ async function fetchScanQueueBatch(
     return { ok: false, error: `Non-JSON response: ${text.slice(0, 120)}` };
   }
   if (!res.ok || !json.success || !json.data) {
-    return { ok: false, error: json.error ?? `HTTP ${res.status}` };
+    return { ok: false, error: json.error ?? humanizeError({ status: res.status }) };
   }
   return {
     ok: true,
@@ -610,7 +611,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
         clearTimeout(abortTimer);
         const data = await res
           .json()
-          .catch(() => ({ success: false, error: `HTTP ${res.status} (non-JSON body)` }))
+          .catch(() => ({ success: false, error: humanizeError({ status: res.status }) }))
           .then(
             (j) =>
               j as {
@@ -628,7 +629,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
         if (res.ok && data.success && Array.isArray(data.data?.samples)) {
           return { kind: "ok", job, samples: data.data.samples };
         }
-        lastError = data.error || `HTTP ${res.status}`;
+        lastError = data.error || humanizeError({ status: res.status });
         // Detect upstream retryable failures by HTTP status OR by sniffing
         // the error string the backend forwarded (`"Anthropic 500: ..."`,
         // `"Anthropic: overloaded_error: Overloaded"`).
@@ -857,7 +858,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
       );
       if (!r.ok) {
         setClaudeRows(snapshot);
-        setErrors([`Couldn't remove preview: ${r.error ?? `HTTP ${r.status}`}`]);
+        setErrors([`Couldn't remove preview: ${r.error ?? humanizeError({ status: r.status })}`]);
       }
     }
   };

@@ -44,6 +44,7 @@ import { usePresence } from "@/lib/use-presence";
 import { PresenceBanner } from "@/components/presence-banner";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
+import { humanizeError } from "@/lib/humanize-error";
 
 type CustomSpecial = { description: string; surchargeSen: number };
 
@@ -681,7 +682,7 @@ export default function EditSalesOrderPage() {
         } else if (result.reason === "http") {
           let parsedErr = result.body;
           try { const j = JSON.parse(result.body) as { error?: string }; if (j.error) parsedErr = j.error; } catch { /* keep raw */ }
-          toast.error(parsedErr || `Failed to update order (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to update order — ${humanizeError({ status: result.status })}`);
         } else {
           toast.error(result.details);
         }

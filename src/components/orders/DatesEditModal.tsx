@@ -9,6 +9,7 @@ import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { humanizeError } from "@/lib/humanize-error";
 
 export interface DatesCascadeResult {
   productionOrders: number;
@@ -74,7 +75,7 @@ export function DatesEditModal({
     }
     setSaving(false);
     if (!res.ok || !data?.success) {
-      setErrMsg(data?.error || `Failed to update dates (HTTP ${res.status}).`);
+      setErrMsg(data?.error || `Failed to update dates — ${humanizeError({ status: res.status })}`);
       return;
     }
     onSaved(data?.cascade && typeof data.cascade === "object" ? data.cascade : null);

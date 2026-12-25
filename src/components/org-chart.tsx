@@ -28,6 +28,7 @@ import {
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { buildOrgTree, countSubtree, type OrgNode, type OrgPerson } from "@/lib/org-people";
 import { uploadFileAsset } from "@/lib/upload-file";
+import { humanizeError } from "@/lib/humanize-error";
 
 /**
  * Fallback column order, used only until the server's department list arrives
@@ -459,7 +460,7 @@ ${styles}
         if (!res.ok || !body.success) {
           // The server refuses a loop; surface its words rather than a generic
           // failure, because "that would create a loop" is actionable.
-          setError(body.error || `Could not save (HTTP ${res.status})`);
+          setError(body.error || `Could not save — ${humanizeError({ status: res.status })}`);
           return;
         }
         invalidateCachePrefix("/api/org-chart");
@@ -498,7 +499,7 @@ ${styles}
         });
         const body = (await res.json()) as { success?: boolean; error?: string };
         if (!res.ok || !body.success) {
-          setError(body.error || `Could not save the photo (HTTP ${res.status})`);
+          setError(body.error || `Could not save the photo — ${humanizeError({ status: res.status })}`);
           return;
         }
         invalidateCachePrefix("/api/org-chart");

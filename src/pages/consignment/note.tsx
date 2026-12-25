@@ -69,6 +69,7 @@ import { csvBlob } from "@/lib/csv-cell";
 import { responseErrorMessage } from "@/lib/response-error";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { useNavGuard } from "@/lib/use-nav-guard";
+import { humanizeError } from "@/lib/humanize-error";
 
 // Per-line rich detail from GET /api/consignment-notes/:id/print-extras —
 // the CN twin of DO's print-extras. Keyed by consignment_items.id, merged
@@ -1678,7 +1679,7 @@ export default function ConsignmentNotePage() {
         });
         if (!r.ok) {
           const body = (await r.json().catch(() => ({}))) as { error?: string };
-          failures.push(body?.error || `HTTP ${r.status}`);
+          failures.push(body?.error || humanizeError({ status: r.status }));
         } else {
           succeededIds.push(id);
         }

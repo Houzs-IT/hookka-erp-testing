@@ -117,6 +117,7 @@ import {
   SaveToFolderDialog,
 } from "./components/BatchActionToolbar";
 import { statusLabel } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 // PatchFailureModal removed 2026-05-12 — see flushDrafts toast.error branch.
 
 // ----- Overdue breakdown row (mirrors /api/production-orders/overdue-counts) -----
@@ -2443,7 +2444,7 @@ export default function ProductionPage({
             body: JSON.stringify({ jobCardId: d.jcId, ...d.patch }),
           });
           if (res.ok) return { success: true, attemptsUsed, permanent: false };
-          let msg = `HTTP ${res.status}`;
+          let msg = humanizeError({ status: res.status });
           try {
             const body = (await res.json()) as { error?: string } | null;
             if (body && typeof body.error === "string") msg = body.error;
@@ -2455,7 +2456,7 @@ export default function ProductionPage({
             retryable = false;
           }
         } catch (err) {
-          lastError = err instanceof Error ? err.message : "network error";
+          lastError = humanizeError(err, "network error");
         }
         if (!retryable) {
           permanent = true;
@@ -2852,7 +2853,7 @@ export default function ProductionPage({
           const body = (await res
             .json()
             .catch(() => ({}))) as { error?: string };
-          throw new Error(body?.error || `HTTP ${res.status}`);
+          throw new Error(body?.error || humanizeError({ status: res.status }));
         }
       } catch (err) {
         // Roll back optimistic update.
@@ -2869,7 +2870,7 @@ export default function ProductionPage({
                 },
           ),
         );
-        const detail = err instanceof Error ? err.message : "try again";
+        const detail = humanizeError(err, "try again");
         toast.error(`Failed to set rack: ${detail}`);
         console.error("[patchRack] network error", err);
       }
@@ -3414,7 +3415,7 @@ export default function ProductionPage({
         toast.error(
           j.missingPermission
             ? "Save failed — you don't have permission to make this change. Nothing was saved."
-            : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+            : `Save failed — ${j.error ?? "the server did not accept it"}. Nothing was saved.`,
         );
         return;
       }
@@ -3447,7 +3448,7 @@ export default function ProductionPage({
       refreshOrders();
       setSelectedOverviewIds(new Set());
     } catch (err) {
-      toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Batch save failed: ${humanizeError(err)}`);
     }
   }, [selectedOverviewOrders, overviewBatchDept, overviewStages, toast, refreshOrders]);
 
@@ -3474,7 +3475,7 @@ export default function ProductionPage({
             silent: true,
           }).then(() => { okCount++; })
             .catch((err) => {
-              errMsg = err instanceof Error ? err.message : "network error";
+              errMsg = humanizeError(err, "network error");
             }),
         );
         Promise.allSettled(promises).then(() => {
@@ -5159,7 +5160,7 @@ export default function ProductionPage({
         | { success?: boolean; data?: ProductionOrder[] }
         | null;
       if (!response.ok || !body?.success || !Array.isArray(body.data)) {
-        throw new Error(`Loading production orders for Fibre stickers failed (HTTP ${response.status})`);
+        throw new Error(`Loading production orders for Fibre stickers failed — ${humanizeError({ status: response.status })}`);
       }
       const ordersInScope = body.data.filter((order) =>
         isOrderInFibreStickerScope(order, fibrePoNos, fibreSalesOrderNos),
@@ -5760,7 +5761,7 @@ export default function ProductionPage({
       invalidateCachePrefix("/api/production-orders");
       invalidateCachePrefix("/api/job-cards");
     } catch (err) {
-      toast.error(`Sync failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Sync failed: ${humanizeError(err)}`);
     }
   }, [toast, confirm]);
 
@@ -7758,7 +7759,7 @@ export default function ProductionPage({
               toast.error(
                 j.missingPermission
                   ? "Save failed — you don't have permission to make this change. Nothing was saved."
-                  : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+                  : `Save failed — ${j.error ?? "the server did not accept it"}. Nothing was saved.`,
               );
               return;
             }
@@ -7826,7 +7827,7 @@ export default function ProductionPage({
               patches.map((p) => ({ poId: p.poId, jcIds: [p.jobCardId] })),
             );
           } catch (err) {
-            toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Batch save failed: ${humanizeError(err)}`);
           }
         }}
       />
@@ -7858,7 +7859,7 @@ export default function ProductionPage({
               toast.error(
                 j.missingPermission
                   ? "Save failed — you don't have permission to make this change. Nothing was saved."
-                  : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+                  : `Save failed — ${j.error ?? "the server did not accept it"}. Nothing was saved.`,
               );
               return;
             }
@@ -7884,7 +7885,7 @@ export default function ProductionPage({
             );
             invalidateCachePrefix("/api/production-orders");
           } catch (err) {
-            toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Batch save failed: ${humanizeError(err)}`);
           }
         }}
       />
@@ -7925,7 +7926,7 @@ export default function ProductionPage({
               toast.error(
                 j.missingPermission
                   ? "Save failed — you don't have permission to make this change. Nothing was saved."
-                  : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+                  : `Save failed — ${j.error ?? "the server did not accept it"}. Nothing was saved.`,
               );
               return;
             }
@@ -7976,7 +7977,7 @@ export default function ProductionPage({
               })),
             );
           } catch (err) {
-            toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Batch save failed: ${humanizeError(err)}`);
           }
         }}
       />
@@ -7996,7 +7997,7 @@ export default function ProductionPage({
                 body: JSON.stringify({ name: args.name, jobCardIds }),
                 credentials: "include",
               });
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              if (!res.ok) throw new Error(humanizeError({ status: res.status }));
               toast.success(`Saved ${jobCardIds.length} job card${jobCardIds.length === 1 ? "" : "s"} into "${args.name}".`);
             } else {
               const res = await fetch(`/api/production-folders/${encodeURIComponent(args.folderId)}/add-jcs`, {
@@ -8005,13 +8006,13 @@ export default function ProductionPage({
                 body: JSON.stringify({ jobCardIds }),
                 credentials: "include",
               });
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              if (!res.ok) throw new Error(humanizeError({ status: res.status }));
               const folder = folderList.find((f) => f.id === args.folderId);
               toast.success(`Added ${jobCardIds.length} job card${jobCardIds.length === 1 ? "" : "s"} to "${folder?.name ?? "folder"}".`);
             }
             setSelectedDeptRows([]);
           } catch (err) {
-            toast.error(`Save to folder failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Save to folder failed: ${humanizeError(err)}`);
           }
         }}
       />
@@ -9642,7 +9643,7 @@ export default function ProductionPage({
             };
             const bad = (j.results || []).filter((x) => !x.success);
             if (!res.ok) {
-              toast.error(`Unlock failed — ${j.error ?? `error ${res.status}`}.`);
+              toast.error(`Unlock failed — ${j.error ?? "the server did not accept it"}.`);
             } else if (bad.length > 0) {
               toast.error(`${bad.length} still failed: ${bad[0].error ?? "unknown"}`);
             } else {
@@ -9659,7 +9660,7 @@ export default function ProductionPage({
             invalidateCachePrefix("/api/production-orders");
             fetchOrders();
           } catch (err) {
-            toast.error(`Unlock failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Unlock failed: ${humanizeError(err)}`);
           } finally {
             setLockBusy(false);
           }

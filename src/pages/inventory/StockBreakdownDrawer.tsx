@@ -64,6 +64,7 @@ import type {
   WipLot,
 } from "@/lib/stock-breakdown";
 import { statusLabel } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 
 export type { StockBreakdownTarget };
 
@@ -986,7 +987,7 @@ function StockBreakdownPanel({
           | null;
         if (cancelled) return;
         if (!res.ok || !j?.success || !j.data) {
-          setError(j?.error ?? `Could not load the breakdown (HTTP ${res.status}).`);
+          setError(j?.error ?? `Could not load the breakdown — ${humanizeError({ status: res.status })}`);
         } else {
           setData(j.data);
         }

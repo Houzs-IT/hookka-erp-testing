@@ -16,6 +16,7 @@ import { Search, Save, RotateCcw, Lock, Loader2 } from "lucide-react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { roleLabel } from "@/lib/role-labels";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { humanizeError } from "@/lib/humanize-error";
 
 type PanelUser = { id: string; email: string; displayName: string; role: string; isActive: boolean };
 type CatalogEntry = { resource: string; actions: string[] };
@@ -101,7 +102,7 @@ export function UserPermissionsPanel({
       try {
         const res = await fetch(`/api/user-permissions/${encodeURIComponent(id)}`, { cache: "no-store" });
         const j = (await res.json().catch(() => ({}))) as { success?: boolean; data?: Access; error?: string };
-        if (!res.ok || !j.data) throw new Error(j.error || `HTTP ${res.status}`);
+        if (!res.ok || !j.data) throw new Error(j.error || humanizeError({ status: res.status }));
         setAccess(j.data);
         setDraft(expand(j.data.permissions, catalog));
       } catch (err) {
@@ -142,7 +143,7 @@ export function UserPermissionsPanel({
         body: JSON.stringify({ permissions: [...draft].sort() }),
       });
       const j = (await res.json().catch(() => ({}))) as { success?: boolean; data?: Access; error?: string };
-      if (!res.ok || !j.data) throw new Error(j.error || `HTTP ${res.status}`);
+      if (!res.ok || !j.data) throw new Error(j.error || humanizeError({ status: res.status }));
       setAccess(j.data);
       setDraft(expand(j.data.permissions, catalog));
       invalidateCachePrefix("/api/user-permissions");
@@ -170,7 +171,7 @@ export function UserPermissionsPanel({
     try {
       const res = await fetch(`/api/user-permissions/${encodeURIComponent(access.userId)}`, { method: "DELETE" });
       const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-      if (!res.ok || j.success === false) throw new Error(j.error || `HTTP ${res.status}`);
+      if (!res.ok || j.success === false) throw new Error(j.error || humanizeError({ status: res.status }));
       invalidateCachePrefix("/api/user-permissions");
       refreshCustom();
       setAccess(null);

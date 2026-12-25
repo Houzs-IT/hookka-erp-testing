@@ -39,6 +39,7 @@ import {
   type InheritedFileRow,
   type LineFiles,
 } from "@/lib/flow-files";
+import { humanizeError } from "@/lib/humanize-error";
 
 /**
  * Who may do what, mirroring the server gate in src/api/routes/files.ts:
@@ -113,7 +114,7 @@ async function deleteFile(
     const res = await fetch(`/api/files/${encodeURIComponent(row.id)}`, { method: "DELETE" });
     if (!res.ok) {
       const j = (await res.json().catch(() => ({}))) as { error?: string };
-      toast.error(j.error || `Delete failed (HTTP ${res.status})`);
+      toast.error(j.error || `Delete failed — ${humanizeError({ status: res.status })}`);
       return false;
     }
     toast.success("File deleted.");
@@ -160,7 +161,7 @@ function MediaViewer({ row, onClose }: { row: FlowFileRow; onClose: () => void }
 async function openPdf(row: FlowFileRow, toast: ReturnType<typeof useToast>["toast"]) {
   try {
     const res = await fetch(`/api/files/${encodeURIComponent(row.id)}/stream?inline=1`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error(humanizeError({ status: res.status }));
     const blob = await res.blob();
     const { openPdfPreview } = await import("@/lib/pdf-preview");
     openPdfPreview(blob, row.filename || "Attachment.pdf");

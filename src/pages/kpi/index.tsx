@@ -27,6 +27,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { drillHref, SETUP_FIELD_LABEL } from "@/lib/kpi-drill";
 import { docNoOrDash } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 
 /** The four per-field cuts offered under the setup_completeness drill link. */
 const SETUP_DRILL_FIELDS = (
@@ -456,7 +457,7 @@ export default function KpiPage() {
         }),
       });
       const j = (await r.json()) as { success?: boolean; error?: string };
-      if (!r.ok || !j.success) throw new Error(j.error || `Save failed (${r.status})`);
+      if (!r.ok || !j.success) throw new Error(j.error || `Save failed — ${humanizeError({ status: r.status })}`);
       setPayMsg("Saved.");
       setPayOpen(false);
       invalidateCachePrefix("/api/kpi");

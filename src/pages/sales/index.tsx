@@ -44,6 +44,7 @@ import { buildSoDetailListingAoa } from "@/lib/so-detail-listing";
 import { z } from "zod";
 import { figureOrDash } from "@/lib/loading-figure";
 import { deptLabel } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 
 const DOListSchema = z
   .object({
@@ -1028,7 +1029,7 @@ export default function SalesPage() {
           done += 1;
         } else {
           const body = (await res.json().catch(() => ({}))) as { error?: string };
-          failures.push(`${row.companySOId}: ${body.error || `HTTP ${res.status}`}`);
+          failures.push(`${row.companySOId}: ${body.error || humanizeError({ status: res.status })}`);
         }
       } catch (err) {
         failures.push(
@@ -1612,7 +1613,7 @@ export default function SalesPage() {
                       if (d.success) ok++;
                       else {
                         fail++;
-                        if (errors.length < 3) errors.push(`${so.companySOId}: ${d.error || `HTTP ${res.status}`}`);
+                        if (errors.length < 3) errors.push(`${so.companySOId}: ${d.error || humanizeError({ status: res.status })}`);
                       }
                     } catch (e) {
                       fail++;
@@ -1698,7 +1699,7 @@ export default function SalesPage() {
                       let d: { success?: boolean; error?: string; moved?: number; skipped?: number } = {};
                       try { d = JSON.parse(text); } catch { d = { error: text.slice(0, 200) }; }
                       if (!res.ok || !d.success) {
-                        toast.error(d.error || `HTTP ${res.status}`);
+                        toast.error(d.error || humanizeError({ status: res.status }));
                       } else {
                         const moved = d.moved ?? 0;
                         const skipped = d.skipped ?? 0;

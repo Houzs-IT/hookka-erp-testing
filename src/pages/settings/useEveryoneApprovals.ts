@@ -4,6 +4,7 @@
 // any AI token (lib/mcp-approval-oversight.ts); it never approves for others.
 import { useCallback, useEffect, useState } from "react";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
+import { humanizeError } from "../../lib/humanize-error";
 
 export type EveryoneRow = {
   id: string;
@@ -29,7 +30,7 @@ export type EveryoneRow = {
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
   const j = (await r.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
-  if (!r.ok || !j || j.success === false) throw new Error(j?.error || `HTTP ${r.status}`);
+  if (!r.ok || !j || j.success === false) throw new Error(j?.error || humanizeError({ status: r.status }));
   return j.data as T;
 }
 

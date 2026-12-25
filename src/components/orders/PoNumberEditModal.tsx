@@ -9,6 +9,7 @@ import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { humanizeError } from "@/lib/humanize-error";
 
 interface PoNumberEditModalProps {
   open: boolean;
@@ -49,7 +50,7 @@ export function PoNumberEditModal({ open, endpoint, currentPoNumber, onClose, on
     }
     setSaving(false);
     if (!res.ok || !data?.success) {
-      setErrMsg(data?.error || `Failed to update the PO number (HTTP ${res.status}).`);
+      setErrMsg(data?.error || `Failed to update the PO number — ${humanizeError({ status: res.status })}`);
       return;
     }
     onSaved();

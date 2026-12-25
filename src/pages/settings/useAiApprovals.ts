@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
 import { batches } from "@/lib/ai-approval-select";
+import { humanizeError } from "../../lib/humanize-error";
 
 export type ApprovalState = "waiting" | "approved" | "failed" | "rejected" | "expired" | "running" | "interrupted";
 export type Approval = {
@@ -50,7 +51,7 @@ type Ran = { message: string; more?: boolean };
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
   const j = (await r.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
-  if (!r.ok || !j || j.success === false) throw new Error(j?.error || `HTTP ${r.status}`);
+  if (!r.ok || !j || j.success === false) throw new Error(j?.error || humanizeError({ status: r.status }));
   return j.data as T;
 }
 

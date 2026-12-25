@@ -22,6 +22,7 @@ import { invalidateCachePrefix } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { uomFor } from "@/lib/doc-columns";
 import { editsByInvoice, monthRange, type SummaryLine } from "@/lib/invoice-price-summary";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Line = SummaryLine & {
   invoiceId: string;
@@ -218,7 +219,7 @@ export default function InvoicePriceSummary() {
         { credentials: "include", cache: "no-store" },
       );
       const j = (await r.json()) as { success?: boolean; data?: Line[]; error?: string };
-      if (!r.ok || !j.success) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!r.ok || !j.success) throw new Error(j.error || humanizeError({ status: r.status }));
       setLines(j.data ?? []);
       setDraft({});
       setLineErrors({});
@@ -266,7 +267,7 @@ export default function InvoicePriceSummary() {
           body: JSON.stringify({ priceEdits }),
         });
         const j = (await r.json().catch(() => ({}))) as { success?: boolean; error?: string };
-        if (!r.ok || j.success === false) throw new Error(j.error || `HTTP ${r.status}`);
+        if (!r.ok || j.success === false) throw new Error(j.error || humanizeError({ status: r.status }));
         ok++;
       } catch (e) {
         failed.push(`${invNo}: ${(e as Error).message}`);

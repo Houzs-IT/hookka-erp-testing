@@ -16,6 +16,7 @@
 // ===========================================================================
 import { invalidateCachePrefix } from "@/lib/cached-fetch";
 import { MALAYSIA_STATES } from "@/lib/malaysia-states";
+import { humanizeError } from "../../../../lib/humanize-error";
 
 export type RawRow = Record<string, unknown>;
 
@@ -176,7 +177,7 @@ export async function send(url: string, method: "POST" | "PUT" | "DELETE", body?
     });
     const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: RawRow };
     if (!res.ok || json.success === false) {
-      return { ok: false, status: res.status, error: json.error || (res.status === 403 ? "You don't have permission to do this." : `Request failed (HTTP ${res.status})`) };
+      return { ok: false, status: res.status, error: json.error || (res.status === 403 ? "You don't have permission to do this." : `Request failed — ${humanizeError({ status: res.status })}`) };
     }
     return { ok: true, data: json.data ?? null };
   } catch (e) {

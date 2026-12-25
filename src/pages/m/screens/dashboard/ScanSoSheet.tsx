@@ -35,6 +35,7 @@ import { splitSofaLine } from "../../lib/so-edit";
 import { Field, Tag, SoLineEditor } from "../so/so-ui";
 import { card, ghost, input, primary, sectionLabel } from "../so/so-style";
 import { TNUM } from "./home-style";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Step = "pick" | "scanning" | "fail" | "choose" | "review" | "done";
 type Found = { po: RawScanPo; docIdx: number; rowId: string; sampleId: string | null };
@@ -102,7 +103,7 @@ export function ScanSoSheet({ open, onClose }: { open: boolean; onClose: () => v
           const [res, aliases] = await Promise.all([fetch("/api/scan-po/catalog", { credentials: "include" }), fetchPartyAliases("CUSTOMER")]);
           const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: ScanCatalog } | null;
           if (!res.ok || !j?.success || !j.data) {
-            return res.status === 403 ? "Your role cannot scan customer POs (it needs permission to create purchase orders)." : j?.error || `Could not load the customer list (HTTP ${res.status}).`;
+            return res.status === 403 ? "Your role cannot scan customer POs (it needs permission to create purchase orders)." : j?.error || `Could not load the customer list — ${humanizeError({ status: res.status })}`;
           }
           catalogRef.current = j.data;
           setCatalog(j.data);
@@ -236,7 +237,7 @@ export function ScanSoSheet({ open, onClose }: { open: boolean; onClose: () => v
       const res = await fetch("/api/scan-queue/upload", { method: "POST", body: fd, credentials: "include" });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { batchId: string; items: { id: string }[] } } | null;
       if (!res.ok || !j?.success || !j.data?.items?.[0]) {
-        toFail(res.status === 403 ? "Your role cannot scan customer POs (it needs permission to create purchase orders)." : j?.error || `Upload failed (HTTP ${res.status}).`);
+        toFail(res.status === 403 ? "Your role cannot scan customer POs (it needs permission to create purchase orders)." : j?.error || `Upload failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       batchRef.current = { batchId: j.data.batchId, rowId: j.data.items[0].id, startedAt: nowMs() };
@@ -330,7 +331,7 @@ export function ScanSoSheet({ open, onClose }: { open: boolean; onClose: () => v
     if (err) { toFail(err); return; }
     if (v.state === "failed") {
       const r = await fetch(`/api/scan-queue/${encodeURIComponent(v.rowId)}/retry`, { method: "POST", credentials: "include" });
-      if (!r.ok) { toFail(`The read could not be restarted (HTTP ${r.status}).`); return; }
+      if (!r.ok) { toFail(`The read could not be restarted — ${humanizeError({ status: r.status })}`); return; }
     }
     batchRef.current = { batchId, rowId: v.rowId, startedAt: nowMs() };
     driverRef.current?.stop();

@@ -30,6 +30,7 @@ import { useRef, useState } from "react";
 import { X, Trash2, Ban, CheckCircle2, Save, Camera, Loader2 } from "lucide-react";
 import { uploadFileAsset } from "@/lib/upload-file";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { humanizeError } from "@/lib/humanize-error";
 
 export type DrawerUser = {
   id: string;
@@ -130,7 +131,7 @@ export function UserDetailDrawer({
       if (!res.ok || j.success === false) {
         // The server's wording is the actionable one — "You can't disable the
         // last active Super Admin" beats "Save failed".
-        setError(j.error || `Save failed (HTTP ${res.status})`);
+        setError(j.error || `Save failed — ${humanizeError({ status: res.status })}`);
         return false;
       }
       setOk(done);
@@ -163,7 +164,7 @@ export function UserDetailDrawer({
         error?: string;
       };
       if (!res.ok || j.success === false) {
-        setError(j.error || `Could not save the photo (HTTP ${res.status})`);
+        setError(j.error || `Could not save the photo — ${humanizeError({ status: res.status })}`);
         return;
       }
       setPhotoFileId(fileId || null);
@@ -233,7 +234,7 @@ export function UserDetailDrawer({
         if (!res.ok || j.success === false) {
           // "That reporting line would create a loop." is the server's, and it
           // is the useful sentence.
-          setError(j.error || `Could not save the reporting line (HTTP ${res.status})`);
+          setError(j.error || `Could not save the reporting line — ${humanizeError({ status: res.status })}`);
           return;
         }
         setOk("Saved");
@@ -254,7 +255,7 @@ export function UserDetailDrawer({
       const res = await fetch(`/api/users/${encodeURIComponent(user.id)}`, { method: "DELETE" });
       const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
       if (!res.ok || j.success === false) {
-        setError(j.error || `Delete failed (HTTP ${res.status})`);
+        setError(j.error || `Delete failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       onSaved();

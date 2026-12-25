@@ -586,7 +586,7 @@ function CreateSalesOrderPage() {
           };
         };
         if (!caseRes.ok || !caseJson.success || !caseJson.data) {
-          throw new Error(caseJson.error || `Couldn't load the case (HTTP ${caseRes.status})`);
+          throw new Error(caseJson.error || `Couldn't load the case — ${humanizeError({ status: caseRes.status })}`);
         }
         const sc = caseJson.data;
         if ((sc.sourceType !== "SO" && sc.sourceType !== "CO") || !sc.sourceId) {
@@ -609,7 +609,7 @@ function CreateSalesOrderPage() {
           data?: CopyDraft;
         };
         if (!res.ok || !json.success || !json.data) {
-          throw new Error(json.error || `Couldn't copy the case's source order (HTTP ${res.status})`);
+          throw new Error(json.error || `Couldn't copy the case's source order — ${humanizeError({ status: res.status })}`);
         }
         if (cancelled) return;
         const draft = json.data;
@@ -1915,7 +1915,7 @@ function CreateSalesOrderPage() {
 
         if (!res.ok || !data.success) {
           setSaving(false);
-          toast.error(data.error || `Failed to create order (HTTP ${res.status})`);
+          toast.error(data.error || `Failed to create order — ${humanizeError({ status: res.status })}`);
           return res;
         }
         invalidateCachePrefix("/api/sales-orders");
@@ -1975,7 +1975,7 @@ function CreateSalesOrderPage() {
             // POST succeeded so a DRAFT exists, but confirm failed (non-BOM
             // reason). Tell the user explicitly that the order is saved as
             // a draft and let them retry confirm from the list/detail page.
-            const reason = confirmData.error || `HTTP ${confirmRes.status}`;
+            const reason = confirmData.error || humanizeError({ status: confirmRes.status });
             toast.warning(`Order saved as draft - confirm manually from list. Reason: ${reason}`);
             navGuard.allowNext();
             navigate(`${basePath}/${newId}`);

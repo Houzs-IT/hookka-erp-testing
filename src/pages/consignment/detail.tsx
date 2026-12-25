@@ -31,6 +31,7 @@ import type { Customer } from "@/types";
 import type { ConsignmentOrder as SalesOrder, COStatus as SOStatus } from "@/types";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { deptLabel, statusLabel } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 
 type LinkedPO = {
   id: string;
@@ -476,7 +477,7 @@ export default function SalesOrderDetailPage() {
     if (!res.ok) {
       setUpdating(false);
       setModal(prev => ({ ...prev, open: false }));
-      toast.error(data?.error || `Failed to update status (HTTP ${res.status})`);
+      toast.error(data?.error || `Failed to update status — ${humanizeError({ status: res.status })}`);
       return;
     }
     if (data.success) {
@@ -543,7 +544,7 @@ export default function SalesOrderDetailPage() {
       if (res.status === 422 && data?.details?.incompleteProducts) {
         setBomError({ open: true, incompleteProducts: data.details.incompleteProducts });
       } else {
-        toast.error(data?.error || `Failed to confirm order (HTTP ${res.status})`);
+        toast.error(data?.error || `Failed to confirm order — ${humanizeError({ status: res.status })}`);
       }
       return;
     }
@@ -602,7 +603,7 @@ export default function SalesOrderDetailPage() {
         setOverrideModal((prev) => ({
           ...prev,
           submitting: false,
-          error: data.error || `Failed (HTTP ${res.status})`,
+          error: data.error || `Failed — ${humanizeError({ status: res.status })}`,
         }));
         return;
       }
@@ -682,7 +683,7 @@ export default function SalesOrderDetailPage() {
     }
     if (!res.ok || !data.success) {
       setUpdating(false);
-      toast.error(data.error || `Failed to cancel order (HTTP ${res.status})`);
+      toast.error(data.error || `Failed to cancel order — ${humanizeError({ status: res.status })}`);
       return;
     }
     // List badge counts shift (CONFIRMED -1, CANCELLED +1) so prefix-invalidate

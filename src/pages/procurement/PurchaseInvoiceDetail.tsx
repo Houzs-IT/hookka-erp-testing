@@ -55,6 +55,7 @@ import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
 import { FlowFilesCard, LineFilesButton } from "@/components/flow-files";
 import { useFlowLineFiles } from "@/lib/use-flow-line-files";
 import { docNoOrDash } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 
 const VALID_LINE_TYPES: LineType[] = ["STOCKED", "FEE", "TAX", "REBATE", "DISCOUNT", "OTHER"];
 
@@ -339,7 +340,7 @@ export default function PurchaseInvoiceDetailPage() {
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `${label} failed (${res.status})`);
+        toast.error(j?.error || `${label} failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       toast.success(`${label} — done`);
@@ -392,7 +393,7 @@ export default function PurchaseInvoiceDetailPage() {
       const res = await fetch(`/api/purchase-invoices/${pi.id}`, { method: "DELETE" });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Delete failed (${res.status})`);
+        toast.error(j?.error || `Delete failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       invalidateCachePrefix("/api/purchase-invoices");
@@ -422,7 +423,7 @@ export default function PurchaseInvoiceDetailPage() {
       const res = await fetch(`/api/purchase-invoices/${pi.id}/void`, { method: "POST" });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Void failed (${res.status})`);
+        toast.error(j?.error || `Void failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       invalidateCachePrefix("/api/purchase-invoices");
@@ -453,7 +454,7 @@ export default function PurchaseInvoiceDetailPage() {
       const res = await fetch(`/api/purchase-invoices/${pi.id}/unvoid`, { method: "POST" });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Restore failed (${res.status})`);
+        toast.error(j?.error || `Restore failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       invalidateCachePrefix("/api/purchase-invoices");
@@ -637,7 +638,7 @@ export default function PurchaseInvoiceDetailPage() {
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; stockIn?: StockInResult } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Save failed (${res.status})`);
+        toast.error(j?.error || `Save failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       toast.success("Invoice saved");

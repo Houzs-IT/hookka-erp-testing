@@ -51,7 +51,7 @@ test("you cannot lock yourself out, and switching off or deleting asks by name",
 test("the server's wording wins on a refusal", () => {
   // "You can't disable the last active Super Admin" is actionable in a way
   // "Save failed" is not.
-  assert.match(drawer, /setError\(j\.error \|\| `Save failed \(HTTP \$\{res\.status\}\)`\)/);
+  assert.match(drawer, /setError\(j\.error \|\| `Save failed — \$\{humanizeError\(\{ status: res\.status \}\)\}`\)/);
 });
 
 test("saving busts the org-chart cache", () => {

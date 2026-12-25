@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { OutsourceIssue } from "@/api/lib/outsource-issue";
 import { workerFetch } from "@/layouts/WorkerLayout";
+import { humanizeError } from "../../lib/humanize-error";
 
 export type OutsourceTasksState =
   | { kind: "loading" }
@@ -21,7 +22,7 @@ async function loadTasks(): Promise<OutsourceTasksState> {
     if (response.status === 403) return { kind: "forbidden" };
     const envelope = (await response.json().catch(() => null)) as TasksEnvelope | null;
     if (!response.ok || !envelope?.data) {
-      return { kind: "error", message: envelope?.error ?? `Request failed (${response.status})` };
+      return { kind: "error", message: envelope?.error ?? `Request failed — ${humanizeError({ status: response.status })}` };
     }
     return {
       kind: "ready",

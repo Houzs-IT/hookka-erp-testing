@@ -10,6 +10,7 @@
 // Two small differences from desktop, both on purpose: the regenerate is not sent when the month was already finalised (nothing was
 // changed, so there is nothing to regenerate), and a failed regenerate is reported instead of ignored. Pure: `fetchFn` is injected.
 import { payrollEligible, type DlCategory } from "./department-labor-model";
+import { humanizeError } from "../../../../lib/humanize-error";
 
 export const SETTLE_TITLE = "Auto-settle this month?";
 export const SETTLE_CONFIRM_LABEL = "Settle now";
@@ -52,7 +53,7 @@ export async function runSettle(period: string, monthLabel: string, fetchFn: Fet
   try {
     const r = await fetchFn("/api/payroll-hour-deductions/settle-period", JSON_POST({ period }));
     const j = (await r.json().catch(() => ({}))) as { success?: boolean; data?: SettleData; error?: string };
-    if (!r.ok || !j.success) throw new Error(j.error || `settle ${r.status}`);
+    if (!r.ok || !j.success) throw new Error(j.error || humanizeError({ status: r.status }));
     locked = !!j.data?.periodLocked;
     settle = j.data ? { state: locked ? "locked" : "ok", text: settleText(j.data) } : { state: "ok", text: "Settled." };
   } catch {
@@ -62,7 +63,7 @@ export async function runSettle(period: string, monthLabel: string, fetchFn: Fet
   try {
     const r = await fetchFn("/api/payslips", JSON_POST({ period, regenerate: true }));
     const j = (await r.json().catch(() => ({}))) as { success?: boolean; error?: string };
-    if (!r.ok || j.success === false) throw new Error(j.error || `regenerate ${r.status}`);
+    if (!r.ok || j.success === false) throw new Error(j.error || humanizeError({ status: r.status }));
     return { settle, regenerate: { state: "ok", text: `Payslips for ${monthLabel} regenerated.` } };
   } catch {
     return { settle, regenerate: { state: "failed", text: "Payslips were NOT regenerated, so the docks are not in pay yet. Run Regenerate on the desktop Payroll tab." } };

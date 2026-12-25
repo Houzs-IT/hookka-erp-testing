@@ -60,6 +60,7 @@ import {
 } from "@/components/convert-from-po-modal";
 import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
+import { humanizeError } from "@/lib/humanize-error";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -674,7 +675,7 @@ function GRNCreatePage() {
       };
       if (!res.ok || !resBody.success) {
         toast.error(
-          resBody.error || `Failed to create GRN (HTTP ${res.status})`,
+          resBody.error || `Failed to create GRN — ${humanizeError({ status: res.status })}`,
         );
         return;
       }

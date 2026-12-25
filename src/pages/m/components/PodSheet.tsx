@@ -30,6 +30,7 @@ import {
   writePodDraft,
   type PodPhotoTile,
 } from "@/lib/pod-capture";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Props = {
   open: boolean;
@@ -177,7 +178,7 @@ export function PodSheet({ open, doId, doNo, onClose, onSubmit }: Props) {
       });
       const body = await readJson(res);
       if (!res.ok || !body || body.success === false) {
-        const msg = (body?.error as string) || `Upload failed (HTTP ${res.status})`;
+        const msg = (body?.error as string) || `Upload failed — ${humanizeError({ status: res.status })}`;
         setTiles((prev) => patchTile(prev, key, { status: "failed", error: msg }));
         return;
       }

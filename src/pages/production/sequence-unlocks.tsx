@@ -14,6 +14,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { ArrowLeft, Lock } from "lucide-react";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Tally = { total: number; realSkips: number; recordingGaps: number };
 type Report = {
@@ -143,7 +144,7 @@ export default function SequenceUnlocksPage() {
           { credentials: "include" },
         );
         const j = (await res.json()) as { success: boolean; data?: Report; error?: string };
-        if (!res.ok || !j.success || !j.data) throw new Error(j.error ?? `HTTP ${res.status}`);
+        if (!res.ok || !j.success || !j.data) throw new Error(j.error ?? humanizeError({ status: res.status }));
         if (!cancelled) setReport(j.data);
       } catch (err) {
         if (!cancelled) toast.error(`Load failed: ${err instanceof Error ? err.message : String(err)}`);

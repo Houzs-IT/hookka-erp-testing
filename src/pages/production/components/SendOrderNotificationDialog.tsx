@@ -142,7 +142,7 @@ export function SendOrderNotificationDialog({
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => ({}))) as { error?: string };
-        setError(j.error ?? `error ${res.status}`);
+        setError(j.error ?? "the server did not accept it");
         return;
       }
       onSent(orders.length);

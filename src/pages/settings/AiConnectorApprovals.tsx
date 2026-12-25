@@ -25,6 +25,7 @@ import { everyoneStatus, useEveryoneApprovals, type EveryoneRow } from "./useEve
 import { AiConnectorBulkPreview } from "./AiConnectorBulkPreview";
 import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
 import { PAGE, moduleCounts, niceField, noteLine, pairDoc, hasBefore, headlinePair, niceValue, shownPairs } from "@/lib/ai-approval-view";
+import { humanizeError } from "@/lib/humanize-error";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
@@ -326,21 +327,21 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
     clearBulk();
     decide(id, what).then(
       (m) => toast.success(m),
-      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => toast.error(humanizeError(e)),
     );
   };
   const again = (id: string) => {
     clearBulk();
     repropose(id).then(
       (m) => toast.success(m),
-      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => toast.error(humanizeError(e)),
     );
   };
   const goOn = (id: string) => {
     clearBulk();
     resume(id).then(
       (m) => toast.success(m),
-      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => toast.error(humanizeError(e)),
     );
   };
   // Retry makes a new waiting change, so the list moves to Waiting where it is approved.
@@ -375,7 +376,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
         if (ok === res.length) toast.success(what === "approve" ? `${ok} approved` : `${ok} rejected`);
         else toast.error(`${ok} of ${res.length} done — see each row below`);
       },
-      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => toast.error(humanizeError(e)),
     );
   };
 
@@ -565,7 +566,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
                 onStop={(id) =>
                   void ev.stop(id).then(
                     (m) => toast.success(m),
-                    (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+                    (e: unknown) => toast.error(humanizeError(e)),
                   )
                 }
               />

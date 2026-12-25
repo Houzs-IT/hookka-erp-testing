@@ -15,6 +15,7 @@ import { MaterialScalingEditor, RawMaterialSelect } from "@/components/bom/mater
 import { autoDetectMaterialPatch, normaliseScaling, type RawMaterialOption } from "@/lib/bom-material";
 import type { MaterialScaling } from "@/api/lib/material-scaling";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { humanizeError } from "@/lib/humanize-error";
 
 // ---------- Types ----------
 type BOMProcess = {
@@ -396,7 +397,7 @@ async function saveMasterTemplate(tpl: MasterTemplate): Promise<void> {
     body: JSON.stringify(tpl),
   });
   if (!res.ok) {
-    throw new Error(`Failed to save template ${tpl.id}: HTTP ${res.status}`);
+    throw new Error(humanizeError({ status: res.status }, `Failed to save template ${tpl.id}`));
   }
   invalidateCachePrefix("/api/bom-master-templates");
   invalidateCachePrefix("/api/products");
@@ -409,7 +410,7 @@ async function deleteMasterTemplateById(id: string): Promise<void> {
     headers: authHeaders(),
   });
   if (!res.ok) {
-    throw new Error(`Failed to delete template ${id}: HTTP ${res.status}`);
+    throw new Error(humanizeError({ status: res.status }, `Failed to delete template ${id}`));
   }
   invalidateCachePrefix("/api/bom-master-templates");
   invalidateCachePrefix("/api/products");
@@ -5781,7 +5782,7 @@ export default function BOMManagementPage() {
       );
       const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !json?.success) {
-        throw new Error(json?.error || `HTTP ${res.status}`);
+        throw new Error(json?.error || humanizeError({ status: res.status }));
       }
       invalidateCachePrefix("/api/bom");
       invalidateCachePrefix("/api/products");
@@ -5914,7 +5915,7 @@ export default function BOMManagementPage() {
       const json = (await response.json().catch(() => null)) as
         | { success?: boolean; error?: string; activatedIds?: string[]; skippedIds?: string[] }
         | null;
-      if (!response.ok || !json?.success) throw new Error(json?.error || `HTTP ${response.status}`);
+      if (!response.ok || !json?.success) throw new Error(json?.error || humanizeError({ status: response.status }));
       const activatedIds = new Set(json.activatedIds ?? []);
       setTemplates((previous) =>
         previous.map((t) => (activatedIds.has(t.id) ? { ...t, versionStatus: "ACTIVE" } : t)),

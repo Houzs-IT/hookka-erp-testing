@@ -18,6 +18,7 @@ import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { DeliveryHub } from "@/types";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { humanizeError } from "@/lib/humanize-error";
 
 /**
  * Counts of downstream rows the backend cascaded the hub change into.
@@ -98,7 +99,7 @@ export function HubEditModal({
       // Special-case the shipment lock so the message stays in-place.
       const msg =
         data?.error ||
-        `Failed to update hub (HTTP ${res.status}).`;
+        `Failed to update hub — ${humanizeError({ status: res.status })}`;
       setErrMsg(msg);
       return;
     }

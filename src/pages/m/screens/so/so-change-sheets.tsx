@@ -13,6 +13,7 @@ import { M } from "../../theme";
 import { mutateJson } from "../../config/mutate";
 import { INPUT, sem } from "../delivery/ui-tokens";
 import { FieldLabel, SheetFooter, SheetSub } from "../delivery/ui";
+import { humanizeError } from "@/lib/humanize-error";
 
 const area = { ...INPUT, height: 96, padding: "10px 13px", resize: "none" as const, lineHeight: 1.4 };
 const err = (t: string) => <div role="alert" style={{ fontSize: 12.5, color: sem("danger"), marginTop: 8, overflowWrap: "anywhere" }}>{t}</div>;
@@ -44,7 +45,7 @@ export function CustomerChangeSheet({ open, orderId, currentCustomerId, onClose,
     setError("");
     const r = await mutateJson<{ cascade?: CustomerCascade }>(`/api/sales-orders/${encodeURIComponent(orderId)}/customer`, "PATCH", { customerId, hubId: hubId || undefined, reason: reason.trim() || undefined });
     setBusy(false);
-    if (!r.ok) return setError(r.error || `Failed to update customer (HTTP ${r.status}).`);
+    if (!r.ok) return setError(r.error || `Failed to update customer — ${humanizeError({ status: r.status })}`);
     const c = r.body?.cascade;
     const parts: string[] = [];
     if (c) {
@@ -110,7 +111,7 @@ export function HubChangeSheet({ open, orderId, customerId, currentHubId, onClos
     setError("");
     const r = await mutateJson<{ cascade?: HubCascade }>(`/api/sales-orders/${encodeURIComponent(orderId)}/hub`, "PATCH", { hubId, reason: reason.trim() || undefined });
     setBusy(false);
-    if (!r.ok) return setError(r.error || `Failed to update hub (HTTP ${r.status}).`);
+    if (!r.ok) return setError(r.error || `Failed to update hub — ${humanizeError({ status: r.status })}`);
     const c = r.body?.cascade;
     const parts: string[] = [];
     if (c) {

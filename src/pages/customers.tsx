@@ -416,7 +416,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
     const res = await fetch(`/api/customer-products/${row.id}`, { method: "DELETE" });
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
-      toast.error((j as { error?: string }).error || `Failed to remove (HTTP ${res.status})`);
+      toast.error((j as { error?: string }).error || `Failed to remove — ${humanizeError({ status: res.status })}`);
       return;
     }
     invalidateCachePrefix(`/api/customer-products?customerId=${customerId}`);
@@ -443,7 +443,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        toast.error((j as { error?: string }).error || `Failed to assign (HTTP ${res.status})`);
+        toast.error((j as { error?: string }).error || `Failed to assign — ${humanizeError({ status: res.status })}`);
         return;
       }
       invalidateCachePrefix(`/api/customer-products?customerId=${customerId}`);
@@ -478,7 +478,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        toast.error((j as { error?: string }).error || `Copy from master failed (HTTP ${res.status})`);
+        toast.error((j as { error?: string }).error || `Copy from master failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       const j = (await res.json().catch(() => ({}))) as {
@@ -522,7 +522,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
       );
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        toast.error((j as { error?: string }).error || `Failed to fetch products (HTTP ${res.status})`);
+        toast.error((j as { error?: string }).error || `Failed to fetch products — ${humanizeError({ status: res.status })}`);
         return;
       }
       const json = (await res.json()) as
@@ -625,7 +625,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
           error?: string;
         };
         if (!sendRes.ok || !sendJson.success) {
-          toast.error(sendJson.error || `Send failed (HTTP ${sendRes.status})`);
+          toast.error(sendJson.error || `Send failed — ${humanizeError({ status: sendRes.status })}`);
           return;
         }
         toast.success(`Catalogue emailed to ${emailTo}.`);
@@ -658,7 +658,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
         const j = await res.json().catch(() => ({}));
         toast.error(
           (j as { error?: string }).error ||
-            `Failed to fetch quotation (HTTP ${res.status})`,
+            `Failed to fetch quotation — ${humanizeError({ status: res.status })}`,
         );
         return;
       }
@@ -770,7 +770,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
         const j = await res.json().catch(() => ({}));
         toast.error(
           (j as { error?: string }).error ||
-            `Failed to fetch quotation (HTTP ${res.status})`,
+            `Failed to fetch quotation — ${humanizeError({ status: res.status })}`,
         );
         return;
       }
@@ -839,7 +839,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
         error?: string;
       };
       if (!sendRes.ok || !sendJson.success) {
-        toast.error(sendJson.error || `Send failed (HTTP ${sendRes.status})`);
+        toast.error(sendJson.error || `Send failed — ${humanizeError({ status: sendRes.status })}`);
         return;
       }
       toast.success(`Quotation emailed to ${recipient}.`);
@@ -2975,7 +2975,7 @@ function CustomerPriceHistoryDialog({
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        toast.error((j as { error?: string }).error || `Failed to save (HTTP ${res.status})`);
+        toast.error((j as { error?: string }).error || `Failed to save — ${humanizeError({ status: res.status })}`);
         return;
       }
       onChanged();
@@ -2994,7 +2994,7 @@ function CustomerPriceHistoryDialog({
     });
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
-      toast.error((j as { error?: string }).error || `Failed to delete (HTTP ${res.status})`);
+      toast.error((j as { error?: string }).error || `Failed to delete — ${humanizeError({ status: res.status })}`);
       return;
     }
     onChanged();
@@ -3697,7 +3697,7 @@ export default function CustomersPage() {
           }).catch(() => null);
           kycSaved = !!kr?.ok;
           if (!kycSaved) {
-            toast.error(`Customer created, but its TIN / SST / e-Invoice or consent details did not save${kr ? ` (HTTP ${kr.status})` : ""}. Add them in the customer's Onboarding / KYC.`);
+            toast.error(`Customer created, but its TIN / SST / e-Invoice or consent details did not save. Add them in the customer's Onboarding / KYC.`);
           }
         }
         if (consentUploaded && kycSaved) toast.success("Customer created with the signed consent form.");
@@ -3705,7 +3705,7 @@ export default function CustomersPage() {
         setAddForm(EMPTY_NEW_CUSTOMER);
         setShowAdd(false);
       } else {
-        toast.error(json?.error || `Failed to add customer (HTTP ${res.status})`);
+        toast.error(json?.error || `Failed to add customer — ${humanizeError({ status: res.status })}`);
       }
     } catch (err) {
       const detail = err instanceof Error ? err.message : "network error";
@@ -3727,7 +3727,7 @@ export default function CustomersPage() {
       // otherwise let the row disappear from the list locally while the
       // customer stays in the DB. On next reload it reappears "zombie" style.
       if (!res.ok) {
-        toast.error(json?.error || `Failed to delete customer (HTTP ${res.status})`);
+        toast.error(json?.error || `Failed to delete customer — ${humanizeError({ status: res.status })}`);
         return;
       }
       if (json.success) {

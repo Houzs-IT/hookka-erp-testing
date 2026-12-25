@@ -42,6 +42,7 @@ import {
 } from "./health";
 import { csvBlob } from "@/lib/csv-cell";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { humanizeError } from "@/lib/humanize-error";
 
 const RDMutationSchema = mutationWithData(RdProjectSchema);
 
@@ -1403,7 +1404,7 @@ export default function RDPage() {
           method: "POST",
         });
         if (!res.ok) {
-          let errMsg = `Failed to start project (HTTP ${res.status})`;
+          let errMsg = `Failed to start project — ${humanizeError({ status: res.status })}`;
           try {
             const body = (await res.json()) as { error?: string };
             if (body?.error) errMsg = body.error;

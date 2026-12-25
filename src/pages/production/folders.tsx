@@ -15,6 +15,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Trash2, FolderOpen, Pencil, Plus } from "lucide-react";
 import { readCsrfCookie, CSRF_HEADER_NAME } from "@/lib/csrf";
+import { humanizeError } from "@/lib/humanize-error";
 
 function csrfHeaders(): Record<string, string> {
   const h: Record<string, string> = { "Content-Type": "application/json" };
@@ -86,7 +87,7 @@ export default function ProductionFoldersPage() {
         headers: csrfHeaders(),
         credentials: "include",
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(humanizeError({ status: res.status }));
       toast.success(`Deleted "${folder.name}".`);
       setFolders((prev) => prev.filter((f) => f.id !== folder.id));
     } catch (err) {
@@ -114,7 +115,7 @@ export default function ProductionFoldersPage() {
         body: JSON.stringify({ name }),
         credentials: "include",
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(humanizeError({ status: res.status }));
       setFolders((prev) => prev.map((f) => (f.id === folder.id ? { ...f, name } : f)));
       setRenamingId(null);
       toast.success("Renamed.");
@@ -155,7 +156,7 @@ export default function ProductionFoldersPage() {
         method: "POST", headers: csrfHeaders(), credentials: "include",
         body: JSON.stringify({ name: trimmed, jobCardIds: [] }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(humanizeError({ status: res.status }));
       toast.success(`Created folder "${trimmed}".`);
       await refresh();
     } catch (err) {

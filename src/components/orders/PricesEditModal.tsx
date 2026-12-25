@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { formatCurrency, roundSen } from "@/lib/utils";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { humanizeError } from "@/lib/humanize-error";
 
 export interface PriceEditLine {
   id: string;
@@ -63,7 +64,7 @@ export function PricesEditModal({ open, endpoint, lines, onClose, onSaved }: Pri
     }
     setSaving(false);
     if (!res.ok || !data?.success) {
-      setErrMsg(data?.error || `Failed to update prices (HTTP ${res.status}).`);
+      setErrMsg(data?.error || `Failed to update prices — ${humanizeError({ status: res.status })}`);
       return;
     }
     onSaved(Number(data?.changed) || 0);

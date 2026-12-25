@@ -38,6 +38,7 @@ import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { z } from "zod";
 import { csvBlob } from "@/lib/csv-cell";
 import { figureOrDash } from "@/lib/loading-figure";
+import { humanizeError } from "@/lib/humanize-error";
 
 const DOListSchema = z
   .object({
@@ -823,7 +824,7 @@ export default function SalesPage() {
                       if (d.success) ok++;
                       else {
                         fail++;
-                        if (errors.length < 3) errors.push(`${so.companyCOId}: ${d.error || `HTTP ${res.status}`}`);
+                        if (errors.length < 3) errors.push(`${so.companyCOId}: ${d.error || humanizeError({ status: res.status })}`);
                       }
                     } catch (e) {
                       fail++;

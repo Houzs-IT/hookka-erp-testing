@@ -41,6 +41,7 @@ import {
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { uploadFileAsset } from "@/lib/upload-file";
 import type { Product } from "@/types";
+import { humanizeError } from "@/lib/humanize-error";
 
 const RT_PREFIX = "product:";
 
@@ -324,7 +325,7 @@ function DocSlot({
       const res = await fetch(`/api/files/${f.id}`, { method: "DELETE" });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Delete failed (${res.status})`);
+        toast.error(j?.error || `Delete failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       toast.success("Deleted");

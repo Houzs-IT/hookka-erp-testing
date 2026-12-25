@@ -32,6 +32,7 @@ import { useInterval } from "@/lib/scheduler";
 import { cn, formatDateTime } from "@/lib/utils";
 import { navigationGroups } from "@/components/layout/sidebar";
 import { itModuleIndex } from "@/lib/it-support-module";
+import { humanizeError } from "@/lib/humanize-error";
 
 // Built once: the sidebar does not change while the app runs.
 const MODULES = itModuleIndex(navigationGroups);
@@ -159,7 +160,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<ApiResult<T>> {
     const res = await fetch(`/api/it-support${path}`, init);
     const body = (await res.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
     if (res.ok && body?.success && body.data !== undefined) return { ok: true, data: body.data };
-    return { ok: false, error: body?.error || `Request failed (${res.status})` };
+    return { ok: false, error: body?.error || `Request failed — ${humanizeError({ status: res.status })}` };
   } catch {
     return { ok: false, error: "Could not reach the server. Check your connection and try again." };
   }

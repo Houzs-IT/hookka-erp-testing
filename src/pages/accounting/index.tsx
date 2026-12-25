@@ -11528,7 +11528,7 @@ const fmtBytes = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB`
 // rather than prints a hole (Houzs: 「附件列不出来会拒绝打印而不是漏掉」).
 async function attachmentToPages(a: PvAttachment): Promise<string[]> {
   const res = await fetch(`/api/files/${encodeURIComponent(a.id)}/stream`, { cache: "no-store" });
-  if (!res.ok) throw new Error(`${a.filename}: could not be fetched (${res.status})`);
+  if (!res.ok) throw new Error(`${a.filename}: could not be fetched — ${humanizeError({ status: res.status })}`);
   const blob = await res.blob();
   if (a.contentType === "application/pdf") {
     const pdfjsLib = await import("pdfjs-dist");
@@ -19287,7 +19287,7 @@ function CfForecastInputsDialog({ onClose, onSaved }: { onClose: () => void; onS
       try {
         const r = await fetch("/api/accounting/cashflow-forecast-inputs", { cache: "no-store" });
         const j = (await r.json().catch(() => null)) as { success?: boolean; error?: string; data?: { months?: Record<string, Record<string, number>>; accounts?: CfKeyableAccount[]; tf?: { facilities?: CfTfFacility[]; plans?: Record<string, CfTfPlan>; forecastSuppliers?: TfForecastSupplier[]; eligibleSupplierIds?: string[] } } } | null;
-        if (!r.ok || !j?.success || !j.data) throw new Error(j?.error || `HTTP ${r.status}`);
+        if (!r.ok || !j?.success || !j.data) throw new Error(j?.error || humanizeError({ status: r.status }));
         if (!live) return;
         setMonths(j.data.months ?? {});
         setAccounts(j.data.accounts ?? []);
@@ -19446,7 +19446,7 @@ function CfForecastInputsDialog({ onClose, onSaved }: { onClose: () => void; onS
         body: JSON.stringify({ months, ...(tfFacilities.length ? { tf } : {}) }),
       });
       const j = (await r.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-      if (!r.ok || !j?.success) throw new Error(j?.error || `HTTP ${r.status}`);
+      if (!r.ok || !j?.success) throw new Error(j?.error || humanizeError({ status: r.status }));
       onSaved();
       onClose();
     } catch (e) {

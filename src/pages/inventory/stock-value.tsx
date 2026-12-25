@@ -27,6 +27,7 @@ import {
 import type { MonthlyStockValue, StockAccount } from "@/types";
 import { moneyFieldToSen } from "@/lib/money-field";
 import { csvBlob } from "@/lib/csv-cell";
+import { humanizeError } from "@/lib/humanize-error";
 
 // =============== TYPES ===============
 
@@ -294,7 +295,7 @@ function EntryTab({
         });
         if (!res.ok) {
           const body = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(body?.error || `HTTP ${res.status}`);
+          throw new Error(body?.error || humanizeError({ status: res.status }));
         }
       }
       invalidateCachePrefix("/api/stock-value");

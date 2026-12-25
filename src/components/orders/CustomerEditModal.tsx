@@ -11,6 +11,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useCachedJson } from "@/lib/cached-fetch";
 import type { Customer } from "@/types";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { humanizeError } from "@/lib/humanize-error";
 
 export interface CustomerCascadeResult {
   productionOrdersUpdated: number;
@@ -100,7 +101,7 @@ function CustomerEditModalBody({
     }
     setSaving(false);
     if (!res.ok || !data?.success) {
-      setErrMsg(data?.error || `Failed to update customer (HTTP ${res.status}).`);
+      setErrMsg(data?.error || `Failed to update customer — ${humanizeError({ status: res.status })}`);
       return;
     }
     const cascade: CustomerCascadeResult | null =

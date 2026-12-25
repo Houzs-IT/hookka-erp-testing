@@ -26,6 +26,7 @@ import { useResponsiveLayout } from "../lib/responsive-layout";
 import { type ModuleConfig, type LineItemVM } from "../config/types";
 import { refreshOne } from "../config/mutate";
 import { useBack } from "../lib/use-back";
+import { humanizeError } from "@/lib/humanize-error";
 
 export function LineItemDetailScreen({ config }: { config: ModuleConfig }) {
   const { mode } = useResponsiveLayout();
@@ -351,7 +352,7 @@ export function LineItemDetailScreen({ config }: { config: ModuleConfig }) {
                             error?: string;
                           };
                           if (!resp.ok || !json.success) {
-                            window.alert(json.error || `Upload failed (${resp.status})`);
+                            window.alert(json.error || `Upload failed — ${humanizeError({ status: resp.status })}`);
                           } else if (filesUrl) {
                             refreshOne(filesUrl);
                           }

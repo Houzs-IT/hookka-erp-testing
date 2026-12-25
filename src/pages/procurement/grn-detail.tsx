@@ -54,6 +54,7 @@ import { grnPoRefs, grnLinePoLabel } from "@/lib/grn-line-po";
 import { ResourceDocuments } from "@/components/resource-documents";
 import { GRN_PHOTO_RESOURCE } from "@/lib/grn-photos";
 import { docNoOrDash } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 
 // Arrival state pipeline sequences for the stepper
 const ARRIVAL_SEQUENCE: ArrivalState[] = ["NOT_ARRIVED", "IN_TRANSIT", "AT_CUSTOMS", "ARRIVED"];
@@ -232,7 +233,7 @@ export default function GRNDetailPage() {
         | { success?: boolean; error?: string; data?: { costing?: { unresolvedLines?: number } } }
         | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `${label} failed (${res.status})`);
+        toast.error(j?.error || `${label} failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       const unresolved = j.data?.costing?.unresolvedLines ?? 0;
@@ -300,7 +301,7 @@ export default function GRNDetailPage() {
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `${label} failed (${res.status})`);
+        toast.error(j?.error || `${label} failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       toast.success(`${label} — done`);
@@ -459,7 +460,7 @@ export default function GRNDetailPage() {
         | { success?: boolean; error?: string; editAdjust?: { unresolved?: unknown[] } }
         | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Save failed (${res.status})`);
+        toast.error(j?.error || `Save failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       const unresolved = j.editAdjust?.unresolved?.length ?? 0;
@@ -521,7 +522,7 @@ export default function GRNDetailPage() {
         | { success?: boolean; error?: string; stockReversal?: { batchesRemoved?: number } }
         | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Cancel failed (${res.status})`);
+        toast.error(j?.error || `Cancel failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       toast.success(`${grn.grnNumber} cancelled — stock reversed and PO quantity released`);

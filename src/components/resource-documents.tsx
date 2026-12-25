@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { FileText, Image as ImageIcon, Trash2, Upload } from "lucide-react";
+import { humanizeError } from "@/lib/humanize-error";
 
 export type DocCategory = "AGREEMENT" | "WARRANTY" | "MANUAL" | "PHOTO" | "OTHER";
 
@@ -146,7 +147,7 @@ export function ResourceDocuments({
           error?: string;
         } | null;
         if (res.ok && j?.success) ok += 1;
-        else failures.push(`${file.name}: ${j?.error || `HTTP ${res.status}`}`);
+        else failures.push(`${file.name}: ${j?.error || humanizeError({ status: res.status })}`);
       }
     } finally {
       setUploading(false);
@@ -172,7 +173,7 @@ export function ResourceDocuments({
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => ({}))) as { error?: string };
-        toast.error(j.error || `Delete failed (HTTP ${res.status})`);
+        toast.error(j.error || `Delete failed — ${humanizeError({ status: res.status })}`);
         return;
       }
       toast.success("File deleted.");

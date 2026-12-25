@@ -49,6 +49,7 @@ import {
   NoticeBanner, PaymentRow, SectionCard, StatusTag,
 } from "./detail-parts";
 import { useBack } from "../../lib/use-back";
+import { humanizeError } from "@/lib/humanize-error";
 
 // Customer statement body: loaded only when the section is first opened.
 const StatementBody = lazy(() => import("./StatementBody"));
@@ -222,7 +223,7 @@ function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) 
       fd.append("resourceId", id);
       const resp = await fetch("/api/files", { method: "POST", body: fd, credentials: "include" });
       const json = (await resp.json().catch(() => ({}))) as { success?: boolean; error?: string };
-      if (!resp.ok || !json.success) toast.show(json.error || `Upload failed (${resp.status})`, "error");
+      if (!resp.ok || !json.success) toast.show(json.error || `Upload failed — ${humanizeError({ status: resp.status })}`, "error");
       else {
         toast.show("Uploaded.", "success");
         if (filesUrl) refreshOne(filesUrl);

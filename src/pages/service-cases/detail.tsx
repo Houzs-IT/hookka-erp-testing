@@ -470,7 +470,7 @@ export default function ServiceCaseDetailPage() {
         body: JSON.stringify({ status: next }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(data?.error || humanizeError({ status: res.status }));
       invalidateCachePrefix("/api/service-cases");
       refresh();
       toast.success(`Status → ${statusLabel(null, next)}`);
@@ -1157,7 +1157,7 @@ function RootCausePanel({
         }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(data?.error || humanizeError({ status: res.status }));
       setDirty(false);
       toast.success("Saved");
       onSaved();
@@ -1352,7 +1352,7 @@ function IssueDescriptionPanel({
         body: JSON.stringify({ issueDescription: description || null }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(data?.error || humanizeError({ status: res.status }));
       toast.success("Saved");
       onSaved();
     } catch (e) {
@@ -2176,7 +2176,7 @@ function AffectedProductsPanel({
         body: JSON.stringify({ affectedProducts: next }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(data?.error || humanizeError({ status: res.status }));
       onSaved();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed");
@@ -2584,7 +2584,7 @@ function StockTopUpPanel({
         }),
       }));
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(data?.error || humanizeError({ status: res.status }));
       // Append to the case's agent action log (same PUT shape the
       // ActionLogPanel persists) so the timeline shows the part went out.
       // Best-effort — the stock deduction above already committed.
@@ -2824,7 +2824,7 @@ function PhotosPanel({
         body: JSON.stringify({ issuePhotos: next }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(data?.error || humanizeError({ status: res.status }));
       onSaved();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed");
@@ -2996,7 +2996,7 @@ function ActionLogPanel({
         body: JSON.stringify({ actionLog: next }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!res.ok || !data?.success) throw new Error(data?.error || humanizeError({ status: res.status }));
       onSaved();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed");

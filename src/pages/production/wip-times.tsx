@@ -337,7 +337,7 @@ export default function WipTimesPage() {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error || `HTTP ${res.status}`);
+        throw new Error(body.error || humanizeError({ status: res.status }));
       }
       // Invalidate every /api/wip-times cache key — filter combos differ
       // so a prefix invalidation catches them all (with-dept, with-cat etc).
@@ -404,7 +404,7 @@ export default function WipTimesPage() {
           });
           if (!res.ok) {
             const body = (await res.json().catch(() => ({}))) as { error?: string };
-            failed.push(`${r.wipLabel}: ${body.error || `HTTP ${res.status}`}`);
+            failed.push(`${r.wipLabel}: ${body.error || humanizeError({ status: res.status })}`);
           }
         } catch (err) {
           failed.push(`${r.wipLabel}: ${err instanceof Error ? err.message : "failed"}`);

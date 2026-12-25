@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { formatDate } from "@/lib/utils";
 import { supplierDateLabel, type SupplierDates } from "@/lib/po-supplier-dates";
+import { humanizeError } from "@/lib/humanize-error";
 
 export function PoSupplierDatesCard({
   poId,
@@ -40,7 +41,7 @@ export function PoSupplierDatesCard({
       });
       const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; unchanged?: boolean; slot?: number };
       if (!res.ok || !body.success) {
-        toast.error(body.error || `Couldn't record the supplier date (HTTP ${res.status})`);
+        toast.error(body.error || `Couldn't record the supplier date — ${humanizeError({ status: res.status })}`);
         if (res.status === 409) onRecorded();
         return;
       }

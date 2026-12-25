@@ -14,6 +14,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
 import { delegationMaxDay, delegationUntilLabel } from "@/lib/ai-delegation";
+import { humanizeError } from "@/lib/humanize-error";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
@@ -30,7 +31,7 @@ type State = { mine: Mine; forOthers: ForOther[]; decisions: Decision[] };
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
   const j = (await r.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
-  if (!r.ok || !j || j.success === false) throw new Error(j?.error || `HTTP ${r.status}`);
+  if (!r.ok || !j || j.success === false) throw new Error(j?.error || humanizeError({ status: r.status }));
   return j.data as T;
 }
 
@@ -79,7 +80,7 @@ export function AiDelegationPanel() {
       setNote("");
       await changed();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }
@@ -91,7 +92,7 @@ export function AiDelegationPanel() {
       toast.success(d.message);
       await changed();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }

@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { pushEscape } from "@/lib/escape-stack";
 import { formatDateTime } from "@/lib/utils";
+import { humanizeError } from "@/lib/humanize-error";
 
 type SessionView = {
   id: string;
@@ -35,7 +36,7 @@ async function fetchSessions(): Promise<SessionView[]> {
     error?: string;
   };
   if (!res.ok || !body.success) {
-    throw new Error(body.error || `Could not load your devices (HTTP ${res.status}).`);
+    throw new Error(body.error || `Could not load your devices — ${humanizeError({ status: res.status })}`);
   }
   return body.data ?? [];
 }
@@ -94,7 +95,7 @@ export function SignedInDevicesDialog({ onClose }: { onClose: () => void }) {
     try {
       const res = await fetch(`/api/auth/sessions/${encodeURIComponent(s.id)}`, { method: "DELETE" });
       const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-      if (!res.ok || !body.success) throw new Error(body.error || `Sign out failed (HTTP ${res.status}).`);
+      if (!res.ok || !body.success) throw new Error(body.error || `Sign out failed — ${humanizeError({ status: res.status })}`);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign out failed.");
@@ -116,7 +117,7 @@ export function SignedInDevicesDialog({ onClose }: { onClose: () => void }) {
     try {
       const res = await fetch("/api/auth/sessions/revoke-others", { method: "POST" });
       const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-      if (!res.ok || !body.success) throw new Error(body.error || `Sign out failed (HTTP ${res.status}).`);
+      if (!res.ok || !body.success) throw new Error(body.error || `Sign out failed — ${humanizeError({ status: res.status })}`);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign out failed.");

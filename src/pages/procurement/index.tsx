@@ -36,6 +36,7 @@ import {
   Eye, Pencil, Printer, RefreshCw, TrendingDown, ChevronDown, ChevronUp,
   ClipboardCheck, Upload, Copy,
 } from "lucide-react";
+import { humanizeError } from "@/lib/humanize-error";
 
 // PO statuses that the bulk Convert-to-GRN action accepts. Mirrors the
 // `eligiblePOs` filter in the manual GRNFormDialog (procurement/grn.tsx) plus
@@ -1005,7 +1006,7 @@ export default function ProcurementPage() {
         if (res.ok && d.success) ok++;
         else {
           fail++;
-          if (errors.length < 3) errors.push(`${po.poNo}: ${d.error || `HTTP ${res.status}`}`);
+          if (errors.length < 3) errors.push(`${po.poNo}: ${d.error || humanizeError({ status: res.status })}`);
         }
       } catch (e) {
         fail++;
@@ -1113,7 +1114,7 @@ export default function ProcurementPage() {
       });
       const body = await res.json().catch(() => ({})) as { success?: boolean; error?: string };
       if (!res.ok || !body.success) {
-        toast.error(body.error || `Failed to create PO (HTTP ${res.status})`);
+        toast.error(body.error || `Failed to create PO — ${humanizeError({ status: res.status })}`);
         return false;
       }
       invalidateCachePrefix("/api/purchase-orders");
@@ -1159,7 +1160,7 @@ export default function ProcurementPage() {
         if (!res.ok || !body.success) {
           failures.push({
             supplierName: String(g.supplierName ?? "(unknown)"),
-            error: body.error || `HTTP ${res.status}`,
+            error: body.error || humanizeError({ status: res.status }),
           });
         } else {
           okCount++;
@@ -1304,7 +1305,7 @@ export default function ProcurementPage() {
           data?: { id?: string };
         };
         if (!createRes.ok || !createBody.success || !createBody.data?.id) {
-          toast.error(`PO ${po.poNo}: ${createBody.error || `Failed to create GRN (HTTP ${createRes.status})`}`);
+          toast.error(`PO ${po.poNo}: ${createBody.error || `Failed to create GRN — ${humanizeError({ status: createRes.status })}`}`);
           break;
         }
 

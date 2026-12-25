@@ -79,6 +79,7 @@ import { optionPacksSeparately } from "@/lib/leg-packing";
 // (cubic metres / metres) and deliberately keep `parseFloat`.
 import { moneyFieldToSen } from "@/lib/money-field";
 import { FALLBACK_SOFA_SEAT_HEIGHTS } from "@/lib/sofa-seat-heights";
+import { humanizeError } from "@/lib/humanize-error";
 
 // ---------- Types matching mock-data ----------
 // Sofa fabric price tier — values mirror fabric_tracking.priceTier verbatim
@@ -1530,7 +1531,7 @@ function MaintenanceView() {
             if (result.reason === "mismatch") {
               throw new Error(formatMismatchError(result.diffs));
             } else if (result.reason === "http") {
-              throw new Error(`Failed to update fabric tier (HTTP ${result.status})`);
+              throw new Error(`Failed to update fabric tier — ${humanizeError({ status: result.status })}`);
             } else {
               throw new Error(result.details);
             }
@@ -2550,7 +2551,7 @@ export default function ProductsPage() {
       error?: string;
     };
     if (!res.ok || !json.success || !json.data) {
-      throw new Error(json.error || `Import failed (HTTP ${res.status})`);
+      throw new Error(json.error || `Import failed — ${humanizeError({ status: res.status })}`);
     }
     await reloadProductsAfterSchedule();
     return json.data;
@@ -2893,7 +2894,7 @@ export default function ProductsPage() {
             const j = JSON.parse(result.body) as { error?: string };
             if (j.error) parsedErr = j.error;
           } catch { /* keep raw body */ }
-          toast.error(parsedErr || `Save failed (HTTP ${result.status})`);
+          toast.error(parsedErr || `Save failed — ${humanizeError({ status: result.status })}`);
         } else {
           toast.error(result.details);
         }

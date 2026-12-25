@@ -23,6 +23,7 @@ import { compressImage } from "@/lib/image-compress";
 import { Plus, X, AlertCircle, Loader2 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { statusLabel } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 
 // SO-only set; CO has the additional consignment-specific terminal states.
 // Kept aligned with the backend SHIPPED_STATUSES_SO / SHIPPED_STATUSES_CO
@@ -608,7 +609,7 @@ function CreateServiceOrderModal({
         data?: { id: string };
       };
       if (!res.ok || !data?.success) {
-        throw new Error(data?.error || `HTTP ${res.status}`);
+        throw new Error(data?.error || humanizeError({ status: res.status }));
       }
       onCreated(data.data!.id);
     } catch (e) {

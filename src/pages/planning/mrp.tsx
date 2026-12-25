@@ -17,6 +17,7 @@ import { useNavigate } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { RefreshCw, Loader2, Download, ChevronRight, ChevronDown, Clock, ShoppingCart, Columns3, WrapText, Filter } from "lucide-react";
 import type { RowKind, StyledSheet } from "@/lib/styled-xlsx";
+import { humanizeError } from "@/lib/humanize-error";
 
 // ---- API shapes -----------------------------------------------------------
 type Cover =
@@ -243,10 +244,10 @@ export default function MRPPage() {
         setSel(new Set());
         invalidateCachePrefix("/api/mrp/plan");
       } else {
-        setRefreshError(json.error || `MRP calculation failed (HTTP ${res.status}).`);
+        setRefreshError(json.error || `MRP calculation failed — ${humanizeError({ status: res.status })}`);
       }
     } catch (err) {
-      setRefreshError(err instanceof Error ? err.message : String(err));
+      setRefreshError(humanizeError(err));
     } finally {
       setRefreshing(false);
     }
@@ -414,7 +415,7 @@ export default function MRPPage() {
         setDialog({ kind: "stale", body: `These lines are no longer short — already ordered or now in stock:\n${((j.data as string[]) ?? []).map((x) => `• ${x}`).join("\n")}\nRefresh and tick again. Nothing was ordered.` });
         return;
       }
-      if (!res.ok || !j.success) throw new Error(j.error || `HTTP ${res.status}`);
+      if (!res.ok || !j.success) throw new Error(j.error || humanizeError({ status: res.status }));
       const out = (j.data ?? {}) as { created?: { poNo: string; supplierName: string; lines: number }[]; mirrorErrors?: string[] };
       const created = (out.created ?? []).map((c) => `${c.poNo} ${c.supplierName} (${c.lines} line${c.lines === 1 ? "" : "s"})`);
       invalidateCachePrefix("/api/purchase-orders");
@@ -427,7 +428,7 @@ export default function MRPPage() {
       });
       await refresh();
     } catch (err) {
-      setDialog({ kind: "info", title: "Proceed PO failed — nothing was ordered", body: err instanceof Error ? err.message : String(err) });
+      setDialog({ kind: "info", title: "Proceed PO failed — nothing was ordered", body: humanizeError(err) });
     } finally {
       setBusy(false);
     }
@@ -444,11 +445,11 @@ export default function MRPPage() {
         body: JSON.stringify({ leadTimes: leadEdit }),
       });
       const j = (await res.json()) as { success?: boolean; data?: Record<string, number>; error?: string };
-      if (!j.success || !j.data) throw new Error(j.error || `HTTP ${res.status}`);
+      if (!j.success || !j.data) throw new Error(j.error || humanizeError({ status: res.status }));
       setLeadOverride(j.data);
       setDialog(null);
     } catch (err) {
-      setDialog({ kind: "info", title: "Lead times not saved", body: err instanceof Error ? err.message : String(err) });
+      setDialog({ kind: "info", title: "Lead times not saved", body: humanizeError(err) });
     } finally {
       setBusy(false);
     }

@@ -1,5 +1,6 @@
 import type { SearchableOption } from "@/components/ui/searchable-select";
 import type { Supplier } from "@/types";
+import { humanizeError } from "../../lib/humanize-error";
 
 export interface RawMaterialSupplierLink {
   supplierId: string;
@@ -35,7 +36,7 @@ export async function linkSupplierToRawMaterial(link: RawMaterialSupplierLink): 
   });
   if (response.ok) return;
   const errorBody = (await response.json().catch(() => ({}))) as { error?: string };
-  throw new Error(errorBody.error || `HTTP ${response.status}`);
+  throw new Error(errorBody.error || humanizeError({ status: response.status }));
 }
 
 export function toActiveSupplierOptions(suppliers: Supplier[]): SearchableOption[] {

@@ -32,6 +32,7 @@ import { CC, SH_CARD, SH_CTRL, fieldStyle } from "./case-style";
 import { Overlay } from "./case-overlay";
 import { CatalogPickerSheet } from "./case-pickers";
 import { putCase } from "./case-api";
+import { humanizeError } from "@/lib/humanize-error";
 
 const msg = (t: string, tone: "err" | "warn" = "err") => (
   <div role="alert" style={{ display: "flex", gap: 8, alignItems: "flex-start", marginBottom: 10, padding: "10px 12px", borderRadius: 12, background: tone === "err" ? CC.errBg : CC.warnBg, color: tone === "err" ? CC.dangerDark : CC.warnFg, fontSize: 12.5, lineHeight: 1.45, overflowWrap: "anywhere" }}>
@@ -105,7 +106,7 @@ function LegacyOrderInner({ onClose, c, onCreated }: { onClose: () => void; c: S
     const id = r.body?.data?.id;
     if (!r.ok || !id) {
       // 409 on an exchange mode = approval gate (server files / reports the request).
-      const m = r.error || `Couldn’t create the service order (HTTP ${r.status}). Nothing was created.`;
+      const m = r.error || `Couldn’t create the service order — ${humanizeError({ status: r.status })} Nothing was created.`;
       if (r.status === 409) setWarn(m); else setErr(m);
       return;
     }
@@ -236,7 +237,7 @@ function IssuePartInner({ onClose, c, onDone }: { onClose: () => void; c: Servic
     });
     if (!r.ok) {
       setBusy(false);
-      return setResult({ tone: "err", title: "Couldn’t issue the part", text: `${r.error || `HTTP ${r.status}`} — nothing was deducted. Try again.` });
+      return setResult({ tone: "err", title: "Couldn’t issue the part", text: `${r.error || humanizeError({ status: r.status })} — nothing was deducted. Try again.` });
     }
     // Stock is committed. Append to the case log best-effort, like desktop —
     // but TELL the operator if that part fails (desktop swallows it).
@@ -357,7 +358,7 @@ function FilesInner({ onClose, c, canUpload }: { onClose: () => void; c: Service
       fd.append("resourceId", c.id);
       const resp = await fetch("/api/files", { method: "POST", body: fd, credentials: "include" });
       const json = (await resp.json().catch(() => ({}))) as { success?: boolean; error?: string };
-      if (!resp.ok || !json.success) setErr(json.error || `Upload failed (${resp.status}). Files over 50 MB or of an unsupported type are refused. Nothing was added.`);
+      if (!resp.ok || !json.success) setErr(json.error || `Upload failed — ${humanizeError({ status: resp.status })} Files over 50 MB or of an unsupported type are refused. Nothing was added.`);
       else refreshOne(url);
     } catch (e) {
       setErr((e as Error).message || "Upload failed. Nothing was added.");

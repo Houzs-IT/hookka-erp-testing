@@ -17,6 +17,7 @@ import { invalidateCachePrefix } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { getCurrentUser } from "@/lib/auth";
 import { INVITES_URL, rowsOf, toInvite, USERS_URL, type Invite, type RawRow } from "../../lib/usermgmt-lib";
+import { humanizeError } from "../../../../lib/humanize-error";
 
 export type UmAccess = { loading: boolean; isSuperAdmin: boolean; myId: string };
 
@@ -53,7 +54,7 @@ export async function send(url: string, method: "POST" | "PUT" | "DELETE", body?
     return {
       ok: false,
       status: res.status,
-      error: json.error || (res.status === 403 ? "Only a Super Admin can manage user accounts." : `Request failed (HTTP ${res.status}).`),
+      error: json.error || (res.status === 403 ? "Only a Super Admin can manage user accounts." : `Request failed — ${humanizeError({ status: res.status })}`),
     };
   }
   return { ok: true, data: json.data ?? null };
@@ -100,7 +101,7 @@ export function useInvites(enabled: boolean): InvitesState {
     const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: unknown };
     if (!alive.current || mine !== seq.current) return;
     if (!res.ok || json.success === false) {
-      setError(json.error || `The server answered HTTP ${res.status}.`);
+      setError(json.error || humanizeError({ status: res.status }));
       return;
     }
     const next = new Map<string, string>();

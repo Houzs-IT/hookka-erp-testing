@@ -53,6 +53,7 @@ import {
 } from "./sv-list-model";
 import { LegacyOrderList } from "./LegacyOrderList";
 import { useBack } from "../../lib/use-back";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Row = Record<string, unknown>;
 const SV_URL = "/api/sales-orders?isServiceOrder=true";
@@ -261,7 +262,7 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
         ? await mutateJson(`/api/sales-orders/${encodeURIComponent(r.id)}/confirm`, "POST", { changedBy: actor }, { "Idempotency-Key": crypto.randomUUID() })
         : await mutateJson(`/api/sales-orders/${encodeURIComponent(r.id)}`, "DELETE");
       if (res.ok) done += 1;
-      else failed.push(`${r.no}: ${res.error || `HTTP ${res.status}`}`);
+      else failed.push(`${r.no}: ${res.error || humanizeError({ status: res.status })}`);
     }
     setBusy(false);
     refreshList("/api/sales-orders");

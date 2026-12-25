@@ -15,6 +15,7 @@ import {
   Check,
   X,
 } from "lucide-react";
+import { humanizeError } from "@/lib/humanize-error";
 
 const CATEGORIES = ["ALL", "B.M-FABR", "S-FABR", "S.M-FABR", "LINING", "WEBBING"] as const;
 
@@ -171,7 +172,7 @@ export default function FabricsPage() {
                 const body = (await res
                   .json()
                   .catch(() => ({}))) as { error?: string };
-                throw new Error(body?.error || `HTTP ${res.status}`);
+                throw new Error(body?.error || humanizeError({ status: res.status }));
               }
             }
             invalidateCachePrefix("/api/fabric-tracking");

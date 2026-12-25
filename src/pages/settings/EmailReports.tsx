@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast";
 import { Plus, X } from "lucide-react";
 import { DEFAULT_TIMES, MAX_TIMES, type Frequency } from "@/api/lib/report-settings";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Kind = "brief" | "schedule" | "overdue" | "efficiency";
 type Setting = {
@@ -89,7 +90,7 @@ export default function EmailReportsPage() {
       try {
         const r = await fetch("/api/reports/settings");
         const j = (await r.json()) as ApiResp;
-        if (!r.ok || !j.success) throw new Error(j.error || `HTTP ${r.status}`);
+        if (!r.ok || !j.success) throw new Error(j.error || humanizeError({ status: r.status }));
         setSettings(j.data.settings ?? {});
         setFallback(j.data.fallback ?? []);
         setLoaded(true);
@@ -216,7 +217,7 @@ function ReportCard({
         }),
       });
       const j = (await r.json().catch(() => ({}))) as ApiResp;
-      if (!r.ok || !j.success) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!r.ok || !j.success) throw new Error(j.error || humanizeError({ status: r.status }));
       onSaved(j.data[report.kind]);
       toast.success(`${report.title} saved`);
     } catch (e) {
@@ -235,7 +236,7 @@ function ReportCard({
         body: JSON.stringify({ to: pics }),
       });
       const j = (await r.json().catch(() => ({}))) as ApiResp;
-      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!r.ok) throw new Error(j.error || humanizeError({ status: r.status }));
       if ((j.failed ?? 0) > 0 || !j.ok) {
         toast.error(`Sent to ${j.sent ?? 0}. Not reached: ${(j.errors ?? []).join("; ")}`);
       } else {

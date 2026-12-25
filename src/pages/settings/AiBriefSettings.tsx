@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useAiBriefSettings, type BriefSubscription } from "./useAiBriefSettings";
+import { humanizeError } from "@/lib/humanize-error";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const BTN = `inline-flex h-10 items-center justify-center rounded-lg px-4 text-sm font-semibold ${FOCUS}`;
@@ -60,7 +61,7 @@ export function AiBriefSettings() {
       await fn();
       toast.success(ok);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }

@@ -2,6 +2,7 @@
 // type and each person's own opt-out, backed by /api/mcp-admin/alerts. Kept in
 // its own file (react-refresh: a component file exports components only).
 import { useCallback, useEffect, useState } from "react";
+import { humanizeError } from "../../lib/humanize-error";
 
 export type AlertTypeRow = { key: string; name: string; to: string; on: boolean; mine: boolean };
 export type AlertRun = { day: string; startedAt: string; finishedAt: string | null; people: number; sent: number; note: string };
@@ -10,7 +11,7 @@ export type AiAlerts = { isSuperAdmin: boolean; types: AlertTypeRow[]; rules: { 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
   const j = (await r.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
-  if (!r.ok || !j || j.success === false) throw new Error(j?.error || `HTTP ${r.status}`);
+  if (!r.ok || !j || j.success === false) throw new Error(j?.error || humanizeError({ status: r.status }));
   return j.data as T;
 }
 

@@ -59,6 +59,7 @@ import { mutateJson, refreshOne, refreshList } from "../config/mutate";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { str } from "../config/helpers";
 import { useBack } from "../lib/use-back";
+import { humanizeError } from "@/lib/humanize-error";
 
 /** Leading-glyph map for the "Convert document" action buttons. */
 const EXTRA_ACTION_ICONS: Record<string, LucideIcon> = {
@@ -881,7 +882,7 @@ function Inner({
                       });
                       const json = (await resp.json()) as { success?: boolean; error?: string };
                       if (!resp.ok || !json.success) {
-                        setUploadErr(json.error || `Upload failed (${resp.status})`);
+                        setUploadErr(json.error || `Upload failed — ${humanizeError({ status: resp.status })}`);
                         setToast({ kind: "err", text: json.error || "Upload failed" });
                       } else {
                         setToast({ kind: "ok", text: "Uploaded." });

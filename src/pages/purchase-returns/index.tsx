@@ -15,6 +15,7 @@ import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { MaterialPicker, type MaterialOption } from "@/components/material-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { humanizeError } from "@/lib/humanize-error";
 
 // Rows come back camelCase (the pg driver camelizes columns; BUG-CLASSES C23).
 type PurchaseReturn = {
@@ -93,7 +94,7 @@ export default function PurchaseReturnsPage() {
     if (!(await confirm({ title: "Confirm purchase return", danger: true, confirmLabel: "Remove from stock", message: `Confirm ${r.returnNo} and REMOVE the returned goods from stock?\n\nThis reverses inventory (FIFO). The supplier Debit Note is the next step.` }))) return;
     const res = await fetch(`/api/purchase-returns/${r.id}/confirm`, { method: "POST" });
     const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-    if (!res.ok || !j.success) { window.alert(j.error || `Confirm failed (HTTP ${res.status})`); return; }
+    if (!res.ok || !j.success) { window.alert(j.error || `Confirm failed — ${humanizeError({ status: res.status })}`); return; }
     await reload();
   };
 
@@ -101,7 +102,7 @@ export default function PurchaseReturnsPage() {
     if (!(await confirm({ title: "Issue Debit Note", danger: true, confirmLabel: "Issue Debit Note", message: `Issue the supplier Debit Note for ${r.returnNo}?\n\nThis reduces our Accounts Payable to the supplier AND posts a balanced GL journal. Verify the books after.` }))) return;
     const res = await fetch(`/api/purchase-returns/${r.id}/issue-dn`, { method: "POST" });
     const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { noteNumber?: string } };
-    if (!res.ok || !j.success) { window.alert(j.error || `Issue failed (HTTP ${res.status})`); return; }
+    if (!res.ok || !j.success) { window.alert(j.error || `Issue failed — ${humanizeError({ status: res.status })}`); return; }
     window.alert(`Debit Note ${j.data?.noteNumber ?? ""} issued.`);
     await reload();
   };
@@ -322,7 +323,7 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
         }),
       );
       const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { returnNo?: string } };
-      if (!res.ok || !j.success) { setErr(j.error || `Failed (HTTP ${res.status})`); return; }
+      if (!res.ok || !j.success) { setErr(j.error || `Failed — ${humanizeError({ status: res.status })}`); return; }
       window.alert(`Purchase Return ${j.data?.returnNo ?? ""} created.`);
       await onDone();
     } finally {

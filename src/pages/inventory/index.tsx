@@ -68,6 +68,7 @@ import { moneyFieldToSen } from "@/lib/money-field";
 import { todayYmdMY } from "@/lib/utils";
 import { responseErrorMessage } from "@/lib/response-error";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { humanizeError } from "@/lib/humanize-error";
 
 // -- FIFO cost column helpers ----------------------------------------------
 // These USED to read from the module-scope `rmBatches`/`fgBatches` mock
@@ -2030,7 +2031,7 @@ export default function InventoryPage() {
       error?: string;
     };
     if (!res.ok || !json.success || !json.data) {
-      throw new Error(json.error || `Import failed (HTTP ${res.status})`);
+      throw new Error(json.error || `Import failed — ${humanizeError({ status: res.status })}`);
     }
     const listRes = await fetch("/api/products");
     const listJson = (await listRes.json()) as { success?: boolean; data?: Product[] };
@@ -2057,7 +2058,7 @@ export default function InventoryPage() {
       error?: string;
     };
     if (!res.ok || !json.success || !json.data) {
-      throw new Error(json.error || `Import failed (HTTP ${res.status})`);
+      throw new Error(json.error || `Import failed — ${humanizeError({ status: res.status })}`);
     }
     const listRes = await fetch("/api/raw-materials");
     const listJson = (await listRes.json()) as { success?: boolean; data?: RawMaterial[] };
@@ -2468,7 +2469,7 @@ export default function InventoryPage() {
                         });
                         const json = (await res.json()) as { success?: boolean; data?: Product; error?: string };
                         if (!res.ok || !json.success) {
-                          toast.error(json.error || `Failed to create product (HTTP ${res.status})`);
+                          toast.error(json.error || `Failed to create product — ${humanizeError({ status: res.status })}`);
                           return;
                         }
                         // Optimistic local insert + cache invalidation so every
@@ -2805,7 +2806,7 @@ export default function InventoryPage() {
                         });
                         const json = (await res.json()) as { success?: boolean; data?: RawMaterial; error?: string };
                         if (!res.ok || !json.success) {
-                          toast.error(json.error || `Failed to create raw material (HTTP ${res.status})`);
+                          toast.error(json.error || `Failed to create raw material — ${humanizeError({ status: res.status })}`);
                           return;
                         }
                         // Optimistic local insert + cache invalidation so other
@@ -3150,7 +3151,7 @@ export default function InventoryPage() {
                       | { success?: boolean; data?: Product; error?: string }
                       | null;
                     if (!res.ok || !json?.success) {
-                      toast.error(json?.error || `Failed to update product (HTTP ${res.status})`);
+                      toast.error(json?.error || `Failed to update product — ${humanizeError({ status: res.status })}`);
                       return;
                     }
                     // Optimistic local update so the row reflects the new
@@ -3448,7 +3449,7 @@ export default function InventoryPage() {
                       return;
                     }
                     if (!res.ok || !j?.success) {
-                      toast.error(j?.error || `Delete failed (HTTP ${res.status})`);
+                      toast.error(j?.error || `Delete failed — ${humanizeError({ status: res.status })}`);
                       return;
                     }
                     toast.success(`Deleted ${editRM.itemCode}`);
@@ -3510,7 +3511,7 @@ export default function InventoryPage() {
                         // Surface the backend message verbatim (e.g. the
                         // duplicate-code guard) so ops know why it bounced.
                         toast.error(
-                          j?.error || `Save failed (HTTP ${res.status})`,
+                          j?.error || `Save failed — ${humanizeError({ status: res.status })}`,
                         );
                         return;
                       }

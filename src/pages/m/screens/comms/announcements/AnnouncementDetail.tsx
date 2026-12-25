@@ -26,6 +26,7 @@ import { kindLabel } from "../comms-files";
 import { CATEGORY_LABEL, STATUS_LABEL, annStatus, orderChip, readPct, readReceipts, recipientLabel, sentToLine, type Ann, type Receipts } from "./ann-lib";
 import { ANN_LIST_URL, CAT_UI, STATUS_UI, fileUrl, useAnnList, useAnnPerms, usePeople } from "./ann-ui";
 import { docNoOrDash } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Tab = "ack" | "pending";
 
@@ -93,7 +94,7 @@ function Detail({ a }: { a: Ann }) {
       const res = await fetch(path, init);
       const body = ((await res.json().catch(() => null)) ?? {}) as Record<string, unknown>;
       if (res.ok && body.success !== false) return { ok: true, body };
-      return { ok: false, error: String(body.error || `Request failed (${res.status})`) };
+      return { ok: false, error: String(body.error || `Request failed — ${humanizeError({ status: res.status })}`) };
     } catch {
       return { ok: false, error: "Could not reach the server. Check your connection and try again." };
     }

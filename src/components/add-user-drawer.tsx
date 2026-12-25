@@ -25,6 +25,7 @@ import { useState } from "react";
 import { X, UserPlus, Eye, EyeOff } from "lucide-react";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { PASSWORD_RULE, validatePasswordStrength } from "@/api/lib/password-strength";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Props = {
   departments: readonly string[];
@@ -87,7 +88,7 @@ export function AddUserDrawer({ departments, roleOptions, onClose, onCreated }: 
       if (!res.ok || j.success === false) {
         // The server's wording is the actionable one — "Email already
         // registered" tells the operator what to do next.
-        setError(j.error || `Could not create the account (HTTP ${res.status})`);
+        setError(j.error || `Could not create the account — ${humanizeError({ status: res.status })}`);
         return;
       }
       if (!sendLink) setOk(`${email.trim()} can log in now.`);

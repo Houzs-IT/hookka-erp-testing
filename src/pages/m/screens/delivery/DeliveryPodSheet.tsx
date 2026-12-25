@@ -32,6 +32,7 @@ import {
 } from "../../lib/do-mobile";
 import { FieldLabel, SheetFooter, SheetSub } from "./ui";
 import { DL, INPUT, SHADOW_FIELD, sem } from "./ui-tokens";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Props = {
   open: boolean;
@@ -136,7 +137,7 @@ export function DeliveryPodSheet({ open, doId, doNo, onClose, onSubmit, subtitle
       const res = await fetch(photosUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dataUrl }) });
       const body = await readJson(res);
       if (!res.ok || !body || body.success === false) {
-        const msg = (body?.error as string) || `Upload failed (HTTP ${res.status})`;
+        const msg = (body?.error as string) || `Upload failed — ${humanizeError({ status: res.status })}`;
         setTiles((prev) => patchTile(prev, key, { status: "failed", error: msg }));
         return;
       }

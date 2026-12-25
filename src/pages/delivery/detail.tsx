@@ -45,6 +45,7 @@ import { invoiceFromDoPath } from "@/lib/invoiceable-do";
 import { DeliveryQualityPhotos, FlowFilesCard, LineFilesButton } from "@/components/flow-files";
 import { useFlowLineFiles } from "@/lib/use-flow-line-files";
 import { docNoOrDash } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -233,7 +234,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to advance status (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to advance status — ${humanizeError({ status: result.status })}`);
         } else {
           toast.error(result.details);
         }
@@ -294,7 +295,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to resolve (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to resolve — ${humanizeError({ status: result.status })}`);
         } else {
           toast.error(result.details);
         }
@@ -366,7 +367,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to save proof of delivery (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to save proof of delivery — ${humanizeError({ status: result.status })}`);
         } else {
           toast.error(result.details);
         }
@@ -423,7 +424,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to assign lorry (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to assign lorry — ${humanizeError({ status: result.status })}`);
         } else {
           toast.error(result.details);
         }

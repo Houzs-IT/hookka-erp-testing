@@ -45,6 +45,7 @@ import { useFlowLineFiles } from "@/lib/use-flow-line-files";
 import { PoLineUnitSelect } from "@/components/po-line-unit-select";
 import { isPoEditable, hasReceivingGrn } from "@/lib/po-editable";
 import { docNoOrDash } from "@/lib/status-labels";
+import { humanizeError } from "@/lib/humanize-error";
 
 const ComposeDialog = lazy(() =>
   import("@/pages/mail-center/compose").then((m) => ({ default: m.ComposeDialog })),
@@ -318,7 +319,7 @@ export default function PurchaseOrderDetailPage() {
         if (res.status === 412 && data.requiresGrn) {
           toast.error(data.error || "Create + post a GRN before marking received");
         } else {
-          toast.error(data.error || `Failed to advance status (HTTP ${res.status})`);
+          toast.error(data.error || `Failed to advance status — ${humanizeError({ status: res.status })}`);
         }
         return;
       }
@@ -453,7 +454,7 @@ export default function PurchaseOrderDetailPage() {
       });
       const body = await res.json().catch(() => ({})) as { success?: boolean; error?: string };
       if (!res.ok || !body.success) {
-        toast.error(body.error || `Failed to save (HTTP ${res.status})`);
+        toast.error(body.error || `Failed to save — ${humanizeError({ status: res.status })}`);
         return;
       }
       invalidateCachePrefix("/api/purchase-orders");
@@ -493,7 +494,7 @@ export default function PurchaseOrderDetailPage() {
       });
       const body = await res.json().catch(() => ({})) as { success?: boolean; error?: string };
       if (!res.ok || !body.success) {
-        toast.error(body.error || `Failed to ${closeShort ? "close" : "cancel"} (HTTP ${res.status})`);
+        toast.error(body.error || `Failed to ${closeShort ? "close" : "cancel"} — ${humanizeError({ status: res.status })}`);
         return;
       }
       invalidateCachePrefix("/api/purchase-orders");
@@ -528,7 +529,7 @@ export default function PurchaseOrderDetailPage() {
       });
       const body = await res.json().catch(() => ({})) as { success?: boolean; error?: string };
       if (!res.ok || !body.success) {
-        toast.error(body.error || `Failed to delete (HTTP ${res.status})`);
+        toast.error(body.error || `Failed to delete — ${humanizeError({ status: res.status })}`);
         return;
       }
       invalidateCachePrefix("/api/purchase-orders");

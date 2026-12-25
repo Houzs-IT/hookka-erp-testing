@@ -29,6 +29,7 @@ import { useFinDialog } from "./fin-dialog";
 import { PvFormFields } from "./pv-ui";
 import { attachPvFileOnce, listPvAttachments, useCoa, type PvAttachment, type PvAttachments } from "./pv-data";
 import { ScanPvSheet } from "./ScanPvSheet";
+import { humanizeError } from "@/lib/humanize-error";
 // Loaded only when the Older payments tab opens: it keeps the list, detail and merge code out of the Finance chunk.
 const OlderPaymentsPane = lazy(() => import("./OlderPayments").then((m) => ({ default: m.OlderPaymentsPane })));
 
@@ -205,7 +206,7 @@ export function VoucherDetailScreen({ id }: { id: string }) {
     try {
       const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify(body) });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { pvNo?: string; state?: string } } | null;
-      return res.ok && j?.success ? { ok: true, data: j.data } : { ok: false, error: j?.error || `Failed (HTTP ${res.status})` };
+      return res.ok && j?.success ? { ok: true, data: j.data } : { ok: false, error: j?.error || `Failed — ${humanizeError({ status: res.status })}` };
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : "Network error" };
     }
@@ -291,7 +292,7 @@ export function VoucherDetailScreen({ id }: { id: string }) {
     try {
       const res = await fetch(`${LIST_URL}/${encodeURIComponent(id)}/attachments/${encodeURIComponent(f.id)}`, { method: "DELETE", credentials: "include" });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-      if (!res.ok || !j?.success) toast.show(j?.error || `Failed (HTTP ${res.status})`);
+      if (!res.ok || !j?.success) toast.show(j?.error || `Failed — ${humanizeError({ status: res.status })}`);
       else { setFilesTick((t) => t + 1); refreshAll(); toast.show("Document removed"); }
     } finally { setBusy(false); }
   };
@@ -454,7 +455,7 @@ function VoucherEditPage({ voucher, restate, onClose, onSaved }: { voucher: PvRa
       const url = restate ? `${LIST_URL}/${encodeURIComponent(s(voucher.id))}/restate` : `${LIST_URL}/${encodeURIComponent(s(voucher.id))}`;
       const res = await fetch(url, { method: restate ? "POST" : "PUT", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify(pvBody(form, false)) });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-      if (!res.ok || !j?.success) { setErr(j?.error || `Failed (HTTP ${res.status})`); return; }
+      if (!res.ok || !j?.success) { setErr(j?.error || `Failed — ${humanizeError({ status: res.status })}`); return; }
       onSaved(restate ? "Voucher restated" : "Voucher saved");
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Network error");

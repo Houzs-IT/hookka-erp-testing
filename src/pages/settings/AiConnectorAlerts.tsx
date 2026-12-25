@@ -9,6 +9,7 @@
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useAiAlerts } from "./useAiAlerts";
+import { humanizeError } from "@/lib/humanize-error";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const CARD = "rounded-xl border border-[#E6E1D6] bg-white";
@@ -38,7 +39,7 @@ function useRun() {
       await fn();
       toast.success(ok);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }

@@ -21,6 +21,7 @@ import { ConfirmDialog, type ConfirmSpec } from "../comms-overlay";
 import { ANN_ACCEPT_MEDIA, ANN_ACCEPT_PDF, ANN_MAX_FILE_BYTES, formatBytes, kindLabel, kindOf } from "../comms-files";
 import { CATEGORY_LABEL, composeBody, composerErrors, errorSentence, type AnnCategory, type Audience } from "./ann-lib";
 import { ANN_LIST_URL, CAT_UI, useAnnPerms, usePeople } from "./ann-ui";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Upload = { id: string; file: File; state: "up" | "ok" | "fail"; error?: string; fileId?: string; name: string; mime: string };
 
@@ -99,7 +100,7 @@ export function AnnouncementComposer() {
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { id: string; filename?: string; contentType?: string } } | null;
       next = res.ok && j?.success && j.data
         ? { state: "ok", fileId: j.data.id, name: j.data.filename || u.name, mime: j.data.contentType || u.mime }
-        : { state: "fail", error: j?.error || `Upload failed (${res.status})` };
+        : { state: "fail", error: j?.error || `Upload failed — ${humanizeError({ status: res.status })}` };
     } catch {
       next = { state: "fail", error: "Network error" };
     }
@@ -151,7 +152,7 @@ export function AnnouncementComposer() {
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { id?: string } | null } | null;
       if (!res.ok || j?.success === false) {
         setBusy(false);
-        return setPostError(j?.error || `Couldn't post it (${res.status}).`);
+        return setPostError(j?.error || `Couldn't post it — ${humanizeError({ status: res.status })}`);
       }
       invalidateCachePrefix(ANN_LIST_URL);
       const id = j?.data?.id;

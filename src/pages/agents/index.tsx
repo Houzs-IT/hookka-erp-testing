@@ -31,6 +31,7 @@ import {
   CheckCircle2,
   X,
 } from "lucide-react";
+import { humanizeError } from "@/lib/humanize-error";
 
 // ── Types mirroring GET /api/agents/status ──
 
@@ -262,7 +263,7 @@ export default function AgentConsolePage() {
       ]);
       const sj = (await statusRes.json()) as StatusResponse;
       if (!statusRes.ok || !sj?.success || !sj.data) {
-        throw new Error(sj?.error || `HTTP ${statusRes.status}`);
+        throw new Error(sj?.error || humanizeError({ status: statusRes.status }));
       }
       setKillAll(sj.data.killAll);
       setAgents(sj.data.agents);
@@ -293,7 +294,7 @@ export default function AgentConsolePage() {
           credentials: "include",
         });
         const j = (await res.json()) as { success?: boolean; error?: string; data?: unknown };
-        if (!res.ok || !j?.success) throw new Error(j?.error || `HTTP ${res.status}`);
+        if (!res.ok || !j?.success) throw new Error(j?.error || humanizeError({ status: res.status }));
         toast.success(okMsg);
         await load();
         return j.data;

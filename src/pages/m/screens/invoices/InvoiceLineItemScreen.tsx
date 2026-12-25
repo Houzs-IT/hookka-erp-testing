@@ -19,6 +19,7 @@ import { T } from "../delivery/ui-tokens";
 import { DetailColumn } from "../procurement/parts";
 import { CardHead, InfoRow, MoreButton, SectionCard, StatusTag } from "./detail-parts";
 import { useBack } from "../../lib/use-back";
+import { humanizeError } from "@/lib/humanize-error";
 
 const categoryOf = (code?: string) => (!code ? "Component" : /^RM/i.test(code) ? "Raw material" : /^FG/i.test(code) ? "Finished good" : "Component");
 
@@ -68,7 +69,7 @@ export default function InvoiceLineItemScreen({ config }: { config: ModuleConfig
       fd.append("resourceId", lineAtt.id);
       const resp = await fetch("/api/files", { method: "POST", body: fd, credentials: "include" });
       const json = (await resp.json()) as { success?: boolean; error?: string };
-      if (!resp.ok || !json.success) window.alert(json.error || `Upload failed (${resp.status})`);
+      if (!resp.ok || !json.success) window.alert(json.error || `Upload failed — ${humanizeError({ status: resp.status })}`);
       else if (filesUrl) refreshOne(filesUrl);
     } catch (err) {
       window.alert((err as Error).message || "Upload failed");

@@ -401,7 +401,7 @@ export default function UsersPage() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(next),
       });
-      if (!res.ok) throw new Error(`save failed (${res.status})`);
+      if (!res.ok) throw new Error(`save failed — ${humanizeError({ status: res.status })}`);
       setNewDeptName("");
       setAddDeptOpen(false);
       invalidateCachePrefix(`/api/kv-config/${ORG_DEPARTMENTS_KV_KEY}`);

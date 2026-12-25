@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { parseMetresFromName } from "@/api/lib/cnc-cut-list";
 import type { DeptRow } from "../types";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Marker = { id: string; fileName: string; metres: number | null; jobCardIds: string[] };
 
@@ -16,7 +17,7 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { dateStyle:
 async function api(url: string, init?: RequestInit): Promise<void> {
   const res = await fetch(url, init);
   const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-  if (!res.ok || body.success === false) throw new Error(body.error || `Request failed (HTTP ${res.status}).`);
+  if (!res.ok || body.success === false) throw new Error(body.error || `Request failed — ${humanizeError({ status: res.status })}`);
 }
 
 export function PltUploadButton(props: { rows: DeptRow[]; markers: Marker[]; onChanged: () => void }) {

@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { figureOrDash } from "@/lib/loading-figure";
+import { humanizeError } from "@/lib/humanize-error";
 
 // ============================================================
 // Types
@@ -1095,7 +1096,7 @@ export default function SupplierMaintenancePage() {
               const res = await fetch(`/api/suppliers/${id}`, { method: "DELETE" });
               if (!res.ok) {
                 const b = (await res.json().catch(() => ({}))) as { error?: string };
-                toast.error(b.error || `Delete failed (${res.status})`);
+                toast.error(b.error || `Delete failed — ${humanizeError({ status: res.status })}`);
               }
             } catch {
               toast.error("Delete failed — network error");
@@ -1127,7 +1128,7 @@ export default function SupplierMaintenancePage() {
         ok = res.ok;
         if (!ok) {
           const b = (await res.json().catch(() => ({}))) as { error?: string };
-          errMsg = b.error || `HTTP ${res.status}`;
+          errMsg = b.error || humanizeError({ status: res.status });
         }
       } catch {
         errMsg = "network error";
@@ -1155,7 +1156,7 @@ export default function SupplierMaintenancePage() {
           }
         } else {
           const b = (await res.json().catch(() => ({}))) as { error?: string };
-          errMsg = b.error || `HTTP ${res.status}`;
+          errMsg = b.error || humanizeError({ status: res.status });
         }
       } catch {
         errMsg = "network error";

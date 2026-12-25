@@ -77,6 +77,7 @@ import {
 import { PHOTOS_URL, PRODUCTS_URL, toneOf, usePressed, useSofaTier } from "../lib/products-ui";
 import { CatIcon, FamilySheet, PhotoPill, PriceSheet, SizeChip } from "./ProductsScreen";
 import { useBack } from "../lib/use-back";
+import { humanizeError } from "@/lib/humanize-error";
 
 // Handoff card shadow (same as the Products list v2 cards).
 const SHADOW_V2 = "0 1px 2px rgba(31,29,27,.05),0 12px 28px -16px rgba(31,29,27,.28)";
@@ -851,7 +852,7 @@ function FilesSection({ filesUrl, productId, files }: { filesUrl: string | null;
       const resp = await fetch("/api/files", { method: "POST", body: fd, credentials: "include" });
       const json = (await resp.json()) as { success?: boolean; error?: string };
       if (!resp.ok || !json.success) {
-        setStatus({ kind: "err", text: json.error || `Upload failed (${resp.status})` });
+        setStatus({ kind: "err", text: json.error || `Upload failed — ${humanizeError({ status: resp.status })}` });
       } else {
         setStatus({ kind: "ok", text: "Uploaded." });
         if (filesUrl) refreshOne(filesUrl);

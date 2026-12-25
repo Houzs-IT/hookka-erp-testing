@@ -26,6 +26,7 @@ import { AiConnectorPermissions, type Plan, type SwitchSet } from "./AiConnector
 import { AiConnectorApprovals } from "./AiConnectorApprovals";
 import { AiConnectorChanges } from "./AiConnectorChanges";
 import { AiWeeklyReportCard } from "./AiWeeklyReportCard";
+import { humanizeError } from "@/lib/humanize-error";
 
 type Conn = { tokenId: string; userId: string; name: string; role: string; app: string; connectedAt: string; lastUsedAt: string | null; callsWeek?: number };
 type Call = { at: string; userId: string; name: string; app: string; tool: string; target: string; ok: boolean; status: number; note: string };
@@ -134,7 +135,7 @@ function result(c: Call): { label: string; cls: string } {
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
   const j = (await r.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
-  if (!r.ok || !j || j.success === false) throw new Error(j?.error || `HTTP ${r.status}`);
+  if (!r.ok || !j || j.success === false) throw new Error(j?.error || humanizeError({ status: r.status }));
   return j.data as T;
 }
 
@@ -307,7 +308,7 @@ function LeakCheck({ people }: { people: { userId: string; name: string; role: s
         offset = d.next;
       }
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(humanizeError(e));
     } finally {
       setRunning(false);
     }
@@ -431,7 +432,7 @@ export default function AiConnectorPage() {
       if (m.isSuperAdmin) setOv(await api<Overview>(`/api/mcp-admin/admin/overview${who ? `?userId=${encodeURIComponent(who)}` : ""}`));
       setErr(null);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(humanizeError(e));
     }
   }, [who]);
   useEffect(() => {
@@ -469,7 +470,7 @@ export default function AiConnectorPage() {
       toast.success(ok);
       await load();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }

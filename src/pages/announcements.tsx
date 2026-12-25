@@ -42,6 +42,7 @@ import {
   type AnnouncementCategory,
 } from "@/lib/announcement-category";
 import { AnnouncementCategoryBadge } from "@/components/announcement-category-badge";
+import { humanizeError } from "@/lib/humanize-error";
 
 // One media file attached to a notice. `fileId` lives in the existing
 // /api/files store; the worker portal renders it inline (image/video) or as a
@@ -555,8 +556,8 @@ export default function AnnouncementsPage() {
           if (!failReason) {
             const errMsg = (j as { error?: string } | null)?.error;
             failReason = errMsg
-              ? `${errMsg} (${res.status})`
-              : `HTTP ${res.status}`;
+              ? errMsg
+              : humanizeError({ status: res.status });
           }
         }
       }
