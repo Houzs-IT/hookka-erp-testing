@@ -35,6 +35,7 @@ export async function ensurePayRuleVersions(db: D1Database): Promise<void> {
   try {
     await seedHoursOnlyRule(db);
     await seedSundayOtRule(db);
+    await seedHolidayOtRule(db);
   } catch (e) {
     console.error("[pay-rules] owner-ruling seed failed, retried on the next call:", e);
     return;
@@ -154,6 +155,31 @@ export function sundayOtSeedRules(versions: PayRuleVersion[]): PayRulesConfig | 
 export async function seedSundayOtRule(db: D1Database): Promise<void> {
   const rules = sundayOtSeedRules(await readVersionsFresh(db));
   if (rules) await writeOwnerSeed(db, SUNDAY_OT_SEED, rules, "Sunday OT 1.5x");
+}
+
+// Owner ruling 2026-12-25: every hour worked on a public holiday is OT at 1.5x,
+// the same as a Sunday (was 3x). From 2026-12-25; earlier holidays keep 3x.
+// Every other knob unchanged. Written once like the rules above; a later change
+// is a newer scheduled rule, never an edit here.
+export const HOLIDAY_OT_SEED = {
+  id: "prv-owner-20261225-holiday-ot-1-5",
+  effectiveFrom: "2026-12-25",
+  holidayOtMultiplier: 1.5,
+  note: "Owner ruling 2026-12-25: public holiday hours are OT at 1.5x, same as Sunday (was 3x). Added automatically on deploy.",
+  createdBy: "system",
+} as const;
+
+/** The rules in force on 2026-12-25 with only the public-holiday multiplier set
+ *  to 1.5; null when 1.5 is already the rule on that date. */
+export function holidayOtSeedRules(versions: PayRuleVersion[]): PayRulesConfig | null {
+  const inForce = resolvePayRulesAsOf(versions, HOLIDAY_OT_SEED.effectiveFrom);
+  if (inForce.holidayOtMultiplier === HOLIDAY_OT_SEED.holidayOtMultiplier) return null;
+  return { ...inForce, holidayOtMultiplier: HOLIDAY_OT_SEED.holidayOtMultiplier };
+}
+
+export async function seedHolidayOtRule(db: D1Database): Promise<void> {
+  const rules = holidayOtSeedRules(await readVersionsFresh(db));
+  if (rules) await writeOwnerSeed(db, HOLIDAY_OT_SEED, rules, "public holiday OT 1.5x");
 }
 
 /** All versions, defaults-normalised, unsorted. Resilient: any failure →

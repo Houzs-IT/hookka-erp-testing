@@ -16,6 +16,8 @@ import type { Env } from "../worker";
 import { requirePermission, hasPermission } from "../lib/rbac";
 import { viaConnector } from "../lib/audit";
 import { deepMerge, linesDropError } from "../lib/keep-lines";
+import { clearAutoDocksOnOtDays } from "../lib/attendance-deduct";
+import { parsePublicHolidays } from "../../lib/leave-entitlement";
 
 const app = new Hono<Env>();
 
@@ -169,6 +171,17 @@ app.put("/:key", async (c) => {
   )
     .bind(key, value, now)
     .run();
+
+  // A date marked as a public holiday pays every hour as OT, so a short-hour dock
+  // already taken for that date (people who punched out before it was marked) goes.
+  // The list itself is saved: a failure here is picked up by the month settle.
+  if (key === "public_holidays") {
+    try {
+      await clearAutoDocksOnOtDays(c.var.DB, parsePublicHolidays(value));
+    } catch (err) {
+      console.error("[kv-config] clearing docks on public holidays failed:", err);
+    }
+  }
 
   return c.json({ success: true, data: body, updatedAt: now });
 });
