@@ -1,4 +1,5 @@
 ﻿import * as React from "react";
+import { onPhonePage } from "@/lib/phone-page";
 import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -10550,7 +10551,7 @@ function TrialBalanceTab() {
       <ReportFrame
         company={COMPANY.HOOKKA.name}
         title={`Trial Balance As At ${fmtDocDate(asOf)}`}
-        note="All figures RM · double-click an account to open its ledger · right-click to edit it"
+        note={onPhonePage() ? "All figures RM · Tap an account to open its ledger" : "All figures RM · double-click an account to open its ledger · right-click to edit it"}
       >
         {loadingTb || !tb ? (
           <div className="py-12 text-center text-[#6B7280] text-sm">Loading trial balance…</div>
@@ -10586,7 +10587,7 @@ function TrialBalanceTab() {
                         data-row="line"
                         onDoubleClick={() => openLedger(r.accountCode)}
                         onContextMenu={rowMenu.onContextMenu(r.accountCode, () => tbRowMenu(r.accountCode))}
-                        title="Double-click to open the ledger · right-click for more"
+                        title={onPhonePage() ? undefined : "Double-click to open the ledger · right-click for more"}
                         className={`cursor-pointer ${rowMenu.openKey === r.accountCode ? "bg-[#F6F1E7]" : ""}`}
                       >
                         <td data-cell="code">{r.accountCode}</td>
