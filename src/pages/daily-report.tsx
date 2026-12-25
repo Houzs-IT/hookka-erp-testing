@@ -9,6 +9,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { LoadFailed } from "@/components/load-failed";
+import { readKvConfig } from "@/lib/kv-config";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -599,34 +601,32 @@ function SettingsPanel({
   // Whatever else lived in the config blob — preserved on save.
   const otherKeys = useRef<Record<string, unknown>>({});
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [asked, setAsked] = useState(0);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    fetch(`/api/kv-config/${DAILY_REPORT_CONFIG_KEY}`)
-      .then(
-        (r) =>
-          r.json() as Promise<{
-            data?: { graceDays?: Partial<GraceDays> } & Record<string, unknown>;
-          }>,
-      )
-      .then((j) => {
+    readKvConfig<{ graceDays?: Partial<GraceDays> } & Record<string, unknown>>(DAILY_REPORT_CONFIG_KEY)
+      .then((blob) => {
         if (!alive) return;
-        const blob = j?.data ?? null;
+        setFailed(false);
         if (blob && typeof blob === "object") {
           const { graceDays, ...rest } = blob;
           otherKeys.current = rest;
           setGrace({ ...DEFAULT_GRACE_DAYS, ...(graceDays ?? {}) });
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (alive) setFailed(true);
+      })
       .finally(() => {
         if (alive) setLoaded(true);
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [asked]);
 
   const setField = (key: keyof GraceDays, raw: string) => {
     const n = Math.max(0, Math.round(Number(raw)));
@@ -703,6 +703,8 @@ function SettingsPanel({
             <div className="flex items-center justify-center py-10">
               <Loader2 className="h-6 w-6 animate-spin text-[#6B5C32]" />
             </div>
+          ) : failed ? (
+            <LoadFailed what="The saved days" onRetry={() => setAsked((n) => n + 1)} />
           ) : (
             <>
               <div className="divide-y divide-[#F0ECE6]">

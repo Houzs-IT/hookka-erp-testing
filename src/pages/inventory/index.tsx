@@ -32,6 +32,9 @@ import {
   fetchVariantsConfig,
   getVariantsConfigSync,
   patchVariantsConfig,
+  SETTINGS_NOT_READ,
+  subscribeKvConfig,
+  VARIANTS_CONFIG_KEY,
   type VariantsConfig,
 } from "@/lib/kv-config";
 import {
@@ -1143,6 +1146,7 @@ export default function InventoryPage() {
   const [variantsCfg, setVariantsCfg] = useState<VariantsConfig | null>(() => getVariantsConfigSync());
   useEffect(() => {
     void fetchVariantsConfig().then((v) => setVariantsCfg(v));
+    return subscribeKvConfig(VARIANTS_CONFIG_KEY, (v) => setVariantsCfg(v as VariantsConfig | null));
   }, []);
 
   // --- Add FG bulk-generate derivation (recomputed per render; cheap) --------
@@ -1342,9 +1346,11 @@ export default function InventoryPage() {
       return n;
     });
   }
+  function saveVariants(patch: Partial<VariantsConfig>) {
+    if (!patchVariantsConfig(patch)) toast.error(SETTINGS_NOT_READ);
+  }
   function saveRmVariants(next: Record<string, string[]>) {
-    setVariantsCfg((prev) => ({ ...(prev ?? {}), materialVariants: next }) as VariantsConfig);
-    patchVariantsConfig({ materialVariants: next });
+    saveVariants({ materialVariants: next });
   }
   // Per-category DEFAULT sheet size for FILLER area-based consumption (owner
   // 2026-07-30). Set once here; individual sponge SKUs override in the RM edit
@@ -1360,8 +1366,7 @@ export default function InventoryPage() {
     const cur = sheetDefaultsAll[cat] ?? catSheetDefault(cat);
     const merged = { ...cur, ...dim };
     const next = { ...sheetDefaultsAll, [cat]: merged };
-    setVariantsCfg((prev) => ({ ...(prev ?? {}), sheetDefaults: next }) as VariantsConfig);
-    patchVariantsConfig({ sheetDefaults: next });
+    saveVariants({ sheetDefaults: next });
   }
   function catVariants(cat: string): string[] {
     return rmVariantsAll[cat] ?? DEFAULT_MATERIAL_VARIANTS[cat] ?? [];
@@ -1379,8 +1384,7 @@ export default function InventoryPage() {
   const rmWholeUoms = useMemo(() => wholeUomsFrom(variantsCfg?.wholeUoms), [variantsCfg]);
   function toggleWholeUom(uom: string) {
     const next = rmWholeUoms.includes(uom) ? rmWholeUoms.filter((x) => x !== uom) : [...rmWholeUoms, uom];
-    setVariantsCfg((prev) => ({ ...(prev ?? {}), wholeUoms: next }) as VariantsConfig);
-    patchVariantsConfig({ wholeUoms: next });
+    saveVariants({ wholeUoms: next });
   }
   // Saves the added units (built-ins are never stored) and clears the retired
   // per-category lists, whose units rmUnitsFrom has already carried over. A
@@ -1388,8 +1392,7 @@ export default function InventoryPage() {
   function saveRmUnits(units: string[]) {
     const extraUoms = units.filter((u) => !ALL_RM_UOMS.includes(u));
     const wholeUoms = rmWholeUoms.filter((u) => ALL_RM_UOMS.includes(u) || extraUoms.includes(u));
-    setVariantsCfg((prev) => ({ ...(prev ?? {}), extraUoms, uomOptions: {}, wholeUoms }) as VariantsConfig);
-    patchVariantsConfig({ extraUoms, uomOptions: {}, wholeUoms });
+    saveVariants({ extraUoms, uomOptions: {}, wholeUoms });
   }
   function addRmUnit() {
     const u = matCatNewUom.trim().toUpperCase();

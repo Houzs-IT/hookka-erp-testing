@@ -9,7 +9,7 @@ import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { LoadNotice } from "@/components/layout/load-notice";
 import { UpdatingHint } from "@/components/layout/updating-hint";
 import { ToastProvider, useToast } from "@/components/ui/toast";
-import { fetchVariantsConfig } from "@/lib/kv-config";
+import { fetchVariantsConfig, subscribeKvConfigSaveError, VARIANTS_CONFIG_KEY } from "@/lib/kv-config";
 import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
 import { DASHBOARD_ROUTE_ELEMENTS } from "@/dashboard-routes";
 import { FloatingChatButton } from "@/components/assistant/FloatingChatButton";
@@ -17,6 +17,13 @@ import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import { isPhoneUa, PHONE_ALLOWED_PATHS, prefersDesktop, setPreferDesktop, shouldRedirectToMobile } from "@/lib/prefer-desktop";
 import { phoneTargetForDesktopPath } from "@/pages/m/lib/notification-links";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
+
+/** Shared settings are saved half a second after the change, often from a page already left: a save that failed is told here. */
+function SettingsNotSavedWatcher() {
+  const { toast } = useToast();
+  useEffect(() => subscribeKvConfigSaveError(VARIANTS_CONFIG_KEY, (e) => toast.error(e.message)), [toast]);
+  return null;
+}
 
 // Lives inside ToastProvider so it can pop a toast when a new deploy lands.
 // Polls for a new bundle hash every 2 min + on focus. On change: a toast only,
@@ -158,6 +165,7 @@ export default function DashboardLayout() {
   return (
     <ToastProvider>
       <NewVersionWatcher />
+      <SettingsNotSavedWatcher />
       <MissedTargetAlert />
       <div className="h-full">
         {/* App chrome is hidden when printing so a report page prints clean

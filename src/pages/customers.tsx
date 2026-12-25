@@ -81,7 +81,7 @@ import { EMPTY_NEW_CUSTOMER, newCustomerCreateBody, newCustomerOnboardingBody, t
 import { ConsentFormDownloads } from "@/components/customer/ConsentFormDownloads";
 import { FLOW_FILE_ACCEPT } from "@/lib/flow-files";
 import { useSofaSeatHeights } from "@/lib/use-sofa-seat-heights";
-import { fetchVariantsConfig } from "@/lib/kv-config";
+import { fetchVariantsConfig, readKvConfig } from "@/lib/kv-config";
 import { sofaSeatLabel } from "@/lib/sofa-seat-heights";
 import { useDiscardGuard, useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { figureOrDash } from "@/lib/loading-figure";
@@ -1746,12 +1746,12 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
     let cancelled = false;
     setLoading(true);
     setErrorMsg("");
-    fetch(`/api/kv-config/${encodeURIComponent(customerKey)}`)
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown }>)
-      .then((j) => {
+    setSeeded(null);
+    readKvConfig<unknown>(customerKey)
+      .then((saved) => {
         if (cancelled) return;
-        if (j?.success && j.data) {
-          const cfg = parseCustMaintConfig(j.data);
+        if (saved) {
+          const cfg = parseCustMaintConfig(saved);
           setConfig(cfg);
           setSavedConfig(cfg);
           setSeeded(true);
@@ -1763,13 +1763,15 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
         }
       })
       .catch(() => {
+        // Not "no prices of its own": the copy button would then replace them.
         if (cancelled) return;
-        setErrorMsg("Failed to load customer maintenance");
-        setSeeded(false);
+        setErrorMsg(`${customerName}'s own prices and options could not be loaded. Refresh the page and try again.`);
+        setConfig(null);
+        setSavedConfig(null);
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [customerKey]);
+  }, [customerKey, customerName]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // Load fabrics when fabrics tab opens (read-only mirror of master).
@@ -2029,7 +2031,7 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
               variant={seeded === false ? "primary" : "outline"}
               size="sm"
               onClick={handleCopyFromMaster}
-              disabled={copying}
+              disabled={copying || seeded === null}
             >
               {copying ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Copy className="h-4 w-4 mr-1" />}
               Copy from Master Maintenance
@@ -2046,7 +2048,7 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
           <div className="flex items-center justify-center py-10">
             <Loader2 className="h-6 w-6 animate-spin text-[#6B5C32]" />
           </div>
-        ) : seeded === false || !config ? (
+        ) : seeded === null ? null : seeded === false || !config ? (
           <div className="text-center py-10 text-sm text-[#6B7280] bg-[#FAF9F7] rounded-md border border-dashed border-[#E2DDD8]">
             <p className="mb-2">{customerName} has no customer-specific Maintenance config yet.</p>
             <p className="text-xs">Click <strong>Copy from Master Maintenance</strong> above to seed a snapshot. After that, edits stay scoped to this customer only.</p>
@@ -2341,15 +2343,16 @@ function CustomerMaintenancePanel({ customerId, customerName }: { customerId: st
           // only in the history table until their day arrives.
           const today = todayYmdMY();
           if (config && effectiveFrom <= today) {
-            try {
-              await fetch(`/api/kv-config/${encodeURIComponent(customerKey)}`, {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(config),
-              });
-            } catch {
-              // Non-fatal — the history row was saved successfully.
+            const res = await fetch(`/api/kv-config/${encodeURIComponent(customerKey)}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(config),
+            }).catch(() => null);
+            if (!res?.ok) {
+              setErrorMsg("Kept in the history, but new orders still use the old prices. Press Save again.");
+              return;
             }
+            setErrorMsg("");
           }
           if (config) setSavedConfig(config);
           setEditMode(false);

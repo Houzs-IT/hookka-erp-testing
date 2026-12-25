@@ -53,7 +53,7 @@ export default function ForecastPage() {
   const [selectedMethod, setSelectedMethod] = useState<"SMA_3" | "SMA_6" | "WMA">("SMA_3");
   const [promiseProductId, setPromiseProductId] = useState<string>("");
 
-  const { data: forecastsResp } = useCachedJson<unknown>("/api/forecasts");
+  const { data: forecastsResp, failure: forecastsFailure } = useCachedJson<unknown>("/api/forecasts");
   const { data: historicalResp } = useCachedJson<unknown>("/api/historical-sales");
   const { data: promiseResp } = useCachedJson<unknown>("/api/promise-date");
 
@@ -120,13 +120,12 @@ export default function ForecastPage() {
           absent rather than measured. Saying so once, at the top, is the point
           — the previous version filled the same space with 84.2%, a 220/month
           capacity line and a frozen 2026-05 window. BUG-2026-08-13-014. */}
-      {forecasts.length === 0 && (
+      {forecasts.length === 0 && !forecastsFailure && (
         <div className="rounded-md border border-[#E8D597] bg-[#FAEFCB] px-3 py-2 text-xs text-[#7A5712]">
           <span className="font-semibold">No forecasts are recorded.</span>{" "}
-          Nothing in the app writes <span className="font-mono">forecast_entries</span>,
-          so the forecast columns and the accuracy KPI read “—”. The Historical
-          and Promise-Date tabs are computed from real invoices and job cards
-          and are unaffected.
+          No screen saves a forecast yet, so the forecast columns and the
+          accuracy show “—”. Past sales and promise dates come from real
+          invoices and job cards.
         </div>
       )}
 

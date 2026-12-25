@@ -1,4 +1,6 @@
 import { isPickableWorker } from "@/lib/worker";
+import { LoadFailed } from "@/components/load-failed";
+import { readKvConfig } from "@/lib/kv-config";
 import { useState, useEffect, useMemo, useCallback, useRef, startTransition, Fragment } from "react";
 import { usePermissions } from "@/lib/use-permission";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -2335,12 +2337,12 @@ function PublicHolidaysCard() {
   const [saving, setSaving] = useState(false);
   const { confirm, confirmDialog } = useConfirm();
 
+  const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
+    setFailed(false);
     try {
-      const r = await fetch("/api/kv-config/public_holidays");
-      const j = (await r.json()) as { data?: unknown };
-      const data = j?.data;
+      const data = await readKvConfig<unknown>("public_holidays");
       if (Array.isArray(data)) {
         setDates(
           data
@@ -2351,6 +2353,8 @@ function PublicHolidaysCard() {
       } else {
         setDates([]);
       }
+    } catch {
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -2424,13 +2428,15 @@ function PublicHolidaysCard() {
           <Button
             variant="primary"
             onClick={addOne}
-            disabled={!adding || saving}
+            disabled={!adding || saving || loading || failed}
           >
             <Plus className="h-4 w-4" /> Add
           </Button>
         </div>
         {loading ? (
           <p className="text-sm text-[#6B7280]">Loading…</p>
+        ) : failed ? (
+          <LoadFailed what="The public holidays" onRetry={() => void load()} />
         ) : dates.length === 0 ? (
           <p className="text-sm text-[#6B7280]">No public holidays set.</p>
         ) : (

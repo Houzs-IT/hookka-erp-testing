@@ -26,6 +26,7 @@ import {
   suggestedRoleForDepartment,
 } from "@/lib/role-labels";
 import { appOrigin } from "@/lib/app-origin";
+import { SETTINGS_NOT_READ } from "@/lib/kv-config";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { OrgChart } from "@/components/org-chart";
 import { humanizeError, httpWords } from "@/lib/humanize-error";
@@ -382,6 +383,10 @@ export default function UsersPage() {
   const addOrgDepartment = useCallback(async () => {
     const name = newDeptName.trim();
     if (!name) return;
+    if (!orgDeptsResp?.success) {
+      showFlash("err", SETTINGS_NOT_READ);
+      return;
+    }
     if (orgDepartments.some((d) => d.toLowerCase() === name.toLowerCase())) {
       showFlash("err", `"${name}" is already in the list.`);
       return;
@@ -412,7 +417,7 @@ export default function UsersPage() {
     } finally {
       setSavingNewDept(false);
     }
-  }, [newDeptName, orgDepartments, refreshOrgDepts, showFlash]);
+  }, [newDeptName, orgDepartments, orgDeptsResp, refreshOrgDepts, showFlash]);
 
   // ---------- Fetchers -----------------------------------------------------
 

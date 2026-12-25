@@ -2,6 +2,8 @@
 import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { LoadFailed } from "@/components/load-failed";
+import { readKvConfig, SETTINGS_NOT_READ } from "@/lib/kv-config";
 import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { humanizeError, serverWords, httpWords } from "@/lib/humanize-error";
 import { useToast } from "@/components/ui/toast";
@@ -1350,17 +1352,19 @@ function GstRateCard() {
   const { toast } = useToast();
   const [pct, setPct] = useState<number>(0);
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [asked, setAsked] = useState(0);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    fetch("/api/kv-config/gst_rate_pct")
-      .then((r) => r.json() as Promise<{ data?: { pct?: number } | null }>)
-      .then((j) => {
-        const v = (j?.data as { pct?: number } | null)?.pct;
-        if (typeof v === "number" && isFinite(v)) setPct(v);
-      })
-      .catch(() => {})
-      .finally(() => setLoaded(true));
-  }, []);
+    readKvConfig<{ pct?: number }>("gst_rate_pct").then(
+      (saved) => {
+        if (typeof saved?.pct === "number" && isFinite(saved.pct)) setPct(saved.pct);
+        setFailed(false);
+        setLoaded(true);
+      },
+      () => setFailed(true),
+    );
+  }, [asked]);
   const save = async () => {
     if (!(pct >= 0 && pct <= 100)) {
       toast.error("GST rate must be between 0 and 100");
@@ -1382,6 +1386,7 @@ function GstRateCard() {
       setSaving(false);
     }
   };
+  if (failed) return <Card className="mb-4"><CardContent className="p-4"><LoadFailed what="The GST / SST rate" onRetry={() => setAsked((n) => n + 1)} /></CardContent></Card>;
   return (
     <Card className="mb-4">
       <CardContent className="p-4 flex flex-wrap items-end gap-4">
@@ -12438,15 +12443,16 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   // Print footer (payment details / terms) — kv finance_print_footer.pv,
   // editable from the small card below the header (Houzs adoption Phase 5).
   const [printFooter, setPrintFooter] = useState("");
+  const [footerRead, setFooterRead] = useState(false);
   const [footerOpen, setFooterOpen] = useState(false);
   const [footerDraft, setFooterDraft] = useState("");
   useEffect(() => {
     let dead = false;
-    fetch("/api/kv-config/finance_print_footer").then((r) => r.json() as Promise<{ data?: { pv?: string } | null }>)
-      .then((j) => { if (!dead) setPrintFooter(String(j?.data?.pv ?? "")); }).catch(() => {});
+    readKvConfig<{ pv?: string }>("finance_print_footer").then((saved) => { if (!dead) { setPrintFooter(String(saved?.pv ?? "")); setFooterRead(true); } }, () => {});
     return () => { dead = true; };
   }, []);
   const saveFooter = async () => {
+    if (!footerRead) { toast.error(SETTINGS_NOT_READ); return; }
     const res = await fetch("/api/kv-config/finance_print_footer", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pv: footerDraft }) });
     const j = asMutationResponse(await res.json());
     if (j?.success) { setPrintFooter(footerDraft); setFooterOpen(false); toast.success("Print footer saved"); }
