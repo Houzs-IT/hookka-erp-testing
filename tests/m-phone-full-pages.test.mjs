@@ -8,6 +8,7 @@ import { noticeTarget, toMobilePath } from "../src/pages/m/lib/notification-link
 import { mobileParent, resolveBack } from "../src/pages/m/lib/back-target.ts";
 import { isCurrentRow, MORE_GROUPS, visibleModuleGroups, withRoleGates } from "../src/pages/m/nav.ts";
 import { hiddenNavPrefixes } from "../src/api/lib/nav-permissions.ts";
+import { CARD_FACTS, cardCells } from "../src/pages/m/lib/card-tables.ts";
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const ROUTES = [...new Set([...read("src/dashboard-routes.tsx").matchAll(/path: '(\/[^']*)'/g)].map((m) => m[1]))];
@@ -127,4 +128,13 @@ test("the menu marks the row of the page shown, and only that one", () => {
   assert.ok(isCurrentRow("/bom", "/bom"));
   assert.ok(!isCurrentRow("/bom", "/bom/wip-times"), "BOM is not WIP Times");
   assert.ok(isCurrentRow("/m/sales", "/m/sales/so-1"));
+});
+
+test("a wide table reads as cards: a title, three more values, the rest behind a tap, empty values left out", () => {
+  const cell = (text, label = "Column", hasControl = false) => ({ text, label, hasControl });
+  assert.deepEqual(
+    cardCells([cell("", "", true), cell("PO-1"), cell("Sunrise"), cell("—"), cell("12"), cell("RM 1,234.00"), cell("Open"), cell("", "Note"), cell("", "Supplier", true)]),
+    ["tool", "title", "fact", "empty", "fact", "fact", "extra", "empty", "extra"],
+  );
+  assert.equal(CARD_FACTS, 4);
 });

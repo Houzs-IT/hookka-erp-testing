@@ -1,11 +1,13 @@
 // FullPageFrame — a computer page on a phone: the phone's header (Back, the page name, the menu) over the page.
 // The computer pages have their own fixed light colours, so the area around them stays light with dark text even
 // when the phone is in dark mode.
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { titleForPath } from "@/lib/route-titles";
 import { MORE_GROUPS } from "../nav";
 import { useBack } from "../lib/use-back";
+import { watchCardTables } from "../lib/card-tables";
+import "../card-tables.css";
 import { MobileHeader } from "./MobileHeader";
 import { MenuButton } from "./MenuButton";
 
@@ -20,10 +22,12 @@ function fullPageTitle(pathname: string, search: string): string {
 export function FullPageFrame({ children }: { children: ReactNode }) {
   const goBack = useBack();
   const { pathname, search } = useLocation();
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => (body.current ? watchCardTables(body.current) : undefined), []);
   return (
     <>
       <MobileHeader title={fullPageTitle(pathname, search)} onBack={() => goBack()} trailing={<MenuButton edge={0} />} />
-      <div data-full-page data-theme="light" style={{ padding: "12px 12px 0", overflowX: "auto", backgroundColor: "#FAF8F4", color: "#1F1D1B", colorScheme: "light" }}>
+      <div ref={body} data-full-page data-theme="light" style={{ padding: "12px 12px 0", overflowX: "auto", backgroundColor: "#FAF8F4", color: "#1F1D1B", colorScheme: "light" }}>
         {children}
       </div>
     </>

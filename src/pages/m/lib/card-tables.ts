@@ -1,0 +1,108 @@
+// ---------------------------------------------------------------------------
+// card-tables — the computer's wide tables read as cards on a phone, so no page
+// has to be scrolled sideways to understand a row.
+//
+// Only attributes are written (the page's own React tree is never changed):
+// each cell gets its column's name, empty cells are hidden, and a row shows its
+// first four values with the rest behind "Show all details". The styling is in
+// pages/m/card-tables.css. Tables of three columns or fewer stay tables.
+// ---------------------------------------------------------------------------
+
+/** Values a card shows before "Show all details" (the title counts as one). */
+export const CARD_FACTS = 4;
+
+export type CellFacts = { text: string; hasControl: boolean; label: string };
+export type CellKind = "tool" | "empty" | "title" | "fact" | "extra";
+
+const BLANK = new Set(["", "—", "-", "–"]);
+
+/** What each cell of one row is, in order. A tick box or a row menu is a tool; an empty value is not shown. */
+export function cardCells(cells: readonly CellFacts[]): CellKind[] {
+  let shown = 0;
+  return cells.map((c) => {
+    if (!c.label && c.hasControl) return "tool";
+    if (BLANK.has(c.text) && !c.hasControl) return "empty";
+    shown += 1;
+    return shown === 1 ? "title" : shown <= CARD_FACTS ? "fact" : "extra";
+  });
+}
+
+const CONTROL = "input, select, textarea, button, a[href], img, [role=checkbox]";
+
+/** A header's words without the sort arrows drawn beside them. */
+const headerText = (th: Element): string => (th.textContent ?? "").replace(/[▲▼⇅↕↑↓]/g, "").replace(/\s+/g, " ").trim();
+
+function labelsOf(table: HTMLTableElement): string[] {
+  const row = table.tHead?.rows[0];
+  if (!row) return [];
+  return [...row.cells].flatMap((th) => Array.from({ length: th.colSpan || 1 }, () => headerText(th)));
+}
+
+function markRow(tr: HTMLTableRowElement, labels: string[]): void {
+  const cells = [...tr.cells];
+  if (cells.length === 1 && cells[0].colSpan > 1) {
+    cells[0].setAttribute("data-card", "full");
+    return;
+  }
+  let col = 0;
+  const facts = cells.map((td) => {
+    const label = labels[col] ?? "";
+    col += td.colSpan || 1;
+    return { text: (td.textContent ?? "").trim(), hasControl: !!td.querySelector(CONTROL), label };
+  });
+  const kinds = cardCells(facts);
+  cells.forEach((td, i) => {
+    if (td.getAttribute("data-label") !== facts[i].label) td.setAttribute("data-label", facts[i].label);
+    if (td.getAttribute("data-card") !== kinds[i]) td.setAttribute("data-card", kinds[i]);
+  });
+  tr.toggleAttribute("data-card-more", kinds.includes("extra"));
+}
+
+function markTables(root: HTMLElement): void {
+  for (const table of root.querySelectorAll("table")) {
+    const labels = labelsOf(table);
+    if (labels.length <= 3) {
+      table.removeAttribute("data-cards");
+      continue;
+    }
+    table.setAttribute("data-cards", "");
+    for (const body of [...table.tBodies, table.tFoot]) for (const tr of body?.rows ?? []) markRow(tr, labels);
+  }
+}
+
+/** Keeps every table under `root` readable as cards. Returns the cleanup. */
+export function watchCardTables(root: HTMLElement): () => void {
+  let frame = 0;
+  const run = () => {
+    frame = 0;
+    markTables(root);
+  };
+  const observer = new MutationObserver(() => {
+    frame ||= requestAnimationFrame(run);
+  });
+  observer.observe(root, { childList: true, subtree: true, characterData: true });
+  run();
+
+  // "Show all details" is drawn by the row itself, so a tap on it lands on the row, not on a cell.
+  const toggle = (e: MouseEvent) => {
+    const tr = e.target as HTMLElement;
+    if (tr.tagName !== "TR" || !tr.hasAttribute("data-card-more")) return;
+    e.stopPropagation();
+    tr.toggleAttribute("data-card-open");
+  };
+  // The computer opens a record on a double click; on a phone one tap does it.
+  const openOnTap = (e: MouseEvent) => {
+    const target = e.target as HTMLElement;
+    const tr = target.closest("table[data-cards] tbody tr");
+    if (!tr || target.closest("input, select, textarea, button, a, label")) return;
+    tr.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  };
+  root.addEventListener("click", toggle, true);
+  root.addEventListener("click", openOnTap);
+  return () => {
+    observer.disconnect();
+    if (frame) cancelAnimationFrame(frame);
+    root.removeEventListener("click", toggle, true);
+    root.removeEventListener("click", openOnTap);
+  };
+}

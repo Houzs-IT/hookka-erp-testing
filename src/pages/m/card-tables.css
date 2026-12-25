@@ -1,0 +1,49 @@
+/* A computer page on a phone (FullPageFrame). Nothing here reaches the computer: every rule needs [data-full-page]. */
+
+/* Under 16px an iPhone zooms the page when the box is tapped. */
+[data-full-page] input:not([type="checkbox"]):not([type="radio"]),
+[data-full-page] select,
+[data-full-page] textarea { font-size: 16px !important; min-height: 40px; }
+[data-full-page] input[type="checkbox"],
+[data-full-page] input[type="radio"] { width: 20px; height: 20px; }
+
+[data-full-page] table[data-cards] { display: block; width: 100% !important; min-width: 0 !important; border: 0 !important; background: transparent !important; }
+[data-full-page] table[data-cards] colgroup { display: none; }
+[data-full-page] table[data-cards] :is(thead, tbody, tfoot) { display: block; }
+/* The box that used to scroll the table now lets the page scroll. */
+[data-full-page] div:has(> table[data-cards]) { max-height: none !important; overflow: visible !important; }
+
+/* The headings stay as one strip of small buttons: sorting and column filters are on them. */
+[data-full-page] table[data-cards] thead { position: static !important; }
+[data-full-page] table[data-cards] thead tr { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 8px; border: 0; background: transparent; }
+[data-full-page] table[data-cards] thead th { flex: none; width: auto !important; min-width: 0 !important; position: static !important; padding: 8px 10px !important; border: 1px solid #E2DDD8 !important; border-radius: 8px; background: #fff !important; }
+
+[data-full-page] table[data-cards] :is(tbody, tfoot) tr {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 12px; align-content: start;
+  height: auto !important; margin-bottom: 8px; padding: 10px 12px; border: 1px solid #E2DDD8; border-radius: 12px; background: #fff;
+  content-visibility: auto; contain-intrinsic-size: auto 130px;
+}
+/* Spacer rows of a windowed list carry no values. */
+[data-full-page] table[data-cards] tr[aria-hidden="true"] { display: none; }
+[data-full-page] table[data-cards] :is(tbody, tfoot) :is(td, th) {
+  display: block; width: auto !important; min-width: 0 !important; max-width: none !important; height: auto !important;
+  position: static !important; padding: 0 !important; border: 0 !important; background: transparent !important;
+  white-space: normal !important; text-align: left !important; overflow-wrap: anywhere;
+}
+[data-full-page] table[data-cards] td[data-label]:not([data-label=""]):not([data-card="title"])::before {
+  content: attr(data-label); display: block; font-size: 11px; font-weight: 400; color: #6B7280;
+}
+[data-full-page] table[data-cards] td[data-card="title"] { grid-column: 1 / -1; font-size: 15px; font-weight: 700; }
+[data-full-page] table[data-cards] td[data-card="full"] { grid-column: 1 / -1; }
+[data-full-page] table[data-cards] td[data-card="tool"] { order: 9; min-height: 32px; }
+[data-full-page] table[data-cards] td[data-card="empty"],
+[data-full-page] table[data-cards] td[data-card="extra"] { display: none; }
+[data-full-page] table[data-cards] tr[data-card-open] td[data-card="extra"] { display: block; }
+[data-full-page] table[data-cards] tr[data-card-more]::after {
+  content: "Show all details"; order: 10; grid-column: 1 / -1; min-height: 36px; display: flex; align-items: center;
+  font-size: 13px; font-weight: 700; color: #6B5C32; cursor: pointer;
+}
+[data-full-page] table[data-cards] tr[data-card-open]::after { content: "Show less"; }
+
+/* The bar of actions for ticked rows sits above the phone's bottom tabs. */
+body:has([data-full-page]) [data-bulk-bar] { bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important; max-width: calc(100vw - 16px); flex-wrap: wrap; }

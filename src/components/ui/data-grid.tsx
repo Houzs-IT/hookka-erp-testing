@@ -7,6 +7,7 @@
 // type guards at every lookup with no real safety gain.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { onPhonePage } from "@/lib/phone-page";
 import { humanizeError } from "@/lib/humanize-error";
 import React, {
   useState,
@@ -3128,7 +3129,7 @@ export function DataGrid<T extends Record<string, any>>({
   // An open row-detail panel is taller than ROW_HEIGHT_PX, so windowing is
   // off while one is shown (the windowed body's arithmetic assumes fixed rows).
   const detailOpen = !!renderRowDetail && expandedRowKey != null;
-  const windowing = virtualize && !detailOpen;
+  const windowing = virtualize && !detailOpen && !onPhonePage();
   const virtualizationActive = windowing && !groupOn;
   // Review G8: a grouped grid keeps windowing. Its body (group headers, rows,
   // subtotals) is flattened in render order and the virtualizer windows that
