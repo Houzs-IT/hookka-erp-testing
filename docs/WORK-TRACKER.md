@@ -356,6 +356,24 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Production Order module, server side (owner 2026-12-24, feat/production-order-module, not merged)
+- [x] `/api/work-orders`: need per department, open (order cards first, extras as stock pieces), list, detail, send, cancel, bulk, print details, numbers for reprinting. Phone: `/api/worker/work-order` and `/complete`.
+- [x] A finished extra enters spare WIP once and is offered to waiting orders, earliest delivery first; undo takes it back or is refused.
+- [ ] Screens (separate work), then the owner's test on staging. The defect fixes below have not run against Postgres yet.
+- [x] Audit and staging defects (BUG-2026-12-24-896, 897, 854 to 860, 898): edits refused while pieces are on an open order, stock offered to waiting orders, cancelled extras keep their finished steps, Google Sheet, Sent, 50 pieces in one report, fresh reads.
+- [x] F1 take pieces off an open order; F2 office completion with date and PIC 1 / 2; F3 second worker on the phone; F4 material check before opening; F5 cards already Sent without an order; F6 order id and number for the production sheet; F7 overdue and counts; F8 bulk finish-by date; F9/F10 several people at once (tests); F11 chosen cards off, `held` on a refused edit; F12 pieces on hold. Not run against Postgres yet.
+- [x] Swap (finished piece to another order) and Damaged (stock adjustment on an order's piece), server side: `/api/order-pieces`, `jobCardId` on `/api/stock-adjustments/wip-bulk`. Not run against Postgres yet.
+- [ ] Owner to decide: after Damaged, the first piece leaves the worker's output and efficiency (they read the job card). The labour ledger and a history row keep it.
+- [ ] Found, not changed: a production sheet save that sends status and date together leaves the piece stamps empty, and its labour is posted without a worker (`applyPoUpdate`, `jcWasCompleted` is read after the status branch filled the date). The production order's office completion is not affected (`stampPieces`). Changing the sheet changes labour cost, so the owner decides.
+- [ ] Open question: cancelling a customer's production order leaves its finished earlier steps in the WIP balance, so reconcile shows a difference. Existing behaviour, not changed.
+
+## 🔵 Spare WIP / dead stock (owner 2026-12-23, feat/spare-wip, PR waits for the owner's review)
+- [x] Record, picker data from the BOMs, matching rules, many-line adjustment, automatic use on a new order, return on cancel / edit / undo, reconcile and reset keep spare.
+- [ ] Pages, after the owner approves the design: Stock Adjustments picker (resizable columns, widths remembered, text not cut off), Inventory WIP ("Made for orders" / spare / total, history), order notice, small "Dead stock" mark next to COMPLETED on the Production sheet (own row, department pills, phone, print; no column, no row colour, no filter), phone screens.
+- [ ] Separate PR later: Stock Take for WIP and Finished Products (saved count per month, who and when, link to the adjustments it made). It calls `applySpareAdjustments` with `source`.
+- [ ] Owner to load the first spare pieces after release.
+## 🔵 Production Folders removed (owner 2026-12-24, unused feature, chore/remove-production-folders)
+- [ ] Folders pages, `/api/production-folders`, "Save to Folder" on the batch toolbar, sidebar entry, AI Connector actions and guides removed. `/production/folders` and `/production/folders/:id` redirect to `/production`. Tables `production_folders` / `folder_job_cards` and their data are kept. Draft PR, not merged, not deployed.
 ## 2026-12-24: customer price list
 
 - [ ] Customer price list PDF (Customers, Export Quotation): remove Description, show the product photo. Photos come from Products, Catalog (one cover per model). Built for every customer; the owner sees the PDF on staging before it goes live.
@@ -2474,6 +2492,21 @@ Verified: `tsc -p tsconfig.app.json` exit 0; `npm test` all pass. NOT verified o
 tsc strict 0; `npm test` 5047 pass / 0 fail.
 ---
 
+## 2026-12-24 - 🔵 Production Order + dead stock: staging round 2 (owner: check all scenarios, complete the feature)
+Two audits plus live tests on staging. Everything below goes to staging first; nothing to main before the owner's test.
+- 🔵 Defects, production orders (bugs 852+): SO edit under a sent order, waiting orders not offered new stock, extras before customers, cancel loses finished steps, Google Sheets path, stale reads for 60 s after a write (C29), phone scan about 2 s per piece.
+- 🔵 Defects, dead stock (bugs 870+): P&L moves, cancel / undo cancel / release / edit of an order holding a piece, stock take additions, undo of an early step.
+- ⚪ Additions: remove a line or lower a quantity, office completion in bulk with date and PIC 1 / PIC 2, PIC 2 on the phone, material check before creating, production order for rows already Sent, production order number on the schedule, special order text on screen, paper and phone.
+- ⚪ Owner 2026-12-24, "many people, many orders, batch": Overdue tab and count, bulk finish-by date, bulk completion of whole orders, pick and print more than 50, one pick split into several orders (e.g. 300 pieces into 6 x 50), typed quantities kept when leaving the page, tests for two people working on the same order at once.
+- ⚪ Owner 2026-12-24, "what may change mid-way": take only one sales order's pieces off a production order (from the sales order screen too), show pieces blocked by an order on hold, warn when a delivery date moves before the finish-by date, check that stock made under an old BOM still matches.
+- ⚪ Ruled 2026-12-24 (advisory https://claude.ai/artifact/JapFHVk5rhvaXqbUNtfRUG):
+  - Swap: the office gives a finished piece of one order to another. No urgent flag. A piece whose order is delivered within 5 days cannot be taken. The five shared departments (Wood Cut, Foam Cutting, Foam Bonding, Framing, Webbing) all start together.
+  - Made wrong: done as a Stock Adjustment, no worker report and no approval step. Kept separate from worker penalties.
+  - Known: a QC FAIL on a WIP piece resets the card but moves no WIP stock and takes no material again.
+- ✅ Ruled 2026-12-24: anyone who may edit production may cancel or change a production order (as now).
+- ✅ Ruled 2026-12-24: headboard Wood Cut stock needs the same size as well as the same height (only 3FT = 3.5FT), as built.
+
+
 ## 2026-10-01 — ✅ Payment Vouchers: ONE Scan (owner「不能做一起吗？」→「就是一个 ocr … 多张 receipt 转一张 payment voucher, 支持一次性开多张 voucher」→「不保留，做」)(#673 639ae341, prod-verified; branch `feat/pv-scan-one-button`)
 
 1. ✅ `ScanVouchers` replaces Scan Bills + Scan Receipt: every receipt starts as its own voucher; tick several → Merge into one
@@ -3419,8 +3452,7 @@ owner 两问「side bar 很多功能重复是吗？」「能像 2990 那样 expo
   AP Invoices 每行 `pay` 深链 `?pay=<PI|AP>:<id>:<partyId>` 直开表单并勾满该单。
 - 守卫 `tests/pv-ap-payment.test.mjs` 9 断言（两个 builder 各恰好 2 个调用点、AP 不走 pvPostingStatements、reservation 只算未过账、
   lifecycle 顺序、restate 拒、schema fixture）；money-input 守卫登记 `if (apMoneyError)` 闸 + `apSen` 预算；全套 4706 绿。
-- 顺手：docs/WORK-TRACKER.md 顶部残留的 `<<<<<<< HEAD` 冲突标记（上一轮 rebase 遗留，已在 main）清掉。
-
+- 顺手：docs/WORK-TRACKER.md 顶部残留的 `
 **prod 已验（#465 merge cba0fcdb，deploy ✓，1 sen 两条路各走完整梯子后立即作废）**：①other creditor 路（Houzs Century OCB-2606-002）：draft 带勾单、open-bills 立刻显示 reserved 1 sen（available 119,999）、0 分录 0 结算行；prepare→check 铸 HPV-2609-046 仍 0 分录、bill 未动；approve → Other Creditor Payments 出现 HPV-2609-046（ACTIVE，1 sen，310-0010）、bill paid 1/outstanding 119,999、GL DR 405-0000 1 / CR 310-0010 1（sourceType other_party_payment）；从 PV 页 void → 结算单 lifecycle VOID、bill paid 归 0、PV 读 VOID。②supplier 路（OCEAN SKY PI-2608-091）：check 铸 HPV-2609-047 → approve → Supplier Payment 页出现同号（ACTIVE，1 行）、PI paid 1 / PARTIAL_PAID、GL DR 400-0000 1 / CR 310-0010 1；void → PI paid 0 / CONFIRMED、supplier payment VOID、PV VOID。UI：深链 ?pay=AP:opb-ced66add-2:op-1bcbd71b 直开 New AP Payment、债主已选、OCB-2606-002 勾满 1,200.00；芯片 ALL/DRAFT/PREPARED/CHECKED/APPROVED 91/ADVANCE OPEN/CANCELLED 7；两张测试凭证带 AP 标签灰显。
 
 ---
@@ -8230,9 +8262,66 @@ Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), impleme
 
 1. 🟡 Divan Upholstery is not held by the divan frame (Wood Cut / Framing / Webbing); Fab Sew still holds it. Branch fix/divan-upholstery-not-locked-by-webbing.
 2. 🟡 Spare WIP: Stock Adjustments takes WIP picked from the BOM (many lines, every category and variant); a new order uses it automatically. Branch feat/spare-wip.
-3. ⬜ Tie WIP and finished goods into Stock Take and Stock Adjustments (count, difference, adjustment).
+   - 🟡 Finished goods the same way (owner 2026-12-24): In / Out, used automatically on confirm, "Dead stock" mark on Pending Delivery. Server side on feat/fg-dead-stock; pages and staging separately.
+   - 🟡 Audit findings fixed on feat/fg-dead-stock (2026-12-24, BUG-2026-12-24-870 to 881): P&L, cancel / undo / release / edit of orders holding dead stock, counts, stale reads. Open: the count page must show `data.notes`; the phone order screen has no Cancel / Hold for a ready order filled from dead stock.
+3. 🟡 Tie WIP and finished goods into Stock Take and Stock Adjustments (count, difference, adjustment). Server side on feat/fg-dead-stock. Open: a WIP count below what orders own is refused; undoing the order's step from the count is not built.
 4. 🟡 Due date can be changed by hand after Sent is ticked (replaces the 2026-08-03 refusal); automatic re-dating still skips Sent cards. Same branch as 1.
 5. 🟡 Production sheets: a column and colour for cards filled from dead stock. Branch feat/spare-wip.
+
+## 2026-12-24 - owner: dead stock on staging, Production Order module
+- [ ] Bring staging up to the current ERP (code and data), add the dead-stock screens and server work, owner tests there before main
+- [ ] Remove the Production Folders feature ("这个功能没用")
+- [ ] Production Order module: one numbered order per department, made from MRP (WIP per department), from Print Schedule / Mark Sent, or by hand in bulk (30, 50); extra pieces go to stock and the next order takes them; MRP, schedule and stock all linked. Workflow drawn 2026-12-24, waiting for the owner's OK, then a design before building
+- [ ] After the staging test: load the counted dead-stock pieces on the live system
+
+## 2026-12-24 - owner: Inventory WIP list
+- [ ] "Source POs" shows only the orders holding the stock now, and the age follows them (BUG-2026-12-24-907); on staging, then main
+- [ ] Total quantity at the bottom of the list, following the filters
+- [ ] "Item Type" column (Base, Armrest, Cushion, Divan, Headboard)
+- [ ] Waiting for the owner: should Fibre hold Upholstery (A) or stay as ruled 2026-12-23 (B)
+
+## 2026-12-24 (evening) - owner: stock in / out, sets, MRP, counting
+- [ ] Adjustment OUT mirrors IN (dead stock first, then orders, steps go back, recorded); staging
+- [ ] FG with every variant in Inventory, Stock Adjustments and Stock Take; staging
+- [ ] Add set: tick several sofa modules once; Fabric is a search box; staging
+- [ ] FG in goes to open orders (nothing made, Fabric Cutting not Sent); every department shows complete, order goes to Pending Delivery; staging
+- [ ] Packing sticker of a stock piece: customer, order number, seat (BUG-2026-12-24-889); staging
+- [ ] MRP WIP to Make: tick rows, customer date, clearer "Expected DD", share between orders (own barcode each); staging
+- [ ] Production order: choose the production date when it is opened, change it later (list, order, bulk); Print from the list; MRP hides what is already ordered; "Orders due up to"; staging
+- [ ] A dropped connection must not show "0 to make" (BUG-2026-12-24-892); leg has to be picked; staging
+- [ ] A finished order from stock is found in the sheet's own Search box; SO ID is the customer's order (BUG-2026-12-24-985); staging
+- [ ] Inventory product panel: pieces on hand per variant with their orders; total value RMNaN (BUG-2026-12-24-986, also on production); staging, then main on the owner's OK
+- [ ] Owner approved for the live system: list items 1 to 5, 8 and 10 (stock in and out, WIP and FG, adjustments, stock take, inventory, Swap, Damaged, retry). Production Orders (6) and MRP WIP by department (7) stay on staging only (`src/lib/production-orders-switch.ts`). 9 (search and stock date in the production sheet) approved later the same day, "except MRP and WIP by department". Asked: whether that opens 6 too; kept off until he answers
+- [ ] A step filled from stock says COMPLETED but has no Completion date and no PIC (SO-2612-409, BUG-2026-12-24-987); staging
+- [ ] Stock Take: WIP can be narrowed by category (Bedframe, Sofa) and part (Base, Cushion, Armrest, Divan, Headboard); Finished Products by category; two rows with the same name must show what differs; staging
+- [ ] Owner 2026-12-24: find the pages that load slowly or have bugs, fix them, then play the whole system through and improve it. First opens measured on staging before the main merge: Packing over 20 s, Upholstery requests up to the 30 s timeout. Measure again after it; changes to a screen or a way of working need his choice first
+- [ ] Slow pages, cause 1 (BUG-2026-12-24-906): the department revenue query (every page asks it) 58 s on staging; rewritten, 11.6 s to 1.1 s locally. Re-measure on staging after the deploy
+- [x] Owner 2026-12-25: Production Orders (item 6) stays on the test site for now, with items 7 (MRP, WIP by department). Live release = 1, 2, 3, 4, 5, 8, 9, 10; `PRODUCTION_ORDERS_ON` stays off there
+- [ ] Owner 2026-12-25: page speed audit, read only: N+1 queries, indexes (migration drafts), caching, image lazy loading, optimistic UI; report in Chinese sorted by effect with top 5. No code, no migration before he confirms; then branch + PR
+- [ ] Fastest way to count stock for every situation: propose a design
+- [ ] Review the UI of all functions and check the rest of the system for problems
+- [ ] FG out of a piece an order owns; a lower Stock Take count of pieces orders own
+
+## 2026-12-25 (later) - owner: rehearse every speed change first, then carry it out if nothing breaks
+- [ ] Does a department sheet show other departments' work, on purpose or not; would a change take away something people use
+- [ ] Are all activities recorded (every save, by whom, when), and does the monitoring catch every failure
+- [ ] Prove that no change disturbs normal use: walk each one through real situations per department
+- [ ] What can be a snapshot or a prepared report; what can be done in the browser
+- [ ] How other ERPs solve the same, per module, and the bugs that came with it
+- [ ] Saves that can fail
+- [ ] Caches: when each one refreshes, what refreshes it at once, what cannot
+- [ ] Photos and lazy loading: which could cause bugs
+- [ ] Bugs that followed the speed work in The Conts, Houzs ERP and the other systems
+- [ ] Downloads: direct download where possible, seen as the end user
+- [ ] Every dashboard, cost and report, not only department revenue
+- [ ] Only when all of this holds: carry it out, each item its own branch and PR, test site first
+- [ ] Both systems (Hookka and The Conts) get improved; after each change my own QC, then improve again
+- [ ] Clean up the Hookka code base
+- [ ] Egress: IT says there are limits; find what uses it and bring it down
+- [ ] Recent PRs of The Conts, Houzs ERP and the others that made them faster: borrow both ways
+- [ ] Found, not fixed: the warm-lists job (every 5 minutes) stores the department and Planning lists under a name without the `v4&` the page asks with (`production-orders.ts:1188` against `deptWarmCacheKey` and `warmPoListPlanningVariant` in `_helpers.ts`), so its copies are never read; its test compares without the prefix too. The GitHub run of 2026-12-24 10:48 UTC ended in HTTP 503
+- [ ] Found: every read of a stored list fetches the whole body from the database before it knows whether it is current (`snapshot.ts` withSnapshot)
+- [ ] Found: Hookka and The Conts have no egress counter; Houzs ERP and Houzs Connect use `@houzs-it/egress-tracking`
 
 ## 2026-12-25 (night) - warm-up job
 - [x] The warm-lists job no longer builds production list copies that no page can read (BUG-2026-12-25-940)

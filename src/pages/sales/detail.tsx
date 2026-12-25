@@ -652,12 +652,6 @@ export default function SalesOrderDetailPage() {
     { open: false, reason: "", error: "" },
   );
 
-  const fetchOrder = useCallback(() => {
-    // Only this SO changed — per-id invalidation, not list prefix.
-    if (id) invalidateCache(`/api/sales-orders/${id}`);
-    refreshOrder();
-  }, [id, refreshOrder]);
-
   // Pure derive — orderResp comes from useCachedJson. Mutation handlers call
   // fetchOrder() which refreshes the cache; the next render then projects
   // the new data through these memos. No useEffect+setState shadow copy.
@@ -745,7 +739,17 @@ export default function SalesOrderDetailPage() {
     // Rule-3 fields: only present when reason="production_window".
     earliestJcDueDate?: string;
     cutoffDate?: string;
+    // READY_TO_SHIP: filled wholly from finished dead stock and on no delivery
+    // order, so nothing was made for it and it can still be stopped.
+    canStop?: boolean;
   }>(id ? `/api/sales-orders/${id}/edit-eligibility` : null);
+  const fetchOrder = useCallback(() => {
+    // Only this SO changed — per-id invalidation, not list prefix.
+    if (id) invalidateCache(`/api/sales-orders/${id}`);
+    refreshOrder();
+    // The buttons follow the new status.
+    refreshEligibility();
+  }, [id, refreshOrder, refreshEligibility]);
   const cancelLocked = eligibilityResp?.reason === "dept_completed";
   const cancelLockTooltip = cancelLocked
     ? `Cannot cancel — ${eligibilityResp?.completedDept || "A department"} completed on ${formatDate(eligibilityResp?.completedAt || "")}`
@@ -1222,8 +1226,9 @@ export default function SalesOrderDetailPage() {
     (order.status === "DRAFT" ||
       order.status === "CONFIRMED" ||
       (order.status === "IN_PRODUCTION" && eligibilityEditable));
-  const canCancel = ["DRAFT", "CONFIRMED", "IN_PRODUCTION"].includes(order.status);
-  const canHold = ["CONFIRMED", "IN_PRODUCTION"].includes(order.status);
+  const canStopReady = order.status === "READY_TO_SHIP" && eligibilityResp?.canStop === true;
+  const canCancel = canStopReady || ["DRAFT", "CONFIRMED", "IN_PRODUCTION"].includes(order.status);
+  const canHold = canStopReady || ["CONFIRMED", "IN_PRODUCTION"].includes(order.status);
   const isOnHold = order.status === "ON_HOLD";
 
   return (
@@ -1879,7 +1884,7 @@ export default function SalesOrderDetailPage() {
 
       {/* R15 — hands finished stock to this order, and takes it back. Renders
           nothing when there is neither stock nor a holding to show. */}
-      <StockAllocationCard order={order} onChanged={refreshOrder} />
+      <StockAllocationCard order={order} onChanged={fetchOrder} />
 
       <div className="grid gap-6 grid-cols-1 lg:grid-cols-3">
         <Card className="lg:col-span-2">

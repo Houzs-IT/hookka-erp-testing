@@ -614,6 +614,16 @@ async function buildFgBreakdown(
             -- Including it would also bury the shelf: 1013-(Q) has 1,044 pieces
             -- on prod and 30 of them are on hand.
             AND u.status NOT IN ('DELIVERED', 'RETURNED')
+            -- A serial exists from the moment its packing sticker is printed,
+            -- often before production starts. On hand = finished and not gone,
+            -- the rule of the list and of "On hand by variant"
+            -- (isFinishedPiece in @/lib/fg-stock).
+            AND NOT EXISTS (
+                  SELECT 1 FROM job_cards uj
+                   WHERE uj.productionOrderId = u.poId
+                     AND uj.departmentCode = 'UPHOLSTERY'
+                     AND uj.status NOT IN ('COMPLETED', 'TRANSFERRED'))
+            AND (d.id IS NULL OR d.status = 'DRAFT')
           ORDER BY u.mfdDate ASC, u.unitSerial ASC, u.id ASC`,
       )
       .bind(itemId)

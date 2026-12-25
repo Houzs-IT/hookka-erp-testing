@@ -25,6 +25,7 @@
 // a parallel wrapper for ConsignmentOrderRow.
 // ---------------------------------------------------------------------------
 
+import { abortIf, ensureWorkOrderTables } from "../../lib/work-order-tables";
 import {
   ensureLeadTimesSeeded,
   loadLeadTimes,
@@ -220,10 +221,13 @@ export function joinModelLabel(productCodes: string[]): string {
 export function aggregateFcSlots(
   slots: FcSlotInfo[],
   companySOId: string,
+  /** Added to an order whose set was cut before: one card per production order,
+   *  or the new card would carry the id and key of the set's existing one. */
+  perOrder = false,
 ): FcMergedJc[] {
   const groups = new Map<string, FcSlotInfo[]>();
   for (const slot of slots) {
-    const mergeAsSofa = slot.itemCategory === "SOFA";
+    const mergeAsSofa = !perOrder && slot.itemCategory === "SOFA";
     const key = mergeAsSofa
       ? `SOFA::${companySOId}::${slot.baseModel || slot.productCode}::${slot.fabricCode}`
       : `PO::${slot.poId}`;
@@ -280,12 +284,13 @@ export function aggregateFcSlots(
     // SO-scoped. BF/ACC merge stays inside one PO so embed poId to keep
     // multi-set SOs (e.g. 2 BF lines of same baseModel + fabric) cleanly
     // separated.
+    const oneSet = !perOrder && anchor.itemCategory === "SOFA";
     const wipKey =
-      anchor.itemCategory === "SOFA"
+      oneSet
         ? `${companySOId}::${anchor.baseModel || modelLabel}::${anchor.fabricCode}::FAB_CUT`
         : `${anchor.poId}::${anchor.baseModel || modelLabel}::${anchor.fabricCode}::FAB_CUT`;
     const jcIdSeed =
-      anchor.itemCategory === "SOFA"
+      oneSet
         ? `jc-fc-so-${companySOId}-${anchor.baseModel || modelLabel}-${anchor.fabricCode}`
         : `jc-fc-po-${anchor.poId}`;
     merged.push({
@@ -403,7 +408,13 @@ export async function createProductionOrdersForOrder(
   db: D1Database,
   order: OrderForProduction,
   items: OrderItemForProduction[],
-  opts: { forceRebuild?: boolean; appendOnly?: boolean } = {},
+  opts: {
+    forceRebuild?: boolean;
+    appendOnly?: boolean;
+    /** Number the new production orders after this one (see lastPoNumber).
+     *  With appendOnly: the order needs MORE pieces, not its missing ones. */
+    numberAfter?: number;
+  } = {},
 ): Promise<{
   statements: D1PreparedStatement[];
   created: CreatedProductionOrder[];
@@ -517,7 +528,8 @@ export async function createProductionOrdersForOrder(
   // every SOFA line is qty=1. The Project Order toggle that previously made
   // SOFA fan out per-piece has been removed — collapsed into the single-PO
   // path. Math is identical to before for all qty=1 SOFA lines.
-  let poSequence = 0;
+  const numberAfter = opts.numberAfter ?? 0;
+  let poSequence = numberAfter;
   for (const item of sortedItems) {
     const isSofa = (item.itemCategory ?? "BEDFRAME") === "SOFA";
     const isSetItem = isSofa;
@@ -996,7 +1008,7 @@ export async function createProductionOrdersForOrder(
   // shop-floor "SOID" that already disambiguates BF sets via the -01/-02
   // line-suffix convention, while sofa stays single-SOID per order.
   if (fcSlotsForSo.length > 0) {
-    const mergedFc = aggregateFcSlots(fcSlotsForSo, companyOrderId || order.id);
+    const mergedFc = aggregateFcSlots(fcSlotsForSo, companyOrderId || order.id, numberAfter > 0);
     for (const m of mergedFc) {
       statements.push(
         db
@@ -1042,6 +1054,20 @@ export async function createProductionOrdersForOrder(
   return { statements, created, preExisting: false };
 }
 
+/** The highest number used by this order's production orders, cancelled ones and
+ *  pieces since handed on included: ids and numbers are never used twice. */
+export async function lastPoNumber(db: D1Database, orderId: string): Promise<number> {
+  const prefix = `pord-${orderId}-`;
+  const res = await db
+    .prepare("SELECT id FROM production_orders WHERE id LIKE ?")
+    .bind(`${prefix}%`)
+    .all<{ id: string }>();
+  return (res.results ?? []).reduce((max, r) => {
+    const n = r.id.startsWith(prefix) ? Number(r.id.slice(prefix.length)) : NaN;
+    return Number.isInteger(n) && n > max ? n : max;
+  }, 0);
+}
+
 // ---------------------------------------------------------------------------
 // Option D teardown + re-fan-out, shared by the SO PUT and the CO PUT
 // (HK-0208: the CO PUT rewrote its items but never rebuilt production, so a
@@ -1061,7 +1087,11 @@ export async function buildProductionRebuild(
   db: D1Database,
   order: OrderForProduction,
   items: OrderItemForProduction[],
+  /** Stock pieces the same batch sends back first. They are not this order's
+   *  production and must survive. */
+  keepPoIds: string[] = [],
 ): Promise<{ statements: D1PreparedStatement[]; created: CreatedProductionOrder[] }> {
+  const keep = keepPoIds.length > 0 ? ` AND id NOT IN (${keepPoIds.map(() => "?").join(", ")})` : "";
   const fk = order.sourceType === "SO" ? "salesOrderId" : "consignmentOrderId";
   const built = await createProductionOrdersForOrder(db, order, items, { forceRebuild: true });
   try {
@@ -1071,21 +1101,31 @@ export async function buildProductionRebuild(
            SELECT jc.*, ? AS "archivedAt"
              FROM job_cards jc
             WHERE jc.productionOrderId IN (
-                    SELECT id FROM production_orders WHERE ${fk} = ?)
+                    SELECT id FROM production_orders WHERE ${fk} = ?${keep})
               AND jc.departmentCode = 'PACKING'
               AND jc.qr_token IS NOT NULL
               AND jc.qr_token <> ''`,
       )
-      .bind(new Date().toISOString(), order.id)
+      .bind(new Date().toISOString(), order.id, ...keepPoIds)
       .run();
   } catch (e) {
     console.warn(`[production rebuild ${order.sourceType}] preserve packing qr_token to archive skipped`, e);
   }
+  await ensureWorkOrderTables(db);
   return {
     statements: [
-      db.prepare(`DELETE FROM fg_units WHERE po_id IN (SELECT id FROM production_orders WHERE ${fk} = ?)`).bind(order.id),
-      db.prepare(`DELETE FROM job_cards WHERE productionOrderId IN (SELECT id FROM production_orders WHERE ${fk} = ?)`).bind(order.id),
-      db.prepare(`DELETE FROM production_orders WHERE ${fk} = ?`).bind(order.id),
+      // The callers refuse this with a message. Here it only stops a card that
+      // went on a production order a moment ago.
+      abortIf(
+        db,
+        `EXISTS (SELECT 1 FROM work_order_cards w JOIN job_cards jc ON jc.id = w.job_card_id
+                  WHERE w.active = 1 AND jc.status NOT IN ('COMPLETED', 'TRANSFERRED', 'CANCELLED')
+                    AND jc.production_order_id IN (SELECT id FROM production_orders WHERE ${order.sourceType === "SO" ? "sales_order_id" : "consignment_order_id"} = ?))`,
+        [order.id],
+      ),
+      db.prepare(`DELETE FROM fg_units WHERE po_id IN (SELECT id FROM production_orders WHERE ${fk} = ?${keep})`).bind(order.id, ...keepPoIds),
+      db.prepare(`DELETE FROM job_cards WHERE productionOrderId IN (SELECT id FROM production_orders WHERE ${fk} = ?${keep})`).bind(order.id, ...keepPoIds),
+      db.prepare(`DELETE FROM production_orders WHERE ${fk} = ?${keep}`).bind(order.id, ...keepPoIds),
       ...built.statements,
     ],
     created: built.created,

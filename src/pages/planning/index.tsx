@@ -1418,7 +1418,7 @@ export default function PlanningPage() {
   };
 
   // Batch Due Date apply — reuses the EXACT endpoint + patch shape the
-  // production page + folder detail page use:
+  // production page uses:
   // POST /api/production-orders/bulk-patch { patches: [{ poId, jobCardId, dueDate }] }.
   // Builds one patch per (selected order × matching department job card),
   // scoped to trackerBatchDept ("ALL" → every dept job card on the order).
@@ -2920,13 +2920,12 @@ export default function PlanningPage() {
             onClear={() => setSelectedTrackerIds(new Set())}
             onApplyDueDate={() => setTrackerBatchDueDateOpen(true)}
             // The tracker only exposes the batch Due Date action — completion
-            // date, PIC, and folder archiving live on the Production page where
+            // date and PIC live on the Production page where
             // rows are individual job cards. These no-op handlers are required
             // by the shared toolbar's prop contract; their buttons stay but
             // inform the operator where to go.
             onApplyDate={() => toast.error("Apply Completion is on the Production page (per-job-card). Use Apply Due Date here.")}
             onApplyPic={() => toast.error("Apply PIC is on the Production page (per-job-card).")}
-            onSaveToFolder={() => toast.error("Save to Folder is on the Production page (per-job-card).")}
           />
 
           <ApplyBatchDueDateDialog

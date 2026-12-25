@@ -122,9 +122,10 @@ export function PoCard({
       <Rail tone={rail} />
       {selectable ? <CheckBox on={checked} /> : null}
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, minWidth: 0 }}>
           <Code>{s(po, "poNo") || "—"}</Code>
           {pillSpec ? <TilePill tone={pillSpec.tone} label={pillSpec.label} /> : null}
+          {po.fromDeadStock === true ? <TilePill tone="neutral" label="Dead stock" /> : null}
         </div>
         <Title>{s(po, "productName") || s(po, "productCode") || "—"}</Title>
         <Sub>{[s(po, "customerName"), s(po, "customerState")].filter(Boolean).join(" · ") || "—"}</Sub>

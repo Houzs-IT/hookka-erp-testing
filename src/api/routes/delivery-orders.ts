@@ -12,6 +12,7 @@
 // fg_units when the operator reopens the DO. The header used to flag
 // these as deferred but the work landed; only the comment was stale.
 // ---------------------------------------------------------------------------
+import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
 import { groupSoDos } from "../../lib/so-sent-dos";
 import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
 import { loadOverdueLocks, overdueLockBody } from "../lib/overdue-lock";
@@ -589,7 +590,7 @@ app.get("/linked-po-ids", async (c) => {
 // reuse the SAME assembly + the SAME snapshot instead of re-deriving the money
 // from a second set of inputs. One compute, one cache, one number.
 // ---------------------------------------------------------------------------
-async function loadDeliveryReadyPlanning(
+export async function loadDeliveryReadyPlanning(
   c: Context<Env>,
 ): Promise<{ ready: ReadyPORow[]; planning: ReadyPORow[] }> {
   const orgId = getOrgId(c);
@@ -627,7 +628,7 @@ async function loadDeliveryReadyPlanning(
   const rpSoClause = rpSoScope.clause ? ` AND ${rpSoScope.clause}` : "";
   const { withSnapshot } = await import("../lib/snapshot");
   const compute = async () => {
-  const [pos, soRes, itemRes, linkedRes, poValMap] = await Promise.all([
+  const [pos, soRes, itemRes, linkedRes, poValMap, deadStockPOIds] = await Promise.all([
     fetchFilteredPOs(db, orgId, null, true, false, true, null, null, null, null, false, null, rpPoScope),
     db
       .prepare(
@@ -668,6 +669,7 @@ async function loadDeliveryReadyPlanning(
       .bind(orgId)
       .all<{ poId?: string | null }>(),
     loadPoValueMap(db, orgId),
+    loadDeadStockOrderIds(db),
   ]);
 
   // Enrich customerSO / customerPOId / hookkaExpectedDD onto the POs — the SAME
@@ -737,6 +739,7 @@ async function loadDeliveryReadyPlanning(
   const { ready, planning } = buildReadyPlanning({
     allPOs: pos as unknown as ReadyPlanningPO[],
     linkedPOIds,
+    deadStockPOIds,
     soMap,
     soRefMap,
     poValMap,
@@ -764,7 +767,7 @@ async function loadDeliveryReadyPlanning(
     },
     orgId,
     compute,
-    "v2", // 2026-12-21: pillow rows carry the set count; rows cached under the old key lack it
+    "v3", // 2026-12-24: rows carry fromDeadStock; rows cached under the old key lack it
     c,
     { staleWhileRevalidate: true },
   );

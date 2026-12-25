@@ -289,7 +289,10 @@ export function expectedWipByCode(
 export type WipReconcileRow = {
   code: string;
   storedQty: number;
+  /** What the job cards justify plus the recorded spare pieces. */
   expectedQty: number;
+  /** The spare part of expectedQty, shown on its own so drift cannot hide in it. */
+  spareQty: number;
   diff: number;
 };
 
@@ -314,8 +317,12 @@ export function reconcileWip(
   pos: WipProductionOrderLike[],
   allJcRows: WipJobCardLike[],
   stored: { code: string; stockQty: number }[],
+  /** Spare pieces per code (spare-wip-store.ts). They are stock no job card
+   *  accounts for, so without them a reset would wipe them. */
+  spareByCode: ReadonlyMap<string, number> = new Map(),
 ): WipReconcileResult {
   const expected = expectedWipByCode(pos, allJcRows);
+  for (const [code, qty] of spareByCode) expected.set(code, (expected.get(code) ?? 0) + qty);
   const storedByCode = new Map<string, number>();
   for (const s of stored) {
     const code = (s.code || "").trim();
@@ -335,7 +342,7 @@ export function reconcileWip(
       agreeing += 1;
       continue;
     }
-    rows.push({ code, storedQty, expectedQty, diff });
+    rows.push({ code, storedQty, expectedQty, spareQty: spareByCode.get(code) ?? 0, diff });
   }
   rows.sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff) || a.code.localeCompare(b.code));
   return {

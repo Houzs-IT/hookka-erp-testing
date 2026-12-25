@@ -26,6 +26,7 @@
 // insert + delete for each hot table land atomically. If the batch fails
 // the whole phase rolls back (D1 wraps the batch in an implicit txn).
 // ---------------------------------------------------------------------------
+import { heldByOrders, openOrdersHolding } from "../lib/work-order-tables";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, requireSuperAdmin } from "../lib/rbac";
@@ -494,6 +495,11 @@ async function rebuildSingleSO(
       deletedPOs: current.pos,
       deletedJCs: current.jcs,
     };
+  }
+
+  const held = await openOrdersHolding(db, { salesOrderId: so.id });
+  if (held.length > 0) {
+    return { ok: false, skip: { soId: so.id, companySOId: so.companySOId, reason: `ON_PRODUCTION_ORDER: ${heldByOrders(held)}` } };
   }
 
   // Real run: build the regeneration statements FIRST (read-only — a broken

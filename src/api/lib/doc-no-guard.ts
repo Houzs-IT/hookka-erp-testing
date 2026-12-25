@@ -25,6 +25,7 @@ const DOC_NO_COLUMNS = {
   delivery_returns: "return_no",
   purchase_returns: "return_no",
   stock_adjustments: "adjNo",
+  work_orders: "order_no",
 } as const;
 export type DocNoTable = keyof typeof DOC_NO_COLUMNS;
 

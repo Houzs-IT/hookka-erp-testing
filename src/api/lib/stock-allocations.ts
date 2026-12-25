@@ -59,6 +59,9 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { runSelfApply, memoizeSelfApply } from "./self-apply";
 import { STOCK_CUSTOMER_NAME } from "./stock-orders";
+import { ensureWorkOrderTables, notPartStockSql } from "./work-order-tables";
+import { ensureDeadStockTable, returnDeadStockStatement, takeDeadStockStatement } from "./dead-stock-marks";
+import { normalizeFinishedSpecial, normalizeSizeCode } from "./spare-wip";
 // The department ORDER, shared with the repair-scope and stage-skip code so a
 // stage gate here can never disagree with the floor's own sequence.
 import { REPAIR_DEPT_CODES } from "../../lib/repair-scope";
@@ -72,8 +75,9 @@ export function ensureStockAllocationSchema(db: D1Database): Promise<void> {
     (p) => {
       _mig = p;
     },
-    () =>
-      runSelfApply(db, "stock-allocations", [
+    async () => {
+      await ensureWorkOrderTables(db as unknown as Parameters<typeof ensureWorkOrderTables>[0]);
+      await runSelfApply(db, "stock-allocations", [
         `CREATE TABLE IF NOT EXISTS stock_allocations (
            id              TEXT PRIMARY KEY,
            org_id          TEXT NOT NULL DEFAULT 'hookka',
@@ -97,7 +101,10 @@ export function ensureStockAllocationSchema(db: D1Database): Promise<void> {
         "CREATE INDEX IF NOT EXISTS idx_stock_allocations_product ON stock_allocations (org_id, product_code)",
         "CREATE INDEX IF NOT EXISTS idx_stock_allocations_so ON stock_allocations (sales_order_id)",
         "CREATE INDEX IF NOT EXISTS idx_stock_allocations_item ON stock_allocations (so_item_id)",
-      ]),
+      ]);
+      // The pool below reads which pieces are dead stock.
+      await ensureDeadStockTable(db);
+    },
   );
 }
 
@@ -239,6 +246,7 @@ export async function loadAvailability(
          FROM production_orders
         WHERE is_stock = TRUE
           AND stock_origin_so_id IS NOT NULL
+          AND ${notPartStockSql("production_orders.id")}
           AND status NOT IN ('CANCELLED', 'ON_HOLD')
           AND product_code IS NOT NULL${filter}
         GROUP BY product_code`,
@@ -325,6 +333,27 @@ export function specMatches(a: LineSpec, b: LineSpec): boolean {
   return SPEC_KEYS.every((k) => specValue(a[k]) === specValue(b[k]));
 }
 
+/** A line as the dead stock check reads it. A sofa's product code does not
+ *  carry its seat size, so the size is compared too. */
+export type DeadStockSpec = LineSpec & { sizeCode?: string | null; sizeLabel?: string | null };
+
+/**
+ * May this found piece go to this line with nobody looking at it? The exact
+ * build rule above, plus the size. "No leg" may be saved as 0 or as blank, and
+ * two specials may be typed in either order; those are the same build.
+ */
+export function deadStockFits(line: DeadStockSpec, piece: DeadStockSpec): boolean {
+  const plain = (s: DeadStockSpec): LineSpec => ({
+    fabricCode: s.fabricCode,
+    gapInches: Number(s.gapInches) || null,
+    divanHeightInches: Number(s.divanHeightInches) || null,
+    legHeightInches: Number(s.legHeightInches) || null,
+    specialOrder: normalizeFinishedSpecial(s.specialOrder),
+  });
+  const size = (s: DeadStockSpec) => normalizeSizeCode(s.sizeCode || s.sizeLabel);
+  return size(line) === size(piece) && specMatches(plain(line), plain(piece));
+}
+
 export type AllocatablePO = {
   id: string;
   poNo: string | null;
@@ -332,7 +361,9 @@ export type AllocatablePO = {
   quantity: number;
   stockOriginSoId: string;
   /** Filled by loadAllocatablePOs only. */
-  spec?: LineSpec;
+  spec?: DeadStockSpec;
+  /** Put in through Stock Adjustments as finished dead stock. */
+  deadStock?: boolean;
   rackingNumber?: string | null;
   completedDate?: string | null;
   createdAt?: string | null;
@@ -378,23 +409,28 @@ export type AllocatablePO = {
 export async function loadAllocatablePOs(
   db: D1Database,
   productCode: string,
+  /** Offer the pieces this order holds too: they are sent back in the same save. */
+  alsoHeldBy = "",
 ): Promise<AllocatablePO[]> {
   const res = await db
     .prepare(
       `SELECT id, poNo, product_code, quantity, stock_origin_so_id,
               status, current_department, fabric_code, gap_inches,
               divan_height_inches, leg_height_inches, special_order,
-              racking_number, completed_date, created_at
+              racking_number, completed_date, created_at, size_code, size_label,
+              CASE WHEN EXISTS (SELECT 1 FROM dead_stock_orders d WHERE d.po_id = production_orders.id)
+                   THEN 1 ELSE 0 END AS dead_stock
          FROM production_orders
         WHERE is_stock = TRUE
           AND stock_origin_so_id IS NOT NULL
-          AND sales_order_id = stock_origin_so_id
+          AND ${notPartStockSql("production_orders.id")}
+          AND ${alsoHeldBy ? "sales_order_id IN (stock_origin_so_id, ?)" : "sales_order_id = stock_origin_so_id"}
           AND status NOT IN ('CANCELLED', 'ON_HOLD')
           AND product_code = ?
         ORDER BY CASE WHEN status = 'COMPLETED' THEN 0 ELSE 1 END ASC,
                  created_at ASC, poNo ASC`,
     )
-    .bind(productCode)
+    .bind(...(alsoHeldBy ? [alsoHeldBy] : []), productCode)
     .all<{
       // Dual-keyed: the Postgres adapter folds snake_case columns and
       // aliases to camelCase on read, but a fresh SELECT can surface either.
@@ -414,6 +450,9 @@ export async function loadAllocatablePOs(
       racking_number?: string | null; rackingNumber?: string | null;
       completed_date?: string | null; completedDate?: string | null;
       created_at?: string | null; createdAt?: string | null;
+      size_code?: string | null; sizeCode?: string | null;
+      size_label?: string | null; sizeLabel?: string | null;
+      dead_stock?: number | null; deadStock?: number | null;
     }>();
   return (res.results ?? [])
     .map((r) => {
@@ -431,7 +470,10 @@ export async function loadAllocatablePOs(
           divanHeightInches: r.divanHeightInches ?? r.divan_height_inches ?? null,
           legHeightInches: r.legHeightInches ?? r.leg_height_inches ?? null,
           specialOrder: r.specialOrder ?? r.special_order ?? null,
+          sizeCode: r.sizeCode ?? r.size_code ?? null,
+          sizeLabel: r.sizeLabel ?? r.size_label ?? null,
         },
+        deadStock: Number(r.deadStock ?? r.dead_stock ?? 0) === 1,
         rackingNumber: r.rackingNumber ?? r.racking_number ?? null,
         completedDate: r.completedDate ?? r.completed_date ?? null,
         createdAt: r.createdAt ?? r.created_at ?? null,
@@ -475,7 +517,8 @@ export type StockMatch = {
  * Per order line, the free stock production orders that could fill it: same
  * product code (model + size) AND same spec on every LineSpec field, and no
  * larger than the line (a whole order is never split). Lines with no match are
- * left out. Read-only; feeds the confirm modal.
+ * left out. Read-only; feeds the confirm modal. Dead stock is not listed: it
+ * is used without asking, so a tick on it would mean nothing.
  */
 export async function loadStockMatches(
   db: D1Database,
@@ -489,7 +532,7 @@ export async function loadStockMatches(
     if (!code || qty < 1) continue;
     if (!pool.has(code)) pool.set(code, await loadAllocatablePOs(db, code));
     const candidates = (pool.get(code) ?? []).filter(
-      (p) => p.quantity <= qty && specMatches(line, p.spec ?? {}),
+      (p) => !p.deadStock && p.quantity <= qty && specMatches(line, p.spec ?? {}),
     );
     if (candidates.length === 0) continue;
     out.push({
@@ -560,7 +603,8 @@ export function buildOwnershipReleaseStatements(
   stockOrderNo: string | null,
   updatedAt: string,
 ): D1PreparedStatement[] {
-  return pos.map((po) =>
+  return pos.flatMap((po) => [
+    returnDeadStockStatement(db, po.id),
     db
       .prepare(
         `UPDATE production_orders
@@ -577,7 +621,7 @@ export function buildOwnershipReleaseStatements(
         updatedAt,
         po.id,
       ),
-  );
+  ]);
 }
 
 /** The production orders this sales order currently holds FROM STOCK. */
@@ -631,7 +675,12 @@ export type AutoAllocationLine = {
   soLineNo?: number | null;
   quantity: number;
   /** When given, only stock with this exact spec is taken. */
-  spec?: LineSpec;
+  spec?: DeadStockSpec;
+  /**
+   * Finished dead stock that fits this line exactly is used without a tick
+   * (owner 2026-12-24). Off unless the caller asks. Other stock still needs one.
+   */
+  useDeadStock?: boolean;
   /**
    * When given, only these stock production orders may be taken: the ones a
    * person checked as usable in the confirm modal. An empty list takes none.
@@ -667,6 +716,8 @@ export type AutoAllocationPlan = {
    * assembled in the confirm route, not here.
    */
   unfinishedTaken: number;
+  /** Finished dead stock pieces used. */
+  deadStockTaken: number;
 };
 
 /**
@@ -701,17 +752,23 @@ export async function planAutoAllocation(
   lines: AutoAllocationLine[],
   actor: AllocationActor,
   occurredAt: string,
+  opts: {
+    /** The save sends back what the order holds and matches everything again. */
+    ownPiecesAreFree?: boolean;
+    /** Why the pieces move, for the ledger. Default: the order was confirmed. */
+    reason?: string;
+  } = {},
 ): Promise<AutoAllocationPlan> {
   // A stock order IS the stock. Allocating to it would be the placeholder
   // problem all over again.
   if (order.isStock === true)
-    return { statements: [], notes: [], allocatedByItemId: new Map(), unfinishedTaken: 0 };
+    return { statements: [], notes: [], allocatedByItemId: new Map(), unfinishedTaken: 0, deadStockTaken: 0 };
 
   const wanted = lines.filter((l) => l.productCode && l.quantity > 0);
   if (wanted.length === 0)
-    return { statements: [], notes: [], allocatedByItemId: new Map(), unfinishedTaken: 0 };
+    return { statements: [], notes: [], allocatedByItemId: new Map(), unfinishedTaken: 0, deadStockTaken: 0 };
 
-  const alreadyHeld = await loadAllocatedPOsForOrder(db, order.id);
+  const alreadyHeld = opts.ownPiecesAreFree ? [] : await loadAllocatedPOsForOrder(db, order.id);
   const heldCodes = new Set(alreadyHeld.map((p) => p.productCode));
 
   // Candidates are fetched ONCE per product and spent down locally, so two
@@ -719,7 +776,7 @@ export async function planAutoAllocation(
   const codes = [...new Set(wanted.map((l) => l.productCode))];
   const pool = new Map<string, AllocatablePO[]>();
   for (const code of codes) {
-    pool.set(code, await loadAllocatablePOs(db, code));
+    pool.set(code, await loadAllocatablePOs(db, code, opts.ownPiecesAreFree ? order.id : ""));
   }
   // Read for the NOTES only, never to decide what to take — the pool above is
   // the authority on that. This is what lets a line that lost a race say so:
@@ -731,16 +788,21 @@ export async function planAutoAllocation(
   const notes: string[] = [];
   const allocatedByItemId = new Map<string, number>();
   let unfinishedTaken = 0;
+  let deadStockTaken = 0;
   for (const line of wanted) {
     // A manual decision wins: a product this order already holds from stock is
     // left exactly as the operator set it.
     if (heldCodes.has(line.productCode)) continue;
     // The person looked and took nothing for this line.
-    if (line.pickedPoIds && line.pickedPoIds.length === 0) continue;
-
     const all = pool.get(line.productCode) ?? [];
+    const dead = line.useDeadStock
+      ? all.filter((p) => p.deadStock && p.isFinished && deadStockFits(line.spec ?? {}, p.spec ?? {}))
+      : [];
+    if (line.pickedPoIds && line.pickedPoIds.length === 0 && dead.length === 0) continue;
+
     const candidates = all.filter(
       (p) =>
+        !p.deadStock &&
         (!line.spec || specMatches(line.spec, p.spec ?? {})) &&
         (!line.pickedPoIds || line.pickedPoIds.includes(p.id)),
     );
@@ -757,6 +819,15 @@ export async function planAutoAllocation(
       taken.push(next);
       got += next.quantity;
     }
+    // What a person ticked goes first; dead stock fills what is left.
+    let fromDead = 0;
+    for (const p of dead) {
+      if (got + p.quantity > line.quantity) continue;
+      taken.push(p);
+      got += p.quantity;
+      fromDead += p.quantity;
+    }
+    deadStockTaken += fromDead;
     // `candidates` is a filtered copy: spend the shared pool down too, so a
     // later line of the same product cannot take the same orders.
     pool.set(line.productCode, all.filter((p) => !taken.includes(p)));
@@ -808,6 +879,7 @@ export async function planAutoAllocation(
       ),
     );
     for (const po of taken) {
+      if (po.deadStock) statements.push(takeDeadStockStatement(db, po.id));
       statements.push(
         buildAllocationStatement(db, "ALLOCATE", {
           productCode: line.productCode,
@@ -819,7 +891,11 @@ export async function planAutoAllocation(
           sourcePoId: po.id,
           actor,
           occurredAt,
-          reason: line.pickedPoIds
+          reason: opts.reason
+            ? opts.reason
+            : po.deadStock
+            ? "Finished dead stock used automatically on order confirmation"
+            : line.pickedPoIds
             ? "Checked usable and taken from stock on order confirmation"
             : "Auto-allocated on order confirmation",
           orgId,
@@ -854,8 +930,12 @@ export async function planAutoAllocation(
           ` (${fromShelf > 0 ? `${fromShelf} from stock, ` : ""}` +
           `${fromFloor} from pieces still in production)${remainder}`,
     );
+    if (fromDead > 0) {
+      const nos = taken.filter((p) => p.deadStock).map((p) => p.poNo ?? p.id).join(", ");
+      notes.push(`Used ${fromDead} finished dead stock ${line.productCode}: ${nos}`);
+    }
   }
-  return { statements, notes, allocatedByItemId, unfinishedTaken };
+  return { statements, notes, allocatedByItemId, unfinishedTaken, deadStockTaken };
 }
 
 export type OpenAllocation = {

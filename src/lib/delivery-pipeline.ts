@@ -281,6 +281,8 @@ export type ReadyPlanningPO = PipelinePO & {
 };
 
 export type ReadyPORow = {
+  /** The piece is finished dead stock, not made for this order (set by the server). */
+  fromDeadStock?: boolean;
   /** DOs already carrying other lines of this sales order (filled by the Delivery page, not by the pipeline). */
   soDos?: { doNo: string; status: string }[];
   id: string;
@@ -318,6 +320,8 @@ export type ReadyPORow = {
 export type ReadyPlanningInputs = {
   allPOs: ReadyPlanningPO[];
   linkedPOIds: Set<string>;
+  /** Production orders that are finished dead stock. */
+  deadStockPOIds?: Set<string>;
   soMap: Map<
     string,
     { hookkaExpectedDD: string; companySOId: string; customerId: string }
@@ -343,6 +347,7 @@ export function buildReadyPlanning(inputs: ReadyPlanningInputs): {
     poValMap,
     soPriceByProduct,
     productM3Map,
+    deadStockPOIds,
   } = inputs;
 
   const allUphDone = (po: ReadyPlanningPO): boolean => {
@@ -469,6 +474,7 @@ export function buildReadyPlanning(inputs: ReadyPlanningInputs): {
       setTotalSiblings: sib.total,
       setReadySiblings: sib.ready,
       setComplete: sib.ready === sib.total,
+      ...(deadStockPOIds?.has(po.id) ? { fromDeadStock: true } : {}),
     };
   };
 
