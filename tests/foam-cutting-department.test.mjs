@@ -162,12 +162,11 @@ test("bom-wip chains: FOAM_CUTTING sits immediately before FOAM everywhere FOAM 
   void bareFoam;
 });
 
-test("planning drill-in page + snapshot exist for foam-cutting", () => {
+test("the foam-cutting planning page says there is no capacity schedule yet", () => {
   const page = read("src/pages/planning/dept/foam-cutting.tsx");
   assert.ok(page.includes("FoamCuttingDeptPage"), "foam-cutting planning page missing");
-  assert.ok(page.includes('fetchUrl="/api/planning/schedule/foam-cutting"'), "foam-cutting fetchUrl missing");
-  const snap = read("src/data/foamcutting-schedule-snapshot.json");
-  assert.ok(snap.includes("Foam Cutting"), "foam-cutting snapshot missing");
+  assert.ok(!page.includes("fetchUrl="), "the server has no foam-cutting schedule");
+  assert.ok(page.includes('productionRoute="/production/foam-cutting"'), "link to the production sheet missing");
 });
 
 // ---------------------------------------------------------------------------

@@ -68,7 +68,8 @@ export function useScopedOrders(tokens: string[]) {
 }
 
 // ── Department schedule snapshots ───────────────────────────────────────────
-export type SnapStatus = "idle" | "loading" | "ok" | "static" | "error";
+/** "none" = the department has no capacity schedule yet (Foam Cutting, Fibre). */
+export type SnapStatus = "idle" | "loading" | "ok" | "none" | "error";
 export type SnapEntry = { status: SnapStatus; snap: Snapshot | null; error?: string };
 
 const SNAP_TTL_MS = 120_000;
@@ -86,14 +87,14 @@ async function loadSnapshot(slug: string): Promise<Snapshot> {
 /**
  * Loads the selected department first, then the rest one at a time (every
  * request recomputes the whole planning chain on the server, so they are not
- * fired in parallel). Foam Cutting and Fibre have no live endpoint — like the
- * desktop pages they use the bundled snapshot.
+ * fired in parallel). Foam Cutting and Fibre have no schedule on the server
+ * yet; the screen says so, like the desktop pages.
  */
 export function useScheduleSnapshots(selected: string) {
   const initial = useMemo(() => {
     const m: Record<string, SnapEntry> = {};
     for (const d of SCHEDULE_DEPTS) {
-      m[d.code] = d.slug ? { status: "idle", snap: null } : { status: "static", snap: d.staticSnapshot ?? null };
+      m[d.code] = d.slug ? { status: "idle", snap: null } : { status: "none", snap: null };
     }
     return m;
   }, []);

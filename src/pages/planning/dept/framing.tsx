@@ -13,9 +13,7 @@
 // "Framing" department name. All UI copy is English.
 // ---------------------------------------------------------------------------
 import { Frame, Layers, Sofa, Package } from "lucide-react";
-import snapshot from "@/data/framing-schedule-snapshot.json";
 import DepartmentSchedulePage, {
-  type Snapshot,
   type CalendarConfig,
   type ByDayConfig,
   type ExtraSheet,
@@ -97,7 +95,6 @@ export default function FramingDeptPage() {
       upstream={[{ label: "Wood Cutting", route: "/planning/dept/wood-cutting" }]}
       icon={<Frame className="h-4 w-4 text-[#F97316]" />}
       accentColor="#F97316"
-      snapshot={snapshot as unknown as Snapshot}
       fetchUrl="/api/planning/schedule/framing"
       calendarSheetName="Framing Calendar"
       calendarConfig={CALENDAR_CONFIG}

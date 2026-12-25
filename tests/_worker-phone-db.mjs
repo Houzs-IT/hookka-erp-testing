@@ -16,6 +16,7 @@ const TABLES = {
   workers: ["id", "empNo", "name", "departmentId", "departmentCode", "departmentCodes", "categories", "position", "phone", "status", "resignedAt", "basicSalarySen", "workingHoursPerDay", "workingDaysPerMonth", "otMultiplier", "is_helper"],
   worker_tokens: ["token", "workerId"],
   departments: ["code", "name", "shortName", "isProduction"],
+  kv_config: ["key", "value"],
   attendance_records: ["id", "employeeId", "date", "clockIn", "clockOut", "status", "workingMinutes", "overtimeMinutes"],
   working_hour_entries: ["workerId", "date", "hours", "departmentCode", "category"],
   worker_nonprod_requests: ["id", "worker_id", "date", "department_code", "hours", "approved_hours", "status", "kind", "job_card_id"],

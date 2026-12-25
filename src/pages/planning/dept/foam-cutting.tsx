@@ -10,15 +10,12 @@
 // dedicated forward-capacity schedule endpoint or owner-confirmed capacity
 // numbers. Building that (a real /api/planning/schedule/foam-cutting with a
 // capacity stage) is deliberately deferred — it is scheduling/capacity math
-// that must be confirmed with the owner, not guessed. Until then this page
-// renders the saved (empty) snapshot via the shared _DepartmentSchedulePage,
-// and the live Recalculate button is inert (the fetch 404s and falls back to
-// the snapshot). All UI copy is English.
+// that must be confirmed with the owner, not guessed. Until then there is no
+// fetchUrl: the shared _DepartmentSchedulePage says that there is no capacity
+// schedule yet and links to the production sheet. All UI copy is English.
 // ---------------------------------------------------------------------------
 import { Layers } from "lucide-react";
-import snapshot from "@/data/foamcutting-schedule-snapshot.json";
 import DepartmentSchedulePage, {
-  type Snapshot,
   type CalendarConfig,
   type ByDayConfig,
 } from "./_DepartmentSchedulePage";
@@ -69,8 +66,7 @@ export default function FoamCuttingDeptPage() {
       upstream={[{ label: "Wood Cutting", route: "/planning/dept/wood-cutting" }]}
       icon={<Layers className="h-4 w-4 text-[#A78BFA]" />}
       accentColor="#A78BFA"
-      snapshot={snapshot as unknown as Snapshot}
-      fetchUrl="/api/planning/schedule/foam-cutting"
+      productionRoute="/production/foam-cutting"
       calendarSheetName="Foam Cutting Calendar"
       calendarConfig={CALENDAR_CONFIG}
       calendarHeading="Foam Cutting Calendar"

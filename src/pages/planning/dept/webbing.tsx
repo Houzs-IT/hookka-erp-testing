@@ -6,16 +6,13 @@
 // not consume the framing hour budget). The live chain emits a per-SO grouped
 // "Webbing Calendar" (each row a framing day with the SOs webbed that day) and a
 // per-day By Day volume, so this page uses the same rich renderer as the other
-// departments. A live fetch drives it; the saved snapshot is the offline
-// fallback.
+// departments. A live fetch drives it.
 //
 // Reached from Planning > Capacity Loading / Capacity Overview by clicking the
 // "Webbing" department name. All UI copy is English.
 // ---------------------------------------------------------------------------
 import { LayoutGrid } from "lucide-react";
-import snapshot from "@/data/webbing-schedule-snapshot.json";
 import DepartmentSchedulePage, {
-  type Snapshot,
   type CalendarConfig,
   type ByDayConfig,
 } from "./_DepartmentSchedulePage";
@@ -66,7 +63,6 @@ export default function WebbingDeptPage() {
       upstream={[{ label: "Framing (same day)", route: "/planning/dept/framing" }]}
       icon={<LayoutGrid className="h-4 w-4 text-[#10B981]" />}
       accentColor="#10B981"
-      snapshot={snapshot as unknown as Snapshot}
       fetchUrl="/api/planning/schedule/webbing"
       calendarSheetName="Webbing Calendar"
       calendarConfig={CALENDAR_CONFIG}
