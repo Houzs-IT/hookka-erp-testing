@@ -156,6 +156,37 @@ t("a picked piece takes the waiting orders first, then makes extras; none waitin
   assert.ok(only.id);
 });
 
+// Two planners, the same line. The second one still sees the list from before.
+t("two planners order the same line: the second is refused and told the first order", async (db, call) => {
+  for (const id of ["a", "b", "c", "d"]) await order(db, id, "2027-01-01", [ARM]);
+  const key = (await need(call, "WEBBING")).key;
+  const body = { dept: "WEBBING", lines: [{ needKey: key, qty: 4, stockQty: 0 }] };
+  const both = await Promise.all([create(call, body), create(call, body)]);
+  const won = both.find((r) => r.status === 200), lost = both.find((r) => r.status !== 200);
+  assert.ok(won && lost, JSON.stringify(both.map((r) => r.body)));
+  const first = ok(won).orderNo;
+  assert.equal(lost.body.errors[0].message, `${first} already has some of these pieces: no order is waiting for more. Check the quantity and create again.`);
+  // Minutes later, with the old list, and also from a caller that says nothing about stock.
+  for (const line of [{ needKey: key, qty: 4, stockQty: 0 }, { needKey: key, qty: 4 }]) {
+    const late = await create(call, { dept: "WEBBING", lines: [line] });
+    assert.equal(late.status, 400);
+    assert.match(late.body.errors[0].message, new RegExp(`^${first} already has`));
+  }
+  assert.deepEqual([count(db, "work_orders"), count(db, "production_orders WHERE is_stock = 1")], [1, 0], "no extra pieces");
+  // Seen and meant: the screen showed 2 to stock.
+  ok(await create(call, { dept: "WEBBING", lines: [{ needKey: key, qty: 2, stockQty: 2 }] }));
+  assert.equal(count(db, "production_orders WHERE is_stock = 1"), 2);
+});
+
+t("a date that does not exist is refused", async (db, call) => {
+  await order(db, "a", "2027-01-01", [ARM]);
+  const key = (await need(call, "WEBBING")).key;
+  const r = await create(call, { dept: "WEBBING", dueDate: "2026-13-45", lines: [{ needKey: key, qty: 1 }] });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /not a real date/);
+  assert.equal(count(db, "work_orders"), 0);
+});
+
 // --- the extra pieces --------------------------------------------------------
 t("a finished extra goes into stock once and reaches the earliest waiting order", async (db, call) => {
   await order(db, "a", "2027-01-01", [ARM]);

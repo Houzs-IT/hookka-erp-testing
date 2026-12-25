@@ -170,6 +170,9 @@ export type WorkOrderCreateLine = {
   pick?: WorkOrderPick;
   needKey?: string;
   qty?: number;
+  /** With needKey: how many of qty the person was told go to stock. More than
+   *  that is refused, because somebody else ordered first. */
+  stockQty?: number;
 };
 
 export type WorkOrderCreateBody = {
