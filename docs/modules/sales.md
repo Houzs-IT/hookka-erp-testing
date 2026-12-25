@@ -76,7 +76,7 @@ Owns the customer-facing order lifecycle: **Sales Orders** (SO) and their line i
 | `CreateSalesOrderPage` | `src/pages/sales/create.tsx:213` | Main create form (parties, items, totals) |
 | `CopyFromSourceModal` | `src/pages/sales/create.tsx:2460` | 2-step copy-draft picker |
 | `LineItemCard` | `src/pages/sales/create.tsx:3104` | Per-line item editor |
-| `SalesOrderDetailPage` | `src/pages/sales/detail.tsx:585` | SO detail; linked POs/JCs/DOs/invoices |
+| `SalesOrderDetailPage` | `src/pages/sales/detail.tsx:543` | SO detail; linked POs/JCs/DOs/invoices |
 | `app.post("/")` (create) | `src/api/routes/sales-orders.ts:1817` | SO create + combo pass + snapshot invalidation |
 | `app.put("/:id")` (edit) | `src/api/routes/sales-orders.ts:3404` | SO edit + re-run combo pass |
 | `app.post("/:id/confirm")` | `src/api/routes/sales-orders.ts:2582` | DRAFT/PENDING → IN_PRODUCTION, cascade to POs |

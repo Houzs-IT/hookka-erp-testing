@@ -126,10 +126,18 @@ function computeDiff(
   const bKeys = isObj(after) ? Object.keys(after) : [];
   const allKeys = Array.from(new Set([...aKeys, ...bKeys])).sort();
   const out: { key: string; before: unknown; after: unknown }[] = [];
+  const empty = (v: unknown) => v === null || v === undefined || v === "";
   for (const k of allKeys) {
     if (ignored.has(k)) continue;
-    const av = isObj(before) ? before[k] : undefined;
-    const bv = isObj(after) ? after[k] : undefined;
+    const beforeHas = isObj(before) && Object.prototype.hasOwnProperty.call(before, k);
+    const afterHas = isObj(after) && Object.prototype.hasOwnProperty.call(after, k);
+    const av = beforeHas ? (before as Record<string, unknown>)[k] : undefined;
+    const bv = afterHas ? (after as Record<string, unknown>)[k] : undefined;
+    // Nothing changed into nothing ("— to —") is not a change worth a line.
+    if (empty(av) && empty(bv)) continue;
+    // A key the after-image does not carry was never recorded as changed:
+    // showing "from <value> to —" would claim a change nobody made.
+    if (beforeHas && !afterHas && isObj(after)) continue;
     if (JSON.stringify(av) !== JSON.stringify(bv)) {
       out.push({ key: k, before: av, after: bv });
     }
