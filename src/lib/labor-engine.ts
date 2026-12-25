@@ -563,7 +563,7 @@ export type MonthlyLaborResult = {
     otWeekdayPaySen: number;
     /** Sunday OT pay = all Sunday hours × the Sunday multiplier in force that day (2 before 2026-12-11, 1.5 from) × (÷26 ÷ day-span). */
     otSundayPaySen: number;
-    /** Public-holiday OT pay = all holiday hours × 3 × (÷26 ÷ day-span). */
+    /** Public-holiday OT pay = all holiday hours × the holiday multiplier of the pay rules × (÷26 ÷ day-span). */
     otHolidayPaySen: number;
     /** Gross = basic earned + OT (before EPF/SOCSO/EIS/PCB). */
     grossSen: number;
@@ -630,10 +630,10 @@ export function computeMonthlyLabor(
   // ── Overtime, DAY-TYPED (owner spec 2026-06-10):
   //    • weekday (Mon–Sat, not a public holiday): hours ABOVE the standard day.
   //    • Sunday: EVERY logged hour that day (rest-day premium, from hour 1).
-  //    • public holiday (on a Mon–Sat): EVERY logged hour that day (× 3).
+  //    • public holiday (on a Mon–Sat): EVERY logged hour that day (× the pay rules' holiday multiplier: 3, 1.5 from 2026-12-25).
   //    A public holiday that falls on a Sunday counts as a Sunday (Sunday wins).
-  //    Weekday OT keeps the per-worker otMultiplier; Sunday/holiday use the fixed
-  //    2× / 3× below. otHours stays the grand total (back-compat + worker My Pay).
+  //    Weekday OT keeps the per-worker otMultiplier; Sunday/holiday use the dated
+  //    pay rules below. otHours stays the grand total (back-compat + worker My Pay).
   //    Day-of-week is built from the date's y/m/d ints — matches the rest of the
   //    engine (WORKING_DOW) and is timezone-agnostic.
   let otWeekdayHours = 0;
@@ -646,7 +646,7 @@ export function computeMonthlyLabor(
     if (dow === 0) {
       otSundayHours += h; // Sunday — whole day at the Sunday multiplier (wins over a holiday too)
     } else if (holidaySet.has(date)) {
-      otHolidayHours += h; // public holiday on a weekday — whole day at 3×
+      otHolidayHours += h; // public holiday on a weekday — whole day at the holiday multiplier
     } else if (workingHoursPerDay > 0) {
       otWeekdayHours += countableOtHours(loggedHours(h) - workingHoursPerDay); // ordinary weekday — above the standard day
     }
