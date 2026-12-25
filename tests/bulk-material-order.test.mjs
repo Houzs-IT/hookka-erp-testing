@@ -15,7 +15,7 @@ const card = (id, po, status, completedDate = null) => ({ id, productionOrderId:
 const saving = (po, salesOrderId, updated) => ({
   body: { status: updated.status },
   existing: { id: po, salesOrderId, status: "PENDING", completedDate: null },
-  change: { updated },
+  change: { jcRow: { ...updated, status: "WAITING", completedDate: null }, updated },
 });
 
 test("finished cards take first, then the orders they finish, sales order by sales order", () => {
@@ -46,9 +46,9 @@ test("applied again after a crash, the cards take material in the turn they had 
   // Sent in two chunks: x1 y1, then x2. Order x is finished by x2, order y by y1.
   const done = (id, po) => card(id, po, "COMPLETED", "2026-12-01");
   const cards = new Map([["x", [done("x1", "x"), done("x2", "x")]], ["y", [done("y1", "y")]]]);
-  const row = (index, po, id, jcWasCompleted) => {
+  const row = (index, po, id, wasDone) => {
     const base = saving(po, `s-${po}`, done(id, po));
-    return { ...base, index, change: { ...base.change, jcWasCompleted } };
+    return { ...base, index, change: { ...base.change, ...(wasDone && { jcRow: done(id, po) }) } };
   };
   const turnOf = new Map([[0, 0], [1, 0], [2, 1]]);
   const turn = (rows) =>

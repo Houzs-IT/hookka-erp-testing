@@ -5221,7 +5221,8 @@ const setsOrderFields = (body: PoUpdateBody): boolean => ORDER_FIELDS.some((fiel
 const isMoving = (row: SavingRow): row is SavingCard => hasCard(row) && !!row.body.status;
 const hasCard = (row: SavingRow): row is SavingCard => row.change !== null;
 const isLocked = (po: ProductionOrderRow | undefined): boolean => po?.status === "ON_HOLD" || po?.status === "CANCELLED";
-const isFinished = ({ body }: SavingRow): boolean => body.status === "COMPLETED" || body.status === "TRANSFERRED";
+const isDoneStatus = (status: string | undefined): boolean => status === "COMPLETED" || status === "TRANSFERRED";
+const isFinished = ({ body }: SavingRow): boolean => isDoneStatus(body.status);
 
 /** Refuse what may not be saved, work out the rest. */
 async function checkRows(
@@ -5943,12 +5944,23 @@ export function materialDraws(
   const turn = ({ index }: SavingRow): number => turnOf.get(index) ?? 0;
   const sent = [...rows].sort((a, b) => turn(a) - turn(b) || a.index - b.index);
   const done = sent.filter(hasCard).filter(isFinished);
-  // The row that finishes the order: the last one this save completed, or, applied again, the last one sent.
-  const finishing = new Map<string, SavingCard>();
-  for (const row of done) {
-    const last = finishing.get(row.existing.id);
-    if (!last || !row.change.jcWasCompleted || last.change.jcWasCompleted) finishing.set(row.existing.id, row);
-  }
+  const cardsOf = new Map<string, SavingCard[]>();
+  for (const row of sent.filter(hasCard)) cardsOf.set(row.existing.id, [...(cardsOf.get(row.existing.id) ?? []), row]);
+  /** The roll-up of a row's order as its turn left it: the cards of later turns are put back. */
+  const rollUpAt = (row: SavingCard) => {
+    const { existing } = row;
+    const mine = cardsOf.get(existing.id) ?? [];
+    // Every card was done before this save: it is applied again, so the later ones were still open the first time.
+    const again = mine.filter(isFinished).every(({ change: { jcRow } }) => isDoneStatus(jcRow.status));
+    const before = new Map(
+      mine
+        .filter((other) => turn(other) > turn(row))
+        .map((other) => [other.change.jcRow.id, again && isFinished(other) ? { ...other.change.jcRow, status: "WAITING" } : other.change.jcRow]),
+    );
+    const cards = (reads.cards.get(existing.id) ?? []).map((card) => before.get(card.id) ?? reads.newer.get(card.id) ?? card);
+    return deriveRollUp(existing, cards).after;
+  };
+  const finished = new Set<string>();
   return [...new Set(done.map(turn))].flatMap((now) => {
     const taking = done.filter((row) => turn(row) === now);
     const documents = new Map<string, MaterialDraw[]>(
@@ -5956,10 +5968,10 @@ export function materialDraws(
     );
     for (const row of taking) {
       const { existing } = row;
-      if (finishing.get(existing.id) !== row) continue;
-      const cards = (reads.cards.get(existing.id) ?? []).map((card) => reads.newer.get(card.id) ?? card);
-      const { after } = deriveRollUp(existing, cards);
+      if (finished.has(existing.id)) continue;
+      const after = rollUpAt(row);
       if (after?.status !== "COMPLETED") continue;
+      finished.add(existing.id);
       documents
         .get(documentIdOf(existing))
         ?.push({ row, poId: existing.id, jobCard: null, completedDate: after.completedDate });

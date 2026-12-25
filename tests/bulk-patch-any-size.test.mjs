@@ -1610,6 +1610,28 @@ test("an order finished by the first 100 cards takes its material before the car
   assert.equal(w.count("SELECT COUNT(*) n FROM cost_ledger WHERE type = 'RM_ISSUE'"), 101, "each order once");
 });
 
+// The fabric belongs to a department without a card, so each order takes it when it
+// finishes: 2 m at 1.00, the rest at 2.00. po0 is finished by the first row.
+const LEFTOVER = {
+  "a card finished last week is ticked again": `
+    UPDATE job_cards SET status = 'COMPLETED', completedDate = '2026-11-30' WHERE id = 'jc0'`,
+  "a Headboard only order has a Divan card": `
+    UPDATE production_orders SET specialOrder = 'Headboard only' WHERE id = 'po0';
+    UPDATE job_cards SET wipType = 'DIVAN', wipKey = 'D' WHERE id = 'jc0';
+    UPDATE job_cards SET wipType = 'HEADBOARD', wipKey = 'H' WHERE id = 'pk0'`,
+};
+for (const [name, sql] of Object.entries(LEFTOVER)) {
+  test(`an order takes its leftover material when it finishes, not at its last row: ${name}`, async () => {
+    const w = fabricOrders(2, [2, 1000]);
+    w.sqlite.exec("UPDATE bom_templates SET wipComponents = replace(wipComponents, 'FAB_CUT', 'FOAM')");
+    w.sqlite.exec(sql);
+    const patches = ["pk0", "jc1", "pk1", "jc0"].map((id) => ({ poId: `po${id.slice(2)}`, jobCardId: id, ...DONE }));
+    const { body } = await w.save(patches);
+    assert.deepEqual(body.results.map((r) => r.success), [true, true, true, true]);
+    assert.deepEqual(material(w).issued.map((r) => [r.refId, r.totalCostSen]), [["po0", 200], ["po1", 400]]);
+  });
+}
+
 test("material that runs out while an order finishes is reported on the card that finished it", async () => {
   const build = () => {
     const w = finishing(3);
