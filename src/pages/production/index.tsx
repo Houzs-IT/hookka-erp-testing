@@ -756,7 +756,7 @@ export default function ProductionPage({
   // Per-WIP raw-material status from the MRP (owner 2026-11-23: 「是在这里看到
   // stocks status 不是新的界面 多一个column而已」) — one extra "Stock" column on
   // the existing sheet. Keyed "poId|wipKey"; "poId|" = lines not tied to a WIP.
-  const { data: stockResp } = useCachedJson<{ success?: boolean; data?: Record<string, "READY" | "WAITING_PO" | "SHORT"> }>("/api/mrp/stock-status");
+  const { data: stockResp } = useCachedJson<{ success?: boolean; data?: Record<string, "READY" | "WAITING_PO" | "SHORT"> }>("/api/mrp/stock-status", undefined, { retryStale: true });
   const stockStatus = stockResp?.success ? stockResp.data : undefined;
   const { data: warehouseResp } = useCachedJson<{ success?: boolean; data?: Array<{ rack: string; status: string; productCode?: string; customerName?: string }> }>("/api/warehouse");
   // OEM Tag/Label marking — per customer × category (customers.oem_marking).

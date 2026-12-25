@@ -84,7 +84,7 @@ test("only a 404 licenses the words 'not found'", () => {
 });
 
 test("the 30 s cap itself is untouched — this is about honesty, not masking", () => {
-  const src = read("src/lib/api-client.ts");
+  const src = read("src/lib/api-timeout.ts");
   assert.match(
     src,
     /const API_TIMEOUT_MS = 30_000;/,

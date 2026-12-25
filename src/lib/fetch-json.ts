@@ -20,6 +20,7 @@
 import { z } from "zod";
 import { buildTraceparent } from "./trace";
 import { readCsrfCookie } from "./csrf";
+import { apiTimeoutMs } from "./api-timeout";
 import { humanizeError, isUnclearSave, UNCLEAR_SAVE } from "./humanize-error";
 
 export class FetchJsonError extends Error {
@@ -53,7 +54,7 @@ type FetchJsonInit = Omit<RequestInit, "body" | "headers"> & {
    * existing call sites compile; the value is ignored.
    */
   noAuth?: boolean;
-  /** Request timeout in ms (default: 15000 for a read, 30000 for a save). */
+  /** Request timeout in ms (default: 15000 for a read; a save waits as long as api-timeout.ts says). */
   timeoutMs?: number;
 };
 
@@ -71,7 +72,14 @@ export async function fetchJson<TSchema extends z.ZodTypeAny>(
   const method = (init.method || "GET").toUpperCase();
   const isWrite = CSRF_METHODS.has(method);
   // A save waits as long as api-client.ts allows: giving up at 15 s on a save the server is finishing is how people save twice.
-  const { timeoutMs = isWrite ? 30_000 : 15_000, signal: upstreamSignal, ...restInit } = init;
+  const { timeoutMs, signal: upstreamSignal, ...restInit } = init;
+  const body =
+    restInit.body === undefined
+      ? undefined
+      : typeof restInit.body === "string"
+        ? restInit.body
+        : JSON.stringify(restInit.body);
+  const limitMs = timeoutMs ?? (isWrite ? apiTimeoutMs(url.split(/[?#]/)[0], body) : 15_000);
 
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -92,7 +100,7 @@ export async function fetchJson<TSchema extends z.ZodTypeAny>(
   }
 
   const ctrl = new AbortController();
-  const timeoutId = globalThis.setTimeout(() => ctrl.abort(), timeoutMs);
+  const timeoutId = globalThis.setTimeout(() => ctrl.abort(), limitMs);
   const onUpstreamAbort = () => ctrl.abort();
   if (upstreamSignal) {
     if (upstreamSignal.aborted) ctrl.abort();
@@ -110,12 +118,7 @@ export async function fetchJson<TSchema extends z.ZodTypeAny>(
       credentials: restInit.credentials ?? "include",
       signal: ctrl.signal,
       headers,
-      body:
-        restInit.body === undefined
-          ? undefined
-          : typeof restInit.body === "string"
-            ? restInit.body
-            : JSON.stringify(restInit.body),
+      body,
     });
   } catch {
     const timedOut = ctrl.signal.aborted && !(upstreamSignal?.aborted);
