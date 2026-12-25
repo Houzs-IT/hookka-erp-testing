@@ -163,3 +163,11 @@ test("no screen puts a status number in what it shows", async () => {
   }
   assert.deepEqual(found, [], "say it with serverWords() or httpWords() from src/lib/humanize-error.ts");
 });
+
+test("no answer at all: a page that reads may ask again, a save may already be through", async () => {
+  const { noAnswerWords, UNCLEAR_SAVE } = await import("../src/lib/humanize-error.ts");
+  for (const slow of [true, false]) {
+    for (const m of ["POST", "PUT", "PATCH", "DELETE"]) assert.equal(noAnswerWords(m, slow), UNCLEAR_SAVE);
+    assert.match(noAnswerWords("GET", slow), /try again/);
+  }
+});
