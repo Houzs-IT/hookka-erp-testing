@@ -6,6 +6,9 @@
 > where the coverage fraction is derived mechanically. Neither pass can be trusted to
 > have read a doc it does not cite by path.
 >
+> **Last verified: 2026-12-25** — only D21 and the `check-schema-applied.mjs` sentence, against
+> the script and `deploy.yml`. Nothing else re-checked.
+>
 > **Last verified: 2026-08-19** — **Part 5 (below)** closes the last three docs that had never
 > been read against the source: `docs/ROADMAP-PHASE-C.md`, `docs/design/CHANGELOG-zh.md` and
 > `docs/OWNER-DECISIONS.md`. With those three, **prose coverage reaches 100%** — every live doc
@@ -186,7 +189,7 @@ Severity is "what a reader who believed it would do".
 | **D18** | `docs/DR-RUNBOOK.md` (restore procedure, both copies) | download `backup-YYYY-MM-DD.dump`, then `pg_restore ./recovery.dump` | The dump is uploaded **SPLIT**: `backup.yml:125` runs `split -b 40M`, and the objects are `backup-<date>.dump.part-000/-001/…` plus a `.manifest` (the single-object endpoint 413'd on the ~400 MB dump). `backup.yml:167-169` states the whole object **is never uploaded and asking for it would 404**. The runbook's `grep -oE '"backup-[0-9-]+\.dump"'` requires a closing quote and therefore matches **zero** part files — `LATEST` comes back empty and the download 404s, in the middle of an outage. | **HIGH** | ✅ reassembly path (`cat …part-* > recovery.dump`) documented in both copies |
 | **D19** | `docs/DR-RUNBOOK.md` | the workflow installs `postgresql-client-16`; *"Postgres 16 matches Supabase's current major version"* | `backup.yml:59-68` installs **`postgresql-client-17`** from PGDG, because Supabase runs 17.6 and `pg_dump` **refuses** to dump a newer server. A manual pre-migration snapshot taken per the doc produces **no dump at all**. | **HIGH** | ✅ corrected, incl. the pg_wrapper `$PATH` trap |
 | **D20** | `docs/PERF-BACKLOG.md` | *"GitHub Actions is billing-blocked — **private repo** … Do NOT 'solve' this by making the repo public"* | The repo **is already public** — `runbooks/ROTATE-DB-PASSWORDS.md:51` says so and instructs treating both DB passwords as *already disclosed*; `ios-build.yml:14` and `secret-hygiene.yml:11-14` describe it as public in the present tense; `deploy.yml` and `refresh-bundle-baseline.yml` both fire on `main`. **A reader trusting this concludes the credentials are still contained.** | **HIGH** | ✅ rewritten — rotation is outstanding *remediation*, not hygiene |
-| **D21** | `docs/runbooks/ROTATE-DB-PASSWORDS.md` | the rotation surface is "FOUR places" | A **third, separately-named** GitHub secret holds a prod DSN: `deploy.yml:369` `DATABASE_URL: ${{ secrets.DATABASE_URL }}`, feeding `scripts/check-schema-applied.mjs`. That script **soft-skips with only a `::warning::`** when unset, so a missed rotation degrades the schema-drift guard silently rather than failing. | **HIGH** | ⚠️ **RECORDED, NOT EDITED** — see the note below |
+| **D21** | `docs/runbooks/ROTATE-DB-PASSWORDS.md` | the rotation surface is "FOUR places" | A **third, separately-named** GitHub secret holds a prod DSN: `deploy.yml:369` `DATABASE_URL: ${{ secrets.DATABASE_URL }}`, feeding `scripts/check-schema-applied.mjs`. That script **soft-skips with only a `::warning::`** when unset, so a missed rotation degrades the schema-drift guard silently rather than failing. | **HIGH** | Closed 2026-12-25, see the note below |
 | **D22** | `docs/PERF-BACKLOG.md` bundle bullet | *"`check-bundle-size.mjs` FAILS on main … baseline not regenerated"* | `.bundle-baseline.json` already carries `finance-dashboard: 31684` and is **auto-regenerated and committed on every push to `main`** (`refresh-bundle-baseline.yml:26`). A stale "CI is red" claim costs triage and invites hand-editing a generated file. | med | ✅ |
 | **D23** | `docs/PERF-BACKLOG.md` P13 / P11 / P10 | three items described as un-shipped or as current defects | P13 merged (#324 — `department-performance.ts:205` `view=summary` is present); P11's mobile home now reads `/api/delivery-orders/pending-value`; P10's `revenue × 0.65` COGS and the four hardcoded expense literals were replaced (`reports.tsx:1344-1352`). **Prod deploy state UNMEASURED.** | med | recorded (P13/P11/P10 rows re-read; see J8 for why the bulk edit was not made) |
 | **D24** | `docs/PERF-BACKLOG.md` + `docs/UI-CONVENTIONS.md` | *"ignore only the 3 known jsbarcode / @zxing errors"* | **MEASURED: `npx tsc -p tsconfig.app.json --noEmit` → exit 0, zero errors.** `CLAUDE.md` retired this carve-out on 2026-08-13; these two docs kept it. A standing licence to ignore N errors is how a real one gets waved through. | med | ✅ both |
@@ -201,6 +204,10 @@ Severity is "what a reader who believed it would do".
 > **Owner: `deploy.yml:369` reads a separate `DATABASE_URL` secret that the runbook does not
 > list; it needs rotating too, and `check-schema-applied.mjs` will only WARN — not fail — if it
 > is missed.**
+>
+> **Closed 2026-12-25:** `deploy.yml` now passes `PROD_DATABASE_URL` (already on the rotation
+> list) to the check, runs it before publishing, and the script exits 1 when it has no address.
+> No separate secret is left to rotate.
 
 ### 2b — Design system / UI conventions (documented safety nets that do not exist)
 
@@ -413,7 +420,8 @@ Recorded so the next reader does not re-derive them.
   slug/URL shape, blocking-vs-non-blocking job order, absent D1 binding, both bound
   Hyperdrives, and the three `isPreviewHostname` rules all verified. The note that
   `check-schema-applied.mjs` parses only `CREATE TABLE`, runs post-deploy and
-  soft-skips without `DATABASE_URL` is **exactly right** (and is Part 2's D21).
+  soft-skips without `DATABASE_URL` was **exactly right** then (Part 2's D21; the check was
+  replaced on 2026-12-25).
 - **`docs/SHEETS-SYNC.md`'s mechanics** — all five `file.ts:NNN` refs in its header
   are exact; 8 dept tabs on both sides; 13 columns A–M; editable columns I/J/K; the
   canonical HMAC string; all three troubleshooting error strings verbatim.

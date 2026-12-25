@@ -1,5 +1,6 @@
 # Disaster Recovery Runbook
 
+> **Last verified: 2026-12-25** against `scripts/check-schema-applied.mjs`: only restore step 4. Nothing else re-checked.
 > **Last verified: 2026-10-16** (branch `fix/po-list-cache-main`, to `main`): only the `src/api/worker.ts` / `production-orders.ts` line refs, shifted by the list ETag change and re-read at their new lines. Nothing else re-checked.
 > **Last verified: 2026-08-14** (branch `docs/docs-vs-code-audit`) — corrected against the
 > source by the prose audit; the row(s) touched here are itemised in
@@ -419,18 +420,16 @@ support.
    means the dump itself was bad; abort and investigate before
    continuing.
 
-4. **Verify migration version (5 min).**
+4. **Compare the recovery DB with the migration files (5 min).**
    ```bash
    DATABASE_URL=$RECOVERY_DATABASE_URL \
-     node scripts/check-schema-applied.mjs
+     node scripts/check-schema-applied.mjs --report
    ```
-   Expected output: lists every applied migration. If HEAD migrations
-   landed AFTER the dump timestamp, run:
-   ```bash
-   DATABASE_URL=$RECOVERY_DATABASE_URL \
-     node scripts/apply-postgres-migrations.mjs
-   ```
-   to bring the recovery DB up to head.
+   It lists the tables and columns that are missing (names only; it does not
+   list applied migrations). If migrations landed AFTER the dump timestamp,
+   point `DATABASE_URL` in `.dev.vars` at the recovery DB (the applier reads
+   that file, not the shell variable), then run `npm run db:migrate:supabase:dry`
+   and `npm run db:migrate:supabase`. Put `.dev.vars` back afterwards.
 
 5. **Sentinel SQL — row counts on critical tables.**
    Run against BOTH the recovery DB and a known-good production
