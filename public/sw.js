@@ -62,7 +62,7 @@ const SHELL = ['/worker', '/manifest.webmanifest', '/pwa-icon-192.png'];
 //      chunks are already local. No "38s react-vendor" wait.
 //
 // Safety: per-asset 8s timeout, total cap of 250 assets (the HTML names about
-// 50, worker-assets.json about 35, m-assets.json about 100), allSettled so
+// 50, worker-assets.json about 40, m-assets.json 141), allSettled so
 // one 404 (e.g. removed chunk between deploys) doesn't fail install.
 // Skipped if /dashboard fetch itself fails (offline at install time —
 // rare, but we don't want to block the SW activation on it).

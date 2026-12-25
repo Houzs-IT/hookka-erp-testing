@@ -18,6 +18,7 @@
 // Usage:
 //   node scripts/check-bundle-size.mjs                   # gate mode
 //   node scripts/check-bundle-size.mjs --write-baseline  # snapshot mode
+//   node scripts/check-bundle-size.mjs --edges-only      # charts-import check only (blocking in CI)
 //
 // CI wires this in as a `continue-on-error: true` step right after the
 // build. Once we have a clean signal week, flip it to blocking — same
@@ -222,7 +223,10 @@ async function gate() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.includes("--write-baseline")) {
+  if (process.argv.includes("--edges-only")) {
+    await checkChartEdges();
+    console.log("[bundle-size] OK: no every-screen chunk imports the charts chunk.");
+  } else if (process.argv.includes("--write-baseline")) {
     const totals = await collectStems();
     if (totals.size === 0) {
       console.error("[bundle-size] No JS chunks found — abort.");

@@ -44,7 +44,7 @@ function stripCrossorigin(): Plugin {
 // ───────────────────────────────────────────────────────────────────────────
 // Lists what some screens load, for the service worker (public/sw.js) to cache
 // after a deploy. `lazy` also lists what those screens import on demand.
-function assetList({ fileName, screens, lazy }: { fileName: string; screens: RegExp; lazy: boolean }): Plugin {
+function assetList({ fileName, screens, lazy, assets }: { fileName: string; screens: RegExp; lazy: boolean; assets?: RegExp }): Plugin {
   return {
     name: fileName,
     enforce: 'post',
@@ -61,6 +61,10 @@ function assetList({ fileName, screens, lazy }: { fileName: string; screens: Reg
         add(chunk.fileName)
         if (lazy) chunk.dynamicImports.forEach(add)
       }
+      // Files fetched by URL (the worker's language words) are assets, not chunks.
+      for (const item of Object.values(bundle)) {
+        if (item.type === 'asset' && assets?.test(item.fileName)) files.add(item.fileName)
+      }
       this.emitFile({ type: 'asset', fileName, source: JSON.stringify([...files].map((f) => `/${f}`)) })
     },
   }
@@ -72,6 +76,7 @@ const workerAssets = () => assetList({
   fileName: 'worker-assets.json',
   screens: /[\\/]src[\\/](layouts[\\/]WorkerLayout|pages[\\/]worker[\\/](index|scan))\.tsx$/,
   lazy: true,
+  assets: /^assets\/worker-lang-.*\.json$/,
 })
 // The office phone's shell and Home. Not its on-demand screens: that is the whole app.
 const mobileAssets = () => assetList({
