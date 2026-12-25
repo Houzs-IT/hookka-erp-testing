@@ -725,7 +725,7 @@ const KPI_NAMES = ["Sales", "Invoices", "Pending Delivery", "Outstanding"];
 const SECTION_TITLES: Record<Exclude<CommandCenterSection, "kpis">, string> = {
   dailyReport: "Daily Report", revenue: "Revenue", plantLoad: "Plant Load", deptRevenue: "Department Revenue",
   pipeline: "Order Pipeline", efficiency: "Worker Efficiency", customers: "Sales by Customer & Month",
-  topSellers: "Top Sellers", fabric: "Fabric", deptBacklog: "Department Backlog", purchasing: "Purchasing", ocr: "OCR Accuracy",
+  topSellers: "Top Sellers", fabric: "Fabric Usage — Bedframe vs Sofa", deptBacklog: "Department Backlog", purchasing: "Purchasing", ocr: "OCR Accuracy",
 };
 
 /**

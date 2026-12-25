@@ -225,7 +225,7 @@ function PlanningFrame({ tab }: { tab: TabId }) {
   }
   if (tab === "loading") return <FrameCard title={`Daily Capacity Loading — Past ${LOADING_CHART_PAST_DAYS} working days · Next ${LOADING_CHART_FUTURE_DAYS} working days`} />;
   if (tab === "leadtimes") return <FrameCard title="Production Lead Times" columns={["Process", "Bedframe (days)", "Sofa (days)"]} />;
-  return <FrameCard title="Master Tracker" columns={["PO", "Sales Order", "Customer", "Product", "Hookka DD", "Progress"]} />;
+  return <FrameCard title="Master Tracker" columns={["SO ID", "Sales Order", "Customer", "Product", "Hookka DD", "Progress"]} />;
 }
 
 // ── Master Tracker helpers ──

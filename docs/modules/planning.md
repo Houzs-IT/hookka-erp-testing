@@ -18,7 +18,7 @@ Owns production **planning, scheduling, MRP and lead times** — the read-mostly
 
 ## Entry points
 - Pages
-  - `/planning` → `src/pages/planning/index.tsx:444` (`PlanningPage` — one 4,060-line file, 5 tab-gated render blocks)
+  - `/planning` → `src/pages/planning/index.tsx:468` (`PlanningPage` — one 4,060-line file, 5 tab-gated render blocks)
   - MRP view → `src/pages/planning/mrp.tsx` (reads/posts `/api/mrp`)
   - Lead-time history + scheduled changes → `src/pages/planning/LeadTimeHistoryDialog.tsx`
   - Per-dept daily schedule (shared renderer) → `src/pages/planning/dept/_DepartmentSchedulePage.tsx` — the ONLY renderer; all nine dept pages import it. (`_PlainDeptSchedulePage.tsx`, a plain-table variant this line used to list, had no importer and was deleted in chore/dead-code-sweep.)
@@ -46,7 +46,7 @@ Owns production **planning, scheduling, MRP and lead times** — the read-mostly
 - `kv_config` — `public_holidays`, schedule settings, `lead-time-settings`, `planning_capacity` config.
 
 ## Core flows
-1. **Capacity / loading / tracker read** — `PlanningPage` (`index.tsx:444`) fetches POs/JCs and renders tab-gated blocks selected by `activeTab`; `ScheduleProposalsTab` is at `:3253` and `DrilldownModal` (`:3563`) shows per-cell detail. (The individual tab JSX blocks live inside `PlanningPage` — jump by tab id, not by a remembered line.)
+1. **Capacity / loading / tracker read** — `PlanningPage` (`index.tsx:468`) fetches POs/JCs and renders tab-gated blocks selected by `activeTab`; `ScheduleProposalsTab` is at `:3268` and `DrilldownModal` (`:3578`) shows per-cell detail. (The individual tab JSX blocks live inside `PlanningPage` — jump by tab id, not by a remembered line.)
 2. **Lead-time save / recalc** — the inline Save form → `PUT /api/production/leadtimes` + `PUT /settings` (`production-leadtimes.ts:202`); `POST /recalc-all` walks every PO + `job_cards` row and re-derives due dates from lead times + DD buffer. Gated OFF when `autoScheduleEnabled` is false so hand-entered due dates are never clobbered.
 3. **Per-dept daily schedule** — `GET /api/planning/schedule/:dept` (`planning-schedule.ts:611`, plus the `fabric-cutting` special `:107`) runs the cutting scheduler and returns per-day lanes rendered by `_DepartmentSchedulePage.tsx`. Without an answer the page says why; it no longer falls back to a saved file (BUG-2026-12-25-105821). Foam Cutting and Fibre have no schedule on the server: their pages say so and link to the production sheet.
 4. **Phase-2 proposals (read-only → approve writes)** — `POST /api/planning/proposals/generate` (`schedule-proposals.ts:95`) is pause-gated (`isAgentPaused`) + agent-run-logged (`recordAgentRun`) and calls `generateProposals` (`lib/schedule-proposals.ts:161`) — pure read, no writes. `POST /proposals/approve` (`:158`) is the ONLY path that writes `job_cards.dueDate` and stores one `plan_snapshots` row; `/proposals/reject` (`:249`) just flips status.
@@ -56,7 +56,7 @@ Owns production **planning, scheduling, MRP and lead times** — the read-mostly
 | Symbol / section | file:line | Role |
 |---|---|---|
 | `PlanningPage` | `src/pages/planning/index.tsx:468` | Default export; 5 tab-gated render blocks keyed off `activeTab` |
-| `TABS` def | `src/pages/planning/index.tsx:198` | capacity · loading · leadtimes · tracker · proposals |
+| `TABS` def | `src/pages/planning/index.tsx:205` | capacity · loading · leadtimes · tracker · proposals |
 | `ScheduleProposalsTab` | `src/pages/planning/index.tsx:3268` | Proposals list + approve/reject UI |
 | `DrilldownModal` | `src/pages/planning/index.tsx:3578` | Per-cell schedule drilldown |
 | `computeChainWithAssignments` | `src/api/routes/planning-schedule.ts:610` | Phase-2 chain engine with per-(card,day) assignment collector |
@@ -91,7 +91,7 @@ Owns production **planning, scheduling, MRP and lead times** — the read-mostly
 - **Change schedule/capacity math** → edit the `src/api/lib` engine (`planning-scheduler.ts` / `planning-chain.ts` / `planning-capacity.ts`), never the thin route. Verify with `tests/planning-scheduler.test.mjs`, `tests/scheduler.test.mjs`, `tests/scheduler-sent-lock.test.mjs`.
 - **Adjust a lead time or DD buffer** → math in `lead-times.ts` (`leadDaysFor:147`, `hookkaDDBufferFor:220`); persist via `PUT /api/production/leadtimes`; after config changes fire `POST /recalc-all`. Keep the inline form + `LeadTimeHistoryDialog` in sync.
 - **Add a proposal field / rule** → change `generateProposals` (`lib/schedule-proposals.ts:161`); it must stay read-only. Only extend the writer inside `POST /proposals/approve` (`schedule-proposals.ts:158`). Tables self-apply in `ensureProposalTables` (`:36`).
-- **Add a Planning tab** → add to `TABS` (`index.tsx:198`) + a `{activeTab === "x" && (...)}` block; back it with a thin `app.get` in `planning-schedule.ts` calling a `src/api/lib` helper.
+- **Add a Planning tab** → add to `TABS` (`index.tsx:205`) + a `{activeTab === "x" && (...)}` block; back it with a thin `app.get` in `planning-schedule.ts` calling a `src/api/lib` helper.
 - **Touch MRP** → run/read handlers in `mrp.ts` (run `POST /:536`, reads `:397/:458/:479`); page `mrp.tsx`.
 
 ## Related modules

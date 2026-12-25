@@ -128,7 +128,7 @@ export function OperationsView({
               {loading ? <FrameCard title="Overdue production orders" /> : <OverdueOrdersList orders={production?.orders ?? []} />}
             </div>
             <div id="ops-due-soon" className="scroll-mt-48">
-              {loading ? <FrameCard title="Due soon" /> : <DueSoonWorklist orders={production?.dueSoon3Days ?? []} />}
+              {loading ? <FrameCard title="Due within 3 Days — Early Warning Worklist" /> : <DueSoonWorklist orders={production?.dueSoon3Days ?? []} />}
             </div>
 
         </>
