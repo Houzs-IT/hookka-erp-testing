@@ -25,7 +25,7 @@ import { MobileHeader, ResponsiveGrid } from "../../components";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import {
   baseMembers, departmentsOf, expiryText, fmtDateTime, isExpired, matchesInvite, MEMBER_SORTS, resendUrl, revokeUrl, roleChip,
-  roleFilterCodes, rowsOf, statusCounts, toAccount, UNKNOWN_RESEND, UNKNOWN_REVOKE, USERS_URL, visibleMembers,
+  roleFilterCodes, rowsOf, statusCounts, toAccount, UNKNOWN_RESEND, UNKNOWN_REVOKE, UNKNOWN_INVITE, INVITE_POST_URL, invitePayload, USERS_URL, visibleMembers,
   type Invite, type MemberSort, type StatusChip,
 } from "../../lib/usermgmt-lib";
 import { StateCard, TplDialog, TplSheet, TplStyles, type DialogSpec } from "../threepl/tpl-kit";
@@ -43,7 +43,7 @@ type Dlg = { spec: DialogSpec; busy: boolean; err: string };
 const CHIPS: { k: StatusChip; l: string }[] = [
   { k: "all", l: "All" },
   { k: "active", l: "Active" },
-  { k: "disabled", l: "Disabled" },
+  { k: "disabled", l: "Switched off" },
 ];
 
 export function UserMgmtScreen() {
@@ -178,6 +178,33 @@ export function UserMgmtScreen() {
       busy: false,
       err: "",
       spec: { title, body: `We'll email ${email} again. The link still expires on ${fmtDateTime(expiresAt)}.`, okL: "Resend", icon: Send, onOk: run },
+    });
+  };
+
+  // An expired link cannot be re-sent; a new invite replaces it.
+  const inviteAgain = (x: Invite) => {
+    const title = "Invite again?";
+    const run = async () => {
+      setDlg((d) => (d ? { ...d, busy: true, err: "" } : d));
+      const r = await send(INVITE_POST_URL, "POST", invitePayload({ email: x.email, displayName: x.displayName, role: x.role }));
+      if (!r.ok) {
+        if (r.status === 0) {
+          setDlg((d) => (d ? { ...d, busy: false, err: UNKNOWN_INVITE, spec: { ...d.spec, okL: "Try again" } } : d));
+          return;
+        }
+        void reloadInvites();
+        fatal(title, r.error);
+        return;
+      }
+      closeDlg();
+      setInviteKey(null);
+      await reloadInvites();
+      toast.show(r.data?.emailSent === true ? "New invitation sent" : "Invitation created, but the email was not sent");
+    };
+    setDlg({
+      busy: false,
+      err: "",
+      spec: { title, body: `We'll email ${x.email} a new link that works for 72 hours.`, okL: "Invite again", icon: Send, onOk: run },
     });
   };
 
@@ -381,7 +408,7 @@ export function UserMgmtScreen() {
           <StateCard icon={SearchX} title="No invites match your search" sub="Try another email, name or role." btn="Clear filters" onTap={clearFilters} />
         ) : (
           <>
-            <ListLabel t={`${invList.length} PENDING`} r={notSent ? `${notSent} email${notSent === 1 ? "" : "s"} not sent` : ""} rTone="warn" />
+            <ListLabel t={`${invList.length} INVITE${invList.length === 1 ? "" : "S"}`} r={notSent ? `${notSent} email${notSent === 1 ? "" : "s"} not sent` : ""} rTone="warn" />
             <div style={{ padding: "0 16px" }}>
               <ResponsiveGrid maxColumns={gridMax} gap={8}>
                 {invList.map((x) => <InviteCard key={x.key} x={x} nowMs={nowMs} onOpen={() => setInviteKey(x.key)} />)}
@@ -433,7 +460,7 @@ export function UserMgmtScreen() {
         sub={openInvite ? openInvite.displayName || "No display name" : ""}
         onClose={() => setInviteKey(null)}
         groups={[]}
-        foot={openInvite ? <InviteSheetBody x={openInvite} nowMs={nowMs} onResend={askResend} onRevoke={askRevoke} /> : null}
+        foot={openInvite ? <InviteSheetBody x={openInvite} nowMs={nowMs} onResend={askResend} onRevoke={askRevoke} onInviteAgain={inviteAgain} /> : null}
       />
 
       {formOpen ? <InviteForm accounts={accounts} invites={invites.list} onClose={() => setFormOpen(false)} onSent={onSent} /> : null}
@@ -444,9 +471,10 @@ export function UserMgmtScreen() {
   );
 }
 
-function InviteSheetBody({ x, nowMs, onResend, onRevoke }: {
+function InviteSheetBody({ x, nowMs, onResend, onRevoke, onInviteAgain }: {
   x: Invite; nowMs: number;
   onResend: (key: string, email: string, expiresAt: string) => void; onRevoke: (key: string, email: string) => void;
+  onInviteAgain: (x: Invite) => void;
 }) {
   const expired = isExpired(x.expiresAt, nowMs);
   return (
@@ -469,12 +497,11 @@ function InviteSheetBody({ x, nowMs, onResend, onRevoke }: {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 8 }}>
         <button
           type="button"
-          disabled={expired}
-          onClick={() => onResend(x.key, x.email, x.expiresAt)}
-          style={{ height: 48, borderRadius: 14, border: "none", background: U.grad, color: "#FFFFFF", fontFamily: "inherit", fontSize: 14, fontWeight: 700, cursor: expired ? "default" : "pointer", opacity: expired ? 0.5 : 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 7 }}
+          onClick={() => (expired ? onInviteAgain(x) : onResend(x.key, x.email, x.expiresAt))}
+          style={{ height: 48, borderRadius: 14, border: "none", background: U.grad, color: "#FFFFFF", fontFamily: "inherit", fontSize: 14, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 7 }}
         >
           <Send size={16} strokeWidth={2.1} />
-          Resend email
+          {expired ? "Invite again" : "Resend email"}
         </button>
         <button
           type="button"
@@ -486,7 +513,7 @@ function InviteSheetBody({ x, nowMs, onResend, onRevoke }: {
         </button>
       </div>
       <div style={{ fontSize: 12, color: U.mut, textAlign: "center" }}>
-        {expired ? "This invite has expired. Revoke it, then invite again." : "Resending doesn't change the expiry date."}
+        {expired ? "This invite has expired. Invite again to send a new link." : "Resending doesn't change the expiry date."}
       </div>
     </div>
   );

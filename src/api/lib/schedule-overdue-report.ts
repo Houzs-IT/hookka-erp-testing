@@ -461,7 +461,6 @@ const PAGE_CSS = `
   .print-bar { position: sticky; top: 0; background: #F4EFE3; padding: 8px 12px; border-bottom: 1px solid #E5E1DC; text-align: right; z-index: 10; }
   .print-bar button { padding: 6px 14px; font-size: 10pt; border: 1px solid #1F1D1B; background: #1F1D1B; color: #fff; cursor: pointer; border-radius: 4px; }
   .secondary { color: #6B7280; font-size: 8pt; }
-  .full-link { margin: 8px 0 0; font-size: 10pt; color: #6B5C32; }
   .dept-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
   .dept-filter .chip { font-size: 9pt; padding: 3px 10px; border: 1px solid #E5E1DC; border-radius: 999px; color: #1F1D1B; background: #fff; text-decoration: none; }
   .dept-filter .chip.on { background: #1F1D1B; border-color: #1F1D1B; color: #fff; }
@@ -502,13 +501,9 @@ const PHONE_CSS = `
   }
 `;
 
-// The EMAIL is the summary only: the four top boxes, the department table and
-// one "Show full list" link. Job rows live on the in-app page (the link), which
-// adds a department filter above them. A full day's rows were ~199 KB and Gmail
-// clips past ~102 KB, so the email no longer carries rows at all.
 export function renderScheduleHtml(
   data: ScheduleReport,
-  opts: { email?: boolean; fullListUrl?: string; dept?: string } = {},
+  opts: { dept?: string } = {},
 ): string {
   const { date, totals, byDepartment } = data;
   const longDate = formatDateLong(date);
@@ -529,8 +524,6 @@ export function renderScheduleHtml(
       ? `<h2>Departments</h2>
   <table class="share"><thead><tr><th>Department</th><th>Job cards</th><th>Planned time</th><th>% of planned time</th><th>% of job cards</th></tr></thead><tbody>${shareRows}</tbody></table>`
       : "";
-  const showFull = opts.fullListUrl ? `<a href="${escapeHtml(opts.fullListUrl)}">Show full list</a>` : "Full list in Reports";
-
   // In-app page: department filter as plain links (works without script and
   // in print preview); ?dept= picks one department's section, All shows every one.
   const picked = byDepartment.some((d) => d.code === opts.dept) ? opts.dept : undefined;
@@ -603,9 +596,7 @@ export function renderScheduleHtml(
   const below =
     byDepartment.length === 0
       ? `<p style="text-align:center;padding:30px;color:#9CA3AF;">No job cards scheduled for this date.</p>`
-      : opts.email
-        ? `<p class="full-link">${showFull}</p>`
-        : `${filter}
+      : `${filter}
   ${deptSections}`;
 
   return `<!doctype html>
@@ -617,7 +608,7 @@ export function renderScheduleHtml(
 <style>${PAGE_CSS}${PHONE_CSS}</style>
 </head>
 <body>
-${opts.email ? "" : `<div class="print-bar no-print"><button onclick="window.print()">Print / Save as PDF</button></div>`}
+<div class="print-bar no-print"><button onclick="window.print()">Print / Save as PDF</button></div>
 <div class="page">
   <h1>Production Schedule</h1>
   <div class="meta">${escapeHtml(longDate)} &nbsp;·&nbsp; Hookka Manufacturing ERP</div>
@@ -647,7 +638,6 @@ function formatRM(sen: number): string {
 
 export function renderOverdueHtml(
   data: OverdueReport,
-  opts: { email?: boolean } = {},
 ): string {
   const { date, totals, rows } = data;
   const longDate = formatDateLong(date);
@@ -725,7 +715,7 @@ export function renderOverdueHtml(
 <style>${PAGE_CSS}${PHONE_CSS}</style>
 </head>
 <body>
-${opts.email ? "" : `<div class="print-bar no-print"><button onclick="window.print()">Print / Save as PDF</button></div>`}
+<div class="print-bar no-print"><button onclick="window.print()">Print / Save as PDF</button></div>
 <div class="page">
   <h1>Overdue Report</h1>
   <div class="meta">${escapeHtml(longDate)} &nbsp;·&nbsp; Hookka Manufacturing ERP &nbsp;·&nbsp; sales orders past customer delivery date</div>
@@ -757,48 +747,4 @@ ${opts.email ? "" : `<div class="print-bar no-print"><button onclick="window.pri
 </div>
 </body>
 </html>`;
-}
-
-export function renderScheduleEmailText(data: ScheduleReport): string {
-  const lines: string[] = [];
-  lines.push(`Production Schedule — ${formatDateLong(data.date)}`);
-  lines.push("");
-  lines.push(
-    `${data.totals.jobCards} job cards · ${data.totals.quantity} units · ${formatMinutes(data.totals.prodMinutes)} planned · ${data.totals.departments} departments`,
-  );
-  lines.push("");
-  for (const d of data.byDepartment) {
-    lines.push(
-      `${d.name}: ${d.count} JC · ${d.quantity} units · ${formatMinutes(d.prodMinutes)}`,
-    );
-  }
-  if (data.byDepartment.length === 0) {
-    lines.push("No job cards scheduled today.");
-  }
-  return lines.join("\n");
-}
-
-export function renderOverdueEmailText(data: OverdueReport): string {
-  const lines: string[] = [];
-  lines.push(`Overdue Report — ${formatDateLong(data.date)}`);
-  lines.push("");
-  lines.push(
-    `${data.totals.salesOrders} overdue SOs · ${data.totals.units} units · worst ${data.totals.worstDays}d`,
-  );
-  lines.push("");
-  for (const r of data.rows.slice(0, 15)) {
-    lines.push(
-      `${(r.companySOId || "").padEnd(14)} ${(r.customerName || "").slice(0, 24).padEnd(25)} promise=${r.customerDeliveryDate} overdue=${r.daysOverdue}d`,
-    );
-  }
-  if (data.rows.length === 0) {
-    lines.push(
-      "No overdue sales orders — every customer delivery date is on schedule.",
-    );
-  } else if (data.rows.length > 15) {
-    lines.push(
-      `... (${data.rows.length - 15} more, open the HTML attachment for the full list)`,
-    );
-  }
-  return lines.join("\n");
 }

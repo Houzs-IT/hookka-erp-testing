@@ -47,13 +47,17 @@ compatibility_flags = ["nodejs_compat"]
 # the dept sheets were paying a cold recompute on every open (p50 ~8s, p95 30s
 # = the client abort). Cloudflare fires on time; GitHub stays as a fallback.
 # The heartbeat stays on */30 — scheduled() branches on controller.cron.
+#
+# The */5 tick also starts the ERP's timed jobs (src/jobs.ts).
 [triggers]
 crons = ["*/30 * * * *", "*/5 * * * *"]
 
 # ERP heartbeat endpoint. Plain [vars] (not a secret) so it travels with the
 # deploy. The matching CRON_SECRET is a real secret — set it with
 # `wrangler secret put CRON_SECRET` (same value as the ERP's CRON_SECRET),
-# never here.
+# never here. PUSH_CRON_SECRET (clock reminder) is a second secret, set the same way.
 [vars]
+# Where the timed jobs go. A test copy must change all three.
+ERP_URL = "https://erp.hookka.com"
 HEARTBEAT_URL = "https://erp.hookka.com/api/internal/agents/heartbeat"
 WARM_LISTS_URL = "https://erp.hookka.com/api/internal/warm-lists"

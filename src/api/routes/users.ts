@@ -22,9 +22,11 @@ import { normaliseEmail, normaliseRole, isUniqueViolation } from "../lib/user-in
 import { ensureOrgRoles } from "../lib/ensure-org-roles";
 import { ensureDerivedPermissions } from "../lib/ensure-derived-permissions";
 import { hashPassword } from "../lib/password";
+import { validatePasswordStrength } from "../lib/password-strength";
 import { inviteEmailTemplate, sendMail } from "../lib/email";
 import { enqueueEmail } from "../lib/email-outbox";
 import { emitAudit, viaConnector } from "../lib/audit";
+import { clearLoginRateLimitsStartingWith } from "../lib/rate-limit";
 import { hashResetToken } from "../lib/reset-token";
 import {
   provisionPersonalMailbox,
@@ -281,11 +283,10 @@ app.post("/", async (c) => {
     // (the password-reset flow, SET_PASSWORD_TTL_MS). The AI connector can
     // never send a password, so this is the only way it creates an account.
     const setPasswordLink = password === undefined || password === null || password === "";
-    if (!setPasswordLink && (typeof password !== "string" || password.length < 6)) {
-      return c.json(
-        { success: false, error: "password must be at least 6 characters" },
-        400,
-      );
+    if (!setPasswordLink) {
+      if (typeof password !== "string") return c.json({ success: false, error: "The password is not readable. Type it again." }, 400);
+      const strength = validatePasswordStrength(password, newEmail);
+      if (!strength.ok) return c.json({ success: false, error: strength.error ?? "Password too weak" }, 400);
     }
 
     const existing = await c.var.DB.prepare(
@@ -461,7 +462,7 @@ app.put("/:id", async (c) => {
         {
           success: false,
           error: wantsDisable
-            ? "You can't disable your own account."
+            ? "You can't switch off your own account."
             : "You can't remove Super Admin from your own account.",
         },
         400,
@@ -483,7 +484,7 @@ app.put("/:id", async (c) => {
           {
             success: false,
             error: wantsDisable
-              ? "You can't disable the last active Super Admin."
+              ? "You can't switch off the last active Super Admin."
               : "You can't demote the last active Super Admin.",
           },
           400,
@@ -580,8 +581,8 @@ app.put("/:id", async (c) => {
           {
             success: false,
             error: justDisabled
-              ? "Nothing was changed: the account's mailbox access could not be closed, so the account was not disabled and no other field was saved. Try again."
-              : `Nothing was changed: the account was not re-enabled because its mailbox access could not be given back${r.mailboxes.length ? ` (${r.mailboxes.join(", ")})` : ""}. Try again.`,
+              ? "Nothing was changed: the account's mailbox access could not be closed, so the account was not switched off and no other field was saved. Try again."
+              : `Nothing was changed: the account was not switched on again because its mailbox access could not be given back${r.mailboxes.length ? ` (${r.mailboxes.join(", ")})` : ""}. Try again.`,
           },
           500,
         );
@@ -617,6 +618,13 @@ app.put("/:id", async (c) => {
       .first<UserRow>();
     if (!updated) {
       return c.json({ success: false, error: "User vanished" }, 500);
+    }
+
+    // The old address is told once when the sign-in email changes, so a change
+    // nobody asked for is noticed by the person it concerns.
+    const oldEmail = String(existing.email ?? "");
+    if (oldEmail && oldEmail.toLowerCase() !== String(merged.email).toLowerCase()) {
+      await sendEmailChangedNotice(c, oldEmail, String(merged.email));
     }
 
     // Audit emit (P3.4) — only fires when the role actually changed.
@@ -727,7 +735,7 @@ app.delete("/:id", async (c) => {
   ).get("userId");
   if (callerId && callerId === id) {
     return c.json(
-      { success: false, error: "You can't delete your own account." },
+      { success: false, error: "You can't switch off your own account." },
       400,
     );
   }
@@ -741,7 +749,7 @@ app.delete("/:id", async (c) => {
       return c.json(
         {
           success: false,
-          error: "You can't delete the last active Super Admin.",
+          error: "You can't switch off the last active Super Admin.",
         },
         400,
       );
@@ -797,13 +805,6 @@ app.post("/:id/reset-password", async (c) => {
       400,
     );
   }
-  if (newPassword.length < 6) {
-    return c.json(
-      { success: false, error: "newPassword must be at least 6 characters" },
-      400,
-    );
-  }
-
   const existing = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
     .bind(id)
     .first<UserRow>();
@@ -811,15 +812,26 @@ app.post("/:id/reset-password", async (c) => {
     return c.json({ success: false, error: "User not found" }, 404);
   }
 
+  const strength = validatePasswordStrength(newPassword, existing.email);
+  if (!strength.ok) {
+    return c.json({ success: false, error: strength.error ?? "Password too weak" }, 400);
+  }
+
   const newHash = await hashPassword(newPassword);
+  // Someone else chose this password, so the person is asked to change it at
+  // their next sign-in (not when an admin resets their own).
+  const callerId = (c as unknown as { get: (k: string) => string | undefined }).get("userId");
+  await ensureUserOrgColumns(c.var.DB);
   // Also purge sessions (DB + KV cache) — force the user to log in again
   // with the new password instead of riding the old token for 5 minutes.
   const { purgeUserSessions } = await import("../lib/auth-middleware");
   await c.var.DB
-    .prepare("UPDATE users SET passwordHash = ? WHERE id = ?")
-    .bind(newHash, id)
+    .prepare("UPDATE users SET passwordHash = ?, must_change_password = ? WHERE id = ?")
+    .bind(newHash, callerId !== id, id)
     .run();
   await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
+  // The new password works at once, even after too many wrong tries.
+  await clearLoginRateLimitsStartingWith(c, `${existing.email.toLowerCase()}:`);
 
   return c.json({ success: true });
 });
@@ -829,9 +841,20 @@ app.post("/:id/reset-password", async (c) => {
 // live in routes/auth.ts because they run without a bearer token.
 // ---------------------------------------------------------------------------
 
-function publicInvite(row: InviteWithInviterRow) {
+/**
+ * An invite row as the API hands it out.
+ *
+ * `withToken` is REQUIRED, not optional, and that is deliberate: the token IS
+ * the credential — on its own it creates the account with the role the invite
+ * carries, Super Admin included. Every other route in this file that can mint
+ * or re-send that credential (create, resend, revoke, reset-password, disable,
+ * delete) is Super-Admin-only. A caller who may not re-send an invite has no
+ * business holding the link to it, so the decision has to be made explicitly at
+ * every call site rather than defaulting to "include it".
+ */
+function publicInvite(row: InviteWithInviterRow, withToken: boolean) {
   return {
-    token: row.token,
+    ...(withToken ? { token: row.token } : {}),
     email: row.email,
     role: row.role,
     displayName: row.displayName ?? "",
@@ -918,6 +941,25 @@ async function sendSetPasswordLink(
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "the email could not be sent" };
+  }
+}
+
+async function sendEmailChangedNotice(
+  c: Parameters<typeof enqueueEmail>[0],
+  oldEmail: string,
+  newEmail: string,
+): Promise<void> {
+  const env = c.env as { RESEND_API_KEY?: string; BREVO_API_KEY?: string; RESEND_FROM_EMAIL?: string };
+  const from = env.RESEND_FROM_EMAIL || "Hookka Manufacturing ERP <noreply@hookka.com>";
+  const subject = "Your Hookka ERP sign-in email was changed";
+  const text = `The sign-in email for your Hookka ERP account was changed from ${oldEmail} to ${newEmail}. Sign in with the new address from now on.\n\nIf you did not expect this, tell your administrator.`;
+  const mail = { to: oldEmail, subject, text, html: `<p>${escHtml(text).replace(/\n\n/g, "</p><p>")}</p>` };
+  try {
+    if ((env.RESEND_API_KEY || env.BREVO_API_KEY) && (await sendMail(env, from, mail)).ok) return;
+    await enqueueEmail(c, mail);
+  } catch (e) {
+    // The change is saved; a failed notice must not undo it.
+    console.error("[users] email-changed notice failed:", e);
   }
 }
 
@@ -1011,15 +1053,21 @@ app.post("/invite", async (c) => {
     const trimmedEmail = em.value;
     const nowIso = new Date().toISOString();
 
-    // Collision: existing active user with this email?
+    // Collision: any account with this email, switched off or not. An invite
+    // for it could never be accepted, so say so now and what to do instead.
     const existingUser = await c.var.DB.prepare(
-      "SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND isActive = 1 LIMIT 1",
+      "SELECT id, isActive FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1",
     )
       .bind(trimmedEmail)
-      .first<{ id: string }>();
+      .first<{ id: string; isActive: number }>();
     if (existingUser) {
       return c.json(
-        { success: false, error: "A user with this email already exists" },
+        {
+          success: false,
+          error: existingUser.isActive
+            ? "A user with this email already exists"
+            : "This person already has an account that is switched off. Do not invite them: switch the account on in the Users list, then use Reset password if they forgot it.",
+        },
         409,
       );
     }
@@ -1161,11 +1209,18 @@ app.post("/invite", async (c) => {
   }
 });
 
-// GET /api/users/invites — list pending (unaccepted, unexpired) invites
+// GET /api/users/invites — list unaccepted invites, expired ones included (the
+// screen marks them Expired and offers "Invite again")
 app.get("/invites", async (c) => {
   const denied = await requirePermission(c, "users", "read");
   if (denied) return denied;
-  const nowIso = new Date().toISOString();
+  // Who is invited, as what, and when it lapses is list data: users:read is the
+  // right bar for it. The LINK is not list data — it is the credential, and it
+  // goes only to a caller who could re-send that same invite anyway, which is
+  // the Super-Admin bar POST /invites and /invites/:token/resend already carry.
+  // requireSuperAdmin returns a Response when it refuses; here a refusal is not
+  // an error, it just means this caller sees the list without the links.
+  const mayHoldTheLink = !requireSuperAdmin(c);
   const res = await c.var.DB.prepare(
     `SELECT i.*,
             u.displayName AS "inviterDisplayName",
@@ -1173,12 +1228,10 @@ app.get("/invites", async (c) => {
        FROM user_invites i
        LEFT JOIN users u ON u.id = i.invitedBy
       WHERE i.acceptedAt IS NULL
-        AND i.expiresAt > ?
       ORDER BY i.createdAt DESC`,
   )
-    .bind(nowIso)
     .all<InviteWithInviterRow>();
-  const data = (res.results ?? []).map(publicInvite);
+  const data = (res.results ?? []).map((row) => publicInvite(row, mayHoldTheLink));
   return c.json({ success: true, data });
 });
 

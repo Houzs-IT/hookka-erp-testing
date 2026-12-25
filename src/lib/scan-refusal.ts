@@ -10,11 +10,13 @@ type ScanRefusal = {
   data?: { jobCard?: unknown };
 };
 
-/** The server's answer. Only a request that got no answer is a network error. */
+/**
+ * The server's answer. When none came back (status 0), e.message says the scan
+ * may already be recorded: "try again" would be wrong, because the same worker
+ * is then refused and the next one would be booked as the second person.
+ */
 export function refusedScan(e: unknown): ScanRefusal {
-  if (!(e instanceof FetchJsonError) || e.status === 0) {
-    return { success: false, error: "Network error. Please try again." };
-  }
+  if (!(e instanceof FetchJsonError)) throw e;
   // e.message is the server's sentence, with technical text already replaced.
   return { ...(e.body as object | undefined), success: false, error: e.message };
 }

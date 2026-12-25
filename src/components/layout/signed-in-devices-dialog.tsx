@@ -144,7 +144,7 @@ export function SignedInDevicesDialog({ onClose }: { onClose: () => void }) {
             <h3 className="text-base font-semibold text-[#1F1D1B]">Signed-in devices</h3>
             <p className="mt-1 text-xs text-[#6B7280]">
               Where your account is signed in right now. If you do not recognise a device, sign it out
-              and change your password.
+              and change your password (Profile in the top menu, or More on a phone).
             </p>
           </div>
           <button

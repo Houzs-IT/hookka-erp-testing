@@ -98,7 +98,7 @@ t("the packing sticker names the customer who got the piece, not the stock order
   db.raw.exec("UPDATE sales_orders SET hub_name = 'Cust KL' WHERE id = 'a'");
   await save(call, [BED]);
   const piece = live(db, "a")[0];
-  db.raw.exec("CREATE TABLE IF NOT EXISTS consignment_orders (id TEXT, hub_name TEXT, customer_name TEXT)");
+  db.raw.exec("CREATE TABLE IF NOT EXISTS consignment_orders (id TEXT, hub_name TEXT, customer_name TEXT, customer_id TEXT)");
   if (!all(db, "PRAGMA table_info(fg_units)").some((c) => c.name === "org_id")) db.raw.exec("ALTER TABLE fg_units ADD COLUMN org_id TEXT DEFAULT 'hookka'");
   const { Hono } = await import("hono");
   const { default: units } = await import("../src/api/routes/fg-units.ts");

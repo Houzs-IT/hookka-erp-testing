@@ -21,6 +21,7 @@ import { ensurePayrollTaxColumns } from "../lib/payroll-tax-columns";
 import { effectiveSalarySenForMonth } from "../../lib/labor-engine";
 import { emitAudit } from "../lib/audit";
 import { hashPin } from "../lib/auth-utils";
+import { clearWorkerSignInBlock } from "../lib/rate-limit";
 import { todayYmdMY } from "../../lib/utils";
 import { ensureHrmsColumns, normalizeHrmsEmployeeNo } from "../lib/ensure-hrms-columns";
 
@@ -844,10 +845,21 @@ app.put("/:id", async (c) => {
     const wasHelper = Boolean(existing.isHelper ?? existing.is_helper ?? false);
     const isHelperNow = merged.isHelper === true || merged.isHelper === 1;
     if (wasHelper !== isHelperNow) {
+      // The worker's own phone keeps copies too: History, and My Pay's allowance.
       try {
         await c.var.DB.prepare("DELETE FROM dashboard_feed_snapshot WHERE org_id = ?").bind(getOrgId(c)).run();
       } catch {
         // No snapshot table yet (cold isolate) — nothing saved to drop.
+      }
+      try {
+        await c.var.DB.prepare("DELETE FROM worker_history_snapshot").run();
+      } catch {
+        // Same: the table appears with the worker phone's first read.
+      }
+      try {
+        await c.var.DB.prepare("DELETE FROM worker_payslips_snapshot").run();
+      } catch {
+        // Same: the table appears with the worker phone's first read.
       }
     }
 
@@ -1149,6 +1161,9 @@ app.post("/:id/set-pin", async (c) => {
     .bind(worker.id)
     .run();
 
+  // The new PIN works at once, even after too many wrong tries.
+  await clearWorkerSignInBlock(c, worker.empNo);
+
   // Audit row — record that the PIN was reset by an admin. The cleartext PIN
   // is intentionally NOT stored on the audit row; only the fact of the reset.
   await emitAudit(c, {
@@ -1233,6 +1248,7 @@ app.post("/bulk-generate-pins", async (c) => {
     await c.var.DB.prepare("DELETE FROM worker_tokens WHERE workerId = ?")
       .bind(t.id)
       .run();
+    await clearWorkerSignInBlock(c, t.empNo);
     generated.push({
       workerId: t.id,
       empNo: t.empNo,

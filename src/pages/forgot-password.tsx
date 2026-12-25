@@ -26,10 +26,11 @@ export default function ForgotPasswordPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: email.trim() }),
       });
-      // The endpoint always returns 200 (anti-enumeration). Only show
-      // an error if the network actually failed.
+      // The endpoint answers 200 whether or not the account exists. Anything
+      // else (too many tries, for one) carries its own sentence.
       if (!res.ok) {
-        setErrorMsg("Could not reach the server. Try again in a moment.");
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        setErrorMsg(json.error || "Could not reach the server. Try again in a moment.");
       } else {
         setSubmitted(true);
       }

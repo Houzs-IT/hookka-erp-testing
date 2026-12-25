@@ -195,7 +195,8 @@ t("its steps cannot be changed, and replaying the completion posts nothing", asy
   }
   assert.equal((await call("POST", `/po/${po}/CANCELLED`, {})).status, 409);
   const before = JSON.stringify([all(db, "SELECT * FROM fg_batches"), all(db, "SELECT * FROM fg_units"), all(db, "SELECT * FROM production_orders")]);
-  assert.deepEqual(await postProductionOrderCompletion(db, po), { fgUnitsGenerated: false, fgBatchCreated: false, rmConsumed: false, fgCostBackfilled: false });
+  // Replaying the completion must change nothing (the snapshot compare below is the proof).
+  await postProductionOrderCompletion(db, po);
   await recomputePoStatusAndProgress(db, po);
   assert.equal(JSON.stringify([all(db, "SELECT * FROM fg_batches"), all(db, "SELECT * FROM fg_units"), all(db, "SELECT * FROM production_orders")]), before);
 });

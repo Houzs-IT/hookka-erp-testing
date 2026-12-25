@@ -14,6 +14,7 @@ import {
   ModuleGroupList,
   DesktopAppLink,
   SignedInDevicesCard,
+  ChangePasswordCard,
 } from "../components";
 import { visibleModuleGroups, withMenuBadges, withRoleGates } from "../nav";
 import { useMenuBadges } from "../lib/use-menu-badges";
@@ -31,6 +32,7 @@ export default function MobileMore() {
       <div style={{ padding: "12px 18px 0", display: "grid", gap: 0 }}>
         <ProfileCard />
         <ThemeToggleCard />
+        <ChangePasswordCard />
         <SignedInDevicesCard />
         <InstallAppCard />
         <ModuleGroupList

@@ -1,9 +1,6 @@
 // ---------------------------------------------------------------------------
 // po-cost-cascade.ts — Track F cost cascade on Production Order completion.
 //
-// When a PO reaches COMPLETED, three cost-side things must happen AFTER the
-// fg_batches row is created by postProductionOrderCompletion():
-//
 //   F1. RM consumption (FIFO):
 //       - Resolve BOM for PO.productId via bom_versions.tree (JSON) — we
 //         walk the tree and collect every node's materials[] entry. If no
@@ -25,24 +22,7 @@
 //         via the shared labor engine.
 //       - Idempotent per jobCardId — we key by refType='JOB_CARD', refId=jc.id.
 //
-//   F3. FG batch cost backfill:
-//       - Sum all RM_ISSUE + LABOR_POSTED totalCostSen for this PO, write
-//         them back into fg_batches.{materialCostSen, laborCostSen,
-//         unitCostSen} and emit the single FG_COMPLETED cost_ledger entry.
-//       - Idempotent: bail if an FG_COMPLETED row already exists for the PO.
-//
-//   F4. WIP component tracking (light placeholder):
-//       - Emits one WIP_COMPLETED cost_ledger entry summarising the FG qty.
-//         Real WIP inventory deducts / layer creation is deferred
-//         (TODO(wip-phase-2)).
-//       - Idempotent by refType='PRODUCTION_ORDER' + WIP_COMPLETED row check.
-//
-// SCHEMA NOTE
-//   cost_ledger.type CHECK constraint allows (post-migration-0011):
-//     RM_RECEIPT / RM_ISSUE / LABOR_POSTED / FG_COMPLETED / FG_DELIVERED /
-//     ADJUSTMENT / WIP_COMPLETED. F4 uses WIP_COMPLETED directly.
-//     Legacy pre-0011 rows may still exist as ADJUSTMENT with a
-//     "WIP_COMPLETED" notes prefix — the idempotency check covers both.
+// FG batch cost and the WIP_COMPLETED marker: fg-completion.ts.
 // ---------------------------------------------------------------------------
 import { deadStockOrdersAmong } from "./dead-stock-marks";
 import { fifoConsume, QTY_EPSILON } from "../../lib/costing";
@@ -308,7 +288,7 @@ function collectTreeMaterials(
 // Optional read-through cache for BULK callers (the MRP walks ~500 production
 // orders in one request). Every map is pre-loaded once by the caller; a miss
 // in a provided map means "no such row" (no DB fallback), so a cached run
-// issues no per-PO queries for these four tables. Single-PO callers (the
+// issues no per-PO queries for these tables. Single-PO callers (the
 // consume path) pass nothing and behave exactly as before.
 export type BomResolveCache = {
   versionsByProductId: Map<string, BomVersionRow>;
@@ -317,9 +297,21 @@ export type BomResolveCache = {
   rmByItemCode: Map<string, Record<string, unknown>>;
   rmByDescriptionLower: Map<string, Record<string, unknown>>;
   kitsByParent: Map<string, Record<string, unknown>[]>;
+  componentsByProductId: Map<string, BomComponentRow[]>;
+  variantsConfig: string | null;
 };
 
-/** `only`: read the BOMs of these products and no others. */
+const BOM_COMPONENT_COLUMNS = "id, productId, materialCategory, materialName, qtyPerUnit, unit, wastePct";
+
+async function loadVariantsConfig(db: D1Database): Promise<string | null> {
+  const row = await db
+    .prepare("SELECT value FROM kv_config WHERE key = ?")
+    .bind("variants-config")
+    .first<{ value: string }>();
+  return row?.value ?? null;
+}
+
+/** `only`: read the BOMs of these products and no others (scan-bulk). */
 export async function loadBomResolveCache(
   db: D1Database,
   only?: { productCodes: string[]; productIds: string[] },
@@ -327,7 +319,7 @@ export async function loadBomResolveCache(
   const list = (n: number) => Array(Math.max(1, n)).fill("?").join(", ");
   const codes = only && (only.productCodes.length > 0 ? only.productCodes : [""]);
   const ids = only && (only.productIds.length > 0 ? only.productIds : [""]);
-  const [vers, tpls, rms] = await Promise.all([
+  const [vers, tpls, rms, comps, variantsConfig, kitsByParent] = await Promise.all([
     db
       .prepare(
         "SELECT id, productId, productCode, status, tree FROM bom_versions WHERE status = 'ACTIVE'" +
@@ -344,6 +336,9 @@ export async function loadBomResolveCache(
       .bind(...(codes ?? []))
       .all<{ id: string; productCode: string | null; wipComponents: string | null }>(),
     db.prepare("SELECT * FROM raw_materials").all<Record<string, unknown>>(),
+    db.prepare(`SELECT ${BOM_COMPONENT_COLUMNS} FROM bom_components`).all<BomComponentRow>(),
+    loadVariantsConfig(db),
+    loadAllKits(db),
   ]);
   const cache: BomResolveCache = {
     versionsByProductId: new Map(),
@@ -351,8 +346,15 @@ export async function loadBomResolveCache(
     templatesByProductCode: new Map(),
     rmByItemCode: new Map(),
     rmByDescriptionLower: new Map(),
-    kitsByParent: new Map(),
+    kitsByParent,
+    componentsByProductId: new Map(),
+    variantsConfig,
   };
+  for (const line of comps.results ?? []) {
+    const lines = cache.componentsByProductId.get(line.productId);
+    if (lines) lines.push(line);
+    else cache.componentsByProductId.set(line.productId, [line]);
+  }
   for (const v of vers.results ?? []) {
     if (v.productId && !cache.versionsByProductId.has(v.productId)) cache.versionsByProductId.set(v.productId, v);
     if (v.productCode && !cache.versionsByProductCode.has(v.productCode)) cache.versionsByProductCode.set(v.productCode, v);
@@ -370,7 +372,6 @@ export async function loadBomResolveCache(
     const desc = String(r.description ?? "").toLowerCase();
     if (desc && !cache.rmByDescriptionLower.has(desc)) cache.rmByDescriptionLower.set(desc, r);
   }
-  cache.kitsByParent = await loadAllKits(db);
   return cache;
 }
 
@@ -438,7 +439,7 @@ async function resolveBomMaterialsRaw(
       const parsed = JSON.parse(version.tree);
       const acc: MaterialLine[] = [];
       collectTreeMaterials(parsed, acc, dims);
-      if (acc.length > 0) return await substituteAutoDetectMaterials(db, acc, po);
+      if (acc.length > 0) return await substituteAutoDetectMaterials(db, acc, po, cache);
     } catch {
       // fall through to bom_templates
     }
@@ -494,7 +495,7 @@ async function resolveBomMaterialsRaw(
             : undefined;
           collectTreeMaterials(root, acc, dims, owner);
         }
-        if (acc.length > 0) return await substituteAutoDetectMaterials(db, acc, po);
+        if (acc.length > 0) return await substituteAutoDetectMaterials(db, acc, po, cache);
       } catch {
         // fall through to bom_components
       }
@@ -503,13 +504,14 @@ async function resolveBomMaterialsRaw(
 
   // Fallback: bom_components table (flat list keyed by productId).
   if (po.productId) {
-    const bcRes = await db
-      .prepare(
-        "SELECT id, productId, materialCategory, materialName, qtyPerUnit, unit, wastePct FROM bom_components WHERE productId = ?",
-      )
-      .bind(po.productId)
-      .all<BomComponentRow>();
-    const rows = bcRes.results ?? [];
+    const rows = cache
+      ? cache.componentsByProductId.get(po.productId) ?? []
+      : (
+          await db
+            .prepare(`SELECT ${BOM_COMPONENT_COLUMNS} FROM bom_components WHERE productId = ?`)
+            .bind(po.productId)
+            .all<BomComponentRow>()
+        ).results ?? [];
     if (rows.length > 0) {
       return rows.map((r) => ({
         code: r.materialName,
@@ -548,15 +550,13 @@ async function resolveBoundLegSku(
   db: D1Database,
   itemCategory: string | null,
   legHeightInches: number,
+  cache?: BomResolveCache,
 ): Promise<string | null> {
-  const row = await db
-    .prepare("SELECT value FROM kv_config WHERE key = ?")
-    .bind("variants-config")
-    .first<{ value: string }>();
-  if (!row?.value) return null;
+  const config = cache ? cache.variantsConfig : await loadVariantsConfig(db);
+  if (!config) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(row.value);
+    parsed = JSON.parse(config);
   } catch {
     return null;
   }
@@ -600,13 +600,14 @@ async function substituteAutoDetectMaterials(
   db: D1Database,
   lines: MaterialLine[],
   po: ProductionOrderRow,
+  cache?: BomResolveCache,
 ): Promise<MaterialLine[]> {
   // Resolve the explicit leg SKU binding ONCE — po is fixed, and a BOM can
   // carry more than one LEG line (nested WIPs), so we avoid re-reading
   // kv_config per line.
   const boundLegSku =
     po.legHeightInches != null && po.legHeightInches > 0
-      ? await resolveBoundLegSku(db, po.itemCategory, po.legHeightInches)
+      ? await resolveBoundLegSku(db, po.itemCategory, po.legHeightInches, cache)
       : null;
 
   const out: MaterialLine[] = [];
@@ -715,7 +716,7 @@ async function resolveRmFromBom(
   return null;
 }
 
-function genLedgerId(prefix: string): string {
+export function genLedgerId(prefix: string): string {
   return `cl-${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
@@ -742,14 +743,13 @@ const HARDCODED_FILLER_SHEET = { length: 96, width: 48 };
 async function loadSheetDefaults(
   db: D1Database,
 ): Promise<Record<string, { length: number; width: number }>> {
+  return parseSheetDefaults(await loadVariantsConfig(db).catch(() => null));
+}
+function parseSheetDefaults(variantsConfig: string | null): Record<string, { length: number; width: number }> {
   const out: Record<string, { length: number; width: number }> = {};
   try {
-    const row = await db
-      .prepare("SELECT value FROM kv_config WHERE key = ?")
-      .bind("variants-config")
-      .first<{ value: string }>();
-    if (row?.value) {
-      const parsed = JSON.parse(row.value) as {
+    if (variantsConfig) {
+      const parsed = JSON.parse(variantsConfig) as {
         sheetDefaults?: Record<string, { length?: unknown; width?: unknown }>;
       };
       const sd = parsed?.sheetDefaults;
@@ -1103,10 +1103,8 @@ export type ConsumeReads = {
 };
 
 export async function loadConsumeSettings(db: D1Database): Promise<Pick<ConsumeReads, "mode" | "bom">> {
-  return {
-    mode: await getRmConsumptionMode(db),
-    bom: { cache: await loadBomResolveCache(db), sheetDefaults: await loadSheetDefaults(db) },
-  };
+  const [mode, cache] = await Promise.all([getRmConsumptionMode(db), loadBomResolveCache(db)]);
+  return { mode, bom: { cache, sheetDefaults: parseSheetDefaults(cache.variantsConfig) } };
 }
 
 export type ConsumeResult = {
@@ -1121,6 +1119,8 @@ export type ConsumeResult = {
 export type ConsumeAsk = {
   poId: string;
   jobCard: { id: string; wipKey?: string | null; departmentCode?: string | null } | null;
+  /** Used instead of the order's own completedDate. */
+  ledgerDate?: string | null;
 };
 
 // Per-WIP deduction (owner 2026-11-23): a job card takes only the BOM lines
@@ -1144,6 +1144,15 @@ type OpenAsk = {
 };
 
 const MAX_TAKE_ATTEMPTS = 3;
+// Postgres allows 65,534 parameters a statement, SQLite (the tests) 32,766; the
+// widest row here has 9.
+const INSERT_ROWS = 3500;
+/** One INSERT per INSERT_ROWS rows. `row` is the SQL of one row's values. */
+const insertRows = (db: D1Database, into: string, row: string, rows: unknown[][]): D1PreparedStatement[] =>
+  Array.from({ length: Math.ceil(rows.length / INSERT_ROWS) }, (_, n) => {
+    const part = rows.slice(n * INSERT_ROWS, (n + 1) * INSERT_ROWS);
+    return db.prepare(`INSERT INTO ${into} VALUES ${part.map(() => row).join(", ")}`).bind(...part.flat());
+  });
 
 /**
  * Take the raw material of many finished cards / orders out of stock, FIFO, in
@@ -1174,7 +1183,7 @@ export async function consumeRawMaterials(
 
   const deadStock = await deadStockOrdersAmong(db, poIds);
   const open: OpenAsk[] = [];
-  for (const [index, { poId, jobCard }] of asks.entries()) {
+  for (const [index, { poId, jobCard, ledgerDate }] of asks.entries()) {
     if (state.get(poId)?.legacyConsumed) continue;
     // SELECT * — the Repair-Scope column is runtime-added (BUG-2026-06-10-001);
     // read dual-key in computeRequiredLines.
@@ -1200,7 +1209,7 @@ export async function consumeRawMaterials(
       continue;
     }
     const lines = (await computeRequiredLines(db, po, reads?.bom)).filter((l) => takesLine(jobCard, l));
-    open.push({ index, po, jobCardId: jobCard?.id ?? null, lines });
+    open.push({ index, po: ledgerDate ? { ...po, completedDate: ledgerDate } : po, jobCardId: jobCard?.id ?? null, lines });
   }
 
   for (let attempt = 1; ; attempt++) {
@@ -1225,15 +1234,16 @@ export async function consumeRawMaterials(
     if (taking.length === 0) return results;
 
     const taken = await planFifo(db, taking);
-    const marks = [...slices.values()];
+    // Sorted: two saves that claim the same slices wait in turn, no deadlock.
+    const marks = [...slices].sort(([a], [b]) => a.localeCompare(b)).map(([, mark]) => mark);
     try {
       await db.batch([
-        db
-          .prepare(
-            `INSERT INTO rm_consume_marks (id, po_id, wip_key, dept_code, job_card_id, created_at)
-             VALUES ${marks.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")}`,
-          )
-          .bind(...marks.flat()),
+        ...insertRows(
+          db,
+          "rm_consume_marks (id, po_id, wip_key, dept_code, job_card_id, created_at)",
+          "(?, ?, ?, ?, ?, ?)",
+          marks,
+        ),
         ...taken.statements,
       ]);
     } catch (err) {
@@ -1337,19 +1347,13 @@ async function planFifo(
     .filter(([, before, after]) => before !== after)
     .sort(([a], [b]) => String(a).localeCompare(String(b)));
   const balances = [...consumedByRm].sort(([a], [b]) => a.localeCompare(b));
-  const statements: D1PreparedStatement[] = [];
-  if (ledger.length > 0) {
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO cost_ledger
-             (id, date, type, itemType, itemId, batchId, qty, direction,
-              unitCostSen, totalCostSen, refType, refId, notes)
-           VALUES ${ledger.map(() => "(?, ?, 'RM_ISSUE', 'RM', ?, ?, ?, 'OUT', ?, ?, 'PRODUCTION_ORDER', ?, ?)").join(", ")}`,
-        )
-        .bind(...ledger.flat()),
-    );
-  }
+  const statements = insertRows(
+    db,
+    `cost_ledger (id, date, type, itemType, itemId, batchId, qty, direction,
+                  unitCostSen, totalCostSen, refType, refId, notes)`,
+    "(?, ?, 'RM_ISSUE', 'RM', ?, ?, ?, 'OUT', ?, ?, 'PRODUCTION_ORDER', ?, ?)",
+    ledger,
+  );
   if (moved.length > 0) {
     statements.push(
       db
@@ -1521,15 +1525,14 @@ export async function consumeRawMaterialsForJobCard(
   return result;
 }
 
-// Whole-PO deduction of everything NOT yet deducted. Safety net at PO
-// COMPLETED (fg-completion) and the import-completion repair tool: a slice
-// whose job card never fired (e.g. dept not built as a card) still leaves
-// stock once the order is finished. Already-deducted slices and legacy POs are
-// skipped, so this never double-deducts.
+// Whole-PO deduction of everything NOT yet deducted, for the import-completion
+// repair tool. (PO completion does the same for all its orders at once, through
+// consumeRawMaterials: a slice whose job card never fired still leaves stock.)
+// Already-deducted slices and legacy POs are skipped, so this never double-deducts.
 export async function consumeRawMaterialsForPO(
   db: D1Database,
   poId: string,
-  opts?: { forceLive?: boolean; reads?: ConsumeReads },
+  opts?: { forceLive?: boolean },
 ): Promise<ConsumeResult> {
   const [result] = await consumeRawMaterials(db, [{ poId, jobCard: null }], opts);
   return result;

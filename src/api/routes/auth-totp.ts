@@ -277,7 +277,7 @@ app.post("/login-verify", async (c) => {
     return c.json({ success: false, error: "Invalid credentials" }, 401);
   }
   if (user.isActive !== 1) {
-    return c.json({ success: false, error: "Account disabled" }, 403);
+    return c.json({ success: false, error: "Your account is switched off. Ask your administrator." }, 403);
   }
 
   const trimmed = code.trim().toUpperCase();

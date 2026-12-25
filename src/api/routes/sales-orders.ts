@@ -2896,7 +2896,7 @@ app.post("/:id/confirm", async (c) => {
   }
   // Every piece may already be finished: the order is then ready to ship.
   if (deadStockTaken > 0) {
-    await cascadePoCompletionToSO(fresh, id);
+    await cascadePoCompletionToSO(fresh, [id]);
     await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
   }
 
@@ -4561,7 +4561,7 @@ app.put("/:id", async (c) => {
     await fresh.batch(statements);
     // Every piece may already be finished: the order is then ready to ship.
     if (deadStockTaken > 0) {
-      await cascadePoCompletionToSO(fresh, id);
+      await cascadePoCompletionToSO(fresh, [id]);
       await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
       await bumpPoListCacheVersion(c, getOrgId(c));
     }
@@ -4733,7 +4733,7 @@ app.put("/:id", async (c) => {
             throw e;
           }
           createdProductionOrders = built.created;
-          if (plan.deadStockTaken > 0) await cascadePoCompletionToSO(fresh, id);
+          if (plan.deadStockTaken > 0) await cascadePoCompletionToSO(fresh, [id]);
           if (heldBack.held.length > 0 || plan.deadStockTaken > 0) {
             await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
             await bumpPoListCacheVersion(c, getOrgId(c));

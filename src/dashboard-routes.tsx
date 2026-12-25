@@ -159,6 +159,7 @@ const ForecastPnl = lazy(() => import('./pages/forecast'))
 const FinanceDashboard = lazy(() => import('./pages/finance-dashboard'))
 const BoardReport = lazy(() => import('./pages/board-report'))
 const DailyReport = lazy(() => import('./pages/daily-report'))
+const ReportNotice = lazy(() => import('./pages/report-notice'))
 const Notifications = lazy(() => import('./pages/notifications'))
 // Announcements — office posts that every worker sees on their phone home
 // screen (worker portal). Admin-gated by the API (requirePermission); the
@@ -528,6 +529,7 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
   { path: '/board-report', element: <S><BoardReport /></S> },
   // Daily Report — process / SOP exceptions ("what needs attention today").
   { path: '/daily-report', element: <S><DailyReport /></S> },
+  { path: '/reports/daily', element: <S><ReportNotice /></S> },
   { path: '/notifications', element: <S><Notifications /></S> },
   // Announcements — post a notice that shows on every worker's phone.
   { path: '/announcements', element: <S><Announcements /></S> },
@@ -553,7 +555,7 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
     ),
   },
 
-  // Email Reports (BUG-36) — daily report PICs. SUPER_ADMIN: the lists are staff emails.
+  // Report Notices (BUG-36) — daily report PICs. SUPER_ADMIN: the lists are staff emails.
   {
     path: '/settings/email-reports',
     element: (

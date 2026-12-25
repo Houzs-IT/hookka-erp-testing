@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
-// mcp-proactive.ts — AI Connector round 4d: the morning brief email (D1) and
-// urgent alerts (D2). docs/plans/mcp-connector.md §3f.
+// mcp-proactive.ts — AI Connector round 4d: the morning brief (D1) and
+// urgent alerts (D2), each a notice in the app (nothing is emailed). docs/plans/mcp-connector.md §3f.
 //
 // THREE mounts (worker.ts):
 //   /api/internal/mcp-proactive   POST /tick — CRON_SECRET. Fired every 30 min
@@ -8,9 +8,9 @@
 //                                 itself driven by the hookka-agent-heartbeat
 //                                 Cron Worker */30 + the GitHub fallback), so no
 //                                 new cron infrastructure. Pre-auth.
-//   /api/mcp-proactive            GET/POST /unsubscribe?t=… — the link in every
-//                                 email; the random token alone identifies the
-//                                 person. Pre-auth.
+//   /api/mcp-proactive            GET/POST /unsubscribe?t=… — the link in emails
+//                                 already in people's inboxes; the random token
+//                                 alone identifies the person. Pre-auth.
 //   /api/mcp-admin/proactive      the person's own settings (session): GET/PUT
 //                                 /me, GET /me/preview, POST /me/test.
 //
@@ -23,14 +23,14 @@
 // BOUNDED + IDEMPOTENT. At most maxBriefsPerTick briefs and maxPeoplePerTick
 // alert checks per tick, a 20 s budget, people one at a time. One brief per
 // person per Malaysia day (key "brief" claimed before building); every alert
-// key at most once per person per day (claimed before sending). Each email is
+// key at most once per person per day (claimed before sending). Each notice is
 // logged in mcp_proactive_sends — never its body.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { emitAudit } from "../lib/audit";
-import { enqueueEmail } from "../lib/email-outbox";
+import { addNotice } from "../lib/app-notice";
 import { constantTimeEqual } from "./delivery-agent";
 import { readManyAsPerson, runToolAs } from "./mcp";
 import { ensureMcpTables, hasMcpAccess, issueTokens, purgeOldQuestions, revokeToken, type McpIdentity } from "../lib/mcp-store";
@@ -39,8 +39,8 @@ import { parseQuickText } from "../lib/mcp-visibility";
 import { BRIEF_SO_TOP } from "../lib/mcp-quick";
 import {
   alertsToSend,
-  buildAlertEmail,
-  buildBriefEmail,
+  buildAlertNotice,
+  buildBriefNotice,
   computeAlerts,
   debounceSince,
   DEFAULT_SUBSCRIPTION,
@@ -62,7 +62,6 @@ import {
   releaseKey,
   saveSubscription,
   sentKeys,
-  unsubscribeToken,
   unsubscribeWithToken,
   usersWithKey,
   type Subscriber,
@@ -79,7 +78,7 @@ const db = (c: Context<Env>) => c.var.DB;
 const uid = (c: Context<Env>): string => String((c as unknown as { get: (k: string) => unknown }).get("userId") ?? "");
 const role = (c: Context<Env>): string => String((c as unknown as { get: (k: string) => unknown }).get("userRole") ?? "").toUpperCase();
 
-/** Links in emails: the configured app URL, else the origin this request came in on. */
+/** Links in alerts and pages: the configured app URL, else the origin this request came in on. */
 function appOrigin(c: Context<Env>): string {
   const env = (c.env ?? {}) as { APP_URL?: string };
   const configured = (env.APP_URL || "").replace(/\/+$/, "");
@@ -123,7 +122,7 @@ function answerValue(r: { content: ({ type?: string; text?: string } | { type: "
   return q ? { ok: true, value: q.value } : { ok: false, message: "the answer could not be read" };
 }
 
-type BuiltBrief = { ok: true; subject: string; html: string; text: string; items: number } | { ok: false; message: string };
+type BuiltBrief = { ok: true; title: string; message: string; items: number } | { ok: false; message: string };
 
 /** The brief AS THE PERSON: daily_brief (+ data_gaps on Monday / on request) through runToolAs. */
 async function buildBrief(c: Context<Env>, p: Person, id: McpIdentity, token: string, now: MytNow, opts: { withGaps: boolean; test?: boolean }): Promise<BuiltBrief> {
@@ -134,19 +133,11 @@ async function buildBrief(c: Context<Env>, p: Person, id: McpIdentity, token: st
     const g = answerValue(await runToolAs(c, id, token, "data_gaps", {}));
     gaps = g.ok ? g.value : null; // no access to any list → no gaps section
   }
-  const origin = appOrigin(c);
-  const t = await unsubscribeToken(db(c), p.userId);
-  const mail = buildBriefEmail({
-    brief: b.value,
-    gaps,
-    name: p.name,
-    date: now.day,
-    settingsUrl: `${origin}/settings/ai-connector`,
-    unsubscribeUrl: t ? `${origin}/api/mcp-proactive/unsubscribe?t=${encodeURIComponent(t)}` : "",
-    test: opts.test,
-  });
-  return { ok: true, ...mail };
+  return { ok: true, ...buildBriefNotice({ brief: b.value, gaps, date: now.day, test: opts.test }) };
 }
+
+const notify = (c: Context<Env>, p: { userId: string; orgId: string | null; email: string }, n: { title: string; message: string }) =>
+  addNotice(db(c), [{ id: p.userId, orgId: p.orgId, email: p.email }], { type: "SYSTEM", title: n.title, message: n.message, link: null });
 
 type PersonResult = { brief?: "queued" | "failed" | "already"; alerts?: number; alertError?: string };
 
@@ -162,8 +153,8 @@ async function runPerson(c: Context<Env>, s: Subscriber, now: MytNow, wantBrief:
         try {
           const built = await buildBrief(c, person, id, token, now, { withGaps: isMonday(now) });
           if (!built.ok) throw new Error(built.message);
-          const q = await enqueueEmail(c, { to: s.email, subject: built.subject, html: built.html, text: built.text });
-          await logSend(db(c), { userId: s.userId, kind: "brief", day: now.day, items: built.items, outboxId: q.id, status: "queued", note: isMonday(now) ? "with data gaps" : "" });
+          await notify(c, person, built);
+          await logSend(db(c), { userId: s.userId, kind: "brief", day: now.day, items: built.items, outboxId: null, status: "queued", note: isMonday(now) ? "with data gaps" : "" });
           out.brief = "queued";
         } catch (e) {
           // Give the claim back so a later tick today can retry (until the cutoff).
@@ -188,11 +179,8 @@ async function runPerson(c: Context<Env>, s: Subscriber, now: MytNow, wantBrief:
         const claimed = new Set(await claimKeys(db(c), s.userId, fresh.map((a) => a.key), now.day));
         const send = fresh.filter((a) => claimed.has(a.key));
         if (send.length) {
-          const t = await unsubscribeToken(db(c), s.userId);
-          const origin = appOrigin(c);
-          const mail = buildAlertEmail({ alerts: send, name: s.name, date: now.day, settingsUrl: `${origin}/settings/ai-connector`, unsubscribeUrl: t ? `${origin}/api/mcp-proactive/unsubscribe?t=${encodeURIComponent(t)}` : "" });
-          const q = await enqueueEmail(c, { to: s.email, subject: mail.subject, html: mail.html, text: mail.text });
-          await logSend(db(c), { userId: s.userId, kind: "alert", day: now.day, items: send.length, outboxId: q.id, status: "queued", note: [...new Set(send.map((a) => a.kind))].join(",") });
+          await notify(c, person, buildAlertNotice({ alerts: send }));
+          await logSend(db(c), { userId: s.userId, kind: "alert", day: now.day, items: send.length, outboxId: null, status: "queued", note: [...new Set(send.map((a) => a.kind))].join(",") });
         }
         out.alerts = send.length;
       } catch (e) {
@@ -225,7 +213,7 @@ internal.post("/tick", async (c) => {
   const byId = new Map<string, { s: Subscriber; brief: boolean; alerts: boolean }>();
   for (const s of work.briefs) byId.set(s.userId, { s, brief: true, alerts: false });
   for (const s of work.alerts) byId.set(s.userId, { s, brief: byId.get(s.userId)?.brief ?? false, alerts: true });
-  const counts = { briefsQueued: 0, briefsFailed: 0, alertEmails: 0, alertLines: 0, alertErrors: 0, peopleDone: 0, peopleDeferred: 0 };
+  const counts = { briefsQueued: 0, briefsFailed: 0, alertNotices: 0, alertLines: 0, alertErrors: 0, peopleDone: 0, peopleDeferred: 0 };
   // One person at a time: their identity sits on this request's context while
   // their reads run (runToolAs / readManyAsPerson). No query of its own here.
   for (const { s, brief, alerts } of byId.values()) {
@@ -238,7 +226,7 @@ internal.post("/tick", async (c) => {
       if (r.brief === "queued") counts.briefsQueued += 1;
       if (r.brief === "failed") counts.briefsFailed += 1;
       if (r.alerts) {
-        counts.alertEmails += 1;
+        counts.alertNotices += 1;
         counts.alertLines += r.alerts;
       }
       if (r.alertError) counts.alertErrors += 1;
@@ -329,7 +317,6 @@ me.put("/me", async (c) => {
   if (!(await hasMcpAccess(db(c), p.userId, p.role))) return c.json({ success: false, error: "AI Connector is not turned on for your account. Ask for access first." }, 403);
   const parsed = parseSubscriptionInput(await c.req.json().catch(() => null), p.userId);
   if (!parsed.ok) return c.json({ success: false, error: parsed.error }, 400);
-  if ((parsed.value.briefEnabled || parsed.value.alertsEnabled) && !p.email.includes("@")) return c.json({ success: false, error: "Your ERP account has no email address. Ask an admin to add one first." }, 400);
   await saveSubscription(db(c), parsed.value);
   await emitAudit(c, { resource: "ai-connector", resourceId: `brief:${p.userId}`, action: "update", after: { ...parsed.value } });
   return c.json({ success: true, data: { subscription: parsed.value } });
@@ -343,28 +330,25 @@ me.get("/me/preview", async (c) => {
   const now = mytNow();
   const built = await withPersonToken(c, p, (id, token) => buildBrief(c, p, id, token, now, { withGaps: c.req.query("gaps") === "1" || isMonday(now) }));
   if (!built.ok) return c.json({ success: false, error: `The brief could not be built: ${built.message}` }, 502);
-  return c.json({ success: true, data: { subject: built.subject, html: built.html, items: built.items } });
+  return c.json({ success: true, data: { title: built.title, message: built.message, items: built.items } });
 });
 
-/** "Send me a test brief now" — to your own email only, at most once per 10 minutes. */
+/** "Send me a test brief now" — a notice to yourself only, at most once per 10 minutes. */
 me.post("/me/test", async (c) => {
   const p = await sessionPerson(c);
   if (!p) return c.json({ success: false, error: "Unauthorized" }, 401);
   if (!(await hasMcpAccess(db(c), p.userId, p.role))) return c.json({ success: false, error: "AI Connector is not turned on for your account." }, 403);
-  if (!p.email.includes("@")) return c.json({ success: false, error: "Your ERP account has no email address." }, 400);
   const now = mytNow();
   const bucket = `brief_test:${now.hhmm.slice(0, 4)}`; // HH:M — one per 10 minutes
   const claimed = await claimKeys(db(c), p.userId, [bucket], now.day);
-  if (!claimed.length) return c.json({ success: false, error: "A test brief was sent in the last few minutes — check your inbox, or try again in 10 minutes." }, 429);
-  // Settings saved once, so the email carries a working unsubscribe link.
-  if (!(await getSubscription(db(c), p.userId))) await saveSubscription(db(c), { userId: p.userId, ...DEFAULT_SUBSCRIPTION });
+  if (!claimed.length) return c.json({ success: false, error: "A test brief was sent in the last few minutes. Check your notifications, or try again in 10 minutes." }, 429);
   const built = await withPersonToken(c, p, (id, token) => buildBrief(c, p, id, token, now, { withGaps: true, test: true }));
   if (!built.ok) {
     await releaseKey(db(c), p.userId, bucket, now.day).catch(() => {});
     await logSend(db(c), { userId: p.userId, kind: "brief_test", day: now.day, items: 0, outboxId: null, status: "failed", note: built.message });
     return c.json({ success: false, error: `The brief could not be built: ${built.message}` }, 502);
   }
-  const q = await enqueueEmail(c, { to: p.email, subject: built.subject, html: built.html, text: built.text });
-  await logSend(db(c), { userId: p.userId, kind: "brief_test", day: now.day, items: built.items, outboxId: q.id, status: "queued", note: "with data gaps" });
-  return c.json({ success: true, data: { sentTo: p.email, items: built.items } });
+  await notify(c, p, built);
+  await logSend(db(c), { userId: p.userId, kind: "brief_test", day: now.day, items: built.items, outboxId: null, status: "queued", note: "with data gaps" });
+  return c.json({ success: true, data: { items: built.items } });
 });
