@@ -537,14 +537,14 @@ export default function StockTakePage() {
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle>3 · Usage — {curLabel} (quantities)</CardTitle>
-            <div className="flex items-center gap-3">
-              <label className="flex items-center gap-1.5 text-xs text-[#6B7280]">
+            <div className="flex max-w-full flex-wrap items-center gap-3">
+              <label className="flex min-w-0 max-w-full items-center gap-1.5 text-xs text-[#6B7280]">
                 Show
                 <select
                   data-usage-filter
                   value={usageFilter}
                   onChange={(e) => setUsageFilter(e.target.value as UsageFilter)}
-                  className="border border-[#E2DDD8] rounded-md px-2 py-1 text-xs text-[#1F1D1B] bg-white"
+                  className="min-w-0 max-w-full border border-[#E2DDD8] rounded-md px-2 py-1 text-xs text-[#1F1D1B] bg-white"
                 >
                   {USAGE_FILTERS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
                 </select>
