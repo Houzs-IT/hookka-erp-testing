@@ -158,7 +158,7 @@ test("no screen puts a status number in what it shows", async () => {
     if (known.has(f)) continue;
     readFileSync(f, "utf8").split("\n").forEach((line, i) => {
       if (/^\s*(\/\/|\*|\/\*)/.test(line) || /console\.|^\s*`?\[/.test(line.trim())) return;
-      if (/HTTP \$\{|failed \(\$\{[\w.?]*[sS]tatus\}/.test(line) && !/\[[\w-]+\]/.test(line)) found.push(`${f}:${i + 1} ${line.trim().slice(0, 120)}`);
+      if (/HTTP \$\{|failed \(\$\{[\w.?]*[sS]tatus\}|\(status \$\{/.test(line) && !/\[[\w-]+\]/.test(line)) found.push(`${f}:${i + 1} ${line.trim().slice(0, 120)}`);
     });
   }
   assert.deepEqual(found, [], "say it with serverWords() or httpWords() from src/lib/humanize-error.ts");

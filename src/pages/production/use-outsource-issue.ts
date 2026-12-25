@@ -11,6 +11,7 @@ import {
   invalidateCachePrefix,
   useCachedJson,
 } from "@/lib/cached-fetch";
+import { serverWords } from "@/lib/humanize-error";
 import { describeIssue } from "@/lib/outsource-issue-format";
 import { useDebounced } from "@/pages/m/lib/use-debounced";
 
@@ -75,7 +76,7 @@ async function readEnvelope<T>(response: Response): Promise<ApiEnvelope<T> | nul
 }
 
 function failureMessage<T>(envelope: ApiEnvelope<T> | null, status: number): string {
-  return envelope?.error || `The request failed (status ${status}). Try again.`;
+  return serverWords(envelope?.error, status);
 }
 
 export interface UseOutsourceIssueResult {

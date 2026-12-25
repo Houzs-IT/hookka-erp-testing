@@ -147,7 +147,7 @@ export default function SequenceUnlocksPage() {
         if (!res.ok || !j.success || !j.data) throw new Error(serverWords(j.error, res.status));
         if (!cancelled) setReport(j.data);
       } catch (err) {
-        if (!cancelled) toast.error(`Load failed: ${humanizeError(err)}`);
+        if (!cancelled) toast.error(`The list could not be loaded. ${humanizeError(err)}`);
       }
     })();
     return () => {
