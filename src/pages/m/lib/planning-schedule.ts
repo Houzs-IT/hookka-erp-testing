@@ -19,8 +19,6 @@
 //     dept (+ WIP label); otherwise the job is shown but not tappable.
 // Nothing here guesses an order id.
 // ===========================================================================
-import foamCuttingSnapshot from "../../../data/foamcutting-schedule-snapshot.json";
-import fibreSnapshot from "../../../data/fibre-schedule-snapshot.json";
 import { nowMY, type PlanJobCard, type PlanOrder } from "./planning-capacity";
 
 export type Cell = string | number | null;
@@ -52,8 +50,6 @@ export type ScheduleDeptConfig = {
   qtyCols: number[];
   minsCol?: number;
   cddCol?: number;
-  /** Bundled snapshot desktop falls back to when there is no live endpoint. */
-  staticSnapshot?: Snapshot;
 };
 
 export const SCHEDULE_DEPTS: ScheduleDeptConfig[] = [
@@ -68,8 +64,7 @@ export const SCHEDULE_DEPTS: ScheduleDeptConfig[] = [
     laneCol: 1, groupCol: 2, groupKind: "so", customerCol: 8, modelCol: 3, labelCol: 5, qtyCols: [6], cddCol: 9 },
   { code: "FOAM_CUTTING", name: "Foam Cutting", slug: null, sheet: "Foam Cutting Calendar", unit: "SO", qtyUnit: "pc",
     note: "Foam cutting — after Wood Cutting, before Foam Bonding", upstream: ["WOOD_CUT"],
-    laneCol: 1, groupCol: 2, groupKind: "so", modelCol: 3, labelCol: 4, qtyCols: [5], minsCol: 6, cddCol: 7,
-    staticSnapshot: foamCuttingSnapshot as unknown as Snapshot },
+    laneCol: 1, groupCol: 2, groupKind: "so", modelCol: 3, labelCol: 4, qtyCols: [5], minsCol: 6, cddCol: 7 },
   { code: "FRAMING", name: "Framing", slug: "framing", sheet: "Framing Calendar", unit: "item", qtyUnit: "pc",
     note: "After Wood Cutting", upstream: ["WOOD_CUT"],
     laneCol: 1, groupCol: 2, groupKind: "so", customerCol: 10, modelCol: 3, labelCol: 4, qtyCols: [5], minsCol: 6, cddCol: 11 },
@@ -81,8 +76,7 @@ export const SCHEDULE_DEPTS: ScheduleDeptConfig[] = [
     laneCol: 1, groupCol: 2, groupKind: "so", modelCol: 3, labelCol: 4, qtyCols: [5, 6, 7], minsCol: 8 },
   { code: "FIBRE", name: "Fibre", slug: null, sheet: "Fibre Calendar", unit: "SO", qtyUnit: "pc",
     note: "Fibre filling — after Foam Bonding", upstream: ["FOAM"],
-    laneCol: 1, groupCol: 2, groupKind: "so", modelCol: 3, labelCol: 4, qtyCols: [5], minsCol: 6, cddCol: 7,
-    staticSnapshot: fibreSnapshot as unknown as Snapshot },
+    laneCol: 1, groupCol: 2, groupKind: "so", modelCol: 3, labelCol: 4, qtyCols: [5], minsCol: 6, cddCol: 7 },
   { code: "UPHOLSTERY", name: "Upholstery", slug: "upholstery", sheet: "Uph Calendar", unit: "piece", qtyUnit: "pc",
     note: "Bedframe after Webbing · Sofa after Foam Bonding", upstream: ["WEBBING", "FOAM"],
     laneCol: 1, groupCol: 2, groupKind: "so", modelCol: 3, labelCol: 4, qtyCols: [5], minsCol: 6, cddCol: 7 },

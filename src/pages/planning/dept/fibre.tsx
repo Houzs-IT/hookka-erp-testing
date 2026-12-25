@@ -6,16 +6,14 @@
 // department.
 //
 // Same shape as Foam Cutting when it first shipped: there is no forward-capacity
-// schedule endpoint or owner-confirmed capacity number for Fibre yet, so this
-// page renders the saved (empty) snapshot via the shared _DepartmentSchedulePage
-// and the live Recalculate fetch 404s and falls back to it. Adding a Fibre
+// schedule endpoint or owner-confirmed capacity number for Fibre yet, so there
+// is no fetchUrl: the shared _DepartmentSchedulePage says so and links to the
+// production sheet. Adding a Fibre
 // capacity stage to the planning engine is deferred until the owner gives
 // minutes/day.
 // ---------------------------------------------------------------------------
 import { Layers } from "lucide-react";
-import snapshot from "@/data/fibre-schedule-snapshot.json";
 import DepartmentSchedulePage, {
-  type Snapshot,
   type CalendarConfig,
   type ByDayConfig,
 } from "./_DepartmentSchedulePage";
@@ -64,8 +62,7 @@ export default function FibreDeptPage() {
       upstream={[{ label: "Foam Bonding", route: "/planning/dept/foam-bonding" }]}
       icon={<Layers className="h-4 w-4 text-[#84CC16]" />}
       accentColor="#84CC16"
-      snapshot={snapshot as unknown as Snapshot}
-      fetchUrl="/api/planning/schedule/fibre"
+      productionRoute="/production/fibre"
       calendarSheetName="Fibre Calendar"
       calendarConfig={CALENDAR_CONFIG}
       calendarHeading="Fibre Calendar"

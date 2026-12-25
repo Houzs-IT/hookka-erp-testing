@@ -2,7 +2,7 @@
 // Planning > Upholstery department drill-in.
 //
 // Rich _DepartmentSchedulePage (per-SO grouped calendar), driven live by the
-// chain endpoint and falling back to the saved snapshot offline. Upholstery
+// chain endpoint. Upholstery
 // (the subcontract stage) runs the working day after its upstream stage:
 // bedframe upholstery = framing + 1; sofa upholstery = base foam-bonding + 1.
 //
@@ -10,9 +10,7 @@
 // "Upholstery" department name. All UI copy is English.
 // ---------------------------------------------------------------------------
 import { Sofa } from "lucide-react";
-import snapshot from "@/data/upholstery-schedule-snapshot.json";
 import DepartmentSchedulePage, {
-  type Snapshot,
   type CalendarConfig,
   type ByDayConfig,
 } from "./_DepartmentSchedulePage";
@@ -69,7 +67,6 @@ export default function UpholsteryDeptPage() {
       ]}
       icon={<Sofa className="h-4 w-4 text-[#F43F5E]" />}
       accentColor="#F43F5E"
-      snapshot={snapshot as unknown as Snapshot}
       fetchUrl="/api/planning/schedule/upholstery"
       calendarSheetName="Uph Calendar"
       calendarConfig={CALENDAR_CONFIG}

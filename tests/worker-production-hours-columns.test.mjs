@@ -33,9 +33,9 @@ const historyHandler = ROUTE.slice(ROUTE.indexOf('app.get("/history"'), ROUTE.in
 test("each history day carries its production-department hours", () => {
   assert.match(historyHandler, /SELECT code, isProduction FROM departments/);
   assert.match(historyHandler, /if \(prodDeptCodes\.has\(code\)\) prodDeptMinutesByDate\.set/);
-  assert.match(historyHandler, /prodDeptMinutes: prodDeptMinutesByDate\.get\(d\.date\) \?\? 0/);
+  assert.match(historyHandler, /prodDeptMinutes: exactMinutes\(prodDeptMinutesByDate\.get\(d\.date\) \?\? 0\)/);
   // The cached snapshot must not serve days without the new field.
-  assert.match(historyHandler, /cacheKey: `v5:/);
+  assert.match(historyHandler, /cacheKey: `v6:/);
 });
 
 test("Home tiles: Production Hours is prod-dept hours, Standard Production Duration is BOM", () => {

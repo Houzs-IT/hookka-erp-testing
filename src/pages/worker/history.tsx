@@ -9,7 +9,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "@/lib/worker-i18n";
 import { workerFetch } from "@/layouts/WorkerLayout";
-import { asMonthHistory, fmtHours, type MonthHistory } from "./hours-model";
+import { asMonthHistory, fmtHours, isStillIn, type MonthHistory } from "./hours-model";
 
 // ---------- helpers ----------
 function fmtDay(iso: string): string {
@@ -155,8 +155,7 @@ function DailyAttendanceCard({ hist, t }: { hist: MonthHistory; t: Translate }) 
           const att = hist.attendance.find(
             (a) => a.date === r.date && (a.clockIn || a.clockOut),
           );
-          // Punched in, not out yet: the hours are only known at the punch-out.
-          const stillIn = !!att?.clockIn && !att.clockOut && r.totalMinutes === 0;
+          const stillIn = isStillIn(att, r.totalMinutes);
           const facts = [
             r.dayType === "SUNDAY" ? <span key="day" className="font-medium text-[#6B5C32]">{t("history.sunday")}</span> : null,
             r.dayType === "HOLIDAY" ? <span key="day" className="font-medium text-[#6B5C32]">{t("history.publicHoliday")}</span> : null,

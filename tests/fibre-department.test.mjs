@@ -88,8 +88,9 @@ test("sidebar + routes: /production/fibre and /planning/dept/fibre wired, Fibre 
     "'/planning/dept/fibre':",
   ]);
   const page = read("src/pages/planning/dept/fibre.tsx");
-  assert.ok(page.includes('fetchUrl="/api/planning/schedule/fibre"'));
-  assert.ok(read("src/data/fibre-schedule-snapshot.json").includes('"Fibre Calendar"'));
+  // No capacity schedule for Fibre yet: the page says so and links to the sheet.
+  assert.ok(!page.includes("fetchUrl="));
+  assert.ok(page.includes('productionRoute="/production/fibre"'));
 });
 
 test("production pages: dept route, columns and widths carry FIBRE", () => {

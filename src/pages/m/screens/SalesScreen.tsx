@@ -265,7 +265,7 @@ export function SalesScreen() {
         <Msg text="Couldn’t load sales orders." />
       ) : rows.length === 0 ? (
         <Msg
-          text={narrowed ? "No matching sales orders." : "No sales orders. Tap ＋ to create one."}
+          text={narrowed ? "No matching sales orders." : "No sales orders. Tap + to create one."}
           icon
           onReset={
             narrowed

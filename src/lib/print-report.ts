@@ -278,7 +278,7 @@ export function buildReportHTML(opts: PrintReportOptions): string {
     h2 { font-size: 12px; margin: 16px 0 6px; font-weight: 700; color: #1F1D1B; letter-spacing: 0.5px; text-transform: uppercase; }
     p.note { font-size: 10px; color: #6B7280; margin-bottom: 6px; }
     table { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
-    /* Wrapping (owner 2026-08-01: 「很多都去2排…有些地方爆掉了」). The old rule
+    /* Wrapping (owner 2026-08-01: many cells broke over two lines). The old rule
        was "overflow-wrap: anywhere" on EVERY cell, which lets the browser break
        inside a word — so a wide payroll table printed "RM 2,0 / 50.00",
        "−RM 78.8 / 5 (1d)", "DRA / FT" and a PCB header stacked as "P/C/B".
