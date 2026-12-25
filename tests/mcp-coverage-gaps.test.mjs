@@ -163,7 +163,7 @@ test("body: a subject key (KPI rating's userId) is allowed on that route only; a
   assert.equal(ok.p.ok, true, ok.p.text);
   const actor = await attempt({ method: "PUT", path: "/api/kpi/rating/zz-kpi", body: { userId: "zz-u9", score: 4, createdBy: "zz-u1" } });
   assert.equal(actor.p.ok, false);
-  const elsewhere = await attempt({ method: "POST", path: "/api/production-folders", body: { name: "ZZTEST", userId: "zz-u9" } });
+  const elsewhere = await attempt({ method: "POST", path: "/api/forecasts", body: { productName: "ZZTEST", userId: "zz-u9" } });
   assert.equal(elsewhere.p.ok, false);
 });
 
@@ -171,7 +171,7 @@ test("body: a subject key (KPI rating's userId) is allowed on that route only; a
 
 test("permission: refused without the route's permission, nothing written", async () => {
   for (const [method, path, body] of [
-    ["POST", "/api/production-folders", { name: "ZZTEST folder" }],
+    ["POST", "/api/forecasts", { productName: "ZZTEST", period: "2026-12", forecastQty: 1 }],
     ["POST", "/api/payroll-hour-deductions", { workerId: "zz-w1", date: "2026-12-16", hours: 1 }],
     ["POST", "/api/employee-advances", { workerId: "zz-w1", date: "2026-12-16", amountSen: 1000 }],
   ]) {
@@ -195,7 +195,7 @@ test("company: a record that is not on the person's own list (another company's)
 });
 
 test("company: the route's own refusal at confirm is passed on (the ERP checks the company again)", async () => {
-  const a = await attempt({ method: "POST", path: "/api/production-folders", body: { name: "ZZTEST folder" } }, {}, { writeReply: { status: 404, body: { success: false, error: "Not found" } } });
+  const a = await attempt({ method: "POST", path: "/api/forecasts", body: { productName: "ZZTEST", period: "2026-12", forecastQty: 1 } }, {}, { writeReply: { status: 404, body: { success: false, error: "Not found" } } });
   assert.equal(a.p.ok, true, a.p.text);
   const o = await confirm(a);
   assert.equal(o.ok, false);
@@ -207,7 +207,7 @@ test("company: the route's own refusal at confirm is passed on (the ERP checks t
 
 test("confirm: one write through the app's own route, exactly the body proposed (normal and high tier)", async () => {
   const cases = [
-    { method: "POST", path: "/api/production-folders", body: { name: "ZZTEST folder", jobCardIds: ["zz-jc-1"] } },
+    { method: "POST", path: "/api/forecasts", body: { productName: "ZZTEST", period: "2026-12", forecastQty: 1 } },
     { method: "POST", path: "/api/payroll-hour-deductions", body: { workerId: "zz-w1", date: "2026-12-16", hours: 1.5, note: "ZZTEST" } },
     { method: "POST", path: "/api/accounting/payment-vouchers/zz-pv-1/lifecycle", body: { action: "void" }, reads: { "/api/accounting/payment-vouchers": [{ id: "zz-pv-1" }] } },
     { method: "POST", path: "/api/organisations", body: { code: "ZZ", name: "ZZTEST Sdn Bhd", isDefault: false } },

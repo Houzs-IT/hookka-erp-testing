@@ -1,3 +1,4 @@
+import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { Link, useLocation } from "react-router-dom";
 import { useState, useEffect, useCallback } from "react";
 import { useInterval } from "@/lib/scheduler";
@@ -46,7 +47,6 @@ import {
   Scale,
   Tag,
   Clock,
-  FolderOpen,
   ClipboardCheck,
   Scissors,
   Sofa,
@@ -135,6 +135,7 @@ export const navigationGroups: NavGroup[] = [
         { name: "Packing", href: "/production/packing", icon: Package },
       ]},
       { name: "Planning", href: "/planning", icon: Calendar },
+      ...(PRODUCTION_ORDERS_ON ? [{ name: "Production Orders", href: "/production/orders", icon: ClipboardList }] : []),
       { name: "Outsource Work", href: "/production/outsource-issue", icon: PackageOpen },
       // "Scanner" (/production/scan) removed from the menu 2026-06-21 (owner) —
       // the route + page stay live because printed job-card sticker QRs land there.
@@ -142,9 +143,6 @@ export const navigationGroups: NavGroup[] = [
       // `generateStickerData` (src/lib/qr-utils.ts); this comment used to credit
       // `generate-sticker-pdf.ts`, a second generator with no importer, deleted
       // in chore/dead-code-sweep. Workers also scan via /worker/scan (a superset).
-      // Archive of printed paper schedules — operator multi-selects rows on
-      // a dept page → "Save to Folder" to find them back later.
-      { name: "Folders", href: "/production/folders", icon: FolderOpen },
     ],
   },
   {

@@ -1,4 +1,6 @@
 import { CN_PER_INVOICE_SQL, ensureCnAllocations } from "./cn-allocations";
+import { ensureDeadStockTable } from "./dead-stock-marks";
+import { deliveryNos, loadDeliveryHolds } from "./order-stock";
 // ---------------------------------------------------------------------------
 // Cascade lock helpers — prevent upstream document edits when a downstream
 // document already exists.
@@ -39,13 +41,25 @@ export async function checkSalesOrderLocked(
   db: D1Database,
   salesOrderId: string,
 ): Promise<string | null> {
-  const row = await db
+  await ensureDeadStockTable(db);
+  // A finished dead stock piece was not made for this order. An edit sends it
+  // back and matches again, so it does not lock anything until it is on a
+  // delivery order.
+  const done = await db
     .prepare(
-      `SELECT poNo FROM production_orders
-         WHERE salesOrderId = ? AND status = 'COMPLETED' LIMIT 1`,
+      `SELECT po.id, po.poNo, CASE WHEN ds.po_id IS NULL THEN 0 ELSE 1 END AS "fromDead"
+         FROM production_orders po
+         LEFT JOIN dead_stock_orders ds ON ds.po_id = po.id
+        WHERE po.salesOrderId = ? AND po.status = 'COMPLETED'`,
     )
     .bind(salesOrderId)
-    .first<{ poNo: string }>();
+    .all<{ id: string; poNo: string; fromDead: number }>();
+  const rows = done.results ?? [];
+  const holds = await loadDeliveryHolds(db, rows.filter((r) => Number(r.fromDead) === 1).map((r) => r.id));
+  if (holds.size > 0) {
+    return `Cannot edit Sales Order: its dead stock piece is already on delivery order ${deliveryNos(holds)}. Cancel that delivery order first to unlock the SO.`;
+  }
+  const row = rows.find((r) => Number(r.fromDead) !== 1);
   if (row) {
     return `Cannot edit Sales Order — Production Order ${row.poNo} is already COMPLETED. Cancel the production order first to unlock the SO.`;
   }

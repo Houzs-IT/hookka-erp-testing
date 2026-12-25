@@ -87,3 +87,17 @@ test("the class is not empty — the enumeration is actually finding writers", (
       `do not let this test pass by finding nothing.`,
   );
 });
+
+test("BUG-899: dead stock, Swap and Damaged clear both sheet caches, not only the KV version", () => {
+  for (const f of ["src/api/lib/spare-wip-hooks.ts", "src/api/routes/stock-adjustments.ts", "src/api/routes/stock-count.ts"]) {
+    const src = readFileSync(resolve(process.cwd(), f), "utf8");
+    assert.match(src, /await invalidateProductionListCaches\(/, f);
+    assert.doesNotMatch(src, /bumpPoListCacheVersion/, `${f}: the snapshot row would still serve the old sheet`);
+  }
+});
+
+test("BUG-899: after a Swap the sheet reads the swapped orders fresh, not only the list", () => {
+  const page = readFileSync(resolve(process.cwd(), "src/pages/production/index.tsx"), "utf8");
+  const call = page.split("<SwapPieces ")[1]?.split("/>}")[0] ?? "";
+  assert.match(call, /mergeFreshPOs\(/, "the list answers with the old body while it rebuilds");
+});

@@ -33,8 +33,10 @@
 // from rm_batches is authoritative. WIP/FG honor the operator value as
 // before.
 // ---------------------------------------------------------------------------
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
+import { freshReads } from "../lib/worker-perf";
+import { dropFgStockSnapshot } from "../lib/snapshot";
 import { idempotent } from "../lib/idempotency";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
@@ -43,6 +45,17 @@ import { capList } from "../lib/list-cap";
 import { mytYymm } from "../../lib/doc-number";
 import { docNoGuardStatements, withDocNoRetry } from "../lib/doc-no-guard";
 import { roundSen } from "../../lib/utils";
+import {
+  applySpareAdjustments, MAX_SPARE_LINES, loadSpareCatalog, loadSpareOnHand, loadSpareVariantConfig, modelOptions, spareModels,
+  type ShortLine, type SpareAdjustmentLine, type SpareAdjustmentOutcome,
+} from "../lib/spare-wip-store";
+import { offerFinishedToOrders, offerStockToOrders, refreshAfterPieces, spareActor } from "../lib/spare-wip-hooks";
+import { loadOutOrders, planDamaged, type DamagedPlan } from "../lib/order-pieces";
+import { ensurePendingMigrations } from "./production-orders/_helpers";
+import { isDeadStockOrder } from "../lib/dead-stock-marks";
+import { describeGiven, type FinishedGiven } from "../lib/fg-offer";
+import { applyDeadStockFg, loadDeadStockOptions, loadDeadStockShelf, type DeadStockLine } from "../lib/dead-stock-fg";
+import { invalidateProductionListCaches } from "../lib/po-list-cache";
 
 const app = new Hono<Env>();
 
@@ -193,6 +206,163 @@ app.get("/", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// Spare WIP: finished pieces no order owns (lib/spare-wip-store.ts).
+//
+// GET  /spare-options                    the models to pick from, plus lists
+// GET  /spare-on-hand                    spare pieces on hand, one row per piece
+// GET  /spare-options?category=&model=   one model: parts, departments, sizes
+// POST /wip-bulk                         many lines, all or none
+//   { requestId, lines: [{ category, model, partId, deptCode, sizeCode?, anySize?,
+//       specials?, fabricCode?, divanHeightInches?, totalHeightInches?,
+//       direction: "IN"|"OUT", qty, reason, notes? }] }
+//   or { wipItemId, direction, qty, reason, notes? } for a row in the WIP list,
+//   or { jobCardId, direction: "OUT", reason, notes? } for a finished piece of
+//   an order (lib/order-pieces.ts). Its steps are to be made again.
+// POST /wip-out-orders  { lines }: which orders the OUT lines would take from
+// ---------------------------------------------------------------------------
+app.get("/spare-options", async (c) => {
+  const denied = await requirePermission(c, "inventory", "read");
+  if (denied) return denied;
+  const db = c.var.DB;
+  const [catalog, config] = await Promise.all([loadSpareCatalog(db, getOrgId(c)), loadSpareVariantConfig(db)]);
+  const category = c.req.query("category") ?? "";
+  const model = c.req.query("model") ?? "";
+  if (!model) return c.json({ success: true, data: { models: spareModels(catalog), config } });
+  return c.json({ success: true, data: modelOptions(catalog, category, model, config.sofaSizes) });
+});
+
+app.get("/spare-on-hand", async (c) => {
+  const denied = await requirePermission(c, "inventory", "read");
+  if (denied) return denied;
+  return c.json({ success: true, data: await loadSpareOnHand(freshReads(c.var.DB), getOrgId(c)) });
+});
+
+async function auditSpare(c: Context<Env>, requestId: string, out: SpareAdjustmentOutcome): Promise<void> {
+  if (!out.ok || out.replayed) return;
+  await emitAudit(c, {
+    resource: "stock-adjustments",
+    resourceId: requestId,
+    action: "create",
+    after: { type: "WIP", spare: out.saved },
+  });
+}
+
+/** What was put in goes to the orders waiting for it. */
+async function offerStockIn(c: Context<Env>, out: SpareAdjustmentOutcome): Promise<void> {
+  if (!out.ok || out.replayed) return;
+  await offerStockToOrders(c, { codes: out.saved.filter((s) => s.direction === "IN").map((s) => s.wipCode) });
+}
+
+app.post("/wip-bulk", async (c) => {
+  const denied = await requirePermission(c, "inventory", "create");
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => null)) as { requestId?: unknown; lines?: unknown } | null;
+  if (!body) return c.json({ success: false, error: "Invalid request body", errors: [] }, 400);
+  const requestId = String(body.requestId ?? "");
+  const lines = body.lines as SpareAdjustmentLine[];
+  const actor = await spareActor(c);
+  const db = freshReads(c.var.DB);
+  // A line can name a finished piece of an order.
+  let damaged: DamagedPlan | null = null;
+  if (Array.isArray(lines) && lines.length <= MAX_SPARE_LINES && lines.some((l) => l?.jobCardId)) {
+    const notAllowed = await requirePermission(c, "production-orders", "update");
+    if (notAllowed) return notAllowed;
+    await ensurePendingMigrations(c.var.DB);
+    damaged = await planDamaged(db, getOrgId(c), actor, lines);
+  }
+  const out = await applySpareAdjustments(db, {
+    orgId: getOrgId(c), actor, requestId, lines, pieces: damaged?.pieces, also: damaged?.also,
+  });
+  if (!out.ok) return c.json({ success: false, error: out.error, errors: out.errors }, out.status);
+  await auditSpare(c, requestId, out);
+  if (damaged && !out.replayed) {
+    await Promise.all(damaged.taken.map((x) => {
+      const adjNo = out.saved.find((s) => s.line === x.line)?.adjNo ?? "";
+      return emitAudit(c, {
+        resource: x.docType, resourceId: x.docId, action: "piece-out",
+        after: { note: `Piece taken out of stock by ${adjNo}. To make again: ${x.steps.join(", ")}`, wipCode: x.wipCode, qty: x.qty, from: x.poNo, reason: lines[x.line - 1].reason },
+      });
+    }));
+    await refreshAfterPieces(c, damaged.poIds, damaged.poIds);
+  }
+  await offerStockIn(c, out);
+  return c.json({ success: true, data: out.saved, replayed: out.replayed }, out.replayed ? 200 : 201);
+});
+
+app.post("/wip-out-orders", async (c) => {
+  const denied = await requirePermission(c, "inventory", "create");
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => null)) as { lines?: unknown } | null;
+  const lines = body?.lines as SpareAdjustmentLine[];
+  if (!Array.isArray(lines)) return c.json({ success: false, error: "Invalid request body", errors: [] }, 400);
+  const db = freshReads(c.var.DB);
+  const short: ShortLine[] = [];
+  const own = lines.filter((l) => l?.jobCardId);
+  const rest = lines.map((l, i) => ({ l, i })).filter((x) => !x.l?.jobCardId);
+  if (rest.length === 0) return c.json({ success: true, data: [] });
+  const out = await applySpareAdjustments(db, {
+    orgId: getOrgId(c), actor: { id: null, name: null }, requestId: `look-${crypto.randomUUID()}`, lines: rest.map((x) => x.l),
+    onShort: (s) => short.push({ ...s, line: rest[s.line - 1].i + 1 }),
+  });
+  if (!out.ok) {
+    return c.json({ success: false, error: out.error, errors: out.errors.map((e) => ({ ...e, line: rest[e.line - 1].i + 1 })) }, out.status);
+  }
+  return c.json({ success: true, data: await loadOutOrders(db, getOrgId(c), short, own.map((l) => String(l.jobCardId))) });
+});
+
+// ---------------------------------------------------------------------------
+// Finished dead stock: finished goods no order owns (lib/dead-stock-fg.ts).
+//
+// GET  /fg-options   products with a BOM, what each varies by, and the lists
+// GET  /fg-shelf     what is on the shelf now, one row per exact build
+// POST /fg-bulk      many lines, all or none
+//   { requestId, lines: [
+//       { direction: "IN", productCode, fabricCode?, seatSize?, divanHeightInches?,
+//         gapInches?, legHeightInches?, specials?, qty, reason, notes? },
+//       { direction: "OUT", shelfKey, qty, reason, notes? } ] }
+// ---------------------------------------------------------------------------
+app.get("/fg-options", async (c) => {
+  const denied = await requirePermission(c, "inventory", "read");
+  if (denied) return denied;
+  return c.json({ success: true, data: await loadDeadStockOptions(c.var.DB, getOrgId(c)) });
+});
+
+app.get("/fg-shelf", async (c) => {
+  const denied = await requirePermission(c, "inventory", "read");
+  if (denied) return denied;
+  return c.json({ success: true, data: await loadDeadStockShelf(freshReads(c.var.DB), getOrgId(c)) });
+});
+
+app.post("/fg-bulk", async (c) => {
+  const denied = await requirePermission(c, "inventory", "create");
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => null)) as { requestId?: unknown; lines?: unknown } | null;
+  if (!body) return c.json({ success: false, error: "Invalid request body", errors: [] }, 400);
+  const requestId = String(body.requestId ?? "");
+  const out = await applyDeadStockFg(freshReads(c.var.DB), {
+    orgId: getOrgId(c),
+    actor: await spareActor(c),
+    requestId,
+    lines: body.lines as DeadStockLine[],
+  });
+  if (!out.ok) return c.json({ success: false, error: out.error, errors: out.errors }, out.status);
+  let given: FinishedGiven[] = [];
+  if (!out.replayed) {
+    await emitAudit(c, {
+      resource: "stock-adjustments", resourceId: requestId, action: "create",
+      after: { type: "FG", deadStock: out.saved },
+    });
+    if (out.saved.some((s) => s.direction === "IN")) given = await offerFinishedToOrders(c);
+    // The adjustment is saved: a failed cache wipe must not turn it into an error.
+    await invalidateProductionListCaches(c, getOrgId(c)).catch((e: unknown) => {
+      console.error("[stock-adjustments] saved, but the sheets could not be refreshed", e);
+    });
+    await dropFgStockSnapshot(c.var.DB, getOrgId(c));
+  }
+  return c.json({ success: true, data: out.saved, given, notes: describeGiven(given), replayed: out.replayed }, out.replayed ? 200 : 201);
+});
+
+// ---------------------------------------------------------------------------
 // POST /api/stock-adjustments — create one adjustment, atomically post the
 // inventory + cost-ledger + audit entries.
 //
@@ -277,6 +447,34 @@ app.post("/", idempotent(), async (c) => {
         400,
       );
     }
+    // WIP goes through the spare record, or the next reset would wipe it. Taking
+    // off is limited to the spare: the rest belongs to orders.
+    if (type === "WIP") {
+      const requestId = c.req.header("Idempotency-Key") || crypto.randomUUID();
+      const db = freshReads(c.var.DB);
+      const out = await applySpareAdjustments(db, {
+        orgId: getOrgId(c),
+        actor: await spareActor(c),
+        requestId,
+        lines: [{
+          wipItemId: itemId,
+          direction: qtyDelta > 0 ? "IN" : "OUT",
+          qty: Math.abs(qtyDelta),
+          reason,
+          notes: (body.notes as string) ?? "",
+        }],
+      });
+      if (!out.ok) {
+        return c.json({ success: false, error: out.errors[0]?.message ?? out.error }, out.status);
+      }
+      await auditSpare(c, requestId, out);
+      await offerStockIn(c, out);
+      const row = await db
+        .prepare("SELECT * FROM stock_adjustments WHERE id = ?")
+        .bind(out.saved[0].id)
+        .first<StockAdjustmentRow>();
+      return c.json({ success: true, data: row ? rowToApi(row) : out.saved[0] }, 201);
+    }
     const caseId =
       typeof body.caseId === "string" && body.caseId.trim()
         ? body.caseId.trim()
@@ -302,27 +500,23 @@ app.post("/", idempotent(), async (c) => {
       itemCode = row.itemCode;
       itemName = row.description;
       currentQty = row.balanceQty;
-    } else if (type === "WIP") {
-      const row = await c.var.DB
-        .prepare(`SELECT code, type, stockQty FROM wip_items WHERE id = ?`)
-        .bind(itemId)
-        .first<{ code: string; type: string; stockQty: number }>();
-      if (!row) {
-        return c.json({ success: false, error: "WIP item not found" }, 404);
-      }
-      itemCode = row.code;
-      itemName = row.type;
-      currentQty = row.stockQty;
     } else {
       // FG: itemId points at fg_batches.id
       const row = await c.var.DB
         .prepare(
-          `SELECT id, productId, remainingQty FROM fg_batches WHERE id = ?`,
+          `SELECT id, productId, productionOrderId, remainingQty FROM fg_batches WHERE id = ?`,
         )
         .bind(itemId)
-        .first<{ id: string; productId: string; remainingQty: number }>();
+        .first<{ id: string; productId: string; productionOrderId: string | null; remainingQty: number }>();
       if (!row) {
         return c.json({ success: false, error: "FG batch not found" }, 404);
+      }
+      // The lot alone would move and leave the piece itself on the shelf.
+      if (row.productionOrderId && (await isDeadStockOrder(c.var.DB, row.productionOrderId))) {
+        return c.json(
+          { success: false, error: "This is finished dead stock. Take it off by picking it from the dead stock shelf." },
+          409,
+        );
       }
       const prod = await c.var.DB
         .prepare(`SELECT code, name FROM products WHERE id = ?`)
@@ -565,8 +759,6 @@ app.post("/", idempotent(), async (c) => {
           );
         }
       }
-    } else if (type === "WIP") {
-      stmts.push(qtyUpdate("wip_items", "stockQty"));
     } else {
       // FG: adjust the batch's remaining qty
       stmts.push(qtyUpdate("fg_batches", "remainingQty"));

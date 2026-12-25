@@ -15,7 +15,7 @@
 // Per user 2026-04-28: form must support unlimited rows + compact per-row
 // layout (the prior single-form version made batch entry tedious).
 // ---------------------------------------------------------------------------
-import { useMemo, useState, useRef } from "react";
+import { useCallback, useMemo, useState, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { humanizeError } from "@/lib/humanize-error";
@@ -30,7 +30,18 @@ import { getCurrentUser } from "@/lib/auth";
 import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { Plus, Trash2, History, Save } from "lucide-react";
 import { useNavGuard } from "@/lib/use-nav-guard";
-import { figureOrDash } from "@/lib/loading-figure";
+import type { FinishedPiece } from "@/lib/order-piece-types";
+import { TypedPick } from "@/components/typed-pick";
+import { DamagedPieces } from "./DamagedPieces";
+import { AddSet, type SetLine } from "./AddSet";
+import { OutOrders, type OutChoice } from "./OutOrders";
+import type { OutOrders as OutLine } from "@/lib/order-piece-types";
+import { ResizableTh } from "@/components/ui/resizable-th";
+import { useThWidths } from "@/lib/use-th-widths";
+import {
+  categoriesFor, changePick, fgLine, finishedProduct, firstPick, missingField, modelKey, onHandOf, shelfQtyOf, specialsFor, spareChoices, wipLine,
+  type FgOptions, type PickField, type SpareCatalog, type SpareConfig, type SpareModel, type SpareOnHand, type SparePick,
+} from "@/lib/spare-wip-options";
 
 type AdjustmentType = "RM" | "WIP" | "FG";
 type AdjustmentReason =
@@ -91,26 +102,15 @@ type WipOpt = {
   /** Latest dept the WIP completed at (e.g. FAB_CUT) — the category filter. */
   completedBy?: string;
 };
-type FgBatchOpt = {
-  id: string;
-  productCode: string;
-  productName: string;
-  /**
-   * On-hand units, or `null` when nothing computed it.
-   *
-   * `/api/inventory` does NOT compute finished-goods stock — it ships
-   * `stockQty: null` and says so (see inventory.ts). This used to be
-   * `p.stockQty ?? 0`, so the "current quantity" cell showed **0 unit** for
-   * every one of the 380 products in the catalog, on the screen whose whole
-   * job is to correct a balance. A wrong current balance on an adjustment
-   * form is not a cosmetic defect: it is the number the operator adjusts
-   * FROM. Null renders "—". BUG-2026-08-13-014.
-   */
-  remainingQty: number | null;
-  unitCostSen: number;
-  // Product category (BEDFRAME / SOFA / ACCESSORY) for the FG filter.
-  category?: string;
+/** Finished pieces with no order, one row per exact build. */
+type FgShelfRow = {
+  shelfKey: string; productCode: string; productName: string; category: string; sizeLabel: string; fabricCode: string;
+  gapInches: number | null; divanHeightInches: number | null; legHeightInches: number | null; specialOrder: string; qty: number;
 };
+const buildLabel = (f: FgShelfRow): string =>
+  [f.productCode, f.sizeLabel, f.fabricCode,
+    f.divanHeightInches ? `Divan ${f.divanHeightInches}"` : "", f.gapInches ? `Gap ${f.gapInches}"` : "", f.legHeightInches ? `Leg ${f.legHeightInches}"` : "",
+    f.specialOrder].filter(Boolean).join(" · ");
 
 // ---- Per-row form state. One DraftRow per row in the table; the user
 // adds as many as needed before clicking Submit All. ----
@@ -131,6 +131,10 @@ type DraftRow = {
   unitCost: string;
   reason: AdjustmentReason;
   notes: string;
+  /** WIP and finished pieces going in: picked from the BOM lists (no free text). */
+  spare?: SparePick;
+  /** A damaged finished piece of an order: the whole piece goes. */
+  piece?: FinishedPiece;
   // submit-state per row so the user can see "Row 3 failed: not enough stock"
   status: "draft" | "saving" | "saved" | "error";
   errorMsg?: string;
@@ -171,6 +175,22 @@ function newDraftRow(): DraftRow {
   };
 }
 
+const SPARE_COLS: { key: PickField | "specials"; label: string }[] = [
+  { key: "model", label: "Item" },
+  { key: "part", label: "Part" },
+  { key: "dept", label: "Completed by" },
+  { key: "size", label: "Size" },
+  { key: "height", label: "Height" },
+  { key: "divan", label: "Divan" },
+  { key: "gap", label: "Gap" },
+  { key: "leg", label: "Leg" },
+  { key: "fabric", label: "Fabric" },
+  { key: "specials", label: "Special" },
+];
+const HEADS = ["#", "Type", "Category", ...SPARE_COLS.map((c) => c.label), "On Hand", "Dir", "Qty", "Unit Cost", "Reason", "Notes", "Impact", ""];
+const WIDTHS = [28, 64, 104, 84, 158, 112, 92, 66, 62, 62, 74, 104, 130, 74, 76, 62, 84, 110, 110, 88, 48];
+const CATEGORY_LABEL: Record<string, string> = { SOFA: "Sofa", BEDFRAME: "Bedframe", DIVAN: "Divan", ACCESSORY: "Accessory" };
+
 function dateLabel(iso: string): string {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -190,6 +210,11 @@ export default function StockAdjustmentsPage() {
 
   const [rows, setRows] = useState<DraftRow[]>([newDraftRow()]);
   const [submitting, setSubmitting] = useState(false);
+  const [damaged, setDamaged] = useState(false);
+  const [adding, setAdding] = useState(false);
+  /** OUT rows that need pieces of orders: asked before anything is saved. */
+  const [outAsk, setOutAsk] = useState<{ uids: string[]; lines: OutLine[] } | null>(null);
+  const cols = useThWidths(WIDTHS);
   // Leaving by menu, link, Back or phone swipe with a row typed but not
   // posted asks "Leave without saving?" (review pass 2 H3-1 follow-up). A
   // post that went through leaves one blank row, which does not count.
@@ -208,14 +233,19 @@ export default function StockAdjustmentsPage() {
   // 2026-04-28 per user.
   const { data: rmResp } = useCachedJson<{ data?: RawMaterialOpt[] }>("/api/raw-materials?status=ACTIVE");
   const { data: wipResp } = useCachedJson<{ data?: WipOpt[] }>("/api/inventory/wip");
-  // perf 2026-08-13 (BUG-2026-08-13-021): `?buckets=finishedProducts` — the RM
-  // and WIP lists on this page come from their OWN endpoints (the two hooks
-  // directly above), so the three-bucket payload was shipping both of them a
-  // second time and the page used neither copy.
-  const { data: invResp } = useCachedJson<{
-    data?: { finishedProducts?: Array<{ id: string; code: string; name: string; category: string; stockQty?: number | null; costPriceSen?: number; basePriceSen?: number }> };
-  }>("/api/inventory?buckets=finishedProducts");
-  const { data: historyResp, loading: historyLoading, error: historyError, refresh: refreshHistory } = useCachedJson<{
+  // ---- dead stock lists: models and settings once, one model's parts when a row picks it ----
+  const { data: modelsResp } = useCachedJson<{ data?: { models: SpareCatalog["models"]; config: SpareConfig } }>("/api/stock-adjustments/spare-options");
+  const { data: fgResp } = useCachedJson<{ data?: FgOptions }>("/api/stock-adjustments/fg-options");
+  const { data: shelfResp } = useCachedJson<{ data?: FgShelfRow[] }>("/api/stock-adjustments/fg-shelf", 30);
+  const { data: onHandResp } = useCachedJson<{ data?: SpareOnHand[] }>("/api/stock-adjustments/spare-on-hand", 30);
+  const [loaded, setLoaded] = useState<SpareCatalog["loaded"]>({});
+  const catalog = useMemo<SpareCatalog | null>(
+    () => (modelsResp?.data && fgResp?.data ? { ...modelsResp.data, fg: fgResp.data, loaded } : null),
+    [modelsResp, fgResp, loaded],
+  );
+  const shelfList = useMemo(() => shelfResp?.data ?? [], [shelfResp]);
+  const spareOnHand = useMemo(() => onHandResp?.data ?? [], [onHandResp]);
+  const { data: historyResp, loading: historyLoading, refresh: refreshHistory } = useCachedJson<{
     data?: AdjustmentRow[];
   }>("/api/stock-adjustments");
 
@@ -224,25 +254,6 @@ export default function StockAdjustmentsPage() {
     [rmResp],
   );
   const wipList = useMemo(() => wipResp?.data ?? [], [wipResp]);
-  const fgList: FgBatchOpt[] = useMemo(
-    () => (invResp?.data?.finishedProducts ?? []).map((p) => ({
-      id: p.id,
-      productCode: p.code,
-      productName: p.name,
-      // NOT `?? 0` — see FgBatchOpt.remainingQty. An absent quantity is "—".
-      remainingQty: typeof p.stockQty === "number" ? p.stockQty : null,
-      // The COST prefill must come from the cost price. It read
-      // `p.basePriceSen` — the product's SELLING price — and posted it as
-      // `unitCostSen` into the stock/cost ledger, so every FG adjustment
-      // would have been valued at retail. `costPriceSen` is on the same row.
-      // 0 means "no cost on file": left blank rather than prefilled, because
-      // `onSelectItem` only prefills a truthy value anyway and a zero-valued
-      // adjustment should be a deliberate keystroke. BUG-2026-08-13-014.
-      unitCostSen: p.costPriceSen ?? 0,
-      category: p.category,
-    })),
-    [invResp],
-  );
   const history = useMemo(() => historyResp?.data ?? [], [historyResp]);
 
   // Window the adjustment-history table so a long ledger stays light.
@@ -261,6 +272,20 @@ export default function StockAdjustmentsPage() {
   function addRow() {
     setRows((prev) => [...prev, newDraftRow()]);
   }
+  function addDamaged(pieces: FinishedPiece[]) {
+    setDamaged(false);
+    setRows((prev) => [
+      ...prev.filter((r) => r.itemId || r.spare || r.piece || r.qty || r.notes),
+      ...pieces.map((piece): DraftRow => ({ ...newDraftRow(), type: "WIP", itemId: piece.jobCardId, qty: String(piece.qty), reason: "DAMAGED", piece })),
+    ]);
+  }
+  function addSet(lines: SetLine[]) {
+    setAdding(false);
+    setRows((prev) => [
+      ...prev.filter((r) => r.itemId || r.spare || r.piece || r.qty || r.notes),
+      ...lines.map((l): DraftRow => ({ ...newDraftRow(), ...l, reason: l.direction === "IN" ? "FOUND" : "COUNT_CORRECTION" })),
+    ]);
+  }
   function cloneRow(uid: string) {
     setRows((prev) => {
       const idx = prev.findIndex((r) => r.uid === uid);
@@ -278,29 +303,43 @@ export default function StockAdjustmentsPage() {
     setRows((prev) => (prev.length === 1 ? prev : prev.filter((r) => r.uid !== uid)));
   }
 
-  // When the user picks an item, prefill unit cost from that item's record
-  // (saves a manual lookup for the common case).
   function onSelectItem(uid: string, itemId: string) {
-    const row = rows.find((r) => r.uid === uid);
-    if (!row) return;
-    let suggestedCost = "";
-    if (row.type === "FG") {
-      const f = fgList.find((x) => x.id === itemId);
-      if (f?.unitCostSen) suggestedCost = String(f.unitCostSen);
-    }
-    patchRow(uid, {
-      itemId,
-      unitCost: suggestedCost || row.unitCost,
-      status: "draft",
-      errorMsg: undefined,
-    });
+    patchRow(uid, { itemId, status: "draft", errorMsg: undefined });
   }
 
+  // One submission id per draft: the server never saves the same one twice.
+  const bulkIds = useRef(new Map<string, string>());
+
+  /** Loads a model's parts once, then fills the rows that were waiting for it. */
+  const loadModel = useCallback(async (base: SpareCatalog, category: string, model: string) => {
+    const key = modelKey(category, model);
+    if (!model || base.loaded[key]) return;
+    try {
+      const res = await fetch(`/api/stock-adjustments/spare-options?category=${encodeURIComponent(category)}&model=${encodeURIComponent(model)}`);
+      const j = (await res.json()) as { data?: SpareModel; error?: string };
+      if (!res.ok || !j.data) throw new Error(j.error ?? "");
+      const data = j.data;
+      setLoaded((prev) => ({ ...prev, [key]: data }));
+      setRows((prev) => prev.map((r) =>
+        r.spare && !r.spare.finished && r.spare.category === category && r.spare.model === model
+          ? { ...r, spare: changePick({ ...base, loaded: { ...base.loaded, [key]: data } }, r.spare, {}) }
+          : r));
+    } catch {
+      toast.error(`Couldn't load the parts of ${model}. Pick the item again.`);
+    }
+  }, [toast]);
+
   function onChangeType(uid: string, type: AdjustmentType) {
-    // type change invalidates the picked item + category - the category
-    // dropdown's options are scoped per type (RM=itemGroup, WIP=dept,
-    // FG=category) so a stale "Bedframe" doesn't carry over to a WIP row.
-    patchRow(uid, { type, itemId: "", category: "", unitCost: "", status: "draft", errorMsg: undefined });
+    // WIP and FG going in are picked from the BOM; the next order that fits takes them.
+    const spare = type !== "RM" && catalog ? firstPick(catalog, "SOFA", type === "FG") : undefined;
+    if (catalog && spare && type === "WIP") void loadModel(catalog, spare.category, spare.model);
+    patchRow(uid, { type, itemId: "", category: "", unitCost: "", spare, direction: spare ? "IN" : "OUT", reason: spare ? "FOUND" : "COUNT_CORRECTION", status: "draft", errorMsg: undefined });
+  }
+  function pickSpare(row: DraftRow, change: Partial<SparePick>) {
+    if (!catalog || !row.spare) return;
+    const spare = change.category ? firstPick(catalog, change.category, row.spare.finished) : changePick(catalog, row.spare, change);
+    if (!spare.finished) void loadModel(catalog, spare.category, spare.model);
+    patchRow(row.uid, { spare, status: "draft", errorMsg: undefined });
   }
 
   // ---- derived per row ----
@@ -313,23 +352,26 @@ export default function StockAdjustmentsPage() {
     qty: number | null;
     uom: string;
   } | null {
-    if (!row.itemId) return null;
+    if (!row.itemId && !row.spare) return null;
+    if (row.piece) return { code: row.piece.wipCode, name: row.piece.poNo, qty: row.piece.qty, uom: "pc" };
     if (row.type === "RM") {
       const r = rmList.find((x) => x.id === row.itemId);
       return r
         ? { code: r.itemCode, name: r.description, qty: r.balanceQty, uom: r.baseUOM || "PCS" }
         : null;
     }
+    if (row.spare) {
+      const p = row.spare;
+      if (!p.finished) return { code: p.model, name: p.part, qty: onHandOf(spareOnHand, p), uom: "pc" };
+      const code = catalog ? finishedProduct(catalog.fg, p)?.productCode ?? "" : "";
+      return { code, name: p.model, qty: catalog ? shelfQtyOf(shelfList, fgLine(catalog.fg, p)) : 0, uom: "pc" };
+    }
     if (row.type === "WIP") {
       const w = wipList.find((x) => x.id === row.itemId);
-      return w
-        ? { code: w.wipCode, name: w.wipType, qty: w.totalQty, uom: "pc" }
-        : null;
+      return w ? { code: w.wipCode, name: w.wipType, qty: w.totalQty, uom: "pc" } : null;
     }
-    const f = fgList.find((x) => x.id === row.itemId);
-    return f
-      ? { code: f.productCode, name: f.productName, qty: f.remainingQty, uom: "unit" }
-      : null;
+    const f = shelfList.find((x) => x.shelfKey === row.itemId);
+    return f ? { code: f.productCode, name: f.productName, qty: f.qty, uom: "pc" } : null;
   }
 
   function rowSignedDelta(row: DraftRow): number {
@@ -341,8 +383,12 @@ export default function StockAdjustmentsPage() {
     return Math.round(Math.abs(n) * (Number(row.unitCost) || 0));
   }
   function rowReady(row: DraftRow): boolean {
+    if (row.type !== "RM") {
+      const picked = row.spare ? !!catalog && missingField(catalog, row.spare) === null : !!row.itemId;
+      return picked && Number.isInteger(Number(row.qty)) && Number(row.qty) > 0 && !!row.reason;
+    }
     // RM stock-in needs a cost (server refuses 0: it becomes a FIFO layer).
-    const costOk = row.direction !== "IN" || row.type !== "RM" || Number(row.unitCost) > 0;
+    const costOk = row.direction !== "IN" || Number(row.unitCost) > 0;
     return !!row.itemId && Number(row.qty) > 0 && !!row.reason && costOk;
   }
 
@@ -355,18 +401,69 @@ export default function StockAdjustmentsPage() {
   }, 0);
 
   // ---- submit all ready rows in parallel; per-row state shows pass/fail ----
-  async function handleSubmitAll() {
+  const wipLineOf = (r: DraftRow) => (r.piece ? { jobCardId: r.piece.jobCardId } : r.spare ? wipLine(r.spare) : { wipItemId: r.itemId });
+  const bodyOf = (r: DraftRow, line: object) => ({ ...line, direction: r.direction, qty: Number(r.qty), reason: r.reason, notes: r.notes || undefined });
+
+  /** Out of stock that orders own: say which orders first. True = go on. */
+  async function askOutOrders(ready: DraftRow[]): Promise<boolean> {
+    const group = ready.filter((r) => r.type === "WIP");
+    if (!group.some((r) => r.direction === "OUT" && !r.piece)) return true;
+    try {
+      const res = await fetch("/api/stock-adjustments/wip-out-orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: group.map((r) => bodyOf(r, wipLineOf(r))) }) });
+      const j = (await res.json()) as { success?: boolean; data?: OutLine[] };
+      // A wrong line is refused by the save itself, with the reason on its row.
+      if (!res.ok || !j.data?.length) return true;
+      setOutAsk({ uids: group.map((r) => r.uid), lines: j.data });
+      return false;
+    } catch { return true; }
+  }
+
+  async function handleSubmitAll(chosen?: Map<string, OutChoice>) {
     const ready = rows.filter(rowReady);
     if (ready.length === 0) {
       toast.warning("No complete rows to submit. Fill item / qty / reason (and unit cost for RM stock-in) on at least one row.");
       return;
     }
     setSubmitting(true);
+    if (!chosen && !(await askOutOrders(ready))) { setSubmitting(false); return; }
     setRows((prev) =>
       prev.map((r) => (rowReady(r) ? { ...r, status: "saving" as const } : r)),
     );
-    const results = await Promise.all(
-      ready.map(async (row) => {
+    // WIP rows go together and FG rows go together: all of a group is saved, or none.
+    const bulkResults: { uid: string; ok: boolean; msg?: string; code?: string }[] = [];
+    const postGroup = async (group: DraftRow[], url: string, toLines: (r: DraftRow) => object[]) => {
+      if (!group.length) return;
+      const own = group.flatMap((r) => toLines(r).map((line) => ({ uid: r.uid, line })));
+      const lines = own.map((x) => x.line);
+      // The id belongs to these exact lines, so a retry after a lost reply is
+      // not saved twice and a corrected line is a new save.
+      const draft = `${url}|${group.map((r) => r.uid).join(",")}|${JSON.stringify(lines)}`;
+      const requestId = bulkIds.current.get(draft) ?? crypto.randomUUID();
+      bulkIds.current.set(draft, requestId);
+      try {
+        const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId, lines }) });
+        const j = (await res.json()) as { success?: boolean; error?: string; notes?: string[]; errors?: { line: number; message: string }[] };
+        for (const n of j.notes ?? []) toast.success(n);
+        const ok = res.ok && !!j.success;
+        const why = new Map<string, string>();
+        for (const e of j.errors ?? []) { const uid = own[e.line - 1]?.uid ?? ""; why.set(uid, [why.get(uid), e.message].filter(Boolean).join(" ")); }
+        const rest = why.size ? "Not saved: another row needs fixing first." : j.error ?? "Couldn't save. Please try again.";
+        group.forEach((r) => bulkResults.push(ok ? { uid: r.uid, ok } : { uid: r.uid, ok, msg: why.get(r.uid) ?? rest }));
+      } catch (e) {
+        for (const r of group) bulkResults.push({ uid: r.uid, ok: false, msg: humanizeError(e, "Network problem — please try again.") });
+      }
+    };
+    await postGroup(ready.filter((r) => r.type === "WIP"), "/api/stock-adjustments/wip-bulk", (r) => {
+      const c = chosen?.get(r.uid), line = bodyOf(r, wipLineOf(r));
+      return !c ? [line] : [
+        ...(c.have > 0 ? [{ ...line, qty: c.have }] : []),
+        ...c.jobCardIds.map((jobCardId) => ({ jobCardId, direction: "OUT", reason: r.reason, notes: r.notes || undefined })),
+        ...(c.left > 0 ? [{ ...line, direction: "IN", qty: c.left, reason: "COUNT_CORRECTION", notes: "Left over from a pair taken out" }] : []),
+      ];
+    });
+    await postGroup(ready.filter((r) => r.type === "FG"), "/api/stock-adjustments/fg-bulk", (r) => [bodyOf(r, r.spare && catalog ? fgLine(catalog.fg, r.spare) : { shelfKey: r.itemId })]);
+    const others: { uid: string; ok: boolean; msg?: string; code?: string }[] = await Promise.all(
+      ready.filter((r) => r.type === "RM").map(async (row) => {
         const sel = rowSelected(row);
         try {
           const res = await adjIdem.withKey(`row:${row.uid}`, (key) =>
@@ -401,6 +498,8 @@ export default function StockAdjustmentsPage() {
       }),
     );
 
+    const results = [...bulkResults, ...others];
+
     // ---- mark per-row results, then drop the saved rows from the table
     // and replace with a single fresh blank row (so the page is reusable
     // immediately for the next batch). Failed rows STAY so the user can
@@ -430,6 +529,11 @@ export default function StockAdjustmentsPage() {
     invalidateCachePrefix("/api/raw-materials");
     invalidateCachePrefix("/api/inventory");
     invalidateCachePrefix("/api/stock-adjustments");
+    invalidateCachePrefix("/api/stock-count");
+    invalidateCachePrefix("/api/order-pieces");
+    invalidateCachePrefix("/api/work-orders");
+    invalidateCachePrefix("/api/delivery-orders");
+    invalidateCachePrefix("/api/production-orders");
     refreshHistory();
   }
 
@@ -444,8 +548,9 @@ export default function StockAdjustmentsPage() {
         <h1 className="text-xl font-bold text-[#1F1D1B]">Stock Adjustments</h1>
         <p className="text-xs text-[#6B7280]">
           Correct on-hand quantities for RM / WIP / FG. Add as many rows as
-          needed and submit them in one batch — each row posts its own
-          atomic stock + cost-ledger entry.
+          needed and submit them in one batch. WIP and FG going in are dead
+          stock: an open order that fits takes them at once, else the next one. WIP going out comes off
+          dead stock first, then off the orders with the latest delivery.
         </p>
       </div>
 
@@ -455,11 +560,17 @@ export default function StockAdjustmentsPage() {
           <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle>New Adjustments ({rows.length})</CardTitle>
             <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => setDamaged(true)} disabled={submitting} title="Pick finished pieces of orders that cannot be used">
+                Damaged piece
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setAdding(true)} disabled={submitting || !catalog} title="Tick all the pieces of a set, pick the size and fabric once">
+                Add set
+              </Button>
               <Button variant="outline" size="sm" onClick={addRow} disabled={submitting}>
                 <Plus className="h-3.5 w-3.5" /> Add Row
               </Button>
               <Button
-                onClick={handleSubmitAll}
+                onClick={() => void handleSubmitAll()}
                 disabled={submitting || readyCount === 0}
                 className="bg-[#6B5C32] text-white hover:bg-[#5a4d2a]"
                 size="sm"
@@ -471,21 +582,11 @@ export default function StockAdjustmentsPage() {
           </div>
         </CardHeader>
         <CardContent className="overflow-x-auto">
-          <table className="w-full text-xs">
+          <table className="text-xs" style={{ tableLayout: "fixed", width: cols.total }}>
+            <colgroup>{cols.widths.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
             <thead>
               <tr className="border-b border-[#E2DDD8] text-left text-[10px] uppercase text-[#6B7280]">
-                <th className="py-1.5 px-1 w-[60px]">#</th>
-                <th className="py-1.5 px-1 w-[70px]">Type</th>
-                <th className="py-1.5 px-1 w-[130px]">Category</th>
-                <th className="py-1.5 px-1">Item</th>
-                <th className="py-1.5 px-1 w-[80px] text-right">On Hand</th>
-                <th className="py-1.5 px-1 w-[90px]">Dir</th>
-                <th className="py-1.5 px-1 w-[80px]">Qty</th>
-                <th className="py-1.5 px-1 w-[100px]">Unit Cost</th>
-                <th className="py-1.5 px-1 w-[110px]">Reason</th>
-                <th className="py-1.5 px-1">Notes</th>
-                <th className="py-1.5 px-1 w-[90px] text-right">Impact</th>
-                <th className="py-1.5 px-1 w-[40px]"></th>
+                {HEADS.map((h, i) => <ResizableTh key={i} index={i} cols={cols} label={h} className={h === "On Hand" || h === "Impact" ? "text-right" : ""} />)}
               </tr>
             </thead>
             <tbody>
@@ -506,7 +607,7 @@ export default function StockAdjustmentsPage() {
                           onChangeType(row.uid, e.target.value as AdjustmentType)
                         }
                         className={sel}
-                        disabled={submitting}
+                        disabled={submitting || !!row.piece}
                       >
                         {TYPE_OPTIONS.map((t) => (
                           <option key={t} value={t}>{t}</option>
@@ -514,6 +615,11 @@ export default function StockAdjustmentsPage() {
                       </select>
                     </td>
                     <td className="py-1 px-1">
+                      {row.piece ? <span>{row.piece.deptName}</span> : row.spare ? (
+                        <select aria-label="Category" value={row.spare.category} onChange={(e) => pickSpare(row, { category: e.target.value })} className={sel} disabled={submitting}>
+                          {(catalog ? categoriesFor(catalog, row.spare.finished) : []).map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c] ?? c}</option>)}
+                        </select>
+                      ) : (<>
                       {/* Category filter - scopes the Item dropdown.
                           RM=itemGroup, WIP=completedBy dept, FG=category. */}
                       <select
@@ -536,8 +642,44 @@ export default function StockAdjustmentsPage() {
                             <option key={g} value={g}>{g[0] + g.slice(1).toLowerCase()}</option>
                           ))}
                       </select>
+                      </>)}
                     </td>
-                    <td className="py-1 px-1">
+                    {row.piece ? (
+                      <td className="py-1 px-1" colSpan={SPARE_COLS.length}>
+                        <b className="font-medium">{row.piece.wipCode}</b> · {row.piece.poNo} · {row.piece.customer} · made by {row.piece.madeBy || "—"}
+                      </td>
+                    ) : row.spare ? SPARE_COLS.map(({ key, label }) => {
+                      const spare = row.spare!;
+                      if (key === "specials") {
+                        const known = catalog ? specialsFor(catalog, spare) : [];
+                        // Pick one to add it, pick it again to take it off.
+                        return (
+                          <td key={key} className="py-1 px-1">
+                            <select aria-label={label} title={spare.specials.join("; ") || undefined} value="" className={sel} disabled={submitting}
+                              onChange={(e) => { const v = e.target.value; pickSpare(row, { specials: v === "none" ? [] : spare.specials.includes(v) ? spare.specials.filter((s) => s !== v) : [...spare.specials, v] }); }}>
+                              <option value="" hidden>{spare.specials.join("; ") || "None"}</option>
+                              <option value="none">None</option>
+                              {known.map((o) => <option key={o} value={o}>{spare.specials.includes(o) ? `✓ ${o}` : o}</option>)}
+                            </select>
+                          </td>
+                        );
+                      }
+                      const options = catalog ? spareChoices(catalog, spare)[key] : [];
+                      const waiting = key === "part" && options.length === 0 && !!spare.model;
+                      return (
+                        <td key={key} className="py-1 px-1">
+                          {options.length === 0 ? <span className="text-[#9CA3AF]">{waiting ? "Loading…" : "—"}</span> : key === "fabric" ? (
+                            <TypedPick label={label} value={spare.fabric} options={options} onChange={(fabric) => pickSpare(row, { fabric })} className={sel} disabled={submitting} />
+                          ) : (
+                            <select aria-label={label} value={spare[key]} onChange={(e) => pickSpare(row, { [key]: e.target.value })} className={sel} disabled={submitting}>
+                              {!options.some((o) => o.value === spare[key]) && <option value="" hidden>Pick…</option>}
+                              {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                            </select>
+                          )}
+                        </td>
+                      );
+                    }) : (
+                    <td className="py-1 px-1" colSpan={SPARE_COLS.length}>
                       <select
                         value={row.itemId}
                         onChange={(e) => onSelectItem(row.uid, e.target.value)}
@@ -564,15 +706,16 @@ export default function StockAdjustmentsPage() {
                               </option>
                             ))}
                         {row.type === "FG" &&
-                          fgList
+                          shelfList
                             .filter((f) => !row.category || f.category === row.category)
                             .map((f) => (
-                              <option key={f.id} value={f.id}>
-                                {f.productCode} — {f.productName}
+                              <option key={f.shelfKey} value={f.shelfKey}>
+                                {`${buildLabel(f)} · on hand ${f.qty}`}
                               </option>
                             ))}
                       </select>
                     </td>
+                    )}
                     <td className="py-1 px-1 text-right font-mono text-[11px] text-[#6B7280]">
                       {sel_ && sel_.qty !== null
                         ? `${sel_.qty} ${sel_.uom}`
@@ -582,10 +725,10 @@ export default function StockAdjustmentsPage() {
                       <select
                         value={row.direction}
                         onChange={(e) =>
-                          patchRow(row.uid, { direction: e.target.value as "IN" | "OUT" })
+                          patchRow(row.uid, { direction: e.target.value as "IN" | "OUT", status: "draft", errorMsg: undefined })
                         }
                         className={sel}
-                        disabled={submitting}
+                        disabled={submitting || !!row.piece}
                       >
                         <option value="IN">+ In</option>
                         <option value="OUT">− Out</option>
@@ -600,11 +743,12 @@ export default function StockAdjustmentsPage() {
                         onChange={(e) => patchRow(row.uid, { qty: e.target.value })}
                         placeholder="0"
                         className="h-7 text-xs px-2"
-                        disabled={submitting}
+                        disabled={submitting || !!row.piece}
                       />
                     </td>
                     <td className="py-1 px-1">
-                      {/* row.unitCost stays in sen; MoneyInput speaks RM. */}
+                      {row.type !== "RM" ? <span className="text-[#9CA3AF]" title="Dead stock is kept as a quantity only. It does not change the P&L.">—</span> : (
+                      // row.unitCost stays in sen; MoneyInput speaks RM.
                       <MoneyInput
                         value={row.unitCost ? Number(row.unitCost) / 100 : null}
                         onChange={(rm) => patchRow(row.uid, { unitCost: rm == null ? "" : String(Math.round(rm * 100)) })}
@@ -612,15 +756,17 @@ export default function StockAdjustmentsPage() {
                         className="h-7 text-xs px-2"
                         disabled={submitting}
                       />
+                      )}
                     </td>
                     <td className="py-1 px-1">
                       <select
+                        aria-label="Reason"
                         value={row.reason}
                         onChange={(e) =>
                           patchRow(row.uid, { reason: e.target.value as AdjustmentReason })
                         }
                         className={sel}
-                        disabled={submitting}
+                        disabled={submitting || !!row.piece}
                       >
                         {REASON_OPTIONS.map((r) => (
                           <option key={r.value} value={r.value}>{r.label}</option>
@@ -642,7 +788,7 @@ export default function StockAdjustmentsPage() {
                         row.direction === "IN" ? "text-[#4F7C3A]" : "text-[#9A3A2D]"
                       }`}
                     >
-                      {rowReady(row)
+                      {rowReady(row) && row.type === "RM"
                         ? `${row.direction === "IN" ? "+" : "−"}${formatCurrency(impact)}`
                         : ""}
                     </td>
@@ -651,7 +797,7 @@ export default function StockAdjustmentsPage() {
                         <button
                           type="button"
                           onClick={() => cloneRow(row.uid)}
-                          disabled={submitting}
+                          disabled={submitting || !!row.piece}
                           title="Duplicate row"
                           className="text-[#9CA3AF] hover:text-[#1F1D1B]"
                         >
@@ -716,6 +862,15 @@ export default function StockAdjustmentsPage() {
         </CardContent>
       </Card>
 
+      {damaged && <DamagedPieces taken={new Set(rows.flatMap((r) => (r.piece ? [r.piece.jobCardId] : [])))} onAdd={addDamaged} onClose={() => setDamaged(false)} />}
+
+      {adding && catalog && <AddSet catalog={catalog} loadModel={(c, category, model) => void loadModel(c, category, model)} onAdd={addSet} onClose={() => setAdding(false)} />}
+      {outAsk && <OutOrders lines={outAsk.lines} onClose={() => setOutAsk(null)} onConfirm={(c) => {
+        const byRow = new Map([...c].map(([line, choice]) => [outAsk.uids[line - 1], choice]));
+        setOutAsk(null);
+        void handleSubmitAll(byRow);
+      }} />}
+
       {/* ---------- History ---------- */}
       <Card>
         <CardHeader className="pb-3">
@@ -723,17 +878,12 @@ export default function StockAdjustmentsPage() {
             <CardTitle className="flex items-center gap-2">
               <History className="h-4 w-4" /> Adjustment History
             </CardTitle>
-            <span className="text-xs text-[#6B7280]">Last {figureOrDash(!historyResp, history.length)} entries</span>
+            <span className="text-xs text-[#6B7280]">Last {history.length} entries</span>
           </div>
         </CardHeader>
         <CardContent>
           {!historyResp && historyLoading ? (
-            <p role="status" className="text-sm text-[#9CA3AF] py-8 text-center">Loading…</p>
-          ) : !historyResp && historyError ? (
-            <p role="alert" className="text-sm text-[#9A3A2D] py-8 text-center">
-              Could not load the history. {historyError}{" "}
-              <button type="button" className="underline" onClick={refreshHistory}>Try again</button>
-            </p>
+            <p className="text-sm text-[#9CA3AF] py-8 text-center">Loading history…</p>
           ) : history.length === 0 ? (
             <p className="text-sm text-[#9CA3AF] py-8 text-center">No adjustments yet.</p>
           ) : (

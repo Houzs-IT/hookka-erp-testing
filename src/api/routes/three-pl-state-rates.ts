@@ -34,7 +34,7 @@ import { MALAYSIA_STATES, isMalaysiaStateCode } from "../../lib/malaysia-states"
 
 const app = new Hono<Env>();
 
-// --- Runtime self-apply (production-folders.ts pattern) ---------------------
+// --- Runtime self-apply (lib/self-apply.ts) --------------------------------
 // Mirrors migrations-postgres/0157_three_pl_state_rates.sql so prod works
 // before the migration script runs. Module-level promise = one flight per
 // isolate; per-statement try/catch so a benign failure (table already

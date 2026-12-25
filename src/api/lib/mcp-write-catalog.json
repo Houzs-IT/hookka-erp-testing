@@ -11215,6 +11215,38 @@
   },
   {
    "method": "POST",
+   "path": "/api/order-pieces/candidates",
+   "module": "order-pieces",
+   "file": "src/api/routes/order-pieces.ts",
+   "permissions": [
+    "production-orders:read"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/order-pieces/swap",
+   "module": "order-pieces",
+   "file": "src/api/routes/order-pieces.ts",
+   "permissions": [
+    "production-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
    "path": "/api/org-chart/auto-wire-production",
    "module": "org-chart",
    "file": "src/api/routes/org-chart.ts",
@@ -12367,117 +12399,6 @@
    "reason": ""
   },
   {
-   "method": "POST",
-   "path": "/api/production-folders",
-   "module": "production-folders",
-   "file": "src/api/routes/production-folders.ts",
-   "permissions": [
-    "production-orders:update"
-   ],
-   "bodyKeys": [
-    "description",
-    "jobCardIds",
-    "name"
-   ],
-   "readsBody": true,
-   "bodyPassedOn": false,
-   "beforePath": null,
-   "audit": "none",
-   "tier": "normal",
-   "reason": "",
-   "bodyTypes": {
-    "name": "string",
-    "description": "string",
-    "jobCardIds": "string[]"
-   },
-   "reviewed": true
-  },
-  {
-   "method": "DELETE",
-   "path": "/api/production-folders/:id",
-   "module": "production-folders",
-   "file": "src/api/routes/production-folders.ts",
-   "permissions": [
-    "production-orders:update"
-   ],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": false,
-   "beforePath": "/api/production-folders/:id",
-   "audit": "none",
-   "tier": "never",
-   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
-  },
-  {
-   "method": "PATCH",
-   "path": "/api/production-folders/:id",
-   "module": "production-folders",
-   "file": "src/api/routes/production-folders.ts",
-   "permissions": [
-    "production-orders:update"
-   ],
-   "bodyKeys": [
-    "description",
-    "name"
-   ],
-   "readsBody": true,
-   "bodyPassedOn": false,
-   "beforePath": "/api/production-folders/:id",
-   "audit": "none",
-   "tier": "normal",
-   "reason": "",
-   "bodyTypes": {
-    "name": "string",
-    "description": "string"
-   },
-   "reviewed": true
-  },
-  {
-   "method": "POST",
-   "path": "/api/production-folders/:id/add-jcs",
-   "module": "production-folders",
-   "file": "src/api/routes/production-folders.ts",
-   "permissions": [
-    "production-orders:update"
-   ],
-   "bodyKeys": [
-    "jobCardIds"
-   ],
-   "readsBody": true,
-   "bodyPassedOn": false,
-   "beforePath": "/api/production-folders/:id",
-   "audit": "none",
-   "tier": "normal",
-   "reason": "",
-   "bodyTypes": {
-    "jobCardIds": "string[]"
-   },
-   "reviewed": true
-  },
-  {
-   "method": "POST",
-   "path": "/api/production-folders/:id/remove-jcs",
-   "module": "production-folders",
-   "file": "src/api/routes/production-folders.ts",
-   "permissions": [
-    "production-orders:update"
-   ],
-   "bodyKeys": [],
-   "readsBody": true,
-   "bodyPassedOn": false,
-   "beforePath": "/api/production-folders/:id",
-   "audit": "none",
-   "deletesRows": {
-    "tables": [
-     "folder_job_cards"
-    ],
-    "soft": false,
-    "inserts": []
-   },
-   "tier": "never",
-   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
-  },
-  {
    "method": "PUT",
    "path": "/api/production-leadtimes",
    "module": "production-leadtimes",
@@ -12719,6 +12640,7 @@
    "bodyKeys": [
     "completeWholeCard",
     "jobCardId",
+    "pic2Id",
     "pieceNo",
     "workerId"
    ],
@@ -16263,6 +16185,79 @@
   },
   {
    "method": "POST",
+   "path": "/api/stock-adjustments/fg-bulk",
+   "module": "stock-adjustments",
+   "file": "src/api/routes/stock-adjustments.ts",
+   "permissions": [
+    "inventory:create"
+   ],
+   "bodyKeys": [
+    "lines",
+    "requestId"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)",
+     "fg_units",
+     "rack_items"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "(dynamic)",
+     "fg_units",
+     "rack_items"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
+  },
+  {
+   "method": "POST",
+   "path": "/api/stock-adjustments/wip-bulk",
+   "module": "stock-adjustments",
+   "file": "src/api/routes/stock-adjustments.ts",
+   "permissions": [
+    "inventory:create",
+    "production-orders:update"
+   ],
+   "bodyKeys": [
+    "lines",
+    "requestId"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "tier": "high",
+   "reason": "money / payroll"
+  },
+  {
+   "method": "POST",
+   "path": "/api/stock-adjustments/wip-out-orders",
+   "module": "stock-adjustments",
+   "file": "src/api/routes/stock-adjustments.ts",
+   "permissions": [
+    "inventory:create"
+   ],
+   "bodyKeys": [
+    "lines"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "high",
+   "reason": "money / payroll"
+  },
+  {
+   "method": "POST",
    "path": "/api/stock-allocations",
    "module": "stock-allocations",
    "file": "src/api/routes/stock-allocations.ts",
@@ -16343,6 +16338,42 @@
     "file": "count.file"
    },
    "reviewed": true
+  },
+  {
+   "method": "POST",
+   "path": "/api/stock-count/shelf",
+   "module": "stock-count",
+   "file": "src/api/routes/stock-count.ts",
+   "permissions": [
+    "inventory:create"
+   ],
+   "bodyKeys": [
+    "kind",
+    "lines",
+    "requestId"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)",
+     "fg_units",
+     "rack_items"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "(dynamic)",
+     "fg_units",
+     "rack_items"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "PUT",
@@ -17513,6 +17544,174 @@
   },
   {
    "method": "POST",
+   "path": "/api/work-orders",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts",
+   "permissions": [
+    "production-orders:create"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "route (before+after)",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/work-orders/:id/cancel",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts",
+   "permissions": [
+    "production-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": "/api/work-orders/:id",
+   "audit": "none",
+   "tier": "high",
+   "reason": "action: cancel"
+  },
+  {
+   "method": "POST",
+   "path": "/api/work-orders/:id/complete",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts",
+   "permissions": [
+    "production-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": "/api/work-orders/:id",
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "work_order_scans"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "work_order_scans"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
+  },
+  {
+   "method": "POST",
+   "path": "/api/work-orders/:id/reduce",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts",
+   "permissions": [
+    "production-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": "/api/work-orders/:id",
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/work-orders/:id/send",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts",
+   "permissions": [
+    "production-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": "/api/work-orders/:id",
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/work-orders/bulk",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts",
+   "permissions": [
+    "production-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "work_order_scans"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "work_order_scans"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
+  },
+  {
+   "method": "POST",
+   "path": "/api/work-orders/details",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts",
+   "permissions": [
+    "production-orders:read"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/work-orders/materials",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts",
+   "permissions": [
+    "production-orders:read"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/work-orders/numbers",
+   "module": "work-orders",
+   "file": "src/api/routes/work-orders.ts",
+   "permissions": [
+    "production-orders:read"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
    "path": "/api/worker-auth/login",
    "module": "worker-auth",
    "file": "src/api/routes/worker-auth.ts",
@@ -17924,6 +18123,32 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "tier": "never",
+   "reason": "worker phone app (worker PIN token), not an office login"
+  },
+  {
+   "method": "POST",
+   "path": "/api/worker/work-order/complete",
+   "module": "worker",
+   "file": "src/api/routes/work-orders.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "work_order_scans"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "work_order_scans"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },

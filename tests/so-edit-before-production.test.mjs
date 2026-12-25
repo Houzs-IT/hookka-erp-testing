@@ -7,6 +7,7 @@
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
+import { stubBatch } from "./_stub-batch.mjs";
 import { register } from "node:module";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
@@ -56,7 +57,7 @@ function stubDb(startedJc, status = "IN_PRODUCTION") {
   return {
     sqls,
     prepare,
-    batch: async (stmts) => { for (const st of stmts) await st.run(); return stmts.map(() => ({ success: true, meta: { changes: 1 } })); },
+    batch: stubBatch,
   };
 }
 

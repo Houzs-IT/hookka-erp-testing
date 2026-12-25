@@ -406,6 +406,54 @@ const dict: Dict = {
     zh: '现在开始计入部门',
     my: 'ယခု အလုပ်လုပ်နေသည့်ဌာန',
   },
+  'scan.woHowMany': {
+    en: 'How many are finished?',
+    ms: 'Berapa yang sudah siap?',
+    zh: '做好了几件？',
+    my: 'ဘယ်နှစ်ခု ပြီးပြီလဲ။',
+  },
+  'scan.woMax': {
+    en: 'At most {n} left on this line',
+    ms: 'Paling banyak {n} lagi pada baris ini',
+    zh: '这一行最多还剩 {n} 件',
+    my: 'ဤစာကြောင်းတွင် အများဆုံး {n} ခု ကျန်သည်',
+  },
+  'scan.woDone': {
+    en: '{n} completed',
+    ms: '{n} siap',
+    zh: '完成 {n} 件',
+    my: '{n} ခု ပြီးပါပြီ',
+  },
+  'scan.woNotDone': {
+    en: '{n} not completed',
+    ms: '{n} belum siap',
+    zh: '{n} 件没有完成',
+    my: '{n} ခု မပြီးသေးပါ',
+  },
+  'scan.woAllDone': {
+    en: 'This line is already finished',
+    ms: 'Baris ini sudah siap',
+    zh: '这一行已经全部完成',
+    my: 'ဤစာကြောင်း ပြီးပြီးသားဖြစ်သည်',
+  },
+  'scan.woFillAll': {
+    en: 'Fill all',
+    ms: 'Isi semua',
+    zh: '全部填上',
+    my: 'အားလုံးဖြည့်ပါ',
+  },
+  'scan.woSecond': {
+    en: 'Second person',
+    ms: 'Orang kedua',
+    zh: '第二个人',
+    my: 'ဒုတိယလူ',
+  },
+  'scan.woAlone': {
+    en: 'None, I did it alone',
+    ms: 'Tiada, saya buat sendiri',
+    zh: '没有，我一个人做',
+    my: 'မရှိပါ၊ ကျွန်ုပ်တစ်ယောက်တည်း လုပ်ခဲ့သည်',
+  },
   'scan.deptScanHint': {
     en: 'Your hours count here from now. Scan again when you switch line or department; punching out ends it.',
     ms: 'Jam kerja anda dikira di sini mulai sekarang. Imbas semula bila bertukar barisan atau jabatan; daftar keluar menamatkannya.',
@@ -592,6 +640,18 @@ const dict: Dict = {
     ms: 'Item ini dikeluarkan kepada pekerja lain.',
     zh: '这件物品已发给其他工人。',
     my: 'This item is issued to another worker.',
+  },
+  'scan.stepFromStock': {
+    en: 'This step was filled from stock. There is nothing to scan here. Go on with the next step.',
+    ms: 'Langkah ini telah dipenuhi daripada stok. Tiada apa-apa untuk diimbas di sini. Teruskan ke langkah seterusnya.',
+    zh: '这个工序已经用库存补上了。这里不需要扫描。请继续下一个工序。',
+    my: 'ဤအဆင့်ကို စတော့ခ်ဖြင့် ဖြည့်ပြီးသားဖြစ်ပါသည်။ ဤနေရာတွင် စကင်ဖတ်ရန် မလိုပါ။ နောက်အဆင့်ကို ဆက်လုပ်ပါ။',
+  },
+  'scan.nothingToScan': {
+    en: 'Nothing to scan here',
+    ms: 'Tiada apa-apa untuk diimbas di sini',
+    zh: '这里不需要扫描',
+    my: 'ဤနေရာတွင် စကင်ဖတ်ရန် မလိုပါ',
   },
   'scan.sentForApproval': {
     en: 'Sent to the office',

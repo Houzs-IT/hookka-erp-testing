@@ -7,11 +7,9 @@
 //
 // Visibility rule (the ONE definition — both handlers use it):
 //   a row is visible to a request iff it is in the caller's org AND it is
-//   either a BROADCAST (userId IS NULL — meant for everyone in that org) or
-//   addressed to the caller (userId = the authenticated user).
-// Broadcast is expressed by the NULL, not by leaving the route open; before
-// 2026-08-08 the GET returned every row of every org and every user, which
-// the new top-bar bell put in front of everyone.
+//   addressed to the caller (userId = the authenticated user). Every writer
+//   names a user; company-wide news is the announcements feature, which does
+//   not go through this table. A row with no user is shown to nobody.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
@@ -29,15 +27,11 @@ function currentUserId(c: { get: (k: string) => unknown }): string | null {
 
 /**
  * The per-user half of the visibility rule, as a SQL fragment + its binds.
- * With no resolved user the caller can only ever see broadcasts — never
- * somebody else's addressed row.
+ * With no resolved user the caller sees nothing.
  */
 function userScope(userId: string | null): { sql: string; binds: string[] } {
-  return userId
-    ? { sql: "(userId IS NULL OR userId = ?)", binds: [userId] }
-    : { sql: "userId IS NULL", binds: [] };
+  return userId ? { sql: "userId = ?", binds: [userId] } : { sql: "1 = 0", binds: [] };
 }
-
 
 type NotificationRow = {
   id: string;

@@ -13,6 +13,8 @@ import { loadFgOrders, loadFgProducts, planFgUnits, type FgOrder, type FgProduct
 import { todayYmdMY } from "../../lib/utils";
 import { halves } from "./halves";
 import { rackPackingCardsOnFloor } from "./packing-rack-write";
+import { loadPartStockOrderIds } from "./work-order-tables";
+import { loadDeadStockOrderIds } from "./dead-stock-marks";
 import { buildFgUnitBatchStampStatement } from "./fg-batch-link";
 import { consumeRawMaterials, genLedgerId, type ConsumeReads, type ConsumeResult } from "./po-cost-cascade";
 import { freshAll } from "./worker-penalties";
@@ -69,7 +71,13 @@ async function finishOrders(
   reads: ConsumeReads | undefined,
   result: FinishResult,
 ): Promise<void> {
-  const found = await loadFgOrders(db, poIds);
+  // An extra part made for stock ends at one department: no finished product.
+  // Finished dead stock got its pieces and its lot when it was put in (lib/
+  // dead-stock-fg.ts): there is no completion to post. Leave both out.
+  const [partIds, deadIds] = await Promise.all([loadPartStockOrderIds(db), loadDeadStockOrderIds(db)]);
+  const wantedIds = poIds.filter((id) => !partIds.has(id) && !deadIds.has(id));
+  if (wantedIds.length === 0) return;
+  const found = await loadFgOrders(db, wantedIds);
   const products = await loadFgProducts(db, found);
   const boxes = await planFgUnits(db, found, products);
   for (const [poId, reason] of boxes.errors) result.failed.set(poId, reason);

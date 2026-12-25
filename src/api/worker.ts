@@ -1321,7 +1321,6 @@ import payments from "./routes/payments";
 import supplierPayments from "./routes/supplier-payments";
 // Phase 4 — production / inventory / supplier
 import productionOrders from "./routes/production-orders";
-import productionFolders from "./routes/production-folders";
 import inventory from "./routes/inventory";
 // Phase 4.5 — aggregated WIP endpoint (supersedes client-side
 // deriveWIPFromPO + mergeSofaWIPSets in src/pages/inventory/index.tsx).
@@ -1480,6 +1479,8 @@ import mailCenter from "./routes/mail-center";
 // across browsers/users via the backend; personal layout stays in localStorage.
 import datagridLayouts from "./routes/datagrid-layouts";
 import { announcementsAdmin, announcementsWorker } from "./routes/announcements";
+import orderPieces from "./routes/order-pieces";
+import { workOrdersAdmin, workOrdersWorker } from "./routes/work-orders";
 import { registerEntityAudit } from "./lib/entity-audit-routes";
 
 // Audit trail (owner 2026-12-13): who / when / what changed around the watched
@@ -1506,6 +1507,10 @@ app.route("/api/announcements", announcementsAdmin);
 app.route("/api/worker/announcements", announcementsWorker);
 app.route("/api/worker/outsource-issues", outsourceIssuesWorker);
 app.route("/api/outsource-issues", outsourceIssuesAdmin);
+// Production Order documents (PRD-YYMM-NNN). Worker half first, as above.
+app.route("/api/worker/work-order", workOrdersWorker);
+app.route("/api/work-orders", workOrdersAdmin);
+app.route("/api/order-pieces", orderPieces);
 // Worker portal (mobile /worker pages). MUST mount AFTER /api/worker-auth so
 // the more-specific prefix wins matching — `/api/worker-auth/login` would
 // otherwise be a prefix-match for `/api/worker` if order flipped.
@@ -1562,10 +1567,6 @@ app.route("/api/payments", payments);
 app.route("/api/supplier-payments", supplierPayments);
 // Phase 4
 app.route("/api/production-orders", productionOrders);
-// Phase 5 — Production Folders: archive paper-schedule snapshots for later
-// retrieval. Mounted AFTER /api/production-orders so route prefix matching
-// is unambiguous (different prefixes anyway, but staying explicit).
-app.route("/api/production-folders", productionFolders);
 // Phase 4.5 — MUST come before /api/inventory so the more-specific path
 // wins route matching (Hono picks the first mounted subapp that matches).
 app.route("/api/inventory/wip", inventoryWip);

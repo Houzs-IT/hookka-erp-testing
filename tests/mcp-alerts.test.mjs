@@ -327,3 +327,44 @@ test("route: CRON_SECRET run, Super Admin switch, audited changes, no outbound e
   assert.match(src("src/api/routes/agent-heartbeat.ts"), /\/api\/internal\/mcp-alerts\/run/);
   assert.match(src("src/api/worker.ts"), /app\.route\("\/api\/mcp-admin\/alerts", mcpAlertsSettings\);\s*app\.route\("\/api\/mcp-admin", mcpAdmin\)/);
 });
+
+// ── nobody named → the desk ─────────────────────────────────────────────────
+
+const DESK_PEOPLE = new Map(
+  [
+    ...PEOPLE.values(),
+    person("zz-office", "OFFICE"),
+    person("zz-admin", "SUPER_ADMIN"),
+    person("zz-qa-gone", "QA", false),
+    { ...person("zz-other-qa", "QA"), orgId: "zztest-org-b" },
+  ].map((p) => [p.userId, p]),
+);
+
+/** Answers each loader query from the table it reads. */
+const tableDb = (tables) => ({
+  prepare(sql) {
+    const table = /FROM (\w+)/.exec(sql)[1];
+    const results = tables[table] ?? [];
+    const stmt = { bind: () => stmt, all: async () => ({ results }) };
+    return stmt;
+  },
+});
+
+test("an overdue order tells its salesperson; with none the sales team, with one switched off the office", async () => {
+  const order = (id, customer) => ({ id, org_id: "hookka", customer_id: customer, hookka_expected_dd: "2026-12-01" });
+  const db = tableDb({
+    sales_orders: [order("o1", "c-named"), order("o2", "c-nobody"), order("o3", "c-left")],
+    customers: [{ id: "c-named", salesperson_user_id: "zz-sales-a" }, { id: "c-left", salesperson_user_id: "zz-gone" }],
+  });
+  const items = await S.loadSoOverdue(db, "2026-12-23", DESK_PEOPLE);
+  assert.deepEqual(items.map((i) => i.to), [["zz-sales-a"], ["zz-sales-a", "zz-sales-b"], ["zz-office"]]);
+});
+
+test("an overdue case tells whoever opened it, else QA of the same company", async () => {
+  const cases = ["k1", "k2", "k3"].map((id) => ({ id, status: "OPEN", createdAt: "2026-01-01T00:00:00Z" }));
+  const owners = { k1: "zz-sales-b", k2: "", k3: "zz-gone" };
+  // service_cases is read twice (the board, then the owners); one row carries both shapes.
+  const db = tableDb({ service_cases: cases.map((c) => ({ ...c, org_id: "hookka", created_by: owners[c.id] })) });
+  const items = await S.loadServiceOverdue(db, Date.parse("2026-12-23T00:00:00Z"), DESK_PEOPLE);
+  assert.deepEqual(Object.fromEntries(items.map((i) => [i.id, i.to])), { k1: ["zz-sales-b"], k2: ["zz-qa"], k3: ["zz-qa"] });
+});

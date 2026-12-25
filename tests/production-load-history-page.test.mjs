@@ -14,9 +14,9 @@ const post = page.match(/useEffect\(\(\) => \{\n(    const worker = baserowsWork
 function runPost(activeTab, { mode = "full", reqId = 4, dirty = ["po-1"] } = {}) {
   const s = { posts: [], pending: [], req: { current: reqId }, dirty: { current: new Set(dirty) } };
   new Function(
-    "baserowsWorkerRef", "baserowsReqRef", "pendingDirtyPoIdsRef", "setBaserowsPending", "todayYmdMY", "filteredOrders", "mode", "activeTab",
+    "baserowsWorkerRef", "baserowsReqRef", "pendingDirtyPoIdsRef", "setBaserowsPending", "todayYmdMY", "filteredOrders", "mode", "activeTab", "baserowsPostedRef",
     post[1],
-  )({ current: { postMessage: (m) => s.posts.push(m) } }, s.req, s.dirty, (v) => s.pending.push(v), () => "2026-12-25", [], mode, activeTab);
+  )({ current: { postMessage: (m) => s.posts.push(m) } }, s.req, s.dirty, (v) => s.pending.push(v), () => "2026-12-25", [], mode, activeTab, { current: null });
   return s;
 }
 const postDeps = (activeTab, mode = "full") =>

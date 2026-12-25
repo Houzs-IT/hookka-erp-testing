@@ -74,6 +74,12 @@ export const ALERTS_CONFIG = {
 /** Roles that receive the "purchaser" and "finance" alerts when no named person owns the item. */
 export const PURCHASER_ROLES = ["PROCUREMENT"] as const;
 export const FINANCE_ROLES = ["FINANCE"] as const;
+/** Overdue orders of a customer with no salesperson. There is no sales lead role, so the sales team. */
+export const SALES_DESK_ROLES = ["SALES"] as const;
+/** The same when the named salesperson is switched off: Sales cannot open another salesperson's customer, Office can. */
+export const SALES_COVER_ROLES = ["OFFICE"] as const;
+/** Overdue service cases with no active owner: QA works the service cases. */
+export const SERVICE_DESK_ROLES = ["QA"] as const;
 
 /** One thing to alert about, already loaded, with the people responsible for it. */
 export type AlertItem = {

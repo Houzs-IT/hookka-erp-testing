@@ -114,6 +114,16 @@ export type FgOrder = ProductionOrderRow & CostOrderRow & {
   hasLot: boolean | number;
 };
 
+/** A unit with the hub and customer of the order that has the piece NOW. The
+ *  ones stamped on the unit are the stock order's when the piece came from
+ *  stock. */
+const UNIT_SQL = `SELECT fg.*, COALESCE(so.hubName, co.hubName) AS "resolvedHub",
+                COALESCE(so.customerName, co.customerName) AS "resolvedCustomer"
+         FROM fg_units fg
+         LEFT JOIN production_orders po ON po.id = fg.poId
+         LEFT JOIN sales_orders so ON so.id = COALESCE(po.salesOrderId, fg.soId)
+         LEFT JOIN consignment_orders co ON co.id = po.consignmentOrderId`;
+
 function rowToFGUnit(r: FGUnitRow) {
   // Build the object with optional fields only when set — matches the
   // in-memory FGUnit shape (undefined vs empty string).
@@ -133,7 +143,9 @@ function rowToFGUnit(r: FGUnitRow) {
     pieceNo: r.pieceNo ?? 1,
     totalPieces: r.totalPieces ?? 1,
     pieceName: r.pieceName ?? "",
-    customerName: r.customerName ?? "",
+    // A piece from stock belongs to the order that took it, not to the stock
+    // order it was entered under.
+    customerName: (r as { resolvedCustomer?: string | null }).resolvedCustomer || (r.customerName ?? ""),
     mfdDate: r.mfdDate,
     status: r.status,
   };
@@ -316,6 +328,129 @@ function parsePieces(
     if (def) return def;
   }
   return { count: 1, names: ["Full Product"] };
+}
+
+type ProductRow = {
+  id: string;
+  code: string;
+  pieces: string | null;
+  category: string | null;
+  sizeCode: string | null;
+};
+
+// The writes that put an order's finished pieces on the shelf: one PACKED unit
+// per physical piece plus its stock-in event. Shared by the completion cascade
+// below and by finished goods entered as dead stock (lib/dead-stock-fg.ts), so
+// both make the same pieces. The caller awaits ensureFgStockEventsSchema.
+export function buildFGUnitStatements(
+  db: D1Database,
+  po: ProductionOrderRow,
+  product: ProductRow | null,
+  hubShort: string | null,
+  note: string,
+): { statements: D1PreparedStatement[]; pieceCount: number } {
+  const pieces = parsePieces(
+    product?.pieces ?? null,
+    product ?? null,
+    po.specialOrder ?? null,
+  );
+  const totalUnits = Math.max(1, po.quantity || 1);
+  const totalPieces = pieces.count;
+  const pad = (n: number, w: number) => String(n).padStart(w, "0");
+  const unitWidth = Math.max(2, String(totalUnits).length);
+  const baseBatch = String(100000 + Math.floor(Math.random() * 900000));
+  const mfdDate = po.completedDate || po.startDate || null;
+  const newUnits: Array<{
+    id: string;
+    unitSerial: string;
+    shortCode: string;
+    unitNo: number;
+    pieceNo: number;
+    pieceName: string;
+  }> = [];
+
+  for (let u = 1; u <= totalUnits; u++) {
+    for (let p = 1; p <= totalPieces; p++) {
+      const pieceName = pieces.names[p - 1] ?? `Piece ${p}`;
+      // CO-aware: empty salesOrderNo on a CO PO produced malformed
+      // `-R1-U01-P1/2` serials with no parent prefix. Fall back to
+      // companyCOId / companySOId so the parent doc id always anchors
+      // the serial.
+      const parentDocNo =
+        po.salesOrderNo ||
+        (po as unknown as { consignmentOrderNo?: string | null }).consignmentOrderNo ||
+        po.companySOId ||
+        po.companyCOId ||
+        "";
+      const unitSerial = `${parentDocNo}-R${po.lineNo}-U${pad(u, unitWidth)}-P${p}/${totalPieces}`;
+      const unitBatch = String(Number(baseBatch) + (u - 1))
+        .slice(-6)
+        .padStart(6, "0");
+      const shortCode = `${unitBatch}-${p}`;
+      newUnits.push({
+        id: genFGUnitId(po.id, u, p),
+        unitSerial,
+        shortCode,
+        unitNo: u,
+        pieceNo: p,
+        pieceName,
+      });
+    }
+  }
+
+  const statements: D1PreparedStatement[] = newUnits.map((unit) =>
+    db
+      .prepare(
+        `INSERT INTO fg_units (id, unitSerial, shortCode, soId, soNo, soLineNo,
+           poId, poNo, productCode, productName, unitNo, totalUnits,
+           pieceNo, totalPieces, pieceName, customerName, customerHub,
+           mfdDate, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PACKED')
+         ON CONFLICT (id) DO NOTHING`,
+      )
+      .bind(
+        unit.id,
+        unit.unitSerial,
+        unit.shortCode,
+        po.salesOrderId ?? null,
+        po.salesOrderNo ?? null,
+        po.lineNo,
+        po.id,
+        po.poNo,
+        po.productCode ?? null,
+        po.productName ?? null,
+        unit.unitNo,
+        totalUnits,
+        unit.pieceNo,
+        totalPieces,
+        unit.pieceName,
+        po.customerName ?? null,
+        hubShort,
+        mfdDate,
+      ),
+  );
+  if (statements.length > 0) {
+    statements.push(
+      ...buildFgStockEventStatements(
+        db,
+        newUnits.map((u) => ({
+          id: u.id,
+          status: null, // the piece did not exist before this batch
+          productCode: po.productCode ?? null,
+          batchId: null, // fg_batches is written by the caller, just after
+        })),
+        {
+          toStatus: "PACKED",
+          doc: { docType: "PRODUCTION_ORDER", docId: po.id, docNo: po.poNo },
+          actor: SYSTEM_ACTOR,
+          occurredAt: new Date().toISOString(),
+          note,
+          onceKey: "po",
+        },
+      ),
+    );
+  }
+  return { statements, pieceCount: newUnits.length };
 }
 
 /** The orders with what their finished goods need. A CO order has no salesOrderId
@@ -525,8 +660,11 @@ export async function generateFGUnitsForPO(
   if (errors.has(poId)) throw errors.get(poId);
   if (statements.length > 0) await db.batch(statements);
 
+  // Resolve customer and hub against the order that HAS the piece now — a
+  // piece from stock belongs to the order that took it, not to the stock
+  // order it was entered under (same read as the list GET).
   const createdRes = await db
-    .prepare("SELECT * FROM fg_units WHERE poId = ? ORDER BY id ASC")
+    .prepare(`${UNIT_SQL} WHERE fg.poId = ? ORDER BY fg.id ASC`)
     .bind(poId)
     .all<FGUnitRow>();
   return {
@@ -571,11 +709,7 @@ app.get("/", async (c) => {
   // SO's chosen hub (or the CO's for consignment-origin units); fall back to the
   // stored value only when the order carries no hub. Makes every sticker reflect
   // the real branch AND follow Sales Order edits, no backfill. (2026-06-05)
-  const sql = `SELECT fg.*, COALESCE(so.hubName, co.hubName) AS "resolvedHub"
-         FROM fg_units fg
-         LEFT JOIN sales_orders so ON so.id = fg.soId
-         LEFT JOIN production_orders po ON po.id = fg.poId
-         LEFT JOIN consignment_orders co ON co.id = po.consignmentOrderId
+  const sql = `${UNIT_SQL}
         ${where} ORDER BY fg.id ASC`;
 
   const res = await c.var.DB.prepare(sql)
@@ -609,7 +743,7 @@ app.get("/ledger-reconciliation", async (c) => {
 // shape (no PII) and the full operational shape.
 app.get("/:id", async (c) => {
   const id = c.req.param("id");
-  const unit = await c.var.DB.prepare("SELECT * FROM fg_units WHERE id = ?")
+  const unit = await c.var.DB.prepare(`${UNIT_SQL} WHERE fg.id = ?`)
     .bind(id)
     .first<FGUnitRow>();
   if (!unit) {
@@ -1185,7 +1319,7 @@ app.post("/scan", async (c) => {
     ),
   ]);
 
-  const updated = await c.var.DB.prepare("SELECT * FROM fg_units WHERE id = ?")
+  const updated = await c.var.DB.prepare(`${UNIT_SQL} WHERE fg.id = ?`)
     .bind(unit.id)
     .first<FGUnitRow>();
   return c.json({ success: true, data: updated ? rowToFGUnit(updated) : null });

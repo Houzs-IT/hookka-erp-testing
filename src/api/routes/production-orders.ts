@@ -1,3 +1,5 @@
+import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../lib/dead-stock-marks";
+import { STEP_FROM_STOCK, stockFilledAmong } from "../lib/spare-wip-store";
 import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
 // ---------------------------------------------------------------------------
 // D1-backed production-orders route.
@@ -70,8 +72,8 @@ import { filterPayload, foreignCustomerIds, isCustomerScoped, salesOrderScopeSql
 import type { CustomerScope } from "../lib/customer-scope";
 import {
   ensureStockOrderSchema,
-  STOCK_CUSTOMER_ID,
-  STOCK_CUSTOMER_NAME,
+  stockPieceStatements,
+  stockSalesOrderStatements,
 } from "../lib/stock-orders";
 import { ensureJobCardQrTokenColumn } from "../lib/jobcard-qr-token";
 import { packingRackWanted, resolvePackingRackTokens } from "../lib/packing-rack-tokens";
@@ -118,7 +120,7 @@ import {
   ensurePiecePicsForJc,
   fetchAllPOs,
   fetchFilteredPOs,
-  fetchMinimalPOBatches,
+  fetchPOBatches,
   fetchOverviewPOBatches,
   fetchFreshMinimalPO,
   fetchInChunks,
@@ -148,7 +150,7 @@ import type {
   ProductionOrderRow,
 } from "./production-orders/_helpers";
 import { todayYmdMY, mytWallClock } from "../../lib/utils";
-import { checkWorkerScanGate } from "../lib/scan-gate";
+import { checkWorkerScanGate, loadWorkersAtDept, PIC2_NOT_READY } from "../lib/scan-gate";
 import { resolveSewingScope } from "../lib/sewing-scope";
 import {
   checkIssueHandover,
@@ -1107,10 +1109,11 @@ app.get("/", async (c) => {
   // History list ("Load all history" drops excludeCompleted): every order ever made
   // with its cards. As one string it failed on prod (`Invalid string length`,
   // 7,851 orders / 105k cards, 2026-12-24), so it is streamed in batches and
-  // skips the snapshot + KV caches, which both need the whole body.
-  if (!paginate && minimal && includeJobCards && !jobCardsLite && !excludeCompleted) {
+  // skips the snapshot + KV caches, which both need the whole body. The list without
+  // fields=minimal (80 MB) goes this way too: it ran the Worker out of memory.
+  if (!paginate && includeJobCards && !jobCardsLite && !(minimal && excludeCompleted)) {
     const fetchBatches =
-      c.req.query("cards") === "overview" && !deptFilter ? fetchOverviewPOBatches : fetchMinimalPOBatches;
+      c.req.query("cards") === "overview" && !deptFilter && minimal ? fetchOverviewPOBatches : fetchPOBatches;
     const chunks = poListJson(
       fetchBatches(
         c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,
@@ -1177,10 +1180,11 @@ app.get("/", async (c) => {
     // Delivery page kept reading a payload that had neither — the same
     // BUG-2026-09-23-184 symptom a second time, from a different cause.
     // v4 (2026-12-23): other departments' cards carry wipType (divan padlock).
+    // v5 (2026-12-25): other departments' cards lost expectedDueDate and prerequisiteMet, Fab Cut cards became slim.
     // Bump this on ANY payload shape change; `overdueCountsCacheKey` carries
     // its own vN for exactly this reason.
     const snapshotCacheKey =
-      "v4&" +
+      "v5&" +
       new URL(c.req.url).searchParams.toString().split("&").sort().join("&");
     return withSnapshot<{
       success: true;
@@ -1604,30 +1608,7 @@ app.post("/stock", async (c) => {
   const sohNo = await nextSOHNumber(db);
   const soId = genSoId();
 
-  const newItem = {
-    id: genItemId(),
-    lineNo: 1,
-    lineSuffix: "-01",
-    productId: sourcePO.productId,
-    productCode: sourcePO.productCode,
-    productName: sourcePO.productName,
-    itemCategory: sourcePO.itemCategory,
-    sizeCode: sourcePO.sizeCode,
-    sizeLabel: sourcePO.sizeLabel,
-    fabricCode: sourcePO.fabricCode,
-    quantity,
-    gapInches: sourcePO.gapInches,
-    divanHeightInches: sourcePO.divanHeightInches,
-    divanPriceSen: 0,
-    legHeightInches: sourcePO.legHeightInches,
-    legPriceSen: 0,
-    specialOrder: sourcePO.specialOrder || "",
-    specialOrderPriceSen: 0,
-    basePriceSen: 0,
-    unitPriceSen: 0,
-    lineTotalSen: 0,
-    notes: type === "WIP" ? `Stock WIP: ${selectedWipLabel}` : "Stock FG",
-  };
+  const reference = type === "WIP" ? `Stock WIP (${selectedWipLabel})` : "Stock FG";
 
   // Clone job cards — reset worker state; adjust wipQty proportional to new qty.
   const sourceQty = Math.max(1, sourcePO.quantity || 1);
@@ -1654,90 +1635,20 @@ app.post("/stock", async (c) => {
 
   const statements: D1PreparedStatement[] = [];
 
-  // Insert stock SO.
+  // The stock SO and its one line (stock-orders.ts, shared with work orders).
   statements.push(
-    db
-      .prepare(
-        `INSERT INTO sales_orders (id, customerPO, customerPOId, customerPODate,
-            customerSO, customerSOId, reference, customerId, customerName,
-            customerState, hubId, hubName, companySO, companySOId, companySODate,
-            customerDeliveryDate, hookkaExpectedDD, hookkaDeliveryOrder,
-            subtotalSen, totalSen, status, overdue, isStock, notes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        soId,
-        "",
-        "",
-        "",
-        "",
-        "",
-        type === "WIP" ? `Stock WIP (${selectedWipLabel})` : "Stock FG",
-        // customer_id is NOT NULL REFERENCES customers(id). The empty string this
-        // used to bind only survived because D1 did not enforce foreign keys;
-        // Postgres does. cust-factory-stock is created by the self-apply above.
-        STOCK_CUSTOMER_ID,
-        STOCK_CUSTOMER_NAME,
-        "",
-        null,
-        null,
-        sohNo,
-        sohNo,
-        today,
-        targetEndDate,
-        targetEndDate,
-        "",
-        0,
-        0,
-        "DRAFT",
-        "PENDING",
-        true,
-        // The old note promised this row would be "renamed to the customer SO
-        // when a real order lands". That renaming was never written, and is not
-        // the design: the goods are handed over by an allocation record, and
-        // this order stays what it is.
-        "Make-to-stock order. Goods are handed to a customer order by allocation.",
-        nowIso,
-        nowIso,
-      ),
-  );
-
-  // Insert minimal SO item so downstream readers don't crash.
-  statements.push(
-    db
-      .prepare(
-        `INSERT INTO sales_order_items (id, salesOrderId, lineNo, lineSuffix,
-           productId, productCode, productName, itemCategory, sizeCode, sizeLabel,
-           fabricCode, quantity, gapInches, divanHeightInches,
-           divanPriceSen, legHeightInches, legPriceSen, specialOrder,
-           specialOrderPriceSen, basePriceSen, unitPriceSen, lineTotalSen, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        newItem.id,
-        soId,
-        newItem.lineNo,
-        newItem.lineSuffix,
-        newItem.productId,
-        newItem.productCode,
-        newItem.productName,
-        newItem.itemCategory,
-        newItem.sizeCode,
-        newItem.sizeLabel,
-        newItem.fabricCode,
-        newItem.quantity,
-        newItem.gapInches,
-        newItem.divanHeightInches,
-        newItem.divanPriceSen,
-        newItem.legHeightInches,
-        newItem.legPriceSen,
-        newItem.specialOrder,
-        newItem.specialOrderPriceSen,
-        newItem.basePriceSen,
-        newItem.unitPriceSen,
-        newItem.lineTotalSen,
-        newItem.notes,
-      ),
+    ...stockSalesOrderStatements(db, {
+      soId,
+      itemId: genItemId(),
+      sohNo,
+      today,
+      nowIso,
+      dueDate: targetEndDate,
+      quantity,
+      piece: sourcePO,
+      reference,
+      itemNotes: type === "WIP" ? `Stock WIP: ${selectedWipLabel}` : "Stock FG",
+    }),
   );
 
   // Find first dept — for PO.currentDepartment.
@@ -1747,111 +1658,34 @@ app.post("/stock", async (c) => {
   for (let pieceIdx = 0; pieceIdx < pieceCount; pieceIdx++) {
   const newPoId = poIds[pieceIdx];
   const newPoNo = `${sohNo}-${String(pieceIdx + 1).padStart(2, "0")}`;
-  const newJcIds = jcsToCopy.map(() => genJcId());
-
-  // Insert PO.
   statements.push(
-    db
-      .prepare(
-        `INSERT INTO production_orders (id, poNo, salesOrderId, salesOrderNo, lineNo,
-           customerPOId, customerReference, customerName, customerState, companySOId,
-           productId, productCode, productName, itemCategory, sizeCode, sizeLabel,
-           fabricCode, quantity, gapInches, divanHeightInches, legHeightInches,
-           specialOrder, notes, status, currentDepartment, progress, startDate,
-           targetEndDate, completedDate, rackingNumber, stockedIn, isStock,
-           stockOriginSoId, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        newPoId,
-        newPoNo,
-        soId,
-        sohNo,
-        pieceIdx + 1,
-        "",
-        type === "WIP" ? `Stock WIP (${selectedWipLabel})` : "Stock FG",
-        STOCK_CUSTOMER_NAME,
-        "",
-        sohNo,
-        sourcePO.productId,
-        sourcePO.productCode,
-        sourcePO.productName,
-        sourcePO.itemCategory,
-        sourcePO.sizeCode,
-        sourcePO.sizeLabel,
-        sourcePO.fabricCode,
-        perPoQty,
-        sourcePO.gapInches,
-        sourcePO.divanHeightInches,
-        sourcePO.legHeightInches,
-        sourcePO.specialOrder || "",
+    ...stockPieceStatements(db, {
+      poId: newPoId,
+      poNo: newPoNo,
+      soId,
+      sohNo,
+      lineNo: pieceIdx + 1,
+      quantity: perPoQty,
+      piece: sourcePO,
+      reference,
+      notes:
         type === "WIP"
           ? `Stock PO — WIP only (${selectedWipLabel}). Cloned from ${sourcePO.poNo}.`
           : `Stock PO — FG. Cloned from ${sourcePO.poNo}.`,
-        "PENDING",
-        firstDept,
-        0,
-        today,
-        targetEndDate,
-        null,
-        "",
-        0,
-        true,
-        soId,
-        nowIso,
-        nowIso,
-      ),
+      firstDept,
+      today,
+      nowIso,
+      targetEndDate,
+      cards: jcsToCopy.map((jc) => ({
+        ...jc,
+        id: genJcId(),
+        wipQty: Math.max(1, Math.round(((jc.wipQty ?? sourceQty) / sourceQty) * perPoQty)),
+        prerequisiteMet: jc.sequence === minSeq ? 1 : 0,
+        // Auto-schedule OFF => blank, same rule as the SO-confirm builder (HK-0147).
+        dueDate: blankDueDates ? "" : targetEndDate,
+      })),
+    }),
   );
-
-  // Insert job cards.
-  for (let i = 0; i < jcsToCopy.length; i++) {
-    const jc = jcsToCopy[i];
-    const newId = newJcIds[i];
-    const perUnit = (jc.wipQty ?? sourceQty) / sourceQty;
-    const newWipQty = Math.max(1, Math.round(perUnit * perPoQty));
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO job_cards (id, productionOrderId, departmentId, departmentCode,
-             departmentName, sequence, status, dueDate, wipKey, wipCode, wipType,
-             wipLabel, wipQty, prerequisiteMet, pic1Id, pic1Name, pic2Id, pic2Name,
-             completedDate, estMinutes, actualMinutes, category,
-             productionTimeMinutes, overdue, rackingNumber, branchKey)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          newId,
-          newPoId,
-          jc.departmentId,
-          jc.departmentCode,
-          jc.departmentName,
-          jc.sequence,
-          "WAITING",
-          // Auto-schedule OFF => blank, same rule as the SO-confirm builder (HK-0147).
-          blankDueDates ? "" : targetEndDate,
-          jc.wipKey,
-          jc.wipCode,
-          jc.wipType,
-          jc.wipLabel,
-          newWipQty,
-          jc.sequence === minSeq ? 1 : 0,
-          null,
-          "",
-          null,
-          "",
-          null,
-          jc.estMinutes,
-          null,
-          jc.category,
-          jc.productionTimeMinutes,
-          "PENDING",
-          null,
-          // Inherit the source JC's branchKey (clone path — same BOM
-          // branch as the row we're copying from).
-          jc.branchKey ?? "",
-        ),
-    );
-  }
   }
 
   await db.batch(statements);
@@ -2317,6 +2151,13 @@ app.post("/:id/scan-complete", async (c) => {
   if (!worker) {
     return c.json({ success: false, error: "Worker not found" }, 400);
   }
+  // Two people reported on one phone (production order barcode): the second
+  // passes the same check as if they had scanned the card themselves.
+  const pic2Id = body?.completeWholeCard === true && typeof body.pic2Id === "string" ? body.pic2Id : "";
+  const second = pic2Id && pic2Id !== worker.id
+    ? (await loadWorkersAtDept(db, scannedJc.departmentCode ?? "")).find((w) => w.id === pic2Id)
+    : undefined;
+  if (pic2Id && !second) return c.json({ success: false, ...PIC2_NOT_READY }, 409);
 
   // Upstream-lock disabled (2026-04-26, user request) — same reasoning as
   // the PATCH guard above: the flat DEPT_ORDER + wipKey predicate doesn't
@@ -2333,6 +2174,10 @@ app.post("/:id/scan-complete", async (c) => {
   // flag unreliable anyway — it kept firing false warnings on already-completed
   // upstream depts. Workers may now complete any department directly, no check.
 
+  // Finished dead stock: nobody worked on it, a scan must not credit anyone.
+  if (await isDeadStockOrder(db, scannedPo.id)) return c.json(DEAD_STOCK_LOCKED, 409);
+  // Same for a step filled from stock: refuse before any PIC or piece row.
+  if ((await stockFilledAmong(db, [scannedJc])).size > 0) return c.json(STEP_FROM_STOCK, 409);
   // ---- WYSIWYG target (Wei Siang 2026-06-08) --------------------------------
   // Packing completes THE scanned piece — the piece on the scanned JC — NOT a
   // FIFO-oldest same-spec piece on some other PO. Every made-to-order piece
@@ -2587,6 +2432,7 @@ app.post("/:id/scan-complete", async (c) => {
       const took = await claimPieceSlot(db, s.id, worker, nowIso);
       if (took === 1) filledPic1++;
       else if (took === 2) filledPic2++;
+      if (took === 1 && second) await claimPieceSlot(db, s.id, second, nowIso);
     }
     const filledNow = filledPic1 + filledPic2;
     wholeCardAlreadyComplete = filledNow === 0;
@@ -2842,6 +2688,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
     deptCode?: string;
     workerId?: string;
   };
+  if (await isDeadStockOrder(db, poId)) return c.json(DEAD_STOCK_LOCKED, 409);
   // (force flag removed 2026-06-08 — prerequisite warning gone, no force path)
   if (!deptCode || !workerId) {
     return c.json(
@@ -2909,8 +2756,8 @@ app.post("/:id/scan-complete-dept", async (c) => {
     )
     .bind(poId, deptCode)
     .all<JobCardRow>();
-  const cards = cardsRes.results ?? [];
-  if (cards.length === 0) {
+  const inDept = cardsRes.results ?? [];
+  if (inDept.length === 0) {
     const freshEmpty = await fetchPO(db, poId);
     return c.json({
       success: true,
@@ -2924,6 +2771,11 @@ app.post("/:id/scan-complete-dept", async (c) => {
       },
     });
   }
+
+  // Cards filled from stock have no work to credit; the others go on as usual.
+  const fromStock = await stockFilledAmong(db, inDept);
+  const cards = inDept.filter((jc) => !fromStock.has(jc.id));
+  if (cards.length === 0) return c.json(STEP_FROM_STOCK, 409);
 
   // Upstream sequence lock (owner 2026-09-06). Replaces the note that stood
   // here since 2026-06-08 saying workers may complete any dept directly — that
@@ -3156,6 +3008,8 @@ app.post("/:id/scan-complete-shared", async (c) => {
     if (gateFail) return c.json({ success: false, ...gateFail }, 409);
   }
 
+  if (await isDeadStockOrder(db, poId)) return c.json(DEAD_STOCK_LOCKED, 409);
+
   const sewingScope = await resolveSewingScope(db, {
     productionOrderId: poId,
     wipKey,
@@ -3289,6 +3143,20 @@ app.post("/:id/scan-complete-shared", async (c) => {
         return fanOutTarget(doneCards.results ?? [], pieceNo ?? null);
       },
     });
+    // Nobody on any of them: say so if it is because stock filled every one.
+    let allFromStock = false;
+    if (doneBy.length === 0) {
+      const done = await db
+        .prepare(
+          wipKey
+            ? "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ? AND wipKey = ? AND status <> 'TRANSFERRED'"
+            : "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ? AND status <> 'TRANSFERRED'",
+        )
+        .bind(...(wipKey ? [poId, targetDept, wipKey] : [poId, targetDept]))
+        .all<JobCardRow>();
+      const doneCards = done.results ?? [];
+      allFromStock = doneCards.length > 0 && (await stockFilledAmong(db, doneCards)).size === doneCards.length;
+    }
     const freshEmpty = await fetchPO(db, poId);
     return c.json({
       success: true,
@@ -3300,6 +3168,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
         completedBy: doneBy,
         workerName: worker.name,
         po: freshEmpty,
+        ...(allFromStock ? { fromStock: true, message: STEP_FROM_STOCK.error } : {}),
       },
     });
   }

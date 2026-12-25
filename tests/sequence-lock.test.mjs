@@ -273,7 +273,7 @@ test("the audit writes a code the audit table accepts (BUG-2026-09-07-179)", () 
 //
 // Two things had to be added, and the second is the one that matters: a
 // padlock BEFORE the click so the planner can see which cell is not ready, and
-// the same three-choice dialog the folder view has so a refusal comes with a
+// a three-choice dialog so a refusal comes with a
 // way out instead of a toast that only says no.
 // ---------------------------------------------------------------------------
 const GRID = readFileSync("src/pages/production/index.tsx", "utf8");

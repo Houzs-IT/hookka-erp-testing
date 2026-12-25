@@ -10,6 +10,11 @@
 // while the TS types expose `createdAt`/`updatedAt` (camelCase). The row->API
 // mapper handles the rename. `so_status_changes.autoActions` is a JSON blob.
 // ---------------------------------------------------------------------------
+import { cascadePoCompletionToSO } from "./production-orders/_helpers";
+import { parseRepairScope } from "../../lib/repair-scope";
+import {
+  DEAD_STOCK_RACE_ERROR, ensureDeadStockTable, isDeadStockRace, loadDeadStockDays, loadDeadStockOrderIds, NOT_DEAD_STOCK_SQL,
+} from "../lib/dead-stock-marks";
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono } from "hono";
 import type { Env } from "../worker";
@@ -46,10 +51,16 @@ import {
 import { withOrgScope, getOrgId } from "../lib/tenant";
 import {
   ensureStockAllocationSchema,
+  loadAllocatedPOsForOrder,
   planAutoAllocation,
   SYSTEM_ALLOCATION_ACTOR,
+  type AllocationActor,
 } from "../lib/stock-allocations";
 import { ensureStockOrderSchema } from "../lib/stock-orders";
+import { freshReads } from "../lib/worker-perf";
+import {
+  deliveryNos, linesLeftShort, loadDeliveryHolds, loadOrderCover, piecesTheCancelSentBack, planHeldBack, planStockFirst,
+} from "../lib/order-stock";
 import {
   resolveCompanyCode,
   readCompanyCode,
@@ -62,9 +73,13 @@ import {
   invalidateOrderCascadeSnapshots,
 } from "../lib/snapshot";
 import { bumpPoListCacheVersion } from "../lib/po-list-cache";
+import { describeReturn, ensureSpareWipTables, loadSpareMarks, NOT_FROM_SPARE_SQL, planSpareReturn } from "../lib/spare-wip-store";
+import { giveSpareToOrder, offerStockToOrders, spareActor, type SpareResult } from "../lib/spare-wip-hooks";
+import { onProductionOrder, openOrdersHolding } from "../lib/work-order-tables";
 import { loadDeliveredItemsValueSen } from "../lib/do-value";
 import {
   buildProductionRebuild,
+  lastPoNumber,
   type CreatedProductionOrder,
 } from "./_shared/production-builder";
 import { checkSalesOrderLocked, lockedResponse } from "../lib/lock-helpers";
@@ -1449,11 +1464,18 @@ app.get("/repair-components", async (c) => {
 //
 // Registered BEFORE /:id so Hono's trie picks the right handler.
 // ---------------------------------------------------------------------------
+async function canStopReadyOrder(db: D1Database, id: string): Promise<boolean> {
+  const cover = await loadOrderCover(db, id);
+  return cover.onlyDeadStock && cover.holds.size === 0;
+}
+
 app.get("/:id/edit-eligibility", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
   if (denied) return denied;
   const id = c.req.param("id");
-  const so = await c.var.DB
+  // Read right after a cancel, release or edit to decide the page's buttons.
+  const fresh = freshReads(c.var.DB);
+  const so = await fresh
     .prepare("SELECT id, status FROM sales_orders WHERE id = ?")
     .bind(id)
     .first<{ id: string; status: string }>();
@@ -1468,6 +1490,9 @@ app.get("/:id/edit-eligibility", async (c) => {
       editable: false,
       reason: "status",
       status: so.status,
+      // Every piece came finished from the shelf and none is on a delivery
+      // order, so it can still be cancelled or held (see PUT /:id).
+      canStop: so.status === "READY_TO_SHIP" && (await canStopReadyOrder(fresh, id)),
     });
   }
 
@@ -1489,13 +1514,19 @@ app.get("/:id/edit-eligibility", async (c) => {
   // would orphan that work — so we hard-lock structural edits. This subsumes
   // the old "dept_completed" rule (which only checked completedDate) and the
   // 2-day production_window soft lock (already removed earlier).
-  const productionStartedRes = await c.var.DB
+  // A step filled from spare WIP is not started work: the rebuild hands the
+  // piece back and looks again.
+  await ensureSpareWipTables(c.var.DB);
+  await ensureDeadStockTable(c.var.DB);
+  const productionStartedRes = await fresh
     .prepare(
       `SELECT jc.departmentName, jc.departmentCode, jc.status, jc.completedDate
          FROM job_cards jc
          JOIN production_orders po ON po.id = jc.productionOrderId
         WHERE po.salesOrderId = ?
           AND jc.status NOT IN ('WAITING', 'CANCELLED')
+          AND ${NOT_FROM_SPARE_SQL}
+          AND ${NOT_DEAD_STOCK_SQL}
         ORDER BY jc.sequence ASC, jc.id ASC
         LIMIT 1`,
     )
@@ -1652,6 +1683,7 @@ app.post("/:id/override-edit-lock", async (c) => {
     );
   }
 
+  await ensureSpareWipTables(c.var.DB);
   const [completedRes, earliestDueRes] = await Promise.all([
     c.var.DB
       .prepare(
@@ -1659,6 +1691,7 @@ app.post("/:id/override-edit-lock", async (c) => {
            FROM job_cards jc
            JOIN production_orders po ON po.id = jc.productionOrderId
           WHERE po.salesOrderId = ?
+            AND ${NOT_FROM_SPARE_SQL}
             AND jc.completedDate IS NOT NULL
             AND jc.completedDate <> ''
           LIMIT 1`,
@@ -2565,7 +2598,10 @@ app.post("/:id/confirm", async (c) => {
     idemKey,
     async () => {
   const id = c.req.param("id");
-  const existing = await c.var.DB.prepare(
+  // The order was just edited, cancelled or reopened, and which stock pieces are
+  // free changes by the minute: never decide on the 60 second read cache.
+  const fresh = freshReads(c.var.DB);
+  const existing = await fresh.prepare(
     "SELECT * FROM sales_orders WHERE id = ?",
   )
     .bind(id)
@@ -2675,7 +2711,7 @@ app.post("/:id/confirm", async (c) => {
   const fromStatus = existing.status;
 
   // Load SO items for PO cascade.
-  const itemsRes = await c.var.DB.prepare(
+  const itemsRes = await fresh.prepare(
     "SELECT * FROM sales_order_items WHERE salesOrderId = ?",
   )
     .bind(id)
@@ -2740,6 +2776,7 @@ app.post("/:id/confirm", async (c) => {
   let allocationStmts: D1PreparedStatement[] = [];
   let allocatedByItemId = new Map<string, number>();
   let unfinishedTaken = 0;
+  let deadStockTaken = 0;
   const allocationNotes: string[] = [];
   try {
     await ensureStockOrderSchema(c.var.DB);
@@ -2752,7 +2789,7 @@ app.post("/:id/confirm", async (c) => {
     const pickMap =
       picks && typeof picks === "object" ? (picks as Record<string, unknown>) : {};
     const plan = await planAutoAllocation(
-      c.var.DB,
+      fresh,
       getOrgId(c),
       existing,
       items.map((it) => ({
@@ -2764,6 +2801,8 @@ app.post("/:id/confirm", async (c) => {
         pickedPoIds: Array.isArray(pickMap[it.id])
           ? (pickMap[it.id] as unknown[]).map(String)
           : [],
+        // A repair works on the customer's own piece, so it never gets one.
+        useDeadStock: !existing.isServiceOrder && !parseRepairScope(it.repairScope ?? it.repairscope ?? null),
       })),
       typeof userId === "string" && userId
         ? { type: "USER", id: userId, name: null }
@@ -2773,6 +2812,7 @@ app.post("/:id/confirm", async (c) => {
     allocationStmts = plan.statements;
     allocatedByItemId = plan.allocatedByItemId;
     unfinishedTaken = plan.unfinishedTaken;
+    deadStockTaken = plan.deadStockTaken;
     allocationNotes.push(...plan.notes);
   } catch (err) {
     console.error(
@@ -2825,7 +2865,8 @@ app.post("/:id/confirm", async (c) => {
   // below kicks off lead-time scheduling, so the SO IS in production the
   // moment confirm completes — there is no meaningful CONFIRMED steady
   // state. CONFIRMED is retained as a transition node only for legacy rows.
-  await c.var.DB.batch([
+  const statusChangeId = genStatusId();
+  const confirmWrites = [
     c.var.DB.prepare(
       "UPDATE sales_orders SET status = 'IN_PRODUCTION', updated_at = ? WHERE id = ?",
     ).bind(now, id),
@@ -2834,7 +2875,7 @@ app.post("/:id/confirm", async (c) => {
          (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
-      genStatusId(),
+      statusChangeId,
       id,
       fromStatus,
       "IN_PRODUCTION",
@@ -2845,9 +2886,25 @@ app.post("/:id/confirm", async (c) => {
     ),
     ...poStmts,
     ...allocationStmts,
-  ]);
+  ];
+  try {
+    await fresh.batch(confirmWrites);
+  } catch (e) {
+    // Another order took the same dead stock piece a moment ago.
+    if (isDeadStockRace(e)) return c.json({ success: false, error: DEAD_STOCK_RACE_ERROR }, 409);
+    throw e;
+  }
+  // Every piece may already be finished: the order is then ready to ship.
+  if (deadStockTaken > 0) {
+    await cascadePoCompletionToSO(fresh, [id]);
+    await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
+  }
 
-  const order = await fetchSOWithItems(c.var.DB, id);
+  // Finished floor pieces no order owns go to this order now. After the batch
+  // on purpose: the order is confirmed whether this works or not.
+  const spare = await giveSpareToOrder(c, id, statusChangeId);
+
+  const order = await fetchSOWithItems(fresh, id);
 
   // Phase C #3 quick-win — enqueue one PO emission message per newly
   // created production order. Runs AFTER the synchronous DB batch so
@@ -2968,6 +3025,7 @@ app.post("/:id/confirm", async (c) => {
     bomWarnings: [],
     alignmentWarnings,
     alignmentValidation,
+    spare,
     message: preExisting
       ? `Order confirmed. ${productionOrders.length} existing production order(s) reused.`
       : `Order confirmed. ${productionOrders.length} production order(s) created.`,
@@ -3083,7 +3141,7 @@ app.get("/:id", async (c) => {
     // department whose only cards are cancelled therefore has no stage and reads
     // N/A, unlike Production Detail, which counts a cancelled card as pending.
     c.var.DB.prepare(
-      `SELECT jc.productionOrderId, jc.departmentCode, jc.status, jc.dueDate, jc.completedDate
+      `SELECT jc.productionOrderId, jc.departmentCode, jc.status, jc.dueDate, jc.completedDate, jc.id
          FROM job_cards jc
          JOIN production_orders po ON po.id = jc.productionOrderId
         WHERE po.salesOrderId = ?
@@ -3091,6 +3149,7 @@ app.get("/:id", async (c) => {
     )
       .bind(id)
       .all<{
+        id: string;
         productionOrderId: string;
         departmentCode: string | null;
         status: string | null;
@@ -3258,12 +3317,17 @@ app.get("/:id", async (c) => {
   // poId → the raw job cards of that PO (HK-0125 timeline), same rows as `stages`.
   const jobCardsByPo = new Map<
     string,
-    Array<{ departmentCode: string; status: string; dueDate: string; completedDate: string | null }>
+    Array<{ departmentCode: string; status: string; dueDate: string; completedDate: string | null; fromSpare?: string }>
   >();
   // poId → one entry per department. A department can carry several job cards
   // (one per WIP); it is done only when every one of them is.
   type Stage = { departmentCode: string; done: boolean; dueDate: string | null; completedDate: string | null };
   const stagesByPo = new Map<string, Map<string, Stage>>();
+  // Looked up by card id, and these cards are already scoped to this order.
+  const [spareMarks, deadStock] = await Promise.all([
+    loadSpareMarks(c.var.DB, null, { salesOrderId: id }),
+    loadDeadStockDays(c.var.DB),
+  ]);
   for (const jc of stagesRes.results ?? []) {
     // HK-0125: raw per-card state for the timeline, from the SAME rows as `stages`.
     const cards = jobCardsByPo.get(jc.productionOrderId) ?? [];
@@ -3271,7 +3335,10 @@ app.get("/:id", async (c) => {
       departmentCode: jc.departmentCode ?? "",
       status: jc.status ?? "",
       dueDate: jc.dueDate ?? "",
-      completedDate: jc.completedDate ?? null,
+      completedDate: jc.completedDate || deadStock.get(jc.productionOrderId) || null,
+      // The spare piece that finished this card, when no worker did. On an
+      // order that is itself finished dead stock, every card.
+      fromSpare: spareMarks.get(jc.id)?.wipCode ?? (deadStock.has(jc.productionOrderId) ? "Finished" : undefined),
     });
     jobCardsByPo.set(jc.productionOrderId, cards);
     const dept = jc.departmentCode ?? "";
@@ -3281,7 +3348,7 @@ app.get("/:id", async (c) => {
     if (!byDept) stagesByPo.set(jc.productionOrderId, (byDept = new Map()));
     const s = byDept.get(dept);
     const due = jc.dueDate || null;
-    const fin = jc.completedDate || null;
+    const fin = jc.completedDate || deadStock.get(jc.productionOrderId) || null;
     if (!s) {
       byDept.set(dept, { departmentCode: dept, done, dueDate: due, completedDate: done ? fin : null });
       continue;
@@ -3345,7 +3412,10 @@ app.put("/:id", async (c) => {
   await ensurePendingMigrations(c.var.DB);
   const id = c.req.param("id");
   try {
-    const existing = await c.var.DB.prepare(
+    // The order's own status and which stock pieces are free, held or on a
+    // delivery order must never come from the 60 second read cache.
+    const fresh = freshReads(c.var.DB);
+    const existing = await fresh.prepare(
       "SELECT * FROM sales_orders WHERE id = ?",
     )
       .bind(id)
@@ -3358,7 +3428,12 @@ app.put("/:id", async (c) => {
     // read-only because tangible output exists. Status transitions
     // (CONFIRM, ON_HOLD, RESUME, CANCEL) bypass the lock — those are
     // handled below this guard, BEFORE the items/header re-write block.
-    const lockMsg = await checkSalesOrderLocked(c.var.DB, id);
+    const userId = (c as unknown as { get: (k: string) => unknown }).get("userId");
+    const stockActor: AllocationActor =
+      typeof userId === "string" && userId ? { type: "USER", id: userId, name: null } : SYSTEM_ALLOCATION_ACTOR;
+    /** Finished dead stock pieces this save gave to the order. */
+    let deadStockTaken = 0;
+    const lockMsg = await checkSalesOrderLocked(fresh, id);
     const body = await c.req.json();
     // BUG-2026-12-01-656 (mobile QA polish 7): the status history names the signed-in user. Screens
     // sent changedBy "Admin" (desktop bulk confirm) or nothing, so the timeline said "by Admin".
@@ -3407,13 +3482,17 @@ app.put("/:id", async (c) => {
       (existing.status === "IN_PRODUCTION" ||
         existing.status === "CONFIRMED")
     ) {
-      const productionStartedRes = await c.var.DB
+      await ensureSpareWipTables(c.var.DB);
+      await ensureDeadStockTable(c.var.DB);
+      const productionStartedRes = await fresh
         .prepare(
           `SELECT jc.status, jc.departmentName, jc.departmentCode, jc.completedDate
              FROM job_cards jc
              JOIN production_orders po ON po.id = jc.productionOrderId
             WHERE po.salesOrderId = ?
               AND jc.status NOT IN ('WAITING', 'CANCELLED')
+          AND ${NOT_FROM_SPARE_SQL}
+              AND ${NOT_DEAD_STOCK_SQL}
             ORDER BY jc.sequence ASC, jc.id ASC
             LIMIT 1`,
         )
@@ -3465,7 +3544,13 @@ app.put("/:id", async (c) => {
     if (body.status && body.status !== existing.status) {
       const requested = body.status as string;
       const validNext = VALID_TRANSITIONS[existing.status] || [];
-      if (!validNext.includes(requested)) {
+      // An order filled wholly from finished dead stock is ready to ship the
+      // moment it is confirmed. Nothing was made for it, so it can still be
+      // cancelled; its delivery orders are checked with every other cancel.
+      const stopsReadyOrder =
+        existing.status === "READY_TO_SHIP" && requested === "CANCELLED" &&
+        (await loadOrderCover(fresh, id)).onlyDeadStock;
+      if (!validNext.includes(requested) && !stopsReadyOrder) {
         return c.json(
           {
             success: false,
@@ -3512,7 +3597,22 @@ app.put("/:id", async (c) => {
       // errors) so the frontend can render a specific blocked-cancel modal.
       if (newStatus === "CANCELLED") {
         await ensureStockOrderSchema(c.var.DB);
-        const blockingRes = await c.var.DB
+        await ensureSpareWipTables(c.var.DB);
+        // Cancelling hands the stock pieces to the next order. One that is on a
+        // delivery order already would then be promised twice.
+        const held = await loadAllocatedPOsForOrder(fresh, id);
+        const holds = await loadDeliveryHolds(fresh, held.map((p) => p.id));
+        if (holds.size > 0) {
+          return c.json(
+            {
+              success: false,
+              code: "ON_DELIVERY_NOTE",
+              error: `Cannot cancel: a stock piece of this order is already on delivery order ${deliveryNos(holds)}. Cancel that delivery order first.`,
+            },
+            409,
+          );
+        }
+        const blockingRes = await fresh
           .prepare(
             // A stock piece this order took is not blocking: the cancel hands
             // it back to stock (cascadeSOStatusToPOs) instead of cancelling it.
@@ -3522,6 +3622,7 @@ app.put("/:id", async (c) => {
               WHERE po.salesOrderId = ?
                 AND NOT (po.is_stock = TRUE AND po.stock_origin_so_id IS NOT NULL
                          AND po.stock_origin_so_id <> po.salesOrderId)
+                AND ${NOT_FROM_SPARE_SQL}
                 AND jc.completedDate IS NOT NULL
                 AND jc.completedDate <> ''
                 AND jc.status NOT IN ('CANCELLED')
@@ -3560,12 +3661,47 @@ app.put("/:id", async (c) => {
       // (ON_HOLD → CONFIRMED / IN_PRODUCTION). cascadeSOStatusToPOs is a no-op
       // for any other transition, so calling it unconditionally is cheap.
       cascade = await cascadeSOStatusToPOs(
-        c.var.DB,
+        fresh,
         id,
         newStatus,
         existing.status,
         now,
+        { orgId: getOrgId(c), actor: await spareActor(c) },
       );
+
+      // Undo Cancel: the cancel also sent stock pieces back. The same kind of
+      // piece is taken again if one is still there, and what is still missing is
+      // made. (With new items in the same save, the rebuild below does all this.)
+      if (existing.status === "CANCELLED" && newStatus !== "CANCELLED" && !body.items) {
+        await ensureStockOrderSchema(c.var.DB);
+        await ensureStockAllocationSchema(c.var.DB);
+        const sentBack = await piecesTheCancelSentBack(fresh, id);
+        const itemsRes = await fresh
+          .prepare("SELECT * FROM sales_order_items WHERE salesOrderId = ?")
+          .bind(id)
+          .all<SalesOrderItemRow>();
+        const short = await linesLeftShort(fresh, id, itemsRes.results ?? [], sentBack, cascade.restoredPoIds);
+        if (short.length > 0) {
+          const dead = await loadDeadStockOrderIds(fresh);
+          const { plan, toProduce } = await planStockFirst(fresh, getOrgId(c), existing, short, stockActor, now, {
+            pickedPoIds: sentBack.filter((p) => !dead.has(p.id)).map((p) => p.id),
+            reason: "Order cancel undone",
+          });
+          cascade.statements.push(...plan.statements);
+          cascade.actions.push(...plan.notes);
+          deadStockTaken = plan.deadStockTaken;
+          cascade.stockPieceCount = short.length;
+          if (toProduce.length > 0) {
+            const built = await createProductionOrdersForSO(c.var.DB, existing, toProduce, {
+              appendOnly: true, numberAfter: await lastPoNumber(fresh, id),
+            });
+            cascade.statements.push(...built.statements);
+            cascade.actions.push(...built.created.map((po) => `Created PO ${po.poNo}`));
+          }
+          // It was ready to ship; now something still has to be made.
+          if (toProduce.length > 0 || plan.unfinishedTaken > 0) newStatus = "IN_PRODUCTION";
+        }
+      }
 
       // Defer the status-change INSERT until after the PO cascade runs so we
       // can stamp autoActions with the created PO numbers.
@@ -3763,7 +3899,7 @@ app.put("/:id", async (c) => {
         repairScopeByLine.push(check.canonical);
       }
 
-      const oldItemsRes = await c.var.DB.prepare(
+      const oldItemsRes = await fresh.prepare(
         "SELECT * FROM sales_order_items WHERE salesOrderId = ?",
       )
         .bind(id)
@@ -4099,11 +4235,15 @@ app.put("/:id", async (c) => {
     // is written, instead of failing half-saved on the rebuild.
     let keepProduction = false;
     if (body.items && !isStatusOnly && existing.status !== "DRAFT" && existing.status !== "PENDING") {
+      // Dead stock is not a production run of this order: the rebuild sends it
+      // back and matches again.
+      await ensureDeadStockTable(c.var.DB);
       const fgBatch = await c.var.DB
         .prepare(
           `SELECT b.id FROM fg_batches b
              JOIN production_orders po ON po.id = b.productionOrderId
             WHERE po.salesOrderId = ?
+              AND ${NOT_DEAD_STOCK_SQL}
             LIMIT 1`,
         )
         .bind(id)
@@ -4125,6 +4265,22 @@ app.put("/:id", async (c) => {
             },
             409,
           );
+        }
+        keepProduction = true;
+      }
+      // Cards on an open production order may not be rebuilt under it. Checked
+      // here, before anything is written, like the finished goods above. An
+      // edit that changes nothing production is built from needs no rebuild.
+      const held = keepProduction ? [] : await openOrdersHolding(c.var.DB, { salesOrderId: id });
+      if (held.length > 0) {
+        if (
+          productionLinesChanged ||
+          soProductionHeaderChanged(existing, {
+            customerId, customerState, reference: merged.reference, customerPOId: merged.customerPOId,
+            companySODate: merged.companySODate,
+          })
+        ) {
+          return c.json(onProductionOrder(held), 409);
         }
         keepProduction = true;
       }
@@ -4271,7 +4427,7 @@ app.put("/:id", async (c) => {
             notes: (item.notes as string) || "",
           }))
         : (
-            await c.var.DB.prepare(
+            await fresh.prepare(
               "SELECT * FROM sales_order_items WHERE salesOrderId = ?",
             )
               .bind(id)
@@ -4357,7 +4513,7 @@ app.put("/:id", async (c) => {
           };
         });
       } else {
-        const itemsRes = await c.var.DB.prepare(
+        const itemsRes = await fresh.prepare(
           "SELECT * FROM sales_order_items WHERE salesOrderId = ?",
         )
           .bind(id)
@@ -4365,17 +4521,25 @@ app.put("/:id", async (c) => {
         effectiveItems = itemsRes.results ?? [];
       }
 
+      // Same matching as POST /:id/confirm: finished dead stock first, then only
+      // what it does not cover is made.
+      await ensureStockOrderSchema(c.var.DB);
+      await ensureStockAllocationSchema(c.var.DB);
+      const { plan, toProduce } = await planStockFirst(
+        fresh, getOrgId(c), { ...effectiveSO, isServiceOrder: body.isServiceOrder ?? existing.isServiceOrder }, effectiveItems, stockActor, now,
+        { reason: "Finished dead stock used automatically on order confirmation" },
+      );
+      deadStockTaken = plan.deadStockTaken;
       const { statements: poStmts, created, preExisting } =
-        await createProductionOrdersForSO(
-          c.var.DB,
-          effectiveSO,
-          effectiveItems,
-        );
+        toProduce.length > 0
+          ? await createProductionOrdersForSO(c.var.DB, effectiveSO, toProduce)
+          : { statements: [], created: [], preExisting: false };
       createdProductionOrders = created;
 
       const autoActions = preExisting
         ? ["Production orders already exist for this SO — skipped duplicate creation."]
         : created.map((po) => `Created PO ${po.poNo}`);
+      autoActions.push(...plan.notes);
 
       statements.push(
         c.var.DB.prepare(
@@ -4393,10 +4557,27 @@ app.put("/:id", async (c) => {
           JSON.stringify(autoActions),
         ),
       );
-      statements.push(...poStmts);
+      statements.push(...poStmts, ...plan.statements);
     }
 
-    await c.var.DB.batch(statements);
+    await fresh.batch(statements);
+    // Every piece may already be finished: the order is then ready to ship.
+    if (deadStockTaken > 0) {
+      await cascadePoCompletionToSO(fresh, [id]);
+      await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
+      await bumpPoListCacheVersion(c, getOrgId(c));
+    }
+
+    // A new, revived or resumed order takes the spare pieces that fit.
+    let spare: SpareResult | null = null;
+    if (
+      isDraftToConfirmed || (existing.status === "CANCELLED" && newStatus !== "CANCELLED") ||
+      (existing.status === "ON_HOLD" && newStatus !== "ON_HOLD" && newStatus !== "CANCELLED")
+    ) {
+      spare = await giveSpareToOrder(c, id, pendingStatusChangeId);
+    }
+    // What a cancelled order gave back goes to the next order waiting for it.
+    await offerStockToOrders(c, { codes: cascade?.backInStock ?? [] });
 
     // ---------------------------------------------------------------------
     // Cache invalidation for the ON_HOLD / CANCELLED / RESUME cascade.
@@ -4424,7 +4605,7 @@ app.put("/:id", async (c) => {
     // Gated on the cascade actually touching POs so an ordinary field edit
     // pays nothing. Best-effort — the cascade has already committed, so a
     // failed wipe must not fail the request.
-    if (cascade && cascade.affectedPoCount > 0) {
+    if (cascade && (cascade.affectedPoCount > 0 || cascade.stockPieceCount > 0)) {
       try {
         const orgId = getOrgId(c);
         await invalidateOrderCascadeSnapshots(c.var.DB, orgId, "sales");
@@ -4479,55 +4660,91 @@ app.put("/:id", async (c) => {
     if (shouldRebuild) {
       // Re-fetch the freshly-written SO + items so the rebuild uses the
       // PUT's mutated state (not the pre-batch `existing` snapshot).
-      const freshSO = await c.var.DB
+      const freshSO = await fresh
         .prepare("SELECT * FROM sales_orders WHERE id = ?")
         .bind(id)
         .first<SalesOrderRow>();
-      const freshItemsRes = await c.var.DB
+      const freshItemsRes = await fresh
         .prepare("SELECT * FROM sales_order_items WHERE salesOrderId = ?")
         .bind(id)
         .all<SalesOrderItemRow>();
       const freshItems = freshItemsRes.results ?? [];
 
       if (freshSO && freshItems.length > 0) {
-        // Shared with the CO PUT (HK-0208): archive printed PACKING tokens,
-        // then DELETE fg_units → job_cards → POs and re-fan-out, one batch.
-        const built = await buildProductionRebuild(
-          c.var.DB,
-          {
-            id: freshSO.id,
-            sourceType: "SO",
-            companyOrderId: freshSO.companySOId ?? "",
-            companyOrderDate: freshSO.companySODate,
-            customerPOId: freshSO.customerPOId,
-            reference: freshSO.reference,
-            customerName: freshSO.customerName,
-            customerState: freshSO.customerState,
-            hookkaExpectedDD: freshSO.hookkaExpectedDD,
-            customerDeliveryDate: freshSO.customerDeliveryDate,
-          },
-          freshItems.map((it) => ({
-            lineNo: it.lineNo,
-            productId: it.productId,
-            productCode: it.productCode,
-            productName: it.productName,
-            itemCategory: it.itemCategory,
-            sizeCode: it.sizeCode,
-            sizeLabel: it.sizeLabel,
-            fabricCode: it.fabricCode,
-            quantity: it.quantity,
-            gapInches: it.gapInches,
-            divanHeightInches: it.divanHeightInches,
-            legHeightInches: it.legHeightInches,
-            specialOrder: it.specialOrder,
-            notes: it.notes,
-            // Repair Scope (0160) — dual-key: SELECT * rows carry the
-            // folded-lowercase key (runtime-added column).
-            repairScope: it.repairScope ?? it.repairscope ?? null,
-          })),
-        );
-        await c.var.DB.batch(built.statements);
-        createdProductionOrders = built.created;
+        await ensureStockOrderSchema(c.var.DB);
+        await ensureStockAllocationSchema(c.var.DB);
+        // The items are saved by now, so losing a piece to another order must
+        // not stop here: look again, up to three times.
+        for (let attempt = 1; ; attempt++) {
+          // Stock pieces go back first (they are not this order's production and
+          // must survive the teardown), then the new lines are matched afresh.
+          const heldBack = await planHeldBack(fresh, {
+            orgId: getOrgId(c), salesOrderId: id, now, reason: "Order edited", actor: stockActor,
+          });
+          const { plan, toProduce } = await planStockFirst(fresh, getOrgId(c), freshSO, freshItems, stockActor, now, {
+            ownPiecesAreFree: true, pickedPoIds: heldBack.ordinary, reason: "Order edited",
+          });
+          // Shared with the CO PUT (HK-0208): archive printed PACKING tokens,
+          // then DELETE fg_units → job_cards → POs and re-fan-out, one batch.
+          const built = await buildProductionRebuild(
+            c.var.DB,
+            {
+              id: freshSO.id,
+              sourceType: "SO",
+              companyOrderId: freshSO.companySOId ?? "",
+              companyOrderDate: freshSO.companySODate,
+              customerPOId: freshSO.customerPOId,
+              reference: freshSO.reference,
+              customerName: freshSO.customerName,
+              customerState: freshSO.customerState,
+              hookkaExpectedDD: freshSO.hookkaExpectedDD,
+              customerDeliveryDate: freshSO.customerDeliveryDate,
+            },
+            toProduce.map((it) => ({
+              lineNo: it.lineNo,
+              productId: it.productId,
+              productCode: it.productCode,
+              productName: it.productName,
+              itemCategory: it.itemCategory,
+              sizeCode: it.sizeCode,
+              sizeLabel: it.sizeLabel,
+              fabricCode: it.fabricCode,
+              quantity: it.quantity,
+              gapInches: it.gapInches,
+              divanHeightInches: it.divanHeightInches,
+              legHeightInches: it.legHeightInches,
+              specialOrder: it.specialOrder,
+              notes: it.notes,
+              // Repair Scope (0160) — dual-key: SELECT * rows carry the
+              // folded-lowercase key (runtime-added column).
+              repairScope: it.repairScope ?? it.repairscope ?? null,
+            })),
+            heldBack.held.map((p) => p.id),
+          );
+          // Spare pieces go back first, in the same transaction, then the new
+          // production orders are matched afresh.
+          const back = await planSpareReturn(
+            fresh, getOrgId(c), { salesOrderId: id }, "Order edited", await spareActor(c),
+          );
+          try {
+            await fresh.batch([
+              ...heldBack.statements, ...back.statements, ...built.statements, ...plan.statements,
+            ]);
+          } catch (e) {
+            if (attempt < 3 && isDeadStockRace(e)) continue;
+            throw e;
+          }
+          createdProductionOrders = built.created;
+          if (plan.deadStockTaken > 0) await cascadePoCompletionToSO(fresh, [id]);
+          if (heldBack.held.length > 0 || plan.deadStockTaken > 0) {
+            await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
+            await bumpPoListCacheVersion(c, getOrgId(c));
+          }
+          spare = await giveSpareToOrder(c, id);
+          spare.notes.unshift(...plan.notes, ...describeReturn(back));
+          await offerStockToOrders(c, { codes: back.returned.map((r) => r.wipCode) });
+          break;
+        }
       }
     }
 
@@ -4577,7 +4794,7 @@ app.put("/:id", async (c) => {
       );
     }
 
-    const updated = await fetchSOWithItems(c.var.DB, id);
+    const updated = await fetchSOWithItems(fresh, id);
     // The general edit path — items, prices, customer, dates — was the single
     // biggest audit blind spot in the module: create, confirm, hub-change and
     // company-reassign were all logged, but a plain PUT rewriting 1,400 lines'
@@ -4595,6 +4812,7 @@ app.put("/:id", async (c) => {
       data: updated,
       linkedPOs: createdProductionOrders,
       productionOrders: createdProductionOrders,
+      spare,
       // Cascade summary surfaced to the UI so the toast can show
       // "3 production orders moved to ON_HOLD". Null when the PUT
       // didn't change status or the transition doesn't cascade.
@@ -4608,6 +4826,8 @@ app.put("/:id", async (c) => {
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    // Another order took the same dead stock piece a moment ago.
+    if (isDeadStockRace(err)) return c.json({ success: false, error: DEAD_STOCK_RACE_ERROR }, 409);
     console.error("[PUT /api/sales-orders/:id] failed:", msg, err);
     if (err instanceof SyntaxError) {
       return c.json({ success: false, error: "Invalid JSON in request body" }, 400);
@@ -6086,6 +6306,17 @@ app.patch("/:id/fabric", async (c) => {
         409,
       );
     }
+
+    // The paper of an open production order names the fabric of these cards.
+    const held = await openOrdersHolding(db, {
+      jobCardIds: cards
+        .filter((jc, i) =>
+          affected.includes(jc) ||
+          (poIdSet.has(String(jcs[i].productionOrderId ?? jcs[i].production_order_id)) &&
+            ["FAB_CUT", "FAB_SEW", "UPHOLSTERY", "PACKING"].includes(jc.departmentCode ?? "")))
+        .map((jc) => jc.id),
+    });
+    if (held.length > 0) return c.json(onProductionOrder(held), 409);
 
     // A sofa's FAB_CUT card is shared per (SO, model, fabric); if the new key is
     // already taken by another card, the two would need merging — not done here.
