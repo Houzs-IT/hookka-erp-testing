@@ -85,6 +85,14 @@ async function precacheBuildAssets(cache) {
     const re = /\/assets\/[A-Za-z0-9_.-]+\.(?:js|css)/g;
     let m;
     while ((m = re.exec(html)) !== null) urls.add(m[0]);
+    // The worker phone's screens are lazy chunks that no HTML names; the build
+    // lists them (vite.config.ts), so they are on the phone before first use.
+    const workerList = await fetch('/worker-assets.json', { credentials: 'omit' })
+      .then((r) => (r.ok ? r.json() : []))
+      .catch(() => []);
+    for (const u of workerList) {
+      if (typeof u === 'string' && u.startsWith('/assets/')) urls.add(u);
+    }
     const list = [...urls].slice(0, 60);
     if (list.length === 0) return;
     // Four at a time. This used to fire all 60 at once, which is what made

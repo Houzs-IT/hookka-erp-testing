@@ -1,0 +1,38 @@
+// What one camera session remembers between frames. Outside the component: the
+// decode loop only asks.
+export function createHitGate(startedAt: number) {
+  let lastHitAt = startedAt;
+  let firstFrameAt = 0;
+  let lastRaw = "";
+  let lastRawAt = 0;
+  let busy = false;
+  return {
+    /** True on the first frame that is decoded. */
+    firstFrame(now: number): boolean {
+      if (firstFrameAt) return false;
+      firstFrameAt = now;
+      return true;
+    },
+    /** First decoded frame to now; 0 before it. */
+    decodeMs: (now: number) => (firstFrameAt ? now - firstFrameAt : 0),
+    /** Time since the last sticker was taken. */
+    idleMs: (now: number) => now - lastHitAt,
+    /** "Scan many": the sticker still in view is one scan, one lookup at a time. */
+    takeNext(data: string, now: number): boolean {
+      const same = data === lastRaw && now - lastRawAt < 2000;
+      if (same) lastRawAt = now;
+      if (same || busy) return false;
+      lastRaw = data;
+      lastRawAt = now;
+      busy = true;
+      return true;
+    },
+    taken(now: number) {
+      lastHitAt = now;
+    },
+    release(now: number) {
+      busy = false;
+      lastRawAt = now;
+    },
+  };
+}

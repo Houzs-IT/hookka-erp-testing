@@ -43,7 +43,6 @@ import {
   ZoomOut,
   Pointer,
 } from "lucide-react";
-import jsQR from "jsqr";
 import { useT, workerError } from "@/lib/worker-i18n";
 import { workerFetch, WORKER_ME_KEY } from "@/layouts/WorkerLayout";
 import {
@@ -62,6 +61,11 @@ import { DeptDayCard, type DeptDay } from "./dept-day-card";
 import { DeptCompletedCard } from "./dept-completed-card";
 import { WorkOrderScan } from "./work-order-scan";
 import { fmtHours } from "./hours-model";
+import { buildScanCall } from "./scan-call";
+import { createHitGate } from "./scan-hits";
+import { useScanBatch } from "./use-scan-batch";
+import { BatchCard } from "./scan-batch";
+import { reportPerf } from "@/lib/fe-rum";
 import {
   asSequenceLockRefusal,
   blockingDepartments,
@@ -71,6 +75,23 @@ import {
   type SequenceLockRefusal,
 } from "@/lib/sequence-unlock";
 import { deptLabel, statusLabel } from "@/lib/status-labels";
+
+// jsQR reads QR for phones without a native detector (iOS Safari) and for
+// taps and photos; an Android phone does not download it just to scan.
+const jsqr: { read: typeof import("jsqr").default | null } = { read: null };
+const loadJsQR = () =>
+  import("jsqr")
+    .then((m) => {
+      jsqr.read = m.default;
+    })
+    .catch(() => {
+      /* retried on the next frame; ZXing still reads */
+    });
+
+// Null until jsQR is loaded, and where nothing is read.
+function readQr(...args: Parameters<typeof import("jsqr").default>) {
+  return jsqr.read ? jsqr.read(...args) : null;
+}
 
 // A status with no translation shows its English words, never the key.
 function jobCardStatusText(t: (id: string) => string, status: string): string {
@@ -443,6 +464,14 @@ export default function WorkerScanPage() {
   // it"); the actual scan happens on the worker's tap (tapScanBarcode). True only
   // while a barcode is framed; reset on stop / mode switch so it never lingers.
   const [barcodeSeen, setBarcodeSeen] = useState(false);
+  // The last picture before the camera was paused, shown behind the result.
+  const [freezeFrame, setFreezeFrame] = useState("");
+  const manualRef = useRef<HTMLInputElement>(null);
+  // Zoom and torch belong to one opened camera: a resume keeps them.
+  const zoomKeptRef = useRef<{ stream: MediaStream; mode: string } | null>(null);
+  const autoTorchDoneRef = useRef(false);
+  // Times of one scan, for the health page (fe_perf).
+  const perfRef = useRef({ camAt: 0, hitAt: 0, lookupMs: 0, tapAt: 0 });
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -759,6 +788,9 @@ export default function WorkerScanPage() {
     }
   }, [t]);
 
+  // Told by scan-lookup, so no second request. Unset = ask /current-dept.
+  const currentDeptRef = useRef<string | undefined>(undefined);
+
   // Pure lookup — no state mutation.
   //
   // Job-card id hit → single match (QR scan by op= is always unambiguous).
@@ -792,6 +824,8 @@ export default function WorkerScanPage() {
       if (!pr?.success) return [];
       const env = pr.data;
       if (!env.success || !env.data) return [];
+      const cur = (env as { currentDept?: unknown }).currentDept;
+      if (typeof cur === "string") currentDeptRef.current = cur;
       const orders = env.data as unknown as Order[];
       // Job-card id / barcode token — unique → return the single hit and stop.
       // Match the stored id directly (a QR sticker's op=<id>) OR the short
@@ -829,19 +863,23 @@ export default function WorkerScanPage() {
   // dept's QR first). Fail-open: any lookup error → don't block (never wedge a
   // legitimate scan because the current-dept check hiccuped).
   const blockIfWrongDept = useCallback(
-    async (jc: JobCard): Promise<boolean> => {
+    async (jc: JobCard, show: (r: Result) => void): Promise<boolean> => {
       const stickerDept = (jc.departmentCode || "").trim().toUpperCase();
       if (!stickerDept) return false; // unknown dept (e.g. shared sticker) — don't block here
       try {
-        const res = await workerFetch("/api/worker/current-dept");
-        if (!res.ok) return false;
-        const j = (await res.json().catch(() => null)) as {
-          success?: boolean;
-          data?: { currentDept?: string };
-        } | null;
-        const cur = (j?.data?.currentDept || "").trim().toUpperCase();
+        let dept = currentDeptRef.current;
+        if (dept === undefined) {
+          const res = await workerFetch("/api/worker/current-dept");
+          if (!res.ok) return false;
+          const j = (await res.json().catch(() => null)) as {
+            success?: boolean;
+            data?: { currentDept?: string };
+          } | null;
+          dept = j?.data?.currentDept;
+        }
+        const cur = (dept || "").trim().toUpperCase();
         if (cur && cur !== stickerDept) {
-          setResult({ kind: "deptBlock", currentDept: cur, stickerDept });
+          show({ kind: "deptBlock", currentDept: cur, stickerDept });
           return true;
         }
       } catch {
@@ -850,30 +888,6 @@ export default function WorkerScanPage() {
       return false;
     },
     [],
-  );
-
-  const doLookup = useCallback(
-    async (query?: string) => {
-      const term = (query ?? input).trim();
-      if (!term) return;
-      setLoading(true);
-      setResult({ kind: "idle" });
-      try {
-        const matches = await findMatches(term);
-        if (matches.length === 1) {
-          setResult({ kind: "lookup", ...matches[0] });
-        } else if (matches.length > 1) {
-          setResult({ kind: "choices", options: matches });
-        } else {
-          setResult({ kind: "error", message: t("scan.notFound").replace("{x}", term) });
-        }
-      } catch {
-        setResult({ kind: "error", message: t("common.error") });
-      } finally {
-        setLoading(false);
-      }
-    },
-    [input, t, findMatches],
   );
 
   // Turn a decoded QR payload into a lookup — factored out so both the
@@ -891,8 +905,12 @@ export default function WorkerScanPage() {
   // `p` / `t` from the QR payload get threaded through as a `PieceInfo`
   // so the lookup card can show "Piece 2 of 3" — scanning sticker 1/2 vs
   // 2/2 on a qty=2 job card is otherwise indistinguishable.
+  const showResult = setResult;
   const handleDecoded = useCallback(
-    async (raw: string) => {
+    async (raw: string, out?: (r: Result) => void) => {
+      // "Scan many" takes the answer itself; otherwise it goes on the page.
+      const setResult = out ?? showResult;
+      currentDeptRef.current = undefined;
       // Packing/FG stickers now encode the PUBLIC rack page (/p/<token>) so a
       // storekeeper with NO Worker-Portal login can scan + choose a rack. But the
       // INTERNAL scan must STILL do the full flow (mark complete + set rack, and
@@ -1117,7 +1135,7 @@ export default function WorkerScanPage() {
             matches.find((m) => m.jobCard.id === barcodeJcId) ??
             (matches.length === 1 ? matches[0] : undefined);
           if (hit) {
-            if (await blockIfWrongDept(hit.jobCard)) return;
+            if (await blockIfWrongDept(hit.jobCard, setResult)) return;
             setResult({ kind: "lookup", ...hit, wholeCard: true });
           } else {
             setResult({
@@ -1168,7 +1186,7 @@ export default function WorkerScanPage() {
           const jcMatches = await findMatches(parsed.jobCardId);
           const hit = jcMatches.find((m) => m.jobCard.id === parsed.jobCardId);
           if (hit) {
-            if (await blockIfWrongDept(hit.jobCard)) return;
+            if (await blockIfWrongDept(hit.jobCard, setResult)) return;
             setResult({ kind: "lookup", ...hit, piece });
             return;
           }
@@ -1274,7 +1292,7 @@ export default function WorkerScanPage() {
           // QR in view would mark a job done. Require an explicit confirm
           // tap. The lookup card already renders the item details + a
           // Complete / Cancel pair; handleConfirmScan runs only on tap.)
-          if (await blockIfWrongDept(matches[0].jobCard)) return;
+          if (await blockIfWrongDept(matches[0].jobCard, setResult)) return;
           setResult({ kind: "lookup", ...matches[0], piece });
         } else if (matches.length > 1) {
           setResult({ kind: "choices", options: matches, piece });
@@ -1297,8 +1315,24 @@ export default function WorkerScanPage() {
         setLoading(false);
       }
     },
-    [findMatches, t, isSewWorker, isUphWorker],
+    [findMatches, blockIfWrongDept, showResult, t, isSewWorker, isUphWorker],
   );
+
+  // Typed entry goes the same way as a scan: PO number, job card, the number
+  // under a schedule or production order barcode.
+  const doLookup = useCallback(
+    async (query?: string) => {
+      const term = (query ?? input).trim();
+      if (!term) return;
+      await handleDecoded(term);
+    },
+    [input, handleDecoded],
+  );
+
+  const {
+    batchMode, batchModeRef, batch, batchSending, batchError, toast, setToast, addToBatchRef,
+    toggleMany, moreMany, removeLine, closeBatch, sendList,
+  } = useScanBatch({ handleDecoded, t, workerId, nameOf: wipNameFor, singleOnly: (raw) => !!parseRackQr(raw) || !!rackStockInRef.current });
 
   // If the page is opened from a sticker URL (the phone's native camera, or a
   // tapped link) like /worker/scan?op=… or ?wk=…, run the FULL url through the
@@ -1336,7 +1370,46 @@ export default function WorkerScanPage() {
     setTorchOn(false);
     setBarcodeSeen(false);
     setTorchSupported(false);
+    setFreezeFrame("");
   }, []);
+
+  // After a hit: the overlay goes, the camera stays open for the next sticker.
+  // It is closed by X, by leaving the page and when the app goes to background.
+  const pauseLiveScan = useCallback(() => {
+    const v = videoRef.current;
+    if (v && v.videoWidth > 0) {
+      try {
+        const still = document.createElement("canvas");
+        still.width = 320;
+        still.height = Math.round((320 * v.videoHeight) / v.videoWidth);
+        still.getContext("2d")?.drawImage(v, 0, 0, still.width, still.height);
+        setFreezeFrame(still.toDataURL("image/jpeg", 0.6));
+      } catch {
+        /* the still picture is decoration */
+      }
+    }
+    setLiveScanning(false);
+    setBarcodeSeen(false);
+  }, []);
+  useEffect(() => {
+    const onHide = () => {
+      if (document.hidden) stopLiveScan();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, [stopLiveScan]);
+
+  // A decode from the camera: into the list, or to the result card at once.
+  const deliverHit = useCallback(
+    (data: string): Promise<void> => {
+      if (batchModeRef.current) return addToBatchRef.current(data);
+      perfRef.current.hitAt = performance.now();
+      // eslint-disable-next-line no-restricted-syntax -- lets the cyan flash show while the lookup already runs
+      window.setTimeout(pauseLiveScan, 250);
+      return handleDecoded(data);
+    },
+    [pauseLiveScan, handleDecoded, batchModeRef, addToBatchRef],
+  );
 
   // Torch / flashlight toggle. A dim warehouse / loading bay is a top cause of a
   // Code 128 "scan 不到" — the camera can't resolve the thin bars without light.
@@ -1352,6 +1425,7 @@ export default function WorkerScanPage() {
         advanced: [{ torch: next } as unknown as MediaTrackConstraintSet],
       });
       setTorchOn(next);
+      autoTorchDoneRef.current = true; // the worker's choice stands
     } catch {
       /* torch is best-effort — never break the scan over it */
     }
@@ -1364,6 +1438,10 @@ export default function WorkerScanPage() {
     // getUserMedia is the redundant request that some browsers surface as a
     // fresh permission churn, so we avoid it whenever we still own a stream.
     if (liveScanning) return;
+    perfRef.current.camAt = performance.now();
+    setFreezeFrame("");
+    setToast("");
+    setResult({ kind: "idle" });
     if (streamRef.current && streamRef.current.getVideoTracks().some((tr) => tr.readyState === "live")) {
       setLiveScanning(true);
       return;
@@ -1397,6 +1475,7 @@ export default function WorkerScanPage() {
         audio: false,
       });
       streamRef.current = stream;
+      autoTorchDoneRef.current = false;
       // Best-effort: ask the camera for continuous autofocus. A big reason a
       // QR "won't scan" is the lens sitting at a fixed focus so the sticker
       // stays blurry — continuous AF keeps it sharp as the worker moves the
@@ -1440,7 +1519,7 @@ export default function WorkerScanPage() {
             : t("scan.cameraFail"),
       });
     }
-  }, [liveScanning, t]);
+  }, [liveScanning, t, setToast]);
 
   // When liveScanning flips on, wire the stream into the <video> and
   // start the per-frame jsQR loop. Cleanup on flip-off / unmount.
@@ -1505,6 +1584,7 @@ export default function WorkerScanPage() {
     // iOS Safari / older browsers have no BarcodeDetector. jsQR reads QR only,
     // so kick off the ZXing loader (reads QR + Code 128) for the fallback path.
     void ensureZxing();
+    if (!nativeDetector) void loadJsQR();
 
     let stopped = false;
     let lastDecode = 0;
@@ -1546,13 +1626,17 @@ export default function WorkerScanPage() {
       zoomRange = null;
     }
     zoomRangeRef.current = zoomRange;
-    curZoomRef.current = zoomRange ? zoomRange.min : 0;
-    autoZoomSuppressedRef.current = false;
+    const resumed = zoomKeptRef.current?.stream === stream && zoomKeptRef.current.mode === scanMode;
+    zoomKeptRef.current = { stream, mode: scanMode };
+    if (!resumed) {
+      curZoomRef.current = zoomRange ? zoomRange.min : 0;
+      autoZoomSuppressedRef.current = false;
+    }
     setZoomSupported(!!zoomRange);
     const scanStartedAt = performance.now();
     // Reset the lens to its widest on every (re)start so toggling modes doesn't
     // inherit the previous mode's zoom — a zoomed-in lens crops a wide barcode.
-    if (zoomRange && zoomTrack) {
+    if (!resumed && zoomRange && zoomTrack) {
       try {
         void zoomTrack.applyConstraints({
           advanced: [{ zoom: zoomRange.min } as unknown as MediaTrackConstraintSet],
@@ -1566,22 +1650,24 @@ export default function WorkerScanPage() {
       }
     }
 
-    const onHit = (data: string) => {
-      if (stopped || !data) return;
-      stopped = true;
-      // Cyan confirm flash so QR matches the barcode tap feedback — both modes now
-      // flash 青色 on a successful read (owner 2026-06-18). QR has no tap point, so
-      // centre the ring on the video; a brief delay lets it show before the overlay
-      // unmounts for the result card.
+    const gate = createHitGate(scanStartedAt);
+    /** True = this camera session is over (single scan). */
+    const onHit = (data: string): boolean => {
+      if (stopped || !data) return false;
+      const now = performance.now();
+      const many = batchModeRef.current;
+      if (!many) stopped = true;
+      else if (!gate.takeNext(data, now)) return false;
+      gate.taken(now);
+      if (gate.decodeMs(now)) reportPerf("scan_decode_ms", gate.decodeMs(now));
+      // Cyan confirm flash so QR matches the barcode tap feedback (owner
+      // 2026-06-18). QR has no tap point, so centre the ring on the video.
       const v = videoRef.current;
       if (v && v.clientWidth > 0) {
         setTapFx({ x: v.clientWidth / 2, y: v.clientHeight / 2, state: "hit" });
       }
-      // eslint-disable-next-line no-restricted-syntax -- brief one-shot delay so the cyan confirm is visible before navigating
-      window.setTimeout(() => {
-        stopLiveScan();
-        void handleDecoded(data);
-      }, 250);
+      void deliverHit(data).finally(() => gate.release(performance.now()));
+      return !many;
     };
 
     // Barcode-mode diagnostic counters (drive scanDbg).
@@ -1610,10 +1696,8 @@ export default function WorkerScanPage() {
     // dense stacked schedule. The nearest-centre selection upstream keeps a lone
     // barcode reliably caught while still favouring the aimed row when several
     // are visible.
-    const considerHit = (data: string, _cy = 0.5) => {
-      if (stopped || !data) return;
-      onHit(data); // QR + barcode: instant, full-frame, nearest-centre selected
-    };
+    // QR + barcode: instant, full-frame, nearest-centre selected.
+    const considerHit = (data: string): boolean => onHit(data);
 
     const tick = async () => {
       if (stopped) return;
@@ -1624,6 +1708,22 @@ export default function WorkerScanPage() {
         video.readyState >= 2
       ) {
         lastDecode = now;
+        if (gate.firstFrame(now)) {
+          reportPerf("scan_cam_ms", now - perfRef.current.camAt);
+        }
+        // Nothing for 3 s: light on (where the lens has one), once per camera.
+        if (!autoTorchDoneRef.current && gate.idleMs(now) > 3000) {
+          autoTorchDoneRef.current = true;
+          const caps = zoomTrack?.getCapabilities?.() as (MediaTrackCapabilities & { torch?: boolean }) | undefined;
+          if (caps?.torch && zoomTrack) {
+            void zoomTrack
+              .applyConstraints({ advanced: [{ torch: true } as unknown as MediaTrackConstraintSet] })
+              .then(() => setTorchOn(true))
+              .catch(() => {
+                /* torch is best-effort */
+              });
+          }
+        }
         if (nativeDetector) {
           try {
             const codes = await nativeDetector.detect(video);
@@ -1647,12 +1747,12 @@ export default function WorkerScanPage() {
               setBarcodeSeen(seen);
               // fall through to reschedule (no fire, no zoom in barcode mode)
             } else if (codes.length > 0 && codes[0].rawValue) {
-              considerHit(codes[0].rawValue);
-              return;
+              if (considerHit(codes[0].rawValue)) return;
             }
           } catch {
             // Exposed but flaky — drop to jsQR for the rest of the session.
             nativeDetector = null;
+            void loadJsQR();
           }
         } else {
           const vw = video.videoWidth;
@@ -1726,22 +1826,17 @@ export default function WorkerScanPage() {
               if (imageData) {
                 // attemptBoth also reads inverted (light-on-dark) prints; the
                 // small extra cost is worth the higher hit rate on a phone.
-                const code = jsQR(imageData.data, cw, ch, {
+                const code = readQr(imageData.data, cw, ch, {
                   inversionAttempts: "attemptBoth",
                 });
-                if (code && code.data) {
-                  considerHit(code.data);
-                  return;
-                }
+                if (code && code.data && considerHit(code.data)) return;
                 // jsQR is QR-only — ZXing adds Code 128 (and QR) on the fallback
                 // path (iOS/older browsers). Loaded lazily; null until ready.
                 const zxDecode = zxingRef.current;
                 if (zxDecode) {
                   const zx = zxDecode(imageData);
-                  if (zx) {
-                    onHit(zx.text); // QR mode: instant, no aim box
-                    return;
-                  }
+                  // QR mode: instant, no aim box
+                  if (zx && onHit(zx.text)) return;
                 }
               }
             }
@@ -1759,7 +1854,7 @@ export default function WorkerScanPage() {
         !autoZoomSuppressedRef.current &&
         zoomRange &&
         zoomTrack &&
-        now - scanStartedAt > 1800 &&
+        gate.idleMs(now) > 1800 &&
         now - lastZoomAt > 1100
       ) {
         const cap = zoomRange.min + (zoomRange.max - zoomRange.min) * 0.35;
@@ -1841,7 +1936,7 @@ export default function WorkerScanPage() {
     // scanMode in deps: toggling QR<->Barcode tears down + restarts THIS loop
     // (the stream persists — startLiveScan owns it), so the new mode's decode
     // path + reticle take effect immediately.
-  }, [liveScanning, handleDecoded, stopLiveScan, ensureZxing, scanMode]);
+  }, [liveScanning, deliverHit, ensureZxing, scanMode, batchModeRef]);
 
   // Make sure we tear down the stream if the component unmounts mid-scan.
   useEffect(() => {
@@ -1894,7 +1989,8 @@ export default function WorkerScanPage() {
         if (!ctx) throw new Error("canvas");
         ctx.drawImage(bitmap, 0, 0, w, h);
         const imageData = ctx.getImageData(0, 0, w, h);
-        const code = jsQR(imageData.data, imageData.width, imageData.height, {
+        await loadJsQR();
+        const code = readQr(imageData.data, imageData.width, imageData.height, {
           inversionAttempts: "attemptBoth",
         });
         let decoded: string | null = code?.data || null;
@@ -2032,6 +2128,8 @@ export default function WorkerScanPage() {
               }
             })()
           : null;
+      // A tap is what the worker does when the loop reads nothing: try every reader.
+      if (isQr) await loadJsQR();
       const nextFrame = () =>
         new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       let decoded: string | null = null;
@@ -2066,7 +2164,7 @@ export default function WorkerScanPage() {
         if (!decoded && isQr) {
           try {
             const img = ctx.getImageData(0, 0, cw, ch);
-            const code = jsQR(img.data, cw, ch, {
+            const code = readQr(img.data, cw, ch, {
               inversionAttempts: "attemptBoth",
             });
             if (code && code.data) decoded = code.data;
@@ -2105,8 +2203,7 @@ export default function WorkerScanPage() {
           await nextFrame();
         }
         setTapFx(null);
-        stopLiveScan();
-        void handleDecoded(decoded);
+        void deliverHit(decoded);
       } else {
         // No bars on the tapped row — flip the ring red + buzz so the worker
         // re-taps ON the barcode. One-shot, so this is NEVER the continuous "扫不到".
@@ -2118,7 +2215,7 @@ export default function WorkerScanPage() {
         }
       }
     },
-    [scanMode, stopLiveScan, handleDecoded, ensureZxing],
+    [scanMode, deliverHit, ensureZxing],
   );
 
   // Pop the next file from the queue and decode it. Called after each
@@ -2205,95 +2302,19 @@ export default function WorkerScanPage() {
     setRackChoice("");
     setRackSaved(false);
     try {
-      // FG-level merged sticker. The QR's opId is the sentinel "FG-<DEPT>" so
-      // one scan flips every matching dept card on the PO. Two routes:
-      //   - FG-FAB_SEW is the SHARED Sew/Uph sticker: the completing dept is
-      //     resolved from WHO scans (sewing worker → FAB_SEW, upholstery worker
-      //     → UPHOLSTERY), so we DON'T send a deptCode — scan-complete-shared
-      //     reads the section from the worker token.
-      //   - FG-FAB_CUT (and any other FG-<DEPT>) → scan-complete-dept with the
-      //     sticker's own dept.
-      // A real jc id (non-FG, e.g. Packing) is the per-piece FIFO route below.
-      // Shared Sew/Uph compartment sticker (wk=). Routes to scan-complete-shared
-      // with the compartment's wipKey + the physical piece; the server resolves
-      // FAB_SEW vs UPHOLSTERY from the worker's section. Takes precedence over
-      // the legacy FG-FAB_SEW sentinel path below (kept for stickers printed for
-      // wipKey-less rows).
-      const cardDept = (ctx.jobCard.departmentCode || "").toUpperCase();
-      const fgMatch = /^FG-([A-Z_]+)$/.exec(ctx.jobCard.id);
-      const fgDept = fgMatch?.[1];
-      // Route by the card's DEPARTMENT, not just the sticker shape, so a card
-      // reached by MANUAL ENTRY (or any non-sticker lookup) also hits the
-      // worker-open fan-out endpoints. The per-JC /scan-complete is worker-limited
-      // to PACKING, so a manually-entered Fab Sew / Upholstery / Fab Cut card used
-      // to fail with "only enabled for Packing".
-      // wipKey for the shared endpoint: a wk sticker / sofa supplies ctx.wipKey;
-      // a manual lookup of a Sew/Uph card falls back to the card's own wipKey. An
-      // FG-<DEPT> sentinel deliberately keeps NO wipKey (whole-dept fan-out).
-      const sharedWk =
-        ctx.wipKey ??
-        (!fgDept && (cardDept === "FAB_SEW" || cardDept === "UPHOLSTERY")
-          ? ctx.jobCard.wipKey
-          : undefined);
-      const isShared =
-        !!sharedWk ||
-        fgDept === "FAB_SEW" ||
-        cardDept === "FAB_SEW" ||
-        cardDept === "UPHOLSTERY";
-      const isFabCut = fgDept === "FAB_CUT" || cardDept === "FAB_CUT";
-      // Code 128 schedule scan → complete the WHOLE WIP via the per-card
-      // /scan-complete (dept-agnostic): the barcode is per job card, so we know
-      // the exact card and don't need the shared/dept fan-out resolution.
-      const wholeCard = !!ctx.wholeCard;
-      const endpoint =
-        wholeCard
-          ? `/api/production-orders/${ctx.order.id}/scan-complete`
-          : isShared
-            ? `/api/production-orders/${ctx.order.id}/scan-complete-shared`
-            : isFabCut
-              ? `/api/production-orders/${ctx.order.id}/scan-complete-dept`
-              : `/api/production-orders/${ctx.order.id}/scan-complete`;
-      const payload =
-        wholeCard
-          ? {
-              jobCardId: ctx.jobCard.id,
-              workerId,
-              completeWholeCard: true,
-              ...(opts?.unlock ? { unlock: opts.unlock } : {}),
-            }
-          : isShared
-          ? {
-              workerId,
-              // wipKey: complete only THIS compartment (Divan, not Headboard); a
-              // sofa BASE fans out to the whole variant server-side. Absent for an
-              // FG-FAB_SEW sentinel sticker (whole-dept).
-              ...(sharedWk ? { wipKey: sharedWk } : {}),
-              // per-piece: which physical piece this sticker is (from QR p=)
-              pieceNo: ctx.piece?.pieceNo,
-              ...(opts?.unlock ? { unlock: opts.unlock } : {}),
-            }
-          : isFabCut
-            ? { deptCode: "FAB_CUT", workerId, ...(opts?.unlock ? { unlock: opts.unlock } : {}) }
-            : {
-            jobCardId: ctx.jobCard.id,
-            workerId,
-            // Piece-level routing: the QR carries `p=<pieceNo>&t=<total>` so
-            // the backend knows which physical piece on this JC was scanned.
-            // For a qty=2 Divan the two stickers have p=1 and p=2 — the
-            // server uses this to bind the sticker to a piecePic slot via
-            // FIFO and route subsequent scans of the same sticker back to
-            // that slot (enables 2-worker share on a single piece). Defaults
-            // to 1 server-side if omitted, so manual entry still works.
-            pieceNo: ctx.piece?.pieceNo,
-            // Releasing the upstream sequence lock. The server records a
-            // scan_override_audit row for every one.
-            ...(opts?.unlock ? { unlock: opts.unlock } : {}),
-          };
+      // Which route and body: scan-call.ts, the same rule as "Scan many".
+      const call = buildScanCall(ctx);
+      const endpoint = `/api/production-orders/${ctx.order.id}/${call.route}`;
+      // Releasing the upstream sequence lock re-posts the same scan; the server
+      // records a scan_override_audit row for every one.
+      const payload = { workerId, ...call.body, ...(opts?.unlock ? { unlock: opts.unlock } : {}) };
+      perfRef.current.tapAt = performance.now();
       const res = await workerFetch(endpoint, {
         method: "POST",
         body: JSON.stringify(payload),
       });
       const raw = await res.json();
+      reportPerf("scan_post_ms", performance.now() - perfRef.current.tapAt);
       const data = ScanCompleteEnvelope.parse(raw);
       // Upstream sequence lock (owner 2026-09-06). Replaces the note that stood
       // here since 2026-06-08 saying responses are success-or-error only — a
@@ -2455,6 +2476,26 @@ export default function WorkerScanPage() {
     }
   }
 
+  // Camera hit to confirm card, and the machine time to the green tick (the
+  // worker's own reading time is not counted).
+  useEffect(() => {
+    const p = perfRef.current;
+    if (result.kind === "lookup" && p.hitAt) {
+      p.lookupMs = performance.now() - p.hitAt;
+      p.hitAt = 0;
+      reportPerf("scan_lookup_ms", p.lookupMs);
+    } else if (result.kind === "success" && p.lookupMs && p.tapAt) {
+      reportPerf("scan_total_ms", p.lookupMs + performance.now() - p.tapAt);
+      p.lookupMs = 0;
+    }
+  }, [result]);
+
+  async function completeBatch() {
+    pauseLiveScan();
+    await sendList();
+    loadToday();
+  }
+
   function reset() {
     setInput("");
     // Cancel in batch mode = skip this photo and advance to the next.
@@ -2531,6 +2572,26 @@ export default function WorkerScanPage() {
         </div>
       )}
 
+      {freezeFrame && !liveScanning && result.kind !== "idle" && (
+        <img src={freezeFrame} alt="" className="w-full h-24 object-cover rounded-xl opacity-60" />
+      )}
+
+      {batch.length > 0 && !liveScanning && (
+        <BatchCard
+          t={t}
+          items={batch}
+          sending={batchSending}
+          error={batchError}
+          onComplete={() => void completeBatch()}
+          onMore={() => {
+            moreMany();
+            void startLiveScan();
+          }}
+          onRemove={removeLine}
+          onClose={closeBatch}
+        />
+      )}
+
       {/* Input area (always visible until success) */}
       {result.kind !== "success" && (
         <div className="bg-white rounded-xl p-4 border border-[#D8D2CC]">
@@ -2583,6 +2644,7 @@ export default function WorkerScanPage() {
           </div>
           <div className="flex gap-2">
             <input
+              ref={manualRef}
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -2935,10 +2997,20 @@ export default function WorkerScanPage() {
             </div>
           )}
 
+          {queue.length === 0 && (
+            <button
+              type="button"
+              onClick={startLiveScan}
+              className="mt-5 h-14 w-full rounded-lg bg-white text-[#1F1D1B] font-bold text-lg flex items-center justify-center gap-2"
+            >
+              <Camera className="h-5 w-5" />
+              {t("scan.scanNext")}
+            </button>
+          )}
           <button
             type="button"
             onClick={reset}
-            className="mt-5 h-11 px-5 rounded bg-white text-[#1F1D1B] font-semibold text-sm"
+            className="mt-3 h-11 px-5 rounded bg-white text-[#1F1D1B] font-semibold text-sm"
           >
             {t("scan.title")}
           </button>
@@ -3114,6 +3186,11 @@ export default function WorkerScanPage() {
               {scanMode === "barcode" ? t("scan.modeBarcode") : t("scan.modeQr")}
             </span>
             <div className="flex items-center gap-2">
+              {batchMode && (
+                <span className="min-w-9 h-9 px-2 rounded-full bg-cyan-300 text-black font-bold flex items-center justify-center tabular-nums">
+                  {batch.length}
+                </span>
+              )}
               {torchSupported && (
                 <button
                   type="button"
@@ -3262,6 +3339,9 @@ export default function WorkerScanPage() {
             )}
           </div>
           <div className="px-4 pb-7 pt-3 flex flex-col items-center gap-3">
+            {toast && (
+              <p role="status" className="text-center text-base font-bold text-cyan-200 break-words">{toast}</p>
+            )}
             <p className="text-white/90 text-center text-sm">
               {scanMode === "barcode"
                 ? t("scan.aimHintBarcode")
@@ -3272,6 +3352,38 @@ export default function WorkerScanPage() {
                 {scanDbg}
               </p>
             )}
+            {batchMode && batch.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void completeBatch()}
+                className="w-full max-w-xs h-14 rounded-full bg-cyan-300 text-black font-bold text-lg"
+              >
+                {t("scan.complete")} ({batch.filter((x) => !x.answer?.ok).length})
+              </button>
+            )}
+            <div className="flex gap-2 w-full max-w-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  // Back to one at a time: the list waits on the page.
+                  if (toggleMany()) pauseLiveScan();
+                }}
+                className="flex-1 min-h-11 rounded-full border border-white/50 text-white text-sm font-semibold"
+              >
+                {batchMode ? t("scan.oneByOne") : t("scan.many")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  // Focus inside the tap, or iOS shows no keyboard.
+                  manualRef.current?.focus();
+                  pauseLiveScan();
+                }}
+                className="flex-1 min-h-11 rounded-full border border-white/50 text-white text-sm font-semibold"
+              >
+                {t("scan.typeNumber")}
+              </button>
+            </div>
             {/* Big mode toggle at the BOTTOM-centre so it's in thumb reach
                 (Wei Siang 2026-06-16: the top one was too high to tap). */}
             <button
