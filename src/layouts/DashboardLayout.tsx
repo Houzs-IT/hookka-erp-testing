@@ -6,6 +6,7 @@ import { prefetchRoutesWhenIdle } from "@/lib/prefetch-routes";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
+import { LoadNotice } from "@/components/layout/load-notice";
 import { UpdatingHint } from "@/components/layout/updating-hint";
 import { ToastProvider, useToast } from "@/components/ui/toast";
 import { fetchVariantsConfig } from "@/lib/kv-config";
@@ -176,6 +177,7 @@ export default function DashboardLayout() {
             <Topbar />
             <Breadcrumbs />
             <UpdatingHint />
+            <LoadNotice />
           </div>
           {/* Extra bottom padding on phones so content clears the bottom nav. */}
           <main className="p-4 pb-24 md:p-6 print:!p-0">

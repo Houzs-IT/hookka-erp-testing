@@ -31,6 +31,7 @@ import { readCsrfCookie, CSRF_HEADER_NAME } from "./csrf";
 import { reportApiCall } from "./fe-rum";
 import { isNoAnswer, noAnswerWords } from "./humanize-error";
 import { invalidateCachePrefix } from "./cached-fetch";
+import { noteRead } from "./load-failures";
 import { uploadInvalidationPrefixes } from "./upload-cache-invalidation";
 
 const originalFetch = window.fetch.bind(window);
@@ -143,11 +144,17 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   // to /admin/health). t0 captured per-request so an in-flight stack of
   // /m's 18 preload calls each gets its own measurement.
   const t0 = isApiRequest(url) ? performance.now() : 0;
+  const askedOn = window.location.pathname;
+  const readEnded = (status: number) => {
+    if (isApiRequest(url) && methodOf(input, init) === "GET" && window.location.pathname === askedOn) noteRead(pathOf(url), t0, status);
+  };
   let response: Response;
   try {
     response = await originalFetch(input as RequestInfo, nextInit);
   } catch (err) {
     if (timeoutId) clearTimeout(timeoutId);
+    // A page that stopped its own request (left, or asked again) has not lost anything.
+    if (aborted || (err as { name?: unknown } | null)?.name !== "AbortError") readEnded(0);
     if (isApiRequest(url)) {
       reportApiCall({
         endpoint: pathOf(url),
@@ -164,6 +171,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     throw err;
   }
   if (timeoutId) clearTimeout(timeoutId);
+  readEnded(aborted ? 0 : response.status);
   if (isApiRequest(url)) {
     reportApiCall({
       endpoint: pathOf(url),
