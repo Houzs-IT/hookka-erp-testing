@@ -2,7 +2,7 @@
 // revised Date 2 / 3 / 4. Recorded dates are read-only (the server refuses an
 // overwrite with 409); a new date goes into the next empty slot through
 // POST /api/purchase-orders/:id/supplier-date. Dates only — no figure moves.
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { CalendarClock } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -49,7 +49,7 @@ export function PoSupplierDatesCard({
       setValue("");
       onRecorded();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Network error recording the supplier date");
+      toast.error(humanizeError(err));
     } finally {
       setBusy(false);
     }

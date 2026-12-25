@@ -18,7 +18,7 @@
 //  FilesSheet        /api/files with resourceType SERVICE_CASE (the existing
 //                    mobile attachment store; separate from issue photos).
 // ===========================================================================
-import { serverWords, httpWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords, httpWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState } from "react";
 import { FileText, Info, Paperclip, Plus, TriangleAlert, Check } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -361,7 +361,7 @@ function FilesInner({ onClose, c, canUpload }: { onClose: () => void; c: Service
       if (!resp.ok || !json.success) setErr(serverWords(json.error, resp.status, "Nothing was added. A file may be up to 50 MB: a photo, PDF or office file"));
       else refreshOne(url);
     } catch (e) {
-      setErr((e as Error).message || "Upload failed. Nothing was added.");
+      setErr(humanizeError(e, "Upload failed. Nothing was added."));
     } finally {
       setBusy(false);
       if (ref.current) ref.current.value = "";

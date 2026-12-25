@@ -10,7 +10,7 @@
 // delegate, and the decisions colleagues made for this person (both names).
 // Every rule is enforced on the server (lib/mcp-delegation.ts); this only asks.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
@@ -80,7 +80,7 @@ export function AiDelegationPanel() {
       setNote("");
       await changed();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }
@@ -92,7 +92,7 @@ export function AiDelegationPanel() {
       toast.success(d.message);
       await changed();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }

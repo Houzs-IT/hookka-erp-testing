@@ -1,4 +1,4 @@
-import { httpWords } from "@/lib/humanize-error";
+import { humanizeError, httpWords } from "@/lib/humanize-error";
 import { useState, useCallback, useEffect, useMemo } from "react";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
@@ -1077,7 +1077,7 @@ function CreateProjectDialog({
         throw err;
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to create project");
+      toast.error(humanizeError(err, "Failed to create project"));
     } finally {
       setSubmitting(false);
     }
@@ -1416,7 +1416,7 @@ export default function RDPage() {
         toast.success("Project started");
         fetchProjects();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to start project");
+        toast.error(humanizeError(err, "Failed to start project"));
       }
     },
     [fetchProjects, toast, confirm],

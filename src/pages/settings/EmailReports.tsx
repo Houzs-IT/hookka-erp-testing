@@ -3,7 +3,7 @@
 // it in the app (nothing is emailed), and a send-now button. Backed by GET/PUT
 // /api/reports/settings (kv_config['daily_report_settings']). The 15-minute cron
 // in .github/workflows/daily-reports.yml sends whatever is due.
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -95,7 +95,7 @@ export default function EmailReportsPage() {
         setFallback(j.data.fallback ?? []);
         setLoaded(true);
       } catch (e) {
-        setLoadError(e instanceof Error ? e.message : String(e));
+        setLoadError(humanizeError(e));
       }
       // The picker list is a convenience; typing an address still works without it.
       try {
@@ -221,7 +221,7 @@ function ReportCard({
       onSaved(j.data[report.kind]);
       toast.success(`${report.title} saved`);
     } catch (e) {
-      toast.error(`Save failed: ${e instanceof Error ? e.message : String(e)}`);
+      toast.error(`Save failed: ${humanizeError(e)}`);
     } finally {
       setBusy(null);
     }
@@ -243,7 +243,7 @@ function ReportCard({
         toast.success(`Notice sent to ${j.sent} ${j.sent === 1 ? "person" : "people"}`);
       }
     } catch (e) {
-      toast.error(`Could not send: ${e instanceof Error ? e.message : String(e)}`);
+      toast.error(`Could not send: ${humanizeError(e)}`);
     } finally {
       setBusy(null);
     }

@@ -676,7 +676,7 @@ function CreateSalesOrderPage() {
         );
       } catch (e) {
         if (!cancelled) {
-          toast.error(e instanceof Error ? e.message : "Couldn't hydrate from the case");
+          toast.error(humanizeError(e, "Couldn't hydrate from the case"));
         }
       }
     })();
@@ -2012,7 +2012,7 @@ function CreateSalesOrderPage() {
       });
     } catch (e) {
       setSaving(false);
-      toast.error(e instanceof Error ? e.message : "Network error - order not saved");
+      toast.error(humanizeError(e));
     }
   };
 

@@ -1,4 +1,4 @@
-import { httpWords, serverWords } from "@/lib/humanize-error";
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { ColumnResizer } from "@/components/ui/resizable-columns";
 import { useColumnWidths } from "@/lib/use-column-widths";
@@ -1304,7 +1304,7 @@ export default function DeliveryPage() {
         .map((d) => mapDOToRow(d, soRefMapRef.current));
       setAllTabDOs({ resp: doRaw, tab: activeTab, rows });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't load every delivery order");
+      toast.error(humanizeError(e, "Couldn't load every delivery order"));
     } finally {
       setLoadingAllDOs(false);
     }
@@ -1915,7 +1915,7 @@ export default function DeliveryPage() {
       }
       fetchProviders();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error — 3PL not deleted");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -2021,7 +2021,7 @@ export default function DeliveryPage() {
         fetchProviders();
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error — rates not saved");
+      toast.error(humanizeError(e));
     }
     setRatesSaving(false);
   };
@@ -2233,7 +2233,7 @@ export default function DeliveryPage() {
       setVehicleEditing(null);
       fetchProviderVehicles(currentProviderId);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -2249,7 +2249,7 @@ export default function DeliveryPage() {
       }
       fetchProviderVehicles(currentProviderId);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -2299,7 +2299,7 @@ export default function DeliveryPage() {
       setDriverEditing(null);
       fetchProviderDrivers(currentProviderId);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -2315,7 +2315,7 @@ export default function DeliveryPage() {
       }
       fetchProviderDrivers(currentProviderId);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -2696,7 +2696,7 @@ export default function DeliveryPage() {
       setPlFirstGroups(j.groups ?? []);
     } catch (e) {
       setPlFirstPreviewError(
-        e instanceof Error ? e.message : "Could not load the grouping preview.",
+        humanizeError(e, "Could not load the grouping preview."),
       );
     }
   };
@@ -2755,7 +2755,7 @@ export default function DeliveryPage() {
       goTab("packing_list");
     } catch (e) {
       toast.error(
-        e instanceof Error ? e.message : "Failed to create the packing list",
+        humanizeError(e, "Failed to create the packing list"),
       );
     } finally {
       setPlFirstCreating(false);
@@ -2846,7 +2846,7 @@ export default function DeliveryPage() {
       refreshPLs();
       goTab("packing_list");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to create packing list");
+      toast.error(humanizeError(e, "Failed to create packing list"));
     } finally {
       setPlCreating(false);
     }
@@ -2913,7 +2913,7 @@ export default function DeliveryPage() {
         plQrDataUrl,
       );
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to generate packing list");
+      toast.error(humanizeError(e, "Failed to generate packing list"));
     }
   };
 
@@ -2938,7 +2938,7 @@ export default function DeliveryPage() {
       invalidateCachePrefix("/api/packing-lists");
       refreshPLs();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to delete packing list");
+      toast.error(humanizeError(e, "Failed to delete packing list"));
     }
   };
 
@@ -2984,7 +2984,7 @@ export default function DeliveryPage() {
       setPrintDialog(orders as unknown as DeliveryOrderRow[]);
       setEditingPL(pl);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to load packing list");
+      toast.error(humanizeError(e, "Failed to load packing list"));
     }
   };
 
@@ -3052,7 +3052,7 @@ export default function DeliveryPage() {
       setPrintDialog(null);
       setEditingPL(null);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to update packing list");
+      toast.error(humanizeError(e, "Failed to update packing list"));
     } finally {
       setPlCreating(false);
     }
@@ -3158,7 +3158,7 @@ export default function DeliveryPage() {
         toast.error(serverWords(j?.error, r.status, "Failed to re-send"));
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error — email not re-sent");
+      toast.error(humanizeError(e));
     } finally {
       setResendingId(null);
     }
@@ -3226,7 +3226,7 @@ export default function DeliveryPage() {
           succeededIds.push(id);
         }
       } catch (e) {
-        failures.push(e instanceof Error ? e.message : String(e));
+        failures.push(humanizeError(e));
       }
     }
     if (failures.length) {
@@ -3997,9 +3997,7 @@ export default function DeliveryPage() {
       const msg =
         e instanceof FetchJsonError
           ? (e.body as { error?: string } | undefined)?.error || e.message
-          : e instanceof Error
-            ? e.message
-            : "Network error";
+          : humanizeError(e);
       toast.error(`Failed to update Expected DD: ${msg}`);
     }
   }, [toast]);
@@ -6472,7 +6470,7 @@ export default function DeliveryPage() {
                           setDetailDO(null);
                           fetchData();
                         } catch (e) {
-                          toast.error(e instanceof Error ? e.message : "Delete failed");
+                          toast.error(humanizeError(e, "Delete failed"));
                         }
                       }}
                       className="rounded-md p-1.5 hover:bg-rose-50 text-rose-600 hover:text-rose-800 transition-colors"

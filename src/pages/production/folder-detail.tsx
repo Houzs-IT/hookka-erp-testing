@@ -10,7 +10,7 @@
 //   - Multi-select + Apply Date / Apply PIC (reuses BatchActionToolbar)
 //   - Remove from Folder (pops a JC out of this folder, doesn't touch the JC)
 //   - Delete the whole folder
-import { httpWords, serverWords } from "@/lib/humanize-error";
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { savedJcIds } from "@/lib/bulk-patch-result";
 import { isPickableWorker } from "@/lib/worker";
 import { useState, useEffect } from "react";
@@ -285,7 +285,7 @@ export default function ProductionFolderDetailPage() {
       const wJson = (await wRes.json()) as { success?: boolean; data?: Worker[] };
       setWorkers(wJson.data || []);
     } catch (err) {
-      toast.error(`Load failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Load failed: ${humanizeError(err)}`);
     }
     setLoading(false);
   };
@@ -309,7 +309,7 @@ export default function ProductionFolderDetailPage() {
       toast.success(`Deleted "${folder.name}".`);
       navigate("/production/folders");
     } catch (err) {
-      toast.error(`Delete failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Delete failed: ${humanizeError(err)}`);
     }
   };
 
@@ -330,7 +330,7 @@ export default function ProductionFolderDetailPage() {
       setSelected([]);
       toast.success(`Removed ${removed} from folder.`);
     } catch (err) {
-      toast.error(`Remove failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Remove failed: ${humanizeError(err)}`);
     }
   };
 
@@ -686,7 +686,7 @@ export default function ProductionFolderDetailPage() {
               ),
             );
           } catch (err) {
-            toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Batch save failed: ${humanizeError(err)}`);
           }
         }}
       />
@@ -765,7 +765,7 @@ export default function ProductionFolderDetailPage() {
             );
             setLockPrompt(null);
           } catch (err) {
-            toast.error(`Unlock failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Unlock failed: ${humanizeError(err)}`);
           } finally {
             setLockBusy(false);
           }
@@ -813,7 +813,7 @@ export default function ProductionFolderDetailPage() {
               ),
             );
           } catch (err) {
-            toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Batch save failed: ${humanizeError(err)}`);
           }
         }}
       />
@@ -895,7 +895,7 @@ export default function ProductionFolderDetailPage() {
               }),
             );
           } catch (err) {
-            toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Batch save failed: ${humanizeError(err)}`);
           }
         }}
       />

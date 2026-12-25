@@ -1,4 +1,4 @@
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { bindingIdForLine, cheapestBinding, uniqueSkuOptions } from "@/lib/cheapest-binding";
 import { todayYmdMY } from "@/lib/utils";
 import { useMemo, useState, useCallback, lazy, Suspense } from "react";
@@ -326,7 +326,7 @@ export default function PurchaseOrderDetailPage() {
       invalidateCachePrefix("/api/grn");
       fetchPO();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Network error advancing status");
+      toast.error(humanizeError(err));
     }
   };
 
@@ -462,7 +462,7 @@ export default function PurchaseOrderDetailPage() {
       toast.success("Purchase order updated");
       setEditing(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Network error saving PO");
+      toast.error(humanizeError(err));
     } finally {
       setSaving(false);
     }
@@ -503,7 +503,7 @@ export default function PurchaseOrderDetailPage() {
       setShowCancelModal(false);
       setCancelReason("");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Network error cancelling PO");
+      toast.error(humanizeError(err));
     } finally {
       setCancelling(false);
     }
@@ -536,7 +536,7 @@ export default function PurchaseOrderDetailPage() {
       toast.success(`PO ${po.poNo} deleted`);
       navigate("/procurement");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Network error deleting PO");
+      toast.error(humanizeError(err));
     } finally {
       setDeleting(false);
     }
@@ -572,7 +572,7 @@ export default function PurchaseOrderDetailPage() {
       }
       setEmailDraft(draft);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not prepare the email");
+      toast.error(humanizeError(err, "Could not prepare the email"));
     } finally {
       setEmailing(false);
     }

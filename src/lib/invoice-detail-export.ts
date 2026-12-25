@@ -10,7 +10,7 @@
 // somewhere a test can reach them.
 // ---------------------------------------------------------------------------
 
-import { httpWords } from "./humanize-error";
+import { humanizeError, httpWords } from "./humanize-error";
 import {
   buildInvoiceDetailListingAoa,
   type InvoiceDetailDoc,
@@ -95,7 +95,7 @@ async function forEachPaced<R extends { id?: string | null }, D>(
   return out;
 }
 
-const failNote = (e: unknown) => `EXPORT FAILED — ${e instanceof Error ? e.message : "unknown"}`;
+const failNote = (e: unknown) => `EXPORT FAILED — ${humanizeError(e)}`;
 
 /**
  * Fetch every line of every invoice given, and map it to the export rows.

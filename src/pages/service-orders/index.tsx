@@ -9,7 +9,7 @@
 // The backend validates the source-order shipped status — the UI mirror
 // is a UX nicety; the truth lives in the API.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useState, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useNavigate } from "react-router-dom";
@@ -612,7 +612,7 @@ function CreateServiceOrderModal({
       }
       onCreated(data.data!.id);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to create");
+      toast.error(humanizeError(e, "Failed to create"));
     } finally {
       setSubmitting(false);
     }

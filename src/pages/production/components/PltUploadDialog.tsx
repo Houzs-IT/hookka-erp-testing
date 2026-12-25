@@ -3,7 +3,7 @@
 // the same colour (one nesting job); the list shows before saving and cards
 // can be unticked. Sofa layouts are not uploaded here: they live in the CNC
 // template library. Metres = the "NNMTR" in the file name, editable.
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
@@ -72,7 +72,7 @@ function PltUploadDialog({
       await fn();
       onChanged();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }

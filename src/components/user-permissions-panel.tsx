@@ -11,7 +11,7 @@
 // deletes that list again. Super Admin / Admin accounts always have full
 // access and are shown read-only.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useCallback, useMemo, useState } from "react";
 import { Search, Save, RotateCcw, Lock, Loader2 } from "lucide-react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -106,7 +106,7 @@ export function UserPermissionsPanel({
         setAccess(j.data);
         setDraft(expand(j.data.permissions, catalog));
       } catch (err) {
-        onFlash(`Could not load access: ${err instanceof Error ? err.message : String(err)}`, "err");
+        onFlash(`Could not load access: ${humanizeError(err)}`, "err");
       } finally {
         setLoading(false);
       }
@@ -150,7 +150,7 @@ export function UserPermissionsPanel({
       refreshCustom();
       onFlash("Access saved. It applies within a few seconds; the person may need to refresh.", "ok");
     } catch (err) {
-      onFlash(`Could not save: ${err instanceof Error ? err.message : String(err)}`, "err");
+      onFlash(`Could not save: ${humanizeError(err)}`, "err");
     } finally {
       setSaving(false);
     }
@@ -179,7 +179,7 @@ export function UserPermissionsPanel({
       await open(access.userId);
       onFlash("Reset: this account follows its role again.", "ok");
     } catch (err) {
-      onFlash(`Could not reset: ${err instanceof Error ? err.message : String(err)}`, "err");
+      onFlash(`Could not reset: ${humanizeError(err)}`, "err");
     } finally {
       setSaving(false);
     }

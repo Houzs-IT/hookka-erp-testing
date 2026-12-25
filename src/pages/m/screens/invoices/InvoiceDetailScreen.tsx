@@ -18,7 +18,7 @@
 // Kept from the generic detail but not in the HTML: Edit and QR (header "⋯"
 // menu), Files (collapsible), line details & files (each expanded line).
 // ===========================================================================
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { lazy, Suspense, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
@@ -229,7 +229,7 @@ function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) 
         if (filesUrl) refreshOne(filesUrl);
       }
     } catch (err) {
-      toast.show((err as Error).message || "Upload failed", "error");
+      toast.show(humanizeError(err, "Upload failed"), "error");
     } finally {
       setUploading(false);
       if (fileInput.current) fileInput.current.value = "";

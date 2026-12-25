@@ -474,7 +474,7 @@ export default function ServiceCaseDetailPage() {
       refresh();
       toast.success(`Status → ${next}`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setAdvancing(false);
     }
@@ -1161,7 +1161,7 @@ function RootCausePanel({
       toast.success("Saved");
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSaving(false);
     }
@@ -1355,7 +1355,7 @@ function IssueDescriptionPanel({
       toast.success("Saved");
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSaving(false);
     }
@@ -2178,7 +2178,7 @@ function AffectedProductsPanel({
       if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSaving(false);
     }
@@ -2618,7 +2618,7 @@ function StockTopUpPanel({
       refreshAdj();
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSaving(false);
     }
@@ -2826,7 +2826,7 @@ function PhotosPanel({
       if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSaving(false);
     }
@@ -2998,7 +2998,7 @@ function ActionLogPanel({
       if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSaving(false);
     }

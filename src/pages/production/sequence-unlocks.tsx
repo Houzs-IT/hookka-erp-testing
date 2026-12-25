@@ -9,7 +9,7 @@
 // GET /api/production-orders/sequence-unlocks; nothing here is computed on
 // the client beyond formatting.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -147,7 +147,7 @@ export default function SequenceUnlocksPage() {
         if (!res.ok || !j.success || !j.data) throw new Error(serverWords(j.error, res.status));
         if (!cancelled) setReport(j.data);
       } catch (err) {
-        if (!cancelled) toast.error(`Load failed: ${err instanceof Error ? err.message : String(err)}`);
+        if (!cancelled) toast.error(`Load failed: ${humanizeError(err)}`);
       }
     })();
     return () => {

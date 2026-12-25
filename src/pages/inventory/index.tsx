@@ -1,4 +1,4 @@
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useMemo, useEffect, useRef, startTransition } from "react";
 import { cachedFetchJson, invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
 import { type FGItem, type FgDeltas, mergeFgDeltas } from "@/lib/fg-stock";
@@ -2483,7 +2483,7 @@ export default function InventoryPage() {
                         setFgForm(EMPTY_FG_FORM);
                         setFgCopySourceId("");
                       } catch (err) {
-                        toast.error(err instanceof Error ? err.message : "Failed to create product");
+                        toast.error(humanizeError(err, "Failed to create product"));
                       } finally {
                         setFgSaving(false);
                       }
@@ -2822,14 +2822,14 @@ export default function InventoryPage() {
                             await linkSupplierToRawMaterial({ supplierId: rmForm.supplierId, itemCode: json.data.itemCode, description: json.data.description });
                             invalidateCachePrefix("/api/supplier-materials");
                           } catch (linkError) {
-                            const reason = linkError instanceof Error ? linkError.message : String(linkError);
+                            const reason = humanizeError(linkError);
                             toast.error(`${json.data.itemCode} was created, but the supplier was not linked (${reason}). Add it on the supplier's Pricing & SKUs tab.`);
                           }
                         }
                         setShowCreateRM(false);
                         setRmForm(EMPTY_RM_FORM);
                       } catch (err) {
-                        toast.error(err instanceof Error ? err.message : "Failed to create raw material");
+                        toast.error(humanizeError(err, "Failed to create raw material"));
                       } finally {
                         setRmSaving(false);
                       }
@@ -3168,7 +3168,7 @@ export default function InventoryPage() {
                     // product object the optimistic update above replaced.
                     closeEditFG();
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Failed to update product");
+                    toast.error(humanizeError(err, "Failed to update product"));
                   } finally {
                     setEditFGSaving(false);
                   }
@@ -3463,7 +3463,7 @@ export default function InventoryPage() {
                     invalidateCachePrefix("/api/fabrics");
                     setEditRM(null);
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Delete failed");
+                    toast.error(humanizeError(err, "Delete failed"));
                   } finally {
                     setDeletingRM(false);
                   }
@@ -3550,7 +3550,7 @@ export default function InventoryPage() {
                       setEditRM(null);
                     } catch (err) {
                       toast.error(
-                        err instanceof Error ? err.message : "Save failed",
+                        humanizeError(err, "Save failed"),
                       );
                     } finally {
                       setSavingRM(false);

@@ -5,6 +5,7 @@
 // Actions: desktop detail.tsx per status (lib/procurement-mobile.ts
 // poActions), each shown only with the permission its server route checks.
 // ===========================================================================
+import { humanizeError } from "@/lib/humanize-error";
 import { Suspense, lazy, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -119,7 +120,7 @@ export function PoDetail({ id }: { id: string }) {
         if (draft) setEmailDraft(draft);
         else toast.show(`Supplier ${s(po, "supplierName")} has no email on file`, "error");
       } catch (e) {
-        toast.show(e instanceof Error ? e.message : "Could not prepare the email", "error");
+        toast.show(humanizeError(e, "Could not prepare the email"), "error");
       } finally {
         setBusy(false);
       }

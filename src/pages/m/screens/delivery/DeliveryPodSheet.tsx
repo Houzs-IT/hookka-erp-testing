@@ -18,7 +18,7 @@
 // reached the server. It used to send raw photoDataUrls with no server time.
 // "Captured by" is stamped by the server from the signed-in user.
 // ===========================================================================
-import { httpWords } from "@/lib/humanize-error";
+import { humanizeError, httpWords } from "@/lib/humanize-error";
 import { useRef, useState } from "react";
 import { Camera, PenLine, RotateCcw, X } from "lucide-react";
 import type { ProofOfDelivery } from "@/types";
@@ -177,7 +177,7 @@ export function DeliveryPodSheet({ open, doId, doNo, onClose, onSubmit, subtitle
           const small = await compressImage(f, { maxDim: POD_PHOTO_MAX_DIMENSION, quality: POD_PHOTO_JPEG_QUALITY });
           dataUrl = await stampPodPhoto(small, podStampLines(doNo, Date.now() + (offsetRef.current ?? 0)));
         } catch (e) {
-          setErr(`Couldn't process "${f.name}": ${e instanceof Error ? e.message : String(e)}`);
+          setErr(`Couldn't process "${f.name}": ${humanizeError(e)}`);
           continue;
         }
         if (dataUrl.length > POD_MAX_PHOTO_BYTES * 1.5) {

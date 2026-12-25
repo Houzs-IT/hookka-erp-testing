@@ -13,7 +13,7 @@
 // A scan closed half-way is recovered from GET /api/scan-queue/pending: a finished read is reviewed from
 // its stored result (no new OCR); a read still pending or failed is continued only when the user taps.
 // A scan never confirms: Confirm (BOM / purchasing / production cascade) stays on the order page.
-import { httpWords, serverWords } from "@/lib/humanize-error";
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Camera, ChevronDown, ChevronRight, CircleCheck, FileImage, FileText, FileWarning, Info, TriangleAlert, Upload } from "lucide-react";
@@ -110,7 +110,7 @@ export function ScanSoSheet({ open, onClose }: { open: boolean; onClose: () => v
           aliasRef.current = aliases;
           return null;
         } catch (e) {
-          return e instanceof Error ? e.message : "Network error";
+          return humanizeError(e);
         }
       })();
     }
@@ -247,7 +247,7 @@ export function ScanSoSheet({ open, onClose }: { open: boolean; onClose: () => v
       driverRef.current.poke();
       void poll(); // a file the queue has already read (same bytes scanned before) is ready at once
     } catch (e) {
-      toFail(e instanceof Error ? e.message : "Network error while uploading.");
+      toFail(humanizeError(e));
     }
   };
 

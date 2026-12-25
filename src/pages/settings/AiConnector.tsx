@@ -15,7 +15,7 @@
 //                   everyone's) and Usage & checks (Super Admin: stats, speed,
 //                   leak check, questions with no guide).
 // No capability of the earlier page was dropped; each moved into a tab.
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/ui/page-header";
@@ -308,7 +308,7 @@ function LeakCheck({ people }: { people: { userId: string; name: string; role: s
         offset = d.next;
       }
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(humanizeError(e));
     } finally {
       setRunning(false);
     }
@@ -432,7 +432,7 @@ export default function AiConnectorPage() {
       if (m.isSuperAdmin) setOv(await api<Overview>(`/api/mcp-admin/admin/overview${who ? `?userId=${encodeURIComponent(who)}` : ""}`));
       setErr(null);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(humanizeError(e));
     }
   }, [who]);
   useEffect(() => {
@@ -470,7 +470,7 @@ export default function AiConnectorPage() {
       toast.success(ok);
       await load();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }

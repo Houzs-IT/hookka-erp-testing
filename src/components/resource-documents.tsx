@@ -15,7 +15,7 @@
 // Images render as thumbnails, everything else as a row: a nameplate photo is
 // only useful if you can see it without downloading it.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
@@ -179,7 +179,7 @@ export function ResourceDocuments({
       toast.success("File deleted.");
       await load();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Delete failed");
+      toast.error(humanizeError(err, "Delete failed"));
     }
   }
 

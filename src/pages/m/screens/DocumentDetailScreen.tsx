@@ -20,7 +20,7 @@
 // ADDITIVE: pure consumer of existing single-GET endpoints + Phase-1/2
 // primitives. No backend, no desktop import, no fabricated data.
 // ===========================================================================
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -890,7 +890,7 @@ function Inner({
                         refreshOne(filesUrl as string);
                       }
                     } catch (err) {
-                      const msg = (err as Error).message || "Upload failed";
+                      const msg = humanizeError(err, "Upload failed");
                       setUploadErr(msg);
                       setToast({ kind: "err", text: msg });
                     } finally {

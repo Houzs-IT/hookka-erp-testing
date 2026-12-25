@@ -16,7 +16,7 @@
 //
 // ADDITIVE: consumer of existing endpoints + Phase-1/2 primitives only.
 // ===========================================================================
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ChevronRight, FileText, Package } from "lucide-react";
@@ -357,7 +357,7 @@ export function LineItemDetailScreen({ config }: { config: ModuleConfig }) {
                             refreshOne(filesUrl);
                           }
                         } catch (err) {
-                          window.alert((err as Error).message || "Upload failed");
+                          window.alert(humanizeError(err, "Upload failed"));
                         } finally {
                           setUploading(false);
                           if (fileInputRef.current) fileInputRef.current.value = "";

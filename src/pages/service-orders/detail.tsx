@@ -2,7 +2,7 @@
 // Service Order detail — header, lines, returns, and actions to advance
 // the lifecycle (status transitions) or log a returned defective unit.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
@@ -231,7 +231,7 @@ export default function ServiceOrderDetailPage() {
           : "";
       toast.success(`Status → ${next}${cascadeMsg}`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setAdvancing(false);
     }
@@ -584,7 +584,7 @@ function ReturnRow({
       // operator's edits) so they can retry instead of losing their input.
       setEditing(false);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }
@@ -618,7 +618,7 @@ function ReturnRow({
       onChanged();
       setEditing(false); // close only on success (keep panel + selection on failure)
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }
@@ -772,7 +772,7 @@ function LogReturnModal({
       if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       onLogged();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSubmitting(false);
     }
@@ -892,7 +892,7 @@ function SetModePanel({
       toast.success(`Mode set to ${mode}`);
       onChanged();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSubmitting(false);
     }

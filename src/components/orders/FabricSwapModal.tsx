@@ -3,7 +3,7 @@
 // Edit is locked (HK-0211). PATCH /api/sales-orders/:id/fabric decides whether
 // it is allowed (fabric work not started, same price tier) and says why not.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -43,7 +43,7 @@ export function FabricSwapModal({ endpoint, currentFabrics, onClose, onSaved }: 
       }
       onSaved(Number(json.data?.lines) || 0);
     } catch (e) {
-      setErrMsg(e instanceof Error ? e.message : "Network error.");
+      setErrMsg(humanizeError(e));
     } finally {
       setSaving(false);
     }

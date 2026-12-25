@@ -22,7 +22,7 @@
 // as gold" toggle on each preview card re-distils on confirm.
 // ---------------------------------------------------------------------------
 
-import { httpWords, serverWords } from "@/lib/humanize-error";
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -469,9 +469,7 @@ async function runExtractOnce(
       clearTimeout(timer);
       lastErr = controller.signal.aborted
         ? "Scan timed out (180s) — large doc or first-time supplier. Retry usually works."
-        : e instanceof Error
-          ? e.message
-          : "Network error";
+        : humanizeError(e);
       if (attempt < MAX - 1) {
         await new Promise((r) =>
           // eslint-disable-next-line no-restricted-syntax -- backoff
@@ -537,7 +535,7 @@ async function enqueueScanBatch(
       credentials: "include",
     });
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Network error" };
+    return { ok: false, error: humanizeError(e) };
   }
   const text = await res.text();
   let json: { success?: boolean; error?: string; data?: { batchId?: string } };
@@ -624,7 +622,7 @@ async function fetchScanQueueBatch(
       credentials: "include",
     });
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Network error" };
+    return { ok: false, error: humanizeError(e) };
   }
   const text = await res.text();
   let json: { success?: boolean; error?: string; data?: QueueBatchPayload };
@@ -2273,7 +2271,7 @@ function CreatePIWizard({
         } catch (err) {
           patchCard(card.id, {
             creating: false,
-            createError: err instanceof Error ? err.message : "Network error",
+            createError: humanizeError(err),
           });
         }
       })();
@@ -4915,7 +4913,7 @@ function CreateGRNWizard({
         } catch (err) {
           patchCard(card.id, {
             creating: false,
-            createError: err instanceof Error ? err.message : "Network error",
+            createError: humanizeError(err),
           });
         }
       })();

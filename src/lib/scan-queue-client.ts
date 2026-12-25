@@ -16,7 +16,7 @@
  * can ignore the duplicate. CSRF token is attached automatically by the
  * global window.fetch patch in src/lib/api-client.ts.
  */
-import { httpWords } from "./humanize-error";
+import { humanizeError, httpWords } from "./humanize-error";
 export async function postScanQueueConsume(
   rowId: string,
   docIdx?: number,
@@ -42,7 +42,7 @@ export async function postScanQueueConsume(
     }
     return { ok: true, status: res.status };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Network error" };
+    return { ok: false, error: humanizeError(e) };
   }
 }
 

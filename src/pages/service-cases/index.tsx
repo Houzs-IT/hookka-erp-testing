@@ -16,7 +16,7 @@
 // every other module's list. Status chips above the grid pre-scope the
 // rows; Export CSV downloads whatever the grid currently shows.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -1245,7 +1245,7 @@ export function CreateServiceCaseModal({
       if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       onCreated(data.data!.id);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Failed to create";
+      const msg = humanizeError(e, "Failed to create");
       setFormError(msg);
       toast.error(msg);
     } finally {

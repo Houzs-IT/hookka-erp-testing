@@ -1916,7 +1916,7 @@ function StockTakeTab() {
       if (real?.success) toast.success(`Loaded ${real.inserted ?? 0} item mapping(s).`);
       else toast.error(real?.error || "Failed to load mappings");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to load mappings");
+      toast.error(humanizeError(e, "Failed to load mappings"));
     } finally {
       setSeeding(false);
     }
@@ -4103,7 +4103,7 @@ function JournalEntryForm({
         let ok = 0;
         for (const f of pettyScan.attach) {
           try { await uploadAttachment(jvAttachBase(savedId), f); ok++; }
-          catch (e) { toast.error(`${f.name}: ${(e as Error).message}`); }
+          catch (e) { toast.error(`${f.name}: ${humanizeError(e)}`); }
         }
         if (ok) toast.success(`${ok} file${ok === 1 ? "" : "s"} attached to the journal`);
       }
@@ -7877,7 +7877,7 @@ function ScanVouchers({ accounts, bankCash, onDone, onOpenInForm }: {
         if (!readable) throw new Error("no amount read");
         setProgress((q) => q.map((x, jj) => (jj === i ? { ...x, state: "done", note: `${readable} receipt${readable === 1 ? "" : "s"}${unread ? ` · ${unread} unreadable` : ""}` } : x)));
       } catch (e) {
-        setProgress((q) => q.map((x, jj) => (jj === i ? { ...x, state: "unreadable", note: (e as Error).message } : x)));
+        setProgress((q) => q.map((x, jj) => (jj === i ? { ...x, state: "unreadable", note: humanizeError(e) } : x)));
       }
     }
     setVouchers((list) => [...list, ...found]);
@@ -7938,12 +7938,12 @@ function ScanVouchers({ accounts, bankCash, onDone, onOpenInForm }: {
         // Every receipt rides along — a PDF holding several is attached once.
         let note = v.docs.length > 1 ? `draft voucher · ${v.docs.length} receipts` : "draft voucher";
         for (const f of [...new Set(v.docs.map((d) => d.file))]) {
-          try { await uploadPvAttachment(j.data.id, f); } catch (e) { note += ` · ${f.name} not attached: ${(e as Error).message}`; }
+          try { await uploadPvAttachment(j.data.id, f); } catch (e) { note += ` · ${f.name} not attached: ${humanizeError(e)}`; }
         }
         update(v.key, { state: "created", result: note });
         made += 1;
       } catch (e) {
-        update(v.key, { state: "failed", result: (e as Error).message });
+        update(v.key, { state: "failed", result: humanizeError(e) });
       }
     }
     setCreating(false);
@@ -9373,7 +9373,7 @@ function OtherPartyBillsManager({ parties, accounts, side, formOnly }: { parties
       if (newBillNo && pendingBillFiles.length) {
         for (const f of pendingBillFiles) {
           try { await uploadBillAttachment(newBillNo, f); }
-          catch (e) { toast.error(`Saved, but ${f.name} could not be attached: ${(e as Error).message}`); }
+          catch (e) { toast.error(`Saved, but ${f.name} could not be attached: ${humanizeError(e)}`); }
         }
       }
       setPendingBillFiles([]);
@@ -11828,7 +11828,7 @@ function DocAttachmentsBlock({ base, docNo, voided, lockedNote, onChanged }: {
     let ok = 0;
     for (const f of files) {
       try { await uploadAttachment(base, f); ok++; }
-      catch (e) { toast.error(`${f.name}: ${(e as Error).message}`); }
+      catch (e) { toast.error(`${f.name}: ${humanizeError(e)}`); }
     }
     setBusy(false);
     if (ok) { toast.success(`${ok} file${ok === 1 ? "" : "s"} attached`); setVer((v) => v + 1); onChanged(); }
@@ -12356,7 +12356,7 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
         if (newId) {
           for (const f of pendingScanFiles) {
             try { await uploadPvAttachment(newId, f); }
-            catch (e) { toast.error(`Saved, but ${f.name} could not be attached: ${(e as Error).message}`); }
+            catch (e) { toast.error(`Saved, but ${f.name} could not be attached: ${humanizeError(e)}`); }
           }
         }
         forgetScanMemory();
@@ -12486,7 +12486,7 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
       for (const a of list.rows) appendix.push({ title: a.filename, pages: await attachmentToPages(a) });
       printVoucher({ ...(await pvPrintSpec(r)), appendix });
     } catch (e) {
-      toast.error(`Bundle not printed — ${(e as Error).message}`);
+      toast.error(`Bundle not printed — ${humanizeError(e)}`);
     } finally { setBundleBusy(null); }
   };
   // Print one row whatever door it came in by — each document's own builder,
@@ -12516,12 +12516,12 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
         const appendix: { title: string; pages: string[] }[] = [];
         try {
           for (const a of files.rows) appendix.push({ title: a.filename, pages: await attachmentToPages(a) });
-        } catch (e) { throw new Error(`${row.no} — ${(e as Error).message}`); }
+        } catch (e) { throw new Error(`${row.no} — ${humanizeError(e)}`); }
         specs.push(appendix.length ? { ...spec, appendix } : spec);
       }
       printVouchers(specs);
     } catch (e) {
-      toast.error(`Bundle not printed — ${(e as Error).message}`);
+      toast.error(`Bundle not printed — ${humanizeError(e)}`);
     } finally { setBatchBundleBusy(false); }
   };
   // A foreign row voids / restores through its own document's endpoint — the
@@ -19297,7 +19297,7 @@ function CfForecastInputsDialog({ onClose, onSaved }: { onClose: () => void; onS
         setTfSuppliers(j.data.tf?.forecastSuppliers ?? []);
         setTfEligible(j.data.tf?.eligibleSupplierIds ?? []);
       } catch (e) {
-        if (live) setLoadError(e instanceof Error ? e.message : String(e));
+        if (live) setLoadError(humanizeError(e));
       }
     })();
     return () => { live = false; };
@@ -19451,7 +19451,7 @@ function CfForecastInputsDialog({ onClose, onSaved }: { onClose: () => void; onS
       onSaved();
       onClose();
     } catch (e) {
-      setSaveError(e instanceof Error ? e.message : String(e));
+      setSaveError(humanizeError(e));
     } finally {
       setSaving(false);
     }

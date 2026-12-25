@@ -407,7 +407,7 @@ export default function WipTimesPage() {
             failed.push(`${r.wipLabel}: ${serverWords(body.error, res.status)}`);
           }
         } catch (err) {
-          failed.push(`${r.wipLabel}: ${err instanceof Error ? err.message : "failed"}`);
+          failed.push(`${r.wipLabel}: ${humanizeError(err)}`);
         }
         done += 1;
         setBatchProgress({ done, total: selectedRows.length });

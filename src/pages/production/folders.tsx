@@ -8,7 +8,7 @@
 // Per Wei Siang: delete MUST be available so a misclicked folder is easy to
 // remove. Delete only drops the folder row + folder_job_cards entries (the
 // underlying job_cards are NOT touched).
-import { httpWords } from "@/lib/humanize-error";
+import { humanizeError, httpWords } from "@/lib/humanize-error";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "@/components/ui/toast";
@@ -68,7 +68,7 @@ export default function ProductionFoldersPage() {
       const j = (await res.json()) as { success: boolean; data: Folder[] };
       if (j.success) setFolders(j.data || []);
     } catch (err) {
-      toast.error(`Load failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Load failed: ${humanizeError(err)}`);
     }
     setLoading(false);
   };
@@ -91,7 +91,7 @@ export default function ProductionFoldersPage() {
       toast.success(`Deleted "${folder.name}".`);
       setFolders((prev) => prev.filter((f) => f.id !== folder.id));
     } catch (err) {
-      toast.error(`Delete failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Delete failed: ${humanizeError(err)}`);
     }
   };
 
@@ -120,7 +120,7 @@ export default function ProductionFoldersPage() {
       setRenamingId(null);
       toast.success("Renamed.");
     } catch (err) {
-      toast.error(`Rename failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Rename failed: ${humanizeError(err)}`);
     }
   };
 
@@ -160,7 +160,7 @@ export default function ProductionFoldersPage() {
       toast.success(`Created folder "${trimmed}".`);
       await refresh();
     } catch (err) {
-      toast.error(`Create failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Create failed: ${humanizeError(err)}`);
     }
   };
 

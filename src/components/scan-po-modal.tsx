@@ -1,6 +1,6 @@
 "use client";
 
-import { httpWords, serverWords } from "@/lib/humanize-error";
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect, useId } from "react";
 import { createPortal } from "react-dom";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -40,7 +40,7 @@ async function enqueuePoBatch(
       credentials: "include",
     });
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Network error" };
+    return { ok: false, error: humanizeError(e) };
   }
   const text = await res.text();
   let json: { success?: boolean; error?: string; data?: { batchId?: string } };
@@ -119,7 +119,7 @@ async function fetchScanQueueBatch(
       credentials: "include",
     });
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Network error" };
+    return { ok: false, error: humanizeError(e) };
   }
   const text = await res.text();
   let json: { success?: boolean; error?: string; data?: QueueBatchPayload };
@@ -537,7 +537,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
       } catch (err) {
         claudeFailures.push(uf);
         claudeWarnings.push(
-          `${uf.file.name}: failed to split PDF — ${err instanceof Error ? err.message : "unknown"}`,
+          `${uf.file.name}: failed to split PDF — ${humanizeError(err)}`,
         );
         setFileProgress((prev) => ({ ...prev, [uf.id]: "failed" }));
       }
@@ -598,9 +598,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
           // retry like a 5xx rather than hanging the scan on one wedged page.
           lastError = controller.signal.aborted
             ? `extract timed out after ${PER_ATTEMPT_TIMEOUT_MS / 1000}s`
-            : err instanceof Error
-              ? err.message
-              : "network error";
+            : humanizeError(err);
           if (attempt < MAX_ATTEMPTS - 1) {
             // eslint-disable-next-line no-restricted-syntax -- backoff sleep inside an async retry loop, not a React render timer
             await new Promise((r) => setTimeout(r, BASE_DELAYS[attempt] * 1000));
@@ -794,7 +792,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
           errors: allErrors,
         };
       } catch (err) {
-        claudeWarnings.push(`Fallback parse failed: ${err instanceof Error ? err.message : "Unknown"}`);
+        claudeWarnings.push(`Fallback parse failed: ${humanizeError(err)}`);
       }
     }
 
@@ -1223,7 +1221,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
           errs.push(`${po.customerPO}: ${data.error || `Failed to create ${isCO ? "CO" : "SO"}`}`);
         }
       } catch (err) {
-        errs.push(`${po.customerPO}: ${err instanceof Error ? err.message : "Network error"}`);
+        errs.push(`${po.customerPO}: ${humanizeError(err)}`);
       }
     }
 
@@ -1300,7 +1298,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
           errs.push(`${po.poNo}: ${data.error || `Failed to create ${isCO ? "CO" : "SO"}`}`);
         }
       } catch (err) {
-        errs.push(`${po.poNo}: ${err instanceof Error ? err.message : "Network error"}`);
+        errs.push(`${po.poNo}: ${humanizeError(err)}`);
       }
     }
 

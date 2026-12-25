@@ -1,4 +1,4 @@
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { formatCurrency } from "@/lib/utils";
@@ -299,7 +299,7 @@ function InventoryTab({
       setDrafts({});
       setEditMode(false);
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "try again";
+      const detail = humanizeError(err);
       toast.error(`Failed to update price tier: ${detail}`);
       console.error(err);
     } finally {

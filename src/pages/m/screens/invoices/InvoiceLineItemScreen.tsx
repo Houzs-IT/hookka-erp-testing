@@ -7,7 +7,7 @@
 // No floating bottom bar (it sat on top of the floating nav): "View stock" is
 // an inline button at the end of the page.
 // ===========================================================================
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { FileText } from "lucide-react";
@@ -72,7 +72,7 @@ export default function InvoiceLineItemScreen({ config }: { config: ModuleConfig
       if (!resp.ok || !json.success) window.alert(serverWords(json.error, resp.status, "Upload failed"));
       else if (filesUrl) refreshOne(filesUrl);
     } catch (err) {
-      window.alert((err as Error).message || "Upload failed");
+      window.alert(humanizeError(err, "Upload failed"));
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";

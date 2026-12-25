@@ -4,7 +4,7 @@
 // HK-0207 item lock on confirmed orders does not apply.
 // Mount it only while open so the input starts from the current number.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -45,7 +45,7 @@ export function PoNumberEditModal({ open, endpoint, currentPoNumber, onClose, on
       data = await res.json().catch(() => ({}));
     } catch (e) {
       setSaving(false);
-      setErrMsg(e instanceof Error ? e.message : "Network error.");
+      setErrMsg(humanizeError(e));
       return;
     }
     setSaving(false);

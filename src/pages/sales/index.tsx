@@ -1,4 +1,4 @@
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useToast } from "@/components/ui/toast";
@@ -1032,7 +1032,7 @@ export default function SalesPage() {
         }
       } catch (err) {
         failures.push(
-          `${row.companySOId}: ${err instanceof Error ? err.message : "Network error"}`,
+          `${row.companySOId}: ${humanizeError(err)}`,
         );
       }
     }
@@ -1616,7 +1616,7 @@ export default function SalesPage() {
                       }
                     } catch (e) {
                       fail++;
-                      if (errors.length < 3) errors.push(`${so.companySOId}: ${(e as Error).message}`);
+                      if (errors.length < 3) errors.push(`${so.companySOId}: ${humanizeError(e)}`);
                     }
                   }
                   setBulkConverting(false);
@@ -1713,7 +1713,7 @@ export default function SalesPage() {
                         fetchAll();
                       }
                     } catch (e) {
-                      toast.error((e as Error).message);
+                      toast.error(humanizeError(e));
                     } finally {
                       setBulkReassigning(false);
                     }

@@ -6,7 +6,7 @@
 // finished one is reviewed from its stored result; one still pending or failed is continued ONLY by `continueReading`,
 // which the sheet wires to a button, and only when it is alone in its batch.
 // Nothing here creates a document.
-import { httpWords, serverWords } from "@/lib/humanize-error";
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInterval } from "@/lib/scheduler";
 import { createScanQueueDriver } from "@/lib/scan-queue-client";
@@ -137,7 +137,7 @@ export function useScanQueue<T>({
       setRow({ id: j.data.items[0].id, sampleId: null, fileName: f.name });
       drive(j.data.batchId, j.data.items[0].id);
     } catch (e) {
-      fail(e instanceof Error ? e.message : "Network error while uploading.");
+      fail(humanizeError(e));
     }
   };
 

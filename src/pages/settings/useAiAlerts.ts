@@ -1,7 +1,7 @@
 // Settings › AI Connector › Alerts (PR D): the Super Admin's switch per alert
 // type and each person's own opt-out, backed by /api/mcp-admin/alerts. Kept in
 // its own file (react-refresh: a component file exports components only).
-import { serverWords } from "../../lib/humanize-error";
+import { humanizeError, serverWords } from "../../lib/humanize-error";
 import { useCallback, useEffect, useState } from "react";
 
 export type AlertTypeRow = { key: string; name: string; to: string; on: boolean; mine: boolean };
@@ -24,7 +24,7 @@ export function useAiAlerts() {
       setData(await call<AiAlerts>("/api/mcp-admin/alerts"));
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(humanizeError(e));
     }
   }, []);
 

@@ -23,7 +23,7 @@
 // change. Backend endpoint POST /api/purchase-orders is reused unchanged.
 // ---------------------------------------------------------------------------
 
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { bindingIdForLine, cheapestBinding, sortCheapestFirst, uniqueSkuOptions } from "@/lib/cheapest-binding";
 import { SaveBlockers, reportSaveBlockers } from "@/lib/save-blockers";
 import { todayYmdMY } from "@/lib/utils";
@@ -520,7 +520,7 @@ function CreatePurchaseOrderPage() {
       navigate("/procurement");
     } catch (err) {
       console.error("Failed to create PO:", err);
-      toast.error(err instanceof Error ? err.message : "Network error creating PO");
+      toast.error(humanizeError(err));
     } finally {
       setSaving(false);
     }
@@ -593,7 +593,7 @@ function CreatePurchaseOrderPage() {
         } catch (err) {
           failures.push({
             supplierName: g.supplierName,
-            error: err instanceof Error ? err.message : "Network error",
+            error: humanizeError(err),
           });
         }
         if (i < groups.length - 1) {

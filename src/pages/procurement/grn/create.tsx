@@ -34,7 +34,7 @@
 // a PO line already on the receipt is skipped so it cannot be double-counted.
 // ---------------------------------------------------------------------------
 
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import React, { useState, useEffect, useRef, useMemo, Suspense } from "react";
 import { SaveBlockers, reportSaveBlockers } from "@/lib/save-blockers";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -701,7 +701,7 @@ function GRNCreatePage() {
       await leaveAfterSave(resBody.data?.id ?? null);
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Network error creating GRN",
+        humanizeError(err),
       );
     } finally {
       setSaving(false);

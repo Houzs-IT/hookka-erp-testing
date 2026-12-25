@@ -1,5 +1,5 @@
 ﻿import { useState, useMemo, useCallback } from "react";
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useToast } from "@/components/ui/toast";
 import { responseErrorMessage } from "@/lib/response-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -468,7 +468,7 @@ export default function SalesOrderDetailPage() {
     } catch (e) {
       setUpdating(false);
       setModal(prev => ({ ...prev, open: false }));
-      toast.error(e instanceof Error ? e.message : "Network error — status not updated");
+      toast.error(humanizeError(e));
       return;
     }
     // res.ok guard — prevents a 500/401 from falling into the success
@@ -529,7 +529,7 @@ export default function SalesOrderDetailPage() {
     } catch (e) {
       setUpdating(false);
       setModal(prev => ({ ...prev, open: false }));
-      toast.error(e instanceof Error ? e.message : "Network error — order not confirmed");
+      toast.error(humanizeError(e));
       return;
     }
     // Confirm is critical — on failure production orders do NOT get created,
@@ -622,7 +622,7 @@ export default function SalesOrderDetailPage() {
       setOverrideModal((prev) => ({
         ...prev,
         submitting: false,
-        error: e instanceof Error ? e.message : "Network error",
+        error: humanizeError(e),
       }));
     }
   }, [id, overrideModal.reason, navigate, toast, refreshEligibility]);
@@ -677,7 +677,7 @@ export default function SalesOrderDetailPage() {
       };
     } catch (e) {
       setUpdating(false);
-      toast.error(e instanceof Error ? e.message : "Network error — order not cancelled");
+      toast.error(humanizeError(e));
       return;
     }
     if (!res.ok || !data.success) {

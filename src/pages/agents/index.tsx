@@ -14,7 +14,7 @@
 // Every button calls /api/agents/* (requireSuperAdmin + audit_events row per
 // action). English UI only.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -271,7 +271,7 @@ export default function AgentConsolePage() {
       const cj = (await cpRes.json()) as { success?: boolean; data?: ConfigProposal[] };
       setConfigProposals(cj?.data ?? []);
     } catch (err) {
-      toast.error(`Failed to load agent status: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Failed to load agent status: ${humanizeError(err)}`);
     } finally {
       setLoading(false);
     }
@@ -299,7 +299,7 @@ export default function AgentConsolePage() {
         await load();
         return j.data;
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : String(err));
+        toast.error(humanizeError(err));
         return null;
       } finally {
         setBusy(null);

@@ -8,7 +8,7 @@
 // cannot be ended here — Sign Out does that. CSRF is injected by the global
 // fetch patch in src/lib/api-client.ts.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Laptop, Smartphone, X } from "lucide-react";
@@ -68,7 +68,7 @@ export function SignedInDevicesDialog({ onClose }: { onClose: () => void }) {
         },
         (e: unknown) => {
           setSessions(null);
-          setError(e instanceof Error ? e.message : "Could not load your devices.");
+          setError(humanizeError(e, "Could not load your devices."));
         },
       ),
     [],
@@ -98,7 +98,7 @@ export function SignedInDevicesDialog({ onClose }: { onClose: () => void }) {
       if (!res.ok || !body.success) throw new Error(serverWords(body.error, res.status, "Sign out failed"));
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Sign out failed.");
+      setError(humanizeError(e, "Sign out failed."));
     } finally {
       setBusy(null);
     }
@@ -120,7 +120,7 @@ export function SignedInDevicesDialog({ onClose }: { onClose: () => void }) {
       if (!res.ok || !body.success) throw new Error(serverWords(body.error, res.status, "Sign out failed"));
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Sign out failed.");
+      setError(humanizeError(e, "Sign out failed."));
     } finally {
       setBusy(null);
     }

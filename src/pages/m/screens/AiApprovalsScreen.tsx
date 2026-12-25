@@ -5,6 +5,7 @@
 // phone (AiConnector.tsx sends #ai-approvals here). Same server calls as the
 // desktop tab (useAiApprovals): each decision is claimed, re-read, run and
 // audited on the server.
+import { humanizeError } from "@/lib/humanize-error";
 import { blockedWords } from "@/lib/error-words";
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
@@ -28,7 +29,7 @@ export function AiApprovalsScreen() {
   const go = (id: string, what: "approve" | "reject") =>
     decide(id, what).then(
       (m) => toast.success(m),
-      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => toast.error(humanizeError(e)),
     );
   // Tick several, or Select all, then one Approve / Reject (owner 2026-12-19). Own changes only.
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
@@ -49,7 +50,7 @@ export function AiApprovalsScreen() {
         if (ok === res.length) toast.success(what === "approve" ? `${ok} approved` : `${ok} rejected`);
         else toast.error(`${ok} of ${res.length} done`);
       },
-      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => toast.error(humanizeError(e)),
     );
   };
   return (
@@ -151,7 +152,7 @@ export function AiApprovalsScreen() {
                 onContinue={() =>
                   void resume(r.id).then(
                     (m) => toast.success(m),
-                    (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+                    (e: unknown) => toast.error(humanizeError(e)),
                   )
                 }
                 onRetry={() => void retry([r.id]).then((o) => (o.done ? toast.success(o.message) : toast.error(o.errors[0])))}

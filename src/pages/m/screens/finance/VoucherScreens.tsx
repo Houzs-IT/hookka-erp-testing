@@ -10,7 +10,7 @@
 // The phone edits the EXPENSE kind only; AP payments and fund transfers are listed and ride the ladder, their forms stay
 // on the desktop.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -208,7 +208,7 @@ export function VoucherDetailScreen({ id }: { id: string }) {
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { pvNo?: string; state?: string } } | null;
       return res.ok && j?.success ? { ok: true, data: j.data } : { ok: false, error: serverWords(j?.error, res.status, "Failed") };
     } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : "Network error" };
+      return { ok: false, error: humanizeError(e) };
     }
   };
 
@@ -458,7 +458,7 @@ function VoucherEditPage({ voucher, restate, onClose, onSaved }: { voucher: PvRa
       if (!res.ok || !j?.success) { setErr(serverWords(j?.error, res.status, "Failed")); return; }
       onSaved(restate ? "Voucher restated" : "Voucher saved");
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Network error");
+      setErr(humanizeError(e));
     } finally { setBusy(false); }
   };
   return (

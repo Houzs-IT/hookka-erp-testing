@@ -1,5 +1,5 @@
 ﻿import { useState, useEffect, useMemo, useRef } from "react";
-import { httpWords } from "@/lib/humanize-error";
+import { humanizeError, httpWords } from "@/lib/humanize-error";
 import { useToast } from "@/components/ui/toast";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -694,7 +694,7 @@ export default function EditSalesOrderPage() {
       navigate(`/consignment/${id}`);
     } catch (e) {
       setSaving(false);
-      toast.error(e instanceof Error ? e.message : "Network error — changes not saved");
+      toast.error(humanizeError(e));
     }
   };
 

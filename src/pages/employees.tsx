@@ -1359,7 +1359,7 @@ function WorkingHoursTab({
       }
       setRows((prev) => [...prev, ...newDrafts]);
     } catch (e) {
-      setCopyError(e instanceof Error ? e.message : "Copy failed");
+      setCopyError(humanizeError(e, "Copy failed"));
     } finally {
       setCopying(false);
     }
@@ -3083,7 +3083,7 @@ function EmployeeMasterTab({
       }
       refreshWorkers();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error — employee not deleted");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -8758,7 +8758,7 @@ function DepartmentsManager({
       invalidateCachePrefix("/api/departments");
       refresh();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Create failed");
+      toast.error(humanizeError(e, "Create failed"));
     } finally {
       setBusy(false);
     }
@@ -8792,7 +8792,7 @@ function DepartmentsManager({
       invalidateCachePrefix("/api/departments");
       refresh();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Update failed");
+      toast.error(humanizeError(e, "Update failed"));
     } finally {
       setBusy(false);
     }
@@ -8822,7 +8822,7 @@ function DepartmentsManager({
       invalidateCachePrefix("/api/departments");
       refresh();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Delete failed");
+      toast.error(humanizeError(e, "Delete failed"));
     } finally {
       setBusy(false);
     }

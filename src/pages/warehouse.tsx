@@ -1,4 +1,4 @@
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -184,7 +184,7 @@ export default function WarehousePage() {
     try {
       res = await fetch(url, opts);
     } catch (e) {
-      throw new Error(e instanceof Error ? e.message : "Network error");
+      throw new Error(humanizeError(e));
     }
     if (!res.ok) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -379,7 +379,7 @@ export default function WarehousePage() {
       setStockInNote("");
       toast.success("Stocked in");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Stock in failed — nothing saved");
+      toast.error(humanizeError(e, "Stock in failed — nothing saved"));
     } finally {
       setActionLoading(false);
     }
@@ -436,7 +436,7 @@ export default function WarehousePage() {
       setStockOutReason("");
       toast.success("Stocked out");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Stock out failed — inventory unchanged");
+      toast.error(humanizeError(e, "Stock out failed — inventory unchanged"));
     } finally {
       setActionLoading(false);
     }

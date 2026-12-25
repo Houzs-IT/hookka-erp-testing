@@ -1,7 +1,7 @@
 // The person's own morning-brief / urgent-alert settings (AI Connector round 4d),
 // backed by /api/mcp-admin/proactive. Kept in its own file (react-refresh: a
 // component file exports components only).
-import { serverWords } from "../../lib/humanize-error";
+import { humanizeError, serverWords } from "../../lib/humanize-error";
 import { useCallback, useEffect, useState } from "react";
 
 export type BriefSubscription = { briefEnabled: boolean; briefTime: string; briefDays: "weekdays" | "daily"; alertsEnabled: boolean };
@@ -32,7 +32,7 @@ export function useAiBriefSettings() {
       setData(await call<BriefSettings>("/api/mcp-admin/proactive/me"));
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(humanizeError(e));
     }
   }, []);
 

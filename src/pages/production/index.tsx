@@ -1,4 +1,4 @@
-import { httpWords, serverWords } from "@/lib/humanize-error";
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
 import { savedJcIds } from "@/lib/bulk-patch-result";
 import { usePermissions } from "@/lib/use-permission";
@@ -2455,7 +2455,7 @@ export default function ProductionPage({
             retryable = false;
           }
         } catch (err) {
-          lastError = err instanceof Error ? err.message : "network error";
+          lastError = humanizeError(err);
         }
         if (!retryable) {
           permanent = true;
@@ -2869,7 +2869,7 @@ export default function ProductionPage({
                 },
           ),
         );
-        const detail = err instanceof Error ? err.message : "try again";
+        const detail = humanizeError(err);
         toast.error(`Failed to set rack: ${detail}`);
         console.error("[patchRack] network error", err);
       }
@@ -3447,7 +3447,7 @@ export default function ProductionPage({
       refreshOrders();
       setSelectedOverviewIds(new Set());
     } catch (err) {
-      toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Batch save failed: ${humanizeError(err)}`);
     }
   }, [selectedOverviewOrders, overviewBatchDept, overviewStages, toast, refreshOrders]);
 
@@ -3474,7 +3474,7 @@ export default function ProductionPage({
             silent: true,
           }).then(() => { okCount++; })
             .catch((err) => {
-              errMsg = err instanceof Error ? err.message : "network error";
+              errMsg = humanizeError(err);
             }),
         );
         Promise.allSettled(promises).then(() => {
@@ -5760,7 +5760,7 @@ export default function ProductionPage({
       invalidateCachePrefix("/api/production-orders");
       invalidateCachePrefix("/api/job-cards");
     } catch (err) {
-      toast.error(`Sync failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Sync failed: ${humanizeError(err)}`);
     }
   }, [toast, confirm]);
 
@@ -7826,7 +7826,7 @@ export default function ProductionPage({
               patches.map((p) => ({ poId: p.poId, jcIds: [p.jobCardId] })),
             );
           } catch (err) {
-            toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Batch save failed: ${humanizeError(err)}`);
           }
         }}
       />
@@ -7884,7 +7884,7 @@ export default function ProductionPage({
             );
             invalidateCachePrefix("/api/production-orders");
           } catch (err) {
-            toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Batch save failed: ${humanizeError(err)}`);
           }
         }}
       />
@@ -7976,7 +7976,7 @@ export default function ProductionPage({
               })),
             );
           } catch (err) {
-            toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Batch save failed: ${humanizeError(err)}`);
           }
         }}
       />
@@ -8011,7 +8011,7 @@ export default function ProductionPage({
             }
             setSelectedDeptRows([]);
           } catch (err) {
-            toast.error(`Save to folder failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Save to folder failed: ${humanizeError(err)}`);
           }
         }}
       />
@@ -9659,7 +9659,7 @@ export default function ProductionPage({
             invalidateCachePrefix("/api/production-orders");
             fetchOrders();
           } catch (err) {
-            toast.error(`Unlock failed: ${err instanceof Error ? err.message : String(err)}`);
+            toast.error(`Unlock failed: ${humanizeError(err)}`);
           } finally {
             setLockBusy(false);
           }

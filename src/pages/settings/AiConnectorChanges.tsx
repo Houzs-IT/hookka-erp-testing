@@ -75,7 +75,7 @@ export function AiConnectorChanges({ admin, who, onUndone }: { admin: boolean; w
       window.dispatchEvent(new Event(AI_APPROVALS_CHANGED));
       onUndone?.();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setAsking(null);
       setBusy(null);

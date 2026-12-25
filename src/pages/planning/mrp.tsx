@@ -12,7 +12,7 @@
 // Tabs = merged material groups (src/lib/mrp-groups.ts). Dates dd/mm/yyyy.
 // No KPI tiles (owner: 「这些不需要」).
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { Fragment, useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -247,7 +247,7 @@ export default function MRPPage() {
         setRefreshError(serverWords(json.error, res.status, "MRP calculation failed"));
       }
     } catch (err) {
-      setRefreshError(err instanceof Error ? err.message : String(err));
+      setRefreshError(humanizeError(err));
     } finally {
       setRefreshing(false);
     }
@@ -428,7 +428,7 @@ export default function MRPPage() {
       });
       await refresh();
     } catch (err) {
-      setDialog({ kind: "info", title: "Proceed PO failed — nothing was ordered", body: err instanceof Error ? err.message : String(err) });
+      setDialog({ kind: "info", title: "Proceed PO failed — nothing was ordered", body: humanizeError(err) });
     } finally {
       setBusy(false);
     }
@@ -449,7 +449,7 @@ export default function MRPPage() {
       setLeadOverride(j.data);
       setDialog(null);
     } catch (err) {
-      setDialog({ kind: "info", title: "Lead times not saved", body: err instanceof Error ? err.message : String(err) });
+      setDialog({ kind: "info", title: "Lead times not saved", body: humanizeError(err) });
     } finally {
       setBusy(false);
     }

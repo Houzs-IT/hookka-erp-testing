@@ -13,7 +13,7 @@
 // Nothing here decides a business rule; lib/do-mobile.ts says which action is
 // offered, the server decides whether it is allowed.
 // ===========================================================================
-import { serverWords, httpWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords, httpWords } from "@/lib/humanize-error";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { invalidateCachePrefix } from "@/lib/cached-fetch";
 import { isOverridableCreditBlock, type CreditBlockBody } from "./credit-block";
@@ -127,7 +127,7 @@ export async function resolveIncomplete(id: string): Promise<WriteResult> {
     }
     return { ok: true, data: after };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Network error" };
+    return { ok: false, error: humanizeError(e) };
   }
 }
 
@@ -193,7 +193,7 @@ export async function runBulk(
         succeeded.push(d);
       }
     } catch (e) {
-      failures.push(`${s(d, "doNo")}: ${e instanceof Error ? e.message : String(e)}`);
+      failures.push(`${s(d, "doNo")}: ${humanizeError(e)}`);
     }
   }
   refreshDeliveryCaches();

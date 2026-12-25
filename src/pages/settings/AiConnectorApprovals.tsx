@@ -15,6 +15,7 @@
 // audit) and the box lists only the ones that did not go through.
 // Filter: Waiting (default) / Done / Rejected / Expired.
 // ---------------------------------------------------------------------------
+import { humanizeError } from "@/lib/humanize-error";
 import { blockedWords } from "@/lib/error-words";
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/toast";
@@ -336,21 +337,21 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
     clearBulk();
     decide(id, what).then(
       (m) => toast.success(m),
-      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => toast.error(humanizeError(e)),
     );
   };
   const again = (id: string) => {
     clearBulk();
     repropose(id).then(
       (m) => toast.success(m),
-      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => toast.error(humanizeError(e)),
     );
   };
   const goOn = (id: string) => {
     clearBulk();
     resume(id).then(
       (m) => toast.success(m),
-      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => toast.error(humanizeError(e)),
     );
   };
   // Retry makes a new waiting change, so the list moves to Waiting where it is approved.
@@ -385,7 +386,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
         if (ok === res.length) toast.success(what === "approve" ? `${ok} approved` : `${ok} rejected`);
         else toast.error(`${ok} of ${res.length} done — see each row below`);
       },
-      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => toast.error(humanizeError(e)),
     );
   };
 
@@ -575,7 +576,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
                 onStop={(id) =>
                   void ev.stop(id).then(
                     (m) => toast.success(m),
-                    (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+                    (e: unknown) => toast.error(humanizeError(e)),
                   )
                 }
               />

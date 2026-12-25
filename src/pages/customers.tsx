@@ -3708,7 +3708,7 @@ export default function CustomersPage() {
         toast.error(serverWords(json?.error, res.status, "Failed to add customer"));
       }
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "network error";
+      const detail = humanizeError(err);
       toast.error(`Failed to add customer: ${detail}`);
       console.error(err);
     } finally {
@@ -3737,7 +3737,7 @@ export default function CustomersPage() {
         toast.error(json.error || "Failed to delete customer");
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error — customer not deleted");
+      toast.error(humanizeError(e));
     }
   };
 

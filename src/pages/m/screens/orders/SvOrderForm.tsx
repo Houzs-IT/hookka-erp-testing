@@ -10,7 +10,7 @@
 // Save & confirm = that POST, then POST …/:id/confirm exactly like lib/use-so-actions.ts confirmOrder. The edit lock
 // override is NOT supported (the server ignores overrideToken): a locked order shows "Editing is locked".
 // ===========================================================================
-import { httpWords, serverWords } from "@/lib/humanize-error";
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CircleAlert, ChevronRight, Copy, Info, Receipt, Wrench, Lock, Plus } from "lucide-react";
@@ -132,7 +132,7 @@ export function SvOrderForm() {
           } });
         }
       } catch (err) {
-        done({ status: "error", text: err instanceof Error ? err.message : "Network error — please try again.", manual: id ? undefined : blankSeed() });
+        done({ status: "error", text: humanizeError(err), manual: id ? undefined : blankSeed() });
       }
     })();
     return () => { cancelled = true; };

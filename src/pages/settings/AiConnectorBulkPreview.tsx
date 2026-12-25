@@ -2,6 +2,7 @@
 // every row before -> after in a scrollable table, an Excel download, and once
 // approved the result of each row (each row was checked again, run and logged
 // on its own — lib/mcp-bulk.ts).
+import { humanizeError } from "@/lib/humanize-error";
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { hasBefore, niceField, niceValue } from "@/lib/ai-approval-view";
@@ -48,7 +49,7 @@ export function AiConnectorBulkPreview({
           onClick={() => {
             setBusy(true);
             void downloadBulkExcel(title, pairs, res)
-              .catch((e: unknown) => toast.error(e instanceof Error ? e.message : String(e)))
+              .catch((e: unknown) => toast.error(humanizeError(e)))
               .finally(() => setBusy(false));
           }}
           className={`h-8 rounded-lg border border-[#D9D4C7] bg-white px-3 text-[13px] font-semibold text-[#1F1D1A] hover:bg-[#F6F4EF] disabled:opacity-50 ${FOCUS}`}

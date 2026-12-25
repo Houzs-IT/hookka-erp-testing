@@ -1,4 +1,4 @@
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { isPickableWorker } from "@/lib/worker";
 import { useEffect, useState, useCallback, useMemo, startTransition } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -791,7 +791,7 @@ export default function PlanningPage() {
         setRecalcResult(`Failed: ${json?.error || "unknown error"}`);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = humanizeError(err);
       setRecalcResult(`Failed: ${msg}`);
     } finally {
       setRecalcRunning(false);
@@ -1473,7 +1473,7 @@ export default function PlanningPage() {
       refreshOrders();
       setSelectedTrackerIds(new Set());
     } catch (err) {
-      toast.error(`Batch save failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Batch save failed: ${humanizeError(err)}`);
     }
   };
 
@@ -3302,7 +3302,7 @@ function ScheduleProposalsTab() {
       );
       load();
     } catch (err) {
-      toast.error(`Generate failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Generate failed: ${humanizeError(err)}`);
     } finally {
       setBusy(false);
     }
@@ -3353,7 +3353,7 @@ function ScheduleProposalsTab() {
       load();
     } catch (err) {
       toast.error(
-        `${action === "approve" ? "Approve" : "Reject"} failed: ${err instanceof Error ? err.message : String(err)}`,
+        `${action === "approve" ? "Approve" : "Reject"} failed: ${humanizeError(err)}`,
       );
     } finally {
       setBusy(false);

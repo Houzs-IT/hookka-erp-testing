@@ -11,7 +11,7 @@
 // read result cannot be recovered after this page closes (reading again is one more OCR call); and the create endpoint
 // carries an Idempotency-Key (the server replays the first answer for a retry of the same body); after an UNKNOWN outcome
 // the page also looks for the same draft in the voucher list and adopts it, in case a server did not honour the key.
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Camera, CircleAlert, CircleCheck, Copy, FileText, Files, FileX, Info, RotateCw, ScanLine, TriangleAlert, Upload } from "lucide-react";
@@ -126,7 +126,7 @@ export function ScanPvSheet({ open, onClose }: { open: boolean; onClose: () => v
     } catch (e) {
       if (slowTimer.current) clearTimeout(slowTimer.current);
       if ((e as Error).name === "AbortError") return;
-      setFailText(e instanceof Error ? e.message : "Network error while reading.");
+      setFailText(humanizeError(e));
       setStep("fail");
     }
   };

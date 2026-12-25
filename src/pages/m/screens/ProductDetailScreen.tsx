@@ -22,7 +22,7 @@
 //   • BOM / files / history — the same reads and the same upload call as the
 //                   generic detail. No BOM "Active" status (not in the data).
 // ===========================================================================
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -858,7 +858,7 @@ function FilesSection({ filesUrl, productId, files }: { filesUrl: string | null;
         if (filesUrl) refreshOne(filesUrl);
       }
     } catch (err) {
-      setStatus({ kind: "err", text: (err as Error).message || "Upload failed" });
+      setStatus({ kind: "err", text: humanizeError(err, "Upload failed") });
     } finally {
       setUploading(false);
       if (inputRef.current) inputRef.current.value = "";

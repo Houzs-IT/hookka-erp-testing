@@ -24,7 +24,7 @@
 //     the Pending-CN dedup is approximate (matches by customer + CO
 //     existence rather than per-PO linkage). Same caveat documented.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useUrlState, useUrlStateNumber, useUrlBatch } from "@/lib/use-url-state";
@@ -1684,7 +1684,7 @@ export default function ConsignmentNotePage() {
           succeededIds.push(id);
         }
       } catch (e) {
-        failures.push(e instanceof Error ? e.message : String(e));
+        failures.push(humanizeError(e));
       }
     }
     if (failures.length) {
@@ -2155,7 +2155,7 @@ export default function ConsignmentNotePage() {
       setActiveTab("packing_list");
     } catch (e) {
       toast.error(
-        e instanceof Error ? e.message : "Failed to create packing list",
+        humanizeError(e, "Failed to create packing list"),
       );
     } finally {
       setPlCreating(false);
@@ -2202,7 +2202,7 @@ export default function ConsignmentNotePage() {
       printCnPackingList(rows.map(buildCnPdfData));
     } catch (e) {
       toast.error(
-        e instanceof Error ? e.message : "Failed to generate packing list",
+        humanizeError(e, "Failed to generate packing list"),
       );
     }
   };
@@ -2237,7 +2237,7 @@ export default function ConsignmentNotePage() {
       refreshPLs();
     } catch (e) {
       toast.error(
-        e instanceof Error ? e.message : "Failed to delete packing list",
+        humanizeError(e, "Failed to delete packing list"),
       );
     }
   };
@@ -2302,7 +2302,7 @@ export default function ConsignmentNotePage() {
         setReadyPOs((prev) =>
           prev.map((r) => (r.id === rowId ? { ...r, hookkaExpectedDD: prevDate } : r)),
         );
-        toast.error(e instanceof Error ? e.message : "Failed to update Expected DD");
+        toast.error(humanizeError(e, "Failed to update Expected DD"));
       } finally {
         setSavingDD(false);
       }
@@ -3028,7 +3028,7 @@ export default function ConsignmentNotePage() {
       setTransferCRRow(null);
       fetchData();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
+      const msg = humanizeError(err);
       toast.error(`Failed to process return: ${msg}`);
     } finally {
       setTransferCRLoading(false);
@@ -3071,7 +3071,7 @@ export default function ConsignmentNotePage() {
         navigate("/sales");
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
+      const msg = humanizeError(err);
       toast.error(`Failed to create Sales Invoice: ${msg}`);
     } finally {
       setTransferSILoading(false);

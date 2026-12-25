@@ -1,4 +1,4 @@
-import { httpWords, serverWords } from "@/lib/humanize-error";
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
@@ -436,7 +436,7 @@ export default function RDProjectDetailPage() {
       toast.success(successMsg);
       invalidateCachePrefix("/api/rd-projects");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Status update failed");
+      toast.error(humanizeError(e, "Status update failed"));
     } finally {
       setStatusFlipping(null);
     }
@@ -475,7 +475,7 @@ export default function RDProjectDetailPage() {
       toast.success("Project completed");
       navigate("/rd");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to complete project");
+      toast.error(humanizeError(e, "Failed to complete project"));
     } finally {
       setStatusFlipping(null);
     }
@@ -1022,7 +1022,7 @@ export default function RDProjectDetailPage() {
       setLabourOpen(false);
       toast.success("Labour hours logged");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to log labour hours");
+      toast.error(humanizeError(err, "Failed to log labour hours"));
     } finally {
       setLabourSaving(false);
     }
@@ -1042,7 +1042,7 @@ export default function RDProjectDetailPage() {
       await Promise.all([fetchProject(), fetchLabourHours()]);
       toast.success("Labour hours row removed");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to remove labour hours");
+      toast.error(humanizeError(err, "Failed to remove labour hours"));
     }
   };
 
@@ -1073,7 +1073,7 @@ export default function RDProjectDetailPage() {
       setManualCostOpen(false);
       toast.success(next === null ? "Override cleared" : "Labour cost overridden");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to update labour cost");
+      toast.error(humanizeError(err, "Failed to update labour cost"));
     } finally {
       setManualCostSaving(false);
     }

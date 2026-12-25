@@ -1,5 +1,5 @@
 ﻿import { useState, useEffect, Suspense, useMemo } from "react";
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useToast } from "@/components/ui/toast";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -925,7 +925,7 @@ function CreateConsignmentOrderPage() {
       });
     } catch (e) {
       setSaving(false);
-      toast.error(e instanceof Error ? e.message : "Network error — order not saved");
+      toast.error(humanizeError(e));
     }
   };
 

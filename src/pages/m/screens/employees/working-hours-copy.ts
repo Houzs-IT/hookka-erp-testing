@@ -7,7 +7,7 @@
 // the source day cannot equal the target day; an empty source and "everything already there" are reported, not silently ignored.
 // Owner 2026-11-17: the target is the selected work date when it is a single day, otherwise a picker; the user can untick rows and
 // edit hours and notes before saving. Pure: `fetchFn` is injected.
-import { serverWords } from "../../../../lib/humanize-error";
+import { humanizeError, serverWords } from "../../../../lib/humanize-error";
 import type { WhEntry } from "./working-hours-model";
 
 export type DraftState = "idle" | "saving" | "saved" | "failed";
@@ -88,7 +88,7 @@ export async function saveDraft(d: CopyDraft, targetDate: string, fetchFn: Fetch
     if (!r.ok || !j.success || !j.data) throw new Error(serverWords(j.error, r.status));
     return { ...d, state: "saved", error: undefined };
   } catch (e) {
-    return { ...d, state: "failed", error: e instanceof Error ? e.message : "Couldn't save. Please try again." };
+    return { ...d, state: "failed", error: humanizeError(e, "Couldn't save. Please try again.") };
   }
 }
 

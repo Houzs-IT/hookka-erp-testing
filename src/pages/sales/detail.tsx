@@ -1,4 +1,4 @@
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -899,7 +899,7 @@ export default function SalesOrderDetailPage() {
       setOverrideModal((prev) => ({
         ...prev,
         submitting: false,
-        error: e instanceof Error ? e.message : "Network error",
+        error: humanizeError(e),
       }));
     }
   }, [id, overrideModal.reason, navigate, toast, refreshEligibility, basePath]);
@@ -962,7 +962,7 @@ export default function SalesOrderDetailPage() {
         fetchOrder();
       } catch (e) {
         toast.error(
-          e instanceof Error ? e.message : `Network error — PO ${action} failed`,
+          humanizeError(e),
         );
       } finally {
         setPoActionBusyId(null);
@@ -998,7 +998,7 @@ export default function SalesOrderDetailPage() {
     } catch (e) {
       setUpdating(false);
       setModal(prev => ({ ...prev, open: false }));
-      toast.error(e instanceof Error ? e.message : "Network error — status not updated");
+      toast.error(humanizeError(e));
       return;
     }
     // res.ok guard — prevents a 500/401 from falling into the success
@@ -1085,7 +1085,7 @@ export default function SalesOrderDetailPage() {
     } catch (e) {
       setUpdating(false);
       setModal(prev => ({ ...prev, open: false }));
-      toast.error(e instanceof Error ? e.message : "Network error — order not confirmed");
+      toast.error(humanizeError(e));
       return;
     }
     // Confirm is critical — on failure production orders do NOT get created,
@@ -1143,7 +1143,7 @@ export default function SalesOrderDetailPage() {
       if (id) invalidateCache(`/api/sales-orders/${id}`);
       navigate(basePath);
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "try again";
+      const detail = humanizeError(err);
       toast.error(`Failed to delete order: ${detail}`);
       console.error(err);
     }

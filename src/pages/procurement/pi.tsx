@@ -1,3 +1,4 @@
+import { humanizeError } from "@/lib/humanize-error";
 import { useState, useCallback, useMemo } from "react";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useNavigate } from "react-router-dom";
@@ -138,7 +139,7 @@ export default function PurchaseInvoicesPage() {
         toast.error(real?.error || "Posting failed");
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Posting failed");
+      toast.error(humanizeError(e, "Posting failed"));
     } finally {
       setPostingGl(false);
     }
@@ -222,7 +223,7 @@ export default function PurchaseInvoicesPage() {
         invalidateCachePrefix("/api/purchase-invoices");
         fetchData();
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Failed to update PI");
+        toast.error(humanizeError(e, "Failed to update PI"));
       }
     },
     [toast, fetchData],

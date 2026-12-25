@@ -1,4 +1,4 @@
-import { serverWords, httpWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords, httpWords } from "@/lib/humanize-error";
 import React, { useState, useEffect, useMemo, useDeferredValue } from "react";
 import { useNavigate } from "react-router-dom";
 import { cachedFetchJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -3968,7 +3968,7 @@ function MasterTemplatesDialog({
       await Promise.all([...saves, ...deletes]);
     } catch (err) {
       toast.error(
-        `Failed to save master templates: ${err instanceof Error ? err.message : String(err)}`,
+        `Failed to save master templates: ${humanizeError(err)}`,
       );
       return;
     }
@@ -5789,7 +5789,7 @@ export default function BOMManagementPage() {
     } catch (err) {
       // Roll back by reloading the current server state for this product.
       toast.error(
-        `Failed to save BOM: ${err instanceof Error ? err.message : "unknown error"}`,
+        `Failed to save BOM: ${humanizeError(err)}`,
       );
       try {
         invalidateCachePrefix("/api/bom");
@@ -5927,7 +5927,7 @@ export default function BOMManagementPage() {
       const skippedNote = skippedCount > 0 ? ` ${skippedCount} were no longer DRAFT; reload to see their status.` : "";
       toast.success(`Activated ${activatedIds.size} BOM${activatedIds.size === 1 ? "" : "s"}.${skippedNote}`);
     } catch (err) {
-      toast.error(`Failed to activate BOMs: ${err instanceof Error ? err.message : "unknown error"}`);
+      toast.error(`Failed to activate BOMs: ${humanizeError(err)}`);
     } finally {
       setIsActivating(false);
     }
