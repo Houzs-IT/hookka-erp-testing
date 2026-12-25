@@ -3192,7 +3192,7 @@ async function writeWipMove(db: D1Database, move: WipMove): Promise<void> {
   }
 }
 
-const newWipItemId = (): string => `wip-dyn-${crypto.randomUUID().slice(0, 8)}`;
+const newWipItemId = (): string => `wip-dyn-${crypto.randomUUID()}`;
 
 /**
  * Write the moves of many cards in one transaction, one row per code. Same
@@ -4007,7 +4007,7 @@ async function applyReadiness(
     if (!isConsignment) continue;
     const poId = poIdOf.get(id) ?? "";
     history.push([
-      `cosc-${crypto.randomUUID().slice(0, 8)}`,
+      `cosc-${crypto.randomUUID()}`,
       id,
       status,
       decided.moveTo,
@@ -4239,7 +4239,7 @@ export async function cascadePoCompletionToCO(
     coStatusHistory(
       db,
       moving.map(({ id, status }) => [
-        `cosc-${crypto.randomUUID().slice(0, 8)}`,
+        `cosc-${crypto.randomUUID()}`,
         id,
         status,
         "READY_TO_SHIP",
@@ -4321,7 +4321,7 @@ export async function cascadeCNCompletionToCO(
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(
-          `cosc-${crypto.randomUUID().slice(0, 8)}`,
+          `cosc-${crypto.randomUUID()}`,
           consignmentOrderId,
           co.status,
           "DELIVERED",
@@ -4381,7 +4381,7 @@ export async function cascadeCNReversalToCO(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
-        `cosc-${crypto.randomUUID().slice(0, 8)}`,
+        `cosc-${crypto.randomUUID()}`,
         consignmentOrderId,
         "DELIVERED",
         "READY_TO_SHIP",
@@ -6078,6 +6078,7 @@ async function postMaterial(
   } catch (err) {
     if (draws.length > 1) {
       // Nothing was written: in smaller groups, down to the card at fault.
+      console.warn("[postMaterial] undone, trying smaller parts", err instanceof Error ? err.message : String(err));
       for (const half of halves(draws)) await postMaterial(db, half, reads);
       return;
     }

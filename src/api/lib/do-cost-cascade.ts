@@ -53,7 +53,7 @@ export type FGDeliveredShortage = {
 const MULTI_ROW_CHUNK = 200;
 
 function genLedgerId(prefix: string): string {
-  return `cl-${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  return `cl-${prefix}-${crypto.randomUUID()}`;
 }
 
 type DeliveredSlice = {

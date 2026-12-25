@@ -702,7 +702,7 @@ async function resolveRmFromBom(
 }
 
 export function genLedgerId(prefix: string): string {
-  return `cl-${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  return `cl-${prefix}-${crypto.randomUUID()}`;
 }
 
 // ---------------------------------------------------------------------------
