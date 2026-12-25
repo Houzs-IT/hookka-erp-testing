@@ -165,3 +165,9 @@ test("an icon button gets a short word", () => {
   assert.equal(shortWord("Duplicate this whole row for a second time please"), "More");
   assert.equal(shortWord(""), "More");
 });
+
+test("a planning link keeps the tab it names", () => {
+  assert.equal(phoneScreenFor("/planning", "?tab=tracker"), "/m/planning?tab=tracker");
+  assert.equal(phoneScreenFor("/planning", "?tab=capacity"), "/m/planning?tab=capacity");
+  assert.equal(phoneScreenFor("/planning"), "/m/planning");
+});

@@ -104,6 +104,10 @@ export function phoneScreenFor(pathname: string, search = ""): string | null {
   // The price comparison is a tab of the computer's supplier page only.
   if (path === "/procurement/maintenance" && q.get("tab") && q.get("tab") !== "suppliers") return null;
 
+  // The phone screen has the same two tabs, so a link keeps the one it names.
+  const planTab = path === "/planning" ? q.get("tab") : null;
+  if (planTab === "tracker" || planTab === "capacity") return `/m/planning?tab=${planTab}`;
+
   if (Object.hasOwn(LIST_SCREENS, path)) return LIST_SCREENS[path];
   for (const [re, to] of RECORD_SCREENS) {
     const m = re.exec(path);
