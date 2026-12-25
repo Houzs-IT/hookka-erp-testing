@@ -37,6 +37,7 @@ import { parseDebtorCode } from "../../lib/debtor";
 import { depreciationUndoBlock, depreciationUndoLegs } from "../../lib/fixed-asset-undo";
 import { invoiceIssuedSen, splitOutstandingByNotes, sumIssuedNotesByInvoice } from "../../lib/invoice-notes";
 import { sharedReads } from "../lib/shared-reads";
+import { ifAbsent } from "../lib/absent-schema";
 import { asAtNow, notesAfter, otherPartyPaymentsAfter, owedAt, receiptsAfter, receiptsAheadOf, supplierPaymentsAfter, supplierPaymentsAheadOf } from "../lib/aging-as-at";
 import { defaultPnlBucket, pnlBucketFor } from "../../lib/pnl-bucket";
 import { bsSectionFor, bsSectionClass } from "../../lib/bs-section";
@@ -7171,10 +7172,11 @@ const GROUP_DESCRIPTIONS: Record<string, string> = {
 async function getStockMapUntimed(
   db: Env["Variables"]["DB"],
 ): Promise<typeof DEFAULT_STOCK_MAP> {
+  const row = await db
+    .prepare("SELECT value FROM kv_config WHERE key = 'coa_stock_map'")
+    .first<{ value: string | null }>()
+    .catch(ifAbsent(null));
   try {
-    const row = await db
-      .prepare("SELECT value FROM kv_config WHERE key = 'coa_stock_map'")
-      .first<{ value: string | null }>();
     const parsed = JSON.parse(row?.value ?? "null");
     if (parsed && typeof parsed === "object") {
       return {
@@ -7184,7 +7186,7 @@ async function getStockMapUntimed(
       };
     }
   } catch {
-    /* absent / malformed — defaults */
+    /* malformed — defaults */
   }
   return DEFAULT_STOCK_MAP;
 }
@@ -8255,7 +8257,7 @@ async function loadMaterialCostDataUntimed(
     db
       .prepare("SELECT value FROM kv_config WHERE key = 'material_opening_date'")
       .first<{ value: string | null }>()
-      .catch(() => null),
+      .catch(ifAbsent(null)),
   ]);
   const openingRows = openRes.results ?? [];
   let cutoverIso = (kvRes?.value ?? "").trim();
@@ -8681,13 +8683,13 @@ async function loadMaterialCostDataUntimed(
   const modeRow = await db
     .prepare("SELECT value FROM kv_config WHERE key = 'rm_valuation_mode'")
     .first<{ value: string | null }>()
-    .catch(() => null);
+    .catch(ifAbsent(null));
   const rmValuationMode: "auto" | "stock_take_only" =
     (modeRow?.value ?? "").trim() === "stock_take_only" ? "stock_take_only" : "auto";
   const fgModeRow = await db
     .prepare("SELECT value FROM kv_config WHERE key = 'fg_valuation_mode'")
     .first<{ value: string | null }>()
-    .catch(() => null);
+    .catch(ifAbsent(null));
   const fgValuationMode: "auto" | "stock_take_only" =
     (fgModeRow?.value ?? "").trim() === "stock_take_only" ? "stock_take_only" : "auto";
   const seedByGroup = new Map<string, number>();
@@ -9120,8 +9122,8 @@ async function blankMonthStockUntimed(
   try {
     const v = await liveStockFor(db, orgId, ym, matData, dc, override);
     return { wip: wipBlank ? v.wipSen : null, fg: fgBlank ? v.fgSen : null };
-  } catch {
-    return null; // unreadable → the material window's figures, as before
+  } catch (e) {
+    return ifAbsent(null)(e); // tables not there yet → the material window's figures
   }
 }
 const blankMonthStock = timedFn("blank-month-stock", blankMonthStockUntimed);
@@ -9478,8 +9480,8 @@ async function costByLineWindowUntimed(
       if (c2 === "BEDFRAME") bedSales += v;
       else sofaSales += v;
     }
-  } catch {
-    /* absent */
+  } catch (e) {
+    ifAbsent(null)(e);
   }
   const tot = sofaSales + bedSales;
   return { salesRatio: tot > 0 ? { sofa: sofaSales / tot, bedframe: bedSales / tot } : { sofa: 0.5, bedframe: 0.5 } };
@@ -9639,7 +9641,7 @@ async function reportSnapshot(
   const key = `${REPORT_SNAPSHOT_V}:${view}:${runningMonthYm()}:${params}:${orgId}`;
   // Set by withSnapshot when it answers with the stale copy (a holder, so the
   // callback's write is not narrowed away at the return below).
-  const served: { stale: { builtFrom: string | null; sourceMax: string | null } | null } = { stale: null };
+  const served: { stale: { builtFrom: string | null; sourceMax: string | null } | null; builtAt: string | null } = { stale: null, builtAt: null };
   try {
     const payload = await withSnapshot(
       db,
@@ -9659,9 +9661,9 @@ async function reportSnapshot(
       // ask again once the rebuild has landed (owner 2026-11-10: the Monthly
       // P&L's Edit forecast saves, then reads this copy back; as the Financial
       // Dashboard, #1280, src/lib/stale-refresh.ts).
-      { staleWhileRevalidate: true, maxAgeMs: REPORT_SNAPSHOT_MAX_AGE_MS, onServedStale: (copy) => { served.stale = copy; } },
+      { staleWhileRevalidate: true, maxAgeMs: REPORT_SNAPSHOT_MAX_AGE_MS, onServedStale: (copy) => { served.stale = copy; }, onCopy: (at) => { served.builtAt = at; } },
     );
-    return c.json(served.stale ? { ...payload, stale: served.stale } : payload);
+    return c.json({ ...payload, ...(served.stale ? { stale: served.stale } : {}), ...(served.builtAt ? { builtAt: served.builtAt } : {}) });
   } catch (e) {
     if (e instanceof ReportNotStored) {
       return new Response(e.body, { status: e.status, headers: { "Content-Type": "application/json; charset=UTF-8" } });
@@ -10762,6 +10764,7 @@ app.get("/overview-trend", async (c) => {
   // figures mean) changes: the freshness probe watches the source TABLES, so a
   // code change alone never retires a stored copy.
   const OVERVIEW_PAYLOAD_V = "v1";
+  const served: { stale: { builtFrom: string | null; sourceMax: string | null } | null; builtAt: string | null } = { stale: null, builtAt: null };
   const payload = await withSnapshot(
     db,
     { tableName: "accounting_overview_snapshot", sourceTables: [...PNL_REPLAY_SOURCE_TABLES, "sales_orders"] },
@@ -10769,9 +10772,9 @@ app.get("/overview-trend", async (c) => {
     () => computeOverviewTrend(db, snapOrgId, runYm, months),
     `${OVERVIEW_PAYLOAD_V}:${n}:${runYm}:${snapOrgId}`,
     c,
-    { staleWhileRevalidate: true },
+    { staleWhileRevalidate: true, onServedStale: (copy) => { served.stale = copy; }, onCopy: (at) => { served.builtAt = at; } },
   );
-  return c.json({ success: true, data: payload });
+  return c.json({ success: true, data: payload, ...(served.stale ? { stale: served.stale } : {}), ...(served.builtAt ? { builtAt: served.builtAt } : {}) });
 });
 
 // The Overview's figures, month by month (computed fresh; /overview-trend
@@ -15897,24 +15900,26 @@ async function computeSupplierCategoryGuess(
 async function getPnlSectionMap(
   db: Env["Variables"]["DB"],
 ): Promise<Record<string, string>> {
+  const row = await db
+    .prepare("SELECT value FROM kv_config WHERE key = 'pnl_section_map'")
+    .first<{ value: string | null }>()
+    .catch(ifAbsent(null));
   try {
-    const row = await db
-      .prepare("SELECT value FROM kv_config WHERE key = 'pnl_section_map'")
-      .first<{ value: string | null }>();
     if (row?.value) return JSON.parse(row.value) as Record<string, string>;
-  } catch { /* absent → empty */ }
+  } catch { /* malformed → empty */ }
   return {};
 }
 
 async function getBsSectionMap(
   db: Env["Variables"]["DB"],
 ): Promise<Record<string, string>> {
+  const row = await db
+    .prepare("SELECT value FROM kv_config WHERE key = 'bs_section_map'")
+    .first<{ value: string | null }>()
+    .catch(ifAbsent(null));
   try {
-    const row = await db
-      .prepare("SELECT value FROM kv_config WHERE key = 'bs_section_map'")
-      .first<{ value: string | null }>();
     if (row?.value) return JSON.parse(row.value) as Record<string, string>;
-  } catch { /* absent → empty */ }
+  } catch { /* malformed → empty */ }
   return {};
 }
 
@@ -17059,7 +17064,7 @@ app.get("/dashboard", async (c) => {
   const dashCacheKey = `${DASH_PAYLOAD_V}:${quarterly ? "q" : "m"}:${wanted}:${dashRangeKey}:${nowYm}:${dashOrgId}`;
   // Set by withSnapshot when it answers with the stale copy (a holder, so the
   // callback's write is not narrowed away at the return below).
-  const dashServed: { stale: { builtFrom: string | null; sourceMax: string | null } | null } = { stale: null };
+  const dashServed: { stale: { builtFrom: string | null; sourceMax: string | null } | null; builtAt: string | null } = { stale: null, builtAt: null };
   const dashPayload = await withSnapshot(
     c.var.DB,
     {
@@ -17813,9 +17818,9 @@ app.get("/dashboard", async (c) => {
     // the first open after a Forecast save showed the old figures;
     // src/lib/stale-refresh.ts). Outside the stored payload, so no
     // DASH_PAYLOAD_V bump.
-    { staleWhileRevalidate: true, onServedStale: (copy) => { dashServed.stale = copy; } },
+    { staleWhileRevalidate: true, onServedStale: (copy) => { dashServed.stale = copy; }, onCopy: (at) => { dashServed.builtAt = at; } },
   );
-  return c.json({ success: true, data: dashPayload, ...(dashServed.stale ? { stale: dashServed.stale } : {}) });
+  return c.json({ success: true, data: dashPayload, ...(dashServed.stale ? { stale: dashServed.stale } : {}), ...(dashServed.builtAt ? { builtAt: dashServed.builtAt } : {}) });
 });
 
 // ---------------------------------------------------------------------------
@@ -20723,8 +20728,8 @@ export async function getOpeningDate(
     if (!row?.value) return null;
     const v = String(row.value).replace(/^"|"$/g, "");
     return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
-  } catch {
-    return null;
+  } catch (e) {
+    return ifAbsent(null)(e);
   }
 }
 
@@ -20791,7 +20796,7 @@ async function loadDocDateResolverUntimed(
         )
         .all<{ rid: string | null; rno: string | null; rdt: string | null }>()
         // table/column absent → this family falls back to postedAt
-        .catch(() => null),
+        .catch(ifAbsent(null)),
     )),
   ]);
   families.forEach(([fam], i) => {

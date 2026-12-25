@@ -20,6 +20,8 @@ import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/dat
 import { MoneyInput } from "@/components/ui/money-input";
 import { KEYED_MONTHS, addMonthsYm, clearKeyedCode, keyedInputGroups, planTfFill, tfAutoTicks, tfDefaultTicks, tfToggleOffRow, tfPlanSchedule, tfSupplierLabel, tfTickRows, tfTickedPlan, tfToggleRow, tfToggleTick, type TfForecastSupplier, type TfTicks } from "@/lib/cashflow-forecast";
 import { NO_STALE_RUN, planStaleRetry, staleCopyOf } from "@/lib/stale-refresh";
+import { useReport } from "@/lib/use-report";
+import { ReportNotice } from "@/components/finance/report-notice";
 import { plPastForecastCol } from "@/lib/pl-forecast-edit";
 import { MonthlyPlForecastEditor } from "./monthly-pl-forecast-editor";
 import { MonthlyBalanceSheet } from "./monthly-balance-sheet";
@@ -5936,16 +5938,8 @@ function CostStructureTab({ line }: { line: PlLine }) {
   // 2026-07-28: the old `yrNow` default pointed Jan–Aug users at the NEXT,
   // still-empty FY because the FYE is August). A number = user's pick.
   const [fy, setFy] = useState<number | null>(null);
-  const [data, setData] = useState<{ fyLabel: string; cols: string[]; groups: CsGroup[]; salesSofa: number[]; salesBed: number[]; salesAll: number[] } | null>(null);
-  const loading = data === null;
-  useEffect(() => {
-    let stale = false;
-    fetch(`/api/accounting/cost-structure${fy !== null ? `?fy=${fy}` : ""}`)
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: NonNullable<typeof data> }>)
-      .then((j) => { if (!stale && j?.success && j.data) setData(j.data); })
-      .catch(() => {});
-    return () => { stale = true; };
-  }, [fy]);
+  const report = useReport<{ fyLabel: string; cols: string[]; groups: CsGroup[]; salesSofa: number[]; salesBed: number[]; salesAll: number[] }>(`/api/accounting/cost-structure${fy !== null ? `?fy=${fy}` : ""}`);
+  const { data } = report;
   // The FY the data on screen belongs to (start year), parsed from the label
   // — drives the selector display when the user hasn't picked yet.
   const fyShown = fy ?? (data ? parseInt((/FY (\d{4})/.exec(data.fyLabel) ?? [])[1] ?? `${yrNow}`, 10) : yrNow);
@@ -6101,7 +6095,8 @@ function CostStructureTab({ line }: { line: PlLine }) {
     });
     return [head, ...body];
   };
-  const fileBase = `CostStructure-${line}-FY${fyShown}`;
+  // The year of the figures in the file, not the one just picked.
+  const fileBase = `CostStructure-${line}-${(data?.fyLabel ?? "").replace(/[^0-9A-Za-z-]+/g, "_")}`;
   const exportTitle = `Cost Structure (${line})`;
   const downloads = [
     { label: "Export to Excel", onSelect: () => { void exportReportXlsx(`${fileBase}.xlsx`, exportTitle.slice(0, 28), buildExport()); } },
@@ -6114,11 +6109,11 @@ function CostStructureTab({ line }: { line: PlLine }) {
         <select aria-label="Financial year" value={fyShown} onChange={(e) => setFy(parseInt(e.target.value, 10))} className="h-8 rounded-lg border border-[#D9D3CA] bg-white px-3 text-[12.5px] font-semibold text-[#1F1D1B]">
           {[...new Set([yrNow, yrNow - 1, yrNow - 2, fyShown])].sort((a, b) => b - a).map((y) => <option key={y} value={y}>FY {y}</option>)}
         </select>
-        {data && <DownloadMenu items={downloads} />}
+        {report.current && <DownloadMenu items={downloads} />}
       </ReportToolbar>
-      {loading ? (
-        <Card><CardContent className="py-12 text-center text-[#6B7280] text-sm">Loading…</CardContent></Card>
-      ) : line === "sofa" ? (
+      <ReportNotice report={report} what="the Cost Structure" asked={fy !== null ? `FY ${fy}` : undefined} shown={data?.fyLabel} />
+      <div className={report.current ? "space-y-4" : "space-y-4 opacity-50"}>
+      {!data ? null : line === "sofa" ? (
         renderCsTable("Sofa Cost Structure", sofaView, data!.salesSofa)
       ) : line === "bedframe" ? (
         renderCsTable("Bedframe Cost Structure", bedView, data!.salesBed)
@@ -6130,6 +6125,7 @@ function CostStructureTab({ line }: { line: PlLine }) {
           {renderCsTable("Shared / Common Materials", sharedGroups, data!.salesAll)}
         </>
       )}
+      </div>
       <p className="text-[11px] text-[#9CA3AF]">
         O/P = opening stock, PUR = purchases, C/L = closing stock, SPEND = consumed (O/P + PUR − C/L). % = month spend ÷ that
         line's sales. Total to date runs to this month: opening from the first month, closing from the latest.{" "}
@@ -6150,16 +6146,8 @@ type CeSection = Record<string, CeRow[]>;
 function CostExpenseClassesTab() {
   const yrNow = new Date().getUTCFullYear();
   const [fy, setFy] = useState<number>(yrNow);
-  const [data, setData] = useState<{ fyLabel: string; cols: string[]; cost: CeSection; expense: CeSection } | null>(null);
-  const loading = data === null;
-  useEffect(() => {
-    let stale = false;
-    fetch(`/api/accounting/cost-expense-classes?fy=${fy}`)
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: NonNullable<typeof data> }>)
-      .then((j) => { if (!stale && j?.success && j.data) setData(j.data); })
-      .catch(() => {});
-    return () => { stale = true; };
-  }, [fy]);
+  const report = useReport<{ fyLabel: string; cols: string[]; cost: CeSection; expense: CeSection }>(`/api/accounting/cost-expense-classes?fy=${fy}`);
+  const { data } = report;
 
   const numTd = (v: number, key: string) => (
     <td key={key} className="px-2 py-0.5 text-right tabular-nums whitespace-nowrap">{v === 0 ? "-" : v < 0 ? `(${formatCurrency(Math.abs(v))})` : formatCurrency(v)}</td>
@@ -6225,7 +6213,7 @@ function CostExpenseClassesTab() {
         <h2 className="text-lg font-semibold text-[#1F1D1B]">Cost &amp; Expense Classes</h2>
         {data && (
           <div className="ml-auto flex items-center gap-2">
-            <ExportButtons
+            {report.current && (<ExportButtons
               build={() => {
                 const aoa: Aoa = [["CLASS / ACCOUNT", ...data.cols.map((m) => m.slice(2)), "TOTAL"]];
                 const section = (title: string, sec: CeSection) => {
@@ -6241,10 +6229,10 @@ function CostExpenseClassesTab() {
                 section("OPERATING EXPENSES", data.expense);
                 return aoa;
               }}
-              filenameBase={`CostExpenseClasses-FY${fy}`}
+              filenameBase={`CostExpenseClasses-${data.fyLabel.replace(/[^0-9A-Za-z-]+/g, "_")}`}
               title="Cost & Expense Classes"
               subtitle={data.fyLabel}
-            />
+            />)}
             <select value={fy} onChange={(e) => setFy(parseInt(e.target.value, 10))} className="rounded-md border border-[#E2DDD8] bg-white px-3 py-1.5 text-sm">
               {[yrNow, yrNow - 1, yrNow - 2].map((y) => <option key={y} value={y}>FY {y}</option>)}
             </select>
@@ -6256,14 +6244,13 @@ function CostExpenseClassesTab() {
           </select>
         )}
       </div>
-      {loading ? (
-        <Card><CardContent className="py-12 text-center text-[#6B7280] text-sm">Loading…</CardContent></Card>
-      ) : (
-        <>
+      <ReportNotice report={report} what="Cost & Expense Classes" asked={`FY ${fy}`} shown={data?.fyLabel} />
+      {!data ? null : (
+        <div className={report.current ? "space-y-4" : "space-y-4 opacity-50"}>
           <p className="text-xs text-[#6B7280]">{data!.fyLabel} · Fixed / Variable / Others is driven by each account's P&amp;L Category (set on the Chart of Accounts) and only affects this report.</p>
           {renderSection("COST OF PRODUCTION — BY CLASS", data!.cost)}
           {renderSection("OPERATING EXPENSES — BY CLASS", data!.expense)}
-        </>
+        </div>
       )}
     </div>
   );
@@ -6274,16 +6261,9 @@ function CostExpenseClassesTab() {
 function MonthlyTrendTab() {
   const [line, setLine] = useState<"all" | "sofa" | "bedframe">("all");
   const [months, setMonths] = useState(6);
-  const [data, setData] = useState<{ cols: { ym: string; netSalesSen: number; cogsSen: number; grossProfitSen: number; otherIncomeSen: number; expenseSen: number; netProfitSen: number }[] } | null>(null);
+  const report = useReport<{ cols: { ym: string; netSalesSen: number; cogsSen: number; grossProfitSen: number; otherIncomeSen: number; expenseSen: number; netProfitSen: number }[] }, { line: string; months: number }>(`/api/accounting/pl-trend?line=${line}&months=${months}`, { line, months });
+  const { data } = report;
   const loading = data === null;
-  useEffect(() => {
-    let stale = false;
-    fetch(`/api/accounting/pl-trend?line=${line}&months=${months}`)
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: NonNullable<typeof data> }>)
-      .then((j) => { if (!stale && j?.success && j.data) setData(j.data); })
-      .catch(() => {});
-    return () => { stale = true; };
-  }, [line, months]);
 
   const cols = data?.cols ?? [];
   const rowDefs: { key: "netSalesSen" | "cogsSen" | "grossProfitSen" | "otherIncomeSen" | "expenseSen" | "netProfitSen"; label: string; strong?: boolean }[] = [
@@ -6315,7 +6295,7 @@ function MonthlyTrendTab() {
           {[6, 9, 12].map((n) => (
             <button key={n} onClick={() => setMonths(n)} className={`rounded-md border px-3 py-1.5 text-sm cursor-pointer ${months === n ? "bg-[#6B5C32] text-white border-[#6B5C32]" : "bg-white text-[#4B5563] border-[#E2DDD8] hover:bg-[#F0ECE9]"}`}>{n} mo</button>
           ))}
-          {!loading && cols.length > 0 && (
+          {report.current && cols.length > 0 && (
             <ExportButtons
               build={() => [["ITEM", ...cols.map((c2) => c2.ym)], ...rowDefs.map((rd) => [rd.label, ...cols.map((c2) => (c2[rd.key] / 100).toFixed(2))])]}
               filenameBase={`MonthlyTrend-${line}`}
@@ -6325,11 +6305,10 @@ function MonthlyTrendTab() {
           )}
         </div>
       </div>
-      <Card>
+      <ReportNotice report={report} what="the Monthly Trend" asked={`${line}, ${months} months`} shown={report.tag ? `${report.tag.line}, ${report.tag.months} months` : undefined} />
+      <Card className={report.current ? undefined : "opacity-50"}>
         <CardContent className="p-0 overflow-x-auto">
-          {loading ? (
-            <div className="py-12 text-center text-[#6B7280] text-sm">Loading…</div>
-          ) : (
+          {loading ? null : (
             <table data-col-resize="first" className="text-[12.5px] whitespace-nowrap">
               <thead>
                 <tr className="border-b border-[#E2DDD8] text-xs text-[#6B7280]">
@@ -6366,7 +6345,6 @@ function MonthlyPlTab({ line }: { line: PlLine }) {
   const today = todayYmdMY();
   const thisMonth = today.slice(0, 7);
   const [anchor, setAnchor] = useState(thisMonth);
-  const [data, setData] = useState<PlMonthlyData | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [level, setLevel] = useState<number | null>(null);
   // Rows opened to their ledger lines (owner 2026-10-01), by account code.
@@ -6384,39 +6362,12 @@ function MonthlyPlTab({ line }: { line: PlLine }) {
   const [hidePast, setHidePast] = useState(false);
   // Purchases by invoice date or by goods received, as the P&L statement.
   const [basis, setBasis] = useState<PurchaseBasis>("invoice");
-  const [reload, setReload] = useState(0);
-  // A stored report copy served while it rebuilds (`stale` beside data — e.g.
-  // right after a forecast Save): the figures stay up with "Updating…" and
-  // the tab asks again (src/lib/stale-refresh.ts, as the Financial Dashboard).
-  const [updating, setUpdating] = useState(false);
-
-  /* eslint-disable react-hooks/set-state-in-effect */
-  useEffect(() => {
-    setData(null);
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let run = NO_STALE_RUN;
-    const load = () => {
-      fetch(`/api/accounting/pl-monthly?line=${line}&anchor=${anchor}${fcOn ? "&forecast=1" : ""}${basis === "received" ? "&basis=received" : ""}`)
-        .then((r) => r.json() as Promise<{ success?: boolean; data?: PlMonthlyData; stale?: unknown }>)
-        .then((j) => {
-          if (cancelled) return;
-          if (j?.success && j.data) setData(j.data);
-          const next = planStaleRetry(run, j);
-          run = next.run;
-          setUpdating(next.retryInMs !== null);
-          // eslint-disable-next-line no-restricted-syntax -- one-shot retry scheduled from a fetch callback (no hook possible here); cleared in this effect's cleanup
-          if (next.retryInMs !== null) timer = setTimeout(load, next.retryInMs);
-        })
-        .catch(() => {});
-    };
-    load();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [line, anchor, fcOn, basis, reload]);
-  /* eslint-enable react-hooks/set-state-in-effect */
+  // A stored copy served while it rebuilds (e.g. right after a forecast Save)
+  // stays up with "Updating…" and is asked for again (src/lib/report-loader.ts).
+  const report = useReport<PlMonthlyData>(`/api/accounting/pl-monthly?line=${line}&anchor=${anchor}${fcOn ? "&forecast=1" : ""}${basis === "received" ? "&basis=received" : ""}`);
+  // Another choice's figures are not shown under this one.
+  const data = report.current ? report.data : null;
+  const updating = report.updating;
 
   const amt = (sen: number) => (sen === 0 ? "-" : fmtAmt(sen));
   // The server's % of net sales (one decimal), a negative in brackets.
@@ -6490,7 +6441,7 @@ function MonthlyPlTab({ line }: { line: PlLine }) {
         period={{ options: anchorOptions, onChange: setAnchor }}
         onClose={(saved) => {
           setEditing(false);
-          if (saved) setReload((n) => n + 1);
+          if (saved) report.reload();
         }}
       />
     );
@@ -6517,17 +6468,17 @@ function MonthlyPlTab({ line }: { line: PlLine }) {
         {data && <DownloadMenu items={downloads} />}
       </ReportToolbar>
 
+      <ReportNotice report={{ ...report, data }} what="the Monthly P&L" />
+
       {basis === "received" && data && <ReceiptShiftsNote shifts={data.receiptShifts ?? []} />}
 
       <ReportFrame
         company={COMPANY.HOOKKA.name}
         title={line === "all" ? "Monthly Profit-and-Loss (Overall)" : line === "sofa" ? "Monthly Profit-and-Loss — SOFA" : "Monthly Profit-and-Loss — BEDFRAME"}
-        note={data ? `${data.fyLabel} · read-only · all amounts RM · % = of net sales${pastNote}` : "Loading…"}
+        note={data ? `${data.fyLabel} · read-only · all amounts RM · % = of net sales${pastNote}` : undefined}
         maxHeight="calc(100vh - 300px)"
       >
-        {!data ? (
-          <div className="py-12 text-center text-[#6B7280] text-sm">Loading…</div>
-        ) : (
+        {!data ? null : (
           <table data-col-resize="first" data-fin-report data-fin-fit>
             <thead>
               {data.forecast ? (
@@ -6972,11 +6923,9 @@ function PLStatementTab({ line }: { line: PlLine }) {
   // period starts with everything closed.
   const [drillOpen, setDrillOpen] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [data, setData] = useState<{ rows: PnlStmtRow[]; netSalesSen: number; ytdNetSalesSen?: number; fyLabel: string; periodLabel: string; materialWarnings?: PnlMaterialWarnings; purchaseBasis?: PurchaseBasis; receiptShifts?: ReceiptShift[] } | null>(null);
   // Purchases by invoice date (the ledger) or by when the goods arrived (owner
   // 2026-12-02: goods counted at a month-end but invoiced the next month).
   const [basis, setBasis] = useState<PurchaseBasis>("invoice");
-  const loading = data === null;
   const { toast } = useToast();
   const [edit, setEdit] = useState(false);
   const [showMatWarnings, setShowMatWarnings] = useState(false);
@@ -6992,16 +6941,17 @@ function PLStatementTab({ line }: { line: PlLine }) {
     return next;
   };
 
-  const load = () => {
-    fetch(`/api/accounting/pl-statement?period=${period}&line=${line}${edit ? "&editable=1" : ""}${basis === "received" ? "&basis=received" : ""}`)
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: NonNullable<typeof data> }>)
-      .then((j) => { if (!j?.success || !j.data) return; setData(j.data); setCollapsed(collapseForLevel(j.data.rows, level)); })
-      .catch(() => {});
-  };
-  /* eslint-disable react-hooks/exhaustive-deps */
-  useEffect(() => { load(); }, [period, line, edit, basis]);
+  // The figures and the choice they belong to: until the new ones arrive the
+  // old ones stay, greyed, under their own period, with export and print off.
+  const report = useReport<{ rows: PnlStmtRow[]; netSalesSen: number; ytdNetSalesSen?: number; fyLabel: string; periodLabel: string; materialWarnings?: PnlMaterialWarnings; purchaseBasis?: PurchaseBasis; receiptShifts?: ReceiptShift[] }, { period: string; line: PlLine; basis: PurchaseBasis }>(
+    `/api/accounting/pl-statement?period=${period}&line=${line}${edit ? "&editable=1" : ""}${basis === "received" ? "&basis=received" : ""}`,
+    { period, line, basis },
+    (d) => setCollapsed(collapseForLevel(d.rows, level)),
+  );
+  const { data } = report;
+  const loading = data === null;
+  const onScreen = report.tag ?? { period, line, basis };
   useEffect(() => { if (edit) fetch("/api/accounting/pnl/section-map").then((r) => r.json() as Promise<{ data?: { map?: Record<string, string> } }>).then((j) => setPmap(j?.data?.map ?? {})).catch(() => {}); }, [edit]);
-  /* eslint-enable react-hooks/exhaustive-deps */
 
   const moveTo = async (code: string, bucket: string) => {
     const prev = pmap;
@@ -7010,7 +6960,7 @@ function PLStatementTab({ line }: { line: PlLine }) {
     try {
       const res = await fetch("/api/accounting/pnl/section-map", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ map: next }) });
       const j = (await res.json()) as { success?: boolean };
-      if (j?.success) { toast.success("P&L mapping updated"); load(); } else { setPmap(prev); toast.error("Save failed"); }
+      if (j?.success) { toast.success("P&L mapping updated"); report.reload(); } else { setPmap(prev); toast.error("Save failed"); }
     } catch { setPmap(prev); toast.error("Save failed"); }
   };
 
@@ -7091,10 +7041,12 @@ function PLStatementTab({ line }: { line: PlLine }) {
         <EditLayoutToggle on={edit} onToggle={() => { const ne = !edit; setEdit(ne); if (ne) { setLevel(4); setCollapsed(new Set()); } }} />
         {!edit && <PurchaseBasisSwitch value={basis} onChange={setBasis} />}
         {!edit && <DetailLevels levels={[1, 2, 3, 4]} value={level} onChange={(L) => applyLevel(rows, L)} />}
-        {!loading && rows.length > 0 && <DownloadMenu items={downloads} />}
+        {report.current && rows.length > 0 && <DownloadMenu items={downloads} />}
       </ReportToolbar>
 
-      {basis === "received" && data && <ReceiptShiftsNote shifts={data.receiptShifts ?? []} />}
+      <ReportNotice report={report} what="the P&L" asked={periodLabel(period, today)} shown={periodLabel(onScreen.period, today)} />
+
+      {onScreen.basis === "received" && data && <ReceiptShiftsNote shifts={data.receiptShifts ?? []} />}
 
       {hasMatWarnings && (
         <div data-fin-warn className="rounded-[10px] border border-[#E8D597] bg-[#FAEFCB] px-3.5 py-2.5">
@@ -7143,21 +7095,20 @@ function PLStatementTab({ line }: { line: PlLine }) {
         </EditLayoutBanner>
       )}
 
+      <div className={report.current ? undefined : "pointer-events-none opacity-50"}>
       <ReportFrame
         company={COMPANY.HOOKKA.name}
-        title={line === "all" ? "Manufacturing & Profit-and-Loss Account (Overall)" : line === "sofa" ? "Profit-and-Loss Account — SOFA" : "Profit-and-Loss Account — BEDFRAME"}
-        note={[`Period: ${periodLabel(period, today)}`, data?.fyLabel, "% = of net sales"].filter(Boolean).join(" · ")}
+        title={onScreen.line === "all" ? "Manufacturing & Profit-and-Loss Account (Overall)" : onScreen.line === "sofa" ? "Profit-and-Loss Account — SOFA" : "Profit-and-Loss Account — BEDFRAME"}
+        note={[`Period: ${periodLabel(onScreen.period, today)}`, data?.fyLabel, "% = of net sales"].filter(Boolean).join(" · ")}
         maxHeight="calc(100vh - 300px)"
       >
-        {loading ? (
-          <div className="py-12 text-center text-[#6B7280] text-sm">Loading…</div>
-        ) : (
+        {loading ? null : (
           <table data-col-resize="first" data-fin-report className="min-w-[640px]">
             <thead>
               <tr data-row="h1">
                 <th rowSpan={2} data-cell="stick" className="min-w-[280px]">Item</th>
                 <th colSpan={2} data-cell="split" className="text-center">{data?.fyLabel ?? "FY"} YTD</th>
-                <th colSpan={2} data-cell="split" className="text-center">{periodLabel(period, "")}</th>
+                <th colSpan={2} data-cell="split" className="text-center">{periodLabel(onScreen.period, "")}</th>
               </tr>
               <tr data-row="h2">
                 <th data-cell="num split">RM</th>
@@ -7251,6 +7202,7 @@ function PLStatementTab({ line }: { line: PlLine }) {
           </table>
         )}
       </ReportFrame>
+      </div>
       {rows.some((r) => r.estSen) && (
         <p className="text-[11px] text-[#9C6F1E]">
           Amber rows are estimates: recurring costs (in each of the last three months, or ticked Estimate every month in the Chart of Accounts) with nothing recorded yet this
@@ -10884,6 +10836,32 @@ function GlField({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+type GlFlat = {
+  rows: GlAllRow[];
+  totalRows: number;
+  capped: boolean;
+  accountTotals?: { accountCode: string; accountName: string; debitSen: number; creditSen: number }[];
+};
+type GlGrouped = {
+  capped: boolean;
+  grandDr: number;
+  grandCr: number;
+  accounts: {
+    code: string; name: string; openingSen: number;
+    totalDr: number; totalCr: number; closingSen: number;
+    rows: { id: string; day: string; description: string; sourceType: string; sourceId: string; deDesc: string; debitSen: number; creditSen: number; runningSen: number }[];
+  }[];
+};
+type GlOne = {
+  account: { code: string; name: string; type: string };
+  debitNormal?: boolean;
+  openingSen: number;
+  closingSen: number;
+  totalDebitSen?: number;
+  totalCreditSen?: number;
+  rows: GlRow[];
+};
+
 function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
   const navigate = useNavigate();
   // Multi-account review (owner): 0 picked = full ledger; 1 picked =
@@ -10893,21 +10871,6 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
   const [picked, setPicked] = useState<string[]>(() => { const a = new URLSearchParams(window.location.search).get("account"); return a ? [a] : []; });
   const [from, setFrom] = useState(() => new URLSearchParams(window.location.search).get("from") ?? "");
   const [to, setTo] = useState(() => new URLSearchParams(window.location.search).get("to") ?? "");
-  const [all, setAll] = useState<{
-    rows: GlAllRow[];
-    totalRows: number;
-    capped: boolean;
-    accountTotals?: { accountCode: string; accountName: string; debitSen: number; creditSen: number }[];
-  } | null>(null);
-  const [gl, setGl] = useState<{
-    account: { code: string; name: string; type: string };
-    debitNormal?: boolean;
-    openingSen: number;
-    closingSen: number;
-    totalDebitSen?: number;
-    totalCreditSen?: number;
-    rows: GlRow[];
-  } | null>(null);
   // AutoCount-style ledger scope (owner): sales = SDC debtor controls
   // (300-x trade + 305-0000 Other Debtor), purchase = SCC creditor
   // controls (400-0000 + 405-0000 Other Creditors), general = everything
@@ -10918,16 +10881,6 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
   // balance and the double-entry counter account, per-account DR/CR
   // totals + closing, grand totals at the bottom.
   const [view, setView] = useState<"grouped" | "flat">("grouped");
-  const [report, setReport] = useState<{
-    capped: boolean;
-    grandDr: number;
-    grandCr: number;
-    accounts: {
-      code: string; name: string; openingSen: number;
-      totalDr: number; totalCr: number; closingSen: number;
-      rows: { id: string; day: string; description: string; sourceType: string; sourceId: string; deDesc: string; debitSen: number; creditSen: number; runningSen: number }[];
-    }[];
-  } | null>(null);
   const [collapsedAccts, setCollapsedAccts] = useState<Record<string, boolean>>({});
   // The two FLAT listings (all-accounts listing and single-account inquiry)
   // are capped server-side at 1,000 rows; both are windowed so the cap stops
@@ -10935,6 +10888,20 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
   const flatScrollRef = useRef<HTMLDivElement>(null);
   const inquiryScrollRef = useRef<HTMLDivElement>(null);
   const account = picked.length === 1 ? picked[0] : "";
+  const params = new URLSearchParams();
+  if (picked.length > 1) params.set("accounts", picked.join(","));
+  if (ledger !== "all") params.set("ledger", ledger);
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  if (account) params.set("account", account);
+  const kind = account ? "one" : view === "grouped" ? "grouped" : "flat";
+  const ledgerReport = useReport<unknown, string>(`/api/accounting/${kind === "grouped" ? "gl-report" : "gl"}?${params.toString()}`, kind);
+  // Only the ledger asked for is shown, never the last filter's.
+  const shownAs = (k: string) => (ledgerReport.current && kind === k ? ledgerReport.data : null);
+  const gl = shownAs("one") as GlOne | null;
+  const report = shownAs("grouped") as GlGrouped | null;
+  const all = shownAs("flat") as GlFlat | null;
+
   const loading = account ? gl === null : view === "grouped" ? report === null : all === null;
   const flatVirt = useVirtualRows({
     count: all?.rows.length ?? 0,
@@ -10966,40 +10933,6 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
     .map((a) => ({ code: a.code, name: a.name }))
     .sort((a, b) => a.code.localeCompare(b.code));
 
-  useEffect(() => {
-    let stale = false;
-    const params = new URLSearchParams();
-    if (picked.length > 1) params.set("accounts", picked.join(","));
-    if (ledger !== "all") params.set("ledger", ledger);
-    if (from) params.set("from", from);
-    if (to) params.set("to", to);
-    if (picked.length === 1) {
-      params.set("account", picked[0]);
-      fetch(`/api/accounting/gl?${params.toString()}`)
-        .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown }>)
-        .then((j) => { if (!stale && j?.success && j.data) setGl(j.data as NonNullable<typeof gl>); })
-        .catch(() => {});
-    } else if (view === "grouped") {
-      fetch(`/api/accounting/gl-report?${params.toString()}`)
-        .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown }>)
-        .then((j) => { if (!stale && j?.success && j.data) setReport(j.data as NonNullable<typeof report>); })
-        .catch(() => {});
-    } else {
-      fetch(`/api/accounting/gl?${params.toString()}`)
-        .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown }>)
-        .then((j) => { if (!stale && j?.success && j.data) setAll(j.data as NonNullable<typeof all>); })
-        .catch(() => {});
-    }
-    return () => { stale = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [picked.join(","), ledger, from, to, view]);
-
-  const reset = () => {
-    setAll(null);
-    setGl(null);
-    setReport(null);
-  };
-
   // Finance v2: a balance reads debit plain, credit in brackets. The grouped
   // report already runs debit minus credit; the one-account inquiry runs in
   // the account's natural direction, so a credit-normal account turns round.
@@ -11023,7 +10956,6 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
           // Scope change clears the picked set — keeping accounts
           // outside the new scope would just intersect to nothing.
           setPicked([]);
-          reset();
         }}
         className={GL_CTRL}
       >
@@ -11129,22 +11061,22 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
       <div className="flex flex-wrap items-end gap-3">
         {scopeSelect}
         <GlField label="View">
-          <select aria-label="View" value={view} onChange={(e) => { setView(e.target.value as typeof view); reset(); }} className={GL_CTRL}>
+          <select aria-label="View" value={view} onChange={(e) => { setView(e.target.value as typeof view); }} className={GL_CTRL}>
             <option value="grouped">By Account</option>
             <option value="flat">Flat listing</option>
           </select>
         </GlField>
         <GlField label="Accounts">
-          <AccountMultiPicker options={scopeOptions} picked={picked} onChange={(codes) => { setPicked(codes); reset(); }} />
+          <AccountMultiPicker options={scopeOptions} picked={picked} onChange={(codes) => { setPicked(codes); }} />
         </GlField>
         <GlField label="From">
-          <input type="date" aria-label="From" value={from} onChange={(e) => { setFrom(e.target.value); reset(); }} className={GL_CTRL} />
+          <input type="date" aria-label="From" value={from} onChange={(e) => { setFrom(e.target.value); }} className={GL_CTRL} />
         </GlField>
         <GlField label="To">
-          <input type="date" aria-label="To" value={to} onChange={(e) => { setTo(e.target.value); reset(); }} className={GL_CTRL} />
+          <input type="date" aria-label="To" value={to} onChange={(e) => { setTo(e.target.value); }} className={GL_CTRL} />
         </GlField>
         {(picked.length > 0 || ledger !== "all" || from || to) && (
-          <Button variant="outline" size="sm" onClick={() => { setPicked([]); setLedger("all"); setFrom(""); setTo(""); reset(); }}>
+          <Button variant="outline" size="sm" onClick={() => { setPicked([]); setLedger("all"); setFrom(""); setTo(""); }}>
             Clear all
           </Button>
         )}
@@ -11159,10 +11091,10 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
       {/* AutoCount-style grouped Ledger (owner screenshot): one section per
           account — B/F, rows with running balance + counter account,
           per-account totals + closing, grand totals at the bottom. */}
+      <ReportNotice report={{ ...ledgerReport, data: loading ? null : ledgerReport.data }} what="the ledger" />
+
       {!account && view === "grouped" && (
-        loading ? (
-          <Card><CardContent className="py-12 text-center text-[#6B7280] text-sm">Loading ledger…</CardContent></Card>
-        ) : report ? (
+        loading ? null : report ? (
           <div className="space-y-3">
             {report.capped && (
               <p className="text-xs text-[#9A3A2D]">Report capped at 4,000 rows — narrow the date range to see every account.</p>
@@ -11275,7 +11207,7 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
                   <tr key={t.accountCode} data-row="line" style={{ height: GL_ROW_PX }}>
                     <td>
                       <button
-                        onClick={() => { setPicked([t.accountCode]); reset(); }}
+                        onClick={() => { setPicked([t.accountCode]); }}
                         className="text-left cursor-pointer hover:underline"
                         title="Open this account's running-balance inquiry"
                       >
@@ -11301,9 +11233,7 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
       )}
 
       {(account || view === "flat") && (
-        loading ? (
-          <Card><CardContent className="py-12 text-center text-[#6B7280] text-sm">Loading ledger…</CardContent></Card>
-        ) : account && gl ? (
+        loading ? null : account && gl ? (
           <div data-fin-frame className="overflow-hidden rounded-[10px] border-[1.5px] border-[#7A6E5E] bg-white">
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2.5">
               <span className="text-[14px] font-bold text-[#1F1D1B]">
@@ -11400,7 +11330,7 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
                         <td className="text-[12px] text-[#6B7280]">{fmtDocDate(r.postedAt)}</td>
                         <td>
                           <button
-                            onClick={() => { setPicked([r.accountCode]); reset(); }}
+                            onClick={() => { setPicked([r.accountCode]); }}
                             className="text-left cursor-pointer hover:underline"
                             title="Filter to this account"
                           >
@@ -14743,24 +14673,16 @@ function StockSummaryTab() {
   const today = todayYmdMY();
   const [month, setMonth] = useState(() => today.slice(0, 7));
   const monthOpts = useMemo(() => monthOptions(today.slice(0, 7), 18), [today]);
-  const [data, setData] = useState<{
+  const report = useReport<{
     rows: { group: string; description: string; openingSen: number; purchasesSen: number; consumptionSen: number; closingSen: number; balanced: boolean; accounts: { stock: string; opening: string; closing: string } }[];
     wip: { openingSen: number; closingSen: number };
     fg: { openingSen: number; closingSen: number };
     totals: { openingSen: number; purchasesSen: number; consumptionSen: number; closingSen: number };
     posted: boolean;
-  } | null>(null);
+  }>(`/api/accounting/stock-summary?period=${month}`);
+  const data = report.current ? report.data : null;
 
-  useEffect(() => {
-    let stale = false;
-    fetch(`/api/accounting/stock-summary?period=${month}`)
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: NonNullable<typeof data> }>)
-      .then((j) => { if (!stale && j?.success && j.data) setData(j.data); })
-      .catch(() => {});
-    return () => { stale = true; };
-  }, [month]);
-
-  const [byLine, setByLine] = useState<{
+  const lineReport = useReport<{
     sofa: { materialSen: number; labourSen: number };
     bedframe: { materialSen: number; labourSen: number };
     unallocated: { materialSen: number; labourSen: number };
@@ -14768,16 +14690,8 @@ function StockSummaryTab() {
     totalLabourSen: number;
     salesByLine: { sofa: number; bedframe: number };
     salesRatio: { sofa: number; bedframe: number };
-  } | null>(null);
-
-  useEffect(() => {
-    let stale = false;
-    fetch(`/api/accounting/cost-by-line?period=${month}`)
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: NonNullable<typeof byLine> }>)
-      .then((j) => { if (!stale && j?.success && j.data) setByLine(j.data); })
-      .catch(() => {});
-    return () => { stale = true; };
-  }, [month]);
+  }>(`/api/accounting/cost-by-line?period=${month}`);
+  const byLine = lineReport.current ? lineReport.data : null;
 
   // No "Post closing stock to GL" button any more (owner 2026-10-13 「balance
   // sheet 就让他的 closing stock 和 P&L closing stock 一样」): the Balance Sheet
@@ -14818,19 +14732,20 @@ function StockSummaryTab() {
     <div className="space-y-4">
       <FinanceTitleActions>
         <ReportToolbar>
-          <PeriodStepper value={month} options={monthOpts} onChange={(m) => { setData(null); setMonth(m); }} today={today} />
+          <PeriodStepper value={month} options={monthOpts} onChange={setMonth} today={today} />
           {data && <DownloadMenu items={downloads} />}
         </ReportToolbar>
       </FinanceTitleActions>
+
+      <ReportNotice report={{ ...report, data }} what="the Stock Summary" />
+      <ReportNotice report={{ ...lineReport, data: byLine }} what="the cost by product line" />
 
       <ReportFrame
         company={COMPANY.HOOKKA.name}
         title={`Stock Summary · ${periodLabel(month, today)}`}
         note="All figures RM · Opening + Purchases − Consumption = Closing, per material group, live from the cost ledger · the Balance Sheet shows this month-end's closing stock by itself — the same figure as the P&L"
       >
-        {data === null ? (
-          <div className="py-12 text-center text-[#6B7280] text-sm">Loading…</div>
-        ) : (
+        {data === null ? null : (
           <table data-fin-report className="min-w-[720px]">
             <thead>
               <tr>
@@ -18590,7 +18505,12 @@ function GroupByCompanyCard({ period, options }: { period: string; options: Comp
     // eslint-disable-next-line react-hooks/exhaustive-deps -- companyKey is the stable identity of `options`
     [companyKey],
   );
-  const [rows, setRows] = useState<{ value: string; label: string; netProfitSen: number; equitySen: number }[] | null>(null);
+  // Rows are kept with the month they belong to; a company that did not load
+  // has no figure (null), never RM 0.
+  const [got, setGot] = useState<{ key: string; rows: { value: string; label: string; netProfitSen: number | null; equitySen: number | null }[] } | null>(null);
+  const [round, setRound] = useState(0);
+  const key = `${period} ${round}`;
+  const rows = got?.key === key ? got.rows : null;
 
   useEffect(() => {
     if (companies.length === 0) return;
@@ -18603,23 +18523,29 @@ function GroupByCompanyCard({ period, options }: { period: string; options: Comp
             success?: boolean;
             data?: { totals?: { netProfit?: number }; balanceSheet?: { category: string; balance: number }[] };
           };
+          if (!r.ok || !j?.success || !j.data) return { value: co.value, label: co.label, netProfitSen: null, equitySen: null };
           const netProfitSen = j?.data?.totals?.netProfit ?? 0;
           const equitySen = (j?.data?.balanceSheet ?? [])
             .filter((e) => e.category === "EQUITY")
             .reduce((s, e) => s + (e.balance || 0), 0);
           return { value: co.value, label: co.label, netProfitSen, equitySen };
         } catch {
-          return { value: co.value, label: co.label, netProfitSen: 0, equitySen: 0 };
+          return { value: co.value, label: co.label, netProfitSen: null, equitySen: null };
         }
       }),
-    ).then((res) => { if (!stale) setRows(res); });
+    ).then((res) => { if (!stale) setGot({ key, rows: res }); });
     return () => { stale = true; };
-  }, [period, companies]);
+  }, [period, companies, key]);
 
   if (companies.length === 0) return null;
 
-  const totalNet = (rows ?? []).reduce((s, r) => s + r.netProfitSen, 0);
-  const totalEquity = (rows ?? []).reduce((s, r) => s + r.equitySen, 0);
+  const failed = (rows ?? []).some((r) => r.netProfitSen === null);
+  // No group total while a company is missing from it.
+  const totalNet = failed ? null : (rows ?? []).reduce((s, r) => s + (r.netProfitSen ?? 0), 0);
+  const totalEquity = failed ? null : (rows ?? []).reduce((s, r) => s + (r.equitySen ?? 0), 0);
+  const money = (sen: number | null, missing: string) =>
+    sen === null ? missing : sen < 0 ? `(${formatCurrency(Math.abs(sen))})` : formatCurrency(sen);
+  const tone = (sen: number | null) => (sen !== null && sen < 0 ? "text-[#9A3A2D]" : "text-[#1F1D1B]");
 
   return (
     <Card>
@@ -18644,25 +18570,23 @@ function GroupByCompanyCard({ period, options }: { period: string; options: Comp
                 {rows.map((r) => (
                   <tr key={r.value} className="border-b border-[#F0ECE9]">
                     <td className="px-3 py-1.5 text-[#1F1D1B]">{r.label}</td>
-                    <td className={`px-3 py-1.5 text-right font-medium ${r.netProfitSen < 0 ? "text-[#9A3A2D]" : "text-[#1F1D1B]"}`}>
-                      {r.netProfitSen < 0 ? `(${formatCurrency(Math.abs(r.netProfitSen))})` : formatCurrency(r.netProfitSen)}
-                    </td>
-                    <td className={`px-3 py-1.5 text-right font-medium ${r.equitySen < 0 ? "text-[#9A3A2D]" : "text-[#1F1D1B]"}`}>
-                      {r.equitySen < 0 ? `(${formatCurrency(Math.abs(r.equitySen))})` : formatCurrency(r.equitySen)}
-                    </td>
+                    <td className={`px-3 py-1.5 text-right font-medium ${tone(r.netProfitSen)}`}>{money(r.netProfitSen, "Could not load")}</td>
+                    <td className={`px-3 py-1.5 text-right font-medium ${tone(r.equitySen)}`}>{money(r.equitySen, "Could not load")}</td>
                   </tr>
                 ))}
                 <tr className="border-t-2 border-[#1F1D1B] font-semibold">
                   <td className="px-3 py-2 text-[#1F1D1B]">Group total</td>
-                  <td className={`px-3 py-2 text-right ${totalNet < 0 ? "text-[#9A3A2D]" : "text-[#1F1D1B]"}`}>
-                    {totalNet < 0 ? `(${formatCurrency(Math.abs(totalNet))})` : formatCurrency(totalNet)}
-                  </td>
-                  <td className={`px-3 py-2 text-right ${totalEquity < 0 ? "text-[#9A3A2D]" : "text-[#1F1D1B]"}`}>
-                    {totalEquity < 0 ? `(${formatCurrency(Math.abs(totalEquity))})` : formatCurrency(totalEquity)}
-                  </td>
+                  <td className={`px-3 py-2 text-right ${tone(totalNet)}`}>{money(totalNet, "—")}</td>
+                  <td className={`px-3 py-2 text-right ${tone(totalEquity)}`}>{money(totalEquity, "—")}</td>
                 </tr>
               </tbody>
             </table>
+            {failed && (
+              <div role="alert" className="mt-2 flex flex-wrap items-center gap-3 text-[12.5px] text-[#9A3A2D]">
+                <span>Could not load every company, so there is no group total.</span>
+                <button type="button" onClick={() => setRound((n) => n + 1)} className="h-[28px] rounded-lg border border-[#D9D3CA] bg-white px-3 text-[12px] font-semibold text-[#1F1D1B] cursor-pointer">Try again</button>
+              </div>
+            )}
             <p className="mt-2 text-[11px] text-[#B4B2A9]">
               Each row = that company scoped via ?orgId=. Today all data sits under HOOKKA, so sister companies read near-zero until their books are posted. The consolidated statement below is unchanged.
             </p>

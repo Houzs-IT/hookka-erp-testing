@@ -34,6 +34,8 @@ import { TrendingDown, TrendingUp } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Amount } from "@/components/finance/amount";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { staleCopyOf } from "@/lib/stale-refresh";
+import { ReportNotice } from "@/components/finance/report-notice";
 import { fmtPct } from "@/lib/finance-money";
 import {
   explainMonth,
@@ -319,8 +321,10 @@ function AgingCard({ title, icon, rows, barColor, party, loading = false }: { ti
 
 export function OverviewTab({ arData, apData, agingLoading = false }: { arData: ARAgingEntry[]; apData: APAgingEntry[]; agingLoading?: boolean }) {
   const [range, setRange] = useState<Range>(3);
-  const { data: resp, loading } = useCachedJson<{ success?: boolean; data?: { months: OverviewMonth[]; runningYm: string } }>(
+  const { data: resp, error, refresh, updating } = useCachedJson<{ success?: boolean; error?: string; builtAt?: string; stale?: unknown; data?: { months: OverviewMonth[]; runningYm: string } }>(
     `/api/accounting/overview-trend?months=${range}`,
+    undefined,
+    { retryStale: true },
   );
   const months = resp?.success ? resp.data?.months ?? [] : [];
   const byYm = new Map(months.map((m) => [m.ym, m]));
@@ -428,9 +432,21 @@ export function OverviewTab({ arData, apData, agingLoading = false }: { arData: 
         </p>
       )}
 
-      {loading && !months.length ? (
-        <div className="py-16 text-center text-sm text-[#6B7280]">Loading…</div>
-      ) : (
+      <ReportNotice
+        what="the Overview"
+        report={{
+          data: resp?.success ? resp : null,
+          current: !!resp?.success,
+          error: error ?? (resp && resp.success === false ? resp.error ?? "The server could not answer." : null),
+          slow: false,
+          updating,
+          behind: !updating && staleCopyOf(resp) !== null,
+          builtAt: resp?.builtAt ?? null,
+          reload: refresh,
+        }}
+      />
+
+      {!months.length ? null : (
         <>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             <ChartCard

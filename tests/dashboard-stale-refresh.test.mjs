@@ -181,7 +181,7 @@ test("/api/accounting/dashboard reports a stale copy beside data, not inside the
 
 const page = read("src/pages/finance-dashboard.tsx");
 const eStart = page.indexOf("/api/accounting/dashboard?granularity=");
-const effect = page.slice(page.lastIndexOf("useEffect(", eStart), page.indexOf("}, [granularity, fromYm, toYm]);", eStart));
+const effect = page.slice(page.lastIndexOf("useEffect(", eStart), page.indexOf("}, [granularity, fromYm, toYm, round]);", eStart));
 
 test("desktop: the dashboard asks again on the shared schedule and shows Updating…", () => {
   assert.match(page, /from "@\/lib\/stale-refresh"/);

@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// snapshot-swr.test.mjs — withSnapshot() single-flight + serve-stale-while-
+// snapshot-swr.test.mjs — withSnapshot() own compute + serve-stale-while-
 // revalidate behaviour (the "不卡 / 不爆" hardening, 2026-06-06).
 //
 // withSnapshot needs a D1Database, so we hand it a tiny SQL-routing mock:
@@ -10,7 +10,7 @@
 //
 // We assert four behaviours:
 //   1. cold cache         -> computeFresh runs once, result written back
-//   2. single-flight      -> concurrent cold reads share ONE computeFresh (爆)
+//   2. no shared waiting  -> a cold read never awaits another request
 //   3. SWR + waitUntil     -> stale copy returned instantly, refresh in bg (卡)
 //   4. SWR, no runtime     -> falls back to a synchronous recompute (tests)
 //   5. fresh cache        -> served as-is, computeFresh never runs
@@ -127,26 +127,33 @@ test("cold cache → computeFresh runs once and writes back", async () => {
   assert.ok(db.writes.length >= 1, "snapshot written back on cold compute");
 });
 
-test("single-flight: concurrent cold reads share ONE computeFresh", async () => {
+test("no stored copy: nobody waits on another person's request", async () => {
   const db = makeDb({ snapshotRow: null });
-  let calls = 0;
-  let release;
-  const gate = new Promise((r) => {
-    release = r;
-  });
-  const compute = async () => {
-    calls++;
-    await gate;
-    return { v: calls };
-  };
-  const a = withSnapshot(db, CONFIG, "org1", compute, "k-singleflight");
-  const b = withSnapshot(db, CONFIG, "org1", compute, "k-singleflight");
-  // Let both reach the in-flight registry while the compute is gated.
+  // The first person leaves: their work never ends.
+  void withSnapshot(db, CONFIG, "org1", () => new Promise(() => {}), "k-abandoned");
   await new Promise((r) => setTimeout(r, 15));
-  release();
-  const [ra, rb] = await Promise.all([a, b]);
-  assert.equal(calls, 1, "computeFresh deduped to a single run");
-  assert.deepEqual(ra, rb, "both callers get the same result");
+  const mine = await Promise.race([
+    withSnapshot(db, CONFIG, "org1", async () => ({ v: "mine" }), "k-abandoned"),
+    new Promise((r) => setTimeout(() => r("stuck"), 300)),
+  ]);
+  assert.deepEqual(mine, { v: "mine" });
+});
+
+test("SWR: one refresh at a time, and a refresh that died is replaced after 30 s", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2030-01-02T00:00:00Z") });
+  const db = makeDb({ snapshotRow: staleRow(), currentMax: "2030-01-01T00:00:00.000Z" });
+  let calls = 0;
+  const fakeC = { env: {}, executionCtx: { waitUntil: () => {} } };
+  const read = () =>
+    withSnapshot(db, CONFIG, "org1", () => { calls++; return new Promise(() => {}); }, "k-dead", fakeC, {
+      staleWhileRevalidate: true,
+    });
+  assert.deepEqual(await read(), { v: "stale" });
+  assert.deepEqual(await read(), { v: "stale" });
+  assert.equal(calls, 1, "a second reader starts no second refresh");
+  t.mock.timers.tick(31_000);
+  assert.deepEqual(await read(), { v: "stale" });
+  assert.equal(calls, 2, "the dead refresh no longer blocks a new one");
 });
 
 test("SWR + waitUntil: stale copy returned instantly, refreshed in background", async () => {

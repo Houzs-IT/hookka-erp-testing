@@ -67,7 +67,7 @@ test("verifiedSave: a written row that cannot be read back says saved", async ()
 });
 
 test("fetchJson waits 30 s for a save and 15 s for a read", () => {
-  assert.match(readFileSync("src/lib/fetch-json.ts", "utf8"), /timeoutMs = isWrite \? 30_000 : 15_000/);
+  assert.match(readFileSync("src/lib/fetch-json.ts", "utf8"), /isWrite \? apiTimeoutMs\([^\n]+\) : 15_000/);
 });
 
 test("no page puts a 'failed:' prefix in front of these details", () => {
