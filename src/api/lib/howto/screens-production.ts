@@ -638,7 +638,7 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Templates", kind: "tab", does: "Checklist templates per stage, department, category and material family." },
       { label: "Slot window", kind: "filter", does: "Chooses how many days of slots to show (All slots for the whole backlog)." },
       {
-        label: "Generate Today's Slot",
+        label: "Make today's checks",
         kind: "button",
         does: "Creates today's noon / 4 pm inspection batch from the active templates (POST /api/qc-pending/generate-now).",
         permission: "qc-inspections:create",
