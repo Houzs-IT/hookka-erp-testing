@@ -18,6 +18,7 @@ import { segmentButton, segmentTrack, SEGMENT_ICON, CHIP_COUNT, CHIP_ROW, CHIP_R
 import { DATE_FIELDS, DATE_RANGES, type DateField, type DateRangeKey, type FlowStep, type PoSummary, type SupplierOption, type Tone } from "../../lib/procurement-mobile";
 import { CheckBox, FlagPill, Metric, Rail, TilePill } from "../delivery/ui";
 import { DL, INPUT, SHADOW_BAR_TOP, SHADOW_BLOCK, SHADOW_CARD, SHADOW_CONTROL, SHADOW_MENU, SHADOW_PRIMARY, SHADOW_ROUND, SHADOW_SELECTED, T, pill, sem } from "../delivery/ui-tokens";
+import { useShowSelectedChip } from "../../lib/use-selected-chip";
 
 export { TilePill, FlagPill };
 
@@ -367,8 +368,9 @@ export function Chips({
   counts: Record<string, number> | null;
   onPick: (k: string) => void;
 }) {
+  const ref = useShowSelectedChip(value, !!counts);
   return (
-    <div role="group" aria-label={label} className={CHIP_ROW_CLASS} style={CHIP_ROW}>
+    <div ref={ref} role="group" aria-label={label} className={CHIP_ROW_CLASS} style={CHIP_ROW}>
       {leading}
       {chips.map((c) => {
         const on = c.key === value;
@@ -468,8 +470,8 @@ export function DocCard({
           <span style={{ flex: 1 }} />
           {chevron && !selectable ? <ChevronRight size={18} strokeWidth={1.9} color={DL.icon} aria-hidden style={{ flexShrink: 0 }} /> : null}
         </div>
-        <div style={{ fontSize: 15, fontWeight: 700, color: M.raisin, marginTop: 5, lineHeight: 1.35, letterSpacing: "-0.2px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{title}</div>
-        <div style={{ fontSize: 12.5, color: M.ink, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sub}</div>
+        <div style={{ fontSize: 15, fontWeight: 700, color: M.raisin, marginTop: 5, lineHeight: 1.35, letterSpacing: "-0.2px", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", overflowWrap: "anywhere" }}>{title}</div>
+        <div style={{ fontSize: 12.5, color: M.ink, marginTop: 2, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", overflowWrap: "anywhere" }}>{sub}</div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10, marginTop: 10, paddingTop: 9, boxShadow: `inset 0 1px 0 ${DL.track}` }}>
           {metas.map((m) => (
             <MetaValue key={m.k} m={m} />

@@ -20,6 +20,7 @@
 // without a <thead>.
 // ---------------------------------------------------------------------------
 import { useCallback, useRef } from "react";
+import { saveLocal } from "./local-store";
 
 const STORE = "fin-colw:";
 const MIN_W = 36;
@@ -87,7 +88,7 @@ function readWidths(key: string): number[] | null {
 }
 function writeWidths(key: string, widths: number[] | null) {
   try {
-    if (widths) localStorage.setItem(STORE + key, JSON.stringify(widths.map((w) => Math.ceil(w))));
+    if (widths) saveLocal(STORE + key, JSON.stringify(widths.map((w) => Math.ceil(w))));
     else localStorage.removeItem(STORE + key);
   } catch { /* storage blocked: widths are just not remembered */ }
 }

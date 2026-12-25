@@ -17,6 +17,8 @@
 // shim can be deleted.
 // ---------------------------------------------------------------------------
 
+import { forgetApiCache } from "./local-store";
+
 export type AuthUser = {
   id: string;
   email: string;
@@ -95,17 +97,15 @@ export function setAuth(data: { user: AuthUser; rememberMe?: boolean }): void {
   // Remember-me → localStorage; otherwise → sessionStorage. Default false so
   // an absent flag is treated as session-only (the safer choice).
   const persist = data.rememberMe === true;
+  // Lists first, for the same reason as in clearAuth, and even for the SAME user
+  // id: what a person may see can change without the person changing.
+  forgetApiCache();
   try {
     const current = getCurrentUser();
     if (current?.id && current.id !== data.user.id) {
-      snapshotFor(current.id);
+      attempt(() => snapshotFor(current.id));
       wipeLiveUserKeys();
     }
-    // Unconditionally, even for the SAME user id: what a person may see can
-    // change without the person changing. sales@hookka.com went from Super
-    // Admin to Sales and kept every cached list from before the change,
-    // which is what the owner was looking at.
-    wipeApiCache();
     writeBlob(serialized, persist);
     restoreFor(data.user.id);
   } catch {
@@ -196,58 +196,29 @@ function wipeLiveUserKeys(): void {
   for (const k of userSpecificKeys()) localStorage.removeItem(k);
 }
 
-/**
- * Drop every cached API response.
- *
- * `useCachedJson` keys its localStorage entries by URL alone, with no notion of
- * who fetched them. On a shared floor terminal that means the next person to
- * sign in is served the previous person's customer list, sales orders and
- * invoices — from cache, before any request goes out, so no amount of
- * server-side scoping can stop it. Owner 2026-08-05: "出来的 Sales Order 基本上
- * 全部也没有根据那个 sales 看得到的东西."
- *
- * Swept on BOTH sign-out and sign-in: a tab that was closed without logging out
- * never runs the sign-out path, and that is exactly the case worth covering.
- *
- * The prefix is written out rather than imported from cached-fetch, which
- * imports this module — and it is matched WITHOUT the build id that follows it,
- * so entries left by an earlier deploy are cleared too rather than lingering
- * under a namespace nothing sweeps.
- */
-const API_CACHE_PREFIX = "hookka-cache:";
-
-function wipeApiCache(): void {
+/** Each step on its own: a full or blocked storage must not stop the next one. */
+function attempt(step: () => void): void {
   try {
-    const toRemove: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith(API_CACHE_PREFIX)) toRemove.push(k);
-    }
-    for (const k of toRemove) localStorage.removeItem(k);
+    step();
   } catch {
-    /* private-mode quotas — best-effort */
+    /* best-effort */
   }
 }
 
 export function clearAuth(): void {
-  try {
-    // Snapshot the current user's UI state before wiping live keys, so a
-    // future login as the same user restores their tabs/columns/etc.
+  // Lists first: they are what fills the storage, and the snapshot needs room.
+  forgetApiCache();
+  // Snapshot the current user's UI state before wiping live keys, so a
+  // future login as the same user restores their tabs/columns/etc.
+  attempt(() => {
     const current = getCurrentUser();
     if (current?.id) snapshotFor(current.id);
-    wipeLiveUserKeys();
-    wipeApiCache();
-    // Clear the blob from BOTH stores — we don't know (or care) which one a
-    // given login used; logout must leave neither behind.
-    localStorage.removeItem(STORAGE_KEY);
-    try {
-      sessionStorage.removeItem(STORAGE_KEY);
-    } catch {
-      /* best-effort */
-    }
-  } catch {
-    // localStorage can throw in private-mode quotas; best-effort is fine.
-  }
+  });
+  attempt(wipeLiveUserKeys);
+  // Clear the blob from BOTH stores — we don't know (or care) which one a
+  // given login used; logout must leave neither behind.
+  attempt(() => localStorage.removeItem(STORAGE_KEY));
+  attempt(() => sessionStorage.removeItem(STORAGE_KEY));
 }
 
 export function isAuthenticated(): boolean {

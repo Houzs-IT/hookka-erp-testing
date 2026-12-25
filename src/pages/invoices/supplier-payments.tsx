@@ -791,7 +791,7 @@ export default function SupplierPaymentsPage() {
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-sm text-gray-500">Total Paid</p>
-                <p className="text-xl font-bold text-[#4F7C3A] truncate">{formatCurrency(totalPaidSen)}</p>
+                <p className="text-base 2xl:text-xl font-bold leading-tight break-words text-[#4F7C3A]">{formatCurrency(totalPaidSen)}</p>
               </div>
               <CreditCard className="h-8 w-8 text-[#4F7C3A] shrink-0" />
             </div>
@@ -809,7 +809,7 @@ export default function SupplierPaymentsPage() {
           <CardContent className="pt-6">
             <div>
               <p className="text-sm text-gray-500">This Month</p>
-              <p className="text-xl font-bold text-[#3E6570] truncate">{formatCurrency(thisMonthSen)}</p>
+              <p className="text-base 2xl:text-xl font-bold leading-tight break-words text-[#3E6570]">{formatCurrency(thisMonthSen)}</p>
             </div>
           </CardContent>
         </Card>

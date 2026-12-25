@@ -247,7 +247,7 @@ test("status tab counts read — until the list arrives; real zeros unchanged", 
     "src/pages/procurement/pi.tsx": "loading && !piResp",
     "src/pages/consignment/index.tsx": "loading && !ordersResp",
     "src/pages/procurement/index.tsx": "poLoading && !poResp",
-    "src/pages/delivery/index.tsx": "doLoading && !doRaw",
+    "src/pages/delivery/index.tsx": "(doLoading && !doRaw) || (poLoading && !rpRaw)",
   };
   for (const [f, expr] of Object.entries(wired)) {
     assert.ok(read(f).includes(`<StatusTabStrip\n`) && read(f).includes(`loading={${expr}}`), `${f}: loading only while there is no data`);

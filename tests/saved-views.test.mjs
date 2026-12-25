@@ -38,7 +38,7 @@ test("the round trip is complete — save, apply, delete, persist", () => {
   // Persisted per user, keyed on the view storage key.
   assert.match(
     GRID,
-    /localStorage\.setItem\(`datagrid-views-\$\{viewStorageKey\}-\$\{userKey\(\)\}`/,
+    /saveLocal\(`datagrid-views-\$\{viewStorageKey\}-\$\{userKey\(\)\}`/,
   );
   assert.match(
     GRID,

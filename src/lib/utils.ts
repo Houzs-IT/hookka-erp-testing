@@ -92,7 +92,10 @@ export function formatNumber(n: number): string {
 }
 
 export function formatDate(date: Date | string): string {
-  return new Date(date).toLocaleDateString("en-MY", {
+  // Empty or unreadable reads "-", never "Invalid Date" or 01/01/1970.
+  const d = date ? new Date(date) : null;
+  if (!d || Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleDateString("en-MY", {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",

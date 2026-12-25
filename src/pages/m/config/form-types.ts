@@ -44,6 +44,8 @@ export type FormField = {
   full?: boolean;
   /** Optional helper text under the field. */
   hint?: string;
+  /** A `number` field that takes whole numbers only (number keypad). */
+  whole?: boolean;
 };
 
 /** One column of the line-item editor. */
@@ -59,6 +61,7 @@ export type LineItemField = {
   /** Flex grow weight in the item row (default 1). */
   grow?: number;
   placeholder?: string;
+  whole?: boolean;
 };
 
 export type LineItemSpec = {

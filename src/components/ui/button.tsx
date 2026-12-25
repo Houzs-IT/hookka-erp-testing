@@ -39,7 +39,8 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant, size, ...props }, ref) => {
     return (
       <button
-        className={cn(buttonVariants({ variant, size, className }))}
+        // A disabled button with a title must take the pointer, or the reason never shows.
+        className={cn(buttonVariants({ variant, size, className }), props.disabled && props.title && "disabled:pointer-events-auto disabled:cursor-not-allowed")}
         // Hooks for scoped page styles (finance v2: src/styles/finance-v2.css);
         // they change nothing on their own.
         data-variant={variant ?? "default"}

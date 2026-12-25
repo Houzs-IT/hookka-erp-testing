@@ -111,6 +111,17 @@ function blankSOItem(): Record<string, unknown> {
   };
 }
 
+/** A list response's rows, newest first (creation time, else the list's own order). */
+function newestFirst(resp: unknown): unknown[] {
+  const data = (resp as { data?: unknown } | null)?.data;
+  if (!Array.isArray(data)) return [];
+  const at = (r: unknown) => {
+    const o = (r ?? {}) as Record<string, unknown>;
+    return String(o.createdAt ?? o.created_at ?? "");
+  };
+  return [...data].sort((a, b) => at(b).localeCompare(at(a)));
+}
+
 const SO_FIELDS = [
   {
     name: "customerId",
@@ -150,7 +161,7 @@ const SO_LINE = {
     { name: "itemCategory", label: "Category", kind: "select" as const, options: CATEGORY_OPTS },
     { name: "sizeLabel", label: "Size", kind: "text" as const },
     { name: "fabricCode", label: "Fabric Code", kind: "text" as const },
-    { name: "quantity", label: "Qty", kind: "number" as const, required: true },
+    { name: "quantity", label: "Qty", kind: "number" as const, whole: true, required: true },
     { name: "basePriceSen", label: "Unit Price", kind: "money" as const },
     // Variant fields shared by Sofa + Bedframe — map to existing columns.
     { name: "gapInches", label: "Mattress Gap (in)", kind: "number" as const },
@@ -519,6 +530,7 @@ const DO_FIELDS = [
     full: true,
     placeholder: "Select a completed production order…",
     optionsUrl: "/api/production-orders",
+    optionsSelect: (resp: unknown): unknown[] => newestFirst(resp),
     optionsMap: (r: unknown): SelectOption => {
       const o = (r ?? {}) as Record<string, unknown>;
       const code = s(o.poNo) || s(o.id);
@@ -603,7 +615,7 @@ const INVOICE_FIELDS = [
         resp && typeof resp === "object" && Array.isArray((resp as { data?: unknown }).data)
           ? ((resp as { data: Record<string, unknown>[] }).data)
           : [];
-      return rows.filter((r) => s(r.status).toUpperCase() === "DELIVERED");
+      return newestFirst({ data: rows.filter((r) => s(r.status).toUpperCase() === "DELIVERED") });
     },
     optionsMap: (r: unknown): SelectOption => {
       const o = (r ?? {}) as Record<string, unknown>;
@@ -683,7 +695,7 @@ export function editInvoiceSpec(doc: Record<string, unknown>, id: string): FormS
       fields: [
         { name: "productCode", label: "Product Code", kind: "text" as const, required: true },
         { name: "productName", label: "Product Name", kind: "text" as const },
-        { name: "quantity", label: "Qty", kind: "number" as const, required: true },
+        { name: "quantity", label: "Qty", kind: "number" as const, whole: true, required: true },
         { name: "unitPriceSen", label: "Unit Price", kind: "money" as const },
         { name: "discountSen", label: "Discount", kind: "money" as const },
       ],
@@ -1449,7 +1461,7 @@ export function editEmployeeSpec(doc: Record<string, unknown>, id: string): Form
       { name: "phone", label: "Phone", kind: "text" as const, full: true },
       { name: "basicSalarySen", label: "Basic Salary (RM)", kind: "money" as const, full: true },
       { name: "workingHoursPerDay", label: "Working Hours / Day", kind: "number" as const },
-      { name: "workingDaysPerMonth", label: "Working Days / Month", kind: "number" as const },
+      { name: "workingDaysPerMonth", label: "Working Days / Month", kind: "number" as const, whole: true },
       { name: "otMultiplier", label: "OT Multiplier", kind: "number" as const },
       { name: "efficiencyAllowanceSen", label: "Efficiency Allowance (RM)", kind: "money" as const, full: true },
       { name: "leadershipAllowanceSen", label: "Leadership Allowance (RM)", kind: "money" as const, full: true },
@@ -1570,7 +1582,7 @@ export function addAffectedProductSpec(
     fields: [
       { name: "code", label: "Product Code", kind: "text" as const, required: true, full: true, placeholder: "e.g. ASP-3S" },
       { name: "name", label: "Product Name", kind: "text" as const, full: true },
-      { name: "qty", label: "Qty Affected", kind: "number" as const, required: true, full: true },
+      { name: "qty", label: "Qty Affected", kind: "number" as const, whole: true, required: true, full: true },
       { name: "componentsCsv", label: "Damaged Parts (comma-separated)", kind: "text" as const, full: true, placeholder: "e.g. cushion, leg, fabric" },
     ],
     initial: { code: "", name: "", qty: 1, componentsCsv: "" },

@@ -43,6 +43,8 @@ import { useCaseRows } from "./cases/use-case-rows";
 import { useCasePerms, useCaseToast } from "./cases/case-hooks";
 import { QuickReport } from "./cases/QuickReport";
 import { useBack } from "../lib/use-back";
+import { MoreRows } from "../components/MoreRows";
+import { useMoreRows } from "../lib/use-more-rows";
 
 export function ServiceCasesScreen() {
   const navigate = useNavigate();
@@ -73,6 +75,7 @@ export function ServiceCasesScreen() {
     const byChip = chip === "ALL" ? rows : rows.filter((r) => r.status === chip);
     return sortCases(byChip.filter((r) => matchesCase(r, dq, targetsUnavailable ? { ...filters, overdue: false } : filters, now)), filters.sort);
   }, [rows, chip, dq, filters, now, targetsUnavailable]);
+  const page = useMoreRows(shown, `${chip}|${dq}|${JSON.stringify(filters)}`);
 
   const departments = useMemo(() => Array.from(new Set(rows.map((r) => r.department).filter(Boolean))).sort(), [rows]);
   const fCount = filterCount(filters);
@@ -186,7 +189,8 @@ export function ServiceCasesScreen() {
           ) : (
             <>
               <div style={{ padding: "6px 18px 0", display: "grid", gridTemplateColumns: cols, gap: 11 }}>
-                {shown.map((r) => <CaseCard key={r.id} r={r} onOpen={() => navigate(`/m/servicecases/${encodeURIComponent(r.id)}`)} />)}
+                {page.shown.map((r) => <CaseCard key={r.id} r={r} onOpen={() => navigate(`/m/servicecases/${encodeURIComponent(r.id)}`)} />)}
+                <MoreRows hidden={page.hidden} onMore={page.more} />
               </div>
               <div style={{ margin: "16px 18px 0" }}>
                 <Note>{rows.length >= LIST_CAP ? `Newest ${LIST_CAP} cases loaded. Search and export cover loaded cases.` : `${rows.length} case${rows.length === 1 ? "" : "s"} loaded. Search and export cover loaded cases.`}{stageFailed ? " Some stage data couldn’t be loaded, so stages and ages may be incomplete." : !stageReady ? " Stages are still updating…" : ""}</Note>

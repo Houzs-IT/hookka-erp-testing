@@ -111,6 +111,9 @@ export function Meetings({ erpName = "Houzs ERP", embedded = false }: { erpName?
   const cal = { meetings: shown, rooms, people, colorOf, now, onOpen: (m: Meeting, x: number, y: number) => void openMeeting(m, x, y) };
   const startNewBooking = () => setEditor({ draft: newDraft(), isNew: true });
 
+  if (!boot && !bootError) {
+    return <div className="p-6"><h1 className="mb-2 text-[22px] font-bold">Meetings</h1><p role="status" className="text-text-tertiary">Loading…</p></div>;
+  }
   if (bootError && !boot) {
     return <div className="p-6"><h1 className="mb-2 text-[22px] font-bold">Meetings</h1><p className="text-accent-red">{bootError}</p><button type="button" className={cn(BTN, "mt-3")} onClick={reload}>Try again</button></div>;
   }

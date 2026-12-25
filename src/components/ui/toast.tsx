@@ -12,6 +12,7 @@ import React, {
 import { cn } from "@/lib/utils";
 import { useInterval, useTimeout } from "@/lib/scheduler";
 import { humanizeError } from "@/lib/humanize-error";
+import { aboveTabBar } from "@/pages/m/lib/tab-bar";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -53,6 +54,12 @@ function toastDurationMs(message: string): number {
 const MAX_TOASTS = 5;
 // Lists already warned about being capped this session (see onTruncated).
 const warnedTruncated = new Set<string>();
+
+/** "/api/stock-movements" reads "Stock movements". */
+function listName(path: string): string {
+  const words = path.replace(/^\/api\//, "").replace(/[/_-]+/g, " ").trim() || "This list";
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 
 // ─── Icons ────────────────────────────────────────────────────────────────────
 
@@ -158,9 +165,10 @@ const iconMap: Record<ToastVariant, React.ReactNode> = {
 interface SingleToastProps {
   item: ToastItem;
   onDismiss: (id: string) => void;
+  phone: boolean;
 }
 
-function SingleToast({ item, onDismiss }: SingleToastProps) {
+function SingleToast({ item, onDismiss, phone }: SingleToastProps) {
   const [visible, setVisible] = useState(false);
   const [progress, setProgress] = useState(100);
   const [dismissing, setDismissing] = useState(false);
@@ -210,10 +218,11 @@ function SingleToast({ item, onDismiss }: SingleToastProps) {
       role="alert"
       aria-live="assertive"
       className={cn(
-        "relative flex w-80 items-start gap-3 overflow-hidden rounded-lg border border-stone-200 bg-white px-4 py-3 shadow-lg transition-all duration-300 ease-out",
+        "relative flex items-start gap-3 overflow-hidden rounded-lg border border-stone-200 bg-white px-4 py-3 shadow-lg transition-all duration-300 ease-out",
+        phone ? "pointer-events-auto w-full max-w-[382px]" : "w-80",
         visible
-          ? "translate-x-0 opacity-100"
-          : "translate-x-8 opacity-0"
+          ? "translate-x-0 translate-y-0 opacity-100"
+          : phone ? "translate-y-4 opacity-0" : "translate-x-8 opacity-0"
       )}
     >
       {/* Icon */}
@@ -249,13 +258,17 @@ function SingleToast({ item, onDismiss }: SingleToastProps) {
 
 // ─── Provider ────────────────────────────────────────────────────────────────
 
-/** `place` = where the messages sit. The phone shell puts them above its tab bar. */
+/** `place` = where the messages sit: "phone" is the /m shell (bottom centre above
+ *  the tab bar, over sheets); any other value is utility classes for desktop. */
 export function ToastProvider({ children, place = "bottom-6 right-6" }: { children: React.ReactNode; place?: string }) {
+  const phone = place === "phone";
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const addToast = useCallback((variant: ToastVariant, message: string) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setToasts((prev) => {
+      // The same message is not stacked while it is still on screen.
+      if (prev.some((t) => t.variant === variant && t.message === message)) return prev;
       const next = [...prev, { id, variant, message, createdAt: Date.now() }];
       // Keep only the most recent MAX_TOASTS
       return next.slice(-MAX_TOASTS);
@@ -295,7 +308,7 @@ export function ToastProvider({ children, place = "bottom-6 right-6" }: { childr
       warnedTruncated.add(path);
       addToast(
         "warning",
-        `Only the newest ${d.cap} records are shown. Use the date range, status or search to find older ones.`,
+        `${listName(path)}: only the newest ${d.cap} records are shown. Use the date range, status or search to find older ones.`,
       );
     };
     window.addEventListener("hookka:list-truncated", onTruncated);
@@ -319,13 +332,15 @@ export function ToastProvider({ children, place = "bottom-6 right-6" }: { childr
     <ToastContext.Provider value={value}>
       {children}
 
-      {/* Portal-style fixed container */}
+      {/* Portal-style fixed container: `place` classes, or bottom centre on the phone */}
       <div
         aria-label="Notifications"
-        className={cn("fixed z-[9999] flex flex-col-reverse gap-2", place)}
+        className={phone ? "pointer-events-none fixed z-[9999] flex flex-col-reverse items-center gap-2" : cn("fixed z-[9999] flex flex-col-reverse gap-2", place)}
+        // Same height as the comms-kit toast (safe area is inside the tab bar variable).
+        style={phone ? { left: 16, right: 16, bottom: aboveTabBar(54) } : undefined}
       >
         {toasts.map((item) => (
-          <SingleToast key={item.id} item={item} onDismiss={removeToast} />
+          <SingleToast key={item.id} item={item} onDismiss={removeToast} phone={phone} />
         ))}
       </div>
     </ToastContext.Provider>

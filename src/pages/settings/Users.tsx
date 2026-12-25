@@ -1044,7 +1044,7 @@ export default function UsersPage() {
     userId: string,
     department: string,
     position: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       await fetch(`/api/users/${encodeURIComponent(userId)}`, {
         method: "PUT",
@@ -1053,8 +1053,10 @@ export default function UsersPage() {
       }).then((res) => {
         if (!res.ok) throw new Error();
       });
+      return true;
     } catch {
       showFlash("err", "Department and position were not saved on the user. Please save again.");
+      return false;
     }
   }
 
@@ -1108,14 +1110,14 @@ export default function UsersPage() {
             );
             return;
           }
-          showFlash("ok", `Details saved for ${aliasExisting.address}`);
           fetchAddresses();
         }
         // The Users grid and the Org Chart read the USER row, not the alias.
         // Always mirror — even when the alias patch was empty, because the user
         // row may still be out of step with it.
-        await mirrorOrgFieldsToUser(target.id, aliasDept, aliasPosition.trim());
+        const mirrored = await mirrorOrgFieldsToUser(target.id, aliasDept, aliasPosition.trim());
         fetchUsers();
+        if (mirrored && Object.keys(patch).length > 0) showFlash("ok", `Details saved for ${aliasExisting.address}`);
         // Apply the role change (security-critical: confirm + verifiedSave
         // read-back). Keep the modal open if it was cancelled/failed so the
         // operator sees the role error and can retry.

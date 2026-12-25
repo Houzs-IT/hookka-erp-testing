@@ -40,6 +40,7 @@ import { StockMatchDialog, type StockMatch, type StockPicks } from "./StockMatch
 import { getCurrentUser } from "@/lib/auth";
 import type { SalesOrder, SOStatus, Customer } from "@/types";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { progressLabel } from "@/lib/order-progress";
 
 type LinkedPO = {
   id: string;
@@ -53,6 +54,8 @@ type LinkedPO = {
   currentDepartment: string;
   completedDate?: string | null;
   completedBy?: string | null;
+  sizeLabel?: string;
+  jobCards?: { departmentCode?: string | null; status?: string | null; completedDate?: string | null }[];
   // Per-line delivery: the DO this PO shipped on + that DO's raw status.
   deliveryDoNo?: string;
   deliveryStatus?: string;
@@ -513,12 +516,7 @@ function OrderProgressCard({
       if (po.completedBy) parts.push(`by ${po.completedBy}`);
       return parts.length ? `Completed ${parts.join(" ")}` : "Completed";
     }
-    if (po.status === "PENDING") return "Not started";
-    if (po.status === "ON_HOLD") return "On hold";
-    if (po.status === "CANCELLED") return "Cancelled";
-    // IN_PROGRESS (or any other active state)
-    const dept = (po.currentDepartment || "").replace(/_/g, " ");
-    return dept ? `In production — ${dept}` : "In production";
+    return progressLabel(po);
   }
 
   return (
@@ -538,6 +536,7 @@ function OrderProgressCard({
                   <span className="text-xs font-medium doc-number text-[#6B5C32] shrink-0">
                     {po.poNo.replace(/-\d+$/, po.itemCategory?.toUpperCase() === "SOFA" ? "" : po.poNo.slice(po.poNo.lastIndexOf("-")))}
                   </span>
+                  <span className="text-xs text-[#1F1D1B] min-w-0 break-words">{[po.productCode, po.sizeLabel].filter(Boolean).join(" · ")}</span>
                   <span className="text-xs text-[#4B5563] min-w-0 break-words">{productionLabel(po)}</span>
                   {po.status !== "COMPLETED" && po.status !== "PENDING" && po.status !== "CANCELLED" && (
                     <span className="text-xs text-[#9CA3AF] shrink-0">{po.progress}%</span>
