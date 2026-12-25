@@ -3136,4 +3136,8 @@ the computer page's data and saves. The shared grid (`components/ui/data-grid.ts
 that explains a page sits behind `components/ui/info-note.tsx`. A page a phone user may not open says so on the page
 (`components/auth/NoAccess.tsx`); the computer still moves them home with a message.
 
+Older phones (iOS 15): `src/lib/old-phones.ts` (first import of `main.tsx`) fills the missing calls, no rule that hides
+or places something may depend on `:has()`, and `tests/phone-old-ios.test.mjs` scans `src/` for both. A phone user with
+the goods-receipt or purchase-invoice right alone gets into Procurement (`src/lib/nav-allowed.ts`).
+
 Not in this section (it ships separately): tablet routing to `/m`.
