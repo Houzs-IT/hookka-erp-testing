@@ -166,7 +166,8 @@ test("Houzs toolbar: date type, From/To, no-date, shortages, export all / curren
 
 test("Production Tracking keeps its columns and only ADDS a Stock column", () => {
   const prod = readFileSync(new URL("../src/pages/production/index.tsx", import.meta.url), "utf8");
-  assert.match(prod, /\}>\("\/api\/mrp\/stock-status"\);/);
+  // The server may answer with its older copy: the sheet asks again.
+  assert.match(prod, /\}>\("\/api\/mrp\/stock-status", undefined, \{ retryStale: true \}\);/);
   assert.match(prod, /key: "stockStatus",\s*label: "Stock",/);
   // Owner 2026-11-25 「只看自己部门的料」: a row reads its own dept's materials only.
   assert.match(prod, /: stockStatus\[`\$\{row\.poId\}\|\$\{row\.wipKey \?\? ""\}\|@\$\{activeTab\}`\];/);
@@ -177,11 +178,11 @@ test("Production Tracking keeps its columns and only ADDS a Stock column", () =>
   assert.match(route(), /app\.get\("\/stock-status"/);
 });
 
-test("stock-status is cached + single-flight so Production Tracking never stacks MRP builds (2026-11-24)", () => {
+test("stock-status is cached and one request refreshes it, so Production Tracking never stacks MRP builds (2026-11-24)", () => {
   const src = route();
   assert.match(src, /const STOCK_STATUS_TTL_S = 600;/);
-  assert.match(src, /if \(!stockStatusInflight\) \{/);
-  assert.match(src, /kv\.put\(STOCK_STATUS_KV_KEY, JSON\.stringify\(body\), \{ expirationTtl: STOCK_STATUS_TTL_S \}\)/);
+  assert.match(src, /claimRefresh\(stockStatusRefreshes, STOCK_STATUS_KV_KEY\)/);
+  assert.match(src, /kv\.put\(STOCK_STATUS_KV_KEY, JSON\.stringify\(body\), \{ expirationTtl: STOCK_STATUS_KEEP_S \}\)/);
 });
 
 test("owner 2026-11-24: an open ROLL line on a MTR fabric is netted at 55 MTR per roll (estimate until GRN)", async () => {
