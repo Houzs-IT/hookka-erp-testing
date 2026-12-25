@@ -30,9 +30,35 @@ import {
   LayoutDashboard,
   Landmark,
   PackageOpen,
+  Activity,
+  BarChart3,
+  Bot,
+  Building2,
+  Calculator,
+  ClipboardCheck,
+  ClipboardList,
+  Clock,
+  CreditCard,
+  BookOpen,
+  Boxes,
+  FileCheck,
+  Layers,
+  List,
+  Presentation,
+  Scale,
+  Scissors,
+  Settings,
+  Ship,
+  ShieldCheck,
+  Tag,
+  Target,
+  TrendingUp,
+  Undo2,
+  Users as UsersIcon,
   type LucideIcon,
 } from "lucide-react";
 import { FINANCE_NAV_GATES } from "./finance-menu";
+import { PRODUCTION_ORDERS_ON } from "../../lib/production-orders-switch.ts";
 
 export type TabKey = "home" | "sales" | "products" | "delivery" | "procure";
 
@@ -109,7 +135,7 @@ export function activeTabFor(pathname: string): TabKey | null {
 export type ModuleLink = {
   label: string;
   icon: LucideIcon;
-  /** Route under /m/*. Phase 2 replaces placeholders with real screens. */
+  /** A phone screen (/m/...), or a computer address: that page opens in full inside the phone frame. */
   path: string;
   /**
    * Optional red count badge (design source: e.g. an unread count on Mail /
@@ -143,6 +169,24 @@ export type ModuleGroup = {
 // dc12 lucide names (megaphone / mail / shopping-cart / users / truck /
 // receipt / wrench / factory / calendar-days / shapes / warehouse / package
 // / shopping-bag / building-2 / hard-hat / wallet / user-plus).
+/** Is this menu row the page being shown? A full page matches its own address only (BOM is not WIP Times); a phone
+ *  screen also matches the records under it. */
+export function isCurrentRow(path: string, current: string): boolean {
+  if (path.includes("?")) return current === path;
+  const here = current.split("?")[0];
+  return here === path || (path.startsWith("/m/") && here.startsWith(`${path}/`));
+}
+
+/** A row for a computer page with no phone screen: gated by the same address as its computer menu row. */
+const page = (label: string, icon: LucideIcon, href: string): ModuleLink => ({ label, icon, path: href, navGate: href });
+/** An accounting tab with no phone screen. */
+const books = (label: string, icon: LucideIcon, tab: string) => page(label, icon, `/accounting?tab=${tab}`);
+
+const DEPARTMENT_ROWS: ModuleLink[] = ([
+  ["Fab Cut", "fab-cut"], ["Fab Sew", "fab-sew"], ["Foam Cutting", "foam-cutting"], ["Foam Bonding", "foam"], ["Fibre", "fibre"],
+  ["Wood Cut", "wood-cut"], ["Framing", "framing"], ["Webbing", "webbing"], ["Upholstery", "upholstery"], ["Packing", "packing"],
+] as const).map(([label, code]) => page(label, ClipboardList, `/production/${code}`));
+
 export const MORE_GROUPS: ModuleGroup[] = [
   {
     title: "Overview",
@@ -150,6 +194,7 @@ export const MORE_GROUPS: ModuleGroup[] = [
       { label: "Dashboard", icon: LayoutDashboard, path: "/m/dashboard", navGate: DASHBOARD_NAV_HREF },
       { label: "Announcements", icon: Megaphone, path: "/m/announcements", navGate: MOBILE_NAV_GATE["announcements"] },
       { label: "Mail Center", icon: Mail, path: "/m/mail-center", navGate: MOBILE_NAV_GATE["mail-center"] },
+      page("Hookka Report", ClipboardCheck, "/daily-report"),
     ],
   },
   {
@@ -159,6 +204,12 @@ export const MORE_GROUPS: ModuleGroup[] = [
       { label: "Delivery Orders", icon: Truck, path: "/m/delivery", navGate: MOBILE_NAV_GATE["delivery"] },
       { label: "Invoices", icon: Receipt, path: "/m/invoices", navGate: MOBILE_NAV_GATE["invoices"] },
       { label: "Customers", icon: Users, path: "/m/customers", navGate: MOBILE_NAV_GATE["customers"] },
+      page("Sales Pipeline", Target, "/leads"),
+      page("Delivery Returns", Undo2, "/delivery-returns"),
+      page("Invoice Price Summary", Receipt, "/invoices/price-summary"),
+      page("Consignment Orders", Package, "/consignment"),
+      page("Consignment Notes", ClipboardList, "/consignment/note"),
+      page("Consignment Returns", Ship, "/consignment/return"),
     ],
   },
   {
@@ -177,7 +228,21 @@ export const MORE_GROUPS: ModuleGroup[] = [
       { label: "Outsource Work", icon: PackageOpen, path: "/m/outsource-issue", navGate: "/production/outsource-issue" },
       { label: "Products", icon: Shapes, path: "/m/products", navGate: MOBILE_NAV_GATE["products"] },
       { label: "Warehouse", icon: Warehouse, path: "/m/warehouse", navGate: MOBILE_NAV_GATE["warehouse"] },
+      page("R&D Maintenance", Wrench, "/rd/maintenance"),
+      page("Quality", ShieldCheck, "/quality"),
+      ...(PRODUCTION_ORDERS_ON ? [page("Production Orders (all)", ClipboardList, "/production/orders")] : []),
       { label: "R&D Projects", icon: FlaskConical, path: "/m/rd", navGate: MOBILE_NAV_GATE["rd"] },
+    ],
+  },
+  { title: "Departments", items: DEPARTMENT_ROWS },
+  {
+    title: "Products & BOM",
+    items: [
+      page("BOM", Layers, "/bom"),
+      page("WIP Times", Clock, "/bom/wip-times"),
+      page("Component Kits", Wrench, "/bom/component-kits"),
+      page("Sofa Combos", Tag, "/maintenance/sofa-combos"),
+      page("CNC Templates", Scissors, "/cnc-templates"),
     ],
   },
   {
@@ -186,8 +251,18 @@ export const MORE_GROUPS: ModuleGroup[] = [
       // Gated like the desktop /inventory page (inventory), Final Batch 5.
       { label: "Inventory", icon: Package, path: "/m/inventory", navGate: "/inventory" },
       { label: "Purchase Orders", icon: ShoppingBag, path: "/m/procurement", navGate: MOBILE_NAV_GATE["procurement"] },
+      // The phone's procurement screen holds these two as its own tabs.
+      { label: "Goods Receipt", icon: ClipboardList, path: "/m/procurement?sec=grn", navGate: "/procurement/grn" },
+      { label: "Purchase Invoices", icon: CreditCard, path: "/m/procurement?sec=pi", navGate: "/procurement/pi" },
+      page("MRP", Layers, "/planning/mrp"),
+      page("Purchase Returns", Undo2, "/purchase-returns"),
+      page("Procurement Reports", BarChart3, "/procurement/reports"),
       { label: "Suppliers", icon: UserSquare, path: "/m/suppliers", navGate: MOBILE_NAV_GATE["suppliers"] },
       { label: "3PL Providers", icon: Truck, path: "/m/logistics" },
+      page("Fabrics", Shapes, "/inventory/fabrics"),
+      page("Stock Value", Calculator, "/inventory/stock-value"),
+      page("Stock Adjustments", Scale, "/inventory/adjustments"),
+      page("Stock Take", ClipboardCheck, "/inventory/stock-take"),
     ],
   },
   {
@@ -198,6 +273,46 @@ export const MORE_GROUPS: ModuleGroup[] = [
       { label: "Finance", icon: Landmark, path: "/m/finance", navGateAny: FINANCE_NAV_GATES },
       // Gated like the desktop Debtor Aging it reads (owner 2026-10-14).
       { label: "Receivables", icon: Wallet, path: "/m/receivables", navGate: "/accounting?tab=ar" },
+      page("Maintenance", Wrench, "/maintenance"),
+    ],
+  },
+  {
+    title: "Accounting",
+    items: [
+      books("Trial Balance", Scale, "tb"),
+      books("General Ledger", BookOpen, "gl"),
+      books("Stock Summary", Boxes, "stock"),
+      books("Receipts", Receipt, "receipts"),
+      books("Journal Entries", BookOpen, "journals"),
+      books("Cash Book", Wallet, "cashbook"),
+      books("Stock Take (Accounts)", Scale, "stocktake"),
+      books("Labour", UsersIcon, "labor"),
+      books("Fixed Assets", Building2, "assets"),
+      books("Contra", Scale, "contra"),
+      books("Self-check", Calculator, "selfcheck"),
+      books("Corrections", BookOpen, "corrections"),
+      books("Debtor List", List, "debtors"),
+      books("AR Invoices", BookOpen, "arinvoices"),
+      page("Credit Notes", Receipt, "/invoices/credit-notes"),
+      page("Debit Notes", Receipt, "/invoices/debit-notes"),
+      books("Creditor List", List, "creditors"),
+      books("AP Invoices", BookOpen, "apinvoices"),
+      books("Supplier Discount", CreditCard, "supplier-discount"),
+      page("e-Invoice", FileCheck, "/invoices/e-invoice"),
+      books("Chart of Accounts", List, "coa"),
+      books("Currency & FX", Wallet, "fx"),
+      books("Stock Mapping", Boxes, "stockmap"),
+      books("Opening Stock", Scale, "openstock"),
+      books("Opening Balance", Scale, "opening"),
+      books("Audit Log", FileCheck, "audit"),
+      books("Accounting Settings", Wrench, "maint"),
+    ],
+  },
+  {
+    title: "Forecasting",
+    items: [
+      page("Forecast P&L", TrendingUp, "/forecast"),
+      page("Board Report", Presentation, "/board-report"),
     ],
   },
   // System — owner 2026-06-28 design v12: User Management is a SUPER_ADMIN
@@ -210,6 +325,14 @@ export const MORE_GROUPS: ModuleGroup[] = [
       { label: "User Management", icon: UserPlus, path: "/m/usermgmt", superAdminOnly: true },
       { label: "Meetings", icon: CalendarDays, path: "/m/meetings" },
       { label: "IT Support", icon: LifeBuoy, path: "/m/it-support" },
+      page("Organisations", Building2, "/settings/organisations"),
+      // Every login's own connections, as in the computer menu.
+      { label: "AI Connector", icon: Bot, path: "/settings/ai-connector" },
+      page("KPI", Target, "/kpi"),
+      page("Agent Console", Bot, "/agents"),
+      { label: "Report Notices", icon: Mail, path: "/settings/email-reports", superAdminOnly: true },
+      { label: "System Health", icon: Activity, path: "/admin/health", superAdminOnly: true },
+      page("Settings", Settings, "/settings"),
     ],
   },
 ];

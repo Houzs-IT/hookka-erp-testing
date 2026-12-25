@@ -26,11 +26,11 @@ test("M6: customer / employee / return links open the existing mobile screen, ne
   assert.equal(toMobilePath("/customers?edit=C-7"), "/m/customers/C-7");
   assert.equal(toMobilePath("/customers/C-7"), "/m/customers/C-7");
   assert.equal(toMobilePath("/customers"), "/m/customers");
-  assert.equal(toMobilePath("/customers/new"), "/m/customers", "a literal sub-route is not an id");
+  assert.equal(toMobilePath("/customers/new"), null, "a literal sub-route is not an id");
   assert.equal(toMobilePath("/employees"), "/m/employees");
-  assert.equal(toMobilePath("/employees/W-1"), "/m/employees");
-  assert.equal(toMobilePath("/delivery-returns/DR-1"), "/m/delivery");
-  assert.equal(toMobilePath("/procurement/grn"), null, "literal desktop sub-routes stay unmapped (pinned by mobile-updates)");
+  assert.equal(toMobilePath("/employees/W-1"), null, "the computer app has no such page");
+  assert.equal(toMobilePath("/delivery-returns/DR-1"), null, "returns have their own full page, not the Delivery list");
+  assert.equal(toMobilePath("/procurement/grn"), "/m/procurement?sec=grn", "goods receipts are a tab of the phone screen");
 });
 
 test("M6: previously mapped links and the unsafe-link rules are unchanged", () => {

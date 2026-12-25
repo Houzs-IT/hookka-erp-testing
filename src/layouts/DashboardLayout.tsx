@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { MissedTargetAlert } from "@/pages/dashboards/MissedTargetAlert";
 import { Navigate, Routes, ScrollRestoration, useLocation } from "react-router-dom";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -14,8 +14,10 @@ import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
 import { DASHBOARD_ROUTE_ELEMENTS } from "@/dashboard-routes";
 import { FloatingChatButton } from "@/components/assistant/FloatingChatButton";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
-import { isPhoneUa, PHONE_ALLOWED_PATHS, prefersDesktop, setPreferDesktop, shouldRedirectToMobile } from "@/lib/prefer-desktop";
+import { isPhoneUa, prefersDesktop, setPreferDesktop, shouldRedirectToMobile } from "@/lib/prefer-desktop";
 import { phoneTargetForDesktopPath } from "@/pages/m/lib/notification-links";
+import { asksFullPage, FULL_PAGE_MARK } from "@/pages/m/lib/phone-screens";
+import { historyIdx, recordEntry } from "@/lib/nav-trail";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
 
 /** Shared settings are saved half a second after the change, often from a page already left: a save that failed is told here. */
@@ -38,10 +40,36 @@ function NewVersionWatcher() {
   return null;
 }
 
+// The phone frame is loaded only when a phone shows a full page, so it stays out of the computer's first download.
+const PhoneFrame = lazy(() => import("@/pages/m/MobileLayout"));
+
+/** A full page on a phone: the computer's own routes inside the phone frame. */
+function PhoneFullPage() {
+  const { pathname } = useLocation();
+  // So the phone's Back may return here (see pages/m/lib/back-target.ts).
+  useEffect(() => {
+    recordEntry(historyIdx(window.history.state), `${pathname}${FULL_PAGE_MARK}`);
+  }, [pathname]);
+  return (
+    <Suspense fallback={<div style={{ minHeight: "100dvh", background: "var(--m-paper, #F6F3EE)" }} />}>
+      <PhoneFrame page={<><SettingsNotSavedWatcher /><Routes>{DASHBOARD_ROUTE_ELEMENTS}</Routes></>} />
+      <ScrollRestoration />
+    </Suspense>
+  );
+}
+
 const SIDEBAR_COLLAPSED_KEY = "hookka:sidebar:collapsed";
 
 export default function DashboardLayout() {
-  const { pathname, search } = useLocation();
+  const { pathname, search, state } = useLocation();
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const onPhone = shouldRedirectToMobile(ua, prefersDesktop());
+  // A phone button may ask for the full page of an address that has its own phone screen; it stays the full page
+  // while the person stays on that address (the page may rewrite its own query without the router state).
+  const asked = asksFullPage(state);
+  const [fullAt, setFullAt] = useState<string | null>(null);
+  if (asked && fullAt !== pathname) setFullAt(pathname);
+  else if (!asked && fullAt !== null && fullAt !== pathname) setFullAt(null);
 
   // Sidebar collapse state lives here (not inside <Sidebar/>) so the main
   // content's left padding can stay synced with the sidebar's actual width.
@@ -95,8 +123,9 @@ export default function DashboardLayout() {
   // 2026-07-16: "開很多頁面還是卡，等過了第一次才順"). One chunk at a time, idle
   // only, skipped on a weak/metered link — see prefetch-routes.ts.
   useEffect(() => {
-    prefetchRoutesWhenIdle();
-  }, []);
+    // A phone opens one page at a time; it does not download the others ahead.
+    if (!onPhone) prefetchRoutesWhenIdle();
+  }, [onPhone]);
 
   // Defer heavy startup work so first paint / page navigation stays responsive.
   // NOTE: We intentionally avoid static-importing `@/pages/bom` here because
@@ -147,19 +176,17 @@ export default function DashboardLayout() {
     };
   }, [pathname]);
 
-  // Phones (incl. foldables) get the dedicated /m mobile app; iPad + desktop
-  // keep this desktop shell (owner 2026-06-28: phones/folds → /m, "iPad 用电脑
-  // 版本"). So the redirect matches phone-class UAs only — iPhone, iPod, and
-  // Android (a folded foldable is phone-width and /m has a fold layout). iPad
-  // is deliberately EXCLUDED: old iPads send "iPad" (no longer matched) and
-  // iPadOS 13+ already reports a "Macintosh" desktop UA — both stay on desktop.
-  // A small *desktop* window also stays on desktop (no mobile UA token). The
-  // worker portal (/worker) is a separate layout and never reaches here. The
-  // early return is AFTER all hooks above (rules-of-hooks safe).
-  // "Open the full desktop app" in /m More lets a phone through for the
-  // session (src/lib/prefer-desktop.ts); it then gets a way back below.
-  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-  if (shouldRedirectToMobile(ua, prefersDesktop()) && !PHONE_ALLOWED_PATHS.includes(pathname)) return <Navigate to={phoneTargetForDesktopPath(pathname, search)} replace />; // D6-H4: keep the record / dashboard tab, not just Home
+  // Phones (incl. foldables) get the phone app; iPad + desktop keep this desktop shell (owner 2026-06-28: phones/folds
+  // → /m, "iPad 用电脑版本"). So this matches phone-class UAs only — iPhone, iPod, and Android; iPad is deliberately
+  // EXCLUDED. A small *desktop* window also stays on desktop. The worker portal (/worker) is a separate layout and never
+  // reaches here. An address with its own phone screen goes there, keeping the record / dashboard tab (D6-H4); every
+  // other address is shown in full inside the phone frame. The early return is AFTER all hooks above.
+  // "Open the full desktop app" in /m More sets a session flag (src/lib/prefer-desktop.ts) and gets the desktop shell,
+  // with a way back below.
+  if (onPhone) {
+    const to = asked || fullAt === pathname ? null : phoneTargetForDesktopPath(pathname, search);
+    return to ? <Navigate to={to} replace /> : <PhoneFullPage />;
+  }
   const phoneOnDesktop = isPhoneUa(ua);
 
   return (

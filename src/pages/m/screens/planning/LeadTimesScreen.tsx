@@ -5,6 +5,7 @@
 // value of a row and no actor, so "from → to" is derived (see
 // ../../lib/planning-leadtimes.ts) and nobody is named.
 // ===========================================================================
+import { FullPageButton } from "../../components/FullPageButton";
 import { useMemo, useState } from "react";
 import { CalendarClock, Monitor } from "lucide-react";
 import { M } from "../../theme";
@@ -25,7 +26,8 @@ export function LeadTimesScreen() {
 
   return (
     <div style={{ padding: "2px 18px 24px" }}>
-      <ViewOnlyNote>View only. Editing lead times, scheduling changes and the auto-schedule setting stay on desktop.</ViewOnlyNote>
+      <ViewOnlyNote>View only. Editing lead times, scheduling changes and the auto-schedule setting are on the full page.</ViewOnlyNote>
+      <FullPageButton to="/planning" label="Open the full Planning page" />
 
       {loading && !lead ? (
         <div style={{ marginTop: 12 }}>

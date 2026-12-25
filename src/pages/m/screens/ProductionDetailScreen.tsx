@@ -17,6 +17,7 @@
 // screen exposes NO stage mutation: "Change stage" only explains and deep-links to
 // the desktop Production board.
 // ===========================================================================
+import { FULL_PAGE_STATE } from "../lib/phone-screens";
 import { failureRole } from "../../../lib/load-failures";
 import { soNumber } from "../lib/so-number";
 import { cardLine, orderInfoRows } from "../lib/production-detail";
@@ -292,7 +293,7 @@ export function ProductionDetailScreen() {
                 color: M.ink,
               }}
             >
-              No Fab Cut job card on this order. On desktop, Fab Cut for a sofa set can sit on a related order in the same
+              No Fab Cut job card on this order. Fab Cut for a sofa set can sit on a related order in the same
               sales order — this screen shows only this order’s cards.
             </div>
           ) : null}
@@ -446,12 +447,12 @@ export function ProductionDetailScreen() {
 
       <Sheet open={showDesk} onClose={() => setShowDesk(false)} title="Change production stage">
         <div style={{ fontSize: 13, lineHeight: 1.5, color: "var(--m-inv-body)" }}>
-          Stage moves are done on the shop floor (worker scans the job card) or on the desktop Production board — so the
-          job cards that follow stay correct. Open the desktop board to change this order’s stage.
+          Stage moves are done on the shop floor (worker scans the job card) or on the Production board, so the job cards
+          that follow stay correct. Open the board to change this order’s stage.
         </div>
         <button
           type="button"
-          onClick={() => navigate("/production")}
+          onClick={() => navigate("/production", { state: FULL_PAGE_STATE })}
           style={{
             width: "100%",
             height: 48,

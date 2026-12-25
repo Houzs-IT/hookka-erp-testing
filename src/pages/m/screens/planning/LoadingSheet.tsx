@@ -8,6 +8,7 @@
 // (each opens its production order); a past day shows the produced hours
 // only — the per-worker breakdown stays on desktop.
 // ===========================================================================
+import { FullPageButton } from "../../components/FullPageButton";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, X } from "lucide-react";
 import { Sheet } from "../../components";
@@ -158,7 +159,7 @@ export function LoadingSheet({
             {selIsPast ? (
               <div style={{ background: M.card, borderRadius: 14, padding: "13px 14px", fontSize: 13, color: DL.body, lineHeight: 1.5, boxShadow: SHADOW_MENU }}>
                 Produced <b style={{ color: M.raisin }}>{hoursLabel(selected.minutes)}</b>
-                {hasCap ? ` against ${hoursLabel(data.dailyCapacityMinutes)}/day` : ""}. Per-worker and per-job breakdown for past days is on desktop.
+                {hasCap ? ` against ${hoursLabel(data.dailyCapacityMinutes)}/day` : ""}. <br /><FullPageButton to="/planning" label="Per worker and job" />
               </div>
             ) : jobs.length === 0 ? (
               <div style={{ background: M.card, borderRadius: 14, padding: 18, textAlign: "center", fontSize: 13, color: M.ink, boxShadow: SHADOW_MENU }}>No jobs due this day.</div>

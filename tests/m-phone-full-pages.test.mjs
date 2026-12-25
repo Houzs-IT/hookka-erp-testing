@@ -1,0 +1,130 @@
+// Every computer address opens on a phone: either its own /m screen (by exact address, records by pattern) or the full
+// page inside the phone frame. The menu lists a full page only for people who may open it; Back never loops.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { phoneScreenFor, FULL_PAGE_SECTIONS, fullPageParent, FULL_PAGE_MARK } from "../src/pages/m/lib/phone-screens.ts";
+import { noticeTarget, toMobilePath } from "../src/pages/m/lib/notification-links.ts";
+import { mobileParent, resolveBack } from "../src/pages/m/lib/back-target.ts";
+import { isCurrentRow, MORE_GROUPS, visibleModuleGroups, withRoleGates } from "../src/pages/m/nav.ts";
+import { hiddenNavPrefixes } from "../src/api/lib/nav-permissions.ts";
+
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const ROUTES = [...new Set([...read("src/dashboard-routes.tsx").matchAll(/path: '(\/[^']*)'/g)].map((m) => m[1]))];
+const sample = (route) => route.replace(/\/production\/:id$/, "/production/pord-1").replace(/\/procurement\/grn\/:id$/, "/procurement/grn/grn-1").replace(/\/procurement\/pi\/:id$/, "/procurement/pi/pi-1").replace(/:\w+/g, "x-1").replace(/\/\*$/, "/x-1");
+
+// Route → phone screen. A route missing here opens the full page; adding one is a decision, not a prefix accident.
+const PHONE = {
+  "/dashboard": "/m", "/dashboard-experimental": "/m", "/sales": "/m/sales", "/sales/:id": "/m/sales/x-1",
+  "/service-order": "/m/serviceorders", "/service-order/create": "/m/serviceorders/sv/new", "/service-order/:id": "/m/serviceorders/sv/x-1",
+  "/service-order/:id/edit": "/m/serviceorders/sv/x-1/edit", "/production": "/m/production", "/production/outsource-issue": "/m/outsource-issue",
+  "/production/:id": "/m/production/pord-1", "/delivery": "/m/delivery", "/delivery/:id": "/m/delivery/x-1", "/invoices": "/m/invoices",
+  "/invoices/:id": "/m/invoices/x-1", "/procurement": "/m/procurement", "/procurement/:id": "/m/procurement/x-1",
+  "/procurement/grn": "/m/procurement?sec=grn", "/procurement/grn/:id": "/m/procurement/grn-1", "/procurement/maintenance": "/m/suppliers",
+  "/procurement/pi": "/m/procurement?sec=pi", "/procurement/pi/:id": "/m/procurement/pi-1", "/suppliers/:id": "/m/suppliers/x-1",
+  "/inventory": "/m/inventory", "/products": "/m/products", "/customers": "/m/customers", "/employees": "/m/employees",
+  "/warehouse": "/m/warehouse", "/accounting": "/m/finance/overview", "/planning": "/m/planning", "/service-cases": "/m/servicecases",
+  "/service-cases/:id": "/m/servicecases/x-1", "/service-orders": "/m/serviceorders", "/service-orders/:id": "/m/serviceorders/x-1",
+  "/rd": "/m/rd", "/rd/:id": "/m/rd/x-1", "/finance-dashboard": "/m/finance/dashboard", "/notifications": "/m/updates",
+  "/announcements": "/m/announcements", "/mail-center": "/m/mail-center", "/mail-center/:id": "/m/mail-center/x-1",
+  "/settings/users": "/m/usermgmt", "/it-support": "/m/it-support", "/meetings": "/m/meetings",
+};
+
+test("every computer address has a phone screen or opens the full page", () => {
+  assert.ok(ROUTES.length > 110, `read ${ROUTES.length} routes`);
+  for (const route of ROUTES) {
+    assert.equal(phoneScreenFor(sample(route)), PHONE[route] ?? null, route);
+    assert.ok(FULL_PAGE_SECTIONS.has(route.split("/")[1]), `notices can open ${route}`);
+  }
+  for (const route of Object.keys(PHONE)) assert.ok(ROUTES.includes(route), `${route} is still a computer address`);
+});
+
+test("a prefix never claims a page: the look-alikes stay full pages", () => {
+  for (const p of ["/inventory/stock-take", "/inventory/fabrics", "/production/fab-cut", "/invoices/price-summary", "/invoices/credit-notes", "/delivery-returns", "/delivery-returns/dr-1", "/planning/mrp", "/bom", "/procurement/create", "/procurement/grn/create", "/procurement/pi/create", "/sales/create", "/sales/x-1/edit", "/rd/maintenance", "/reports/daily", "/settings/ai-connector"]) {
+    assert.equal(phoneScreenFor(p), null, p);
+  }
+  assert.equal(phoneScreenFor("/accounting", "?tab=tb"), null);
+  assert.equal(phoneScreenFor("/accounting", "?tab=ap"), "/m/finance/creditors");
+  assert.equal(phoneScreenFor("/accounting", "?tab=payments&pv=pv-9"), "/m/finance/vouchers/pv-9");
+  assert.equal(phoneScreenFor("/procurement/maintenance", "?tab=price-comparison"), null);
+  assert.equal(phoneScreenFor("/"), "/m");
+});
+
+test("a notice opens the phone screen, else the full page, and never an unsafe or unknown address", () => {
+  assert.equal(noticeTarget("/sales/so-1"), "/m/sales/so-1");
+  assert.equal(noticeTarget("/planning/mrp"), "/planning/mrp");
+  assert.equal(noticeTarget("/delivery-returns/dr-1"), "/delivery-returns/dr-1");
+  assert.equal(noticeTarget("/reports/daily?date=2026-01-02"), "/reports/daily?date=2026-01-02");
+  for (const bad of ["//evil.example", "https://evil.example/x", "javascript:alert(1)", "/bom/../admin", "/login", "/worker/pay", "/nothing-here", "", null]) {
+    assert.equal(noticeTarget(bad), null, String(bad));
+  }
+  assert.equal(toMobilePath("/planning/mrp"), null);
+});
+
+const allowedFor = (perms) => {
+  const hidden = hiddenNavPrefixes(new Set(perms));
+  return (href) => { const path = (href || "").split("?")[0]; return !hidden.some((p) => path === p || path.startsWith(`${p}/`)); };
+};
+const rows = (perms, role = "STAFF") => withRoleGates(visibleModuleGroups(allowedFor(perms)), role).flatMap((g) => g.items);
+
+test("the phone menu has a way to every computer menu page", () => {
+  const sidebar = read("src/components/layout/sidebar.tsx");
+  const hrefs = [...new Set([...sidebar.matchAll(/(?:href: |href: \n\s*)"(\/[^"]*)"/g)].map((m) => m[1]))];
+  assert.ok(hrefs.length > 90, `read ${hrefs.length} menu links`);
+  const paths = new Set(MORE_GROUPS.flatMap((g) => g.items).map((i) => i.path));
+  for (const href of hrefs) {
+    if (href === "/production/orders") continue; // the row is switched on with the computer's (production-orders-switch)
+    const [path, query] = href.split("?");
+    const phone = phoneScreenFor(path, query ? `?${query}` : "");
+    const reachable = phone ? [...paths].some((p) => phone === p || phone.startsWith(`${p.split("?")[0]}/`)) || ["/m", "/m/updates"].includes(phone) : paths.has(href);
+    assert.ok(reachable, `${href} -> ${phone ?? "full page"} has no phone menu row`);
+  }
+});
+
+test("a full page is listed only for people who may open it", () => {
+  const paths = (perms, role) => rows(perms, role).map((i) => i.path);
+  const sales = paths(["sales-orders:read", "invoices:read", "notifications:read"]);
+  assert.ok(sales.includes("/invoices/price-summary"));
+  for (const p of ["/planning/mrp", "/accounting?tab=tb", "/inventory/stock-take", "/production/fab-cut", "/quality", "/settings/email-reports", "/admin/health"]) assert.ok(!sales.includes(p), p);
+  const buyer = paths(["scheduling:read", "mrp:read", "purchase-orders:read", "grn:read"]);
+  assert.ok(buyer.includes("/planning/mrp") && buyer.includes("/m/procurement?sec=grn"));
+  assert.ok(!buyer.includes("/m/procurement?sec=pi"));
+  assert.ok(paths(["*"], "SUPER_ADMIN").includes("/admin/health"));
+  assert.ok(!paths(["*"], "MANAGER").includes("/admin/health"));
+});
+
+test("Back from a full page: history when the last page was a phone page, else its list or the menu", () => {
+  assert.equal(fullPageParent("/planning/mrp"), "/planning");
+  assert.equal(fullPageParent("/planning/dept/framing"), "/planning");
+  assert.equal(fullPageParent("/procurement/grn/create"), "/procurement/grn");
+  assert.equal(fullPageParent("/consignment/cn-1/edit"), "/consignment/cn-1");
+  assert.equal(fullPageParent("/products/p-1/bom"), "/m/products/p-1");
+  assert.equal(fullPageParent("/admin/health"), "/m/more");
+  assert.equal(fullPageParent("/quality"), "/m/more");
+  assert.equal(mobileParent("/inventory/stock-take"), "/inventory");
+  // a parent that is itself a computer address with a phone screen is redirected there, so it cannot come back here
+  assert.equal(phoneScreenFor("/inventory"), "/m/inventory");
+  assert.deepEqual(resolveBack({ idx: 2, previousPath: "/m/sales", pathname: "/quality" }), { kind: "history" });
+  assert.deepEqual(resolveBack({ idx: 2, previousPath: `/quality${FULL_PAGE_MARK}`, pathname: "/m/sales/so-1" }), { kind: "history" });
+  assert.deepEqual(resolveBack({ idx: 2, previousPath: "/login", pathname: "/quality" }), { kind: "replace", to: "/m/more" });
+  assert.deepEqual(resolveBack({ idx: 0, previousPath: null, pathname: "/planning/mrp" }), { kind: "replace", to: "/planning" });
+});
+
+test("the computer shell shows a full page inside the phone frame, loaded only on a phone", () => {
+  const layout = read("src/layouts/DashboardLayout.tsx");
+  assert.match(layout, /const PhoneFrame = lazy\(\(\) => import\("@\/pages\/m\/MobileLayout"\)\)/);
+  assert.doesNotMatch(layout, /import MobileLayout from/);
+  assert.match(layout, /<SettingsNotSavedWatcher \/><Routes>\{DASHBOARD_ROUTE_ELEMENTS\}<\/Routes>/);
+  assert.match(layout, /return to \? <Navigate to=\{to\} replace \/> : <PhoneFullPage \/>;/);
+  const frame = read("src/pages/m/components/FullPageFrame.tsx");
+  assert.match(frame, /data-theme="light"/);
+  assert.match(frame, /onBack=\{\(\) => goBack\(\)\}/);
+});
+
+test("the menu marks the row of the page shown, and only that one", () => {
+  assert.ok(isCurrentRow("/accounting?tab=tb", "/accounting?tab=tb"));
+  assert.ok(!isCurrentRow("/accounting?tab=tb", "/accounting?tab=gl"));
+  assert.ok(isCurrentRow("/bom", "/bom"));
+  assert.ok(!isCurrentRow("/bom", "/bom/wip-times"), "BOM is not WIP Times");
+  assert.ok(isCurrentRow("/m/sales", "/m/sales/so-1"));
+});
