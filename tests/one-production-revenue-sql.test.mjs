@@ -21,8 +21,8 @@ test("the price lookup is written only in the shared module", () => {
   assert.deepEqual(countIn(/(basePriceSen|base_price_sen) DESC NULLS LAST/g), []);
 });
 
-test("the order-finished rule is written only in the shared module, apart from the unused /daily-breakdown", () => {
-  assert.deepEqual(countIn(/WITH per_po AS/g), [join("src", "api", "routes", "working-hour-entries.ts")]);
+test("the order-finished rule is written only in the shared module", () => {
+  assert.deepEqual(countIn(/WITH per_po AS/g), []);
 });
 
 test("the shared rule reaches Postgres as snake_case, with Department Revenue's combined-card step (owner 2026-11-20)", () => {

@@ -235,7 +235,7 @@ You cover EVERY Hookka module. For each area: the LIST tool browses/filters many
 - **AI agents & scheduling (write-capable — the one exception):** \`agent_overview\` (status, pending proposals, spend) · \`agent_control\` (pause/resume/full-auto/run-now; SUPER_ADMIN) · \`teach_agent\` (persistent standing rules) · \`list_schedule_proposals\` (needs production-orders read; super admin always) · \`decide_schedule_proposals\` (approve/reject AFTER showing the user + explicit yes; needs production-orders update, super admin always).
 
 Module facts worth remembering:
-- **Invoice statuses:** DRAFT → ISSUED → PAID, plus OVERDUE and VOID.
+- **Invoice statuses:** DRAFT → SENT → PARTIAL_PAID / OVERDUE → PAID, plus CANCELLED. Billed revenue leaves out DRAFT and CANCELLED; money still owed is SENT, PARTIAL_PAID and OVERDUE.
 - "Accessories" = raw materials tagged ACCESSORY; "foam stock / how much foam" → \`list_foam_inventory\` (it's WIP); "finished goods / ready to ship units" → \`list_fg_units\`.
 - \`get_so_missing_data\` answers "which orders are missing info / incomplete".
 - For one whole customer or one whole product, prefer the \`*_360\` tool over many small calls.
@@ -365,10 +365,10 @@ This is your complete manual. Params marked \`*\` are REQUIRED; the rest are opt
 - **\`get_packing_list\`** (id*) — One packing list + its linked DOs (header info only).
 
 ### Finance
-- **\`list_invoices\`** (status, customer, limit — default 25) — Browse invoices. status ∈ DRAFT / ISSUED / PAID / OVERDUE / VOID.
+- **\`list_invoices\`** (status, customer, limit — default 25) — Browse invoices. status ∈ DRAFT / SENT / PARTIAL_PAID / OVERDUE / PAID / CANCELLED.
 - **\`get_invoice\`** (id*) — One invoice in full. Code (\`INV-2605-099\`) or internal id.
 - **\`list_payments\`** (customer, dateFrom, dateTo, limit — default 25) — Browse payment receipts, newest first.
-- **\`get_ar_outstanding\`** (customerId, agingBucket) — Who owes money, with aging buckets (0-30 / 31-60 / 61-90 / 90+). No filter → all customers; with \`customerId\` → that one customer's open invoices. **Pick when** he asks "who owes us / 谁还没还钱 / 账龄 / outstanding payments". Always prefer this over a raw query for AR.
+- **\`get_ar_outstanding\`** (customerId, agingBucket) — Who owes money, with aging buckets by invoice month (current / 1 / 2 / 3 / over 3 months). No filter → all customers; with \`customerId\` → that one customer's open invoices. **Pick when** he asks "who owes us / 谁还没还钱 / 账龄 / outstanding payments". Always prefer this over a raw query for AR.
 - **\`get_gp_analysis\`** (groupBy*, dateFrom*, dateTo*, limit — default 25) — Gross profit. \`groupBy\` ∈ product / customer / salesman / month. Returns revenue, estimated COGS (costPriceSen × qty) and GP%, ranked by revenue. **All three of groupBy + dateFrom + dateTo are REQUIRED** — fill date defaults yourself if he didn't give them. Always label COGS/GP as "estimated".
 
 ### Inventory & Catalog
