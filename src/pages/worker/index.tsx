@@ -42,6 +42,7 @@ import { OutsourceTaskTile } from "./outsource-task-tile";
 import { fmtHours } from "./hours-model";
 import { ask, isLastAsked, replyOrder, takeUnlessOlder } from "./reply-order";
 import { deptLabel } from "@/lib/status-labels";
+import { prefetchWorkerScanWhenIdle } from "@/lib/prefetch-routes";
 
 // workerFetch handles auth + 401 redirect, but we still want runtime-typed
 // JSON parsing on top — cast through a passthrough envelope schema.
@@ -480,6 +481,7 @@ function capturePunchPhoto(): Promise<string | null> {
 
 // ============================================================
 export default function WorkerHomePage() {
+  useEffect(prefetchWorkerScanWhenIdle, []);
   const t = useT();
   // Worker's chosen portal language — drives which translation of each
   // announcement we show (localizeAnnouncement falls back to the original).

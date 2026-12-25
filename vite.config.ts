@@ -42,6 +42,31 @@ function stripCrossorigin(): Plugin {
 // as a `codeSplitting` group's `name()`. See the codeSplitting block below for
 // why the API had to change.
 // ───────────────────────────────────────────────────────────────────────────
+// The worker phone's Home and Scan screens with what they load, listed for the
+// service worker (public/sw.js) to cache after a deploy.
+function workerAssets(): Plugin {
+  const screens = /[\\/]src[\\/](layouts[\\/]WorkerLayout|pages[\\/]worker[\\/](index|scan))\.tsx$/
+  return {
+    name: 'worker-assets',
+    generateBundle(_options, bundle) {
+      const files = new Set<string>()
+      const add = (file: string) => {
+        const chunk = bundle[file]
+        if (!chunk || chunk.type !== 'chunk' || files.has(file)) return
+        files.add(file)
+        chunk.imports.forEach(add)
+      }
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk' || !screens.test(chunk.facadeModuleId ?? '')) continue
+        add(chunk.fileName)
+        // jsQR and ZXing, which the Scan screen loads when the camera opens.
+        chunk.dynamicImports.forEach(add)
+      }
+      this.emitFile({ type: 'asset', fileName: 'worker-assets.json', source: JSON.stringify([...files].map((f) => `/${f}`)) })
+    },
+  }
+}
+
 function vendorChunkOf(id: string): string | undefined {
   if (!id.includes('node_modules')) return
   // Split react-vendor into 3 parallel chunks (owner 2026-06-29: the
@@ -67,6 +92,10 @@ function vendorChunkOf(id: string): string | undefined {
     id.includes('node_modules/react-router/')
   ) {
     return 'react-router'
+  }
+  // Its own chunk: the worker Scan screen loads it only without a native detector.
+  if (id.includes('node_modules/jsqr/')) {
+    return 'jsqr'
   }
   if (id.includes('node_modules/recharts/') || id.includes('node_modules/d3-')) {
     return 'charts'
@@ -109,7 +138,7 @@ export default defineConfig({
   define: {
     __BUILD_ID__: JSON.stringify(Date.now().toString(36)),
   },
-  plugins: [react(), tailwindcss(), stripCrossorigin()],
+  plugins: [react(), tailwindcss(), stripCrossorigin(), workerAssets()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

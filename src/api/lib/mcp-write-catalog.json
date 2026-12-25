@@ -18137,6 +18137,20 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
+   "tier": "never",
+   "reason": "worker phone app (worker PIN token), not an office login"
+  },
+  {
+   "method": "POST",
+   "path": "/api/worker/work-order/complete",
+   "module": "worker",
+   "file": "src/api/routes/work-orders.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
    "deletesRows": {
     "tables": [
      "work_order_scans"

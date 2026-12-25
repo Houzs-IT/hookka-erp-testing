@@ -37,7 +37,7 @@ type RumEvent =
   | {
       kind: "perf";
       route: string;
-      metric: "longtask" | "lcp" | "fcp" | "nav" | "ttfb";
+      metric: "longtask" | "lcp" | "fcp" | "nav" | "ttfb" | (string & {});
       value: number;
       ts: number;
     }
@@ -123,6 +123,13 @@ const RUM_ENDPOINT = "/api/fe-rum/event";
 // time on the wire — it spent it in a frozen tab (phone screen lock). 60s gives
 // generous slack for slow abort settling while still excluding sleep artifacts.
 const MAX_PLAUSIBLE_CALL_MS = 60_000;
+
+/** One measured time of a screen step; p50 / p95 per (route, metric) show on
+ *  the health page (/api/admin/health/fe-perf). */
+export function reportPerf(metric: string, value: number): void {
+  if (!Number.isFinite(value) || value < 0 || value > 120_000) return;
+  pushEvent({ kind: "perf", route: currentRoute(), metric: metric.slice(0, 32), value: Math.round(value), ts: Date.now() });
+}
 
 /**
  * Record one /api/* call's timing. Called by src/lib/api-client.ts after

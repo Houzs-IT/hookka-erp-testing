@@ -979,7 +979,15 @@ app.get("/scan-lookup", async (c) => {
     console.warn("[scan-lookup] response build failed:", e);
     return c.json({ success: true, data: [] });
   }
-  return c.json({ success: true, data });
+  // The wrong-department check's answer comes along, so the phone asks once.
+  // Without it the phone asks GET /current-dept itself.
+  let currentDept: string | undefined;
+  try {
+    currentDept = await getCurrentDeptForWorker(c.var.DB, auth.workerId, todayYmd(), auth.worker.departmentCode);
+  } catch (e) {
+    console.warn("[scan-lookup] current department not read:", e);
+  }
+  return c.json({ success: true, data, currentDept });
 });
 
 // ============================================================

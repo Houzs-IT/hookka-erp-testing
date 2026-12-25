@@ -63,7 +63,6 @@ async function consumeRmForScannedJc(
   }
 }
 import { resolveWorkerToken } from "./worker-auth";
-import { workerCoversDept } from "../../lib/worker";
 import { requirePermission } from "../lib/rbac";
 import { type SequenceCard } from "../lib/sequence-lock";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
@@ -151,7 +150,7 @@ import type {
 } from "./production-orders/_helpers";
 import { todayYmdMY, mytWallClock } from "../../lib/utils";
 import { checkWorkerScanGate, loadWorkersAtDept, PIC2_NOT_READY } from "../lib/scan-gate";
-import { resolveSewingScope } from "../lib/sewing-scope";
+import { resolveSewingScope, sharedScanDept } from "../lib/sewing-scope";
 import {
   checkIssueHandover,
   closeHeldIssuesWhenDone,
@@ -3021,23 +3020,6 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // Resolve the scanning SECTION → target department. Cut+Sew workers (女部)
   // cross within their section, so anyone covering FAB_SEW or FAB_CUT (and NOT
   // upholstery) is the Sewing side; an UPHOLSTERY worker is the Upholstery side.
-  let deptCodes: string[] = [];
-  try {
-    const arr = worker.departmentCodes ? JSON.parse(worker.departmentCodes) : null;
-    if (Array.isArray(arr)) {
-      deptCodes = arr.filter(
-        (x): x is string => typeof x === "string" && x.length > 0,
-      );
-    }
-  } catch {
-    /* fall back to single code below */
-  }
-  if (deptCodes.length === 0 && worker.departmentCode) {
-    deptCodes = [worker.departmentCode];
-  }
-  const wk = { departmentCode: worker.departmentCode, departmentCodes: deptCodes };
-  const isSewSection =
-    workerCoversDept(wk, "FAB_SEW") || workerCoversDept(wk, "FAB_CUT");
   // Wei Siang 2026-06-08: the floor splits into a Sewing section (Fabric Cutting
   // + Fabric Sewing) and "everyone else". A shared compartment sticker completes
   // FAB_SEW when a Sewing-section worker scans it; ANY OTHER worker (Upholstery,
@@ -3049,9 +3031,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // Foam, …) completes UPHOLSTERY. It NEVER auto-jumps to Upholstery just
   // because FAB_SEW is already done — a sew scan on a full/finished card now
   // reports "already done / full", not a silent jump to the next department.
-  const targetDept: "FAB_SEW" | "UPHOLSTERY" = isSewSection
-    ? "FAB_SEW"
-    : "UPHOLSTERY";
+  const targetDept = sharedScanDept(worker);
   const targetDeptLabel =
     targetDept === "FAB_SEW" ? "Fabric Sewing" : "Upholstery";
 

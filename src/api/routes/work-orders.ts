@@ -16,6 +16,7 @@ import { emitAudit } from "../lib/audit";
 import { freshReads } from "../lib/db-reads";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { requirePermission } from "../lib/rbac";
+import { completeStickerBatch } from "../lib/scan-batch";
 import { loadWorkersAtDept } from "../lib/scan-gate";
 import { invalidateOrderCascadeSnapshots } from "../lib/snapshot";
 import { SPARE_DEPT_NAMES, spareDeptName } from "../lib/spare-wip";
@@ -396,6 +397,12 @@ app.post("/bulk", async (c) => {
 // The worker's phone. /api/worker/* has no office session: the token decides.
 // ---------------------------------------------------------------------------
 const worker = new Hono<Env>();
+// A list of scanned stickers ({ stickers }) completes through the same address.
+// It is scanning, not Production Orders, so it stands before the switch.
+worker.post("/complete", async (c, next) => {
+  const { stickers } = await readBody(c);
+  return stickers === undefined ? next() : completeStickerBatch(c, stickers);
+});
 worker.use("*", switchedOn);
 worker.use("*", fresh);
 

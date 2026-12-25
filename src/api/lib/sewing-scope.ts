@@ -1,3 +1,4 @@
+import { workerCoversDept } from "../../lib/worker";
 import { freshFirst } from "./worker-penalties";
 
 export interface SewingScope {
@@ -45,4 +46,19 @@ export async function resolveSewingScope(
     wipKey: wipKey ?? null,
     pieceNo: pieceNo ?? null,
   };
+}
+
+/** Which half of a shared Sew / Upholstery sticker this worker completes: the
+ *  sewing section (Fab Cut + Fab Sew) does Fab Sew, everybody else Upholstery. */
+export function sharedScanDept(worker: { departmentCode: string | null; departmentCodes: string | null }): "FAB_SEW" | "UPHOLSTERY" {
+  let codes: string[] = [];
+  try {
+    const arr = worker.departmentCodes ? JSON.parse(worker.departmentCodes) : null;
+    if (Array.isArray(arr)) codes = arr.filter((x): x is string => typeof x === "string" && x.length > 0);
+  } catch {
+    /* fall back to the single code below */
+  }
+  if (codes.length === 0 && worker.departmentCode) codes = [worker.departmentCode];
+  const wk = { departmentCode: worker.departmentCode, departmentCodes: codes };
+  return workerCoversDept(wk, "FAB_SEW") || workerCoversDept(wk, "FAB_CUT") ? "FAB_SEW" : "UPHOLSTERY";
 }
