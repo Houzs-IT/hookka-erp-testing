@@ -31,6 +31,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { formatCurrency } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCachedJson, isUnknownOutcome } from "@/lib/cached-fetch";
+import { FrameCard, FrameTiles } from "@/components/ui/frame-card";
 import { OcrAccuracyCard } from "./OcrAccuracyCard";
 import { DeptRevenueCard, CatToggle } from "./DeptRevenueCard";
 import { pickCat, type RevCat, type RevenueSplitResp } from "./revenue-split";
@@ -720,6 +721,13 @@ export type CommandCenterSection =
   | "kpis" | "dailyReport" | "revenue" | "plantLoad" | "deptRevenue" | "pipeline" | "efficiency"
   | "customers" | "topSellers" | "fabric" | "deptBacklog" | "purchasing" | "ocr";
 
+const KPI_NAMES = ["Sales", "Invoices", "Pending Delivery", "Outstanding"];
+const SECTION_TITLES: Record<Exclude<CommandCenterSection, "kpis">, string> = {
+  dailyReport: "Daily Report", revenue: "Revenue", plantLoad: "Plant Load", deptRevenue: "Department Revenue",
+  pipeline: "Order Pipeline", efficiency: "Worker Efficiency", customers: "Sales by Customer & Month",
+  topSellers: "Top Sellers", fabric: "Fabric", deptBacklog: "Department Backlog", purchasing: "Purchasing", ocr: "OCR Accuracy",
+};
+
 /**
  * Merged dashboard (owner 2026-10-16/17): the owner's favourite cards are these
  * Command Center cards, so the tabbed dashboard embeds them as they are
@@ -1165,8 +1173,20 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
   // and fast. While it resolves, show a layout-shaped skeleton instead of a
   // bare centred string, so the page never flashes empty.
   if (overviewLoading) {
-    // Embedded: one card-sized placeholder, not a whole-page skeleton per embed.
-    if (embed) return <Skeleton className="h-40 w-full rounded-xl" />;
+    // Embedded: each asked-for card with its real title, not a whole page per embed.
+    if (embed) {
+      return (
+        <div className="space-y-5">
+          {embed.sections.map((s) =>
+            s === "kpis" ? (
+              <FrameTiles key={s} labels={KPI_NAMES} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 max-[360px]:grid-cols-1" />
+            ) : (
+              <FrameCard key={s} title={SECTION_TITLES[s]} />
+            ),
+          )}
+        </div>
+      );
+    }
     // The frame and the tile names are real text; only the figures are grey.
     return (
       <div className="space-y-5">
@@ -1176,7 +1196,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
           <h1 className="text-[26px] font-[800] tracking-[-0.5px] text-[#1F1D1B] mt-1">Command Center</h1>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 max-[360px]:grid-cols-1">
-          {["Sales", "Invoices", "Pending Delivery", "Outstanding"].map((label) => (
+          {KPI_NAMES.map((label) => (
             <div key={label} className="rounded-xl border border-[#E2DDD8] bg-white p-4 space-y-3">
               <p className="text-xs font-semibold text-[#6B7280]">{label}</p>
               <Skeleton height={28} width="55%" />

@@ -44,7 +44,7 @@ The homepage **Command Center** at `/dashboard`: a KPI rail (Sales Â· Invoices Â
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `DashboardBPage` | `src/pages/dashboard-b/index.tsx:729` | Main component: staged fetches, useMemos, all JSX |
+| `DashboardBPage` | `src/pages/dashboard-b/index.tsx:738` | Main component: staged fetches, useMemos, all JSX |
 | `KTile` | `src/pages/dashboard-b/index.tsx:450` | The KPI card used by the four Command Center cards |
 | `Spark` / `DeltaChip` | `src/pages/dashboard-b/index.tsx:405 / 432` | Sparkline + delta-% chip |
 | `SectionRowsSkeleton` | `src/pages/dashboard-b/index.tsx:534` | Per-section loading placeholder |

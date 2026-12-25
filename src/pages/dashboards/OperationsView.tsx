@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { FrameCard } from "@/components/ui/frame-card";
 import { Card, CardContent } from "@/components/ui/card";
 import { fmtN, dayLabel, periodLabel, type Period, type OpsSub } from "./dashboard-shared-lib";
 import { LiveBadge } from "./dashboard-shared";
@@ -75,10 +76,7 @@ export function OperationsView({
     return { all, negative: all.filter((m) => m.balanceQty < 0).length, zero: all.filter((m) => m.balanceQty === 0).length };
   }, [inventory?.materialShortage]);
 
-  if (loading) {
-    return <div className="py-16 text-center text-sm text-[#6B7280]">Loading…</div>;
-  }
-  if (error || !data?.success) {
+  if (!loading && (error || !data?.success)) {
     return (
       <Card className="border-[#F0D9AE] bg-[#FDF3E4]">
         <CardContent className="p-3 text-sm text-[#B5701A]">
@@ -93,7 +91,7 @@ export function OperationsView({
     <div className="space-y-4 max-md:space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold text-[#1F1D1B]">Operations</h2>
-        <LiveBadge live={prodLive && invLive} />
+        {!loading && <LiveBadge live={prodLive && invLive} />}
         {!period.day && <span className="text-xs text-[#6B7280]">{periodLabel(period)}</span>}
         {period.day && (
           <button
@@ -127,10 +125,10 @@ export function OperationsView({
             </div>
 
             <div id="ops-overdue" className="scroll-mt-48">
-              <OverdueOrdersList orders={production?.orders ?? []} />
+              {loading ? <FrameCard title="Overdue production orders" /> : <OverdueOrdersList orders={production?.orders ?? []} />}
             </div>
             <div id="ops-due-soon" className="scroll-mt-48">
-              <DueSoonWorklist orders={production?.dueSoon3Days ?? []} />
+              {loading ? <FrameCard title="Due soon" /> : <DueSoonWorklist orders={production?.dueSoon3Days ?? []} />}
             </div>
 
         </>
@@ -145,11 +143,11 @@ export function OperationsView({
 
       {sub === "production" && (
         <>
-          <CostingPanel period={period} costByDay={production?.productionCost?.byDay ?? []} onPeriodChange={onPeriodChange} />
+          {loading ? <FrameCard title="Costing vs production revenue" /> : <CostingPanel period={period} costByDay={production?.productionCost?.byDay ?? []} onPeriodChange={onPeriodChange} />}
           <ProductionDailyPanels period={period} sub="plan" onPeriodChange={onPeriodChange} />
           <PurchasingPanel period={period} />
           <CommandCenterSections period={period} sections={["fabric"]} />
-          <button
+          {loading ? <FrameCard title="Material shortage" rows={1} /> : <button
             id="ops-shortage"
             type="button"
             onClick={() => setShortOpen(true)}
@@ -160,7 +158,7 @@ export function OperationsView({
               <span className="text-[#9CA3AF]"> · {fmtN(shortage.zero)} more at exactly zero (mostly not in use)</span>
             </span>
             <span className="text-xs font-semibold text-[#6B5C32]">View list ›</span>
-          </button>
+          </button>}
           {shortOpen && (
             <DashModal title="Material shortage" subtitle="Below zero first, then items at exactly zero · min stock is not set on raw materials, so this is a balance check" onClose={() => setShortOpen(false)}>
               <div className="max-h-[60vh] overflow-y-auto">

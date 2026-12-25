@@ -34,6 +34,8 @@ import { useToast } from "@/components/ui/toast";
 import { responseErrorMessage } from "@/lib/response-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FrameCard } from "@/components/ui/frame-card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
 import { useVirtualGroups } from "@/components/ui/virtual-groups";
@@ -1816,8 +1818,8 @@ function WorkingHoursTab({
   return (
     <div className="space-y-4">
       {confirmDialog}
-      <PublicHolidaysCard />
       <NonprodApprovalsCard departments={allDepts} onApproved={() => void refresh()} />
+      <PublicHolidaysCard />
     <Card>
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between flex-wrap gap-3">
@@ -12345,7 +12347,7 @@ export default function EmployeesPage() {
     () => new Set(departments.filter((d) => d.isProduction).map((d) => d.code)),
     [departments]
   );
-  // First paint now waits on the worker list ONLY — see the note above.
+  // Only the figures and tab bodies wait for the worker list; the frame does not.
   const loading = workersLoading;
 
   // ── Summary-card date — mirrors the Working Hours tab's date picker so the
@@ -12398,7 +12400,7 @@ export default function EmployeesPage() {
   // (department-performance.ts:171) — the cards' figures cannot change. The
   // snapshot cacheKey deliberately excludes `view`, so the Department
   // Performance tab's full-payload request still shares one cached compute.
-  const { data: summaryPerfResp } = useCachedJson<DeptPerfResponse>(
+  const { data: summaryPerfResp, loading: summaryPerfLoading } = useCachedJson<DeptPerfResponse>(
     `/api/department-performance?view=summary&from=${summaryRange.from}&to=${summaryRange.to}`,
   );
   const summaryTotals = summaryPerfResp?.data?.totals;
@@ -12443,18 +12445,14 @@ export default function EmployeesPage() {
     summaryTotals && summaryTotals.workingMinutes > 0
       ? summaryTotals.efficiencyPct.toFixed(1)
       : "0";
+  // A figure shows only once its answer is in: bar while loading, dash if it failed.
+  const summaryFigure = (answered: boolean, waiting: boolean, value: React.ReactNode) =>
+    answered ? value : waiting ? <Skeleton height={24} width={56} /> : "—";
+
   const summaryDateLabel =
     summaryRange.from === summaryRange.to
       ? formatDateDMY(summaryRange.from)
       : `${formatDateDMY(summaryRange.from)} – ${formatDateDMY(summaryRange.to)}`;
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64 text-[#6B7280]">
-        Loading employee data...
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">
@@ -12481,7 +12479,7 @@ export default function EmployeesPage() {
                 <Users className="h-5 w-5 text-[#3E6570]" />
               </div>
               <div>
-                <p className="text-2xl font-bold leading-none">{totalWorkers}</p>
+                <div className="text-2xl font-bold leading-none">{summaryFigure(!!workersResp, loading, totalWorkers)}</div>
                 <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-[#8A8680]">Total Workers</p>
               </div>
             </CardContent>
@@ -12492,9 +12490,9 @@ export default function EmployeesPage() {
                 <UserCheck className="h-5 w-5 text-[#4F7C3A]" />
               </div>
               <div>
-                <p className="text-2xl font-bold leading-none text-[#4F7C3A]">
-                  {presentCount}/{totalWorkers}
-                </p>
+                <div className="text-2xl font-bold leading-none text-[#4F7C3A]">
+                  {summaryFigure(!!workersResp && !!summaryPerfResp, loading || summaryPerfLoading, `${presentCount}/${totalWorkers}`)}
+                </div>
                 <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-[#8A8680]">Present</p>
               </div>
             </CardContent>
@@ -12505,9 +12503,9 @@ export default function EmployeesPage() {
                 <Clock className="h-5 w-5 text-[#9C6F1E]" />
               </div>
               <div>
-                <p className="text-2xl font-bold leading-none">
-                  {(summaryWorkingMinutes / 60).toFixed(1)}h
-                </p>
+                <div className="text-2xl font-bold leading-none">
+                  {summaryFigure(!!summaryPerfResp, summaryPerfLoading, `${(summaryWorkingMinutes / 60).toFixed(1)}h`)}
+                </div>
                 <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-[#8A8680]">Working Hours</p>
               </div>
             </CardContent>
@@ -12518,11 +12516,11 @@ export default function EmployeesPage() {
                 <Activity className="h-5 w-5 text-[#6B4A6D]" />
               </div>
               <div>
-                <p
-                  className={`text-2xl font-bold ${Number(avgEfficiency) >= 85 ? "text-[#4F7C3A]" : Number(avgEfficiency) >= 70 ? "text-[#9C6F1E]" : "text-[#9A3A2D]"}`}
+                <div
+                  className={`text-2xl font-bold ${!summaryPerfResp ? "text-[#6B7280]" : Number(avgEfficiency) >= 85 ? "text-[#4F7C3A]" : Number(avgEfficiency) >= 70 ? "text-[#9C6F1E]" : "text-[#9A3A2D]"}`}
                 >
-                  {avgEfficiency}%
-                </p>
+                  {summaryFigure(!!summaryPerfResp, summaryPerfLoading, `${avgEfficiency}%`)}
+                </div>
                 <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-[#8A8680]">Avg Efficiency</p>
                 <HelperOverallLine
                   overallPct={summaryTotals?.overallPct ?? null}
@@ -12559,7 +12557,14 @@ export default function EmployeesPage() {
         </nav>
       </div>
 
-      {/* Tab Content */}
+      {/* Tab Content — the tabs take the worker list, so they wait for it. */}
+      {loading && (
+        <FrameCard
+          title={activeTab === "working-hours" ? "Daily Working Hours" : TABS.find((t) => t.key === activeTab)?.label}
+          columns={activeTab === "working-hours" ? ["Employee", "Department", "Category", "Hours", "Notes"] : undefined}
+        />
+      )}
+      {!loading && (<>
       {activeTab === "working-hours" && (
         <WorkingHoursTab
           workers={workers}
@@ -12639,6 +12644,7 @@ export default function EmployeesPage() {
       {activeTab === "leave" && (
         <LeaveManagementTab workers={workers} />
       )}
+      </>)}
     </div>
   );
 }
