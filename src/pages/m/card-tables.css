@@ -1,4 +1,5 @@
-/* A computer page on a phone (FullPageFrame). Nothing here reaches the computer: every rule needs [data-full-page]. */
+/* A computer page on a phone (FullPageFrame). Nothing here reaches the computer: every rule needs [data-full-page].
+   No :has() here: iOS 15.0 to 15.3 does not know it, so lib/card-tables.ts writes an attribute instead. */
 
 /* Under 16px an iPhone zooms the page when the box is tapped. */
 [data-full-page] input:not([type="checkbox"]):not([type="radio"]),
@@ -11,10 +12,15 @@
 [data-full-page] table[data-cards] colgroup { display: none; }
 [data-full-page] table[data-cards] :is(thead, tbody, tfoot) { display: block; }
 /* The box that used to scroll the table now lets the page scroll. */
-[data-full-page] div:has(> table[data-cards]) { max-height: none !important; overflow: visible !important; }
+[data-full-page] [data-cards-box] { max-height: none !important; overflow: visible !important; }
 
-/* A card names its own values, so the heading row goes; a data grid offers "Sort by" instead. */
-[data-full-page] table[data-cards] thead { display: none; }
+/* A card names its own values, so the heading row goes; a data grid offers "Sort by" and "Filter" instead.
+   A heading that holds the tick for every row stays, as "Select all". */
+[data-full-page] table[data-cards] thead:not([data-select-all]) { display: none; }
+[data-full-page] table[data-cards] thead[data-select-all] tr { display: flex; height: auto !important; margin-bottom: 8px; }
+[data-full-page] table[data-cards] thead[data-select-all] th:not([data-select-all]) { display: none; }
+[data-full-page] table[data-cards] thead th[data-select-all] { display: flex; align-items: center; gap: 8px; position: static !important; width: auto !important; min-height: 44px; padding: 0 12px !important; border: 1px solid #E2DDD8 !important; border-radius: 8px; background: #fff !important; }
+[data-full-page] table[data-cards] thead th[data-select-all]::after { content: "Select all"; font-size: 13px; font-weight: 700; color: #6B5C32; }
 
 [data-full-page] table[data-cards] :is(tbody, tfoot) tr {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 12px; align-content: start;
@@ -44,15 +50,14 @@
 [data-full-page] table[data-cards] tr[data-card-open]::after { content: "Show less"; }
 
 /* The bar of actions for ticked rows sits above the phone's bottom tabs. */
-body:has([data-full-page]) [data-bulk-bar] { bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important; max-width: calc(100vw - 16px); flex-wrap: wrap; }
+body[data-phone-full-page] [data-bulk-bar] { bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important; max-width: calc(100vw - 16px); flex-wrap: wrap; }
 
 /* A row of buttons wraps onto the next line instead of running off the screen; a label never spills out of its button. */
-[data-full-page] div:has(> button ~ button),
-[data-full-page] div:has(> select ~ button) { flex-wrap: wrap; }
+[data-full-page] [data-wrap] { flex-wrap: wrap; }
 [data-full-page] button { min-height: min-content; }
 
 /* A tick box or an icon alone says nothing: each carries its word. */
-[data-full-page] table[data-cards] td[data-card="tool"][data-label=""]:has(input[type="checkbox"])::after { content: "Select"; margin-left: 8px; font-size: 13px; color: #6B7280; vertical-align: middle; }
+[data-full-page] table[data-cards] td[data-card="tool"][data-label=""][data-tick]::after { content: "Select"; margin-left: 8px; font-size: 13px; color: #6B7280; vertical-align: middle; }
 [data-full-page] button[data-word] { width: auto; white-space: nowrap; }
 [data-full-page] button[data-word]::after { content: attr(data-word); margin-left: 4px; font-size: 13px; }
 /* One search box on a page: the page's own wins over the table's. */

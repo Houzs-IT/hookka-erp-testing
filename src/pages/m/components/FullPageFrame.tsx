@@ -24,6 +24,13 @@ export function FullPageFrame({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => (body.current ? watchCardTables(body.current) : undefined), []);
+  // For what a page puts outside this frame (the bar of actions for ticked rows).
+  useEffect(() => {
+    document.body.setAttribute("data-phone-full-page", "");
+    return () => {
+      document.body.removeAttribute("data-phone-full-page");
+    };
+  }, []);
   return (
     <>
       <MobileHeader title={fullPageTitle(pathname, search)} onBack={() => goBack()} trailing={<MenuButton edge={0} />} />

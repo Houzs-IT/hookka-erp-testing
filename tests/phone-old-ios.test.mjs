@@ -55,3 +55,14 @@ test("the fill-ins work where the phone has none", async () => {
     AbortSignal.timeout = timeout;
   }
 });
+
+test("the rules that show or move things on a full page do not need :has()", () => {
+  assert.doesNotMatch(read("pages/m/card-tables.css").replace(/\/\*[\s\S]*?\*\//g, ""), /:has\(/);
+});
+
+test("a row of buttons is told apart without :has()", async () => {
+  const { isButtonRow } = await import("../src/pages/m/lib/card-tables.ts");
+  assert.equal(isButtonRow(["BUTTON", "BUTTON"]), true);
+  assert.equal(isButtonRow(["SELECT", "SPAN", "BUTTON"]), true);
+  for (const tags of [[], ["BUTTON"], ["BUTTON", "SELECT"], ["DIV", "DIV"]]) assert.equal(isButtonRow(tags), false);
+});

@@ -65,6 +65,7 @@ function markRow(tr: HTMLTableRowElement, labels: string[]): void {
   cells.forEach((td, i) => {
     if (td.getAttribute("data-label") !== facts[i].label) td.setAttribute("data-label", facts[i].label);
     if (td.getAttribute("data-card") !== kinds[i]) td.setAttribute("data-card", kinds[i]);
+    td.toggleAttribute("data-tick", !!td.querySelector('input[type="checkbox"]'));
   });
   tr.toggleAttribute("data-card-more", kinds.includes("extra"));
 }
@@ -77,12 +78,26 @@ function markTables(root: HTMLElement): void {
       continue;
     }
     table.setAttribute("data-cards", "");
+    table.parentElement?.setAttribute("data-cards-box", "");
+    let tickAll = false;
+    for (const th of table.tHead?.rows[0]?.cells ?? []) {
+      const tick = !!th.querySelector('input[type="checkbox"]');
+      th.toggleAttribute("data-select-all", tick);
+      tickAll ||= tick;
+    }
+    table.tHead?.toggleAttribute("data-select-all", tickAll);
     for (const body of [...table.tBodies, table.tFoot]) for (const tr of body?.rows ?? []) markRow(tr, labels);
   }
 }
 
 /** A heading that names a record (it has a number in it) stays; the page's own name is already in the bar. */
 export const repeatsBar = (heading: string): boolean => !/\d/.test(heading);
+
+/** Two buttons side by side, or a button after a drop-down. */
+export function isButtonRow(tags: readonly string[]): boolean {
+  const first = tags.findIndex((t) => t === "BUTTON" || t === "SELECT");
+  return first >= 0 && tags.slice(first + 1).includes("BUTTON");
+}
 
 /** The word beside an icon: the first part of its title, or "More" when that is a sentence. */
 export function shortWord(title: string): string {
@@ -95,6 +110,8 @@ function tidyPage(root: HTMLElement): void {
   const ownSearch = [...root.querySelectorAll("input")].some(
     (i) => !i.closest("[data-grid-search]") && (i.type === "search" || /^search/i.test(i.placeholder)),
   );
+  // A row of buttons wraps instead of running off the screen.
+  for (const div of root.querySelectorAll("div")) div.toggleAttribute("data-wrap", isButtonRow([...div.children].map((c) => c.tagName)));
   for (const box of root.querySelectorAll("[data-grid-search]")) box.toggleAttribute("data-second-search", ownSearch);
   for (const button of root.querySelectorAll<HTMLButtonElement>("table[data-cards] td button")) {
     if (!button.textContent?.trim()) button.setAttribute("data-word", shortWord(button.title || button.getAttribute("aria-label") || ""));
