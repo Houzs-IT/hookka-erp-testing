@@ -1359,6 +1359,57 @@ test("one refused card costs a few smaller tries, and the others keep their turn
   assert.ok(writes <= 20, `${writes} card writes`);
 });
 
+/** Card events are refused for the cards `refused` picks. Returns how each transaction ended. */
+const refuseEvents = (w, refused) => {
+  w.sqlite.function("refused", (jc) => (refused(jc) ? 1 : 0));
+  w.sqlite.exec(`CREATE TRIGGER refuse_event BEFORE INSERT ON job_card_events WHEN refused(NEW.jobCardId)
+                 BEGIN SELECT RAISE(ABORT, 'log refused'); END`);
+  const { allOrNothing } = w.db;
+  const tries = [];
+  w.db.allOrNothing = (fn) => allOrNothing(fn).then(() => tries.push(true), (err) => { tries.push(false); throw err; });
+  return tries;
+};
+
+for (const [name, refused, mostTries] of [["every card", () => true, 12], ["one card", (jc) => jc === "jc5", 14]])
+test(`a log write that fails for ${name} costs no card, and only a few tries`, async (t) => {
+  t.mock.method(console, "error", () => {});
+  const w = manyOrders(64);
+  const tries = refuseEvents(w, refused);
+  const { body } = await w.save(patchAll(64, DONE));
+  assert.deepEqual(body.results.filter((r) => !r.success), []);
+  assert.equal(w.count("SELECT COUNT(*) n FROM wip_items WHERE stockQty = 1"), 64);
+  assert.ok(tries.length <= mostTries, `${tries.length} tries`);
+  // After one bad card the others still go in a transaction.
+  assert.equal(tries.at(-1), name === "one card");
+});
+
+test("cards refused by the rules do not hide a log write that fails for every card", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const w = manyOrders(64);
+  const tries = refuseEvents(w, () => true);
+  // Every second one is a PACKING card whose FAB_CUT is still open.
+  const { body } = await w.save(patchAll(64, DONE).map((p, i) => (i % 2 ? { ...p, jobCardId: `pk${i}` } : p)));
+  assert.deepEqual(body.results.map((r) => r.success), each(64, (i) => i % 2 === 0));
+  assert.ok(tries.length <= 14, `${tries.length} tries`);
+});
+
+test("when every log write fails, at most 100 cards at a time are without their WIP", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const w = manyOrders(400);
+  refuseEvents(w, () => true);
+  const { allOrNothing } = w.db;
+  let inside = false;
+  w.db.allOrNothing = (fn) => { inside = true; return allOrNothing(fn).finally(() => { inside = false; }); };
+  let most = 0;
+  w.db.before = () => {
+    if (inside) return;
+    most = Math.max(most, w.count("SELECT COUNT(*) n FROM job_cards WHERE status = 'COMPLETED'") - w.count("SELECT COUNT(*) n FROM wip_items WHERE stockQty = 1"));
+  };
+  const { body } = await w.save(patchAll(400, DONE));
+  assert.deepEqual(body.results.filter((r) => !r.success), []);
+  assert.ok(most > 0 && most <= 100, `${most} cards`);
+});
+
 test("a slow try that was undone does not use up the time of the next one", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T00:00:00Z") });
   const w = manyOrders(3);

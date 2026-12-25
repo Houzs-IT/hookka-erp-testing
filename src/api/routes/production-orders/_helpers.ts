@@ -4743,18 +4743,25 @@ export async function applyPoUpdates(
     stampFailure ??= await stampAndLog(save, written.saved.filter(hasCard));
     await postWip(save, written.saved.filter(isMoving));
   };
-  /** Rows that fail together are split, in order, down to the row at fault. Only that
-   *  one goes step by step, where a crash can still leave a card without its WIP. */
+  // Rows in a row that were saved only outside a transaction. One is a bad row;
+  // two is a cause they share, and splitting down to every row would take too long.
+  let savedAlone = 0;
+  /** A group that fails is split, in order, down to the row at fault. That row goes step by
+   *  step, and once `savedAlone` is 2 so does each chunk after it: a crash can then leave
+   *  the cards of one chunk without their WIP. */
   const writeTogether = async (group: number[][], written: Written): Promise<void> => {
     if (outOfTime()) return;
     const indexes = group.flat();
     const before = longestChunkMs;
     let part = nothingWritten();
-    if (!(await inOneTransaction(c, indexes.flatMap((index) => rows[index].body.jobCardId ?? []), () => writeGroup(group, part)))) {
+    const cardIds = indexes.flatMap((index) => rows[index].body.jobCardId ?? []);
+    if (savedAlone < 2 && (await inOneTransaction(c, cardIds, () => writeGroup(group, part)))) {
+      if (part.saved.length > 0) savedAlone = 0;
+    } else {
       for (const index of indexes) delete outcomes[index];
       // The undone try does not count as a chunk. Never 0: that lifts the time limit.
       longestChunkMs = Math.max(before, 1);
-      if (indexes.length > 1) {
+      if (group.length > 1 || (savedAlone < 2 && indexes.length > 1)) {
         const parts = group.length > 1 ? halves(group) : halves(indexes).map((half) => [half]);
         for (const half of parts) await writeTogether(half, written);
         return;
@@ -4765,6 +4772,7 @@ export async function applyPoUpdates(
       } catch (err) {
         failRows(save, indexes, err, outcomes);
       }
+      if (part.saved.length > 0) savedAlone++;
     }
     written.saved.push(...part.saved);
     for (const [id, cards] of part.cards) written.cards.set(id, cards);
