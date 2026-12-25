@@ -53,6 +53,7 @@ import {
   RefreshCw,
   Trash2,
   KeyRound,
+  ShieldOff,
   CheckCircle2,
   XCircle,
   Ban,
@@ -273,6 +274,8 @@ export default function UsersPage() {
   // Reset-password modal
   const [resetForUser, setResetForUser] = useState<UserRow | null>(null);
   const [resetPassword, setResetPassword] = useState("");
+  const [twoStepFor, setTwoStepFor] = useState<UserRow | null>(null);
+  const [twoStep, setTwoStep] = useState({ password: "", error: "", busy: false });
   const [resetSubmitting, setResetSubmitting] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
 
@@ -894,6 +897,27 @@ export default function UsersPage() {
       fetchUsers();
     } else {
       showFlash("err", json.error ?? "Failed to delete user");
+    }
+  };
+
+  const submitTwoStepReset = async () => {
+    if (!twoStepFor) return;
+    setTwoStep((s) => ({ ...s, busy: true, error: "" }));
+    try {
+      const res = await fetch(`/api/users/${twoStepFor.id}/reset-2fa`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: twoStep.password }),
+      });
+      const json = (await res.json()) as ApiEnvelope;
+      if (!json.success) {
+        setTwoStep((s) => ({ ...s, busy: false, error: json.error ?? "Couldn't reset two-step sign-in. Please try again." }));
+        return;
+      }
+      showFlash("ok", `Two-step sign-in reset for ${twoStepFor.email}`);
+      setTwoStepFor(null);
+    } catch {
+      setTwoStep((s) => ({ ...s, busy: false, error: "Couldn't reach the server. Please try again." }));
     }
   };
 
@@ -1696,6 +1720,19 @@ export default function UsersPage() {
               title="Reset password"
             >
               <KeyRound className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={(e) => {
+                e.stopPropagation();
+                setTwoStepFor(u);
+                setTwoStep({ password: "", error: "", busy: false });
+              }}
+              title="Reset two-step sign-in"
+              disabled={u.id === currentUser?.id}
+            >
+              <ShieldOff className="h-3.5 w-3.5" />
             </Button>
             <Button
               variant="ghost"
@@ -2657,6 +2694,46 @@ export default function UsersPage() {
                   <Check className="h-4 w-4" />
                 )}
                 Reset password
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {twoStepFor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
+            <h2 className="text-lg font-semibold text-[#1F1D1B] flex items-center gap-2">
+              <ShieldOff className="h-5 w-5 text-[#6B5C32]" />
+              Reset two-step sign-in
+            </h2>
+            <p className="text-sm text-gray-500 mt-1">
+              Switch off two-step sign-in for <strong>{twoStepFor.email}</strong>. Use this when they have lost
+              their phone. They are signed out everywhere and told about it.
+            </p>
+            <div className="mt-4 space-y-2">
+              <label className="block text-xs font-medium text-gray-600 uppercase tracking-wide">
+                Your own password
+              </label>
+              <Input
+                type="password"
+                autoFocus
+                autoComplete="current-password"
+                value={twoStep.password}
+                onChange={(e) => setTwoStep({ password: e.target.value, error: "", busy: false })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") submitTwoStepReset();
+                }}
+              />
+              {twoStep.error && <p className="text-xs text-red-600">{twoStep.error}</p>}
+            </div>
+            <div className="mt-6 flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setTwoStepFor(null)} disabled={twoStep.busy}>
+                Cancel
+              </Button>
+              <Button variant="primary" onClick={submitTwoStepReset} disabled={twoStep.busy || !twoStep.password}>
+                {twoStep.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                Reset two-step sign-in
               </Button>
             </div>
           </div>

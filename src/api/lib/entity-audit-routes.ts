@@ -15,6 +15,9 @@
 //   payroll             "pay-rules"   pay rule versions
 //   service-cases       case id       the case row (fields and status)
 //   customer-products   cp id         the customer's price rows for that product
+//   organisations       org id        the organisation row
+//   employee-advances   advance id    the advance row (money advanced to staff)
+//   kv-config           key           the stored setting
 // ---------------------------------------------------------------------------
 import type { Context, Hono } from "hono";
 import type { Env } from "../worker";
@@ -170,6 +173,16 @@ export function customerPriceWatch(d: DB, cpId: string): Watch {
         fields: r,
         createFields: ["effectiveFrom", "basePriceSen", "price1Sen", "notes"],
       })),
+  };
+}
+
+// ── single-row master data ────────────────
+
+/** One table row by primary key, journaled field by field (create / update / delete). */
+export function rowWatch(d: DB, resource: string, table: string, keyCol: string, id: string): Watch {
+  return {
+    resource,
+    load: async () => (id ? (await rows(d, `SELECT * FROM ${table} WHERE ${keyCol} = ?`, id)).map((r) => ({ key: "row", group: id, label: null, fields: r })) : []),
   };
 }
 
@@ -368,6 +381,11 @@ export function registerEntityAudit(app: Hono<Env>): void {
   app.use("/api/service-cases/:id", watchWrites(["PUT"], plan((c) => ({ watches: [serviceCaseWatch(db(c), c.req.param("id") ?? "")] }))));
   app.use("/api/service-cases/:id/status", watchWrites(["PUT"], plan((c) => ({ watches: [serviceCaseWatch(db(c), c.req.param("id") ?? "")], action: "status" }))));
   app.use("/api/customer-products/:cpId/prices", watchWrites(["POST"], plan((c) => ({ watches: [customerPriceWatch(db(c), c.req.param("cpId") ?? "")], action: "price" }))));
+
+  // Organisations, staff advances and settings, one row each.
+  app.use("/api/organisations/:id", watchWrites(["PATCH", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "organisations", "organisations", "id", c.req.param("id") ?? "")] }))));
+  app.use("/api/employee-advances/:id", watchWrites(["PUT", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "employee-advances", "employee_advances", "id", c.req.param("id") ?? "")] }))));
+  app.use("/api/kv-config/:key", watchWrites(["PUT"], plan((c) => ({ watches: [rowWatch(db(c), "kv-config", "kv_config", "key", c.req.param("key") ?? "")] }))));
 
   // Payroll: generate / regenerate and status flips, per worker's payslip.
   app.use("/api/payslips", watchWrites(["POST", "PUT"], async (c) => {

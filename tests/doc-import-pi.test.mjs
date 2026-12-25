@@ -103,7 +103,7 @@ function makeCtx() {
         return { success: true, data: { id: 'pi-new', piNo: body?.piNo ?? 'PI-2610-099' } };
       }
       const wrap = new Hono();
-      wrap.use('*', async (c, next) => { c.set('DB', db); c.set('orgId', 'org-1'); await next(); });
+      wrap.use('*', async (c, next) => { c.set('DB', db); c.set('orgId', 'org-1'); c.set('userRole', 'SUPER_ADMIN'); await next(); });
       wrap.route('/x', app);
       return (await wrap.request(`/x${path}`)).json();
     },

@@ -95,7 +95,7 @@ function makeDb({ holidays = [], hours = [], punches = [], standardDay = 9 } = {
         return api;
       },
       async first() {
-        if (/FROM worker_tokens t JOIN workers w/.test(s)) return bound[0] === "tok" ? { workerId: "w1", status: "ACTIVE", resignedAt: null } : null;
+        if (/FROM worker_tokens t JOIN workers w/.test(s)) return bound[1] === "tok" ? { workerId: "w1", status: "ACTIVE", resignedAt: null } : null;
         if (/FROM workers WHERE id = \?/.test(s)) return { ...worker };
         if (/FROM kv_config WHERE key = \?/.test(s) && bound[0] === "public_holidays") return { value: st.holidays };
         if (/FROM worker_(history|payslips)_snapshot WHERE org_id = \? AND cache_key = \?/.test(s)) return st.snapshots.get(bound[1]) ?? null;

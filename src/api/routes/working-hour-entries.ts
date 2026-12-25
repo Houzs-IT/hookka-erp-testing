@@ -24,7 +24,8 @@ import { loadDeptRevenue } from "../lib/dept-revenue";
 import { getOrgId } from "../lib/tenant";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
+import { WORKING_HOURS_READ } from "../lib/read-gates";
 import { dayRange, decisionWords, tellWorker } from "../lib/worker-request-notice";
 import { ensureDeptScanEvents, liveTimedSegments } from "../lib/punch-autofill";
 import { ensureDeductionSourceColumn } from "../lib/attendance-deduct";
@@ -341,6 +342,8 @@ app.get("/production-revenue", async (c) => {
 //   { workerId, totalHours, byDept: { FAB_CUT: 9, ... }, daysWithEntries }
 // ---------------------------------------------------------------------------
 app.get("/summary", async (c) => {
+  const refused = await requireAnyRead(c, WORKING_HOURS_READ, ["operations", "people"]);
+  if (refused) return refused;
   const from = c.req.query("from");
   const to = c.req.query("to");
   if (!from || !to) {
@@ -479,6 +482,8 @@ app.get("/summary", async (c) => {
 // Planning page filters them out.
 // ---------------------------------------------------------------------------
 app.get("/dept-category-summary", async (c) => {
+  const refused = await requireAnyRead(c, WORKING_HOURS_READ, ["operations", "people"]);
+  if (refused) return refused;
   const from = c.req.query("from");
   const to = c.req.query("to");
   if (!from || !to) {
@@ -569,6 +574,8 @@ app.get("/dept-category-summary", async (c) => {
 // Output values are in sen (raw integer, /100 in UI).
 // ---------------------------------------------------------------------------
 app.get("/daily-breakdown", async (c) => {
+  const refused = await requireAnyRead(c, WORKING_HOURS_READ, ["operations", "people"]);
+  if (refused) return refused;
   const from = c.req.query("from");
   const to = c.req.query("to");
   const rawCat = (c.req.query("category") ?? "").trim().toUpperCase();
@@ -857,6 +864,8 @@ app.get("/live-segments", async (c) => {
 });
 
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, WORKING_HOURS_READ, ["operations", "people"]);
+  if (refused) return refused;
   const attendanceId = c.req.query("attendanceId");
   const date = c.req.query("date");
   const workerId = c.req.query("workerId");

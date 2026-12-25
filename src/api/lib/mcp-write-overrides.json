@@ -46,6 +46,27 @@
   }
  ],
  "routes": {
+  "POST /api/accounting/payment-vouchers/:id/approval": {
+   "reason": "voucher approval: the route checks the accounting right for the step (update, check or approve)"
+  },
+  "POST /api/accounting/payment-vouchers/approval-batch": {
+   "reason": "voucher approval: the route checks the accounting right for the step (update, check or approve)"
+  },
+  "POST /api/admin/health/db-fix-superking-2038": {
+   "reason": "data repair: Super Admin only"
+  },
+  "POST /api/admin/health/db-size-code-backfill": {
+   "reason": "data repair: Super Admin only"
+  },
+  "POST /api/doc-import/:docType": {
+   "reason": "document import: the route checks create or update on the module being imported"
+  },
+  "POST /api/fabrics": {
+   "reason": "retired route: it writes nothing"
+  },
+  "POST /api/meetings/meetings/:id/:act{cancel|start|end}": {
+   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+  },
   "POST /api/production-orders/packing-rack-tokens": {
    "tier": "high",
    "reason": "mints the rack QR links that let anyone with the link write rack numbers"
@@ -1022,7 +1043,7 @@
   },
   "PUT /api/accounting/other-parties/:id": {"beforePath": "/api/accounting/other-parties", "beforePick": {"id": ":id"}},
   "PUT /api/rd-team-members/:id": {"beforePath": "/api/rd-team-members", "beforePick": {"id": ":id"}},
-  "PUT /api/fabrics/:id": {"beforePath": "/api/fabrics", "beforePick": {"id": ":id"}},
+  "PUT /api/fabrics/:id": {"reason": "retired route: it writes nothing", "beforePath": "/api/fabrics", "beforePick": {"id": ":id"}},
   "PUT /api/accounting/labor/map": {"beforePath": "/api/accounting/labor/map"},
   "PUT /api/accounting/cashflow/map": {"beforePath": "/api/accounting/cashflow/map"},
   "PUT /api/accounting/doc-number-prefixes": {"beforePath": "/api/accounting/doc-number-prefixes"},
@@ -1686,6 +1707,7 @@
    }
   },
   "POST /api/sales-orders/:id/override-edit-lock": {
+   "reason": "edit-lock override: Super Admin and Admin only",
    "body": {
     "reason": "string"
    }
@@ -1903,6 +1925,7 @@
    }
   },
   "POST /api/party-aliases": {
+   "reason": "the route checks update on the supplier, customer or accounting party being taught",
    "body": {
     "partyType": [
      "CUSTOMER",

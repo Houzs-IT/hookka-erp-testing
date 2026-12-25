@@ -22,6 +22,7 @@
 //     if KV gets rolled.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { sessionRowKey } from "../lib/session-token-hash";
 import type { Env } from "../worker";
 import {
   buildGoogleAuthUrl,
@@ -181,7 +182,7 @@ app.get("/google/callback", async (c) => {
       .prepare(
         "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
       )
-      .bind(sessionToken, linked.userId, now.toISOString(), expires.toISOString()),
+      .bind(await sessionRowKey(sessionToken), linked.userId, now.toISOString(), expires.toISOString()),
     c.var.DB
       .prepare("UPDATE users SET lastLoginAt = ? WHERE id = ?")
       .bind(now.toISOString(), linked.userId),

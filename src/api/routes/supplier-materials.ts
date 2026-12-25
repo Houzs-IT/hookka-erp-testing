@@ -11,7 +11,8 @@
 import { fabricCodeKey } from "../../lib/fabric-fifo";
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
+import { SUPPLIERS_READ } from "../lib/read-gates";
 import { ensureUnitPricePrecision } from "../lib/unit-price-precision";
 import { ensureCnyCurrency } from "../lib/currency-checks";
 import { normaliseCurrencyCode } from "../../lib/currency-code";
@@ -183,6 +184,8 @@ async function ensureBindingColumns(db: D1Database): Promise<void> {
 // supplier NAMES, not opaque sup-XXX ids. Desktop reads supplierId direct so
 // the addition is purely additive.
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, SUPPLIERS_READ);
+  if (refused) return refused;
   // The supplier price list is where a sub-cent price is TYPED, so opening it
   // is one of the paths that must guarantee the column can hold one.
   await ensureUnitPricePrecision(c.var.DB);
@@ -428,6 +431,8 @@ app.get("/multiple-main", async (c) => {
 
 // GET /api/supplier-materials/:id
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, SUPPLIERS_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   const row = await c.var.DB.prepare(
     "SELECT * FROM supplier_material_bindings WHERE id = ?",

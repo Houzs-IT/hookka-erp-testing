@@ -270,6 +270,38 @@ export async function requirePermission(
   return null;
 }
 
+/** requireAnyRead for one field: true when the caller may see it. */
+export async function hasAnyRead(c: Context<Env>, resources: readonly string[]): Promise<boolean> {
+  for (const resource of resources) {
+    if (await hasPermission(c, resource, "read")) return true;
+  }
+  return false;
+}
+
+/**
+ * For a list several screens draw on: allowed with `read` on any one of
+ * `resources`, or a dashboard tab in `tabs` for a tab-restricted role.
+ */
+export async function requireAnyRead(
+  c: Context<Env>,
+  resources: readonly string[],
+  tabs: readonly string[] = [],
+): Promise<Response | null> {
+  const role = (c as unknown as { get: (k: string) => string | undefined }).get("userRole");
+  if (dashboardTabsForRole(role ?? "")?.some((t) => tabs.includes(t))) return null;
+  for (const resource of resources) {
+    if (!(await requirePermission(c, resource, "read"))) return null;
+  }
+  return c.json(
+    {
+      success: false,
+      error: "You do not have access to this information. Ask your administrator for access.",
+      missingPermission: `${resources[0]}:read`,
+    },
+    role ? 403 : 401,
+  );
+}
+
 /**
  * Hard SUPER_ADMIN-only gate (owner 2026-06-12). Independent of the
  * permission set: even an ADMIN with a `*:*` grant is rejected. Used to
