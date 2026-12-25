@@ -1,4 +1,6 @@
 ﻿import * as React from "react";
+import { InfoNote } from "@/components/ui/info-note";
+import { onPhonePage } from "@/lib/phone-page";
 import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -21,6 +23,7 @@ import { MoneyInput } from "@/components/ui/money-input";
 import { KEYED_MONTHS, addMonthsYm, clearKeyedCode, keyedInputGroups, planTfFill, tfAutoTicks, tfDefaultTicks, tfToggleOffRow, tfPlanSchedule, tfSupplierLabel, tfTickRows, tfTickedPlan, tfToggleRow, tfToggleTick, type TfForecastSupplier, type TfTicks } from "@/lib/cashflow-forecast";
 import { NO_STALE_RUN, planStaleRetry, staleCopyOf } from "@/lib/stale-refresh";
 import { useReport } from "@/lib/use-report";
+import { reportStamp } from "@/lib/report-loader";
 import { ReportNotice } from "@/components/finance/report-notice";
 import { plPastForecastCol } from "@/lib/pl-forecast-edit";
 import { MonthlyPlForecastEditor } from "./monthly-pl-forecast-editor";
@@ -61,6 +64,8 @@ import { lifecycleMenuItems, rowMenuItems, useRowMenu, type RowMenuGroups } from
 import { BatchActionsBar } from "@/components/accounting/batch-actions-bar";
 import { amountInWords } from "@/lib/amount-in-words";
 import { COMPANY } from "@/lib/constants";
+import { escapeHtml } from "@/lib/html-escape";
+import { buildCustomerStatementHtml, buildPartyLedgerHtml } from "@/lib/print-party-statement";
 import { COA_TYPE_COLOR, DANGER } from "@/lib/design-tokens";
 import {
   BookOpen,
@@ -2221,12 +2226,12 @@ function StockTakeTab() {
           </Button>
         </ReportToolbar>
       </FinanceTitleActions>
-      <p className="text-xs text-[#6B7280] max-w-3xl">
-        Enter the closing stock value per material group at each month-end. The P&amp;L
+      <div>
+        <InfoNote label="How closing stock is used">Enter the closing stock value per material group at each month-end. The P&amp;L
         uses it as that month&apos;s closing (and the next month&apos;s opening), so material
         cost works without a full BOM. Leave a group blank OR enter 0 to keep the
-        system&apos;s automatic (FIFO) figure — only a positive amount overrides it.
-      </p>
+        system&apos;s automatic (FIFO) figure — only a positive amount overrides it.</InfoNote>
+      </div>
 
       {/* Priced count (owner 2026-10-09 「用最近一次进货价」): a quantity-only count
           priced at each item's latest purchase on or before month-end. A group
@@ -4441,20 +4446,18 @@ function CustomerStatementCard() {
     if (!stmt) return;
     const w = window.open("", "_blank");
     if (!w) return;
-    const rows = stmt.rows
-      .map(
-        (r) =>
-          `<tr><td>${r.date}</td><td>${r.ref}</td><td>${r.type}</td><td style="text-align:right">${r.debitSen ? formatCurrency(r.debitSen) : ""}</td><td style="text-align:right">${r.creditSen ? formatCurrency(r.creditSen) : ""}</td><td style="text-align:right">${formatCurrency(r.runningSen)}</td></tr>`,
-      )
-      .join("");
-    w.document.write(`<html><head><title>Statement — ${stmt.customer.name}</title>
-<style>body{font-family:Segoe UI,sans-serif;font-size:12px;padding:24px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:4px 8px;text-align:left}h2{margin:0}p{color:#555}</style>
-</head><body><h2>${COMPANY.HOOKKA.name}</h2><p>Statement of Account — ${stmt.customer.name} (${stmt.customer.code})${stmtFrom || stmtTo ? ` · ${stmtFrom || "…"} → ${stmtTo || "…"}` : ""}</p>
-<table><tr><th>Date</th><th>Ref</th><th>Type</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th><th style="text-align:right">Balance</th></tr>
-<tr><td colspan="5">Opening balance</td><td style="text-align:right">${formatCurrency(stmt.openingSen)}</td></tr>
-${rows}
-<tr><td colspan="5" style="font-weight:bold">Closing balance</td><td style="text-align:right;font-weight:bold">${formatCurrency(stmt.closingSen)}</td></tr>
-</table></body></html>`);
+    // Every name / ref is escaped by the builder.
+    w.document.write(
+      buildCustomerStatementHtml({
+        companyName: COMPANY.HOOKKA.name,
+        customer: stmt.customer,
+        from: stmtFrom,
+        to: stmtTo,
+        openingSen: stmt.openingSen,
+        closingSen: stmt.closingSen,
+        rows: stmt.rows,
+      }),
+    );
     w.document.close();
     w.print();
   };
@@ -8591,7 +8594,6 @@ function ApInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
           <Link to="/accounting?tab=payments"><Button variant="primary" size="sm">New AP Payment</Button></Link>
         </ReportToolbar>
       </FinanceTitleActions>
-      <p className="text-[11px] text-[#9CA3AF]">Everything owed on paper in one list. <b>AP</b> = other-creditor bills (New AP bill opens the form; double-click or right-click a bill to print / edit / copy / void it); <b>PI</b> = purchase invoices, read-only mirror — double-click opens the invoice on Procurement's page, where it is edited or cancelled. Tick rows to print them or take them to Excel.</p>
       {data && (
         <KpiCards
           items={[
@@ -9040,7 +9042,6 @@ function ArInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
           <Link to="/accounting?tab=receipts"><Button variant="primary" size="sm">New Receipt</Button></Link>
         </ReportToolbar>
       </FinanceTitleActions>
-      <p className="text-[11px] text-[#9CA3AF]">Everything owed to us on paper in one list. <b>INV</b> = sales invoices, a read-only mirror — double-click opens the invoice on Sales&apos; page, where it is edited or cancelled; <b>OD</b> = other-debtor bills (New Bill / Scan Bill open the form; double-click or right-click a bill to print / edit / copy / void it). Receive opens Receipts with it ticked. An invoice dated before the books opened is <b>Before opening</b>: its balance is in the opening balance, as on Debtor Aging. Tick rows to print them or take them to Excel.</p>
       {data && (
         <KpiCards
           items={[
@@ -10550,7 +10551,7 @@ function TrialBalanceTab() {
       <ReportFrame
         company={COMPANY.HOOKKA.name}
         title={`Trial Balance As At ${fmtDocDate(asOf)}`}
-        note="All figures RM · double-click an account to open its ledger · right-click to edit it"
+        note={onPhonePage() ? "All figures RM · Tap an account to open its ledger" : "All figures RM · double-click an account to open its ledger · right-click to edit it"}
       >
         {loadingTb || !tb ? (
           <div className="py-12 text-center text-[#6B7280] text-sm">Loading trial balance…</div>
@@ -10586,7 +10587,7 @@ function TrialBalanceTab() {
                         data-row="line"
                         onDoubleClick={() => openLedger(r.accountCode)}
                         onContextMenu={rowMenu.onContextMenu(r.accountCode, () => tbRowMenu(r.accountCode))}
-                        title="Double-click to open the ledger · right-click for more"
+                        title={onPhonePage() ? undefined : "Double-click to open the ledger · right-click for more"}
                         className={`cursor-pointer ${rowMenu.openKey === r.accountCode ? "bg-[#F6F1E7]" : ""}`}
                       >
                         <td data-cell="code">{r.accountCode}</td>
@@ -10690,25 +10691,9 @@ function PartyLedgerTab({ side }: { side: "DEBTOR" | "CREDITOR" }) {
     if (!data) return;
     const w = window.open("", "_blank");
     if (!w) return;
-    const sections = data.parties
-      .map(
-        (pl) =>
-          `<h3 style="margin:16px 0 4px;font-size:13px">${pl.party.code ? pl.party.code + " · " : ""}${pl.party.name}</h3>` +
-          `<table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr style="border-bottom:1px solid #000;text-align:left"><th>Date</th><th>Ref</th><th>Type</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th><th style="text-align:right">Balance</th></tr></thead><tbody>` +
-          `<tr><td colspan="5"><i>Balance b/f</i></td><td style="text-align:right">${formatCurrency(pl.openingSen)}</td></tr>` +
-          pl.rows
-            .map(
-              (r) =>
-                `<tr><td>${r.date}</td><td>${r.ref}</td><td>${fmtType(r.type)}</td><td style="text-align:right">${r.debitSen ? formatCurrency(r.debitSen) : ""}</td><td style="text-align:right">${r.creditSen ? formatCurrency(r.creditSen) : ""}</td><td style="text-align:right">${formatCurrency(r.runningSen)}</td></tr>`,
-            )
-            .join("") +
-          `<tr style="border-top:1px solid #000;font-weight:bold"><td colspan="3">TOTAL</td><td style="text-align:right">${formatCurrency(partyDr(pl))}</td><td style="text-align:right">${formatCurrency(partyCr(pl))}</td><td></td></tr>` +
-          `<tr style="font-weight:bold"><td colspan="5">Balance c/f</td><td style="text-align:right">${formatCurrency(pl.closingSen)}</td></tr></tbody></table>`,
-      )
-      .join("");
-    const grandLine = `<p style="margin-top:16px;font-size:12px;font-weight:bold;text-align:right">TOTAL DR ${formatCurrency(grandDrSen)} &nbsp;·&nbsp; TOTAL CR ${formatCurrency(grandCrSen)} &nbsp;·&nbsp; Balance ${formatCurrency(grandBalSen)}</p>`;
+    // Every party name / ref is escaped by the builder.
     w.document.write(
-      `<html><head><title>${title}</title></head><body><h2>${COMPANY.HOOKKA.name}</h2><p>${title}${data.from || data.to ? ` · ${data.from || "…"} → ${data.to || "…"}` : ""}</p>${sections}${grandLine}</body></html>`,
+      buildPartyLedgerHtml({ companyName: COMPANY.HOOKKA.name, title, from: data.from, to: data.to, parties: data.parties }),
     );
     w.document.close();
     w.print();
@@ -16196,9 +16181,9 @@ function DailyCashTab() {
 
   const printBoard = () => {
     if (!cur) return;
-    const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const esc = escapeHtml; // the shared escaper (quotes too)
     const acctBlock = (a: CashPosAccount) => `
-      <h2>${a.code} ${esc(a.name)} — Bank balance (est.) <b>${formatCurrency(a.bankEstSen)}</b>${a.reconciled ? "" : " (book only)"}</h2>
+      <h2>${esc(a.code)} ${esc(a.name)} — Bank balance (est.) <b>${formatCurrency(a.bankEstSen)}</b>${a.reconciled ? "" : " (book only)"}</h2>
       ${a.pending.filter((p) => !p.ticked).length ? `<table><thead><tr><th>Date</th><th>PV No.</th><th>Description</th><th class="r">Received</th><th class="r">Pending payment</th></tr></thead><tbody>${pendingReceiptsFirst(a.pending.filter((p) => !p.ticked))
         .map((p) => `<tr><td>${fmtDocDate(p.day)}</td><td>${esc(p.sourceId)}</td><td>${esc(p.description)}</td><td class="r">${p.amountSen > 0 ? formatCurrency(p.amountSen) : ""}</td><td class="r">${p.amountSen < 0 ? formatCurrency(-p.amountSen) : ""}</td></tr>`)
         .join("")}</tbody></table>` : ""}
@@ -16949,7 +16934,7 @@ function CashBookTab({ accounts }: { accounts: ChartOfAccount[] }) {
     if (!f) return;
     const acct = bankCash.find((a) => a.code === account);
     const rm = (n: number | null | undefined) => (n == null ? "—" : formatCurrency(n));
-    const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const esc = escapeHtml; // the shared escaper (quotes too)
     const rows = (items: RecoOutstanding[] | undefined, title: string) =>
       !items || items.length === 0
         ? `<h3>${title} — none</h3>`
@@ -16969,7 +16954,7 @@ function CashBookTab({ accounts }: { accounts: ChartOfAccount[] }) {
       footer{margin-top:24px;color:#777;font-size:10px}
     </style></head><body>
       <h1>Bank Reconciliation Statement — ${month}</h1>
-      <h2>${account} ${acct ? esc(acct.name) : ""} · finalised ${String(f.finalizedAt).slice(0, 10)}</h2>
+      <h2>${esc(account)} ${acct ? esc(acct.name) : ""} · finalised ${String(f.finalizedAt).slice(0, 10)}</h2>
       <p class="badge">${f.balanced ? "BALANCED" : "OUT BY " + formatCurrency(Math.abs((f.computedGlSen ?? 0) - f.glSen))}</p>
       <table class="formula">
         <tr><td>Balance per bank statement</td><td class="r">${rm(f.statementClosingSen)}</td></tr>
@@ -19733,7 +19718,7 @@ function CashFlowTab() {
   const fcWanted = fcOn || (!edit && period === today.slice(0, 7));
   // The Capex & financing input table (spec 6.4), opened from the toolbar.
   const [inputsOpen, setInputsOpen] = useState(false);
-  const { data: fcResp, loading: fcLoading, error: fcErr, refresh: fcRefresh } = useCachedJson<{ success?: boolean; data?: CfForecastData; error?: string }>(
+  const { data: fcResp, loading: fcLoading, error: fcErr, refresh: fcRefresh } = useCachedJson<{ success?: boolean; data?: CfForecastData; error?: string; builtAt?: string }>(
     fcWanted ? `/api/accounting/cashflow-forecast?period=${period}` : null,
   );
   // The statement with this month's Upcoming and Total beside its Actual (and,
@@ -20408,6 +20393,7 @@ function CashFlowTab() {
         )}
         {inputsOpen && <CfForecastInputsDialog onClose={() => setInputsOpen(false)} onSaved={() => invalidateCachePrefix("/api/accounting/cashflow-forecast")} />}
         {fcWanted && fcLoading && !fcData && <span className="text-[11px] text-[#9CA3AF]">{fcOn ? "Loading forecast…" : "Loading Upcoming…"}</span>}
+        {fcData && fcResp?.builtAt && <span className="text-[11px] text-[#9CA3AF]" data-cf-fc-at="">{fcOn ? "Forecast" : "Upcoming"} computed {reportStamp(fcResp.builtAt)}</span>}
         {fcStale && <span className="text-[11px] text-[#9CA3AF]">{fcStale.builtFrom ? `Figures as of ${formatDateTime(fcStale.builtFrom)} · updating…` : "Updating…"}</span>}
         {fcFailed && (
           <span className="text-[11px] text-[#9A3412]">

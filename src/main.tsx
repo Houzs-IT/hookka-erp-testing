@@ -1,3 +1,5 @@
+// First: fills in what an older iPhone lacks before any screen code runs.
+import './lib/old-phones'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { RouterProvider } from 'react-router-dom'

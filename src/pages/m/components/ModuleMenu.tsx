@@ -9,7 +9,7 @@
 import { useCallback, useState } from "react";
 import { ChevronRight, KeyRound, LogOut, MonitorSmartphone, Moon, Sun } from "lucide-react";
 import { MobileCard } from "./MobileCard";
-import type { ModuleGroup } from "../nav";
+import { isCurrentRow, type ModuleGroup } from "../nav";
 import { M } from "../theme";
 import { useMobileThemeMode } from "../lib/theme-mode";
 import { getCurrentUser } from "@/lib/auth";
@@ -225,7 +225,7 @@ export function ModuleGroupList({ groups, onSelect, currentPath }: GroupListProp
               const last = idx === group.items.length - 1;
               const current =
                 currentPath !== undefined &&
-                (currentPath === item.path || currentPath.startsWith(`${item.path}/`));
+                isCurrentRow(item.path, currentPath);
               return (
                 <button
                   key={`${item.path}-${item.label}`}

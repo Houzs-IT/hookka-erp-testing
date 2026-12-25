@@ -18,6 +18,7 @@
 // Usage:
 //   node scripts/check-bundle-size.mjs                   # gate mode
 //   node scripts/check-bundle-size.mjs --write-baseline  # snapshot mode
+//   node scripts/check-bundle-size.mjs --edges-only      # charts-import check only (blocking in CI)
 //
 // CI wires this in as a `continue-on-error: true` step right after the
 // build. Once we have a clean signal week, flip it to blocking — same
@@ -50,6 +51,26 @@ export function stemOf(filename) {
   const m = filename.match(STEM_RE);
   if (m) return m[1];
   return filename.replace(/\.js$/, "");
+}
+
+// Every screen downloads these three, so none of them may import the charts
+// library: one small shared module inside it is enough to pull in all of it.
+export function chartEdges(files) {
+  return Object.entries(files)
+    .filter(([name]) => /^(index|sidebar|WorkerLayout)-/.test(name))
+    .filter(([, code]) => /(from|import)\s*"\.\/charts-[^"]+\.js"/.test(code))
+    .map(([name]) => name);
+}
+
+async function checkChartEdges() {
+  const files = {};
+  for (const name of await readdir(ASSETS_DIR)) {
+    if (name.endsWith(".js")) files[name] = await readFile(join(ASSETS_DIR, name), "utf8");
+  }
+  const bad = chartEdges(files);
+  if (bad.length === 0) return;
+  console.error(`[bundle-size] FAIL: ${bad.join(", ")} imports the charts chunk. See codeSplitting in vite.config.ts.`);
+  process.exit(1);
 }
 
 async function collectStems() {
@@ -136,6 +157,7 @@ async function gate() {
     process.exit(2);
   }
 
+  await checkChartEdges();
   const baseline = await loadBaseline();
   const baselineChunks = baseline.chunks;
   const threshold = baseline.threshold ?? GROWTH_THRESHOLD;
@@ -201,7 +223,10 @@ async function gate() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.includes("--write-baseline")) {
+  if (process.argv.includes("--edges-only")) {
+    await checkChartEdges();
+    console.log("[bundle-size] OK: no every-screen chunk imports the charts chunk.");
+  } else if (process.argv.includes("--write-baseline")) {
     const totals = await collectStems();
     if (totals.size === 0) {
       console.error("[bundle-size] No JS chunks found — abort.");

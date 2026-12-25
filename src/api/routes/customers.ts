@@ -14,7 +14,8 @@ import {
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { checkCustomerDeleteLocked, lockedResponse } from "../lib/lock-helpers";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead, hasAnyRead } from "../lib/rbac";
+import { CUSTOMERS_READ, CUSTOMER_BANK_READ } from "../lib/read-gates";
 import { textCapError, CUSTOMER_CAPS } from "../lib/text-caps";
 import { ensureCustomerStageColumns } from "../lib/customer-stage";
 import { getOrgId } from "../lib/tenant";
@@ -354,6 +355,12 @@ const hubsForHistory = (db: D1Database, id: string) =>
   db.prepare("SELECT * FROM delivery_hubs WHERE customerId = ?").bind(id).all<HubRow>()
     .then((r) => r.results ?? [], () => null);
 
+function withoutBankUnless<T extends { bankAccount?: unknown }>(show: boolean, row: T): T | Omit<T, "bankAccount"> {
+  if (show) return row;
+  const { bankAccount: _bank, ...rest } = row;
+  return rest;
+}
+
 function genId(): string {
   return `cust-${crypto.randomUUID().slice(0, 8)}`;
 }
@@ -378,6 +385,8 @@ async function withNetOutstanding<T extends { id: string; outstandingSen: number
 }
 
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, CUSTOMERS_READ);
+  if (refused) return refused;
   const orgId = getOrgId(c);
   await ensureCustomerCompanyColumn(c.var.DB);
   await ensureCustomerStageColumns(c.var.DB);
@@ -411,7 +420,8 @@ app.get("/", async (c) => {
   );
   // The Ctrl+K palette (?search=) only needs names — skip the receipts read.
   const data = q ? base : await withNetOutstanding(c.var.DB, orgId, base);
-  return c.json({ success: true, data });
+  const showBank = await hasAnyRead(c, CUSTOMER_BANK_READ);
+  return c.json({ success: true, data: data.map((d) => withoutBankUnless(showBank, d)) });
 });
 
 // POST /api/customers — create
@@ -537,6 +547,8 @@ app.post("/", async (c) => {
 
 // GET /api/customers/:id — single customer + hubs
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, CUSTOMERS_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   await ensureCustomerCompanyColumn(c.var.DB);
   const [cust, hubsRes] = await Promise.all([
@@ -551,7 +563,7 @@ app.get("/:id", async (c) => {
     return c.json({ success: false, error: "Customer not found" }, 404);
   }
   const [data] = await withNetOutstanding(c.var.DB, getOrgId(c), [rowToCustomer(cust, hubsRes.results ?? [])]);
-  return c.json({ success: true, data });
+  return c.json({ success: true, data: withoutBankUnless(await hasAnyRead(c, CUSTOMER_BANK_READ), data) });
 });
 
 // ---------------------------------------------------------------------------

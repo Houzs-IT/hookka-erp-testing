@@ -1,5 +1,6 @@
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useMemo, useCallback, useEffect } from "react";
+import { escapeHtml } from "@/lib/html-escape";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useNavigate, useParams } from "react-router-dom";
@@ -1952,7 +1953,7 @@ export default function SalesOrderDetailPage() {
                         const w = window.open();
                         if (w) {
                           w.document.write(
-                            `<html><head><title>Original PO — ${order.customerPOId || order.companySOId}</title></head><body style="margin:0;background:#222;text-align:center"><img src="${img}" style="max-width:100%;height:auto"/></body></html>`,
+                            `<html><head><title>Original PO — ${escapeHtml(order.customerPOId || order.companySOId)}</title></head><body style="margin:0;background:#222;text-align:center"><img src="${escapeHtml(img)}" style="max-width:100%;height:auto"/></body></html>`,
                           );
                         }
                       }}
@@ -2191,8 +2192,8 @@ export default function SalesOrderDetailPage() {
                           {/* as literal text "0" in the DOM. */}
                           {(item.gapInches ?? 0) > 0 && <span className="text-xs bg-[#E0EDF0] text-[#3E6570] px-1.5 py-0.5 rounded">Gap {item.gapInches}&quot;</span>}
                           {(item.divanHeightInches ?? 0) > 0 && <span className="text-xs bg-[#F1E6F0] text-[#6B4A6D] px-1.5 py-0.5 rounded">Divan {item.divanHeightInches}&quot;</span>}
-                          {(item.legHeightInches ?? 0) > 0 && <span className="text-xs bg-[#FAEFCB] text-[#9C6F1E] px-1.5 py-0.5 rounded">Leg {item.legHeightInches}&quot;</span>}
-                          {item.specialOrder && <span className="text-xs bg-[#F9E1DA] text-[#9A3A2D] px-1.5 py-0.5 rounded">{specialWords(item.specialOrder)}</span>}
+                          {(item.legHeightInches ?? 0) > 0 && <span className="text-xs bg-[#F0ECE9] text-[#4B5563] px-1.5 py-0.5 rounded">Leg {item.legHeightInches}&quot;</span>}
+                          {item.specialOrder && <span className="text-xs bg-[#F0ECE9] text-[#4B5563] px-1.5 py-0.5 rounded">{specialWords(item.specialOrder)}</span>}
                           {!(item.gapInches && item.gapInches > 0) && !(item.divanHeightInches && item.divanHeightInches > 0) && !(item.legHeightInches && item.legHeightInches > 0) && !item.specialOrder && <span className="text-xs text-[#9CA3AF]">-</span>}
                         </div>
                         {/* Surcharge price annotations */}

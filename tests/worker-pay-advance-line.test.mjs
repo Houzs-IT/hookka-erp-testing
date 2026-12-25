@@ -7,6 +7,7 @@
 // listed deduction RM 0.00, and nothing to explain the RM 100. The server never
 // sent the advance and the card had no line for it.
 // ---------------------------------------------------------------------------
+import "./worker-words.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

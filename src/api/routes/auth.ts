@@ -1,7 +1,8 @@
 // ---------------------------------------------------------------------------
 // D1-backed auth route — login / logout / me / change-password.
 //
-// Session tokens are opaque UUIDs (crypto.randomUUID) stored in user_sessions
+// Session tokens are opaque UUIDs (crypto.randomUUID); user_sessions stores their
+// SHA-256 (lib/session-token-hash.ts). A row is kept
 // with a 7-day fixed-at-issue lifetime that's slid forward by 7 days on every
 // authenticated request whose remaining lifetime drops below 24h (Sprint 4).
 // The authMiddleware in src/api/lib/auth-middleware.ts handles both token
@@ -18,6 +19,7 @@
 // /me round-trip, but the token itself never touches localStorage.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { sessionLookupKeys, sessionRowKey } from "../lib/session-token-hash";
 import { invalidateSessionCache, purgeUserSessions } from "../lib/auth-middleware";
 import { permissionsForRole, withDashboardAccess, dashboardTabsForRole } from "../lib/role-policy";
 import { requirePermission } from "../lib/rbac";
@@ -39,6 +41,14 @@ import { hashResetToken, resetTokenCandidates } from "../lib/reset-token";
 import { stampSessionDevice } from "../lib/user-sessions";
 import { provisionPersonalMailbox } from "../lib/mail-provision";
 import { issuePendingTotpToken } from "../lib/totp-pending";
+import {
+  LOGIN_FAIL_WINDOW_MS,
+  clearAccountSignInBlock,
+  clearLoginFailures,
+  isLoginLocked,
+  loginAccountKey,
+  recordLoginFailure,
+} from "../lib/login-guard";
 import {
   SESSION_COOKIE,
   CSRF_COOKIE,
@@ -176,6 +186,17 @@ app.post("/login", async (c) => {
   const rlKey = `${email.trim().toLowerCase()}:${clientIp(c)}`;
   const rlDenied = await checkLoginRateLimit(c, rlKey);
   if (rlDenied) return rlDenied;
+  const accountKey = await loginAccountKey(email);
+  if (await isLoginLocked(c.var.DB, accountKey)) {
+    return c.json(
+      {
+        success: false,
+        error: "Too many login attempts. Please wait 15 minutes before trying again.",
+        retryAfterSec: LOGIN_FAIL_WINDOW_MS / 1000,
+      },
+      429,
+    );
+  }
 
   // The adapter retries a transient connection-create failure once; if it
   // STILL throws here the DB is genuinely unreachable — return a friendly,
@@ -205,6 +226,7 @@ app.post("/login", async (c) => {
     // P6.3 — count failed logins. We deliberately do NOT include the email
     // in the metric blob (PII / brute-force enumeration) — just the count.
     emitCounter(c, "auth.login_fail", { resource: "unknown_email" });
+    await recordLoginFailure(c.var.DB, accountKey);
     // Sprint 2 task 5 — audit row on every failed login attempt. resourceId
     // hashed-or-truncated email so we can spot brute-force patterns without
     // dumping raw plaintext into the audit table.
@@ -230,6 +252,7 @@ app.post("/login", async (c) => {
   const ok = await verifyPassword(password, user.passwordHash);
   if (!ok) {
     emitCounter(c, "auth.login_fail", { resource: "bad_password" });
+    await recordLoginFailure(c.var.DB, accountKey);
     await emitAudit(c, {
       resource: "auth",
       resourceId: user.id,
@@ -238,6 +261,7 @@ app.post("/login", async (c) => {
     });
     return c.json({ success: false, error: "Invalid credentials" }, 401);
   }
+  await clearLoginFailures(c.var.DB, accountKey);
 
   // Phase C.6 — TOTP gate. If the user is enrolled, do NOT issue a session
   // here; the frontend must POST { userId, code } to
@@ -307,7 +331,7 @@ app.post("/login", async (c) => {
   await c.var.DB.batch([
     c.var.DB.prepare(
       "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
-    ).bind(token, user.id, now.toISOString(), expires.toISOString()),
+    ).bind(await sessionRowKey(token), user.id, now.toISOString(), expires.toISOString()),
     c.var.DB.prepare("UPDATE users SET lastLoginAt = ? WHERE id = ?").bind(
       now.toISOString(),
       user.id,
@@ -474,8 +498,8 @@ app.post("/logout", async (c) => {
   );
   if (token) {
     await Promise.all([
-      c.var.DB.prepare("DELETE FROM user_sessions WHERE token = ?")
-        .bind(token)
+      c.var.DB.prepare("DELETE FROM user_sessions WHERE token IN (?, ?)")
+        .bind(...(await sessionLookupKeys(token)))
         .run(),
       invalidateSessionCache(c.env.SESSION_CACHE, token),
     ]);
@@ -1124,6 +1148,7 @@ app.post("/reset-password", async (c) => {
 
   // The new password works at once, even after too many wrong tries.
   await clearLoginRateLimitsStartingWith(c, `${row.email.toLowerCase()}:`);
+  await clearAccountSignInBlock(c.var.DB, row.email);
 
   // End every session (and connected AI app) signed in under the old password.
   try {
@@ -1370,7 +1395,7 @@ app.post("/accept-invite", async (c) => {
     ).bind(nowIso, token),
     c.var.DB.prepare(
       "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
-    ).bind(sessionToken, userId, nowIso, sessionExpires),
+    ).bind(await sessionRowKey(sessionToken), userId, nowIso, sessionExpires),
   ]);
 
   // "Signed-in devices" — record browser + IP on the new session (best-effort,

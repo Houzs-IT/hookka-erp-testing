@@ -633,7 +633,7 @@ export default function SalesPage() {
           </CardContent>
         </Card>
         <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Outstanding</p><p className="text-xl font-bold text-[#9C6F1E]">{figureOrDash(kpiLoading, outstandingCount)}</p></CardContent></Card>
-        <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Pending Delivery</p><p className="text-xl font-bold text-[#3E6570]">{figureOrDash(kpiLoading, pendingDeliveryCount)}</p></CardContent></Card>
+        <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Dispatched</p><p className="text-xl font-bold text-[#3E6570]">{figureOrDash(kpiLoading, pendingDeliveryCount)}</p></CardContent></Card>
         <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Completed</p><p className="text-xl font-bold text-[#4F7C3A]">{figureOrDash(kpiLoading, completedCount)}</p></CardContent></Card>
       </div>
 

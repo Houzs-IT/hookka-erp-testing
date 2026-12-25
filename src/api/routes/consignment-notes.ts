@@ -81,6 +81,8 @@ const app = new Hono<Env>();
 // and the FE only consumes items for visible CN rows. Keep parity with
 // DO list behaviour.
 app.get("/", async (c) => {
+  const refused = await requirePermission(c, "consignment-notes", "read");
+  if (refused) return refused;
   const status = c.req.query("status");
   const customerId = c.req.query("customerId");
   const pageParam = c.req.query("page");
@@ -205,6 +207,8 @@ app.get("/", async (c) => {
 // a capped CN fetch under-excluded once CN volume passed one page (the CN twin
 // of the DO BUG-2026-06-27). One cheap DISTINCT.
 app.get("/linked-po-ids", async (c) => {
+  const refused = await requirePermission(c, "consignment-notes", "read");
+  if (refused) return refused;
   // Org-scoped on the ITEMS side, matching the identical DISTINCT inside
   // /ready-planning below (`WHERE ci.orgId = ?`) — it already had the predicate
   // this copy was missing. Unscoped, it named every tenant's production orders
@@ -481,6 +485,8 @@ app.get("/ready-planning", async (c) => {
 // no collision with the PUT /:id route registered later in the file.
 // ---------------------------------------------------------------------------
 app.get("/stats", async (c) => {
+  const refused = await requirePermission(c, "consignment-notes", "read");
+  if (refused) return refused;
   const orgId = getOrgId(c);
   const { withSnapshot } = await import("../lib/snapshot");
   // PR 7 — cache-aside snapshot.

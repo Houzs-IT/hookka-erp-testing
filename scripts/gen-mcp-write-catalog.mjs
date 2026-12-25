@@ -188,6 +188,9 @@ const MONEY = /^(workers|outsource-piece|kpi|cash-flow|fx|stock-value|stock-adju
 const ACCESS = /^(users?|roles?|permissions?|user-permissions|role-permissions|rbac|access|auth|sessions?|api-keys|admin|impersonat\w*|org|orgs|org-chart|tenants?|settings)$/;
 const HIGH_WORD = /(^|[-/])(delete|cancel|uncancel|void|unvoid|reverse|reversal|revert|rollback|reset|purge|remove|unpost|reopen|write-?off|refund|override|unlock|bulk|batch|mass|broadcast|notify-all|send-all|resend-all|import|regenerate|rebuild|backfill|recompute|recalc\w*|resync|sync|cascade|post|unpost|salary|pay)([-/]|$)/i;
 
+// Routes that answer "retired" or only make sample data. Offering them only wastes the person's Yes.
+const SAVES_NOTHING = new Set(["POST /api/fabrics", "PUT /api/fabrics/:id", "POST /api/payroll", "POST /api/accounting/aging", "POST /api/mail-center/test-inject"]);
+
 function tierFor(entry, auth) {
   const s = segs(entry.path);
   const mod = s[1] ?? "";
@@ -196,6 +199,7 @@ function tierFor(entry, auth) {
   if (/^\/api\/internal(\/|$)/.test(entry.path)) return { tier: "never", reason: "internal job (cron / service), not an employee action" };
   if (/^\/api\/auth(\/|$)/.test(entry.path) || /(password|2fa|totp|login|logout|impersonat)/i.test(entry.path) || /(^|\/|-)pin(\/|-|$)/i.test(entry.path)) return { tier: "never", reason: "sign-in, passwords and sessions" };
   if (entry.path === "/api/inventory/wip/reset") return { tier: "never", reason: "data import / repair script (bulk rewrites and deletes rows): run it in the ERP" };
+  if (SAVES_NOTHING.has(`${entry.method} ${entry.path}`)) return { tier: "never", reason: "an old way that no longer saves anything, or a test: use the page in the ERP" };
   if (/^\/api\/import(\/|$)/.test(entry.path)) return { tier: "never", reason: "data import / repair script (bulk rewrites and deletes rows): run it in the ERP" };
   // User management is high (owner 2026-12-15: invite, create, edit, per-account permissions — the in-app Approve,
   // and never more access than the approving person holds: mcp-user-admin.ts). Role-level permissions stay never.

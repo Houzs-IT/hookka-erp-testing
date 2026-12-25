@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { todayYmdMY } from "@/lib/utils";
 import { deptName } from "./ops-floor-lib";
 import { isOutsourced, countsOn } from "./dashboard-shared-lib";
 import type { OverdueSetsSummary } from "@/api/lib/customer-overdue-sets";
@@ -21,7 +22,7 @@ type Feed = {
 };
 
 export type Tone = "bad" | "warn" | "ok" | "info";
-export type Tile = { key: string; tab: string; sub?: string; anchor?: string; value: string; label: string; hint?: string; tone: Tone; /** The day the tile was computed for (YYYY-MM-DD); "absent" and "eff" only. The phone Home opens the matching Employees drill on it. */ date?: string };
+export type Tile = { key: string; tab: string; sub?: string; anchor?: string; value: string; label: string; hint?: string; tone: Tone; /** The day the tile was computed for (YYYY-MM-DD); "absent" and "eff" only. The phone Home opens the matching Employees drill on it. */ date?: string; /** Says why a tile shows an earlier day than today. */ note?: string };
 
 export const TONE: Record<Tone, { bar: string; value: string }> = {
   bad: { bar: "#DC2626", value: "#B91C1C" },
@@ -31,6 +32,20 @@ export const TONE: Record<Tone, { bar: string; value: string }> = {
 };
 
 const LOW_EFF_PCT = 75;
+
+/** Every tile's name and tab, so the desktop strip can name them before the feed answers. */
+export const TILE_NAMES = [
+  { tab: "operations", label: "Production orders overdue" },
+  { tab: "sales", label: "Customer sets overdue" },
+  { tab: "people", label: "Not in" },
+  { tab: "people", label: "Efficiency" },
+  { tab: "service", label: "Service cases overdue" },
+] as const;
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function earlierDayNote(day: string, today: string): string | undefined {
+  return day < today ? `(last working day ${Number(day.slice(8, 10))} ${MONTHS[Number(day.slice(5, 7)) - 1]})` : undefined;
+}
 
 /** The tiles, shared by the desktop strip and the phone (/m) strip so both say the same thing. */
 // Four tiles only (owner 2026-10-17: "show overdue order, 几个人没来, 效率,
@@ -86,7 +101,7 @@ export function useProblemTiles(visibleTabs: readonly string[], feedUrl = "/api/
         const roster = emp.workers.filter((w) => countsOn(w, day) && !isOutsourced(w) && ever.has(w.id));
         const absent = roster.filter((w) => !inDay.has(w.id));
         out.push({
-          key: "absent", tab: "people", anchor: "emp-attendance", date: day, value: `${absent.length}`,
+          key: "absent", tab: "people", anchor: "emp-attendance", date: day, note: earlierDayNote(day, todayYmdMY()), value: `${absent.length}`,
           label: `Not in · ${day.slice(5)}`,
           hint: absent.length ? absent.map((w) => w.name).slice(0, 2).join(", ") + (absent.length > 2 ? ` +${absent.length - 2}` : "") : `all ${roster.length} in`,
           tone: absent.length ? "bad" : "ok",
@@ -106,7 +121,7 @@ export function useProblemTiles(visibleTabs: readonly string[], feedUrl = "/api/
         const eff = work > 0 ? (prodMin / work) * 100 : null;
         const low = ws.filter((w) => w.workingMinutes >= 60 && (w.productionMinutes / w.workingMinutes) * 100 < LOW_EFF_PCT).length;
         out.push({
-          key: "eff", tab: "people", date: latest.date, value: eff == null ? "—" : `${eff.toFixed(0)}%`,
+          key: "eff", tab: "people", date: latest.date, note: earlierDayNote(latest.date, todayYmdMY()), value: eff == null ? "—" : `${eff.toFixed(0)}%`,
           label: `Efficiency · ${latest.date.slice(5)}`,
           hint: `${low} worker${low === 1 ? "" : "s"} under ${LOW_EFF_PCT}%`,
           tone: eff == null ? "info" : eff >= 100 ? "ok" : eff >= 85 ? "warn" : "bad",

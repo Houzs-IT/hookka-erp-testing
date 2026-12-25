@@ -448,7 +448,7 @@ async function fetchProductWithChildren(db: D1Database, id: string) {
  * column derives from the price, so it disappears with it rather than being
  * blanked separately.
  */
-const SELLING_PRICE_FIELDS = [
+export const SELLING_PRICE_FIELDS = [
   "basePriceSen",      // PRICE 2
   "price1Sen",         // PRICE 1
   "seatHeightPrices",  // per-height surcharges

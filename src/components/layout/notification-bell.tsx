@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, CheckCheck } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
-import { useInterval } from "@/lib/scheduler";
+import { BADGE_OFFSET_MS, everyMinute } from "@/lib/badge-schedule";
 import type { Notification } from "@/types";
 import {
   addSeen,
@@ -29,7 +29,6 @@ import {
 
 // HK-0155: ERP users have no push, so the bell polls and pops up new rows
 // itself. Keeps polling in a background tab so the OS notification still fires.
-const POLL_MS = 60_000;
 const POPUP_MS = 10_000;
 
 /** OS-level pop-up, only when the user allowed it. Best-effort: some browsers
@@ -97,7 +96,8 @@ export function NotificationBell() {
     });
   }, []);
 
-  useInterval(refresh, POLL_MS, { pauseOnHidden: false });
+  // Polls while hidden too: that is when the OS notification matters.
+  useEffect(() => everyMinute(BADGE_OFFSET_MS.notifications, refresh), [refresh]);
 
   useEffect(() => {
     if (!popup) return;

@@ -8,11 +8,23 @@
 // feed section is not available to it, is not shown.
 // ---------------------------------------------------------------------------
 
-import { TONE, useProblemTiles } from "./use-problem-tiles";
+import { useCachedJson } from "@/lib/cached-fetch";
+import { FrameTiles } from "@/components/ui/frame-card";
+import { TILE_NAMES, TONE, useProblemTiles } from "./use-problem-tiles";
 
 export function ProblemsStrip({ visibleTabs, onOpen }: { visibleTabs: readonly string[]; onOpen: (tab: string, sub?: string, anchor?: string) => void }) {
   const tiles = useProblemTiles(visibleTabs);
-  if (tiles.length === 0) return null;
+  // Same URL as the hook, so no extra request: only says whether it has answered.
+  const { loading } = useCachedJson("/api/dashboard/prototype", 300, { retryStale: true });
+  if (tiles.length === 0) {
+    if (!loading) return null;
+    return (
+      <section aria-label="Today's problems" className="space-y-2">
+        <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#6B5C32]">Today's problems</p>
+        <FrameTiles labels={TILE_NAMES.filter((t) => visibleTabs.includes(t.tab)).map((t) => t.label)} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" />
+      </section>
+    );
+  }
   return (
     <section aria-label="Today's problems" className="space-y-2">
       <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#6B5C32]">Today's problems</p>
@@ -27,6 +39,7 @@ export function ProblemsStrip({ visibleTabs, onOpen }: { visibleTabs: readonly s
           >
             <p className="truncate text-xl font-bold tabular-nums" style={{ color: TONE[t.tone].value }}>{t.value}</p>
             <p className="truncate text-xs font-medium text-[#1F1D1B]">{t.label}</p>
+            {t.note && <p className="text-[11px] text-[#6B7280]">{t.note}</p>}
             {t.hint && <p className="truncate text-[11px] text-[#9CA3AF]">{t.hint}</p>}
           </button>
         ))}

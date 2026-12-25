@@ -26,6 +26,7 @@ import { httpWords, humanizeError } from "./humanize-error";
 import { bodyErrorText } from "./response-error";
 import { NO_STALE_RUN, planStaleRetry, type StaleRun } from "./stale-refresh";
 import { API_CACHE_PREFIX, dropStoredApiCache, onForgetApiCache } from "./local-store";
+import { reportPerf } from "./fe-rum";
 
 // Per-build cache namespace. `__BUILD_ID__` is injected by Vite (see
 // vite.config.ts `define`) as a unique-per-build string. Every new
@@ -392,24 +393,41 @@ function retryDelay(ms: number, signal: AbortSignal): Promise<void> {
 // re-downloaded an identical 11.8 MB body and then blocked the main thread for
 // ~350 ms rebuilding rows from a "new" object that held nothing new.
 // ponytail: keeps up to LAST_BODIES_MAX body strings in memory; opt-in only.
-const lastBodies = new Map<string, { text: string; data: unknown }>();
+type LastBody = { text: string; data: unknown; version?: string };
+const lastBodies = new Map<string, LastBody>();
 const LAST_BODIES_MAX = 4;
 // Objects handed back unchanged — the hook skips re-writing them to
 // localStorage (a full JSON.stringify for nothing; and bodies over the storage
 // quota, like /production's, fail that write every time anyway).
 const reusedBodies = new WeakSet<object>();
+// Reported in tens: one event per 8 s poll per open tab would crowd out the
+// other rows the fe-perf health page reads.
+let unchangedSheetPolls = 0;
 
-export async function readJsonBody<T>(r: Response, url: string, reuseUnchanged: boolean): Promise<T> {
+// `held` is the body whose version went out as ?ifVersion= (see joinInflight).
+export async function readJsonBody<T>(r: Response, url: string, reuseUnchanged: boolean, held?: LastBody): Promise<T> {
   if (!reuseUnchanged) return (await r.json()) as T;
   const text = await r.text();
+  const isSheet = url.startsWith("/api/production-orders?");
+  // "You already have it": hand back the held body. The reply has no rows and
+  // must never be shown as an empty list.
+  if (held && text.length < 200 && (JSON.parse(text) as { unchanged?: unknown }).unchanged === true) {
+    if (held.data && typeof held.data === "object") reusedBodies.add(held.data);
+    if (isSheet && ++unchangedSheetPolls % 10 === 0) reportPerf("sheet_poll_unchanged", 10);
+    return held.data as T;
+  }
+  if (isSheet) reportPerf("sheet_poll_kb", text.length / 1024);
+  // The list's ETag is its content hash; Cloudflare may weaken it (W/).
+  const version = r.headers?.get("ETag")?.replace(/^W\/|"/g, "");
   const prev = lastBodies.get(url);
   if (prev && prev.text === text) {
     if (prev.data && typeof prev.data === "object") reusedBodies.add(prev.data);
+    prev.version = version;
     return prev.data as T;
   }
   const data = JSON.parse(text) as T;
   lastBodies.delete(url);
-  lastBodies.set(url, { text, data });
+  lastBodies.set(url, { text, data, version });
   if (lastBodies.size > LAST_BODIES_MAX) {
     lastBodies.delete(lastBodies.keys().next().value as string);
   }
@@ -434,7 +452,11 @@ function joinInflight<T>(url: string, reuseUnchanged = false): Promise<T> {
   const run = async (): Promise<T> => {
     let attempt = 0;
     for (;;) {
-      const r = await fetch(url, {
+      const held = reuseUnchanged ? lastBodies.get(url) : undefined;
+      const ask = held?.version
+        ? `${url}${url.includes("?") ? "&" : "?"}ifVersion=${encodeURIComponent(held.version)}`
+        : url;
+      const r = await fetch(ask, {
         signal: controller.signal,
         // P6.1 — W3C Trace Context. trace_id is sticky for the page session
         // so the worker can stitch every fetch from this tab onto one trace.
@@ -467,7 +489,7 @@ function joinInflight<T>(url: string, reuseUnchanged = false): Promise<T> {
         // existing caller behave exactly as before.
         throw new HttpError(r.status, url);
       }
-      const j = await readJsonBody<T>(r, url, reuseUnchanged);
+      const j = await readJsonBody<T>(r, url, reuseUnchanged, held?.version ? held : undefined);
       // Catch-all stub guard (2026-04-26): the backend's /api/* fallback in
       // worker.ts returns `{success:true, data:[], _stub:true, path}` for
       // any unrouted endpoint. Without surfacing this, a typo'd or

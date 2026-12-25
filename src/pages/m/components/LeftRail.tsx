@@ -30,7 +30,7 @@ import { useMobileThemeMode } from "../lib/theme-mode";
 import { getCurrentUser, clearAuth } from "@/lib/auth";
 import { setPreferDesktop } from "@/lib/prefer-desktop";
 import { usePermissions } from "@/lib/use-permission";
-import { visibleModuleGroups, withMenuBadges, withRoleGates, type ModuleGroup } from "../nav";
+import { isCurrentRow, visibleModuleGroups, withMenuBadges, withRoleGates, type ModuleGroup } from "../nav";
 import { useMenuBadges } from "../lib/use-menu-badges";
 import { unreadBadgeText, useUnreadNotificationCount } from "../lib/use-unread-count";
 import { statusLabel } from "@/lib/status-labels";
@@ -60,7 +60,7 @@ function buildEntries(groups: ModuleGroup[]): RailEntry[] {
 
 function isActive(itemPath: string, pathname: string): boolean {
   if (itemPath === "/m") return pathname === "/m" || pathname === "/m/";
-  return pathname === itemPath || pathname.startsWith(`${itemPath}/`);
+  return isCurrentRow(itemPath, pathname);
 }
 
 export function LeftRail({
@@ -71,7 +71,7 @@ export function LeftRail({
   onToggle: () => void;
 }) {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { isNavAllowed, role: serverRole } = usePermissions();
   const unread = useUnreadNotificationCount();
   const badges = useMenuBadges();
@@ -215,7 +215,7 @@ export function LeftRail({
               </div>
             );
           }
-          const act = isActive(e.path, pathname);
+          const act = isActive(e.path, `${pathname}${search}`);
           const Icon = e.icon;
           const badgeText = e.key === NOTIFICATIONS_PATH ? (unread > 0 ? unreadBadgeText(unread) : "") : e.badge ? String(e.badge) : "";
           return (

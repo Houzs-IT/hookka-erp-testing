@@ -762,6 +762,9 @@ export default function FinanceDashboardPage() {
   // card as it was.
   const [cashFc, setCashFc] = useState<DashCashForecast | null>(null);
   const [bsFc, setBsFc] = useState<Record<string, DashBsFigures> | null>(null);
+  // When the server worked each forecast out (it answers with a stored copy).
+  const [cashFcAt, setCashFcAt] = useState<string | null>(null);
+  const [bsFcAt, setBsFcAt] = useState<string | null>(null);
   // The same statement's lines, for the Detail table's Forecast cells.
   const [cashLines, setCashLines] = useState<DashCashLines | null>(null);
   // The statement's own groups each line sits in (Raw Materials → PURCHASE -
@@ -779,10 +782,11 @@ export default function FinanceDashboardPage() {
       void (async () => {
         try {
           const r = await fetch("/api/accounting/cashflow-forecast", { cache: "no-store" });
-          const j = (await r.json()) as { success?: boolean; stale?: unknown; data?: { columns: { key: string }[]; rows: CfStatementRow[] } };
+          const j = (await r.json()) as { success?: boolean; stale?: unknown; builtAt?: string; data?: { columns: { key: string }[]; rows: CfStatementRow[] } };
           if (cancelled) return;
           if (j?.success && j.data) {
             setCashFc(dashCashForecast(j.data));
+            setCashFcAt(j.builtAt ?? null);
             setCashLines(dashCashForecastLines(j.data));
             setLineGroups(dashCashLineGroups(j.data));
           } else setCashFc((prev) => prev ?? {});
@@ -798,13 +802,13 @@ export default function FinanceDashboardPage() {
       void (async () => {
         try {
           const r = await fetch("/api/accounting/bs-forecast", { cache: "no-store" });
-          const j = (await r.json()) as { success?: boolean; stale?: unknown; data?: BsForecastPayload };
+          const j = (await r.json()) as { success?: boolean; stale?: unknown; builtAt?: string; data?: BsForecastPayload };
           if (cancelled) return;
           if (!j?.success || !j.data?.months?.length) { setBsFc((prev) => prev ?? {}); return; }
           const o = await fetch(`/api/accounting/pl?period=${j.data.startYm}`);
           const oj = (await o.json()) as { success?: boolean; data?: { balanceSheet?: BsMonthEntry[] } };
           if (cancelled) return;
-          if (oj?.success && Array.isArray(oj.data?.balanceSheet)) setBsFc(dashBsForecast(j.data, oj.data.balanceSheet));
+          if (oj?.success && Array.isArray(oj.data?.balanceSheet)) { setBsFc(dashBsForecast(j.data, oj.data.balanceSheet)); setBsFcAt(j.builtAt ?? null); }
           else setBsFc((prev) => prev ?? {});
           const next = planStaleRetry(run, j);
           // eslint-disable-next-line no-restricted-syntax -- one-shot retry scheduled from a fetch callback (no hook possible here); cleared in this effect's cleanup
@@ -1729,6 +1733,7 @@ export default function FinanceDashboardPage() {
                     options={[{ key: "summary", label: "Summary" }, { key: "detail", label: "Detail" }]} />
                   <span className="text-[11px] text-[#9CA3AF]">Detail lists every account, actual beside forecast.</span>
                   {cashFc === null && <span className="text-[11px] text-[#9C6F1E]" data-dash-fc-loading="">Loading forecast…</span>}
+                  {cashFcAt && <span className="text-[11px] text-[#9CA3AF]" data-dash-fc-at="">Forecast computed {reportStamp(cashFcAt)}</span>}
                 </div>
                 <table data-fin-list data-fin-stick className="w-full">
                   <thead>{periodHead(cfData.map((d) => d.label))}</thead>
@@ -1851,6 +1856,7 @@ export default function FinanceDashboardPage() {
               ) : (
                 <>
                 {bsFc === null && <p className="mb-1 text-[11px] text-[#9C6F1E]" data-dash-fc-loading="">Loading forecast…</p>}
+                {bsFcAt && <p className="mb-1 text-[11px] text-[#9CA3AF]" data-dash-fc-at="">Forecast computed {reportStamp(bsFcAt)}</p>}
                 <table data-fin-list data-fin-stick className="w-full">
                   <thead>{periodHead(bsData.map((d) => d.label))}</thead>
                   <tbody>

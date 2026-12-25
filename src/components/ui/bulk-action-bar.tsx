@@ -38,7 +38,7 @@ export function BulkActionBar({
   if (selectedCount <= 0) return null;
   const plural = selectedCount === 1 ? noun : `${noun}s`;
   return (
-    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2 bg-[#1F1D1B] text-white rounded-full shadow-2xl">
+    <div data-bulk-bar className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2 bg-[#1F1D1B] text-white rounded-full shadow-2xl">
       <button
         type="button"
         onClick={onClear}

@@ -1,4 +1,5 @@
 import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../lib/dead-stock-marks";
+import { freshReads } from "../lib/db-reads";
 import { STEP_FROM_STOCK, stockFilledAmong } from "../lib/spare-wip-store";
 import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
 // ---------------------------------------------------------------------------
@@ -214,6 +215,8 @@ export async function computeOverdueCounts(
    * DEFAULT_ORG_ID explicitly, exactly as the other warmers already do.
    */
   orgIdArg?: string,
+  /** Told when the counts are rebuilt rather than read from the stored copy. */
+  onBuild?: () => void,
 ): Promise<unknown> {
   const orgId = orgIdArg ?? getOrgId(c);
   const dept =
@@ -262,6 +265,9 @@ export async function computeOverdueCounts(
     },
     orgId,
     async () => {
+  onBuild?.();
+  // Stored under a new signature: never from Hyperdrive's 60 s cache (C29).
+  const db = freshReads(c.var.DB);
   // One SQL per request; the slim row list (~800 max) is aggregated in JS.
   // Per-PO `earliestOverdue` is computed via the same predicate the FE used
   // to apply locally — overview branch is anchored on the SO "Our Expected DD"
@@ -280,7 +286,7 @@ export async function computeOverdueCounts(
     // CO-origin PO (NULL salesOrderId → subquery yields NULL) can't be late
     // against a date it doesn't have, so earliest_overdue stays NULL. The
     // surfaced earliest date is the SO DD itself (what the operator sees).
-    const stmt = c.var.DB.prepare(
+    const stmt = db.prepare(
       `SELECT po.id,
               po.companySOId,
               po.salesOrderId,
@@ -323,7 +329,7 @@ export async function computeOverdueCounts(
     const res = await stmt.all<OverduePoRow>();
     rows = res.results ?? [];
   } else {
-    const stmt = c.var.DB.prepare(
+    const stmt = db.prepare(
       `SELECT po.id,
               po.companySOId,
               po.salesOrderId,
@@ -1149,6 +1155,11 @@ app.get("/", async (c) => {
     );
   }
 
+  // ifVersion only says what the caller holds: it must not split any cache key.
+  const keyUrl = new URL(c.req.url);
+  keyUrl.searchParams.delete("ifVersion");
+  const ifVersion = c.req.query("ifVersion");
+
   // Builds the full non-paginated list payload through the snapshot layer.
   // `swr` selects serve-stale-while-revalidate: true on the user-facing path
   // (a stale snapshot returns instantly, refresh runs in background); false
@@ -1184,7 +1195,7 @@ app.get("/", async (c) => {
     // its own vN for exactly this reason.
     const snapshotCacheKey =
       "v5&" +
-      new URL(c.req.url).searchParams.toString().split("&").sort().join("&");
+      keyUrl.searchParams.toString().split("&").sort().join("&");
     return withSnapshot<{
       success: true;
       data: unknown[];
@@ -1256,7 +1267,7 @@ app.get("/", async (c) => {
     const version = await poListCacheVersion(c, orgId);
     versionAtRead = version;
     if (!paginate) {
-      const bodyKey = buildPoListBodyKey(orgId, new URL(c.req.url));
+      const bodyKey = buildPoListBodyKey(orgId, keyUrl);
       bodyKeyForWrite = bodyKey;
       try {
         const got = (await kvCache.getWithMetadata(bodyKey)) as {
@@ -1279,13 +1290,14 @@ app.get("/", async (c) => {
             got.value,
             isCustomerScoped(c) ? undefined : got.metadata?.h,
             isFresh ? "HIT" : "STALE",
+            ifVersion,
           );
         }
       } catch (err) {
         console.error("[poList cache] kv get failed", err);
       }
     } else {
-      const cacheKey = buildPoListCacheKey(orgId, version, new URL(c.req.url));
+      const cacheKey = buildPoListCacheKey(orgId, version, keyUrl);
       try {
         const cached = await kvCache.get(cacheKey);
         if (cached !== null) {
@@ -1331,6 +1343,7 @@ app.get("/", async (c) => {
       body,
       isCustomerScoped(c) ? undefined : h,
       "MISS",
+      ifVersion,
     );
   }
 
@@ -3977,20 +3990,32 @@ export async function warmOverdueCounts(
   depts: readonly string[],
   /** The cron has no session — pass the tenant in, like every other warmer. */
   orgId: string,
-): Promise<{ warmed: number; failed: string[] }> {
+  /** `from` rotates the first variant so a short budget starves none of them. */
+  opts?: { from?: number; hasTime?: () => boolean },
+): Promise<{ warmed: number; skipped: number; deferred: number; failed: string[] }> {
   const failed: string[] = [];
   let warmed = 0;
+  let skipped = 0;
+  let deferred = 0;
   // "" = the Overview variant (dept omitted), which the /production landing
   // page requests and which is the most expensive of the set.
-  for (const dept of ["", ...depts]) {
+  const all = ["", ...depts];
+  const from = (opts?.from ?? 0) % all.length;
+  for (const dept of [...all.slice(from), ...all.slice(0, from)]) {
+    if (opts?.hasTime && !opts.hasTime()) {
+      deferred++;
+      continue;
+    }
     try {
       // dept is passed as an argument, not faked onto a synthetic request —
       // the context stays the real one, bindings and all.
-      await computeOverdueCounts(c, dept || null, orgId);
-      warmed++;
+      let rebuilt = false;
+      await computeOverdueCounts(c, dept || null, orgId, () => (rebuilt = true));
+      if (rebuilt) warmed++;
+      else skipped++;
     } catch (e) {
       failed.push(`${dept || "overview"}:${e instanceof Error ? e.message : "throw"}`);
     }
   }
-  return { warmed, failed };
+  return { warmed, skipped, deferred, failed };
 }

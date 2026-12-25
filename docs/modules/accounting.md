@@ -45,6 +45,12 @@ read-only/append-only. Money is integer sen throughout.
     rm-valuation-mode **L12647**. (COA / journals / debtor-creditor ledger / other-party bills /
     cost-structure / cost-expense-classes / material-opening-stock live in the same file but
     their line anchors are unverified — grep the handler path.)
+    `GET /pl-trend` and `GET /stock-summary` read through `sharedReads` (`src/api/lib/shared-reads.ts`):
+    each table once per request, so a reader there must not change a row.
+    `GET /stock-summary` and `GET /cashflow-statement` for a month already over are stored
+    (`closedMonthReport`, `closedReportSources`); the running month and Edit Layout are live.
+    The freshness probe cannot see the ledger (only `posted_at`), so `closedReport` keys each copy
+    on the ledger's row count, hidden count and newest posting.
   - `src/api/routes/invoices.ts` — sales invoices (2,983 lines). `payments.ts` — customer receipts.
     `supplier-payments.ts` — pay PIs (money-critical). `cost-ledger.ts` — read-only append-only
     reads. `e-invoices.ts` — MyInvois. `cash-flow.ts`, `stock-value.ts`, `stock-accounts.ts` (~42 lines).

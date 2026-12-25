@@ -28,7 +28,8 @@
 import { Hono } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead, hasAnyRead } from "../lib/rbac";
+import { DRIVERS_READ, TRIP_RATES_READ, withoutMoney } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 import { MALAYSIA_STATES, isMalaysiaStateCode } from "../../lib/malaysia-states";
 
@@ -157,10 +158,11 @@ async function findProvider(
 }
 
 // GET /api/three-pl-state-rates?providerId=...
-// Auth-only (no per-role read gate) — mirrors the sibling drivers.ts /
-// three-pl-vehicles.ts GETs so every role that can open the 3PL tab can
-// also read the rate card. Mutations below ARE gated (drivers:update).
+// Same read rule as drivers.ts and three-pl-vehicles.ts; mutations below need
+// drivers:update.
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, DRIVERS_READ);
+  if (refused) return refused;
   const orgId = getOrgId(c);
   const providerId = (c.req.query("providerId") || "").trim();
   if (!providerId) {
@@ -171,7 +173,8 @@ app.get("/", async (c) => {
     return c.json({ success: false, error: "Provider not found" }, 404);
   }
   const data = await seedAndReadCard(c.var.DB, orgId, providerId);
-  return c.json({ success: true, data, total: data.length });
+  const shown = (await hasAnyRead(c, TRIP_RATES_READ)) ? data : withoutMoney(data);
+  return c.json({ success: true, data: shown, total: data.length });
 });
 
 // PUT /api/three-pl-state-rates/bulk

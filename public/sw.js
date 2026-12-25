@@ -61,12 +61,12 @@ const SHELL = ['/worker', '/manifest.webmanifest', '/pwa-icon-192.png'];
 //      using the OLD cached version. By the time they reload, the new
 //      chunks are already local. No "38s react-vendor" wait.
 //
-// Safety: per-asset 8s timeout, total cap of 100 assets (the HTML
-// names about 50 and worker-assets.json about 35; the cap must hold both), allSettled so
+// Safety: per-asset 8s timeout, total cap of 250 assets (the HTML names about
+// 50, worker-assets.json about 40, m-assets.json 141), allSettled so
 // one 404 (e.g. removed chunk between deploys) doesn't fail install.
 // Skipped if /dashboard fetch itself fails (offline at install time —
 // rare, but we don't want to block the SW activation on it).
-async function precacheBuildAssets(cache) {
+async function precacheBuildAssets(cache, mobile) {
   try {
     // Respect "Data Saver" mode (Android Chrome / Brave / Edge surface this).
     // Pre-cache would silently burn extra MB on a worker's 4G hotspot data
@@ -88,13 +88,18 @@ async function precacheBuildAssets(cache) {
     while ((m = re.exec(html)) !== null) urls.add(m[0]);
     // The worker phone's screens are lazy chunks that no HTML names; the build
     // lists them (vite.config.ts), so they are on the phone before first use.
-    const workerList = await fetch('/worker-assets.json', { credentials: 'omit' })
-      .then((r) => (r.ok ? r.json() : []))
-      .catch(() => []);
-    for (const u of workerList) {
-      if (typeof u === 'string' && u.startsWith('/assets/')) urls.add(u);
+    // The office phone's list only when the app asking is on /m: it is several
+    // times the worker's, and a desktop or worker phone never opens it.
+    const lists = mobile ? ['/worker-assets.json', '/m-assets.json'] : ['/worker-assets.json'];
+    for (const name of lists) {
+      const names = await fetch(name, { credentials: 'omit' })
+        .then((r) => (r.ok ? r.json() : []))
+        .catch(() => []);
+      for (const u of names) {
+        if (typeof u === 'string' && u.startsWith('/assets/')) urls.add(u);
+      }
     }
-    const list = [...urls].slice(0, 100);
+    const list = [...urls].slice(0, 250);
     if (list.length === 0) return;
     // Four at a time. This used to fire them all at once, which is what made
     // every deploy look like an outage: install → skipWaiting → the new SW
@@ -292,7 +297,8 @@ self.addEventListener('message', (event) => {
   // then is there spare bandwidth to warm the cache for the NEXT visit.
   if (event.data === 'PRECACHE_ASSETS' && !precacheStarted) {
     precacheStarted = true;
-    event.waitUntil(caches.open(CACHE).then((c) => precacheBuildAssets(c)));
+    const mobile = /^\/m(\/|$)/.test(event.source ? new URL(event.source.url).pathname : '');
+    event.waitUntil(caches.open(CACHE).then((c) => precacheBuildAssets(c, mobile)));
   }
 });
 

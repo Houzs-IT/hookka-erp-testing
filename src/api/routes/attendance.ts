@@ -601,6 +601,7 @@ app.get("/:id/photo", async (c) => {
     headers: {
       "Content-Type": "image/jpeg",
       "Cache-Control": "private, max-age=86400",
+      "X-Content-Type-Options": "nosniff",
     },
   });
 });

@@ -23,7 +23,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission, hasPermission } from "../lib/rbac";
+import { requirePermission, hasPermission, requireAnyRead } from "../lib/rbac";
+import { CUSTOMER_PRODUCTS_READ } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 import { resolveProductPriceAsOf } from "./products";
 import { mergeSeatHeightPrices } from "../lib/seat-height-merge";
@@ -213,6 +214,8 @@ export { mergeSeatHeightPrices };
 // GET /api/customer-products?customerId=<id>
 // ---------------------------------------------------------------------------
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, CUSTOMER_PRODUCTS_READ);
+  if (refused) return refused;
   const customerId = c.req.query("customerId");
   if (!customerId) {
     return c.json(
@@ -373,6 +376,8 @@ app.get("/", async (c) => {
 // GET /api/customer-products/by-product/:productId
 // ---------------------------------------------------------------------------
 app.get("/by-product/:productId", async (c) => {
+  const refused = await requireAnyRead(c, CUSTOMER_PRODUCTS_READ);
+  if (refused) return refused;
   const productId = c.req.param("productId");
   // Resolved as of TODAY with the same chain as GET / and the quotation
   // batch resolver (BUG-2026-11-30-616): a dated customer_product_prices row
@@ -557,6 +562,8 @@ app.post("/", async (c) => {
 
 // GET /:customerProductId/price-history
 app.get("/:customerProductId/price-history", async (c) => {
+  const refused = await requireAnyRead(c, CUSTOMER_PRODUCTS_READ);
+  if (refused) return refused;
   const cpId = c.req.param("customerProductId");
   const res = await c.var.DB.prepare(
     `SELECT * FROM customer_product_prices
@@ -1401,6 +1408,8 @@ export async function resolveCustomerPricesAsOfBatch(
 }
 
 app.get("/price-for/:productId/:customerId", async (c) => {
+  const refused = await requireAnyRead(c, CUSTOMER_PRODUCTS_READ);
+  if (refused) return refused;
   const productId = c.req.param("productId");
   const customerId = c.req.param("customerId");
   const data = await resolveCustomerPrice(c.var.DB, productId, customerId);

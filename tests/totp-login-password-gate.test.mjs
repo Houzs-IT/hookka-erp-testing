@@ -81,6 +81,7 @@ function makeDb(users, { strictDdl = false } = {}) {
         return api;
       },
       async first() {
+        if (/^UPDATE users/i.test(s)) return { id: users[0].id };
         if (/FROM users/i.test(s)) {
           if (/LOWER\(email\)/i.test(s)) {
             const t = String(bound[0] || "").toLowerCase();
@@ -409,7 +410,7 @@ test("login-verify gates on the CALL, not on the identifier merely appearing", (
   // The gate must sit BEFORE the code is verified, or a refused request still
   // burns a recovery code.
   assert.ok(
-    handler.indexOf("checkPendingTotpToken") < handler.indexOf("verifyRecoveryCode"),
+    handler.indexOf("checkPendingTotpToken") < handler.indexOf("useSecondFactor"),
     "the pending check must precede the recovery-code path",
   );
   assert.match(handler, /await consumePendingTotpToken\(c\.var\.DB, userId\)/);

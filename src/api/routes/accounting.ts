@@ -37,6 +37,8 @@ import { parseDebtorCode } from "../../lib/debtor";
 import { depreciationUndoBlock, depreciationUndoLegs } from "../../lib/fixed-asset-undo";
 import { invoiceIssuedSen, splitOutstandingByNotes, sumIssuedNotesByInvoice } from "../../lib/invoice-notes";
 import { sharedReads } from "../lib/shared-reads";
+import { freshReads } from "../lib/db-reads";
+import { closedMonthReport, isClosedPeriod, CLOSED_MONTH_TABLE } from "../lib/closed-month";
 import { ifAbsent } from "../lib/absent-schema";
 import { asAtNow, notesAfter, otherPartyPaymentsAfter, owedAt, receiptsAfter, receiptsAheadOf, supplierPaymentsAfter, supplierPaymentsAheadOf } from "../lib/aging-as-at";
 import { defaultPnlBucket, pnlBucketFor } from "../../lib/pnl-bucket";
@@ -195,7 +197,9 @@ const REPORT_SETTING_WRITES: readonly RegExp[] = [
   /^\/pnl\/section-map$/, /^\/bs\/section-map$/, /^\/coa(\/rename)?$/,
   /^\/stock-take$/, /^\/fg-valuation-mode$/, /^\/rm-valuation-mode$/, /^\/material-opening-stock$/,
   /^\/opening-balance(\/.*)?$/, /^\/opening-date$/,
-  /^\/year-close$/, /^\/fiscal-years\/.+$/, /^\/stock\/close-post$/,
+  /^\/year-close$/, /^\/fiscal-years\/.+$/, /^\/stock\/close-post$/, /^\/cashflow\/map$/,
+  // Moves ledger rows to another account in place: the ledger's counts stay.
+  /^\/trade-finance\/interest-account-repoint$/,
 ];
 app.use("*", async (c, next) => {
   await next();
@@ -7522,12 +7526,19 @@ app.get("/stock-summary", async (c) => {
   if (denied) return denied;
   const orgId = getOrgId(c);
   const period = c.req.query("period") || undefined;
-  const { rows, wip, fg, totals } = await stockSummary(c.var.DB, orgId, period);
+  const data = await closedReport(c, "stock-summary", period ?? "all", (db) =>
+    stockSummaryData(sharedReads(db), orgId, period),
+  );
+  return c.json({ success: true, data });
+});
+
+async function stockSummaryData(db: Env["Variables"]["DB"], orgId: string, period: string | undefined) {
+  const { rows, wip, fg, totals } = await stockSummary(db, orgId, period);
   // Has this month's closing stock been posted? (informational for the UI)
   let posted = false;
   if (period && /^\d{4}-\d{2}$/.test(period)) {
     try {
-      const row = await c.var.DB.prepare(
+      const row = await db.prepare(
         `SELECT 1 AS x FROM ledger_journal_entries
           WHERE sourceType = 'closing_stock' AND sourceId LIKE ? AND orgId = ? LIMIT 1`,
       )
@@ -7539,24 +7550,21 @@ app.get("/stock-summary", async (c) => {
     }
   }
   // Attach the group description + mapped COA accounts for display.
-  const stockMap = await getStockMap(c.var.DB);
-  return c.json({
-    success: true,
-    data: {
-      period: period ?? "all",
-      rows: rows.map((r) => ({
-        ...r,
-        description: GROUP_DESCRIPTIONS[r.group] ?? r.group,
-        accounts: stockMap.rm[r.group] ?? stockMap.rmDefault,
-        balanced: r.openingSen + r.purchasesSen - r.consumptionSen === r.closingSen,
-      })),
-      wip,
-      fg,
-      totals,
-      posted,
-    },
-  });
-});
+  const stockMap = await getStockMap(db);
+  return {
+    period: period ?? "all",
+    rows: rows.map((r) => ({
+      ...r,
+      description: GROUP_DESCRIPTIONS[r.group] ?? r.group,
+      accounts: stockMap.rm[r.group] ?? stockMap.rmDefault,
+      balanced: r.openingSen + r.purchasesSen - r.consumptionSen === r.closingSen,
+    })),
+    wip,
+    fg,
+    totals,
+    posted,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // PRODUCT-LINE COST AGGREGATION (Phase 4.5, 2026-06) — split the
@@ -9674,6 +9682,55 @@ async function reportSnapshot(
 // The next open computes afresh (a missing table = nothing stored yet).
 async function clearReportSnapshots(db: Env["Variables"]["DB"], orgId: string): Promise<void> {
   await db.prepare(`DELETE FROM ${REPORT_SNAPSHOT_TABLE} WHERE org_id = ?`).bind(orgId).run().catch(() => {});
+  await db
+    .prepare(`DELETE FROM ${CLOSED_MONTH_TABLE} WHERE org_id = ? AND (cache_key LIKE 'cashflow-statement:%' OR cache_key LIKE 'stock-summary:%')`)
+    .bind(orgId)
+    .run()
+    .catch(() => {});
+}
+
+// Stock Summary and the Cash Flow statement of a month already over are kept
+// (closedMonthReport): rebuilt before the answer when a table below changes.
+// Both replay the material and production engines, hence the long list.
+const closedReportSources = (): readonly string[] => [
+  ...new Set([
+    ...reportSnapshotSourceTables(),
+    ...FORECAST_SNAPSHOT_SOURCES,
+    "cost_ledger", "stock_take", "stock_take_item_alias", "stock_adjustments", "wip_items",
+    "pnl_historical", "fixed_asset_depreciation", "journal_entries", "journal_lines",
+    "payment_vouchers", "payment_voucher_lines", "payment_voucher_allocs",
+    "official_receipts", "official_receipt_lines", "other_parties", "other_party_bill_items",
+    "fund_transfers", "bank_statement_lines", "bank_line_leg_splits",
+    "bom_templates", "bom_versions", "bom_components",
+    "consignment_orders", "consignment_items", "consignment_notes", "delivery_order_items",
+  ]),
+];
+// The probe reads only updated_at / created_at and the ledger has neither, so
+// its row count, hidden count and newest posting are part of the copy's key.
+async function closedReport<T extends Record<string, unknown>>(
+  c: AccountingCtx,
+  report: string,
+  period: string,
+  compute: (db: D1Database) => Promise<T>,
+): Promise<T> {
+  const orgId = getOrgId(c);
+  const todayYmd = todayYmdMY();
+  if (!isClosedPeriod(period, todayYmd)) return compute(c.var.DB);
+  const ledger = await freshReads(c.var.DB)
+    .prepare("SELECT COUNT(*) AS n, COALESCE(SUM(hidden), 0) AS h, MAX(postedAt) AS p FROM ledger_journal_entries WHERE orgId = ?")
+    .bind(orgId)
+    .first<{ n: number; h: number; p: string | null }>();
+  return closedMonthReport(
+    c.var.DB,
+    orgId,
+    // v: bump when the answer's shape or meaning changes (the probe cannot see code).
+    { report, period, params: { v: "1", ledger: `${ledger?.n}:${ledger?.h}:${ledger?.p}` }, sourceTables: closedReportSources(), todayYmd },
+    async (db) => {
+      // The copy kept for an earlier state of the ledger is never read again.
+      await db.prepare(`DELETE FROM ${CLOSED_MONTH_TABLE} WHERE org_id = ? AND cache_key LIKE ?`).bind(orgId, `${report}:${period}:%`).run();
+      return compute(db);
+    },
+  );
 }
 
 app.get("/cost-structure", (c) => reportSnapshot(c, "cost-structure", costStructureResponse));
@@ -9881,10 +9938,12 @@ app.get("/pl-trend", async (c) => {
   const anchor = c.req.query("anchor") || new Date().toISOString().slice(0, 7);
   const [ay, am] = anchor.split("-").map((n) => parseInt(n, 10));
   const orgId = getOrgId(c);
+  // Every month below asks for the same tables: read each once (shared-reads.ts).
+  const db = sharedReads(c.var.DB);
   // Build the FIFO checkpoints ONCE (anchor is the latest month in the trend);
   // every month-window below is then a synchronous lookup, not a fresh replay.
-  const matData = await loadMaterialCostData(c.var.DB, orgId, anchor);
-  const dc = await loadDocDateResolver(c.var.DB); // once per request — threaded into every window below
+  const matData = await loadMaterialCostData(db, orgId, anchor);
+  const dc = await loadDocDateResolver(db); // once per request — threaded into every window below
   const cols: { ym: string; netSalesSen: number; cogsSen: number; grossProfitSen: number; otherIncomeSen: number; expenseSen: number; netProfitSen: number }[] = [];
   for (let i = 0; i < months; i++) {
     // newest first: anchor, anchor-1, …
@@ -9892,7 +9951,7 @@ app.get("/pl-trend", async (c) => {
     let m = am - i;
     while (m <= 0) { m += 12; y -= 1; }
     const ym = `${y}-${String(m).padStart(2, "0")}`;
-    const p = await computePnlWindow(c.var.DB, orgId, ym, ym, line, matData, dc);
+    const p = await computePnlWindow(db, orgId, ym, ym, line, matData, dc);
     cols.push({
       ym,
       netSalesSen: p.netSalesSen,
@@ -12034,8 +12093,14 @@ app.get("/cashflow-statement", async (c) => {
   if (denied) return denied;
   const period = c.req.query("period") || new Date().toISOString().slice(0, 7);
   const editable = c.req.query("editable") === "1";
-  const { bankByMonth: _bank, drill: _drill, sources: _sources, ...statement } = await computeCashflowStatement(c.var.DB, period, editable, getOrgId(c));
-  return c.json({ success: true, data: { period, ...statement } });
+  const orgId = getOrgId(c);
+  const statementOf = async (db: D1Database) => {
+    const { bankByMonth: _bank, drill: _drill, sources: _sources, ...statement } = await computeCashflowStatement(db, period, editable, orgId);
+    return { period, ...statement };
+  };
+  // Edit Layout stays live.
+  const data = editable ? await statementOf(c.var.DB) : await closedReport(c, "cashflow-statement", period, statementOf);
+  return c.json({ success: true, data });
 });
 
 // Cash Flow inline drill (owner 2026-09-29 「cash flow 也要这样点开看」): the

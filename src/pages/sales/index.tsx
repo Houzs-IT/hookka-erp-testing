@@ -1303,7 +1303,7 @@ export default function SalesPage() {
             <Card>
               <CardContent className="p-4 flex items-center gap-3">
                 <div className="rounded-lg bg-[#E6F0F3] p-2.5 shrink-0"><Truck className="h-5 w-5 text-[#3E6570]" /></div>
-                <div className="min-w-0"><p className="text-2xl font-bold text-[#3E6570]">{figureOrDash(kpiLoading, pendingDeliveryCount)}</p><p className="text-xs text-[#6B7280]">Pending Delivery</p></div>
+                <div className="min-w-0"><p className="text-2xl font-bold text-[#3E6570]">{figureOrDash(kpiLoading, pendingDeliveryCount)}</p><p className="text-xs text-[#6B7280]">Dispatched</p></div>
               </CardContent>
             </Card>
             <Card>
@@ -1346,7 +1346,7 @@ export default function SalesPage() {
             <Card>
               <CardContent className="p-4 flex items-center gap-3">
                 <div className="rounded-lg bg-[#E6F0F3] p-2.5 shrink-0"><Truck className="h-5 w-5 text-[#3E6570]" /></div>
-                <div className="min-w-0"><p className="text-2xl font-bold text-[#3E6570]">{figureOrDash(kpiLoading, pendingDeliveryCount)}</p><p className="text-xs text-[#6B7280]">Pending Delivery</p></div>
+                <div className="min-w-0"><p className="text-2xl font-bold text-[#3E6570]">{figureOrDash(kpiLoading, pendingDeliveryCount)}</p><p className="text-xs text-[#6B7280]">Dispatched</p></div>
               </CardContent>
             </Card>
             <Card>
@@ -1735,9 +1735,11 @@ export default function SalesPage() {
             virtualize
             maxHeight="calc(100vh - 320px)"
             emptyMessage={tab === "DRAFT" ? "No draft orders." : "No confirmed orders."}
-            onDoubleClick={(row) => navigate(`${basePath}/${row.id}`)}
+            // One click opens the order; only the checkbox selects.
+            onRowClick={(row) => navigate(`${basePath}/${row.id}`)}
             contextMenuItems={getContextMenuItems}
             selectable
+            checkboxSelectOnly
             onSelectionChange={setSelectedRows}
             onSearchChange={setGridSearch}
             onColumnViewChange={setGridColumnView}

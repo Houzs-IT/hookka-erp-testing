@@ -255,7 +255,7 @@ export function SalesView({
         const k = sheet.kind;
         if (k === "sales") return { title: `Sales · ${periodText}`, sub: "Confirmed orders (not draft, cancelled or on hold), by SO date", body: <SoListDrill periodKey={periodKey} onOpen={open("sales-orders", "/m/sales")} /> };
         if (k === "invoices") return { title: `Invoices · ${periodText}`, sub: "Invoices excluding cancelled, by invoice date", body: <InvoiceListDrill periodKey={periodKey} onOpen={open("invoices", "/m/invoices")} /> };
-        if (k === "pending") return { title: "Pending delivery", sub: "Made, on a delivery order, or on the road — not yet delivered", body: <PendingDrill data={data} onOpen={open("delivery-orders", "/m/delivery")} /> };
+        if (k === "pending") return { title: "Made, not yet delivered", sub: "Made, on a delivery order, or on the road", body: <PendingDrill data={data} onOpen={open("delivery-orders", "/m/delivery")} /> };
         return { title: "Outstanding", sub: "Confirmed order value less delivered value", body: <OutstandingDrill data={data} onOpen={open("sales-orders", "/m/sales")} /> };
       }
       case "legend": return { title: "Sales forecast key", sub: "How to read the bars", body: <LegendSheet /> };

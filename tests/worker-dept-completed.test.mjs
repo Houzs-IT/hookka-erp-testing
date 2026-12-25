@@ -1,4 +1,5 @@
 // Worker portal › "Department completed today" on the Scan screen (owner 2026-11-12).
+import { missingLangs } from "./worker-words.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -27,11 +28,5 @@ test("Scan screen carries the card; history pages through months; every string i
   assert.match(card, /disabled=\{busy \|\| !canNext\}/, "no paging into the future");
   const keys = [...card.matchAll(/t\("(deptDone\.[a-zA-Z]+)"\)/g)].map((m) => m[1]);
   assert.ok(keys.length >= 10);
-  const i18n = read("src/lib/worker-i18n.ts");
-  for (const k of new Set(keys)) {
-    const at = i18n.indexOf(`'${k}': {`);
-    assert.ok(at > 0, `missing ${k}`);
-    const entry = i18n.slice(at, i18n.indexOf("},", at));
-    for (const lang of ["en", "ms", "zh", "my"]) assert.match(entry, new RegExp(`\\n\\s+${lang}: '`), `${k} needs ${lang}`);
-  }
+  for (const k of new Set(keys)) assert.deepEqual(missingLangs(k), [], k);
 });

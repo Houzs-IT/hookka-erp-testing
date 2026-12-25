@@ -566,6 +566,9 @@ app.post("/api/internal/rebuild-dashboard-snapshot", async (c) => {
   }
 });
 
+// Seconds of a 5-minute tick the warm job may use before it leaves the rest.
+const WARM_BUDGET_MS = 20_000;
+
 // Pre-warm the heavy list snapshots so the Delivery + Production pages never hit
 // the empty-snapshot cold recompute (~25s) after a deploy busts the caches. Same
 // CRON_SECRET pattern as the internal endpoints above; .github/workflows/
@@ -584,8 +587,19 @@ app.post("/api/internal/warm-lists", async (c) => {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
   const t0 = Date.now();
+  const hasTime = () => Date.now() - t0 < WARM_BUDGET_MS;
+  const slot = Math.floor(t0 / 300_000);
   const { DEFAULT_ORG_ID } = await import("./lib/tenant");
   const out: Record<string, unknown> = {};
+  const warm = { warmed: [] as string[], skipped: [] as string[], deferred: [] as string[], failed: [] as string[] };
+  // "warmed" = rebuilt on this tick; "skipped" = the stored copy was still current.
+  const note = (name: string, rebuilt: boolean) => warm[rebuilt ? "warmed" : "skipped"].push(name);
+  const fail = (name: string, e: unknown) => {
+    console.error(`[warm-lists] ${name} failed:`, e);
+    out[name] = { ok: false };
+    warm.failed.push(name);
+  };
+  const steps: [string, () => Promise<void>][] = [];
   // 1. The production lists (Planning, each department sheet) are not built
   // here: the copies were stored under a name no page asks for
   // (BUG-2026-12-25-940). Bring this back once a department list is small
@@ -595,25 +609,34 @@ app.post("/api/internal/warm-lists", async (c) => {
   // paid an ~8s cold recompute and the slowest hit the client's 30s abort.
   // Same cold-snapshot class as the dept sheet (#167), just a different
   // endpoint the warm cron never covered.
-  try {
-    const { warmOverdueCounts } = await import("./routes/production-orders");
-    const { DEPT_ORDER } = await import("./lib/lead-times");
-    const r = await warmOverdueCounts(c, DEPT_ORDER, DEFAULT_ORG_ID);
-    out.overdueCounts = { ok: r.failed.length === 0, warmed: r.warmed, failed: r.failed };
-  } catch (e) {
-    console.error("[warm-lists] overdueCounts failed:", e);
-    out.overdueCounts = { ok: false };
-  }
+  steps.push(["overdueCounts", async () => {
+    try {
+      const { warmOverdueCounts } = await import("./routes/production-orders");
+      const { DEPT_ORDER } = await import("./lib/lead-times");
+      const r = await warmOverdueCounts(c, DEPT_ORDER, DEFAULT_ORG_ID, { from: slot, hasTime });
+      out.overdueCounts = { ok: r.failed.length === 0, warmed: r.warmed, failed: r.failed };
+      if (r.warmed) warm.warmed.push(`overdueCounts x${r.warmed}`);
+      if (r.skipped) warm.skipped.push(`overdueCounts x${r.skipped}`);
+      if (r.deferred) warm.deferred.push(`overdueCounts x${r.deferred}`);
+      if (r.failed.length) warm.failed.push(`overdueCounts x${r.failed.length}`);
+    } catch (e) {
+      fail("overdueCounts", e);
+    }
+  }]);
 
   // 2. Delivery-orders list value map (keeps the DO list warm post-deploy too).
-  try {
-    const { loadDoValueMapCached } = await import("./lib/do-value");
-    const m = await loadDoValueMapCached(c.var.DB, DEFAULT_ORG_ID, c);
-    out.doValueMap = { ok: true, entries: m.size };
-  } catch (e) {
-    console.error("[warm-lists] doValueMap failed:", e);
-    out.doValueMap = { ok: false };
-  }
+  steps.push(["doValueMap", async () => {
+    try {
+      const { loadDoValueMapCached } = await import("./lib/do-value");
+      let rebuilt = false;
+      // No context: with one a slow probe hands back the old copy and rebuilds after this step.
+      const m = await loadDoValueMapCached(c.var.DB, DEFAULT_ORG_ID, undefined, () => (rebuilt = true));
+      out.doValueMap = { ok: true, entries: m.size };
+      note("doValueMap", rebuilt);
+    } catch (e) {
+      fail("doValueMap", e);
+    }
+  }]);
   // 3. Daily Report (compliance) — the ~6s cold-recompute one. Warm today's key
   // so the first open of the day never blocks.
   //
@@ -621,36 +644,60 @@ app.post("/api/internal/warm-lists", async (c) => {
   // thing that read the warmed `<date>` key was `GET /api/reports/brief.json`,
   // which had no caller and is gone. The HTML brief caches under `<date>|html`
   // and was never served by this warmer.
-  try {
-    const { warmComplianceReport } = await import("./routes/reports");
-    out.compliance = await warmComplianceReport(c, DEFAULT_ORG_ID);
-  } catch (e) {
-    console.error("[warm-lists] reports failed:", e);
-    out.compliance = { ok: false };
-  }
+  steps.push(["compliance", async () => {
+    try {
+      const { warmComplianceReport } = await import("./routes/reports");
+      const r = await warmComplianceReport(c, DEFAULT_ORG_ID);
+      out.compliance = r;
+      if (r.ok) note("compliance", !!r.rebuilt);
+      else warm.failed.push("compliance");
+    } catch (e) {
+      fail("compliance", e);
+    }
+  }]);
   // 4. Missed-target alert — every dashboard open asks for it, and the first ask
   // of the day ran the department-revenue query past the client's timeout.
-  try {
-    const { warmMissedTarget } = await import("./routes/dashboard-overview");
-    await warmMissedTarget(c, DEFAULT_ORG_ID, { awaitStale: true });
-    out.missedTarget = { ok: true };
-  } catch (e) {
-    console.error("[warm-lists] missedTarget failed:", e);
-    out.missedTarget = { ok: false };
-  }
-  // 5. The revenue card for this month and last month: a cold call took 20-30 s.
-  try {
-    const { warmRevenueSplit, revenueSplitWarmPeriods } = await import("./routes/dashboard-overview");
-    const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
-    for (const period of revenueSplitWarmPeriods(today)) {
-      await warmRevenueSplit(c, DEFAULT_ORG_ID, period, { awaitStale: true });
+  steps.push(["missedTarget", async () => {
+    try {
+      const { warmMissedTarget } = await import("./routes/dashboard-overview");
+      let rebuilt = false;
+      const onBuild = () => (rebuilt = true);
+      await warmMissedTarget(c, DEFAULT_ORG_ID, { awaitStale: true, onBuild });
+      out.missedTarget = { ok: true };
+      note("missedTarget", rebuilt);
+    } catch (e) {
+      fail("missedTarget", e);
     }
-    out.revenueSplit = { ok: true };
-  } catch (e) {
-    console.error("[warm-lists] revenueSplit failed:", e);
-    out.revenueSplit = { ok: false };
+  }]);
+  // 5. The revenue card for this month and last month: a cold call took 20-30 s.
+  const { warmRevenueSplit, revenueSplitWarmPeriods } = await import("./routes/dashboard-overview");
+  const today = new Date(t0 + 8 * 3_600_000).toISOString().slice(0, 10);
+  for (const period of revenueSplitWarmPeriods(today)) {
+    const name = `revenueSplit ${period}`;
+    steps.push([name, async () => {
+      try {
+        let rebuilt = false;
+        const onBuild = () => (rebuilt = true);
+        await warmRevenueSplit(c, DEFAULT_ORG_ID, period, { awaitStale: true, onBuild });
+        note(name, rebuilt);
+      } catch (e) {
+        fail(name, e);
+      }
+    }]);
   }
-  return c.json({ ok: true, elapsedMs: Date.now() - t0, ...out });
+  // No step starts past the budget; a different one goes first in each 5-minute
+  // slot, so none is left out every time.
+  const first = slot % steps.length;
+  for (const [name, step] of [...steps.slice(first), ...steps.slice(0, first)]) {
+    if (hasTime()) await step();
+    else warm.deferred.push(name);
+  }
+  const elapsedMs = Date.now() - t0;
+  console.log(
+    `[warm-lists] ${elapsedMs}ms ` +
+      Object.entries(warm).map(([k, v]) => `${k}=[${v.join(", ")}]`).join(" "),
+  );
+  return c.json({ ok: true, elapsedMs, ...out, warm });
 });
 
 // Sprint 4 — email outbox drain cron entry. Same CRON_SECRET pattern as
@@ -1144,7 +1191,7 @@ app.post("/api/internal/meetings-directory", async (c) => {
     console.error("[meetings-directory] CRON_SECRET unset or too short — refusing");
     return c.json({ ok: false, error: "not configured" }, 503);
   }
-  if ((c.req.header("x-cron-secret") || "") !== expected) return c.json({ ok: false, error: "forbidden" }, 403);
+  if (!(await constantTimeEqual(c.req.header("x-cron-secret") || "", expected))) return c.json({ ok: false, error: "forbidden" }, 403);
   try {
     return c.json({ ok: true, ...(await pushMeetingsDirectory(c.env, c.var.DB as never)) });
   } catch (e) {

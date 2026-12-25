@@ -7515,7 +7515,7 @@ export const bomTemplates: BOMTemplate[] = products.map((p) => {
   const v1 = bomTemplates.find((t) => t.productCode === "1003-(K)" && t.version === "1.0");
   if (v1) {
     bomTemplates.push({
-      ...structuredClone(v1),
+      ...(JSON.parse(JSON.stringify(v1)) as typeof v1),
       id: `bom-tpl-1003-(K)-v2`,
       version: "2.0",
       versionStatus: "DRAFT",
@@ -7528,7 +7528,7 @@ export const bomTemplates: BOMTemplate[] = products.map((p) => {
   const v2 = bomTemplates.find((t) => t.productCode === "5530-1NA" && t.version === "1.0");
   if (v2) {
     bomTemplates.push({
-      ...structuredClone(v2),
+      ...(JSON.parse(JSON.stringify(v2)) as typeof v2),
       id: `bom-tpl-5530-1NA-v2`,
       version: "2.0",
       versionStatus: "DRAFT",

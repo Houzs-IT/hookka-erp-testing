@@ -1,6 +1,7 @@
 import { NUMBERS_NOT_LOADED } from "@/lib/load-failures";
 import { useMemo, useState } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { FrameCard, FrameTiles } from "@/components/ui/frame-card";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Search } from "lucide-react";
@@ -101,7 +102,21 @@ export function ServiceView({
   );
   const pendingApprovals = cases.filter((c) => c.approvalStatus === "PENDING").length;
 
-  if (loading) return <div className="py-16 text-center text-sm text-[#6B7280]">Loading…</div>;
+  if (loading) {
+    return (
+      <div className="space-y-4 max-md:space-y-3">
+        <h2 className="text-lg font-semibold text-[#1F1D1B]">Service</h2>
+        {sub === "overdue" ? (
+          <>
+            <FrameTiles labels={["Overdue cases", "Worst", "Pending approvals"]} className="grid grid-cols-2 sm:grid-cols-3 gap-3" />
+            <FrameCard title="Overdue service cases, worst first" columns={["Case", "Customer", "Issue", "Logged", "Status", "Age", "Days overdue"]} />
+          </>
+        ) : (
+          <FrameCard title="Service cases logged" columns={["Case", "Customer", "Issue", "Category", "Logged", "Status", "Approval"]} />
+        )}
+      </div>
+    );
+  }
   if (error || !data?.success) {
     return (
       <Card className="border-[#F0D9AE] bg-[#FDF3E4]">

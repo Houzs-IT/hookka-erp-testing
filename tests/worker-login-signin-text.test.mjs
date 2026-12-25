@@ -3,6 +3,7 @@
 // SETUP sentence ("Create a 6-digit PIN for this employee number…") under
 // "Sign in" as well, telling a worker who already has a PIN to create one.
 // ---------------------------------------------------------------------------
+import { i18n, missingLangs } from "./worker-words.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,10 +18,6 @@ test('sign-in mode shows the sign-in sentence, setup mode keeps the setup one', 
 });
 
 test('the sign-in sentence exists in all four languages', () => {
-  const block = dict.match(/'login\.signInDesc': \{\n([\s\S]*?)\n\s*\},/);
-  assert.ok(block, 'login.signInDesc is missing from worker-i18n.ts');
-  for (const lang of ['en', 'ms', 'zh', 'my']) {
-    assert.match(block[1], new RegExp(`^\\s*${lang}: '.+',$`, 'm'), `${lang} is missing`);
-  }
-  assert.doesNotMatch(block[1], /Create a 6-digit PIN/);
+  assert.deepEqual(missingLangs("login.signInDesc"), []);
+  assert.doesNotMatch(i18n.translateFor("en", "login.signInDesc"), /Create a 6-digit PIN/);
 });

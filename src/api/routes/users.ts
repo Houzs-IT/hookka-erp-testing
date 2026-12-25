@@ -21,12 +21,14 @@ import { requirePermission, requireSuperAdmin } from "../lib/rbac";
 import { normaliseEmail, normaliseRole, isUniqueViolation } from "../lib/user-input";
 import { ensureOrgRoles } from "../lib/ensure-org-roles";
 import { ensureDerivedPermissions } from "../lib/ensure-derived-permissions";
-import { hashPassword } from "../lib/password";
+import { hashPassword, verifyPassword } from "../lib/password";
 import { validatePasswordStrength } from "../lib/password-strength";
 import { inviteEmailTemplate, sendMail } from "../lib/email";
 import { enqueueEmail } from "../lib/email-outbox";
 import { emitAudit, viaConnector } from "../lib/audit";
-import { clearLoginRateLimitsStartingWith } from "../lib/rate-limit";
+import { checkLoginRateLimit, clearLoginRateLimit, clearLoginRateLimitsStartingWith } from "../lib/rate-limit";
+import { addNotice } from "../lib/app-notice";
+import { clearAccountSignInBlock } from "../lib/login-guard";
 import { hashResetToken } from "../lib/reset-token";
 import {
   provisionPersonalMailbox,
@@ -832,7 +834,60 @@ app.post("/:id/reset-password", async (c) => {
   await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
   // The new password works at once, even after too many wrong tries.
   await clearLoginRateLimitsStartingWith(c, `${existing.email.toLowerCase()}:`);
+  await clearAccountSignInBlock(c.var.DB, existing.email);
+  // Who set it; never the password or its hash.
+  await emitAudit(c, {
+    resource: "users",
+    resourceId: id,
+    action: "admin-reset-password",
+    after: { email: existing.email, sessionsRevoked: true },
+  });
 
+  return c.json({ success: true });
+});
+
+// POST /api/users/:id/reset-2fa — a Super Admin switches off another person's
+// two-step sign-in (lost phone). The Super Admin re-types their OWN password.
+// Signs the person out, logs it and tells them.
+app.post("/:id/reset-2fa", async (c) => {
+  const denied = await requirePermission(c, "users", "update");
+  if (denied) return denied;
+  const su = requireSuperAdmin(c);
+  if (su) return su;
+  const id = c.req.param("id");
+  const actorId = (c as unknown as { get: (k: string) => string | undefined }).get("userId");
+  if (!actorId || actorId === id) {
+    return c.json({ success: false, error: "You can't reset your own two-step sign-in here. Ask another Super Admin." }, 400);
+  }
+  const rlKey = `reset2fa:${actorId}`;
+  const rlDenied = await checkLoginRateLimit(c, rlKey);
+  if (rlDenied) return rlDenied;
+  const body = (await c.req.json().catch(() => ({}))) as { password?: string };
+  const actor = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?").bind(actorId).first<UserRow>();
+  if (!body.password || !actor || !(await verifyPassword(body.password, actor.passwordHash))) {
+    return c.json({ success: false, error: "That is not your password. Type your own password and try again." }, 403);
+  }
+  const existing = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
+    .bind(id)
+    .first<UserRow & { totpEnrolledAt?: string | null }>();
+  if (!existing) {
+    return c.json({ success: false, error: "User not found" }, 404);
+  }
+  if (!existing.totpEnrolledAt) {
+    return c.json({ success: false, error: "This person does not have two-step sign-in switched on." }, 400);
+  }
+  await c.var.DB.prepare("UPDATE users SET totpSecret = NULL, totpEnrolledAt = NULL, totpRecoveryHashes = NULL WHERE id = ?")
+    .bind(id)
+    .run();
+  const { purgeUserSessions } = await import("../lib/auth-middleware");
+  await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
+  await emitAudit(c, {
+    resource: "auth-totp",
+    resourceId: id,
+    action: "totp.admin-reset",
+  });
+  await notifyTwoStepReset(c, existing);
+  await clearLoginRateLimit(c, rlKey);
   return c.json({ success: true });
 });
 
@@ -960,6 +1015,30 @@ async function sendEmailChangedNotice(
   } catch (e) {
     // The change is saved; a failed notice must not undo it.
     console.error("[users] email-changed notice failed:", e);
+  }
+}
+
+async function notifyTwoStepReset(
+  c: Parameters<typeof enqueueEmail>[0] & { var: { DB: D1Database } },
+  person: UserRow & { orgId?: string | null },
+): Promise<void> {
+  const message =
+    "A Super Admin switched off two-step sign-in on your account. You can switch it on again. If you did not expect this, tell your administrator.";
+  try {
+    await addNotice(c.var.DB, [{ id: person.id, email: person.email, orgId: person.orgId ?? null }], {
+      type: "SYSTEM",
+      title: "Two-step sign-in switched off",
+      message,
+      link: null,
+    });
+    await enqueueEmail(c, {
+      to: person.email,
+      subject: "Two-step sign-in was switched off on your Hookka ERP account",
+      text: message,
+      html: `<p>${escHtml(message)}</p>`,
+    });
+  } catch (e) {
+    console.error("[users] two-step reset notice failed:", e);
   }
 }
 
@@ -1144,6 +1223,14 @@ app.post("/invite", async (c) => {
         409,
       );
     }
+
+    // Who invited whom, with which role.
+    await emitAudit(c, {
+      resource: "users",
+      resourceId: trimmedEmail,
+      action: "invite",
+      after: { email: trimmedEmail, role: ro.value, displayName: displayName ?? null, expiresAt },
+    });
 
     // T-012 R5: reserve the newcomer's @hookka.com address at invite time so
     // mail sent to them before they accept is already captured under their

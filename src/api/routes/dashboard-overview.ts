@@ -34,6 +34,7 @@ import {
   readOverviewFeed,
   TRACKED_TABLES,
 } from "../lib/dashboard-snapshot";
+import { freshReads } from "../lib/db-reads";
 import {
   writeStateSnapshot,
   readStateSnapshotForMonth,
@@ -42,6 +43,7 @@ import {
 import { workingDaysBack, workingDaysInRange } from "../lib/working-days";
 import { outsourceMinutesByDay, punchInHeadcountByDay, type CardCredit, type HeadcountWorker, type PunchRow } from "../../lib/capacity-headcount";
 import { loadFinishedOrdersByDay } from "../lib/finished-orders-by-day";
+import { REVENUE_STATUS_SQL } from "../lib/invoice-status-sets";
 import { deliveryBucket, sortBuckets } from "../../lib/delivery-bucket";
 import {
   allocateDocsByCategory,
@@ -590,15 +592,15 @@ app.get("/", async (c) => {
           soTotalSen: number;
           ym: string | null;
         }>(),
-      // Invoiced per month — by invoiceDate, every invoice except
-      // CANCELLED (incl. DRAFT, per Wei Siang: all current invoices are
-      // still DRAFT, so excluding them would leave the line empty).
+      // Invoiced per month — by invoiceDate, billed invoices only
+      // (invoice-status-sets.ts). Drafts were counted while every invoice was
+      // still a draft; none is now.
       db
         .prepare(
           `SELECT substr(invoiceDate::text, 1, 7) AS "ym",
                   COALESCE(SUM(totalSen),0) AS "revenueSen"
              FROM invoices
-            WHERE orgId = ? AND status != 'CANCELLED'
+            WHERE orgId = ? AND status IN (${REVENUE_STATUS_SQL})
               AND invoiceDate IS NOT NULL
             GROUP BY substr(invoiceDate::text, 1, 7)
             ORDER BY substr(invoiceDate::text, 1, 7)`,
@@ -1353,14 +1355,14 @@ app.get("/", async (c) => {
 
     // ---- Monthly Revenue — three lenses (last 12 months) ----
     //   Sales Orders : Σ SO total, by SO date (orders taken)
-    //   Invoices     : Σ invoice total (excl CANCELLED), by invoice date
+    //   Invoices     : Σ invoice total (billed only: no DRAFT or CANCELLED), by invoice date
     //   Production    : value of production finished, by the month its
     //                   last upholstery JC completed (Employee-page rule)
     const invRevMap = new Map<string, number>();
     for (const r of invMonthRes.results ?? []) {
       if (r.ym) invRevMap.set(r.ym, Number(r.revenueSen) || 0);
     }
-    // Invoices KPI = Σ invoice total (excl CANCELLED) for the selected month,
+    // Invoices KPI = Σ invoice total (billed only: no DRAFT or CANCELLED) for the selected month,
     // by invoice date, or the cumulative all-month total for All-time. Same
     // source + month basis as the Invoices line of the Revenue chart, so the
     // Command Center "This Month Invoices" card reconciles with that line.
@@ -1443,7 +1445,7 @@ app.get("/", async (c) => {
           `SELECT ${bucketExpr("invoiceDate")} AS "yw",
                   COALESCE(SUM(totalSen),0) AS "revenueSen"
              FROM invoices
-            WHERE orgId = ? AND status != 'CANCELLED' AND invoiceDate IS NOT NULL
+            WHERE orgId = ? AND status IN (${REVENUE_STATUS_SQL}) AND invoiceDate IS NOT NULL
               AND ${weekDateClause("invoiceDate")}
             GROUP BY 1`,
         )
@@ -2224,14 +2226,17 @@ app.get("/revenue-split", async (c) => {
   return c.json({ success: true, ...(await warmRevenueSplit(c, orgId, period)) });
 });
 
-export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: string, opts?: { awaitStale?: boolean }) {
+export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: string, opts?: { awaitStale?: boolean; onBuild?: () => void }) {
   const { cached } = await import("../lib/kv-cache");
   // A warmed period is recomputed every 30 minutes and may be read for a day.
   const warmed = revenueSplitWarmPeriods(myTodayISO()).includes(period);
   const version = "v4";
   // Same "today" as the main overview: Malaysia time (owner 2026-11-20).
   const todayISO = myTodayISO();
-  const compute = async (db: D1Database) => {
+  const compute = async (handle: D1Database) => {
+    opts?.onBuild?.();
+    // Stored (KV or closed-month): never from Hyperdrive's 60 s cache (C29).
+    const db = freshReads(handle);
     const { from, to, buckets, bucketOf } = revenueBuckets(period, todayISO);
     const [deptRows, soLines, invLines] = await Promise.all([
       loadDeptRevenue(db, orgId, from, to),
@@ -2275,7 +2280,7 @@ export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: s
 // minutes, so the department-revenue query does not run inside a viewer's
 // request. The job recomputes it every 30 minutes; viewers may read the stored
 // answer for up to a day.
-export async function warmMissedTarget(c: Context<Env>, orgId: string, opts?: { awaitStale?: boolean }) {
+export async function warmMissedTarget(c: Context<Env>, orgId: string, opts?: { awaitStale?: boolean; onBuild?: () => void }) {
   const { cached } = await import("../lib/kv-cache");
   const { loadDeptRevenue } = await import("../lib/dept-revenue");
   const { missedTargetDay, missedTargetFrom } = await import("../lib/production-target-alert");
@@ -2287,7 +2292,8 @@ export async function warmMissedTarget(c: Context<Env>, orgId: string, opts?: { 
     async () => {
       const yesterday = new Date(`${today}T00:00:00Z`);
       yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-      const rows = await loadDeptRevenue(c.var.DB, orgId, missedTargetFrom(today), yesterday.toISOString().slice(0, 10));
+      opts?.onBuild?.();
+      const rows = await loadDeptRevenue(freshReads(c.var.DB), orgId, missedTargetFrom(today), yesterday.toISOString().slice(0, 10));
       return missedTargetDay(rows, today);
     },
     { ...opts, staleSeconds: 86_400 },

@@ -173,6 +173,10 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=4096
 
+      # Blocking, unlike the size budget below: a screen-wide import of the charts chunk stops the deploy.
+      - name: No charts chunk on every screen
+        run: node scripts/check-bundle-size.mjs --edges-only
+
       # The sizes of main's last deploy, saved below (a pull request can read
       # main's caches). Until 2026-12-25 they were a file in git that a robot
       # committed after every merge.

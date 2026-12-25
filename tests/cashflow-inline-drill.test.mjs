@@ -101,7 +101,7 @@ test("endpoints: the drill is read-only and validated; the statement never ships
   assert.match(ep, /if \(!key \|\| !key\.includes\("\|"\)\) return c\.json\(\{ success: false, error: "key is required \(SECTION\|label\)" \}, 400\);/);
   assert.match(ep, /period must be YYYY-MM/);
   assert.match(ep, /computeCashflowStatement\(c\.var\.DB, period, false, getOrgId\(c\), \{ traceKey: key \}\)/);
-  assert.match(api, /const \{ bankByMonth: _bank, drill: _drill, sources: _sources, \.\.\.statement \} = await computeCashflowStatement\(c\.var\.DB, period, editable, getOrgId\(c\)\);/);
+  assert.match(api, /const \{ bankByMonth: _bank, drill: _drill, sources: _sources, \.\.\.statement \} = await computeCashflowStatement\(db, period, editable, orgId\);/);
 });
 
 test("the tab: a line's name opens the payments under the row (not in Edit), in the statement's own columns", () => {

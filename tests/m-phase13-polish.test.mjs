@@ -60,7 +60,7 @@ test("P13-7: notifications are reachable from the drawer, the tablet rail and th
   const drawer = read(`${M}components/NavDrawer.tsx`);
   assert.match(drawer, /function notificationsGroup\(unread: number\): ModuleGroup/);
   assert.match(drawer, /path: "\/m\/updates", label: "Notifications", icon: Bell, badge: unread > 0 \? unreadBadgeText\(unread\) : undefined/);
-  assert.match(drawer, /<DrawerModuleList groups=\{\[notificationsGroup\(unread\)\]\} onSelect=\{go\} currentPath=\{pathname\} \/>/);
+  assert.match(drawer, /<DrawerModuleList groups=\{\[notificationsGroup\(unread\)\]\} onSelect=\{go\} currentPath=\{`\$\{pathname\}\$\{search\}`\} \/>/);
   const rail = read(`${M}components/LeftRail.tsx`);
   assert.match(rail, /key: NOTIFICATIONS_PATH, label: "Notifications", icon: Bell, path: NOTIFICATIONS_PATH/);
   assert.match(rail, /`\$\{e\.label\}, \$\{badgeText\} unread`/);
@@ -74,7 +74,7 @@ test("P13-7: one shared read and one timer, however many surfaces show the count
   const src = read(`${M}lib/use-unread-count.ts`);
   assert.match(src, /if \(listeners\.size === 1\) stop = start\(\);/);
   assert.match(src, /if \(listeners\.size === 0 && stop\)/);
-  assert.match(src, /POLL_MS = 60_000/);
+  assert.match(src, /everyMinute\(BADGE_OFFSET_MS\.notifications, /);
   assert.match(src, /keep the last count/);
   assert.match(src, /subscribeNotifications\(/);
 });

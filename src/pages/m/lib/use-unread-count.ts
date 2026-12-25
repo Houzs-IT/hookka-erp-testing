@@ -6,15 +6,13 @@
 // Updates screen broadcasts through subscribeNotifications, so the dot clears at once. A failed read keeps the last count:
 // a dot that vanishes on a network blip would be a worse signal than a slightly old one.
 import { useSyncExternalStore } from "react";
+import { BADGE_OFFSET_MS, everyMinute } from "@/lib/badge-schedule";
 import {
   NOTIFICATIONS_URL,
   parseNotificationList,
   subscribeNotifications,
   unreadCount,
 } from "@/lib/notifications-feed";
-
-/** Same cadence as useNotificationFeed and the desktop bell. */
-const POLL_MS = 60_000;
 
 let count = 0;
 let seq = 0;
@@ -37,9 +35,9 @@ async function refresh(): Promise<void> {
 
 function start(): () => void {
   void refresh();
-  const timer = window.setInterval(() => {
+  const stopPoll = everyMinute(BADGE_OFFSET_MS.notifications, () => {
     if (document.visibilityState === "visible") void refresh();
-  }, POLL_MS);
+  });
   const onVisible = () => {
     if (document.visibilityState === "visible") void refresh();
   };
@@ -47,7 +45,7 @@ function start(): () => void {
   window.addEventListener("focus", onVisible);
   document.addEventListener("visibilitychange", onVisible);
   return () => {
-    window.clearInterval(timer);
+    stopPoll();
     unsub();
     window.removeEventListener("focus", onVisible);
     document.removeEventListener("visibilitychange", onVisible);

@@ -23,6 +23,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { resolveWorkerToken } from "./worker-auth";
+import { isShownInBrowser, servedType } from "../lib/served-file";
 import { computeMonthlyLabor, computeAttendanceDayDetail, absenceCutoffDay, effectiveSalarySenForMonth, loggedHours, otHoursOfDay, payDayType, workerPayrollDayRateSen } from "../../lib/labor-engine";
 import { creditCardToPics, jcMinutesTotal } from "../../lib/job-card-minutes";
 import { dayKey } from "../lib/workforce-perf";
@@ -557,11 +558,11 @@ app.get("/ann-files/:id/download", async (c) => {
     if (!obj) return c.json({ success: false, error: "Not found" }, 404);
     return new Response(obj.body, {
       headers: {
-        "Content-Type": row.contentType,
+        "Content-Type": servedType(row.contentType),
         "Content-Length": String(row.sizeBytes),
         // Inline so the phone renders photos in the grid / lightbox and opens
         // PDFs in the browser viewer. nosniff guards against polyglots.
-        "Content-Disposition": `inline; filename="${(row.filename || "file").replace(/"/g, "")}"`,
+        "Content-Disposition": `${isShownInBrowser(row.contentType) ? "inline" : "attachment"}; filename="${(row.filename || "file").replace(/"/g, "")}"`,
         "X-Content-Type-Options": "nosniff",
       },
     });

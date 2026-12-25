@@ -13,6 +13,7 @@
 // successfully with them.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { hashStoredToken, sessionLookupKeys, sessionRowKey } from "../lib/session-token-hash";
 import type { Env } from "../worker";
 import { hashPin, isPinHashed } from "../lib/auth-utils";
 import { canUseWorkerApp } from "../../lib/employment";
@@ -61,9 +62,9 @@ app.use("*", async (c, next) => {
     return c.json({ success: false, error: "Not authenticated" }, 401);
   }
   const row = await c.var.DB.prepare(
-    "SELECT workerId FROM worker_tokens WHERE token = ?",
+    "SELECT workerId FROM worker_tokens WHERE token IN (?, ?)",
   )
-    .bind(token)
+    .bind(...(await sessionLookupKeys(token)))
     .first<{ workerId: string }>();
   if (!row) {
     return c.json({ success: false, error: "Not authenticated" }, 401);
@@ -251,7 +252,7 @@ app.post("/login", async (c) => {
   await c.var.DB.prepare(
     "INSERT INTO worker_tokens (token, workerId, issuedAt) VALUES (?, ?, ?)",
   )
-    .bind(token, worker.id, Date.now())
+    .bind(await sessionRowKey(token), worker.id, Date.now())
     .run();
 
   // Reset the rate-limit counter on success. waitUntil is best-effort —
@@ -335,8 +336,8 @@ app.post("/logout", async (c) => {
   const token =
     c.req.header("x-worker-token") || (body as { token?: string }).token;
   if (token) {
-    await c.var.DB.prepare("DELETE FROM worker_tokens WHERE token = ?")
-      .bind(token)
+    await c.var.DB.prepare("DELETE FROM worker_tokens WHERE token IN (?, ?)")
+      .bind(...(await sessionLookupKeys(token)))
       .run();
   }
   return c.json({ success: true });
@@ -351,9 +352,9 @@ app.get("/me", async (c) => {
     return c.json({ success: false, error: "Not authenticated" }, 401);
   }
   const row = await c.var.DB.prepare(
-    "SELECT * FROM worker_tokens WHERE token = ?",
+    "SELECT * FROM worker_tokens WHERE token IN (?, ?)",
   )
-    .bind(token)
+    .bind(...(await sessionLookupKeys(token)))
     .first<TokenRow>();
   if (!row) {
     return c.json({ success: false, error: "Not authenticated" }, 401);
@@ -382,13 +383,14 @@ export async function resolveWorkerToken(
   // route can forget it.
   const row = await db
     .prepare(
-      `SELECT t.workerId AS "workerId", w.status AS "status", w.resignedAt AS "resignedAt"
+      `SELECT t.workerId AS "workerId", w.status AS "status", w.resignedAt AS "resignedAt", t.token AS "stored"
          FROM worker_tokens t JOIN workers w ON w.id = t.workerId
-        WHERE t.token = ?`,
+        WHERE t.token IN (?, ?)`,
     )
-    .bind(token)
-    .first<{ workerId: string; status: string | null; resignedAt: string | null }>();
+    .bind(...(await sessionLookupKeys(token)))
+    .first<{ workerId: string; status: string | null; resignedAt: string | null; stored?: string }>();
   if (!row) return null;
+  if (row.stored === token) await hashStoredToken(db, "worker_tokens", token);
   return canUseWorkerApp(row, todayYmdMY()) ? row.workerId : null;
 }
 

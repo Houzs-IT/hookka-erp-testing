@@ -45,7 +45,7 @@ const TABS: [TabKey, string][] = [["overview", "Overview"], ["items", "Items & s
 const CARD15 = { background: M.card, borderRadius: 16, boxShadow: SH_CARD, padding: 15, minWidth: 0 } as const;
 const DONE_FG = "#3A6B3A";
 const CHIP_TONE: Record<"gap" | "divan" | "leg" | "special", { bg: string; fg: string }> = {
-  gap: { bg: "#E0EAF4", fg: "#3A5670" }, leg: { bg: "#FAEFCB", fg: "#85600F" }, divan: { bg: "#DCEBDC", fg: "#3A6B3A" }, special: { bg: CC.tile, fg: CC.chipText },
+  gap: { bg: "#E0EAF4", fg: "#3A5670" }, leg: { bg: CC.tile, fg: CC.chipText }, divan: { bg: "#DCEBDC", fg: "#3A6B3A" }, special: { bg: CC.tile, fg: CC.chipText },
 };
 const STATUS_CODE_RE = /\b(?:DRAFT|CONFIRMED|IN_PRODUCTION|READY_TO_SHIP|SHIPPED|DELIVERED|INVOICED|CLOSED|ON_HOLD|CANCELLED)\b/g;
 const SKEL = { background: "#EFEAE1" } as const;

@@ -64,7 +64,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 | `mergeSofaWIPSets` | `src/pages/inventory/index.tsx:569` | Collapse sofa WIPs to one row per (SO, fabric) |
 | `fgColumns` / `wipColumns` / `rmColumns` | `index.tsx:667 / 774 / 984` | Per-tab column defs |
 | `BatchEditRMDialog` | `index.tsx:3509` | Bulk RM edit dialog |
-| `GET /` (aggregate) | `src/api/routes/inventory.ts:190` | FG(0)/WIP/RM read |
+| `GET /` (aggregate) | `src/api/routes/inventory.ts:198` | FG(0)/WIP/RM read |
 | `GET /fg-stock` | `inventory.ts:537` | Server snapshot; runtime-creates snapshot table |
 | `GET /shortage-forecast` | `inventory.ts:225` | SO-driven RM shortfall projection |
 | `collectBomMaterials` | `inventory.ts:205` | Recursive BOM material roll-up |

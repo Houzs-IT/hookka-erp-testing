@@ -28,7 +28,7 @@ test("jsQR is loaded only when it is needed", () => {
 
 test("the worker screens are cached after a deploy and warmed from Home", () => {
   assert.match(read("vite.config.ts"), /fileName: 'worker-assets\.json'/);
-  assert.match(read("public/sw.js"), /fetch\('\/worker-assets\.json'/);
+  assert.match(read("public/sw.js"), /'\/worker-assets\.json'/);
   assert.match(read("src/pages/worker/index.tsx"), /useEffect\(prefetchWorkerScanWhenIdle, \[\]\);/);
 });
 

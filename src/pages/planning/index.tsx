@@ -2,6 +2,7 @@ import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { isPickableWorker } from "@/lib/worker";
 import { useEffect, useState, useCallback, useMemo, startTransition } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { FrameCard, FrameTiles } from "@/components/ui/frame-card";
 import { ShipRunwayTab } from "./ShipRunway";
 import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -213,6 +214,22 @@ const TABS = [
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
+
+/** What a tab shows until the orders and workers answer. Schedule Proposals loads itself. */
+function PlanningFrame({ tab }: { tab: TabId }) {
+  if (tab === "proposals") return null;
+  if (tab === "capacity") {
+    return (
+      <div className="space-y-6">
+        <FrameTiles labels={["Daily Capacity", "Queued Work", "Completed", "Backlog Pressure", "Total Backlog"]} className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-5" />
+        <FrameCard title="All Departments Efficiency Overview" columns={["Department", "Active", "Completed", "Production Time", "Working Hrs", "Efficiency %", "Status"]} />
+      </div>
+    );
+  }
+  if (tab === "loading") return <FrameCard title={`Daily Capacity Loading — Past ${LOADING_CHART_PAST_DAYS} working days · Next ${LOADING_CHART_FUTURE_DAYS} working days`} />;
+  if (tab === "leadtimes") return <FrameCard title="Production Lead Times" columns={["Process", "Bedframe (days)", "Sofa (days)"]} />;
+  return <FrameCard title="Master Tracker" columns={["SO ID", "Sales Order", "Customer", "Product", "Hookka DD", "Progress"]} />;
+}
 
 // ── Master Tracker helpers ──
 
@@ -441,6 +458,9 @@ function countWorkingDays(from: Date, to: Date, holidays: Set<string>): number {
   }
   return n;
 }
+
+// Capacity cards: no load reads "0h (0%)", as on the phone, not "- (0%)".
+const loadHours = (minutes: number) => (minutes > 0 ? formatHours(minutes) : "0h");
 
 function utilizationColor(pct: number): { bar: string; text: string; bg: string } {
   if (pct > 90) return { bar: "bg-[#9A3A2D]", text: "text-[#9A3A2D]", bg: "bg-[#F9E1DA]" };
@@ -1814,16 +1834,6 @@ export default function PlanningPage() {
       .sort((a, b) => b.totalBacklogDays - a.totalBacklogDays);
   }, [capacityData]);
 
-  // ── Loading state ──
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-[#6B5C32]" />
-        <span className="ml-3 text-[#6B7280]">Loading production planning data...</span>
-      </div>
-    );
-  }
-
   // Current drilldown level (top of stack); null = no modal open.
   const topDrilldown = drilldownStack[drilldownStack.length - 1] ?? null;
 
@@ -1888,12 +1898,14 @@ export default function PlanningPage() {
         })}
       </div>
 
+      {loading && <PlanningFrame tab={activeTab} />}
+
       {/* ═══════════════════════════════════════════ */}
       {/* TAB 1: CAPACITY OVERVIEW                   */}
       {/* ═══════════════════════════════════════════ */}
       {activeTab === "runway" && <ShipRunwayTab />}
 
-      {activeTab === "capacity" && (
+      {!loading && activeTab === "capacity" && (
         <div className="space-y-6">
           {/* Scope toggle — Daily / Weekly / Monthly. Drives every
               card on the page. Daily = today only; Weekly = current
@@ -2136,7 +2148,7 @@ export default function PlanningPage() {
                       <div>
                         <span className="text-[9px] text-[#6B7280]" title="Work waiting for this category, compared with what the whole department does in a day. Over 100% means more than a day of work is waiting, not overwork.">Waiting · Pressure %</span>
                         <p className="font-medium text-[#1F1D1B] tabular-nums">
-                          {formatHours(dept.sofaScopeLoad)}
+                          {loadHours(dept.sofaScopeLoad)}
                           <span className={`ml-1.5 ${utilizationColor(dept.sofaScopeUtilization).text}`}>
                             ({dept.sofaScopeUtilization}%)
                           </span>
@@ -2154,7 +2166,7 @@ export default function PlanningPage() {
                       <div>
                         <span className="text-[9px] text-[#6B7280]" title="Work waiting for this category, compared with what the whole department does in a day. Over 100% means more than a day of work is waiting, not overwork.">Waiting · Pressure %</span>
                         <p className="font-medium text-[#1F1D1B] tabular-nums">
-                          {formatHours(dept.bfScopeLoad)}
+                          {loadHours(dept.bfScopeLoad)}
                           <span className={`ml-1.5 ${utilizationColor(dept.bfScopeUtilization).text}`}>
                             ({dept.bfScopeUtilization}%)
                           </span>
@@ -2379,7 +2391,7 @@ export default function PlanningPage() {
       {/* ═══════════════════════════════════════════ */}
       {/* TAB 6: CAPACITY LOADING                    */}
       {/* ═══════════════════════════════════════════ */}
-      {activeTab === "loading" && (
+      {!loading && activeTab === "loading" && (
         <div className="space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2 flex-wrap">
@@ -2468,12 +2480,12 @@ export default function PlanningPage() {
                       </span>
                       <span>
                         <span className="text-[#4F7C3A] font-medium">Past avg</span>{" "}
-                        <strong className="text-[#1F1D1B] tabular-nums">{formatHours(dept.pastAvgMinutes)}</strong>
+                        <strong className="text-[#1F1D1B] tabular-nums">{loadHours(dept.pastAvgMinutes)}</strong>
                         <span className="text-[#9CA3AF]"> ({dept.pastAvgPct}%)</span>
                       </span>
                       <span>
                         <span className="text-[#3E6570] font-medium">Plan avg</span>{" "}
-                        <strong className="text-[#1F1D1B] tabular-nums">{formatHours(dept.futureAvgMinutes)}</strong>
+                        <strong className="text-[#1F1D1B] tabular-nums">{loadHours(dept.futureAvgMinutes)}</strong>
                         <span className="text-[#9CA3AF]"> ({dept.futureAvgPct}%)</span>
                       </span>
                     </div>
@@ -2637,7 +2649,7 @@ export default function PlanningPage() {
       {/* ═══════════════════════════════════════════ */}
       {/* TAB: MASTER TRACKER                        */}
       {/* ═══════════════════════════════════════════ */}
-      {activeTab === "tracker" && (
+      {!loading && activeTab === "tracker" && (
         <div className="space-y-6">
           {/* Filters */}
           <Card>
@@ -2945,7 +2957,7 @@ export default function PlanningPage() {
         </div>
       )}
 
-      {activeTab === "leadtimes" && (
+      {!loading && activeTab === "leadtimes" && (
         <div className="space-y-4">
           <Card>
             <CardHeader>

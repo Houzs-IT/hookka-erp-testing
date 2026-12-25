@@ -1,7 +1,7 @@
 import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { Link, useLocation } from "react-router-dom";
 import { useState, useEffect, useCallback } from "react";
-import { useInterval } from "@/lib/scheduler";
+import { BADGE_OFFSET_MS, everyMinute } from "@/lib/badge-schedule";
 import {
   Activity,
   Bot,
@@ -550,13 +550,19 @@ export function Sidebar({
     fetchItUnread();
   }, [fetchOrgs, fetchUnreadCount, fetchItUnread]);
 
-  // Poll the unread-notifications count once a minute. useInterval pauses when
-  // the tab is hidden (saves a request/min on idle pinned tabs) and clears on
-  // unmount automatically.
-  useInterval(() => {
-    fetchUnreadCount();
-    fetchItUnread();
-  }, 60_000);
+  // Both counts once a minute, each in its own slot, and not while the tab is hidden.
+  useEffect(() => {
+    const stopNotifications = everyMinute(BADGE_OFFSET_MS.notifications, () => {
+      if (!document.hidden) void fetchUnreadCount();
+    });
+    const stopItSupport = everyMinute(BADGE_OFFSET_MS.itSupport, () => {
+      if (!document.hidden) void fetchItUnread();
+    });
+    return () => {
+      stopNotifications();
+      stopItSupport();
+    };
+  }, [fetchUnreadCount, fetchItUnread]);
 
   // P3.6 — load the current user's permission set so we can hide nav links
   // that would otherwise lead to a redirect or 403. SUPER_ADMIN gets ["*"]
