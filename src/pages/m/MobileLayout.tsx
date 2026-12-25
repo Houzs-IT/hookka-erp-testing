@@ -28,6 +28,7 @@ import { NavDrawerProvider } from "./lib/nav-drawer";
 import { M, M_FONT, M_MAX_WIDTH, aboveTabBar } from "./theme";
 import MobileMore from "./screens/More";
 import { NotFoundScreen } from "./screens/NotFoundScreen";
+import { UpdatingHint } from "@/components/layout/updating-hint";
 import { ModuleListScreen } from "./screens/ModuleListScreen";
 import { DocumentDetailScreen } from "./screens/DocumentDetailScreen";
 import { LineItemDetailScreen } from "./screens/LineItemDetailScreen";
@@ -559,6 +560,7 @@ export default function MobileLayout() {
           }}
         >
           <HighlightFromUrl />
+          <UpdatingHint />
           <RouteGuard>
           <Routes>
           {/* The daily-target dialog belongs to Home only (Phase 12 D12-1): a shared deep link opens the page it names. */}

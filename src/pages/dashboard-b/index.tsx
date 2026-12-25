@@ -29,7 +29,7 @@ import { parseDashPeriod } from "../../api/lib/dash-period";
 import { Link } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { formatCurrency } from "@/lib/utils";
-import { Skeleton, SkeletonDashboard } from "@/components/ui/skeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useCachedJson, isUnknownOutcome } from "@/lib/cached-fetch";
 import { OcrAccuracyCard } from "./OcrAccuracyCard";
 import { DeptRevenueCard, CatToggle } from "./DeptRevenueCard";
@@ -1167,10 +1167,22 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
   if (overviewLoading) {
     // Embedded: one card-sized placeholder, not a whole-page skeleton per embed.
     if (embed) return <Skeleton className="h-40 w-full rounded-xl" />;
+    // The frame and the tile names are real text; only the figures are grey.
     return (
       <div className="space-y-5">
-        <p className="sr-only">Loading Dashboard</p>
-        <SkeletonDashboard />
+        <p className="sr-only" role="status">Loading Dashboard</p>
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#6B5C32]">Operations Intelligence</p>
+          <h1 className="text-[26px] font-[800] tracking-[-0.5px] text-[#1F1D1B] mt-1">Command Center</h1>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 max-[360px]:grid-cols-1">
+          {["Sales", "Invoices", "Pending Delivery", "Outstanding"].map((label) => (
+            <div key={label} className="rounded-xl border border-[#E2DDD8] bg-white p-4 space-y-3">
+              <p className="text-xs font-semibold text-[#6B7280]">{label}</p>
+              <Skeleton height={28} width="55%" />
+            </div>
+          ))}
+        </div>
       </div>
     );
   }

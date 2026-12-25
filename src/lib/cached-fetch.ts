@@ -613,6 +613,22 @@ export type UseCachedJsonOptions = {
   retryStale?: boolean;
 };
 
+// First reads of a page that is showing a saved copy meanwhile. Polls and
+// refreshes are not counted, or the "Updating…" hint would blink all day.
+let revalidating = 0;
+const revalidatingListeners = new Set<() => void>();
+function countRevalidating(by: 1 | -1): void {
+  revalidating += by;
+  for (const cb of revalidatingListeners) cb();
+}
+export function subscribeRevalidating(listener: () => void): () => void {
+  revalidatingListeners.add(listener);
+  return () => void revalidatingListeners.delete(listener);
+}
+export function isRevalidating(): boolean {
+  return revalidating > 0;
+}
+
 /**
  * React hook for stale-while-revalidate JSON fetching.
  *
@@ -672,9 +688,11 @@ export function useCachedJson<T = unknown>(
     // When the URL changes, reseed state from whatever cache we have for
     // the new URL so the component doesn't briefly paint the previous
     // URL's data.
+    let showingSaved = false;
     if (lastUrl.current !== url) {
       lastUrl.current = url;
       const cached = readCache<T>(url);
+      showingSaved = cached !== null;
       setData(cached?.data ?? null);
       setLoading(cached === null);
       setError(null);
@@ -718,6 +736,13 @@ export function useCachedJson<T = unknown>(
     const t0 = performance.now();
     const joinedUrl = url;
     fetchingRef.current = true;
+    let counted = showingSaved;
+    if (counted) countRevalidating(1);
+    const uncount = () => {
+      if (!counted) return;
+      counted = false;
+      countRevalidating(-1);
+    };
     const mine = joinInflight<T>(joinedUrl, reuseUnchanged);
     mine
       .then((raw) => {
@@ -776,6 +801,7 @@ export function useCachedJson<T = unknown>(
         settleStale(null);
       })
       .finally(() => {
+        uncount();
         // A cancelled run leaves the flag alone: the run that replaced it owns it now.
         if (cancelled) return;
         setLoading(false);
@@ -784,6 +810,7 @@ export function useCachedJson<T = unknown>(
 
     return () => {
       cancelled = true;
+      uncount();
       releaseInflight(joinedUrl, mine);
       // A pending stale retry dies with this run (URL change, unmount, or a
       // refetch from elsewhere — whose answer decides again).
