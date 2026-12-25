@@ -248,7 +248,8 @@ function SingleToast({ item, onDismiss }: SingleToastProps) {
 
 // ─── Provider ────────────────────────────────────────────────────────────────
 
-export function ToastProvider({ children }: { children: React.ReactNode }) {
+/** `place` = where the messages sit. The phone shell puts them above its tab bar. */
+export function ToastProvider({ children, place = "bottom-6 right-6" }: { children: React.ReactNode; place?: string }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const addToast = useCallback((variant: ToastVariant, message: string) => {
@@ -315,10 +316,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <ToastContext.Provider value={{ toast }}>
       {children}
 
-      {/* Portal-style fixed container: bottom-right */}
+      {/* Portal-style fixed container */}
       <div
         aria-label="Notifications"
-        className="fixed bottom-6 right-6 z-[9999] flex flex-col-reverse gap-2"
+        className={cn("fixed z-[9999] flex flex-col-reverse gap-2", place)}
       >
         {toasts.map((item) => (
           <SingleToast key={item.id} item={item} onDismiss={removeToast} />

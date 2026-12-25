@@ -1181,10 +1181,21 @@ async function describeDoc(deps: ChangeDeps, p: ChangePayload, d: DocWatch, reco
   if (Object.keys(names).length) d.names = names;
 }
 
+/** What else the change does (lib/mcp-also-happens.ts), read against the record as it is now; one line only once. */
+function addEffects(p: ChangePayload, d: DocWatch, record: Obj | null): void {
+  const own = p.requests.length === p.docs.length ? [p.requests[p.docs.indexOf(d)]] : p.docs.length === 1 ? p.requests : [];
+  for (const r of own) {
+    const hit = matchRoute(r.method, r.path);
+    const fresh = hit ? alsoHappens(hit.route, r.body, record).filter((line) => !p.notes?.includes(line)) : [];
+    if (fresh.length) p.notes = [...(p.notes ?? []), ...fresh];
+  }
+}
+
 /** propose: fill every field's value NOW (the person must be able to read the record — the scope check). */
 export async function readBefore(deps: ChangeDeps, p: ChangePayload): Promise<string | null> {
   for (const d of p.docs) {
     if (d.createdBy || !d.readPath) {
+      addEffects(p, d, null);
       await describeDoc(deps, p, d, null);
       continue;
     }
@@ -1194,6 +1205,7 @@ export async function readBefore(deps: ChangeDeps, p: ChangePayload): Promise<st
       // get "" = shown only (a server-built before, e.g. the minutes a worker asked for), never read back.
       if (f.get) f.before = r.values[i];
     });
+    addEffects(p, d, r.record ?? null);
     await describeDoc(deps, p, d, r.record ?? null);
   }
   // The first line of a propose_change names the record as it has just been read.
@@ -1280,9 +1292,9 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   // A query string is never dropped silently: the ERP would run the real thing where the AI meant ?dryRun=1 (review 2026-12-15).
   if (path.includes("?") || path.includes("#")) return { ok: false, status: 400, error: "path must not carry a query string (?…): the AI connector sends the path only, so a ?dryRun or ?preview would be lost and the real change would run." };
   const hit = matchRoute(method, path.split("?")[0]);
-  if (!hit) return { ok: false, status: 404, error: "Hookka has no such change. Ask the AI to look up the right one (list_endpoints / how_to)." };
+  if (!hit) return { ok: false, status: 404, error: "Hookka has no such change. Ask the AI to look up the right one.", ai: { lookItUpWith: "list_endpoints or how_to" } };
   const route = hit.route;
-  if (isDeleteRoute(method, route.path) || isDeleteRoute(method, path.split("?")[0])) return { ok: false, status: 403, error: `The AI connector can never do this: ${NO_DELETE_REASON}. Do it in the ERP yourself.` };
+  if (isDeleteRoute(method, route.path) || isDeleteRoute(method, path.split("?")[0])) return { ok: false, status: 403, error: NEVER_DELETES };
   if (route.tier === "never") return { ok: false, status: 403, error: NEVER_ALLOWED, ai: { why: route.reason } };
   const shaped = route.value && route.value.type !== "object";
   const body = args.body === undefined || args.body === null ? (shaped ? undefined : {}) : args.body;
@@ -1366,7 +1378,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
       return { ok: false, status: 503, error: "The mailbox access this re-enable would give back could not be read now, so it cannot be shown — try again, or re-enable the account in the ERP." };
     }
   }
-  const notes = [...alsoHappens(route, body, currentDoc), ...userAdminNotes(route, body, currentDoc), ...mailNotes];
+  const notes = [...userAdminNotes(route, body, currentDoc), ...mailNotes];
   const t = callTier(route, body);
   const doc: DocWatch = {
     resource: route.module,

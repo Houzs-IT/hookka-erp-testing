@@ -1116,7 +1116,7 @@ function Inner({
         <div style={{ height: 12 }} />
       </div>
 
-      {/* Inline action feedback (no ToastProvider on /m). */}
+      {/* Inline action feedback. */}
       {toast ? (
         <Toast
           toast={toast}
