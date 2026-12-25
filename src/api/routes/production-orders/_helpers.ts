@@ -54,7 +54,7 @@ import {
   readCompletedAt,
   reconcileCompletedAt,
 } from "../../lib/job-card-completed-at";
-import { emitAudit } from "../../lib/audit";
+import { emitAudit, emitAudits } from "../../lib/audit";
 import { actorName as requestActorName } from "../../lib/actor-name";
 import { sentTransition } from "../../lib/job-card-sent";
 import { applyPackingRack } from "../../lib/packing-rack-write";
@@ -4652,7 +4652,7 @@ function deriveRollUp(poRow: RollUpOrder, cards: RollUpCard[]): PoRollUp {
 // ---------------------------------------------------------------------------
 // The one PO-update path: PUT / PATCH /:id save one row through it, /bulk-patch
 // saves any number. Reads and writes are grouped, so a due date costs the same
-// few statements for 1 card or 200. Sent audit / rack writes run card by card;
+// few statements for 1 card or 200. Rack writes run card by card;
 // WIP planning reads and the finished-order cascades are spread over a few
 // connections (lib/db-lanes.ts).
 // ---------------------------------------------------------------------------
@@ -4994,7 +4994,7 @@ async function saveChunk(
   const cards = saved.filter(hasCard);
   save.sheetRows.push(...cards);
 
-  for (const row of cards) await writeSentAuditAndRack(save.c, row);
+  await writeSentAuditAndRack(save.c, cards);
 
   // The cards are committed: a failed scan-stamp write must not also cost them
   // their stock postings. Retry card by card; a single PATCH reports the failure
@@ -5463,25 +5463,28 @@ async function writeJobCards(db: D1Database, cards: SavingCard[]): Promise<Set<s
   return new Set(guards.map(([cardId]) => cardId).filter((id) => !writtenIds.has(id)));
 }
 
-async function writeSentAuditAndRack(c: Context<Env>, row: SavingCard): Promise<void> {
-  const db = c.var.DB;
-  const { body, change: { jcRow, updated, sentMove, distributedBy } } = row;
+async function writeSentAuditAndRack(c: Context<Env>, cards: SavingCard[]): Promise<void> {
   // Each Sent / Unsent click goes to the audit log, so the full history of
-  // who sent a line survives an untick. emitAudit never throws.
-  if (sentMove) {
-    await emitAudit(c, {
-      resource: "job-cards",
-      resourceId: updated.id,
-      action: sentMove,
-      before: { distributedAt: jcRow.distributedAt ?? null },
-      after: {
-        distributedAt: updated.distributedAt ?? null,
-        distributedBy,
-        productionOrderId: row.existing.id,
-        departmentCode: jcRow.departmentCode ?? null,
-      },
-    });
-  }
+  // who sent a line survives an untick. emitAudits never throws.
+  await emitAudits(
+    c,
+    cards.flatMap(({ existing, change: { jcRow, updated, sentMove, distributedBy } }) =>
+      sentMove
+        ? [{
+            resource: "job-cards",
+            resourceId: updated.id,
+            action: sentMove,
+            before: { distributedAt: jcRow.distributedAt ?? null },
+            after: {
+              distributedAt: updated.distributedAt ?? null,
+              distributedBy,
+              productionOrderId: existing.id,
+              departmentCode: jcRow.departmentCode ?? null,
+            },
+          }]
+        : [],
+    ),
+  );
 
   // Mirror the rack assignment through the shared writer so the Warehouse
   // rack_items occupancy is populated — the office dropdown now shows the
@@ -5491,9 +5494,10 @@ async function writeSentAuditAndRack(c: Context<Env>, row: SavingCard): Promise<
   // re-affirms it (idempotent), mirrors it onto the PO, and writes/moves/
   // clears the one rack_items row. NOT_PACKING cards are a no-op inside the
   // helper. Best-effort — never block the JC mutation on an occupancy hiccup.
-  if (body.rackingNumber !== undefined) {
+  for (const { body, change: { updated } } of cards) {
+    if (body.rackingNumber === undefined) continue;
     try {
-      await applyPackingRack(db, updated.id, body.rackingNumber);
+      await applyPackingRack(c.var.DB, updated.id, body.rackingNumber);
     } catch (e) {
       console.warn(
         "[production-orders PATCH] rack occupancy mirror skipped",
