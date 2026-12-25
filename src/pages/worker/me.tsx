@@ -9,6 +9,7 @@
 // No separate PIN-change screen here — workers already have
 // self-service reset from the login page.
 // ============================================================
+import { deptLabel } from "@/lib/status-labels";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { todayYmdMY } from "@/lib/utils";
@@ -623,7 +624,7 @@ export default function WorkerMePage() {
         <div>
           <p className="text-lg font-bold">{me.name}</p>
           <p className="text-xs text-[#8A8680]">
-            {me.empNo} · {me.departmentCode}
+            {me.empNo} · {deptLabel(me.departmentCode)}
           </p>
           {me.position && (
             <p className="text-xs text-[#8A8680]">{me.position}</p>
@@ -1145,7 +1146,7 @@ export default function WorkerMePage() {
               {stdDept
                 ? ` · ${stdDept}`
                 : me.departmentCode
-                  ? ` · ${me.departmentCode}`
+                  ? ` · ${deptLabel(me.departmentCode)}`
                   : ""}
             </span>
           </span>

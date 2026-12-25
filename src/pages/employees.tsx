@@ -3131,7 +3131,7 @@ function EmployeeMasterTab({
           const deptNamesOf = (codes: string[]) =>
             codes
               .map(
-                (code) => allDepts.find((d) => d.code === code)?.name ?? code,
+                (code) => allDepts.find((d) => d.code === code)?.name ?? deptLabel(code),
               )
               .join(", ");
           const codes =
@@ -6167,7 +6167,7 @@ function EmployeeDetailTab({
                 <p className="text-xs text-[#6B7280]">Department</p>
                 <p className="font-medium text-[#4B5563]">
                   {DEPARTMENTS.find((d) => d.id === selectedWorker.departmentId)
-                    ?.name || selectedWorker.departmentCode}
+                    ?.name || deptLabel(selectedWorker.departmentCode)}
                 </p>
               </div>
               <div>
