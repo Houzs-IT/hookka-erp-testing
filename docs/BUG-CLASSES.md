@@ -1629,6 +1629,24 @@ the two builders that existed, and nothing stops the third.
 
 ---
 
+## C34 — a decimal column read as text, then added
+
+Decimal (NUMERIC) columns come back from Postgres as text. `*` turns text into a
+number, `+` joins it: "0.0000" + "0.0000" is "0.00000.0000", shown as RMNaN. The
+live database has decimals where migration 0001 says INTEGER, so the migration
+is not evidence. Read such a column through `Number()` / `num()`.
+
+| # | surface | state |
+|---|---|---|
+| 1 | Stock Breakdown, finished goods Total Value (`fgUnitCostSen`) | ✅ 2026-12-24 (BUG-2026-12-24-986) |
+| 2 | `cost-ledger.ts` `e.totalCostSen` sums | ✅ 2026-12-24, converted in the sums and the row mapper; not seen wrong |
+| 3 | every other `+` on `unitCostSen` / `totalCostSen` in `src` | ✅ swept 2026-12-24: the rest multiply first or already convert |
+| 4 | other decimal columns (prices, quantities) | ⬜ unswept |
+
+Test: `tests/adjust-leg-pick.test.mjs` (row 1).
+
+---
+
 ## When you fix something here
 
 1. Find its class above. If there isn't one, add it.
@@ -1832,8 +1850,10 @@ Test: `tests/so-ready-accessory-gate.test.mjs` (no `mine.length === 0) return tr
 | 4 | worker `/history` + `/payslips` snapshot (`withWorkerSnapshot`) | ✅ 2026-10-01 on branch `fix/worker-history-snapshot-stale` (BUG-2026-10-01-245), not deployed |
 | 5 | `lib/snapshot.ts`, dashboard / delivery / invoice snapshots: probe and rebuild are plain reads | ⬜ open; needs `freshReads` on both, or the infra switch |
 | 6 | CN print CO No. / fabric from the `staleWhileRevalidate` `/ready-planning` snapshot (a snapshot that serves stale on purpose, the same read-after-write shape) | ✅ 2026-10-14 on branch `fix/hk0093-cn-print-co-fabric` (BUG-2026-10-14-285): the print reads them from `print-extras` instead; the CN grid columns still read the snapshot |
+| 7 | `/api/work-orders`, `/api/worker/work-order` and the spare WIP reads they use | ✅ 2026-12-24 on branch `feat/production-order-module` (BUG-2026-12-24-898): `freshReads` as middleware |
+| 8 | dead stock lists, counts and matching (`stock-adjustments.ts`, `stock-count.ts`, `inventory-wip.ts`, `inventory.ts` `/fg-stock`, `spare-wip-hooks.ts`, `stock-allocations.ts` `/release`), and the order's own status in `sales-orders.ts` confirm / `PUT /:id` / edit-eligibility | ✅ 2026-12-24 on branch `feat/fg-dead-stock` (BUG-2026-12-24-881), `freshReads` once per entry point; not checked live |
 
-Tests: `tests/worker-history-snapshot-fresh.test.mjs` (row 4), `tests/cn-pdf-co-fabric-fresh.test.mjs` (row 6).
+Tests: `tests/work-orders-defects.test.mjs` (row 7), `tests/worker-history-snapshot-fresh.test.mjs` (row 4), `tests/cn-pdf-co-fabric-fresh.test.mjs` (row 6), `tests/dead-stock-audit.test.mjs` (row 8: the test database answers repeated plain reads from a cache, `readCache` in `tests/_spare-wip-db.mjs`).
 
 ## C30 — SQLite-only SQL reaching Postgres
 

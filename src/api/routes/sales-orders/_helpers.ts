@@ -20,12 +20,12 @@ import {
 } from "../../../lib/repair-scope";
 import { mytYymm } from "../../../lib/doc-number";
 import { ensureStockOrderSchema } from "../../lib/stock-orders";
+import { describeReturn, planSpareReturn, type SpareActor } from "../../lib/spare-wip-store";
 import {
   ensureStockAllocationSchema,
   loadAllocatedPOsForOrder,
-  buildOwnershipReleaseStatements,
-  buildAllocationStatement,
 } from "../../lib/stock-allocations";
+import { ORDER_CANCELLED, planPiecesBack } from "../../lib/order-stock";
 
 export type SalesOrderRow = {
   id: string;
@@ -602,7 +602,7 @@ export async function createProductionOrdersForSO(
   db: D1Database,
   so: SalesOrderRow,
   items: SalesOrderItemRow[],
-  opts: { forceRebuild?: boolean; appendOnly?: boolean } = {},
+  opts: { forceRebuild?: boolean; appendOnly?: boolean; numberAfter?: number } = {},
 ): Promise<{ statements: D1PreparedStatement[]; created: CreatedProductionOrder[]; preExisting: boolean }> {
   return createProductionOrdersForOrder(
     db,
@@ -792,6 +792,12 @@ export type SOCascadeResult = {
   actions: string[];
   affectedPoCount: number;
   affectedJcCount: number;
+  /** Spare pieces a cancel puts back, for the orders waiting for them. */
+  backInStock?: string[];
+  /** Stock pieces sent back by a cancel. The sheets must be refreshed for them. */
+  stockPieceCount: number;
+  /** Production orders an undo brings back. */
+  restoredPoIds: string[];
 };
 
 export async function cascadeSOStatusToPOs(
@@ -800,12 +806,15 @@ export async function cascadeSOStatusToPOs(
   newStatus: string,
   fromStatus: string,
   now: string,
+  by: { orgId: string; actor: SpareActor },
 ): Promise<SOCascadeResult> {
   const result: SOCascadeResult = {
     statements: [],
     actions: [],
     affectedPoCount: 0,
     affectedJcCount: 0,
+    stockPieceCount: 0,
+    restoredPoIds: [],
   };
 
   // Only cascade on these transitions — all others no-op.
@@ -974,6 +983,7 @@ export async function cascadeSOStatusToPOs(
       );
     }
 
+    result.restoredPoIds = poIds;
     result.affectedPoCount = affected.length;
     result.affectedJcCount = jcIds.length;
     result.actions.push(
@@ -993,23 +1003,10 @@ export async function cascadeSOStatusToPOs(
     await ensureStockAllocationSchema(db);
     const held = await loadAllocatedPOsForOrder(db, soId);
     const heldIds = new Set(held.map((p) => p.id));
-    for (const po of held) {
-      const origin = await db
-        .prepare("SELECT companySOId FROM sales_orders WHERE id = ?")
-        .bind(po.stockOriginSoId)
-        .first<{ companySOId: string | null }>();
-      result.statements.push(
-        ...buildOwnershipReleaseStatements(db, [po], origin?.companySOId ?? null, now),
-        buildAllocationStatement(db, "RELEASE", {
-          productCode: po.productCode,
-          quantity: po.quantity,
-          salesOrderId: soId,
-          sourcePoId: po.id,
-          occurredAt: now,
-          reason: "Order cancelled",
-        }),
-      );
-    }
+    result.stockPieceCount = held.length;
+    result.statements.push(
+      ...(await planPiecesBack(db, held, { orgId: by.orgId, salesOrderId: soId, now, reason: ORDER_CANCELLED })),
+    );
     if (held.length > 0) {
       result.actions.push(
         `Returned ${held.length} stock piece(s) to stock: ${held.map((p) => p.poNo ?? p.id).join(", ")}.`,
@@ -1025,6 +1022,12 @@ export async function cascadeSOStatusToPOs(
       return result;
     }
     const poIds = affected.map((p) => p.id);
+    // Spare pieces go back on the shelf before anything is cancelled; their
+    // cards are then open again and are cancelled with the rest.
+    const back = await planSpareReturn(db, by.orgId, { poIds }, "Order cancelled", by.actor);
+    result.statements.push(...back.statements);
+    result.actions.push(...describeReturn(back));
+    result.backInStock = back.returned.map((r) => r.wipCode);
     for (const p of affected) {
       result.statements.push(
         db
@@ -1047,7 +1050,7 @@ export async function cascadeSOStatusToPOs(
       )
       .bind(...poIds)
       .all<{ id: string }>();
-    const jcIds = (jcRes.results ?? []).map((r) => r.id);
+    const jcIds = [...(jcRes.results ?? []).map((r) => r.id), ...back.cardIds];
     for (const jcId of jcIds) {
       result.statements.push(
         db

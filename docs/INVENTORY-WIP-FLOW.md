@@ -420,6 +420,14 @@ view-layer hide is the UX rule, not the accounting rule.
 
 ---
 
+## 7b. Spare WIP (2026-12-23)
+
+`wip_items.stock_qty` = what the job cards justify + `spare_wip.qty` for the same code.
+
+- **In / out**: Stock Adjustments (`applySpareAdjustments`). Off is limited to the spare.
+- **Used by an order**: the spare code goes down, the order's own label at that step goes up. That is the same net effect as the floor finishing the branch up to that step (pinned in `tests/spare-wip-flow.test.mjs`).
+- **Returned**: the exact reverse, once per use.
+
 ## 8. Failure modes / what causes drift
 
 | Failure mode | Mitigation |

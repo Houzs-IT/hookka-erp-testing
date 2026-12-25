@@ -546,6 +546,7 @@ test("reconcile: reports the stale upstream row a finished PO left behind", () =
     code: "Divan Frame",
     storedQty: 3,
     expectedQty: 0,
+    spareQty: 0,
     diff: 3,
   });
   assert.equal(r.overstatedUnits, 3);

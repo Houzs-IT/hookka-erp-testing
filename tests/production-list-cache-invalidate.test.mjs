@@ -81,7 +81,8 @@ test("invalidateProductionListCaches DELETEs the snapshot (not mark-stale)", () 
 // WOOD_CUT incident above).
 // ---------------------------------------------------------------------------
 const CASCADE_SOURCES = [
-  ["src/api/routes/sales-orders.ts", "sales", "cascade && cascade.affectedPoCount > 0"],
+  // stockPieceCount: finished stock pieces the cancel sent back to the shelf.
+  ["src/api/routes/sales-orders.ts", "sales", "cascade && (cascade.affectedPoCount > 0 || cascade.stockPieceCount > 0)"],
   ["src/api/routes/consignment-orders.ts", "consignment", "cascadedPoCount > 0"],
 ];
 

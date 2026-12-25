@@ -12,6 +12,7 @@ import {
   ensureJobCardCompletedAt,
   observedCompletionAt,
   readCompletedAt,
+  reconcileCompletedAt,
 } from "./job-card-completed-at";
 import type { JobCardRow, PiecePicRow } from "../routes/production-orders/_helpers";
 
@@ -193,4 +194,87 @@ export async function rollupScannedCard(
       .run();
   }
   return { mergedJc, eventsBefore, jcJustCompleted, slotList, piecePeople };
+}
+
+/** The instant beside a date typed in the office: now, if the date is today. */
+export const observedOn = (date: string, nowIso: string): string | null =>
+  reconcileCompletedAt(date, observedCompletionAt(nowIso)) ?? null;
+
+/**
+ * claimPieceSlot + rollupScannedCard for whole cards nobody has worked on yet,
+ * as statements for ONE transaction (lib/scan-bulk.ts, which runs the sequence
+ * lock first). The first worker is PIC1 and the second, if any, PIC2 on every
+ * piece. A piece taken by another scan meanwhile refuses the whole transaction
+ * through `abortIf`.
+ */
+export function completeWholeCardsStatements(
+  db: D1Database,
+  p: {
+    cards: { id: string; productionOrderId: string; pieces: number; hasSlots: boolean }[];
+    workers: { id: string; name: string }[];
+    nowIso: string;
+    today: string;
+    /** Entered in the office: a date, no scan moment and no sticker. */
+    byHand?: boolean;
+    abortIf: (condition: string, binds: unknown[]) => D1PreparedStatement;
+  },
+): D1PreparedStatement[] {
+  const { cards, workers: [one, two], nowIso, today } = p;
+  const marks = (list: unknown[]) => list.map(() => "?").join(", ");
+  const ids = cards.map((c) => c.id);
+  const old = cards.filter((c) => c.hasSlots).map((c) => c.id);
+  const pics = [one.id, one.name, two?.id ?? null, two?.name ?? ""];
+  const at = p.byHand ? today : nowIso;
+  const slots = cards
+    .filter((c) => !c.hasSlots)
+    .flatMap((c) =>
+      Array.from({ length: c.pieces }, (_, i) => [
+        c.id, i + 1, ...pics, at, at, i === 0 && !p.byHand ? `${c.productionOrderId}::${c.id}::1` : null,
+      ]),
+    );
+  const out: D1PreparedStatement[] = [];
+  for (let i = 0; i < slots.length; i += 200) {
+    const part = slots.slice(i, i + 200);
+    out.push(
+      db
+        .prepare(
+          `INSERT INTO piece_pics (jobCardId, pieceNo, pic1Id, pic1Name, pic2Id, pic2Name, completedAt, lastScanAt, boundStickerKey)
+           VALUES ${part.map((r) => `(${marks(r)})`).join(", ")} ON CONFLICT DO NOTHING`,
+        )
+        .bind(...part.flat()),
+    );
+  }
+  if (old.length > 0) {
+    out.push(
+      db
+        .prepare(
+          `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?, completedAt = ?, lastScanAt = ?
+            WHERE jobCardId IN (${marks(old)}) AND COALESCE(pic1Id, '') = '' AND COALESCE(pic2Id, '') = ''`,
+        )
+        .bind(...pics, at, at, ...old),
+    );
+    if (!p.byHand) out.push(
+      db
+        .prepare(
+          `UPDATE piece_pics SET boundStickerKey =
+                  (SELECT jc.productionOrderId || '::' || jc.id || '::1' FROM job_cards jc WHERE jc.id = piece_pics.jobCardId)
+            WHERE jobCardId IN (${marks(old)}) AND pieceNo = 1`,
+        )
+        .bind(...old),
+    );
+  }
+  out.push(
+    p.abortIf(
+      `EXISTS (SELECT 1 FROM piece_pics pp WHERE pp.jobCardId IN (${marks(ids)}) AND (COALESCE(pp.pic1Id, '') <> ? OR COALESCE(pp.pic2Id, '') <> ?))`,
+      [...ids, one.id, two?.id ?? ""],
+    ),
+    db
+      .prepare(
+        `UPDATE job_cards SET status = 'COMPLETED', completedDate = ?, completedAt = ?, overdue = 'COMPLETED',
+                pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?, updated_at = NOW()
+          WHERE id IN (${marks(ids)}) AND status NOT IN ${TERMINAL_SQL}`,
+      )
+      .bind(today, p.byHand ? observedOn(today, nowIso) : observedCompletionAt(nowIso), ...pics, ...ids),
+  );
+  return out;
 }

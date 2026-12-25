@@ -6,6 +6,7 @@
 // Each entry is also reused to build the <Route> JSX list that
 // <Routes location={path}> consumes inside TabbedOutlet.
 // ---------------------------------------------------------------------------
+import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, type RouteObject } from 'react-router-dom'
 import { ErrorBoundary } from './components/ui/error-boundary'
@@ -48,9 +49,10 @@ const ProductionOverview = lazy(() => import('./pages/production/overview'))
 const ProductionDeptPage = lazy(() => import('./pages/production/dept'))
 const WipTimesPage = lazy(() => import('./pages/production/wip-times'))
 const OutsourceIssuePage = lazy(() => import('./pages/production/outsource-issue'))
-const ProductionFolders = lazy(() => import('./pages/production/folders'))
+const ProductionOrders = lazy(() => import('./pages/work-orders'))
+const NewProductionOrder = lazy(() => import('./pages/work-orders/new'))
+const ProductionOrderDetail = lazy(() => import('./pages/work-orders/detail'))
 const SequenceUnlocksPage = lazy(() => import('./pages/production/sequence-unlocks'))
-const ProductionFolderDetail = lazy(() => import('./pages/production/folder-detail'))
 const ProductionScan = lazy(() => import('./pages/production/scan'))
 const FGScan = lazy(() => import('./pages/production/fg-scan'))
 const NavigateToPoOwner = lazy(() => import('./pages/production/po-redirect'))
@@ -296,13 +298,19 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
   // ProductionPage). Redirect so old links/bookmarks land on the live page
   // instead of the orphaned department.tsx (2026-06-10).
   { path: '/production/department/:code', element: <Navigate to="/production" replace /> },
-  // Production Folders — archive paper schedules. Both routes are LITERAL
-  // prefixes so React Router's route matcher distinguishes them from the
-  // dept routes below. `/folders` lists, `/folders/:id` opens one.
   // Sequence-unlock report (PRD T-013 R12) — literal prefix, above the dept routes.
   { path: '/production/sequence-unlocks', element: <S><SequenceUnlocksPage /></S> },
-  { path: '/production/folders', element: <S><ProductionFolders /></S> },
-  { path: '/production/folders/:id', element: <S><ProductionFolderDetail /></S> },
+  // Production Folders removed 2026-12-24 (owner: unused). Old links land on
+  // Production; without these, /folders would match /production/:id below.
+  { path: '/production/folders', element: <Navigate to="/production" replace /> },
+  { path: '/production/folders/:id', element: <Navigate to="/production" replace /> },
+  ...(PRODUCTION_ORDERS_ON ? [
+    { path: '/production/orders', element: <S><ProductionOrders /></S> },
+    { path: '/production/orders/new', element: <S><NewProductionOrder /></S> },
+    { path: '/production/orders/:id', element: <S><ProductionOrderDetail /></S> },
+  ] : [
+    { path: '/production/orders/*', element: <Navigate to="/production" replace /> },
+  ]),
   // Per-department split routes — each renders the shared ProductionPage
   // with mode="dept" and narrows the backend fetch to that dept's JCs only.
   { path: '/production/fab-cut', element: <S><ProductionDeptPage /></S> },
@@ -695,7 +703,7 @@ const ROUTE_CHUNK_LOADERS: Record<string, () => Promise<unknown>> = {
   '/production/upholstery': () => import('./pages/production/dept'),
   '/production/packing': () => import('./pages/production/dept'),
   '/production/scan': () => import('./pages/production/scan'),
-  '/production/folders': () => import('./pages/production/folders'),
+  '/production/orders': () => import('./pages/work-orders'),
   '/production/sequence-unlocks': () => import('./pages/production/sequence-unlocks'),
   '/planning': () => import('./pages/planning'),
   '/planning/mrp': () => import('./pages/planning/mrp'),

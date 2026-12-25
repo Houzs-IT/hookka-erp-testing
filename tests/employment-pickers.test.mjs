@@ -18,7 +18,6 @@ test("front-end pickers use it", () => {
   assert.match(read("src/pages/production/index.tsx"), /\.filter\(\(w\) => isPickableWorker\(w\)\)\s*\n\s*\.sort/);
   assert.match(read("src/pages/production/scan.tsx"), /\.filter\(\(w\) => isPickableWorker\(w\)\)/);
   assert.match(read("src/pages/production/fg-scan.tsx"), /isPickableWorker\(w\) && \(picShowAll/);
-  assert.equal((read("src/pages/production/folder-detail.tsx").match(/\.filter\(\(w\) => isPickableWorker\(w\)\)/g) || []).length, 2);
   assert.match(read("src/components/worker-penalty-tab.tsx"), /\.filter\(\(w\) => isPickableWorker\(w\) && !taken\.has\(w\.id\)\)/);
   assert.equal((read("src/pages/employees.tsx").match(/isPickableWorker\(w\)/g) || []).length, 3);
 });

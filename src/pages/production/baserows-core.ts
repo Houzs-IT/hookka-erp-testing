@@ -31,6 +31,10 @@ export const travelsWithBaseSticker = (row: {
 // for the latest-due fallback across all wipKeys in that (PO, dept).
 export type PickerByDept = Map<string, Map<string, JobCard>>;
 
+/** The day a step was finished; for a finished piece from stock, the day the order took it. */
+export const doneOn = (card: Pick<JobCard, "completedDate" | "fromSpareOn">): string =>
+  card.completedDate || card.fromSpareOn || "";
+
 // Build a DeptSched from a candidate JobCard (or null if no card exists).
 // `poJobCards` is every JobCard on the parent PO. The `locked` flag is
 // computed by filtering to the **card's own** wipKey — NOT the row's
@@ -77,7 +81,7 @@ export const buildSchedAgg = (
     (c) => c.status === "COMPLETED" || c.status === "TRANSFERRED",
   );
   const completed = allDone
-    ? cards.map((c) => c.completedDate || "").filter(Boolean).sort().slice(-1)[0] || ""
+    ? cards.map(doneOn).filter(Boolean).sort().slice(-1)[0] || ""
     : "";
   let state: PrevState;
   if (allDone) state = "done";
@@ -96,6 +100,7 @@ export const buildSchedAgg = (
     jobCardId: first.id,
     deptCode: first.departmentCode,
     wipKey: first.wipKey || "",
+    fromDeadStock: allDone && cards.some((c) => c.fromSpare),
     locked: false,
   };
 };
@@ -113,7 +118,7 @@ export const buildSched = (
     };
   }
   const due = card.dueDate || "";
-  const completed = card.completedDate || "";
+  const completed = doneOn(card);
   const isDone = card.status === "COMPLETED" || card.status === "TRANSFERRED";
   let state: PrevState;
   if (isDone) state = "done";
@@ -142,6 +147,7 @@ export const buildSched = (
     deptCode: card.departmentCode,
     wipKey: card.wipKey || "",
     locked,
+    fromDeadStock: isDone && !!card.fromSpare,
   };
 };
 
@@ -514,7 +520,9 @@ export const buildBaseRows = (
           (o as { customerDeliveryDate?: string }).customerDeliveryDate || "",
         hookkaExpectedDD:
           (o as { hookkaExpectedDD?: string }).hookkaExpectedDD || "",
-        completedDate: jc.completedDate || "",
+        completedDate: doneOn(jc),
+        fromDeadStock: !!jc.fromSpare,
+        finishedFromStock: !!jc.fromSpareOn,
         // Surface per-piece progress so renderCompletionCell can show
         // "X/Y" when a multi-piece JC is partially scanned. Floor
         // piecesTotal at max(1, wipQty) to mirror the API contract;

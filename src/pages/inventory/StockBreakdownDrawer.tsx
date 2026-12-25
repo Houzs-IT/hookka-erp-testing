@@ -35,7 +35,7 @@
 // Numeric columns all carry `tabular-nums` so digits line up down the column;
 // money is integer sen everywhere and printed with formatCurrency.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { FgOnHandByVariant } from "./FgOnHandByVariant";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -64,6 +64,7 @@ import type {
   StockMovement,
   WipLot,
 } from "@/lib/stock-breakdown";
+import { serverWords } from "@/lib/humanize-error";
 
 export type { StockBreakdownTarget };
 
@@ -1122,6 +1123,13 @@ function StockBreakdownPanel({
               {panelNotices(header).map((n) => (
                 <Notice key={n.key} tone={n.tone}>{n.text}</Notice>
               ))}
+
+              {target.type === "FG" && (
+                <section>
+                  <Eyebrow>On hand by variant</Eyebrow>
+                  <TableCard><FgOnHandByVariant code={header.itemCode} onNavigate={go} /></TableCard>
+                </section>
+              )}
 
               {/* 2 — The product's own details, for a catalogued FG row. */}
               {details && <ProductDetailsSection details={details} onEdit={onEdit} />}

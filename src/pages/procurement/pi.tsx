@@ -1,4 +1,4 @@
-import { humanizeError } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useCallback, useMemo } from "react";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useNavigate } from "react-router-dom";
@@ -217,7 +217,7 @@ export default function PurchaseInvoicesPage() {
           | { success?: boolean; error?: string }
           | null;
         if (!res.ok || !j?.success) {
-          toast.error(j?.error || `Failed to update PI to ${nextStatus}`);
+          toast.error(serverWords(j?.error, res.status, "The purchase invoice was not updated"));
           return;
         }
         invalidateCachePrefix("/api/purchase-invoices");

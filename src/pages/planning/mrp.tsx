@@ -12,12 +12,14 @@
 // Tabs = merged material groups (src/lib/mrp-groups.ts). Dates dd/mm/yyyy.
 // No KPI tiles (owner: 「这些不需要」).
 // ---------------------------------------------------------------------------
-import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { Fragment, useCallback, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { RefreshCw, Loader2, Download, ChevronRight, ChevronDown, Clock, ShoppingCart, Columns3, WrapText, Filter } from "lucide-react";
 import type { RowKind, StyledSheet } from "@/lib/styled-xlsx";
+import { WipNeed } from "@/pages/work-orders/WipNeed";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 
 // ---- API shapes -----------------------------------------------------------
 type Cover =
@@ -191,6 +193,9 @@ function summarise(r: MaterialRow, lines: ViewLine[]): ViewRow {
 }
 
 export default function MRPPage() {
+  const [params, setParams] = useSearchParams();
+  const view = params.get("view") === "wip" ? "wip" : "raw";
+  const setView = (v: "raw" | "wip") => setParams(v === "wip" ? { view: v } : {}, { replace: true });
   const navigate = useNavigate();
   const { data: resp, loading, error } = useCachedJson<{ success?: boolean; data?: Plan; error?: string }>("/api/mrp/plan");
   const [fresh, setFresh] = useState<Plan | null>(null);
@@ -519,6 +524,24 @@ export default function MRPPage() {
   const input = "h-8 rounded-lg border border-[#D8D1C3] bg-white px-2 text-xs text-[#111827]";
   const primary = "inline-flex h-[34px] items-center gap-1.5 rounded-lg bg-[#6B5C32] px-4 text-sm font-bold text-white cursor-pointer disabled:opacity-60";
 
+  const viewTabs = PRODUCTION_ORDERS_ON && (
+    <div className="flex gap-1 border-b border-[#E2DDD8]" role="tablist" aria-label="MRP view">
+      {([["raw", "Raw materials"], ["wip", "WIP by department"]] as const).map(([k, label]) => (
+        <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)} className={`-mb-px border-b-2 px-3.5 py-2 text-sm cursor-pointer ${view === k ? "border-[#6B5C32] font-bold text-[#6B5C32]" : "border-transparent text-[#374151]"}`}>{label}</button>
+      ))}
+    </div>
+  );
+  if (PRODUCTION_ORDERS_ON && view === "wip") {
+    return (
+      <div className="space-y-3">
+        <div className="text-[11px] font-bold tracking-[.12em] text-[#6B7280]">— PLANNING</div>
+        <h1 className="text-xl font-extrabold text-[#1F1D1B] sm:text-2xl">MRP · WIP to Make</h1>
+        {viewTabs}
+        <WipNeed source="MRP" />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3">
       <div className="text-[11px] font-bold tracking-[.12em] text-[#6B7280]">— PLANNING</div>
@@ -559,6 +582,8 @@ export default function MRPPage() {
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShoppingCart className="h-4 w-4" />} Proceed PO ({picks.length})
         </button>
       </div>
+
+      {viewTabs}
 
       {refreshError && (
         <div className="rounded-lg border border-[#EBC6BF] bg-[#FDF1EF] p-3 text-sm text-[#9A3A2D]">Refresh failed: {refreshError}</div>

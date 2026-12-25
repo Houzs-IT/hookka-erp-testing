@@ -1234,7 +1234,7 @@ export async function readBefore(deps: ChangeDeps, p: ChangePayload): Promise<st
  */
 /** The job-card fields the production page writes one card at a time (PATCH /api/production-orders/:id with jobCardId). */
 const JOB_CARD_KEYS = new Set(["distributedAt", "dueDate", "rackingNumber", "actualMinutes", "pic1Id", "pic2Id", "completedDate", "status"]);
-/** The completion of a card: what the production page sends (folder-detail.tsx) — a date with COMPLETED, or no date with WAITING. */
+/** The completion of a card: what the production page sends — a date with COMPLETED, or no date with WAITING. */
 const CARD_STATUS = new Set(["COMPLETED", "WAITING"]);
 
 /**

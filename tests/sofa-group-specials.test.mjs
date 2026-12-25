@@ -48,5 +48,5 @@ test("Fab Cut row, its sticker and the API read the group special", () => {
   const helpers = readFileSync(new URL("../src/api/routes/production-orders/_helpers.ts", import.meta.url), "utf8");
   assert.match(helpers, /await attachSofaGroupSpecials\(db, pos/);
   const list = readFileSync(new URL("../src/api/routes/production-orders.ts", import.meta.url), "utf8");
-  assert.match(list, /"v4&" \+/);
+  assert.match(list, /"v5&" \+/);
 });

@@ -18,7 +18,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 
 ## Entry points
 - **Pages**
-  - `/inventory` → `src/pages/inventory/index.tsx:1050` (`InventoryPage` — 3 tabs FG/WIP/RM off one `activeTab` state)
+  - `/inventory` → `src/pages/inventory/index.tsx:1099` (`InventoryPage` — 3 tabs FG/WIP/RM off one `activeTab` state)
   - `/inventory/fabrics` → `src/pages/inventory/fabrics.tsx` (`FabricsPage` — fabric tracking)
   - `/inventory/stock-value` → `src/pages/inventory/stock-value.tsx` (`StockValuePage` — valuation snapshots)
   - `/inventory/adjustments` → `src/pages/inventory/adjustments.tsx` (`StockAdjustmentsPage`)
@@ -49,7 +49,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 ## Core flows
 1. **3-tab aggregate read** — `GET /api/inventory` `inventory.ts:190` returns `{finishedProducts, wipItems, rawMaterials}`. `finishedProducts.stockQty` is deliberately **`null`** (`:215-227`) — NOT `0`. `0` asserts "nothing on hand"; `null` means "not computed by this endpoint". Consumers must render `—` and must NEVER coerce with `?? 0` (BUG-2026-08-13-014, which printed RM 0.00 on five screens). The real FG count comes from `/fg-stock`.
 2. **FG stock derivation** — `GET /api/inventory/fg-stock` `inventory.ts:537` runtime-creates `inventory_fg_stock_snapshot` (`CREATE TABLE IF NOT EXISTS` at `:556`) then serves a cache-aside snapshot (`withSnapshot`, `../lib/snapshot`) computed from `production_orders`/`fg_units`. FE consumes it as deltas — this replaced the old client-side `deriveFGStock` (now in shared `@/lib/fg-stock`).
-3. **WIP derivation** — `GET /api/inventory/wip` `inventory-wip.ts:159` projects non-zero `wip_items` rows, walking dept sequence. FE also derives its own view via `deriveWIPFromPO` (`index.tsx:333`) + `mergeSofaWIPSets` (`:556`, one synthetic row per SO+fabric for sofas).
+3. **WIP derivation** — `GET /api/inventory/wip` `inventory-wip.ts:174` projects non-zero `wip_items` rows, walking dept sequence. FE also derives its own view via `deriveWIPFromPO` (`index.tsx:333`) + `mergeSofaWIPSets` (`:556`, one synthetic row per SO+fabric for sofas).
 4. **Shortage forecast** — `GET /api/inventory/shortage-forecast` `inventory.ts:225` walks CONFIRMED/IN_PRODUCTION SOs, sums per-RM BOM consumption via `collectBomMaterials` (`:205`), subtracts `balanceQty`, adds incoming-PO qty (≤ today+14d), returns `shortBy > 0`.
 5. **Stock adjustment** — `POST /api/stock-adjustments` `stock-adjustments.ts:209` validates type (RM/WIP/FG) + reason, then writes `stock_adjustments` (`:392`) AND `stock_movements` (`:421`) in one batch; carries `unitCostSen`/`caseId`.
 6. **Drill-downs** — `GET /rm-source/:rmId` (`inventory.ts:460` — which `rm_batches`/GRNs stock this RM). The FG equivalent `/fg-source/:productCode` was **deleted 2026-08-08** (confirmed absent 2026-08-13): the Stock Breakdown panel's Movements-in lists the same production orders off the cost ledger, which is the copy that reconciles.
@@ -57,11 +57,11 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `InventoryPage` | `src/pages/inventory/index.tsx:1050` | 3-tab grid host |
+| `InventoryPage` | `src/pages/inventory/index.tsx:1099` | 3-tab grid host |
 | `StockBreakdownDrawer` | `src/pages/inventory/StockBreakdownDrawer.tsx` | The per-item panel — opened by a ROW CLICK on any tab |
 | `mergeRmReceipts` / `fgProductDetails` | `src/lib/stock-breakdown.ts` | RM lots+inbound-movements merge; the FG product-details field list |
-| `deriveWIPFromPO` | `src/pages/inventory/index.tsx:341` | Client WIP derivation across dept stages |
-| `mergeSofaWIPSets` | `src/pages/inventory/index.tsx:564` | Collapse sofa WIPs to one row per (SO, fabric) |
+| `deriveWIPFromPO` | `src/pages/inventory/index.tsx:346` | Client WIP derivation across dept stages |
+| `mergeSofaWIPSets` | `src/pages/inventory/index.tsx:569` | Collapse sofa WIPs to one row per (SO, fabric) |
 | `fgColumns` / `wipColumns` / `rmColumns` | `index.tsx:667 / 774 / 984` | Per-tab column defs |
 | `BatchEditRMDialog` | `index.tsx:3509` | Bulk RM edit dialog |
 | `GET /` (aggregate) | `src/api/routes/inventory.ts:190` | FG(0)/WIP/RM read |
@@ -69,7 +69,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 | `GET /shortage-forecast` | `inventory.ts:225` | SO-driven RM shortfall projection |
 | `collectBomMaterials` | `inventory.ts:205` | Recursive BOM material roll-up |
 | `GET /rm-source/:rmId` | `inventory.ts:460` | RM→batch drill-down (the FG twin was deleted 2026-08-08) |
-| `GET /` (WIP view) | `src/api/routes/inventory-wip.ts:159` | Derived WIP grid rows |
+| `GET /` (WIP view) | `src/api/routes/inventory-wip.ts:174` | Derived WIP grid rows |
 | RM CRUD | `raw-materials.ts:180/195/250/355/515` | list/get/POST/PUT/DELETE |
 | `_unlock` / `_relock-duplicate-codes` | `raw-materials.ts:707 / ~738` | One-shot dup-code index toggle |
 | `ensureDupCodesUnlocked` | `raw-materials.ts:47` | Keeps dup-code index OFF at runtime |
@@ -77,6 +77,11 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 | Fabric tracking CRUD | `fabric-tracking.ts:133/278/358` | list/POST/DELETE; `wipeFabricSnapshot` `:22` |
 | Warehouse racks + movements | `warehouse.ts:248/298/497` | `computeRackStatus` `:91`, `replaceRackItems` `:204` |
 | `POST /` (adjustment) | `stock-adjustments.ts:209` | Writes adjustment + movement together |
+| Spare WIP: `GET /spare-options`, `POST /wip-bulk` | `stock-adjustments.ts` | Models, parts and departments from the active BOMs; many lines, all or none. A WIP line on the single `POST /` goes the same way |
+| Spare WIP history: `GET /wip/spare-history?code=` | `inventory-wip.ts` | Every in, out, use and return of one code |
+| Finished dead stock: `GET /fg-options`, `GET /fg-shelf`, `POST /fg-bulk` | `stock-adjustments.ts` | Lists from the BOMs and Settings, what is on the shelf, many lines all or none |
+| Floor count: `GET /shelf?kind=WIP\|FG`, `POST /shelf` | `stock-count.ts` | WIP and finished goods against the system; the differences become adjustments |
+| Spare on hand: `GET /spare-on-hand` | `stock-adjustments.ts` | One row per spare piece, with the part id the form uses |
 | Stock value snapshots | `stock-value.ts:58/72/185` | list/POST/PUT valuation |
 
 ## Gotchas
@@ -84,6 +89,9 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 - **`fabrics.ts` is DEPRECATED** — POST/PUT/DELETE return HTTP 410 (`fabrics.ts:67-69`). All fabric mutation goes through `fabric-tracking.ts`. Don't add write logic to `fabrics.ts`.
 - **Dup-code unique index is intentionally OFF.** `ensureDupCodesUnlocked` (`raw-materials.ts:47`) keeps it off for distinct items sharing a code (BO315-21/23, 9MM AA/AB). `_unlock`/`_relock` (`:707` and just below) are one-shots — don't relock without owner sign-off.
 - **fg-units one-shots + public SINGLE-UNIT GET.** `backfill-dedupe-fg-units` (`:670`) / `backfill-hub` (`:796`) are migration endpoints. **Only `GET /:id` is auth-bypassed** — `FG_UNIT_PUBLIC_GET_RE = /^/api/fg-units/[^/]+$/` (`auth-middleware.ts:128`), whose comment says it outright: *"only the single-unit GET is public … otherwise anyone on the internet can dump inventory"*. It soft-auths to pick a stripped public shape vs the full one. `GET /` and every write require auth (`GET /` calls `getOrgId(c)`, which throws without a session). COMPLETED / non-PENDING `fg_units` are inviolate.
+- **Spare WIP ("dead stock"): finished floor pieces no order owns (owner 2026-12-23).** WIP balance = what the job cards justify + spare, so `/wip/reconcile` and `/wip/reset` add spare and show it on its own. Rules (BOM picker, code, who fits whom) are pure in `src/api/lib/spare-wip.ts`; writes (`applySpareAdjustments`, `allocateSpareToOrder`, `planSpareReturn`) in `spare-wip-store.ts`; route glue in `spare-wip-hooks.ts`. A new order takes a fitting piece after its confirm: that step and every earlier step of the branch are completed with no worker, no minutes and no cost posting. Cancel, edit or undo returns the piece in the same transaction. **Never complete or re-open such a card with a plain status UPDATE: call `planSpareReturn` first.** `applySpareAdjustments` takes a `source { type, ref }` so a stock take can call it. Tables: `spare_wip`, `spare_wip_moves`, `spare_wip_uses`, `spare_wip_use_cards`, `spare_wip_posts` (runtime-created, record in migration 0269).
+- **Finished dead stock (owner 2026-12-24).** Finished goods found on the floor go in and out through Stock Adjustments (`/fg-options`, `/fg-shelf`, `/fg-bulk`; `src/api/lib/dead-stock-fg.ts`). Each piece is a stock order (SOH) with one finished production order, so `stock-allocations.ts` handles it like any stock order; `dead_stock_orders` (`dead-stock-marks.ts`, record in migration 0270) says it is dead stock. On confirm a piece of the exact same build (`deadStockFits`: product, size, fabric, heights, every special) is used without a tick; other stock orders still need one. Its steps have no date, worker or minutes and its lot costs zero, so no pay, efficiency or material is posted. Its order has no completion date and its lot an original quantity of 0, so the P&L (finished goods, completed goods, cost ratio, units) does not move. Two orders cannot take one piece: `in_use` has a CHECK that refuses the second. **An order is always covered by exactly its ordered quantity (`src/api/lib/order-stock.ts`):** confirm, a status set by `PUT /:id`, an edit and an undone cancel take fitting finished pieces first and build only the rest; release builds what is then missing and puts the order back to IN_PRODUCTION. A piece on a live delivery order cannot be released, cancelled away or edited away. **Do not edit its steps or its lot directly.** Marks: `fromSpare` on every card, `fromDeadStock` on the ready-to-deliver row.
+- **Counting WIP and finished goods: `GET / POST /api/stock-count/shelf` (`src/api/lib/stock-take-shelf.ts`).** All lines or none; every difference is a Stock Adjustment (`applySpareAdjustments` / `applyDeadStockFg`), so a count has no stock movement of its own. More becomes dead stock, fewer comes off dead stock. Pieces an order owns are refused with the order numbers: undoing a step (`applyPoUpdate`) is one card per request and several writes, so it cannot be part of an all-or-none count. One WIP code with different specials shows one line per special (`<wip item id>#<special>`). `data.notes` names added pieces no order can be given automatically. 409 when the system quantity moved since the page was opened. `GET /api/stock-adjustments/spare-on-hand` lists spare pieces; `deadStockQty` on `/api/inventory/fg-stock` counts is read live, outside the snapshot.
 - **Adjustments write two tables together.** `stock_adjustments` + `stock_movements` are inserted in one batch inside `POST /` (`stock-adjustments.ts:209`); keep `unitCostSen`/`caseId` on the adjustment. Runtime `ensureStockAdjustmentColumns` (`:89`) self-applies `caseid`.
 - **`rack_items` has TWO writers.** The `/r/` rack-QR stock-in AND `applyPackingRack` (`src/api/lib/packing-rack-write.ts`) both mirror rows; they share `packingPieceIdentity` (`src/api/lib/packing-piece-identity.ts`) so they converge on ONE row. Don't introduce a third identity formula. Status recomputed on read/write via `computeRackStatus` (`warehouse.ts:91`).
 - **`_fabric-cascade.ts` is not mounted** — underscore-prefixed internal helper, not a Hono router (covered by `tests/cascade-fc-aggregator.test.mjs`).
@@ -97,7 +105,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 ## Common tasks (mini-playbook)
 - **Add an RM field** → snake_case column (+ rename-map if camelCase); persist in `raw-materials.ts` POST (`:250`)/PUT (`:355`); surface in `rowToApi` (`:108`) and `rmColumns` (`index.tsx:976`).
 - **Change how FG stock counts** → edit the `/fg-stock` snapshot source (`inventory.ts:537`) AND shared `@/lib/fg-stock` (kept byte-identical to the old client rule); verify with `tests/production-wip-producer-output.test.mjs`.
-- **Change WIP derivation** → the server view (`inventory-wip.ts:159`) and the client `deriveWIPFromPO` (`index.tsx:333`) must stay in lockstep; sofa merge in `mergeSofaWIPSets` (`:556`).
+- **Change WIP derivation** → the server view (`inventory-wip.ts:174`) and the client `deriveWIPFromPO` (`index.tsx:333`) must stay in lockstep; sofa merge in `mergeSofaWIPSets` (`:556`).
 - **Add an adjustment reason/type** → extend `VALID_TYPES`/`VALID_REASONS` and the POST handler (`stock-adjustments.ts:209`); keep the dual `stock_adjustments`+`stock_movements` write.
 - **Touch warehouse racks** → `warehouse.ts` (racks POST `:298`, movements POST `:497`); go through `replaceRackItems` (`:204`) + `computeRackStatus` (`:91`); never bypass `packingPieceIdentity`.
 

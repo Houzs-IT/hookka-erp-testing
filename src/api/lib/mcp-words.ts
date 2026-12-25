@@ -26,7 +26,7 @@ const NOUNS: Record<string, string> = {
   meetings: "meeting", mrp: "MRP record", notifications: "notification", "org-chart": "org chart", organisations: "company",
   "outsource-issues": "outsource work", "outsource-piece": "outsource piece", "packing-lists": "packing list", "party-aliases": "supplier or customer alias",
   "pay-rules": "pay rule", payments: "payment", payroll: "payroll", "payroll-hour-deductions": "payroll hour deduction", payslips: "payslip",
-  planning: "planning record", "price-history": "price history", "product-costing": "product costing", "production-folders": "production folder",
+  planning: "planning record", "price-history": "price history", "product-costing": "product costing",
   "production-leadtimes": "production lead time", "production-orders": "production order", production: "production record", products: "product",
   "purchase-invoices": "purchase invoice", "purchase-orders": "purchase order", "purchase-returns": "purchase return",
   "qc-inspections": "QC inspection", "qc-pending": "pending QC item", "qc-templates": "QC template", "raw-materials": "raw material",

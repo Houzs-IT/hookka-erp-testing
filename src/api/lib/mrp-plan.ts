@@ -24,6 +24,7 @@ import {
   sliceKey,
   type ProductionOrderRow,
 } from "./po-cost-cascade";
+import { loadPartStockOrderIds } from "./work-order-tables";
 import { netMaterial, statusOf, type MrpCover, type MrpDemand, type MrpStockStatus, type MrpSupply } from "../../lib/mrp-netting";
 import { mrpGroupOf, mrpGroupTabs } from "../../lib/mrp-groups";
 
@@ -195,7 +196,18 @@ function memoReadDb(db: D1Database): D1Database {
   } as unknown as D1Database;
 }
 
-export async function buildMrpPlan(db: D1Database): Promise<MrpPlan> {
+/** A piece that is not saved yet, to see what it would need. */
+export type MrpExtraOrder = {
+  order: ProductionOrderRow;
+  steps: { departmentCode: string; wipKey: string; dueDate: string }[];
+};
+/** What became of each order: in the plan, its materials deducted already, or
+ *  no materials on its BOM. */
+export type MrpOrderState = Map<string, "COUNTED" | "DEDUCTED" | "NO_BOM">;
+
+export async function buildMrpPlan(
+  db: D1Database, extras: MrpExtraOrder[] = [], orderState: MrpOrderState = new Map(),
+): Promise<MrpPlan> {
   const calculatedAt = new Date().toISOString();
 
   const [poRes, jcRes, poLineRes, bindRes, supRes] = await Promise.all([
@@ -236,7 +248,7 @@ export async function buildMrpPlan(db: D1Database): Promise<MrpPlan> {
     db.prepare("SELECT * FROM suppliers").all<Record<string, unknown>>(),
   ]);
 
-  const orders = poRes.results ?? [];
+  const orders = [...(poRes.results ?? []), ...extras.map((x) => x.order as ProductionOrderRow & Record<string, unknown>)];
   const cache = await loadBomResolveCache(db);
   const memoDb = memoReadDb(db);
   const state = await loadConsumeState(
@@ -261,6 +273,8 @@ export async function buildMrpPlan(db: D1Database): Promise<MrpPlan> {
     }
   }
   const leadTimes = await loadLeadTimes(db);
+  const partStock = await loadPartStockOrderIds(db);
+  for (const x of extras) partStock.add(x.order.id);
 
   // Job cards per PO for need-by + the consuming card id.
   const jcsByPo = new Map<string, JcRow[]>();
@@ -277,6 +291,10 @@ export async function buildMrpPlan(db: D1Database): Promise<MrpPlan> {
     jcsByPo.set(jc.productionOrderId, arr);
   }
 
+  for (const x of extras) {
+    jcsByPo.set(x.order.id, x.steps.map((s) => ({ ...s, id: "", productionOrderId: x.order.id })));
+  }
+
   type Demand = MrpDemand & Omit<MrpOrderLine, "covers" | "shortQty" | "status">;
   const demandsByRm = new Map<string, Demand[]>();
   const unresolved: MrpPlan["unresolved"] = [];
@@ -287,19 +305,30 @@ export async function buildMrpPlan(db: D1Database): Promise<MrpPlan> {
   for (const po of orders) {
     const st = state.get(po.id);
     if (st?.legacyConsumed) {
+      orderState.set(po.id, "DEDUCTED");
       alreadyDeducted++;
       continue;
     }
     const lines = await computeRequiredLines(memoDb, po, { cache });
     if (lines.length === 0) {
+      orderState.set(po.id, "NO_BOM");
       noBom++;
       continue;
     }
-    const remaining = lines.filter((l) => !st?.consumed.has(sliceKey(l.wipKey, l.consumeDept)));
+    // An extra piece of a production order is one part up to one department: it
+    // needs the materials of its own steps, not of the whole product.
+    const steps = partStock.has(po.id) ? jcsByPo.get(po.id) ?? [] : null;
+    const remaining = lines.filter(
+      (l) =>
+        !st?.consumed.has(sliceKey(l.wipKey, l.consumeDept)) &&
+        (!steps || steps.some((j) => j.departmentCode === l.consumeDept && (l.wipKey === "" || j.wipKey === l.wipKey))),
+    );
     if (remaining.length === 0) {
+      orderState.set(po.id, "DEDUCTED");
       alreadyDeducted++;
       continue;
     }
+    orderState.set(po.id, "COUNTED");
     counted++;
     const jcs = jcsByPo.get(po.id) ?? [];
     const target = String((po as Record<string, unknown>).targetEndDate ?? (po as Record<string, unknown>).target_end_date ?? "").slice(0, 10);

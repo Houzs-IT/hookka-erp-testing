@@ -23,7 +23,6 @@ const REALISTIC = [
   ["PUT", "/api/bom/zz-bom-1", { version: "v2", status: "ACTIVE", effectiveFrom: "2026-12-17", totalMinutes: 95 }],
   ["PUT", "/api/bom-master-templates/zz-tpl-1", { category: "SOFA", label: "ZZTEST sofa master", isDefault: false, l1Processes: [{ dept: "FAB_CUT", minutes: 10 }], l1Materials: [], wipItems: [] }],
   ["PATCH", "/api/cnc-templates/zz-cnc-1", { displayName: "ZZTEST 6ft headboard", material: "wood", pltMetres: 2.4 }],
-  ["PATCH", "/api/production-folders/zz-folder-1", { name: "ZZTEST week 51", description: "rush orders" }],
   ["PUT", "/api/delivery-orders/zz-do-1", { deliveryDate: "2026-12-18", driverName: "ZZTEST Driver", remarks: "call before arrival", items: [{ productionOrderId: "zz-po-1", quantity: 1 }] }],
   ["PUT", "/api/kpi/payout/zz-u-1", { mode: "MONTHLY_CASH", amountSen: 50000, bands: [{ minScore: 80, payPct: 100, payAmountSen: null }] }],
   ["PUT", "/api/kpi/checklist/zz_checklist", { userId: "zz-u-1", period: "2026-12", itemIndex: 0, done: true, note: "checked" }],
@@ -32,7 +31,7 @@ const REALISTIC = [
   ["PATCH", "/api/scan-po/samples/by-po/ZZTEST-CPO-1", { gold: true }],
 ];
 
-test("the 12 audited routes: a realistic body passes the fence, each at its tier", () => {
+test("the audited routes: a realistic body passes the fence, each at its tier", () => {
   for (const [m, p, body] of REALISTIC) {
     const r = allowed(m, p, body);
     assert.equal(r.ok, true, `${m} ${p}: ${r.error}`);
@@ -51,7 +50,6 @@ test("the 12 audited routes: a realistic body passes the fence, each at its tier
 
 test("the body schemas refuse what the handlers would mis-read or clear", () => {
   assert.match(allowed("PATCH", "/api/cnc-templates/zz-cnc-1", { material: "steel" }).error, /must be one of/);
-  assert.match(allowed("PATCH", "/api/production-folders/zz-folder-1", { name: "x", jobCards: [] }).error, /does not take "Job cards"/);
   assert.match(allowed("PUT", "/api/kpi/checklist/zz_checklist", { period: "Dec", itemIndex: 0 }).error, /YYYY-MM/);
   assert.match(allowed("PUT", "/api/kpi/payout/zz-u-1", { mode: "MONTHLY_CASH", amountSen: 50000 }).error, /"bands" must be sent/, "left out, the ladder is reset to the default");
   assert.match(allowed("PUT", "/api/bom-master-templates/zz-tpl-1", { category: "SOFA", label: "x" }).error, /must be sent/, "left out, the lists are emptied");

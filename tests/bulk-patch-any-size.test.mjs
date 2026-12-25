@@ -28,6 +28,9 @@ const { Hono } = await import("hono");
 const routes = (await import("../src/api/routes/production-orders.ts")).default;
 const { registerEntityAudit } = await import("../src/api/lib/entity-audit-routes.ts");
 const { savedJcIds } = await import("../src/lib/bulk-patch-result.ts");
+const { SPARE_WIP_DDL } = await import("../src/api/lib/spare-wip-store.ts");
+const { WORK_ORDER_DDL } = await import("../src/api/lib/work-order-tables.ts");
+const { DEAD_STOCK_DDL } = await import("../src/api/lib/dead-stock-marks.ts");
 
 const MANY = 386;
 // 30 s browser timeout / 17 ms per statement (prod, 12 single-order reads, 2026-12-24)
@@ -74,6 +77,8 @@ function schemaDb() {
     ALTER TABLE wip_items ADD COLUMN org_id TEXT NOT NULL DEFAULT 'hookka';
     CREATE UNIQUE INDEX uniq_wip_items_org_code ON wip_items (org_id, code);
   `);
+  // Self-applied once per process, and every case has its own database.
+  for (const ddl of [...SPARE_WIP_DDL, ...WORK_ORDER_DDL, ...DEAD_STOCK_DDL]) sqlite.exec(ddl);
   return sqlite;
 }
 

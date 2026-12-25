@@ -159,7 +159,8 @@ export function fgStickerFromUnit(
     // lives on the SO line's sizeLabel — kv_config.sofaSizes
     // dropdown bare numerics (sales-orders.ts L1500-1504).
     // Empty for non-sofa categories.
-    seatSize: o.itemCategory === "SOFA" ? (o.sizeLabel || o.sizeCode || "") : "",
+    // The sticker adds the inch mark; some orders save the size with it.
+    seatSize: o.itemCategory === "SOFA" ? (o.sizeLabel || o.sizeCode || "").replace(/"+$/, "") : "",
     fabricCode: o.fabricCode || "",
     fabricColor: p?.fabricColor || o.fabricCode || "",
     customerName: u.customerName || o.customerName || "",
@@ -174,7 +175,9 @@ export function fgStickerFromUnit(
     salesOrderNo:
       o.itemCategory === "SOFA"
         ? (o.salesOrderNo || o.companySOId || o.companyCOId || u.poNo || "")
-        : (u.poNo || o.salesOrderNo || o.companySOId || o.companyCOId || ""),
+        // A piece from stock keeps its stock order's number (SOH-...). Once an
+        // order has it, the label names that order.
+        : ((/^SOH-/.test(u.poNo || "") && (o.salesOrderNo || o.companySOId)) || u.poNo || o.salesOrderNo || o.companySOId || o.companyCOId || ""),
     // SO id used by aggregateSofaStickers to group sofa POs of
     // the same SO so pieceNo / totalPieces span the whole SO.
     salesOrderId: o.salesOrderId || o.consignmentOrderId || "",

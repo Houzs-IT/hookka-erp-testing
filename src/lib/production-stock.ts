@@ -14,6 +14,10 @@
 //     done job cards' standard minutes ÷ all of the order's (card count when no
 //     minutes are set). An order whose cards are all done but which isn't
 //     closed stays WIP at 100% (owner: 「不当 FG」).
+//   • A step finished with a spare piece (dead stock, owner 2026-12-24: it must
+//     not move the P&L) counts as not done: its minutes stay in "all of the
+//     order's", so steps really made later add only their own share. Closed
+//     orders are unaffected: they are finished goods at the full selling price.
 //   • SERVICE CHARGE lines are not goods: never FG, never WIP (owner).
 //   • Selling price: the order's sales-order line for the same product (the
 //     line with the order's own line number first — orders split per unit so
@@ -41,7 +45,11 @@ export type PsOrder = {
   lineNo: number | null;
 };
 
-export type PsJobCard = { productionOrderId: string; status: string; completedDate: string | null; minutes: number };
+export type PsJobCard = {
+  productionOrderId: string; status: string; completedDate: string | null; minutes: number;
+  /** Finished with a spare piece, not by work on this order. */
+  fromSpare?: boolean;
+};
 
 export type PsLine = { orderId: string; lineNo: number | null; productCode: string | null; unitPriceSen: number };
 
@@ -158,6 +166,7 @@ export function prepareProduction(input: {
 }
 
 const isDone = (c: PsJobCard, asOf: string) => {
+  if (c.fromSpare) return false;
   const s = String(c.status).toUpperCase();
   const d = day(c.completedDate);
   return (s === "COMPLETED" || s === "TRANSFERRED") && d !== "" && d <= asOf;

@@ -21,6 +21,7 @@
 import { Hono } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
+import { onProductionOrder, openOrdersHolding } from "../lib/work-order-tables";
 import {
   buildProductionRebuild,
   createProductionOrdersForOrder,
@@ -2311,6 +2312,8 @@ app.put("/:id", async (c) => {
               409,
             );
           }
+          const held = await openOrdersHolding(c.var.DB, { consignmentOrderId: id });
+          if (held.length > 0) return c.json(onProductionOrder(held), 409);
           productionRebuild = await buildProductionRebuild(
             c.var.DB,
             {

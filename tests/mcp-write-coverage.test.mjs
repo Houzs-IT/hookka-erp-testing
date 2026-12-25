@@ -121,7 +121,6 @@ test("no delete: with every switch on, a delete cannot be proposed, confirmed or
     ["DELETE", "/api/fabrics/fab-1"],
     ["DELETE", "/api/sales-orders/so-1"],
     ["POST", "/api/working-hour-entries/nonprod-requests/r1/remove"],
-    ["POST", "/api/production-folders/f1/remove-jcs"],
     ["POST", "/api/import/delete-jcs-by-ids"],
     ["PUT", "/api/kv-config/mcp_actions_enabled"],
   ]) {
@@ -704,7 +703,7 @@ test("re-review reopen: every feature except delete — high (or normal) with th
   for (const [m, p] of high) assert.equal(by(m, p)?.tier, "high", `${m} ${p}`);
   for (const [m, p] of [["POST", "/api/planning/proposals/generate"], ["PATCH", "/api/mail-center/threads/:id"]]) assert.equal(by(m, p)?.tier, "normal", `${m} ${p}`);
   assert.equal(by("POST", "/api/agents/run-now")?.tier, "never", "run-now emails, calls an outside AI and deletes proposals: never (review of #1772)");
-  for (const [m, p] of [["POST", "/api/accounting/fixed-assets/depreciation-undo"], ["POST", "/api/supplier-payments/un-knock"], ["POST", "/api/accounting/bank-reco/unmatch"], ["POST", "/api/admin/archive/run"], ["POST", "/api/admin/rebuild-all-pos"], ["POST", "/api/production-folders/:id/remove-jcs"], ["POST", "/api/org-chart/auto-wire-production"]]) {
+  for (const [m, p] of [["POST", "/api/accounting/fixed-assets/depreciation-undo"], ["POST", "/api/supplier-payments/un-knock"], ["POST", "/api/accounting/bank-reco/unmatch"], ["POST", "/api/admin/archive/run"], ["POST", "/api/admin/rebuild-all-pos"], ["POST", "/api/org-chart/auto-wire-production"]]) {
     assert.equal(by(m, p)?.tier, "never", `${m} ${p}`);
   }
   assert.doesNotMatch(by("PUT", "/api/workers/:id").reason, /rewrites its own lines \(outsource/);

@@ -101,3 +101,48 @@ export async function checkWorkerScanGate(
     cardDept,
   });
 }
+
+/**
+ * Who could complete a card of this department right now, by the rule above:
+ * punched in, last department scan today here. Used for the second person of a
+ * phone report. Active staff only, no outsource workers: their work is counted
+ * through their own scan.
+ */
+export async function loadWorkersAtDept(db: D1Database, dept: string, now: Date = new Date()): Promise<{ id: string; name: string }[]> {
+  const date = todayYmdMalaysia(now);
+  const scans = db
+    .prepare("SELECT workerid, departmentcode FROM dept_scan_events WHERE date = ? ORDER BY atmin, createdat")
+    .bind(date)
+    .all<Record<string, unknown>>()
+    .catch(() => ({ results: [] as Record<string, unknown>[] })); // no table yet = no scan
+  const [people, punches, deptScans] = await Promise.all([
+    db
+      .prepare(
+        `SELECT id, empNo, name, isOutsource FROM workers
+          WHERE status = 'ACTIVE' AND id IN (SELECT a.employeeId FROM attendance_records a WHERE a.date = ?) ORDER BY name, id`,
+      )
+      .bind(date)
+      .all<Record<string, unknown>>(),
+    db.prepare("SELECT employeeId, clockIn, clockOut FROM attendance_records WHERE date = ? ORDER BY clockIn").bind(date).all<Record<string, unknown>>(),
+    scans,
+  ]);
+  // Later rows win: the latest punch and the latest scan, as in the check above.
+  const punchOf = new Map((punches.results ?? []).map((r) => [String(r.employeeId ?? r.employee_id), r]));
+  const scanOf = new Map((deptScans.results ?? []).map((r) => [String(r.workerid), String(r.departmentcode ?? "")]));
+  return (people.results ?? []).flatMap((w) => {
+    const id = String(w.id);
+    const name = String(w.name ?? "");
+    const outsource = truthy(w.isOutsource ?? w.is_outsource) || isOutsourceWorker({ empNo: (w.empNo ?? w.emp_no) as string | null, name });
+    const p = punchOf.get(id);
+    const no = outsource || decideScanGate({
+      isOutsource: false, clockIn: (p?.clockIn ?? p?.clock_in) as string | null, clockOut: (p?.clockOut ?? p?.clock_out) as string | null,
+      lastDeptScan: scanOf.get(id), cardDept: dept,
+    });
+    return no ? [] : [{ id, name }];
+  });
+}
+
+export const PIC2_NOT_READY = {
+  code: "PIC2_NOT_READY",
+  error: "The second person must be punched in and have scanned this department's QR today.",
+} as const;
