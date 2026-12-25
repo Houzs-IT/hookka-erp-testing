@@ -188,7 +188,7 @@ test("company: a record that is not on the person's own list (another company's)
   const mine = { "/api/accounting/fund-transfers": [{ no: "FT-ZZ-1", lifecycleState: "ACTIVE" }] };
   const other = await attempt({ method: "POST", path: "/api/accounting/fund-transfers/FT-OTHER-9/lifecycle", body: { action: "void" } }, mine);
   assert.equal(other.p.ok, false);
-  assert.match(other.p.text, /not found in the list you can read/);
+  assert.match(other.p.text, /This record was not found, or you may not open it/);
   assert.equal(other.writes.length, 0);
   const desc = await attempt({ method: "PUT", path: "/api/accounting/fund-transfers/FT-OTHER-9/description", body: { reference: "ZZTEST" } }, mine);
   assert.equal(desc.p.ok, false);
@@ -344,7 +344,7 @@ test("meeting link on / off: a staff link may be changed; a public (\"anyone\") 
   missing.deps.read = raw({ "/api/meetings/links?cursor=10": () => page("staff") });
   const p9 = await wa.proposeChange(missing.deps, "propose_change", { method: "PATCH", path: "/api/meetings/links/9", body: { active: true } });
   assert.equal(p9.ok, false, "a link not on the person's list is refused");
-  assert.match(p9.text, /not found in the list you can read/);
+  assert.match(p9.text, /This record was not found, or you may not open it/);
   const staff = await attempt({ method: "PATCH", path, body: { active: true } });
   let audience = "staff";
   staff.deps.read = raw({ "/api/meetings/links?cursor=8": () => page(audience) });

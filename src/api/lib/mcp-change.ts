@@ -35,7 +35,7 @@ import { accessGrantError, roleGranted, userAdminNotes } from "./mcp-user-admin"
 import { bodyTypeError, DELETE_VALUE, type BodyType } from "./mcp-body-schema";
 import { plainJobCard, plainLines } from "./mcp-job-card-plain";
 import { alsoHappens } from "./mcp-also-happens";
-import { actionHeadline, areaWords, companyName, fieldWords, ID_KEY, isRecordId, keyWords, permissionWords, plainText, recordName, shortId, valueWords } from "./mcp-words";
+import { actionHeadline, areaWords, companyName, fieldWords, ID_KEY, isRecordId, keyWords, nounOf, permissionWords, plainText, recordName, shortId, valueWords } from "./mcp-words";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -733,6 +733,9 @@ export function hasEmptyList(v: unknown, depth = 0): boolean {
 /** The route rewrites the lines of the record it is called on (allowDelete why "own lines"), :param or not. */
 export const isOwnLinesRoute = (r: CatalogRoute): boolean => /^own lines/i.test(r.allowDelete?.why ?? "");
 
+const NOT_FOUND = "This record was not found, or you may not open it. Check the number and ask the AI again.";
+const LINES_UNREADABLE = "The lines there now could not be read, so the AI cannot be sure that none would be removed. Try again, or change it in Hookka yourself.";
+
 /**
  * An "own lines" route deletes the record's lines and inserts the ones sent
  * (round 3 of the #1753 review): read what is there NOW and require every
@@ -741,8 +744,7 @@ export const isOwnLinesRoute = (r: CatalogRoute): boolean => /^own lines/i.test(
 export async function ownLinesError(deps: { read: ChangeDeps["read"] }, route: CatalogRoute, params: Record<string, string>, body: unknown): Promise<string | null> {
   if (!isOwnLinesRoute(route)) return null;
   const sp = route.allowDelete?.ownLines;
-  const name = `${route.method} ${route.path}`;
-  if (!sp) return `${name} rewrites its own lines and has no read-back the AI connector can check them against, so a call could drop a line (a delete) — do it in the ERP.`;
+  if (!sp) return "The AI cannot check the lines of this record, and sending them again could remove one. Change it in Hookka yourself.";
   const b = isPlain(body) ? body : {};
   let need = "";
   const param = (n: string) => {
@@ -755,19 +757,19 @@ export async function ownLinesError(deps: { read: ChangeDeps["read"] }, route: C
     return typeof v === "string" ? v.trim() : "";
   };
   const path = sp.read.replace(/:(\w+)/g, (_m, n: string) => encodeURIComponent(param(n))).replace(/\{(\w+)\}/g, (_m, n: string) => encodeURIComponent(fromBody(n)));
-  if (need) return `"${need}" is needed to read the lines there now (so the AI can check that none is dropped) — send it.`;
+  if (need) return `"${need}" is missing, so the lines there now cannot be checked. Ask the AI to send it.`;
   const [rp, qs] = path.split("?");
   const r = qs ? await deps.read(rp, Object.fromEntries(new URLSearchParams(qs))) : await deps.read(rp);
-  if (r.status !== 200) return `the lines there now could not be read (HTTP ${r.status}), so the AI cannot check that none is dropped — do it in the ERP.`;
+  if (r.status !== 200) return LINES_UNREADABLE;
   let rows: unknown = sp.rows ? getPath(r.body, sp.rows) : obj(r.body).data;
   if (sp.pick) {
     const want = Object.entries(sp.pick).map(([k, v]) => [k, v.replace(/:(\w+)/g, (_m, n: string) => s(params[n]))] as const);
     rows = Array.isArray(rows) ? rows.find((x) => isPlain(x) && want.every(([k, v]) => s(x[k]) === v)) : undefined;
-    if (!rows) return `the record was not found in the ERP's read-back, so the AI cannot check that no line is dropped — do it in the ERP.`;
+    if (!rows) return LINES_UNREADABLE;
   }
   if (sp.sub) rows = obj(rows)[sp.sub];
   if (sp.mayBeNone && (rows === undefined || rows === null)) rows = [];
-  if (!Array.isArray(rows)) return `the lines there now could not be read, so the AI cannot check that none is dropped — do it in the ERP.`;
+  if (!Array.isArray(rows)) return LINES_UNREADABLE;
   for (const [k, v] of Object.entries(b)) if (k !== sp.body && hasObjArray(v)) return `"${k}" holds lines the AI cannot read back — only "${sp.body}" can be sent here.`;
   const sent = b[sp.body];
   if (sent === undefined && sp.omitKeeps) return null;
@@ -811,12 +813,12 @@ export async function beforeStateError(deps: { read: ChangeDeps["read"] }, route
   if (!sp) return null;
   const want = Object.entries(sp.pick).map(([k, v]) => [k, fillPath(v, params)] as const);
   const first = want[0]?.[1] ?? "";
-  if (sp.after && !/^\d{1,12}$/.test(first)) return `"${first}" is not a valid id.`;
+  if (sp.after && !/^\d{1,12}$/.test(first)) return NOT_FOUND;
   const r = await deps.read(fillPath(sp.read, params), sp.after ? { [sp.after]: String(Number(first) + 1) } : undefined);
   if (r.status !== 200) return `${route.label ?? "The record"} could not be checked just now, so the AI cannot make this change. Do it in Hookka yourself.`;
   const rows = getPath(r.body, sp.rows);
   const doc = Array.isArray(rows) ? rows.find((x) => isPlain(x) && want.every(([k, v]) => s(x[k]) === v)) : undefined;
-  if (!isPlain(doc)) return `it was not found in the list you can read, so the change cannot be checked.`;
+  if (!isPlain(doc)) return NOT_FOUND;
   // An allow-list, not a block-list (review of #1772): a missing field or "ANYONE" is refused too.
   return sp.allow.some((v) => v === doc[sp.field]) ? null : sp.why;
 }
@@ -1191,6 +1193,15 @@ function addEffects(p: ChangePayload, d: DocWatch, record: Obj | null): void {
   }
 }
 
+/** The record could not be read before a change: why, and what the person can do. */
+function unreadableWords(d: DocWatch, status: number): string {
+  const name = docName(d);
+  const it = /^ID ending /.test(name) ? `this ${nounOf(d.resource)}` : name;
+  if (status === 403) return `Your access does not cover ${it}, so the AI cannot change it for you. Ask a Super Admin if you need it.`;
+  if (status === 404) return `${it.charAt(0).toUpperCase()}${it.slice(1)} was not found, or you may not open it. Check the number and ask the AI again.`;
+  return `Hookka could not open ${it} just now. Nothing was changed. Try again in a few minutes.`;
+}
+
 /** propose: fill every field's value NOW (the person must be able to read the record — the scope check). */
 export async function readBefore(deps: ChangeDeps, p: ChangePayload): Promise<string | null> {
   for (const d of p.docs) {
@@ -1200,7 +1211,7 @@ export async function readBefore(deps: ChangeDeps, p: ChangePayload): Promise<st
       continue;
     }
     const r = await readFields(deps, d);
-    if (!r.ok) return `${docName(d)}: ${r.error}.`;
+    if (!r.ok) return unreadableWords(d, r.status);
     d.fields.forEach((f, i) => {
       // get "" = shown only (a server-built before, e.g. the minutes a worker asked for), never read back.
       if (f.get) f.before = r.values[i];
@@ -1328,7 +1339,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
         const rows = Array.isArray(current) ? current : [];
         currentDoc = (rows.find((x) => isPlain(x) && want.every(([k, v]) => s(x[k]) === v)) as Obj | undefined) ?? null;
         // Not on the list the person can read = not theirs to change: refused, never guessed.
-        if (!currentDoc) return { ok: false, status: 404, error: `${route.label ?? "The record"} was not found in the list you can read, so the change cannot be checked.` };
+        if (!currentDoc) return { ok: false, status: 404, error: NOT_FOUND };
         current = currentDoc;
       }
       // The scanner could not see the keys (the route hands its body to a helper): the record's own fields are the keys it can take.

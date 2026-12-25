@@ -82,19 +82,19 @@ export async function accessGrantError(deps: GrantDeps, route: RouteLike, body: 
     if (role === "ADMIN" && !FULL_ACCESS.has(me)) return "Only an Admin or Super Admin can make someone an Admin — that is more access than you hold.";
     if (!FULL_ACCESS.has(me)) {
       const perms = permissionsForRole(role);
-      if (!perms) return `The role ${codeWords(role)} is not one the AI connector can check against your own access — set it in Hookka.`;
+      if (!perms) return `The AI connector cannot compare the role ${codeWords(role)} with your own access. Set it in Hookka yourself.`;
       const miss = await lacking(deps, expandPermissions(perms));
       if (miss.length) return `The role ${role} holds access you do not (${listed(miss)}) — you can't give it.`;
     }
   }
   if (key(route) === PERMISSIONS_ROUTE) {
-    if (!current || !Array.isArray(current.permissions)) return "The account's permissions now could not be read, so the change cannot be checked — do it in the ERP.";
+    if (!current || !Array.isArray(current.permissions)) return "This account's permissions could not be read just now, so nothing was prepared. Try again, or change them in Hookka under Settings, User Management.";
     const sent = isPlain(body) && Array.isArray(body.permissions) ? body.permissions : null;
     if (!sent) return `"permissions" must be the account's whole list of "resource:action" entries.`;
     const badSent = malformedPermissions(sent);
     if (badSent.length) return `${listed(badSent)} is not a permission ("resource:action") — the AI connector cannot tell what it would give.`;
     const badNow = malformedPermissions(current.permissions);
-    if (badNow.length) return `The account's permissions now hold ${listed(badNow)}, which is not "resource:action", so the change cannot be checked — do it in the ERP.`;
+    if (badNow.length) return "One of this account's permissions is stored in a way the AI cannot check. Change them in Hookka under Settings, User Management.";
     const { added } = permissionDiff(current.permissions, body);
     if (!FULL_ACCESS.has(me)) {
       const miss = await lacking(deps, added);

@@ -103,3 +103,29 @@ test("what else a change does is said when it happens, and only then", async () 
   assert.match(says("POST /api/announcements", { title: "Hi" }), /^Every worker/);
   for (const key of ROUTES_WITH_EFFECTS) says(key, {}, null);
 });
+
+const reader = (read) => ({ read, can: async () => true, role: "SUPER_ADMIN", db: fakeDb() });
+
+test("the card is worked out from the record as it is now: a draft that is loaded leaves stock", async () => {
+  const record = { id: "do-1", doNo: "DO-1", customerName: "Tan Furniture", status: "DRAFT", remarks: "", items: [] };
+  const at = reader(async () => ({ status: 200, body: { data: record } }));
+  const propose = async (body) => {
+    const built = await ch.buildGenericChange(at, { method: "PUT", path: "/api/delivery-orders/do-1", body });
+    assert.ok(built.ok, built.error);
+    assert.equal(await ch.readBefore(at, built.payload), null);
+    return ch.changeSummary(built.payload, built.warnings);
+  };
+  assert.match(await propose({ status: "LOADED" }), /Also: The goods leave stock and their racks are emptied\./);
+  assert.doesNotMatch(await propose({ remarks: "Call first" }), /leave stock/);
+});
+
+test("a record that cannot be read: the refusal says why and what to do", async () => {
+  const said = async (status) => {
+    const built = await ch.buildGenericChange(reader(async () => ({ status: 200, body: { data: { id: "so-1" } } })), { method: "PUT", path: "/api/sales-orders/3f0c1d2e-1111-4222-8333-444455556666", body: { reference: "A" } });
+    assert.ok(built.ok, built.error);
+    return ch.readBefore(reader(async () => ({ status, body: {} })), built.payload);
+  };
+  assert.equal(await said(404), "This sales order was not found, or you may not open it. Check the number and ask the AI again.");
+  assert.match(await said(403), /^Your access does not cover this sales order.*Ask a Super Admin/);
+  assert.match(await said(500), /^Hookka could not open this sales order just now\. Nothing was changed\./);
+});

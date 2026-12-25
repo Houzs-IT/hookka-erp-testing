@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -301,7 +302,9 @@ export function ToastProvider({ children, place = "bottom-6 right-6" }: { childr
     return () => window.removeEventListener("hookka:list-truncated", onTruncated);
   }, [addToast]);
 
-  const toast = {
+  // The same object for the life of the page: an effect that shows a message
+  // depends on it, and a new one per message would make that effect run forever.
+  const value = useMemo<ToastContextValue>(() => ({ toast: {
     success: (message: string) => addToast("success", message),
     // Central safety net (owner directive): every error toast is run through
     // humanizeError, so no page can leak an HTTP code / raw backend string /
@@ -310,10 +313,10 @@ export function ToastProvider({ children, place = "bottom-6 right-6" }: { childr
     error: (message: string) => addToast("error", humanizeError(message)),
     warning: (message: string) => addToast("warning", message),
     info: (message: string) => addToast("info", message),
-  };
+  } }), [addToast]);
 
   return (
-    <ToastContext.Provider value={{ toast }}>
+    <ToastContext.Provider value={value}>
       {children}
 
       {/* Portal-style fixed container */}

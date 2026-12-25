@@ -752,7 +752,7 @@ test("round 3 must-fix 2: the bank statement import is never; an 'own lines' rou
   assert.equal(by("POST", "/api/accounting/official-receipts/:id/restate").tier, "high");
   assert.equal(by("POST", "/api/accounting/official-receipts/:id/restate").allowDelete.ownLines.read, "/api/accounting/official-receipts");
   const noRead = { ...by("POST", "/api/working-hour-entries/bulk"), tier: "high", allowDelete: { tables: ["working_hour_entries"], why: "own lines" } };
-  assert.match(await ch.ownLinesError({ read: async () => ({ status: 200, body: { data: [] } }) }, noRead, {}, { entries: [] }), /no read-back/);
+  assert.match(await ch.ownLinesError({ read: async () => ({ status: 200, body: { data: [] } }) }, noRead, {}, { entries: [] }), /cannot check the lines of this record/);
   // A POST with no :param (the working-hours bulk) is checked like any other.
   const day = "/api/working-hour-entries?workerId=w1&from=2026-12-10&to=2026-12-10";
   const reads = { [day]: [{ id: "e1", departmentCode: "SEW", category: "A", hours: 3 }, { id: "e2", departmentCode: "CUT", category: "", hours: 2 }] };

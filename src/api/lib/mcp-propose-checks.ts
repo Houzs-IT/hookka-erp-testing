@@ -60,6 +60,6 @@ export async function checkProposal(cd: ChangeDeps, p: ChangePayload, tool: stri
     if (off) return fail(off, 403);
   }
   const unreadable = await readBefore(cd, p);
-  if (unreadable) return fail(`Cannot propose this — ${unreadable} A record you cannot read cannot be changed through the AI.`, 403);
+  if (unreadable) return fail(unreadable, 403);
   return { ok: true };
 }
