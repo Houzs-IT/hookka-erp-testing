@@ -122,6 +122,7 @@ Workers log in with their employee PIN at `/worker`. Pages:
 | OT base rate | = the hour rate |
 | OT multipliers | Weekday 1.5× (per-worker) · **Sunday 1.5× from 2026-12-11 (2× before)** · **Public holiday 1.5× from 2026-12-25 (3× before)** (whole day counts as OT on Sun/PH) |
 | OT offsets lateness | Same-day OT covers the late/short gap 1:1 first; only the remainder is docked |
+| Sunday / public holiday | No automatic late / short dock at all: every hour is OT, there is no standard day to fall short of (BUG-2026-12-25-093447). Marking a date as a holiday later takes back the automatic docks of that date |
 | Absence | − salary ÷ 26 per confirmed absent working day; a blank day is "Pending" for 2 working days before it becomes an absence; backfilling the hours removes it automatically |
 | Join / resign mid-month | No proration — working days not worked (before joining or after the last day) simply count as absences at the ÷26 day rate (e.g. RM4,000: each missed working day deducts RM153.85) |
 | Efficiency allowance | Flat per-worker amount, paid only when monthly cumulative efficiency ≥ the worker's target; no proration |

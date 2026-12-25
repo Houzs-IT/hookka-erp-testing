@@ -9303,6 +9303,18 @@
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/:key",
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "payroll_hour_deductions"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "payroll_hour_deductions"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "the generic settings store also holds the AI connector's own switches, so only the named settings keys (PUT /api/kv-config/<key>) are callable",
    "reviewed": true
