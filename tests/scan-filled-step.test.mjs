@@ -2,7 +2,7 @@
 // reason: nobody is written on it and no minutes are earned.
 import assert from "node:assert/strict";
 import { all, appFor, balance, count, one, openWorkOrderDb, order, punchIn, rid, T1, T2, t as base } from "./_work-order-db.mjs";
-import { allocateSpareToOrder, cardsFilledFromSpare, planSpareReturn, STEP_FROM_STOCK } from "../src/api/lib/spare-wip-store.ts";
+import { allocateSpareToOrder, cardsFilledFromSpare, planSpareReturn, STEP_FROM_STOCK, stockFilledAmong } from "../src/api/lib/spare-wip-store.ts";
 import { recomputePoStatusAndProgress } from "../src/api/routes/production-orders/_helpers.ts";
 import { computeMonthlyEfficiencyByWorker } from "../src/api/lib/efficiency-allowance.ts";
 import { todayYmdMalaysia } from "../src/api/lib/worker-penalties.ts";
@@ -130,6 +130,8 @@ t("given back, the step is scanned as usual and a second worker still joins", as
   const c = o.card("WEBBING");
   const back = await planSpareReturn(db, "hookka", { salesOrderId: "a" }, "Order cancelled", { id: "u1", name: "Office" });
   await db.batch(back.statements);
+  // Ticked done with no PIC after the piece went back: not from stock.
+  assert.equal((await stockFilledAmong(db, [{ id: c.id, status: "COMPLETED" }])).size, 0);
   // The sequence lock is not what is tested here: the earlier steps are done.
   db.raw.exec("UPDATE job_cards SET status = 'COMPLETED' WHERE department_code IN ('WOOD_CUT', 'FRAMING')");
   const first = await work(db, call, c, "scan-complete", { jobCardId: c.id, pieceNo: 1 });
@@ -152,4 +154,33 @@ t("a finished step someone worked on is not called filled from stock", async (db
   assert.equal(first.card.status, "COMPLETED", JSON.stringify(first.res.body));
   const again = await work(db, call, c, "scan-complete-shared", {});
   assert.deepEqual([again.res.status, again.res.body.data.alreadyComplete, again.res.body.data.fromStock], [200, true, undefined]);
+});
+
+/** Cancel and un-cancel the order by its real routes. */
+async function cancelAndUncancel(db, call, po) {
+  for (const step of ["cancel", "uncancel"]) {
+    const res = await call("POST", `/api/production-orders/${po}/${step}`, {});
+    assert.equal(res.status, 200, step + " " + JSON.stringify(res.body));
+  }
+}
+t("cancelled and un-cancelled after a later step was done, the step is still from stock", async (db, call) => {
+  const o = await filled(db, call, SOFA, ARM, "WEBBING");
+  punchIn(db, "w1", "WEBBING");
+  const c = o.card("WEBBING");
+  db.raw.prepare("UPDATE job_cards SET status = 'COMPLETED', pic1_id = 'w2' WHERE production_order_id = ? AND wip_key = ? AND status <> 'COMPLETED'").run(o.po, c.wip_key);
+  await cancelAndUncancel(db, call, o.po);
+  assert.equal((await cardsFilledFromSpare(db, [c.id])).size, 0, "the mark is closed");
+  const { res, card } = await work(db, call, c, "scan-complete", { jobCardId: c.id, pieceNo: 1 });
+  assert.deepEqual([res.status, res.body.code, card.pic1_id || ""], [409, "STEP_FROM_STOCK", ""]);
+  assert.equal(count(db, "piece_pics WHERE job_card_id = ? AND pic1_id <> ''", c.id), 0);
+  assert.deepEqual(await minutes(db), [0, 0]);
+});
+t("a piece taken out as damaged leaves a step that is not from stock", async (db, call) => {
+  const o = await filled(db, call, SOFA, ARM, "WEBBING");
+  const c = o.card("WEBBING");
+  const use = one(db, "SELECT use_id FROM spare_wip_use_cards WHERE job_card_id = ?", c.id).use_id;
+  db.raw.prepare("INSERT INTO spare_wip_moves (id, org_id, spare_id, kind, qty, use_id, reason, created_at) VALUES (?, 'hookka', 'x', 'NOT_RETURNED', 1, ?, 'Taken out by ADJ-1', '2026-12-25')").run(`spr-${use}`, use);
+  db.raw.prepare("UPDATE spare_wip_use_cards SET active = 0 WHERE use_id = ?").run(use);
+  // Made again and ticked done by the office, with no PIC: a scan is a normal one.
+  assert.equal((await stockFilledAmong(db, [{ id: c.id, status: "COMPLETED" }])).size, 0);
 });

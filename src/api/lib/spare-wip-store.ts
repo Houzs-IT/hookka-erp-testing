@@ -1112,6 +1112,10 @@ export type SpareReturnPlan = {
   refusal?: string;
 };
 
+// Ends the reason of a use closed with its cards still finished. A piece taken
+// out as damaged is also NOT_RETURNED, but its cards are reopened and remade.
+const PIECE_USED = "A later step had already used the piece";
+
 /**
  * Undo the use of spare pieces: the cards go back to WAITING and the piece back
  * to spare. Returns statements so the caller runs them in the SAME batch as the
@@ -1193,7 +1197,7 @@ export async function planSpareReturn(
     ];
     if (takenOn) {
       plan.notReturned.push(entry);
-      plan.statements.push(move("NOT_RETURNED", `${reason}. A later step had already used the piece`), ...close);
+      plan.statements.push(move("NOT_RETURNED", `${reason}. ${PIECE_USED}`), ...close);
       continue;
     }
     const ids = [...own];
@@ -1254,12 +1258,25 @@ export const STEP_FROM_STOCK = {
   error: "This step was filled from stock. There is nothing to scan here. Go on with the next step.",
 } as const;
 
-/** The cards a scan must leave alone. Only a finished card with nobody on it is looked up, so a normal scan reads nothing. */
-export function stockFilledAmong(
+/** The cards a scan must leave alone: still marked, or closed without the piece going back. Only a finished card with nobody on it is looked up, so a normal scan reads nothing. */
+export async function stockFilledAmong(
   db: D1Database,
   cards: { id: string; status?: string | null; pic1Id?: string | null }[],
 ): Promise<Set<string>> {
-  return cardsFilledFromSpare(db, cards.filter((c) => c.status === "COMPLETED" && !c.pic1Id).map((c) => c.id));
+  const ids = cards.filter((c) => c.status === "COMPLETED" && !c.pic1Id).map((c) => c.id);
+  if (ids.length === 0) return new Set();
+  await ensureSpareWipTables(db);
+  // The return move of a use has the id `spr-<use id>`.
+  const res = await freshReads(db)
+    .prepare(
+      `SELECT c.job_card_id AS "id" FROM spare_wip_use_cards c
+        WHERE c.job_card_id IN (${ids.map(() => "?").join(",")})
+          AND (c.active = 1 OR EXISTS (SELECT 1 FROM spare_wip_moves m
+                WHERE m.id = 'spr-' || c.use_id AND m.kind = 'NOT_RETURNED' AND m.reason LIKE ?))`,
+    )
+    .bind(...ids, `%${PIECE_USED}`)
+    .all<{ id: string }>();
+  return new Set((res.results ?? []).map((r) => r.id));
 }
 
 export type SpareMark = { useId: string; spareId: string; jobCardId: string; poId: string; wipKey: string; wipCode: string; deptCode: string; deptName: string; qty: number };

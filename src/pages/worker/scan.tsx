@@ -246,6 +246,8 @@ type Result =
       // header instead of the green ✓ so the worker isn't told they just did
       // work they didn't. BUG-2026-06-08.
       alreadyComplete?: boolean;
+      // Filled from stock: nobody scanned it, so the header must not say "you".
+      fromStock?: boolean;
       pendingApproval?: boolean;
       // Secondary line on the ✓ / already card — e.g. "已满:2 人 (Ali + Siti)"
       // or "完成人:Ali" so a shared scan says BY WHOM (Wei Siang 2026-06-15).
@@ -2320,6 +2322,7 @@ export default function WorkerScanPage() {
           order: ctx.order,
           piece: ctx.piece,
           alreadyComplete: !!data.data.alreadyComplete,
+          fromStock: !!data.data.fromStock,
           pendingApproval: !!data.data.pendingApproval,
           // Who's on the PIC slots — shown under the ✓ so a shared Sew/Uph
           // completion says BY WHOM (1 or 2 names).
@@ -2387,6 +2390,7 @@ export default function WorkerScanPage() {
             order: ctx.order,
             piece: ctx.piece,
             alreadyComplete: true,
+            fromStock: true,
             detail: t("scan.stepFromStock"),
           });
         } else if (isPackingAlready || isSharedFull) {
@@ -2850,9 +2854,11 @@ export default function WorkerScanPage() {
           <p className="text-xl font-bold mb-1">
             {result.pendingApproval
               ? t("scan.sentForApproval")
-              : result.alreadyComplete
-                ? t("scan.alreadyDone")
-                : `${t("scan.complete")} ✓`}
+              : result.fromStock
+                ? t("scan.nothingToScan")
+                : result.alreadyComplete
+                  ? t("scan.alreadyDone")
+                  : `${t("scan.complete")} ✓`}
           </p>
           {result.pendingApproval && (
             <p className="text-sm opacity-95 mb-2">{t("scan.waitingApproval")}</p>
