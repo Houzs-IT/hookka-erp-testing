@@ -27,7 +27,7 @@
 //   IN_PRODUCTION       | Outstanding
 //   READY_TO_SHIP       | Outstanding
 //   ON_HOLD             | Outstanding
-//   SHIPPED             | Pending Delivery (in transit)
+//   SHIPPED             | Dispatched (in transit)
 //   DELIVERED           | Completed       (goods at customer)
 //   INVOICED            | Completed
 //   CLOSED              | Completed
@@ -36,7 +36,8 @@
 // Note: READY_TO_SHIP is INTENTIONALLY in Outstanding, not Pending Delivery.
 // Wei Siang 2026-05-16: "Outstanding = goods NOT yet out the door". Once a
 // DO dispatches the SO/CO it cascades to SHIPPED — only THEN is it "out
-// the door" and counts as Pending Delivery.
+// the door" and counts as Dispatched. ("Pending Delivery" on screen means
+// READY_TO_SHIP only, the dictionary word.)
 //
 // The previous Sales page double-counted READY_TO_SHIP in both Outstanding
 // AND Pending Delivery, and the CO page used a different OUTSTANDING set

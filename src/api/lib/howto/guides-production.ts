@@ -43,7 +43,7 @@ export const GUIDES: HowToGuide[] = [
     sidebar: "SALES & CUSTOMERS → Sales Orders",
     steps: [
       {
-        do: `Go to SALES & CUSTOMERS → Sales Orders and open the DRAFT order (double-click its row).`,
+        do: `Go to SALES & CUSTOMERS → Sales Orders and open the DRAFT order (click its row).`,
         page: "/sales",
         check: `The status shows DRAFT, the hub is set, and every line has the right product, size, fabric and quantity — after confirm these become production orders.`,
       },

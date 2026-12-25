@@ -1176,7 +1176,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
           <h1 className="text-[26px] font-[800] tracking-[-0.5px] text-[#1F1D1B] mt-1">Command Center</h1>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 max-[360px]:grid-cols-1">
-          {["Sales", "Invoices", "Pending Delivery", "Outstanding"].map((label) => (
+          {["Sales", "Invoices", "Made, Not Yet Delivered", "Outstanding"].map((label) => (
             <div key={label} className="rounded-xl border border-[#E2DDD8] bg-white p-4 space-y-3">
               <p className="text-xs font-semibold text-[#6B7280]">{label}</p>
               <Skeleton height={28} width="55%" />
@@ -1331,7 +1331,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
             so it folds the live dispatch-chain money for every selected period.
             Owner 2026-06-12. */}
         <KTile
-          label="Pending Delivery"
+          label="Made, Not Yet Delivered"
           value={rm(
             pendingDeliveryValueSen +
               dispatchChain.pendingDispatchSen +
@@ -1344,7 +1344,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
           // a dash until it is here too, not a part-total (review pass 2 C1-11).
           loading={pendingL || (doStatsL && !doStatsRaw)}
           tag="live"
-          onClick={() => setDrill({ title: "Pending Delivery — by stage", subtitle: "Live: everything made but not yet delivered", node: <PendingDeliveryDrill pendingSen={pendingDeliveryValueSen} dispatchSen={dispatchChain.pendingDispatchSen} transitSen={dispatchChain.inTransitSen} /> })}
+          onClick={() => setDrill({ title: "Made, Not Yet Delivered — by stage", subtitle: "Live: everything made but not yet delivered", node: <PendingDeliveryDrill pendingSen={pendingDeliveryValueSen} dispatchSen={dispatchChain.pendingDispatchSen} transitSen={dispatchChain.inTransitSen} /> })}
         />
         <KTile
           label="Outstanding"

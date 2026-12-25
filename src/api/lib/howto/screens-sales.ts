@@ -17,9 +17,9 @@ export const SCREENS: ScreenEntry[] = [
     path: "/sales",
     title: "Sales Orders",
     purpose:
-      "List of every customer sales order, split into Draft and Confirmed tabs, with KPI cards (Total Orders, Outstanding, Pending Delivery, Completed), filters, bulk confirm / delete / re-assign company, and a right-click menu to print, transfer to a delivery order or invoice, and view the status log.",
+      "List of every customer sales order, split into Draft and Confirmed tabs, with KPI cards (Total Orders, Outstanding, Dispatched, Completed), filters, bulk confirm / delete / re-assign company, and a right-click menu to print, transfer to a delivery order or invoice, and view the status log.",
     sidebar: "SALES & CUSTOMERS → Sales Orders",
-    sections: ["Sales Orders", "Total Orders", "Outstanding", "Pending Delivery", "Completed", "Draft", "Confirmed", "Detail Listing"],
+    sections: ["Sales Orders", "Total Orders", "Outstanding", "Dispatched", "Completed", "Draft", "Confirmed", "Detail Listing"],
     detail: "full",
     keywords: [
       "sales order", "SO", "SO list", "customer order", "order list",
@@ -45,7 +45,7 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Convert to Confirmed", kind: "button", does: "Draft tab, rows ticked: confirms each ticked draft one by one (POST /api/sales-orders/:id/confirm) and reports how many succeeded or failed.", permission: "sales-orders:confirm", sideEffects: "Each confirmed order automatically creates its production orders (factory work starts). A draft with an incomplete BOM fails and stays draft." },
       { label: "Delete", kind: "button", does: "Draft tab, rows ticked: permanently deletes the ticked draft orders and their lines (DELETE /api/sales-orders/:id); only drafts are deleted.", permission: "sales-orders:delete", sideEffects: "Cannot be undone. The order number is freed only if it was the month's latest." },
       { label: "Re-assign", kind: "button", does: "Rows ticked: pick a company in \"Select company…\" and click to move the ticked orders to that company (POST /api/sales-orders/batch-company). Orders already in production, shipped or invoiced are skipped.", permission: "sales-orders:update", sideEffects: "Changes which company the orders are booked under." },
-      { label: "View", kind: "row-action", does: "Right-click menu: opens the order's detail page (double-click a row does the same)." },
+      { label: "View", kind: "row-action", does: "Right-click menu: opens the order's detail page (clicking a row does the same)." },
       { label: "Edit", kind: "row-action", does: "Right-click menu: opens the order's edit page.", permission: "sales-orders:update" },
       { label: "Print / Preview", kind: "row-action", does: "Right-click menu: generates the sales order PDF." },
       { label: "Transfer to Delivery Order", kind: "row-action", does: "Right-click menu: opens the Transfer to Delivery Order dialog listing this order's finished production orders that are ready to deliver; \"Create DO\" there creates the delivery order (POST /api/delivery-orders).", permission: "delivery-orders:create", sideEffects: "Creates a DRAFT delivery order (no stock moves until it is dispatched)." },
