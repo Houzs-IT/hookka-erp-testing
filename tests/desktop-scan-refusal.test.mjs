@@ -51,8 +51,14 @@ test("429: scanned a moment ago", async () => {
   const r = await scan(429, { success: false, code: "DEBOUNCE", error: "Just scanned." });
   assert.match(r.message, /just scanned/);
 });
-test("no answer at all is the only network error", async () => {
-  assert.deepEqual(await scan(0, null), { sequence: null, message: "Network error. Please try again." });
+test("no answer at all: the scan may be recorded, and the page says so", async () => {
+  const lost = await scan(0, null);
+  assert.equal(lost.sequence, null);
+  assert.match(lost.message, /may already be saved/i);
+  assert.doesNotMatch(lost.message, /^Network error/);
+});
+test("a fault in the page itself is not dressed up as a refusal", () => {
+  assert.throws(() => refusedScan(new TypeError("x is not a function")), /not a function/);
 });
 test("the office scan page reads the refusal", () => {
   const page = readFileSync(new URL("../src/pages/production/scan.tsx", import.meta.url), "utf8");

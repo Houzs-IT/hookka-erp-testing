@@ -844,10 +844,21 @@ app.put("/:id", async (c) => {
     const wasHelper = Boolean(existing.isHelper ?? existing.is_helper ?? false);
     const isHelperNow = merged.isHelper === true || merged.isHelper === 1;
     if (wasHelper !== isHelperNow) {
+      // The worker's own phone keeps copies too: History, and My Pay's allowance.
       try {
         await c.var.DB.prepare("DELETE FROM dashboard_feed_snapshot WHERE org_id = ?").bind(getOrgId(c)).run();
       } catch {
         // No snapshot table yet (cold isolate) — nothing saved to drop.
+      }
+      try {
+        await c.var.DB.prepare("DELETE FROM worker_history_snapshot").run();
+      } catch {
+        // Same: the table appears with the worker phone's first read.
+      }
+      try {
+        await c.var.DB.prepare("DELETE FROM worker_payslips_snapshot").run();
+      } catch {
+        // Same: the table appears with the worker phone's first read.
       }
     }
 
