@@ -657,6 +657,8 @@ function milestoneLines(before: unknown, after: unknown, type: PType): DiffLine[
 // ---- urls ---------------------------------------------------------------------------------------
 const enc = encodeURIComponent;
 export const LIST_URL = "/api/rd-projects";
+// The list screen reads covers only; LIST_URL stays for the POST and the invalidation.
+export const LIST_READ_URL = "/api/rd-projects?view=list";
 export const FILE_RESOURCE = "RD_PROJECT";
 export const projectUrl = (id: string) => `/api/rd-projects/${enc(id)}`;
 export const issuancesUrl = (id: string) => `/api/rd-projects/${enc(id)}/issuances`;
