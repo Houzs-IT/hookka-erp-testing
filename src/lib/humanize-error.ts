@@ -22,6 +22,8 @@
 // Pure + exported so the classification is unit-tested.
 // ---------------------------------------------------------------------------
 
+import { codeSentence } from "./error-words";
+
 const GENERIC = "Something went wrong. Please try again.";
 
 // Friendly, actionable line per HTTP status. Returns null for statuses we have
@@ -118,6 +120,10 @@ function extract(err: unknown): { status?: number; candidate: string } {
  */
 export function humanizeError(err: unknown, fallback?: string): string {
   const { status, candidate } = extract(err);
+
+  // 0. A bare code or permission key: the sentence for it (error-words.ts).
+  const coded = codeSentence(candidate);
+  if (coded) return coded;
 
   // 1. A clean, human backend message is the best thing to show.
   if (candidate && !looksTechnical(candidate)) return candidate.trim();
