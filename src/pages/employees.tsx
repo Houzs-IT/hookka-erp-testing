@@ -10889,7 +10889,7 @@ function LeaveManagementTab({ workers }: { workers: Worker[] }) {
                 >
                   <option value="ALL">All Status</option>
                   {LEAVE_STATUSES.map((s) => (
-                    <option key={s} value={s}>{s}</option>
+                    <option key={s} value={s}>{statusLabel("leave", s)}</option>
                   ))}
                 </select>
                 <select

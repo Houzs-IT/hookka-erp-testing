@@ -57,7 +57,7 @@ import {
   FileText,
   X,
 } from "lucide-react";
-import { statusLabel } from "@/lib/status-labels";
+import { statusLabel, deptLabel } from "@/lib/status-labels";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 type Stage = "RM" | "WIP" | "FG";
@@ -478,7 +478,7 @@ function PendingRow({
         <Badge className="w-24 text-center">
           {insp.stage ? STAGE_LABEL[insp.stage as Stage].split(" ")[0] : "—"}
         </Badge>
-        <span className="w-32 text-sm">{insp.deptCode || insp.department}</span>
+        <span className="w-32 text-sm">{deptLabel(insp.deptCode || insp.department)}</span>
         <span className="w-24 text-sm">
           {insp.itemCategory ? CATEGORY_LABEL[insp.itemCategory] : "—"}
         </span>
@@ -1078,7 +1078,7 @@ function HistoryTab() {
         width: "100px",
         render: (v) => v ? CATEGORY_LABEL[v as ItemCategory] : "—",
       },
-      { key: "department", label: "Dept", width: "120px" },
+      { key: "department", label: "Dept", width: "120px", render: (_v, row) => deptLabel(row.department) },
       { key: "subjectLabel", label: "Subject", render: (v, row) => v || row.subjectId || "—" },
       { key: "inspectorName", label: "Inspector", width: "140px" },
       {

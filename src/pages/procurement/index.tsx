@@ -1,4 +1,5 @@
 import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { statusLabel } from "@/lib/status-labels";
 import { bindingIdForLine, cheapestBinding, uniqueSkuOptions } from "@/lib/cheapest-binding";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { todayYmdMY } from "@/lib/utils";
@@ -1202,7 +1203,7 @@ export default function ProcurementPage() {
   const reasonPOIneligible = useCallback(
     (po: PurchaseOrder): string | null => {
       if (!BULK_GRN_ELIGIBLE_STATUSES.has(po.status)) {
-        return `Cannot convert: PO ${po.poNo} is ${po.status}`;
+        return `Cannot convert: PO ${po.poNo} is ${statusLabel(null, po.status)}`;
       }
       const outstanding = po.items.reduce(
         (s, it) => s + Math.max(0, it.quantity - (it.receivedQty || 0)),

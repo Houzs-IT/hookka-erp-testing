@@ -23,6 +23,7 @@
 
 import { Link } from "react-router-dom";
 import { Package, FileText, ShoppingCart } from "lucide-react";
+import { statusLabel } from "@/lib/status-labels";
 
 // Icon per document type
 const TYPE_ICONS = {
@@ -115,12 +116,12 @@ export function PurchaseLineageBar({
               key={link.type}
               to={item.href}
               className={`${PILL_BASE} ${PILL_ACTIVE} px-3 py-1`}
-              title={`${link.label}: ${item.docNo}${item.status ? ` (${item.status})` : ""}`}
+              title={`${link.label}: ${item.docNo}${item.status ? ` (${statusLabel(link.type === "PI" ? "pi" : null, item.status)})` : ""}`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
               <span>{item.docNo}</span>
               {item.status && (
-                <span className="text-[#9CA3AF] text-[10px]">· {item.status}</span>
+                <span className="text-[#9CA3AF] text-[10px]">· {statusLabel(link.type === "PI" ? "pi" : null, item.status)}</span>
               )}
             </Link>
           );
@@ -133,7 +134,7 @@ export function PurchaseLineageBar({
             key={link.type}
             to={link.items[0].href}
             className={`${PILL_BASE} ${PILL_ACTIVE} px-3 py-1`}
-            title={link.items.map((i) => `${i.docNo}${i.status ? ` (${i.status})` : ""}`).join(", ")}
+            title={link.items.map((i) => `${i.docNo}${i.status ? ` (${statusLabel(link.type === "PI" ? "pi" : null, i.status)})` : ""}`).join(", ")}
           >
             <Icon className="h-3.5 w-3.5 shrink-0" />
             <span>{link.label}</span>

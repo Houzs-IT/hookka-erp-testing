@@ -126,6 +126,7 @@ import {
 import { SwapPieces } from "./components/SwapPieces";
 import { canMakeStock } from "@/lib/work-order-code";
 import { httpWords, humanizeError, serverWords } from "@/lib/humanize-error";
+import { deptLabel } from "@/lib/status-labels";
 // PatchFailureModal removed 2026-05-12 — see flushDrafts toast.error branch.
 
 // ----- Overdue breakdown row (mirrors /api/production-orders/overdue-counts) -----
@@ -2631,7 +2632,7 @@ export default function ProductionPage({
         if (draft.feedback?.flashKey) flashCell(draft.feedback.flashKey, "err");
       } else {
         if (draft.feedback?.flashKey) flashCell(draft.feedback.flashKey, "err");
-        const label = draft.deptCode ? `${draft.deptCode} JC` : "Job card";
+        const label = draft.deptCode ? `${deptLabel(draft.deptCode)} JC` : "Job card";
         toast.error(`${label} save failed: ${result.error ?? "unknown"}. Cell reverted — click again to retry.`);
         console.error("[flushDrafts] draft failed after retries", {
           jcId: draft.jcId,

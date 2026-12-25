@@ -17,6 +17,7 @@
 // An ordinary user has only the third, so they never see the strip.
 // ---------------------------------------------------------------------------
 import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { statusLabel } from "@/lib/status-labels";
 import { useMemo, useState } from "react";
 import { CAT } from "@/lib/chart-standard";
 import { Link } from "react-router-dom";
@@ -914,7 +915,7 @@ export default function KpiPage() {
                     <label key={u.id} className="flex items-center gap-2 py-1 cursor-pointer">
                       <input type="checkbox" checked={chosenPeople.has(u.id)} onChange={() => togglePerson(u.id)} />
                       <span className="flex-1 truncate">
-                        {u.displayName || u.email} <span className="text-[#9CA3AF]">· {u.role}</span>
+                        {u.displayName || u.email} <span className="text-[#9CA3AF]">· {statusLabel("role", u.role)}</span>
                       </span>
                       {pickedDefs.every((k) => k.assignedTo.some((a) => a.userId === u.id)) && (
                         <span className="shrink-0 rounded-full bg-[#F2F7EE] px-1.5 text-[10px] text-[#3B6D11]">has it</span>
@@ -1019,7 +1020,7 @@ export default function KpiPage() {
                     className="border-b border-[#F0ECE6] last:border-0 cursor-pointer hover:bg-[#FBF8F2]"
                   >
                     <td className="px-4 py-2.5">
-                      <b>{p.name}</b> <span className="text-[#9CA3AF]">· {p.role}</span>
+                      <b>{p.name}</b> <span className="text-[#9CA3AF]">· {statusLabel("role", p.role)}</span>
                     </td>
                     <td className="px-3 py-2.5 text-right text-[#9CA3AF] tabular-nums">{p.kpiCount}</td>
                     <td className="px-3 py-2.5">
