@@ -42,18 +42,22 @@ const cardsFor = (poId) =>
 let failWhen = () => false; // (sql, nth job-card query) => throw?
 let cardQueries = 0;
 let queries = [];
+let cardReads = []; // the order ids each job-card query asks for
 
 const db = {
   prepare(sql) {
     let args = [];
     const rows = () => {
       queries.push(sql);
+      assert.equal(args.length, sql.split("?").length - 1, `one bind per placeholder:\n${sql}`);
       if (/^SELECT .* FROM job_cards/.test(sql)) cardQueries++;
       if (failWhen(sql, cardQueries)) throw new Error("db down");
       if (/FROM customers WHERE salesperson_user_id/.test(sql)) return [{ id: "c-theirs", name: "Theirs" }];
-      if (/^SELECT \* FROM production_orders WHERE/.test(sql)) return ORDERS;
+      if (/^SELECT \* FROM production_orders WHERE/.test(sql)) return ORDERS.slice(0, Number(/ LIMIT (\d+)$/.exec(sql)?.[1] ?? ORDERS.length));
+      if (/^SELECT \* FROM piece_pics/.test(sql)) return [{ id: 1, jobCardId: "po-1200-FOAM", pieceNo: 1, pic1Id: "w1" }];
       if (/^SELECT .* FROM job_cards/.test(sql)) {
         const ids = args.filter((a) => String(a).startsWith("po-"));
+        cardReads.push(ids);
         const cards = (ids.length ? ids : ORDERS.map((o) => o.id)).flatMap(cardsFor);
         const cols = sql.match(/^SELECT (.*?) FROM/)[1].split(", ");
         return cols[0] === "*" ? cards : cards.map((j) => Object.fromEntries(cols.map((k) => [k, j[k]])));
@@ -73,10 +77,11 @@ const db = {
   batch: async () => [],
 };
 
-async function get(query, { role = "OFFICE", fail = () => false } = {}) {
+async function get(query, { role = "OFFICE", fail = () => false, maxString = 1_000_000 } = {}) {
   failWhen = fail;
   cardQueries = 0;
   queries = [];
+  cardReads = [];
   const app = new Hono();
   app.use("*", async (c, next) => {
     c.set("DB", db);
@@ -91,7 +96,7 @@ async function get(query, { role = "OFFICE", fail = () => false } = {}) {
   const real = JSON.stringify;
   JSON.stringify = (...a) => {
     const s = real(...a);
-    if (s && s.length > 1_000_000) throw new RangeError("Invalid string length");
+    if (s && s.length > maxString) throw new RangeError("Invalid string length");
     return s;
   };
   try {
@@ -102,7 +107,8 @@ async function get(query, { role = "OFFICE", fail = () => false } = {}) {
   }
 }
 
-for (const query of ["?fields=minimal", "?fields=minimal&dept=FAB_CUT"]) {
+// "" and its excludeCompleted twin: the phone's Delivery Order form asks for the list with no fields.
+for (const query of ["?fields=minimal", "?fields=minimal&dept=FAB_CUT", "", "?excludeCompleted=true"]) {
   test(`full history list ${query} returns every order`, async () => {
     const { status, text } = await get(query);
     assert.equal(status, 200, text.slice(0, 200));
@@ -114,6 +120,35 @@ for (const query of ["?fields=minimal", "?fields=minimal&dept=FAB_CUT"]) {
     assert.ok(body.data.every((o) => o.jobCards.length === 2), "every order keeps its cards");
   });
 }
+
+test("the list without fields keeps each card's scanned pieces and every order field", async () => {
+  const { text } = await get("");
+  const last = JSON.parse(text).data.at(-1);
+  assert.equal(last.id, "po-1200");
+  assert.ok("notes" in last, "the full shape, not the short one");
+  assert.deepEqual(last.jobCards.map((j) => j.departmentCode), ["FAB_CUT", "FOAM"]);
+  assert.deepEqual(last.jobCards.map((j) => j.piecePics?.length), [undefined, 1]);
+});
+
+// Prod 2026-12-25: the Wood Cut tab read every card its orders ever had (80,547 rows a hit)
+// and the Worker ran out of memory. Only the listed orders' cards may be read, 500 orders at a time.
+for (const query of ["&dept=WOOD_CUT", "&dept=FAB_CUT", "", "&include=jobCards-lite"]) {
+  test(`the open list ${query} reads cards only for the orders it returns, in batches`, async () => {
+    // These lists are cached whole, so they are one string by design.
+    const { text } = await get(`?fields=minimal&excludeCompleted=true${query}`, { maxString: Infinity });
+    assert.equal(JSON.parse(text).total, ORDERS.length);
+    assert.deepEqual(cardReads.map((ids) => ids.length), [500, 500, 201]);
+    assert.deepEqual(new Set(cardReads.flat()), new Set(ORDERS.map((o) => o.id)));
+  });
+}
+
+test("a scoped read and a search ask only for the cards of the orders they return", async () => {
+  await get("?fields=minimal&dept=FAB_SEW&scope=po-1,po-2", { maxString: Infinity });
+  assert.deepEqual(cardReads.map((ids) => ids.length), [500, 500, 201]);
+  const found = JSON.parse((await get("?fields=minimal&dept=FAB_SEW&q=po-1", { maxString: Infinity })).text);
+  assert.equal(found.truncated, true);
+  assert.deepEqual(cardReads.map((ids) => ids.length), [found.limit + 1]);
+});
 
 test("a salesperson gets the full history without the other salesperson's orders", async () => {
   const { status, text } = await get("?fields=minimal", { role: "SALES" });
