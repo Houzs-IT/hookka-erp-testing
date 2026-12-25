@@ -7519,13 +7519,14 @@ app.get("/stock-summary", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const orgId = getOrgId(c);
+  const db = sharedReads(c.var.DB);
   const period = c.req.query("period") || undefined;
-  const { rows, wip, fg, totals } = await stockSummary(c.var.DB, orgId, period);
+  const { rows, wip, fg, totals } = await stockSummary(db, orgId, period);
   // Has this month's closing stock been posted? (informational for the UI)
   let posted = false;
   if (period && /^\d{4}-\d{2}$/.test(period)) {
     try {
-      const row = await c.var.DB.prepare(
+      const row = await db.prepare(
         `SELECT 1 AS x FROM ledger_journal_entries
           WHERE sourceType = 'closing_stock' AND sourceId LIKE ? AND orgId = ? LIMIT 1`,
       )
@@ -7537,7 +7538,7 @@ app.get("/stock-summary", async (c) => {
     }
   }
   // Attach the group description + mapped COA accounts for display.
-  const stockMap = await getStockMap(c.var.DB);
+  const stockMap = await getStockMap(db);
   return c.json({
     success: true,
     data: {
@@ -9879,10 +9880,12 @@ app.get("/pl-trend", async (c) => {
   const anchor = c.req.query("anchor") || new Date().toISOString().slice(0, 7);
   const [ay, am] = anchor.split("-").map((n) => parseInt(n, 10));
   const orgId = getOrgId(c);
+  // Every month below asks for the same tables: read each once (shared-reads.ts).
+  const db = sharedReads(c.var.DB);
   // Build the FIFO checkpoints ONCE (anchor is the latest month in the trend);
   // every month-window below is then a synchronous lookup, not a fresh replay.
-  const matData = await loadMaterialCostData(c.var.DB, orgId, anchor);
-  const dc = await loadDocDateResolver(c.var.DB); // once per request — threaded into every window below
+  const matData = await loadMaterialCostData(db, orgId, anchor);
+  const dc = await loadDocDateResolver(db); // once per request — threaded into every window below
   const cols: { ym: string; netSalesSen: number; cogsSen: number; grossProfitSen: number; otherIncomeSen: number; expenseSen: number; netProfitSen: number }[] = [];
   for (let i = 0; i < months; i++) {
     // newest first: anchor, anchor-1, …
@@ -9890,7 +9893,7 @@ app.get("/pl-trend", async (c) => {
     let m = am - i;
     while (m <= 0) { m += 12; y -= 1; }
     const ym = `${y}-${String(m).padStart(2, "0")}`;
-    const p = await computePnlWindow(c.var.DB, orgId, ym, ym, line, matData, dc);
+    const p = await computePnlWindow(db, orgId, ym, ym, line, matData, dc);
     cols.push({
       ym,
       netSalesSen: p.netSalesSen,
