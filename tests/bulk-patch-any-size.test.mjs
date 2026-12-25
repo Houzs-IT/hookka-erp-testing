@@ -1760,6 +1760,32 @@ test("1000 cards of 9 materials each stay under Postgres's parameter limit", asy
   assert.equal(w.db.log.filter((sql) => /INTO rm_consume_marks/.test(sql)).length, 1, "no retry");
 });
 
+// BUG-2026-12-25-154842: ids of 8 random characters repeat within one large save, and
+// against the rows already stored.
+for (const [name, build, steps, stored] of [
+  ["finished orders", () => {
+    const w = fabricOrders(3, [1000, 0]);
+    w.sqlite.exec("UPDATE job_cards SET productionTimeMinutes = 30");
+    return w;
+  }, [patchAll(3, DONE), patchAll(3, DONE).map((p, i) => ({ ...p, jobCardId: `pk${i}` }))], (w) => posted(w)],
+  ["consignments", () => consignments("IN_PRODUCTION", 0), [patchAll(4, { dueDate: "2027-01-15" })], (w) => consigned(w)],
+]) test(`${name} whose random ids all start with the same 8 characters save without a retry`, async (t) => {
+  const run = async () => {
+    const w = build();
+    for (const patches of steps) {
+      const { body } = await w.save(patches);
+      assert.deepEqual(body.results.filter((r) => !r.success || r.movementErrors), []);
+    }
+    return { stored: stored(w), statements: w.db.log };
+  };
+  const plain = await run();
+  const random = crypto.randomUUID.bind(crypto);
+  const uuid = t.mock.method(crypto, "randomUUID", () => `deadbeef${random().slice(8)}`);
+  const alike = await run();
+  assert.ok(uuid.mock.callCount() > 0);
+  assert.deepEqual(alike, plain);
+});
+
 test("one card whose material cannot be posted costs a few retries, not one per card", async () => {
   const w = fabricOrders(64, [1000, 0]);
   w.sqlite.exec(`CREATE TRIGGER refuse BEFORE INSERT ON cost_ledger WHEN NEW.type = 'RM_ISSUE' AND NEW.refId = 'po40'

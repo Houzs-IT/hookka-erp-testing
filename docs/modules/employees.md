@@ -91,7 +91,7 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 | `payrollPeriodForApproval` / `findPenaltyDrift` / `postPenaltiesForPeriod` | `src/api/lib/worker-penalties.ts:303 / 449 / 502` | Penalty payroll month, approval drift guard, posting on payroll approval |
 | `POST /login` / `resolveWorkerToken` | `src/api/routes/worker-auth.ts:145 / 337` | PIN login + token resolution |
 | `getWorker` (token gate) | `src/api/routes/worker.ts:171` | X-Worker-Token → ACTIVE worker or 401/403 |
-| `POST /clock` / `POST /dept-scan` | `src/api/routes/worker.ts:1227 / 1497` | Clock in/out + department scan |
+| `POST /clock` / `POST /dept-scan` | `src/api/routes/worker.ts:1230 / 1500` | Clock in/out + department scan |
 | `buildDeptDay` | `src/api/routes/worker.ts:270` | DEV-31 "Today's departments" payload (live or saved) |
 | `computeLiveDeptDay` | `src/api/lib/punch-autofill.ts:327` | Live split: punch-out maths with now as the end |
 | `splitDayHours` / `currentStation` | `src/lib/dept-scan-split.ts:148 / 171` | Shared split (autofill + live) and where the worker is now |
@@ -113,6 +113,8 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 - **Two "home department" sources (DEV-31).** The Today's departments card (`buildDeptDay`) and the punch-out autofill treat `workers.departmentCode` as home before the first scan; the wrong-department sticker check (`getCurrentDeptForWorker`) prefers the attendance row's `departmentCode` first. If those ever differ for a worker, the card and the popup can disagree on a day with no scan. Change them together.
 - **camelCase DB columns fold to lowercase** and can silently return undefined (`clockinphoto ↛ clockInPhoto`); read at-risk cols dual-keyed `r.camelCase ?? r.snake_case`. New columns snake_case; a write to a camelCase col needs a `column-rename-map.json` entry.
 - **Employee Detail tab is intentionally guard-unmounted** (`{activeTab === "detail" && …}` inside `EmployeesPage`, `employees.tsx:12171`) — don't refactor to always-mounted.
+- **The clock in / clock out push goes only to the people it is true for** (`src/api/lib/clock-reminder.ts`, sent by `POST /api/push/clock-reminder` in `push.ts`). IN: employed today, no clock-in today, no APPROVED leave covering today, and today is the pay rules' ordinary working day (`payDayType` = WEEKDAY, so not Sunday or a public holiday; there is no per-worker rest day in this system). OUT: clocked in today and not clocked out. A fact that cannot be read does not silence anybody. The answer carries `sent` and `leftOut`.
+- **Requests from the phone** (`src/api/lib/worker-request-notice.ts`): leave (`POST /api/worker/leaves`, needs `leaves:update`) and time adjustment (`POST /api/worker/nonprod-requests`, needs `attendance:update`) post an in-app notice to the worker's org-chart manager when that manager has a login that may decide, else to everybody holding the permission by name, Admins only when nobody does. The office's approve / refuse pushes to that worker's devices. The leave notice has no link while the leave screens are switched off (`SHOW_LEAVES` in `worker/me.tsx`, the Leave tab in `employees.tsx`): give it one when they are switched on. The worker app has no notice list, so the answer is a push only. A problem report (`POST /api/worker/issues`) tells nobody: no office screen reads `worker_issues`.
 - **UI is 100% English** — no Chinese strings/comments. Add a new tab to BOTH the tab array and the `activeTab` switch inside `EmployeesPage`.
 
 ## Common tasks (mini-playbook)

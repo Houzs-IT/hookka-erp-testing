@@ -120,7 +120,7 @@ import {
   ensurePiecePicsForJc,
   fetchAllPOs,
   fetchFilteredPOs,
-  fetchMinimalPOBatches,
+  fetchPOBatches,
   fetchOverviewPOBatches,
   fetchFreshMinimalPO,
   fetchInChunks,
@@ -1109,10 +1109,11 @@ app.get("/", async (c) => {
   // History list ("Load all history" drops excludeCompleted): every order ever made
   // with its cards. As one string it failed on prod (`Invalid string length`,
   // 7,851 orders / 105k cards, 2026-12-24), so it is streamed in batches and
-  // skips the snapshot + KV caches, which both need the whole body.
-  if (!paginate && minimal && includeJobCards && !jobCardsLite && !excludeCompleted) {
+  // skips the snapshot + KV caches, which both need the whole body. The list without
+  // fields=minimal (80 MB) goes this way too: it ran the Worker out of memory.
+  if (!paginate && includeJobCards && !jobCardsLite && !(minimal && excludeCompleted)) {
     const fetchBatches =
-      c.req.query("cards") === "overview" && !deptFilter ? fetchOverviewPOBatches : fetchMinimalPOBatches;
+      c.req.query("cards") === "overview" && !deptFilter && minimal ? fetchOverviewPOBatches : fetchPOBatches;
     const chunks = poListJson(
       fetchBatches(
         c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,

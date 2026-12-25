@@ -46,13 +46,8 @@ test("backend: GET /production-orders accepts a ?scope= token filter", () => {
     /companySOId IN \(\$\{scopePh\}\)[\s\S]*?consignmentOrderId IN \(\$\{scopePh\}\)/,
     "scope WHERE must include the SO/CO group ids",
   );
-  // The JC fetch MUST narrow to the returned POs for a scoped read, else the
-  // whole-org JC scan defeats the perf win.
-  assert.match(
-    ROUTE,
-    /if \(hasFilter \|\| hasScope\)/,
-    "the po-id-narrowed JC branch must trigger for hasScope",
-  );
+  // That a scoped read asks only for the returned orders' cards is run in
+  // tests/production-full-list-stream.test.mjs.
   // Scoped reads bypass the list caches (targeted + must be fresh).
   const i = ROUTE.indexOf("if (scopeTokens && scopeTokens.length > 0)");
   assert.ok(i >= 0, "scoped early-return must exist");
