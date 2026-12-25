@@ -162,6 +162,7 @@ const EXCLUSION_REASONS = [
   /^runs an agent now, and that is not only suggestions/,
   /^rewrites the note's items and invoice allocations whole/,
   /^no ERP screen calls it/,
+  /^an old way that no longer saves anything, or a test/,
 ];
 
 test("exclusions: every never entry carries one of the known security reasons", () => {
@@ -174,6 +175,9 @@ test("exclusions: every never entry carries one of the known security reasons", 
     ["POST", "/api/mcp-admin/me/approvals/mcpa_0/approve"],
     ["POST", "/api/mcp-admin/me/approvals/mcpa_0/reject"],
     ["PUT", "/api/kv-config/anything"],
+    ["POST", "/api/fabrics"],
+    ["POST", "/api/payroll"],
+    ["POST", "/api/mail-center/test-inject"],
   ]) assert.equal(ch.matchRoute(m, p)?.route.tier, "never", `${m} ${p}`);
 });
 
