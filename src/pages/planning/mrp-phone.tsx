@@ -209,7 +209,7 @@ export function MrpPhone(p: Props) {
       )}
       <div className="flex gap-2" role="group" aria-label="Which materials">
         <button type="button" className={chip(p.onlyShort)} aria-pressed={p.onlyShort} onClick={() => p.setOnlyShort(true)}>To order {p.shortCount}</button>
-        <button type="button" className={chip(!p.onlyShort)} aria-pressed={!p.onlyShort} onClick={() => p.setOnlyShort(false)}>All {p.allCount}</button>
+        <button type="button" className={chip(!p.onlyShort)} aria-pressed={!p.onlyShort} onClick={() => p.setOnlyShort(false)}>Show all {p.allCount}</button>
       </div>
       {p.cards.map((c) => <Card key={c.id} card={c} />)}
       {p.cards.length === 0 && <div className="py-8 text-center text-sm text-[#6B7280]">{p.allCount ? "Nothing to order here." : "Nothing matches, or no open production order needs material."}</div>}

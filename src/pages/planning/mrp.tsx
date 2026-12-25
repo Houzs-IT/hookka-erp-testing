@@ -750,7 +750,7 @@ export default function MRPPage() {
               orderBy: short && r.wFirstOrderBy ? dmy(r.wFirstOrderBy) : "",
               orderByPast: short && !!r.wFirstOrderBy && r.wFirstOrderBy < todayIso(),
               orders: r.lines.length === 1 ? r.lines[0].poNo : `${r.lines.length} orders`,
-              supplier: r.mainSupplier ?? "No supplier set",
+              supplier: `Main supplier: ${r.mainSupplier ?? "not set"}`,
               ticked: shortKeys.length > 0 && shortKeys.every((k) => sel.has(k)),
               onTick: shortKeys.length ? () => toggleKeys(shortKeys, !shortKeys.every((k) => sel.has(k))) : null,
               details: [
