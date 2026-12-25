@@ -445,9 +445,9 @@ function PeoplePicker({ people, value, exclude, onChange }: { people: Person[]; 
   const tree = useMemo(() => directoryTree(people.filter((p) => p.key !== exclude)), [people, exclude]);
   const own = people.find((x) => x.key === exclude);
   const [companyName, setCompanyName] = useState(() => (own && tree.some((t) => t.company === own.company) ? own.company : tree[0]?.company ?? ""));
-  const comp = tree.find((t) => t.company === companyName) ?? tree.at(0);
+  const comp = tree.find((t) => t.company === companyName) ?? tree[0];
   const [dept, setDept] = useState(() => own?.department ?? "");
-  const dep = comp?.departments.find((x) => x.name === dept) ?? comp?.departments.at(0);
+  const dep = comp?.departments.find((x) => x.name === dept) ?? comp?.departments[0];
   if (!comp) return <p className="text-text-tertiary">No one in the staff list yet.</p>;
   const inDept = dep?.people ?? [];
   const allOn = inDept.length > 0 && inDept.every((p) => value.includes(p.key));
@@ -533,7 +533,7 @@ function FindTime({ d: draft, rooms, people, meetings, now, onPick }: { d: Draft
             <div className="flex flex-wrap gap-1.5">
               {slots.slice(0, open === day ? 99 : 6).map((s) => (
                 <button key={s.t} type="button" title={s.rooms.map((r) => r.name).join(", ")} className={cn(chip(s.t === draft.start), "whitespace-nowrap")}
-                  onClick={() => onPick(s.t, s.t + durationMs, (s.rooms.find((r) => r.id === draft.roomId) ?? s.rooms.at(0))?.id ?? null)}>
+                  onClick={() => onPick(s.t, s.t + durationMs, (s.rooms.find((r) => r.id === draft.roomId) ?? s.rooms[0])?.id ?? null)}>
                   {fmtRange(s.t, s.t + durationMs)}<span className="font-normal text-text-tertiary">{s.rooms.length ? `${s.rooms.length} ${s.rooms.length === 1 ? "room" : "rooms"}` : "no room"}</span>
                 </button>
               ))}

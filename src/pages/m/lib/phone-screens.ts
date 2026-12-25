@@ -90,7 +90,7 @@ export function phoneScreenFor(pathname: string, search = ""): string | null {
     const tab = q.get("tab") ?? "overview";
     const pv = q.get("pv");
     if (tab === "payments" && pv && pv !== "." && pv !== "..") return `/m/finance/vouchers/${encodeURIComponent(pv)}`;
-    return Object.hasOwn(ACCOUNTING_SCREENS, tab) ? ACCOUNTING_SCREENS[tab] : null;
+    return Object.prototype.hasOwnProperty.call(ACCOUNTING_SCREENS, tab) ? ACCOUNTING_SCREENS[tab] : null;
   }
   if (path === "/it-support") {
     const ticket = q.get("ticket");
@@ -108,7 +108,7 @@ export function phoneScreenFor(pathname: string, search = ""): string | null {
   const planTab = path === "/planning" ? q.get("tab") : null;
   if (planTab === "tracker" || planTab === "capacity") return `/m/planning?tab=${planTab}`;
 
-  if (Object.hasOwn(LIST_SCREENS, path)) return LIST_SCREENS[path];
+  if (Object.prototype.hasOwnProperty.call(LIST_SCREENS, path)) return LIST_SCREENS[path];
   for (const [re, to] of RECORD_SCREENS) {
     const m = re.exec(path);
     if (m) return to(m[1]);
