@@ -49,6 +49,8 @@ export const isWorkOrderDept = (d: string): boolean => d in SPARE_DEPT_NAMES;
 
 const chunks = <T,>(list: T[], n: number): T[][] =>
   Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
+const isDate = (v: string): boolean =>
+  /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
 const marks = (list: unknown[]): string => list.map(() => "?").join(",");
 const isClash = (e: unknown): boolean =>
   /unique|duplicate|check constraint/i.test(e instanceof Error ? e.message : String(e));
@@ -89,11 +91,12 @@ export async function createWorkOrder(
   if (!["MRP", "SCHEDULE", "MANUAL"].includes(body.source)) return bad("source must be MRP, SCHEDULE or MANUAL.");
   if (!Array.isArray(lines) || lines.length === 0) return bad("Add at least one line.");
   if (lines.length > MAX_REQUEST_LINES) return bad(`Order at most ${MAX_REQUEST_LINES} lines at once.`);
-  if (body.dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(body.dueDate)) return bad("The due date must be YYYY-MM-DD.");
+  if (body.dueDate && !isDate(body.dueDate)) return bad("The production date is not a real date. Pick it again.");
   await ensureStockOrderSchema(db as unknown as Parameters<typeof ensureStockOrderSchema>[0]);
   await ensureWorkOrderTables(db);
 
-  const requestJson = JSON.stringify({ dept, source: body.source, markSent: !!body.markSent, dueDate: body.dueDate ?? null, lines });
+  // stockQty follows what the screen showed last, so a retry may carry another one.
+  const requestJson = JSON.stringify({ dept, source: body.source, markSent: !!body.markSent, dueDate: body.dueDate ?? null, lines: lines.map((l) => l && { ...l, stockQty: undefined }) });
   const replay = async (): Promise<CreateOutcome | null> => {
     const seen = await db
       .prepare("SELECT request_json, result_json FROM work_orders WHERE org_id = ? AND request_id = ?")
@@ -142,6 +145,12 @@ export async function createWorkOrder(
       // again and skipped. A quantity is not: the cards it meant are gone, and
       // trying again would quietly make extra pieces instead.
       if (picksByNeed || attempt >= 3) {
+        // Planned again only to say why: the other order can be named now.
+        const now = await planLines(db, orgId, dept, lines);
+        if (now.errors.length > 0) {
+          const n = new Set(now.errors.map((e) => e.line)).size;
+          return bad(`${plural(n, "line")} need${n === 1 ? "s" : ""} fixing. Nothing was saved.`, now.errors, 409);
+        }
         return bad("Some of these pieces were just put on another production order or changed. Nothing was saved. Reload and try again.", [], 409);
       }
     }
@@ -266,6 +275,14 @@ async function planLines(
           (n > 0 ? `Orders are waiting for ${n} only.` : "No order is waiting for this piece."));
         continue;
       }
+      if (l.needKey && left > (Number(l.stockQty) || 0)) {
+        // Read again here, not from the screen: another planner may have been first.
+        const first = await orderHolding(db, orgId, l.needKey);
+        const n = qty - left;
+        const still = n > 0 ? `only ${n} ${n === 1 ? "is" : "are"} still to make for orders` : "no order is waiting for more";
+        err("qty", `${first ? `${first} already has some of these pieces` : "The orders changed"}: ${still}. Check the quantity and create again.`);
+        continue;
+      }
       catalog ??= await loadSpareCatalog(db, orgId);
       config ??= await loadSpareVariantConfig(db);
       const built = await buildStock(db, { dept, qty: left, spec, sample, specials, catalog, config, departments });
@@ -297,6 +314,22 @@ async function planLines(
     errors.push({ line: 1, field: "line", message: `One production order holds at most ${MAX_WORK_ORDER_CARDS} job cards. Split it.` });
   }
   return { lines: all, skipped, errors, departments };
+}
+
+/** The newest production order with unfinished pieces of this need line. */
+async function orderHolding(db: D1Database, orgId: string, needKey: string): Promise<string> {
+  const row = await db
+    .prepare(
+      `SELECT o.order_no FROM work_order_lines l
+         JOIN work_orders o ON o.id = l.work_order_id
+         JOIN work_order_cards w ON w.work_order_id = l.work_order_id AND w.line_no = l.line_no AND w.active = 1
+         JOIN job_cards jc ON jc.id = w.job_card_id
+        WHERE o.org_id = ? AND l.line_key = ? AND jc.status NOT IN ('COMPLETED', 'TRANSFERRED', 'CANCELLED')
+        ORDER BY o.created_at DESC LIMIT 1`,
+    )
+    .bind(orgId, needKey)
+    .first<Row>();
+  return row ? str(col(row, "order_no")) : "";
 }
 
 type ExactCard = { card: NeedCard; order: NeedOrder; orderNo: string | null };

@@ -19,7 +19,7 @@ import {
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { usePermissions } from "@/lib/use-permission";
 import { canMakeStock } from "@/lib/work-order-code";
-import { shareLines, splitLines, toMakeUpTo } from "@/lib/work-order-split";
+import { shareLines, splitLines, spreadStock, toMakeUpTo } from "@/lib/work-order-split";
 import { DEPTS, TOUCHED, createOrder, deptLabel, dmy, type CreateLine, type NeedOrder, type NeedResponse, type NeedRow } from "./shared";
 import type { WorkOrderMaterialsResult } from "@/lib/work-order-types";
 
@@ -111,13 +111,16 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
   // A line leaves the list once everything it needs is ordered or in stock.
   const [showAll, setShowAll] = useState(false);
   const allRows = useMemo<Row[]>(() => (data?.data ?? []).map((r) => ({ ...r, nowQty: toMakeUpTo(r, upTo), ordersText: [...new Set(r.orders.map((o) => o.poNo))].join(", ") })), [data, upTo]);
-  const rows = useMemo(() => (showAll ? allRows : allRows.filter((r) => r.nowQty > 0)), [allRows, showAll]);
+  // A row with a typed count never leaves the list: it would be created unseen.
+  const rows = useMemo(() => (showAll ? allRows : allRows.filter((r) => r.nowQty > 0 || !!typed[`${dept}|${r.key}`]?.qty.trim())), [allRows, showAll, typed, dept]);
   const covered = allRows.filter((r) => r.nowQty === 0).length;
+  // Still to make as the list says now; for another department, as last seen.
+  const toMakeOf = (t: Typed): number => (t.dept === dept ? (data?.data?.find((r) => r.key === t.key)?.toMakeQty ?? t.toMake) : t.toMake);
   const problem = (t: Typed | undefined): string => {
     if (!t?.qty.trim()) return "";
     const n = whole(t.qty);
     if (n === null) return "Whole number";
-    return !canMakeStock(t.dept) && n > t.toMake ? `At most ${t.toMake}: ${deptLabel(t.dept)} follows the order` : "";
+    return !canMakeStock(t.dept) && n > toMakeOf(t) ? `At most ${toMakeOf(t)}: ${deptLabel(t.dept)} follows the order` : "";
   };
   const extraProblem = (x: Extra): string => {
     if (!catalog) return "Loading…";
@@ -132,7 +135,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
   const sum = (ps: Typed[], xs: Extra[]) => ps.reduce((n, t) => n + Number(t.qty), 0) + xs.reduce((n, x) => n + (whole(x.qty) ?? 0), 0);
   const here = picked.filter((t) => t.dept === dept);
   const total = sum(picked, allExtras);
-  const toStock = here.reduce((n, t) => n + Math.max(0, Number(t.qty) - t.toMake), 0) + sum([], extras);
+  const toStock = here.reduce((n, t) => n + Math.max(0, Number(t.qty) - toMakeOf(t)), 0) + sum([], extras);
   const plan = DEPTS.map(([code]) => ({ code, pieces: sum(picked.filter((t) => t.dept === code), allExtras.filter((x) => x.dept === code)) })).filter((d) => d.pieces > 0);
   useNavGuard(total > 0 && !saving, "The production order is not created yet. Leave without creating it?");
   // Opened once the counts are cleared, or the guard above would stop it.
@@ -145,7 +148,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
   }, [created, navigate]);
 
   const linesOf = (code: string): CreateLine[] => [
-    ...picked.filter((t) => t.dept === code).map((t) => ({ needKey: t.key, qty: Number(t.qty) })),
+    ...picked.filter((t) => t.dept === code).map((t) => ({ needKey: t.key, qty: Number(t.qty), stockQty: Math.max(0, Number(t.qty) - toMakeOf(t)) })),
     ...allExtras.filter((x) => x.dept === code).map((x) => ({ pick: wipLine(x.pick), qty: Number(x.qty) })),
   ];
   // The check is about exactly these pieces: gone as soon as one changes.
@@ -175,7 +178,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
   // A row shared between people goes on that many orders, each with its barcode.
   const jobs = plan.flatMap(({ code }) =>
     shareLines(linesOf(code).map((line) => ({ line, into: (line.needKey && typed[`${code}|${line.needKey}`]?.into) || 1 })))
-      .flatMap((g) => splitLines(g, whole(split) ?? 0)).map((lines) => ({ code, lines })));
+      .flatMap((g) => splitLines(g, whole(split) ?? 0)).reduce(spreadStock(linesOf(code)), []).map((lines) => ({ code, lines })));
 
   /** Takes what was just ordered off the typed counts. */
   function ordered(code: string, lines: CreateLine[]) {
@@ -194,7 +197,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
     for (const { code, lines } of jobs) {
       if (stopped.has(code)) continue;
       const input = { dept: code, source, markSent, ...(dueDate ? { dueDate } : {}), lines };
-      const body = JSON.stringify(input);
+      const body = JSON.stringify(input, (k, v) => (k === "stockQty" ? undefined : v));
       if (!sent.current.has(body)) sent.current.set(body, crypto.randomUUID());
       const j = await createOrder({ ...input, requestId: sent.current.get(body)! });
       if (!j.success || !j.data?.id) {
@@ -210,7 +213,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
     for (const p of TOUCHED) invalidateCachePrefix(p);
     if (done.length) toast.success(`${done.map((d) => d.orderNo).join(", ")} created.`);
     if (failed.length) { toast.error(failed.join(" ")); refresh(); return; }
-    setCreated(done.length === 1 ? `/production/orders/${done[0].id}` : `/production/orders?new=${done.length}-${done[0].id}`);
+    setCreated(done.length === 1 ? `/production/orders/${done[0].id}` : `/production/orders?new=${done.map((d) => d.id).join(",")}`);
   }
 
   const columns: Column<Row>[] = [
@@ -218,6 +221,8 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
       <button type="button" className="text-left text-sm font-medium text-[#1F1D1B] hover:underline" aria-expanded={open === r.key} onClick={() => setOpen(open === r.key ? null : r.key)}>{r.wipCode}</button>
     ) },
     { key: "model", label: "Model", width: "90px", sortable: true },
+    { key: "category", label: "Category", width: "95px", sortable: true },
+    { key: "partName", label: "Part", width: "130px", sortable: true },
     { key: "special", label: "Special order", width: "150px", sortable: true, render: (_v, r) => <span className="text-xs font-medium text-[#9A3A2D]">{r.special}</span> },
     { key: "sizeLabel", label: "Size", width: "80px", sortable: true },
     { key: "fabricCode", label: "Fabric", width: "110px", sortable: true, defaultHidden: allowStock },

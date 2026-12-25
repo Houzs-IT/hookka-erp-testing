@@ -37,7 +37,7 @@ export type BatchActionToolbarProps = {
   onApplyPic: () => void;
   // Puts the selected cards on one production order (also cards that were
   // already marked Sent before production orders existed).
-  onProductionOrder?: () => void;
+  onProductionOrder?: (productionDate: string) => void;
   // Gives the selected rows finished pieces of later orders.
   onSwap?: () => void;
 };
@@ -52,6 +52,7 @@ export function BatchActionToolbar({
   onProductionOrder,
   onSwap,
 }: BatchActionToolbarProps) {
+  const [productionDate, setProductionDate] = useState("");
   if (count === 0) return null;
   const hrs = (prodTimeTotalMin / 60).toFixed(1);
   return (
@@ -69,7 +70,10 @@ export function BatchActionToolbar({
         </div>
       )}
       <div className="flex-1" />
-      {onProductionOrder && <Button size="sm" variant="outline" onClick={onProductionOrder} title="Open one production order for the selected rows">
+      {onProductionOrder && <label className="flex items-center gap-1 text-[11px] text-[#5A4500]">Production date
+        <input type="date" value={productionDate} onChange={(e) => setProductionDate(e.target.value)} className="h-8 w-36 rounded-md border border-[#D8D1C3] bg-white px-2 text-xs" />
+      </label>}
+      {onProductionOrder && <Button size="sm" variant="outline" onClick={() => onProductionOrder(productionDate)} title="Open one production order for the selected rows">
         <ClipboardList className="h-3.5 w-3.5 mr-1" /> Create Production Order
       </Button>}
       {onSwap && <Button size="sm" variant="outline" onClick={onSwap} title="Give the selected rows a finished piece of a later order">

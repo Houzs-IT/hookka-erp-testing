@@ -4,7 +4,7 @@
 // window opened after a server call is blocked by the browser.
 import { barcodeDataUrl } from "@/lib/barcode-image";
 import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
-import { createOrder } from "@/pages/work-orders/shared";
+import { createOrder, whyNot } from "@/pages/work-orders/shared";
 import type { WorkOrderNumbers } from "@/lib/work-order-types";
 
 export const ORDER_NO_SLOT = '<div id="order-no" style="text-align:right;font-weight:700"></div>';
@@ -31,7 +31,7 @@ export async function linkPrintToOrder(w: Window | null, input: { dept: string; 
   let orders: { orderNo: string; barcode: string }[] = [];
   if (PRODUCTION_ORDERS_ON && input.sendIds.length) {
     const j = await createOrder({ requestId: input.requestId, dept: input.dept, source: "SCHEDULE", markSent: true, lines: [{ jobCardIds: input.sendIds }] });
-    result = j.success ? { ok: true, orderNo: j.data?.orderNo ?? null, alsoSent: j.data?.alsoSent ?? [] } : { ok: false, error: j.error ?? "The production order was not created." };
+    result = j.success ? { ok: true, orderNo: j.data?.orderNo ?? null, alsoSent: j.data?.alsoSent ?? [] } : { ok: false, error: whyNot(j) };
   }
   if (!w) return result;
   try {
@@ -41,16 +41,22 @@ export async function linkPrintToOrder(w: Window | null, input: { dept: string; 
   if (w.closed) return result;
   const slot = w.document.getElementById("order-no");
   if (slot) {
-    if (!result.ok) slot.textContent = "NOT SENT: no production order was created";
+    if (!result.ok) slot.textContent = `NOT SENT: no production order was created. ${result.error}`;
     else {
       slot.textContent = orders.length ? `Production order: ${orders.map((o) => o.orderNo).join(", ")}` : "";
-      if (orders.length === 1) {
+      // Every order gets its barcode; with several, its number stands above it.
+      const images = orders.map((o) => {
+        const box = w.document.createElement("span");
+        box.style.cssText = "display:inline-block;margin:4px 0 0 24px;text-align:right";
+        if (orders.length > 1) box.textContent = o.orderNo;
         const img = w.document.createElement("img");
-        img.src = barcodeDataUrl(orders[0].barcode);
-        img.style.cssText = "display:block;margin-left:auto;width:220px;height:40px";
-        slot.appendChild(img);
-        await img.decode().catch(() => undefined);
-      }
+        img.src = barcodeDataUrl(o.barcode);
+        img.style.cssText = "display:block;width:220px;height:40px";
+        box.appendChild(img);
+        slot.appendChild(box);
+        return img;
+      });
+      await Promise.all(images.map((img) => img.decode().catch(() => undefined)));
     }
   }
   (w as Window & { __ready?: boolean }).__ready = true;
