@@ -1,3 +1,4 @@
+import { serverWords } from "@/lib/humanize-error";
 import { useCallback, useMemo, useState } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -294,7 +295,7 @@ function EntryTab({
         });
         if (!res.ok) {
           const body = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(body?.error || `HTTP ${res.status}`);
+          throw new Error(serverWords(body?.error, res.status));
         }
       }
       invalidateCachePrefix("/api/stock-value");

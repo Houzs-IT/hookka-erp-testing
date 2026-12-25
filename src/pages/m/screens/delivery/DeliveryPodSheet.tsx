@@ -18,6 +18,7 @@
 // reached the server. It used to send raw photoDataUrls with no server time.
 // "Captured by" is stamped by the server from the signed-in user.
 // ===========================================================================
+import { httpWords } from "@/lib/humanize-error";
 import { useRef, useState } from "react";
 import { Camera, PenLine, RotateCcw, X } from "lucide-react";
 import type { ProofOfDelivery } from "@/types";
@@ -136,7 +137,7 @@ export function DeliveryPodSheet({ open, doId, doNo, onClose, onSubmit, subtitle
       const res = await fetch(photosUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dataUrl }) });
       const body = await readJson(res);
       if (!res.ok || !body || body.success === false) {
-        const msg = (body?.error as string) || `Upload failed (HTTP ${res.status})`;
+        const msg = (body?.error as string) || `Upload failed. ${httpWords(res.status)}`;
         setTiles((prev) => patchTile(prev, key, { status: "failed", error: msg }));
         return;
       }

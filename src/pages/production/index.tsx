@@ -1,3 +1,4 @@
+import { httpWords, serverWords } from "@/lib/humanize-error";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
 import { savedJcIds } from "@/lib/bulk-patch-result";
 import { usePermissions } from "@/lib/use-permission";
@@ -2442,7 +2443,7 @@ export default function ProductionPage({
             body: JSON.stringify({ jobCardId: d.jcId, ...d.patch }),
           });
           if (res.ok) return { success: true, attemptsUsed, permanent: false };
-          let msg = `HTTP ${res.status}`;
+          let msg = httpWords(res.status);
           try {
             const body = (await res.json()) as { error?: string } | null;
             if (body && typeof body.error === "string") msg = body.error;
@@ -2851,7 +2852,7 @@ export default function ProductionPage({
           const body = (await res
             .json()
             .catch(() => ({}))) as { error?: string };
-          throw new Error(body?.error || `HTTP ${res.status}`);
+          throw new Error(serverWords(body?.error, res.status));
         }
       } catch (err) {
         // Roll back optimistic update.
@@ -3413,7 +3414,7 @@ export default function ProductionPage({
         toast.error(
           j.missingPermission
             ? "Save failed — you don't have permission to make this change. Nothing was saved."
-            : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+            : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
         );
         return;
       }
@@ -3477,7 +3478,7 @@ export default function ProductionPage({
             }),
         );
         Promise.allSettled(promises).then(() => {
-          if (errMsg) toast.error(`Save failed (${errMsg})`);
+          if (errMsg) toast.error(`Save failed. ${errMsg}`);
           else if (okCount > 0) toast.success("Date updated");
         });
       },
@@ -5158,7 +5159,7 @@ export default function ProductionPage({
         | { success?: boolean; data?: ProductionOrder[] }
         | null;
       if (!response.ok || !body?.success || !Array.isArray(body.data)) {
-        throw new Error(`Loading production orders for Fibre stickers failed (HTTP ${response.status})`);
+        throw new Error(`Loading production orders for Fibre stickers failed. ${httpWords(response.status)}`);
       }
       const ordersInScope = body.data.filter((order) =>
         isOrderInFibreStickerScope(order, fibrePoNos, fibreSalesOrderNos),
@@ -7757,7 +7758,7 @@ export default function ProductionPage({
               toast.error(
                 j.missingPermission
                   ? "Save failed — you don't have permission to make this change. Nothing was saved."
-                  : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+                  : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
               );
               return;
             }
@@ -7857,7 +7858,7 @@ export default function ProductionPage({
               toast.error(
                 j.missingPermission
                   ? "Save failed — you don't have permission to make this change. Nothing was saved."
-                  : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+                  : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
               );
               return;
             }
@@ -7924,7 +7925,7 @@ export default function ProductionPage({
               toast.error(
                 j.missingPermission
                   ? "Save failed — you don't have permission to make this change. Nothing was saved."
-                  : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+                  : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
               );
               return;
             }
@@ -7995,7 +7996,7 @@ export default function ProductionPage({
                 body: JSON.stringify({ name: args.name, jobCardIds }),
                 credentials: "include",
               });
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              if (!res.ok) throw new Error(httpWords(res.status));
               toast.success(`Saved ${jobCardIds.length} job card${jobCardIds.length === 1 ? "" : "s"} into "${args.name}".`);
             } else {
               const res = await fetch(`/api/production-folders/${encodeURIComponent(args.folderId)}/add-jcs`, {
@@ -8004,7 +8005,7 @@ export default function ProductionPage({
                 body: JSON.stringify({ jobCardIds }),
                 credentials: "include",
               });
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              if (!res.ok) throw new Error(httpWords(res.status));
               const folder = folderList.find((f) => f.id === args.folderId);
               toast.success(`Added ${jobCardIds.length} job card${jobCardIds.length === 1 ? "" : "s"} to "${folder?.name ?? "folder"}".`);
             }
@@ -9641,7 +9642,7 @@ export default function ProductionPage({
             };
             const bad = (j.results || []).filter((x) => !x.success);
             if (!res.ok) {
-              toast.error(`Unlock failed — ${j.error ?? `error ${res.status}`}.`);
+              toast.error(`Unlock failed. ${serverWords(j.error, res.status)}`);
             } else if (bad.length > 0) {
               toast.error(`${bad.length} still failed: ${bad[0].error ?? "unknown"}`);
             } else {

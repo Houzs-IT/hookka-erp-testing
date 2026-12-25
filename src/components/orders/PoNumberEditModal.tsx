@@ -4,6 +4,7 @@
 // HK-0207 item lock on confirmed orders does not apply.
 // Mount it only while open so the input starts from the current number.
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -49,7 +50,7 @@ export function PoNumberEditModal({ open, endpoint, currentPoNumber, onClose, on
     }
     setSaving(false);
     if (!res.ok || !data?.success) {
-      setErrMsg(data?.error || `Failed to update the PO number (HTTP ${res.status}).`);
+      setErrMsg(serverWords(data?.error, res.status, "Failed to update the PO number"));
       return;
     }
     onSaved();

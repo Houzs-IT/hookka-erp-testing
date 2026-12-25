@@ -8,6 +8,7 @@
 // Backend: /api/announcements (admin, auth-gated via requirePermission). The
 // worker side reads /api/worker/announcements. See src/api/routes/announcements.ts.
 // ============================================================
+import { serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -553,10 +554,7 @@ export default function AnnouncementsPage() {
         } else {
           failed++;
           if (!failReason) {
-            const errMsg = (j as { error?: string } | null)?.error;
-            failReason = errMsg
-              ? `${errMsg} (${res.status})`
-              : `HTTP ${res.status}`;
+            failReason = serverWords((j as { error?: string } | null)?.error, res.status);
           }
         }
       }

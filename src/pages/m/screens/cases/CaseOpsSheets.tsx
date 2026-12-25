@@ -18,6 +18,7 @@
 //  FilesSheet        /api/files with resourceType SERVICE_CASE (the existing
 //                    mobile attachment store; separate from issue photos).
 // ===========================================================================
+import { serverWords, httpWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState } from "react";
 import { FileText, Info, Paperclip, Plus, TriangleAlert, Check } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -105,7 +106,7 @@ function LegacyOrderInner({ onClose, c, onCreated }: { onClose: () => void; c: S
     const id = r.body?.data?.id;
     if (!r.ok || !id) {
       // 409 on an exchange mode = approval gate (server files / reports the request).
-      const m = r.error || `Couldn’t create the service order (HTTP ${r.status}). Nothing was created.`;
+      const m = r.error || `The service order was not created. ${httpWords(r.status)}`;
       if (r.status === 409) setWarn(m); else setErr(m);
       return;
     }
@@ -236,7 +237,7 @@ function IssuePartInner({ onClose, c, onDone }: { onClose: () => void; c: Servic
     });
     if (!r.ok) {
       setBusy(false);
-      return setResult({ tone: "err", title: "Couldn’t issue the part", text: `${r.error || `HTTP ${r.status}`} — nothing was deducted. Try again.` });
+      return setResult({ tone: "err", title: "Couldn’t issue the part", text: `${serverWords(r.error, r.status)} — nothing was deducted. Try again.` });
     }
     // Stock is committed. Append to the case log best-effort, like desktop —
     // but TELL the operator if that part fails (desktop swallows it).
@@ -357,7 +358,7 @@ function FilesInner({ onClose, c, canUpload }: { onClose: () => void; c: Service
       fd.append("resourceId", c.id);
       const resp = await fetch("/api/files", { method: "POST", body: fd, credentials: "include" });
       const json = (await resp.json().catch(() => ({}))) as { success?: boolean; error?: string };
-      if (!resp.ok || !json.success) setErr(json.error || `Upload failed (${resp.status}). Files over 50 MB or of an unsupported type are refused. Nothing was added.`);
+      if (!resp.ok || !json.success) setErr(serverWords(json.error, resp.status, "Nothing was added. A file may be up to 50 MB: a photo, PDF or office file"));
       else refreshOne(url);
     } catch (e) {
       setErr((e as Error).message || "Upload failed. Nothing was added.");

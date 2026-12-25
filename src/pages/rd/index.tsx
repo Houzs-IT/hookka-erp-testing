@@ -1,3 +1,4 @@
+import { httpWords } from "@/lib/humanize-error";
 import { useState, useCallback, useEffect, useMemo } from "react";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
@@ -1403,7 +1404,7 @@ export default function RDPage() {
           method: "POST",
         });
         if (!res.ok) {
-          let errMsg = `Failed to start project (HTTP ${res.status})`;
+          let errMsg = `Failed to start project. ${httpWords(res.status)}`;
           try {
             const body = (await res.json()) as { error?: string };
             if (body?.error) errMsg = body.error;

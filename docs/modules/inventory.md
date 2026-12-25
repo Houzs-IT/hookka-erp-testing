@@ -60,8 +60,8 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 | `InventoryPage` | `src/pages/inventory/index.tsx:1050` | 3-tab grid host |
 | `StockBreakdownDrawer` | `src/pages/inventory/StockBreakdownDrawer.tsx` | The per-item panel — opened by a ROW CLICK on any tab |
 | `mergeRmReceipts` / `fgProductDetails` | `src/lib/stock-breakdown.ts` | RM lots+inbound-movements merge; the FG product-details field list |
-| `deriveWIPFromPO` | `src/pages/inventory/index.tsx:333` | Client WIP derivation across dept stages |
-| `mergeSofaWIPSets` | `src/pages/inventory/index.tsx:556` | Collapse sofa WIPs to one row per (SO, fabric) |
+| `deriveWIPFromPO` | `src/pages/inventory/index.tsx:341` | Client WIP derivation across dept stages |
+| `mergeSofaWIPSets` | `src/pages/inventory/index.tsx:564` | Collapse sofa WIPs to one row per (SO, fabric) |
 | `fgColumns` / `wipColumns` / `rmColumns` | `index.tsx:667 / 774 / 984` | Per-tab column defs |
 | `BatchEditRMDialog` | `index.tsx:3509` | Bulk RM edit dialog |
 | `GET /` (aggregate) | `src/api/routes/inventory.ts:190` | FG(0)/WIP/RM read |

@@ -84,7 +84,7 @@ test("scans become evidence: Scan attaches the receipts to the draft it made, th
 
 test("print bundle: every attachment or nothing; the window waits for images", () => {
   const conv = ui.slice(ui.indexOf("async function attachmentToPages("), ui.indexOf("function PvAttachmentsBlock("));
-  assert.match(conv, /throw new Error\(`\$\{a\.filename\}: could not be fetched/);
+  assert.match(conv, /throw new Error\(`\$\{a\.filename\} could not be opened/);
   assert.match(conv, /this image format cannot be printed here/);
   assert.match(conv, /cannot be printed`\);/);
   const bundle = ui.slice(ui.indexOf("const printPvBundle = async"), ui.indexOf("const handleSettle = async"));

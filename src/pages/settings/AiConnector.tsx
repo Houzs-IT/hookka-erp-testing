@@ -15,6 +15,7 @@
 //                   everyone's) and Usage & checks (Super Admin: stats, speed,
 //                   leak check, questions with no guide).
 // No capability of the earlier page was dropped; each moved into a tab.
+import { serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/ui/page-header";
@@ -134,7 +135,7 @@ function result(c: Call): { label: string; cls: string } {
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
   const j = (await r.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
-  if (!r.ok || !j || j.success === false) throw new Error(j?.error || `HTTP ${r.status}`);
+  if (!r.ok || !j || j.success === false) throw new Error(serverWords(j?.error, r.status));
   return j.data as T;
 }
 

@@ -12,6 +12,7 @@
 // Tabs = merged material groups (src/lib/mrp-groups.ts). Dates dd/mm/yyyy.
 // No KPI tiles (owner: 「这些不需要」).
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { Fragment, useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -243,7 +244,7 @@ export default function MRPPage() {
         setSel(new Set());
         invalidateCachePrefix("/api/mrp/plan");
       } else {
-        setRefreshError(json.error || `MRP calculation failed (HTTP ${res.status}).`);
+        setRefreshError(serverWords(json.error, res.status, "MRP calculation failed"));
       }
     } catch (err) {
       setRefreshError(err instanceof Error ? err.message : String(err));
@@ -414,7 +415,7 @@ export default function MRPPage() {
         setDialog({ kind: "stale", body: `These lines are no longer short — already ordered or now in stock:\n${((j.data as string[]) ?? []).map((x) => `• ${x}`).join("\n")}\nRefresh and tick again. Nothing was ordered.` });
         return;
       }
-      if (!res.ok || !j.success) throw new Error(j.error || `HTTP ${res.status}`);
+      if (!res.ok || !j.success) throw new Error(serverWords(j.error, res.status));
       const out = (j.data ?? {}) as { created?: { poNo: string; supplierName: string; lines: number }[]; mirrorErrors?: string[] };
       const created = (out.created ?? []).map((c) => `${c.poNo} ${c.supplierName} (${c.lines} line${c.lines === 1 ? "" : "s"})`);
       invalidateCachePrefix("/api/purchase-orders");
@@ -444,7 +445,7 @@ export default function MRPPage() {
         body: JSON.stringify({ leadTimes: leadEdit }),
       });
       const j = (await res.json()) as { success?: boolean; data?: Record<string, number>; error?: string };
-      if (!j.success || !j.data) throw new Error(j.error || `HTTP ${res.status}`);
+      if (!j.success || !j.data) throw new Error(serverWords(j.error, res.status));
       setLeadOverride(j.data);
       setDialog(null);
     } catch (err) {

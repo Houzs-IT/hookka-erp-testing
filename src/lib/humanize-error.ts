@@ -31,8 +31,8 @@ const GENERIC = "Something went wrong. Please try again.";
 function messageForStatus(status: number): string | null {
   if (status === 0)
     return "Network problem — please check your connection and try again.";
-  if (status === 401 || status === 403)
-    return "You're not allowed to do that. Try signing in again.";
+  if (status === 401) return "Please sign in again.";
+  if (status === 403) return codeSentence("Forbidden");
   if (status === 404)
     return "That item couldn't be found — it may have been removed.";
   if (status === 408 || status === 504)
@@ -47,6 +47,23 @@ function messageForStatus(status: number): string | null {
   if (status === 400 || status === 422)
     return "Some details aren't valid — please check them and try again.";
   return null;
+}
+
+/** What a status number means to the person, and what to do. */
+export const httpWords = (status: number): string => messageForStatus(status) ?? GENERIC;
+
+/** The browser's own words for "no answer came back". */
+const NO_ANSWER = /^(TypeError:\s*)?(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/i;
+export const isNoAnswer = (message: string): boolean => NO_ANSWER.test(message.trim());
+
+/**
+ * What a person reads when the server refuses: its own sentence when it wrote
+ * one, else what failed ("Save failed") and what to do about it.
+ */
+export function serverWords(said: unknown, status: number, what = ""): string {
+  const own = typeof said === "string" ? said.trim() : "";
+  if (own && (codeSentence(own) || !looksTechnical(own))) return humanizeError(own);
+  return `${what ? `${what}. ` : ""}${httpWords(status)}`;
 }
 
 // Statuses whose friendly line is MORE useful than a caller's generic fallback
@@ -100,9 +117,7 @@ function extract(err: unknown): { status?: number; candidate: string } {
       // EXACT browser network-failure messages (anchored, so a legit
       // "Failed to fetch the report" is NOT swallowed). Blank the candidate so
       // it routes to the friendly network line instead of being shown as-is.
-      /^(TypeError:\s*)?(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/i.test(
-        candidate.trim(),
-      )
+      isNoAnswer(candidate)
     ) {
       status = 0;
       candidate = "";

@@ -1,3 +1,4 @@
+import { serverWords } from "@/lib/humanize-error";
 import { useState, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -189,7 +190,7 @@ export default function WarehousePage() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let body: any = {};
       try { body = await res.json(); } catch { /* ignore */ }
-      throw new Error(body?.error || `${opts.method || "GET"} ${url} failed (HTTP ${res.status})`);
+      throw new Error(serverWords(body?.error, res.status));
     }
   }
 

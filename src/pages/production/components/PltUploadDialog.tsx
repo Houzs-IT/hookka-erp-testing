@@ -3,6 +3,7 @@
 // the same colour (one nesting job); the list shows before saving and cards
 // can be unticked. Sofa layouts are not uploaded here: they live in the CNC
 // template library. Metres = the "NNMTR" in the file name, editable.
+import { serverWords } from "@/lib/humanize-error";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
@@ -16,7 +17,7 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { dateStyle:
 async function api(url: string, init?: RequestInit): Promise<void> {
   const res = await fetch(url, init);
   const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-  if (!res.ok || body.success === false) throw new Error(body.error || `Request failed (HTTP ${res.status}).`);
+  if (!res.ok || body.success === false) throw new Error(serverWords(body.error, res.status, "Request failed"));
 }
 
 export function PltUploadButton(props: { rows: DeptRow[]; markers: Marker[]; onChanged: () => void }) {

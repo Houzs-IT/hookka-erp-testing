@@ -28,7 +28,7 @@ import {
 import { appOrigin } from "@/lib/app-origin";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { OrgChart } from "@/components/org-chart";
-import { humanizeError } from "@/lib/humanize-error";
+import { humanizeError, httpWords } from "@/lib/humanize-error";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { UserDetailDrawer, type DrawerUser } from "@/components/user-detail-drawer";
 import { UserPermissionsPanel } from "@/components/user-permissions-panel";
@@ -401,7 +401,7 @@ export default function UsersPage() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(next),
       });
-      if (!res.ok) throw new Error(`save failed (${res.status})`);
+      if (!res.ok) throw new Error(`save failed. ${httpWords(res.status)}`);
       setNewDeptName("");
       setAddDeptOpen(false);
       invalidateCachePrefix(`/api/kv-config/${ORG_DEPARTMENTS_KV_KEY}`);

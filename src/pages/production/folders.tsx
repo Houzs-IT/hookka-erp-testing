@@ -8,6 +8,7 @@
 // Per Wei Siang: delete MUST be available so a misclicked folder is easy to
 // remove. Delete only drops the folder row + folder_job_cards entries (the
 // underlying job_cards are NOT touched).
+import { httpWords } from "@/lib/humanize-error";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "@/components/ui/toast";
@@ -86,7 +87,7 @@ export default function ProductionFoldersPage() {
         headers: csrfHeaders(),
         credentials: "include",
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(httpWords(res.status));
       toast.success(`Deleted "${folder.name}".`);
       setFolders((prev) => prev.filter((f) => f.id !== folder.id));
     } catch (err) {
@@ -114,7 +115,7 @@ export default function ProductionFoldersPage() {
         body: JSON.stringify({ name }),
         credentials: "include",
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(httpWords(res.status));
       setFolders((prev) => prev.map((f) => (f.id === folder.id ? { ...f, name } : f)));
       setRenamingId(null);
       toast.success("Renamed.");
@@ -155,7 +156,7 @@ export default function ProductionFoldersPage() {
         method: "POST", headers: csrfHeaders(), credentials: "include",
         body: JSON.stringify({ name: trimmed, jobCardIds: [] }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(httpWords(res.status));
       toast.success(`Created folder "${trimmed}".`);
       await refresh();
     } catch (err) {

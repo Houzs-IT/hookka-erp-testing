@@ -10,6 +10,7 @@
 // POST /:id/remind scope=all deletes announcement_acks), so its confirmation
 // says so and the receipts reload from 0 of N afterwards.
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
@@ -92,7 +93,7 @@ function Detail({ a }: { a: Ann }) {
       const res = await fetch(path, init);
       const body = ((await res.json().catch(() => null)) ?? {}) as Record<string, unknown>;
       if (res.ok && body.success !== false) return { ok: true, body };
-      return { ok: false, error: String(body.error || `Request failed (${res.status})`) };
+      return { ok: false, error: serverWords(body.error, res.status, "Request failed") };
     } catch {
       return { ok: false, error: "Could not reach the server. Check your connection and try again." };
     }

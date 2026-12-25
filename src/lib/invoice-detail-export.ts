@@ -10,6 +10,7 @@
 // somewhere a test can reach them.
 // ---------------------------------------------------------------------------
 
+import { httpWords } from "./humanize-error";
 import {
   buildInvoiceDetailListingAoa,
   type InvoiceDetailDoc,
@@ -49,7 +50,7 @@ export type DetailExportDeps = {
 
 const defaultFetchJson = async (url: string): Promise<unknown> => {
   const res = await fetch(url, { credentials: "include" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new Error(httpWords(res.status));
   return res.json();
 };
 

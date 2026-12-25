@@ -7,6 +7,7 @@
 // A Purchase Invoice can also LINK one of its attached files as its source document (POST /api/purchase-invoices/:id/source-document,
 // purchase-invoices:update): linking the file that is already the source is a no-op, so the two steps (attach, link) can each be
 // repeated; replacing a DIFFERENT source needs `replace: true`, which only an explicit user action sends.
+import { serverWords } from "@/lib/humanize-error";
 import { uploadSourceDoc } from "@/lib/scan-queue-client";
 
 export type FileRow = { id: string; filename?: string; contentType?: string };
@@ -43,7 +44,7 @@ export async function linkSourceDocument(piId: string, fileId: string, replace =
       body: JSON.stringify(replace ? { fileId, replace: true } : { fileId }),
     });
     const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { unchanged?: boolean } } | null;
-    return res.ok && j?.success ? { ok: true, unchanged: !!j.data?.unchanged } : { ok: false, status: res.status, error: j?.error || `Failed (HTTP ${res.status})` };
+    return res.ok && j?.success ? { ok: true, unchanged: !!j.data?.unchanged } : { ok: false, status: res.status, error: serverWords(j?.error, res.status, "Failed") };
   } catch (e) {
     return { ok: false, status: 0, error: e instanceof Error ? e.message : "Network error" };
   }

@@ -5,7 +5,7 @@ import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { laborCostInclPayroll, loggedDayShare } from "@/lib/labor-cost-incl-payroll";
 import { isOutsourceWorker, sumOutsourceOffProduction } from "@/lib/labour-to-date";
 import { dailyPaidDayEntryCostsSen, dayTypedOt, payslipOtCostSen, premiumDayMults, workerDayEntryCostsSen } from "@/lib/labor-day-cost";
-import { humanizeError } from "@/lib/humanize-error";
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import {
@@ -1483,7 +1483,7 @@ function WorkingHoursTab({
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        punchToast.error(j?.error || `Couldn't save the punch (HTTP ${res.status}).`);
+        punchToast.error(serverWords(j?.error, res.status, "Couldn't save the punch"));
         return false;
       }
       invalidateCachePrefix("/api/attendance");
@@ -1549,7 +1549,7 @@ function WorkingHoursTab({
       });
       const j = (await res.json()) as { success?: boolean; data?: WorkingHourEntry; error?: string };
       if (!res.ok || !j.success || !j.data) {
-        throw new Error(j.error || `HTTP ${res.status}`);
+        throw new Error(serverWords(j.error, res.status));
       }
       patchRow(idx, {
         id: j.data.id,
@@ -2369,7 +2369,7 @@ function PublicHolidaysCard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(next),
       });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (!r.ok) throw new Error(httpWords(r.status));
       setDates(next);
     } catch (e) {
       alert(humanizeError(e, "Couldn't save. Please try again."));
@@ -2993,7 +2993,7 @@ function EmployeeMasterTab({
         const j = JSON.parse(result.body) as { error?: string };
         if (j.error) parsedErr = j.error;
       } catch { /* keep raw body */ }
-      toast.error(parsedErr || `Failed to update worker (HTTP ${result.status})`);
+      toast.error(parsedErr || `Failed to update worker. ${httpWords(result.status)}`);
     } else {
       toast.error(result.details);
     }
@@ -3017,7 +3017,7 @@ function EmployeeMasterTab({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ effectiveFrom, basicSalarySen: newSalarySen }),
       });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (!r.ok) throw new Error(httpWords(r.status));
       setSalaryChangePrompt(null);
       refreshWorkers();
       toast.success("Salary change recorded.");
@@ -3078,7 +3078,7 @@ function EmployeeMasterTab({
       if (!res.ok) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const body: any = await res.json().catch(() => ({}));
-        toast.error(body?.error || `Failed to delete employee (HTTP ${res.status})`);
+        toast.error(serverWords(body?.error, res.status, "Failed to delete employee"));
         return;
       }
       refreshWorkers();
@@ -7266,7 +7266,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const data: any = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(data?.error || `Failed to generate payslips (HTTP ${res.status})`);
+        toast.error(serverWords(data?.error, res.status, "Failed to generate payslips"));
       } else if (data.success) {
         fetchPayslips();
       } else {
@@ -7304,7 +7304,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const data: any = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(data?.error || `Failed to regenerate payslips (HTTP ${res.status})`);
+        toast.error(serverWords(data?.error, res.status, "Failed to regenerate payslips"));
       } else if (data.success) {
         toast.success("Payslips regenerated with current worker data.");
         fetchPayslips();
@@ -7328,7 +7328,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
       if (!res.ok) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const data: any = await res.json().catch(() => ({}));
-        toast.error(data?.error || `Failed to approve payslips (HTTP ${res.status})`);
+        toast.error(serverWords(data?.error, res.status, "Failed to approve payslips"));
       } else {
         // Approving posts the month's penalties — their status just changed.
         invalidateCachePrefix("/api/worker-penalties");
@@ -7363,7 +7363,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
       if (!res.ok) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const data: any = await res.json().catch(() => ({}));
-        toast.error(data?.error || `Failed to withdraw approval (HTTP ${res.status})`);
+        toast.error(serverWords(data?.error, res.status, "Failed to withdraw approval"));
       } else {
         toast.success("Approval withdrawn. The month is editable again.");
         invalidateCachePrefix("/api/worker-penalties");
@@ -8751,7 +8751,7 @@ function DepartmentsManager({
         body: JSON.stringify(draft),
       });
       const j = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !j.success) throw new Error(j.error || `HTTP ${res.status}`);
+      if (!res.ok || !j.success) throw new Error(serverWords(j.error, res.status));
       toast.success(`Created ${draft.code}`);
       setCreating(false);
       setDraft({ code: "", name: "", shortName: "", sequence: draft.sequence + 1, color: "#6B7280", isProduction: false });
@@ -8785,7 +8785,7 @@ function DepartmentsManager({
         }),
       });
       const j = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !j.success) throw new Error(j.error || `HTTP ${res.status}`);
+      if (!res.ok || !j.success) throw new Error(serverWords(j.error, res.status));
       toast.success(`Updated ${editDraft.code}`);
       setEditingId(null);
       setEditDraft(null);
@@ -8817,7 +8817,7 @@ function DepartmentsManager({
         toast.error(`${d.code} still has ${j.workerCount ?? "some"} worker(s) assigned — reassign them first`);
         return;
       }
-      if (!res.ok || !j.success) throw new Error(j.error || `HTTP ${res.status}`);
+      if (!res.ok || !j.success) throw new Error(serverWords(j.error, res.status));
       toast.success(`Deleted ${d.code}`);
       invalidateCachePrefix("/api/departments");
       refresh();
@@ -9304,7 +9304,7 @@ function LaborCostTab({
         };
         error?: string;
       };
-      if (!r.ok || !j.success) throw new Error(j.error || `settle ${r.status}`);
+      if (!r.ok || !j.success) throw new Error(serverWords(j.error, r.status));
       const d = j.data;
       if (d) {
         setSettleResult(
@@ -11303,7 +11303,7 @@ function AdvancesTab({ workers }: { workers: Worker[] }) {
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        toast.error(data?.error || `Failed to update advance (HTTP ${res.status})`);
+        toast.error(serverWords(data?.error, res.status, "Failed to update advance"));
       } else {
         setEditingId(null);
         reload();
@@ -11329,7 +11329,7 @@ function AdvancesTab({ workers }: { workers: Worker[] }) {
     const res = await fetch(`/api/employee-advances/${a.id}`, { method: "DELETE" });
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) {
-      toast.error(data?.error || `Failed to delete advance (HTTP ${res.status})`);
+      toast.error(serverWords(data?.error, res.status, "Failed to delete advance"));
       return;
     }
     reload();
@@ -11933,7 +11933,7 @@ function AttendanceTab({
       body: JSON.stringify(patch),
     });
     const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-    return res.ok && j?.success ? null : j?.error || `HTTP ${res.status}`;
+    return res.ok && j?.success ? null : serverWords(j?.error, res.status);
   };
   const afterTimes = () => {
     invalidateCachePrefix("/api/attendance");

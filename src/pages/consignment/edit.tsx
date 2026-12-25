@@ -1,4 +1,5 @@
 ﻿import { useState, useEffect, useMemo, useRef } from "react";
+import { httpWords } from "@/lib/humanize-error";
 import { useToast } from "@/components/ui/toast";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -681,7 +682,7 @@ export default function EditSalesOrderPage() {
         } else if (result.reason === "http") {
           let parsedErr = result.body;
           try { const j = JSON.parse(result.body) as { error?: string }; if (j.error) parsedErr = j.error; } catch { /* keep raw */ }
-          toast.error(parsedErr || `Failed to update order (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to update order. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }

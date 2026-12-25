@@ -1,3 +1,4 @@
+import { humanizeError, serverWords } from "./humanize-error";
 import type { ConfirmOptions } from "@/components/ui/confirm-dialog";
 
 export interface JobCardMinutesPreview {
@@ -37,11 +38,11 @@ function readErrorText(value: unknown): string | null {
 
 export function readJobCardImpact(responseBody: unknown): JobCardImpact {
   if (typeof responseBody !== "object" || responseBody === null || !("jobCardPreview" in responseBody)) {
-    return { kind: "unknown", reason: readErrorText(responseBody) ?? "no preview in the server reply" };
+    return { kind: "unknown", reason: readErrorText(responseBody) ?? "" };
   }
   const preview = responseBody.jobCardPreview;
   if (isJobCardMinutesPreview(preview)) return { kind: "cards", preview };
-  return { kind: "unknown", reason: readErrorText(preview) ?? "unreadable preview" };
+  return { kind: "unknown", reason: readErrorText(preview) ?? "" };
 }
 
 async function requestJobCardImpact(url: string, init: RequestInit): Promise<JobCardImpact> {
@@ -53,11 +54,11 @@ async function requestJobCardImpact(url: string, init: RequestInit): Promise<Job
     });
     const responseBody: unknown = await response.json().catch(() => null);
     if (!response.ok) {
-      return { kind: "unknown", reason: readErrorText(responseBody) ?? `HTTP ${response.status}` };
+      return { kind: "unknown", reason: serverWords(readErrorText(responseBody), response.status) };
     }
     return readJobCardImpact(responseBody);
   } catch (err) {
-    return { kind: "unknown", reason: err instanceof Error ? err.message : "network error" };
+    return { kind: "unknown", reason: humanizeError(err) };
   }
 }
 
@@ -97,7 +98,7 @@ export function jobCardImpactConfirmOptions(impact: JobCardImpact): ConfirmOptio
     return {
       title: "Couldn't check job cards",
       message:
-        `We couldn't work out how many job cards this save changes (${impact.reason}).\n` +
+        `${["We couldn't work out how many job cards this save changes.", impact.reason].filter(Boolean).join(" ")}\n` +
         "Saving still updates unfinished cards and cards completed this month on the steps you changed.",
       confirmLabel: "Save anyway",
       cancelLabel: "Back",

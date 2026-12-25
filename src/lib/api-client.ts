@@ -29,6 +29,7 @@
 import { clearAuth } from "./auth";
 import { readCsrfCookie, CSRF_HEADER_NAME } from "./csrf";
 import { reportApiCall } from "./fe-rum";
+import { httpWords, isNoAnswer } from "./humanize-error";
 import { invalidateCachePrefix } from "./cached-fetch";
 import { uploadInvalidationPrefixes } from "./upload-cache-invalidation";
 
@@ -156,7 +157,9 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         duration: performance.now() - t0,
       });
     }
-    // Re-throw so callers' .catch() still fires; we only OBSERVE here.
+    // Same kind of error for callers' .catch(), but in a sentence: many pages show its message as it is.
+    if (isApiRequest(url) && aborted) throw new DOMException(httpWords(504), "AbortError");
+    if (isApiRequest(url) && err instanceof TypeError && isNoAnswer(err.message)) throw new TypeError(httpWords(0), { cause: err });
     throw err;
   }
   if (timeoutId) clearTimeout(timeoutId);

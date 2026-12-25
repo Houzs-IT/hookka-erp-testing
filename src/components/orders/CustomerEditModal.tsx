@@ -4,6 +4,7 @@
 // rendering, PATCHes /api/sales-orders/:id/customer which re-checks the lock.
 // Hubs belong to a customer, so the hub is picked here too.
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -100,7 +101,7 @@ function CustomerEditModalBody({
     }
     setSaving(false);
     if (!res.ok || !data?.success) {
-      setErrMsg(data?.error || `Failed to update customer (HTTP ${res.status}).`);
+      setErrMsg(serverWords(data?.error, res.status, "Failed to update customer"));
       return;
     }
     const cascade: CustomerCascadeResult | null =

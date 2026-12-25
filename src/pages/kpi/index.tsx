@@ -16,6 +16,7 @@
 //
 // An ordinary user has only the third, so they never see the strip.
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useMemo, useState } from "react";
 import { CAT } from "@/lib/chart-standard";
 import { Link } from "react-router-dom";
@@ -455,7 +456,7 @@ export default function KpiPage() {
         }),
       });
       const j = (await r.json()) as { success?: boolean; error?: string };
-      if (!r.ok || !j.success) throw new Error(j.error || `Save failed (${r.status})`);
+      if (!r.ok || !j.success) throw new Error(serverWords(j.error, r.status, "Save failed"));
       setPayMsg("Saved.");
       setPayOpen(false);
       invalidateCachePrefix("/api/kpi");

@@ -1,3 +1,4 @@
+import { serverWords, httpWords } from "@/lib/humanize-error";
 import React, { useState, useEffect, useMemo, useDeferredValue } from "react";
 import { useNavigate } from "react-router-dom";
 import { cachedFetchJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -396,7 +397,7 @@ async function saveMasterTemplate(tpl: MasterTemplate): Promise<void> {
     body: JSON.stringify(tpl),
   });
   if (!res.ok) {
-    throw new Error(`Failed to save template ${tpl.id}: HTTP ${res.status}`);
+    throw new Error(`The template was not saved. ${httpWords(res.status)}`);
   }
   invalidateCachePrefix("/api/bom-master-templates");
   invalidateCachePrefix("/api/products");
@@ -409,7 +410,7 @@ async function deleteMasterTemplateById(id: string): Promise<void> {
     headers: authHeaders(),
   });
   if (!res.ok) {
-    throw new Error(`Failed to delete template ${id}: HTTP ${res.status}`);
+    throw new Error(`The template was not deleted. ${httpWords(res.status)}`);
   }
   invalidateCachePrefix("/api/bom-master-templates");
   invalidateCachePrefix("/api/products");
@@ -5781,7 +5782,7 @@ export default function BOMManagementPage() {
       );
       const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !json?.success) {
-        throw new Error(json?.error || `HTTP ${res.status}`);
+        throw new Error(serverWords(json?.error, res.status));
       }
       invalidateCachePrefix("/api/bom");
       invalidateCachePrefix("/api/products");
@@ -5914,7 +5915,7 @@ export default function BOMManagementPage() {
       const json = (await response.json().catch(() => null)) as
         | { success?: boolean; error?: string; activatedIds?: string[]; skippedIds?: string[] }
         | null;
-      if (!response.ok || !json?.success) throw new Error(json?.error || `HTTP ${response.status}`);
+      if (!response.ok || !json?.success) throw new Error(serverWords(json?.error, response.status));
       const activatedIds = new Set(json.activatedIds ?? []);
       setTemplates((previous) =>
         previous.map((t) => (activatedIds.has(t.id) ? { ...t, versionStatus: "ACTIVE" } : t)),

@@ -3,6 +3,7 @@
 // it in the app (nothing is emailed), and a send-now button. Backed by GET/PUT
 // /api/reports/settings (kv_config['daily_report_settings']). The 15-minute cron
 // in .github/workflows/daily-reports.yml sends whatever is due.
+import { serverWords } from "@/lib/humanize-error";
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -89,7 +90,7 @@ export default function EmailReportsPage() {
       try {
         const r = await fetch("/api/reports/settings");
         const j = (await r.json()) as ApiResp;
-        if (!r.ok || !j.success) throw new Error(j.error || `HTTP ${r.status}`);
+        if (!r.ok || !j.success) throw new Error(serverWords(j.error, r.status));
         setSettings(j.data.settings ?? {});
         setFallback(j.data.fallback ?? []);
         setLoaded(true);
@@ -216,7 +217,7 @@ function ReportCard({
         }),
       });
       const j = (await r.json().catch(() => ({}))) as ApiResp;
-      if (!r.ok || !j.success) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!r.ok || !j.success) throw new Error(serverWords(j.error, r.status));
       onSaved(j.data[report.kind]);
       toast.success(`${report.title} saved`);
     } catch (e) {
@@ -235,7 +236,7 @@ function ReportCard({
         body: JSON.stringify({ to: pics }),
       });
       const j = (await r.json().catch(() => ({}))) as ApiResp;
-      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!r.ok) throw new Error(serverWords(j.error, r.status));
       if ((j.failed ?? 0) > 0 || !j.ok) {
         toast.error(`Sent to ${j.sent ?? 0}. Not reached: ${(j.errors ?? []).join("; ")}`);
       } else {

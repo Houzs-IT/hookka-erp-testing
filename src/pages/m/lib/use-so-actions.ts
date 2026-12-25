@@ -16,6 +16,7 @@
 // What each button asks and says is injected (`ask`, `info`, `notify`), so the same handlers serve the
 // phone, fold and tablet screens and can be run in a test. Permissions are enforced by the API; the
 // screen only hides what lib/so-actions.ts says the user cannot use.
+import { serverWords } from "@/lib/humanize-error";
 import { soNumber } from "./so-number";
 import { useState } from "react";
 import { getCurrentUser } from "@/lib/auth";
@@ -116,7 +117,7 @@ export function useSalesOrderActions({
           items: bad.map((p) => `${p.productCode}: ${p.productName}`),
           foot: "Fill in their WIP components under Products → BOM first, then retry. The order stays in DRAFT.",
         });
-      } else notify(r.error || `Failed to confirm order (HTTP ${r.status})`, "error");
+      } else notify(serverWords(r.error, r.status, "Failed to confirm order"), "error");
       return;
     }
     reload();
@@ -138,7 +139,7 @@ export function useSalesOrderActions({
           items: blocking.map((b) => [b.poNo, b.departmentName, dateOf(b.completedDate)].filter(Boolean).join(" · ")),
           foot: "Clear those completion dates on the Production page, or move the completed units to another order. Then this order can be cancelled.",
         });
-      } else notify(r.error || `Failed to update status (HTTP ${r.status})`, "error");
+      } else notify(serverWords(r.error, r.status, "Failed to update status"), "error");
       return false;
     }
     reload();
@@ -190,7 +191,7 @@ export function useSalesOrderActions({
     setBusy(true);
     const r = await mutateJson<{ overrideToken?: string }>(`${url}/override-edit-lock`, "POST", { reason: why });
     setBusy(false);
-    if (!r.ok || !r.body?.overrideToken) return r.error || `Failed (HTTP ${r.status})`;
+    if (!r.ok || !r.body?.overrideToken) return serverWords(r.error, r.status, "Failed");
     refreshOne(url);
     setOverrideToken(r.body.overrideToken);
     setOverrideOpen(false);
@@ -218,7 +219,7 @@ export function useSalesOrderActions({
     const r = await mutateJson(url, "DELETE");
     setBusy(false);
     if (!r.ok) {
-      notify(`Failed to delete order: ${r.error || `HTTP ${r.status}`}`, "error");
+      notify(`Failed to delete order: ${serverWords(r.error, r.status)}`, "error");
       return;
     }
     refreshList("/api/sales-orders");

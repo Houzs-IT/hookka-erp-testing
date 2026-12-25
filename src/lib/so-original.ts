@@ -22,6 +22,7 @@
 // ---------------------------------------------------------------------------
 
 /** Where the original document can be read from. */
+import { httpWords } from "./humanize-error";
 export type OriginalSource =
   | { kind: "file"; file: File }
   | { kind: "queue"; rowId: string };
@@ -78,10 +79,10 @@ function queueBytes(rowId: string, cache?: QueueBytesCache): Promise<Blob> {
   if (hit) return hit;
   const p = (async () => {
     const res = await fetch(`/api/scan-queue/${encodeURIComponent(rowId)}/bytes`);
-    if (!res.ok) throw new Error(`source bytes HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`The scanned file could not be read. ${httpWords(res.status)}`);
     const b = await res.blob();
     // An empty body is a failure, not an answer — never let it be reused.
-    if (!b.size) throw new Error("source bytes empty");
+    if (!b.size) throw new Error("The scanned file is empty.");
     return b;
   })();
   if (cache) {
@@ -115,7 +116,7 @@ export async function persistSoOriginal(
     } else {
       blob = await queueBytes(source.rowId, cache);
     }
-    if (!blob.size) throw new Error("source bytes empty");
+    if (!blob.size) throw new Error("The scanned file is empty.");
     const type = blob.type || "application/pdf";
     const ext = type.includes("pdf")
       ? "pdf"
@@ -128,7 +129,7 @@ export async function persistSoOriginal(
     fd.append("resourceType", "SO");
     fd.append("resourceId", soId);
     const up = await fetch("/api/files", { method: "POST", body: fd });
-    if (!up.ok) throw new Error(`file upload HTTP ${up.status}`);
+    if (!up.ok) throw new Error(`The file could not be saved. ${httpWords(up.status)}`);
     return { ok: true, poNo: label };
   } catch (e) {
     // Do NOT swallow — this exact silent-catch is how the original went

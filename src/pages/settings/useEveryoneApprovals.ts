@@ -2,6 +2,7 @@
 // › Approvals (owner 2026-12-17): every person's AI changes, and Stop on
 // someone else's waiting one. The server refuses anyone but a Super Admin and
 // any AI token (lib/mcp-approval-oversight.ts); it never approves for others.
+import { serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useState } from "react";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
 
@@ -29,7 +30,7 @@ export type EveryoneRow = {
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
   const j = (await r.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
-  if (!r.ok || !j || j.success === false) throw new Error(j?.error || `HTTP ${r.status}`);
+  if (!r.ok || !j || j.success === false) throw new Error(serverWords(j?.error, r.status));
   return j.data as T;
 }
 

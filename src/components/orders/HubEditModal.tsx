@@ -13,6 +13,7 @@
 // the SO/CO create pages use. Caller is responsible for fetching the
 // customer and passing the array down — keeps this component dumb.
 // ---------------------------------------------------------------------------
+import { httpWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -98,7 +99,7 @@ export function HubEditModal({
       // Special-case the shipment lock so the message stays in-place.
       const msg =
         data?.error ||
-        `Failed to update hub (HTTP ${res.status}).`;
+        `Failed to update hub. ${httpWords(res.status)}`;
       setErrMsg(msg);
       return;
     }

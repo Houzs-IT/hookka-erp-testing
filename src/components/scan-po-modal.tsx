@@ -1,5 +1,6 @@
 "use client";
 
+import { httpWords, serverWords } from "@/lib/humanize-error";
 import { useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect, useId } from "react";
 import { createPortal } from "react-dom";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -49,7 +50,7 @@ async function enqueuePoBatch(
     return { ok: false, error: `Non-JSON response: ${text.slice(0, 120)}` };
   }
   if (!res.ok || !json.success || !json.data?.batchId) {
-    return { ok: false, error: json.error ?? `HTTP ${res.status}` };
+    return { ok: false, error: serverWords(json.error, res.status) };
   }
   return { ok: true, batchId: json.data.batchId };
 }
@@ -128,7 +129,7 @@ async function fetchScanQueueBatch(
     return { ok: false, error: `Non-JSON response: ${text.slice(0, 120)}` };
   }
   if (!res.ok || !json.success || !json.data) {
-    return { ok: false, error: json.error ?? `HTTP ${res.status}` };
+    return { ok: false, error: serverWords(json.error, res.status) };
   }
   return {
     ok: true,
@@ -610,7 +611,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
         clearTimeout(abortTimer);
         const data = await res
           .json()
-          .catch(() => ({ success: false, error: `HTTP ${res.status} (non-JSON body)` }))
+          .catch(() => ({ success: false, error: httpWords(res.status) }))
           .then(
             (j) =>
               j as {
@@ -628,7 +629,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
         if (res.ok && data.success && Array.isArray(data.data?.samples)) {
           return { kind: "ok", job, samples: data.data.samples };
         }
-        lastError = data.error || `HTTP ${res.status}`;
+        lastError = serverWords(data.error, res.status);
         // Detect upstream retryable failures by HTTP status OR by sniffing
         // the error string the backend forwarded (`"Anthropic 500: ..."`,
         // `"Anthropic: overloaded_error: Overloaded"`).
@@ -857,7 +858,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
       );
       if (!r.ok) {
         setClaudeRows(snapshot);
-        setErrors([`Couldn't remove preview: ${r.error ?? `HTTP ${r.status}`}`]);
+        setErrors([`Couldn't remove preview: ${serverWords(r.error, r.status ?? 0)}`]);
       }
     }
   };

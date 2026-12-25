@@ -58,10 +58,12 @@ test("emptyGroupsAreLeftOutAndOneCardIsSingular", () => {
 });
 
 test("anUnknownPreviewStillLetsTheUserSaveAfterAsking", async () => {
-  const options = jobCardImpactConfirmOptions({ kind: "unknown", reason: "HTTP 500" });
+  const reason = "Something went wrong on our side. Please try again in a moment.";
+  const options = jobCardImpactConfirmOptions({ kind: "unknown", reason });
   assert.equal(options.title, "Couldn't check job cards");
   assert.equal(options.confirmLabel, "Save anyway");
-  assert.match(options.message, /\(HTTP 500\)/);
-  assert.equal(await confirmJobCardImpact(async () => false, { kind: "unknown", reason: "HTTP 500" }), false);
-  assert.equal(await confirmJobCardImpact(async () => true, { kind: "unknown", reason: "HTTP 500" }), true);
+  assert.match(options.message, /how many job cards this save changes\. Something went wrong on our side\. Please try again in a moment\.\n/);
+  assert.match(jobCardImpactConfirmOptions({ kind: "unknown", reason: "" }).message, /how many job cards this save changes\.\nSaving still/);
+  assert.equal(await confirmJobCardImpact(async () => false, { kind: "unknown", reason }), false);
+  assert.equal(await confirmJobCardImpact(async () => true, { kind: "unknown", reason }), true);
 });

@@ -3,6 +3,7 @@
 // (src/pages/procurement/*). Nothing here decides a business rule: the rules
 // live in ../../lib/procurement-mobile.ts and the server decides.
 // ===========================================================================
+import { serverWords } from "@/lib/humanize-error";
 import { invalidateCachePrefix } from "@/lib/cached-fetch";
 import { buildPoEmailDraft, type PoEmailDraft } from "@/lib/po-email-draft";
 import { mutateJson } from "../../config/mutate";
@@ -34,7 +35,7 @@ export async function send(
 ): Promise<WriteResult> {
   const r = await mutateJson<RawRow>(url, method, body, headers);
   if (r.ok) return { ok: true, body: r.body };
-  return { ok: false, error: r.error || `Request failed (HTTP ${r.status})`, status: r.status, body: r.body };
+  return { ok: false, error: serverWords(r.error, r.status, "Request failed"), status: r.status, body: r.body };
 }
 
 export const putPo = (id: string, body: unknown) => send(`/api/purchase-orders/${encodeURIComponent(id)}`, "PUT", body);

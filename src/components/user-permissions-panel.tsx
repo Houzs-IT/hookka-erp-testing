@@ -11,6 +11,7 @@
 // deletes that list again. Super Admin / Admin accounts always have full
 // access and are shown read-only.
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useCallback, useMemo, useState } from "react";
 import { Search, Save, RotateCcw, Lock, Loader2 } from "lucide-react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -101,7 +102,7 @@ export function UserPermissionsPanel({
       try {
         const res = await fetch(`/api/user-permissions/${encodeURIComponent(id)}`, { cache: "no-store" });
         const j = (await res.json().catch(() => ({}))) as { success?: boolean; data?: Access; error?: string };
-        if (!res.ok || !j.data) throw new Error(j.error || `HTTP ${res.status}`);
+        if (!res.ok || !j.data) throw new Error(serverWords(j.error, res.status));
         setAccess(j.data);
         setDraft(expand(j.data.permissions, catalog));
       } catch (err) {
@@ -142,7 +143,7 @@ export function UserPermissionsPanel({
         body: JSON.stringify({ permissions: [...draft].sort() }),
       });
       const j = (await res.json().catch(() => ({}))) as { success?: boolean; data?: Access; error?: string };
-      if (!res.ok || !j.data) throw new Error(j.error || `HTTP ${res.status}`);
+      if (!res.ok || !j.data) throw new Error(serverWords(j.error, res.status));
       setAccess(j.data);
       setDraft(expand(j.data.permissions, catalog));
       invalidateCachePrefix("/api/user-permissions");
@@ -170,7 +171,7 @@ export function UserPermissionsPanel({
     try {
       const res = await fetch(`/api/user-permissions/${encodeURIComponent(access.userId)}`, { method: "DELETE" });
       const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-      if (!res.ok || j.success === false) throw new Error(j.error || `HTTP ${res.status}`);
+      if (!res.ok || j.success === false) throw new Error(serverWords(j.error, res.status));
       invalidateCachePrefix("/api/user-permissions");
       refreshCustom();
       setAccess(null);

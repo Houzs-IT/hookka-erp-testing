@@ -10,6 +10,7 @@
 //   - Multi-select + Apply Date / Apply PIC (reuses BatchActionToolbar)
 //   - Remove from Folder (pops a JC out of this folder, doesn't touch the JC)
 //   - Delete the whole folder
+import { httpWords, serverWords } from "@/lib/humanize-error";
 import { savedJcIds } from "@/lib/bulk-patch-result";
 import { isPickableWorker } from "@/lib/worker";
 import { useState, useEffect } from "react";
@@ -129,9 +130,9 @@ export default function ProductionFolderDetailPage() {
     try {
       // 1. Folder metadata + member JC ids.
       const fRes = await fetch(`/api/production-folders/${encodeURIComponent(folderId)}`, { credentials: "include" });
-      if (!fRes.ok) throw new Error(`folder fetch HTTP ${fRes.status}`);
+      if (!fRes.ok) throw new Error(`The folder could not be opened. ${httpWords(fRes.status)}`);
       const fJson = (await fRes.json()) as { success: boolean; data: FolderData };
-      if (!fJson.success) throw new Error("folder fetch failed");
+      if (!fJson.success) throw new Error("The folder could not be opened. Please try again.");
       setFolder(fJson.data);
       const memberSet = new Set(fJson.data.jobCardIds);
 
@@ -304,7 +305,7 @@ export default function ProductionFolderDetailPage() {
         headers: csrfHeaders(),
         credentials: "include",
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(httpWords(res.status));
       toast.success(`Deleted "${folder.name}".`);
       navigate("/production/folders");
     } catch (err) {
@@ -322,7 +323,7 @@ export default function ProductionFolderDetailPage() {
         body: JSON.stringify({ jobCardIds: selected.map((r) => r.jobCardId) }),
         credentials: "include",
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(httpWords(res.status));
       const removed = selected.length;
       const removedSet = new Set(selected.map((r) => r.jobCardId));
       setRows((prev) => prev.filter((r) => !removedSet.has(r.jobCardId)));
@@ -617,7 +618,7 @@ export default function ProductionFolderDetailPage() {
               toast.error(
                 j.missingPermission
                   ? "Save failed — you don't have permission to make this change. Nothing was saved."
-                  : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+                  : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
               );
               return;
             }
@@ -743,7 +744,7 @@ export default function ProductionFolderDetailPage() {
             };
             const bad = (j.results || []).filter((x) => !x.success);
             if (!res.ok) {
-              toast.error(`Unlock failed — ${j.error ?? `error ${res.status}`}.`);
+              toast.error(`Unlock failed. ${serverWords(j.error, res.status)}`);
             } else if (bad.length > 0) {
               toast.error(`${bad.length} still failed: ${bad[0].error ?? "unknown"}`);
             } else {
@@ -795,7 +796,7 @@ export default function ProductionFolderDetailPage() {
               toast.error(
                 j.missingPermission
                   ? "Save failed — you don't have permission to make this change. Nothing was saved."
-                  : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+                  : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
               );
               return;
             }
@@ -870,7 +871,7 @@ export default function ProductionFolderDetailPage() {
               toast.error(
                 j.missingPermission
                   ? "Save failed — you don't have permission to make this change. Nothing was saved."
-                  : `Save failed — ${j.error ?? `error ${res.status}`}. Nothing was saved.`,
+                  : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
               );
               return;
             }

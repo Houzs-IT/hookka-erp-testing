@@ -1,4 +1,5 @@
 // Reads / calls the phone's Payment Voucher screens share (no components): the chart of accounts and the voucher attachments.
+import { serverWords } from "@/lib/humanize-error";
 import { useCachedJson } from "@/lib/cached-fetch";
 import type { CoaAccount } from "../../lib/pv-mobile";
 
@@ -31,7 +32,7 @@ export async function attachPvFileOnce(pvId: string, file: File): Promise<{ ok: 
     fd.append("file", file);
     const res = await fetch(`/api/accounting/payment-vouchers/${encodeURIComponent(pvId)}/attachments`, { method: "POST", body: fd, credentials: "include" });
     const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-    return res.ok && j?.success ? { ok: true, already: false } : { ok: false, error: j?.error || `Upload failed (HTTP ${res.status})` };
+    return res.ok && j?.success ? { ok: true, already: false } : { ok: false, error: serverWords(j?.error, res.status, "Upload failed") };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Network error" };
   }

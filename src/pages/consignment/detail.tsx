@@ -1,4 +1,5 @@
 ﻿import { useState, useMemo, useCallback } from "react";
+import { serverWords } from "@/lib/humanize-error";
 import { useToast } from "@/components/ui/toast";
 import { responseErrorMessage } from "@/lib/response-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -475,7 +476,7 @@ export default function SalesOrderDetailPage() {
     if (!res.ok) {
       setUpdating(false);
       setModal(prev => ({ ...prev, open: false }));
-      toast.error(data?.error || `Failed to update status (HTTP ${res.status})`);
+      toast.error(serverWords(data?.error, res.status, "Failed to update status"));
       return;
     }
     if (data.success) {
@@ -542,7 +543,7 @@ export default function SalesOrderDetailPage() {
       if (res.status === 422 && data?.details?.incompleteProducts) {
         setBomError({ open: true, incompleteProducts: data.details.incompleteProducts });
       } else {
-        toast.error(data?.error || `Failed to confirm order (HTTP ${res.status})`);
+        toast.error(serverWords(data?.error, res.status, "Failed to confirm order"));
       }
       return;
     }
@@ -601,7 +602,7 @@ export default function SalesOrderDetailPage() {
         setOverrideModal((prev) => ({
           ...prev,
           submitting: false,
-          error: data.error || `Failed (HTTP ${res.status})`,
+          error: serverWords(data.error, res.status, "Failed"),
         }));
         return;
       }
@@ -681,7 +682,7 @@ export default function SalesOrderDetailPage() {
     }
     if (!res.ok || !data.success) {
       setUpdating(false);
-      toast.error(data.error || `Failed to cancel order (HTTP ${res.status})`);
+      toast.error(serverWords(data.error, res.status, "Failed to cancel order"));
       return;
     }
     // List badge counts shift (CONFIRMED -1, CANCELLED +1) so prefix-invalidate

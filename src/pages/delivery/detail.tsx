@@ -1,3 +1,4 @@
+import { httpWords } from "@/lib/humanize-error";
 import { useState, useMemo } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useNavigate, useParams } from "react-router-dom";
@@ -232,7 +233,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to advance status (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to advance status. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -293,7 +294,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to resolve (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to resolve. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -365,7 +366,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to save proof of delivery (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to save proof of delivery. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -422,7 +423,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to assign lorry (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to assign lorry. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }

@@ -5,6 +5,7 @@
 // announcement (one push) via POST /api/announcements (so targeting, the worker-phone feed,
 // Web Push and read-receipts are the existing announcement machinery); the
 // notice text is built by src/lib/order-notification.ts.
+import { serverWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -142,7 +143,7 @@ export function SendOrderNotificationDialog({
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => ({}))) as { error?: string };
-        setError(j.error ?? `error ${res.status}`);
+        setError(serverWords(j.error, res.status));
         return;
       }
       onSent(orders.length);

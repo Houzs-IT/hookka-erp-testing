@@ -17,6 +17,7 @@
 //
 // ADDITIVE: a new component under src/pages/m/components.
 // ===========================================================================
+import { serverWords } from "../../../lib/humanize-error";
 import { useRef, useState } from "react";
 import { X, Camera, FileSearch, AlertCircle } from "lucide-react";
 import { M, M_ACCENT } from "../theme";
@@ -94,7 +95,7 @@ export function ScanPOSheet({ open, onClose, onResult }: Props) {
       });
       const json = (await resp.json()) as Resp;
       if (!resp.ok || !json.success) {
-        setError(json.error || `Scan failed (${resp.status})`);
+        setError(serverWords(json.error, resp.status, "Scan failed"));
         return;
       }
       setSamples(json.data?.samples ?? []);

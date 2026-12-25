@@ -1,3 +1,4 @@
+import { serverWords } from "@/lib/humanize-error";
 import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { formatCurrency } from "@/lib/utils";
@@ -171,7 +172,7 @@ export default function FabricsPage() {
                 const body = (await res
                   .json()
                   .catch(() => ({}))) as { error?: string };
-                throw new Error(body?.error || `HTTP ${res.status}`);
+                throw new Error(serverWords(body?.error, res.status));
               }
             }
             invalidateCachePrefix("/api/fabric-tracking");

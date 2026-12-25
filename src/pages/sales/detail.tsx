@@ -1,3 +1,4 @@
+import { serverWords } from "@/lib/humanize-error";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -871,7 +872,7 @@ export default function SalesOrderDetailPage() {
         setOverrideModal((prev) => ({
           ...prev,
           submitting: false,
-          error: data.error || `Failed (HTTP ${res.status})`,
+          error: serverWords(data.error, res.status, "Failed"),
         }));
         return;
       }
@@ -950,7 +951,7 @@ export default function SalesOrderDetailPage() {
           jcCascadeCount?: number;
         };
         if (!res.ok || !j.success) {
-          toast.error(j.error ?? `Failed to ${action} (HTTP ${res.status})`);
+          toast.error(serverWords(j.error, res.status, `Failed to ${action}`));
           return;
         }
         const cascadeNote =
@@ -1012,7 +1013,7 @@ export default function SalesOrderDetailPage() {
         setCancelBlocked({ open: true, items: data.blockingItems });
         return;
       }
-      toast.error(data?.error || `Failed to update status (HTTP ${res.status})`);
+      toast.error(serverWords(data?.error, res.status, "Failed to update status"));
       return;
     }
     if (data.success) {
@@ -1098,7 +1099,7 @@ export default function SalesOrderDetailPage() {
       if (res.status === 422 && data?.details?.incompleteProducts) {
         setBomError({ open: true, incompleteProducts: data.details.incompleteProducts });
       } else {
-        toast.error(data?.error || `Failed to confirm order (HTTP ${res.status})`);
+        toast.error(serverWords(data?.error, res.status, "Failed to confirm order"));
       }
       return;
     }
@@ -1132,7 +1133,7 @@ export default function SalesOrderDetailPage() {
         const body = (await res
           .json()
           .catch(() => ({}))) as { error?: string };
-        throw new Error(body?.error || `HTTP ${res.status}`);
+        throw new Error(serverWords(body?.error, res.status));
       }
       // Deleting an SO also cascades to its linked POs on the server. Invalidate
       // the SO list (one row gone) and the PO list (linked POs gone), plus the

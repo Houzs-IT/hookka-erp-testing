@@ -2,7 +2,7 @@ import { useState, useEffect, Suspense, useMemo, useRef } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSOMode, soBasePath, soSingularNoun } from "@/lib/so-mode";
-import { humanizeError } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { matchedOrderField } from "@/lib/order-lookup-match";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -586,7 +586,7 @@ function CreateSalesOrderPage() {
           };
         };
         if (!caseRes.ok || !caseJson.success || !caseJson.data) {
-          throw new Error(caseJson.error || `Couldn't load the case (HTTP ${caseRes.status})`);
+          throw new Error(serverWords(caseJson.error, caseRes.status, "Couldn't load the case"));
         }
         const sc = caseJson.data;
         if ((sc.sourceType !== "SO" && sc.sourceType !== "CO") || !sc.sourceId) {
@@ -609,7 +609,7 @@ function CreateSalesOrderPage() {
           data?: CopyDraft;
         };
         if (!res.ok || !json.success || !json.data) {
-          throw new Error(json.error || `Couldn't copy the case's source order (HTTP ${res.status})`);
+          throw new Error(serverWords(json.error, res.status, "Couldn't copy the case's source order"));
         }
         if (cancelled) return;
         const draft = json.data;
@@ -1915,7 +1915,7 @@ function CreateSalesOrderPage() {
 
         if (!res.ok || !data.success) {
           setSaving(false);
-          toast.error(data.error || `Failed to create order (HTTP ${res.status})`);
+          toast.error(serverWords(data.error, res.status, "Failed to create order"));
           return res;
         }
         invalidateCachePrefix("/api/sales-orders");
@@ -1975,7 +1975,7 @@ function CreateSalesOrderPage() {
             // POST succeeded so a DRAFT exists, but confirm failed (non-BOM
             // reason). Tell the user explicitly that the order is saved as
             // a draft and let them retry confirm from the list/detail page.
-            const reason = confirmData.error || `HTTP ${confirmRes.status}`;
+            const reason = serverWords(confirmData.error, confirmRes.status);
             toast.warning(`Order saved as draft - confirm manually from list. Reason: ${reason}`);
             navGuard.allowNext();
             navigate(`${basePath}/${newId}`);

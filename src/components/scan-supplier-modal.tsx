@@ -22,6 +22,7 @@
 // as gold" toggle on each preview card re-distils on confirm.
 // ---------------------------------------------------------------------------
 
+import { httpWords, serverWords } from "@/lib/humanize-error";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -483,7 +484,7 @@ async function runExtractOnce(
     clearTimeout(timer);
     const data = (await res.json().catch(() => ({
       success: false,
-      error: `HTTP ${res.status} (non-JSON)`,
+      error: httpWords(res.status),
     }))) as {
       success?: boolean;
       error?: string;
@@ -497,7 +498,7 @@ async function runExtractOnce(
         sampleId: data.sampleId ?? null,
       };
     }
-    lastErr = data.error || `HTTP ${res.status}`;
+    lastErr = serverWords(data.error, res.status);
     if (RETRYABLE.has(res.status) && attempt < MAX - 1) {
       await new Promise((r) =>
         // eslint-disable-next-line no-restricted-syntax -- backoff
@@ -546,7 +547,7 @@ async function enqueueScanBatch(
     return { ok: false, error: `Non-JSON response: ${text.slice(0, 120)}` };
   }
   if (!res.ok || !json.success || !json.data?.batchId) {
-    return { ok: false, error: json.error ?? `HTTP ${res.status}` };
+    return { ok: false, error: serverWords(json.error, res.status) };
   }
   return { ok: true, batchId: json.data.batchId };
 }
@@ -633,7 +634,7 @@ async function fetchScanQueueBatch(
     return { ok: false, error: `Non-JSON response: ${text.slice(0, 120)}` };
   }
   if (!res.ok || !json.success || !json.data) {
-    return { ok: false, error: json.error ?? `HTTP ${res.status}` };
+    return { ok: false, error: serverWords(json.error, res.status) };
   }
   return {
     ok: true,
@@ -1958,7 +1959,7 @@ function CreatePIWizard({
       );
       if (!r.ok) {
         setCards(snapshot);
-        setErrors([`Couldn't remove preview: ${r.error ?? `HTTP ${r.status}`}`]);
+        setErrors([`Couldn't remove preview: ${serverWords(r.error, r.status ?? 0)}`]);
       }
     }
   };
@@ -2245,8 +2246,8 @@ function CreatePIWizard({
             patchCard(card.id, {
               creating: false,
               createError: j?.ref
-                ? `${j.error || `HTTP ${res.status}`} (ref ${j.ref})`
-                : j?.error || `HTTP ${res.status}`,
+                ? `${serverWords(j.error, res.status)} (ref ${j.ref})`
+                : serverWords(j?.error, res.status),
             });
             return;
           }
@@ -4709,7 +4710,7 @@ function CreateGRNWizard({
       );
       if (!r.ok) {
         setCards(snapshot);
-        setErrors([`Couldn't remove preview: ${r.error ?? `HTTP ${r.status}`}`]);
+        setErrors([`Couldn't remove preview: ${serverWords(r.error, r.status ?? 0)}`]);
       }
     }
   };
@@ -4889,8 +4890,8 @@ function CreateGRNWizard({
             patchCard(card.id, {
               creating: false,
               createError: j?.ref
-                ? `${j.error || `HTTP ${res.status}`} (ref ${j.ref})`
-                : j?.error || `HTTP ${res.status}`,
+                ? `${serverWords(j.error, res.status)} (ref ${j.ref})`
+                : serverWords(j?.error, res.status),
             });
             return;
           }

@@ -13,6 +13,7 @@
 // Nothing here decides a business rule; lib/do-mobile.ts says which action is
 // offered, the server decides whether it is allowed.
 // ===========================================================================
+import { serverWords, httpWords } from "@/lib/humanize-error";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { invalidateCachePrefix } from "@/lib/cached-fetch";
 import { isOverridableCreditBlock, type CreditBlockBody } from "./credit-block";
@@ -83,7 +84,7 @@ async function verifiedPut(
   if (result.ok) return { ok: true, data: result.data };
   if (result.reason === "unverified") return { ok: true, data: null, warning: result.details };
   if (result.reason === "mismatch") return { ok: false, error: formatMismatchError(result.diffs) };
-  if (result.reason === "http") return { ok: false, error: errorFromBody(result.body, `${failLabel} (HTTP ${result.status})`) };
+  if (result.reason === "http") return { ok: false, error: errorFromBody(result.body, `${failLabel}. ${httpWords(result.status)}`) };
   return { ok: false, error: result.details };
 }
 
@@ -119,7 +120,7 @@ export async function resolveIncomplete(id: string): Promise<WriteResult> {
       body: "{}",
     });
     const j = (await r.json().catch(() => ({}))) as { success?: boolean; error?: string };
-    if (!r.ok || j.success === false) return { ok: false, error: j.error || `Failed (HTTP ${r.status})` };
+    if (!r.ok || j.success === false) return { ok: false, error: serverWords(j.error, r.status, "Failed") };
     const after = await readDo(id).catch(() => null);
     if (after && after.deliveryIncomplete === true) {
       return { ok: false, error: "The server did not clear the incomplete flag. Refresh and try again." };
@@ -187,7 +188,7 @@ export async function runBulk(
       }
       if (!r.ok) {
         const body = (await r.json().catch(() => ({}))) as { error?: string };
-        failures.push(`${s(d, "doNo")}: ${body?.error || `HTTP ${r.status}`}`);
+        failures.push(`${s(d, "doNo")}: ${serverWords(body?.error, r.status)}`);
       } else {
         succeeded.push(d);
       }

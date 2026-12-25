@@ -10,6 +10,7 @@
 // delegate, and the decisions colleagues made for this person (both names).
 // Every rule is enforced on the server (lib/mcp-delegation.ts); this only asks.
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
@@ -30,7 +31,7 @@ type State = { mine: Mine; forOthers: ForOther[]; decisions: Decision[] };
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
   const j = (await r.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
-  if (!r.ok || !j || j.success === false) throw new Error(j?.error || `HTTP ${r.status}`);
+  if (!r.ok || !j || j.success === false) throw new Error(serverWords(j?.error, r.status));
   return j.data as T;
 }
 

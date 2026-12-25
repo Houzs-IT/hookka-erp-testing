@@ -16,6 +16,7 @@
 // preview; a photo or video opens in a viewer here. Display only — nothing in
 // this file touches a quantity, a price or stock.
 // ---------------------------------------------------------------------------
+import { httpWords, serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, FileText, Film, Image as ImageIcon, Paperclip, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -113,7 +114,7 @@ async function deleteFile(
     const res = await fetch(`/api/files/${encodeURIComponent(row.id)}`, { method: "DELETE" });
     if (!res.ok) {
       const j = (await res.json().catch(() => ({}))) as { error?: string };
-      toast.error(j.error || `Delete failed (HTTP ${res.status})`);
+      toast.error(serverWords(j.error, res.status, "Delete failed"));
       return false;
     }
     toast.success("File deleted.");
@@ -160,7 +161,7 @@ function MediaViewer({ row, onClose }: { row: FlowFileRow; onClose: () => void }
 async function openPdf(row: FlowFileRow, toast: ReturnType<typeof useToast>["toast"]) {
   try {
     const res = await fetch(`/api/files/${encodeURIComponent(row.id)}/stream?inline=1`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error(httpWords(res.status));
     const blob = await res.blob();
     const { openPdfPreview } = await import("@/lib/pdf-preview");
     openPdfPreview(blob, row.filename || "Attachment.pdf");

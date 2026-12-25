@@ -1,3 +1,4 @@
+import { serverWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { useCachedJson, invalidateCache } from "@/lib/cached-fetch";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -77,7 +78,7 @@ export function ServiceApprovalsPanel({
         body: JSON.stringify(decision === "reject" ? { note: reason.trim() } : {}),
       });
       const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-      if (!res.ok || !body.success) throw new Error(body.error ?? `Request failed (${res.status})`);
+      if (!res.ok || !body.success) throw new Error(serverWords(body.error, res.status, "Request failed"));
       toast.success(decision === "approve" ? `Approved ${label}` : `Rejected ${label}`);
       setRejecting(null);
       setReason("");

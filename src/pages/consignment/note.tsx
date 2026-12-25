@@ -24,6 +24,7 @@
 //     the Pending-CN dedup is approximate (matches by customer + CO
 //     existence rather than per-PO linkage). Same caveat documented.
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useUrlState, useUrlStateNumber, useUrlBatch } from "@/lib/use-url-state";
@@ -1678,7 +1679,7 @@ export default function ConsignmentNotePage() {
         });
         if (!r.ok) {
           const body = (await r.json().catch(() => ({}))) as { error?: string };
-          failures.push(body?.error || `HTTP ${r.status}`);
+          failures.push(serverWords(body?.error, r.status));
         } else {
           succeededIds.push(id);
         }
