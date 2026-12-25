@@ -24,6 +24,7 @@ export default function ResetPasswordPage() {
   const [pw2, setPw2] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [offerNewLink, setOfferNewLink] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const mismatch = pw && pw2 && pw !== pw2;
@@ -51,6 +52,7 @@ export default function ResetPasswordPage() {
       };
       if (!res.ok || !json.success) {
         setErrorMsg(json.error || "Reset failed. The link may be expired.");
+        setOfferNewLink(true);
       } else {
         setSuccess(true);
       }
@@ -239,6 +241,17 @@ export default function ResetPasswordPage() {
               >
                 {errorMsg}
               </div>
+            )}
+
+            {offerNewLink && (
+              <button
+                type="button"
+                onClick={() => navigate("/forgot-password")}
+                className="w-full underline"
+                style={{ color: "#C9B97E", fontSize: "13px", background: "none", border: "none", cursor: "pointer" }}
+              >
+                Link no longer working? Use Forgot password to get a new one
+              </button>
             )}
 
             <button

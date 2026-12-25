@@ -166,6 +166,12 @@ const dict: Dict = {
     zh: '这 4 位数字与记录中的手机号不符。请让主管为您设置新 PIN。',
     my: 'ဤ ၄လုံးသည် မှတ်တမ်းရှိ ဖုန်းနံပါတ်နှင့် မကိုက်ညီပါ။ သင့်ကြီးကြပ်သူကို PIN အသစ် သတ်မှတ်ပေးရန် ပြောပါ။',
   },
+  'login.tooMany': {
+    en: 'Too many tries. Wait 15 minutes, or ask your supervisor to set a new PIN for you.',
+    ms: 'Terlalu banyak percubaan. Tunggu 15 minit, atau minta penyelia anda tetapkan PIN baru.',
+    zh: '尝试次数过多。请等 15 分钟，或请主管为您设置新 PIN。',
+    my: 'ကြိုးစားမှု များလွန်းပါသည်။ ၁၅ မိနစ် စောင့်ပါ၊ သို့မဟုတ် သင့်ကြီးကြပ်သူကို PIN အသစ် သတ်မှတ်ပေးရန် ပြောပါ။',
+  },
   'login.pinMismatch': {
     en: 'PINs do not match',
     ms: 'PIN tidak sepadan',

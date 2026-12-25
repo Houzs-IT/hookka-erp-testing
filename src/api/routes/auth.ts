@@ -224,7 +224,7 @@ app.post("/login", async (c) => {
       action: "login.fail",
       after: { reason: "account_disabled" },
     });
-    return c.json({ success: false, error: "Account disabled" }, 403);
+    return c.json({ success: false, error: "Your account is switched off. Ask your administrator." }, 403);
   }
 
   const ok = await verifyPassword(password, user.passwordHash);

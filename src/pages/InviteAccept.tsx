@@ -132,8 +132,9 @@ export default function InviteAcceptPage() {
           className="mb-8"
           style={{ color: "rgba(255,255,255,.45)", fontSize: "13px" }}
         >
-          This invite link is invalid or has expired. Ask the admin who sent it
-          to issue a fresh one.
+          This invite link no longer works. If you already set up your account,
+          just sign in (use Forgot password if you do not remember it).
+          Otherwise ask the person who invited you to send a new one.
         </p>
         <button
           type="button"
@@ -145,7 +146,15 @@ export default function InviteAcceptPage() {
             fontSize: "15px",
           }}
         >
-          Go to login
+          Go to sign in
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate("/forgot-password")}
+          className="mt-3 w-full text-sm underline"
+          style={{ color: "#C9B97E" }}
+        >
+          Forgot password
         </button>
       </Shell>
     );

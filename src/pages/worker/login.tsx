@@ -335,6 +335,7 @@ export default function WorkerLoginPage() {
   // The server answers in English; these two have a translated sentence.
   function serverMessage(message: string | undefined): string {
     if (message === "Phone last-4 does not match") return t("login.phoneMismatch");
+    if (message?.startsWith("Too many login attempts")) return t("login.tooMany");
     return message || t("common.error");
   }
 
