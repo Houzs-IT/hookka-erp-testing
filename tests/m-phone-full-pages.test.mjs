@@ -198,3 +198,7 @@ test("a tab, filter or search change on a full page keeps Back going to where th
   const layout = readFileSync(new URL("../src/layouts/DashboardLayout.tsx", import.meta.url), "utf8");
   assert.match(layout, /\[pathname, key\]\);/);
 });
+
+test("one press on a voided row of the audit log opens its details, it does not ask to restore", () => {
+  assert.match(read("src/pages/accounting/tabs/AuditLogTab.tsx"), /onDoubleClick=\{\(r\) => \(phone \? setShown\(r\) : void unvoid\(r\)\)\}/);
+});

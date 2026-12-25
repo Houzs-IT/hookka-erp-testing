@@ -32,6 +32,7 @@ import type { FinTone } from "@/lib/finance-daily";
 import { CHANGE_KIND_LABEL, myTime, type ChangeKind } from "@/lib/change-log";
 import { monthOptions, periodLabel, fmtAmt } from "@/lib/finance-reports";
 import { useEscapeClose } from "@/lib/escape-stack";
+import { onPhonePage } from "@/lib/phone-page";
 import { todayYmdMY } from "@/lib/utils";
 import { asMutationResponse } from "../shared";
 
@@ -305,10 +306,35 @@ function ChangeDetail({ row, onClose }: { row: ChangeRow; onClose: () => void })
 }
 
 // -------------------------------------------------------- Voided & deleted
+function VoidedDetail({ row, onClose, onRestore }: { row: AuditRow; onClose: () => void; onRestore: () => void }) {
+  useEscapeClose(onClose);
+  const facts = [
+    ["Reference", row.reference ?? row.sourceId], ["State", row.state], ["When", whenText(row)], ["By", row.actorName ?? row.actorUserId ?? ""],
+    ["Doc date", row.docDate ?? ""], ["Party", row.party ?? ""], ["Amount", row.amountSen === undefined ? "" : fmtAmt(row.amountSen)],
+  ].filter(([, v]) => v);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(31,29,27,0.42)] p-4" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={typeLabel(row)} className="max-h-[80vh] w-full max-w-[420px] space-y-2 overflow-y-auto rounded-[14px] bg-white p-4" onClick={(e) => e.stopPropagation()}>
+        <h2 className="text-[16px] font-semibold text-[#1F1D1B]">{typeLabel(row)}</h2>
+        {facts.map(([label, value]) => (
+          <p key={label} className="text-sm text-[#1F1D1B]"><span className="block text-[11px] text-[#6B7280]">{label}</span>{value}</p>
+        ))}
+        <div className="flex gap-2 pt-1">
+          <button type="button" className="min-h-11 flex-1 rounded-lg border border-[#D8D1C3] text-sm font-semibold text-[#374151]" onClick={onClose}>Close</button>
+          <button type="button" className="min-h-11 flex-1 rounded-lg bg-[#6B5C32] text-sm font-bold text-white" onClick={onRestore}>Restore</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function VoidedDeletedView() {
   const { toast } = useToast();
   const { confirm } = useConfirm();
   const [rows, setRows] = useState<AuditRow[] | null>(null);
+  // A phone opens a row with one press: that shows the details, and Restore is a button there.
+  const [phone] = useState(onPhonePage);
+  const [shown, setShown] = useState<AuditRow | null>(null);
 
   const load = useCallback(() => {
     fetch("/api/accounting/audit-log")
@@ -346,7 +372,7 @@ function VoidedDeletedView() {
 
   return (
     <>
-      <p className="text-xs text-[#6B7280]">Voided &amp; deleted documents — the GL keeps every reversal; restore any of them here (right-click a row, or double-click it).</p>
+      <p className="text-xs text-[#6B7280]">Voided &amp; deleted documents — the GL keeps every reversal; restore any of them here ({phone ? "press a row" : "right-click a row, or double-click it"}).</p>
       <Card>
         <CardContent className="p-0">
           <DataGrid
@@ -354,7 +380,7 @@ function VoidedDeletedView() {
             data={rows ?? []}
             keyField="id"
             gridId="accounting-audit-log"
-            onDoubleClick={(r) => void unvoid(r)}
+            onDoubleClick={(r) => (phone ? setShown(r) : void unvoid(r))}
             contextMenuItems={[{ label: "Unvoid — restore and repost", action: (r: AuditRow) => void unvoid(r) }]}
             searchPlaceholder="Search reference / party / who…"
             alwaysSearchKeys={["reference", "sourceId", "party", "actorName", "state", "docDate"]}
@@ -367,6 +393,7 @@ function VoidedDeletedView() {
           />
         </CardContent>
       </Card>
+      {shown && <VoidedDetail row={shown} onClose={() => setShown(null)} onRestore={() => { setShown(null); void unvoid(shown); }} />}
     </>
   );
 }
