@@ -32,7 +32,35 @@ import { selfApplyForRead } from "../lib/self-apply";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { bookHeldCards, postScannedCard, settleScannedOrder } from "../lib/scan-completion";
+import { postProductionOrderCompletion } from "../lib/fg-completion";
+import { postJobCardLabor, consumeRawMaterialsForJobCard } from "../lib/po-cost-cascade";
+
+// Per-WIP raw-material deduction on a SCAN completion (owner 2026-11-23:
+// 「完成了就扣 每个wip完成的就扣」). The worker-scan paths complete job cards
+// without going through the PATCH handler, and before this they never deducted
+// RM at all — stock only moved at the PO-completion safety net. Same contract
+// as the PATCH path: idempotent per (PO, wipKey, dept); a failure is logged and
+// never fails the scan (the work physically happened).
+async function consumeRmForScannedJc(
+  db: D1Database,
+  poId: string,
+  jc: { id: string; wipKey?: string | null; departmentCode?: string | null },
+): Promise<void> {
+  try {
+    await consumeRawMaterialsForJobCard(db, poId, {
+      id: jc.id,
+      wipKey: jc.wipKey ?? "",
+      departmentCode: jc.departmentCode ?? "",
+    });
+  } catch (err) {
+    console.error("[consumeRmForScannedJc] cascade failed", {
+      poId,
+      jobCardId: jc.id,
+      dept: jc.departmentCode,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
 import { resolveWorkerToken } from "./worker-auth";
 import { workerCoversDept } from "../../lib/worker";
 import { requirePermission } from "../lib/rbac";
@@ -66,6 +94,7 @@ import {
   predatesOwnPoWrite,
 } from "../lib/po-list-cache";
 import { loadLeadTimeSettings } from "../lib/lead-times";
+import { refreshCurrentDepartment } from "../lib/po-current-department";
 import {
   validateFabricCodes,
   unknownFabricCodeError,
@@ -82,6 +111,8 @@ import {
   attachCustomerSO,
   buildPoListBodyKey,
   buildPoListCacheKey,
+  cascadePoCompletionToCO,
+  cascadePoCompletionToSO,
   cascadeUpholsteryToCO,
   cascadeUpholsteryToSO,
   ensurePendingMigrations,
@@ -1896,11 +1927,10 @@ async function completeCartonPillows(
   nowIso: string,
   today: string,
   sessionUserId: unknown,
-): Promise<string[]> {
-  const errors: string[] = [];
+): Promise<void> {
   const orderCol = po.salesOrderId ? "salesOrderId" : po.consignmentOrderId ? "consignmentOrderId" : null;
   const orderId = po.salesOrderId || po.consignmentOrderId;
-  if (!orderCol || !orderId) return errors;
+  if (!orderCol || !orderId) return;
   try {
     // Same self-apply guard as the scan endpoints before a completedAt write.
     await ensureJobCardCompletedAt(db);
@@ -1960,11 +1990,25 @@ async function completeCartonPillows(
         // A racing scan completed this pillow first; it runs the cascade.
         if (Number(won.meta?.changes ?? 0) === 0) continue;
         await recordScanEvents(db, jc, merged, { workerName: worker.name, sessionUserId });
-        errors.push(...(await postScannedCard(db, scanOrgId(c), sib, merged, jc.status)));
+        const siblings = await db
+          .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
+          .bind(sib.id)
+          .all<JobCardRow>();
+        await applyWipInventoryChange(db, sib, merged, "COMPLETED", siblings.results ?? [], jc.status, {
+          orgId: scanOrgId(c),
+          source: "SCAN",
+        });
+        await postJobCardLabor(db, jc.id, sib.id);
+        await consumeRmForScannedJc(db, sib.id, merged);
         touched = true;
       }
       if (!touched) continue;
-      errors.push(...(await settleScannedOrder(db, sib, nowIso)));
+      const after = await recomputePoStatusAndProgress(db, sib.id);
+      if (after?.after?.status === "COMPLETED") {
+        await postProductionOrderCompletion(db, sib.id);
+        await cascadePoCompletionToSO(db, sib.salesOrderId);
+        await cascadePoCompletionToCO(db, sib.consignmentOrderId);
+      }
     }
     await cascadeUpholsteryToSO(db, po.id);
     await cascadeUpholsteryToCO(db, po.id);
@@ -1973,9 +2017,7 @@ async function completeCartonPillows(
       poId: po.id,
       err: err instanceof Error ? err.message : String(err),
     });
-    errors.push("The other pillows of this carton were not all packed. Please check them in the office.");
   }
-  return errors;
 }
 
 app.post("/:id/scan-complete", async (c) => {
@@ -2277,32 +2319,12 @@ app.post("/:id/scan-complete", async (c) => {
     (target.jc.departmentCode || "").toUpperCase() === "PACKING" &&
     isPillow(target.po) &&
     (target.jc.status === "COMPLETED" || target.jc.status === "TRANSFERRED");
-  const movementErrors: string[] = [];
   if (cartonCardDone) {
-    movementErrors.push(...(await completeCartonPillows(c, db, target.po, worker, nowIso, today, ctxUserId)));
+    await completeCartonPillows(c, db, target.po, worker, nowIso, today, ctxUserId);
   }
-
-  // The first scan took the piece but broke off before the card was closed:
-  // every piece has its worker and the card is still open. This scan finishes it.
-  const heldAs = target.slot.pic1Id === worker.id ? 1 : target.slot.pic2Id === worker.id ? 2 : 0;
-  const isDone = target.jc.status === "COMPLETED" || target.jc.status === "TRANSFERRED";
-  const finishing = !wholeCard && heldAs > 0 && !isDone && slots.every((s) => !!s.pic1Id);
-  // Closed already: book what an interrupted first scan left out.
-  if (isDone && heldAs > 0) {
-    const { held, errors } = await bookHeldCards(db, target.po, {
-      workerId: worker.id, dept: target.jc.departmentCode ?? "", jobCardId: target.jc.id, today,
-    });
-    movementErrors.push(...errors);
-    // A whole-card scan reaches the order status further down.
-    if (held && !wholeCard) {
-      movementErrors.push(...(await settleScannedOrder(db, target.po, nowIso)));
-      await invalidateProductionCachesAfterScan(c);
-    }
-  }
-  const reported = () => (movementErrors.length > 0 ? { movementErrors: [...new Set(movementErrors)] } : {});
 
   // Same-worker guard.
-  if (!wholeCard && !finishing && target.slot.pic1Id === worker.id) {
+  if (!wholeCard && target.slot.pic1Id === worker.id) {
     const freshJc = await fetchPO(db, target.po.id);
     const jcOut = freshJc?.jobCards.find((j) => j.id === target.jc.id);
     return c.json(
@@ -2320,7 +2342,7 @@ app.post("/:id/scan-complete", async (c) => {
       409,
     );
   }
-  if (!wholeCard && !finishing && target.slot.pic2Id === worker.id) {
+  if (!wholeCard && target.slot.pic2Id === worker.id) {
     const freshJc = await fetchPO(db, target.po.id);
     const jcOut = freshJc?.jobCards.find((j) => j.id === target.jc.id);
     return c.json(
@@ -2355,7 +2377,7 @@ app.post("/:id/scan-complete", async (c) => {
     }
   }
 
-  if (!wholeCard && !finishing && target.slot.pic1Id && target.slot.pic2Id) {
+  if (!wholeCard && target.slot.pic1Id && target.slot.pic2Id) {
     const freshJc = await fetchPO(db, target.po.id);
     const jcOut = freshJc?.jobCards.find((j) => j.id === target.jc.id);
     return c.json(
@@ -2414,8 +2436,6 @@ app.post("/:id/scan-complete", async (c) => {
     // This scan filled PIC2-only ⇒ it was the second worker (show slot 2);
     // otherwise it opened/filled PIC1 (slot 1).
     assignedSlot = filledPic2 > 0 && filledPic1 === 0 ? 2 : 1;
-  } else if (finishing) {
-    assignedSlot = heldAs === 2 ? 2 : 1;
   } else {
     // Per-piece (QR sticker) fill — one slot per scan, 2-PIC co-sign. The
     // guards above read the slot a moment ago; the claim re-checks in SQL, so
@@ -2465,11 +2485,72 @@ app.post("/:id/scan-complete", async (c) => {
   // to its dept tab. Helper silently no-ops when the SA key is missing.
   scheduleFireAndForget(c, fireAndForgetSyncJc(c, mergedJc, target.po));
 
+  // If JC just completed, emit WIP inventory update.
   if (jcJustCompleted) {
-    // Scan path is forward-only: target.jc.status was not COMPLETED/TRANSFERRED.
-    movementErrors.push(...(await postScannedCard(db, scanOrgId(c), target.po, mergedJc, target.jc.status)));
+    const siblings = await db
+      .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
+      .bind(target.po.id)
+      .all<JobCardRow>();
+    // Scan path is forward-only (jcJustCompleted is computed from a
+    // prevStatus that wasn't COMPLETED/TRANSFERRED). Pass target.jc.status
+    // for completeness so the cascade's wasDone gate evaluates correctly.
+    await applyWipInventoryChange(
+      db,
+      target.po,
+      mergedJc,
+      "COMPLETED",
+      siblings.results ?? [],
+      target.jc.status,
+      { orgId: scanOrgId(c), source: "SCAN" },
+    );
+
+    // F2 — labor cost posting (idempotent per jobCardId).
+    await postJobCardLabor(db, mergedJc.id, target.po.id);
+    await consumeRmForScannedJc(db, target.po.id, mergedJc);
   }
-  movementErrors.push(...(await settleScannedOrder(db, target.po, nowIso)));
+
+  // PO progress rollup. currentDepartment is refreshed here (with a SOFA
+  // set's siblings, HK-0218); status, progress, completedDate flow through
+  // recomputePoStatusAndProgress below so the same rules apply on every JC
+  // mutation site.
+  await refreshCurrentDepartment(db, target.po.id, nowIso);
+
+  let scanRecomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null = null;
+  // RETRY the rollup. The JC is already persisted COMPLETED above, so if this
+  // throws and we give up on the first try, the PO status/progress + the SO/CO
+  // cascade (gated on `allDone` below) silently never run — the card reads done
+  // but the order stays stuck, and we still return success (Wei Siang 2026-06-17).
+  // recomputePoStatusAndProgress is idempotent, so re-running it after a
+  // transient DB blip is safe. 3 attempts; a persistent failure is logged loudly
+  // (every attempt) so the stuck PO is findable rather than invisible.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      scanRecomputed = await recomputePoStatusAndProgress(db, target.po.id);
+      break;
+    } catch (err) {
+      console.error(
+        `[recomputePoStatusAndProgress] scan path failed (attempt ${attempt}/3)`,
+        {
+          poId: target.po.id,
+          err: err instanceof Error ? err.message : String(err),
+        },
+      );
+    }
+  }
+  const allDone = scanRecomputed?.after?.status === "COMPLETED";
+
+  if (allDone) {
+    // Auto-generate FG units + fg_batches row on PO completion. Runs BEFORE
+    // the SO/CO cascade so order progression sees the freshly created inventory.
+    // Idempotent — safe on re-entry.
+    await postProductionOrderCompletion(db, target.po.id);
+    await cascadePoCompletionToSO(db, target.po.salesOrderId);
+    // CO-parity twin — fires on POs whose parent is a CO (consignmentOrderId
+    // set, salesOrderId NULL). The SO call above no-ops in that case.
+    await cascadePoCompletionToCO(db, target.po.consignmentOrderId);
+  }
+  await cascadeUpholsteryToSO(db, target.po.id);
+  await cascadeUpholsteryToCO(db, target.po.id);
 
   // Pillow carton (owner 2026-11-20): every pillow of an order is packed in
   // ONE box with ONE sticker, so packing that sticker's pillow packs the
@@ -2480,7 +2561,7 @@ app.post("/:id/scan-complete", async (c) => {
     (target.jc.departmentCode || "").toUpperCase() === "PACKING" &&
     isPillow(target.po)
   ) {
-    movementErrors.push(...(await completeCartonPillows(c, db, target.po, worker, nowIso, today, ctxUserId)));
+    await completeCartonPillows(c, db, target.po, worker, nowIso, today, ctxUserId);
   }
 
   await invalidateProductionCachesAfterScan(c);
@@ -2523,7 +2604,6 @@ app.post("/:id/scan-complete", async (c) => {
           }
         : {}),
     },
-    ...reported(),
   });
 });
 
@@ -2721,7 +2801,6 @@ app.post("/:id/scan-complete-dept", async (c) => {
   const nowIso = new Date().toISOString();
   const today = todayYmdMY();
   const completedJcIds: string[] = [];
-  const movementErrors: string[] = [];
 
   for (const jc of cards) {
     await ensurePiecePicsForJc(db, jc);
@@ -2751,18 +2830,44 @@ app.post("/:id/scan-complete-dept", async (c) => {
     scheduleFireAndForget(c, fireAndForgetSyncJc(c, mergedJc, po));
 
     if (jcJustCompleted) {
-      movementErrors.push(...(await postScannedCard(db, scanOrgId(c), po, mergedJc, jc.status)));
+      const siblings = await db
+        .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
+        .bind(poId)
+        .all<JobCardRow>();
+      await applyWipInventoryChange(
+        db,
+        po,
+        mergedJc,
+        "COMPLETED",
+        siblings.results ?? [],
+        jc.status,
+        { orgId: scanOrgId(c), source: "SCAN" },
+      );
+      await postJobCardLabor(db, mergedJc.id, poId);
+      await consumeRmForScannedJc(db, poId, mergedJc);
       completedJcIds.push(mergedJc.id);
     }
   }
 
   // ---- PO rollup + SO/CO cascade — run ONCE (mirror /scan-complete) ---------
-  // Nothing completed now: a repeated scan, which also books what an interrupted
-  // first one left out.
-  if (completedJcIds.length === 0) {
-    movementErrors.push(...(await bookHeldCards(db, po, { workerId: worker.id, dept: deptCode, today })).errors);
+  await refreshCurrentDepartment(db, poId, nowIso);
+
+  let recomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null = null;
+  try {
+    recomputed = await recomputePoStatusAndProgress(db, poId);
+  } catch (err) {
+    console.error("[recomputePoStatusAndProgress] scan-complete-dept failed", {
+      poId,
+      err: err instanceof Error ? err.message : String(err),
+    });
   }
-  movementErrors.push(...(await settleScannedOrder(db, po, nowIso)));
+  if (recomputed?.after?.status === "COMPLETED") {
+    await postProductionOrderCompletion(db, poId);
+    await cascadePoCompletionToSO(db, po.salesOrderId);
+    await cascadePoCompletionToCO(db, po.consignmentOrderId);
+  }
+  await cascadeUpholsteryToSO(db, poId);
+  await cascadeUpholsteryToCO(db, poId);
 
   await invalidateProductionCachesAfterScan(c);
 
@@ -2783,7 +2888,6 @@ app.post("/:id/scan-complete-dept", async (c) => {
       workerName: worker.name,
       po: freshPo,
     },
-    ...(movementErrors.length > 0 ? { movementErrors } : {}),
   });
 });
 
@@ -3030,14 +3134,6 @@ app.post("/:id/scan-complete-shared", async (c) => {
         return fanOutTarget(doneCards.results ?? [], pieceNo ?? null);
       },
     });
-    // Book what an interrupted first scan left out.
-    const { held, errors: movementErrors } = await bookHeldCards(db, po, {
-      workerId: worker.id, dept: targetDept, wipKey, today: todayYmdMY(),
-    });
-    if (held) {
-      movementErrors.push(...(await settleScannedOrder(db, po, new Date().toISOString())));
-      await invalidateProductionCachesAfterScan(c);
-    }
     const freshEmpty = await fetchPO(db, poId);
     return c.json({
       success: true,
@@ -3050,7 +3146,6 @@ app.post("/:id/scan-complete-shared", async (c) => {
         workerName: worker.name,
         po: freshEmpty,
       },
-      ...(movementErrors.length > 0 ? { movementErrors } : {}),
     });
   }
 
@@ -3110,7 +3205,6 @@ app.post("/:id/scan-complete-shared", async (c) => {
   const nowIso = new Date().toISOString();
   const today = todayYmdMY();
   const completedJcIds: string[] = [];
-  const movementErrors: string[] = [];
   let anyFilled = false; // did this scan claim any slot on any card?
   let anyPicFull = false; // a card's pic1+pic2 already taken by other people
   // Distinct people who have scanned these cards — for the "completed by …"
@@ -3175,14 +3269,28 @@ app.post("/:id/scan-complete-shared", async (c) => {
     }
 
     if (jcJustCompleted) {
-      movementErrors.push(...(await postScannedCard(db, scanOrgId(c), po, mergedJc, card.status)));
+      const siblings = await db
+        .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
+        .bind(poId)
+        .all<JobCardRow>();
+      await applyWipInventoryChange(
+        db,
+        po,
+        mergedJc,
+        "COMPLETED",
+        siblings.results ?? [],
+        card.status,
+        { orgId: scanOrgId(c), source: "SCAN" },
+      );
+      await postJobCardLabor(db, mergedJc.id, poId);
+      await consumeRmForScannedJc(db, poId, mergedJc);
       completedJcIds.push(mergedJc.id);
     }
   }
 
   const completedByNames = [...completedBy.values()].filter(Boolean);
 
-  if (!anyFilled && completedJcIds.length === 0) {
+  if (!anyFilled) {
     if (anyPicFull) {
       // Both of this dept's 2 places are already taken by other people — tell
       // the worker which dept is full and BY WHOM, never jump to another dept.
@@ -3225,7 +3333,25 @@ app.post("/:id/scan-complete-shared", async (c) => {
   }
 
   // --- PO rollup + SO/CO cascade (mirror scan-complete-dept tail) ---
-  movementErrors.push(...(await settleScannedOrder(db, po, nowIso)));
+  await refreshCurrentDepartment(db, poId, nowIso);
+
+  let recomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null =
+    null;
+  try {
+    recomputed = await recomputePoStatusAndProgress(db, poId);
+  } catch (err) {
+    console.error("[recomputePoStatusAndProgress] scan-complete-shared failed", {
+      poId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+  if (recomputed?.after?.status === "COMPLETED") {
+    await postProductionOrderCompletion(db, poId);
+    await cascadePoCompletionToSO(db, po.salesOrderId);
+    await cascadePoCompletionToCO(db, po.consignmentOrderId);
+  }
+  await cascadeUpholsteryToSO(db, poId);
+  await cascadeUpholsteryToCO(db, poId);
 
   await invalidateProductionCachesAfterScan(c);
 
@@ -3248,7 +3374,6 @@ app.post("/:id/scan-complete-shared", async (c) => {
       workerName: worker.name,
       po: freshPo,
     },
-    ...(movementErrors.length > 0 ? { movementErrors } : {}),
   });
 });
 
@@ -3722,11 +3847,7 @@ app.post("/bulk-patch", async (c) => {
   }
 
   // api-client's global toast reads movementErrors at the top level only.
-  // One message each: a whole save that failed must not stack hundreds of them.
-  const lines = [...new Set(results.flatMap((r) => r.movementErrors ?? []))];
-  const movementErrors = lines.length > 6
-    ? [...lines.slice(0, 5), `${lines.length - 5} more steps of this save were not finished. Check these cards one by one.`]
-    : lines;
+  const movementErrors = [...new Set(results.flatMap((r) => r.movementErrors ?? []))];
   return c.json({ success: true, results, ...(movementErrors.length > 0 && { movementErrors }) });
 });
 

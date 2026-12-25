@@ -62,7 +62,7 @@ function schemaDb() {
     CREATE TABLE IF NOT EXISTS production_orders_list_snapshot (org_id TEXT);
     CREATE TABLE IF NOT EXISTS wip_cascade_log (
       seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, org_id TEXT, job_card_id TEXT, from_status TEXT,
-      to_status TEXT NOT NULL, source TEXT, applied_at TEXT DEFAULT CURRENT_TIMESTAMP, attempt INTEGER NOT NULL DEFAULT 0);
+      to_status TEXT, source TEXT, applied_at TEXT DEFAULT CURRENT_TIMESTAMP, attempt INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS rm_consume_marks (
       id TEXT PRIMARY KEY, po_id TEXT, wip_key TEXT, dept_code TEXT, job_card_id TEXT, created_at TEXT,
       UNIQUE (po_id, wip_key, dept_code));
